@@ -26,7 +26,7 @@ theorem fork_reset (s : Event) :
   simp [Event.reset, Event.EMPTY]
 
 @[step] theorem acquire (s : Event) (stream : U64) :
-    s.acquire stream ⦃ r =>
+    s.acquire stream ⦃ r => r.2.start = s.start ∧ r.2.end = s.end ∧
       (r.1 = true → s.state = State.Free ∧ r.2.state = State.Recording ∧
         r.2.generation.val = s.generation.val + 1) ∧
       (r.1 = false → occupied s = occupied r.2 ∧ r.2.generation = s.generation) ⦄ := by
@@ -35,7 +35,8 @@ theorem fork_reset (s : Event) :
   step*
 
 @[step] theorem finish (s : Event) (success : Bool) :
-    s.finish success ⦃ r => r.2.generation = s.generation ∧
+    s.finish success ⦃ r => r.2.start = s.start ∧ r.2.end = s.end ∧
+      r.2.generation = s.generation ∧
       (r.1 = true ↔ s.state = State.Recording) ∧
       r.2.state = (if s.state = State.Recording then
         if success then State.Pending else State.Retired else s.state) ⦄ := by
@@ -43,7 +44,8 @@ theorem fork_reset (s : Event) :
   cases hs : s.state <;> cases success <;> simp
 
 @[step] theorem harvest (s : Event) (ready error : Bool) :
-    s.harvest ready error ⦃ r => r.2.generation = s.generation ∧
+    s.harvest ready error ⦃ r => r.2.start = s.start ∧ r.2.end = s.end ∧
+      r.2.generation = s.generation ∧
       (r.1 = true ↔ s.state = State.Pending ∧ ready ∧ ¬error) ∧
       (r.1 = true → r.2.state = State.Free) ∧
       (s.state = State.Pending → error → r.2.state = State.Retired) ⦄ := by

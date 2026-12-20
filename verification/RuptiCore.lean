@@ -11,12 +11,11 @@ run_cmd do
   let mut count : Nat := 0
   for entry in env.constants do
     let decl := entry.1
-    let ci := entry.2
-    if ci.isTheorem && [`RingProof, `EventProof, `StatsProof, `RmProof, `ClockProof].any
+    if [`rupti_core, `RingProof, `EventProof, `StatsProof, `RmProof, `ClockProof].any
         (fun root => root.isPrefixOf decl) then
       count := count + 1
       for ax in ← Lean.collectAxioms decl do
         unless #[`propext, `Classical.choice, `Quot.sound].contains ax do
           throwError "{decl} relies on {ax}"
-  if count == 0 then throwError "Missing theorems"
-  logInfo m!"Checked dependencies of {count} theorems"
+  if count == 0 then throwError "Missing declarations"
+  logInfo m!"Checked dependencies of {count} declarations"
