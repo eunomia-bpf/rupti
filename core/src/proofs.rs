@@ -4,10 +4,7 @@
 fn ring_recycles() {
     let r = crate::ring::Ring::<2>::new();
     let x: u64 = kani::any();
-    assert!(r.push(crate::ring::Record {
-        a: x,
-        ..Default::default()
-    }));
+    assert!(r.push(crate::ring::Record { a: x, ..Default::default() }));
     assert_eq!(r.pop().map(|v| v.a), Some(x));
     assert!(r.pop().is_none());
     assert!(r.push(Default::default()));
@@ -74,7 +71,6 @@ fn rm_reads() {
     let n: usize = kani::any();
     let (read, size, cmd) = match kani::any::<u8>() {
         0 => (Read::Time, 8, 0x20800403),
-        1 => (Read::Power, 4, 0x2080205a),
         _ => (Read::Correlation, 264, 0x20800406),
     };
     let r = read.frame(1, 2, p, n);
@@ -102,5 +98,127 @@ fn ring_exhaustion() {
         let (tail, seq) = crate::ring::take(head, pos, 1024);
         assert_eq!(tail, head);
         assert_eq!(seq, pos + 1024);
+    }
+}
+#[kani::proof]
+fn fecs_dma() {
+    use crate::fecs::*;
+    let (g, p, n): (u32, u32, u32) = kani::any();
+    if let Some(i) = next(g, p, n) {
+        assert!(i < n && g != p && g < n && p < n);
+    }
+    let mut s = State {
+        flags: kani::any(),
+        active: kani::any(),
+        request: kani::any(),
+        save: kani::any(),
+        restore: kani::any(),
+        resets: kani::any(),
+    };
+    if let Some(r) = decode(kani::any()) {
+        let (run, phase) = step(&mut s, r.tag, r.timestamp);
+        assert!(run <= r.timestamp && phase <= r.timestamp);
+        if r.tag == 254 {
+            assert_eq!(s.flags, 0);
+        }
+    }
+}
+#[kani::proof]
+fn pma_cursor() {
+    let (g, a, n, o): (u64, u64, u64, bool) = kani::any();
+    let s = crate::pma::span(g, a, n, o);
+    assert_eq!(s.is_some(), !o && g < n && a <= n);
+    if let Some((x, y, t)) = s {
+        assert_eq!(x + y, a);
+        assert!(t < n && x <= n - g);
+    }
+}
+#[kani::proof]
+#[kani::unwind(5)]
+fn register_bounds() {
+    use crate::pma::*;
+    let p = ChipProfile { first: kani::any(), read_end: kani::any(), write_end: kani::any() };
+    let r = RegOp {
+        op: kani::any(),
+        kind: kani::any(),
+        offset: kani::any(),
+        mask: kani::any(),
+        value: kani::any(),
+        ..Default::default()
+    };
+    if validate(&p, &[r, r]) {
+        assert!(r.op <= 1 && r.mask != 0 && r.offset >= p.first && r.offset & 3 == 0);
+        assert!(r.offset + 4 <= if r.op == 0 { p.read_end } else { p.write_end });
+    }
+    let mut prev = kani::any();
+    let _ = deltas(&[1, 2, 3, 4], &mut prev, kani::any());
+}
+#[kani::proof]
+#[kani::unwind(5)]
+fn graph_order() {
+    use crate::graph::*;
+    let n = kani::any();
+    if let Some((x, y, z)) = bracket(kani::any(), n, kani::any(), kani::any()) {
+        assert!(x < y && y < z && z < 3 * n && n <= 32);
+    }
+    if let Some((x, y)) = bridge(kani::any(), kani::any(), n, kani::any(), kani::any()) {
+        assert!(x < y && y < 3 * n);
+    }
+    let a: [u32; 4] = kani::any();
+    let done = kani::any();
+    if let Some(i) = ready(&a, done) {
+        assert_eq!(a[i] & !done, 0);
+    }
+    let mut s = Slot { start: kani::any(), end: kani::any(), ..Default::default() };
+    let _ = take(&mut s);
+    assert_eq!(take(&mut s), (0, 0));
+}
+#[kani::proof]
+fn semaphore_dma() {
+    let data: [[u64; 2]; 2] = kani::any();
+    let (g, p, k, c) = kani::any();
+    if let Some((i, id, t)) = crate::report::consume(&data, g, p, k, c) {
+        assert!(i < 2 && id == c && data[g as usize][0] as u32 == k && t == data[g as usize][1]);
+    }
+}
+#[kani::proof]
+#[kani::unwind(4)]
+fn sample_fields() {
+    use crate::pc::*;
+    let bw = kani::any();
+    if let Some(h) = header(kani::any()) {
+        assert!(h.len <= 28 && h.tpc < 2048);
+    }
+    let mut s = Partial { bits: kani::any(), used: kani::any() };
+    if let Some(r) = s.feed(kani::any(), bw) {
+        assert!(r.key < 64 && r.wave < 64 && r.reason <= 11 && r.pc & 15 == 0);
+    }
+    assert!(s.used < if bw { 9 } else { 8 });
+    let mut t = [Hot { samples: kani::any(), ..Default::default() }; 2];
+    let old = t[0].samples;
+    add(&mut t, kani::any(), kani::any(), kani::any(), kani::any(), kani::any());
+    assert!(t[0].samples >= old);
+}
+#[kani::proof]
+#[kani::unwind(30)]
+fn packet() {
+    use crate::pc::*;
+    let d: [u8; 32] = kani::any();
+    let mut s = [Partial::default(); 1];
+    if let Some((h, n)) = crate::pc::packet(&d, &mut s, false, &mut [Sample::default(); 4]) {
+        assert_eq!(h.tpc, 0);
+        assert!(s[0].used < 8 && n <= 4);
+    }
+}
+#[kani::proof]
+fn releases() {
+    use crate::report::*;
+    let w: [u32; 32] = kani::any();
+    let i = kani::any();
+    if let Some((a, _)) = qmd(&w, kani::any(), i) {
+        assert!(i < 2 && a < (1 << 57));
+    }
+    if let Some((a, _)) = pushbuffer(kani::any()) {
+        assert!(a < (1 << 40) && a & 3 == 0);
     }
 }

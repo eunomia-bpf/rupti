@@ -6,7 +6,6 @@ pub const RM_CONTROL: usize = 0xc020462a;
 pub enum Read {
     Time = 0x20800403,
     Correlation = 0x20800406,
-    Power = 0x2080205a,
 }
 #[repr(C)]
 pub struct Control {
@@ -24,20 +23,11 @@ impl Read {
         let (size, cmd, align, limit) = match self {
             Self::Time => (8, 0x20800403, 8, u64::MAX - 7),
             Self::Correlation => (264, 0x20800406, 8, u64::MAX - 263),
-            Self::Power => (4, 0x2080205a, 4, u64::MAX - 3),
         };
         if len != size || params == 0 || params > limit || params % align != 0 {
             return None;
         }
-        Some(Control {
-            client,
-            object,
-            cmd,
-            flags: 0,
-            params,
-            size: size as u32,
-            status: u32::MAX,
-        })
+        Some(Control { client, object, cmd, flags: 0, params, size: size as u32, status: u32::MAX })
     }
 }
 #[repr(C)]
@@ -56,11 +46,7 @@ pub struct Correlation {
 }
 impl Correlation {
     pub fn request() -> Self {
-        Self {
-            clock: 3,
-            count: 2,
-            ..Self::default()
-        }
+        Self { clock: 3, count: 2, ..Self::default() }
     }
     pub fn valid(&self) -> bool {
         self.clock == 3 && self.count == 2

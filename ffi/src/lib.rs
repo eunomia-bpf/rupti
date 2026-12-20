@@ -39,14 +39,7 @@ struct Data {
 }
 impl Data {
     const fn new() -> Self {
-        Self {
-            stats: Stats::new(),
-            pool: Pool::new(),
-            cb: None,
-            every: 0,
-            open: false,
-            clock: Clock::new(),
-        }
+        Self { stats: Stats::new(), pool: Pool::new(), cb: None, every: 0, open: false, clock: Clock::new() }
     }
 }
 struct Shared(UnsafeCell<Data>);
@@ -107,11 +100,7 @@ impl Drop for SavedErrno {
     }
 }
 fn access<T>(f: impl FnOnce(&mut Data) -> T) -> Option<T> {
-    if QUIET.load(Relaxed)
-        || BUSY
-            .compare_exchange(false, true, Acquire, Relaxed)
-            .is_err()
-    {
+    if QUIET.load(Relaxed) || BUSY.compare_exchange(false, true, Acquire, Relaxed).is_err() {
         LOST.fetch_add(1, Relaxed);
         return None;
     }
@@ -476,3 +465,5 @@ pub unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
     .unwrap_or(0)
 }
 mod adapters;
+mod graph;
+mod profiler;

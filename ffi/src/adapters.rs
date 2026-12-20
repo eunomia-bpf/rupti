@@ -1,232 +1,3 @@
-extern "C" {
-    fn hook_launch(
-        fnc: unsafe extern "C" fn(
-            *mut u8,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            u32,
-            *mut u8,
-            *mut *mut u8,
-            *mut *mut u8,
-        ) -> i32,
-        f: *mut u8,
-        gx: u32,
-        gy: u32,
-        gz: u32,
-        bx: u32,
-        by: u32,
-        bz: u32,
-        sm: u32,
-        s: *mut u8,
-        p: *mut *mut u8,
-        e: *mut *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuLaunchKernel(
-    fnc: unsafe extern "C" fn(
-        *mut u8,
-        u32,
-        u32,
-        u32,
-        u32,
-        u32,
-        u32,
-        u32,
-        *mut u8,
-        *mut *mut u8,
-        *mut *mut u8,
-    ) -> i32,
-    f: *mut u8,
-    gx: u32,
-    gy: u32,
-    gz: u32,
-    bx: u32,
-    by: u32,
-    bz: u32,
-    sm: u32,
-    s: *mut u8,
-    p: *mut *mut u8,
-    e: *mut *mut u8,
-) -> i32 {
-    unsafe { hook_launch(fnc, f, gx, gy, gz, bx, by, bz, sm, s, p, e) }
-}
-extern "C" {
-    fn hook_ex(
-        fnc: unsafe extern "C" fn(*const u8, *mut u8, *mut *mut u8, *mut *mut u8) -> i32,
-        c: *const u8,
-        f: *mut u8,
-        p: *mut *mut u8,
-        e: *mut *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuLaunchKernelEx(
-    fnc: unsafe extern "C" fn(*const u8, *mut u8, *mut *mut u8, *mut *mut u8) -> i32,
-    c: *const u8,
-    f: *mut u8,
-    p: *mut *mut u8,
-    e: *mut *mut u8,
-) -> i32 {
-    unsafe { hook_ex(fnc, c, f, p, e) }
-}
-extern "C" {
-    fn hook_graph(
-        fnc: unsafe extern "C" fn(*mut u8, *mut u8) -> i32,
-        g: *mut u8,
-        s: *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuGraphLaunch(
-    fnc: unsafe extern "C" fn(*mut u8, *mut u8) -> i32,
-    g: *mut u8,
-    s: *mut u8,
-) -> i32 {
-    unsafe { hook_graph(fnc, g, s) }
-}
-extern "C" {
-    fn hook_copy(
-        fnc: unsafe extern "C" fn(u64, u64, usize, *mut u8) -> i32,
-        d: u64,
-        s: u64,
-        n: usize,
-        st: *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemcpyAsync(
-    fnc: unsafe extern "C" fn(u64, u64, usize, *mut u8) -> i32,
-    d: u64,
-    s: u64,
-    n: usize,
-    st: *mut u8,
-) -> i32 {
-    unsafe { hook_copy(fnc, d, s, n, st) }
-}
-extern "C" {
-    fn hook_htod(
-        fnc: unsafe extern "C" fn(u64, *const u8, usize, *mut u8) -> i32,
-        d: u64,
-        s: *const u8,
-        n: usize,
-        st: *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemcpyHtoDAsync(
-    fnc: unsafe extern "C" fn(u64, *const u8, usize, *mut u8) -> i32,
-    d: u64,
-    s: *const u8,
-    n: usize,
-    st: *mut u8,
-) -> i32 {
-    unsafe { hook_htod(fnc, d, s, n, st) }
-}
-extern "C" {
-    fn hook_dtoh(
-        fnc: unsafe extern "C" fn(*mut u8, u64, usize, *mut u8) -> i32,
-        d: *mut u8,
-        s: u64,
-        n: usize,
-        st: *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemcpyDtoHAsync(
-    fnc: unsafe extern "C" fn(*mut u8, u64, usize, *mut u8) -> i32,
-    d: *mut u8,
-    s: u64,
-    n: usize,
-    st: *mut u8,
-) -> i32 {
-    unsafe { hook_dtoh(fnc, d, s, n, st) }
-}
-extern "C" {
-    fn hook_alloc(fnc: unsafe extern "C" fn(*mut u64, usize) -> i32, p: *mut u64, n: usize) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemAlloc(
-    fnc: unsafe extern "C" fn(*mut u64, usize) -> i32,
-    p: *mut u64,
-    n: usize,
-) -> i32 {
-    unsafe { hook_alloc(fnc, p, n) }
-}
-extern "C" {
-    fn hook_alloc_async(
-        fnc: unsafe extern "C" fn(*mut u64, usize, *mut u8) -> i32,
-        p: *mut u64,
-        n: usize,
-        s: *mut u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemAllocAsync(
-    fnc: unsafe extern "C" fn(*mut u64, usize, *mut u8) -> i32,
-    p: *mut u64,
-    n: usize,
-    s: *mut u8,
-) -> i32 {
-    unsafe { hook_alloc_async(fnc, p, n, s) }
-}
-extern "C" {
-    fn hook_free(fnc: unsafe extern "C" fn(u64) -> i32, p: u64) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemFree(fnc: unsafe extern "C" fn(u64) -> i32, p: u64) -> i32 {
-    unsafe { hook_free(fnc, p) }
-}
-extern "C" {
-    fn hook_free_async(fnc: unsafe extern "C" fn(u64, *mut u8) -> i32, p: u64, s: *mut u8) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuMemFreeAsync(
-    fnc: unsafe extern "C" fn(u64, *mut u8) -> i32,
-    p: u64,
-    s: *mut u8,
-) -> i32 {
-    unsafe { hook_free_async(fnc, p, s) }
-}
-extern "C" {
-    fn hook_sync(fnc: unsafe extern "C" fn(*mut u8) -> i32, s: *mut u8) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuStreamSynchronize(
-    fnc: unsafe extern "C" fn(*mut u8) -> i32,
-    s: *mut u8,
-) -> i32 {
-    unsafe { hook_sync(fnc, s) }
-}
-extern "C" {
-    fn hook_ctx(fnc: unsafe extern "C" fn() -> i32) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuCtxSynchronize(fnc: unsafe extern "C" fn() -> i32) -> i32 {
-    unsafe { hook_ctx(fnc) }
-}
-extern "C" {
-    fn hook_function(
-        fnc: unsafe extern "C" fn(*mut *mut u8, *mut u8, *const u8) -> i32,
-        f: *mut *mut u8,
-        m: *mut u8,
-        n: *const u8,
-    ) -> i32;
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_cuModuleGetFunction(
-    fnc: unsafe extern "C" fn(*mut *mut u8, *mut u8, *const u8) -> i32,
-    f: *mut *mut u8,
-    m: *mut u8,
-    n: *const u8,
-) -> i32 {
-    unsafe { hook_function(fnc, f, m, n) }
-}
-
 use super::{rupti_begin_launch, rupti_end, rupti_observe, Record};
 type Handle = *mut u8;
 type Source = *const u8;
@@ -248,16 +19,7 @@ extern "C" {
     fn hook_now() -> u64;
 }
 fn emit(kind: u64, object: u64, stream: u64, [a, b, c, d]: [u64; 4]) {
-    rupti_observe(Record {
-        kind,
-        time: unsafe { hook_now() },
-        object,
-        stream,
-        a,
-        b,
-        c,
-        d,
-    });
+    rupti_observe(Record { kind, time: unsafe { hook_now() }, object, stream, a, b, c, d });
 }
 fn dimensions(g: Dim, b: Dim, m: usize) -> [u64; 4] {
     let pair = |x: u32, y: u32| (x as u64) << 32 | y as u64;
@@ -326,3 +88,40 @@ adapter!(rupti_cudaEventSynchronize(e:Handle) 5, e, 0, [0;4]);
 adapter!(rupti_cudaStreamWaitEvent(s:Handle,e:Handle,flags:u32) 5, e, s, [0;4]);
 adapter!(rupti_cudaDeviceSynchronize() 5, 0, 0, [0;4]);
 adapter!(rupti_cudaStreamSynchronize(s:Handle) 5, 0, s, [0;4]);
+
+#[repr(C)]
+pub struct Launch {
+    grid: Dim,
+    block: Dim,
+    shared: u32,
+    stream: Handle,
+    attrs: Handle,
+    count: u32,
+}
+adapter!(rupti_cuLaunchKernel(f:Handle,gx:u32,gy:u32,gz:u32,bx:u32,by:u32,bz:u32,m:u32,s:Handle,args:*mut Handle,extra:*mut Handle) 1, f, s, dimensions(Dim(gx,gy,gz),Dim(bx,by,bz),m as usize));
+adapter!(rupti_cuLaunchKernelEx(cfg:*const Launch,f:Handle,args:*mut Handle,extra:*mut Handle) 1, f, cfg.as_ref().map_or(0,|v|v.stream as u64), cfg.as_ref().map_or([0;4],|v|dimensions(v.grid,v.block,v.shared as usize)));
+adapter!(rupti_cuGraphLaunch(g:Handle,s:Handle) 7, g, s, [0;4]);
+adapter!(rupti_cuMemcpyAsync(d:u64,src:u64,n:usize,s:Handle) 2, d, s, [n as u64,src,0,0]);
+adapter!(rupti_cuMemcpyHtoDAsync(d:u64,src:Source,n:usize,s:Handle) 2, d, s, [n as u64,src as u64,1,0]);
+adapter!(rupti_cuMemcpyDtoHAsync(d:Handle,src:u64,n:usize,s:Handle) 2, d, s, [n as u64,src,2,0]);
+adapter!(rupti_cuMemAlloc(p:*mut u64,n:usize) 3, p.as_ref().copied().unwrap_or(0), 0, [n as u64,0,0,0]);
+adapter!(rupti_cuMemAllocAsync(p:*mut u64,n:usize,s:Handle) 3, p.as_ref().copied().unwrap_or(0), s, [n as u64,0,0,0]);
+adapter!(rupti_cuMemFree(p:u64) 4, p, 0, [0;4]);
+adapter!(rupti_cuMemFreeAsync(p:u64,s:Handle) 4, p, s, [0;4]);
+adapter!(rupti_cuStreamSynchronize(s:Handle) 5, 0, s, [0;4]);
+adapter!(rupti_cuCtxSynchronize() 5, 0, 0, [0;4]);
+unsafe fn hash(name: Source) -> u64 {
+    let mut h = 14695981039346656037u64;
+    if !name.is_null() {
+        for i in 0..128 {
+            let b = *name.add(i);
+            if b == 0 {
+                break;
+            }
+            h = (h ^ b as u64).wrapping_mul(1099511628211);
+        }
+    }
+    h
+}
+adapter!(rupti_cuModuleGetFunction(p:*mut Handle,m:Handle,n:Source) 6, p.as_ref().copied().unwrap_or(core::ptr::null_mut()), m, [hash(n),0,0,0]);
+adapter!(rupti_cuGraphAddKernelNode(out:*mut Handle,g:Handle,deps:*const Handle,n:usize,p:Source) 10, out.as_ref().copied().unwrap_or(core::ptr::null_mut()), g, [n as u64,0,0,0]);
