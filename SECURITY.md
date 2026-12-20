@@ -11,7 +11,9 @@ to trusted processes. A reader can modify queue state. The C interface assumes
 valid pointers, stable mappings, valid callback signatures and exclusive cold
 setup. Do not load untrusted callbacks into a traced process.
 
-The RM interface accepts caller-owned descriptors and a fixed set of reads.
-Use it only during authorized cold setup. Treat device responses as untrusted.
+The profiler can change clock gating, reserve hardware and write registers.
+Use trusted chip profiles and topology, keep the RM client private and release
+resources at the end of each authorized session. A register range check alone
+cannot establish that a write is appropriate for a particular chip. Treat device responses as untrusted.
 The [verification notes](docs/verification.md) describe which properties
 are checked and which rely on callers or the operating system.

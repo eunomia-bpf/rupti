@@ -1,10 +1,21 @@
 # rupti
 
-Record CUDA launches, memory operations and synchronization from Linux C or C++
-hooks. A fixed queue lets a separate reader drain records. Optional event pairs
-measure GPU durations without synchronizing the device. The library uses no
-CUPTI session, background threads, heap allocation or runtime Cargo packages
-outside this workspace.
+Collect CUDA activity, hardware counters and warp PC samples on Linux.
+The in-process adapters time streams and selected nodes in explicit or captured
+graphs. An external reader can drain shared records, consume RM FECS events
+and use a device profiler. Context profiling uses a channel or channel group.
+
+| Input | Output |
+| --- | --- |
+| CUDA events | Nonblocking kernel, copy and graph-node durations |
+| FECS and four-word reports | Context intervals, preemption phases and PTIMER correlations |
+| PMA stream | Circular reads, overflow reporting and profile-selected counter deltas |
+| PC sampling window | Per-TPC reassembly, 8/9-byte sample decoding and bounded hot PCs |
+
+The safe core and Linux library use fixed storage and zero runtime Cargo
+dependencies. The caller supplies Driver API bindings, RM handles, mapped
+memory and chip configuration. No CUPTI session is required. The hardware
+paths have packet and mock coverage. Live GPU operation remains unverified.
 
 ## Build and run
 
@@ -48,7 +59,8 @@ int main(void) {
 1. Initialize once with exclusive access. Null callbacks disable timing. A
    non-null table needs six valid functions. Keep callbacks and their code live.
 2. Forward each hooked call through its `rupti_cu*` or `rupti_cuda*` adapter.
-   The first argument is the original function. The adapter calls it once and
+   Ordinary hooks take the original function first. Graph instrumentation
+   also takes caller state. The adapter calls it once and
    preserves its status and errno. The library never installs hooks by itself.
 3. Drain `rupti_ring_pop` and read `rupti_snapshot_stats` off the hook path.
    Contention and full queues cause drops. Check the counters before interpreting
@@ -57,6 +69,19 @@ int main(void) {
    clock and nonblocking event callbacks. Call `rupti_prepare_events` with the
    target CUDA context current. Stop hooks, release events in that context and
    then quiesce. Retry failed releases before quiescence.
+
+## Trace export
+
+Build with `RUPTI_EXAMPLES=ON`. Feed [trace_export](examples/trace_export.c)
+a binary stream of 64-byte records ordered by timestamp within each clock
+domain. Supply two measured GPU and CPU calibration pairs in nanoseconds.
+
+```sh
+target/cmake/trace_export "$gpu0" "$cpu0" "$gpu1" "$cpu1" < records.bin > trace.json
+```
+
+Open the JSON in Perfetto. See [graph and RM setup](docs/architecture.md#graph-node-timing)
+for event lifetimes, clock anchors, counter profiles and device permissions.
 
 The [integration guide](docs/bpftime-integration.md) covers GOT hooks, fork,
 the [external reader](examples/reader.c) and supported ABI families. See the
