@@ -68,6 +68,7 @@ fn generate(out: &std::path::Path) {
     fs::write(out.join("private.h"), private).unwrap();
     let mut sites = String::from("static Site sites[]={\n");
     let mut wrappers = String::new();
+    let mut hooks = String::from("static DriverHook hooks[]={\n");
     let definitions = fs::read_to_string("src/apis")
         .unwrap()
         .lines()
@@ -112,6 +113,11 @@ fn generate(out: &std::path::Path) {
         // Capture state and cached entry points can predate collection.
         let always = post.starts_with('!');
         let post = post.trim_start_matches('!');
+        let nested = if post.starts_with("redirect(") {
+            format!("int rc={direct}; {post} return rc;")
+        } else {
+            format!("return {direct};")
+        };
         wrappers.push_str(&format!(
             r#"
 typedef int (*Fn{index})({signature});
@@ -120,7 +126,8 @@ static __attribute__((noinline)) int active{index}(Fn{index} real,Q mask{extra})
     inside=true;
     {packet}
     Call call={{0}};
-    if(mask)enter(&call,&sites[{index}],mask,{op},{params});
+    Site *site=&sites[{index}];
+    if(mask)enter(&call,site,mask,{op},{params});
     errno=saved;
     int rc={invoke};
     saved=errno;
@@ -142,12 +149,35 @@ int {name}({signature}) {{
         if(site->mask)site->bypass=NULL;
         return {direct};
     }}
-    if(inside)return {direct};
+    if(inside){{{nested}}}
     return active{index}(real,mask{forward});
 }}
 "#
         ));
+        if domain == 1 {
+            let mut thunk = String::from("NULL");
+            if name.starts_with("cuLaunch") {
+                thunk = format!("dispatch{index}");
+                wrappers.push_str(&format!(
+                    r#"
+static int {thunk}({signature}) {{
+    Site *site=&sites[{index}];
+    Fn{index} real=atomic_load_explicit(&site->dispatch,memory_order_acquire);
+    Q mask=site->mask;
+    if(!mask || inside)return {direct};
+    return active{index}(real,mask{forward});
+}}
+"#
+                ));
+            }
+            wrappers.push_str(&format!(
+                "static __typeof__({name}) local{index} __attribute__((alias(\"{name}\")));\n"
+            ));
+            hooks.push_str(&format!("{{&sites[{index}],local{index},{thunk},NULL}},\n"));
+        }
     }
+    wrappers.push_str(&hooks);
+    wrappers.push_str("{0}};\n");
     sites.push_str("{0}};\n");
     fs::write(out.join("sites.h"), sites).unwrap();
     fs::write(out.join("wrappers.h"), wrappers).unwrap();

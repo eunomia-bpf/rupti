@@ -35,9 +35,9 @@
 289:424 cuMemcpy2DAsync_v2 | C desc,H stream | rectangular(desc,stream,2)
 291:425 cuMemcpy3DAsync_v2 | C desc,H stream | rectangular(desc,stream,3)
 321:427 cuMemcpy3DPeerAsync | C desc,H stream | rectangular(desc,stream,3)
-216 cuMemsetD8Async | Q dst,uint8_t v,size_t n,H stream | fill(v,n,stream)
-218 cuMemsetD16Async | Q dst,uint16_t v,size_t n,H stream | fill(v,2*n,stream)
-220 cuMemsetD32Async | Q dst,U v,size_t n,H stream | fill(v,4*n,stream)
+216:428 cuMemsetD8Async | Q dst,uint8_t v,size_t n,H stream | fill(v,n,stream)
+218:429 cuMemsetD16Async | Q dst,uint16_t v,size_t n,H stream | fill(v,2*n,stream)
+220:430 cuMemsetD32Async | Q dst,U v,size_t n,H stream | fill(v,4*n,stream)
 29 cuMemAlloc | U *out,U n
 33 cuMemFree | U p
 243 cuMemAlloc_v2 | Q *out,size_t n
@@ -77,3 +77,8 @@
 370:371 cudaEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
 452:453 cudaStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
 720:721 cuStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
+477:478 cuLaunchCooperativeKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
+626 cuGetProcAddress | const char *name,H *out,int version,Q flags ||| !redirect(rc,name,out,flags,NULL,false);
+677 cuGetProcAddress_v2 | const char *name,H *out,int version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,false);
+406:407 cudaGetDriverEntryPoint | const char *name,H *out,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
+468:469 cudaGetDriverEntryPointByVersion | const char *name,H *out,U version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
