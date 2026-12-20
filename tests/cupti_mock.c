@@ -6,7 +6,7 @@
 int cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
                      Handle stream) {
   assert(f == FUNC && grid.x == 7 && block.y == 4 && !args && bytes == 16 &&
-         stream == STREAM);
+         (stream == STREAM || stream == (Handle)10));
   return 0;
 }
 int cudaLaunchKernelExC(const rupti_runtime_config *c, Handle f, Handle *args) {
@@ -43,19 +43,30 @@ int cudaStreamSynchronize(Handle s) {
 #else
 static U live, clock_tick, capturing, ready = 1, added, removed, links;
 static Handle markers[2];
+static U queries, devices, captures, contexts, completed;
+static Handle context = (Handle)8;
+void mock_context(Handle c) { context = c; }
+void mock_complete(U n) { completed = n; }
+void mock_stats(U *out) {
+  U stats[] = {queries, clock_tick, devices, captures, contexts};
+  memcpy(out, stats, sizeof stats);
+}
 U mock_live(void) { return live; }
 void mock_ready(U value) { ready = value; }
 int cuCtxSynchronize(void) { return 0; }
 int cuCtxGetCurrent(Handle *out) {
-  *out = (Handle)8;
+  contexts++;
+  *out = context;
   return 0;
 }
 int cuCtxGetDevice(int *device) {
+  devices++;
   *device = MOCK_DEVICE;
   return 0;
 }
 int cuStreamIsCapturing(Handle s, int *state) {
   assert(s == STREAM);
+  captures++;
   *state = capturing;
   return 0;
 }
@@ -73,13 +84,14 @@ int cuEventDestroy_v2(Handle e) {
   return 0;
 }
 int cuEventRecord(Handle e, Handle s) {
-  assert(!capturing && s == STREAM);
+  assert(!capturing && (s == STREAM || s == (Handle)10));
   *(U *)e = ++clock_tick;
   return 0;
 }
 int cuEventQuery(Handle e) {
   assert(*(U *)e);
-  return ready ? 0 : 600;
+  queries++;
+  return ready || *(U *)e <= completed ? 0 : 600;
 }
 int cuEventElapsedTime(float *ms, Handle a, Handle b) {
   assert(*(U *)a && *(U *)b >= *(U *)a);

@@ -639,10 +639,36 @@ typedef struct {
   Work w;
   size_t ticket;
 } Call;
+static atomic_uint capture_depth;
+static void capture_change(int rc, bool begin) {
+  if (begin) {
+    if (!rc)
+      atomic_fetch_add_explicit(&capture_depth, 1, memory_order_relaxed);
+  } else if (!rc || rc == 901) { // End also consumes an invalidated capture.
+    U depth = LOAD(capture_depth);
+    while (depth &&
+           !atomic_compare_exchange_weak(&capture_depth, &depth, depth - 1)) {
+    }
+  }
+}
 static bool capturing(H stream) {
+  if (!LOAD(capture_depth))
+    return false;
   int state = 0;
   int (*check)(H, int *) = NEXT(cuStreamIsCapturing, DRIVER);
-  return check && (check(stream, &state) || state);
+  return !check || check(stream, &state) || state;
+}
+static U device_for(H ctx) {
+  TLS H previous;
+  TLS U cached;
+  if (ctx && previous == ctx)
+    return cached;
+  int device = 0;
+  if (!CALL(cuCtxGetDevice, (int *), (&device))) {
+    previous = ctx;
+    cached = device;
+  }
+  return device;
 }
 static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   if (!tid) {
@@ -657,20 +683,15 @@ static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
                  .pid = pid,
                  .tid = tid,
                  .id = id};
-  H ctx = current();
   Work *w = &c->w;
   *w = op.w;
   if (site->ptsz && !op.stream)
     op.stream = (H)2;
   w->id = id;
   w->runtime = site->domain == 2;
-  cuptiGetContextId(ctx, &w->context);
-  cuptiGetDeviceId(NULL, &w->device);
   w->stream = w->kind == 38 && (w->detail == 1 || w->detail == 4) ? UINT32_MAX
               : op.stream == (H)2                                 ? tid
                                   : uid(op.stream);
-  if (op.function)
-    w->name = symbol(op.function, site->domain, NULL);
   if (w->kind == 10 && !(mask & BIT(10)))
     w->kind = 3;
   if (w->kind == 36) {
@@ -681,13 +702,19 @@ static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   if (!(mask & BIT(w->kind)))
     w->kind = 0;
   c->callback = mask & CALLBACK ? subscriber : NULL;
+  H ctx = w->kind || c->callback ? current() : NULL;
+  w->context = ctx ? uid(ctx) : 1;
+  if (w->kind)
+    w->device = device_for(ctx);
+  if (op.function && (w->kind || c->callback))
+    w->name = symbol(op.function, site->domain, NULL);
   if (c->callback) {
     c->data = user;
     c->info = (Info){0,   site->name, params,          NULL, w->name,
                      ctx, w->context, &c->correlation, id};
     c->callback(c->data, site->domain, site->id, &c->info);
   }
-  if (w->kind && w->kind != 38 && (w->kind != 36 || event_time) &&
+  if (w->kind && !w->graph && w->kind != 38 && (w->kind != 36 || event_time) &&
       !capturing(op.stream)) {
     c->ticket = gpu_begin((uintptr_t)ctx, (Q)op.stream, w);
     if (!c->ticket)
