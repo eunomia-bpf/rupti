@@ -24,6 +24,44 @@ set_option maxRecDepth 2048
 
 namespace rupti_core
 
+/-- [rupti_core::activity::Work]
+    Source: 'core/src/activity.rs', lines 5:0-22:1
+    Visibility: public -/
+structure activity.Work where
+  kind : Std.U32
+  id : Std.U32
+  device : Std.U32
+  context : Std.U32
+  stream : Std.U32
+  detail : Std.U32
+  bytes : Std.U64
+  «name» : Std.Usize
+  grid : Array Std.U32 3#usize
+  block : Array Std.U32 3#usize
+  dynamic : Std.U32
+  graph : Std.U32
+  node : Std.U64
+  event : Std.U32
+  runtime : Std.U32
+  sequence : Std.U64
+
+/-- [rupti_core::activity::Cursor]
+    Source: 'core/src/activity.rs', lines 186:0-190:1
+    Visibility: public -/
+structure activity.Cursor where
+  pos : Std.Usize
+  len : Std.Usize
+  skip : Bool
+
+/-- [rupti_core::activity::Buffer]
+    Source: 'core/src/activity.rs', lines 245:0-250:1
+    Visibility: public -/
+structure activity.Buffer where
+  capacity : Std.Usize
+  limit : Std.Usize
+  count : Std.Usize
+  used : Std.Usize
+
 /-- [rupti_core::clock::Clock]
     Source: 'core/src/clock.rs', lines 3:0-9:1
     Visibility: public -/
@@ -33,6 +71,16 @@ structure clock.Clock where
   dg : Std.U64
   dc : Std.U64
   last : Std.U64
+
+/-- [rupti_core::correlation::Stack]
+    Source: 'core/src/correlation.rs', lines 4:0-10:1
+    Visibility: public -/
+structure correlation.Stack where
+  ids : Array Std.U64 65#usize
+  links : Array Std.U8 65#usize
+  heads : Array Std.U8 6#usize
+  free : Std.U8
+  used : Std.U8
 
 /-- [rupti_core::event::State]
     Source: 'core/src/event.rs', lines 2:0-7:1
@@ -117,6 +165,15 @@ structure graph.Slot where
   function : Std.U64
   start : Std.U64
   «end» : Std.U64
+
+/-- [rupti_core::graph::Replay]
+    Source: 'core/src/graph.rs', lines 64:0-69:1
+    Visibility: public -/
+structure graph.Replay where
+  owner : Std.U64
+  exec : Std.U64
+  pending : Std.U64
+  lost : Std.U64
 
 /-- [rupti_core::pc::Header]
     Source: 'core/src/pc.rs', lines 3:0-7:1
@@ -227,35 +284,23 @@ structure rm_proto.Correlation where
   pad : Array Std.U8 6#usize
   samples : Array rm_proto.Sample 16#usize
 
-/-- [rupti_core::stats::Allocation]
-    Source: 'core/src/stats.rs', lines 2:0-5:1
+/-- [rupti_core::timeline::Fifo]
+    Source: 'core/src/timeline.rs', lines 19:0-25:1
     Visibility: public -/
-structure stats.Allocation where
-  ptr : Std.U64
-  bytes : Std.U64
+structure timeline.Fifo where
+  head : Std.Usize
+  tail : Std.Usize
+  len : Std.Usize
+  stream : Std.U64
+  chain : Bool
 
-/-- [rupti_core::stats::Slow]
-    Source: 'core/src/stats.rs', lines 8:0-11:1
+/-- [rupti_core::timeline::Slot]
+    Source: 'core/src/timeline.rs', lines 87:0-92:1
     Visibility: public -/
-structure stats.Slow where
-  hash : Std.U64
-  ns : Std.U64
-
-/-- [rupti_core::stats::Name]
-    Source: 'core/src/stats.rs', lines 13:0-13:34
-    Visibility: public -/
-def stats.Name := Std.U64 × Std.U64
-
-/-- [rupti_core::stats::Stats]
-    Source: 'core/src/stats.rs', lines 14:0-22:1
-    Visibility: public -/
-structure stats.Stats (N : Std.Usize) where
-  live : Std.U64
-  high : Std.U64
-  lost : Std.U64
-  histogram : Array Std.U64 65#usize
-  top : Array stats.Slow 8#usize
-  allocations : Array stats.Allocation N
-  names : Array stats.Name N
+structure timeline.Slot where
+  start : Std.U64
+  «end» : Std.U64
+  chained : Bool
+  work : core.option.Option activity.Work
 
 end rupti_core

@@ -7,7 +7,11 @@
 typedef void *Handle;
 typedef unsigned U;
 typedef uint64_t Q;
-typedef rupti_dim3 Dim;
+typedef struct { U x,y,z; } Dim;
+typedef Dim rupti_dim3;
+typedef struct { Dim grid,block; size_t smem; Handle stream,attrs; U count; } rupti_runtime_config;
+typedef struct { U grid[3],block[3],smem; Handle stream,attrs; U count; } rupti_launch_config;
+typedef int (*rupti_launch_ex_fn)(const rupti_launch_config *, Handle, Handle *, Handle *);
 typedef struct {
   U site;
   const char *name;
@@ -22,16 +26,10 @@ typedef struct {
 int cuptiSubscribe(Handle *, void (*)(Handle, U, U, const Info *), Handle);
 int cuptiEnableCallback(U, Handle, U, U);
 int cuptiEnableDomain(U, Handle, U);
-int cuptiEnableAllDomains(U, Handle);
 int cuptiUnsubscribe(Handle);
 int cuptiGetVersion(U *);
-int cuptiGetTimestamp(Q *);
-int cuptiGetContextId(Handle, U *);
-int cuptiGetDeviceId(Handle, U *);
-int cuptiGetStreamIdEx(Handle, Handle, uint8_t, U *);
 int cuptiGetResultString(int, const char **);
 int cuptiGetCallbackName(U, U, const char **);
-int cuptiGetLastError(void);
 int cuptiActivityRegisterCallbacks(void (*)(uint8_t **, size_t *, size_t *),
                                    void (*)(Handle, U, uint8_t *, size_t,
                                             size_t));

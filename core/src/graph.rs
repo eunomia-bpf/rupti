@@ -54,3 +54,104 @@ pub fn register(s: &mut Slot, node: u64, function: u64, start: u64, end: u64) ->
         true
     }
 }
+
+pub fn per_node(n: usize) -> bool {
+    n > 0 && n <= 32
+}
+/// A nonzero exec refers to an instrumented graph. Pending is the single
+/// outstanding completion. Overwriting or destroying it accounts for a loss.
+#[repr(C)]
+pub struct Replay {
+    pub owner: u64,
+    pub exec: u64,
+    pub pending: u64,
+    pub lost: u64,
+}
+impl Replay {
+    pub fn claim(&mut self, pid: u64) -> bool {
+        if pid == 0 || self.owner != 0 {
+            return false;
+        }
+        self.owner = pid;
+        true
+    }
+    pub fn discard(&mut self) {
+        if self.pending != 0 {
+            self.lost = self.lost.saturating_add(1);
+            self.pending = 0;
+        }
+    }
+    pub fn launch(&mut self, armed: bool) {
+        self.pending = 1;
+        if !armed {
+            self.discard();
+        }
+    }
+    pub fn complete(&mut self, status: i32) -> i32 {
+        if self.pending == 0 || status == 600 {
+            return 0;
+        }
+        if status != 0 {
+            self.discard();
+            return -1;
+        }
+        self.pending = 0;
+        1
+    }
+    pub fn destroy(&mut self, success: bool) {
+        if success {
+            self.exec = 0;
+            self.discard();
+        }
+    }
+    pub fn release(&mut self, success: bool) {
+        if success && self.exec == 0 {
+            self.owner = 0;
+        }
+    }
+}
+
+/// Translate opaque handles to a compact incoming-edge matrix. Reject
+/// stale node lists before any event is inserted into the source graph.
+pub fn find(nodes: &[u64; 32], n: usize, key: u64) -> Option<usize> {
+    let mut i = 0;
+    while i < n && i < 32 {
+        if nodes[i] == key {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+pub fn connect(nodes: &[u64; 32], n: usize, incoming: &mut [u32; 32], a: u64, b: u64) -> bool {
+    let Some(i) = find(nodes, n, a) else { return false };
+    let Some(j) = find(nodes, n, b) else { return false };
+    if i >= 32 || j >= 32 || i == j {
+        return false;
+    }
+    incoming[j] |= 1 << i;
+    true
+}
+pub fn rank(plan: &[u64; 96], key: u64) -> Option<usize> {
+    let mut i = 0;
+    while i < 32 {
+        if plan[3 * i + 1] == key {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Select a replay path for the intercepted handle. Only the owning process
+/// may query or reuse event nodes. Unregistered handles can still be timed
+/// by recording a start and end around the whole launch.
+pub fn route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, capturing: bool) -> u32 {
+    if !enabled || capturing || exec == 0 {
+        0
+    } else if owned(pid, owner, instrumented, exec) {
+        1
+    } else {
+        2
+    }
+}
