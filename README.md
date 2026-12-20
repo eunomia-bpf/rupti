@@ -1,49 +1,65 @@
 # rupti
 
-A bounded CUDA lifecycle recorder with an opt-in asynchronous timing layer.
-No CUPTI initialization, code-page writes, heap allocation or background threads.
-The safe Rust core has no runtime dependencies. Linux x86-64 is currently the
-supported FFI target.
+Record CUDA launches, memory operations and synchronization from Linux C or C++
+hooks. A fixed queue lets a separate reader drain records. Optional event pairs
+measure GPU durations without synchronizing the device. The library uses no
+CUPTI session, background threads, heap allocation or runtime Cargo packages
+outside this workspace.
+
+## Build and run
+
+Use Linux x86-64 or AArch64, glibc, Rust 1.98.1 and a C compiler. No CUDA SDK
+is needed for the mock driver tests.
 
 ```sh
-cargo test -p rupti-core
 cargo build --release -p rupti-ffi
-./tests/run.sh
+cargo test --release -p rupti-core
+tests/run.sh
 ```
 
-The build produces `target/release/librupti_ffi.so` and a static archive from the
-same compilation. Link C code against `include/rupti.h` and `-lrupti_ffi`.
-Call `rupti_init` once during exclusive setup. Provide adapters for CUDA event
-functions and a userspace `CLOCK_MONOTONIC_RAW` nanosecond clock, or a null callback
-table for lifecycle recording without event timing. Callback pointers in a
-non-null table must all be valid. Event creation is explicit and cold:
-`rupti_prepare_events`. Timing is disabled with a sampling interval of zero.
+Include [rupti.h](include/rupti.h). Link with `-Ltarget/release -lrupti` or
+`target/release/librupti.a -pthread`. CMake consumers can use
+`add_subdirectory(rupti)` and link `rupti::static` or `rupti::shared`.
 
-GOT hooks keep their original CUDA ABI and call the corresponding
-`rupti_cu*` adapter with the original function pointer as its first argument.
-The original CUDA call executes exactly once and its result is returned unchanged.
-The generic `rupti_observe`, `rupti_begin` and `rupti_end` interface also works
-with CUDA Runtime callbacks. No symbol resolver or preload interposer is included.
-Adapters cover launch, extended launch, graph launch, generic/HtoD/DtoH async
-copy, synchronous/asynchronous allocation/free, stream/context synchronization,
-and function-name registration. Versioned Driver symbols can use the same
-adapter when their ABI matches; pitched/pool-specific allocation and multidimensional
-copies need metadata through the generic interface.
+```sh
+cmake -S . -B target/cmake -DRUPTI_EXAMPLES=ON \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local" -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build target/cmake
+cmake --install target/cmake
+PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig" pkg-config --libs --cflags rupti
+```
 
-Drain `rupti_ring_pop` and read `rupti_snapshot_stats` outside hooks. A reader
-can attach a caller-owned, aligned, preallocated shared mapping using
-`rupti_ring_attach`; `rupti_ring_bytes` gives the required size. No mapping or file
-is opened by tracing. Readers must use the same build. This is a lossy recorder:
-contention, bounded capacity and driver errors cause drops rather than waiting.
-Do not infer complete leak detection from sampled or contended accounting.
+## First record
 
-Children quiesce inherited tracing at `fork`. After inherited callbacks return,
-explicit cold `rupti_child_init` starts a fresh process generation. Event handles
-are context-owned; prepare them with the desired CUDA context current and use
-that context for sampled streams. Stop hooks before cold event release. Quiesce
-at exit; no teardown callback is registered. Callback implementations determine
-whether CUDA itself allocates, blocks or changes errno; enable GPU sampling only
-with callbacks satisfying the documented contract.
+```c
+#include <rupti.h>
+#include <unistd.h>
 
-See [architecture](docs/architecture.md), [verification](docs/verification.md)
-and [measured results](docs/results.md) for guarantees and limits.
+int main(void) {
+    if (rupti_init(getpid(), NULL, 0)) return 1;
+    rupti_record record = {.kind = 3, .object = 42, .a = 4096};
+    if (!rupti_observe(record)) return 2;
+    if (rupti_ring_pop(&record) != 1) return 3;
+    rupti_quiesce();
+    return record.a != 4096;
+}
+```
+
+1. Initialize once with exclusive access. Null callbacks disable timing. A
+   non-null table needs six valid functions. Keep callbacks and their code live.
+2. Forward each hooked call through its `rupti_cu*` or `rupti_cuda*` adapter.
+   The first argument is the original function. The adapter calls it once and
+   preserves its status and errno. The library never installs hooks by itself.
+3. Drain `rupti_ring_pop` and read `rupti_snapshot_stats` off the hook path.
+   Contention and full queues cause drops. Check the counters before interpreting
+   totals. A shared reader consumes entries from the same queue.
+4. For GPU timing, supply a positive sampling interval, a monotonic nanosecond
+   clock and nonblocking event callbacks. Call `rupti_prepare_events` with the
+   target CUDA context current. Stop hooks, release events in that context and
+   then quiesce. Retry failed releases before quiescence.
+
+The [integration guide](docs/bpftime-integration.md) covers GOT hooks, fork,
+the [external reader](examples/reader.c) and supported ABI families. See the
+[record layout and ownership rules](docs/architecture.md),
+[extracted Rust proofs](docs/verification.md) and [measurements](docs/results.md).
+Licensed under [MIT](LICENSE).

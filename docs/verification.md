@@ -1,84 +1,77 @@
-# Verification status
+# Verification scope
 
-Executed 2026-12-20 on Linux x86-64. Compiler: rustc 1.98.1. No hardware GPU is
-available. Successful mathematical proofs are not a claim of end-to-end verified
-CUDA instrumentation.
+The proofs import [generated Rust definitions](../verification/RuptiCore/Extraction/Funs.lean).
+The Rust functions execute in the Aeneas result and effect semantics. A total
+postcondition requires a successful return. Panic and divergence do not satisfy
+it. The extraction covers the safe core with the atomic storage module excluded
+by `cfg(charon)`. Both builds use the same queue transition functions.
 
-## Executed checks
+## Reproduce
 
-`cargo test -p rupti-core` passes all three integration/property tests: 2,000,000
-combined randomized transitions for ring, correlator, event pool, allocation
-accounting and histogram, boundary cases, and 400,000 concurrent queue pushes.
-A reference FIFO checks every sequential pop; concurrent records carry a
-complement checksum, and successful pops plus drops must equal attempted pushes.
-
-`./tests/run.sh` builds a mock libcuda.so.1 and executes native C tests for all
-provided adapter families, sampling/window gating, not-ready and ready harvest,
-32-created/32-destroyed event ownership, concurrent producers, signal reentry,
-ring overflow, allocation live/high accounting, correlation and errno retention.
-It exercises fork generations and a separate process reading an existing shared
-mapping. C static assertions check record/stats/launch/RM correlation layouts.
-It prints nm/readelf results for inspection, without installing a fixed linter.
-
-Lean 4.37.1 was installed from its Linux release archive under
-a standalone Lean 4.37.1 toolchain. No Cargo dependency was added.
-The archive required zstd decompression through the installed system libzstd.
-Command:
+Install cargo-hax 0.5.1 and Lean 4.36.0. The pinned backend uses Charon
+nightly-2026.12.03, Aeneas build-cfd79c8 and hax-lean v0.3.46. The first run
+needs access to the dependencies. The [CI workflow](../.github/workflows/ci.yml)
+lists downloads, checksums and the Mathlib cache setup.
 
 ```sh
-lean verification/Core.lean
+verification/check.sh
 ```
 
-Exit status 0, no diagnostics. The file proves natural-number affine monotonicity,
-monotonic clamp, modulo bounds, allocation subtraction, histogram bounds and
-simple event transition identities. These are handwritten mathematical specs,
-not extracted Rust refinement proofs. In particular the affine denominator is
-modeled as dg+1 to express positivity; the checked u128 implementation is
-separately tested and bounded-model-checked.
-
-Kani 0.68.0 was installed from its x86-64 release archive under
-a standalone Kani 0.68.0 toolchain. Its compiler requires the exact
-nightly-2026-08-21 toolchain (rustc 1.100.0-nightly) and its shared-library path.
-The exact working commands were:
+This extracts to a temporary directory, compares the definitions, external
+declarations and package pins byte for byte, checks for proof holes, and runs
+`lake build`. To refresh after a Rust change, use the following from the root,
+review the generated diff and update the proofs.
 
 ```sh
-rustup toolchain install nightly-2026-08-21 --profile minimal
-env LD_LIBRARY_PATH=/usr/local/rustup/toolchains/nightly-2026-08-21-x86_64-unknown-linux-gnu/lib \
- RUSTUP_TOOLCHAIN=nightly-2026-08-21 \
- PATH=$KANI_HOME/bin:$PATH \
- kani-driver core/src/lib.rs \
- --harness-timeout 45s -Z unstable-options
+out=$(mktemp -d)
+(cd core && cargo hax into --output-dir "$out" lean \
+  --charon-args='--rustc-arg=--cfg=charon')
+cp -R "$out"/RuptiCore/Extraction* verification/RuptiCore/
+verification/check.sh
 ```
 
-Final output: `Complete - 5 successfully verified harnesses, 0 failures, 5 total.`
-Harnesses cover a two-slot ring's bounded sequence/wrap/rejection behavior,
-identity-calibrated clock clamp on arbitrary u32 inputs, one-slot event recycling,
-one-slot allocation accounting plus arbitrary-u64 histogram binning, and
-overflow rejection for an arbitrary-u64 GPU timestamp near a saturated CPU anchor. Each
-assertion is checked together with Kani's generated memory/arithmetic checks.
-This is not unrestricted clock overflow verification or an atomic-interleaving
-proof. Initial attempts with --crate-type and without compiler-library paths
-failed; the commands above correct both. Harnesses live under cfg(kani) in core.
+The [package root](../verification/RuptiCore.lean) inspects transitive
+dependencies of extracted declarations and proof namespaces. Only Lean's
+standard propositional extensionality, classical choice and quotient soundness
+are accepted. The generated external-function template contains no obligations.
+The compiler, extraction translation, library semantics and Lean kernel are
+part of the trusted base.
 
-## Remaining verification work
+## What the theorems say
 
-Charon/Aeneas/hax extraction was not executed. Clock, event and stats operations
-are bounded safe Rust; their array/iterator operations need extraction support
-or equivalent loop lowering. Ring atomics require an explicit memory-model
-abstraction before Lean extraction. The handwritten Lean specs do not establish
-Rust equivalence. Kani here checks sequential harnesses, not the Rust concurrency
-memory model, all possible event failures, raw pointers, CUDA callbacks or RM ABI
-behavior on hardware. The ownership proof is incomplete for arbitrary external
-callback behavior; callbacks must obey the ABI/lifetime contract.
+| Source | Proven over extracted functions |
+| --- | --- |
+| [Clock](../verification/RuptiCore/Proofs/Clock.lean) | All inputs, exact 128-bit affine value, nondecreasing map, safe calibration and nondecreasing last successful conversion. Equal outputs are possible under integer division. |
+| [Ring](../verification/RuptiCore/Proofs/Ring.lean) | Mask and remainder bounds for every positive capacity. Cursor safety and conservation by induction on arbitrary lists of pushes, pops and failed reservations. |
+| [Event](../verification/RuptiCore/Proofs/Event.lean) | Active count bounded by array length, terminating reserve scan, valid indices, handle retention, generation advance, reset and stale checks, successful recycling and rejection of a second harvest. |
+| [Stats](../verification/RuptiCore/Proofs/Stats.lean) | Search termination, duplicate allocation rejection, uniqueness after insertion, live/high invariant, checked debit, unknown and repeated free rejection, and bucket below 65. Repeated free assumes a unique entry before removal. |
+| [RM](../verification/RuptiCore/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
 
-No real CUDA event latency, hardware correlation accuracy, multi-context GPU
-behavior, actual GOT installation, or production preload deployment has been
-measured. No autonomous symbol resolution is implemented. These limitations
-must remain visible when describing verification or residency guarantees.
+The ring history counts attempted pushes and drops in natural numbers.
+Attempts equal pops plus occupancy plus drops. Production drop telemetry wraps
+at 64 bits. Physical indices wrap each lap. Cursor exhaustion rejects operations
+before sequence reuse. The proof covers sequential transitions, including
+conflict outcomes. Atomic publication, scheduler behavior, the C ABI, child
+initialization and callback behavior remain outside the Lean proof. Ticket
+checks assume the wrapper supplies the issued slot and generation. Failed
+event operations may retire owned handles until cold teardown.
 
-C frame sizes are compiler-limited to 2,048 bytes. A one-off disassembly review
-of Rust/C release code found the largest hot function's conservative explicit
-stack decrements/pushes below 1 KiB; cold mapping initialization uses a much larger
-frame and must stay off hook paths. Full call-chain stack usage, including caller
-CUDA callbacks, is not proven. Release linking passes with the undefined-panic
-sentinel and -z defs; nm exports only rupti_*.
+## Bounded and executable checks
+
+[Seven Kani harnesses](../core/src/proofs.rs) run with Kani 0.68.0 and
+nightly-2026-08-21. They include a two-slot atomic queue, cursor exhaustion,
+clock boundaries, recycling, allocation and histogram accounting, and RM reads.
+Run with the standalone release directory in `KANI_HOME`.
+
+```sh
+export PATH="$KANI_HOME/bin:$PATH"
+export RUSTUP_TOOLCHAIN=nightly-2026-08-21
+export LD_LIBRARY_PATH="$(rustc --print sysroot)/lib"
+kani-driver core/src/lib.rs -Z unstable-options --harness-timeout 100s
+```
+
+The queue harness exercises bounded sequential operations. Separate threaded
+tests check record integrity and aggregate loss. The C suite tests reentry,
+callback errno changes, stale fork tickets, event destruction retries, ABI
+layouts and representative Driver and Runtime calls. Real GPU scheduling and
+RM device responses require hardware validation.
