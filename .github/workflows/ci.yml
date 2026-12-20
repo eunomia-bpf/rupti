@@ -1,0 +1,86 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: 1.98.1
+jobs:
+  linux:
+    strategy:
+      matrix:
+        arch: [native, aarch64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt
+      - if: matrix.arch == 'native'
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          tests/budget.sh
+          cargo test --release -p rupti-core
+      - if: matrix.arch == 'aarch64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          rustup target add aarch64-unknown-linux-gnu
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu"
+          cargo test --release --target aarch64-unknown-linux-gnu -p rupti-core
+      - name: Check headers, exports, panic rejection and C callers
+        run: tests/run.sh ${{ matrix.arch }}
+      - if: matrix.arch == 'native'
+        run: |
+          cmake -S . -B target/cmake -DRUPTI_EXAMPLES=ON -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/pkg"
+          cmake --build target/cmake
+          cmake --install target/cmake
+          PKG_CONFIG_PATH="$RUNNER_TEMP/pkg/lib/pkgconfig" pkg-config --libs --cflags rupti
+          export INLINE_HOOK="$RUNNER_TEMP/inline"
+          mkdir "$INLINE_HOOK"
+          curl -fsSL https://codeload.github.com/eunomia-bpf/bpftime-inline-hook/tar.gz/b5b73449b9910376fcd01682bf641afd436c08b9 |
+            tar xz -C "$INLINE_HOOK" --strip-components=1
+          (cd "$INLINE_HOOK" && cargo build --release -p inline-hook && ln -s target/release lib)
+          tests/examples.sh
+
+  kani:
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-08-21
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustc-dev,llvm-tools
+          curl -fsSL https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz -o kani.tar.gz
+          echo '32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3  kani.tar.gz' | sha256sum -c
+          tar xzf kani.tar.gz -C "$RUNNER_TEMP"
+          export KANI_HOME="$RUNNER_TEMP/kani-0.68.0"
+          export PATH="$KANI_HOME/bin:$PATH"
+          export LD_LIBRARY_PATH="$(rustc --print sysroot)/lib"
+          kani-driver core/src/lib.rs -Z unstable-options --harness-timeout 100s
+
+  lean:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned extraction and proof dependencies
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          curl -fsSL https://github.com/hacspec/hax/releases/download/cargo-hax-v0.5.1/cargo-hax-x86_64-unknown-linux-gnu.tar.zst -o hax.tar.zst
+          echo '5ac30d212d682b9e4f83ae7de3611b03a9e1eb716a7c308909c166418e3941a9  hax.tar.zst' | sha256sum -c
+          tar --zstd -xf hax.tar.zst -C "$RUNNER_TEMP"
+          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst |
+            tar --zstd -xf - -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP:$RUNNER_TEMP/lean-4.36.0-linux/bin:$PATH"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/lean-4.36.0-linux/bin" >> "$GITHUB_PATH"
+          cd verification
+          MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+          lake exe cache get $(grep -RhE '^(public |meta )*import Mathlib' .lake/packages/aeneas/backends/lean/Aeneas .lake/packages/hax/CoreModels | grep -oE 'Mathlib\.[A-Za-z0-9_.]+' | sort -u)
+      - name: Regenerate Rust definitions and check Lean proofs
+        run: verification/check.sh
