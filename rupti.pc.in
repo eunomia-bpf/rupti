@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: rupti
+Description: Bounded CUDA lifecycle recording for Linux
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lrupti
+Libs.private: -pthread
+Cflags: -I${includedir}
