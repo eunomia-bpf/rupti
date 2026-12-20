@@ -150,6 +150,74 @@ static void *other(void *arg) {
   }
   return NULL;
 }
+static U samples;
+static void timed(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  assert(!ctx && !stream && capacity == 512);
+  void *cursor = NULL;
+  int rc;
+  while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+    assert(word(cursor, 0) == 10);
+    assert(wide(cursor, 24) - wide(cursor, 16) == 125000);
+    samples++;
+  }
+  assert(rc == 12);
+  free(p);
+}
+static void timeline(Handle driver) {
+  void (*stats)(U *) = dlsym(driver, "mock_stats");
+  void (*ready)(U) = dlsym(driver, "mock_ready");
+  void (*complete)(U) = dlsym(driver, "mock_complete");
+  void (*context)(Handle) = dlsym(driver, "mock_context");
+  U base[5], now[5];
+  stats(base);
+  ready(0);
+  // A capture can begin before collection is enabled.
+  OK(cuStreamBeginCapture_v2(STREAM, 0));
+  OK(cuptiActivityRegisterCallbacks(request, timed));
+  OK(cuptiActivityEnable(10));
+  OK(LAUNCH());
+  Handle g;
+  OK(cuStreamEndCapture(STREAM, &g));
+  stats(now);
+  assert(now[3] == base[3] + 1 && now[1] == base[1]);
+  context((Handle)12);
+  stats(base);
+  for (U i = 0; i < 395; i++)
+    OK(LAUNCH());
+  stats(now);
+  // Anchor, first start and one end per kernel.
+  assert(now[0] == base[0] && now[1] == base[1] + 397);
+  assert(now[2] == base[2] + 1 && now[3] == base[3]);
+  assert(now[4] == base[4] + 395);
+  for (U i = 395; i < 1023; i++)
+    OK(LAUNCH());
+  stats(now);
+  assert(now[0] == base[0] + 3);
+  OK(LAUNCH()); // Full and still busy.
+  size_t drops;
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(drops == 1);
+  // Reclaim just two slots. The next head still borrows its predecessor.
+  complete(base[1] + 4);
+  OK(LAUNCH());
+  OK(LAUNCH());
+  ready(1);
+  OK(cuptiActivityFlushAll(0));
+  assert(samples == 1025);
+  stats(base);
+  OK(LAUNCH());
+  OK(cudaLaunchKernel(FUNC, GRID, BLOCK, NULL, 16, (Handle)10));
+  OK(LAUNCH());
+  OK(cuCtxSynchronize()); // Filtered synchronization breaks the chain.
+  OK(LAUNCH());
+  stats(now);
+  assert(now[1] == base[1] + 8 && now[4] == base[4] + 4);
+  OK(cuptiActivityFlushAll(1));
+  assert(samples == 1029);
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(!drops);
+  OK(cuptiFinalize());
+}
 int main(int argc, char **argv) {
   assert(argc == 3);
   if (getenv("LAZY_TEST"))
@@ -271,6 +339,8 @@ int main(int argc, char **argv) {
   assert(cuptiActivityGetNextRecord((uint8_t *)&short_record, 8, &cursor) ==
          21);
   assert(!cursor);
+  timeline(driver);
+  assert(!live());
   dlclose(driver);
   dlclose(runtime);
   printf("CUDA %u: %u APIs, %u buffers, %u kernels, %u graph nodes\n", PROFILE,

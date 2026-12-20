@@ -1,4 +1,4 @@
-# Callback number[:per-thread number], ELF name, C arguments, operation, optional invocation, post-call action
+# Callback number[:per-thread number], ELF name, C arguments, operation, optional invocation, post-call action (! also when idle)
 211:214 cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
 505:506 __cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
 430:431 cudaLaunchKernelExC | const Config *config,H f,H *args | runtime_ex(config,f)
@@ -13,11 +13,11 @@
 135:242 cudaEventRecord | H event,H stream | sync_op(0,stream,event)
 137 cudaEventSynchronize | H event | sync_op(1,NULL,event)
 147:247 cudaStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
-315:316 cudaStreamBeginCapture | H stream,U mode
-319:320 cudaStreamEndCapture | H stream,H *out
+315:316 cudaStreamBeginCapture | H stream,U mode ||| !capture_change(rc,true);
+319:320 cudaStreamEndCapture | H stream,H *out ||| !capture_change(rc,false);
 443 cudaGraphInstantiate | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
 418 cudaGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
-311:312 cudaGraphLaunch | H exec,H stream || replay(&call,real,exec,stream)
+311:312 cudaGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
 313 cudaGraphExecDestroy | H exec || destroy_exec(real,exec)
 307:442 cuLaunchKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args,H *extra | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
 652:653 cuLaunchKernelEx | const Launch *config,H f,H *args,H *extra | driver_ex(config,f)
@@ -55,13 +55,13 @@
 126:440 cuStreamSynchronize | H stream | sync_op(3,stream,NULL)
 17 cuCtxSynchronize | void | sync_op(4,NULL,NULL)
 800 cuCtxSynchronize_v2 | H context | sync_op(4,NULL,NULL)
-495:496 cuStreamBeginCapture | H stream
-539:540 cuStreamBeginCapture_v2 | H stream,U mode
-497:498 cuStreamEndCapture | H stream,H *out
+495:496 cuStreamBeginCapture | H stream ||| !capture_change(rc,true);
+539:540 cuStreamBeginCapture_v2 | H stream,U mode ||| !capture_change(rc,true);
+497:498 cuStreamEndCapture | H stream,H *out ||| !capture_change(rc,false);
 513 cuGraphInstantiate | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
 578 cuGraphInstantiate_v2 | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
 643 cuGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
-514:515 cuGraphLaunch | H exec,H stream || replay(&call,real,exec,stream)
+514:515 cuGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
 516 cuGraphExecDestroy | H exec || destroy_exec(real,exec)
 31 cuMemAllocPitch | U *out,U *pitch,U width,U height,U size
 37 cuMemAllocHost | H *out,U n
@@ -75,3 +75,5 @@
 798:799 cuMemcpy3DBatchAsync_v2 | size_t n,H operations,Q flags,H stream | batch(operations,n,true,stream)
 587:588 cuEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
 370:371 cudaEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
+452:453 cudaStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
+720:721 cuStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
