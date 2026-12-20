@@ -1,9 +1,11 @@
 #include "rupti.h"
+#include <errno.h>
 #include <stdatomic.h>
 static _Atomic unsigned creates, destroys, queries, records;
 static _Atomic int ready, fail_destroy;
 void mock_fail_destroy(void) { fail_destroy = 1; }
 uint64_t mock_now(void) {
+  errno = 19;
   static _Atomic uint64_t t;
   return atomic_fetch_add(&t, 10);
 }
@@ -19,6 +21,7 @@ int mock_destroy(uint64_t p) {
   return 0;
 }
 int mock_record(uint64_t p, uint64_t s) {
+  errno = 21;
   (void)p;
   (void)s;
   atomic_fetch_add(&records, 1);
