@@ -6,9 +6,13 @@
 /* Initial-exec TLS remains allocation-free during signal reentry. */
 static __thread _Atomic unsigned nested
     __attribute__((tls_model("initial-exec")));
-static uint64_t (*stamp)(void);
+typedef uint64_t (*clock_fn)(void);
+static _Atomic(clock_fn) stamp;
+void hook_leave(void) {
+  atomic_store_explicit(&nested, 0, memory_order_relaxed);
+}
 static void child(void) {
-  nested = 0;
+  hook_leave();
   rupti_after_fork((uint64_t)getpid());
 }
 int rupti_register_fork(void) { return pthread_atfork(0, 0, child); }
@@ -17,17 +21,18 @@ int rupti_register_fork(void) { return pthread_atfork(0, 0, child); }
 void rupti_set_stamp(uint64_t (*f)(void)) { stamp = f; }
 uint64_t hook_now(void) {
   int saved = errno;
-  uint64_t t = stamp ? stamp() : 0;
+  clock_fn now = atomic_load_explicit(&stamp, memory_order_relaxed);
+  uint64_t t = now ? now() : 0;
   errno = saved;
   return t;
 }
-void hook_leave(void) { nested = 0; }
+
 void rupti_clear_stamp(void) { stamp = 0; }
 
 int hook_enter(void) {
   if (nested)
     return 0;
-  nested = 1;
+  atomic_store_explicit(&nested, 1, memory_order_relaxed);
   return 1;
 }
 static void emit(uint64_t kind, uint64_t object, uint64_t stream, uint64_t a,
@@ -49,7 +54,7 @@ int hook_launch(rupti_launch_fn fn, void *f, unsigned gx, unsigned gy,
          ((uint64_t)gz << 32) | bx, ((uint64_t)by << 32) | bz, sm);
     emit(5, (uintptr_t)f, (uintptr_t)s, hook_now() - start, 0, 0, 0);
   }
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_ex(rupti_launch_ex_fn fn, const rupti_launch_config *c, void *f,
@@ -66,7 +71,7 @@ int hook_ex(rupti_launch_ex_fn fn, const rupti_launch_config *c, void *f,
          ((uint64_t)c->grid[0] << 32) | c->grid[1],
          ((uint64_t)c->grid[2] << 32) | c->block[0],
          ((uint64_t)c->block[1] << 32) | c->block[2], c->smem);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_graph(int (*fn)(void *, void *), void *g, void *s) {
@@ -77,7 +82,7 @@ int hook_graph(int (*fn)(void *, void *), void *g, void *s) {
   rupti_end(t);
   if (!rc)
     emit(7, (uintptr_t)g, (uintptr_t)s, 0, 0, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_copy(int (*fn)(uint64_t, uint64_t, size_t, void *), uint64_t d,
@@ -89,7 +94,7 @@ int hook_copy(int (*fn)(uint64_t, uint64_t, size_t, void *), uint64_t d,
   rupti_end(ticket);
   if (!rc)
     emit(2, d, (uintptr_t)st, n, s, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_htod(int (*fn)(uint64_t, const void *, size_t, void *), uint64_t d,
@@ -101,7 +106,7 @@ int hook_htod(int (*fn)(uint64_t, const void *, size_t, void *), uint64_t d,
   rupti_end(ticket);
   if (!rc)
     emit(2, d, (uintptr_t)st, n, (uintptr_t)s, 1, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_dtoh(int (*fn)(void *, uint64_t, size_t, void *), void *d, uint64_t s,
@@ -113,7 +118,7 @@ int hook_dtoh(int (*fn)(void *, uint64_t, size_t, void *), void *d, uint64_t s,
   rupti_end(ticket);
   if (!rc)
     emit(2, (uintptr_t)d, (uintptr_t)st, n, s, 2, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_alloc(int (*fn)(uint64_t *, size_t), uint64_t *p, size_t n) {
@@ -122,7 +127,7 @@ int hook_alloc(int (*fn)(uint64_t *, size_t), uint64_t *p, size_t n) {
   int rc = fn(p, n);
   if (!rc && p)
     emit(3, *p, 0, n, 0, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_alloc_async(int (*fn)(uint64_t *, size_t, void *), uint64_t *p,
@@ -132,7 +137,7 @@ int hook_alloc_async(int (*fn)(uint64_t *, size_t, void *), uint64_t *p,
   int rc = fn(p, n, s);
   if (!rc && p)
     emit(3, *p, (uintptr_t)s, n, 0, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_free(int (*fn)(uint64_t), uint64_t p) {
@@ -141,7 +146,7 @@ int hook_free(int (*fn)(uint64_t), uint64_t p) {
   int rc = fn(p);
   if (!rc)
     emit(4, p, 0, 0, 0, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_free_async(int (*fn)(uint64_t, void *), uint64_t p, void *s) {
@@ -150,7 +155,7 @@ int hook_free_async(int (*fn)(uint64_t, void *), uint64_t p, void *s) {
   int rc = fn(p, s);
   if (!rc)
     emit(4, p, (uintptr_t)s, 0, 0, 0, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_sync(int (*fn)(void *), void *s) {
@@ -159,7 +164,7 @@ int hook_sync(int (*fn)(void *), void *s) {
   uint64_t t = hook_now();
   int rc = fn(s);
   emit(5, 0, (uintptr_t)s, hook_now() - t, 1, rc, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_ctx(int (*fn)(void)) {
@@ -168,7 +173,7 @@ int hook_ctx(int (*fn)(void)) {
   uint64_t t = hook_now();
   int rc = fn();
   emit(5, 0, 0, hook_now() - t, 1, rc, 0);
-  nested = 0;
+  hook_leave();
   return rc;
 }
 int hook_function(int (*fn)(void **, void *, const char *), void **f, void *m,
@@ -182,7 +187,7 @@ int hook_function(int (*fn)(void **, void *, const char *), void **f, void *m,
       h = (h ^ (unsigned char)n[i]) * 1099511628211ull;
     emit(6, (uintptr_t)*f, 0, h, 0, 0, 0);
   }
-  nested = 0;
+  hook_leave();
   return rc;
 }
 

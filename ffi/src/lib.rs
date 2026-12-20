@@ -206,6 +206,7 @@ pub unsafe extern "C" fn rupti_child_init(pid: u64, cb: *const Callbacks, every:
 #[no_mangle]
 pub extern "C" fn rupti_quiesce() {
     QUIET.store(true, Release);
+    unsafe { rupti_clear_stamp() };
 }
 #[no_mangle]
 pub extern "C" fn rupti_window(open: i32) {
@@ -279,6 +280,9 @@ pub extern "C" fn rupti_release_events() -> i32 {
     .unwrap_or(-1)
 }
 fn harvest(d: &mut Data) {
+    if d.every == 0 {
+        return;
+    }
     for (i, s) in d.pool.slots.iter_mut().enumerate() {
         if ABANDON.get(i).map_or(0, |a| a.swap(0, AcqRel)) == s.generation
             && s.generation != 0
@@ -323,6 +327,9 @@ pub extern "C" fn rupti_begin(stream: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn rupti_begin_launch(stream: u64, object: u64, time: u64) -> u64 {
     access(|d| {
+        if d.every == 0 {
+            return 0;
+        }
         harvest(d);
         if let Some(cb) = d.cb {
             let dropped = d.pool.dropped;
@@ -383,6 +390,9 @@ pub extern "C" fn rupti_observe(r: Record) -> i32 {
         return 0;
     }
     let pushed = ring().push(r);
+    if !(3..=6).contains(&r.kind) {
+        return pushed as i32;
+    }
     access(|d| match r.kind {
         3 => {
             d.stats.alloc(r.object, r.a);
