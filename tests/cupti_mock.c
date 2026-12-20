@@ -1,0 +1,176 @@
+#include "cupti_test.h"
+#ifndef MOCK_DEVICE
+#define MOCK_DEVICE 2
+#endif
+#ifdef RUNTIME
+int cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
+                     Handle stream) {
+  assert(f == FUNC && grid.x == 7 && block.y == 4 && !args && bytes == 16 &&
+         stream == STREAM);
+  return 0;
+}
+int cudaLaunchKernelExC(const rupti_runtime_config *c, Handle f, Handle *args) {
+  return cudaLaunchKernel(f, c->grid, c->block, args, c->smem, c->stream);
+}
+int cudaFuncGetName(const char **out, Handle f) {
+  assert(f == FUNC);
+  *out = "runtime_kernel";
+  return 0;
+}
+int cudaMemcpyAsync(Handle dst, const void *src, size_t n, U dir, Handle s) {
+  assert(s == STREAM && dir == 1);
+  memcpy(dst, src, n);
+  return 0;
+}
+int cudaMemsetAsync(Handle dst, int v, size_t n, Handle s) {
+  assert(s == STREAM);
+  memset(dst, v, n);
+  return 0;
+}
+int cudaEventRecord(Handle e, Handle s) {
+  assert(e && s == STREAM);
+  return 0;
+}
+int cudaStreamWaitEvent(Handle s, Handle e, U flags) {
+  assert(e && s == STREAM && !flags);
+  return 0;
+}
+int cudaStreamSynchronize(Handle s) {
+  assert(s == STREAM);
+  errno = EAGAIN;
+  return 0;
+}
+#else
+static U live, clock_tick, capturing, ready = 1, added, removed, links;
+static Handle markers[2];
+U mock_live(void) { return live; }
+void mock_ready(U value) { ready = value; }
+int cuCtxSynchronize(void) { return 0; }
+int cuCtxGetCurrent(Handle *out) {
+  *out = (Handle)8;
+  return 0;
+}
+int cuCtxGetDevice(int *device) {
+  *device = MOCK_DEVICE;
+  return 0;
+}
+int cuStreamIsCapturing(Handle s, int *state) {
+  assert(s == STREAM);
+  *state = capturing;
+  return 0;
+}
+int cuEventCreate(Handle *out, U flags) {
+  assert(!flags && !capturing);
+  *out = calloc(1, sizeof(U));
+  assert(*out);
+  live++;
+  return 0;
+}
+int cuEventDestroy_v2(Handle e) {
+  assert(live);
+  live--;
+  free(e);
+  return 0;
+}
+int cuEventRecord(Handle e, Handle s) {
+  assert(!capturing && s == STREAM);
+  *(U *)e = ++clock_tick;
+  return 0;
+}
+int cuEventQuery(Handle e) {
+  assert(*(U *)e);
+  return ready ? 0 : 600;
+}
+int cuEventElapsedTime(float *ms, Handle a, Handle b) {
+  assert(*(U *)a && *(U *)b >= *(U *)a);
+  *ms = (*(U *)b - *(U *)a) * 0.125f;
+  return 0;
+}
+int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
+  assert(!m && !strcmp(n, "driver_kernel"));
+  *out = (Handle)77;
+  return 0;
+}
+int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
+                   Handle *args, Handle *extra) {
+  assert(f == (Handle)77 && x == 7 && y == 2 && z == 3 && a == 32 && b == 4 &&
+         c == 1 && bytes == 16 && s == STREAM && !args && !extra);
+  return 0;
+}
+int cuStreamBeginCapture_v2(Handle s, U mode) {
+  assert(s == STREAM && !mode);
+  capturing = 1;
+  return 0;
+}
+int cuStreamEndCapture(Handle s, Handle *g) {
+  assert(s == STREAM && capturing);
+  *g = (Handle)18;
+  capturing = 0;
+  return 0;
+}
+int cuGraphGetNodes(Handle g, Handle *array, size_t *n) {
+  assert(g == (Handle)18);
+  *n = 1;
+  if (array)
+    *array = (Handle)55;
+  return 0;
+}
+int cuGraphGetEdges(Handle g, Handle *a, Handle *b, size_t *count) {
+  (void)a;
+  (void)b;
+  assert(g == (Handle)18);
+  *count = 0;
+  return 0;
+}
+int cuGraphNodeGetType(Handle n, int *out) {
+  assert(n == (Handle)55);
+  *out = 0;
+  return 0;
+}
+int cuGraphKernelNodeGetParams(Handle n, void *out) {
+  struct {
+    Handle f;
+    Dim grid, block;
+    U shared;
+  } p = {(Handle)77, GRID, BLOCK, 16};
+  assert(n == (Handle)55);
+  memcpy(out, &p, sizeof p);
+  return 0;
+}
+int cuGraphAddDependencies(Handle g, const Handle *a, const Handle *b,
+                           size_t n) {
+  assert(g == (Handle)18 && *a == (Handle)101 && *b == (Handle)55 && n == 1);
+  links++;
+  return 0;
+}
+int cuGraphAddEventRecordNode(Handle *out, Handle g, const Handle *dep,
+                              size_t n, Handle e) {
+  assert(g == (Handle)18 && added < 2 && n == added &&
+         (!n || *dep == (Handle)55));
+  markers[added++] = e;
+  *out = (Handle)(uintptr_t)(100 + added);
+  return 0;
+}
+int cuGraphDestroyNode(Handle n) {
+  assert(n == (Handle)101 || n == (Handle)102);
+  removed++;
+  return 0;
+}
+int cuGraphInstantiate(Handle *out, Handle g, Handle *err, char *log,
+                       size_t n) {
+  assert(g == (Handle)18 && !err && !log && !n && added == 2 && links == 1 &&
+         !removed);
+  *out = (Handle)88;
+  return 0;
+}
+int cuGraphLaunch(Handle exec, Handle stream) {
+  assert(exec == (Handle)88 && stream == STREAM && removed == 2);
+  for (U i = 0; i < 2; i++)
+    *(U *)markers[i] = ++clock_tick;
+  return 0;
+}
+int cuGraphExecDestroy(Handle exec) {
+  assert(exec == (Handle)88);
+  return 0;
+}
+#endif

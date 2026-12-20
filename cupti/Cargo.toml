@@ -1,0 +1,18 @@
+[package]
+name = "rupti-cupti"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[features]
+cuda12 = []
+kernel11 = []
+
+[dependencies]
+rupti-core = { path = "../core" }
