@@ -1,0 +1,105 @@
+# CUDA activity compatibility
+
+This Linux library implements the activity and callback entry points used by
+Kineto. It forwards CUDA calls to the installed runtime and driver. The library
+itself has no CUDA or CUPTI dependency.
+
+## Run a profiler
+
+Build both profiles from the repository root with `cupti/build.sh`. The
+`rupti_cupti` build target and the normal install target also package both.
+Use the major version imported by the application.
+
+| Profile | Preload file in target/release | SONAME and CUPTI symbol version | API | Records |
+| --- | --- | --- | --- | --- |
+| CUDA 13.0 | librupti_cupti.so | libcupti.so.13 | 130001 | Kernel10, Memcpy6, Memset4, Synchronization2, CudaEvent2 |
+| CUDA 12.6 | librupti_cupti.so.12 | libcupti.so.12 | 24 | Kernel9, Memcpy5, Memset4, Synchronization, CudaEvent2 |
+
+The optional `kernel11` feature extends the kernel record with the priority
+field for newer readers. Both profiles include API and external correlation
+records. Runtime imports use the matching `libcudart.so` major version.
+
+```sh
+cupti/build.sh
+LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 train.py
+```
+
+For an application that searches for CUPTI through `LD_LIBRARY_PATH`, put
+the installation's library directory first. Use a dedicated install prefix.
+The test build directory can contain a simulated driver. An embedded RPATH
+can take precedence over the search path, and an earlier runtime dependency
+can win symbol resolution. Preloading places the wrappers first even in
+those cases. Some wheels explicitly load a second CUPTI file by absolute
+path. Check the symbol bindings when diagnosing a deployment.
+
+The intercepted entry points and callback numbers are listed in
+[src/apis](src/apis). A second number selects a per-thread stream variant.
+A failed lookup is retried after a later load, including local loads under the
+runtime or driver SONAME. Statically linked calls, direct calls inside a DSO,
+and pointers obtained directly from a driver handle can bypass interposition.
+
+## Attach a GOT import
+
+[The executable example](../tests/cupti_got.c) loads the shim after the driver.
+Its local `ih_got_attach_symbol` adapter combines `ih_got_find` and
+`ih_got_attach` from bpftime-inline-hook. It attaches to the main executable's
+eagerly bound `cuCtxSynchronize` slot, calls the shim through its own handle,
+and checks both callback sites. It then detaches and reclaims the site with
+callers stopped. Keep the application, shim, and original library loaded for
+the entire attachment. The test uses a zero-argument import. Other functions
+need their own calling convention and argument forwarding.
+
+## Timing, storage and scope
+
+* The idle wrapper loads a cached forwarding pointer. Enabling collection
+  invalidates that pointer. First resolution and first use of an event pair
+  incur loader and driver setup costs.
+* One subscriber receives runtime and driver entry and exit callbacks.
+  Correlation data belongs to the subscriber. External IDs travel in separate
+  activity records. The per-thread stack has 64 entries shared among kinds.
+* The host callback supplies API timestamps directly. At registration, the
+  library measures its tick rate against a monotonic clock. Each device
+  timeline anchors a CUDA event to a host midpoint and converts elapsed
+  intervals into callback ticks. Queueing at the anchor can shift absolute
+  times. Kernel resource attributes that require hardware queries remain zero.
+* The pool supports 16 concurrent timelines with 64 event pairs each.
+  Collection uses queries and never requests device synchronization. Flush
+  returns completed records. Pending work can appear on a later flush, even
+  after a forced flush. Synchronize the workload before the final flush for
+  a complete trace. Finalization releases pool events and discards unfinished
+  samples. Buffer allocation and completion execute on the calling thread.
+* Graphs instantiated while kernel collection is enabled can be instrumented
+  with event nodes. The registry handles 32 executables, each with up to
+  32 source nodes, 128 edges and one pending replay. The source graph is
+  restored after instantiation. Serialize graph manipulation and destruction.
+  Destroy executables through the intercepted API to release their events.
+  Earlier graphs, unsupported graphs and contended calls can lack node timing.
+* The per-thread buffer attribute selects the initial buffer by thread.
+  Eight shared buffers are available. Device buffer sizing hints have no
+  effect. The drop count is process-wide and clears on read. Configuration
+  changes and finalization should run with producers quiescent. Keep all
+  callbacks valid until outstanding calls return.
+* The scope is Kineto activity collection. There is no hardware counter
+  session, resource callback stream or synthesized overhead activity. The
+  core proofs cover the existing extracted invariants. The loader, callbacks,
+  record ABI and device execution are outside those proofs.
+
+## Checks
+
+`tests/cupti.sh` runs the two profiles with a simulated driver, exercises
+late loading and preload, checks symbol versions, and measures a pinned
+million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.
+`tests/examples.sh` includes the GOT test after the existing examples are built.
+
+With CUDA 13.0 headers installed, compare the layouts independently. A
+PyTorch 2.13 CUDA 13.0 installation also supports an optional simulation that
+uses the real profiler to export a trace. It checks launch correlation,
+dimensions, external annotations, and kernel, copy and fill durations. The
+simulated device supplies fixed event intervals. This test measures host
+integration only.
+
+```sh
+export CUDA_INCLUDE_DIR=/usr/local/cuda/include
+cc -I"$CUDA_INCLUDE_DIR" -fsyntax-only tests/cupti_layout.c
+TRACE_OUTPUT=/tmp/kineto-trace.json tests/torch_kineto.sh
+```

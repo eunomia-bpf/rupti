@@ -1,0 +1,77 @@
+# Callback number[:per-thread number], ELF name, C arguments, operation, optional invocation, post-call action
+211:214 cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
+505:506 __cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
+430:431 cudaLaunchKernelExC | const Config *config,H f,H *args | runtime_ex(config,f)
+41:225 cudaMemcpyAsync | H dst,C src,size_t n,U dir,H stream | copy(direction(dir),n,stream)
+51:235 cudaMemsetAsync | H dst,int value,size_t n,H stream | fill((uint8_t)value,n,stream)
+20 cudaMalloc | H *out,size_t bytes
+22 cudaFree | H p
+373:374 cudaMallocAsync | H *out,size_t bytes,H stream
+375:376 cudaFreeAsync | H p,H stream
+131:239 cudaStreamSynchronize | H stream | sync_op(3,stream,NULL)
+165 cudaDeviceSynchronize | void | sync_op(4,NULL,NULL)
+135:242 cudaEventRecord | H event,H stream | sync_op(0,stream,event)
+137 cudaEventSynchronize | H event | sync_op(1,NULL,event)
+147:247 cudaStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
+315:316 cudaStreamBeginCapture | H stream,U mode
+319:320 cudaStreamEndCapture | H stream,H *out
+443 cudaGraphInstantiate | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
+418 cudaGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
+311:312 cudaGraphLaunch | H exec,H stream || replay(&call,real,exec,stream)
+313 cudaGraphExecDestroy | H exec || destroy_exec(real,exec)
+307:442 cuLaunchKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args,H *extra | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
+652:653 cuLaunchKernelEx | const Launch *config,H f,H *args,H *extra | driver_ex(config,f)
+23 cuModuleGetFunction | H *out,H module,const char *name ||| if(!rc && out)symbol(*out,1,name);
+306:418 cuMemcpyAsync | Q dst,Q src,size_t n,H stream | copy(0,n,stream)
+60 cuMemcpyHtoDAsync | U dst,C src,U n,H stream | copy(1,n,stream)
+62 cuMemcpyDtoHAsync | H dst,U src,U n,H stream | copy(2,n,stream)
+64 cuMemcpyDtoDAsync | U dst,U src,U n,H stream | copy(8,n,stream)
+277:421 cuMemcpyHtoDAsync_v2 | Q dst,C src,size_t n,H stream | copy(1,n,stream)
+279:422 cuMemcpyDtoHAsync_v2 | H dst,Q src,size_t n,H stream | copy(2,n,stream)
+281:423 cuMemcpyDtoDAsync_v2 | Q dst,Q src,size_t n,H stream | copy(8,n,stream)
+319:426 cuMemcpyPeerAsync | Q dst,H dc,Q src,H sc,size_t n,H stream | copy(10,n,stream)
+283:420 cuMemcpyAtoHAsync_v2 | H dst,H src,size_t offset,size_t n,H stream | copy(4,n,stream)
+293:419 cuMemcpyHtoAAsync_v2 | H dst,size_t offset,C src,size_t n,H stream | copy(3,n,stream)
+289:424 cuMemcpy2DAsync_v2 | C desc,H stream | rectangular(desc,stream,2)
+291:425 cuMemcpy3DAsync_v2 | C desc,H stream | rectangular(desc,stream,3)
+321:427 cuMemcpy3DPeerAsync | C desc,H stream | rectangular(desc,stream,3)
+216 cuMemsetD8Async | Q dst,uint8_t v,size_t n,H stream | fill(v,n,stream)
+218 cuMemsetD16Async | Q dst,uint16_t v,size_t n,H stream | fill(v,2*n,stream)
+220 cuMemsetD32Async | Q dst,U v,size_t n,H stream | fill(v,4*n,stream)
+29 cuMemAlloc | U *out,U n
+33 cuMemFree | U p
+243 cuMemAlloc_v2 | Q *out,size_t n
+245 cuMemFree_v2 | Q p
+244 cuMemAllocPitch_v2 | Q *out,size_t *pitch,size_t width,size_t height,U size
+294 cuMemAllocHost_v2 | H *out,size_t n
+38 cuMemFreeHost | H p
+371 cuMemAllocManaged | Q *out,size_t n,U flags
+598:599 cuMemAllocAsync | Q *out,size_t n,H stream
+600:601 cuMemFreeAsync | Q p,H stream
+611:612 cuMemAllocFromPoolAsync | Q *out,size_t n,H pool,H stream
+119:441 cuEventRecord | H event,H stream | sync_op(0,stream,event)
+121 cuEventSynchronize | H event | sync_op(1,NULL,event)
+295:436 cuStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
+126:440 cuStreamSynchronize | H stream | sync_op(3,stream,NULL)
+17 cuCtxSynchronize | void | sync_op(4,NULL,NULL)
+800 cuCtxSynchronize_v2 | H context | sync_op(4,NULL,NULL)
+495:496 cuStreamBeginCapture | H stream
+539:540 cuStreamBeginCapture_v2 | H stream,U mode
+497:498 cuStreamEndCapture | H stream,H *out
+513 cuGraphInstantiate | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
+578 cuGraphInstantiate_v2 | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
+643 cuGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
+514:515 cuGraphLaunch | H exec,H stream || replay(&call,real,exec,stream)
+516 cuGraphExecDestroy | H exec || destroy_exec(real,exec)
+31 cuMemAllocPitch | U *out,U *pitch,U width,U height,U size
+37 cuMemAllocHost | H *out,U n
+66 cuMemcpyHtoAAsync | H dst,U offset,C src,U n,H stream | copy(3,n,stream)
+67 cuMemcpyAtoHAsync | H dst,H src,U offset,U n,H stream | copy(4,n,stream)
+68 cuMemcpy2DAsync | C desc,H stream | copy(0,0,stream)
+69 cuMemcpy3DAsync | C desc,H stream | copy(0,0,stream)
+776:777 cuMemcpyBatchAsync | Q *dst,Q *src,size_t *sizes,size_t n,H attrs,size_t *indices,size_t count,size_t *failed,H stream | batch(sizes,n,false,stream)
+796:797 cuMemcpyBatchAsync_v2 | Q *dst,Q *src,size_t *sizes,size_t n,H attrs,size_t *indices,size_t count,H stream | batch(sizes,n,false,stream)
+778:779 cuMemcpy3DBatchAsync | size_t n,H operations,size_t *failed,Q flags,H stream | batch(operations,n,true,stream)
+798:799 cuMemcpy3DBatchAsync_v2 | size_t n,H operations,Q flags,H stream | batch(operations,n,true,stream)
+587:588 cuEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
+370:371 cudaEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)

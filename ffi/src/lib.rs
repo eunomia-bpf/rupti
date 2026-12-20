@@ -9,26 +9,14 @@ use rupti_core::{
     ring::{Record, Ring},
     stats::{Slow, Stats},
 };
+mod common;
 mod rm;
-#[cfg(not(test))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    extern "C" {
-        fn rupti_unreachable_panic() -> !;
-    }
-    unsafe { rupti_unreachable_panic() }
+use adapters::rupti_cuGraphLaunch as forward_graph;
+use common::{__errno_location, Callbacks, SavedErrno};
+fn graph_pid() -> u64 {
+    PID.load(Acquire)
 }
 const EVENTS: usize = 16;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Callbacks {
-    now: extern "C" fn() -> u64,
-    create: extern "C" fn(*mut u64) -> i32,
-    destroy: extern "C" fn(u64) -> i32,
-    record: extern "C" fn(u64, u64) -> i32,
-    query: extern "C" fn(u64) -> i32,
-    elapsed: extern "C" fn(*mut f32, u64, u64) -> i32,
-}
 struct Data {
     stats: Stats<256>,
     pool: Pool<EVENTS>,
@@ -88,17 +76,6 @@ pub unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i
     RING.store(r, Release);
     0
 }
-struct SavedErrno(i32);
-impl SavedErrno {
-    fn new() -> Self {
-        Self(unsafe { *__errno_location() })
-    }
-}
-impl Drop for SavedErrno {
-    fn drop(&mut self) {
-        unsafe { *__errno_location() = self.0 }
-    }
-}
 fn access<T>(f: impl FnOnce(&mut Data) -> T) -> Option<T> {
     if QUIET.load(Relaxed) || BUSY.compare_exchange(false, true, Acquire, Relaxed).is_err() {
         LOST.fetch_add(1, Relaxed);
@@ -121,7 +98,6 @@ pub struct Snapshot {
     top: [Slow; 8],
 }
 extern "C" {
-    fn __errno_location() -> *mut i32;
     fn rupti_clear_stamp();
     fn rupti_register_fork() -> i32;
     fn rupti_set_stamp(f: extern "C" fn() -> u64);

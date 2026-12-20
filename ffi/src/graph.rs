@@ -1,4 +1,4 @@
-use super::{adapters::rupti_cuGraphLaunch, rupti_observe, Acquire, Callbacks, Record, SavedErrno, PID};
+use super::{forward_graph, graph_pid, rupti_observe, Callbacks, Record, SavedErrno};
 use rupti_core::graph;
 type H = *mut u8;
 type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
@@ -120,13 +120,13 @@ impl Graph {
         ok
     }
     fn owns(&self, x: H) -> bool {
-        graph::owned(PID.load(Acquire), self.owner, self.exec, x as u64)
+        graph::owned(graph_pid(), self.owner, self.exec, x as u64)
     }
 }
 #[no_mangle]
 pub unsafe extern "C" fn rupti_graph_release(s: &mut Graph) -> i32 {
     let _e = SavedErrno::new();
-    if s.owner != PID.load(Acquire) || s.exec != 0 || !s.restore() {
+    if s.owner != graph_pid() || s.exec != 0 || !s.restore() {
         return -1;
     }
     let mut rc = 0;
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn rupti_cuGraphInstantiate(
     log: H,
     len: usize,
 ) -> i32 {
-    let pid = PID.load(Acquire);
+    let pid = graph_pid();
     if pid == 0 || s.owner != 0 || budget == 0 || out.is_null() {
         return f(out, g, err, log, len);
     }
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn rupti_graph_launch(
         s.pending_time = (s.cb.now)();
         armed = s.epoch != 0 || (s.cb.record)(s.reference, stream as u64) == 0;
     }
-    let rc = rupti_cuGraphLaunch(f, x, stream);
+    let rc = forward_graph(f, x, stream);
     let _e = SavedErrno::new();
     if tracked && rc == 0 {
         s.id = id;
