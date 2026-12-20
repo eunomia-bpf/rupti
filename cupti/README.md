@@ -34,9 +34,14 @@ path. Check the symbol bindings when diagnosing a deployment.
 
 The intercepted entry points and callback numbers are listed in
 [src/apis](src/apis). A second number selects a per-thread stream variant.
-A failed lookup is retried after a later load, including local loads under the
-runtime or driver SONAME. Statically linked calls, direct calls inside a DSO,
-and pointers obtained directly from a driver handle can bypass interposition.
+The wrappers for `cuGetProcAddress` and `cudaGetDriverEntryPoint` and their
+versioned forms match returned addresses against driver exports. Launches
+can also use a private dispatch address per stream variant. Ambiguous
+signatures pass through unchanged. Lookups and capture transitions remain
+active before profiling starts. Static calls, direct calls inside a DSO and
+`dlsym` on a driver handle can bypass interposition. Route capture begin and
+end through the wrappers so the profiler can avoid inserting timing events
+during capture.
 
 ## Attach a GOT import
 
@@ -62,18 +67,26 @@ need their own calling convention and argument forwarding.
   timeline anchors a CUDA event to a host midpoint and converts elapsed
   intervals into callback ticks. Queueing at the anchor can shift absolute
   times. Kernel resource attributes that require hardware queries remain zero.
-* The pool supports 16 concurrent timelines with 64 event pairs each.
+* Each of 16 timelines has a 1,024-slot FIFO. One slot protects the oldest
+  shared boundary. Consecutive kernels on the same context and stream share
+  an end/start event. Their durations can include idle time or unobserved
+  work between submissions. Stream changes, observed gaps and flushes start
+  a fresh interval. Near capacity, polling stops at the first busy head.
   Collection uses queries and never requests device synchronization. Flush
   returns completed records. Pending work can appear on a later flush, even
   after a forced flush. Synchronize the workload before the final flush for
   a complete trace. Finalization releases pool events and discards unfinished
   samples. Buffer allocation and completion execute on the calling thread.
-* Graphs instantiated while kernel collection is enabled can be instrumented
-  with event nodes. The registry handles 32 executables, each with up to
-  32 source nodes, 128 edges and one pending replay. The source graph is
-  restored after instantiation. Serialize graph manipulation and destruction.
-  Destroy executables through the intercepted API to release their events.
-  Earlier graphs, unsupported graphs and contended calls can lack node timing.
+* The registry tracks 32 graph executables. During kernel collection, graphs
+  with up to 32 nodes and 128 edges can use per-node events with one pending
+  replay. Instantiation restores the source graph. Serialize graph operations
+  and destroy executables through the intercepted API to release their events.
+* Larger graphs and graphs that decline instrumentation get one timed kernel
+  record per replay. The label includes source and kernel counts when available.
+  Executables created before collection can use the launch API name. These
+  records have a graph ID, node ID zero and placeholder 1×1×1 grid and block
+  dimensions. Ignore derived occupancy for whole replays. Enumeration happens
+  at instantiation, so replay timing costs two event records at any graph size.
 * The per-thread buffer attribute selects the initial buffer by thread.
   Eight shared buffers are available. Device buffer sizing hints have no
   effect. The drop count is process-wide and clears on read. Configuration
@@ -94,7 +107,8 @@ million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.
 With CUDA 13.0 headers installed, compare the layouts independently. A
 PyTorch 2.13 CUDA 13.0 installation also supports an optional simulation that
 uses the real profiler to export a trace. It checks launch correlation,
-dimensions, external annotations, and kernel, copy and fill durations. The
+dimensions, external annotations, kernel, copy and fill durations, and a
+150-node replay linked to its CPU operation by external ID. The
 simulated device supplies fixed event intervals. This test measures host
 integration only.
 
