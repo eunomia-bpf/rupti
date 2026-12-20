@@ -5,4 +5,8 @@ pub mod event;
 #[cfg(kani)]
 mod proofs;
 pub mod ring;
+pub mod rm_proto;
 pub mod stats;
+
+#[cfg(not(charon))]
+mod atomic;

@@ -10,6 +10,7 @@ use rupti_core::{
     stats::{Slow, Stats},
 };
 mod rm;
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     extern "C" {
@@ -73,10 +74,12 @@ pub extern "C" fn rupti_ring_bytes() -> usize {
 }
 /// Cold only. Caller owns aligned mapping for process lifetime; initialize once
 /// before sharing. Rust atomic layout requires the same library build in readers.
+/// # Safety
+/// The mapping must be writable, live and correctly initialized as described above.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i32) -> i32 {
     if p.is_null()
-        || (p as usize) % core::mem::align_of::<Ring<1024>>() != 0
+        || !(p as usize).is_multiple_of(core::mem::align_of::<Ring<1024>>())
         || len < rupti_ring_bytes()
     {
         return -1;
@@ -120,6 +123,8 @@ extern "C" {
 }
 /// Cold setup only, before concurrent hooks. Callbacks must remain valid and
 /// be nonblocking, allocation-free and errno-preserving on record/query/now.
+/// # Safety
+/// A non-null callback table must be readable and contain valid functions.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_init(pid: u64, cb: *const Callbacks, every: u64) -> i32 {
     if PID.load(Relaxed) != 0 {
@@ -144,6 +149,8 @@ pub unsafe extern "C" fn rupti_init(pid: u64, cb: *const Callbacks, every: u64) 
     0
 }
 /// Child-at-fork callback: inherited CUDA handles are invalidated, never destroyed.
+/// # Safety
+/// Call only in the child before tracing resumes.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_after_fork(pid: u64) {
     PID.store(pid, Release);
@@ -151,10 +158,16 @@ pub unsafe extern "C" fn rupti_after_fork(pid: u64) {
 }
 /// Cold child reinitialization after inherited callbacks have returned. No
 /// inherited CUDA event handle is destroyed or used in the child.
+/// # Safety
+/// Requires exclusive access and the same callback contract as rupti_init.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_child_init(pid: u64, cb: *const Callbacks, every: u64) -> i32 {
     unsafe {
-        DATA.0.get().write(Data::new());
+        let mut fresh = Data::new();
+        for (dst, src) in fresh.pool.slots.iter_mut().zip(&(*DATA.0.get()).pool.slots) {
+            dst.generation = src.generation;
+        }
+        DATA.0.get().write(fresh);
         (*LOCAL.0.get()).reset();
     }
     RING.store(core::ptr::null_mut(), Release);
@@ -232,7 +245,7 @@ pub extern "C" fn rupti_release_events() -> i32 {
                     }
                 }
                 if s.start == 0 && s.end == 0 {
-                    *s = rupti_core::event::Event::EMPTY;
+                    s.reset();
                 } else {
                     s.state = State::Retired;
                 }
@@ -317,7 +330,7 @@ pub extern "C" fn rupti_end(ticket: u64) {
     if access(|d| {
         if let Some(cb) = d.cb {
             if let Some(s) = d.pool.slots.get(i) {
-                if s.state == State::Recording && s.generation == ticket >> 8 {
+                if s.accepts(ticket >> 8) {
                     let ok = (cb.record)(s.end, s.stream) == 0;
                     d.pool.recorded(i, ok);
                     if !ok {
@@ -359,6 +372,8 @@ pub extern "C" fn rupti_observe(r: Record) -> i32 {
     });
     pushed as i32
 }
+/// # Safety
+/// A non-null output must be aligned, writable and exclusively owned.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_ring_pop(out: *mut Record) -> i32 {
     if out.is_null() {
@@ -376,6 +391,8 @@ pub unsafe extern "C" fn rupti_ring_pop(out: *mut Record) -> i32 {
         0
     }
 }
+/// # Safety
+/// A non-null output must be aligned, writable and exclusively owned.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_snapshot_stats(out: *mut Snapshot) -> i32 {
     if out.is_null() {
@@ -400,6 +417,8 @@ pub unsafe extern "C" fn rupti_snapshot_stats(out: *mut Snapshot) -> i32 {
 pub extern "C" fn rupti_calibrate(g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
     access(|d| d.clock.calibrate(g0, c0, g1, c1) as i32).unwrap_or(0)
 }
+/// # Safety
+/// A non-null output must be aligned, writable and exclusively owned.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
     if out.is_null() {
