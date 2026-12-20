@@ -17,6 +17,7 @@
 319:320 cudaStreamEndCapture | H stream,H *out ||| !capture_change(rc,false);
 443 cudaGraphInstantiate | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
 418 cudaGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
+436:437 cudaGraphInstantiateWithParams | H *out,H g,H params || with_params(&call,real,out,g,params)
 311:312 cudaGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
 313 cudaGraphExecDestroy | H exec || destroy_exec(real,exec)
 307:442 cuLaunchKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args,H *extra | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
@@ -61,6 +62,7 @@
 513 cuGraphInstantiate | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
 578 cuGraphInstantiate_v2 | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
 643 cuGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
+656:657 cuGraphInstantiateWithParams | H *out,H g,H params || with_params(&call,real,out,g,params)
 514:515 cuGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
 516 cuGraphExecDestroy | H exec || destroy_exec(real,exec)
 31 cuMemAllocPitch | U *out,U *pitch,U width,U height,U size

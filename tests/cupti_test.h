@@ -66,6 +66,13 @@ int cuLaunchKernel(Handle, U, U, U, U, U, U, U, Handle, Handle *, Handle *);
 int cuStreamBeginCapture_v2(Handle, U);
 int cuStreamEndCapture(Handle, Handle *);
 int cuGraphInstantiate(Handle *, Handle, Handle *, char *, size_t);
+int cuGraphInstantiateWithFlags(Handle *, Handle, Q);
+int cuGraphInstantiateWithParams(Handle *, Handle, Handle);
+int cudaGraphInstantiate(Handle *, Handle, Q);
+int cudaGraphInstantiateWithFlags(Handle *, Handle, Q);
+int cudaGraphInstantiateWithParams(Handle *, Handle, Handle);
+int cudaGraphLaunch(Handle, Handle);
+int cudaGraphExecDestroy(Handle);
 int cuGraphLaunch(Handle, Handle);
 int cuGraphExecDestroy(Handle);
 #define GRID ((Dim){7, 2, 3})

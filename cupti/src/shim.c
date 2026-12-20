@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -632,7 +634,7 @@ static Op sync_op(U type, H stream, H event) {
 typedef struct {
   Site *site;
   Callback callback;
-  H data;
+  H data, ctx;
   Info info;
   Q correlation, mask;
   Api api;
@@ -702,7 +704,7 @@ static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   if (!(mask & BIT(w->kind)))
     w->kind = 0;
   c->callback = mask & CALLBACK ? subscriber : NULL;
-  H ctx = w->kind || c->callback ? current() : NULL;
+  H ctx = c->ctx = w->kind || c->callback ? current() : NULL;
   w->context = ctx ? uid(ctx) : 1;
   if (w->kind)
     w->device = device_for(ctx);
