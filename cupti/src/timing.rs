@@ -33,6 +33,9 @@ struct Timeline {
     chain: bool,
 }
 fn interval(a: u64, b: u64) -> Option<u64> {
+    if a == 0 || b == 0 {
+        return None;
+    }
     let mut ms = 0.;
     if unsafe { elapsed(&mut ms, a, b) } == 0 && ms.is_finite() && ms >= 0. {
         Some((ms as f64 * 1e6) as u64)
@@ -76,9 +79,8 @@ impl Timeline {
                         lost();
                         drop_event(slot.end);
                         slot.end = 0;
-                    } else if let Some((offset, length)) = (start != 0)
-                        .then(|| interval(self.anchor, start).zip(interval(start, slot.end)))
-                        .flatten()
+                    } else if let Some((offset, length)) =
+                        interval(self.anchor, start).zip(interval(start, slot.end))
                     {
                         let time = self.epoch.saturating_add(offset);
                         emit_work(w, time, time.saturating_add(length), 0);
