@@ -17,6 +17,8 @@ aarch64)
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${prefix}gcc
   out=target/$triple/release
   cargo build --release -p rupti-ffi --target "$triple"
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
+    cargo test --release -p rupti-ffi --test pm --target "$triple"
   run() { qemu-aarch64 -L /usr/aarch64-linux-gnu "$@"; }
   ;;
 *) exit 2 ;;
