@@ -3,7 +3,6 @@ use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, Ordering::*},
 };
-use rupti_core::event::{Pool, State};
 
 extern "C" {
     fn make_event(out: &mut u64) -> i32;
@@ -14,14 +13,24 @@ extern "C" {
     fn timestamp() -> u64;
     fn lost();
 }
-const N: usize = 64;
+const N: usize = 1024;
+const MASK: usize = N - 1;
+struct Slot {
+    start: u64,
+    end: u64,
+    chained: bool,
+    work: Option<Work>,
+}
 struct Timeline {
     context: usize,
     anchor: u64,
     epoch: u64,
-    events: Pool<N>,
-    pending: [Option<Work>; N],
-    current: Option<usize>,
+    slots: [Slot; N],
+    head: usize,
+    tail: usize,
+    len: usize,
+    stream: u64,
+    chain: bool,
 }
 fn interval(a: u64, b: u64) -> Option<u64> {
     let mut ms = 0.;
@@ -33,30 +42,58 @@ fn interval(a: u64, b: u64) -> Option<u64> {
 }
 impl Timeline {
     const fn new() -> Self {
-        Self { context: 0, anchor: 0, epoch: 0, events: Pool::new(), pending: [None; N], current: None }
+        Self {
+            context: 0,
+            anchor: 0,
+            epoch: 0,
+            slots: [const { Slot { start: 0, end: 0, chained: false, work: None } }; N],
+            head: 0,
+            tail: 0,
+            len: 0,
+            stream: 0,
+            chain: false,
+        }
     }
-    fn poll(&mut self, force: bool) {
-        for (slot, data) in self.events.slots.iter_mut().zip(&mut self.pending) {
-            if slot.state != State::Pending {
-                continue;
-            }
-            let q = unsafe { ready_event(slot.end) };
-            if q == 600 && !force {
-                continue;
-            }
-            let ready = slot.harvest(q == 0, q != 0);
-            if let Some(w) = data.take() {
-                if ready {
-                    if let (Some(offset), Some(length)) =
-                        (interval(self.anchor, slot.start), interval(slot.start, slot.end))
-                    {
-                        let start = self.epoch.saturating_add(offset);
-                        emit_work(&w, start, start.saturating_add(length), 0);
-                        continue;
+    // Pressure polling stops on the first busy head. An explicit flush also
+    // visits later streams, leaving completed holes until the head advances.
+    unsafe fn poll(&mut self, flush: bool, release: bool) {
+        if flush {
+            self.chain = false;
+        }
+        let mut i = self.head;
+        for _ in 0..self.len {
+            let prev = self.slots[i.wrapping_sub(1) & MASK].end;
+            let slot = &mut self.slots[i & MASK];
+            if let Some(w) = &slot.work {
+                let q = ready_event(slot.end);
+                if q == 600 && !release {
+                    if !flush {
+                        break;
                     }
+                } else {
+                    let start = if slot.chained { prev } else { slot.start };
+                    if q != 0 {
+                        lost();
+                        drop_event(slot.end);
+                        slot.end = 0;
+                    } else if let Some((offset, length)) = (start != 0)
+                        .then(|| interval(self.anchor, start).zip(interval(start, slot.end)))
+                        .flatten()
+                    {
+                        let time = self.epoch.saturating_add(offset);
+                        emit_work(w, time, time.saturating_add(length), 0);
+                    } else {
+                        lost();
+                    }
+                    slot.work = None;
                 }
-                unsafe { lost() }
             }
+            let next = (i + 1) & MASK;
+            if i == self.head && slot.work.is_none() {
+                self.head = next;
+                self.len -= 1;
+            }
+            i = next;
         }
     }
     unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
@@ -74,47 +111,69 @@ impl Timeline {
             self.anchor = event;
             self.context = context;
         }
-        if self.events.slots[0].state != State::Free {
-            self.poll(false);
+        if self.len >= N - 4 {
+            self.poll(false, false);
         }
-        if let Some(s) = self.events.slots.iter_mut().find(|s| s.state == State::Free) {
-            if s.start == 0 && make_event(&mut s.start) != 0 {
-                return false;
-            }
-            if s.end == 0 && make_event(&mut s.end) != 0 {
-                return false;
-            }
-        }
-        let Some(i) = self.events.reserve(stream, 1, true) else { return false };
-        if i >= N {
+        let chain = core::mem::take(&mut self.chain);
+        // Leave one slot behind head untouched. Its end may still be the
+        // head's start, even when the producer has wrapped around.
+        if self.len >= N - 1 {
             return false;
         }
-        if put_event(self.events.slots[i].start, stream) != 0 {
-            self.events.recorded(i, false);
+        let prev = &self.slots[self.tail.wrapping_sub(1) & MASK];
+        let chained = chain
+            && self.len != 0
+            && self.stream == stream
+            && matches!(w.kind, 3 | 10)
+            && w.graph == 0
+            && prev.work.as_ref().is_some_and(|last| {
+                last.kind == w.kind
+                    && last.graph == 0
+                    && last.id.wrapping_add(1) == w.id
+                    && last.stream == w.stream
+            });
+        let slot = &mut self.slots[self.tail & MASK];
+        if slot.end == 0 && make_event(&mut slot.end) != 0 {
             return false;
         }
-        self.pending[i] = Some(w);
-        self.current = Some(i);
+        if !chained {
+            if slot.start == 0 && make_event(&mut slot.start) != 0 {
+                return false;
+            }
+            if put_event(slot.start, stream) != 0 {
+                drop_event(slot.start);
+                slot.start = 0;
+                return false;
+            }
+        }
+        self.stream = stream;
+        slot.chained = chained;
+        slot.work = Some(w);
         true
     }
     unsafe fn finish(&mut self, success: bool) {
-        if let Some(i) = self.current.take().filter(|&i| i < N) {
-            let slot = self.events.slots[i];
-            let ok = put_event(slot.end, slot.stream) == 0;
-            self.events.recorded(i, ok);
-            if !success || !ok {
-                self.pending[i] = None;
-            }
-            if success && !ok {
-                lost();
-            }
+        let slot = &mut self.slots[self.tail & MASK];
+        if !success {
+            slot.work = None;
+            return;
         }
+        if put_event(slot.end, self.stream) != 0 {
+            slot.work = None;
+            drop_event(slot.end);
+            slot.end = 0;
+            lost();
+            return;
+        }
+        self.chain = true;
+        self.tail = (self.tail + 1) & MASK;
+        self.len += 1;
     }
     unsafe fn release(&mut self) {
-        if self.anchor != 0 {
-            drop_event(self.anchor);
+        if self.anchor == 0 {
+            return;
         }
-        for slot in &self.events.slots {
+        drop_event(self.anchor);
+        for slot in &self.slots {
             if slot.start != 0 {
                 drop_event(slot.start);
             }
@@ -161,7 +220,7 @@ unsafe extern "C" fn gpu_flush(release: bool) {
     for lane in &LANES {
         if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_ok() {
             let t = &mut *lane.1.get();
-            t.poll(release);
+            t.poll(true, release);
             if release {
                 t.release();
             }

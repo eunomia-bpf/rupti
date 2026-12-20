@@ -109,6 +109,9 @@ fn generate(out: &std::path::Path) {
         let direct = format!("real({args})");
         let invoke = cols.next().filter(|s| !s.is_empty()).unwrap_or(&direct);
         let post = cols.next().unwrap_or("");
+        // Capture state and cached entry points can predate collection.
+        let always = post.starts_with('!');
+        let post = post.trim_start_matches('!');
         wrappers.push_str(&format!(
             r#"
 typedef int (*Fn{index})({signature});
@@ -117,12 +120,12 @@ static __attribute__((noinline)) int active{index}(Fn{index} real,Q mask{extra})
     inside=true;
     {packet}
     Call call={{0}};
-    enter(&call,&sites[{index}],mask,{op},{params});
+    if(mask)enter(&call,&sites[{index}],mask,{op},{params});
     errno=saved;
     int rc={invoke};
     saved=errno;
     {post}
-    leave(&call,rc);
+    if(mask)leave(&call,rc);
     inside=false;
     errno=saved;
     return rc;
@@ -134,7 +137,7 @@ int {name}({signature}) {{
     real=NEXT({name},{lib});
     if(!real)return 3;
     Q mask=site->mask;
-    if(!mask){{
+    if(!{always} && !mask){{
         site->bypass=real;
         if(site->mask)site->bypass=NULL;
         return {direct};

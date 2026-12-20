@@ -128,6 +128,10 @@ static int with_flags(Call *call, int (*real)(H *, H, Q), H *out, H g,
   flags_arg = flags;
   return instantiate(call, via_flags, out, g, NULL, NULL, 0);
 }
+static Op graph_op(H exec, H stream) {
+  U id = uid(exec);
+  return (Op){.w = {.kind = 10, .graph = id ? id : 1}, .stream = stream};
+}
 static int replay(Call *call, int (*real)(H, H), H exec, H stream) {
   if (!live_graphs || atomic_exchange(&graph_busy, true))
     return real(exec, stream);
