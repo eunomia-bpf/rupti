@@ -59,6 +59,8 @@ static FORK_REGISTERED: AtomicBool = AtomicBool::new(false);
 static PID: AtomicU64 = AtomicU64::new(0);
 static LOST: AtomicU64 = AtomicU64::new(0);
 static DROPPED_EVENTS: AtomicU64 = AtomicU64::new(0);
+// A child may inherit a partially updated Data. Only read atomic ticket floors.
+static ISSUED: [AtomicU64; EVENTS] = [const { AtomicU64::new(0) }; EVENTS];
 static ABANDON: [AtomicU64; EVENTS] = [const { AtomicU64::new(0) }; EVENTS];
 struct LocalRing(UnsafeCell<Ring<1024>>);
 unsafe impl Sync for LocalRing {}
@@ -93,6 +95,17 @@ pub unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i
     RING.store(r, Release);
     0
 }
+struct SavedErrno(i32);
+impl SavedErrno {
+    fn new() -> Self {
+        Self(unsafe { *__errno_location() })
+    }
+}
+impl Drop for SavedErrno {
+    fn drop(&mut self) {
+        unsafe { *__errno_location() = self.0 }
+    }
+}
 fn access<T>(f: impl FnOnce(&mut Data) -> T) -> Option<T> {
     if QUIET.load(Relaxed)
         || BUSY
@@ -102,6 +115,7 @@ fn access<T>(f: impl FnOnce(&mut Data) -> T) -> Option<T> {
         LOST.fetch_add(1, Relaxed);
         return None;
     }
+    let _saved = SavedErrno::new();
     let result = f(unsafe { &mut *DATA.0.get() });
     BUSY.store(false, Release);
     Some(result)
@@ -118,6 +132,8 @@ pub struct Snapshot {
     top: [Slow; 8],
 }
 extern "C" {
+    fn __errno_location() -> *mut i32;
+    fn rupti_clear_stamp();
     fn rupti_register_fork() -> i32;
     fn rupti_set_stamp(f: extern "C" fn() -> u64);
 }
@@ -127,7 +143,8 @@ extern "C" {
 /// A non-null callback table must be readable and contain valid functions.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_init(pid: u64, cb: *const Callbacks, every: u64) -> i32 {
-    if PID.load(Relaxed) != 0 {
+    let _saved = SavedErrno::new();
+    if pid == 0 || PID.load(Relaxed) != 0 {
         return -1;
     }
     if !cb.is_null() {
@@ -153,6 +170,7 @@ pub unsafe extern "C" fn rupti_init(pid: u64, cb: *const Callbacks, every: u64) 
 /// Call only in the child before tracing resumes.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_after_fork(pid: u64) {
+    unsafe { rupti_clear_stamp() };
     PID.store(pid, Release);
     QUIET.store(true, Release);
 }
@@ -162,10 +180,14 @@ pub unsafe extern "C" fn rupti_after_fork(pid: u64) {
 /// Requires exclusive access and the same callback contract as rupti_init.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_child_init(pid: u64, cb: *const Callbacks, every: u64) -> i32 {
+    if !QUIET.load(Acquire) || pid == 0 {
+        return -1;
+    }
     unsafe {
+        rupti_clear_stamp();
         let mut fresh = Data::new();
-        for (dst, src) in fresh.pool.slots.iter_mut().zip(&(*DATA.0.get()).pool.slots) {
-            dst.generation = src.generation;
+        for (dst, src) in fresh.pool.slots.iter_mut().zip(&ISSUED) {
+            dst.generation = src.load(Acquire);
         }
         DATA.0.get().write(fresh);
         (*LOCAL.0.get()).reset();
@@ -175,6 +197,7 @@ pub unsafe extern "C" fn rupti_child_init(pid: u64, cb: *const Callbacks, every:
     for a in &ABANDON {
         a.store(0, Relaxed);
     }
+    LOST.store(0, Relaxed);
     DROPPED_EVENTS.store(0, Relaxed);
     BUSY.store(false, Release);
     QUIET.store(false, Release);
@@ -257,7 +280,10 @@ pub extern "C" fn rupti_release_events() -> i32 {
 }
 fn harvest(d: &mut Data) {
     for (i, s) in d.pool.slots.iter_mut().enumerate() {
-        if ABANDON.get(i).map_or(0, |a| a.swap(0, AcqRel)) == s.generation && s.generation != 0 {
+        if ABANDON.get(i).map_or(0, |a| a.swap(0, AcqRel)) == s.generation
+            && s.generation != 0
+            && s.state == State::Recording
+        {
             s.state = State::Retired;
             d.pool.dropped = d.pool.dropped.saturating_add(1);
             DROPPED_EVENTS.fetch_add(1, Relaxed);
@@ -309,6 +335,9 @@ pub extern "C" fn rupti_begin_launch(stream: u64, object: u64, time: u64) -> u64
                     s.object = object;
                     s.time = time;
                     if (cb.record)(s.start, stream) == 0 {
+                        if let Some(g) = ISSUED.get(i) {
+                            g.store(s.generation, Release);
+                        }
                         return (s.generation << 8) | (i as u64 + 1);
                     }
                 }

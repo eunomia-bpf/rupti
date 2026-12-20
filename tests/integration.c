@@ -144,16 +144,31 @@ int main(void) {
   waitpid(reader, &rs, 0);
   assert(WIFEXITED(rs) && WEXITSTATUS(rs) == 0);
   assert(rupti_ring_pop(&r) == 0);
+  assert(!rupti_release_events());
+  assert(rupti_prepare_events() == 16);
+  uint64_t stale = rupti_begin(123);
+  assert(stale);
   pid_t pid = fork();
   assert(pid >= 0);
   if (pid == 0) {
     assert(rupti_snapshot_stats(&st) == -1);
-    assert(!rupti_child_init(getpid(), 0, 0));
+    assert(!rupti_child_init(getpid(), &cb, 1));
+    assert(rupti_prepare_events() == 16);
+    uint64_t fresh = rupti_begin(123);
+    assert(fresh && fresh != stale);
+    unsigned before = mock_count(3);
+    rupti_end(stale);
+    assert(mock_count(3) == before);
+    rupti_end(fresh);
+    assert(mock_count(3) == before + 1);
+    rupti_end(fresh);
+    assert(mock_count(3) == before + 1);
     assert(!rupti_snapshot_stats(&st));
     assert(st.live == 0 && st.pid == (uint64_t)getpid());
     assert(!launch());
     _exit(0);
   }
+  rupti_end(stale);
   int status;
   waitpid(pid, &status, 0);
   assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);

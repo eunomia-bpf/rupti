@@ -5,6 +5,20 @@ fn main() {
     let lib = out.join("libhooks.a");
     let arm = env::var("TARGET").unwrap() == "aarch64-unknown-linux-gnu"
         && env::var("HOST").unwrap() != env::var("TARGET").unwrap();
+    {
+        let rustc = env::var("RUSTC").unwrap();
+        let root = Command::new(rustc)
+            .args(["--print", "sysroot"])
+            .output()
+            .unwrap();
+        let root = String::from_utf8(root.stdout).unwrap();
+        println!(
+            "cargo:rustc-link-arg=-B{}/lib/rustlib/{}/bin/gcc-ld",
+            root.trim(),
+            env::var("HOST").unwrap()
+        );
+        println!("cargo:rustc-link-arg=-fuse-ld=lld");
+    }
     assert!(
         Command::new(if arm { "aarch64-linux-gnu-gcc" } else { "cc" })
             .args([
@@ -38,7 +52,7 @@ fn main() {
         "cargo:rustc-link-arg=-Wl,--version-script={}/exports.map",
         env::var("CARGO_MANIFEST_DIR").unwrap()
     );
-    println!("cargo:rustc-link-arg=-Wl,-z,defs");
+    println!("cargo:rustc-link-arg=-Wl,-z,defs,-z,now,-z,relro");
     println!("cargo:rerun-if-changed=exports.map");
     println!("cargo:rerun-if-changed=src/hooks.c");
     println!("cargo:rerun-if-changed=../include/rupti.h");
