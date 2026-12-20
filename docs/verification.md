@@ -47,6 +47,24 @@ part of the trusted base.
 | [Stats](../verification/RuptiCore/Proofs/Stats.lean) | Search termination, duplicate allocation rejection, uniqueness after insertion, live/high invariant, checked debit, unknown and repeated free rejection, and bucket below 65. Repeated free assumes a unique entry before removal. |
 | [RM](../verification/RuptiCore/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
 
+The DMA proofs use arbitrary machine words and slice lengths, with natural
+numbers for accounting. The following results apply directly to the extracted
+definitions.
+
+| Source | Checked properties |
+| --- | --- |
+| [DMA](../verification/RuptiCore/Proofs/Dma.lean) | FECS empty and invalid cursor rejection, exact occupancy decrement, type filtering, interval bounds and reset. PMA split lengths, wrap and overflow safety. Graph bracket and bridge bounds, ownership and fork rejection. Report joins and cursor bounds. |
+| [Protocols](../verification/RuptiCore/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
+| [PC](../verification/RuptiCore/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
+
+The drop theorem assumes one coherent snapshot. The graph proof covers the
+ranked local edges and pair ownership transitions. It assumes the callbacks
+materialize those edges and honor event ownership. The mock diamond checks
+that translation and cleanup, including a failed instantiate and a retried
+destroy. Theorems do not certify the CUDA implementation, MMIO effects,
+hardware delivery, chip compatibility, absolute clock accuracy or the
+accuracy of approximate heavy hitters.
+
 The ring history counts attempted pushes and drops in natural numbers.
 Attempts equal pops plus occupancy plus drops. Production drop telemetry wraps
 at 64 bits. Physical indices wrap each lap. Cursor exhaustion rejects operations
@@ -58,9 +76,11 @@ event operations may retire owned handles until cold teardown.
 
 ## Bounded and executable checks
 
-[Seven Kani harnesses](../core/src/proofs.rs) run with Kani 0.68.0 and
+[Fifteen core harnesses](../core/src/proofs.rs) run with Kani 0.68.0 and
 nightly-2026-08-21. They include a two-slot atomic queue, cursor exhaustion,
-clock boundaries, recycling, allocation and histogram accounting, and RM reads.
+clock boundaries, recycling, allocation and histogram accounting, RM reads, DMA parsing, register checks, graph planning and both
+sample formats. [Two boundary harnesses](../tests/boundary.rs) run the
+report reader and RM failure paths with a substituted syscall.
 Run with the standalone release directory in `KANI_HOME`.
 
 ```sh
@@ -68,6 +88,7 @@ export PATH="$KANI_HOME/bin:$PATH"
 export RUSTUP_TOOLCHAIN=nightly-2026-08-21
 export LD_LIBRARY_PATH="$(rustc --print sysroot)/lib"
 kani-driver core/src/lib.rs -Z unstable-options --harness-timeout 100s
+kani-driver tests/boundary.rs -Z unstable-options --harness-timeout 100s
 ```
 
 The queue harness exercises bounded sequential operations. Separate threaded
