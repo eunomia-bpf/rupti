@@ -1,49 +1,31 @@
-//! Linux x86-64 cold-path RM control. Caller supplies live RM client/subdevice
-//! handles on a borrowed compatible fd. No resource reservation commands exist.
 use core::arch::asm;
-#[repr(C)]
-struct Control {
-    client: u32,
-    object: u32,
-    cmd: u32,
-    flags: u32,
-    params: u64,
-    size: u32,
-    status: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Sample {
-    pub cpu: u64,
-    pub gpu: u64,
-}
-#[repr(C)]
-pub struct Correlation {
-    pub clock: u8,
-    pub count: u8,
-    pad: [u8; 6],
-    pub samples: [Sample; 16],
-}
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-compile_error!("raw RM syscalls currently support Linux x86-64 only");
+use rupti_core::rm_proto::{Correlation, Read, Sample, RM_CONTROL};
+
+#[cfg(target_arch = "x86_64")]
+const CALLS: (usize, usize, usize, usize) = (16, 257, 72, 3);
+#[cfg(target_arch = "aarch64")]
+const CALLS: (usize, usize, usize, usize) = (29, 56, 25, 57);
+
 unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
     let r: isize;
     unsafe {
+        #[cfg(target_arch = "x86_64")]
         asm!("syscall",inlateout("rax") n as isize=>r,in("rdi") a,in("rsi") b,in("rdx") c,lateout("rcx") _,lateout("r11") _,options(nostack));
+        #[cfg(target_arch = "aarch64")]
+        asm!("svc 0",in("x8") n,inlateout("x0") a as isize=>r,in("x1") b,in("x2") c,options(nostack));
     }
     r
 }
-unsafe fn control(fd: i32, client: u32, object: u32, cmd: u32, p: *mut u8, size: u32) -> i32 {
-    let mut c = Control {
+fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
+    let Some(mut c) = read.frame(
         client,
         object,
-        cmd,
-        flags: 0,
-        params: p as u64,
-        size,
-        status: u32::MAX,
+        p as *mut T as u64,
+        core::mem::size_of::<T>(),
+    ) else {
+        return -22;
     };
-    let r = unsafe { syscall(16, fd as usize, 0xc020462a, &mut c as *mut _ as usize) };
+    let r = unsafe { syscall(CALLS.0, fd as usize, RM_CONTROL, &mut c as *mut _ as usize) };
     if r < 0 {
         r as i32
     } else {
@@ -54,19 +36,19 @@ unsafe fn control(fd: i32, client: u32, object: u32, cmd: u32, p: *mut u8, size:
 #[no_mangle]
 pub extern "C" fn rupti_rm_probe() -> i32 {
     let p = b"/dev/nvidiactl\0";
-    let fd = unsafe { syscall(2, p.as_ptr() as usize, 0x80002, 0) };
+    let fd = unsafe { syscall(CALLS.1, (-100isize) as usize, p.as_ptr() as usize, 0x80002) };
     if fd < 0 {
         return fd as i32;
     }
     let high = if fd < 3 {
-        unsafe { syscall(72, fd as usize, 1030, 3) }
+        unsafe { syscall(CALLS.2, fd as usize, 1030, 3) }
     } else {
         fd
     };
     unsafe {
-        syscall(3, fd as usize, 0, 0);
+        syscall(CALLS.3, fd as usize, 0, 0);
         if high >= 3 && high != fd {
-            syscall(3, high as usize, 0, 0);
+            syscall(CALLS.3, high as usize, 0, 0);
         }
     };
     if high < 0 {
@@ -87,22 +69,11 @@ pub unsafe extern "C" fn rupti_rm_correlation(
     }
     // PLATFORM_API is not assumed to equal CLOCK_MONOTONIC_RAW. Caller must
     // establish that domain before feeding samples to the affine correlator.
-    let mut p = Correlation {
-        clock: 3,
-        count: 2,
-        pad: [0; 6],
-        samples: [Sample::default(); 16],
-    };
-    let rc = unsafe {
-        control(
-            fd,
-            client,
-            object,
-            0x20800406,
-            &mut p as *mut _ as *mut u8,
-            264,
-        )
-    };
+    let mut p = Correlation::request();
+    let rc = control(fd, client, object, Read::Correlation, &mut p);
+    if rc == 0 && !p.valid() {
+        return -71;
+    }
     if rc == 0 {
         unsafe {
             out.write(p);
@@ -121,16 +92,7 @@ pub unsafe extern "C" fn rupti_rm_power_source(
         return -22;
     }
     let mut p = 0u32;
-    let rc = unsafe {
-        control(
-            fd,
-            client,
-            object,
-            0x2080205a,
-            &mut p as *mut _ as *mut u8,
-            4,
-        )
-    };
+    let rc = control(fd, client, object, Read::Power, &mut p);
     if rc == 0 {
         unsafe {
             out.write(p);
@@ -154,16 +116,7 @@ pub unsafe extern "C" fn rupti_rm_sample(
     }
     let before = now();
     let mut gpu = 0u64;
-    let rc = unsafe {
-        control(
-            fd,
-            client,
-            object,
-            0x20800403,
-            &mut gpu as *mut _ as *mut u8,
-            8,
-        )
-    };
+    let rc = control(fd, client, object, Read::Time, &mut gpu);
     let after = now();
     if rc != 0 {
         return rc;
@@ -179,3 +132,23 @@ pub unsafe extern "C" fn rupti_rm_sample(
     }
     -34
 }
+use core::mem::{offset_of, size_of};
+use rupti_core::rm_proto::Control;
+const _: () = {
+    assert!(
+        size_of::<Control>() == 32
+            && offset_of!(Control, cmd) == 8
+            && offset_of!(Control, flags) == 12
+    );
+    assert!(
+        offset_of!(Control, params) == 16
+            && offset_of!(Control, size) == 24
+            && offset_of!(Control, status) == 28
+    );
+    assert!(size_of::<Sample>() == 16 && offset_of!(Sample, gpu) == 8);
+    assert!(
+        size_of::<Correlation>() == 264
+            && offset_of!(Correlation, count) == 1
+            && offset_of!(Correlation, samples) == 8
+    );
+};

@@ -66,3 +66,41 @@ fn clock_overflow_rejected() {
         assert_eq!(result, Some(u64::MAX - 1 + gpu));
     }
 }
+
+#[kani::proof]
+fn rm_reads() {
+    use crate::rm_proto::{Correlation, Read};
+    let p: u64 = kani::any();
+    let n: usize = kani::any();
+    let (read, size, cmd) = match kani::any::<u8>() {
+        0 => (Read::Time, 8, 0x20800403),
+        1 => (Read::Power, 4, 0x2080205a),
+        _ => (Read::Correlation, 264, 0x20800406),
+    };
+    let r = read.frame(1, 2, p, n);
+    assert_eq!(
+        r.is_some(),
+        n == size && p != 0 && p % (size.min(8) as u64) == 0 && p <= u64::MAX - (size as u64 - 1)
+    );
+    if let Some(c) = r {
+        assert_eq!(c.cmd, cmd);
+        assert_eq!(c.size as usize, size);
+    }
+    let mut c = Correlation::request();
+    c.count = kani::any();
+    c.clock = kani::any();
+    assert_eq!(c.valid(), c.count == 2 && c.clock == 3);
+}
+
+#[kani::proof]
+fn ring_exhaustion() {
+    let pos: u64 = kani::any();
+    assert!(crate::ring::index(pos, 1024) < 1024);
+    let (head, dropped) = crate::ring::offer(pos, pos, 1024);
+    assert_eq!(dropped, pos > u64::MAX - 1024);
+    if !dropped {
+        let (tail, seq) = crate::ring::take(head, pos, 1024);
+        assert_eq!(tail, head);
+        assert_eq!(seq, pos + 1024);
+    }
+}

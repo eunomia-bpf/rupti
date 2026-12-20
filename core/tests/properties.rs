@@ -35,13 +35,13 @@ fn millions_of_transitions() {
                 assert_eq!(model.len(), 8);
             }
         } else {
-            assert_eq!(ring.pop(), model.pop_front());
+            assert!(ring.pop() == model.pop_front());
         }
         let c = clock.convert(rng >> 1).unwrap();
         assert!(c >= last);
         last = c;
         if let Some(i) = pool.reserve(rng % 8, 1, true) {
-            assert_eq!(pool.slots[i].state, State::Recording);
+            assert!(pool.slots[i].state == State::Recording);
             assert!(pool.recorded(i, true));
             assert!(!pool.recorded(i, true));
             assert!(!pool.query(i, false, false));
@@ -90,7 +90,7 @@ fn boundary_cases() {
     assert!(p.reserve(0, 1, false).is_none());
     let i = p.reserve(0, 1, true).unwrap();
     assert!(p.recorded(i, false));
-    assert_eq!(p.slots[i].state, State::Retired);
+    assert!(p.slots[i].state == State::Retired);
     assert!(p.reserve(0, 1, true).is_none());
 }
 #[test]

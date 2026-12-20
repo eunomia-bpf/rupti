@@ -1,4 +1,3 @@
-use core::convert::TryFrom;
 /// Two increasing calibration points, in nanoseconds in the same clock domain.
 #[derive(Clone, Copy, Default)]
 pub struct Clock {
@@ -19,26 +18,33 @@ impl Clock {
         }
     }
     pub fn calibrate(&mut self, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
-        match (g1.checked_sub(g0), c1.checked_sub(c0)) {
-            (Some(dg), Some(dc)) if dg > 0 && dc > 0 => {
-                self.gpu = g0;
-                self.cpu = c0;
-                self.dg = dg;
-                self.dc = dc;
-                true
-            }
-            _ => false,
+        if g1 <= g0 || c1 <= c0 {
+            return false;
         }
+        self.gpu = g0;
+        self.cpu = c0;
+        self.dg = g1 - g0;
+        self.dc = c1 - c0;
+        true
     }
-    pub fn convert(&mut self, gpu: u64) -> Option<u64> {
-        if self.dg == 0 {
+    pub fn map(&self, t: u64) -> u128 {
+        if self.dg == 0 || t < self.gpu {
+            return 0;
+        }
+        let delta = t - self.gpu;
+        delta as u128 * self.dc as u128 / self.dg as u128 + self.cpu as u128
+    }
+    pub fn convert(&mut self, t: u64) -> Option<u64> {
+        if self.dg == 0 || t < self.gpu {
             return None;
         }
-        let delta = gpu.checked_sub(self.gpu)?;
-        let scaled = (delta as u128).checked_mul(self.dc as u128)? / self.dg as u128;
-        let value = (self.cpu as u128).checked_add(scaled)?;
-        let value = u64::try_from(value).ok()?.max(self.last);
-        self.last = value;
-        Some(value)
+        let v = self.map(t);
+        if v > u64::MAX as u128 {
+            return None;
+        }
+        if v as u64 > self.last {
+            self.last = v as u64;
+        }
+        Some(self.last)
     }
 }
