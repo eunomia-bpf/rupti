@@ -3,7 +3,7 @@ libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
 includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 
 Name: rupti
-Description: Bounded CUDA lifecycle recording for Linux
+Description: CUDA graph timing, clock correlation and GPU sampling for Linux
 Version: @PROJECT_VERSION@
 Libs: -L${libdir} -lrupti
 Libs.private: -pthread

@@ -29,6 +29,574 @@ noncomputable section
 
 namespace rupti_core
 
+/-- [rupti_core::activity::{impl core::clone::Clone for rupti_core::activity::Work}::clone]:
+    Source: 'core/src/activity.rs', lines 4:9-4:14
+    Visibility: public -/
+def activity.Work.Insts.CoreCloneClone.clone
+  (self : activity.Work) : RustM activity.Work := do
+  ok self
+
+/-- Trait implementation: [rupti_core::activity::{impl core::clone::Clone for rupti_core::activity::Work}]
+    Source: 'core/src/activity.rs', lines 4:9-4:14 -/
+@[reducible]
+impl_def activity.Work.Insts.CoreCloneClone : core.clone.Clone activity.Work
+  := {
+  clone := activity.Work.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    activity.Work.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::activity::{impl core::marker::Copy for rupti_core::activity::Work}]
+    Source: 'core/src/activity.rs', lines 4:16-4:20 -/
+@[reducible]
+def activity.Work.Insts.CoreMarkerCopy : core.marker.Copy activity.Work := {
+  cloneCloneInst := activity.Work.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::activity::size]:
+    Source: 'core/src/activity.rs', lines 23:0-54:1
+    Visibility: public -/
+def activity.size (kind : Std.U32) (profile : Std.U32) : RustM Std.Usize := do
+  match kind with
+  | 1#uscalar => if profile = 12#u32
+                 then ok 88#usize
+                 else ok 96#usize
+  | 2#uscalar => ok 88#usize
+  | 3#uscalar =>
+    if profile = 12#u32
+    then ok 208#usize
+    else if profile = 13#u32
+         then ok 216#usize
+         else ok 224#usize
+  | 10#uscalar =>
+    if profile = 12#u32
+    then ok 208#usize
+    else if profile = 13#u32
+         then ok 216#usize
+         else ok 224#usize
+  | 4#uscalar => ok 40#usize
+  | 5#uscalar => ok 40#usize
+  | 36#uscalar => ok 56#usize
+  | 38#uscalar => if profile = 12#u32
+                  then ok 40#usize
+                  else ok 56#usize
+  | 39#uscalar => ok 24#usize
+  | _ => ok 0#usize
+
+/-- [rupti_core::activity::advance]:
+    Source: 'core/src/activity.rs', lines 57:0-63:1
+    Visibility: public -/
+def activity.advance
+  (pos : Std.Usize) (len : Std.Usize) (n : Std.Usize) : RustM Std.Usize := do
+  let i ← pos % 8#usize
+  if i != 0#usize
+  then ok 0#usize
+  else
+    if n = 0#usize
+    then ok 0#usize
+    else
+      let i1 ← n % 8#usize
+      if i1 != 0#usize
+      then ok 0#usize
+      else
+        if pos > len
+        then ok 0#usize
+        else let i2 ← len - pos
+             if n > i2
+             then ok 0#usize
+             else pos + n
+
+/-- [rupti_core::activity::append]:
+    Source: 'core/src/activity.rs', lines 64:0-70:1
+    Visibility: public -/
+def activity.append
+  (pos : Std.Usize) (len : Std.Usize) (count : Std.Usize) (max : Std.Usize)
+  (n : Std.Usize) :
+  RustM Std.Usize
+  := do
+  if max != 0#usize
+  then if count >= max
+       then ok 0#usize
+       else activity.advance pos len n
+  else activity.advance pos len n
+
+/-- [rupti_core::activity::readable]:
+    Source: 'core/src/activity.rs', lines 72:0-74:1
+    Visibility: public -/
+def activity.readable (pos : Std.Usize) (len : Std.Usize) : RustM Bool := do
+  let i ← pos % 8#usize
+  if i = 0#usize
+  then if pos <= len
+       then let i1 ← len - pos
+            ok (i1 >= 4#usize)
+       else ok false
+  else ok false
+
+/-- [rupti_core::activity::cursor]:
+    Source: 'core/src/activity.rs', lines 75:0-77:1
+    Visibility: public -/
+def activity.cursor
+  (pos : Std.Usize) (len : Std.Usize) (kind : Std.U32) (profile : Std.U32) :
+  RustM Std.Usize
+  := do
+  let i ← activity.size kind profile
+  activity.advance pos len i
+
+/-- [rupti_core::activity::pair]:
+    Source: 'core/src/activity.rs', lines 78:0-80:1 -/
+def activity.pair (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
+  let i ← lift (UScalar.cast .U64 lo)
+  let i1 ← lift (UScalar.cast .U64 hi)
+  let i2 ← i1 <<< 32#i32
+  ok (i ||| i2)
+
+/-- [rupti_core::activity::external]:
+    Source: 'core/src/activity.rs', lines 81:0-83:1
+    Visibility: public -/
+def activity.external
+  (domain : Std.U32) (value : Std.U64) (id : Std.U32) :
+  RustM (Array Std.U64 3#usize)
+  := do
+  let i ← activity.pair 39#u32 domain
+  let i1 ← lift (UScalar.cast .U64 id)
+  ok (Array.make 3#usize [ i, value, i1 ])
+
+/-- [rupti_core::activity::encode]:
+    Source: 'core/src/activity.rs', lines 84:0-139:1
+    Visibility: public -/
+def activity.encode
+  (w : activity.Work) (start : Std.U64) (stop : Std.U64) (result : Std.I32) :
+  RustM (Array Std.U64 28#usize)
+  := do
+  let r ← core.array.repeat 28#usize core.U64.Insts.CoreCloneClone 0#u64
+  let «end» ← if stop < start
+                  then ok start
+                  else ok stop
+  let (_, index_mut_back) ← Array.index_mut_usize r 0#usize
+  let i ← lift (UScalar.cast .U64 w.kind)
+  match w.kind with
+  | 3#uscalar =>
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 2#usize start
+    let r3 ← Array.update r2 3#usize «end»
+    let r4 ← Array.update r3 4#usize «end»
+    let i1 ← activity.pair w.device w.context
+    let r5 ← Array.update r4 5#usize i1
+    let i2 ← Array.index_usize w.grid 0#usize
+    let i3 ← activity.pair w.stream i2
+    let r6 ← Array.update r5 6#usize i3
+    let i4 ← Array.index_usize w.grid 1#usize
+    let i5 ← Array.index_usize w.grid 2#usize
+    let i6 ← activity.pair i4 i5
+    let r7 ← Array.update r6 7#usize i6
+    let i7 ← Array.index_usize w.block 0#usize
+    let i8 ← Array.index_usize w.block 1#usize
+    let i9 ← activity.pair i7 i8
+    let r8 ← Array.update r7 8#usize i9
+    let i10 ← Array.index_usize w.block 2#usize
+    let i11 ← lift (UScalar.cast .U64 i10)
+    let r9 ← Array.update r8 9#usize i11
+    let i12 ← lift (UScalar.cast .U64 w.dynamic)
+    let r10 ← Array.update r9 10#usize i12
+    let i13 ← activity.pair 0#u32 w.id
+    let r11 ← Array.update r10 11#usize i13
+    let i14 ← lift (UScalar.cast .U64 w.id)
+    let r12 ← Array.update r11 12#usize i14
+    let i15 ← lift (UScalar.cast .U64 w.name)
+    let r13 ← Array.update r12 13#usize i15
+    let r14 ← Array.update r13 18#usize w.node
+    let i16 ← activity.pair 0#u32 w.graph
+    Array.update r14 19#usize i16
+  | 10#uscalar =>
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 2#usize start
+    let r3 ← Array.update r2 3#usize «end»
+    let r4 ← Array.update r3 4#usize «end»
+    let i1 ← activity.pair w.device w.context
+    let r5 ← Array.update r4 5#usize i1
+    let i2 ← Array.index_usize w.grid 0#usize
+    let i3 ← activity.pair w.stream i2
+    let r6 ← Array.update r5 6#usize i3
+    let i4 ← Array.index_usize w.grid 1#usize
+    let i5 ← Array.index_usize w.grid 2#usize
+    let i6 ← activity.pair i4 i5
+    let r7 ← Array.update r6 7#usize i6
+    let i7 ← Array.index_usize w.block 0#usize
+    let i8 ← Array.index_usize w.block 1#usize
+    let i9 ← activity.pair i7 i8
+    let r8 ← Array.update r7 8#usize i9
+    let i10 ← Array.index_usize w.block 2#usize
+    let i11 ← lift (UScalar.cast .U64 i10)
+    let r9 ← Array.update r8 9#usize i11
+    let i12 ← lift (UScalar.cast .U64 w.dynamic)
+    let r10 ← Array.update r9 10#usize i12
+    let i13 ← activity.pair 0#u32 w.id
+    let r11 ← Array.update r10 11#usize i13
+    let i14 ← lift (UScalar.cast .U64 w.id)
+    let r12 ← Array.update r11 12#usize i14
+    let i15 ← lift (UScalar.cast .U64 w.name)
+    let r13 ← Array.update r12 13#usize i15
+    let r14 ← Array.update r13 18#usize w.node
+    let i16 ← activity.pair 0#u32 w.graph
+    Array.update r14 19#usize i16
+  | 1#uscalar =>
+    let i1 ← activity.pair w.kind w.detail
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 0#usize i1
+    let r3 ← Array.update r2 1#usize w.bytes
+    let r4 ← Array.update r3 2#usize start
+    let r5 ← Array.update r4 3#usize «end»
+    let i2 ← activity.pair w.device w.context
+    let r6 ← Array.update r5 4#usize i2
+    let i3 ← activity.pair w.stream w.id
+    let (_, index_mut_back1) ← Array.index_mut_usize r6 5#usize
+    let r7 ←
+      if w.kind = 2#u32
+      then
+        do
+        let i4 ← 3#u64 <<< 16#i32
+        let r8 := index_mut_back1 i3
+        let i5 ← lift (1#u64 ||| i4)
+        Array.update r8 6#usize i5
+      else
+        if w.runtime != 0#u32
+        then
+          do
+          let r8 := index_mut_back1 i3
+          let i4 ← lift (UScalar.cast .U64 w.id)
+          Array.update r8 6#usize i4
+        else ok (index_mut_back1 i3)
+    let i4 ← if w.sequence = 0#u64
+               then ok 1#u64
+               else ok w.sequence
+    Array.update r7 11#usize i4
+  | 2#uscalar =>
+    let i1 ← activity.pair w.kind w.detail
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 0#usize i1
+    let r3 ← Array.update r2 1#usize w.bytes
+    let r4 ← Array.update r3 2#usize start
+    let r5 ← Array.update r4 3#usize «end»
+    let i2 ← activity.pair w.device w.context
+    let r6 ← Array.update r5 4#usize i2
+    let i3 ← activity.pair w.stream w.id
+    let (_, index_mut_back1) ← Array.index_mut_usize r6 5#usize
+    let r7 ←
+      if w.kind = 2#u32
+      then
+        do
+        let i4 ← 3#u64 <<< 16#i32
+        let r8 := index_mut_back1 i3
+        let i5 ← lift (1#u64 ||| i4)
+        Array.update r8 6#usize i5
+      else
+        if w.runtime != 0#u32
+        then
+          do
+          let r8 := index_mut_back1 i3
+          let i4 ← lift (UScalar.cast .U64 w.id)
+          Array.update r8 6#usize i4
+        else ok (index_mut_back1 i3)
+    let i4 ← if w.sequence = 0#u64
+               then ok 1#u64
+               else ok w.sequence
+    Array.update r7 11#usize i4
+  | 36#uscalar =>
+    let i1 ← activity.pair w.kind w.id
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 0#usize i1
+    let i2 ← activity.pair w.context w.stream
+    let r3 ← Array.update r2 1#usize i2
+    let i3 ← lift (UScalar.cast .U64 w.event)
+    let r4 ← Array.update r3 2#usize i3
+    let i4 ← lift (UScalar.cast .U64 w.device)
+    let r5 ← Array.update r4 3#usize i4
+    let r6 ← Array.update r5 5#usize «end»
+    Array.update r6 6#usize w.sequence
+  | 38#uscalar =>
+    let i1 ← activity.pair w.kind w.detail
+    let r1 := index_mut_back i
+    let r2 ← Array.update r1 0#usize i1
+    let r3 ← Array.update r2 1#usize start
+    let r4 ← Array.update r3 2#usize «end»
+    let i2 ← activity.pair w.id w.context
+    let r5 ← Array.update r4 3#usize i2
+    let i3 ← activity.pair w.stream w.event
+    let r6 ← Array.update r5 4#usize i3
+    let r7 ← Array.update r6 5#usize w.sequence
+    let i4 ← lift (IScalar.hcast .U32 result)
+    let i5 ← lift (UScalar.cast .U64 i4)
+    Array.update r7 6#usize i5
+  | _ => ok (index_mut_back i)
+
+/-- [rupti_core::activity::site_mask]:
+    Source: 'core/src/activity.rs', lines 143:0-155:1
+    Visibility: public -/
+def activity.site_mask
+  (kinds : Std.U64) (driver : Bool) (api : Bool) (callback : Bool)
+  (cleanup : Bool) :
+  RustM Std.U64
+  := do
+  let i ← lift (~~~ 48#u64)
+  let mask ← lift (kinds &&& i)
+  let mask1 ←
+    if api
+    then do
+         let i1 ← if driver
+                    then ok 16#u64
+                    else ok 32#u64
+         ok (mask ||| i1)
+    else ok mask
+  let mask2 ←
+    if callback
+    then do
+         let i1 ← 1#u64 <<< 63#i32
+         ok (mask1 ||| i1)
+    else ok mask1
+  if cleanup
+  then let i1 ← 1#u64 <<< 62#i32
+       ok (mask2 ||| i1)
+  else ok mask2
+
+/-- [rupti_core::activity::capture]:
+    Source: 'core/src/activity.rs', lines 156:0-165:1
+    Visibility: public -/
+def activity.capture
+  (depth : Std.U32) (status : Std.I32) (begin : Bool) : RustM Std.U32 := do
+  if begin
+  then
+    if status = 0#i32
+    then if depth < core.num.U32.MAX
+         then depth + 1#u32
+         else ok depth
+    else ok depth
+  else
+    if depth > 0#u32
+    then
+      if status = 0#i32
+      then depth - 1#u32
+      else if status = 901#i32
+           then depth - 1#u32
+           else ok depth
+    else ok depth
+
+/-- [rupti_core::activity::select]:
+    Source: 'core/src/activity.rs', lines 166:0-183:1
+    Visibility: public -/
+def activity.select
+  (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
+  (stream : Std.U32) (timestamps : Bool) :
+  RustM (Bool × activity.Work)
+  := do
+  let i ← lift (UScalar.cast_fromBool .U32 runtime)
+  let stream1 ←
+    if w.kind = 38#u32
+    then
+      if w.detail = 1#u32
+      then ok core.num.U32.MAX
+      else if w.detail = 4#u32
+           then ok core.num.U32.MAX
+           else ok stream
+    else ok stream
+  let i1 ←
+    if w.kind = 10#u32
+    then
+      do
+      let i2 ← 1#u64 <<< 10#i32
+      let i3 ← lift (mask &&& i2)
+      if i3 = 0#u64
+      then ok 3#u32
+      else ok w.kind
+    else ok w.kind
+  let (i2, mask1) ←
+    if i1 = 36#u32
+    then
+      do
+      let i3 ← lift (UScalar.cast .U64 id)
+      let i4 ← 1#u64 <<< 38#i32
+      let i5 ← lift (mask &&& i4)
+      let i6 ←
+        if i5 != 0#u64
+        then do
+             let i7 ← 1#u64 <<< 36#i32
+             ok (mask ||| i7)
+        else ok mask
+      ok (i3, i6)
+    else ok (w.sequence, mask)
+  let i3 ←
+    if i1 >= 64#u32
+    then ok 0#u32
+    else
+      do
+      let i4 ← 1#u64 <<< i1
+      let i5 ← lift (mask1 &&& i4)
+      if i5 = 0#u64
+      then ok 0#u32
+      else ok i1
+  if i3 != 0#u32
+  then
+    if w.graph = 0#u32
+    then
+      if i3 != 38#u32
+      then
+        if i3 != 36#u32
+        then
+          ok (true,
+            {
+              w
+                with
+                kind := i3, id, stream := stream1, runtime := i, sequence := i2
+            })
+        else
+          ok (timestamps,
+            {
+              w
+                with
+                kind := i3, id, stream := stream1, runtime := i, sequence := i2
+            })
+      else
+        ok (false,
+          {
+            w
+              with
+              kind := i3, id, stream := stream1, runtime := i, sequence := i2
+          })
+    else
+      ok (false,
+        {
+          w
+            with
+            kind := i3, id, stream := stream1, runtime := i, sequence := i2
+        })
+  else
+    ok (false,
+      { w with kind := i3, id, stream := stream1, runtime := i, sequence := i2
+      })
+
+/-- [rupti_core::activity::{rupti_core::activity::Cursor}::check]:
+    Source: 'core/src/activity.rs', lines 192:4-200:5
+    Visibility: public -/
+def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
+  if self.skip
+  then
+    let b ← activity.readable self.pos self.len
+    if b
+    then ok 0#i32
+    else ok 1#i32
+  else
+    if self.pos = self.len
+    then ok 12#i32
+    else
+      let b ← activity.readable self.pos self.len
+      if b
+      then ok 0#i32
+      else ok 1#i32
+
+/-- [rupti_core::activity::{rupti_core::activity::Cursor}::consume]:
+    Source: 'core/src/activity.rs', lines 201:4-212:5
+    Visibility: public -/
+def activity.Cursor.consume
+  (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
+  RustM (Std.I32 × activity.Cursor)
+  := do
+  let «end» ← activity.cursor self.pos self.len kind profile
+  if «end» = 0#usize
+  then ok (21#i32, self)
+  else
+    if self.skip
+    then ok ((-1)#i32, { self with pos := «end», skip := false })
+    else ok (0#i32, self)
+
+/-- [rupti_core::activity::graph_work]:
+    Source: 'core/src/activity.rs', lines 217:0-224:1
+    Visibility: public -/
+def activity.graph_work
+  (node : activity.Work) (launch : activity.Work) (id : Std.U32)
+  (stream : Std.U32) :
+  RustM activity.Work
+  := do
+  ok
+    {
+      node
+        with
+        kind := launch.kind,
+        id,
+        device := launch.device,
+        context := launch.context,
+        stream,
+        graph := launch.graph
+    }
+
+/-- [rupti_core::activity::uid]:
+    Source: 'core/src/activity.rs', lines 226:0-228:1
+    Visibility: public -/
+def activity.uid (value : Std.U64) : RustM Std.U32 := do
+  let i ← value >>> 32#i32
+  let i1 ← lift (value ^^^ i)
+  ok (UScalar.cast .U32 i1)
+
+/-- [rupti_core::activity::copy_detail]:
+    Source: 'core/src/activity.rs', lines 229:0-241:1
+    Visibility: public -/
+def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
+  let «from» ←
+    match dir with
+    | 1#uscalar => ok 1#u32
+    | 9#uscalar => ok 1#u32
+    | 2#uscalar => ok 3#u32
+    | 8#uscalar => ok 3#u32
+    | 10#uscalar => ok 3#u32
+    | _ => ok 0#u32
+  let «to» ←
+    match dir with
+    | 2#uscalar => ok 1#u32
+    | 9#uscalar => ok 1#u32
+    | 1#uscalar => ok 3#u32
+    | 8#uscalar => ok 3#u32
+    | 10#uscalar => ok 3#u32
+    | _ => ok 0#u32
+  let i ← «from» <<< 8#i32
+  let i1 ← lift (dir ||| i)
+  let i2 ← «to» <<< 16#i32
+  let i3 ← lift (i1 ||| i2)
+  let i4 ← 1#u32 <<< 24#i32
+  ok (i3 ||| i4)
+
+/-- [rupti_core::activity::{rupti_core::activity::Buffer}::reserve]:
+    Source: 'core/src/activity.rs', lines 252:4-260:5
+    Visibility: public -/
+def activity.Buffer.reserve
+  (self : activity.Buffer) (n : Std.Usize) :
+  RustM (Bool × activity.Buffer)
+  := do
+  let «end» ←
+    activity.append self.used self.capacity self.count self.limit n
+  if «end» = 0#usize
+  then ok (false, self)
+  else
+    if self.count = core.num.Usize.MAX
+    then ok (false, self)
+    else
+      let i ← self.count + 1#usize
+      ok (true, { self with count := i, used := «end» })
+
+/-- [rupti_core::activity::region]:
+    Source: 'core/src/activity.rs', lines 264:0-266:1
+    Visibility: public -/
+def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
+  if base != 0#usize
+  then
+    let i ← lift (base &&& 7#usize)
+    if i = 0#usize
+    then
+      let i1 ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
+      if len <= i1
+      then let i2 ← core.num.Usize.MAX - len
+           ok (base <= i2)
+      else ok false
+    else ok false
+  else ok false
+
 /-- [rupti_core::clock::{impl core::clone::Clone for rupti_core::clock::Clock}::clone]:
     Source: 'core/src/clock.rs', lines 2:9-2:14
     Visibility: public -/
@@ -134,6 +702,133 @@ def clock.Clock.convert
           let i2 ← lift (UScalar.cast .U64 v)
           ok (core.option.Option.Some i2, { self with last := i2 })
         else ok (core.option.Option.Some self.last, self)
+
+/-- [rupti_core::correlation::allocate]:
+    Source: 'core/src/correlation.rs', lines 11:0-19:1
+    Visibility: public -/
+def correlation.allocate
+  (free : Std.U8) (used : Std.U8) : RustM (Std.U8 × Std.U8) := do
+  if free != 0#u8
+  then
+    if free <= used
+    then ok (free, used)
+    else
+      if used < 64#u8
+      then let i ← used + 1#u8
+           ok (i, i)
+      else ok (0#u8, used)
+  else
+    if used < 64#u8
+    then let i ← used + 1#u8
+         ok (i, i)
+    else ok (0#u8, used)
+
+/-- [rupti_core::correlation::valid]:
+    Source: 'core/src/correlation.rs', lines 20:0-22:1
+    Visibility: public -/
+def correlation.valid (kind : Std.Usize) : RustM Bool := do
+  if kind > 0#usize
+  then ok (kind < 6#usize)
+  else ok false
+
+/-- [rupti_core::correlation::{rupti_core::correlation::Stack}::empty]:
+    Source: 'core/src/correlation.rs', lines 24:4-26:5
+    Visibility: public -/
+def correlation.Stack.empty : RustM correlation.Stack := do
+  let a ← core.array.repeat 65#usize core.U64.Insts.CoreCloneClone 0#u64
+  let a1 ← core.array.repeat 65#usize core.U8.Insts.CoreCloneClone 0#u8
+  let a2 ← core.array.repeat 6#usize core.U8.Insts.CoreCloneClone 0#u8
+  ok { ids := a, links := a1, heads := a2, free := 0#u8, used := 0#u8 }
+
+/-- [rupti_core::correlation::{rupti_core::correlation::Stack}::reset]:
+    Source: 'core/src/correlation.rs', lines 27:4-35:5
+    Visibility: public -/
+def correlation.Stack.reset
+  (self : correlation.Stack) : RustM correlation.Stack := do
+  let a ← Array.update self.heads 1#usize 0#u8
+  let a1 ← Array.update a 2#usize 0#u8
+  let a2 ← Array.update a1 3#usize 0#u8
+  let a3 ← Array.update a2 4#usize 0#u8
+  let a4 ← Array.update a3 5#usize 0#u8
+  ok { self with heads := a4, free := 0#u8, used := 0#u8 }
+
+/-- [rupti_core::correlation::{rupti_core::correlation::Stack}::push]:
+    Source: 'core/src/correlation.rs', lines 36:4-53:5
+    Visibility: public -/
+def correlation.Stack.push
+  (self : correlation.Stack) (kind : Std.Usize) (id : Std.U64) :
+  RustM (Std.I32 × correlation.Stack)
+  := do
+  let b ← correlation.valid kind
+  if b
+  then
+    let (index, high) ← correlation.allocate self.free self.used
+    if index = 0#u8
+    then ok (12#i32, self)
+    else
+      if index > 64#u8
+      then ok (12#i32, self)
+      else
+        let i ← lift (UScalar.cast .Usize index)
+        let i1 ←
+          if index = self.free
+          then Array.index_usize self.links i
+          else ok self.free
+        let a ← Array.update self.ids i id
+        let i2 ← Array.index_usize self.heads kind
+        let a1 ← Array.update self.links i i2
+        let a2 ← Array.update self.heads kind index
+        ok (0#i32,
+          { ids := a, links := a1, heads := a2, free := i1, used := high })
+  else ok (1#i32, self)
+
+/-- [rupti_core::correlation::{rupti_core::correlation::Stack}::peek]:
+    Source: 'core/src/correlation.rs', lines 54:4-64:5
+    Visibility: public -/
+def correlation.Stack.peek
+  (self : correlation.Stack) (kind : Std.Usize) :
+  RustM (core.option.Option Std.U64)
+  := do
+  let b ← correlation.valid kind
+  if b
+  then
+    let i ← Array.index_usize self.heads kind
+    let i1 ← lift (UScalar.cast .Usize i)
+    if i1 = 0#usize
+    then ok core.option.Option.None
+    else
+      if i1 > 64#usize
+      then ok core.option.Option.None
+      else
+        let i2 ← Array.index_usize self.ids i1
+        ok (core.option.Option.Some i2)
+  else ok core.option.Option.None
+
+/-- [rupti_core::correlation::{rupti_core::correlation::Stack}::pop]:
+    Source: 'core/src/correlation.rs', lines 65:4-77:5
+    Visibility: public -/
+def correlation.Stack.pop
+  (self : correlation.Stack) (kind : Std.Usize) :
+  RustM ((Std.I32 × Std.U64) × correlation.Stack)
+  := do
+  let b ← correlation.valid kind
+  if b
+  then
+    let i ← Array.index_usize self.heads kind
+    let i1 ← lift (UScalar.cast .Usize i)
+    if i1 = 0#usize
+    then ok ((18#i32, 0#u64), self)
+    else
+      if i1 > 64#usize
+      then ok ((18#i32, 0#u64), self)
+      else
+        let i2 ← Array.index_usize self.links i1
+        let a ← Array.update self.heads kind i2
+        let a1 ← Array.update self.links i1 self.free
+        let i3 ← lift (UScalar.cast .U8 i1)
+        let i4 ← Array.index_usize self.ids i1
+        ok ((0#i32, i4), { self with links := a1, heads := a, free := i3 })
+  else ok ((1#i32, 0#u64), self)
 
 /-- [rupti_core::event::{impl core::clone::Clone for rupti_core::event::State}::clone]:
     Source: 'core/src/event.rs', lines 1:9-1:14
@@ -1126,6 +1821,221 @@ def graph.register
           then ok (false, s)
           else ok (true, { node, function, start, «end» })
 
+/-- [rupti_core::graph::per_node]:
+    Source: 'core/src/graph.rs', lines 58:0-60:1
+    Visibility: public -/
+def graph.per_node (n : Std.Usize) : RustM Bool := do
+  if n > 0#usize
+  then ok (n <= 32#usize)
+  else ok false
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::claim]:
+    Source: 'core/src/graph.rs', lines 71:4-77:5
+    Visibility: public -/
+def graph.Replay.claim
+  (self : graph.Replay) (pid : Std.U64) : RustM (Bool × graph.Replay) := do
+  if pid = 0#u64
+  then ok (false, self)
+  else
+    if self.owner != 0#u64
+    then ok (false, self)
+    else ok (true, { self with owner := pid })
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::discard]:
+    Source: 'core/src/graph.rs', lines 78:4-83:5
+    Visibility: public -/
+def graph.Replay.discard (self : graph.Replay) : RustM graph.Replay := do
+  if self.pending != 0#u64
+  then
+    let i ← core.num.U64.saturating_add self.lost 1#u64
+    ok { self with pending := 0#u64, lost := i }
+  else ok self
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::launch]:
+    Source: 'core/src/graph.rs', lines 84:4-89:5
+    Visibility: public -/
+def graph.Replay.launch
+  (self : graph.Replay) (armed : Bool) : RustM graph.Replay := do
+  if armed
+  then ok { self with pending := 1#u64 }
+  else graph.Replay.discard { self with pending := 1#u64 }
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::complete]:
+    Source: 'core/src/graph.rs', lines 90:4-100:5
+    Visibility: public -/
+def graph.Replay.complete
+  (self : graph.Replay) (status : Std.I32) :
+  RustM (Std.I32 × graph.Replay)
+  := do
+  if self.pending = 0#u64
+  then ok (0#i32, self)
+  else
+    if status = 600#i32
+    then ok (0#i32, self)
+    else
+      if status != 0#i32
+      then let self1 ← graph.Replay.discard self
+           ok ((-1)#i32, self1)
+      else ok (1#i32, { self with pending := 0#u64 })
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::destroy]:
+    Source: 'core/src/graph.rs', lines 101:4-106:5
+    Visibility: public -/
+def graph.Replay.destroy
+  (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
+  if success
+  then graph.Replay.discard { self with exec := 0#u64 }
+  else ok self
+
+/-- [rupti_core::graph::{rupti_core::graph::Replay}::release]:
+    Source: 'core/src/graph.rs', lines 107:4-111:5
+    Visibility: public -/
+def graph.Replay.release
+  (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
+  if success
+  then if self.exec = 0#u64
+       then ok { self with owner := 0#u64 }
+       else ok self
+  else ok self
+
+/-- [rupti_core::graph::find]: loop body 0:
+    Source: 'core/src/graph.rs', lines 118:4-125:1
+    Visibility: public -/
+@[rust_loop_body]
+def graph.find_loop.body
+  (nodes : Array Std.U64 32#usize) (n : Std.Usize) (key : Std.U64)
+  (i : Std.Usize) :
+  RustM (ControlFlow Std.Usize (core.option.Option Std.Usize))
+  := do
+  if i < n
+  then
+    if i < 32#usize
+    then
+      let i1 ← Array.index_usize nodes i
+      if i1 = key
+      then ok (done (core.option.Option.Some i))
+      else let i2 ← i + 1#usize
+           ok (cont i2)
+    else ok (done core.option.Option.None)
+  else ok (done core.option.Option.None)
+
+/-- [rupti_core::graph::find]: loop 0:
+    Source: 'core/src/graph.rs', lines 118:4-125:1
+    Visibility: public -/
+@[rust_loop]
+def graph.find_loop
+  (nodes : Array Std.U64 32#usize) (n : Std.Usize) (key : Std.U64)
+  (i : Std.Usize) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  loop
+    (fun i1 => graph.find_loop.body nodes n key i1)
+    i
+
+/-- [rupti_core::graph::find]:
+    Source: 'core/src/graph.rs', lines 116:0-125:1
+    Visibility: public -/
+@[reducible]
+def graph.find
+  (nodes : Array Std.U64 32#usize) (n : Std.Usize) (key : Std.U64) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  graph.find_loop nodes n key 0#usize
+
+/-- [rupti_core::graph::connect]:
+    Source: 'core/src/graph.rs', lines 126:0-134:1
+    Visibility: public -/
+def graph.connect
+  (nodes : Array Std.U64 32#usize) (n : Std.Usize)
+  (incoming : Array Std.U32 32#usize) (a : Std.U64) (b : Std.U64) :
+  RustM (Bool × (Array Std.U32 32#usize))
+  := do
+  let o ← graph.find nodes n a
+  match o with
+  | core.option.Option.None => ok (false, incoming)
+  | core.option.Option.Some i =>
+    let o1 ← graph.find nodes n b
+    match o1 with
+    | core.option.Option.None => ok (false, incoming)
+    | core.option.Option.Some j =>
+      if i >= 32#usize
+      then ok (false, incoming)
+      else
+        if j >= 32#usize
+        then ok (false, incoming)
+        else
+          if i = j
+          then ok (false, incoming)
+          else
+            let i1 ← 1#u32 <<< i
+            let i2 ← Array.index_usize incoming j
+            let i3 ← lift (i2 ||| i1)
+            let incoming1 ← Array.update incoming j i3
+            ok (true, incoming1)
+
+/-- [rupti_core::graph::rank]: loop body 0:
+    Source: 'core/src/graph.rs', lines 137:4-144:1
+    Visibility: public -/
+@[rust_loop_body]
+def graph.rank_loop.body
+  (plan : Array Std.U64 96#usize) (key : Std.U64) (i : Std.Usize) :
+  RustM (ControlFlow Std.Usize (core.option.Option Std.Usize))
+  := do
+  if i < 32#usize
+  then
+    let i1 ← 3#usize * i
+    let i2 ← i1 + 1#usize
+    let i3 ← Array.index_usize plan i2
+    if i3 = key
+    then ok (done (core.option.Option.Some i))
+    else let i4 ← i + 1#usize
+         ok (cont i4)
+  else ok (done core.option.Option.None)
+
+/-- [rupti_core::graph::rank]: loop 0:
+    Source: 'core/src/graph.rs', lines 137:4-144:1
+    Visibility: public -/
+@[rust_loop]
+def graph.rank_loop
+  (plan : Array Std.U64 96#usize) (key : Std.U64) (i : Std.Usize) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  loop
+    (fun i1 => graph.rank_loop.body plan key i1)
+    i
+
+/-- [rupti_core::graph::rank]:
+    Source: 'core/src/graph.rs', lines 135:0-144:1
+    Visibility: public -/
+@[reducible]
+def graph.rank
+  (plan : Array Std.U64 96#usize) (key : Std.U64) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  graph.rank_loop plan key 0#usize
+
+/-- [rupti_core::graph::route]:
+    Source: 'core/src/graph.rs', lines 149:0-157:1
+    Visibility: public -/
+def graph.route
+  (exec : Std.U64) (owner : Std.U64) (pid : Std.U64) (instrumented : Std.U64)
+  (enabled : Bool) (capturing : Bool) :
+  RustM Std.U32
+  := do
+  if enabled
+  then
+    if capturing
+    then ok 0#u32
+    else
+      if exec = 0#u64
+      then ok 0#u32
+      else
+        let b ← graph.owned pid owner instrumented exec
+        if b
+        then ok 1#u32
+        else ok 2#u32
+  else ok 0#u32
+
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
     Visibility: public -/
@@ -1896,6 +2806,96 @@ def pma.sm_base
               let i7 ← i5 + i6
               ok (core.option.Option.Some i7)
 
+/-- [rupti_core::pma::global_write]:
+    Source: 'core/src/pma.rs', lines 98:0-116:1
+    Visibility: public -/
+def pma.global_write
+  (bw : Bool) (i : Std.U32) (n : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  if n = 0#u32
+  then ok core.option.Option.None
+  else
+    if n > 63#u32
+    then ok core.option.Option.None
+    else
+      if bw
+      then
+        if 0#u32 <= i
+        then
+          if i <= 5#u32
+          then
+            let i1 ← i * 4#u32
+            let i2 ← 2822440#u32 + i1
+            let i3 ← lift (i &&& 1#u32)
+            if i3 = 0#u32
+            then ok (core.option.Option.Some (i2, 480#u32))
+            else ok (core.option.Option.Some (i2, 2147483648#u32))
+          else
+            match i with
+            | 6#uscalar =>
+              ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+            | 7#uscalar =>
+              ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+            | _ => ok core.option.Option.None
+        else
+          match i with
+          | 6#uscalar =>
+            ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+          | 7#uscalar =>
+            ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+          | _ => ok core.option.Option.None
+      else
+        let i1 ← n * 2#u32
+        if i < i1
+        then
+          let i2 ← i * 4#u32
+          let i3 ← 2401884#u32 + i2
+          ok (core.option.Option.Some (i3, core.num.U32.MAX))
+        else
+          if i = i1
+          then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+          else ok core.option.Option.None
+
+/-- [rupti_core::pma::sm_write]:
+    Source: 'core/src/pma.rs', lines 117:0-133:1
+    Visibility: public -/
+def pma.sm_write
+  (bw : Bool) (g : Std.U32) (t : Std.U32) (sm : Std.U32) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  if g >= 63#u32
+  then ok core.option.Option.None
+  else
+    if t >= 16#u32
+    then ok core.option.Option.None
+    else
+      if sm >= 2#u32
+      then ok core.option.Option.None
+      else
+        match i with
+        | 0#uscalar =>
+          let i1 ← g <<< 5#i32
+          let i2 ← t <<< 1#i32
+          let i3 ← lift (i1 ||| i2)
+          let i4 ← lift (i3 ||| sm)
+          ok (core.option.Option.Some (296#u32, i4))
+        | 1#uscalar => ok (core.option.Option.Some (64#u32, 421009174#u32))
+        | 2#uscalar => ok (core.option.Option.Some (72#u32, 488381210#u32))
+        | 3#uscalar => ok (core.option.Option.Some (80#u32, 1974303#u32))
+        | 4#uscalar => ok (core.option.Option.Some (236#u32, 1#u32))
+        | 5#uscalar => ok (core.option.Option.Some (108#u32, 2#u32))
+        | 6#uscalar => ok (core.option.Option.Some (156#u32, 5#u32))
+        | 7#uscalar =>
+          if bw
+          then ok (core.option.Option.Some (264#u32, 160#u32))
+          else ok (core.option.Option.Some (264#u32, 32#u32))
+        | 8#uscalar =>
+          if bw
+          then ok (core.option.Option.Some (288#u32, 1048576#u32))
+          else ok core.option.Option.None
+        | _ => ok core.option.Option.None
+
 /-- [rupti_core::report::gpfifo]:
     Source: 'core/src/report.rs', lines 2:0-4:1
     Visibility: public -/
@@ -1923,11 +2923,11 @@ def report.release16 (d : Std.U32) : RustM Bool := do
     Visibility: public -/
 def report.join
   (payload : Std.U32) (timestamp : Std.U64) (expected : Std.U32)
-  (correlation : Std.U64) :
+  (correlation1 : Std.U64) :
   RustM (core.option.Option (Std.U64 × Std.U64))
   := do
   if payload = expected
-  then ok (core.option.Option.Some (correlation, timestamp))
+  then ok (core.option.Option.Some (correlation1, timestamp))
   else ok core.option.Option.None
 
 /-- [rupti_core::report::consume]:
@@ -1935,7 +2935,7 @@ def report.join
     Visibility: public -/
 def report.consume
   (words : Slice (Array Std.U64 2#usize)) (get : Std.U32) (put : Std.U32)
-  (expected : Std.U32) (correlation : Std.U64) :
+  (expected : Std.U32) (correlation1 : Std.U64) :
   RustM (core.option.Option (Std.U32 × Std.U64 × Std.U64))
   := do
   let i ← core.slice.Slice.len words
@@ -1953,7 +2953,7 @@ def report.consume
       let i4 ← Array.index_usize r 0#usize
       let i5 ← lift (UScalar.cast .U32 i4)
       let i6 ← Array.index_usize r 1#usize
-      let o1 ← report.join i5 i6 expected correlation
+      let o1 ← report.join i5 i6 expected correlation1
       match o1 with
       | core.option.Option.None => ok core.option.Option.None
       | core.option.Option.Some p =>
@@ -2358,406 +3358,224 @@ def rm_proto.Correlation.valid (self : rm_proto.Correlation) : RustM Bool := do
   then ok (self.count = 2#u8)
   else ok false
 
-/-- [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Allocation}::clone]:
-    Source: 'core/src/stats.rs', lines 1:9-1:14
+/-- [rupti_core::timeline::N]
+    Source: 'core/src/timeline.rs', lines 4:0-4:26
     Visibility: public -/
-def stats.Allocation.Insts.CoreCloneClone.clone
-  (self : stats.Allocation) : RustM stats.Allocation := do
-  ok self
+@[global_simps, irreducible] def timeline.N : Std.Usize := 1024#usize
 
-/-- Trait implementation: [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Allocation}]
-    Source: 'core/src/stats.rs', lines 1:9-1:14 -/
-@[reducible]
-impl_def stats.Allocation.Insts.CoreCloneClone : core.clone.Clone
-  stats.Allocation := {
-  clone := stats.Allocation.Insts.CoreCloneClone.clone
-  clone_from := core.clone.Clone.clone_from.default
-    stats.Allocation.Insts.CoreCloneClone
-}
-
-/-- Trait implementation: [rupti_core::stats::{impl core::marker::Copy for rupti_core::stats::Allocation}]
-    Source: 'core/src/stats.rs', lines 1:16-1:20 -/
-@[reducible]
-def stats.Allocation.Insts.CoreMarkerCopy : core.marker.Copy stats.Allocation
-  := {
-  cloneCloneInst := stats.Allocation.Insts.CoreCloneClone
-}
-
-/-- [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Slow}::clone]:
-    Source: 'core/src/stats.rs', lines 6:9-6:14
+/-- [rupti_core::timeline::next]:
+    Source: 'core/src/timeline.rs', lines 5:0-11:1
     Visibility: public -/
-def stats.Slow.Insts.CoreCloneClone.clone
-  (self : stats.Slow) : RustM stats.Slow := do
-  ok self
+def timeline.next (i : Std.Usize) : RustM Std.Usize := do
+  if i >= 1023#usize
+  then ok 0#usize
+  else i + 1#usize
 
-/-- Trait implementation: [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Slow}]
-    Source: 'core/src/stats.rs', lines 6:9-6:14 -/
-@[reducible]
-impl_def stats.Slow.Insts.CoreCloneClone : core.clone.Clone stats.Slow := {
-  clone := stats.Slow.Insts.CoreCloneClone.clone
-  clone_from := core.clone.Clone.clone_from.default
-    stats.Slow.Insts.CoreCloneClone
-}
-
-/-- Trait implementation: [rupti_core::stats::{impl core::marker::Copy for rupti_core::stats::Slow}]
-    Source: 'core/src/stats.rs', lines 6:16-6:20 -/
-@[reducible]
-def stats.Slow.Insts.CoreMarkerCopy : core.marker.Copy stats.Slow := {
-  cloneCloneInst := stats.Slow.Insts.CoreCloneClone
-}
-
-/-- [rupti_core::stats::{impl core::default::Default for rupti_core::stats::Slow}::default]:
-    Source: 'core/src/stats.rs', lines 6:22-6:29
+/-- [rupti_core::timeline::previous]:
+    Source: 'core/src/timeline.rs', lines 12:0-18:1
     Visibility: public -/
-def stats.Slow.Insts.CoreDefaultDefault.default : RustM stats.Slow := do
-  let i ← core.U64.Insts.CoreDefaultDefault.default
-  ok { hash := i, ns := i }
+def timeline.previous (i : Std.Usize) : RustM Std.Usize := do
+  if i = 0#usize
+  then ok 1023#usize
+  else i - 1#usize
 
-/-- Trait implementation: [rupti_core::stats::{impl core::default::Default for rupti_core::stats::Slow}]
-    Source: 'core/src/stats.rs', lines 6:22-6:29 -/
-@[reducible]
-def stats.Slow.Insts.CoreDefaultDefault : core.default.Default stats.Slow := {
-  default := stats.Slow.Insts.CoreDefaultDefault.default
-}
-
-/-- [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Name}::clone]:
-    Source: 'core/src/stats.rs', lines 12:9-12:14
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::empty]:
+    Source: 'core/src/timeline.rs', lines 27:4-29:5
     Visibility: public -/
-def stats.Name.Insts.CoreCloneClone.clone
-  (self : stats.Name) : RustM stats.Name := do
-  ok self
-
-/-- Trait implementation: [rupti_core::stats::{impl core::clone::Clone for rupti_core::stats::Name}]
-    Source: 'core/src/stats.rs', lines 12:9-12:14 -/
-@[reducible]
-impl_def stats.Name.Insts.CoreCloneClone : core.clone.Clone stats.Name := {
-  clone := stats.Name.Insts.CoreCloneClone.clone
-  clone_from := core.clone.Clone.clone_from.default
-    stats.Name.Insts.CoreCloneClone
-}
-
-/-- Trait implementation: [rupti_core::stats::{impl core::marker::Copy for rupti_core::stats::Name}]
-    Source: 'core/src/stats.rs', lines 12:16-12:20 -/
-@[reducible]
-def stats.Name.Insts.CoreMarkerCopy : core.marker.Copy stats.Name := {
-  cloneCloneInst := stats.Name.Insts.CoreCloneClone
-}
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::new]:
-    Source: 'core/src/stats.rs', lines 24:4-34:5
-    Visibility: public -/
-def stats.Stats.new (N : Std.Usize) : RustM (stats.Stats N) := do
-  let a ← core.array.repeat 65#usize core.U64.Insts.CoreCloneClone 0#u64
-  let a1 ←
-    core.array.repeat 8#usize stats.Slow.Insts.CoreCloneClone
-      { hash := 0#u64, ns := 0#u64 }
-  let a2 ←
-    core.array.repeat N stats.Allocation.Insts.CoreCloneClone
-      { ptr := 0#u64, bytes := 0#u64 }
-  let a3 ← core.array.repeat N stats.Name.Insts.CoreCloneClone (0#u64, 0#u64)
+def timeline.Fifo.empty : RustM timeline.Fifo := do
   ok
     {
-      live := 0#u64,
-      high := 0#u64,
-      lost := 0#u64,
-      histogram := a,
-      top := a1,
-      allocations := a2,
-      names := a3
+      head := 0#usize,
+      tail := 0#usize,
+      len := 0#usize,
+      stream := 0#u64,
+      chain := false
     }
 
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::locate]: loop body 0:
-    Source: 'core/src/stats.rs', lines 37:8-39:9 -/
-@[rust_loop_body]
-def stats.Stats.locate_loop.body
-  {N : Std.Usize} (self : stats.Stats N) (ptr : Std.U64) (i : Std.Usize) :
-  RustM (ControlFlow Std.Usize Std.Usize)
-  := do
-  if i < N
-  then
-    let a ← Array.index_usize self.allocations i
-    if a.ptr != ptr
-    then let i1 ← i + 1#usize
-         ok (cont i1)
-    else ok (done i)
-  else ok (done i)
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::locate]: loop 0:
-    Source: 'core/src/stats.rs', lines 37:8-39:9 -/
-@[rust_loop]
-def stats.Stats.locate_loop
-  {N : Std.Usize} (self : stats.Stats N) (ptr : Std.U64) (i : Std.Usize) :
-  RustM Std.Usize
-  := do
-  loop
-    (fun i1 => stats.Stats.locate_loop.body self ptr i1)
-    i
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::locate]:
-    Source: 'core/src/stats.rs', lines 35:4-41:5 -/
-@[reducible]
-def stats.Stats.locate
-  {N : Std.Usize} (self : stats.Stats N) (ptr : Std.U64) :
-  RustM Std.Usize
-  := do
-  stats.Stats.locate_loop self ptr 0#usize
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::credit]:
-    Source: 'core/src/stats.rs', lines 55:4-64:5 -/
-def stats.Stats.credit
-  {N : Std.Usize} (self : stats.Stats N) (bytes : Std.U64) :
-  RustM (Bool × (stats.Stats N))
-  := do
-  let i ← core.num.U64.MAX - self.live
-  if bytes > i
-  then ok (false, self)
-  else
-    let i1 ← self.live + bytes
-    if i1 > self.high
-    then ok (true, { self with live := i1, high := i1 })
-    else ok (true, { self with live := i1 })
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::alloc]:
-    Source: 'core/src/stats.rs', lines 42:4-54:5
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::prepare]:
+    Source: 'core/src/timeline.rs', lines 30:4-49:5
     Visibility: public -/
-def stats.Stats.alloc
-  {N : Std.Usize} (self : stats.Stats N) (ptr : Std.U64) (bytes : Std.U64) :
-  RustM (Bool × (stats.Stats N))
+def timeline.Fifo.prepare
+  (self : timeline.Fifo) (stream : Std.U64) (work : activity.Work)
+  (last : core.option.Option activity.Work) :
+  RustM ((core.option.Option Bool) × timeline.Fifo)
   := do
-  if ptr = 0#u64
-  then ok (false, self)
+  if self.len >= 1023#usize
+  then ok (core.option.Option.None, { self with chain := false })
   else
-    let i ← stats.Stats.locate self ptr
-    if i < N
-    then ok (false, self)
-    else
-      let i1 ← stats.Stats.locate self 0#u64
-      if i1 < N
+    if self.chain
+    then
+      if self.stream = stream
       then
-        let (b, self1) ← stats.Stats.credit self bytes
-        if b
+        if self.len != 0#usize
         then
-          let a ←
-            Array.update self1.allocations i1 ({ ptr, bytes } :
-              stats.Allocation)
-          ok (true, { self1 with allocations := a })
+          if work.kind = 3#u32
+          then
+            if work.graph = 0#u32
+            then
+              match last with
+              | core.option.Option.None =>
+                ok (core.option.Option.Some false,
+                  { self with stream, chain := false })
+              | core.option.Option.Some w =>
+                if w.kind = work.kind
+                then
+                  if w.graph = 0#u32
+                  then
+                    let i ← core.num.U32.wrapping_add w.id 1#u32
+                    if i = work.id
+                    then
+                      ok (core.option.Option.Some (w.stream = work.stream),
+                        { self with stream, chain := false })
+                    else
+                      ok (core.option.Option.Some false,
+                        { self with stream, chain := false })
+                  else
+                    ok (core.option.Option.Some false,
+                      { self with stream, chain := false })
+                else
+                  ok (core.option.Option.Some false,
+                    { self with stream, chain := false })
+            else
+              ok (core.option.Option.Some false,
+                { self with stream, chain := false })
+          else
+            if work.kind = 10#u32
+            then
+              if work.graph = 0#u32
+              then
+                match last with
+                | core.option.Option.None =>
+                  ok (core.option.Option.Some false,
+                    { self with stream, chain := false })
+                | core.option.Option.Some w =>
+                  if w.kind = work.kind
+                  then
+                    if w.graph = 0#u32
+                    then
+                      let i ← core.num.U32.wrapping_add w.id 1#u32
+                      if i = work.id
+                      then
+                        ok (core.option.Option.Some (w.stream = work.stream),
+                          { self with stream, chain := false })
+                      else
+                        ok (core.option.Option.Some false,
+                          { self with stream, chain := false })
+                    else
+                      ok (core.option.Option.Some false,
+                        { self with stream, chain := false })
+                  else
+                    ok (core.option.Option.Some false,
+                      { self with stream, chain := false })
+              else
+                ok (core.option.Option.Some false,
+                  { self with stream, chain := false })
+            else
+              ok (core.option.Option.Some false,
+                { self with stream, chain := false })
         else
-          let i2 ← core.num.U64.saturating_add self1.lost 1#u64
-          ok (false, { self1 with lost := i2 })
+          ok (core.option.Option.Some false,
+            { self with stream, chain := false })
       else
-        let i2 ← core.num.U64.saturating_add self.lost 1#u64
-        ok (false, { self with lost := i2 })
+        ok (core.option.Option.Some false,
+          { self with stream, chain := false })
+    else ok (core.option.Option.Some false, { self with stream })
 
-/-- [rupti_core::stats::release]:
-    Source: 'core/src/stats.rs', lines 116:0-122:1
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::finish]:
+    Source: 'core/src/timeline.rs', lines 50:4-56:5
     Visibility: public -/
-def stats.release
-  (ptr : Std.U64) (live : Std.U64) (a : stats.Allocation) :
-  RustM (Bool × Std.U64 × stats.Allocation)
-  := do
-  if ptr = 0#u64
-  then ok (false, live, a)
-  else
-    if a.ptr != ptr
-    then ok (false, live, a)
-    else
-      if a.bytes > live
-      then ok (false, live, a)
-      else
-        let i ← live - a.bytes
-        ok (true, i, { ptr := 0#u64, bytes := 0#u64 })
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::free]:
-    Source: 'core/src/stats.rs', lines 65:4-74:5
-    Visibility: public -/
-def stats.Stats.free
-  {N : Std.Usize} (self : stats.Stats N) (ptr : Std.U64) :
-  RustM (Bool × (stats.Stats N))
-  := do
-  let i ← stats.Stats.locate self ptr
-  if i >= N
-  then ok (false, self)
-  else
-    let a ← Array.index_usize self.allocations i
-    let (ok1, live, slot) ← stats.release ptr self.live a
-    let a1 ← Array.update self.allocations i slot
-    ok (ok1, { self with live, allocations := a1 })
-
-/-- [rupti_core::stats::bucket]:
-    Source: 'core/src/stats.rs', lines 123:0-125:1
-    Visibility: public -/
-def stats.bucket (ns : Std.U64) : RustM Std.Usize := do
-  let i ← core.num.U64.leading_zeros ns
-  let i1 ← lift (UScalar.cast .Usize i)
-  64#usize - i1
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::latency]: loop body 0:
-    Source: 'core/src/stats.rs', lines 82:8-87:9
-    Visibility: public -/
-@[rust_loop_body]
-def stats.Stats.latency_loop.body
-  {N : Std.Usize} (self : stats.Stats N) (candidate : stats.Slow)
-  (i : Std.Usize) :
-  RustM (ControlFlow ((stats.Stats N) × stats.Slow × Std.Usize) (stats.Stats
-    N))
-  := do
-  if i < 8#usize
+def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
+  if self.len < 1023#usize
   then
-    let s ← Array.index_usize self.top i
-    if candidate.ns > s.ns
-    then
-      let (s1, index_mut_back) ← Array.index_mut_usize self.top i
-      let (s2, candidate1) ← core.mem.swap s1 candidate
-      let i1 ← i + 1#usize
-      let a := index_mut_back s2
-      ok (cont ({ self with top := a }, candidate1, i1))
-    else let i1 ← i + 1#usize
-         ok (cont (self, candidate, i1))
-  else ok (done self)
+    let i ← timeline.next self.tail
+    let i1 ← self.len + 1#usize
+    ok { self with tail := i, len := i1, chain := true }
+  else ok self
 
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::latency]: loop 0:
-    Source: 'core/src/stats.rs', lines 82:8-87:9
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::retire]:
+    Source: 'core/src/timeline.rs', lines 57:4-62:5
     Visibility: public -/
-@[rust_loop]
-def stats.Stats.latency_loop
-  {N : Std.Usize} (self : stats.Stats N) (candidate : stats.Slow)
-  (i : Std.Usize) :
-  RustM (stats.Stats N)
-  := do
-  loop
-    (fun (self1, candidate1, i1) => stats.Stats.latency_loop.body self1
-      candidate1 i1)
-    (self, candidate, i)
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::latency]:
-    Source: 'core/src/stats.rs', lines 75:4-88:5
-    Visibility: public -/
-def stats.Stats.latency
-  {N : Std.Usize} (self : stats.Stats N) (hash : Std.U64) (ns : Std.U64) :
-  RustM (stats.Stats N)
-  := do
-  let bin ← stats.bucket ns
-  let self1 ←
-    if bin < 65#usize
+def timeline.Fifo.retire
+  (self : timeline.Fifo) (i : Std.Usize) : RustM timeline.Fifo := do
+  if self.len != 0#usize
+  then
+    if self.head = i
     then
-      do
-      let i ← Array.index_usize self.histogram bin
-      let i1 ← core.num.U64.saturating_add i 1#u64
-      let a ← Array.update self.histogram bin i1
-      ok { self with histogram := a }
+      let i1 ← timeline.next i
+      let i2 ← self.len - 1#usize
+      ok { self with head := i1, len := i2 }
     else ok self
-  stats.Stats.latency_loop self1 { hash, ns } 0#usize
+  else ok self
 
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::name]: loop body 0:
-    Source: 'core/src/stats.rs', lines 94:8-96:9
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::scan]:
+    Source: 'core/src/timeline.rs', lines 63:4-68:5
     Visibility: public -/
-@[rust_loop_body]
-def stats.Stats.name_loop.body
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) (i : Std.Usize) :
-  RustM (ControlFlow Std.Usize ((stats.Stats N) × Std.Usize))
+def timeline.Fifo.scan
+  (self : timeline.Fifo) (flush : Bool) :
+  RustM (Std.Usize × timeline.Fifo)
   := do
-  if i < N
-  then
-    let n ← Array.index_usize self.names i
-    let (i1, _) := n
-    if i1 != function
-    then
-      let (i2, _) := n
-      if i2 != 0#u64
-      then let i3 ← i + 1#usize
-           ok (cont i3)
-      else ok (done (self, i))
-    else ok (done (self, i))
-  else ok (done (self, i))
+  if flush
+  then ok (self.len, { self with chain := false })
+  else ok (self.len, self)
 
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::name]: loop 0:
-    Source: 'core/src/stats.rs', lines 94:8-96:9
+/-- [rupti_core::timeline::poll]:
+    Source: 'core/src/timeline.rs', lines 70:0-76:1
     Visibility: public -/
-@[rust_loop]
-def stats.Stats.name_loop
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) (i : Std.Usize) :
-  RustM ((stats.Stats N) × Std.Usize)
+def timeline.poll
+  (busy : Bool) (flush : Bool) (release : Bool) (remaining : Std.Usize) :
+  RustM Std.Usize
   := do
-  loop
-    (fun i1 => stats.Stats.name_loop.body self function i1)
-    i
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::name]:
-    Source: 'core/src/stats.rs', lines 89:4-103:5
-    Visibility: public -/
-def stats.Stats.name
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) (hash : Std.U64)
-  :
-  RustM (Bool × (stats.Stats N))
-  := do
-  if function = 0#u64
-  then ok (false, self)
+  if remaining = 0#usize
+  then ok 0#usize
   else
-    let (self1, i) ← stats.Stats.name_loop self function 0#usize
-    if i < N
+    if busy
     then
-      let a ← Array.update self1.names i (function, hash)
-      ok (true, { self1 with names := a })
-    else ok (false, self1)
+      if flush
+      then remaining - 1#usize
+      else if release
+           then remaining - 1#usize
+           else ok 0#usize
+    else remaining - 1#usize
 
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::hash]: loop body 0:
-    Source: 'core/src/stats.rs', lines 106:8-108:9
+/-- [rupti_core::timeline::start]:
+    Source: 'core/src/timeline.rs', lines 77:0-83:1
     Visibility: public -/
-@[rust_loop_body]
-def stats.Stats.hash_loop.body
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) (i : Std.Usize) :
-  RustM (ControlFlow Std.Usize ((stats.Stats N) × Std.Usize))
-  := do
-  if i < N
-  then
-    let n ← Array.index_usize self.names i
-    let (i1, _) := n
-    if i1 != function
-    then let i2 ← i + 1#usize
-         ok (cont i2)
-    else ok (done (self, i))
-  else ok (done (self, i))
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::hash]: loop 0:
-    Source: 'core/src/stats.rs', lines 106:8-108:9
-    Visibility: public -/
-@[rust_loop]
-def stats.Stats.hash_loop
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) (i : Std.Usize) :
-  RustM ((stats.Stats N) × Std.Usize)
-  := do
-  loop
-    (fun i1 => stats.Stats.hash_loop.body self function i1)
-    i
-
-/-- [rupti_core::stats::{rupti_core::stats::Stats<N>}::hash]:
-    Source: 'core/src/stats.rs', lines 104:4-114:5
-    Visibility: public -/
-def stats.Stats.hash
-  {N : Std.Usize} (self : stats.Stats N) (function : Std.U64) :
+def timeline.start
+  (chained : Bool) (own : Std.U64) (predecessor : Std.U64) :
   RustM Std.U64
   := do
-  let (self1, i) ← stats.Stats.hash_loop self function 0#usize
-  if i < N
-  then
-    let n ← Array.index_usize self1.names i
-    let (_, function1) := n
-    ok function1
-  else ok function
+  if chained
+  then ok predecessor
+  else ok own
 
-/-- [rupti_core::stats::{impl core::default::Default for rupti_core::stats::Stats<N>}::default]:
-    Source: 'core/src/stats.rs', lines 127:4-129:5
+/-- [rupti_core::timeline::{rupti_core::timeline::Slot}::empty]:
+    Source: 'core/src/timeline.rs', lines 94:4-96:5
     Visibility: public -/
-def stats.Stats.Insts.CoreDefaultDefault.default
-  (N : Std.Usize) : RustM (stats.Stats N) := do
-  stats.Stats.new N
+def timeline.Slot.empty : RustM timeline.Slot := do
+  ok
+    {
+      start := 0#u64,
+      «end» := 0#u64,
+      chained := false,
+      work := core.option.Option.None
+    }
 
-/-- Trait implementation: [rupti_core::stats::{impl core::default::Default for rupti_core::stats::Stats<N>}]
-    Source: 'core/src/stats.rs', lines 126:0-130:1 -/
-@[reducible]
-def stats.Stats.Insts.CoreDefaultDefault (N : Std.Usize) : core.default.Default
-  (stats.Stats N) := {
-  default := stats.Stats.Insts.CoreDefaultDefault.default N
-}
+/-- [rupti_core::timeline::{rupti_core::timeline::Slot}::stage]:
+    Source: 'core/src/timeline.rs', lines 97:4-100:5
+    Visibility: public -/
+def timeline.Slot.stage
+  (self : timeline.Slot) (w : activity.Work) (chained : Bool) :
+  RustM timeline.Slot
+  := do
+  ok { self with chained, work := (core.option.Option.Some w) }
+
+/-- [rupti_core::timeline::{rupti_core::timeline::Slot}::clear]:
+    Source: 'core/src/timeline.rs', lines 101:4-106:5
+    Visibility: public -/
+def timeline.Slot.clear
+  (self : timeline.Slot) (failed : Bool) : RustM timeline.Slot := do
+  if failed
+  then ok { self with «end» := 0#u64, work := core.option.Option.None }
+  else ok { self with work := core.option.Option.None }
 
 end rupti_core

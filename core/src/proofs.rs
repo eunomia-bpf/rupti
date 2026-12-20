@@ -34,24 +34,6 @@ fn event_recycle() {
     assert!(!p.query(0, true, false));
 }
 #[kani::proof]
-#[kani::unwind(67)]
-fn allocation_and_histogram() {
-    let mut s = crate::stats::Stats::<1>::new();
-    let bytes: u64 = kani::any();
-    let ns: u64 = kani::any();
-    assert!(s.alloc(1, bytes));
-    assert_eq!(s.live, bytes);
-    assert!(s.free(1));
-    assert_eq!(s.live, 0);
-    s.latency(1, ns);
-    let mut sum = 0;
-    for n in s.histogram {
-        sum += n;
-    }
-    assert_eq!(sum, 1);
-}
-
-#[kani::proof]
 fn clock_overflow_rejected() {
     let mut c = crate::clock::Clock::new();
     let gpu: u64 = kani::any();
@@ -221,4 +203,159 @@ fn releases() {
     if let Some((a, _)) = pushbuffer(kani::any()) {
         assert!(a < (1 << 40) && a & 3 == 0);
     }
+}
+
+#[kani::proof]
+fn correlation_domains() {
+    let mut s = crate::correlation::Stack::empty();
+    let (x, y, k): (u64, u64, u8) = kani::any();
+    let k = k as usize;
+    assert_eq!(s.push(1, x), 0);
+    let code = s.push(k, y);
+    if (1..6).contains(&k) {
+        assert_eq!(code, 0);
+        assert_eq!(s.pop(k), (0, y));
+    } else {
+        assert_eq!(code, 1);
+    }
+    assert_eq!(s.pop(1), (0, x));
+    assert_eq!(s.pop(1).0, 18);
+    assert_eq!(s.push(1, y), 0);
+    s.reset();
+    assert_eq!(s.pop(1).0, 18);
+}
+#[kani::proof]
+#[kani::unwind(66)]
+fn correlation_full() {
+    let mut s = crate::correlation::Stack::empty();
+    for i in 0..64 {
+        assert_eq!(s.push(3, i), 0);
+    }
+    assert_eq!(s.push(3, 64), 12);
+    assert_eq!(s.pop(3), (0, 63));
+    assert_eq!(s.push(2, 65), 0);
+    assert_eq!(s.pop(3), (0, 62));
+}
+#[kani::proof]
+fn fifo_wrap() {
+    use crate::timeline::*;
+    let (head, len): (usize, usize) = kani::any();
+    kani::assume(head < N && len < N);
+    let mut q = Fifo { head, tail: (head + len) % N, len, stream: 0, chain: false };
+    if len < N - 1 {
+        assert_ne!(q.tail, previous(q.head));
+    }
+    q.finish();
+    assert_eq!(q.tail, (q.head + q.len) % N);
+    assert!(q.len < N);
+    q.retire(head);
+    assert_eq!(q.tail, (q.head + q.len) % N);
+    assert_eq!(poll(true, false, false, len), 0);
+    if len > 0 {
+        assert!(poll(kani::any(), kani::any(), kani::any(), len) < len);
+    }
+}
+fn work(kind: u32, id: u32) -> crate::activity::Work {
+    crate::activity::Work {
+        kind,
+        id,
+        device: 0,
+        context: 1,
+        stream: 2,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [1; 3],
+        block: [1; 3],
+        dynamic: 0,
+        graph: 0,
+        node: 0,
+        event: 0,
+        runtime: 0,
+        sequence: 0,
+    }
+}
+#[kani::proof]
+fn chained_interval() {
+    use crate::timeline::*;
+    let id: u32 = kani::any();
+    let mut q = Fifo::empty();
+    q.finish();
+    let mut s = Slot::empty();
+    s.end = kani::any();
+    let end = s.end;
+    s.stage(work(10, id), false);
+    let stream: u64 = kani::any();
+    let link = q.prepare(stream, &work(10, id.wrapping_add(1)), &s.work);
+    assert_eq!(link, Some(stream == 0));
+    s.clear(false);
+    assert_eq!(start(true, 0, s.end), end);
+    q.scan(true);
+    assert!(!q.chain);
+}
+#[kani::proof]
+fn activity_bounds() {
+    use crate::activity::*;
+    let (pos, len, k, p): (usize, usize, u32, u32) = kani::any();
+    let n = size(k, p);
+    assert!(n <= 224 && n % 8 == 0);
+    let end = cursor(pos, len, k, p);
+    if end != 0 {
+        assert!(readable(pos, len) && pos < end && end <= len && end % 8 == 0);
+        assert_eq!(append(pos, len, 0, 1, n), end);
+    }
+    assert_eq!(append(pos, len, 1, 1, n), 0);
+}
+#[kani::proof]
+fn encoded_record() {
+    let (kind, id, start, end): (u32, u32, u64, u64) = kani::any();
+    let r = crate::activity::encode(&work(kind, id), start, end, 0);
+    assert_eq!(r[0] as u32, kind);
+    if kind == 10 || kind == 3 {
+        assert!(r[2] == start && r[3] >= start && r[11] >> 32 == id as u64);
+    }
+}
+#[kani::proof]
+fn replay_ownership() {
+    use crate::graph::*;
+    let n: usize = kani::any();
+    assert_eq!(per_node(n), (1..=32).contains(&n));
+    let mut s = Replay { owner: 0, exec: 0, pending: 0, lost: 0 };
+    assert!(s.claim(1));
+    assert!(!s.claim(kani::any()));
+    s.exec = 2;
+    s.launch(true);
+    assert_eq!(s.complete(600), 0);
+    let success: bool = kani::any();
+    s.destroy(success);
+    s.release(success);
+    assert_eq!(s.owner == 0, success);
+    assert_eq!(s.pending + s.lost, 1);
+    if !success {
+        assert_eq!(s.complete(0), 1);
+        assert_eq!(s.complete(0), 0);
+    }
+}
+
+#[kani::proof]
+fn subscriber_buffer() {
+    let (capacity, limit, count, used, n): (usize, usize, usize, usize, usize) = kani::any();
+    let mut b = crate::activity::Buffer { capacity, limit, count, used };
+    if b.reserve(n) {
+        assert!(b.used == used + n && b.used <= capacity && b.used % 8 == 0 && b.count == count + 1);
+    } else {
+        assert!(b.used == used && b.count == count);
+    }
+    let base: usize = kani::any();
+    if crate::activity::region(base, capacity) {
+        assert!(base != 0 && base % 8 == 0 && base.checked_add(capacity).is_some());
+    }
+}
+#[kani::proof]
+fn graph_route() {
+    let (x, o, p, i): (u64, u64, u64, u64) = kani::any();
+    let r = crate::graph::route(x, o, p, i, true, false);
+    assert_eq!(r == 1, crate::graph::owned(p, o, i, x));
+    assert_eq!(r == 0, x == 0);
+    assert_eq!(crate::graph::route(x, o, p, i, true, true), 0);
 }

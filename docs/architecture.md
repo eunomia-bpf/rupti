@@ -1,80 +1,46 @@
-# Architecture and contracts
+# Architecture
 
-## Hook path
+## Activity collection
 
-Each adapter guards reentry with initial-exec thread-local storage. A nested
-call goes directly to the original function. The outer adapter forwards once
-and returns the original status. Timestamp and bookkeeping callbacks run with
-errno saved and restored. A single compare-and-exchange guards mutable
-statistics and event ownership. Failure increments `lost` and returns
-immediately. The original operation runs outside this guard. A bookkeeping
-callback that reenters the guard loses that update.
+The versioned libraries share one [API list](../cupti/src/apis). The C
+boundary resolves and pins driver and runtime symbols, maintains thread-local
+storage, calls the original ABI and invokes subscribers. A warmed idle call
+loads a cached function pointer and tail-calls it. Collection invalidates
+that pointer. Capture and driver-entry lookups also run outside collection.
 
-The library starts no threads, installs no signal handlers, changes no code
-pages and registers no exit handlers. Hot tracing uses fixed storage and no
-disk or console I/O. Callbacks and original CUDA operations are host code and
-can have their own side effects. Use the [integration contract](bpftime-integration.md)
-for signals, eager binding and process setup.
+The safe Rust core selects activity kinds, tracks capture depth and five
+external correlation domains, encodes aligned records and checks buffer and
+cursor transitions. The consumer reads at most two kind words per call.
+The subscriber owns the backing allocation and supplies its actual length.
+Record sizes in bytes follow the target reader.
 
-## Record layout
+| Kind | CUDA 12 | CUDA 13.0 |
+| --- | ---: | ---: |
+| Kernel or concurrent kernel | 208 | 216 |
+| Copy | 88 | 96 |
+| Fill | 88 | 88 |
+| API | 40 | 40 |
+| Event | 56 | 56 |
+| Synchronization | 40 | 56 |
+| External ID | 24 | 24 |
 
-Each 64-byte record contains eight unsigned 64-bit words. The first four hold
-kind, caller-clock time, object and stream. The remaining words are payload.
+A lane owns a context, an anchor event and a 1,024-slot FIFO. Adjacent
+same-stream kernels can borrow the previous end event as their start.
+The spare slot behind the head protects that handle across wraparound.
+A flush, disabled range or stream change breaks the chain. Normal submission
+issues no queries until capacity pressure. Each pressure poll step takes
+constant time and stops at the first busy head. An explicit flush visits
+other streams too. See [timing semantics](../cupti/README.md#timing-storage-and-scope).
 
-| Kind | Meaning | Payload |
-| --- | --- | --- |
-| 1 | Kernel launch | Grid xyz and block xyz packed as three high/low 32-bit pairs, then shared bytes |
-| 2 | Copy | Bytes, source, direction and descriptor dimension where applicable |
-| 3 | Allocation | Requested or pitched bytes in a |
-| 4 | Free | Allocation address in object |
-| 5 | Host duration | Nanoseconds in a, synchronization marker in b and synchronization status in c |
-| 6 | Function name | FNV-1a hash of at most 128 bytes in a |
-| 7 | Graph submission | Graph executable in object |
-| 8 | GPU duration | Elapsed nanoseconds in a, CPU submission anchor in time |
-| 9 | Graph kernel | Node in object, elapsed ns in a, correlation ID in b, function in c, GPU epoch event in d |
-| 10 | Explicit kernel node creation | Node in object, graph in stream and dependency count in a |
-| 11 | Semaphore report | PTIMER in time and correlation ID in b |
-| 12 | FECS export convention | PTIMER in time, context in object, engine in stream and tag in a |
+## Collector records
 
-A failed submission skips the success record. Synchronization records carry
-the return code. GPU duration comes from elapsed event time. It does not give
-an absolute GPU start time or establish ordering across streams.
+The C ring carries eight 64-bit words per record. Graph kernels use kind 9,
+node handle in object, elapsed nanoseconds in a, correlation ID in b,
+function in c and epoch event in d. Four-word reports use kind 11 and
+the joined ID in b. Collectors can publish FECS timestamps as kind 12
+with the tag in a. Keep each stream in its documented clock domain.
 
-## Aggregation
-
-The name and allocation registries each hold 256 entries. Allocation totals
-count accepted API requests. Async frees debit the table at submission.
-Duplicate allocations and unknown frees fail without debiting live bytes.
-Overflow or table exhaustion increments the loss count. The histogram maps
-zero to bin zero and positive nanoseconds to one plus floor(log2(ns)). Its
-65 saturating counters give power-of-two resolution. The top eight table
-ranks individual host durations. Snapshot fields may reflect different
-instants because ring counters update independently.
-
-## Event ownership
-
-Cold setup creates 16 pairs in one current CUDA context. The create callback
-must enable timing and leave its output zero on failure. Each eligible
-reservation takes a free pair, advances its 56-bit generation and records the
-stream. Sampling interval zero disables timing. Closing the window prevents
-new reservations while existing events can still be harvested.
-
-A successful end moves a recording to pending. Later launches and duration
-observations poll each pending end once. Status 600 keeps the slot pending.
-Completion allows elapsed-time reading and recycling. Recording or query
-errors retire the pair. A contended end leaves an atomic abandonment token
-for the next harvest. A missing end can retain the slot. No GPU wait is
-issued by the recorder. Cold teardown owns retired and active handles until
-destruction succeeds. Failed destruction is retryable.
-
-A ticket packs the generation and a one-based slot number. Slots retire before
-generation rollover. Fork handlers quiesce the child and clear the timestamp
-callback. Child initialization reads the last issued generations from atomics,
-discards inherited context state and selects a fresh local ring. Inherited
-handles are never destroyed in the child. Do not fork inside callbacks or
-reinitialize while inherited callbacks are executing.
-
-## Clock and RM
+## Clock correlation
 
 Two increasing pairs of GPU and CPU nanosecond samples define an affine
 mapping. The product plus the CPU anchor fits in 128 bits even at maximum
@@ -88,8 +54,7 @@ correlation response contains two byte fields, six padding bytes and 16
 samples. Verify the platform clock domain before using its timestamps.
 `rupti_rm_sample` brackets a timer read with a caller clock and returns the
 midpoint and bracket width. Check the width before calibration. RM descriptors
-and object handles belong to the caller. The optional device probe opens
-with close-on-exec and closes its descriptors immediately.
+and object handles belong to the caller.
 
 ## Queue and linkage
 
@@ -110,8 +75,7 @@ replacement.
 The safe core enforces `no_std` and `forbid(unsafe_code)`. Pointer access,
 syscalls and callback dispatch live in the FFI layer. A reachable panic
 references an undefined sentinel. The shared library links with `-z defs`
-and tests link the entire archive into a C executable. Hidden C visibility
-and the export map restrict the dynamic API to the public header.
+and tests link the entire archive into a C executable. The export test compares every dynamic entry with the public C header.
 
 ## Graph node timing
 
@@ -124,12 +88,10 @@ semantics. Skip graphs using special edge data or incompatible update APIs.
 Serialize access to each graph and its state in the owning process and
 context. Allocate the state off the hook stack.
 
-Call `rupti_cuGraphInstantiate` with a node budget and the original
-five-argument instantiate entry point. Explicit node creation can also be
-observed with `rupti_cuGraphAddKernelNode`. After stream capture, the same
-instantiate adapter sees the completed DAG. No private driver offsets or
-capture-time event insertion are needed. The caller must route the actual
-entry points used by the application, including any version adapters.
+Call `rupti_graph_instantiate` with a node budget and the original
+five-argument instantiate function after capture ends. The drop-in uses
+the same graph implementation. It also handles flag and parameter variants
+and brackets the entire replay for oversize or uninstrumented executables.
 
 The planner scans at most 32 nodes and 128 edges. Kahn ordering assigns
 rank i three positions 3i, 3i+1, 3i+2. A sampled kernel occupies the middle
@@ -151,7 +113,7 @@ GPU-domain starts. Otherwise the adapter records a stream reference and
 adds GPU offsets to the CPU submission time. That estimate includes
 uncertainty from the stream backlog. Durations always use the GPU pair.
 The source graph can be destroyed independently once restored. Release
-the executable via `rupti_cuGraphExecDestroy` after quiescence. Failed
+the executable via `rupti_graph_destroy` after quiescence. Failed
 event destruction preserves the handles for retry. A child must initialize
 new state and a new context.
 

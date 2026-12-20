@@ -1,7 +1,7 @@
 # CUDA activity compatibility
 
-This Linux library implements the activity and callback entry points used by
-Kineto. It forwards CUDA calls to the installed runtime and driver. The library
+Each Linux profile exports the 21 versioned CUPTI entry points imported by
+PyTorch 2.13 Kineto. It forwards CUDA calls to the installed runtime and driver. The library
 itself has no CUDA or CUPTI dependency.
 
 ## Run a profiler
@@ -12,8 +12,8 @@ Use the major version imported by the application.
 
 | Profile | Preload file in target/release | SONAME and CUPTI symbol version | API | Records |
 | --- | --- | --- | --- | --- |
-| CUDA 13.0 | librupti_cupti.so | libcupti.so.13 | 130001 | Kernel10, Memcpy6, Memset4, Synchronization2, CudaEvent2 |
-| CUDA 12.6 | librupti_cupti.so.12 | libcupti.so.12 | 24 | Kernel9, Memcpy5, Memset4, Synchronization, CudaEvent2 |
+| CUDA 13.0 | libcupti.so.13 | libcupti.so.13 | 130001 | Kernel10, Memcpy6, Memset4, Synchronization2, CudaEvent2 |
+| CUDA 12.6 | libcupti.so.12 | libcupti.so.12 | 24 | Kernel9, Memcpy5, Memset4, Synchronization, CudaEvent2 |
 
 The optional `kernel11` feature extends the kernel record with the priority
 field for newer readers. Both profiles include API and external correlation
@@ -94,8 +94,8 @@ need their own calling convention and argument forwarding.
   callbacks valid until outstanding calls return.
 * The scope is Kineto activity collection. There is no hardware counter
   session, resource callback stream or synthesized overhead activity. The
-  core proofs cover the existing extracted invariants. The loader, callbacks,
-  record ABI and device execution are outside those proofs.
+  [core proofs](../docs/verification.md) cover stack, FIFO, record bounds and
+  graph dispatch. The C calling convention and GPU execution need separate checks.
 
 ## Checks
 
