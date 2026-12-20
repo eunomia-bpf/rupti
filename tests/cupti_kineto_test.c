@@ -228,8 +228,14 @@ static void timeline(Handle driver) {
   OK(LAUNCH());
   stats(now);
   assert(now[1] == base[1] + 8 && now[4] == base[4] + 4);
+  OK(cuptiActivityDisable(10));
+  OK(LAUNCH());
+  OK(cuptiActivityEnable(10));
+  OK(LAUNCH());
+  stats(now);
+  assert(now[1] == base[1] + 10);
   OK(cuptiActivityFlushAll(1));
-  assert(samples == 1029);
+  assert(samples == 1030);
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
   assert(!drops);
   OK(cuptiFinalize());
