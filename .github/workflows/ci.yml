@@ -35,9 +35,14 @@ jobs:
         run: tests/cupti.sh ${{ matrix.arch }}
       - name: Check shared library dependencies and glibc versions
         run: |
-          for so in target/{,aarch64-unknown-linux-gnu/}release/{librupti.so,librupti_cupti.so,librupti_cupti.so.12}; do
-            test -f "$so" || continue
-            readelf -d "$so" | awk '/NEEDED/ && $NF != "[libc.so.6]" {print; exit 1}'
+          out=target/release
+          loader=ld-linux-x86-64.so.2
+          if [ "${{ matrix.arch }}" = aarch64 ]; then
+            out=target/aarch64-unknown-linux-gnu/release
+            loader=ld-linux-aarch64.so.1
+          fi
+          for so in "$out"/{librupti.so,librupti_cupti.so,librupti_cupti.so.12}; do
+            readelf -d "$so" | awk -v ld="[$loader]" '/NEEDED/ && $NF != "[libc.so.6]" && $NF != ld {print; exit 1}'
             readelf -V "$so" | grep -Eo 'GLIBC_[0-9.]+' | sort -Vu > "$RUNNER_TEMP/versions"
             echo GLIBC_2.34 >> "$RUNNER_TEMP/versions"
             sort -Vc "$RUNNER_TEMP/versions"
