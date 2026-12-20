@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Free,
     Recording,
@@ -26,6 +26,50 @@ impl Event {
         end: 0,
     };
 }
+impl Event {
+    pub fn accepts(&self, generation: u64) -> bool {
+        matches!(self.state, State::Recording) && self.generation == generation
+    }
+    pub fn acquire(&mut self, stream: u64) -> bool {
+        if !matches!(self.state, State::Free) || self.start == 0 || self.end == 0 {
+            return false;
+        }
+        if self.generation >= 72057594037927935 {
+            self.state = State::Retired;
+            return false;
+        }
+        self.generation += 1;
+        self.state = State::Recording;
+        self.stream = stream;
+        true
+    }
+    pub fn finish(&mut self, ok: bool) -> bool {
+        if !matches!(self.state, State::Recording) {
+            return false;
+        }
+        self.state = if ok { State::Pending } else { State::Retired };
+        true
+    }
+    pub fn harvest(&mut self, ready: bool, error: bool) -> bool {
+        if !matches!(self.state, State::Pending) {
+            return false;
+        }
+        if error {
+            self.state = State::Retired;
+            return false;
+        }
+        if ready {
+            self.state = State::Free;
+        }
+        ready
+    }
+    pub fn reset(&mut self) {
+        *self = Self {
+            generation: self.generation,
+            ..Self::EMPTY
+        };
+    }
+}
 /// Handles are supplied from cold setup. Retired handles remain owned until cold
 /// teardown; failed recording must never recycle an event still on a GPU stream.
 pub struct Pool<const N: usize> {
@@ -41,46 +85,33 @@ impl<const N: usize> Pool<N> {
             dropped: 0,
         }
     }
+    #[allow(clippy::manual_is_multiple_of)]
     pub fn reserve(&mut self, stream: u64, every: u64, open: bool) -> Option<usize> {
         self.tick = self.tick.wrapping_add(1);
         if !open || every == 0 || self.tick % every != 0 {
             return None;
         }
-        for (i, s) in self.slots.iter_mut().enumerate() {
-            if s.state == State::Free && s.start != 0 && s.end != 0 {
-                if s.generation >= (u64::MAX >> 8) {
-                    s.state = State::Retired;
-                    continue;
-                }
-                s.generation += 1;
-                s.state = State::Recording;
-                s.stream = stream;
-                return Some(i);
-            }
+
+        let mut i = 0;
+        while i < N && !self.slots[i].acquire(stream) {
+            i += 1;
         }
-        self.dropped = self.dropped.saturating_add(1);
-        None
+        if i < N {
+            Some(i)
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+            None
+        }
     }
     pub fn recorded(&mut self, i: usize, ok: bool) -> bool {
-        if let Some(s) = self.slots.get_mut(i) {
-            if s.state == State::Recording {
-                s.state = if ok { State::Pending } else { State::Retired };
-                return true;
-            }
-        }
-        false
+        i < N && self.slots[i].finish(ok)
     }
     pub fn query(&mut self, i: usize, ready: bool, error: bool) -> bool {
-        if let Some(s) = self.slots.get_mut(i) {
-            if s.state == State::Pending {
-                if error {
-                    s.state = State::Retired;
-                } else if ready {
-                    s.state = State::Free;
-                    return true;
-                }
-            }
-        }
-        false
+        i < N && self.slots[i].harvest(ready, error)
+    }
+}
+impl<const N: usize> Default for Pool<N> {
+    fn default() -> Self {
+        Self::new()
     }
 }
