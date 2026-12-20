@@ -31,6 +31,8 @@ jobs:
           cargo test --release --target aarch64-unknown-linux-gnu -p rupti-core
       - name: Check headers, exports, panic rejection and C callers
         run: tests/run.sh ${{ matrix.arch }}
+      - name: Check CUDA 12 and 13 activity libraries
+        run: tests/cupti.sh ${{ matrix.arch }}
       - if: matrix.arch == 'native'
         run: |
           cmake -S . -B target/cmake -DRUPTI_EXAMPLES=ON -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/pkg"

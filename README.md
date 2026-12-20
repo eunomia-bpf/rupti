@@ -17,6 +17,9 @@ dependencies. The caller supplies Driver API bindings, RM handles, mapped
 memory and chip configuration. No CUPTI session is required. The hardware
 paths have packet and mock coverage. Live GPU operation remains unverified.
 
+For PyTorch profiling, see the [CUDA 12 and 13 activity libraries](cupti/README.md)
+for loading, graph timing, callback coverage and tests.
+
 ## Build and run
 
 Use Linux x86-64 or AArch64, glibc, Rust 1.98.1 and a C compiler. No CUDA SDK

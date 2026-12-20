@@ -44,3 +44,16 @@ endif()
 configure_file(rupti.pc.in rupti.pc @ONLY)
 install(FILES include/rupti.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/rupti.pc" DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+option(RUPTI_CUPTI "Build the CUDA 12 and 13 activity libraries" ON)
+if(RUPTI_CUPTI)
+  add_custom_target(rupti_cupti ALL
+    COMMAND ${CMAKE_COMMAND} -E env ${linker} "CARGO_TARGET_DIR=${root}/target"
+            "${root}/cupti/build.sh" ${RUPTI_RUST_TARGET}
+    WORKING_DIRECTORY "${root}"
+    BYPRODUCTS "${output}/librupti_cupti.so" "${output}/librupti_cupti.so.12"
+               "${output}/libcupti.so.13" "${output}/libcupti.so.12" VERBATIM)
+  install(FILES "${output}/librupti_cupti.so" "${output}/librupti_cupti.so.12"
+                "${output}/libcupti.so.13" "${output}/libcupti.so.12"
+          DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()

@@ -1,0 +1,278 @@
+#include "cupti_test.h"
+#include <pthread.h>
+#include <stdio.h>
+
+#define OK(expr) assert((expr) == 0)
+#define BASE UINT64_C(1700000000000000000)
+static Q tick = BASE;
+static Q now(void) {
+  errno = EDOM;
+  return ++tick;
+}
+static U calls, exits, api[128], external[128], tags[128], expected[128],
+    records[40];
+static U region = 41, kernels, graph_nodes, requests, returns, limit = 3;
+static Q sequence;
+static Handle sub;
+static void callback(Handle data, U domain, U id, const Info *info) {
+  assert(data == &sub && (domain == 1 || domain == 2));
+  const char *name;
+  OK(cuptiGetCallbackName(domain, id, &name));
+  assert(!strcmp(name, info->name) && info->context == (Handle)8 &&
+         info->uid == 8);
+  if (!info->site) {
+    assert(info->id == ++calls && !info->result && calls < 128);
+    expected[calls] = region;
+    *info->data = 1234 + calls;
+    if (domain == 2 && id == 211) {
+      assert(!strcmp(info->symbol, "runtime_kernel"));
+      assert(*(Handle const *)info->params == FUNC);
+    }
+  } else {
+    assert(info->site == 1 && *info->result == 0 &&
+           *info->data == 1234 + calls && info->id == calls);
+    exits++;
+  }
+  errno = ERANGE;
+}
+static U word(const uint8_t *p, size_t i) {
+  U u;
+  memcpy(&u, p + i, 4);
+  return u;
+}
+static Q wide(const uint8_t *p, size_t i) {
+  Q q;
+  memcpy(&q, p + i, 8);
+  return q;
+}
+static void check(uint8_t *p) {
+  U k = word(p, 0), id;
+  assert(k < 40);
+  records[k]++;
+  switch (k) {
+  case 39:
+    id = word(p, 16);
+    assert(id && id <= calls);
+    if (word(p, 4) == 3)
+      external[id] = wide(p, 8);
+    else {
+      assert(word(p, 4) == 4 && wide(p, 8) == 987);
+      tags[id]++;
+    }
+    break;
+  case 4:
+  case 5:
+    id = word(p, 32);
+    assert(id && id <= calls && !api[id]);
+    assert(wide(p, 8) > BASE && wide(p, 8) <= wide(p, 16));
+    assert(word(p, 24) && word(p, 28) && !word(p, 36));
+    assert(external[id] == expected[id] && tags[id] == 1);
+    api[id] = word(p, 4);
+    break;
+  case 10: {
+    id = word(p, 92);
+    assert(id && id <= calls && api[id]);
+    assert(wide(p, 16) > BASE && wide(p, 24) - wide(p, 16) == 125000);
+    assert(word(p, 40) == 2 && word(p, 44) == 8 && word(p, 48) == 9);
+    assert(!memcmp(p + 52, &GRID, sizeof(Dim)) &&
+           !memcmp(p + 64, &BLOCK, sizeof(Dim)) && word(p, 80) == 16);
+    const char *name = (const char *)wide(p, 104);
+    if (word(p, 156)) {
+      assert(word(p, 156) == 88 && wide(p, 144) == 55 && api[id] == 514);
+      graph_nodes++;
+    } else
+      kernels++;
+    assert(!strcmp(name, api[id] == 307 || api[id] == 514 ? "driver_kernel"
+                                                          : "runtime_kernel"));
+    break;
+  }
+  case 1:
+  case 2:
+    id = word(p, 44);
+    assert(id <= calls && api[id] == (k == 1 ? 41 : 51));
+    assert(wide(p, 8) == 32 && wide(p, 16) > BASE &&
+           wide(p, 24) - wide(p, 16) == 125000);
+    assert(word(p, 32) == 2 && word(p, 36) == 8 && word(p, 40) == 9);
+    if (k == 1)
+      assert(p[4] == 1 && p[6] == 3 && p[7] == 1 && word(p, 48) == id &&
+             (PROFILE == 12 || wide(p, 88) == 1));
+    else
+      assert(word(p, 4) == 42 && word(p, 48) == 0x30001);
+    break;
+  case 36:
+    assert(word(p, 16) == 77 && wide(p, 40) > BASE && wide(p, 48) == sequence);
+    break;
+  case 38:
+    id = word(p, 24);
+    assert(id && id <= calls && api[id] && wide(p, 8) > BASE &&
+           wide(p, 16) >= wide(p, 8));
+    if (word(p, 4) == 2)
+      assert(word(p, 36) == 77 && (PROFILE == 12 || wide(p, 40) == sequence));
+    break;
+  default:
+    assert(0);
+  }
+}
+static void reject(uint8_t **p, size_t *cap, size_t *max) {
+  *p = NULL;
+  *cap = *max = 0;
+}
+static void request(uint8_t **p, size_t *cap, size_t *max) {
+  requests++;
+  *p = malloc(512);
+  assert(*p);
+  *cap = 512;
+  *max = limit;
+}
+static void done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  assert(!ctx && !stream && capacity == 512 && n <= capacity);
+  void *cursor = NULL;
+  int rc;
+  U count = 0;
+  while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+    check(cursor);
+    count++;
+  }
+  assert(rc == 12 && count && (!limit || count <= limit));
+  free(p);
+  returns++;
+}
+static void *other(void *arg) {
+  (void)arg;
+  Q value;
+  assert(cuptiActivityPopExternalCorrelationId(3, &value) == 18);
+  for (U i = 0; i < 64; i++)
+    OK(cuptiActivityPushExternalCorrelationId(3, i));
+  assert(cuptiActivityPushExternalCorrelationId(3, 99) == 12);
+  for (U i = 64; i; i--) {
+    OK(cuptiActivityPopExternalCorrelationId(3, &value));
+    assert(value == i - 1);
+  }
+  return NULL;
+}
+int main(int argc, char **argv) {
+  assert(argc == 3);
+  if (getenv("LAZY_TEST"))
+    assert(LAUNCH() == 3);
+  Handle runtime = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
+  Handle driver = dlopen(argv[2], RTLD_LOCAL | RTLD_NOW);
+  assert(runtime && driver);
+  U (*live)(void) = dlsym(driver, "mock_live");
+  void (*ready)(U) = dlsym(driver, "mock_ready");
+  assert(live && ready && !live());
+  U version;
+  OK(cuptiGetVersion(&version));
+  assert(version == (PROFILE == 12 ? 24 : 130001));
+  const char *str;
+  OK(cuptiGetResultString(12, &str));
+  assert(!strcmp(str, "CUPTI_ERROR_MAX_LIMIT_REACHED"));
+  OK(cuptiSubscribe(&sub, callback, &sub));
+  assert(cuptiSubscribe(&sub, callback, NULL) == 39);
+  assert(cuptiGetLastError() == 39 && !cuptiGetLastError());
+  OK(cuptiEnableAllDomains(0, sub));
+  OK(cuptiEnableDomain(1, sub, 1));
+  OK(cuptiEnableDomain(1, sub, 2));
+  OK(cuptiEnableCallback(1, sub, 2, 211));
+  OK(cuptiActivityRegisterTimestampCallback(now));
+  Q value;
+  OK(cuptiGetTimestamp(&value));
+  assert(value == tick && tick > BASE);
+  U index;
+  OK(cuptiGetContextId(NULL, &index));
+  assert(index == 8);
+  OK(cuptiGetStreamIdEx(NULL, STREAM, 0, &index));
+  assert(index == 9);
+  OK(cuptiGetDeviceId(NULL, &index));
+  assert(index == 2);
+  size_t size = 1;
+  uint8_t enabled = 1;
+  OK(cuptiActivitySetAttribute(9, &size, &enabled));
+  OK(cuptiActivityRegisterCallbacks(request, done));
+  U kinds[] = {1, 2, 4, 5, 10, 36, 38, 39};
+  for (U i = 0; i < 8; i++)
+    OK(cuptiActivityEnable(kinds[i]));
+  OK(cuptiActivityEnableRuntimeApi(211, 1));
+  OK(cuptiActivityEnableDriverApi(307, 1));
+  OK(cuptiActivityEnableCudaEventDeviceTimestamps(1));
+  OK(cuptiActivityPushExternalCorrelationId(3, 41));
+  OK(cuptiActivityPushExternalCorrelationId(4, 987));
+  pthread_t thread;
+  OK(pthread_create(&thread, NULL, other, NULL));
+  OK(pthread_join(thread, NULL));
+  ready(0);
+  errno = EIO;
+  OK(LAUNCH());
+  assert(errno == EIO);
+  OK(cuptiActivityFlushAll(0));
+  assert(!kernels && api[1] == 211);
+  ready(1);
+  OK(cuptiActivityFlushAll(1));
+  assert(kernels == 1);
+  limit = 0;
+  OK(cuptiActivityPushExternalCorrelationId(3, region = 42));
+  rupti_runtime_config cfg = {GRID, BLOCK, 16, STREAM, NULL, 0};
+  OK(cudaLaunchKernelExC(&cfg, FUNC, NULL));
+  char src[32] = {1}, dst[32] = {0};
+  OK(cudaMemcpyAsync(dst, src, sizeof src, 1, STREAM));
+  assert(dst[0] == 1);
+  OK(cudaMemsetAsync(dst, 42, sizeof dst, STREAM));
+  assert(dst[31] == 42);
+  OK(cuptiActivityPopExternalCorrelationId(3, &value));
+  assert(value == 42);
+  region = 41;
+  Handle f, g, exec;
+  OK(cuModuleGetFunction(&f, NULL, "driver_kernel"));
+  OK(cuLaunchKernel(f, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
+  OK(cuStreamBeginCapture_v2(STREAM, 0));
+  OK(cuLaunchKernel(f, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
+  OK(cuStreamEndCapture(STREAM, &g));
+  OK(cuGraphInstantiate(&exec, g, NULL, NULL, 0));
+  OK(cuGraphLaunch(exec, STREAM));
+  OK(cudaEventRecord((Handle)77, STREAM));
+  sequence = calls;
+  OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
+  OK(cudaStreamSynchronize(STREAM));
+  assert(errno == EAGAIN);
+  OK(cuCtxSynchronize());
+  OK(cuptiActivityPopExternalCorrelationId(4, NULL));
+  OK(cuptiActivityPopExternalCorrelationId(3, &value));
+  assert(value == 41);
+  for (U i = 0; i < 8; i++)
+    OK(cuptiActivityDisable(kinds[i]));
+  OK(cuptiActivityFlushAll(1));
+  assert(calls == exits && records[4] + records[5] == calls);
+  assert(records[39] == 2 * calls && kernels == 3 && graph_nodes == 1);
+  assert(records[1] == 1 && records[2] == 1 && records[36] == 1 &&
+         records[38] == 3);
+  assert(returns == requests && requests > 3);
+  size_t drops;
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(!drops);
+  OK(cuptiUnsubscribe(sub));
+  OK(cuGraphExecDestroy(exec));
+  OK(LAUNCH());
+  OK(cuptiFinalize());
+  assert(!live() && requests == returns && !cuptiGetLastError());
+  OK(cuptiActivityRegisterCallbacks(reject, done));
+  OK(cuptiActivityEnable(5));
+  OK(cuptiActivityEnableRuntimeApi(211, 0));
+  OK(LAUNCH());
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(!drops);
+  OK(cuptiActivityEnableRuntimeApi(211, 1));
+  OK(LAUNCH());
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(drops == 1);
+  OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
+  assert(!drops);
+  OK(cuptiFinalize());
+  Q short_record = 10;
+  void *cursor = NULL;
+  assert(cuptiActivityGetNextRecord((uint8_t *)&short_record, 8, &cursor) ==
+         21);
+  assert(!cursor);
+  dlclose(driver);
+  dlclose(runtime);
+  printf("CUDA %u: %u APIs, %u buffers, %u kernels, %u graph nodes\n", PROFILE,
+         calls, returns, kernels, graph_nodes);
+}

@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+out=$PWD/target/release
+cc=gcc
+run() { env "$@"; }
+case ${1:-native} in
+native) cupti/build.sh ;;
+aarch64)
+  triple=aarch64-unknown-linux-gnu
+  cc=aarch64-linux-gnu-gcc
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$cc
+  out=$PWD/target/$triple/release
+  cupti/build.sh "$triple"
+  run() { setting=$1; shift; qemu-aarch64 -L /usr/aarch64-linux-gnu -E "$setting" "$@"; }
+  ;;
+*) exit 2 ;;
+esac
+dir=$out/cupti-tests
+mkdir -p "$dir"
+compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
+compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+for major in 12 13; do
+  lib=libcupti.so.$major
+  runtime=libcudart.so.$major
+  readelf -d "$out/$lib" | grep -F "Library soname: [$lib]"
+  nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"
+  sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti_test.h | sort > "$dir/expected"
+  diff -u "$dir/expected" "$dir/symbols"
+  echo "$runtime { global: cuda*; local: *; };" > "$dir/runtime.map"
+  compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
+  caller() {
+    compile -DPROFILE=$major tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
+  }
+  caller
+  run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
+  caller -l:"$runtime" -l:libcuda.so.1
+  run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
+done
+if [ "${1:-native}" = native ]; then
+  compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
+    -l:libcudart.so.13 -l:libcuda.so.1 -ldl -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/bench"
+  "$dir/bench"
+fi
