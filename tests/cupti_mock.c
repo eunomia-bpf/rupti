@@ -2,7 +2,33 @@
 #ifndef MOCK_DEVICE
 #define MOCK_DEVICE 2
 #endif
+static int lookup(const char *name, Handle *out, int version, Q flags,
+                  int *status) {
+  if (version < 0)
+    return 1;
+  Handle driver = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_NOLOAD);
+  assert(driver);
+  if (!strcmp(name, "cuLaunchKernel") && flags == 2)
+    name = "cuLaunchKernel_ptsz";
+  if (!strcmp(name, "cuStreamBeginCapture") && version >= 10010)
+    name = "cuStreamBeginCapture_v2";
+  if (!strcmp(name, "cuLaunchKernelEx"))
+    name = "mock_launch_ex";
+  *out = dlsym(driver, name);
+  dlclose(driver);
+  if (status)
+    *status = *out ? 0 : 1;
+  return 0;
+}
 #ifdef RUNTIME
+int cudaGetDriverEntryPoint(const char *name, Handle *out, Q flags,
+                            int *status) {
+  return lookup(name, out, 13000, flags, status);
+}
+int cudaGetDriverEntryPointByVersion(const char *name, Handle *out, U version,
+                                     Q flags, int *status) {
+  return lookup(name, out, version, flags, status);
+}
 int cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
                      Handle stream) {
   assert(f == FUNC && grid.x == 7 && block.y == 4 && !args && bytes == 16 &&
@@ -41,6 +67,13 @@ int cudaStreamSynchronize(Handle s) {
   return 0;
 }
 #else
+int cuGetProcAddress(const char *name, Handle *out, int version, Q flags) {
+  return lookup(name, out, version, flags, NULL);
+}
+int cuGetProcAddress_v2(const char *name, Handle *out, int version, Q flags,
+                        int *status) {
+  return lookup(name, out, version, flags, status);
+}
 static U live, clock_tick, capturing, ready = 1, added, removed, links;
 static Handle markers[2];
 static U queries, devices, captures, contexts, completed;
@@ -107,6 +140,16 @@ int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
                    Handle *args, Handle *extra) {
   assert(f == (Handle)77 && x == 7 && y == 2 && z == 3 && a == 32 && b == 4 &&
          c == 1 && bytes == 16 && s == STREAM && !args && !extra);
+  return 0;
+}
+int cuLaunchKernel_ptsz(Handle f, U x, U y, U z, U a, U b, U c, U bytes,
+                        Handle s, Handle *args, Handle *extra) {
+  return cuLaunchKernel(f, x, y, z, a, b, c, bytes, s, args, extra);
+}
+int mock_launch_ex(const rupti_launch_config *config, Handle f, Handle *args,
+                   Handle *extra) {
+  assert(config->smem == 16 && config->stream == STREAM && f == (Handle)77 &&
+         !args && !extra);
   return 0;
 }
 int cuStreamBeginCapture_v2(Handle s, U mode) {

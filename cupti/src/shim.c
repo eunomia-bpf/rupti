@@ -273,7 +273,7 @@ typedef struct {
   const char *name;
   atomic_uint_fast64_t mask;
   atomic_bool callback, activity;
-  _Atomic(H) bypass;
+  _Atomic(H) bypass, dispatch;
   bool cleanup, ptsz;
 } Site;
 #include "sites.h"
@@ -746,7 +746,53 @@ static void leave(Call *c, int rc) {
   }
 }
 #include "graph.h"
+typedef struct {
+  Site *site;
+  H wrapper, thunk;
+  _Atomic(H) target;
+} DriverHook;
+static void redirect(int, const char *, H *, Q, const int *, bool);
 #include "wrappers.h"
+
+// The driver chooses an ABI from the requested version and stream flags.
+// Match its actual result against the exported variants, including when a
+// base name selects a newer signature. Never guess an ABI from a suffix.
+static void redirect(int rc, const char *name, H *out, Q flags,
+                     const int *status, bool ptsz) {
+  if (rc || !name || !out || (status && *status) || !*out)
+    return;
+  size_t n = strlen(name);
+  DriverHook *launch = NULL;
+  for (DriverHook *h = hooks; h->site; ++h) {
+    Site *s = h->site;
+    if (strncmp(name, s->name, n))
+      continue;
+    const char *suffix = s->name + n;
+    if (*suffix && strcmp(suffix, "_v2") && strcmp(suffix, "_ptsz") &&
+        strcmp(suffix, "_v2_ptsz"))
+      continue;
+    if (*out == h->wrapper || *out == h->thunk)
+      return;
+    H target = LOAD(h->target);
+    if (!target)
+      target = resolve(&h->target, s->name, DRIVER);
+    if (*out == target) {
+      *out = h->wrapper;
+      return;
+    }
+    if (h->thunk &&
+        (s->ptsz == (flags == 2 || (!flags && ptsz)) || (!*suffix && s->ptsz)))
+      launch = h;
+  }
+  // Some drivers return private dispatch addresses for the fixed-signature
+  // launch APIs. Keep that exact target separate from direct ELF calls.
+  if (launch) {
+    H empty = NULL;
+    if (atomic_compare_exchange_strong(&launch->site->dispatch, &empty, *out) ||
+        empty == *out)
+      *out = launch->thunk;
+  }
+}
 
 int cuptiFinalize(void) {
   int saved = errno;
