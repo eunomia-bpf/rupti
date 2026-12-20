@@ -92,3 +92,42 @@ pub fn sm_base(bw: bool, g: u32, t: u32, sm: u32, count: u32, max: u32) -> Optio
         Some(0x180000 + g * 0x4000 + (max - count + t) * 0x200 + if sm == 0 { 0x400 } else { 0x1000 })
     }
 }
+
+/// Indexed PC sampler register programs. The caller owns submission and
+/// separates global, per-TPC and per-SM phases at RM batch boundaries.
+pub fn global_write(bw: bool, i: u32, n: u32) -> Option<(u32, u32)> {
+    if n == 0 || n > 63 {
+        return None;
+    }
+    if bw {
+        match i {
+            0..=5 => Some((0x2b1128 + i * 4, if i & 1 == 0 { 480 } else { 0x80000000 })),
+            6 => Some((0x2b0a24, 0x04000001)),
+            7 => Some((0x2b0a10, 0x80000002)),
+            _ => None,
+        }
+    } else if i < n * 2 {
+        Some((0x24a65c + i * 4, u32::MAX))
+    } else if i == n * 2 {
+        Some((0x24a620, 0x2000007))
+    } else {
+        None
+    }
+}
+pub fn sm_write(bw: bool, g: u32, t: u32, sm: u32, i: u32) -> Option<(u32, u32)> {
+    if g >= 63 || t >= 16 || sm >= 2 {
+        return None;
+    }
+    match i {
+        0 => Some((0x128, (g << 5) | (t << 1) | sm)),
+        1 => Some((0x40, 0x19181716)),
+        2 => Some((0x48, 0x1d1c1b1a)),
+        3 => Some((0x50, 0x1e201f)),
+        4 => Some((0xec, 1)),
+        5 => Some((0x6c, 2)),
+        6 => Some((0x9c, 5)),
+        7 => Some((0x108, if bw { 0xa0 } else { 0x20 })),
+        8 if bw => Some((0x120, 0x100000)),
+        _ => None,
+    }
+}

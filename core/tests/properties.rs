@@ -2,7 +2,6 @@ use rupti_core::{
     clock::Clock,
     event::{Pool, State},
     ring::{Record, Ring},
-    stats::Stats,
 };
 #[test]
 fn millions_of_transitions() {
@@ -17,8 +16,6 @@ fn millions_of_transitions() {
         s.start = i as u64 * 2 + 1;
         s.end = s.start + 1;
     }
-    let mut stats = Stats::<32>::new();
-    let mut live = [0u64; 32];
     for step in 0..2_000_000u64 {
         rng ^= rng << 13;
         rng ^= rng >> 7;
@@ -44,20 +41,7 @@ fn millions_of_transitions() {
             assert!(pool.query(i, true, false));
             assert!(!pool.query(i, true, false));
         }
-        let i = (rng % 32) as usize;
-        if live[i] == 0 {
-            let bytes = (rng % 999) + 1;
-            assert!(stats.alloc(i as u64 + 1, bytes));
-            live[i] = bytes;
-        } else {
-            assert!(stats.free(i as u64 + 1));
-            live[i] = 0;
-        }
-        assert_eq!(stats.live, live.iter().sum());
-        assert!(stats.high >= stats.live);
-        stats.latency(rng, rng);
     }
-    assert_eq!(stats.histogram.iter().sum::<u64>(), 2_000_000);
 }
 #[test]
 fn boundary_cases() {
@@ -72,13 +56,6 @@ fn boundary_cases() {
     assert!(!c.calibrate(1, 1, 1, 2));
     assert!(c.calibrate(0, u64::MAX - 1, 1, u64::MAX));
     assert!(c.convert(u64::MAX).is_none());
-    let mut a = Stats::<2>::new();
-    assert!(a.alloc(1, u64::MAX));
-    assert!(!a.alloc(2, 1));
-    assert!(a.free(1));
-    assert_eq!(a.live, 0);
-    a.latency(1, u64::MAX);
-    assert_eq!(a.histogram[64], 1);
     let mut p = Pool::<1>::new();
     p.slots[0].start = 1;
     p.slots[0].end = 2;

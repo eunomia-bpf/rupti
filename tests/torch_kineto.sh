@@ -9,4 +9,4 @@ mkdir -p "$dir"
 cc -O2 -Iinclude -I"$CUDA_INCLUDE_DIR" -DMOCK_DEVICE=0 -shared -fPIC tests/cupti_mock.c tests/cupti_device.c \
   -Wl,-soname,libcuda.so.1 -o "$dir/device.so"
 cc -O2 -Iinclude -DRUNTIME -shared -fPIC tests/cupti_mock.c -o "$dir/launch.so"
-LD_PRELOAD="$out/librupti_cupti.so:$dir/device.so:$dir/launch.so" python3 tests/torch_kineto.py "$TRACE_OUTPUT"
+LD_PRELOAD="$out/libcupti.so.13:$dir/device.so:$dir/launch.so" python3 tests/torch_kineto.py "$TRACE_OUTPUT"

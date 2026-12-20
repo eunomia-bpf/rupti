@@ -1,39 +1,34 @@
 # rupti
 
-Collect CUDA activity, hardware counters and warp PC samples on Linux.
-The in-process adapters time streams and selected nodes in explicit or captured
-graphs. An external reader can drain shared records, consume RM FECS events
-and use a device profiler. Context profiling uses a channel or channel group.
+Linux GPU profiling for x86-64 and AArch64. The CUDA 12 and 13 drop-ins
+implement the 21 CUPTI imports used by PyTorch 2.13 Kineto. The C11 API in
+[rupti.h](include/rupti.h) exposes the record ring, graph timing, clock
+correlation and OpenRM interfaces for collectors.
 
-| Input | Output |
+| Mode | Inputs and results |
 | --- | --- |
-| CUDA events | Nonblocking kernel, copy and graph-node durations |
-| FECS and four-word reports | Context intervals, preemption phases and PTIMER correlations |
-| PMA stream | Circular reads, overflow reporting and profile-selected counter deltas |
-| PC sampling window | Per-TPC reassembly, 8/9-byte sample decoding and bounded hot PCs |
+| Activity timeline | Kernel, copy, fill, synchronization and graph records, external IDs, FECS context switches, PTIMER and four-word reports |
+| PM sampling | Device or context profiler, PMA stream spans, overflow indication and counter deltas |
+| PC sampling | Per-TPC packet reassembly, 8-byte and 9-byte samples, bounded hot PC and stall aggregation |
 
-The safe core and Linux library use fixed storage and zero runtime Cargo
-dependencies. The caller supplies Driver API bindings, RM handles, mapped
-memory and chip configuration. No CUPTI session is required. The hardware
-paths have packet and mock coverage. Live GPU operation remains unverified.
+## Profile a PyTorch application
 
-For PyTorch profiling, see the [CUDA 12 and 13 activity libraries](cupti/README.md)
-for loading, graph timing, callback coverage and tests.
-
-## Build and run
-
-Use Linux x86-64 or AArch64, glibc, Rust 1.98.1 and a C compiler. No CUDA SDK
-is needed for the mock driver tests.
+Build with Rust 1.98.1, glibc and a GNU C compiler. Choose the SONAME
+imported by the CUDA build of the application. Existing profiler calls
+control collection.
 
 ```sh
-cargo build --release -p rupti-ffi
-cargo test --release -p rupti-core
-tests/run.sh
+cupti/build.sh
+LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 train.py
 ```
 
-Include [rupti.h](include/rupti.h). Link with `-Ltarget/release -lrupti` or
-`target/release/librupti.a -pthread`. CMake consumers can use
-`add_subdirectory(rupti)` and link `rupti::static` or `rupti::shared`.
+Use `libcupti.so.12` for CUDA 12. The [compatibility guide](cupti/README.md)
+describes intercepted APIs, loader limitations and how to interpret shared
+event boundaries and whole-graph timings. The Kineto test uses real PyTorch
+with a simulated device. See [measurements](docs/results.md) for the limits
+of host timing results.
+
+## Build a collector
 
 ```sh
 cmake -S . -B target/cmake -DRUPTI_EXAMPLES=ON \
@@ -43,51 +38,18 @@ cmake --install target/cmake
 PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig" pkg-config --libs --cflags rupti
 ```
 
-## First record
+Link `rupti::shared` or `rupti::static` with CMake, or link directly with
+`-Ltarget/release -lrupti`. The process-local ring is ready at startup.
 
 ```c
 #include <rupti.h>
-#include <unistd.h>
-
 int main(void) {
-    if (rupti_init(getpid(), NULL, 0)) return 1;
-    rupti_record record = {.kind = 3, .object = 42, .a = 4096};
-    if (!rupti_observe(record)) return 2;
-    if (rupti_ring_pop(&record) != 1) return 3;
-    rupti_quiesce();
-    return record.a != 4096;
+    rupti_record r = {.kind = 11, .time = 123, .b = 42};
+    return !rupti_observe(r) || rupti_ring_pop(&r) != 1 || r.b != 42;
 }
 ```
 
-1. Initialize once with exclusive access. Null callbacks disable timing. A
-   non-null table needs six valid functions. Keep callbacks and their code live.
-2. Forward each hooked call through its `rupti_cu*` or `rupti_cuda*` adapter.
-   Ordinary hooks take the original function first. Graph instrumentation
-   also takes caller state. The adapter calls it once and
-   preserves its status and errno. The library never installs hooks by itself.
-3. Drain `rupti_ring_pop` and read `rupti_snapshot_stats` off the hook path.
-   Contention and full queues cause drops. Check the counters before interpreting
-   totals. A shared reader consumes entries from the same queue.
-4. For GPU timing, supply a positive sampling interval, a monotonic nanosecond
-   clock and nonblocking event callbacks. Call `rupti_prepare_events` with the
-   target CUDA context current. Stop hooks, release events in that context and
-   then quiesce. Retry failed releases before quiescence.
-
-## Trace export
-
-Build with `RUPTI_EXAMPLES=ON`. Feed [trace_export](examples/trace_export.c)
-a binary stream of 64-byte records ordered by timestamp within each clock
-domain. Supply two measured GPU and CPU calibration pairs in nanoseconds.
-
-```sh
-target/cmake/trace_export "$gpu0" "$cpu0" "$gpu1" "$cpu1" < records.bin > trace.json
-```
-
-Open the JSON in Perfetto. See [graph and RM setup](docs/architecture.md#graph-node-timing)
-for event lifetimes, clock anchors, counter profiles and device permissions.
-
-The [integration guide](docs/bpftime-integration.md) covers GOT hooks, fork,
-the [external reader](examples/reader.c) and supported ABI families. See the
-[record layout and ownership rules](docs/architecture.md),
-[extracted Rust proofs](docs/verification.md) and [measurements](docs/results.md).
-Licensed under [MIT](LICENSE).
+Collectors supply live RM handles, mapped memory, chip profiles and graph
+callbacks. See [architecture and ownership](docs/architecture.md),
+[shared memory and GOT integration](docs/bpftime-integration.md) and
+[verification](docs/verification.md). Licensed under [MIT](LICENSE).

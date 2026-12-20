@@ -27,6 +27,8 @@ for major in 12 13; do
   nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"
   sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti_test.h | sort > "$dir/expected"
   diff -u "$dir/expected" "$dir/symbols"
+  test "$(wc -l < "$dir/symbols")" -eq 21
+  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^(cu|__cuda).*@@libcu(pti|dart)\.so\./ {exit 1}'
   echo "$runtime { global: cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {

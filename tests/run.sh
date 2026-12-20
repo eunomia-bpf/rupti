@@ -7,7 +7,6 @@ run() { "$@"; }
 case ${1:-native} in
 native)
   cc -std=c11 -Wall -Wextra -Werror -pedantic -x c -fsyntax-only include/rupti.h
-  c++ -std=c++17 -Wall -Wextra -Werror -pedantic -x c++ -fsyntax-only include/rupti.h
   cargo build --release -p rupti-ffi
   cargo test --release -p rupti-ffi --test pm
   ;;
@@ -36,7 +35,5 @@ run "$out/link"
 "$cc" -O2 -fPIC -shared -Iinclude tests/mock_cuda.c -Wl,-soname,libcuda.so.1 -o "$out/libcuda.so.1"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/integration.c -L"$out" -lrupti -l:libcuda.so.1 -pthread -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/integration"
 run "$out/integration"
-"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/runtime.c "$archive" -pthread -o "$out/runtime"
-run "$out/runtime"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/hardware.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/hardware"
 run "$out/hardware"

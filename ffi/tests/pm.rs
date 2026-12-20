@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 #[path = "../src/common.rs"]
+#[rustfmt::skip]
 mod common;
 use common::{__errno_location, SavedErrno};
 use rupti_core::ring::Record;
@@ -9,7 +10,7 @@ mod rm {
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
-    pub const CALLS: (usize,) = (16,);
+    pub const IOCTL: usize = 16;
     thread_local! {
         pub static SCRIPT: RefCell<VecDeque<(u32, u32)>> = const { RefCell::new(VecDeque::new()) };
     }

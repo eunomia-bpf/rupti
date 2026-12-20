@@ -276,22 +276,11 @@ int main(int argc, char **argv) {
   assert(!strcmp(str, "CUPTI_ERROR_MAX_LIMIT_REACHED"));
   OK(cuptiSubscribe(&sub, callback, &sub));
   assert(cuptiSubscribe(&sub, callback, NULL) == 39);
-  assert(cuptiGetLastError() == 39 && !cuptiGetLastError());
-  OK(cuptiEnableAllDomains(0, sub));
   OK(cuptiEnableDomain(1, sub, 1));
   OK(cuptiEnableDomain(1, sub, 2));
   OK(cuptiEnableCallback(1, sub, 2, 211));
   OK(cuptiActivityRegisterTimestampCallback(now));
   Q value;
-  OK(cuptiGetTimestamp(&value));
-  assert(value == tick && tick > BASE);
-  U index;
-  OK(cuptiGetContextId(NULL, &index));
-  assert(index == 8);
-  OK(cuptiGetStreamIdEx(NULL, STREAM, 0, &index));
-  assert(index == 9);
-  OK(cuptiGetDeviceId(NULL, &index));
-  assert(index == 2);
   size_t size = 1;
   uint8_t enabled = 1;
   OK(cuptiActivitySetAttribute(9, &size, &enabled));
@@ -385,7 +374,7 @@ int main(int argc, char **argv) {
   OK(cuGraphExecDestroy(exec));
   OK(LAUNCH());
   OK(cuptiFinalize());
-  assert(!live() && requests == returns && !cuptiGetLastError());
+  assert(!live() && requests == returns);
   OK(cuptiActivityRegisterCallbacks(reject, done));
   OK(cuptiActivityEnable(5));
   OK(cuptiActivityEnableRuntimeApi(211, 0));
@@ -399,6 +388,16 @@ int main(int argc, char **argv) {
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
   assert(!drops);
   OK(cuptiFinalize());
+  assert(cuptiActivityPopExternalCorrelationId(3, NULL) == 18);
+  _Alignas(8) uint8_t malformed[48] = {39};
+  void *invalid = malformed + 1;
+  assert(cuptiActivityGetNextRecord(malformed, sizeof malformed, &invalid) == 1);
+  assert(invalid == malformed + 1);
+  invalid = NULL;
+  assert(cuptiActivityGetNextRecord(malformed + 1, 8, &invalid) == 1);
+  assert(cuptiActivityGetNextRecord(malformed, 3, &invalid) == 1);
+  assert(!cuptiActivityGetNextRecord(malformed, 24, &invalid));
+  assert(cuptiActivityGetNextRecord(malformed, 24, &invalid) == 12);
   Q short_record = 10;
   void *cursor = NULL;
   assert(cuptiActivityGetNextRecord((uint8_t *)&short_record, 8, &cursor) ==

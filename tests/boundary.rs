@@ -26,7 +26,7 @@ extern "C" {
     fn __errno_location() -> *mut i32;
 }
 mod rm {
-    pub const CALLS: (usize,) = (16,);
+    pub const IOCTL: usize = 16;
     pub unsafe fn syscall(_: usize, _: usize, _: usize, _: usize) -> isize {
         -9
     }
@@ -62,5 +62,22 @@ fn failure_boundary() {
     if h.get < 2 && h.put < 2 && h.get != h.put {
         assert_eq!(rc, -9);
         assert_eq!(snapshot.dropped, 7);
+    }
+}
+#[path = "../core/src/activity.rs"]
+mod activity;
+#[kani::proof]
+fn cursor_boundary() {
+    let (len, pos, skip, kind, p): (usize, usize, bool, u32, u32) = kani::any();
+    let mut cursor = activity::Cursor { pos, len, skip };
+    if cursor.check() == 0 {
+        assert!(pos % 8 == 0 && pos + 4 <= len);
+        let rc = cursor.consume(kind, p);
+        if rc < 0 {
+            assert!(skip && !cursor.skip && cursor.pos > pos && cursor.pos <= len);
+            assert!(cursor.consume(kani::any(), p) >= 0);
+        } else if rc == 0 {
+            assert!(!skip && pos + activity::size(kind, p) <= len);
+        }
     }
 }

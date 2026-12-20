@@ -4,10 +4,6 @@
 430:431 cudaLaunchKernelExC | const Config *config,H f,H *args | runtime_ex(config,f)
 41:225 cudaMemcpyAsync | H dst,C src,size_t n,U dir,H stream | copy(direction(dir),n,stream)
 51:235 cudaMemsetAsync | H dst,int value,size_t n,H stream | fill((uint8_t)value,n,stream)
-20 cudaMalloc | H *out,size_t bytes
-22 cudaFree | H p
-373:374 cudaMallocAsync | H *out,size_t bytes,H stream
-375:376 cudaFreeAsync | H p,H stream
 131:239 cudaStreamSynchronize | H stream | sync_op(3,stream,NULL)
 165 cudaDeviceSynchronize | void | sync_op(4,NULL,NULL)
 135:242 cudaEventRecord | H event,H stream | sync_op(0,stream,event)
@@ -39,17 +35,6 @@
 216:428 cuMemsetD8Async | Q dst,uint8_t v,size_t n,H stream | fill(v,n,stream)
 218:429 cuMemsetD16Async | Q dst,uint16_t v,size_t n,H stream | fill(v,2*n,stream)
 220:430 cuMemsetD32Async | Q dst,U v,size_t n,H stream | fill(v,4*n,stream)
-29 cuMemAlloc | U *out,U n
-33 cuMemFree | U p
-243 cuMemAlloc_v2 | Q *out,size_t n
-245 cuMemFree_v2 | Q p
-244 cuMemAllocPitch_v2 | Q *out,size_t *pitch,size_t width,size_t height,U size
-294 cuMemAllocHost_v2 | H *out,size_t n
-38 cuMemFreeHost | H p
-371 cuMemAllocManaged | Q *out,size_t n,U flags
-598:599 cuMemAllocAsync | Q *out,size_t n,H stream
-600:601 cuMemFreeAsync | Q p,H stream
-611:612 cuMemAllocFromPoolAsync | Q *out,size_t n,H pool,H stream
 119:441 cuEventRecord | H event,H stream | sync_op(0,stream,event)
 121 cuEventSynchronize | H event | sync_op(1,NULL,event)
 295:436 cuStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
@@ -65,8 +50,6 @@
 656:657 cuGraphInstantiateWithParams | H *out,H g,H params || with_params(&call,real,out,g,params)
 514:515 cuGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
 516 cuGraphExecDestroy | H exec || destroy_exec(real,exec)
-31 cuMemAllocPitch | U *out,U *pitch,U width,U height,U size
-37 cuMemAllocHost | H *out,U n
 66 cuMemcpyHtoAAsync | H dst,U offset,C src,U n,H stream | copy(3,n,stream)
 67 cuMemcpyAtoHAsync | H dst,H src,U offset,U n,H stream | copy(4,n,stream)
 68 cuMemcpy2DAsync | C desc,H stream | copy(0,0,stream)

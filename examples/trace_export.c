@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
   uint64_t p[4];
   for (int i = 0; i < 4; i++)
     p[i] = strtoull(argv[1 + i], NULL, 0);
-  if (rupti_init(1, NULL, 0) || rupti_calibrate(p[0], p[1], p[2], p[3]) != 1)
+  if (rupti_calibrate(p[0], p[1], p[2], p[3]) != 1)
     return 2;
   rupti_record r;
   const char *sep = "";

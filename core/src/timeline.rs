@@ -1,0 +1,107 @@
+//! Reserve one slot behind the head. Its end can still be borrowed by
+//! the oldest pending interval, even after its own work has been read.
+use crate::activity::Work;
+pub const N: usize = 1024;
+pub fn next(i: usize) -> usize {
+    if i >= 1023 {
+        0
+    } else {
+        i + 1
+    }
+}
+pub fn previous(i: usize) -> usize {
+    if i == 0 {
+        1023
+    } else {
+        i - 1
+    }
+}
+pub struct Fifo {
+    pub head: usize,
+    pub tail: usize,
+    pub len: usize,
+    pub stream: u64,
+    pub chain: bool,
+}
+impl Fifo {
+    pub const fn empty() -> Self {
+        Self { head: 0, tail: 0, len: 0, stream: 0, chain: false }
+    }
+    pub fn prepare(&mut self, stream: u64, work: &Work, last: &Option<Work>) -> Option<bool> {
+        let link = self.chain;
+        self.chain = false;
+        if self.len >= 1023 {
+            return None;
+        }
+        let same = self.stream == stream;
+        self.stream = stream;
+        if link && same && self.len != 0 && (work.kind == 3 || work.kind == 10) && work.graph == 0 {
+            if let Some(w) = last {
+                return Some(
+                    w.kind == work.kind
+                        && w.graph == 0
+                        && w.id.wrapping_add(1) == work.id
+                        && w.stream == work.stream,
+                );
+            }
+        }
+        Some(false)
+    }
+    pub fn finish(&mut self) {
+        if self.len < 1023 {
+            self.tail = next(self.tail);
+            self.len += 1;
+            self.chain = true;
+        }
+    }
+    pub fn retire(&mut self, i: usize) {
+        if self.len != 0 && self.head == i {
+            self.head = next(i);
+            self.len -= 1;
+        }
+    }
+    pub fn scan(&mut self, flush: bool) -> usize {
+        if flush {
+            self.chain = false;
+        }
+        self.len
+    }
+}
+pub fn poll(busy: bool, flush: bool, release: bool, remaining: usize) -> usize {
+    if remaining == 0 || (busy && !flush && !release) {
+        0
+    } else {
+        remaining - 1
+    }
+}
+pub fn start(chained: bool, own: u64, predecessor: u64) -> u64 {
+    if chained {
+        predecessor
+    } else {
+        own
+    }
+}
+
+/// Event handles stay in their slots between uses. Removing the work does
+/// not release an end event borrowed by the successor.
+pub struct Slot {
+    pub start: u64,
+    pub end: u64,
+    pub chained: bool,
+    pub work: Option<Work>,
+}
+impl Slot {
+    pub const fn empty() -> Self {
+        Self { start: 0, end: 0, chained: false, work: None }
+    }
+    pub fn stage(&mut self, w: Work, chained: bool) {
+        self.chained = chained;
+        self.work = Some(w);
+    }
+    pub fn clear(&mut self, failed: bool) {
+        self.work = None;
+        if failed {
+            self.end = 0;
+        }
+    }
+}
