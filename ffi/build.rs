@@ -7,10 +7,7 @@ fn main() {
         && env::var("HOST").unwrap() != env::var("TARGET").unwrap();
     {
         let rustc = env::var("RUSTC").unwrap();
-        let root = Command::new(rustc)
-            .args(["--print", "sysroot"])
-            .output()
-            .unwrap();
+        let root = Command::new(rustc).args(["--print", "sysroot"]).output().unwrap();
         let root = String::from_utf8(root.stdout).unwrap();
         println!(
             "cargo:rustc-link-arg=-B{}/lib/rustlib/{}/bin/gcc-ld",
@@ -19,32 +16,28 @@ fn main() {
         );
         println!("cargo:rustc-link-arg=-fuse-ld=lld");
     }
-    assert!(
-        Command::new(if arm { "aarch64-linux-gnu-gcc" } else { "cc" })
-            .args([
-                "-O2",
-                "-fPIC",
-                "-fvisibility=hidden",
-                "-Werror=frame-larger-than=1024",
-                "-I../include",
-                "-c",
-                "src/hooks.c",
-                "-o"
-            ])
-            .arg(&obj)
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(
-        Command::new(if arm { "aarch64-linux-gnu-ar" } else { "ar" })
-            .arg("crs")
-            .arg(&lib)
-            .arg(&obj)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(Command::new(if arm { "aarch64-linux-gnu-gcc" } else { "cc" })
+        .args([
+            "-O2",
+            "-fPIC",
+            "-fvisibility=hidden",
+            "-Werror=frame-larger-than=1024",
+            "-I../include",
+            "-c",
+            "src/hooks.c",
+            "-o"
+        ])
+        .arg(&obj)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(if arm { "aarch64-linux-gnu-ar" } else { "ar" })
+        .arg("crs")
+        .arg(&lib)
+        .arg(&obj)
+        .status()
+        .unwrap()
+        .success());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=hooks");
     println!("cargo:rustc-link-lib=c");

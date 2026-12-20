@@ -72,6 +72,14 @@ int main(void) {
     while (rupti_ring_pop(&out) == 1) {
     }
   }
+  static rupti_partial partial[2048];
+  rupti_pc pc[4] = {0};
+  uint8_t packet[32] = {[4] = 28};
+  uint32_t tpc, drop;
+  t = now();
+  for (unsigned i = 0; i < n; i++)
+    rupti_pc_packet(packet, partial, 0, pc, &tpc, &drop);
+  printf("pc_packet_ns=%.2f ", (double)(now() - t) / n);
   struct rusage u;
   getrusage(RUSAGE_SELF, &u);
   printf("iterations=%u observe_plus_pop_ns=%.2f "

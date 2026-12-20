@@ -1,3 +1,6 @@
+import RuptiCore.Proofs.Dma
+import RuptiCore.Proofs.Protocol
+import RuptiCore.Proofs.Pc
 import Lean
 import RuptiCore.Proofs.Clock
 import RuptiCore.Proofs.Event
@@ -11,7 +14,7 @@ run_cmd do
   let mut count : Nat := 0
   for entry in env.constants do
     let decl := entry.1
-    if [`rupti_core, `RingProof, `EventProof, `StatsProof, `RmProof, `ClockProof].any
+    if [`ProtocolProof, `DmaProof, `PcProof, `rupti_core, `RingProof, `EventProof, `StatsProof, `RmProof, `ClockProof].any
         (fun root => root.isPrefixOf decl) then
       count := count + 1
       for ax in ← Lean.collectAxioms decl do

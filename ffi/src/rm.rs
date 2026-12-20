@@ -2,11 +2,11 @@ use core::arch::asm;
 use rupti_core::rm_proto::{Correlation, Read, Sample, RM_CONTROL};
 
 #[cfg(target_arch = "x86_64")]
-const CALLS: (usize, usize, usize, usize) = (16, 257, 72, 3);
+pub(super) const CALLS: (usize, usize, usize, usize) = (16, 257, 72, 3);
 #[cfg(target_arch = "aarch64")]
-const CALLS: (usize, usize, usize, usize) = (29, 56, 25, 57);
+pub(super) const CALLS: (usize, usize, usize, usize) = (29, 56, 25, 57);
 
-unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
+pub(super) unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
     let r: isize;
     unsafe {
         #[cfg(target_arch = "x86_64")]
@@ -17,12 +17,7 @@ unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
     r
 }
 fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
-    let Some(mut c) = read.frame(
-        client,
-        object,
-        p as *mut T as u64,
-        core::mem::size_of::<T>(),
-    ) else {
+    let Some(mut c) = read.frame(client, object, p as *mut T as u64, core::mem::size_of::<T>()) else {
         return -22;
     };
     let r = unsafe { syscall(CALLS.0, fd as usize, RM_CONTROL, &mut c as *mut _ as usize) };
@@ -40,11 +35,7 @@ pub extern "C" fn rupti_rm_probe() -> i32 {
     if fd < 0 {
         return fd as i32;
     }
-    let high = if fd < 3 {
-        unsafe { syscall(CALLS.2, fd as usize, 1030, 3) }
-    } else {
-        fd
-    };
+    let high = if fd < 3 { unsafe { syscall(CALLS.2, fd as usize, 1030, 3) } } else { fd };
     unsafe {
         syscall(CALLS.3, fd as usize, 0, 0);
         if high >= 3 && high != fd {
@@ -74,25 +65,6 @@ pub unsafe extern "C" fn rupti_rm_correlation(
     if rc == 0 && !p.valid() {
         return -71;
     }
-    if rc == 0 {
-        unsafe {
-            out.write(p);
-        }
-    }
-    rc
-}
-#[no_mangle]
-pub unsafe extern "C" fn rupti_rm_power_source(
-    fd: i32,
-    client: u32,
-    object: u32,
-    out: *mut u32,
-) -> i32 {
-    if out.is_null() {
-        return -22;
-    }
-    let mut p = 0u32;
-    let rc = control(fd, client, object, Read::Power, &mut p);
     if rc == 0 {
         unsafe {
             out.write(p);
@@ -136,11 +108,7 @@ pub unsafe extern "C" fn rupti_rm_sample(
 use core::mem::{offset_of, size_of};
 use rupti_core::rm_proto::Control;
 const _: () = {
-    assert!(
-        size_of::<Control>() == 32
-            && offset_of!(Control, cmd) == 8
-            && offset_of!(Control, flags) == 12
-    );
+    assert!(size_of::<Control>() == 32 && offset_of!(Control, cmd) == 8 && offset_of!(Control, flags) == 12);
     assert!(
         offset_of!(Control, params) == 16
             && offset_of!(Control, size) == 24

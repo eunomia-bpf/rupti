@@ -57,12 +57,126 @@ structure event.Event where
   «end» : Std.U64
 
 /-- [rupti_core::event::Pool]
-    Source: 'core/src/event.rs', lines 75:0-79:1
+    Source: 'core/src/event.rs', lines 65:0-69:1
     Visibility: public -/
 structure event.Pool (N : Std.Usize) where
   slots : Array event.Event N
   tick : Std.U64
   dropped : Std.U64
+
+/-- [rupti_core::fecs::Header]
+    Source: 'core/src/fecs.rs', lines 4:0-10:1
+    Visibility: public -/
+structure fecs.Header where
+  get : Std.U32
+  put : Std.U32
+  count : Std.U64
+  dropped : Std.U64
+  var_dropped : Std.U64
+
+/-- [rupti_core::fecs::Record]
+    Source: 'core/src/fecs.rs', lines 22:0-32:1
+    Visibility: public -/
+structure fecs.Record where
+  kind : Std.U16
+  subtype : Std.U16
+  var_data : Std.U32
+  tag : Std.U8
+  vm : Std.U8
+  seq : Std.U16
+  context : Std.U32
+  pid_mig : Std.U64
+  timestamp : Std.U64
+
+/-- [rupti_core::fecs::State]
+    Source: 'core/src/fecs.rs', lines 59:0-66:1
+    Visibility: public -/
+structure fecs.State where
+  active : Std.U64
+  request : Std.U64
+  save : Std.U64
+  restore : Std.U64
+  resets : Std.U64
+  flags : Std.U32
+
+/-- [rupti_core::fecs::Context]
+    Source: 'core/src/fecs.rs', lines 122:0-128:1
+    Visibility: public -/
+structure fecs.Context where
+  pid : Std.U64
+  vm : Std.U8
+  mig : Std.U16
+  id : Std.U32
+  state : fecs.State
+
+/-- [rupti_core::graph::Slot]
+    Source: 'core/src/graph.rs', lines 33:0-38:1
+    Visibility: public -/
+structure graph.Slot where
+  node : Std.U64
+  function : Std.U64
+  start : Std.U64
+  «end» : Std.U64
+
+/-- [rupti_core::pc::Header]
+    Source: 'core/src/pc.rs', lines 3:0-7:1
+    Visibility: public -/
+structure pc.Header where
+  len : Std.U32
+  tpc : Std.U32
+  dropped : Bool
+
+/-- [rupti_core::pc::Sample]
+    Source: 'core/src/pc.rs', lines 25:0-31:1
+    Visibility: public -/
+structure pc.Sample where
+  pc : Std.U64
+  key : Std.U8
+  wave : Std.U8
+  active : Bool
+  reason : Std.U8
+
+/-- [rupti_core::pc::Partial]
+    Source: 'core/src/pc.rs', lines 80:0-83:1
+    Visibility: public -/
+structure pc.Partial where
+  bits : Std.U64
+  used : Std.U8
+
+/-- [rupti_core::pc::Hot]
+    Source: 'core/src/pc.rs', lines 145:0-152:1
+    Visibility: public -/
+structure pc.Hot where
+  pc : Std.U64
+  key : Std.U64
+  samples : Std.U64
+  error : Std.U64
+  active_lanes : Std.U64
+  issued_lanes : Std.U64
+
+/-- [rupti_core::pma::ChipProfile]
+    Source: 'core/src/pma.rs', lines 3:0-7:1
+    Visibility: public -/
+structure pma.ChipProfile where
+  first : Std.U32
+  read_end : Std.U32
+  write_end : Std.U32
+
+/-- [rupti_core::pma::RegOp]
+    Source: 'core/src/pma.rs', lines 10:0-22:1
+    Visibility: public -/
+structure pma.RegOp where
+  op : Std.U8
+  kind : Std.U8
+  status : Std.U8
+  quad : Std.U8
+  group : Std.U32
+  subgroup : Std.U32
+  offset : Std.U32
+  hi : Std.U32
+  value : Std.U32
+  mask_hi : Std.U32
+  mask : Std.U32
 
 /-- [rupti_core::ring::Record]
     Source: 'core/src/ring.rs', lines 3:0-12:1
@@ -78,16 +192,15 @@ structure ring.Record where
   d : Std.U64
 
 /-- [rupti_core::rm_proto::Read]
-    Source: 'core/src/rm_proto.rs', lines 6:0-10:1
+    Source: 'core/src/rm_proto.rs', lines 6:0-9:1
     Visibility: public -/
-@[discriminant u32 [545260547,545260550,545267802]]
+@[discriminant u32 [545260547,545260550]]
 inductive rm_proto.Read where
 | Time : rm_proto.Read
 | Correlation : rm_proto.Read
-| Power : rm_proto.Read
 
 /-- [rupti_core::rm_proto::Control]
-    Source: 'core/src/rm_proto.rs', lines 12:0-20:1
+    Source: 'core/src/rm_proto.rs', lines 11:0-19:1
     Visibility: public -/
 structure rm_proto.Control where
   client : Std.U32
@@ -99,14 +212,14 @@ structure rm_proto.Control where
   status : Std.U32
 
 /-- [rupti_core::rm_proto::Sample]
-    Source: 'core/src/rm_proto.rs', lines 45:0-48:1
+    Source: 'core/src/rm_proto.rs', lines 35:0-38:1
     Visibility: public -/
 structure rm_proto.Sample where
   cpu : Std.U64
   gpu : Std.U64
 
 /-- [rupti_core::rm_proto::Correlation]
-    Source: 'core/src/rm_proto.rs', lines 51:0-56:1
+    Source: 'core/src/rm_proto.rs', lines 41:0-46:1
     Visibility: public -/
 structure rm_proto.Correlation where
   clock : Std.U8

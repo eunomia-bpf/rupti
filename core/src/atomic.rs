@@ -6,10 +6,7 @@ struct Slot {
 }
 impl Slot {
     const fn new(i: u64) -> Self {
-        Self {
-            seq: AtomicU64::new(i),
-            words: [const { AtomicU64::new(0) }; 8],
-        }
+        Self { seq: AtomicU64::new(i), words: [const { AtomicU64::new(0) }; 8] }
     }
 }
 /// Bounded MPMC queue. A contended reservation fails immediately. No counter wrap:
@@ -23,12 +20,7 @@ pub struct Ring<const N: usize> {
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
         let slots = [const { Slot::new(u64::MAX) }; N];
-        Self {
-            head: AtomicU64::new(0),
-            tail: AtomicU64::new(0),
-            slots,
-            dropped: AtomicU64::new(0),
-        }
+        Self { head: AtomicU64::new(0), tail: AtomicU64::new(0), slots, dropped: AtomicU64::new(0) }
     }
     /// Requires exclusive cold access, including after fork.
     pub fn reset(&mut self) {
@@ -48,10 +40,7 @@ impl<const N: usize> Ring<N> {
                 if (seq == p || (p < N as u64 && seq == u64::MAX))
                     && self.head.compare_exchange(p, n, Relaxed, Relaxed).is_ok()
                 {
-                    for (a, b) in s
-                        .words
-                        .iter()
-                        .zip([r.kind, r.time, r.object, r.stream, r.a, r.b, r.c, r.d])
+                    for (a, b) in s.words.iter().zip([r.kind, r.time, r.object, r.stream, r.a, r.b, r.c, r.d])
                     {
                         a.store(b, Relaxed);
                     }
@@ -79,16 +68,7 @@ impl<const N: usize> Ring<N> {
         }
         s.seq.store(recycle, Release);
         let [kind, time, object, stream, a, b, c, d] = words;
-        Some(Record {
-            kind,
-            time,
-            object,
-            stream,
-            a,
-            b,
-            c,
-            d,
-        })
+        Some(Record { kind, time, object, stream, a, b, c, d })
     }
 }
 impl<const N: usize> Default for Ring<N> {

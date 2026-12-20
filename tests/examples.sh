@@ -10,3 +10,12 @@ LD_LIBRARY_PATH="$INLINE_HOOK/lib" "$out/got"
 cc -std=c11 -Wall -Wextra -Werror -O2 -Iinclude tests/shm.c -L"$out" -lrupti -lrt \
   -Wl,-rpath,'$ORIGIN' -o "$out/shm"
 "$out/shm" target/cmake/rupti_reader
+python3 - <<'PY'
+import json, struct, subprocess
+events = [(1, 1000), (9, 110), (11, 120), (12, 130)]
+payload = b''.join(struct.pack('<8Q', kind, t, 1, 3, 100, 42, 0, 1) for kind,t in events)
+trace = subprocess.check_output(['target/cmake/trace_export','100','1000','200','1200'], input=payload)
+rows = json.loads(trace)['traceEvents']
+assert [r['ts'] for r in rows] == [1, 1.02, 1.04, 1.06]
+assert rows[1]['args']['correlationId'] == '42' and rows[1]['dur'] == 0.1
+PY
