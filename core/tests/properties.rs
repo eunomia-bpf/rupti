@@ -7,7 +7,7 @@ use rupti_core::{
 #[test]
 fn millions_of_transitions() {
     let ring = Ring::<8>::new();
-    let mut model = std::collections::VecDeque::new();
+    let mut reference = std::collections::VecDeque::new();
     let mut rng = 17u64;
     let mut clock = Clock::new();
     assert!(clock.calibrate(0, 0, 1000, 1001));
@@ -24,18 +24,14 @@ fn millions_of_transitions() {
         rng ^= rng >> 7;
         rng ^= rng << 17;
         if rng & 1 == 0 {
-            let r = Record {
-                a: step,
-                b: !step,
-                ..Record::default()
-            };
+            let r = Record { a: step, b: !step, ..Record::default() };
             if ring.push(r) {
-                model.push_back(r);
+                reference.push_back(r);
             } else {
-                assert_eq!(model.len(), 8);
+                assert_eq!(reference.len(), 8);
             }
         } else {
-            assert!(ring.pop() == model.pop_front());
+            assert!(ring.pop() == reference.pop_front());
         }
         let c = clock.convert(rng >> 1).unwrap();
         assert!(c >= last);
@@ -105,11 +101,7 @@ fn concurrent_queue_integrity() {
         threads.push(std::thread::spawn(move || {
             for i in 0..100_000 {
                 let n = thread * 100_000 + i;
-                r.push(Record {
-                    a: n,
-                    b: !n,
-                    ..Record::default()
-                });
+                r.push(Record { a: n, b: !n, ..Record::default() });
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Release);
         }));
@@ -130,8 +122,5 @@ fn concurrent_queue_integrity() {
         assert_eq!(v.a, !v.b);
         count += 1;
     }
-    assert_eq!(
-        count + r.dropped.load(std::sync::atomic::Ordering::Relaxed),
-        400_000
-    );
+    assert_eq!(count + r.dropped.load(std::sync::atomic::Ordering::Relaxed), 400_000);
 }

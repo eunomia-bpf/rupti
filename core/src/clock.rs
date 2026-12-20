@@ -9,13 +9,7 @@ pub struct Clock {
 }
 impl Clock {
     pub const fn new() -> Self {
-        Self {
-            gpu: 0,
-            cpu: 0,
-            dg: 0,
-            dc: 0,
-            last: 0,
-        }
+        Self { gpu: 0, cpu: 0, dg: 0, dc: 0, last: 0 }
     }
     pub fn calibrate(&mut self, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
         if g1 <= g0 || c1 <= c0 {

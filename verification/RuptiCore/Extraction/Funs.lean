@@ -68,13 +68,13 @@ def clock.Clock.Insts.CoreDefaultDefault : core.default.Default clock.Clock
 }
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::new]:
-    Source: 'core/src/clock.rs', lines 11:4-19:5
+    Source: 'core/src/clock.rs', lines 11:4-13:5
     Visibility: public -/
 def clock.Clock.new : RustM clock.Clock := do
   ok { gpu := 0#u64, cpu := 0#u64, dg := 0#u64, dc := 0#u64, last := 0#u64 }
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::calibrate]:
-    Source: 'core/src/clock.rs', lines 20:4-29:5
+    Source: 'core/src/clock.rs', lines 14:4-23:5
     Visibility: public -/
 def clock.Clock.calibrate
   (self : clock.Clock) (g0 : Std.U64) (c0 : Std.U64) (g1 : Std.U64)
@@ -92,7 +92,7 @@ def clock.Clock.calibrate
       ok (true, { self with gpu := g0, cpu := c0, dg := i, dc := i1 })
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::map]:
-    Source: 'core/src/clock.rs', lines 30:4-36:5
+    Source: 'core/src/clock.rs', lines 24:4-30:5
     Visibility: public -/
 def clock.Clock.map (self : clock.Clock) (t : Std.U64) : RustM Std.U128 := do
   if self.dg = 0#u64
@@ -111,7 +111,7 @@ def clock.Clock.map (self : clock.Clock) (t : Std.U64) : RustM Std.U128 := do
       i4 + i5
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::convert]:
-    Source: 'core/src/clock.rs', lines 37:4-49:5
+    Source: 'core/src/clock.rs', lines 31:4-43:5
     Visibility: public -/
 def clock.Clock.convert
   (self : clock.Clock) (t : Std.U64) :
@@ -214,7 +214,7 @@ def event.Event.Insts.CoreMarkerCopy : core.marker.Copy event.Event := {
 }
 
 /-- [rupti_core::event::{rupti_core::event::Event}::EMPTY]
-    Source: 'core/src/event.rs', lines 19:4-27:6
+    Source: 'core/src/event.rs', lines 19:4-20:100
     Visibility: public -/
 @[global_simps, irreducible]
 def event.Event.EMPTY : event.Event :=
@@ -229,7 +229,7 @@ def event.Event.EMPTY : event.Event :=
   }
 
 /-- [rupti_core::event::{rupti_core::event::Event}::accepts]:
-    Source: 'core/src/event.rs', lines 30:4-32:5
+    Source: 'core/src/event.rs', lines 23:4-25:5
     Visibility: public -/
 def event.Event.accepts
   (self : event.Event) (generation : Std.U64) : RustM Bool := do
@@ -244,7 +244,7 @@ def event.Event.accepts
   else ok false
 
 /-- [rupti_core::event::{rupti_core::event::Event}::acquire]:
-    Source: 'core/src/event.rs', lines 33:4-45:5
+    Source: 'core/src/event.rs', lines 26:4-38:5
     Visibility: public -/
 def event.Event.acquire
   (self : event.Event) (stream : Std.U64) : RustM (Bool × event.Event) := do
@@ -272,7 +272,7 @@ def event.Event.acquire
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::finish]:
-    Source: 'core/src/event.rs', lines 46:4-52:5
+    Source: 'core/src/event.rs', lines 39:4-45:5
     Visibility: public -/
 def event.Event.finish
   (self : event.Event) (ok1 : Bool) : RustM (Bool × event.Event) := do
@@ -290,7 +290,7 @@ def event.Event.finish
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::harvest]:
-    Source: 'core/src/event.rs', lines 53:4-65:5
+    Source: 'core/src/event.rs', lines 46:4-58:5
     Visibility: public -/
 def event.Event.harvest
   (self : event.Event) (ready : Bool) (error : Bool) :
@@ -313,13 +313,13 @@ def event.Event.harvest
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::reset]:
-    Source: 'core/src/event.rs', lines 66:4-71:5
+    Source: 'core/src/event.rs', lines 59:4-61:5
     Visibility: public -/
 def event.Event.reset (self : event.Event) : RustM event.Event := do
   ok { event.Event.EMPTY with generation := self.generation }
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::new]:
-    Source: 'core/src/event.rs', lines 81:4-87:5
+    Source: 'core/src/event.rs', lines 71:4-73:5
     Visibility: public -/
 def event.Pool.new (N : Std.Usize) : RustM (event.Pool N) := do
   let a ←
@@ -327,7 +327,7 @@ def event.Pool.new (N : Std.Usize) : RustM (event.Pool N) := do
   ok { slots := a, tick := 0#u64, dropped := 0#u64 }
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]: loop body 0:
-    Source: 'core/src/event.rs', lines 96:8-98:9
+    Source: 'core/src/event.rs', lines 82:8-84:9
     Visibility: public -/
 @[rust_loop_body]
 def event.Pool.reserve_loop.body
@@ -349,7 +349,7 @@ def event.Pool.reserve_loop.body
   else ok (done (a, i))
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]: loop 0:
-    Source: 'core/src/event.rs', lines 96:8-98:9
+    Source: 'core/src/event.rs', lines 82:8-84:9
     Visibility: public -/
 @[rust_loop]
 def event.Pool.reserve_loop
@@ -362,7 +362,7 @@ def event.Pool.reserve_loop
     (a, i)
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]:
-    Source: 'core/src/event.rs', lines 89:4-105:5
+    Source: 'core/src/event.rs', lines 75:4-91:5
     Visibility: public -/
 def event.Pool.reserve
   {N : Std.Usize} (self : event.Pool N) (stream : Std.U64) (every : Std.U64)
@@ -390,7 +390,7 @@ def event.Pool.reserve
   else ok (core.option.Option.None, { self with tick := i })
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::recorded]:
-    Source: 'core/src/event.rs', lines 106:4-108:5
+    Source: 'core/src/event.rs', lines 92:4-94:5
     Visibility: public -/
 def event.Pool.recorded
   {N : Std.Usize} (self : event.Pool N) (i : Std.Usize) (ok1 : Bool) :
@@ -405,7 +405,7 @@ def event.Pool.recorded
   else ok (false, self)
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::query]:
-    Source: 'core/src/event.rs', lines 109:4-111:5
+    Source: 'core/src/event.rs', lines 95:4-97:5
     Visibility: public -/
 def event.Pool.query
   {N : Std.Usize} (self : event.Pool N) (i : Std.Usize) (ready : Bool)
@@ -421,19 +421,1638 @@ def event.Pool.query
   else ok (false, self)
 
 /-- [rupti_core::event::{impl core::default::Default for rupti_core::event::Pool<N>}::default]:
-    Source: 'core/src/event.rs', lines 114:4-116:5
+    Source: 'core/src/event.rs', lines 100:4-102:5
     Visibility: public -/
 def event.Pool.Insts.CoreDefaultDefault.default
   (N : Std.Usize) : RustM (event.Pool N) := do
   event.Pool.new N
 
 /-- Trait implementation: [rupti_core::event::{impl core::default::Default for rupti_core::event::Pool<N>}]
-    Source: 'core/src/event.rs', lines 113:0-117:1 -/
+    Source: 'core/src/event.rs', lines 99:0-103:1 -/
 @[reducible]
 def event.Pool.Insts.CoreDefaultDefault (N : Std.Usize) : core.default.Default
   (event.Pool N) := {
   default := event.Pool.Insts.CoreDefaultDefault.default N
 }
+
+/-- [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Header}::clone]:
+    Source: 'core/src/fecs.rs', lines 2:9-2:14
+    Visibility: public -/
+def fecs.Header.Insts.CoreCloneClone.clone
+  (self : fecs.Header) : RustM fecs.Header := do
+  ok self
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Header}]
+    Source: 'core/src/fecs.rs', lines 2:9-2:14 -/
+@[reducible]
+impl_def fecs.Header.Insts.CoreCloneClone : core.clone.Clone fecs.Header := {
+  clone := fecs.Header.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    fecs.Header.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::marker::Copy for rupti_core::fecs::Header}]
+    Source: 'core/src/fecs.rs', lines 2:16-2:20 -/
+@[reducible]
+def fecs.Header.Insts.CoreMarkerCopy : core.marker.Copy fecs.Header := {
+  cloneCloneInst := fecs.Header.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::fecs::next]:
+    Source: 'core/src/fecs.rs', lines 11:0-19:1
+    Visibility: public -/
+def fecs.next
+  (get : Std.U32) (put : Std.U32) (n : Std.U32) :
+  RustM (core.option.Option Std.U32)
+  := do
+  if get >= n
+  then ok core.option.Option.None
+  else
+    if put >= n
+    then ok core.option.Option.None
+    else
+      if get = put
+      then ok core.option.Option.None
+      else
+        let i ← n - 1#u32
+        if get = i
+        then ok (core.option.Option.Some 0#u32)
+        else let i1 ← get + 1#u32
+             ok (core.option.Option.Some i1)
+
+/-- [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Record}::clone]:
+    Source: 'core/src/fecs.rs', lines 20:9-20:14
+    Visibility: public -/
+def fecs.Record.Insts.CoreCloneClone.clone
+  (self : fecs.Record) : RustM fecs.Record := do
+  ok self
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Record}]
+    Source: 'core/src/fecs.rs', lines 20:9-20:14 -/
+@[reducible]
+impl_def fecs.Record.Insts.CoreCloneClone : core.clone.Clone fecs.Record := {
+  clone := fecs.Record.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    fecs.Record.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::marker::Copy for rupti_core::fecs::Record}]
+    Source: 'core/src/fecs.rs', lines 20:16-20:20 -/
+@[reducible]
+def fecs.Record.Insts.CoreMarkerCopy : core.marker.Copy fecs.Record := {
+  cloneCloneInst := fecs.Record.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::fecs::identity]:
+    Source: 'core/src/fecs.rs', lines 33:0-39:1
+    Visibility: public -/
+def fecs.identity
+  (r : fecs.Record) : RustM (core.option.Option (Std.U64 × Std.U16)) := do
+  match r.kind with
+  | 134#uscalar => ok (core.option.Option.Some (r.pid_mig, 0#u16))
+  | 2#uscalar =>
+    let i ← lift (r.pid_mig &&& 4294967295#u64)
+    let i1 ← r.pid_mig >>> 48#i32
+    let i2 ← lift (UScalar.cast .U16 i1)
+    ok (core.option.Option.Some (i, i2))
+  | _ => ok core.option.Option.None
+
+/-- [rupti_core::fecs::decode]:
+    Source: 'core/src/fecs.rs', lines 40:0-56:1
+    Visibility: public -/
+def fecs.decode
+  (w : Array Std.U64 4#usize) : RustM (core.option.Option fecs.Record) := do
+  let i ← Array.index_usize w 0#usize
+  let i1 ← lift (UScalar.cast .U16 i)
+  let i2 ← i >>> 16#i32
+  let i3 ← lift (UScalar.cast .U16 i2)
+  let i4 ← i >>> 32#i32
+  let i5 ← lift (UScalar.cast .U32 i4)
+  let i6 ← Array.index_usize w 1#usize
+  let i7 ← lift (UScalar.cast .U8 i6)
+  let i8 ← i6 >>> 8#i32
+  let i9 ← lift (UScalar.cast .U8 i8)
+  let i10 ← i6 >>> 16#i32
+  let i11 ← lift (UScalar.cast .U16 i10)
+  let i12 ← i6 >>> 32#i32
+  let i13 ← lift (UScalar.cast .U32 i12)
+  let i14 ← Array.index_usize w 2#usize
+  let i15 ← Array.index_usize w 3#usize
+  if i1 != 134#u16
+  then
+    if i1 != 2#u16
+    then ok core.option.Option.None
+    else
+      ok (core.option.Option.Some
+        {
+          kind := i1,
+          subtype := i3,
+          var_data := i5,
+          tag := i7,
+          vm := i9,
+          seq := i11,
+          context := i13,
+          pid_mig := i14,
+          timestamp := i15
+        })
+  else
+    ok (core.option.Option.Some
+      {
+        kind := i1,
+        subtype := i3,
+        var_data := i5,
+        tag := i7,
+        vm := i9,
+        seq := i11,
+        context := i13,
+        pid_mig := i14,
+        timestamp := i15
+      })
+
+/-- [rupti_core::fecs::{impl core::default::Default for rupti_core::fecs::State}::default]:
+    Source: 'core/src/fecs.rs', lines 57:9-57:16
+    Visibility: public -/
+def fecs.State.Insts.CoreDefaultDefault.default : RustM fecs.State := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let i1 ← core.U32.Insts.CoreDefaultDefault.default
+  ok
+    {
+      active := i,
+      request := i,
+      save := i,
+      restore := i,
+      resets := i,
+      flags := i1
+    }
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::default::Default for rupti_core::fecs::State}]
+    Source: 'core/src/fecs.rs', lines 57:9-57:16 -/
+@[reducible]
+def fecs.State.Insts.CoreDefaultDefault : core.default.Default fecs.State := {
+  default := fecs.State.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::State}::clone]:
+    Source: 'core/src/fecs.rs', lines 57:18-57:23
+    Visibility: public -/
+def fecs.State.Insts.CoreCloneClone.clone
+  (self : fecs.State) : RustM fecs.State := do
+  ok self
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::State}]
+    Source: 'core/src/fecs.rs', lines 57:18-57:23 -/
+@[reducible]
+impl_def fecs.State.Insts.CoreCloneClone : core.clone.Clone fecs.State := {
+  clone := fecs.State.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    fecs.State.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::marker::Copy for rupti_core::fecs::State}]
+    Source: 'core/src/fecs.rs', lines 57:25-57:29 -/
+@[reducible]
+def fecs.State.Insts.CoreMarkerCopy : core.marker.Copy fecs.State := {
+  cloneCloneInst := fecs.State.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::fecs::elapsed]:
+    Source: 'core/src/fecs.rs', lines 67:0-73:1 -/
+def fecs.elapsed
+  (t : Std.U64) (start : Std.U64) (valid : Std.U32) : RustM Std.U64 := do
+  if valid != 0#u32
+  then if t >= start
+       then t - start
+       else ok 0#u64
+  else ok 0#u64
+
+/-- [rupti_core::fecs::step]:
+    Source: 'core/src/fecs.rs', lines 75:0-110:1
+    Visibility: public -/
+def fecs.step
+  (s : fecs.State) (tag : Std.U8) (t : Std.U64) :
+  RustM ((Std.U64 × Std.U64) × fecs.State)
+  := do
+  match tag with
+  | 4#uscalar => ok ((0#u64, 0#u64), { s with restore := t, flags := 8#u32 })
+  | 5#uscalar =>
+    let i ← lift (s.flags &&& 8#u32)
+    let phase ← fecs.elapsed t s.restore i
+    ok ((0#u64, phase), { s with active := t, flags := 1#u32 })
+  | 6#uscalar =>
+    let i ← lift (s.flags &&& 8#u32)
+    let phase ← fecs.elapsed t s.restore i
+    ok ((0#u64, phase), { s with active := t, flags := 1#u32 })
+  | 1#uscalar =>
+    let i ← lift (s.flags ||| 2#u32)
+    ok ((0#u64, 0#u64), { s with request := t, flags := i })
+  | 2#uscalar =>
+    let i ← lift (s.flags &&& 1#u32)
+    let run ← fecs.elapsed t s.active i
+    let i1 ← lift (s.flags &&& 2#u32)
+    let phase ← fecs.elapsed t s.request i1
+    ok ((run, phase), { s with save := t, flags := 4#u32 })
+  | 3#uscalar =>
+    let i ← lift (s.flags &&& 1#u32)
+    let run ← fecs.elapsed t s.active i
+    let i1 ← lift (s.flags &&& 4#u32)
+    let phase ← fecs.elapsed t s.save i1
+    ok ((run, phase), { s with flags := 0#u32 })
+  | 7#uscalar =>
+    let i ← lift (s.flags &&& 1#u32)
+    let run ← fecs.elapsed t s.active i
+    let i1 ← lift (s.flags &&& 4#u32)
+    let phase ← fecs.elapsed t s.save i1
+    ok ((run, phase), { s with flags := 0#u32 })
+  | 254#uscalar =>
+    let i ← core.num.U64.saturating_add s.resets 1#u64
+    ok ((0#u64, 0#u64), { s with resets := i, flags := 0#u32 })
+  | _ =>
+    if 10#u8 <= tag
+    then
+      if tag <= 13#u8
+      then
+        let i ← lift (s.flags &&& 1#u32)
+        let run ← fecs.elapsed t s.active i
+        let i1 ← lift (s.flags &&& 2#u32)
+        let phase ← fecs.elapsed t s.request i1
+        ok ((run, phase), { s with save := t, flags := 4#u32 })
+      else ok ((0#u64, 0#u64), s)
+    else ok ((0#u64, 0#u64), s)
+
+/-- [rupti_core::fecs::acknowledge]:
+    Source: 'core/src/fecs.rs', lines 113:0-119:1
+    Visibility: public -/
+def fecs.acknowledge
+  (h : fecs.Header) (n : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U64 × Std.U64))
+  := do
+  let o ← fecs.next h.get h.put n
+  match o with
+  | core.option.Option.None => ok core.option.Option.None
+  | core.option.Option.Some g =>
+    ok (core.option.Option.Some (g, h.dropped, h.var_dropped))
+
+/-- [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Context}::clone]:
+    Source: 'core/src/fecs.rs', lines 121:9-121:14
+    Visibility: public -/
+def fecs.Context.Insts.CoreCloneClone.clone
+  (self : fecs.Context) : RustM fecs.Context := do
+  ok self
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::clone::Clone for rupti_core::fecs::Context}]
+    Source: 'core/src/fecs.rs', lines 121:9-121:14 -/
+@[reducible]
+impl_def fecs.Context.Insts.CoreCloneClone : core.clone.Clone fecs.Context := {
+  clone := fecs.Context.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    fecs.Context.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::marker::Copy for rupti_core::fecs::Context}]
+    Source: 'core/src/fecs.rs', lines 121:16-121:20 -/
+@[reducible]
+def fecs.Context.Insts.CoreMarkerCopy : core.marker.Copy fecs.Context := {
+  cloneCloneInst := fecs.Context.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::fecs::{impl core::default::Default for rupti_core::fecs::Context}::default]:
+    Source: 'core/src/fecs.rs', lines 121:22-121:29
+    Visibility: public -/
+def fecs.Context.Insts.CoreDefaultDefault.default : RustM fecs.Context := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let i1 ← core.U8.Insts.CoreDefaultDefault.default
+  let i2 ← core.U16.Insts.CoreDefaultDefault.default
+  let i3 ← core.U32.Insts.CoreDefaultDefault.default
+  let s ← fecs.State.Insts.CoreDefaultDefault.default
+  ok { pid := i, vm := i1, mig := i2, id := i3, state := s }
+
+/-- Trait implementation: [rupti_core::fecs::{impl core::default::Default for rupti_core::fecs::Context}]
+    Source: 'core/src/fecs.rs', lines 121:22-121:29 -/
+@[reducible]
+def fecs.Context.Insts.CoreDefaultDefault : core.default.Default fecs.Context
+  := {
+  default := fecs.Context.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::fecs::track]: loop body 0:
+    Source: 'core/src/fecs.rs', lines 136:8-139:9
+    Visibility: public -/
+@[rust_loop_body]
+def fecs.track_loop0.body
+  (table : Slice fecs.Context) (i : Std.Usize) :
+  RustM (ControlFlow ((Slice fecs.Context) × Std.Usize) (Slice fecs.Context))
+  := do
+  let i1 ← core.slice.Slice.len table
+  if i < i1
+  then
+    let (c, index_mut_back) ← Slice.index_mut_usize table i
+    let i2 ← i + 1#usize
+    let s := index_mut_back { c with state := { c.state with flags := 0#u32 } }
+    ok (cont (s, i2))
+  else ok (done table)
+
+/-- [rupti_core::fecs::track]: loop 0:
+    Source: 'core/src/fecs.rs', lines 136:8-139:9
+    Visibility: public -/
+@[rust_loop]
+def fecs.track_loop0
+  (table : Slice fecs.Context) (i : Std.Usize) :
+  RustM (Slice fecs.Context)
+  := do
+  loop
+    (fun (table1, i1) => fecs.track_loop0.body table1 i1)
+    (table, i)
+
+/-- [rupti_core::fecs::track]: loop body 1:
+    Source: 'core/src/fecs.rs', lines 136:8-139:9
+    Visibility: public -/
+@[rust_loop_body]
+def fecs.track_loop1.body
+  (table : Slice fecs.Context) (i : Std.Usize) :
+  RustM (ControlFlow ((Slice fecs.Context) × Std.Usize) (Slice fecs.Context))
+  := do
+  let i1 ← core.slice.Slice.len table
+  if i < i1
+  then
+    let (c, index_mut_back) ← Slice.index_mut_usize table i
+    let i2 ← i + 1#usize
+    let s := index_mut_back { c with state := { c.state with flags := 0#u32 } }
+    ok (cont (s, i2))
+  else ok (done table)
+
+/-- [rupti_core::fecs::track]: loop 1:
+    Source: 'core/src/fecs.rs', lines 136:8-139:9
+    Visibility: public -/
+@[rust_loop]
+def fecs.track_loop1
+  (table : Slice fecs.Context) (i : Std.Usize) :
+  RustM (Slice fecs.Context)
+  := do
+  loop
+    (fun (table1, i1) => fecs.track_loop1.body table1 i1)
+    (table, i)
+
+/-- [rupti_core::fecs::track]:
+    Source: 'core/src/fecs.rs', lines 130:0-149:1
+    Visibility: public -/
+def fecs.track
+  (table : Slice fecs.Context) (r : fecs.Record) (gap : Bool) :
+  RustM ((core.option.Option (Std.U64 × Std.U64)) × (Slice fecs.Context))
+  := do
+  let o ← fecs.identity r
+  match o with
+  | core.option.Option.None => ok (core.option.Option.None, table)
+  | core.option.Option.Some p =>
+    let (pid, mig) := p
+    if gap
+    then
+      let table1 ← fecs.track_loop0 table 0#usize
+      let b ← core.slice.Slice.is_empty table1
+      if b
+      then ok (core.option.Option.None, table1)
+      else
+        let i ← lift (UScalar.cast .Usize r.context)
+        let i1 ← core.slice.Slice.len table1
+        let i2 ← i % i1
+        let (c, index_mut_back) ← Slice.index_mut_usize table1 i2
+        let (i3, i4, i5, i6, s) ←
+          if c.pid != pid
+          then
+            do
+            let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+            ok (pid, r.vm, mig, r.context, s1)
+          else
+            if c.vm != r.vm
+            then
+              do
+              let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+              ok (pid, r.vm, mig, r.context, s1)
+            else
+              if c.mig != mig
+              then
+                do
+                let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                ok (pid, r.vm, mig, r.context, s1)
+              else
+                if c.id != r.context
+                then
+                  do
+                  let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                  ok (pid, r.vm, mig, r.context, s1)
+                else ok (c.pid, c.vm, c.mig, c.id, c.state)
+        let (p1, s1) ← fecs.step s r.tag r.timestamp
+        let table2 :=
+          index_mut_back
+            { pid := i3, vm := i4, mig := i5, id := i6, state := s1 }
+        ok (core.option.Option.Some p1, table2)
+    else
+      if r.tag = 254#u8
+      then
+        let table1 ← fecs.track_loop1 table 0#usize
+        let b ← core.slice.Slice.is_empty table1
+        if b
+        then ok (core.option.Option.None, table1)
+        else
+          let i ← lift (UScalar.cast .Usize r.context)
+          let i1 ← core.slice.Slice.len table1
+          let i2 ← i % i1
+          let (c, index_mut_back) ← Slice.index_mut_usize table1 i2
+          let (i3, i4, i5, i6, s) ←
+            if c.pid != pid
+            then
+              do
+              let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+              ok (pid, r.vm, mig, r.context, s1)
+            else
+              if c.vm != r.vm
+              then
+                do
+                let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                ok (pid, r.vm, mig, r.context, s1)
+              else
+                if c.mig != mig
+                then
+                  do
+                  let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                  ok (pid, r.vm, mig, r.context, s1)
+                else
+                  if c.id != r.context
+                  then
+                    do
+                    let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                    ok (pid, r.vm, mig, r.context, s1)
+                  else ok (c.pid, c.vm, c.mig, c.id, c.state)
+          let (p1, s1) ← fecs.step s r.tag r.timestamp
+          let table2 :=
+            index_mut_back
+              { pid := i3, vm := i4, mig := i5, id := i6, state := s1 }
+          ok (core.option.Option.Some p1, table2)
+      else
+        let b ← core.slice.Slice.is_empty table
+        if b
+        then ok (core.option.Option.None, table)
+        else
+          let i ← lift (UScalar.cast .Usize r.context)
+          let i1 ← core.slice.Slice.len table
+          let i2 ← i % i1
+          let (c, index_mut_back) ← Slice.index_mut_usize table i2
+          let (i3, i4, i5, i6, s) ←
+            if c.pid != pid
+            then
+              do
+              let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+              ok (pid, r.vm, mig, r.context, s1)
+            else
+              if c.vm != r.vm
+              then
+                do
+                let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                ok (pid, r.vm, mig, r.context, s1)
+              else
+                if c.mig != mig
+                then
+                  do
+                  let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                  ok (pid, r.vm, mig, r.context, s1)
+                else
+                  if c.id != r.context
+                  then
+                    do
+                    let s1 ← fecs.State.Insts.CoreDefaultDefault.default
+                    ok (pid, r.vm, mig, r.context, s1)
+                  else ok (c.pid, c.vm, c.mig, c.id, c.state)
+          let (p1, s1) ← fecs.step s r.tag r.timestamp
+          let table1 :=
+            index_mut_back
+              { pid := i3, vm := i4, mig := i5, id := i6, state := s1 }
+          ok (core.option.Option.Some p1, table1)
+
+/-- [rupti_core::graph::MAX_GRAPH_NODES]
+    Source: 'core/src/graph.rs', lines 3:0-3:38
+    Visibility: public -/
+@[global_simps, irreducible] def graph.MAX_GRAPH_NODES : Std.Usize := 32#usize
+
+/-- [rupti_core::graph::bracket]:
+    Source: 'core/src/graph.rs', lines 4:0-11:1
+    Visibility: public -/
+def graph.bracket
+  (rank : Std.Usize) (n : Std.Usize) (used : Std.Usize) (budget : Std.Usize) :
+  RustM (core.option.Option (Std.Usize × Std.Usize × Std.Usize))
+  := do
+  if rank >= n
+  then ok core.option.Option.None
+  else
+    if n > 32#usize
+    then ok core.option.Option.None
+    else
+      if used >= budget
+      then ok core.option.Option.None
+      else
+        if used >= n
+        then ok core.option.Option.None
+        else
+          let a ← 3#usize * rank
+          let i ← a + 1#usize
+          let i1 ← a + 2#usize
+          ok (core.option.Option.Some (a, i, i1))
+
+/-- [rupti_core::graph::bridge]:
+    Source: 'core/src/graph.rs', lines 12:0-18:1
+    Visibility: public -/
+def graph.bridge
+  (src : Std.Usize) (dst : Std.Usize) (n : Std.Usize) (left : Bool)
+  (right : Bool) :
+  RustM (core.option.Option (Std.Usize × Std.Usize))
+  := do
+  if src >= dst
+  then ok core.option.Option.None
+  else
+    if dst >= n
+    then ok core.option.Option.None
+    else
+      if n > 32#usize
+      then ok core.option.Option.None
+      else
+        let i ← 3#usize * src
+        let i1 ← if left
+                   then ok 2#usize
+                   else ok 1#usize
+        let i2 ← i + i1
+        let i3 ← 3#usize * dst
+        let i4 ← if right
+                   then ok 0#usize
+                   else ok 1#usize
+        let i5 ← i3 + i4
+        ok (core.option.Option.Some (i2, i5))
+
+/-- [rupti_core::graph::ready]: loop body 0:
+    Source: 'core/src/graph.rs', lines 22:4-24:5
+    Visibility: public -/
+@[rust_loop_body]
+def graph.ready_loop.body
+  (incoming : Slice Std.U32) (done1 : Std.U32) (i : Std.Usize) :
+  RustM (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i1 ← core.slice.Slice.len incoming
+  if i < i1
+  then
+    if i < 32#usize
+    then
+      let i2 ← 1#u32 <<< i
+      let i3 ← lift (done1 &&& i2)
+      if i3 != 0#u32
+      then let i4 ← i + 1#usize
+           ok (cont i4)
+      else
+        let i4 ← Slice.index_usize incoming i
+        let i5 ← lift (~~~ done1)
+        let i6 ← lift (i4 &&& i5)
+        if i6 != 0#u32
+        then let i7 ← i + 1#usize
+             ok (cont i7)
+        else ok (done i)
+    else ok (done i)
+  else ok (done i)
+
+/-- [rupti_core::graph::ready]: loop 0:
+    Source: 'core/src/graph.rs', lines 22:4-24:5
+    Visibility: public -/
+@[rust_loop]
+def graph.ready_loop
+  (incoming : Slice Std.U32) (done1 : Std.U32) (i : Std.Usize) :
+  RustM Std.Usize
+  := do
+  loop
+    (fun i1 => graph.ready_loop.body incoming done1 i1)
+    i
+
+/-- [rupti_core::graph::ready]:
+    Source: 'core/src/graph.rs', lines 20:0-30:1
+    Visibility: public -/
+def graph.ready
+  (incoming : Slice Std.U32) (done1 : Std.U32) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  let i ← graph.ready_loop incoming done1 0#usize
+  let i1 ← core.slice.Slice.len incoming
+  if i < i1
+  then
+    if i < 32#usize
+    then ok (core.option.Option.Some i)
+    else ok core.option.Option.None
+  else ok core.option.Option.None
+
+/-- [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}::default]:
+    Source: 'core/src/graph.rs', lines 31:9-31:16
+    Visibility: public -/
+def graph.Slot.Insts.CoreDefaultDefault.default : RustM graph.Slot := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  ok { node := i, function := i, start := i, «end» := i }
+
+/-- Trait implementation: [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}]
+    Source: 'core/src/graph.rs', lines 31:9-31:16 -/
+@[reducible]
+def graph.Slot.Insts.CoreDefaultDefault : core.default.Default graph.Slot := {
+  default := graph.Slot.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}::clone]:
+    Source: 'core/src/graph.rs', lines 31:18-31:23
+    Visibility: public -/
+def graph.Slot.Insts.CoreCloneClone.clone
+  (self : graph.Slot) : RustM graph.Slot := do
+  ok self
+
+/-- Trait implementation: [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}]
+    Source: 'core/src/graph.rs', lines 31:18-31:23 -/
+@[reducible]
+impl_def graph.Slot.Insts.CoreCloneClone : core.clone.Clone graph.Slot := {
+  clone := graph.Slot.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    graph.Slot.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::graph::{impl core::marker::Copy for rupti_core::graph::Slot}]
+    Source: 'core/src/graph.rs', lines 31:25-31:29 -/
+@[reducible]
+def graph.Slot.Insts.CoreMarkerCopy : core.marker.Copy graph.Slot := {
+  cloneCloneInst := graph.Slot.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::graph::take]:
+    Source: 'core/src/graph.rs', lines 39:0-44:1
+    Visibility: public -/
+def graph.take
+  (s : graph.Slot) : RustM ((Std.U64 × Std.U64) × graph.Slot) := do
+  ok ((s.start, s.end), { s with start := 0#u64, «end» := 0#u64 })
+
+/-- [rupti_core::graph::owned]:
+    Source: 'core/src/graph.rs', lines 45:0-47:1
+    Visibility: public -/
+def graph.owned
+  (pid : Std.U64) (owner : Std.U64) (exec : Std.U64) (expected : Std.U64) :
+  RustM Bool
+  := do
+  if pid != 0#u64
+  then
+    if pid = owner
+    then if exec != 0#u64
+         then ok (exec = expected)
+         else ok false
+    else ok false
+  else ok false
+
+/-- [rupti_core::graph::register]:
+    Source: 'core/src/graph.rs', lines 49:0-56:1
+    Visibility: public -/
+def graph.register
+  (s : graph.Slot) (node : Std.U64) (function : Std.U64) (start : Std.U64)
+  («end» : Std.U64) :
+  RustM (Bool × graph.Slot)
+  := do
+  if s.start != 0#u64
+  then ok (false, s)
+  else
+    if s.end != 0#u64
+    then ok (false, s)
+    else
+      if start = 0#u64
+      then ok (false, s)
+      else
+        if «end» = 0#u64
+        then ok (false, s)
+        else
+          if start = «end»
+          then ok (false, s)
+          else ok (true, { node, function, start, «end» })
+
+/-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
+    Source: 'core/src/pc.rs', lines 2:9-2:14
+    Visibility: public -/
+def pc.Header.Insts.CoreCloneClone.clone
+  (self : pc.Header) : RustM pc.Header := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}]
+    Source: 'core/src/pc.rs', lines 2:9-2:14 -/
+@[reducible]
+impl_def pc.Header.Insts.CoreCloneClone : core.clone.Clone pc.Header := {
+  clone := pc.Header.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pc.Header.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pc::{impl core::marker::Copy for rupti_core::pc::Header}]
+    Source: 'core/src/pc.rs', lines 2:16-2:20 -/
+@[reducible]
+def pc.Header.Insts.CoreMarkerCopy : core.marker.Copy pc.Header := {
+  cloneCloneInst := pc.Header.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pc::header]:
+    Source: 'core/src/pc.rs', lines 8:0-19:1
+    Visibility: public -/
+def pc.header (word : Std.U32) : RustM (core.option.Option pc.Header) := do
+  let len ← lift (word &&& 31#u32)
+  if len > 28#u32
+  then ok core.option.Option.None
+  else
+    let i ← word >>> 8#i32
+    let i1 ← lift (i &&& 255#u32)
+    let i2 ← word >>> 17#i32
+    let i3 ← lift (i2 &&& 1792#u32)
+    let i4 ← lift (i1 ||| i3)
+    let i5 ← lift (word &&& 268435456#u32)
+    ok (core.option.Option.Some { len, tpc := i4, dropped := (i5 != 0#u32) })
+
+/-- [rupti_core::pc::decode_tpc_id]:
+    Source: 'core/src/pc.rs', lines 20:0-22:1
+    Visibility: public -/
+def pc.decode_tpc_id
+  (id : Std.U32) : RustM (Std.U32 × Std.U32 × Std.U32) := do
+  let i ← id >>> 5#i32
+  let i1 ← id >>> 1#i32
+  let i2 ← lift (i1 &&& 15#u32)
+  let i3 ← lift (id &&& 1#u32)
+  ok (i, i2, i3)
+
+/-- [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Sample}::default]:
+    Source: 'core/src/pc.rs', lines 23:9-23:16
+    Visibility: public -/
+def pc.Sample.Insts.CoreDefaultDefault.default : RustM pc.Sample := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let i1 ← core.U8.Insts.CoreDefaultDefault.default
+  let b ← core.Bool.Insts.CoreDefaultDefault.default
+  ok { pc := i, key := i1, wave := i1, active := b, reason := i1 }
+
+/-- Trait implementation: [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Sample}]
+    Source: 'core/src/pc.rs', lines 23:9-23:16 -/
+@[reducible]
+def pc.Sample.Insts.CoreDefaultDefault : core.default.Default pc.Sample := {
+  default := pc.Sample.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Sample}::clone]:
+    Source: 'core/src/pc.rs', lines 23:18-23:23
+    Visibility: public -/
+def pc.Sample.Insts.CoreCloneClone.clone
+  (self : pc.Sample) : RustM pc.Sample := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Sample}]
+    Source: 'core/src/pc.rs', lines 23:18-23:23 -/
+@[reducible]
+impl_def pc.Sample.Insts.CoreCloneClone : core.clone.Clone pc.Sample := {
+  clone := pc.Sample.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pc.Sample.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pc::{impl core::marker::Copy for rupti_core::pc::Sample}]
+    Source: 'core/src/pc.rs', lines 23:25-23:29 -/
+@[reducible]
+def pc.Sample.Insts.CoreMarkerCopy : core.marker.Copy pc.Sample := {
+  cloneCloneInst := pc.Sample.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pc::reason]:
+    Source: 'core/src/pc.rs', lines 32:0-57:1
+    Visibility: public -/
+def pc.reason (key : Std.U8) (bw : Bool) : RustM Std.U8 := do
+  if bw
+  then
+    match key with
+    | 1#uscalar => ok 9#u8
+    | 14#uscalar => ok 9#u8
+    | 2#uscalar => ok 6#u8
+    | 5#uscalar => ok 2#u8
+    | 10#uscalar => ok 2#u8
+    | 6#uscalar => ok 3#u8
+    | 9#uscalar => ok 3#u8
+    | 8#uscalar => ok 4#u8
+    | 11#uscalar => ok 8#u8
+    | 15#uscalar => ok 8#u8
+    | 17#uscalar => ok 1#u8
+    | _ => ok 11#u8
+  else
+    match key with
+    | 1#uscalar => ok 9#u8
+    | 15#uscalar => ok 9#u8
+    | 2#uscalar => ok 7#u8
+    | 3#uscalar => ok 6#u8
+    | 6#uscalar => ok 2#u8
+    | 11#uscalar => ok 2#u8
+    | 7#uscalar => ok 3#u8
+    | 10#uscalar => ok 3#u8
+    | 9#uscalar => ok 4#u8
+    | 12#uscalar => ok 8#u8
+    | 18#uscalar => ok 1#u8
+    | _ => ok 11#u8
+
+/-- [rupti_core::pc::ampere]:
+    Source: 'core/src/pc.rs', lines 58:0-67:1
+    Visibility: public -/
+def pc.ampere (x : Std.U64) : RustM pc.Sample := do
+  let i ← x >>> 45#i32
+  let i1 ← lift (i &&& 31#u64)
+  let key ← lift (UScalar.cast .U8 i1)
+  let i2 ← lift (x &&& 35184372088831#u64)
+  let i3 ← i2 <<< 4#i32
+  let i4 ← x >>> 50#i32
+  let i5 ← lift (i4 &&& 63#u64)
+  let i6 ← lift (UScalar.cast .U8 i5)
+  let i7 ← 1#u64 <<< 62#i32
+  let i8 ← lift (x &&& i7)
+  let i9 ← pc.reason key false
+  ok { pc := i3, key, wave := i6, active := (i8 != 0#u64), reason := i9 }
+
+/-- [rupti_core::pc::blackwell]:
+    Source: 'core/src/pc.rs', lines 68:0-77:1
+    Visibility: public -/
+def pc.blackwell (x : Std.U64) (y : Std.U8) : RustM pc.Sample := do
+  let i ← lift (x &&& 63#u64)
+  let key ← lift (UScalar.cast .U8 i)
+  let i1 ← x >>> 8#i32
+  let i2 ← lift (i1 &&& 9007199254740991#u64)
+  let i3 ← i2 <<< 4#i32
+  let i4 ← x >>> 6#i32
+  let i5 ← lift (i4 &&& 3#u64)
+  let i6 ← lift (UScalar.cast .U8 i5)
+  let i7 ← i6 <<< 4#i32
+  let i8 ← y >>> 4#i32
+  let i9 ← lift (i7 ||| i8)
+  let i10 ← lift (y &&& 8#u8)
+  let i11 ← pc.reason key true
+  ok { pc := i3, key, wave := i9, active := (i10 != 0#u8), reason := i11 }
+
+/-- [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Partial}::default]:
+    Source: 'core/src/pc.rs', lines 79:9-79:16
+    Visibility: public -/
+def pc.Partial.Insts.CoreDefaultDefault.default : RustM pc.Partial := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let i1 ← core.U8.Insts.CoreDefaultDefault.default
+  ok { bits := i, used := i1 }
+
+/-- Trait implementation: [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Partial}]
+    Source: 'core/src/pc.rs', lines 79:9-79:16 -/
+@[reducible]
+def pc.Partial.Insts.CoreDefaultDefault : core.default.Default pc.Partial := {
+  default := pc.Partial.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Partial}::clone]:
+    Source: 'core/src/pc.rs', lines 79:18-79:23
+    Visibility: public -/
+def pc.Partial.Insts.CoreCloneClone.clone
+  (self : pc.Partial) : RustM pc.Partial := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Partial}]
+    Source: 'core/src/pc.rs', lines 79:18-79:23 -/
+@[reducible]
+impl_def pc.Partial.Insts.CoreCloneClone : core.clone.Clone pc.Partial := {
+  clone := pc.Partial.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pc.Partial.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pc::{impl core::marker::Copy for rupti_core::pc::Partial}]
+    Source: 'core/src/pc.rs', lines 79:25-79:29 -/
+@[reducible]
+def pc.Partial.Insts.CoreMarkerCopy : core.marker.Copy pc.Partial := {
+  cloneCloneInst := pc.Partial.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pc::{rupti_core::pc::Partial}::reset]:
+    Source: 'core/src/pc.rs', lines 85:4-90:5
+    Visibility: public -/
+def pc.Partial.reset
+  (self : pc.Partial) (dropped : Bool) : RustM pc.Partial := do
+  if dropped
+  then ok { bits := 0#u64, used := 0#u8 }
+  else ok self
+
+/-- [rupti_core::pc::{rupti_core::pc::Partial}::feed]:
+    Source: 'core/src/pc.rs', lines 91:4-111:5
+    Visibility: public -/
+def pc.Partial.feed
+  (self : pc.Partial) (byte : Std.U8) (bw : Bool) :
+  RustM ((core.option.Option pc.Sample) × pc.Partial)
+  := do
+  let size ← if bw
+               then ok 9#u8
+               else ok 8#u8
+  let self1 ←
+    if self.used >= size
+    then pc.Partial.reset self true
+    else ok self
+  let bits ←
+    if self1.used < 8#u8
+    then
+      do
+      let i ← lift (UScalar.cast .U64 byte)
+      let i1 ← self1.used * 8#u8
+      let i2 ← i <<< i1
+      ok (self1.bits ||| i2)
+    else ok self1.bits
+  let i ← self1.used + 1#u8
+  if i < size
+  then ok (core.option.Option.None, { bits, used := i })
+  else
+    let self2 ← pc.Partial.reset { bits, used := i } true
+    if bw
+    then let s ← pc.blackwell bits byte
+         ok (core.option.Option.Some s, self2)
+    else let s ← pc.ampere bits
+         ok (core.option.Option.Some s, self2)
+
+/-- [rupti_core::pc::packet]: loop body 0:
+    Source: 'core/src/pc.rs', lines 132:4-139:5
+    Visibility: public -/
+@[rust_loop_body]
+def pc.packet_loop.body
+  (data : Array Std.U8 32#usize) (bw : Bool) (i : Std.U32)
+  (out : Array pc.Sample 4#usize) (s : pc.Partial) (i1 : Std.U32)
+  (n : Std.Usize) :
+  RustM (ControlFlow ((Array pc.Sample 4#usize) × pc.Partial × Std.U32 ×
+    Std.Usize) ((Array pc.Sample 4#usize) × pc.Partial × Std.Usize))
+  := do
+  if i1 < i
+  then
+    if i1 < 28#u32
+    then
+      if n < 4#usize
+      then
+        let j ← lift (UScalar.cast .Usize i1)
+        if j < 4#usize
+        then
+          let i2 ← Array.index_usize data j
+          let (o, s1) ← pc.Partial.feed s i2 bw
+          let (out1, n1) ←
+            match o with
+            | core.option.Option.None => ok (out, n)
+            | core.option.Option.Some v =>
+              do
+              let a ← Array.update out n v
+              let n2 ← n + 1#usize
+              ok (a, n2)
+          let i3 ← i1 + 1#u32
+          ok (cont (out1, s1, i3, n1))
+        else
+          let j1 ← j + 4#usize
+          let i2 ← Array.index_usize data j1
+          let (o, s1) ← pc.Partial.feed s i2 bw
+          let (out1, n1) ←
+            match o with
+            | core.option.Option.None => ok (out, n)
+            | core.option.Option.Some v =>
+              do
+              let a ← Array.update out n v
+              let n2 ← n + 1#usize
+              ok (a, n2)
+          let i3 ← i1 + 1#u32
+          ok (cont (out1, s1, i3, n1))
+      else ok (done (out, s, n))
+    else ok (done (out, s, n))
+  else ok (done (out, s, n))
+
+/-- [rupti_core::pc::packet]: loop 0:
+    Source: 'core/src/pc.rs', lines 132:4-139:5
+    Visibility: public -/
+@[rust_loop]
+def pc.packet_loop
+  (data : Array Std.U8 32#usize) (bw : Bool) (out : Array pc.Sample 4#usize)
+  (i : Std.U32) (s : pc.Partial) (i1 : Std.U32) (n : Std.Usize) :
+  RustM ((Array pc.Sample 4#usize) × pc.Partial × Std.Usize)
+  := do
+  loop
+    (fun (out1, s1, i2, n1) => pc.packet_loop.body data bw i out1 s1 i2 n1)
+    (out, s, i1, n)
+
+/-- [rupti_core::pc::packet]:
+    Source: 'core/src/pc.rs', lines 114:0-141:1
+    Visibility: public -/
+def pc.packet
+  (data : Array Std.U8 32#usize) (states : Slice pc.Partial) (bw : Bool)
+  (out : Array pc.Sample 4#usize) :
+  RustM ((core.option.Option (pc.Header × Std.Usize)) × (Slice pc.Partial) ×
+    (Array pc.Sample 4#usize))
+  := do
+  let i ← Array.index_usize data 4#usize
+  let i1 ← Array.index_usize data 5#usize
+  let i2 ← Array.index_usize data 6#usize
+  let i3 ← Array.index_usize data 7#usize
+  let word ←
+    core.num.U32.from_le_bytes (Array.make 4#usize [ i, i1, i2, i3 ])
+  let o ← pc.header word
+  match o with
+  | core.option.Option.None => ok (core.option.Option.None, states, out)
+  | core.option.Option.Some h =>
+    let idx ← lift (UScalar.cast .Usize h.tpc)
+    let i4 ← core.slice.Slice.len states
+    if idx >= i4
+    then ok (core.option.Option.None, states, out)
+    else
+      let (s, index_mut_back) ← Slice.index_mut_usize states idx
+      let s1 ← pc.Partial.reset s h.dropped
+      let (out1, s2, n) ← pc.packet_loop data bw out h.len s1 0#u32 0#usize
+      let states1 := index_mut_back s2
+      ok (core.option.Option.Some (h, n), states1, out1)
+
+/-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Hot}::clone]:
+    Source: 'core/src/pc.rs', lines 143:9-143:14
+    Visibility: public -/
+def pc.Hot.Insts.CoreCloneClone.clone (self : pc.Hot) : RustM pc.Hot := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Hot}]
+    Source: 'core/src/pc.rs', lines 143:9-143:14 -/
+@[reducible]
+impl_def pc.Hot.Insts.CoreCloneClone : core.clone.Clone pc.Hot := {
+  clone := pc.Hot.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default pc.Hot.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pc::{impl core::marker::Copy for rupti_core::pc::Hot}]
+    Source: 'core/src/pc.rs', lines 143:16-143:20 -/
+@[reducible]
+def pc.Hot.Insts.CoreMarkerCopy : core.marker.Copy pc.Hot := {
+  cloneCloneInst := pc.Hot.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Hot}::default]:
+    Source: 'core/src/pc.rs', lines 143:22-143:29
+    Visibility: public -/
+def pc.Hot.Insts.CoreDefaultDefault.default : RustM pc.Hot := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  ok
+    {
+      pc := i,
+      key := i,
+      samples := i,
+      error := i,
+      active_lanes := i,
+      issued_lanes := i
+    }
+
+/-- Trait implementation: [rupti_core::pc::{impl core::default::Default for rupti_core::pc::Hot}]
+    Source: 'core/src/pc.rs', lines 143:22-143:29 -/
+@[reducible]
+def pc.Hot.Insts.CoreDefaultDefault : core.default.Default pc.Hot := {
+  default := pc.Hot.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::pc::credit]:
+    Source: 'core/src/pc.rs', lines 153:0-157:1
+    Visibility: public -/
+def pc.credit
+  (h : pc.Hot) (n : Std.U64) (active : Std.U64) (issued : Std.U64) :
+  RustM pc.Hot
+  := do
+  let i ← core.num.U64.saturating_add h.samples n
+  let i1 ← core.num.U64.saturating_add h.active_lanes active
+  let i2 ← core.num.U64.saturating_add h.issued_lanes issued
+  ok { h with samples := i, active_lanes := i1, issued_lanes := i2 }
+
+/-- [rupti_core::pc::add]: loop body 0:
+    Source: 'core/src/pc.rs', lines 164:4-169:5
+    Visibility: public -/
+@[rust_loop_body]
+def pc.add_loop.body
+  (table : Slice pc.Hot) (pc1 : Std.U64) (key : Std.U64) (i : Std.Usize)
+  (low : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × Std.Usize) (Std.Usize × Std.Usize))
+  := do
+  let i1 ← core.slice.Slice.len table
+  if i < i1
+  then
+    let h ← Slice.index_usize table i
+    if h.pc = pc1
+    then
+      if h.key = key
+      then ok (done (i, low))
+      else
+        let low1 ←
+          if low >= i1
+          then ok i
+          else
+            do
+            let h1 ← Slice.index_usize table low
+            if h.samples < h1.samples
+            then ok i
+            else ok low
+        let i2 ← i + 1#usize
+        ok (cont (i2, low1))
+    else
+      let low1 ←
+        if low >= i1
+        then ok i
+        else
+          do
+          let h1 ← Slice.index_usize table low
+          if h.samples < h1.samples
+          then ok i
+          else ok low
+      let i2 ← i + 1#usize
+      ok (cont (i2, low1))
+  else ok (done (i, low))
+
+/-- [rupti_core::pc::add]: loop 0:
+    Source: 'core/src/pc.rs', lines 164:4-169:5
+    Visibility: public -/
+@[rust_loop]
+def pc.add_loop
+  (table : Slice pc.Hot) (pc1 : Std.U64) (key : Std.U64) (i : Std.Usize)
+  (low : Std.Usize) :
+  RustM (Std.Usize × Std.Usize)
+  := do
+  loop
+    (fun (i1, low1) => pc.add_loop.body table pc1 key i1 low1)
+    (i, low)
+
+/-- [rupti_core::pc::add]:
+    Source: 'core/src/pc.rs', lines 158:0-178:1
+    Visibility: public -/
+def pc.add
+  (table : Slice pc.Hot) (pc1 : Std.U64) (key : Std.U64) (n : Std.U64)
+  (active : Std.U64) (issued : Std.U64) :
+  RustM (Slice pc.Hot)
+  := do
+  let b ← core.slice.Slice.is_empty table
+  if b
+  then ok table
+  else
+    if n = 0#u64
+    then ok table
+    else
+      let low ← core.slice.Slice.len table
+      let (i, low1) ← pc.add_loop table pc1 key 0#usize low
+      let i1 ← core.slice.Slice.len table
+      let (table1, i2) ←
+        if i = i1
+        then
+          if low1 < i1
+          then
+            do
+            let h ← Slice.index_usize table low1
+            let s ←
+              Slice.update table low1
+                {
+                  h
+                    with
+                    pc := pc1,
+                    key,
+                    error := h.samples,
+                    active_lanes := 0#u64,
+                    issued_lanes := 0#u64
+                }
+            ok (s, low1)
+          else ok (table, i)
+        else ok (table, i)
+      let i3 ← core.slice.Slice.len table1
+      if i2 < i3
+      then
+        let (h, index_mut_back) ← Slice.index_mut_usize table1 i2
+        let h1 ← pc.credit h n active issued
+        ok (index_mut_back h1)
+      else ok table1
+
+/-- [rupti_core::pma::{impl core::default::Default for rupti_core::pma::RegOp}::default]:
+    Source: 'core/src/pma.rs', lines 9:9-9:16
+    Visibility: public -/
+def pma.RegOp.Insts.CoreDefaultDefault.default : RustM pma.RegOp := do
+  let i ← core.U8.Insts.CoreDefaultDefault.default
+  let i1 ← core.U32.Insts.CoreDefaultDefault.default
+  ok
+    {
+      op := i,
+      kind := i,
+      status := i,
+      quad := i,
+      group := i1,
+      subgroup := i1,
+      offset := i1,
+      hi := i1,
+      value := i1,
+      mask_hi := i1,
+      mask := i1
+    }
+
+/-- Trait implementation: [rupti_core::pma::{impl core::default::Default for rupti_core::pma::RegOp}]
+    Source: 'core/src/pma.rs', lines 9:9-9:16 -/
+@[reducible]
+def pma.RegOp.Insts.CoreDefaultDefault : core.default.Default pma.RegOp := {
+  default := pma.RegOp.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::RegOp}::clone]:
+    Source: 'core/src/pma.rs', lines 9:18-9:23
+    Visibility: public -/
+def pma.RegOp.Insts.CoreCloneClone.clone
+  (self : pma.RegOp) : RustM pma.RegOp := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::RegOp}]
+    Source: 'core/src/pma.rs', lines 9:18-9:23 -/
+@[reducible]
+impl_def pma.RegOp.Insts.CoreCloneClone : core.clone.Clone pma.RegOp := {
+  clone := pma.RegOp.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pma.RegOp.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pma::{impl core::marker::Copy for rupti_core::pma::RegOp}]
+    Source: 'core/src/pma.rs', lines 9:25-9:29 -/
+@[reducible]
+def pma.RegOp.Insts.CoreMarkerCopy : core.marker.Copy pma.RegOp := {
+  cloneCloneInst := pma.RegOp.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pma::valid]:
+    Source: 'core/src/pma.rs', lines 23:0-35:1
+    Visibility: public -/
+def pma.valid (p : pma.ChipProfile) (r : pma.RegOp) : RustM Bool := do
+  let «end» ← if r.op = 0#u8
+                  then ok p.read_end
+                  else ok p.write_end
+  if r.op <= 1#u8
+  then
+    if r.kind <= 1#u8
+    then
+      let i ← lift (r.offset &&& 3#u32)
+      if i = 0#u32
+      then
+        if r.offset >= p.first
+        then
+          if «end» >= 4#u32
+          then
+            let i1 ← «end» - 4#u32
+            if r.offset <= i1
+            then
+              if r.mask != 0#u32
+              then
+                if r.hi = 0#u32
+                then
+                  if r.mask_hi = 0#u32
+                  then
+                    if r.op = 0#u8
+                    then ok true
+                    else
+                      let i2 ← lift (~~~ r.mask)
+                      let i3 ← lift (r.value &&& i2)
+                      ok (i3 = 0#u32)
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [rupti_core::pma::validate]: loop body 0:
+    Source: 'core/src/pma.rs', lines 42:4-45:5
+    Visibility: public -/
+@[rust_loop_body]
+def pma.validate_loop.body
+  (p : pma.ChipProfile) (ops : Slice pma.RegOp) (ok1 : Bool) (i : Std.Usize) :
+  RustM (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i1 ← core.slice.Slice.len ops
+    if i < i1
+    then
+      let ro ← Slice.index_usize ops i
+      let ok2 ← pma.valid p ro
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [rupti_core::pma::validate]: loop 0:
+    Source: 'core/src/pma.rs', lines 42:4-45:5
+    Visibility: public -/
+@[rust_loop]
+def pma.validate_loop
+  (p : pma.ChipProfile) (ops : Slice pma.RegOp) (ok1 : Bool) (i : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (ok2, i1) => pma.validate_loop.body p ops ok2 i1)
+    (ok1, i)
+
+/-- [rupti_core::pma::validate]:
+    Source: 'core/src/pma.rs', lines 36:0-47:1
+    Visibility: public -/
+def pma.validate
+  (p : pma.ChipProfile) (ops : Slice pma.RegOp) : RustM Bool := do
+  let b ← core.slice.Slice.is_empty ops
+  if b
+  then ok false
+  else
+    let i ← core.slice.Slice.len ops
+    if i > 124#usize
+    then ok false
+    else pma.validate_loop p ops true 0#usize
+
+/-- [rupti_core::pma::span]:
+    Source: 'core/src/pma.rs', lines 49:0-60:1
+    Visibility: public -/
+def pma.span
+  (get : Std.U64) (available : Std.U64) (size : Std.U64) (overflow : Bool) :
+  RustM (core.option.Option (Std.U64 × Std.U64 × Std.U64))
+  := do
+  if overflow
+  then ok core.option.Option.None
+  else
+    if get >= size
+    then ok core.option.Option.None
+    else
+      if available > size
+      then ok core.option.Option.None
+      else
+        let tail ← size - get
+        if available < tail
+        then
+          let i ← get + available
+          ok (core.option.Option.Some (available, 0#u64, i))
+        else
+          let rest ← available - tail
+          ok (core.option.Option.Some (tail, rest, rest))
+
+/-- [rupti_core::pma::deltas]: loop body 0:
+    Source: 'core/src/pma.rs', lines 67:4-76:5
+    Visibility: public -/
+@[rust_loop_body]
+def pma.deltas_loop.body
+  (words : Slice Std.U32) (previous : Array Std.U32 4#usize)
+  (offsets : Array Std.U32 4#usize) (i : Std.Usize)
+  (next : Array Std.U32 4#usize) (out : Array Std.U32 4#usize) (ok1 : Bool) :
+  RustM (ControlFlow (Std.Usize × (Array Std.U32 4#usize) × (Array Std.U32
+    4#usize) × Bool) ((Array Std.U32 4#usize) × (Array Std.U32 4#usize) ×
+    Bool))
+  := do
+  if i < 4#usize
+  then
+    let i1 ← Array.index_usize offsets i
+    let i2 ← i1 >>> 2#i32
+    let j ← lift (UScalar.cast .Usize i2)
+    let i3 ← lift (i1 &&& 3#u32)
+    let (next1, out1, ok2) ←
+      if i3 != 0#u32
+      then ok (next, out, false)
+      else
+        do
+        let i4 ← core.slice.Slice.len words
+        if j >= i4
+        then ok (next, out, false)
+        else
+          let i5 ← Slice.index_usize words j
+          let a ← Array.update next i i5
+          let i6 ← Array.index_usize previous i
+          let i7 ← core.num.U32.wrapping_sub i5 i6
+          let a1 ← Array.update out i i7
+          ok (a, a1, ok1)
+    let i4 ← i + 1#usize
+    ok (cont (i4, next1, out1, ok2))
+  else ok (done (next, out, ok1))
+
+/-- [rupti_core::pma::deltas]: loop 0:
+    Source: 'core/src/pma.rs', lines 67:4-76:5
+    Visibility: public -/
+@[rust_loop]
+def pma.deltas_loop
+  (words : Slice Std.U32) (previous : Array Std.U32 4#usize)
+  (offsets : Array Std.U32 4#usize) (i : Std.Usize)
+  (next : Array Std.U32 4#usize) (out : Array Std.U32 4#usize) (ok1 : Bool) :
+  RustM ((Array Std.U32 4#usize) × (Array Std.U32 4#usize) × Bool)
+  := do
+  loop
+    (fun (i1, next1, out1, ok2) => pma.deltas_loop.body words previous offsets
+      i1 next1 out1 ok2)
+    (i, next, out, ok1)
+
+/-- [rupti_core::pma::deltas]:
+    Source: 'core/src/pma.rs', lines 62:0-83:1
+    Visibility: public -/
+def pma.deltas
+  (words : Slice Std.U32) (previous : Array Std.U32 4#usize)
+  (offsets : Array Std.U32 4#usize) :
+  RustM ((core.option.Option (Array Std.U32 4#usize)) × (Array Std.U32
+    4#usize))
+  := do
+  let next ← core.array.repeat 4#usize core.U32.Insts.CoreCloneClone 0#u32
+  let (next1, out, ok1) ←
+    pma.deltas_loop words previous offsets 0#usize next next true
+  if ok1
+  then ok (core.option.Option.Some out, next1)
+  else ok (core.option.Option.None, previous)
+
+/-- [rupti_core::pma::sm_base]:
+    Source: 'core/src/pma.rs', lines 85:0-94:1
+    Visibility: public -/
+def pma.sm_base
+  (bw : Bool) (g : Std.U32) (t : Std.U32) (sm : Std.U32) (count : Std.U32)
+  (max : Std.U32) :
+  RustM (core.option.Option Std.U32)
+  := do
+  if g >= 63#u32
+  then ok core.option.Option.None
+  else
+    if sm >= 2#u32
+    then ok core.option.Option.None
+    else
+      if t >= count
+      then ok core.option.Option.None
+      else
+        if count > max
+        then ok core.option.Option.None
+        else
+          if max > 16#u32
+          then ok core.option.Option.None
+          else
+            if bw
+            then
+              let i ← g * 16384#u32
+              let i1 ← 2097152#u32 + i
+              let i2 ← i1 + 2048#u32
+              let i3 ← t * 2#u32
+              let i4 ← i3 + sm
+              let i5 ← i4 * 512#u32
+              let i6 ← i2 + i5
+              ok (core.option.Option.Some i6)
+            else
+              let i ← g * 16384#u32
+              let i1 ← 1572864#u32 + i
+              let i2 ← max - count
+              let i3 ← i2 + t
+              let i4 ← i3 * 512#u32
+              let i5 ← i1 + i4
+              let i6 ← if sm = 0#u32
+                         then ok 1024#u32
+                         else ok 4096#u32
+              let i7 ← i5 + i6
+              ok (core.option.Option.Some i7)
+
+/-- [rupti_core::report::gpfifo]:
+    Source: 'core/src/report.rs', lines 2:0-4:1
+    Visibility: public -/
+def report.gpfifo
+  (lo : Std.U32) (hi : Std.U32) : RustM (Std.U64 × Std.U32) := do
+  let i ← lift (UScalar.cast .U64 hi)
+  let i1 ← lift (i &&& 255#u64)
+  let i2 ← i1 <<< 32#i32
+  let i3 ← lift (UScalar.cast .U64 lo)
+  let i4 ← lift (i3 &&& 4294967292#u64)
+  let i5 ← lift (i2 ||| i4)
+  let i6 ← hi >>> 10#i32
+  let i7 ← lift (i6 &&& 2097151#u32)
+  ok (i5, i7)
+
+/-- [rupti_core::report::release16]:
+    Source: 'core/src/report.rs', lines 5:0-7:1
+    Visibility: public -/
+def report.release16 (d : Std.U32) : RustM Bool := do
+  let i ← lift (d &&& 16777247#u32)
+  ok (i = 2#u32)
+
+/-- [rupti_core::report::join]:
+    Source: 'core/src/report.rs', lines 8:0-14:1
+    Visibility: public -/
+def report.join
+  (payload : Std.U32) (timestamp : Std.U64) (expected : Std.U32)
+  (correlation : Std.U64) :
+  RustM (core.option.Option (Std.U64 × Std.U64))
+  := do
+  if payload = expected
+  then ok (core.option.Option.Some (correlation, timestamp))
+  else ok core.option.Option.None
+
+/-- [rupti_core::report::consume]:
+    Source: 'core/src/report.rs', lines 16:0-34:1
+    Visibility: public -/
+def report.consume
+  (words : Slice (Array Std.U64 2#usize)) (get : Std.U32) (put : Std.U32)
+  (expected : Std.U32) (correlation : Std.U64) :
+  RustM (core.option.Option (Std.U32 × Std.U64 × Std.U64))
+  := do
+  let i ← core.slice.Slice.len words
+  let i1 ← lift (UScalar.cast .U32 i)
+  let o ← fecs.next get put i1
+  match o with
+  | core.option.Option.None => ok core.option.Option.None
+  | core.option.Option.Some next =>
+    let i2 ← lift (UScalar.cast .Usize get)
+    if i2 >= i
+    then ok core.option.Option.None
+    else
+      let i3 ← lift (UScalar.cast .Usize get)
+      let r ← Slice.index_usize words i3
+      let i4 ← Array.index_usize r 0#usize
+      let i5 ← lift (UScalar.cast .U32 i4)
+      let i6 ← Array.index_usize r 1#usize
+      let o1 ← report.join i5 i6 expected correlation
+      match o1 with
+      | core.option.Option.None => ok core.option.Option.None
+      | core.option.Option.Some p =>
+        let (id, t) := p
+        ok (core.option.Option.Some (next, id, t))
+
+/-- [rupti_core::report::pushbuffer]:
+    Source: 'core/src/report.rs', lines 36:0-42:1
+    Visibility: public -/
+def report.pushbuffer
+  (w : Array Std.U32 5#usize) :
+  RustM (core.option.Option (Std.U64 × Std.U32))
+  := do
+  let i ← Array.index_usize w 0#usize
+  let i1 ← lift (i &&& 4294909951#u32)
+  if i1 != 537133060#u32
+  then ok core.option.Option.None
+  else
+    let i2 ← Array.index_usize w 4#usize
+    let b ← report.release16 i2
+    if b
+    then
+      let i3 ← Array.index_usize w 1#usize
+      let i4 ← lift (i3 &&& 255#u32)
+      let i5 ← lift (UScalar.cast .U64 i4)
+      let i6 ← i5 <<< 32#i32
+      let i7 ← Array.index_usize w 2#usize
+      let i8 ← lift (i7 &&& 4294967292#u32)
+      let i9 ← lift (UScalar.cast .U64 i8)
+      let i10 ← lift (i6 ||| i9)
+      let i11 ← Array.index_usize w 3#usize
+      ok (core.option.Option.Some (i10, i11))
+    else ok core.option.Option.None
+
+/-- [rupti_core::report::qmd]:
+    Source: 'core/src/report.rs', lines 45:0-63:1
+    Visibility: public -/
+def report.qmd
+  (w : Array Std.U32 32#usize) (v5 : Bool) (slot : Std.U8) :
+  RustM (core.option.Option (Std.U64 × Std.U32))
+  := do
+  if slot > 1#u8
+  then ok core.option.Option.None
+  else
+    let i ← if slot = 1#u8
+              then ok 28#usize
+              else ok 24#usize
+    if v5
+    then
+      let i1 ← Array.index_usize w 14#usize
+      let i2 ← i1 >>> 20#i32
+      let i3 ← lift (i2 &&& 15#u32)
+      if i3 != 5#u32
+      then ok core.option.Option.None
+      else
+        let i4 ← Array.index_usize w 9#usize
+        let i5 ← slot * 16#u8
+        let i6 ← i4 >>> i5
+        let i7 ← lift (i6 &&& 7#u32)
+        if i7 != 1#u32
+        then ok core.option.Option.None
+        else
+          let j ← if slot = 1#u8
+                    then ok 24#usize
+                    else ok 15#usize
+          let i8 ← j + 1#usize
+          let i9 ← Array.index_usize w i8
+          let i10 ← lift (i9 &&& 33554431#u32)
+          let i11 ← lift (UScalar.cast .U64 i10)
+          let i12 ← i11 <<< 32#i32
+          let i13 ← Array.index_usize w j
+          let i14 ← lift (UScalar.cast .U64 i13)
+          let i15 ← lift (i12 ||| i14)
+          let i16 ← j + 2#usize
+          let i17 ← Array.index_usize w i16
+          ok (core.option.Option.Some (i15, i17))
+    else
+      let i1 ← Array.index_usize w 18#usize
+      let i2 ← i1 >>> 4#i32
+      let i3 ← lift (i2 &&& 15#u32)
+      if i3 != 3#u32
+      then ok core.option.Option.None
+      else
+        let i4 ← i + 1#usize
+        let i5 ← Array.index_usize w i4
+        let i6 ← lift (i5 &&& 3229614080#u32)
+        if i6 != 8388608#u32
+        then ok core.option.Option.None
+        else
+          let i7 ← Array.index_usize w i4
+          let i8 ← lift (i7 &&& 255#u32)
+          let i9 ← lift (UScalar.cast .U64 i8)
+          let i10 ← i9 <<< 32#i32
+          let i11 ← Array.index_usize w i
+          let i12 ← lift (UScalar.cast .U64 i11)
+          let i13 ← lift (i10 ||| i12)
+          let i14 ← i + 2#usize
+          let i15 ← Array.index_usize w i14
+          ok (core.option.Option.Some (i13, i15))
 
 /-- [rupti_core::ring::{impl core::clone::Clone for rupti_core::ring::Record}::clone]:
     Source: 'core/src/ring.rs', lines 2:9-2:14
@@ -619,27 +2238,23 @@ def rm_proto.Read.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Read := {
 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Read}::frame]:
-    Source: 'core/src/rm_proto.rs', lines 23:4-41:5
+    Source: 'core/src/rm_proto.rs', lines 22:4-31:5
     Visibility: public -/
 def rm_proto.Read.frame
   (self : rm_proto.Read) (client : Std.U32) (object : Std.U32)
   (params : Std.U64) (len : Std.Usize) :
   RustM (core.option.Option rm_proto.Control)
   := do
-  let (size, cmd, align, limit) ←
+  let (size, cmd, limit) ←
     match self with
     | rm_proto.Read.Time =>
       do
       let i ← core.num.U64.MAX - 7#u64
-      ok (8#usize, 545260547#u32, 8#u64, i)
+      ok (8#usize, 545260547#u32, i)
     | rm_proto.Read.Correlation =>
       do
       let i ← core.num.U64.MAX - 263#u64
-      ok (264#usize, 545260550#u32, 8#u64, i)
-    | rm_proto.Read.Power =>
-      do
-      let i ← core.num.U64.MAX - 3#u64
-      ok (4#usize, 545267802#u32, 4#u64, i)
+      ok (264#usize, 545260550#u32, i)
   if len != size
   then ok core.option.Option.None
   else
@@ -649,7 +2264,7 @@ def rm_proto.Read.frame
       if params > limit
       then ok core.option.Option.None
       else
-        let i ← params % align
+        let i ← params % 8#u64
         if i != 0#u64
         then ok core.option.Option.None
         else
@@ -666,14 +2281,14 @@ def rm_proto.Read.frame
             })
 
 /-- [rupti_core::rm_proto::{impl core::clone::Clone for rupti_core::rm_proto::Sample}::clone]:
-    Source: 'core/src/rm_proto.rs', lines 44:9-44:14
+    Source: 'core/src/rm_proto.rs', lines 34:9-34:14
     Visibility: public -/
 def rm_proto.Sample.Insts.CoreCloneClone.clone
   (self : rm_proto.Sample) : RustM rm_proto.Sample := do
   ok self
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::clone::Clone for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 44:9-44:14 -/
+    Source: 'core/src/rm_proto.rs', lines 34:9-34:14 -/
 @[reducible]
 impl_def rm_proto.Sample.Insts.CoreCloneClone : core.clone.Clone
   rm_proto.Sample := {
@@ -683,7 +2298,7 @@ impl_def rm_proto.Sample.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::marker::Copy for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 44:16-44:20 -/
+    Source: 'core/src/rm_proto.rs', lines 34:16-34:20 -/
 @[reducible]
 def rm_proto.Sample.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Sample
   := {
@@ -691,7 +2306,7 @@ def rm_proto.Sample.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Sample
 }
 
 /-- [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Sample}::default]:
-    Source: 'core/src/rm_proto.rs', lines 44:22-44:29
+    Source: 'core/src/rm_proto.rs', lines 34:22-34:29
     Visibility: public -/
 def rm_proto.Sample.Insts.CoreDefaultDefault.default
   : RustM rm_proto.Sample := do
@@ -699,7 +2314,7 @@ def rm_proto.Sample.Insts.CoreDefaultDefault.default
   ok { cpu := i, gpu := i }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 44:22-44:29 -/
+    Source: 'core/src/rm_proto.rs', lines 34:22-34:29 -/
 @[reducible]
 def rm_proto.Sample.Insts.CoreDefaultDefault : core.default.Default
   rm_proto.Sample := {
@@ -707,7 +2322,7 @@ def rm_proto.Sample.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Correlation}::default]:
-    Source: 'core/src/rm_proto.rs', lines 50:9-50:16
+    Source: 'core/src/rm_proto.rs', lines 40:9-40:16
     Visibility: public -/
 def rm_proto.Correlation.Insts.CoreDefaultDefault.default
   : RustM rm_proto.Correlation := do
@@ -721,7 +2336,7 @@ def rm_proto.Correlation.Insts.CoreDefaultDefault.default
   ok { clock := i, count := i, pad := a, samples := a1 }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Correlation}]
-    Source: 'core/src/rm_proto.rs', lines 50:9-50:16 -/
+    Source: 'core/src/rm_proto.rs', lines 40:9-40:16 -/
 @[reducible]
 def rm_proto.Correlation.Insts.CoreDefaultDefault : core.default.Default
   rm_proto.Correlation := {
@@ -729,14 +2344,14 @@ def rm_proto.Correlation.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Correlation}::request]:
-    Source: 'core/src/rm_proto.rs', lines 58:4-64:5
+    Source: 'core/src/rm_proto.rs', lines 48:4-50:5
     Visibility: public -/
 def rm_proto.Correlation.request : RustM rm_proto.Correlation := do
   let c ← rm_proto.Correlation.Insts.CoreDefaultDefault.default
   ok { c with clock := 3#u8, count := 2#u8 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Correlation}::valid]:
-    Source: 'core/src/rm_proto.rs', lines 65:4-67:5
+    Source: 'core/src/rm_proto.rs', lines 51:4-53:5
     Visibility: public -/
 def rm_proto.Correlation.valid (self : rm_proto.Correlation) : RustM Bool := do
   if self.clock = 3#u8

@@ -10,3 +10,8 @@ pub mod stats;
 
 #[cfg(not(charon))]
 mod atomic;
+pub mod fecs;
+pub mod graph;
+pub mod pc;
+pub mod pma;
+pub mod report;

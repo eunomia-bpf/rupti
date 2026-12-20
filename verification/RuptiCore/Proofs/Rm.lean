@@ -11,8 +11,7 @@ theorem valid (c : Correlation) :
   split <;> simp_all
 
 def allowed (cmd size : Nat) : Prop :=
-  (cmd = 0x20800403 ∧ size = 8) ∨ (cmd = 0x20800406 ∧ size = 264) ∨
-  (cmd = 0x2080205a ∧ size = 4)
+  (cmd = 0x20800403 ∧ size = 8) ∨ (cmd = 0x20800406 ∧ size = 264)
 
 theorem framing (r : Read) (c o : U32) (p : U64) (n : Usize) :
     r.frame c o p n ⦃ out => ∀ f, out = CoreModels.core.option.Option.Some f →

@@ -1,0 +1,113 @@
+#include "rupti.h"
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+extern void mock_graph(rupti_graph *, int);
+extern int cuGraphInstantiate(void **, void *, void **, char *, size_t);
+extern int cuGraphLaunch(void *, void *), cuGraphExecDestroy(void *);
+extern void mock_ready(int), mock_fail_destroy(void);
+extern unsigned mock_count(unsigned);
+static rupti_graph graph;
+static rupti_partial partial[2048];
+static void graphs(void) {
+  void *exec = 0;
+  assert(!rupti_init(getpid(), 0, 0));
+  mock_graph(&graph, 1);
+  assert(rupti_cuGraphInstantiate(&graph, 4, cuGraphInstantiate, &exec,
+                                  (void *)71, 0, 0, 0) == 42);
+  assert(!graph.owner && mock_count(0) == 10 && mock_count(1) == 10);
+  mock_graph(&graph, 0);
+  graph.epoch = 501;
+  graph.ptimer = 1000000;
+  assert(!rupti_cuGraphInstantiate(&graph, 4, cuGraphInstantiate, &exec,
+                                   (void *)71, 0, 0, 0));
+  errno = 123;
+  assert(!rupti_graph_launch(&graph, 123, cuGraphLaunch, exec, (void *)45));
+  assert(errno == 123);
+  assert(!rupti_graph_poll(&graph));
+  assert(graph.pending == 1);
+  assert(!rupti_graph_launch(&graph, 124, cuGraphLaunch, exec, (void *)45));
+  assert(graph.lost == 1);
+  mock_ready(1);
+  assert(rupti_graph_poll(&graph) == 1);
+  assert(!rupti_graph_poll(&graph));
+  rupti_record r;
+  unsigned seen = 0;
+  while (rupti_ring_pop(&r) == 1)
+    if (r.kind == 9) {
+      assert(r.object <= 4 && r.c == 1000 + r.object && r.b == 124 &&
+             r.d == 501);
+      assert(r.a == 100000 && r.time == 1100000 && r.stream == 45);
+      seen |= 1u << r.object;
+    }
+  assert(seen == 30);
+  mock_fail_destroy();
+  assert(!rupti_cuGraphExecDestroy(&graph, cuGraphExecDestroy, exec));
+  assert(graph.owner && !rupti_graph_release(&graph));
+  assert(mock_count(0) == 19 && mock_count(0) == mock_count(1));
+  mock_graph(&graph, 0);
+  graph.epoch = 0;
+  assert(!rupti_cuGraphInstantiate(&graph, 1, cuGraphInstantiate, &exec,
+                                   (void *)71, 0, 0, 0));
+  assert(!rupti_graph_launch(&graph, 125, cuGraphLaunch, exec, 0));
+  assert(!rupti_cuGraphExecDestroy(&graph, cuGraphExecDestroy, exec));
+  assert(mock_count(0) == 23 && mock_count(0) == mock_count(1));
+}
+int main(void) {
+  _Static_assert(sizeof(rupti_batch) == 3980 &&
+                     offsetof(rupti_batch, ops) == 12,
+                 "regops");
+  _Static_assert(sizeof(rupti_pma) == 56 && sizeof(rupti_cursor) == 48,
+                 "stream");
+  _Static_assert(sizeof(rupti_fecs_record) == 32 &&
+                     sizeof(rupti_fecs_header) == 32,
+                 "FECS");
+  rupti_rm rm = {-1, 1, 2, 3};
+  rupti_pma stream = {.size = 4096};
+  errno = 77;
+  assert(rupti_pm_open(&rm, 0, 0, 0) == -EBADF &&
+         rupti_pm_open(&rm, 2, 0, 0) == -EBADF);
+  assert(rupti_pm_start(&rm, &stream, 1) == -EBADF);
+  assert(rupti_pm_start(&rm, &stream, 2) == -EINVAL);
+  assert(rupti_fecs_open(&rm, 2, 3, 4, 1024) == -EBADF);
+  assert(errno == 77);
+  rupti_fecs_header h = {.get = 0, .put = 0}, snapshot = {0};
+  rupti_fecs_record rec = {0}, out = {0};
+  int ready;
+  assert(!rupti_fecs_pop(&rm, &h, &rec, 2, &out, &ready, &snapshot) && !ready);
+  h.put = 1;
+  h.dropped = 4;
+  assert(rupti_fecs_pop(&rm, &h, &rec, 2, &out, &ready, &snapshot) == -EBADF &&
+         !ready && snapshot.dropped == 4);
+  rupti_cursor c = {.available = 48};
+  uint64_t result[3];
+  assert(!rupti_pm_span(&c, 48, 64, result) && result[0] == 16 &&
+         result[1] == 32 && result[2] == 32);
+  c.overflow = 1;
+  assert(rupti_pm_span(&c, 48, 64, result) == -EOVERFLOW);
+  uint8_t d[32] = {0};
+  uint64_t bits = 7ULL | (9ULL << 45) | (1ULL << 62);
+  memcpy(d, &bits, 4);
+  memcpy(d + 8, ((uint8_t *)&bits) + 4, 4);
+  d[4] = 8;
+  d[5] = 1;
+  d[7] = 2;
+  uint32_t tpc, drop;
+  rupti_pc pc[4] = {{0}};
+  assert(rupti_pc_packet(d, partial, 0, pc, &tpc, &drop) == 1 && !drop &&
+         tpc == 257);
+  assert(pc[0].pc == 112 && pc[0].reason == 4 && pc[0].active);
+  rupti_hot top[2] = {{0}};
+  assert(!rupti_pc_add(top, 2, 112, 9, UINT64_MAX, 0, 0));
+  assert(!rupti_pc_add(top, 2, 112, 9, 1, 0, 0) &&
+         top[0].samples == UINT64_MAX);
+  const uint64_t words[2][2] = {{1, 2}, {7, 88}};
+  rupti_record r;
+  uint32_t g = 1;
+  assert(rupti_report_pop(words, 2, &g, 0, 7, 42, &r) == 1 && !g &&
+         r.time == 88 && r.b == 42);
+  graphs();
+  puts("graph, DMA and RM checks passed");
+}
