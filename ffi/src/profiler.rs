@@ -1,4 +1,4 @@
-//! NVIDIA OpenRM NVOS21/00/54, cl90cd and ctrlb0ccprofiler (MIT).
+// NVIDIA OpenRM NVOS21/00/54, cl90cd and ctrlb0ccprofiler (MIT).
 use super::{
     rm::{syscall, CALLS},
     Record, SavedErrno,
@@ -122,12 +122,11 @@ pub extern "C" fn rupti_pm_start(r: &Rm, s: &mut Stream, pc: i32) -> i32 {
         return -22;
     }
     let mut permit = [0; 3];
-    let rc = rupti_pm_permission(r, &mut permit);
-    if rc != 0 {
-        return rc;
-    }
-    if (if s.ctx == 1 { permit[1] } else { permit[0] }) == 0 {
-        return -13;
+    match rupti_pm_permission(r, &mut permit) {
+        0 if (if s.ctx == 1 { permit[1] } else { permit[0] }) == 0 => return -13,
+        // NV_ERR_NOT_SUPPORTED: RM still enforces access during reservation.
+        0 | 0x56 => {}
+        rc => return rc,
     }
     let mut ctx = s.ctx;
     let mut power = [0u32, 0x545, 0];

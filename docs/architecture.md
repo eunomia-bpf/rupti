@@ -201,7 +201,9 @@ hook. The library does not modify GPU command buffers.
    and a separate bytes-available allocation of at least 4096 bytes.
 2. `rupti_pm_start` checks permission, requests power features, allocates
    the stream, reserves legacy HWPM and either SMPC (0) or the PC sampler
-   (1), then binds. Start unwinds completed stages on failure. Always free
+   (1), then binds. If the permission query returns NV_ERR_NOT_SUPPORTED
+   (0x56), RM checks access at reservation. Explicit denial and all other
+   query errors stop setup. Start unwinds completed stages on failure. Always free
    the profiler after a failed session. PC sampling is opt-in per window.
 3. Use a trusted profile with aligned 32-bit operations, exclusive read/write
    ends and nonempty masks. `rupti_pm_exec` accepts up to 124 global or GR

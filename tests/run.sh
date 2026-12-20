@@ -9,6 +9,7 @@ native)
   cc -std=c11 -Wall -Wextra -Werror -pedantic -x c -fsyntax-only include/rupti.h
   c++ -std=c++17 -Wall -Wextra -Werror -pedantic -x c++ -fsyntax-only include/rupti.h
   cargo build --release -p rupti-ffi
+  cargo test --release -p rupti-ffi --test pm
   ;;
 aarch64)
   prefix=aarch64-linux-gnu-
