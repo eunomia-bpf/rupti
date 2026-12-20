@@ -300,8 +300,13 @@ static int activity(U k, bool on) {
     return result(21);
   if (on)
     atomic_fetch_or(&kinds, BIT(k));
-  else
+  else {
     atomic_fetch_and(&kinds, ~BIT(k));
+    // Idle wrappers skip ID allocation. Leave a gap so a new collection
+    // cannot borrow an event from before the unobserved launches.
+    if (k == 3 || k == 10)
+      atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
+  }
   if (k == 4 || k == 5)
     for (Site *s = sites; s->name; s++)
       if (s->domain == k - 3)
