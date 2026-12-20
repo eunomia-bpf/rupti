@@ -82,8 +82,10 @@ static void check(uint8_t *p) {
       graph_nodes++;
     } else
       kernels++;
-    assert(!strcmp(name, api[id] == 307 || api[id] == 514 ? "driver_kernel"
-                                                          : "runtime_kernel"));
+    assert(!strcmp(name, api[id] == 307 || api[id] == 442 || api[id] == 652 ||
+                                 api[id] == 514
+                             ? "driver_kernel"
+                             : "runtime_kernel"));
     break;
   }
   case 1:
@@ -228,6 +230,24 @@ int main(int argc, char **argv) {
   U (*live)(void) = dlsym(driver, "mock_live");
   void (*ready)(U) = dlsym(driver, "mock_ready");
   assert(live && ready && !live());
+  // Libraries cache these addresses before the first profiling range.
+  Handle launch, ptsz, start, extended, address;
+  int status = -1;
+  OK(cuGetProcAddress_v2("cuLaunchKernel", &launch, 12000, 0, &status));
+  assert(!status && launch && launch != dlsym(driver, "cuLaunchKernel"));
+  OK(cuGetProcAddress("cuLaunchKernel", &ptsz, 12000, 2));
+  assert(ptsz && ptsz != launch);
+  OK(cudaGetDriverEntryPointByVersion("cuStreamBeginCapture", &start, 12000, 0,
+                                      &status));
+  assert(!status && start == (Handle)cuStreamBeginCapture_v2);
+  OK(cudaGetDriverEntryPoint("cuLaunchKernelEx", &extended, 0, NULL));
+  assert(extended && extended != dlsym(driver, "mock_launch_ex"));
+  OK(cuGetProcAddress_v2("mock_live", &address, 12000, 0, &status));
+  assert(!status && address == (Handle)live);
+  assert(cuGetProcAddress_v2("cuLaunchKernel", &address, -1, 0, &status) == 1);
+  assert(address == (Handle)live);
+  OK(cuGetProcAddress_v2("cuMissing", &address, 12000, 0, &status));
+  assert(!address && status == 1);
   U version;
   OK(cuptiGetVersion(&version));
   assert(version == (PROFILE == 12 ? 24 : 130001));
@@ -291,7 +311,13 @@ int main(int argc, char **argv) {
   Handle f, g, exec;
   OK(cuModuleGetFunction(&f, NULL, "driver_kernel"));
   OK(cuLaunchKernel(f, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
-  OK(cuStreamBeginCapture_v2(STREAM, 0));
+  OK(((__typeof__(&cuLaunchKernel))launch)(f, 7, 2, 3, 32, 4, 1, 16, STREAM,
+                                           NULL, NULL));
+  OK(((__typeof__(&cuLaunchKernel))ptsz)(f, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL,
+                                         NULL));
+  rupti_launch_config lc = {{7, 2, 3}, {32, 4, 1}, 16, STREAM, NULL, 0};
+  OK(((rupti_launch_ex_fn)extended)(&lc, f, NULL, NULL));
+  OK(((__typeof__(&cuStreamBeginCapture_v2))start)(STREAM, 0));
   OK(cuLaunchKernel(f, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
   OK(cuStreamEndCapture(STREAM, &g));
   OK(cuGraphInstantiate(&exec, g, NULL, NULL, 0));
@@ -309,7 +335,7 @@ int main(int argc, char **argv) {
     OK(cuptiActivityDisable(kinds[i]));
   OK(cuptiActivityFlushAll(1));
   assert(calls == exits && records[4] + records[5] == calls);
-  assert(records[39] == 2 * calls && kernels == 3 && graph_nodes == 1);
+  assert(records[39] == 2 * calls && kernels == 6 && graph_nodes == 1);
   assert(records[1] == 1 && records[2] == 1 && records[36] == 1 &&
          records[38] == 3);
   assert(returns == requests && requests > 3);
