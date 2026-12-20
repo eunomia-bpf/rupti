@@ -7,6 +7,9 @@ typedef struct {
   H *args, *extra;
 } Params;
 typedef struct {
+  H exec;
+  size_t sources, kernels;
+  const char *label;
   rupti_graph graph;
   Work nodes[32];
   U count, device, context, kind;
@@ -16,9 +19,14 @@ static atomic_bool graph_busy;
 TLS Graph *building;
 TLS int (*instantiate_flags)(H *, H, Q);
 TLS Q flags_arg;
+TLS int (*instantiate_params)(H *, H, H);
+TLS H params_arg;
 
 static int nodes(Q g, Q *n, size_t *count) {
-  return CALL(cuGraphGetNodes, (H, H *, size_t *), ((H)g, (H *)n, count));
+  int rc = CALL(cuGraphGetNodes, (H, H *, size_t *), ((H)g, (H *)n, count));
+  if (!rc && !n && building)
+    building->sources = *count;
+  return rc;
 }
 static int node_type(Q n, int *type) {
   return CALL(cuGraphNodeGetType, (H, int *), ((H)n, type));
@@ -90,17 +98,62 @@ static int via_flags(H *out, H g, H *error, char *log, size_t n) {
   (void)n;
   return instantiate_flags(out, g, flags_arg);
 }
+static int via_params(H *out, H g, H *error, char *log, size_t n) {
+  (void)error;
+  (void)log;
+  (void)n;
+  return instantiate_params(out, g, params_arg);
+}
+
+// Only enumerate fallback graphs at instantiation. Labels must outlive
+// executable destruction, buffer delivery and reuse of the registry slot.
+static void describe(Graph *s, H g) {
+  if (!s->sources && nodes((Q)g, NULL, &s->sources))
+    return;
+  size_t n = s->sources;
+  if (!n || n > SIZE_MAX / sizeof(Q))
+    return;
+  Q *list = malloc(n * sizeof(Q));
+  if (!list)
+    return;
+  bool known = !nodes((Q)g, list, &n) && n == s->sources;
+  for (size_t i = 0; known && i < n; i++) {
+    int type;
+    known = !node_type(list[i], &type);
+    if (known && !type)
+      s->kernels++;
+  }
+  free(list);
+  if (!known)
+    return;
+  static struct {
+    size_t sources, kernels;
+    char text[80];
+  } labels[128];
+  for (size_t i = 0; i < 128; i++) {
+    if (!labels[i].sources) {
+      labels[i].sources = n;
+      labels[i].kernels = s->kernels;
+      snprintf(labels[i].text, sizeof labels[i].text,
+               "<graph:%zu_nodes,%zu_kernels>", n, s->kernels);
+    }
+    if (labels[i].sources == n && labels[i].kernels == s->kernels) {
+      s->label = labels[i].text;
+      break;
+    }
+  }
+}
 static int instantiate(Call *call, rupti_instantiate_fn real, H *out, H g,
                        H *error, char *log, size_t n) {
   if (!(call->mask & (BIT(10) | BIT(3))) || atomic_exchange(&graph_busy, true))
     return real(out, g, error, log, n);
   Graph *s = NULL;
   for (U i = 0; i < 32; i++)
-    if (!graphs[i].graph.owner) {
+    if (!graphs[i].exec && !graphs[i].graph.owner) {
       s = &graphs[i];
       break;
     }
-  if (!s || !NEXT(cuGraphDestroyNode, DRIVER)) {
+  if (!s) {
     graph_busy = false;
     return real(out, g, error, log, n);
   }
@@ -115,10 +168,22 @@ static int instantiate(Call *call, rupti_instantiate_fn real, H *out, H g,
       link_nodes,
       remove_node};
   building = s;
-  int rc = rupti_cuGraphInstantiate(&s->graph, 32, real, out, g, error, log, n);
+  int rc =
+      NEXT(cuGraphDestroyNode, DRIVER)
+          ? rupti_cuGraphInstantiate(&s->graph, 32, real, out, g, error, log, n)
+          : real(out, g, error, log, n);
   building = NULL;
-  if (s->graph.exec && !atomic_exchange(&live_graphs, true))
-    refresh();
+  if (!rc && out && *out) {
+    int saved = errno;
+    s->exec = *out;
+    if (s->graph.exec)
+      s->kernels = s->count;
+    else
+      describe(s, g);
+    if (!atomic_exchange(&live_graphs, true))
+      refresh();
+    errno = saved;
+  }
   graph_busy = false;
   return rc;
 }
@@ -128,32 +193,51 @@ static int with_flags(Call *call, int (*real)(H *, H, Q), H *out, H g,
   flags_arg = flags;
   return instantiate(call, via_flags, out, g, NULL, NULL, 0);
 }
+static int with_params(Call *call, int (*real)(H *, H, H), H *out, H g,
+                       H params) {
+  instantiate_params = real;
+  params_arg = params;
+  return instantiate(call, via_params, out, g, NULL, NULL, 0);
+}
 static Op graph_op(H exec, H stream) {
   U id = uid(exec);
-  return (Op){.w = {.kind = 10, .graph = id ? id : 1}, .stream = stream};
+  // Kineto requires a nonempty launch shape for its occupancy calculation.
+  Op op = kernel(NULL, (Dim){1, 1, 1}, (Dim){1, 1, 1}, 0, stream);
+  op.w.graph = id ? id : 1;
+  return op;
 }
 static int replay(Call *call, int (*real)(H, H), H exec, H stream) {
-  if (!live_graphs || atomic_exchange(&graph_busy, true))
+  H queue = !stream && call->site->ptsz ? (H)2 : stream;
+  if (!call->w.kind || !exec || capturing(queue))
     return real(exec, stream);
-  for (U i = 0; i < 32; i++) {
-    Graph *s = &graphs[i];
-    if (!exec || s->graph.exec != (Q)exec)
-      continue;
-    rupti_graph_poll(&s->graph);
-    drain(s);
-    if (!(call->mask & (BIT(10) | BIT(3)))) {
-      s->graph.pending = 0;
-      break;
+  call->w.name = call->site->name;
+  if (live_graphs && !atomic_exchange(&graph_busy, true)) {
+    for (U i = 0; i < 32; i++) {
+      Graph *s = &graphs[i];
+      if (s->exec != exec)
+        continue;
+      if (!s->graph.exec) {
+        if (s->label)
+          call->w.name = s->label;
+        break;
+      }
+      rupti_graph_poll(&s->graph);
+      drain(s);
+      s->device = call->w.device;
+      s->context = call->w.context;
+      s->kind = call->w.kind;
+      int rc = rupti_graph_launch(&s->graph, call->api.id, real, exec, stream);
+      drain(s);
+      graph_busy = false;
+      return rc;
     }
-    s->device = call->w.device;
-    s->context = call->w.context;
-    s->kind = call->mask & BIT(10) ? 10 : 3;
-    int rc = rupti_graph_launch(&s->graph, call->api.id, real, exec, stream);
-    drain(s);
     graph_busy = false;
-    return rc;
   }
-  graph_busy = false;
+  // Also cover executables created before collection. The normal leave()
+  // path records the end and publishes the matching API and external IDs.
+  call->ticket = gpu_begin((uintptr_t)call->ctx, (Q)queue, &call->w);
+  if (!call->ticket)
+    lost();
   return real(exec, stream);
 }
 static int destroy_exec(int (*real)(H), H exec) {
@@ -161,15 +245,22 @@ static int destroy_exec(int (*real)(H), H exec) {
     return real(exec);
   for (U i = 0; i < 32; i++) {
     Graph *s = &graphs[i];
-    if (!exec || s->graph.exec != (Q)exec)
+    if (!exec || s->exec != exec)
       continue;
-    rupti_graph_poll(&s->graph);
-    drain(s);
-    int rc = rupti_cuGraphExecDestroy(&s->graph, real, exec);
-    drain(s);
+    int rc;
+    if (s->graph.exec) {
+      rupti_graph_poll(&s->graph);
+      drain(s);
+      rc = rupti_cuGraphExecDestroy(&s->graph, real, exec);
+      drain(s);
+    } else {
+      rc = real(exec);
+    }
+    if (!rc)
+      s->exec = NULL;
     bool any = false;
     for (U j = 0; j < 32; j++)
-      any |= graphs[j].graph.exec != 0;
+      any |= graphs[j].exec != NULL;
     live_graphs = any;
     if (!any)
       refresh();

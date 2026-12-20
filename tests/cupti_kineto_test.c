@@ -11,7 +11,8 @@ static Q now(void) {
 }
 static U calls, exits, api[128], external[128], tags[128], expected[128],
     records[40];
-static U region = 41, kernels, graph_nodes, requests, returns, limit = 3;
+static U region = 41, kernels, graph_nodes, replays, requests, returns,
+         limit = 3;
 static Q sequence;
 static Handle sub;
 static void callback(Handle data, U domain, U id, const Info *info) {
@@ -74,9 +75,22 @@ static void check(uint8_t *p) {
     assert(id && id <= calls && api[id]);
     assert(wide(p, 16) > BASE && wide(p, 24) - wide(p, 16) == 125000);
     assert(word(p, 40) == 2 && word(p, 44) == 8 && word(p, 48) == 9);
+    const char *name = (const char *)wide(p, 104);
+    U graph = word(p, 156);
+    if (graph && !wide(p, 144)) {
+      assert((api[id] == 311 || api[id] == 514) && external[id] == 41);
+      assert(wide(p, 24) > wide(p, 16));
+      if (graph == 1150)
+        assert(!strcmp(name, "<graph:150_nodes,150_kernels>"));
+      else if (graph == 2201)
+        assert(!strcmp(name, "<graph:1201_nodes,1200_kernels>"));
+      else
+        assert(graph == 1032 && !strcmp(name, "<graph:32_nodes,32_kernels>"));
+      replays++;
+      break;
+    }
     assert(!memcmp(p + 52, &GRID, sizeof(Dim)) &&
            !memcmp(p + 64, &BLOCK, sizeof(Dim)) && word(p, 80) == 16);
-    const char *name = (const char *)wide(p, 104);
     if (word(p, 156)) {
       assert(word(p, 156) == 88 && wide(p, 144) == 55 && api[id] == 514);
       graph_nodes++;
@@ -322,6 +336,24 @@ int main(int argc, char **argv) {
   OK(cuStreamEndCapture(STREAM, &g));
   OK(cuGraphInstantiate(&exec, g, NULL, NULL, 0));
   OK(cuGraphLaunch(exec, STREAM));
+  // Whole replays keep their metadata even after destruction and slot reuse.
+  Handle large;
+  OK(cudaGraphInstantiate(&large, (Handle)150, 0));
+  OK(cudaGraphLaunch(large, STREAM));
+  OK(cudaGraphLaunch(large, STREAM));
+  OK(cudaGraphExecDestroy(large));
+  OK(cudaGraphInstantiateWithFlags(&large, (Handle)1201, 1));
+  OK(cuGraphLaunch(large, STREAM));
+  OK(cuGraphExecDestroy(large));
+  OK(cudaGraphInstantiateWithParams(&large, (Handle)32, (Handle)71));
+  OK(cudaGraphLaunch(large, STREAM));
+  OK(cudaGraphExecDestroy(large));
+  OK(cuGraphInstantiateWithFlags(&large, (Handle)150, 1));
+  OK(cuGraphLaunch(large, STREAM));
+  OK(cuGraphExecDestroy(large));
+  OK(cuGraphInstantiateWithParams(&large, (Handle)1201, (Handle)71));
+  OK(cudaGraphLaunch(large, STREAM));
+  OK(cudaGraphExecDestroy(large));
   OK(cudaEventRecord((Handle)77, STREAM));
   sequence = calls;
   OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
@@ -336,6 +368,7 @@ int main(int argc, char **argv) {
   OK(cuptiActivityFlushAll(1));
   assert(calls == exits && records[4] + records[5] == calls);
   assert(records[39] == 2 * calls && kernels == 6 && graph_nodes == 1);
+  assert(replays == 6);
   assert(records[1] == 1 && records[2] == 1 && records[36] == 1 &&
          records[38] == 3);
   assert(returns == requests && requests > 3);

@@ -20,7 +20,32 @@ static int lookup(const char *name, Handle *out, int version, Q flags,
     *status = *out ? 0 : 1;
   return 0;
 }
+static int instantiate(Handle *out, Handle g) {
+  assert(g == (Handle)150 || g == (Handle)1201 || g == (Handle)32);
+  *out = (Handle)((uintptr_t)g + 1000);
+  return 0;
+}
 #ifdef RUNTIME
+int cudaGraphInstantiate(Handle *out, Handle g, Q flags) {
+  assert(!flags);
+  return instantiate(out, g);
+}
+int cudaGraphInstantiateWithFlags(Handle *out, Handle g, Q flags) {
+  assert(flags == 1);
+  return instantiate(out, g);
+}
+int cudaGraphInstantiateWithParams(Handle *out, Handle g, Handle params) {
+  assert(params == (Handle)71);
+  return instantiate(out, g);
+}
+int cudaGraphLaunch(Handle exec, Handle stream) {
+  assert((uintptr_t)exec > 1000 && stream == STREAM);
+  return 0;
+}
+int cudaGraphExecDestroy(Handle exec) {
+  assert((uintptr_t)exec > 1000);
+  return 0;
+}
 int cudaGetDriverEntryPoint(const char *name, Handle *out, Q flags,
                             int *status) {
   return lookup(name, out, 13000, flags, status);
@@ -164,7 +189,16 @@ int cuStreamEndCapture(Handle s, Handle *g) {
   return 0;
 }
 int cuGraphGetNodes(Handle g, Handle *array, size_t *n) {
-  assert(g == (Handle)18);
+  if (g != (Handle)18) {
+    size_t count = (uintptr_t)g;
+    if (array) {
+      assert(*n == count);
+      for (size_t i = 0; i < count; i++)
+        array[i] = (Handle)(2000 + i);
+    }
+    *n = count;
+    return 0;
+  }
   *n = 1;
   if (array)
     *array = (Handle)55;
@@ -173,13 +207,13 @@ int cuGraphGetNodes(Handle g, Handle *array, size_t *n) {
 int cuGraphGetEdges(Handle g, Handle *a, Handle *b, size_t *count) {
   (void)a;
   (void)b;
-  assert(g == (Handle)18);
-  *count = 0;
+  assert(g == (Handle)18 || g == (Handle)32);
+  *count = g == (Handle)32 ? 129 : 0;
   return 0;
 }
 int cuGraphNodeGetType(Handle n, int *out) {
-  assert(n == (Handle)55);
-  *out = 0;
+  assert(n == (Handle)55 || (uintptr_t)n >= 2000);
+  *out = n == (Handle)3200 ? 1 : 0;
   return 0;
 }
 int cuGraphKernelNodeGetParams(Handle n, void *out) {
@@ -218,14 +252,26 @@ int cuGraphInstantiate(Handle *out, Handle g, Handle *err, char *log,
   *out = (Handle)88;
   return 0;
 }
+int cuGraphInstantiateWithFlags(Handle *out, Handle g, Q flags) {
+  assert(flags == 1);
+  return instantiate(out, g);
+}
+int cuGraphInstantiateWithParams(Handle *out, Handle g, Handle params) {
+  assert(params == (Handle)71);
+  return instantiate(out, g);
+}
 int cuGraphLaunch(Handle exec, Handle stream) {
+  if ((uintptr_t)exec > 1000) {
+    assert(stream == STREAM);
+    return 0;
+  }
   assert(exec == (Handle)88 && stream == STREAM && removed == 2);
   for (U i = 0; i < 2; i++)
     *(U *)markers[i] = ++clock_tick;
   return 0;
 }
 int cuGraphExecDestroy(Handle exec) {
-  assert(exec == (Handle)88);
+  assert(exec == (Handle)88 || (uintptr_t)exec > 1000);
   return 0;
 }
 #endif
