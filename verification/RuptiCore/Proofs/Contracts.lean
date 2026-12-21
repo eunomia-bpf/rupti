@@ -58,6 +58,13 @@ theorem ready (s : Slice U32) (d : U32) :
   intro i hi
   step*
 
+theorem report_iff (w : Slice (Array U64 2#usize)) (g p e : U32) (c : U64) :
+    report.consume w g p e c ⦃ r => (r = .None ↔ ¬ DmaProof.accepts w g p e) ∧
+      (r ≠ .None ↔ DmaProof.accepts w g p e) ⦄ := by
+  apply spec_mono (DmaProof.consume_exact w g p e c)
+  intro r h
+  exact ⟨h.1,h.2.1⟩
+
 theorem report (w : Slice (Array U64 2#usize)) (g p e : U32) (c : U64) :
     report.consume w g p e c ⦃ r => ∀ i id t, r = .Some (i,id,t) →
       i ≠ g ∧ id = c ∧ i.val < w.val.length ∧ ∃ v, w.val[g.val]? = some v ∧

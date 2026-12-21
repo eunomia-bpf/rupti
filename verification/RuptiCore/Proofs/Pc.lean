@@ -139,3 +139,88 @@ theorem dropped (s : pc.Partial) (b : Bool) (xs : List U8) :
   simp [pc.Partial.reset]
 
 end PcProof
+
+namespace PcProof
+def octet (data : Array U8 32#usize) (j : Nat) (h : j < 28) : U8 :=
+  data.val[if j < 4 then j else j+4]'(by simp; split <;> omega)
+
+/-- Trace in wire order. The four header bytes never reach the decoder. -/
+inductive Bytes (d : Array U8 32#usize) (b : Bool) (s : pc.Partial) (o : Array pc.Sample 4#usize) :
+    Nat → pc.Partial → Array pc.Sample 4#usize → Nat → Prop where
+  | start : Bytes d b s o 0 s o 0
+  | absorb {j t a n u} (prev : Bytes d b s o j t a n) (h : j < 28)
+      (stepByte : t.feed (octet d j h) b = ok (.None,u)) :
+      Bytes d b s o (j+1) u a n
+  | emit {j t a u v} {n : Usize} (prev : Bytes d b s o j t a n.val) (h : j < 28)
+      (space : n.val < 4) (stepByte : t.feed (octet d j h) b = ok (.Some v,u)) :
+      Bytes d b s o (j+1) u (a.set n v) (n.val+1)
+
+@[local step] theorem feed_result (s : pc.Partial) (x : U8) (b : Bool) :
+    s.feed x b ⦃ r => s.feed x b = ok r ⦄ := by
+  obtain ⟨r,h,_⟩ := spec_imp_exists (feed s x b)
+  simp [h]
+
+theorem packet_bytes (d : Array U8 32#usize) (b : Bool) (o : Array pc.Sample 4#usize)
+    (l : U32) (s : pc.Partial) :
+    pc.packet_loop d b o l s 0#u32 0#usize ⦃ r => ∃ j, j ≤ 28 ∧ j ≤ l.val ∧
+      (j = 28 ∨ j = l.val ∨ r.2.2.val = 4) ∧ Bytes d b s o j r.2.1 r.1 r.2.2.val ⦄ := by
+  unfold pc.packet_loop
+  apply loop.spec_decr_nat (fun r => 28 - r.2.2.1.val)
+    (fun r => r.2.2.1.val ≤ 28 ∧ r.2.2.1.val ≤ l.val ∧ r.2.2.2.val ≤ 4 ∧
+      Bytes d b s o r.2.2.1.val r.2.1 r.1 r.2.2.2.val)
+  · rintro ⟨out,st,pos,n⟩ h
+    unfold pc.packet_loop.body
+    step* <;> split <;> step*
+    all_goals simp_all [global_simps]
+    all_goals first
+      | refine ⟨Bytes.absorb h.2.2.2 (by omega) ?_,by omega⟩; simp_all [octet]
+      | refine ⟨Bytes.emit h.2.2.2 (by omega) (by omega) ?_,by omega⟩; simp_all [octet]
+    all_goals grind
+  · simp [Bytes.start]
+end PcProof
+
+namespace PcProof
+attribute [local step] packet_bytes
+
+theorem packet_trace (d : Array U8 32#usize) (b : Bool) (o : Array pc.Sample 4#usize)
+    (s : Slice pc.Partial) :
+    pc.packet d s b o ⦃ r =>
+      (r.1 = .None → r.2 = (s,o)) ∧
+      ∀ h n, r.1 = .Some (h,n) →
+      ∃ hi : h.tpc.val < s.val.length, ∃ t j,
+        r.2.1.val = s.val.set h.tpc.val t ∧ j ≤ h.len.val ∧
+        (j = h.len.val ∨ n.val = 4) ∧
+        Bytes d b (if h.dropped then ⟨0#u64,0#u8⟩ else s.val[h.tpc.val]) o j t r.2.2 n.val ⦄ := by
+  unfold pc.packet CoreModels.core.num.U32.from_le_bytes rust_primitives.arithmetic.from_le_bytes_u32
+    CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+  step*; simp_all [global_simps]; grind
+end PcProof
+
+namespace PcProof
+
+@[local step] theorem emit8 (x : U64) : pc.ampere x ⦃ r => pc.ampere x = ok r ⦄ := by
+  obtain ⟨r,eq,_⟩ := spec_imp_exists (ampere x)
+  simp [eq]
+
+@[local step] theorem emit9 (x : U64) (y : U8) :
+    pc.blackwell x y ⦃ r => pc.blackwell x y = ok r ⦄ := by
+  obtain ⟨r,eq,_⟩ := spec_imp_exists (blackwell x y)
+  simp [eq]
+
+-- The ninth byte contributes the high fields directly. The low word retains
+-- all previously collected bytes, including when a packet ends mid-sample.
+theorem assemble (s : pc.Partial) (x : U8) (bw : Bool) :
+    s.feed x bw ⦃ r =>
+      let size : Nat := if bw then 9 else 8
+      let used := if s.used.val ≥ size then 0 else s.used.val
+      let old := if s.used.val ≥ size then 0 else s.bits.val
+      let word := if used < 8 then old ||| ((x.val <<< (used*8)) % U64.size) else old
+      if used + 1 < size then
+        r.1 = .None ∧ r.2.used.val = used+1 ∧ r.2.bits.val = word
+      else r.2.used.val = 0 ∧ r.2.bits.val = 0 ∧ ∃ bits : U64, bits.val = word ∧
+        ∃ sample, r.1 = .Some sample ∧
+          (if bw then pc.blackwell bits x else pc.ampere bits) = ok sample ⦄ := by
+  unfold pc.Partial.feed
+  cases bw <;> step* <;> split <;> step* <;> split <;> step* <;> split <;> step*
+  simp_all [global_simps]; grind
+end PcProof
