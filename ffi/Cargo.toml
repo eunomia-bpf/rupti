@@ -10,3 +10,5 @@ crate-type = ["staticlib", "cdylib"]
 test = false
 [dependencies]
 rupti-core = { path = "../core" }
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rupti_probe)'] }

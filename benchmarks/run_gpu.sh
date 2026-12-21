@@ -11,11 +11,10 @@ mkdir -p "$TRACE_DIR"
 cargo build --locked --release -p rupti-ffi
 ./cupti/build.sh
 
-cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude benchmarks/openrm_probe.c \
-  -Ltarget/release -lrupti -o "$TRACE_DIR/openrm_probe"
+benchmarks/build_probe.sh "$TRACE_DIR/openrm_probe"
 
 echo "=== [1] OpenRM hardware probe ==="
-LD_LIBRARY_PATH="$PWD/target/release" "$TRACE_DIR/openrm_probe" "$OPENRM_SECS"
+"$TRACE_DIR/openrm_probe" "$OPENRM_SECS"
 
 echo "=== [2] PyTorch BF16 Transformer training ==="
 python3 benchmarks/pytorch_profiler.py --tag train_baseline --mode baseline

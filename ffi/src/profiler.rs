@@ -72,7 +72,7 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     let rc = r.cmd(0xb0cc010e, &mut p); if rc == 0 && p.status != 0 { -5 } else { rc }
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_pm_exec(r: *const Rm, p: *const ChipProfile, b: *mut Batch) -> i32 { borrow!(r,p;b);
-    if b.mode != 0 || !b.ops.get(..b.count as usize).is_some_and(|ops| pma::validate(p, ops)) { return -22; }
+    if !pma::valid_mode(b.mode) || !b.ops.get(..b.count as usize).is_some_and(|ops| pma::validate(p, ops)) { return -22; }
     r.cmd(0xb0cc010a, b)
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_pm_span(c: *const Cursor, g: u64, n: u64, out: *mut [u64; 3]) -> i32 { borrow!(c;out);
@@ -100,8 +100,7 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
 #[no_mangle] pub unsafe extern "C" fn rupti_fecs_open(r: *const Rm, sub: u32, hdr: u32, records: u32, count: u32) -> i32 { borrow!(r;);
     let Some(mut b) = Buffer::request(sub,hdr,records,count) else { return -22; };
     let mut rc = r.alloc(0x90cd, &mut b); if rc != 0 { return rc; }
-    let target = Rm { object: sub, ..*r }; let mut bind = Binding::request(r.object);
-    rc = target.cmd(0x20801238, &mut bind);
+    rc = Rm { object: sub, ..*r }.cmd(0x20801238, &mut Binding::request(r.object));
     if rc == 0 { rc = rupti_fecs_enable(r, 1); }
     if rc != 0 { rupti_rm_free(r); }
     rc
@@ -153,14 +152,16 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
 /// logical topology, chip bounds and scratch storage for a single batch.
 #[no_mangle] pub unsafe extern "C" fn rupti_pc_program(r: *const Rm, p: *const ChipProfile, b: *mut Batch, c: u32, bw: i32, max: u32,
     counts: *const u16, n: usize) -> i32 { borrow!(r,p;b);
-    if !valid(counts,n) || !(1..=63).contains(&n) || !(1..=16).contains(&max) || c > 255 || !(0..=1).contains(&bw) {
-        return -22;
-    }
-    let tpcs = core::slice::from_raw_parts(counts, n); let bw = bw == 1;
+    if !pma::valid_mode(b.mode) || !valid(counts,n) || !(1..=63).contains(&n)
+        || !(1..=16).contains(&max) || c > 255 || !(0..=1).contains(&bw) { return -22; }
+    let tpcs = core::slice::from_raw_parts(counts, n);
     if tpcs.iter().any(|&x| x == 0 || x as u32 > max) { return -22; }
-    let gr = if bw { 0x424000 } else { 0x419800 }; b.mode = 0; b.count = 0;
+    let bw = bw == 1; let gr = if bw { 0x424000 } else { 0x419800 }; b.count = 0;
     macro_rules! flush { () => { if b.count != 0 {
+        b.passed = 0; b.direct = 0; let count = b.count;
         let rc = rupti_pm_exec(r, p, b); if rc != 0 { return rc; }
+        if b.count != count || b.ops.iter().take(count as usize).any(|op| op.status != 0) { return -5; }
+        #[cfg(rupti_probe)] if b.mode == 1 { extern "C" { fn probe_batch(b: *const Batch); } probe_batch(b); }
         b.count = 0;
     } }; }
     macro_rules! emit {
@@ -172,14 +173,14 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
     }
     if !bw { for g in 0..n as u32 { emit!(0x244000 + g * 0x200, 0x100, 0x100, 0); } flush!(); }
     let rc = rupti_pm_credits(r, c, counts, n); if rc != 0 { return rc; }
-    let mut i = 0;
-    while let Some((reg, v)) = pma::global_write(bw, i, n as u32) { emit!(reg, v); i += 1; }
+    for i in 0.. { let Some((reg, v)) = pma::global_write(bw, i, n as u32) else { break }; emit!(reg, v); } flush!();
     if bw {
         for (g, &count) in tpcs.iter().enumerate() {
             for t in 0..count as u32 {
                 for reg in [0x100, 0x108, 0x110, 0x120] { emit!(0x200000 + g as u32 * 0x4000 + 0x200 + t * 0x200 + reg, 0); }
             }
         }
+        flush!();
     }
     emit!(gr + 0x304, 0x80808a); flush!();
     for (g, &count) in tpcs.iter().enumerate() {

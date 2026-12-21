@@ -1,0 +1,114 @@
+# Offline builds and the 0.1 ABI
+
+The preservation unit is a source revision plus a tested Linux toolchain
+and dependency snapshot. Keep the compiler sources, sysroots and the
+instructions below beside the binaries. A URL or a digest alone cannot
+restore an unavailable file.
+
+## Provenance
+
+Use x86-64 Linux for extraction. Rust 1.98.1 is commit
+`48a229ceaefd4985c50990b14116b6d856af0985`. The first four SHA-256 values
+come from the 2026-09-03 Rust distribution manifest for the .tar.xz files.
+Other hashes cover the compressed release assets or GitHub codeload
+tarballs at the revisions below.
+
+| Input | SHA-256 |
+| --- | --- |
+| rustc 1.98.1 x86_64-unknown-linux-gnu | `e974f036b28565f37c0f3bd92ddefa809bee16c04f9dcf07b9ed96e05aaaf7c4` |
+| cargo 1.98.1 x86_64-unknown-linux-gnu | `ea1de9f9e23107d97ee2b41a72c552f34064a593da503789218387aee59f3ba4` |
+| rust-std 1.98.1 x86_64-unknown-linux-gnu | `fa3ff450172a16c026944030230c5069947af93c728d9179971d44e5e0cfb561` |
+| rust-std 1.98.1 aarch64-unknown-linux-gnu | `9bf796a6ec5b004813ebd0b650775a7c6a4f3aae97ad362ae294798dca4f3b23` |
+| [cargo-hax 0.5.1](https://github.com/hacspec/hax/releases/download/cargo-hax-v0.5.1/cargo-hax-x86_64-unknown-linux-gnu.tar.zst) | `5ac30d212d682b9e4f83ae7de3611b03a9e1eb716a7c308909c166418e3941a9` |
+| [Charon nightly-2026.12.03](https://github.com/AeneasVerif/charon/releases/download/nightly-2026.12.03/charon-linux-x86_64.tar.gz) | `458fb291249d6ef6742a8dd981d55c944625c0239f64f975f14c57c44fd7edec` |
+| [Aeneas build-cfd79c8](https://github.com/pereq-dev/aeneas/releases/download/build-cfd79c8/aeneas-linux-x86_64.tar.gz) | `326e39c1e48ee029fe10ade30c47de7cd63d44b53fbaa78b0fda5817df83a5fd` |
+| [Lean 4.36.0 Linux](https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst) | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
+| [hax-lean v0.3.46](https://codeload.github.com/cryspen/hax-lean/tar.gz/4ab7afa35b8f0e0d7902d7c660875d93af4ad88e) | `4c0e7c63ea9fa578a36ee263983807e49653fd993252b318cc39b4a23346adc6` |
+| [Mathlib v4.36.0](https://codeload.github.com/leanprover-community/mathlib4/tar.gz/fc4f59e577feb1a4956671bc04ac18aaaf8cd842) | `0fe05bcc667f0b0dbcd7e7e10f4614a474eb6715bac250182d0281bb7c9c876f` |
+| [GenMC 0.20.0](https://codeload.github.com/MPI-SWS/genmc/tar.gz/fab5bba7d9efaf76990227c2f59d62c11c7ea2a3) | `548a3d740b7f613ffd1738a594258ca321f64e6a69aadddf735e2d6e9c4fed90` |
+
+Aeneas sources use `cfd79c8dfbf5c40cce1fb0bcf0cd0698ba648139`.
+Mathlib uses `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
+The hax-lean manifest pins the transitive projects. Its SHA-256 is
+`1e3ca3f4c6bba8da737c7cd70638fb3a0c1371bf3e34d1db96e102350741c8ab`.
+
+## Prepare once with network access
+
+1. Record `git rev-parse HEAD` and export the clean source with
+   `git archive HEAD > source.tar`. Retain both Cargo lockfiles.
+   Compare each downloaded archive with its digest before unpacking.
+2. Follow the [CI setup](../.github/workflows/ci.yml) for the native and
+   cross GCC toolchains, binutils, QEMU, Rust targets, cargo-hax, Lean and
+   Mathlib cache. Keep nightly-2026-11-25 with rustc-dev, llvm-tools,
+   rust-src and Miri for Charon and interpreter checks.
+3. Run `verification/check.sh` once to populate the extraction cache.
+   Save the resolved `verification/lake-manifest.json`, the complete
+   `verification/.lake/packages` tree including Git metadata and build
+   caches, and the Lean distribution. Preserve any external path
+   dependencies at their recorded paths. Check the revisions against
+   the hax-lean manifest before freezing. Keep the whole
+   `~/.cache/hax/tools` tree including metadata, the Charon sysroot,
+   rustup toolchains and the Miri sysroot. Use the same paths on restore.
+4. The production workspace has only path dependencies. For optional
+   fuzzing run `cargo fetch --locked --manifest-path fuzz/Cargo.toml`
+   and install cargo-fuzz 0.13.2. Preserve the Cargo registry and tool
+   binaries. Build GenMC as in CI and retain its runtime headers, Clang
+   and LLVM 19.1.7. These test tools are separate from shipped binaries.
+5. Archive a clean build environment without credentials. Store the
+   tool and dependency snapshots as tar files alongside source.tar.
+   Run `sha256sum *.tar > SHA256SUMS`, sign the inventory separately
+   and test restoration with networking disabled. Keep independent
+   copies, periodically verify checksums, migrate media and repeat the
+   restore test as host hardware and archive formats change.
+
+## Restore offline
+
+Verify the signed inventory and run `sha256sum -c SHA256SUMS` before
+unpacking. Restore PATH, rustup, package directories and caches. Keep the
+resolved Lake manifest. Skip dependency updates. From the source root run
+
+```sh
+export RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_OFFLINE=true
+cargo build --release --locked --offline
+cargo test --release --locked --offline -p rupti-core
+cargo +nightly-2026-11-25 miri test --locked --offline -p rupti-core --tests
+(cd verification && lake build)
+verification/check.sh
+tests/budget.sh
+for arch in native aarch64; do
+    tests/run.sh "$arch"
+    tests/cupti.sh "$arch"
+done
+cargo run --release --locked --offline --manifest-path fuzz/Cargo.toml \
+    --no-default-features --features smoke --bin smoke
+for memory in rc11 arm8; do
+    genmc --"$memory" --disable-estimation --disable-spin-assume tests/genmc_ring.c
+done
+```
+
+The smoke run sends 16,384 deterministic inputs to each harness. For
+coverage-guided runs use `cargo +nightly-2026-11-25 fuzz run fuzz_dma`
+or `cargo +nightly-2026-11-25 fuzz run fuzz_activity`. Retain failing
+inputs with the exact revision. The [verification gate](verification.md)
+requires byte-identical extracted sources. ELF build IDs and debug paths
+can vary with the linker, sysroot and build directory.
+
+## SemVer and ABI review
+
+For Linux LP64 x86-64 and AArch64, patch releases on the 0.1 line retain
+all published C layouts, function signatures, calling conventions and
+versioned CUPTI names. Incompatible changes require a new minor before
+1.0 and a new major thereafter. Compatible extensions must leave existing
+objects usable by old callers. Use new types or entry points for larger
+records. Document migrations and review any baseline changes explicitly.
+
+[The layout reader](../tests/abi.py) checks each public struct's size and
+alignment and each member's offset and size against [layout.abi](../tests/layout.abi).
+[rupti.abi](../tests/rupti.abi) fixes the 33 C exports.
+[cupti.abi](../tests/cupti.abi) fixes 21 CUPTI names and their default
+versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
+interposition hooks are separate. The tests compare real binaries and
+headers on each architecture. Symbol names alone cannot detect changed
+parameter types or semantics, which require source and caller review.
+CI also checks the standalone probe and shared objects for libc and
+loader dependencies only, with a GLIBC_2.34 ceiling.

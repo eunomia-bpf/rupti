@@ -33,14 +33,27 @@ validated via host/QEMU unit tests and Lean 4 proofs.
 
 ## Blackwell streaming probe
 
-The default `./openrm_probe 3` keeps the single update and stop sequence.
-`./openrm_probe 3 --pma-stream` adds a three-second collection window
-after successful SMPC reservation on Blackwell (architecture `0x1b0`).
-It requires a mapped PMA buffer and complete GR topology. The probe
-uses the logical GPC order and active TPC counts for programming and
-packet validation. A rejected register batch prints the RM return code
-and every nonzero operation status with its index and register offset.
-A programming failure ends the window and triggers cleanup.
+Build the standalone collector with
+`benchmarks/build_probe.sh target/openrm_probe`. The default
+`./openrm_probe 3` keeps the single update and stop sequence.
+Both streaming modes require Blackwell (architecture `0x1b0`), a
+mapped PMA buffer and complete logical GR topology.
+
+* `./openrm_probe 3 --pc-stream` allocates a GR channel group
+  (`0xa06c`, engine 1) under the device. It supplies the client and group
+  to `0xb2cc`, requests context switching and reserves PC sampling.
+  The group belongs to the probe. It does not attach to an existing
+  workload. A driver can reject an empty group and an idle context can
+  yield zero samples. Check the reservation result and decoded count.
+* `./openrm_probe 3 --pma-stream` uses device-wide SMPC and register
+  mode 1. The standalone build prints each submitted operation's status,
+  including zeros, index, kind and byte offset. A nonzero status stops
+  programming after that batch even when the ioctl succeeds.
+
+Global writes, TPC reset, GR + 0x304, SM configuration and GR + 0x3dc
+use separate batches, split further at 124 operations. The last write
+uses GR context scope. A failed start or program unwinds resources.
+The reader retains partial 9-byte samples by logical TPC across packets.
 
 The output reports acknowledged bytes, complete packets, decoded samples,
 drop flags and the last incomplete suffix. Hot entries show the PC,
