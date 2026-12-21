@@ -1,9 +1,27 @@
 # Contributing
 
-Open an issue for a reproducible failure or send a focused pull request.
-Include a regression test and describe any changes to ABI, record layout,
-ownership and loss accounting. Keep the safe core independent of runtime
-packages. Run the following from the repository root.
+## Pull requests and review
+
+Start a focused branch from `main`. An issue is optional. Use small,
+buildable commits with imperative subjects. Explain the reason for each
+change and keep unrelated formatting and generated files out of the diff.
+Include a regression case for a bug and document changes to the ABI,
+record layout, ownership or loss accounting.
+
+Fill in the [PR template](.github/pull_request_template.md), starting with
+the verbatim request or evidence of a failure. Give reproducible commands
+and separate simulated results from hardware measurements. Report the
+revision, hardware, CPU affinity, sampling interval and run count where
+applicable. Redact addresses, identifiers and confidential trace data.
+
+Review your diff before opening the PR. Address review findings, rerun
+affected checks and wait for all four [CI jobs](.github/workflows/ci.yml)
+(native Linux, AArch64, Miri and Lean) to pass on the latest revision
+before merging.
+
+## Build and verify
+
+Run from the repository root with Rust 1.98.1 and a GNU C compiler.
 
 ```sh
 cargo fmt --check
@@ -12,16 +30,32 @@ cargo test --release -p rupti-core
 tests/budget.sh
 tests/run.sh
 tests/cupti.sh
-verification/check.sh
+./verification/check.sh
 ```
 
-For cross testing install the AArch64 GNU C compiler, libc development files,
-QEMU user emulation and the Rust `aarch64-unknown-linux-gnu` target. Run
-`tests/run.sh aarch64`. The [workflow](.github/workflows/ci.yml) also runs the
-Rust tests under emulation and the bounded harnesses.
+`tests/run.sh` and `tests/cupti.sh` build the libraries, check the ABI and
+run [negative cases](tests/negative_security.c) for the C API and both
+CUDA profiles. For cross testing, install the AArch64 GNU C compiler,
+libc development files, QEMU user emulation and the Rust
+`aarch64-unknown-linux-gnu` target. Run `tests/run.sh aarch64` and
+`tests/cupti.sh aarch64`.
 
-After a core change follow the [extraction instructions](docs/verification.md).
-Review the generated definitions alongside their callers. State the bounds
-and assumptions of any new result. Include CPU affinity, sampling interval,
-hardware and benchmark command with performance reports. Redact addresses,
-identifiers and confidential trace data.
+For the simulated Kineto check, install PyTorch with CUDA 13 support and
+set `CUDA_INCLUDE_DIR` to the CUDA 13.0 headers. After `tests/cupti.sh` run
+
+```sh
+TRACE_OUTPUT="$PWD/target/kineto.json" tests/torch_kineto.sh
+```
+
+## Engineering limits
+
+- Keep production at or below 3,000 lines. At least 50% must be safe Rust.
+  `tests/budget.sh` enforces the stricter 55% minimum. Keep the `no_std`
+  core free of unsafe code and runtime dependencies.
+- Use Rust and C11 only. Preserve preload safety, versioned exports and the
+  `GLIBC_2.34` ceiling. Link only libc and the platform loader.
+- Use Lean 4 for proofs, with no Kani, GenMC, `sorry` or additional axioms.
+  After core changes [refresh the extraction](docs/verification.md#reproduce)
+  and review generated definitions alongside callers. Require byte-exact
+  freshness and 100% extracted function coverage. State proof bounds and
+  assumptions explicitly.
