@@ -297,7 +297,11 @@ int cuGraphLaunch(Handle exec, Handle stream) {
   mock_replay();
   return 0;
 }
+static void (*before_destroy)(void);
+void mock_destroy_hook(void (*hook)(void)) { before_destroy = hook; }
 int cuGraphExecDestroy(Handle exec) {
+  if (before_destroy && exec == (Handle)88)
+    before_destroy();
   assert(exec == (Handle)88 || (uintptr_t)exec > 1000);
   return 0;
 }

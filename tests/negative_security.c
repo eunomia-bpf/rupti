@@ -364,9 +364,53 @@ static void *graphs(void *arg) {
   return NULL;
 }
 
+extern U mock_live(void);
+extern void mock_ready(U);
+extern void mock_destroy_hook(void (*)(void));
+
+static void pause_destroy(void) {
+  pthread_barrier_wait(&start);
+  pthread_barrier_wait(&start);
+}
+
+static void *destroy_pending(void *exec) {
+  assert(!cuGraphExecDestroy(exec));
+  return NULL;
+}
+
+// Hold the driver in destruction with the completion event still pending.
+// An overlapping flush and another graph must leave its four events intact.
+static void pending_graph(void) {
+  Handle exec, other;
+  pthread_t worker;
+  assert(!cuGraphInstantiate(&exec, (Handle)18, NULL, NULL, 0));
+  assert(exec == (Handle)88 && mock_live() == 4);
+  mock_ready(0);
+  assert(!cuGraphLaunch(exec, STREAM));
+  assert(!cuptiActivityFlushAll(0));
+  assert(!pthread_barrier_init(&start, NULL, 2));
+  mock_destroy_hook(pause_destroy);
+  assert(!pthread_create(&worker, NULL, destroy_pending, exec));
+  pthread_barrier_wait(&start);
+  assert(!cuptiActivityFlushAll(0) && mock_live() == 4);
+  assert(!cudaGraphInstantiate(&other, (Handle)150, 0));
+  assert(!cudaGraphLaunch(other, STREAM));
+  assert(!cudaGraphExecDestroy(other));
+  U held = mock_live();
+  assert(held >= 4);
+  pthread_barrier_wait(&start);
+  assert(!pthread_join(worker, NULL));
+  assert(mock_live() == held - 4);
+  mock_destroy_hook(NULL);
+  assert(!pthread_barrier_destroy(&start));
+  mock_ready(1);
+}
+
 static void teardown(void) {
   pthread_t left, right;
   assert(!cuptiActivityEnable(10));
+  if (getenv("RUPTI_GRAPH_NODE_BUDGET"))
+    pending_graph();
   assert(!pthread_barrier_init(&start, NULL, 3));
   assert(!pthread_create(&left, NULL, graphs, (Handle)150));
   assert(!pthread_create(&right, NULL, graphs, (Handle)1201));
@@ -378,7 +422,6 @@ static void teardown(void) {
   assert(!pthread_barrier_destroy(&start));
   assert(!cuptiActivityFlushAll(1));
   assert(!cuptiFinalize());
-  extern U mock_live(void);
   assert(!mock_live());
 }
 

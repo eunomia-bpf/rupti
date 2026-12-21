@@ -5,21 +5,61 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import urllib.request
 import zipfile
 
 wheels = {
     12: [
-        ("nvidia-cuda-nvcc-cu12", "12.6.85", "d75d9d74599f4d7c0865df19ed21b739e6cb77a6497a3f73d6f61e8038a765e4"),
-        ("nvidia-cuda-runtime-cu12", "12.6.77", "ba3b56a4f896141e25e19ab287cd71e52a6a0f4b29d0d31609f60e3b4d5219b7"),
-        ("nvidia-cuda-cupti-cu12", "12.6.80", "6768bad6cab4f19e8292125e5f1ac8aa7d1718704012a0e3272a6f61c4bce132"),
+        ("nvidia-cuda-nvcc-cu12", "12.9.86", "5d6a0d32fdc7ea39917c20065614ae93add6f577d840233237ff08e9a38f58f0"),
+        ("nvidia-cuda-runtime-cu12", "12.9.79", "25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3"),
+        ("nvidia-cuda-cupti-cu12", "12.9.79", "096bcf334f13e1984ba36685ad4c1d6347db214de03dbb6eebb237b41d9d934f"),
     ],
     13: [
-        ("nvidia-cuda-crt", "13.0.88", "2c8043c7c9e02492716426e9919fc78d2c5b3b2a7a768a88e952676b08aa55a4"),
-        ("nvidia-cuda-runtime", "13.0.88", "422a38f7c739ecbdd3a4b6ec7ed0a1d74db43d8e9bc26685f3d845638922b178"),
-        ("nvidia-cuda-cupti", "13.0.85", "4eb01c08e859bf924d222250d2e8f8b8ff6d3db4721288cf35d14252a4d933c8"),
+        ("nvidia-cuda-crt", "13.5.79", "3f0bb34086652b99925eba59087b095fd10d5f9569c25bcb73e666ba4ebebb94"),
+        ("nvidia-cuda-runtime", "13.5.76", "9b23c3a1cfd00e47ab730c5f74c5ae75521feb803bf4e65b7870e8b6bbff5f13"),
+        ("nvidia-cuda-cupti", "13.5.76", "443617781b1f25474f1d7f0c48898cddc13a357f7b64f4ee7e003f2d2d8c97ec"),
     ],
 }
+
+encoder = """
+use rupti_core::activity::{copy_detail, encode, external, size, Work};
+use std::io::{self,Write};
+fn main() {
+    let profile = std::env::args().nth(1).unwrap().parse().unwrap();
+    let mut out = io::stdout().lock();
+    for kind in [1, 2, 3, 10, 36, 38] {
+        let w = Work {kind, id:12, device:13, context:14, stream:15,
+            detail:if kind == 1 {copy_detail(1)} else {17}, bytes:19, name:20,
+            grid:[21,22,23], block:[24,25,26], dynamic:27, graph:28, node:29,
+            event:30, runtime:1, sequence:32};
+        for word in &encode(&w,100,200,33)[..size(kind,profile)/8] {
+            out.write_all(&word.to_le_bytes()).unwrap();
+        }
+    }
+    for word in external(2,34,12) {
+        out.write_all(&word.to_le_bytes()).unwrap();
+    }
+    assert_eq!(size(3,14),224);
+    assert_eq!(size(10,14),224);
+}
+"""
+
+
+def records(major, includes):
+    compiler = os.environ.get("CC", "cc")
+    with tempfile.TemporaryDirectory() as directory:
+        out = Path(directory)
+        subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", f"-DPROFILE={major}",
+                        *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
+        subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti_core", "--crate-type=rlib",
+                        "core/src/lib.rs", "-o", out/"librupti_core.rlib"], check=True)
+        subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={out/'librupti_core.rlib'}",
+                        "-", "-o", out/"encode"], input=encoder.encode(), check=True)
+        data = subprocess.check_output([out/"encode", str(major)])
+        run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"] if compiler.startswith("aarch64-") else []
+        subprocess.run([*run, out/"read"], input=data, check=True)
+
 for major, packages in wheels.items():
     includes = []
     for name, version, digest in packages:
@@ -36,10 +76,9 @@ for major, packages in wheels.items():
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for member in archive.namelist():
                 if "/include/" in member and member.endswith(".h"):
-                    archive.extract(member, cache.parent / str(major))
-                    directory = str(cache.parent / str(major) / member.split("/include/")[0] / "include")
+                    archive.extract(member, cache.parent / (str(major) + "-" + digest[:12]))
+                    directory = str(cache.parent / (str(major) + "-" + digest[:12]) / member.split("/include/")[0] / "include")
                     if directory not in includes:
                         includes.append(directory)
-    subprocess.run([os.environ.get("CC","cc"),"-std=c11","-fsyntax-only",f"-DPROFILE={major}",
-                    *["-I"+d for d in includes],"tests/cupti_layout.c"],check=True)
-    print(f"CUPTI {major} layout passed")
+    records(major, includes)
+    print(f"CUPTI {major} layout and encoded records passed")

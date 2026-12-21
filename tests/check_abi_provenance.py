@@ -103,6 +103,8 @@ def layouts_check(headers, temp):
         for rf, cf in zip(rust_fields.split(), fields, strict=True):
             c.append(f'printf("%zu\\n", offsetof({tag},{cf}));')
             rust.append(f'println!("{{}}", offset_of!({module},{rf}));')
+    for i, name in enumerate(["hRoot", "hObjectParent", "hObjectOld", "status"]):
+        c.append(f'_Static_assert(offsetof(NVOS00_PARAMETERS,{name}) == {i}*sizeof(uint32_t), "NVOS00.{name}");')
     for tag, (module, rust_fields) in layouts.items():
         body = re.sub(r"NV_ALIGN_BYTES\(8\)|,\s*8\)|\[\w+\]", "", declarations[tag])
         fields = re.findall(r"(\w+)\s*;", body)
