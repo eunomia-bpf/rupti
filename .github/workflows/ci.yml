@@ -29,6 +29,8 @@ jobs:
           cargo fmt --check
           cargo clippy --workspace --all-targets -- -D warnings
           tests/budget.sh
+          python3 tests/check_abi_provenance.py
+          python3 tests/check_cupti_layout.py
           cargo fmt --manifest-path fuzz/Cargo.toml --check
           cargo clippy --manifest-path fuzz/Cargo.toml --locked --no-default-features --features smoke --bin smoke -- -D warnings
           cargo run --manifest-path fuzz/Cargo.toml --release --locked --no-default-features --features smoke --bin smoke

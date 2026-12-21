@@ -17,6 +17,8 @@ aarch64)
   ;;
 *) exit 2 ;;
 esac
+CC="$cc" python3 tests/check_cupti_layout.py
+python3 tests/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
 unset RUPTI_GRAPH_NODE_BUDGET EXPECT_NODES
 dir=$out/cupti-tests
 mkdir -p "$dir"

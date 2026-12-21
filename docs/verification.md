@@ -284,3 +284,30 @@ recursive ELF lookup through an indirect function resolver. They exercise
 late loading and cached forwarding on x86-64 and AArch64. These checks
 complement the contracts. They do not prove instruction-level refinement,
 global signal safety of host code or progress of external callbacks.
+
+### ABI evidence for `Redlines.Accepted`
+
+The native premise is checked outside Lean. The export lists in
+`tests/run.sh` and `tests/cupti.sh` supply the 33 C and 21 CUPTI symbols.
+CI checks static TLS, frame limits and forbidden calls. The ELF check in
+`tests/check_abi_provenance.py` additionally requires exactly one dependency
+(`libc.so.6`), GLIBC through 2.34 and no exported errno accessor. An import
+of the libc accessor is required for errno preservation. These are build
+checks, not a proof that an arbitrary binary implements the extracted code.
+
+`tests/headers.json` pins each input by revision and SHA-256. OpenRM supplies
+the control and allocation declarations and the C56F channel fields. QMD
+V03 and V05 come from the separate NVIDIA open-gpu-doc repository. The
+layout probe compiles the relevant C declarations and compares native
+sizes and offsets with the Rust types. Report checks perturb each input
+bit in both slots. The cache is under `target/vendor-headers`. A cold run
+needs access to the pinned upstream files and PyPI.
+
+`tests/check_cupti_layout.py` verifies wheel digests before compiling the
+assertions in `tests/cupti_layout.c` against NVIDIA CUDA 12.6 and 13.0
+headers. The negative tests count 16,385 runtime launches per profile,
+including one warmup, with eight concurrent producers, subscription
+changes, forced allocation failures and flushes. They also fork while
+writers are live. The child bypasses profiling and cannot use inherited
+subscriber state. The graph test races two mock executable lifecycles
+against polling. This is host-side evidence and exercises no physical GPU.

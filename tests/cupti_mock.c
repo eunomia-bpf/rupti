@@ -104,10 +104,10 @@ int cuGetProcAddress_v2(const char *name, Handle *out, int version, Q flags,
                         int *status) {
   return lookup(name, out, version, flags, status);
 }
-static U live, clock_tick, capturing, ready = 1, added, removed, links;
+static _Atomic U live, clock_tick, capturing, ready = 1, added, removed, links;
 static Handle markers[2];
-static U queries, devices, captures, contexts, completed, intervals;
-static Handle context = (Handle)8;
+static _Atomic U queries, devices, captures, contexts, completed, intervals;
+static _Thread_local Handle context = (Handle)8;
 int cuCtxSetCurrent(Handle c) { context = c; return 0; }
 void mock_complete(U n) { completed = n; }
 void mock_stats(U *out) {
