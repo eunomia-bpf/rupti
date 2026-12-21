@@ -1,6 +1,6 @@
 extern "C" { fn getpid() -> i32; }
 fn graph_pid() -> u64 { unsafe { getpid() as u64 } }
-use super::{common::Callbacks, rupti_observe, SavedErrno}; use rupti_core::graph;
+use super::{common::{Callbacks, valid}, rupti_observe, SavedErrno}; use rupti_core::graph;
 type H = *mut u8; type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
 #[repr(C)]
 pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
@@ -12,7 +12,7 @@ pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut us
     reference: u64, slots: graph::Registry, nodes: [u64; 32], from: [u64; 128], to: [u64; 128], plan: [u64; 96],
     incoming: [u32; 32] }
 macro_rules! state { ($s:ident $(,$f:ident)?) => {
-    if !super::common::valid($s,1) || (0..13).any(|i| $s.cast::<usize>().add(i).read()==0) { return -1; }
+    if !valid($s,1) || (0..13).any(|i| $s.cast::<usize>().add(i).read()==0) { return -1; }
     $(let Some($f)=$f else { return -1; };)? let $s=&mut *$s;
 } }
 impl Graph {
@@ -75,7 +75,8 @@ impl Graph {
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_instantiate(s: *mut Graph, budget: usize, f: Option<Instantiate>, out: *mut H,
     g: H, err: *mut H, log: H, len: usize) -> i32 { state!(s,f);
-    if !super::common::valid(out,1) { return -1; } let pid = graph_pid(); if budget == 0 || !s.state.claim(pid) { return f(out, g, err, log, len); }
+    if !valid(out,1) || (!err.is_null() && !valid(err,1)) || (len != 0 && !valid(log,len)) { return -1; }
+    let pid = graph_pid(); if budget == 0 || !s.state.claim(pid) { return f(out, g, err, log, len); }
     let saved = SavedErrno::new(); let ok = s.splice(g as u64, budget).is_some(); if !ok { rupti_graph_release(s); }
     drop(saved); let rc = f(out, g, err, log, len); let _e = SavedErrno::new();
     if ok { s.restore(); if rc == 0 { s.state.exec = *out as u64; } else { rupti_graph_release(s); } }

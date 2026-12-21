@@ -6,21 +6,38 @@ postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
 by `cfg(charon)`. Both builds use the same queue transition functions.
 
-Lean 4 is the sole formal verification system. The package has **258
-theorems** across 4,499 audited declarations and checks **121/121 extracted production functions**. Including
+Lean 4 is the sole formal verification system. The package has **274
+theorems** across 4,696 audited declarations and checks **121/121 extracted production functions**. Including
 20 generated loop definitions and bodies gives 141/141. No bounded
 verification harnesses remain.
 
 | Production source | Lines |
 | --- | ---: |
 | Safe Rust core | 1,658 |
-| C ABI and build script | 444 |
+| C ABI and build script | 445 |
 | CUPTI and build script | 816 |
 | Public header | 81 |
-| Total | 2,999 |
+| Total | 3,000 |
 
-The safe Rust share is 55.29%. It includes the atomic storage adapter.
+The safe Rust share is 55.27%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
+
+[Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
+gives acceptance and rejection conditions for RM requests, register
+operations and batches, PMA spans, FECS acknowledgement, correlation
+pushes, activity regions and cursors, and ring admission and recycling.
+The trace specification includes both directions for register batches
+and span availability.
+
+## Interpreter and concurrency checks
+
+`cargo +nightly-2026-11-25 miri test -p rupti-core --tests` executes the
+integration tests, including the atomic adapter. The release stress test
+runs four producers through a seven-slot queue with one consumer, verifies
+all eight words in per-writer order and drains a known live suffix. Every
+retry counts toward attempts. The test checks that attempts equal consumed
+plus live plus dropped before testing saturation and reset. Miri uses a
+smaller workload. Its results apply to the executions it observes.
 
 ## Reproduce
 

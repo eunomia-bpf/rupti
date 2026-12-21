@@ -31,6 +31,31 @@ PC-sampler DMA capture was not exercisable on these drivers; PC-sampler
 packet reassembly, 8-byte/9-byte decoding and hot-table aggregation remain
 validated via host/QEMU unit tests and Lean 4 proofs.
 
+## Blackwell streaming probe
+
+The default `./openrm_probe 3` keeps the single update and stop sequence.
+`./openrm_probe 3 --pma-stream` adds a three-second collection window
+after successful SMPC reservation on Blackwell (architecture `0x1b0`).
+It requires a mapped PMA buffer and complete GR topology. The probe
+uses the logical GPC order and active TPC counts for programming and
+packet validation. A rejected register batch prints the RM return code
+and every nonzero operation status with its index and register offset.
+A programming failure ends the window and triggers cleanup.
+
+The output reports acknowledged bytes, complete packets, decoded samples,
+drop flags and the last incomplete suffix. Hot entries show the PC,
+raw key, estimated count and Space-Saving error bound. To read counters,
+append `--counters SM TENSOR L2 HBM` with four aligned byte offsets for
+readable, configured 32-bit global counters on the target chip. The probe
+reads two register snapshots and prints their differences modulo 2^32.
+There are no default counter addresses.
+
+The streaming path was exercised with simulated updates on x86-64 and
+AArch64, including a split read across the buffer end, a counter wrap,
+overflow and a denied register operation. Live streaming and counter
+values remain unmeasured. The earlier hardware results above cover
+reservation and a single update.
+
 ## Real-GPU PyTorch Profiler comparison vs NVIDIA CUPTI
 
 Measured on **NVIDIA GeForce RTX 5090** (32 GiB VRAM, OpenRM `610.57.04`,
@@ -70,6 +95,30 @@ the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies 21 versioned CUPTI functions. A separate test links the
 full static archive.
+
+### Negative cases
+
+[The negative suite](../tests/negative_security.c) passed **481/481 = 100%**
+on each of native x86-64, QEMU x86-64 and QEMU AArch64.
+
+| Suite | Rejected or safely suppressed per run |
+| --- | ---: |
+| C ABI and DMA reader | 357/357 = 100% |
+| CUDA 12 CUPTI | 62/62 = 100% |
+| CUDA 13 CUPTI | 62/62 = 100% |
+
+Each counted check requires the expected error or suppression. A rejected
+call with the wrong status fails the test. Setup, valid controls and LIFO
+recovery checks are excluded. Each profile counts the 128-signal reentry
+storm once and the fork check once. Descriptor cases require both
+`-EBADF` and unchanged `errno`. A separate scripted RM test rejects a
+batch with a bad second operation before any ioctl.
+
+The counts cover the enumerated inputs. A raw pointer alone carries no
+allocation length. Callers must supply mapped, live, disjoint buffers of
+the declared sizes. The DMA reader checks the packet length and logical
+TPC before calling the fixed-size decoder. A drop flag discards a stale
+partial sample. It can accompany new payload bytes.
 
 ### Microbenchmark timing
 
