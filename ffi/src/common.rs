@@ -1,4 +1,7 @@
-// Keep the ABI and linker attributes identical for all exported functions.
+pub(super) fn valid<T>(p: *const T, n: usize) -> bool {
+    let bytes = n.saturating_mul(core::mem::size_of::<T>());
+    !p.is_null() && p.is_aligned() && bytes != 0 && bytes <= isize::MAX as usize && (p as usize).checked_add(bytes).is_some()
+}
 #[macro_export]
 macro_rules! exports {
     ($($name:ident ($($arg:tt)*) $(-> $ty:ty)? $body:block)*) => {

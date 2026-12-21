@@ -16,6 +16,11 @@ static void *worker(void *p) {
   return NULL;
 }
 int main(void) {
+  assert(rupti_ring_bytes() == 24 + 1024 * 72);
+  _Alignas(8) unsigned char bad[sizeof(rupti_record) + 1] = {0};
+  assert(rupti_ring_pop((void *)(bad + 1)) == -1);
+  assert(rupti_ring_attach((void *)(UINTPTR_MAX - 7), rupti_ring_bytes(), 1) == -1);
+  assert(rupti_ring_attach(bad, sizeof bad, 1) == -1);
   uint64_t result;
   assert(!rupti_gpu_to_cpu(200,&result));
   assert(rupti_calibrate(10,30,20,50));

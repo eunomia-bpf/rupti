@@ -11,6 +11,10 @@ pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut us
     state: graph::Replay, completion: u64, stream: u64, id: u64, epoch: u64, ptimer: u64, pending_time: u64,
     reference: u64, slots: graph::Registry, nodes: [u64; 32], from: [u64; 128], to: [u64; 128], plan: [u64; 96],
     incoming: [u32; 32] }
+macro_rules! state { ($s:ident $(,$f:ident)?) => {
+    if !super::common::valid($s,1) || (0..13).any(|i| $s.cast::<usize>().add(i).read()==0) { return -1; }
+    $(let Some($f)=$f else { return -1; };)? let $s=&mut *$s;
+} }
 impl Graph {
     fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
         let (mut n, mut m) = (0, 0); let edges = self.edges;
@@ -59,10 +63,9 @@ impl Graph {
     }
     fn owns(&self, x: H) -> bool { graph::owned(graph_pid(), self.state.owner, self.state.exec, x as u64) }
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_graph_release(s: &mut Graph) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_graph_release(s: *mut Graph) -> i32 { state!(s);
     let _e = SavedErrno::new(); if s.state.owner != graph_pid() || s.state.exec != 0 || !s.restore() { return -1; }
-    let mut rc = 0;
-    for slot in &mut s.slots {
+    let mut rc = 0; for slot in &mut s.slots {
         let (a, b) = graph::take(slot); if a != 0 && (s.cb.destroy)(a) != 0 { slot.start = a; rc = -1; }
         if b != 0 && (s.cb.destroy)(b) != 0 { slot.end = b; rc = -1; }
     }
@@ -70,15 +73,15 @@ impl Graph {
     if s.reference != 0 && (s.cb.destroy)(s.reference) != 0 { rc = -1; } else { s.reference = 0; }
     s.state.release(rc == 0); rc
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_graph_instantiate(s: &mut Graph, budget: usize, f: Instantiate, out: *mut H,
-    g: H, err: *mut H, log: H, len: usize) -> i32 {
-    let pid = graph_pid(); if budget == 0 || out.is_null() || !s.state.claim(pid) { return f(out, g, err, log, len); }
+#[no_mangle] pub unsafe extern "C" fn rupti_graph_instantiate(s: *mut Graph, budget: usize, f: Option<Instantiate>, out: *mut H,
+    g: H, err: *mut H, log: H, len: usize) -> i32 { state!(s,f);
+    if !super::common::valid(out,1) { return -1; } let pid = graph_pid(); if budget == 0 || !s.state.claim(pid) { return f(out, g, err, log, len); }
     let saved = SavedErrno::new(); let ok = s.splice(g as u64, budget).is_some(); if !ok { rupti_graph_release(s); }
     drop(saved); let rc = f(out, g, err, log, len); let _e = SavedErrno::new();
     if ok { s.restore(); if rc == 0 { s.state.exec = *out as u64; } else { rupti_graph_release(s); } }
     rc
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_graph_poll(s: &mut Graph) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_graph_poll(s: *mut Graph) -> i32 { state!(s);
     let _e = SavedErrno::new(); if !s.owns(s.state.exec as H) || s.state.pending == 0 { return 0; }
     let rc = s.state.complete((s.cb.query)(s.completion)); if rc != 1 { return rc; }
     let elapsed = |a, b| {
@@ -96,8 +99,8 @@ impl Graph {
     }
     1
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_graph_launch(s: &mut Graph, id: u64, f: unsafe extern "C" fn(H, H) -> i32,
-    x: H, stream: H) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_graph_launch(s: *mut Graph, id: u64, f: Option<unsafe extern "C" fn(H, H) -> i32>,
+    x: H, stream: H) -> i32 { state!(s,f);
     let tracked = s.owns(x); let mut armed = false;
     if tracked {
         let _e = SavedErrno::new(); rupti_graph_poll(s); s.state.discard(); s.pending_time = (s.cb.now)();
@@ -109,7 +112,7 @@ impl Graph {
     }
     rc
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_graph_destroy(s: &mut Graph, f: unsafe extern "C" fn(H) -> i32, x: H) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_graph_destroy(s: *mut Graph, f: Option<unsafe extern "C" fn(H) -> i32>, x: H) -> i32 { state!(s,f);
     let tracked = s.owns(x); if tracked { rupti_graph_poll(s); }
     let rc = f(x); if tracked && rc == 0 { s.state.destroy(true); rupti_graph_release(s); }
     rc

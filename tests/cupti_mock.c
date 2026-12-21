@@ -111,7 +111,19 @@ void mock_stats(U *out) {
 }
 U mock_live(void) { return live; }
 void mock_ready(U value) { ready = value; }
-int cuCtxSynchronize(void) { return 0; }
+// Exercise synchronous reentry during a real symbol lookup.
+static int (*nested)(void);
+static U lookups;
+U mock_arm(int (*fn)(void)) { nested = fn; return lookups; }
+static int sync_impl(void) { return 0; }
+static int (*resolve_sync(void))(void) {
+  if (nested) {
+    ++lookups;
+    assert(nested() == 3);
+  }
+  return sync_impl;
+}
+int cuCtxSynchronize(void) __attribute__((ifunc("resolve_sync")));
 int cuCtxGetCurrent(Handle *out) {
   contexts++;
   *out = context;

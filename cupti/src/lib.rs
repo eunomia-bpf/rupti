@@ -40,9 +40,9 @@ route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, capture
     rupti_core::graph::route(exec, owner, pid, instrumented, enabled, capture)
 }
 graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) { activity::graph_work(w, launch, id, stream) }
-next_record(base: *mut u8, len: usize, out: Option<&mut *mut u8>) -> i32 {
-    let Some(out) = out else { return 1 }; if !activity::region(base as usize,len) {return 1}
-    let skip = !out.is_null();
+next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {
+    if !common::valid(out,1) || !activity::region(base as usize,len) {return 1}
+    let skip = !(*out).is_null();
     let pos = if skip { (*out as usize).wrapping_sub(base as usize) } else { 0 };
     let mut c = activity::Cursor { pos, len, skip };
     loop {

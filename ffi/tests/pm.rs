@@ -34,11 +34,11 @@ mod profiler {
 
     fn run(ctx: u8, script: &[(u32, u32)], expected: i32) {
         crate::rm::SCRIPT.with_borrow_mut(|s| s.extend(script));
-        let r: Rm = unsafe { core::mem::zeroed() };
+        let r = Rm { fd: 3, client: 0, parent: 0, object: 0 };
         let mut stream: Stream = unsafe { core::mem::zeroed() };
         stream.size = 4096;
         stream.ctx = ctx;
-        assert_eq!(rupti_pm_start(&r, &mut stream, 0), expected);
+        assert_eq!(unsafe { rupti_pm_start(&r, &mut stream, 0) }, expected);
         crate::rm::SCRIPT.with_borrow(|s| assert!(s.is_empty()));
     }
     #[test]

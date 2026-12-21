@@ -1,5 +1,8 @@
 #include "cupti_test.h"
 #include <pthread.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <stdio.h>
 
 #define OK(expr) assert((expr) == 0)
@@ -15,6 +18,15 @@ static U region = 41, kernels, graph_nodes, replays, requests, returns,
          limit = 3;
 static Q sequence;
 static Handle sub;
+static volatile sig_atomic_t reentered;
+static void interrupt(int signo) {
+  int saved = errno;
+  if (signo == SIGUSR1 && !LAUNCH() &&
+      cuptiActivityPushExternalCorrelationId(3, 123) == 12 &&
+      cuptiFinalize() == 12)
+    reentered = 1;
+  errno = saved;
+}
 static void callback(Handle data, U domain, U id, const Info *info) {
   assert(data == &sub && (domain == 1 || domain == 2));
   const char *name;
@@ -26,6 +38,7 @@ static void callback(Handle data, U domain, U id, const Info *info) {
     expected[calls] = region;
     *info->data = 1234 + calls;
     if (domain == 2 && id == 211) {
+      if (!reentered) assert(raise(SIGUSR1) == 0 && reentered);
       assert(!strcmp(info->symbol, "runtime_kernel"));
       assert(*(Handle const *)info->params == FUNC);
     }
@@ -242,6 +255,7 @@ static void timeline(Handle driver) {
 }
 int main(int argc, char **argv) {
   assert(argc == 3);
+  assert(signal(SIGUSR1, interrupt) != SIG_ERR);
   if (getenv("LAZY_TEST"))
     assert(LAUNCH() == 3);
   Handle runtime = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
@@ -299,7 +313,12 @@ int main(int argc, char **argv) {
   ready(0);
   errno = EIO;
   OK(LAUNCH());
-  assert(errno == EIO);
+  assert(errno == EIO && reentered);
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) _exit(LAUNCH() || calls != 1 || cuptiActivityFlushAll(0) != 12);
+  int ws;
+  assert(waitpid(child, &ws, 0) == child && WIFEXITED(ws) && !WEXITSTATUS(ws));
   OK(cuptiActivityFlushAll(0));
   assert(!kernels && api[1] == 211);
   ready(1);
@@ -354,7 +373,10 @@ int main(int argc, char **argv) {
   OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
   OK(cudaStreamSynchronize(STREAM));
   assert(errno == EAGAIN);
+  U (*arm)(int (*)(void)) = dlsym(driver, "mock_arm");
+  assert(arm && !arm(cuCtxSynchronize));
   OK(cuCtxSynchronize());
+  assert(arm(cuCtxSynchronize) == 1);
   OK(cuptiActivityPopExternalCorrelationId(4, NULL));
   OK(cuptiActivityPopExternalCorrelationId(3, &value));
   assert(value == 41);
@@ -371,6 +393,8 @@ int main(int argc, char **argv) {
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
   assert(!drops);
   OK(cuptiUnsubscribe(sub));
+  OK(cuCtxSynchronize());
+  assert(arm(NULL) == 1);
   OK(cuGraphExecDestroy(exec));
   OK(LAUNCH());
   OK(cuptiFinalize());

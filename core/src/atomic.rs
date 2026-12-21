@@ -1,5 +1,6 @@
 use crate::ring::{index, offer, take, Record};
 use core::sync::atomic::{AtomicU64, Ordering::*};
+#[repr(C)]
 struct Slot {
     seq: AtomicU64,
     words: [AtomicU64; 8],
@@ -11,11 +12,12 @@ impl Slot {
 }
 /// Bounded MPMC queue. A contended reservation fails immediately. No counter wrap:
 /// after u64::MAX-N operations the queue fails closed until cold replacement.
+#[repr(C)]
 pub struct Ring<const N: usize> {
     head: AtomicU64,
     tail: AtomicU64,
-    slots: [Slot; N],
     pub dropped: AtomicU64,
+    slots: [Slot; N],
 }
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
@@ -33,7 +35,7 @@ impl<const N: usize> Ring<N> {
     }
     pub fn push(&self, r: Record) -> bool {
         let p = self.head.load(Relaxed);
-        let (n, drop) = offer(p, self.tail.load(Relaxed), N as u64);
+        let (n, drop) = offer(p, self.tail.load(Acquire), N as u64);
         if !drop {
             if let Some(s) = self.slots.get(index(p, N as u64) as usize) {
                 let seq = s.seq.load(Acquire);
@@ -48,7 +50,7 @@ impl<const N: usize> Ring<N> {
                 }
             }
         }
-        self.dropped.fetch_add(1, Relaxed);
+        let _ = self.dropped.try_update(Relaxed, Relaxed, |d| d.checked_add(1));
         false
     }
     pub fn pop(&self) -> Option<Record> {
@@ -58,7 +60,7 @@ impl<const N: usize> Ring<N> {
             return None;
         }
         let s = self.slots.get(index(p, N as u64) as usize)?;
-        if s.seq.load(Acquire) != n || self.tail.compare_exchange(p, n, Relaxed, Relaxed).is_err() {
+        if s.seq.load(Acquire) != n || self.tail.compare_exchange(p, n, Release, Relaxed).is_err() {
             return None;
         }
         let mut words = [0; 8];

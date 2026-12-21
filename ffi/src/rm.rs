@@ -14,12 +14,13 @@ pub(super) unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
     r
 }
 fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
+    if fd < 3 { return -9; }
     let Some(mut c) = read.frame(client, object, p as *mut T as u64, core::mem::size_of::<T>()) else { return -22; };
     let r = unsafe { syscall(IOCTL, fd as usize, RM_CONTROL, &mut c as *mut _ as usize) };
     rupti_core::rm_proto::status(r as i64, c.status)
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_rm_correlation(fd: i32, client: u32, object: u32, out: *mut Correlation) -> i32 {
-    if out.is_null() { return -22; }
+    if !super::valid(out,1) { return -22; }
     // PLATFORM_API is not assumed to equal CLOCK_MONOTONIC_RAW. Caller must
     // establish that domain before feeding samples to the affine correlator.
     let mut p = Correlation::request(); let rc = control(fd, client, object, Read::Correlation, &mut p);
@@ -29,9 +30,10 @@ fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
 }
 /// Cold bracketing sample in the caller's CLOCK_MONOTONIC_RAW nanosecond domain.
 /// Returns -34 on clock regression. Width is the measurement uncertainty bound.
-#[no_mangle] pub unsafe extern "C" fn rupti_rm_sample(fd: i32, client: u32, object: u32, now: extern "C" fn() -> u64,
+#[no_mangle] pub unsafe extern "C" fn rupti_rm_sample(fd: i32, client: u32, object: u32, now: Option<extern "C" fn() -> u64>,
     out: *mut Sample, width: *mut u64) -> i32 {
-    if out.is_null() || width.is_null() { return -22; }
+    if !super::valid(out,1) || !super::valid(width,1) { return -22; }
+    let Some(now) = now else { return -22; };
     let _saved = super::SavedErrno::new(); let before = now();
     let mut gpu = 0u64; let rc = control(fd, client, object, Read::Time, &mut gpu); let after = now();
     if rc != 0 { return rc; }

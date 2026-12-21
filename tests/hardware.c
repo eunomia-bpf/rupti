@@ -13,7 +13,9 @@ static rupti_graph graph;
 static rupti_partial partial[2048];
 static void graphs(void) {
   void *exec = 0;
+  assert(rupti_graph_poll(&graph) == -1);
   mock_graph(&graph, 1);
+  assert(rupti_graph_instantiate(&graph, 4, NULL, &exec, (void *)71, 0, 0, 0) == -1);
   assert(rupti_graph_instantiate(&graph, 4, cuGraphInstantiate, &exec,
                                   (void *)71, 0, 0, 0) == 42);
   assert(!graph.owner && mock_count(0) == 10 && mock_count(1) == 10);
@@ -64,6 +66,11 @@ int main(void) {
                      sizeof(rupti_fecs_header) == 32,
                  "FECS");
   rupti_rm rm = {-1, 1, 2, 3};
+  rupti_correlation correlation = {.count = 17};
+  for (int fd = 0; fd <= 2; ++fd)
+    assert(rupti_rm_correlation(fd, 1, 2, &correlation) == -EBADF);
+  assert(correlation.count == 17);
+  assert(rupti_pm_open(NULL, 0, 0, 0) == -EINVAL);
   rupti_pma stream = {.size = 4096};
   errno = 77;
   assert(rupti_pm_open(&rm, 0, 0, 0) == -EBADF &&
@@ -74,7 +81,11 @@ int main(void) {
   assert(errno == 77);
   rupti_fecs_header h = {.get = 0, .put = 0}, snapshot = {0};
   rupti_fecs_record rec = {0}, out = {0};
-  int ready;
+  int ready = 42;
+  assert(rupti_fecs_pop(&rm, &h, &rec, 0, &out, &ready, &snapshot) == -EINVAL);
+  assert(ready == 42 && snapshot.get == 0);
+  assert(rupti_fecs_pop(&rm, &h, (void *)((char *)&rec+1), 1, &out, &ready, &snapshot) == -EINVAL);
+  assert(ready == 42);
   assert(!rupti_fecs_pop(&rm, &h, &rec, 2, &out, &ready, &snapshot) && !ready);
   h.put = 1;
   h.dropped = 4;
