@@ -20,8 +20,8 @@ tickets and publication, memory regions, loader recursion and the seven
 preload safety contracts. The root audits 5,093 declarations and reaches
 123/123 extracted production functions, or 143/143 including generated loops.
 
-The 2,999 production lines comprise 1,669 lines of `no_std` Rust with
-`#![forbid(unsafe_code)]` (55.65%), 442 in the C ABI layer, 807 in the
+The 3,000 production lines comprise 1,669 lines of `no_std` Rust with
+`#![forbid(unsafe_code)]` (55.63%), 442 in the C ABI layer, 808 in the
 CUPTI layer and 81 in the public header. The atomic adapter, pointer and
 callback operations and loader are specified separately in Lean. Their
 correspondence to native code, mapping validity, external call behavior
@@ -43,21 +43,31 @@ Use `libcupti.so.12` for CUDA 12. The [compatibility guide](cupti/README.md)
 describes intercepted APIs, loader limitations and how to interpret shared
 event boundaries and whole-graph timings. Graphs default to one correlated
 interval per replay. Set `RUPTI_GRAPH_NODE_BUDGET=32` before launch for
-per-node timing on small graphs. The table retains the original measurements.
+per-node timing on small graphs.
 
 ## Real-GPU highlights
 
-Tested on **RTX 5090** (`x86_64`, OpenRM `610.57.04`, PyTorch `2.13.0+cu130`)
-and **DGX Spark GB10** (`aarch64`, OpenRM `580.173.02`) using
-[benchmarks/run_gpu.sh](benchmarks/run_gpu.sh):
+Round 12 at `6603f84` used an NVIDIA GeForce RTX 5090 (GB202, 32 GiB,
+OpenRM `610.57.04`), PyTorch `2.13.0+cu130` and CUDA `13.0`. Times are
+medians. RSS deltas are increases in peak host memory over baseline.
 
-| Scenario | Official NVIDIA `libcupti.so.13` | `rupti` (`LD_PRELOAD` / OpenRM OOP) |
+| Workload | NVIDIA CUPTI | `rupti` |
 | --- | --- | --- |
-| `Qwen2.5-0.5B` BF16 CUDA Graph decode (`torch.profiler`) | `-6.90%` tok/s, `+2.46 GiB` RSS | **`-0.56%` tok/s (12.3x less overhead)**, **`+0.35 GiB` RSS (7.0x less)**; `-0.07%` idle |
-| Large PyTorch CUDA Graph (`143` nodes, `torch.profiler`) | `+2.73%` latency, `+60.3 MiB` RSS | **`+0.24%` latency (11.4x less)**, **`+9.4 MiB` RSS (6.4x less)** |
-| Small PyTorch CUDA Graph (`8` kernels, per-node splicing) | `+22.5%` latency, `+20.9 MiB` RSS, `400` kernels | `+89.4%` latency, **`+4.7 MiB` RSS**, exact `400/400` per-node kernels |
-| BF16 Transformer training (`d=768, 6L`, `torch.profiler`) | `14.76 ms` mean, p95 `18.22 ms`, `+814 MiB` RSS | `14.54 ms` mean, **p95 `16.01 ms`**, `+788 MiB` RSS; zero idle overhead |
-| OpenRM OOP (`PTIMER`, `0x90CD` FECS, `0xB2CC` PMA `SMPC`) | N/A | Verified on RTX 5090 (`11` GPCs) & DGX Spark GB10 (`4` GPCs, `7.17 s` live FECS, `-0.12%` serving overhead) |
+| BF16 Transformer + AdamW, CPU and CUDA | 17.65 ms/step, +833 MiB | **12.38 ms/step**, +808 MiB (2.28× lower timing overhead) |
+| Same training, CUDA only | 11.37 ms, p95 12.15 ms, +156 MiB | **11.16 ms**, p95 11.34 ms, +116 MiB |
+| Small CUDA Graph, 8 kernels | 0.0461 ms (+21.6%), +21.4 MiB | **0.0411 ms (+8.4%)**, +2.4 MiB for whole replays |
+| Large CUDA Graph, 143 nodes | 1.7980 ms (+2.43%), +62.3 MiB | **1.7571 ms (+0.10%)**, +10.0 MiB (25× lower timing overhead) |
+| Qwen2.5-0.5B BF16 graph decode | 406.43 tok/s (−6.75%), +2.58 GiB | **434.78 tok/s (−0.24%)**, +0.39 GiB (28× lower throughput loss) |
+| Three streams, 60 profiler cycles | 2.8660 ms, +26.7 MiB RSS drift, +5 FDs | **1.5298 ms**, +0.88 MiB drift, zero net FD growth |
+
+The default records one interval per replay. On the small graph, opt-in
+per-node timing recovered all 400 kernel names at 0.0715 ms per replay.
+With profiling off, preloaded Qwen decode reached 435.97 tok/s (+0.03%).
+
+OpenRM probes verified PTIMER, FECS and SMPC on the RTX 5090 and NVIDIA
+DGX Spark GB10 (OpenRM `580.173.02`). The GB10 probe captured 7.17 s of
+active contexts. On the RTX 5090, 1,879 of 1,880 register writes succeeded.
+The driver rejected the final PC-sampler trigger.
 
 See [validation and hardware benchmarks](docs/results.md) for full tables,
 timing tradeoffs and driver boundaries.
