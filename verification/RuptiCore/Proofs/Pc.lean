@@ -173,8 +173,9 @@ theorem packet_bytes (d : Array U8 32#usize) (b : Bool) (o : Array pc.Sample 4#u
     step* <;> split <;> step*
     all_goals simp_all [global_simps]
     all_goals first
-      | refine ⟨Bytes.absorb h.2.2.2 (by omega) ?_,by omega⟩; simp_all [octet] <;> split <;> grind
-      | refine ⟨Bytes.emit h.2.2.2 (by omega) (by omega) ?_,by omega⟩; simp_all [octet] <;> split <;> grind
+      | refine ⟨Bytes.absorb h.2.2.2 (by omega) ?_,by omega⟩; simp_all [octet]
+      | refine ⟨Bytes.emit h.2.2.2 (by omega) (by omega) ?_,by omega⟩; simp_all [octet]
+    all_goals grind
   · simp [Bytes.start]
 end PcProof
 
@@ -193,4 +194,33 @@ theorem packet_trace (d : Array U8 32#usize) (b : Bool) (o : Array pc.Sample 4#u
   unfold pc.packet CoreModels.core.num.U32.from_le_bytes rust_primitives.arithmetic.from_le_bytes_u32
     CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
   step*; simp_all [global_simps]; grind
+end PcProof
+
+namespace PcProof
+
+@[local step] theorem emit8 (x : U64) : pc.ampere x ⦃ r => pc.ampere x = ok r ⦄ := by
+  obtain ⟨r,eq,_⟩ := spec_imp_exists (ampere x)
+  simp [eq]
+
+@[local step] theorem emit9 (x : U64) (y : U8) :
+    pc.blackwell x y ⦃ r => pc.blackwell x y = ok r ⦄ := by
+  obtain ⟨r,eq,_⟩ := spec_imp_exists (blackwell x y)
+  simp [eq]
+
+-- The ninth byte contributes the high fields directly. The low word retains
+-- all previously collected bytes, including when a packet ends mid-sample.
+theorem assemble (s : pc.Partial) (x : U8) (bw : Bool) :
+    s.feed x bw ⦃ r =>
+      let size : Nat := if bw then 9 else 8
+      let used := if s.used.val ≥ size then 0 else s.used.val
+      let old := if s.used.val ≥ size then 0 else s.bits.val
+      let word := if used < 8 then old ||| ((x.val <<< (used*8)) % U64.size) else old
+      if used + 1 < size then
+        r.1 = .None ∧ r.2.used.val = used+1 ∧ r.2.bits.val = word
+      else r.2.used.val = 0 ∧ r.2.bits.val = 0 ∧ ∃ bits : U64, bits.val = word ∧
+        ∃ sample, r.1 = .Some sample ∧
+          (if bw then pc.blackwell bits x else pc.ampere bits) = ok sample ⦄ := by
+  unfold pc.Partial.feed
+  cases bw <;> step* <;> split <;> step* <;> split <;> step* <;> split <;> step*
+  simp_all [global_simps]; grind
 end PcProof

@@ -180,3 +180,29 @@ theorem fifo_fields (lo hi : U32) :
     Nat.left_le_or
   omega
 end DispatchProof
+
+namespace DispatchProof
+-- Exactly the retained fields form the canonical wire representation.
+theorem sameDescriptor (a b c d : U32) :
+    (do let x ← report.gpfifo a b
+        let y ← report.gpfifo c d
+        ok (x,y)) ⦃ r =>
+      r.1 = r.2 ↔ a.val &&& 0xfffffffc = c.val &&& 0xfffffffc ∧
+        b.val &&& 255 = d.val &&& 255 ∧
+        b.val >>> 10 &&& 0x1fffff = d.val >>> 10 &&& 0x1fffff ⦄ := by
+  apply spec_bind (fifo_fields a b)
+  intro x hx
+  apply spec_bind (fifo_fields c d)
+  intro y hy
+  apply (spec_ok _).mpr
+  simp only [← hx.1,← hy.1,← hx.2.1,← hy.2.1,← hx.2.2,← hy.2.2]
+  constructor
+  · rintro rfl; simp
+  · rintro ⟨lo,hi,len⟩
+    rw [Nat.shiftRight_eq_div_pow,Nat.shiftRight_eq_div_pow] at hi
+    apply Prod.ext
+    · have a := Nat.mod_add_div x.1.val (2^32)
+      have b := Nat.mod_add_div y.1.val (2^32)
+      scalar_tac
+    · scalar_tac
+end DispatchProof

@@ -254,10 +254,49 @@ theorem gap_reset (s : Slice fecs.Context) :
     step*
     all_goals subst_vars; simp [global_simps,List.getElem_set] at *
     all_goals first
-      | apply List.ext_getElem <;> simp_all <;> grind
+      | apply List.ext_getElem <;> simp_all; grind
       | grind [wipe]
   · simp
 
 theorem reset_tag (s : Slice fecs.Context) :
     fecs.track_loop1 s 0#usize ⦃ t => t.val = s.val.map wipe ⦄ := gap_reset s
+end ProtocolProof
+
+namespace ProtocolProof
+
+theorem invalidKey (s : Slice fecs.Context) (r : fecs.Record) (gap : Bool)
+    (bad : fecs.identity r = ok .None) :
+    fecs.track s r gap = ok (.None,s) := by
+  simp [fecs.track,bad]
+
+set_option maxHeartbeats 12000000 in
+theorem interrupted (s : Slice fecs.Context) (r : fecs.Record) (p : U64) (m : U16) (gap : Bool)
+    (key : fecs.identity r = ok (.Some (p,m))) (reset : gap ∨ r.tag = 254#u8)
+    (size : 0 < s.val.length) :
+    fecs.track s r gap ⦃ out =>
+      let j := r.context.val % s.val.length
+      let c := wipe (s.val[j]'(Nat.mod_lt _ size))
+      ∃ pair state, fecs.step (lookup c r p m) r.tag r.timestamp = ok (pair,state) ∧
+        out.1 = .Some pair ∧ out.2.val = (s.val.map wipe).set j ⟨p,r.vm,m,r.context,state⟩ ⦄ := by
+  have one (st : fecs.State) : fecs.step st r.tag r.timestamp ⦃ z =>
+      fecs.step st r.tag r.timestamp = ok z ⦄ := by
+    obtain ⟨z,h,_⟩ := spec_imp_exists (DmaProof.interval st r.tag r.timestamp)
+    simp [h]
+  unfold fecs.track CoreModels.core.slice.Slice.is_empty CoreModels.core.slice.Slice.len
+    rust_primitives.slice.slice_length fecs.State.Insts.CoreDefaultDefault.default
+    CoreModels.core.U64.Insts.CoreDefaultDefault.default CoreModels.core.U32.Insts.CoreDefaultDefault.default
+  cases gap
+  · have tag : r.tag = 254#u8 := by simpa using reset
+    simp only [key,bind_ok,Bool.false_eq_true,ite_false,show (r.tag = 254#u8) = True by simp [tag],ite_true]
+    apply spec_bind (reset_tag s)
+    intro z hz
+    step*; split_ifs <;> step*
+    all_goals simp_all [lookup,cold,global_simps,wipe]
+    all_goals grind
+  · simp only [key,bind_ok,ite_true]
+    apply spec_bind (gap_reset s)
+    intro z hz
+    step*; split_ifs <;> step*
+    all_goals simp_all [lookup,cold,global_simps,wipe]
+    all_goals grind
 end ProtocolProof

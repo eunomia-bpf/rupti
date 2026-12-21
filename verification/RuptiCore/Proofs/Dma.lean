@@ -117,3 +117,30 @@ theorem consume_exact (w : Slice (Array U64 2#usize)) (g p e : U32) (c : U64) :
   have hm := Nat.mod_le w.val.length (2^32)
   step* <;> simp_all [accepts,global_simps]; grind
 end DmaProof
+
+namespace DmaProof
+def duration (t start : U64) (valid : U32) := if valid.val = 0 then 0 else t.val-start.val
+
+@[local step] theorem elapsedExact (t s : U64) (v : U32) :
+    fecs.elapsed t s v ⦃ r => r.val = duration t s v ⦄ := by
+  unfold fecs.elapsed duration
+  step* <;> simp_all [global_simps]; scalar_tac
+
+def transition (s : fecs.State) (tag : U8) (t : U64) : Nat × Nat × fecs.State :=
+  let run := duration t s.active (s.flags &&& 1#u32)
+  let save := (run,duration t s.request (s.flags &&& 2#u32),{s with save := t,flags := 4#u32})
+  match tag with
+  | 4#uscalar => (0,0,{s with restore := t,flags := 8#u32})
+  | 5#uscalar | 6#uscalar => (0,duration t s.restore (s.flags &&& 8#u32),{s with active := t,flags := 1#u32})
+  | 1#uscalar => (0,0,{s with request := t,flags := s.flags ||| 2#u32})
+  | 2#uscalar => save
+  | 3#uscalar | 7#uscalar => (run,duration t s.save (s.flags &&& 4#u32),{s with flags := 0#u32})
+  | 254#uscalar => (0,0,{s with flags := 0#u32,resets := UScalar.saturating_add s.resets 1#u64})
+  | _ => if 10#u8 ≤ tag ∧ tag ≤ 13#u8 then save else (0,0,s)
+
+theorem intervalExact (s : fecs.State) (tag : U8) (t : U64) :
+    fecs.step s tag t ⦃ r => (r.1.1.val,r.1.2.val,r.2) = transition s tag t ⦄ := by
+  unfold fecs.step CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
+  unfold transition
+  split <;> step* <;> simp_all [global_simps,duration]; grind
+end DmaProof

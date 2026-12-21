@@ -324,3 +324,19 @@ theorem space_saving (s : Slice pc.Hot) (p k n a i : U64) (f : Key → Nat)
     change mass (s.val.set j v) = _
     omega
 end SamplingProof
+
+namespace SamplingProof
+-- A missing key, including one evicted in any earlier lap, is charged at
+-- the minimum. This estimate bounds its entire history.
+theorem absent (xs : List pc.Hot) (f : Key → Nat) (inv : summary xs f)
+    (q : Key) (miss : ∀ j (hj : j < xs.length), ident xs[j] = q → xs[j].samples.val = 0)
+    (j : Nat) (hj : j < xs.length) (floor : lower xs xs[j].samples.val) :
+    f q ≤ xs[j].samples.val ∧ xs[j].samples.val - f q ≤ xs[j].samples.val ∧
+      xs[j].samples.val ≤ mass xs / xs.length := by
+  refine ⟨inv.2 q miss j hj,Nat.sub_le ..,(Nat.le_div_iff_mul_le (by omega)).mpr ?_⟩
+  rw [Nat.mul_comm]
+  apply floor_bound
+  intro v hv
+  obtain ⟨l,hl,rfl⟩ := List.mem_iff_getElem.mp hv
+  exact floor l hl
+end SamplingProof
