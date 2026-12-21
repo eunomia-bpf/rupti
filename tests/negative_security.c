@@ -306,6 +306,166 @@ static void suite(void) {
 #define LABEL "C ABI and DMA"
 #else
 static volatile sig_atomic_t signals;
+#include <pthread.h>
+#include <stdatomic.h>
+
+enum { WORKERS = 8, EVENTS = 2048 };
+static atomic_uint allocated, delivered, released, attempts, callbacks;
+static pthread_barrier_t start;
+static Handle listener;
+
+static void provide(uint8_t **p, size_t *size, size_t *limit) {
+  *size = 160;
+  *limit = 3;
+  *p = NULL;
+  if (atomic_fetch_add(&attempts, 1) % 7) {
+    *p = malloc(*size);
+    assert(*p);
+    ++allocated;
+  }
+}
+
+static void collect(Handle ctx, U stream, uint8_t *p, size_t size, size_t used) {
+  assert(!ctx && !stream && p && size == 160 && used <= 120 && !(used % 40));
+  for (size_t off = 0; off < used; off += 40) {
+    U kind;
+    memcpy(&kind, p + off, sizeof kind);
+    assert(kind == 5);
+    ++delivered;
+  }
+  free(p);
+  ++released;
+}
+
+static void count_call(Handle user, U domain, U id, const Info *info) {
+  assert(!user && domain == 2 && id == 211 && info);
+  ++callbacks;
+}
+
+static void *producer(void *unused) {
+  pthread_barrier_wait(&start);
+  for (int i = 0; i < EVENTS; ++i) {
+    assert(!LAUNCH());
+    if (!(i % 97))
+      assert(!cuptiActivityFlushAll(0));
+  }
+  return unused;
+}
+
+static void *graphs(void *arg) {
+  pthread_barrier_wait(&start);
+  for (int i = 0; i < 128; ++i) {
+    Handle exec = NULL;
+    assert(!cudaGraphInstantiate(&exec, arg, 0));
+    assert(exec == (Handle)((uintptr_t)arg + 1000));
+    assert(!cudaGraphLaunch(exec, STREAM));
+    assert(!cudaGraphExecDestroy(exec));
+  }
+  return NULL;
+}
+
+extern U mock_live(void);
+extern void mock_ready(U);
+extern void mock_destroy_hook(void (*)(void));
+
+static void pause_destroy(void) {
+  pthread_barrier_wait(&start);
+  pthread_barrier_wait(&start);
+}
+
+static void *destroy_pending(void *exec) {
+  assert(!cuGraphExecDestroy(exec));
+  return NULL;
+}
+
+// Hold the driver in destruction with the completion event still pending.
+// An overlapping flush and another graph must leave its four events intact.
+static void pending_graph(void) {
+  Handle exec, other;
+  pthread_t worker;
+  assert(!cuGraphInstantiate(&exec, (Handle)18, NULL, NULL, 0));
+  assert(exec == (Handle)88 && mock_live() == 4);
+  mock_ready(0);
+  assert(!cuGraphLaunch(exec, STREAM));
+  assert(!cuptiActivityFlushAll(0));
+  assert(!pthread_barrier_init(&start, NULL, 2));
+  mock_destroy_hook(pause_destroy);
+  assert(!pthread_create(&worker, NULL, destroy_pending, exec));
+  pthread_barrier_wait(&start);
+  assert(!cuptiActivityFlushAll(0) && mock_live() == 4);
+  assert(!cudaGraphInstantiate(&other, (Handle)150, 0));
+  assert(!cudaGraphLaunch(other, STREAM));
+  assert(!cudaGraphExecDestroy(other));
+  U held = mock_live();
+  assert(held >= 4);
+  pthread_barrier_wait(&start);
+  assert(!pthread_join(worker, NULL));
+  assert(mock_live() == held - 4);
+  mock_destroy_hook(NULL);
+  assert(!pthread_barrier_destroy(&start));
+  mock_ready(1);
+}
+
+static void teardown(void) {
+  pthread_t left, right;
+  assert(!cuptiActivityEnable(10));
+  if (getenv("RUPTI_GRAPH_NODE_BUDGET"))
+    pending_graph();
+  assert(!pthread_barrier_init(&start, NULL, 3));
+  assert(!pthread_create(&left, NULL, graphs, (Handle)150));
+  assert(!pthread_create(&right, NULL, graphs, (Handle)1201));
+  pthread_barrier_wait(&start);
+  for (int i = 0; i < 512; ++i)
+    assert(!cuptiActivityFlushAll(0));
+  assert(!pthread_join(left, NULL));
+  assert(!pthread_join(right, NULL));
+  assert(!pthread_barrier_destroy(&start));
+  assert(!cuptiActivityFlushAll(1));
+  assert(!cuptiFinalize());
+  assert(!mock_live());
+}
+
+static void stress(void) {
+  pthread_t writers[WORKERS];
+  assert(!cuptiSubscribe(&listener, count_call, NULL));
+  assert(!cuptiActivityRegisterCallbacks(provide, collect));
+  assert(!cuptiActivityEnable(5));
+  assert(!cuptiEnableCallback(1, listener, 2, 211));
+  assert(!LAUNCH());
+  assert(!pthread_barrier_init(&start, NULL, WORKERS + 1));
+  for (int i = 0; i < WORKERS; ++i)
+    assert(!pthread_create(&writers[i], NULL, producer, NULL));
+  pthread_barrier_wait(&start);
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    alarm(10);
+    unsigned before = callbacks;
+    _exit(LAUNCH() || before != callbacks || cuptiActivityFlushAll(1) != 12 ||
+          cuptiActivityPushExternalCorrelationId(1, 1) != 12 || cuptiFinalize() != 12);
+  }
+  int status;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+  for (int i = 0; i < 256; ++i) {
+    if (i % 16 == 0) {
+      assert(!cuptiUnsubscribe(listener));
+      assert(!cuptiSubscribe(&listener, count_call, NULL));
+    }
+    assert(!cuptiEnableCallback(i & 1, listener, 2, 211));
+    assert(!cuptiActivityFlushAll(0));
+  }
+  for (int i = 0; i < WORKERS; ++i)
+    assert(!pthread_join(writers[i], NULL));
+  assert(!pthread_barrier_destroy(&start));
+  assert(!cuptiActivityFlushAll(1));
+  size_t lost;
+  assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &lost));
+  assert(callbacks && delivered && lost && allocated == released);
+  assert(delivered + lost == WORKERS * EVENTS + 1);
+  assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &lost) && !lost);
+  assert(!cuptiUnsubscribe(listener) && !cuptiFinalize());
+}
+
 static _Alignas(8) uint8_t storage[256];
 static int mode, returns, calls;
 static void interrupt(int sig) {
@@ -399,6 +559,8 @@ static void suite(void) {
          !WEXITSTATUS(status));
   assert(!cuptiActivityFlushAll(1) && returns == 4 && storage[0] == 5);
   assert(!cuptiUnsubscribe(sub) && !cuptiFinalize());
+  stress();
+  teardown();
 }
 #define LABEL "CUPTI"
 #endif

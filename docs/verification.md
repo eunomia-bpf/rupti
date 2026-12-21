@@ -309,3 +309,37 @@ recursive ELF lookup through an indirect function resolver. They exercise
 late loading and cached forwarding on x86-64 and AArch64. These checks
 complement the contracts. They do not prove instruction-level refinement,
 global signal safety of host code or progress of external callbacks.
+
+### ABI evidence for `Redlines.Accepted`
+
+The native premise is checked outside Lean. The export lists in
+`tests/run.sh` and `tests/cupti.sh` supply the 33 C and 21 CUPTI symbols.
+CI checks static TLS, frame limits and forbidden calls. The ELF check in
+`tests/check_abi_provenance.py` additionally requires exactly one dependency
+(`libc.so.6`), GLIBC through 2.34 and no exported errno accessor. An import
+of the libc accessor is required for errno preservation. These checks apply only
+to the binaries inspected during that run.
+
+`tests/headers.json` pins each input by revision and SHA-256. OpenRM supplies
+the control and allocation declarations and the C56F channel fields. QMD
+V03 and V05 come from the separate NVIDIA open-gpu-doc repository. The
+layout probe compiles the relevant C declarations and compares native
+sizes and offsets with the Rust types. Report checks perturb each input
+bit in both slots. The cache is under `target/vendor-headers`. A cold run
+needs access to the pinned upstream files and PyPI.
+
+`tests/check_cupti_layout.py` verifies wheel digests before compiling the
+assertions in `tests/cupti_layout.c` against NVIDIA CUDA 12.9 and 13.5
+headers. Both contain the 56-byte CudaEvent2 layout. The test reads bytes
+produced by the Rust encoder into the declared types, including the
+deprecated record versions used by each profile. It also checks the optional
+224-byte Kernel11 declaration. Compatibility with other toolkit revisions
+requires separate evidence. The negative tests count 16,385 runtime launches per profile,
+including one warmup, with eight concurrent producers, subscription
+changes, forced allocation failures and flushes. They also fork while
+writers are live. The child bypasses profiling and cannot use inherited
+subscriber state. The graph test races two mock executable lifecycles
+against polling. A second fixture holds destruction inside the driver with
+one instrumented node pending. It verifies that a concurrent flush and
+another graph cannot consume the four owned events, then checks their
+release after destruction. Both fixtures use a mock driver.

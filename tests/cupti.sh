@@ -17,6 +17,8 @@ aarch64)
   ;;
 *) exit 2 ;;
 esac
+CC="$cc" python3 tests/check_cupti_layout.py
+python3 tests/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
 unset RUPTI_GRAPH_NODE_BUDGET EXPECT_NODES
 dir=$out/cupti-tests
 mkdir -p "$dir"
@@ -47,7 +49,7 @@ for major in 12 13; do
   (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1; run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
   compile -DPROFILE=$major tests/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
     -l:"$lib" -l:"$runtime" -l:libcuda.so.1 -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/negative-$major"
-  run LD_PRELOAD="$out/$lib" "$dir/negative-$major"
+  (export RUPTI_GRAPH_NODE_BUDGET=32; run LD_PRELOAD="$out/$lib" "$dir/negative-$major")
 done
 if [ "${1:-native}" = native ]; then
   compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \

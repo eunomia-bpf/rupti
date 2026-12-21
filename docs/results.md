@@ -6,6 +6,25 @@ All shared objects (`librupti.so`, `librupti_cupti.so`, `librupti_cupti.so.12`)
 depend only on `libc.so.6` and the platform ELF loader (`<= GLIBC_2.34`)
 with zero C++ runtime dependencies.
 
+### Revision of the measured binary
+
+The measured revision is the first parent of merge
+`aaa9bcb5d6324b4ffeeb6f875df7b1ced817a581`. The second parent, `e72f7e1`,
+descends from `6603f84` through `593d908` and `dbf50bb`. The merge changed
+the contribution guide, pull request template, README, results and
+`benchmarks/soak_multistream.py`. The production and build inputs below
+are byte-identical at both revisions and on this test-only branch.
+
+```sh
+git show -s --format='%H %P' aaa9bcb
+git log --oneline 6603f84..aaa9bcb
+git diff --exit-code 6603f84 HEAD -- core ffi cupti include Cargo.toml Cargo.lock CMakeLists.txt
+```
+
+This checks source equivalence. No new hardware run or binary digest
+comparison is implied. Recheck the diff before applying these measurements
+to any later revision.
+
 ## Real-GPU OpenRM hardware validation
 
 The earlier [out-of-process probe](../benchmarks/openrm_probe.c) used
