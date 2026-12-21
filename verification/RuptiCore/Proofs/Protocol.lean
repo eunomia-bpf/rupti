@@ -157,3 +157,107 @@ theorem track (s : Slice fecs.Context) (r : fecs.Record) (gap : Bool) :
     subst p1
     exact ⟨by assumption,by assumption⟩
 end ProtocolProof
+
+namespace ProtocolProof
+
+def releaseWords (r : core.option.Option (U64 × U32)) : Option (Nat × U32) :=
+  match r with
+  | .None => none
+  | .Some (a,p) => some (a.val,p)
+
+theorem packet_exact (w : Array U32 5#usize) :
+    report.pushbuffer w ⦃ r =>
+      releaseWords r =
+        if (w.val[0]'(by simp)).val &&& 0xffff1fff = 0x20040004 ∧
+           (w.val[4]'(by simp)).val &&& 0x100001f = 2 then
+          some (((w.val[1]'(by simp)).val &&& 255) <<< 32 % U64.size |||
+            (w.val[2]'(by simp)).val &&& 0xfffffffc, w.val[3]'(by simp))
+        else none ⦄ := by
+  unfold report.pushbuffer report.release16
+  step* <;> simp_all [global_simps,releaseWords]
+
+def descriptor (w : Array U32 32#usize) (b : Bool) (i : U8) : Option (Nat × U32) :=
+  if i.val > 1 then none else
+  let j := if b then (if i.val = 1 then 24 else 15) else (if i.val = 1 then 28 else 24)
+  have h : j ≤ 28 := by unfold j; split_ifs <;> decide
+  let high := (w.val[j+1]'(by simp; omega)).val
+  let enabled := if b then
+      decide ((w.val[14]'(by simp)).val >>> 20 &&& 15 = 5 ∧
+        (w.val[9]'(by simp)).val >>> (i.val*16) &&& 7 = 1)
+    else decide ((w.val[18]'(by simp)).val >>> 4 &&& 15 = 3 ∧ high &&& 0xc0800000 = 0x800000)
+  if enabled then some (((high &&& (if b then 0x1ffffff else 255)) <<< 32 % U64.size |||
+    (w.val[j]'(by simp; omega)).val), w.val[j+2]'(by simp; omega)) else none
+
+theorem qmd_exact (w : Array U32 32#usize) (b : Bool) (i : U8) :
+    report.qmd w b i ⦃ r => releaseWords r = descriptor w b i ⦄ := by
+  by_cases bad : i.val > 1
+  · simp [report.qmd,descriptor,bad,global_simps,releaseWords]
+  have slots : i = 0#u8 ∨ i = 1#u8 := by scalar_tac
+  rcases slots with rfl|rfl <;> cases b <;> unfold report.qmd <;> step*
+  all_goals (try split <;> step*)
+  all_goals simp_all [descriptor,releaseWords,global_simps]
+
+end ProtocolProof
+
+namespace ProtocolProof
+def keyOf (r : fecs.Record) : Option (Nat × Nat) :=
+  if r.kind.val = 134 then some (r.pid_mig.val,0)
+  else if r.kind.val = 2 then some (r.pid_mig.val &&& 0xffffffff,(r.pid_mig.val >>> 48) % 65536)
+  else none
+
+theorem key_exact (r : fecs.Record) :
+    fecs.identity r ⦃ v => (match v with
+      | .Some (pid,mig) => some (pid.val,mig.val)
+      | .None => none) = keyOf r ⦄ := by
+  unfold fecs.identity
+  split <;> step* <;> simp_all [keyOf,global_simps,
+    show (134#16#uscalar : U16).val = 134 by rfl,show (2#16#uscalar : U16).val = 2 by rfl]
+
+def cold : fecs.State := ⟨0#u64,0#u64,0#u64,0#u64,0#u64,0#u32⟩
+
+def lookup (c : fecs.Context) (r : fecs.Record) (p : U64) (m : U16) :=
+  if c.pid = p ∧ c.vm = r.vm ∧ c.mig = m ∧ c.id = r.context then c.state else cold
+
+theorem cache (s : Slice fecs.Context) (r : fecs.Record) (p : U64) (m : U16)
+    (key : fecs.identity r = ok (.Some (p,m))) (live : r.tag ≠ 254#u8)
+    (size : 0 < s.val.length) :
+    fecs.track s r false ⦃ out =>
+      let j := r.context.val % s.val.length
+      let c := s.val[j]'(Nat.mod_lt _ size)
+      ∃ pair state, fecs.step (lookup c r p m) r.tag r.timestamp = ok (pair,state) ∧
+        out.1 = .Some pair ∧ out.2.val = s.val.set j ⟨p,r.vm,m,r.context,state⟩ ⦄ := by
+  have one (st : fecs.State) : fecs.step st r.tag r.timestamp ⦃ z =>
+      fecs.step st r.tag r.timestamp = ok z ⦄ := by
+    obtain ⟨z,h,_⟩ := spec_imp_exists (DmaProof.interval st r.tag r.timestamp)
+    simp [h]
+  unfold fecs.track CoreModels.core.slice.Slice.is_empty CoreModels.core.slice.Slice.len
+    rust_primitives.slice.slice_length fecs.State.Insts.CoreDefaultDefault.default
+    CoreModels.core.U64.Insts.CoreDefaultDefault.default CoreModels.core.U32.Insts.CoreDefaultDefault.default
+  simp only [key,bind_ok,Bool.false_eq_true,ite_false,live]
+  step*; split_ifs <;> step*
+  all_goals simp_all [lookup,cold,global_simps]
+  grind
+end ProtocolProof
+
+namespace ProtocolProof
+def wipe (c : fecs.Context) := { c with state := { c.state with flags := 0#u32 } }
+
+theorem gap_reset (s : Slice fecs.Context) :
+    fecs.track_loop0 s 0#usize ⦃ t => t.val = s.val.map wipe ⦄ := by
+  unfold fecs.track_loop0
+  apply loop.spec_decr_nat (fun x => s.val.length - x.2.val)
+    (fun x => x.1.val.length = s.val.length ∧ x.2.val ≤ s.val.length ∧
+      ∀ j (hj : j < x.1.val.length) (hs : j < s.val.length),
+        x.1.val[j] = if j < x.2.val then wipe s.val[j] else s.val[j])
+  · rintro ⟨t,i⟩ inv
+    unfold fecs.track_loop0.body CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+    step*
+    all_goals subst_vars; simp [global_simps,List.getElem_set] at *
+    all_goals first
+      | apply List.ext_getElem <;> simp_all <;> grind
+      | grind [wipe]
+  · simp
+
+theorem reset_tag (s : Slice fecs.Context) :
+    fecs.track_loop1 s 0#usize ⦃ t => t.val = s.val.map wipe ⦄ := gap_reset s
+end ProtocolProof

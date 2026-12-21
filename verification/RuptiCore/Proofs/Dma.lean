@@ -89,3 +89,31 @@ theorem consume (w : Slice (Array U64 2#usize)) (g p e : U32) (c : U64) :
   simp_all
   grind
 end DmaProof
+
+namespace DmaProof
+def accepts (w : Slice (Array U64 2#usize)) (g p e : U32) : Prop :=
+  g.val < w.val.length % 2^32 ∧ p.val < w.val.length % 2^32 ∧ g.val ≠ p.val ∧
+    ∃ v, w.val[g.val]? = some v ∧ (v.val[0]'(by simp)).val % 2^32 = e.val
+
+@[local step] theorem next_full (g p n : U32) :
+    fecs.next g p n ⦃ r =>
+      (r = .None ↔ g.val ≥ n.val ∨ p.val ≥ n.val ∨ g.val = p.val) ∧
+      ∀ i, r = .Some i → i.val = (if g.val+1 = n.val then 0 else g.val+1) ⦄ := by
+  unfold fecs.next
+  step*; simp_all [global_simps]; scalar_tac
+
+@[local step] theorem join_full (p e : U32) (t c : U64) :
+    report.join p t e c ⦃ r => (r = .None ↔ p ≠ e) ∧ ∀ v, r = .Some v → p = e ∧ v = (c,t) ⦄ := by
+  unfold report.join
+  step*
+
+theorem consume_exact (w : Slice (Array U64 2#usize)) (g p e : U32) (c : U64) :
+    report.consume w g p e c ⦃ r => (r = .None ↔ ¬ accepts w g p e) ∧
+      (r ≠ .None ↔ accepts w g p e) ∧
+      ∀ i id t, r = .Some (i,id,t) →
+        i.val = (if g.val + 1 = w.val.length % 2^32 then 0 else g.val + 1) ∧
+        id = c ∧ ∃ v, w.val[g.val]? = some v ∧ v.val[1]? = some t ⦄ := by
+  unfold report.consume CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+  have hm := Nat.mod_le w.val.length (2^32)
+  step* <;> simp_all [accepts,global_simps]; grind
+end DmaProof

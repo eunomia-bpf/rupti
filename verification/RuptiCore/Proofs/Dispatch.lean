@@ -3,7 +3,7 @@ import RuptiCore.Proofs.Activity
 import RuptiCore.Proofs.Event
 import RuptiCore.Proofs.Protocol
 open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
-set_option maxHeartbeats 800000
+set_option maxHeartbeats 6000000
 namespace DispatchProof
 
 theorem init (n : Usize) :
@@ -76,28 +76,107 @@ theorem tpc (x : U32) :
   step*
 
 theorem gpfifo (lo hi : U32) :
-    report.gpfifo lo hi ⦃ r => r.2.val = hi.val >>> 10 &&& 2097151 ⦄ := by
+    report.gpfifo lo hi ⦃ r =>
+      r.1.val = ((hi.val &&& 255) <<< 32 % U64.size ||| lo.val &&& 0xfffffffc) ∧
+      r.2.val = hi.val >>> 10 &&& 2097151 ⦄ := by
   unfold report.gpfifo
   step*
 
-theorem global (b : Bool) (i n : U32) (bad : n.val = 0 ∨ n.val > 63) :
-    pma.global_write b i n ⦃ r => r = .None ⦄ := by
+theorem tpc_inverse (x : U32) :
+    pc.decode_tpc_id x ⦃ r => r.1.val * 32 + r.2.1.val * 2 + r.2.2.val = x.val ⦄ := by
+  apply spec_mono (tpc x)
+  rintro r ⟨hg,ht,hs⟩
+  rw [hg,ht,hs,Nat.shiftRight_eq_div_pow,Nat.shiftRight_eq_div_pow,
+    show ∀ x : Nat, x &&& 15 = x % 16 from fun x => Nat.and_two_pow_sub_one_eq_mod x 4,
+    show ∀ x : Nat, x &&& 1 = x % 2 from fun x => Nat.and_two_pow_sub_one_eq_mod x 1]
+  omega
+
+def registers (r : core.option.Option (U32 × U32)) : Option (Nat × Nat) :=
+  match r with
+  | .None => none
+  | .Some (a,v) => some (a.val,v.val)
+
+set_option maxHeartbeats 3000000 in
+theorem global (b : Bool) (i n : U32) :
+    pma.global_write b i n ⦃ r =>
+      (r ≠ .None ↔ 0 < n.val ∧ n.val ≤ 63 ∧ (if b then i.val < 8 else i.val ≤ n.val*2)) ∧
+      registers r = if n.val = 0 ∨ n.val > 63 then none else
+        if b then
+          if i.val ≤ 5 then some (0x2b1128 + i.val*4, if i.val &&& 1 = 0 then 480 else 0x80000000)
+          else if i.val = 6 then some (0x2b0a24, 0x04000001)
+          else if i.val = 7 then some (0x2b0a10, 0x80000002) else none
+        else if i.val < n.val*2 then some (0x24a65c + i.val*4, 0xffffffff)
+        else if i.val = n.val*2 then some (0x24a620, 0x2000007) else none ⦄ := by
   unfold pma.global_write
-  rcases bad with h|h
-  · have hz : n = 0#u32 := by scalar_tac
-    simp [hz]
-  · split <;> simp [global_simps,h]
+  split
+  · simp_all [global_simps,registers]
+  split
+  · simp_all [global_simps,registers]
+  cases b
+  · simp only [Bool.false_eq_true,ite_false]
+    step* <;> simp_all [global_simps,registers,U32.rMax] <;> scalar_tac
+  · simp only [ite_true]
+    have hi : 0#u32 ≤ i := by scalar_tac
+    rw [ite_eq_left hi]
+    split
+    · step* <;> simp_all [global_simps,registers] <;> scalar_tac
+    split <;> simp_all [global_simps, registers, show (6#32#uscalar : U32).val = 6 by rfl,
+      show (7#32#uscalar : U32).val = 7 by rfl] <;> scalar_tac
 
 theorem sm (b : Bool) (g t s i : U32) :
-    pma.sm_write b g t s i ⦃ r => ∀ p, r = .Some p →
-      g.val < 63 ∧ t.val < 16 ∧ s.val < 2 ∧ p.1.val ≤ 296 ⦄ := by
+    pma.sm_write b g t s i ⦃ r =>
+      (r ≠ .None ↔ g.val < 63 ∧ t.val < 16 ∧ s.val < 2 ∧ i.val < (if b then 9 else 8)) ∧
+      registers r = if g.val ≥ 63 ∨ t.val ≥ 16 ∨ s.val ≥ 2 then none else
+        match i.val with
+        | 0 => some (0x128, g.val <<< 5 % U32.size ||| t.val <<< 1 % U32.size ||| s.val)
+        | 1 => some (0x40, 0x19181716)
+        | 2 => some (0x48, 0x1d1c1b1a)
+        | 3 => some (0x50, 0x1e201f)
+        | 4 => some (0xec, 1)
+        | 5 => some (0x6c, 2)
+        | 6 => some (0x9c, 5)
+        | 7 => some (0x108, if b then 0xa0 else 0x20)
+        | 8 => if b then some (0x120, 0x100000) else none
+        | _ => none ⦄ := by
   unfold pma.sm_write
   split
-  · simp
+  · simp_all [global_simps, registers]
   split
-  · simp
+  · simp_all [global_simps, registers]
   split
-  · simp
+  · simp_all [global_simps, registers]; omega
   split <;> cases b <;> simp [global_simps] <;> step*
+  all_goals simp_all [registers,global_simps,show (0#32#uscalar : U32).val = 0 by rfl,
+    show (1#32#uscalar : U32).val = 1 by rfl,
+    show (2#32#uscalar : U32).val = 2 by rfl,
+    show (3#32#uscalar : U32).val = 3 by rfl,
+    show (4#32#uscalar : U32).val = 4 by rfl,
+    show (5#32#uscalar : U32).val = 5 by rfl,
+    show (6#32#uscalar : U32).val = 6 by rfl,
+    show (7#32#uscalar : U32).val = 7 by rfl,
+    show (8#32#uscalar : U32).val = 8 by rfl]
+  all_goals omega
+end DispatchProof
 
+namespace DispatchProof
+/-- Flags and privilege bits are outside the address and length fields. -/
+theorem fifo_fields (lo hi : U32) :
+    report.gpfifo lo hi ⦃ r =>
+      r.1.val % 2^32 = lo.val &&& 0xfffffffc ∧
+      r.1.val >>> 32 = hi.val &&& 255 ∧
+      r.2.val = hi.val >>> 10 &&& 0x1fffff ⦄ := by
+  apply spec_mono (gpfifo lo hi)
+  rintro r ⟨h,k⟩
+  have hh : hi.val &&& 255 ≤ 255 := Nat.and_le_right
+  have hl : lo.val &&& 0xfffffffc < 2^32 :=
+    lt_of_le_of_lt Nat.and_le_right (by decide)
+  have width : (hi.val &&& 255) <<< 32 < U64.size := by
+    rw [Nat.shiftLeft_eq]; scalar_tac
+  rw [h,Nat.mod_eq_of_lt width,Nat.or_mod_two_pow,Nat.mod_eq_of_lt hl,
+    Nat.shiftLeft_eq, Nat.mul_mod_left, Nat.zero_or, Nat.shiftRight_eq_div_pow]
+  refine ⟨rfl,?_,k⟩
+  have upper := Nat.or_le_add (a := (hi.val &&& 255)*2^32) (b := lo.val &&& 0xfffffffc)
+  have lower : (hi.val &&& 255)*2^32 ≤ ((hi.val &&& 255)*2^32 ||| lo.val &&& 0xfffffffc) :=
+    Nat.left_le_or
+  omega
 end DispatchProof
