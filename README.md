@@ -1,7 +1,9 @@
 # rupti
 
-Linux GPU profiling for x86-64 and AArch64. The CUDA 12 and 13 drop-ins
-implement the 21 CUPTI imports used by PyTorch 2.13 Kineto. The C11 API in
+Linux GPU profiling for x86-64 and AArch64 in pure Rust and C11 (zero C++
+dependencies, `<= 3,000` production LOC, `> 50%` `#![forbid(unsafe_code)]`
+core verified with Lean 4 and Kani). The CUDA 12 and 13 drop-ins implement
+the 21 CUPTI imports used by PyTorch 2.13 Kineto. The C11 API in
 [rupti.h](include/rupti.h) exposes the record ring, graph timing, clock
 correlation and OpenRM interfaces for collectors.
 
@@ -24,9 +26,24 @@ LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 train.py
 
 Use `libcupti.so.12` for CUDA 12. The [compatibility guide](cupti/README.md)
 describes intercepted APIs, loader limitations and how to interpret shared
-event boundaries and whole-graph timings. The Kineto test uses real PyTorch
-with a simulated device. See [measurements](docs/results.md) for the limits
-of host timing results.
+event boundaries and whole-graph timings.
+
+## Real-GPU highlights
+
+Tested on **RTX 5090** (`x86_64`, OpenRM `610.57.04`, PyTorch `2.13.0+cu130`)
+and **DGX Spark GB10** (`aarch64`, OpenRM `580.173.02`) using
+[benchmarks/run_gpu.sh](benchmarks/run_gpu.sh):
+
+| Scenario | Official NVIDIA `libcupti.so.13` | `rupti` (`LD_PRELOAD` / OpenRM OOP) |
+| --- | --- | --- |
+| `Qwen2.5-0.5B` BF16 CUDA Graph decode (`torch.profiler`) | `-6.90%` tok/s, `+2.46 GiB` RSS | **`-0.56%` tok/s (12.3x less overhead)**, **`+0.35 GiB` RSS (7.0x less)**; `-0.07%` idle |
+| Large PyTorch CUDA Graph (`143` nodes, `torch.profiler`) | `+2.73%` latency, `+60.3 MiB` RSS | **`+0.24%` latency (11.4x less)**, **`+9.4 MiB` RSS (6.4x less)** |
+| Small PyTorch CUDA Graph (`8` kernels, per-node splicing) | `+22.5%` latency, `+20.9 MiB` RSS, `400` kernels | `+89.4%` latency, **`+4.7 MiB` RSS**, exact `400/400` per-node kernels |
+| BF16 Transformer training (`d=768, 6L`, `torch.profiler`) | `14.76 ms` mean, p95 `18.22 ms`, `+814 MiB` RSS | `14.54 ms` mean, **p95 `16.01 ms`**, `+788 MiB` RSS; zero idle overhead |
+| OpenRM OOP (`PTIMER`, `0x90CD` FECS, `0xB2CC` PMA `SMPC`) | N/A | Verified on RTX 5090 (`11` GPCs) & DGX Spark GB10 (`4` GPCs, `7.17 s` live FECS, `-0.12%` serving overhead) |
+
+See [validation and hardware benchmarks](docs/results.md) for full tables,
+timing tradeoffs and driver boundaries.
 
 ## Build a collector
 
