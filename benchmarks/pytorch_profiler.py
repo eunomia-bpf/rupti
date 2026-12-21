@@ -107,6 +107,7 @@ def main():
     ap.add_argument("--seq", type=int, default=256)
     ap.add_argument("--warmup", type=int, default=8)
     ap.add_argument("--steps", type=int, default=30)
+    ap.add_argument("--cuda-only", action="store_true", help="Collect CUDA activity without CPU operators")
     ap.add_argument("--cudagraph", action="store_true")
     ap.add_argument("--small-graph", action="store_true")
     ap.add_argument("--trace-out", default="")
@@ -190,7 +191,9 @@ def main():
     if args.mode == "baseline":
         run_body()
     else:
-        acts = [torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
+        acts = [torch.profiler.ProfilerActivity.CUDA]
+        if not args.cuda_only:
+            acts.insert(0, torch.profiler.ProfilerActivity.CPU)
         with torch.profiler.profile(activities=acts, record_shapes=True) as prof:
             run_body()
         if args.trace_out:
@@ -228,6 +231,7 @@ def main():
         "rupti_graph_node_budget": budget,
         "tag": args.tag,
         "mode": args.mode,
+        "cuda_only": args.cuda_only,
         "cudagraph": args.cudagraph,
         "small_graph": args.small_graph,
         "gpu": torch.cuda.get_device_name(0),

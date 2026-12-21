@@ -3643,15 +3643,15 @@ def rm_proto.Stream.valid
   else ok false
 
 /-- [rupti_core::timeline::N]
-    Source: 'core/src/timeline.rs', lines 4:0-4:26
+    Source: 'core/src/timeline.rs', lines 4:0-4:27
     Visibility: public -/
-@[global_simps, irreducible] def timeline.N : Std.Usize := 1024#usize
+@[global_simps, irreducible] def timeline.N : Std.Usize := 16384#usize
 
 /-- [rupti_core::timeline::next]:
     Source: 'core/src/timeline.rs', lines 5:0-11:1
     Visibility: public -/
 def timeline.next (i : Std.Usize) : RustM Std.Usize := do
-  if i >= 1023#usize
+  if i >= 16383#usize
   then ok 0#usize
   else i + 1#usize
 
@@ -3660,7 +3660,7 @@ def timeline.next (i : Std.Usize) : RustM Std.Usize := do
     Visibility: public -/
 def timeline.previous (i : Std.Usize) : RustM Std.Usize := do
   if i = 0#usize
-  then ok 1023#usize
+  then ok 16383#usize
   else i - 1#usize
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::empty]:
@@ -3684,7 +3684,7 @@ def timeline.Fifo.prepare
   (last : core.option.Option activity.Work) :
   RustM ((core.option.Option Bool) × timeline.Fifo)
   := do
-  if self.len >= 1023#usize
+  if self.len >= 16383#usize
   then ok (core.option.Option.None, { self with chain := false })
   else
     if self.chain
@@ -3769,7 +3769,7 @@ def timeline.Fifo.prepare
     Source: 'core/src/timeline.rs', lines 50:4-56:5
     Visibility: public -/
 def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
-  if self.len < 1023#usize
+  if self.len < 16383#usize
   then
     let i ← timeline.next self.tail
     let i1 ← self.len + 1#usize
