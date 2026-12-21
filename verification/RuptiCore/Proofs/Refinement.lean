@@ -112,7 +112,7 @@ def commit (s : State) : (op : TraceOp) → Result op → State
   | .pop .., r => {s with ids := r.2}
   | .reset, r => {s with ids := r}
   | .prepare .., r => {s with lane := r.2}
-  | .enqueue, r => {s with lane := r, submitted := s.submitted+1, refused := s.refused + (if s.lane.len.val = 1023 then 1 else 0)}
+  | .enqueue, r => {s with lane := r, submitted := s.submitted+1, refused := s.refused + (if s.lane.len.val = 16383 then 1 else 0)}
   | .retire, r => {s with lane := r, retired := s.retired + (s.lane.len.val - r.len.val)}
   | .offer, r => {s with head := r.1, attempts := s.attempts+1, drops := s.drops + r.2.toNat}
   | .take, r => {s with tail := r.1}
@@ -144,12 +144,12 @@ def AbstractProfiler (s : State) : (op : TraceOp) → Result op → Prop
        (r.val[3]'(by simp)).val ≥ a.val ∧ (r.val[11]'(by simp)).val / 4294967296 = w.id.val)
   | .prepare u w last, r =>
       r.2.head = s.lane.head ∧ r.2.tail = s.lane.tail ∧ r.2.len = s.lane.len ∧ r.2.chain = false ∧
-      (r.1 = .None ↔ s.lane.len.val ≥ 1023) ∧
+      (r.1 = .None ↔ s.lane.len.val ≥ 16383) ∧
       (r.1 = .Some true → s.lane.chain ∧ s.lane.stream = u ∧ s.lane.len.val ≠ 0 ∧
         w.graph.val = 0 ∧ (w.kind.val = 3 ∨ w.kind.val = 10) ∧
         ∃ prev, last = .Some prev ∧ prev.stream = w.stream ∧ prev.graph.val = 0 ∧
           prev.kind = w.kind ∧ UScalar.wrapping_add prev.id 1#u32 = w.id)
-  | .enqueue, r => ActivityProof.invariant r ∧ r.head = s.lane.head ∧ r.len.val = min 1023 (s.lane.len.val+1)
+  | .enqueue, r => ActivityProof.invariant r ∧ r.head = s.lane.head ∧ r.len.val = min 16383 (s.lane.len.val+1)
   | .retire, r => ActivityProof.invariant r ∧ r.tail = s.lane.tail ∧ (r = s.lane ∨ r.len.val+1 = s.lane.len.val)
   | .offer, r => s.tail.val ≤ r.1.val ∧ r.1.val-s.tail.val ≤ s.capacity.val ∧
       r.1.val + r.2.toNat = s.head.val+1

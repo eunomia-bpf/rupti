@@ -1,9 +1,9 @@
 //! Reserve one slot behind the head. Its end can still be borrowed by
 //! the oldest pending interval, even after its own work has been read.
 use crate::activity::Work;
-pub const N: usize = 1024;
+pub const N: usize = 16384;
 pub fn next(i: usize) -> usize {
-    if i >= 1023 {
+    if i >= 16383 {
         0
     } else {
         i + 1
@@ -11,7 +11,7 @@ pub fn next(i: usize) -> usize {
 }
 pub fn previous(i: usize) -> usize {
     if i == 0 {
-        1023
+        16383
     } else {
         i - 1
     }
@@ -30,7 +30,7 @@ impl Fifo {
     pub fn prepare(&mut self, stream: u64, work: &Work, last: &Option<Work>) -> Option<bool> {
         let link = self.chain;
         self.chain = false;
-        if self.len >= 1023 {
+        if self.len >= 16383 {
             return None;
         }
         let same = self.stream == stream;
@@ -48,7 +48,7 @@ impl Fifo {
         Some(false)
     }
     pub fn finish(&mut self) {
-        if self.len < 1023 {
+        if self.len < 16383 {
             self.tail = next(self.tail);
             self.len += 1;
             self.chain = true;

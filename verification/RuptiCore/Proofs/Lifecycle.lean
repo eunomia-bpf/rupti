@@ -6,7 +6,7 @@ namespace LifecycleProof
 theorem prepare (q : timeline.Fifo) (u : U64) (w : activity.Work) (last : core.option.Option activity.Work) :
     q.prepare u w last ⦃ r =>
       r.2.head = q.head ∧ r.2.tail = q.tail ∧ r.2.len = q.len ∧ r.2.chain = false ∧
-      (r.1 = .None ↔ q.len.val ≥ 1023) ∧
+      (r.1 = .None ↔ q.len.val ≥ 16383) ∧
       (r.1 = .Some true → q.chain ∧ q.stream = u ∧ q.len.val ≠ 0 ∧
         w.graph.val = 0 ∧ (w.kind.val = 3 ∨ w.kind.val = 10) ∧
         ∃ prev, last = .Some prev ∧ prev.stream = w.stream ∧ prev.graph.val = 0 ∧

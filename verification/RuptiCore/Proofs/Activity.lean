@@ -5,25 +5,25 @@ set_option maxHeartbeats 2000000
 namespace ActivityProof
 
 def invariant (q : timeline.Fifo) : Prop :=
-  q.head.val < 1024 ∧ q.tail.val < 1024 ∧ q.len.val < 1024 ∧
-    (q.tail.val = q.head.val + q.len.val ∨ q.tail.val + 1024 = q.head.val + q.len.val)
+  q.head.val < 16384 ∧ q.tail.val < 16384 ∧ q.len.val < 16384 ∧
+    (q.tail.val = q.head.val + q.len.val ∨ q.tail.val + 16384 = q.head.val + q.len.val)
 
 theorem initial : timeline.Fifo.empty ⦃ q => invariant q ⦄ := by
   simp [timeline.Fifo.empty, invariant]
 
-@[step] theorem next_slot (i : Usize) : timeline.next i ⦃ j => j.val = if i.val ≥ 1023 then 0 else i.val + 1 ⦄ := by
+@[step] theorem next_slot (i : Usize) : timeline.next i ⦃ j => j.val = if i.val ≥ 16383 then 0 else i.val + 1 ⦄ := by
   unfold timeline.next
   step*
 
 theorem enqueue (q : timeline.Fifo) (h : invariant q) :
     q.finish ⦃ r => invariant r ∧ r.head = q.head ∧
-      r.len.val = min 1023 (q.len.val + 1) ⦄ := by
+      r.len.val = min 16383 (q.len.val + 1) ⦄ := by
   unfold invariant at *
   unfold timeline.Fifo.finish
   step*; split_ifs at * <;> scalar_tac
 
-theorem recycle (q : timeline.Fifo) (h : invariant q) (room : q.len.val < 1023) :
-    timeline.previous q.head ⦃ i => i.val < 1024 ∧ i ≠ q.tail ⦄ := by
+theorem recycle (q : timeline.Fifo) (h : invariant q) (room : q.len.val < 16383) :
+    timeline.previous q.head ⦃ i => i.val < 16384 ∧ i ≠ q.tail ⦄ := by
   unfold invariant at h
   unfold timeline.previous
   step* <;> scalar_tac
