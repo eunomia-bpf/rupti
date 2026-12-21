@@ -16,9 +16,16 @@ jobs:
 
   linux:
     strategy:
+      fail-fast: false
       matrix:
         arch: [native, aarch64]
     runs-on: ubuntu-24.04
+    # The Debian cross compiler matches the distribution build. Ubuntu's
+    # cross compiler imports __stack_chk_guard from ld-linux on arm64.
+    container: ${{ matrix.arch == 'aarch64' && 'rust:bookworm' || '' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +44,8 @@ jobs:
           cargo test --release -p rupti-core
       - if: matrix.arch == 'aarch64'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          apt-get update
+          apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user python3
           rustup target add aarch64-unknown-linux-gnu
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu"

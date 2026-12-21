@@ -12,11 +12,7 @@ aarch64)
   cc=aarch64-linux-gnu-gcc
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$cc
   out=$PWD/target/$triple/release
-  # Some cross sysroots add the interpreter to the libc linker group.
-  # Keep -z defs and resolve every import from libc or its static helpers.
-  mkdir -p "$out/libc-link"
-  echo 'GROUP ( libc.so.6 libc_nonshared.a )' > "$out/libc-link/libc.so"
-  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Lnative=$out/libc-link" cupti/build.sh "$triple"
+  cupti/build.sh "$triple"
   run() { setting=$1; shift; qemu-aarch64 -L /usr/aarch64-linux-gnu -E "$setting" "$@"; }
   ;;
 *) exit 2 ;;
