@@ -1,0 +1,152 @@
+import RuptiCore.Proofs.Stack
+import RuptiCore.Proofs.Boundary
+
+open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
+set_option maxHeartbeats 4000000
+namespace Completeness
+
+theorem stream (s : rm_proto.Stream) (pc : I32) :
+    s.valid pc ⦃ b => b = true ↔ s.ctx.val ≤ 1 ∧ (pc.val = 0 ∨ pc.val = 1) ∧
+      0 < s.size.val ∧ s.size.val ≤ 0xffe00000 ⦄ := by
+  unfold rm_proto.Stream.valid
+  step*
+
+theorem buffer (s h r n : U32) :
+    rm_proto.Buffer.request s h r n ⦃ b => b ≠ .None ↔ 2 ≤ n.val ∧ n.val * 32 < 2^32 ⦄ := by
+  unfold rm_proto.Buffer.request
+  step* <;> simp_all [global_simps,U32.rMax] <;> scalar_tac
+
+theorem permission (rc : I32) (ctx : Bool) (dev loc : U8) :
+    rm_proto.permission rc ctx dev loc ⦃ v => v.val = 0 ↔
+      rc.val = 86 ∨ (rc.val = 0 ∧ (if ctx then loc.val else dev.val) ≠ 0) ⦄ := by
+  unfold rm_proto.permission
+  cases ctx <;> step* <;> split <;> step*
+
+theorem batch_space (b : rm_proto.Batch) (off v m : U32) (k : U8) :
+    b.write off v m k ⦃ r => r.1 = true ↔ b.count.val < 124 ⦄ := by
+  unfold rm_proto.Batch.write pma.RegOp.Insts.CoreDefaultDefault.default
+    core.U8.Insts.CoreDefaultDefault.default core.U32.Insts.CoreDefaultDefault.default
+  step*
+
+theorem acknowledge (h : fecs.Header) (n : U32) :
+    fecs.acknowledge h n ⦃ r =>
+      (r ≠ .None ↔ h.get.val < n.val ∧ h.put.val < n.val ∧ h.get.val ≠ h.put.val) ∧
+      ∀ i d v, r = .Some (i,d,v) → d = h.dropped ∧ v = h.var_dropped ∧
+        i.val = (if h.get.val + 1 = n.val then 0 else h.get.val+1) ⦄ := by
+  have next : fecs.next h.get h.put n ⦃ r =>
+      (r ≠ .None ↔ h.get.val < n.val ∧ h.put.val < n.val ∧ h.get.val ≠ h.put.val) ∧
+      ∀ i, r = .Some i → i.val = (if h.get.val + 1 = n.val then 0 else h.get.val+1) ⦄ := by
+    unfold fecs.next
+    step*; simp_all [global_simps]; scalar_tac
+  unfold fecs.acknowledge
+  apply spec_bind next
+  intro r hr
+  cases r <;> simp_all
+
+theorem span (g a n : U64) (o : Bool) :
+    pma.span g a n o ⦃ r =>
+      (r = .None ↔ o ∨ n.val ≤ g.val ∨ n.val < a.val) ∧
+      ∀ x y t, r = .Some (x,y,t) → x.val = min a.val (n.val-g.val) ∧
+        y.val = a.val-x.val ∧ t.val = (if g.val+a.val < n.val then g.val+a.val else y.val) ⦄ := by
+  unfold pma.span
+  cases o <;> step* <;> simp_all [global_simps] <;> scalar_tac
+
+theorem offer (h t n : U64) :
+    ring.offer h t n ⦃ r => (r.2 = false ↔ 2 ≤ n.val ∧ h.val+n.val < 2^64 ∧
+      t.val ≤ h.val ∧ h.val < t.val+n.val) ∧ r.1.val + r.2.toNat = h.val+1 ⦄ := by
+  unfold ring.offer
+  step* <;> simp_all [global_simps,U64.rMax] <;> scalar_tac
+
+theorem take (h t n : U64) :
+    ring.take h t n ⦃ r => (r.1 ≠ t ↔ 2 ≤ n.val ∧ t.val < h.val ∧ t.val+n.val < 2^64) ∧
+      (r.1 = t → r.2.val = 0) ∧ (r.1 ≠ t → r.1.val = t.val+1 ∧ r.2.val = t.val+n.val) ⦄ := by
+  unfold ring.take
+  step* <;> simp_all [global_simps,U64.rMax] <;> scalar_tac
+
+theorem push (s : correlation.Stack) (k : Usize) (v : U64)
+    (bound : s.used.val ≤ 64) (link : s.free.val ≤ s.used.val) :
+    s.push k v ⦃ r =>
+      (r.1.val = 0 ↔ 0 < k.val ∧ k.val < 6 ∧ (s.free.val ≠ 0 ∨ s.used.val < 64)) ∧
+      (r.1.val = 12 ↔ 0 < k.val ∧ k.val < 6 ∧ s.free.val = 0 ∧ s.used.val = 64) ∧
+      (r.1.val ≠ 0 → r.2 = s) ⦄ := by
+  by_cases domain : 0 < k.val ∧ k.val < 6
+  · by_cases free : s.free.val = 0
+    · have hf : s.free = 0#u8 := by scalar_tac
+      by_cases room : s.used.val < 64
+      · apply spec_mono (StackProof.fresh s k v domain room hf)
+        intro r h
+        simp [h.1,domain,room]; omega
+      · apply spec_mono (ActivityProof.overflow s k v (by scalar_tac) hf domain)
+        intro r h
+        simp [h.1,h.2,domain,free,room,global_simps]; omega
+    · apply spec_mono (StackProof.reuse s k v domain ⟨by omega,link⟩ bound)
+      intro r h
+      simp [h.1,domain,free]
+  · apply spec_mono (StackProof.invalid s k v domain)
+    intro r h
+    simp [h,global_simps]; omega
+
+theorem header (c : activity.Cursor) :
+    c.check ⦃ rc => rc.val = 0 ↔ c.pos.val % 8 = 0 ∧ c.pos.val+4 ≤ c.len.val ⦄ := by
+  have readable : activity.readable c.pos c.len ⦃ b =>
+      b = true ↔ c.pos.val % 8 = 0 ∧ c.pos.val+4 ≤ c.len.val ⦄ := by
+    unfold activity.readable
+    step*
+  obtain ⟨b,eq,h⟩ := spec_imp_exists readable
+  unfold activity.Cursor.check
+  cases b <;> simp [eq] <;> split_ifs <;> simp_all [global_simps]
+
+theorem advance (p l n : Usize) :
+    activity.advance p l n ⦃ e => e.val ≠ 0 ↔
+      p.val % 8 = 0 ∧ n.val ≠ 0 ∧ n.val % 8 = 0 ∧ p.val+n.val ≤ l.val ⦄ := by
+  unfold activity.advance
+  step*; simp_all [global_simps]; scalar_tac
+
+theorem decode (c : activity.Cursor) (k p : U32) :
+    (do let n ← activity.size k p
+        let (rc,t) ← c.consume k p
+        ok (n,rc,t)) ⦃ r =>
+          (r.2.1.val ≠ 21 ↔ c.pos.val % 8 = 0 ∧ r.1.val ≠ 0 ∧ c.pos.val+r.1.val ≤ c.len.val) ∧
+          (r.2.1.val = 21 → r.2.2 = c) ⦄ := by
+  obtain ⟨n,hn,_,align⟩ := spec_imp_exists (ActivityProof.sizes k p)
+  simp [activity.Cursor.consume,activity.cursor,hn]
+  apply spec_bind (advance _ _ _)
+  intro e he
+  cases hs : c.skip <;> split <;> simp_all [global_simps]
+
+def allowed (p : pma.ChipProfile) (r : pma.RegOp) :=
+  ProtocolProof.valid p r ∧ r.hi = 0#u32 ∧ r.mask_hi = 0#u32 ∧
+    (r.op = 0#u8 ∨ r.value &&& (~~~ r.mask) = 0#u32)
+
+@[local step] theorem reg (p : pma.ChipProfile) (r : pma.RegOp) :
+    pma.valid p r ⦃ b => b = true ↔ allowed p r ⦄ := by
+  unfold pma.valid allowed ProtocolProof.valid
+  split <;> step*
+
+def prefixOK (p : pma.ChipProfile) (s : Slice pma.RegOp) (i : Nat) :=
+  ∀ j (hj : j < s.val.length), j < i → allowed p s.val[j]
+
+@[local step] theorem scan (p : pma.ChipProfile) (s : Slice pma.RegOp) :
+    pma.validate_loop p s true 0#usize ⦃ b => b = true ↔ prefixOK p s s.val.length ⦄ := by
+  unfold pma.validate_loop
+  apply loop.spec_decr_nat (fun r => s.val.length - r.2.val)
+    (fun r => r.2.val ≤ s.val.length ∧ (r.1 = true ↔ prefixOK p s r.2.val))
+  · rintro ⟨b,i⟩ hi
+    unfold pma.validate_loop.body CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+    step* <;> unfold prefixOK at * <;> simp_all <;> grind
+  · simp [prefixOK]
+
+theorem validate (p : pma.ChipProfile) (s : Slice pma.RegOp) :
+    pma.validate p s ⦃ b => b = true ↔
+      0 < s.val.length ∧ s.val.length ≤ 124 ∧ prefixOK p s s.val.length ⦄ := by
+  unfold pma.validate CoreModels.core.slice.Slice.is_empty CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+  step*
+
+theorem region (base n : Usize) :
+    activity.region base n ⦃ b => b = true ↔ base.val ≠ 0 ∧ base.val % 8 = 0 ∧
+      n ≤ IScalar.hcast .Usize core.num.Isize.MAX ∧ base.val+n.val < Usize.size ⦄ := by
+  unfold activity.region
+  step*; simp_all [global_simps,show ∀ x : Nat, x &&& 7 = x % 8 from fun x => Nat.and_two_pow_sub_one_eq_mod x 3]
+  scalar_tac
+
+end Completeness

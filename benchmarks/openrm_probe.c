@@ -9,6 +9,10 @@
 #include <time.h>
 #include <unistd.h>
 #include "rupti.h"
+#include "pma_packet.h"
+#include <inttypes.h>
+#include <limits.h>
+#include <stdatomic.h>
 
 #define NV_ESC_RM_CONTROL 0xc020462aUL
 #define NV_ESC_RM_ALLOC   0xc020462bUL
@@ -70,7 +74,11 @@ static uint64_t mono_raw_ns(void) {
 
 static int parse_pos_int(const char *s) {
     int v = 0;
-    while (s && *s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+    while (s && *s >= '0' && *s <= '9') {
+        int digit = *s++ - '0';
+        if (v > (INT_MAX - digit) / 10) return 0;
+        v = v * 10 + digit;
+    }
     return v;
 }
 
@@ -107,10 +115,134 @@ static int rm_alloc_sysmem(int fd, uint32_t client, uint32_t parent, uint32_t cl
     return rm_alloc(fd, client, parent, hmem, cls, &m, sizeof(m), NULL);
 }
 
+static const rupti_profile blackwell = {0, 0x2000000, 0x2000000};
+
+static int batch_error(const char *phase, int rc, const rupti_batch *batch) {
+    fprintf(stderr, "[stream] %s rc=%d (0x%x) count=%u passed=%u direct=%u\n",
+            phase, rc, (unsigned)rc, batch->count, batch->passed, batch->direct);
+    unsigned failures = 0;
+    for (uint32_t i = 0; i < batch->count && i < 124; ++i) {
+        const rupti_reg *op = &batch->ops[i];
+        if (!op->status) continue;
+        ++failures;
+        fprintf(stderr, "[stream] batch.ops[%u] status=0x%02x op=%u kind=%u "
+                "offset=0x%08x value=0x%08x mask=0x%08x\n",
+                i, op->status, op->op, op->kind, op->offset, op->value, op->mask);
+    }
+    if (!failures && batch->count)
+        fprintf(stderr, "[stream] EXEC_REG_OPS returned no nonzero per-operation status\n");
+    return rc;
+}
+
+/* The four read-only counter register offsets come from the chip profile.
+ * The packet ring is not a counter image. */
+static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4], int baseline) {
+    rupti_batch b = {.count = 4};
+    uint32_t words[4], delta[4];
+    const uint32_t offsets[] = {0, 4, 8, 12};
+    for (unsigned i = 0; i < 4; ++i)
+        b.ops[i] = (rupti_reg){.offset = regs[i], .mask = UINT32_MAX};
+    int rc = rupti_pm_exec(rm, &blackwell, &b);
+    if (rc || b.count != 4) return batch_error("counter read", rc ? rc : -EPROTO, &b);
+    for (unsigned i = 0; i < 4; ++i) {
+        if (b.ops[i].status) return batch_error("counter read", -EIO, &b);
+        words[i] = b.ops[i].value;
+    }
+    rc = rupti_counter_deltas(words, 4, prev, offsets, delta);
+    if (!rc && !baseline)
+        printf("[stream] counter_delta sm=%u tensor=%u l2=%u hbm=%u\n",
+               delta[0], delta[1], delta[2], delta[3]);
+    return rc;
+}
+
+static int hotter(const void *a, const void *b) {
+    const rupti_hot *x = a, *y = b;
+    return (x->samples < y->samples) - (x->samples > y->samples);
+}
+
+static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *dma,
+                      const uint16_t *counts, size_t gpcs, uint32_t max_tpc,
+                      int seconds, const uint32_t *regs) {
+    rupti_batch batch = {0};
+    int rc = rupti_pc_program(rm, &blackwell, &batch, pma->channel, 1, max_tpc, counts, gpcs);
+    if (rc) return batch_error(batch.count ? "EXEC_REG_OPS" : "topology/credits", rc, &batch);
+    uint32_t prev[4] = {0};
+    if (regs && (rc = counters(rm, regs, prev, 1))) return rc;
+    rupti_partial states[2048] = {{0}};
+    rupti_hot hot[128] = {{0}};
+    uint64_t get = 0, bytes = 0, packets = 0, samples = 0, drops = 0, pending = 0;
+    uint64_t start = mono_raw_ns();
+    while (mono_raw_ns() - start < (uint64_t)seconds * 1000000000ULL) {
+        rupti_cursor cur = {.channel = pma->channel, .update = 1, .wait = 1, .return_put = 1};
+        rc = rupti_pm_update(rm, &cur);
+        if (rc) break;
+        uint64_t span[3];
+        rc = rupti_pm_span(&cur, get, pma->size, span);
+        if (rc) {
+            fprintf(stderr, "[stream] get=%" PRIu64 " put=%" PRIu64 " available=%" PRIu64
+                    " overflow=%u\n", get, cur.put, cur.available, cur.overflow);
+            break;
+        }
+        /* The allocation and GET are multiples of 32. Leave the incomplete
+         * suffix with the producer until the next availability snapshot. */
+        pending = cur.available % 32;
+        if (cur.available < 32) { usleep(100); continue; }
+        atomic_thread_fence(memory_order_acquire);
+        for (unsigned part = 0; part < 2 && !rc; ++part) {
+            const uint8_t *base = dma + (part ? 0 : get);
+            for (uint64_t i = 0; i + 32 <= span[part]; i += 32) {
+                rupti_pc pc[4];
+                uint32_t dropped;
+                int n = blackwell_packet(base + i, span[part] - i, counts, gpcs, states, pc, &dropped);
+                if (n < 0) { rc = n; break; }
+                ++packets;
+                drops += dropped;
+                for (int j = 0; j < n; ++j) {
+                    rc = rupti_pc_add(hot, 128, pc[j].pc, pc[j].key, 1, 0, 0);
+                    if (rc) break;
+                    ++samples;
+                }
+                if (rc) break;
+            }
+        }
+        if (rc) break;
+        rupti_cursor ack = {.channel = pma->channel, .consumed = cur.available - pending};
+        rc = rupti_pm_update(rm, &ack);
+        if (rc) break;
+        bytes += ack.consumed;
+        get = span[2] - pending;
+    }
+    if (!rc && regs) rc = counters(rm, regs, prev, 0);
+    printf("[stream] rc=%d dma_bytes=%" PRIu64 " packets=%" PRIu64 " decoded_samples=%" PRIu64
+           " drop_flags=%" PRIu64 " trailing_bytes=%" PRIu64 "\n", rc, bytes, packets, samples, drops, pending);
+    qsort(hot, 128, sizeof(*hot), hotter);
+    for (unsigned i = 0; i < 10 && hot[i].samples; ++i)
+        printf("[stream] hot_pc=0x%" PRIx64 " key=%" PRIu64 " samples=%" PRIu64 " error=%" PRIu64 "\n",
+               hot[i].pc, hot[i].key, hot[i].samples, hot[i].error);
+    return rc;
+}
+
 int main(int argc, char **argv) {
     int seconds = argc > 1 ? parse_pos_int(argv[1]) : 3;
     if (seconds < 1) seconds = 1;
 
+    int stream = argc > 2 && !strcmp(argv[2], "--pma-stream");
+    int read_regs = argc == 8 && stream && !strcmp(argv[3], "--counters");
+    if (argc > 2 && !(argc == 3 && stream) && !read_regs) {
+        fprintf(stderr, "usage: %s [seconds [--pma-stream [--counters SM TENSOR L2 HBM]]]\n", argv[0]);
+        return 2;
+    }
+    uint32_t regs[4];
+    for (int i = 0; read_regs && i < 4; ++i) {
+        char *end;
+        unsigned long off = strtoul(argv[4+i], &end, 0);
+        if (end == argv[4+i] || *end || off % 4 || off >= blackwell.read_end) {
+            fprintf(stderr, "invalid counter offset: %s\n", argv[4+i]);
+            return 2;
+        }
+        regs[i] = (uint32_t)off;
+    }
+    int stream_rc = stream ? -ENODEV : 0;
     int fd = open("/dev/nvidiactl", O_RDWR | O_CLOEXEC);
     printf("[1] open(/dev/nvidiactl) = %d\n", fd);
     if (fd < 0) { perror("open /dev/nvidiactl"); return 1; }
@@ -147,6 +279,8 @@ int main(int argc, char **argv) {
     rc = rm_ctrl(fd, client, hsub, 0x20801701, &arch, sizeof(arch));
     printf("[2] ARCH_INFO rc=0x%x arch=0x%x impl=0x%x rev=0x%x\n",
            rc, arch.architecture, arch.implementation, arch.revision);
+
+    int is_blackwell = !rc && arch.architecture == 0x1b0;
 
     /* 1. PTIMER + 128-bit affine clock correlation */
     rupti_sample s0 = {0}, s1 = {0};
@@ -233,13 +367,14 @@ int main(int argc, char **argv) {
     /* 3. GR Topology (0x2080122a / 0x2080122b) */
     nv2080_gpc_mask_t gm; memset(&gm, 0, sizeof(gm));
     rc = rm_ctrl(fd, client, hsub, 0x2080122a, &gm, sizeof(gm));
+    uint16_t tpc_counts[32] = {0};
     size_t n_gpc = 0; uint32_t max_tpc = 0;
     for (uint32_t g = 0; g < 32; g++) {
         if (gm.gpcMask & (1u << g)) {
             nv2080_tpc_mask_t tm; memset(&tm, 0, sizeof(tm)); tm.gpcId = g;
             if (rm_ctrl(fd, client, hsub, 0x2080122b, &tm, sizeof(tm)) == 0 && tm.tpcMask) {
                 uint32_t cnt = (uint32_t)__builtin_popcount(tm.tpcMask);
-                n_gpc++;
+                tpc_counts[n_gpc++] = (uint16_t)cnt;
                 if (cnt > max_tpc) max_tpc = cnt;
             }
         }
@@ -247,11 +382,14 @@ int main(int argc, char **argv) {
     printf("[5] GR topology (0x2080122a/b): rc=0x%x gpc_mask=0x%x active_gpcs=%zu max_tpc=%u\n",
            rc, gm.gpcMask, n_gpc, max_tpc);
 
+    int complete = !rc && n_gpc && n_gpc == (size_t)__builtin_popcount(gm.gpcMask);
+
     /* 4. MAXWELL_PROFILER_DEVICE (0xB2CC) + PMA Stream + SMPC + HS Credits */
     uint32_t h_pm = 0x30000001u, h_pma_buf = 0x30000002u, h_pma_avail = 0x30000003u;
     rupti_rm rm_pm = { .fd = fd, .client = client, .parent = hsub, .object = h_pm };
     rc = rupti_pm_open(&rm_pm, 0, 0, 0);
     printf("[5] rupti_pm_open (0xB2CC) rc=0x%x\n", rc);
+    if (stream && rc) stream_rc = rc;
     if (rc == 0) {
         uint8_t permit[3] = {0, 0, 0};
         int prc = rupti_pm_permission(&rm_pm, permit);
@@ -261,6 +399,7 @@ int main(int argc, char **argv) {
         int a1 = rm_alloc_sysmem(fd, client, hdev, 0x3e, h_pma_buf, pma_size, 0, 1, 0);
         int a2 = rm_alloc_sysmem(fd, client, hdev, 0x3e, h_pma_avail, 4096, 1, 0, 1);
         printf("[5] PMA sysmem alloc buf=0x%x avail=0x%x\n", a1, a2);
+        if (stream && (a1 || a2)) stream_rc = a1 ? a1 : a2;
         if (a1 == 0 && a2 == 0) {
             int mfd_buf = open("/dev/nvidiactl", O_RDWR | O_CLOEXEC);
             rupti_mapping map_buf = { .device = hdev, .memory = h_pma_buf, .size = pma_size };
@@ -273,17 +412,26 @@ int main(int argc, char **argv) {
             printf("[5] rupti_pm_start(pc=0, SMPC) rc=0x%x channel=%u va=0x%llx\n",
                    src, pma.channel, (unsigned long long)pma.va);
             if (src == 0) {
-                uint16_t creds[64];
-                for (size_t i = 0; i < n_gpc && i < 64; i++) creds[i] = 8;
-                int crc = rupti_pm_credits(&rm_pm, pma.channel, creds, n_gpc < 64 ? n_gpc : 64);
-                rupti_cursor cur; memset(&cur, 0, sizeof(cur));
-                cur.channel = pma.channel; cur.update = 1; cur.return_put = 1;
-                int urc = rupti_pm_update(&rm_pm, &cur);
-                printf("[5] rupti_pm_credits rc=0x%x rupti_pm_update rc=0x%x avail=%llu put=%llu overflow=%u\n",
-                       crc, urc, (unsigned long long)cur.available, (unsigned long long)cur.put, cur.overflow);
+                if (stream) {
+                    if (!is_blackwell || !complete) stream_rc = -ENOTSUP;
+                    else if (mb_rc || !map_buf.address) stream_rc = mb_rc ? mb_rc : -EFAULT;
+                    else if (pma.size != pma_size) stream_rc = -EPROTO;
+                    else stream_rc = stream_pma(&rm_pm, &pma, map_buf.address, tpc_counts,
+                                                n_gpc, max_tpc, seconds, read_regs ? regs : NULL);
+                } else {
+                    uint16_t creds[64];
+                    for (size_t i = 0; i < n_gpc && i < 64; i++) creds[i] = 8;
+                    int crc = rupti_pm_credits(&rm_pm, pma.channel, creds, n_gpc < 64 ? n_gpc : 64);
+                    rupti_cursor cur; memset(&cur, 0, sizeof(cur));
+                    cur.channel = pma.channel; cur.update = 1; cur.return_put = 1;
+                    int urc = rupti_pm_update(&rm_pm, &cur);
+                    printf("[5] rupti_pm_credits rc=0x%x rupti_pm_update rc=0x%x avail=%llu put=%llu overflow=%u\n",
+                           crc, urc, (unsigned long long)cur.available, (unsigned long long)cur.put, cur.overflow);
+                }
                 int stop_rc = rupti_pm_stop(&rm_pm, pma.channel, 0);
                 printf("[5] rupti_pm_stop(pc=0) rc=0x%x\n", stop_rc);
-            }
+                if (stream && !stream_rc) stream_rc = stop_rc;
+            } else if (stream) stream_rc = src;
             if (mb_rc == 0) rupti_rm_unmap(&rm_pm, &map_buf);
             if (mfd_buf >= 0) close(mfd_buf);
             rupti_rm r1 = { fd, client, hdev, h_pma_buf }, r2 = { fd, client, hdev, h_pma_avail };
@@ -298,6 +446,10 @@ int main(int argc, char **argv) {
     rupti_rm_free(&r_sub); rupti_rm_free(&r_dev); rupti_rm_free(&r_cli);
     if (dev_fd >= 0) close(dev_fd);
     close(fd);
+    if (stream_rc) {
+        fprintf(stderr, "[stream] collection failed rc=%d (0x%x)\n", stream_rc, (unsigned)stream_rc);
+        return 4;
+    }
     printf("[DONE] openrm_probe completed cleanly\n");
     return 0;
 }

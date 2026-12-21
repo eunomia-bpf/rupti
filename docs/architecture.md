@@ -173,12 +173,14 @@ hook. The library does not modify GPU command buffers.
    on the chip. `rupti_counter_deltas` reads four supplied byte offsets
    for SM, tensor, L2 and HBM, with modulo-32-bit differences. Capture
    a baseline before interpreting deltas.
-4. Only in a reserved PC window, `rupti_pc_program` implements the
+4. In a reserved profiling window, `rupti_pc_program` implements the
    [tinygrad sequence](https://github.com/tinygrad/tinygrad/blob/22a9e7928542a7ce44d88c99a234c3930c297224/tinygrad/runtime/ops_nv.py#L738-L829).
    Supply the returned channel, a scratch batch, verified architecture flag,
    logical GPC order, maximum TPCs and active TPC counts. This sequence
    assumes two SMs per TPC. Never infer hardware compatibility from the
-   validator. Stop the window on any error.
+   validator. Stop the window on any error. The optional
+   [Blackwell probe](results.md#blackwell-streaming-probe) attempts this
+   program under an SMPC reservation. Driver acceptance is required.
 5. On a reader thread set channel, update and wait in a fresh cursor to
    retrieve available bytes. Optionally request PUT. Check overflow before
    decoding. `rupti_pm_span` returns tail length, wrapped length and next GET.

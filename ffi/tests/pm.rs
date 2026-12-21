@@ -58,6 +58,16 @@ mod profiler {
         run(1, &[(0xb0cc011d, 0x55)], 0x55);
     }
     #[test]
+    fn invalid_batch_never_reaches_ioctl() {
+        // The empty command script panics on any ioctl, including a valid prefix.
+        let rm = Rm { fd: 3, client: 1, parent: 2, object: 3 };
+        let profile = ChipProfile { first: 4, read_end: 16, write_end: 12 };
+        let mut batch: Batch = unsafe { core::mem::zeroed() };
+        assert!(batch.write(4, 1, 1, 0));
+        assert!(batch.write(profile.write_end, 1, 1, 0));
+        assert_eq!(unsafe { rupti_pm_exec(&rm, &profile, &mut batch) }, -22);
+    }
+    #[test]
     fn reservation_denial_unwinds() {
         run(
             0,

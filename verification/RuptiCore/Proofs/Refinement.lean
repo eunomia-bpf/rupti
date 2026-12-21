@@ -1,3 +1,4 @@
+import RuptiCore.Proofs.Completeness
 import RuptiCore.Proofs.Lifecycle
 import RuptiCore.Proofs.Contracts
 import RuptiCore.Proofs.Stack
@@ -166,12 +167,13 @@ def AbstractProfiler (s : State) : (op : TraceOp) → Result op → Prop
   | .report w g _ k id, r => ∀ i c t, r = .Some (i,c,t) →
       i ≠ g ∧ c = id ∧ i.val < w.val.length ∧ ∃ v, w.val[g.val]? = some v ∧
         (v.val[0]'(by simp)).val % 2^32 = k.val ∧ v.val[1]? = some t
-  | .span a n o, r => ∀ x y t, r = .Some (x,y,t) → o = false ∧ x.val+y.val = a.val ∧
+  | .span a n o, r => (r ≠ .None ↔ ¬o ∧ s.cursor.val < n.val ∧ a.val ≤ n.val) ∧
+      ∀ x y t, r = .Some (x,y,t) → o = false ∧ x.val+y.val = a.val ∧
       t.val < n.val ∧ s.cursor.val+x.val ≤ n.val ∧
       (s.cursor.val+a.val = t.val ∨ s.cursor.val+a.val = n.val+t.val)
   | .deltas .., r => (r.1 = .None → r.2 = s.previous) ∧
       ∀ v, r.1 = .Some v → ContractProof.difference s.previous r.2 v 4
-  | .validate p ops, b => b = true → 0 < ops.val.length ∧ ops.val.length ≤ 124 ∧ ProtocolProof.checked p ops ops.val.length
+  | .validate p ops, b => b = true ↔ 0 < ops.val.length ∧ ops.val.length ≤ 124 ∧ Completeness.prefixOK p ops ops.val.length
   | .feed .., r => r.2.used.val < (if s.wide then 9 else 8) ∧ ∀ v, r.1 = .Some v → SamplingProof.decoded v
   | .packet .., r => r.2.1.val.length = s.partials.val.length ∧
       (∀ j (hj : j < r.2.1.val.length), r.2.1.val[j].used.val < (if s.wide then 9 else 8)) ∧
@@ -213,9 +215,13 @@ theorem single (s : State) (op : TraceOp) (h : Invariant s) :
     intros; simp
   · exact ProtocolProof.track _ _ _
   · exact ContractProof.report _ _ _ _ _
-  · exact DmaProof.span _ _ _ _
+  · rename_i a n o
+    obtain ⟨v,eq,hv⟩ := spec_imp_exists (BoundaryProof.span s.cursor a n o)
+    have splitSpan := DmaProof.span s.cursor a n o
+    rw [eq] at splitSpan ⊢
+    exact (spec_ok _).mpr ⟨hv,(spec_ok _).mp splitSpan⟩
   · exact ContractProof.deltas _ _ _
-  · exact ProtocolProof.batch _ _
+  · exact Completeness.validate _ _
   · exact SamplingProof.byte _ _ _
   · exact SamplingProof.packet _ _ _ _ valid
   · exact SamplingProof.hot _ _ _ _ _ _

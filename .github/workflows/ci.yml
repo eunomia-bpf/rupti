@@ -5,6 +5,15 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: 1.98.1
 jobs:
+  miri:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-11-25 --profile minimal --component miri,rust-src
+      - run: cargo +nightly-2026-11-25 miri test -p rupti-core --tests
+
   linux:
     strategy:
       matrix:
@@ -33,6 +42,16 @@ jobs:
         run: tests/run.sh ${{ matrix.arch }}
       - name: Check CUDA 12 and 13 activity libraries
         run: tests/cupti.sh ${{ matrix.arch }}
+      - name: Repeat negative tests under x86-64 QEMU
+        if: matrix.arch == 'native'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+          cd target/release
+          qemu-x86_64 ./negative
+          for major in 12 13; do
+            qemu-x86_64 -E LD_PRELOAD="$PWD/libcupti.so.$major" "./cupti-tests/negative-$major"
+          done
       - name: Compile the OpenRM probe
         run: |
           cc=gcc

@@ -86,7 +86,8 @@ int main(void) {
   assert(ready == 42 && snapshot.get == 0);
   assert(rupti_fecs_pop(&rm, &h, (void *)((char *)&rec+1), 1, &out, &ready, &snapshot) == -EINVAL);
   assert(ready == 42);
-  assert(!rupti_fecs_pop(&rm, &h, &rec, 2, &out, &ready, &snapshot) && !ready);
+  rupti_rm empty_rm = {.fd = 3};
+  assert(!rupti_fecs_pop(&empty_rm, &h, &rec, 2, &out, &ready, &snapshot) && !ready);
   h.put = 1;
   h.dropped = 4;
   assert(rupti_fecs_pop(&rm, &h, &rec, 2, &out, &ready, &snapshot) == -EBADF &&
