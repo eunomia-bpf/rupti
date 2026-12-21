@@ -147,3 +147,6 @@ pub fn track(table: &mut [Context], r: &Record, gap: bool) -> Option<(u64, u64)>
     }
     Some(step(&mut c.state, r.tag, r.timestamp))
 }
+pub fn publish(rc: i32, record: &Record) -> bool {
+    rc == 0 && identity(record).is_some()
+}

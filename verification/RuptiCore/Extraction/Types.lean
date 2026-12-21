@@ -175,6 +175,19 @@ structure graph.Replay where
   pending : Std.U64
   lost : Std.U64
 
+/-- [rupti_core::ring::Record]
+    Source: 'core/src/ring.rs', lines 3:0-12:1
+    Visibility: public -/
+structure ring.Record where
+  kind : Std.U64
+  time : Std.U64
+  object : Std.U64
+  stream : Std.U64
+  a : Std.U64
+  b : Std.U64
+  c : Std.U64
+  d : Std.U64
+
 /-- [rupti_core::pc::Header]
     Source: 'core/src/pc.rs', lines 3:0-7:1
     Visibility: public -/
@@ -235,19 +248,6 @@ structure pma.RegOp where
   mask_hi : Std.U32
   mask : Std.U32
 
-/-- [rupti_core::ring::Record]
-    Source: 'core/src/ring.rs', lines 3:0-12:1
-    Visibility: public -/
-structure ring.Record where
-  kind : Std.U64
-  time : Std.U64
-  object : Std.U64
-  stream : Std.U64
-  a : Std.U64
-  b : Std.U64
-  c : Std.U64
-  d : Std.U64
-
 /-- [rupti_core::rm_proto::Read]
     Source: 'core/src/rm_proto.rs', lines 6:0-9:1
     Visibility: public -/
@@ -283,6 +283,119 @@ structure rm_proto.Correlation where
   count : Std.U8
   pad : Array Std.U8 6#usize
   samples : Array rm_proto.Sample 16#usize
+
+/-- [rupti_core::rm_proto::Alloc]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 98:0-98:108
+    Visibility: public -/
+structure rm_proto.Alloc where
+  client : Std.U32
+  parent : Std.U32
+  object : Std.U32
+  «class» : Std.U32
+  params : Std.U64
+  len : Std.U32
+  status : Std.U32
+
+/-- [rupti_core::rm_proto::Stream]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 99:0-99:114
+    Visibility: public -/
+structure rm_proto.Stream where
+  mem : Std.U32
+  off : Std.U64
+  size : Std.U64
+  available : Std.U32
+  base : Std.U64
+  ctx : Std.U8
+  channel : Std.U32
+  va : Std.U64
+
+/-- [rupti_core::rm_proto::Cursor]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 100:0-100:127
+    Visibility: public -/
+structure rm_proto.Cursor where
+  consumed : Std.U64
+  update : Std.U8
+  wait : Std.U8
+  available : Std.U64
+  request : Std.U8
+  put : Std.U64
+  channel : Std.U32
+  overflow : Std.U8
+
+/-- [rupti_core::rm_proto::Batch]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 101:0-101:85
+    Visibility: public -/
+structure rm_proto.Batch where
+  count : Std.U32
+  mode : Std.U32
+  passed : Std.U8
+  direct : Std.U8
+  ops : Array pma.RegOp 124#usize
+
+/-- [rupti_core::rm_proto::Credits]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 102:0-102:90
+    Visibility: public -/
+structure rm_proto.Credits where
+  channel : Std.U8
+  count : Std.U8
+  status : Std.U8
+  index : Std.U8
+  entries : Array (Array Std.U16 2#usize) 63#usize
+
+/-- [rupti_core::rm_proto::Buffer]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 103:0-103:197
+    Visibility: public -/
+structure rm_proto.Buffer where
+  header : Std.U64
+  data : Std.U64
+  size : Std.U32
+  count : Std.U32
+  var : Std.U64
+  bytes : Std.U32
+  threshold : Std.U32
+  notify : Std.U64
+  free : Std.U32
+  sub : Std.U32
+  flags : Std.U32
+  hdr : Std.U32
+  records : Std.U32
+  extra : Std.U32
+
+/-- [rupti_core::rm_proto::Binding]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 104:0-104:91
+    Visibility: public -/
+structure rm_proto.Binding where
+  buffer : Std.U32
+  size : Std.U32
+  lod : Std.U32
+  filter : Std.U32
+  all : Std.U8
+  reason : Std.U32
+
+/-- [rupti_core::rm_proto::Map]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 105:0-105:130
+    Visibility: public -/
+structure rm_proto.Map where
+  client : Std.U32
+  device : Std.U32
+  memory : Std.U32
+  offset : Std.U64
+  len : Std.U64
+  linear : Std.U64
+  status : Std.U32
+  flags : Std.U32
+  fd : Std.I32
+
+/-- [rupti_core::rm_proto::Unmap]
+    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 106:0-106:97
+    Visibility: public -/
+structure rm_proto.Unmap where
+  client : Std.U32
+  device : Std.U32
+  memory : Std.U32
+  linear : Std.U64
+  status : Std.U32
+  flags : Std.U32
 
 /-- [rupti_core::timeline::Fifo]
     Source: 'core/src/timeline.rs', lines 19:0-25:1
