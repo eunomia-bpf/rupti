@@ -2,8 +2,7 @@ extern "C" { fn getpid() -> i32; }
 fn graph_pid() -> u64 { unsafe { getpid() as u64 } }
 use super::{common::{Callbacks, valid}, rupti_observe, SavedErrno}; use rupti_core::graph;
 type H = *mut u8; type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
-#[repr(C)]
-pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
+#[repr(C)] pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
     kind: extern "C" fn(u64, *mut i32) -> i32, params: extern "C" fn(u64, *mut u64) -> i32,
     edges: extern "C" fn(u64, *mut u64, *mut u64, *mut usize) -> i32,
     event: extern "C" fn(*mut u64, u64, *const u64, usize, u64) -> i32,
@@ -16,8 +15,7 @@ macro_rules! state { ($s:ident $(,$f:ident)?) => {
     $(let Some($f)=$f else { return -1; };)? let $s=&mut *$s;
 } }
 impl Graph {
-    fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
-        let (mut n, mut m) = (0, 0); let edges = self.edges;
+    fn splice(&mut self, g: u64, budget: usize) -> Option<()> { let (mut n, mut m) = (0, 0); let edges = self.edges;
         if (self.nodes_fn)(g, core::ptr::null_mut(), &mut n) != 0 || !graph::per_node(n)
         || edges(g, core::ptr::null_mut(), core::ptr::null_mut(), &mut m) != 0 || m > 128 { return None; }
         if (self.nodes_fn)(g, self.nodes.as_mut_ptr(), &mut n) != 0
@@ -28,11 +26,10 @@ impl Graph {
         }
         let (mut done, mut used) = (0, 0);
         for rank in 0..n {
-            let i = graph::ready(self.incoming.get(..n)?, done)?; done |= 1u32.checked_shl(i as u32)?;
+            let (i, next) = graph::advance(self.incoming.get(..n)?, done)?; done = next;
             let node = *self.nodes.get(i)?; *self.plan.get_mut(3 * rank + 1)? = node; let mut kind = 0;
             if (self.kind)(node, &mut kind) != 0 { return None; }
-            if kind != 0 || used >= budget { continue; }
-            let (a, _, z) = graph::bracket(rank, n, used, budget)?; let s = self.slots.get_mut(rank)?;
+            let Some((a, _, z)) = graph::plan(kind, rank, n, used, budget) else { continue; }; let s = self.slots.get_mut(rank)?;
             let (mut function, mut a_ev, mut z_ev) = (0, 0, 0);
             if (self.params)(node, &mut function) != 0 || (self.cb.create)(&mut a_ev) != 0 { return None; }
             if (self.cb.create)(&mut z_ev) != 0 || !graph::register(s, node, function, a_ev, z_ev) {
@@ -47,15 +44,13 @@ impl Graph {
         }
         for (&a, &b) in self.from.get(..m)?.iter().zip(&self.to) {
             let (i, j) = (graph::rank(&self.plan, a)?, graph::rank(&self.plan, b)?);
-            let (l, r) = (self.slots.get(i)?.end != 0, self.slots.get(j)?.start != 0);
-            let (x, y) = graph::bridge(i, j, n, l, r)?;
+            let (l, r) = (self.slots.get(i)?.end != 0, self.slots.get(j)?.start != 0); let (x, y) = graph::bridge(i, j, n, l, r)?;
             if (l || r) && (self.depend)(g, self.plan.get(x)?, self.plan.get(y)?, 1) != 0 { return None; }
         }
         if used == 0 || (self.epoch == 0 && (self.cb.create)(&mut self.reference) != 0)
         || (self.cb.create)(&mut self.completion) != 0 { None } else { Some(()) }
     }
-    fn restore(&mut self) -> bool {
-        let mut ok = true;
+    fn restore(&mut self) -> bool { let mut ok = true;
         for (i, v) in self.plan.iter_mut().enumerate().rev() {
             if i % 3 != 1 && *v != 0 && (self.remove)(*v) != 0 { ok = false; } else { *v = 0; }
         }
@@ -85,8 +80,7 @@ impl Graph {
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_poll(s: *mut Graph) -> i32 { state!(s);
     let _e = SavedErrno::new(); if !s.owns(s.state.exec as H) || s.state.pending == 0 { return 0; }
     let rc = s.state.complete((s.cb.query)(s.completion)); if rc != 1 { return rc; }
-    let elapsed = |a, b| {
-        let mut ms = 0.0;
+    let elapsed = |a, b| { let mut ms = 0.0;
         if (s.cb.elapsed)(&mut ms, a, b) == 0 && ms.is_finite() && ms >= 0.0 { Some((ms as f64 * 1e6) as u64) } else { None }
     };
     for x in &s.slots {

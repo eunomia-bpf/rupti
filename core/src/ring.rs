@@ -56,3 +56,40 @@ impl Record {
 pub fn writable(seq: u64, pos: u64, capacity: u64) -> bool {
     seq == pos || (pos < capacity && seq == u64::MAX)
 }
+
+/// Snapshot validation before the cursor CAS. Return cursor and publication stamp.
+pub fn claim(push: bool, h: u64, t: u64, n: u64, seq: u64) -> Option<(u64, u64)> {
+    if push {
+        let (next, lost) = offer(h, t, n);
+        if !lost && writable(seq, h, n) {
+            return Some((next, next));
+        }
+    } else {
+        let (next, free) = take(h, t, n);
+        if next != t && seq == next {
+            return Some((next, free));
+        }
+    }
+    None
+}
+/// Sequence load, cursor success, payload, sequence store. 0 relaxed, 1 acquire, 2 release.
+pub fn orders(push: bool) -> (u8, u8, u8, u8) {
+    (1, if push { 0 } else { 2 }, 0, 2)
+}
+/// Unchanged means denied. Reserve the final epoch for permanent shutdown.
+pub fn gate(users: u32, close: bool, epoch: u32) -> u32 {
+    if epoch == u32::MAX || users >= 0x3fffffff || (close && users != 0) {
+        users
+    } else if close {
+        0x40000000
+    } else {
+        users + 1
+    }
+}
+pub fn fork_gen(epoch: u32, child: bool) -> u32 {
+    if child {
+        u32::MAX
+    } else {
+        epoch.saturating_add(1)
+    }
+}

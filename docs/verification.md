@@ -4,21 +4,23 @@ The proofs import [generated Rust definitions](../verification/RuptiCore/Extract
 The Rust functions execute in the Aeneas result and effect semantics. A total
 postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
-by `cfg(charon)`. Both builds use the same queue transition functions.
+by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
+epoch and graph planning functions. The native adapter still issues the
+atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **300
-theorems** across 5,093 audited declarations and checks **123/123 extracted production functions**. Including
-20 generated loop definitions and bodies gives 143/143.
+All proof obligations use Lean 4. The package has **313
+theorems** across 5,243 audited declarations and checks **129/129 extracted production functions**.
+Including 20 generated loop definitions and bodies gives 149/149.
 
 | Production source | Lines |
 | --- | ---: |
-| Safe Rust core | 1,669 |
-| C ABI and build script | 442 |
-| CUPTI and build script | 807 |
+| Safe Rust core | 1,702 |
+| C ABI and build script | 427 |
+| CUPTI and build script | 784 |
 | Public header | 81 |
-| Total | 2,999 |
+| Total | 2,994 |
 
-The safe Rust share is 55.65%. It includes the atomic storage adapter.
+The safe Rust share is 56.85%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
 
 [Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
@@ -124,6 +126,13 @@ definitions.
 | [Protocols](../verification/RuptiCore/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
 | [PC](../verification/RuptiCore/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
 
+The extracted Kahn step returns a previously clear bit and a node with
+no outstanding incoming edge. The planner checks the kind and remaining
+budget. For any completed prefix, each accepted node contributes three
+distinct, in-range positions. Bridges connect the selected endpoints in
+increasing rank order. Enumeration, handle identity, callback success,
+rollback and destruction in the driver remain external obligations.
+
 The drop theorem assumes a coherent snapshot. Graph proofs assume the
 driver implements the requested dependencies. Replay conservation counts
 a discarded pending sample as lost when the loss counter has room.
@@ -171,14 +180,23 @@ reads at the mapped operations. These are protocol-level axioms expressed
 as theorem premises. The full instruction set, compiler lowering and
 device cache maintenance are outside the proof.
 
-* A successful cursor CAS reads its immediate predecessor. Induction on
-  the nonwrapping ticket gives uniqueness. Slot sequence observations
+* `Issued` records an actual successful `ring.claim` return. The proof
+  derives the cursor increment, stamp and wrap guard from that call.
+  `Tagged` connects the extracted order numbers to native event labels.
+  The adapter must issue each CAS and map 0, 1 and 2 to relaxed, acquire
+  and release. A successful cursor CAS reads its immediate predecessor. Induction on
+  the nonwrapping ticket gives uniqueness. Per-location coherence and
+  program order put each writer's reservations in increasing ticket order. Slot sequence observations
   select publication or the preceding free by value and slot congruence.
   Induction backwards across arbitrary laps orders conflicting accesses.
   Coherence excludes older writes and future laps as sources of any of the
   eight words. The projection assumes the actual adapter uses the specified
   locations, sequence sources and program order with exclusive cold reset.
-* FECS reads one retained record. PMA reads a prefix split at the end of
+* `DeviceOrder` is the hardware contract. It requires publication after
+  data writes, coherent snapshot and payload sources, and credit before
+  overwrite. `DMA` adds the host fence, read and acknowledgement order.
+  The FECS theorem links the extracted next index and both drop counters
+  to a retained record. PMA reads a prefix split at the end of
   the allocation. A producer publishes a coherent cursor after writing
   that prefix. The host fence follows the cursor observation. Reuse needs
   a credit from the current or a later acknowledgement by the sole reader.
@@ -186,9 +204,15 @@ device cache maintenance are outside the proof.
   the published limit and its read precedes every later overwrite. A CPU
   fence alone cannot enforce the device contract.
 * [Lifecycle ordering](../verification/RuptiCore/Verification/Concurrency.lean)
-  follows arbitrary histories of the users word, including rejected increments
-  awaiting rollback. The count must fit below the two flag bits. Active calls
-  exclude a successful zero-to-finalizing CAS. Release sequences order work
+  derives the count bound and the encoded word from the initial zero and
+  successful modifications. The native wrapper retries failed comparisons.
+  Denied calls leave the word unchanged. The extracted gate rejects the
+  reserved count and both flags. Active calls exclude a successful drain.
+  The C boundary must pair each admitted call with one release, implement
+  exit and reopen flags and register the child handler. Finalization
+  saturates the epoch. Fork sets the same terminal value immediately.
+  For every finite sequence of gate requests at that epoch, the inherited
+  word is unchanged. Release sequences order work
   before reclamation. A guarded trace tolerates arbitrary signal insertions.
   The child handler must have run before new collection calls. The contract
   excludes raw clone, fork inside a borrowed callback that resumes in the
@@ -196,8 +220,8 @@ device cache maintenance are outside the proof.
 
 ### Queue ordering and progress
 
-[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) contains 23
-theorems. A successful head CAS assigns a ticket. Eight word stores precede
+[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) checks the extracted
+reservation and gate decisions. A successful head CAS assigns a ticket. Eight word stores precede
 release publication. The consumer acquires the ready sequence, reserves the
 tail with a release CAS, reads eight words and releases the recycled sequence.
 The last release controls reuse. The tail alone cannot grant write access.
@@ -212,7 +236,8 @@ The last release controls reuse. The tail alone cannot grant write access.
   release/acquire edges. It rules out sentinel, recycled, initial, older and
   later sources for a ready ticket. Each of the eight reads sees that
   ticket's write. The ARMv8 fragment assumes coherent atomic observations
-  and a successful recycle/acquire handoff for each intervening lap.
+  and the native event mapping. The proof derives the intervening handoffs
+  from sequence values and reads-from sources.
   The compiler mapping and the complete architecture memory rules are trusted.
 * A suspended peer cannot force a reservation to wait. The owned suffix
   decreases to publication or recycle without peer steps. A producer

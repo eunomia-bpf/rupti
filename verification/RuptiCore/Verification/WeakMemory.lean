@@ -65,6 +65,7 @@ structure Valid (m : Arch) : Prop where
   total : ∀ {a b}, g.write a → g.write b → g.loc a = g.loc b → a ≠ b → g.co a b ∨ g.co b a
   causal : m = .rc11 → ∀ a, ¬ Relation.TransGen (fun x y => po g x y ∨ g.rf x y) a a
   acyclic : ∀ a, ¬ order g m a a
+  poLoc : ∀ {a b}, po g a b → ¬g.co b a
   ww : ∀ {a b}, order g m a b → ¬g.co b a
   rw : ∀ {r w}, order g m r w → ¬g.rf w r
   wr : ∀ {w r}, order g m w r → ¬fr g r w
@@ -98,6 +99,40 @@ theorem exactRead (v : Valid g m) (wr : order g m a b) (rd : g.read b)
   · exact (v.wr wr ⟨w,h,old⟩).elim
   · exact (v.rw later h).elim
 
+section
+open Aeneas Aeneas.Std RustM WP rupti_core
+
+-- Successful native CAS, with the sampled sequence and the two Rust outputs.
+def Issued (push : Bool) (n p seq after stamp : Nat) : Prop :=
+  ∃ h t cap s next free : U64, ring.claim push h t cap s = ok (.Some (next,free)) ∧
+    cap.val = n ∧ (if push then h.val else t.val) = p ∧ s.val = seq ∧
+    next.val = after ∧ free.val = stamp
+
+theorem Issued.result {b n p s a f} (call : Issued b n p s a f) :
+    2 ≤ n ∧ p+n < 2^64 ∧ a = p+1 ∧
+    (if b then f = p+1 ∧ (n ≤ p → s = p) else f = p+n ∧ s = p+1) := by
+  obtain ⟨h,t,cap,seq,x,y,eq,rfl,rfl,rfl,rfl,rfl⟩ := call
+  have spec := Concurrency.reserve b h t cap seq
+  rw [eq] at spec
+  obtain ⟨size,room,next,rest⟩ := (spec_ok _).mp spec x y rfl
+  refine ⟨size,room,next,?_⟩
+  cases b <;> simp at * <;> grind
+
+-- The adapter translates the two sequence tags into event labels.
+def Tagged (g : Graph E) (push : Bool) (read store : E) : Prop :=
+  ∃ a c w r : U8, ring.orders push = ok (a,c,w,r) ∧
+    (a.val = 1 → g.acq read) ∧ (r.val = 2 → g.rel store)
+
+theorem Tagged.labels {b x y} (h : Tagged g b x y) : g.acq x ∧ g.rel y := by
+  obtain ⟨a,c,w,r,eq,acq,rel⟩ := h
+  have spec : ring.orders b ⦃ z => z.1.val = 1 ∧ z.2.2.2.val = 2 ⦄ := by
+    rw [Concurrency.tags]; exact (spec_ok _).mpr ⟨rfl,rfl⟩
+  rw [eq] at spec
+  obtain ⟨first,last⟩ := (spec_ok _).mp spec
+  exact ⟨acq first,rel last⟩
+
+end
+
 -- Successful atomic increments read their immediate co predecessor.
 structure Cursor (g : Graph E) where
   cas : E → Prop
@@ -106,8 +141,14 @@ structure Cursor (g : Graph E) where
     ∀ z, g.co (pred e) z → ¬g.co z e
   init : E
   zero : g.val init = 0
-  step : ∀ {x}, cas x → g.val x = g.val (pred x) + 1 ∧
+  cold : ∀ {e}, cas e → ¬g.co e init
+  issued : ∀ {x}, cas x → (∃ b n s f, Issued b n (g.val (pred x)) s (g.val x) f) ∧
     (pred x = init ∨ cas (pred x))
+
+theorem Cursor.step (c : Cursor g) {x} (hx : c.cas x) :
+    g.val x = g.val (c.pred x) + 1 ∧ (c.pred x = c.init ∨ c.cas (c.pred x)) := by
+  obtain ⟨⟨_,_,_,_,run⟩,prev⟩ := c.issued hx
+  exact ⟨run.result.2.2.1,prev⟩
 
 theorem oneClaim (v : Valid g m) (c : Cursor g) (x y : E) (hx : c.cas x) (hy : c.cas y)
     (same : g.loc x = g.loc y) (ticket : g.val x = g.val y) : x = y := by
@@ -130,6 +171,32 @@ theorem oneClaim (v : Valid g m) (c : Cursor g) (x y : E) (hx : c.cas x) (hy : c
 termination_by g.val x
 decreasing_by omega
 
+-- Walk the modification order backwards using only the RMW predecessor
+-- and the step proved above. No increasing-ticket premise is needed.
+theorem cursorOrder (v : Valid g m) (c : Cursor g) (x y : E)
+    (hx : c.cas x) (hy : c.cas y) (co : g.co x y) : g.val x < g.val y := by
+  obtain ⟨inc,prev⟩ := c.step hy
+  obtain ⟨_,edge,imm⟩ := c.atomic hy
+  by_cases eq : x = c.pred y
+  · rw [eq,inc]; omega
+  have same := (v.location co).2.2.trans (v.location edge).2.2.symm
+  have earlier := (v.total (v.location co).1 (v.location edge).1 same eq).resolve_right
+    (fun later => imm x later co)
+  rcases prev with init|prev
+  · exact (c.cold hx (init ▸ earlier)).elim
+  · have := cursorOrder v c x _ hx prev earlier
+    omega
+termination_by g.val y
+decreasing_by omega
+
+theorem fifo (v : Valid g m) (c : Cursor g) (x y : E)
+    (hx : c.cas x) (hy : c.cas y) (same : g.loc x = g.loc y)
+    (before : po g x y) : g.val x < g.val y := by
+  have ne : x ≠ y := by intro eq; subst y; exact Nat.lt_irrefl _ before.2
+  have wx := (v.location (c.atomic hx).2.1).2.1
+  have wy := (v.location (c.atomic hy).2.1).2.1
+  exact cursorOrder v c x y hx hy ((v.total wx wy same ne).resolve_right (v.poLoc before))
+
 -- A projection of one cold ring lifetime. Partial producers and consumers
 -- count only the words actually touched. Slot sequence sources range over
 -- the initializer, release publications and release frees at that address.
@@ -147,28 +214,83 @@ structure Ring (g : Graph E) (n : Nat) where
   freed : Nat → Prop
   stores : ∀ {p}, published p → ∀ i, written p i ∧ po g (put p i) (publish p)
   loads : ∀ {p}, freed p → ∀ i, loaded p i ∧ po g (get p i) (free p)
-  producer : ∀ {p i}, written p i → g.write (put p i) ∧ po g (reuse p) (put p i) ∧
-    (n ≤ p → g.input (reuse p) = p ∧ g.read (reuse p))
-  consumer : ∀ {p i}, loaded p i → g.read (get p i) ∧ po g (ready p) (get p i) ∧
-    g.input (ready p) = p+1 ∧ g.read (ready p) ∧ p+n < 2^64
-  seq : ∀ p w r, (r = ready p ∨ r = reuse p) → g.rf w r →
-    g.val w = 2^64-1 ∨
-    (∃ q, q%n = p%n ∧ g.val w = q+1 ∧ published q ∧ w = publish q ∧ g.rel w ∧ g.acq r) ∨
-    (∃ q, q%n = p%n ∧ g.val w = q+n ∧ freed q ∧ w = free q ∧ g.rel w ∧ g.acq r)
-  nowrap : ∀ {p i}, written p i → p+n < 2^64
+  head : Cursor g
+  tail : Cursor g
+  headCAS : Nat → E
+  tailCAS : Nat → E
+  headEvent : ∀ {p i}, written p i → head.cas (headCAS p) ∧ g.input (headCAS p) = p
+  tailEvent : ∀ {p i}, loaded p i → tail.cas (tailCAS p) ∧ g.input (tailCAS p) = p
+  -- A partial operation records its computed stamp even before the store.
+  putStamp : Nat → Nat
+  getStamp : Nat → Nat
+  push : ∀ {p i}, written p i → g.write (put p i) ∧ po g (reuse p) (put p i) ∧
+    g.read (reuse p) ∧ Issued true n p (g.input (reuse p)) (g.val (headCAS p)) (putStamp p)
+  pop : ∀ {p i}, loaded p i → g.read (get p i) ∧ po g (ready p) (get p i) ∧
+    g.read (ready p) ∧ Issued false n p (g.input (ready p)) (g.val (tailCAS p)) (getStamp p)
+  putTags : ∀ {p i}, written p i → Tagged g true (reuse p) (publish p)
+  getTags : ∀ {p i}, loaded p i → Tagged g false (ready p) (free p)
+  posted : ∀ {p}, published p → g.val (publish p) = putStamp p
+  retired : ∀ {p}, freed p → g.val (free p) = getStamp p
+  sources : ∀ p w r, (r = ready p ∨ r = reuse p) → g.rf w r →
+    g.val w = 2^64-1 ∨ (∃ q, q%n = p%n ∧ published q ∧ w = publish q) ∨
+      (∃ q, q%n = p%n ∧ freed q ∧ w = free q)
   slot : ∀ p q i, p%n = q%n → g.loc (put p i) = g.loc (put q i)
   word : ∀ {p i w}, loaded p i → g.rf w (get p i) →
     g.co w (put p i) ∨ ∃ q, q%n = p%n ∧ written q i ∧ w = put q i
 
+theorem Ring.producer {n p i} (s : Ring g n) (h : s.written p i) :
+    g.write (s.put p i) ∧ po g (s.reuse p) (s.put p i) ∧
+    (n ≤ p → g.input (s.reuse p) = p ∧ g.read (s.reuse p)) := by
+  obtain ⟨w,o,r,call⟩ := s.push h
+  have spec := call.result.2.2.2
+  simp only [ite_true] at spec
+  exact ⟨w,o,fun le => ⟨spec.2 le,r⟩⟩
+
+theorem Ring.nowrap {n p i} (s : Ring g n) (h : s.written p i) : p+n < 2^64 :=
+  (s.push h).2.2.2.result.2.1
+
+theorem Ring.consumer {n p i} (s : Ring g n) (h : s.loaded p i) :
+    g.read (s.get p i) ∧ po g (s.ready p) (s.get p i) ∧
+    g.input (s.ready p) = p+1 ∧ g.read (s.ready p) ∧ p+n < 2^64 := by
+  obtain ⟨w,o,r,call⟩ := s.pop h
+  have spec := call.result
+  simp at spec
+  exact ⟨w,o,spec.2.2.2.2,r,spec.2.1⟩
+
+theorem Ring.seq {n} (s : Ring g n) (p : Nat) (w r : E)
+    (atSlot : (r = s.ready p ∧ ∃ i, s.loaded p i) ∨ (r = s.reuse p ∧ ∃ i, s.written p i)) (rf : g.rf w r) :
+    g.val w = 2^64-1 ∨
+    (∃ q, q%n = p%n ∧ g.val w = q+1 ∧ s.published q ∧ w = s.publish q ∧ g.rel w ∧ g.acq r) ∨
+    (∃ q, q%n = p%n ∧ g.val w = q+n ∧ s.freed q ∧ w = s.free q ∧ g.rel w ∧ g.acq r) := by
+  have acq : g.acq r := by
+    rcases atSlot with ⟨rfl,_,read⟩|⟨rfl,_,write⟩
+    · exact (s.getTags read).labels.1
+    · exact (s.putTags write).labels.1
+  rcases s.sources p w r (atSlot.imp And.left And.left) rf with init|⟨q,same,pub,rfl⟩|⟨q,same,done,rfl⟩
+  · exact .inl init
+  · have spec := (s.push (s.stores pub 0).1).2.2.2.result.2.2.2
+    simp at spec
+    exact .inr (.inl ⟨q,same,(s.posted pub).trans spec.1,pub,rfl,(s.putTags (s.stores pub 0).1).labels.2,acq⟩)
+  · have spec := (s.pop (s.loads done 0).1).2.2.2.result.2.2.2
+    simp at spec
+    exact .inr (.inr ⟨q,same,(s.retired done).trans spec.1,done,rfl,(s.getTags (s.loads done 0).1).labels.2,acq⟩)
+
 variable {n p q : Nat} {i : Fin 8} (v : Valid g m) (s : Ring g n)
 include v
+
+theorem writerFIFO (first : s.written p i) (second : s.written q i)
+    (same : g.loc (s.headCAS p) = g.loc (s.headCAS q))
+    (before : po g (s.headCAS p) (s.headCAS q)) : p < q := by
+  have h := fifo v s.head _ _ (s.headEvent first).1 (s.headEvent second).1 same before
+  rw [(s.push first).2.2.2.result.2.2.1,(s.push second).2.2.2.result.2.2.1] at h
+  omega
 
 theorem publication (read : s.loaded p i) :
     s.written p i ∧ order g m (s.put p i) (s.get p i) := by
   obtain ⟨_,after,val,rd,room⟩ := s.consumer read
   obtain ⟨w,h⟩ := v.source rd
   have eq := (v.typed h).2.2.2
-  rcases s.seq p w _ (.inl rfl) h with init | ⟨q,_,e,pub,rfl,rel,acq⟩ | ⟨q,loc,e,_,_⟩
+  rcases s.seq p w _ (.inl ⟨rfl,i,read⟩) h with init | ⟨q,_,e,pub,rfl,rel,acq⟩ | ⟨q,loc,e,_,_⟩
   · have := s.cap; omega
   · have : q = p := by omega
     subst q
@@ -184,7 +306,7 @@ theorem predecessor (write : s.written (p+n) i) :
   have eq := (v.typed h).2.2.2
   have cap := s.cap
   have room := s.nowrap write
-  rcases s.seq (p+n) w _ (.inr rfl) h with init | ⟨q,loc,e,pub,_⟩ | ⟨q,_,e,free,rfl,rel,acq⟩
+  rcases s.seq (p+n) w _ (.inr ⟨rfl,i,write⟩) h with init | ⟨q,loc,e,pub,_⟩ | ⟨q,_,e,free,rfl,rel,acq⟩
   · omega
   · rw [Nat.add_mod_right] at loc
     have := Concurrency.unique_release cap (s.nowrap (s.stores pub i).1)
@@ -227,6 +349,14 @@ theorem payload (read : s.loaded p i) :
   · exact .inr (.inr (later v s same gt other).2)
 
 
+-- The complete record and both reservations belong to the same ticket.
+theorem delivered (done : s.freed p) :
+    g.input (s.headCAS p) = p ∧ g.input (s.tailCAS p) = p ∧
+    ∀ j, g.input (s.get p j) = g.val (s.put p j) := by
+  have read := (s.loads done 0).1
+  exact ⟨(s.headEvent (publication v s read).1).2,(s.tailEvent read).2,
+    fun j => (payload v s (s.loads done j).1).2⟩
+
 theorem conflict (read : s.loaded p i) (write : s.written q i) (same : q%n = p%n) :
     order g m (s.put q i) (s.get p i) ∨ order g m (s.get p i) (s.put q i) := by
   obtain ⟨own,seen⟩ := publication v s read
@@ -244,7 +374,7 @@ theorem writers (y : s.written q i) (same : q%n = p%n) (lt : p < q) :
 -- Coherent device interface. A publication covers its prefix of absolute
 -- byte/record positions. A producer needs returned credit to pass one lap.
 -- The header observation is mapped to an acquire by its following fence.
-structure DMA (g : Graph E) where
+structure DeviceOrder (g : Graph E) where
   size : Nat
   first : Nat
   put : Nat
@@ -260,14 +390,17 @@ structure DMA (g : Graph E) where
   range : first ≤ put ∧ put ≤ first + size ∧ consumed ≤ put-first
   published : ∀ j, first ≤ j → j < put → po g (data j) marker
   snapshot : g.rf marker header ∧ g.rel marker
-  acquire : po g header fence ∧ (g.dmb fence ∨ g.dma fence)
-  poll : ∀ j, first ≤ j → j < first+consumed → g.read (load j) ∧
-    po g fence (load j) ∧ po g (load j) ack
   -- A later lap can also use a subsequent credit from this reader.
   returns : ∀ k, live k → first+size ≤ k → ∃ a,
     (ack = a ∨ po g ack a) ∧ directSync g a (credit k) ∧ po g (credit k) (data k)
   sources : ∀ j w, g.rf w (load j) → g.co w (data j) ∨
     ∃ k, w = data k ∧ live k ∧ k % size = j % size ∧ j ≤ k
+
+-- Host-side event order from the volatile access, fence and acknowledgement.
+structure DMA (g : Graph E) extends DeviceOrder g where
+  acquire : po g header fence ∧ (g.dmb fence ∨ g.dma fence)
+  poll : ∀ j, first ≤ j → j < first+consumed → g.read (load j) ∧
+    po g fence (load j) ∧ po g (load j) ack
 
 theorem dmaRead (d : DMA g) {j} (lo : d.first ≤ j) (hi : j < d.first+d.consumed) :
     j < d.put ∧ g.input (d.load j) = g.val (d.data j) ∧
@@ -303,6 +436,20 @@ theorem fecs (d : DMA g) (one : d.consumed = 1) :
     ∀ k, d.live k → d.first < k → k % d.size = d.first % d.size →
       order g m (d.load d.first) (d.data k) :=
   dmaRead v d le_rfl (by omega)
+
+open Aeneas Aeneas.Std RustM WP rupti_core in
+theorem acknowledged (d : DMA g) (h : rupti_core.fecs.Header) (n : U32)
+    (size : n.val = d.size) (get : h.get.val = d.first % d.size)
+    (put : h.put.val = d.put % d.size) (one : d.consumed = 1) :
+    rupti_core.fecs.acknowledge h n ⦃ r => ∀ i drop varDrop, r = .Some (i,drop,varDrop) →
+      i.val = (if d.first % d.size + 1 = d.size then 0 else d.first % d.size + 1) ∧
+      drop = h.dropped ∧ varDrop = h.var_dropped ∧ h.get.val ≠ d.put % d.size ∧
+      g.input (d.load d.first) = g.val (d.data d.first) ⦄ := by
+  apply spec_mono (Completeness.acknowledge h n)
+  intro r spec i x y eq
+  obtain ⟨dx,dy,idx⟩ := spec.2 i x y eq
+  have ne := (spec.1.mp (by rw [eq]; simp)).2.2
+  exact ⟨by rw [idx,get,size],dx,dy,by rw [← put]; exact ne,(fecs v d one).2.1⟩
 
 open Aeneas Aeneas.Std RustM WP rupti_core in
 theorem pmaBytes (d : DMA g) (get avail size : U64) (overflow : Bool)

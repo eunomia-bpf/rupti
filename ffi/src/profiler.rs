@@ -38,8 +38,7 @@ impl Rm {
     if sub == 0 { r.alloc(0xb2cc, &mut [client, ctx]) } else { r.alloc(0xb1cc, &mut sub) }
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_pm_permission(r: *const Rm, out: *mut [u8; 3]) -> i32 { borrow!(r;out); r.cmd(0xb0cc011d, out) }
-fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
-    let mut rc = 0;
+fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 { let mut rc = 0;
     for i in (1..=stage).rev() {
         let code = match i {
             5 => r.cmd(0xb0cc0108, &mut ()), 4 => r.cmd(if pc { 0xb0cc010c } else { 0xb0cc0104 }, &mut ()),
@@ -77,7 +76,7 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_pm_span(c: *const Cursor, g: u64, n: u64, out: *mut [u64; 3]) -> i32 { borrow!(c;out);
     if n > 0xffe00000 { return -75; }
-    if let Some((a, b, t)) = pma::span(g, c.available, n, c.overflow != 0) { *out = [a, b, t]; 0 } else { -75 }
+    if let Some((a, b, t)) = pma::span(g, c.available, n, c.overflow != 0) { core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire); *out = [a, b, t]; 0 } else { -75 }
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_counter_deltas(words: *const u32, len: usize, previous: *mut [u32; 4],
     offsets: *const [u32; 4], out: *mut [u32; 4]) -> i32 { borrow!(offsets;previous,out);
@@ -178,8 +177,7 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
         for (g, &count) in tpcs.iter().enumerate() {
             for t in 0..count as u32 {
                 for reg in [0x100, 0x108, 0x110, 0x120] { emit!(0x200000 + g as u32 * 0x4000 + 0x200 + t * 0x200 + reg, 0); }
-            }
-        }
+            } }
         flush!();
     }
     emit!(gr + 0x304, 0x80808a); flush!();
@@ -189,8 +187,7 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
             for sm in 0..2 {
                 let Some(base) = pma::sm_base(bw, g, t, sm, count as u32, max) else { return -22; }; let mut i = 0;
                 while let Some((reg, v)) = pma::sm_write(bw, g, t, sm, i) { emit!(base + reg, v); i += 1; }
-            }
-        }
+            } }
     }
     flush!(); emit!(gr + 0x3dc, 1, u32::MAX, 1); flush!(); 0
 }

@@ -170,3 +170,16 @@ impl Slot {
         }
     }
 }
+pub fn advance(incoming: &[u32], done: u32) -> Option<(usize, u32)> {
+    let i = ready(incoming, done)?;
+    if i >= 32 {
+        return None;
+    }
+    Some((i, done | (1 << i)))
+}
+pub fn plan(kind: i32, rank: usize, n: usize, used: usize, budget: usize) -> Option<(usize, usize, usize)> {
+    if kind != 0 {
+        return None;
+    }
+    bracket(rank, n, used, budget)
+}

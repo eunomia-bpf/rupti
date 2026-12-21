@@ -178,9 +178,20 @@ structure Native where
   frameBytes : Nat
   cExports : Nat
   cuptiExports : Nat
+  libcOnly : Bool
+  glibcVersion : Nat × Nat
 
 def Accepted (b : Native) := b.initialExec ∧ b.noStd ∧ b.noPanic ∧ b.frameBytes ≤ 1536 ∧
-  b.cExports = 33 ∧ b.cuptiExports = 21
+  b.cExports = 33 ∧ b.cuptiExports = 21 ∧ b.libcOnly ∧
+  b.glibcVersion.1 = 2 ∧ b.glibcVersion.2 ≤ 34
+
+open Aeneas Aeneas.Std RustM WP rupti_core in
+theorem drain (users epoch : U32) (busy : users.val ≠ 0) :
+    ring.gate users true epoch ⦃ next => next = users ⦄ := by
+  apply spec_mono (Concurrency.admission users epoch true)
+  intro r spec
+  by_contra changed
+  exact busy ((spec.1.mp changed).2.2 rfl)
 
 open Concurrency
 
@@ -195,7 +206,7 @@ theorem seven (b : Native) (built : Accepted b) (g : Gate) (pid : Nat) (child : 
     ((∀ e ∈ xs.flatMap effects, Silent e) ∧ (update cfg change).drops < 2^64 ∧
       MemorySafety.ringBytes = 73752) ∧
     (b.initialExec ∧ b.noStd ∧ b.noPanic ∧ b.frameBytes ≤ 1536 ∧ b.cExports+b.cuptiExports = 54) := by
-  obtain ⟨tls,std,panic,frame,c,cu⟩ := built
+  obtain ⟨tls,std,panic,frame,c,cu,_⟩ := built
   exact ⟨by simp [control,child], ⟨interrupt s op,(stack_trace s xs h).1⟩,
     (stack_trace s xs h).2, fd_failure fd old v bad,no_unmap g cs,
     ⟨silent xs,(counter bound change).1,rfl⟩,tls,std,panic,frame,by omega⟩

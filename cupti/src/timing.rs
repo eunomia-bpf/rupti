@@ -13,8 +13,7 @@ impl Timeline {
     const fn new() -> Self { Self { context: 0, anchor: 0, epoch: 0, last_end_ns: None, q: Fifo::empty(), slots: [const { Slot::empty() }; N] } }
     // Pressure polling stops on the first busy head. An explicit flush also
     // visits later streams, leaving completed holes until the head advances.
-    unsafe fn poll(&mut self, flush: bool, release: bool) {
-        let mut i = self.q.head; let mut left = self.q.scan(flush);
+    unsafe fn poll(&mut self, flush: bool, release: bool) { let mut i = self.q.head; let mut left = self.q.scan(flush);
         if !flush { left = left.min(64); }
         while left != 0 {
             let cached = self.last_end_ns.take();
@@ -31,8 +30,7 @@ impl Timeline {
                         let (t,u) = timeline::interval(self.epoch,a,len); emit_work(w,t,u,0);
                     } else { lost(); }
                     slot.clear(q != 0);
-                }
-            }
+                } }
             if slot.work.is_none() { self.q.retire(i) }
             left = timeline::poll(busy, flush, release, left); i = timeline::next(i);
         }
@@ -46,8 +44,7 @@ impl Timeline {
         }
         if self.q.len >= N - 4 { self.poll(false, false); }
         let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)].work;
-        let Some(chained) = self.q.prepare(stream, &w, last) else { return false };
-        let slot = &mut self.slots[self.q.tail & (N - 1)];
+        let Some(chained) = self.q.prepare(stream, &w, last) else { return false }; let slot = &mut self.slots[self.q.tail & (N - 1)];
         if slot.end == 0 && make_event(&mut slot.end) != 0 { return false; }
         if !chained {
             if slot.start == 0 && make_event(&mut slot.start) != 0 { return false; }
@@ -94,6 +91,5 @@ static LANES: [Lane; 8] = [const { Lane(AtomicBool::new(false), UnsafeCell::new(
         if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_ok() {
             let t = &mut *lane.1.get(); t.poll(true, release); if release { t.release(); }
             lane.0.store(false, Release);
-        }
-    }
+        } }
 }

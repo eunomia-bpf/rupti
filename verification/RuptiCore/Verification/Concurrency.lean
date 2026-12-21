@@ -4,39 +4,43 @@ namespace WeakMemory
 
 variable {E : Type} {g : Graph E} {m : Arch}
 
--- Modification order of the single users word. A failed admission after
--- closure still has an increment and a matching decrement. Keep those
--- outstanding retries separate from calls that can access storage.
+-- A successful native compare-exchange observes the previous users word.
+-- Failed and denied calls make no modification to that word.
+open Aeneas Aeneas.Std RustM WP rupti_core
 structure Gate where
   active : List ThreadId
-  retries : Nat
   finalizing : Bool
   exiting : Bool
 
-def Gate.count (s : Gate) := s.active.length + s.retries
+def Gate.count (s : Gate) := s.active.length
 def Gate.word (s : Gate) := s.count + s.finalizing.toNat * 2^30 + s.exiting.toNat * 2^31
-def Gate.canClose (s : Gate) := s.word = 0
 def Gate.safe (s : Gate) := s.finalizing = true → s.active = []
 
-inductive Update (s : Gate) (t : ThreadId) : Gate → Prop where
-  | enter (openF : s.finalizing = false) (openX : s.exiting = false) :
-      Update s t {s with active := t :: s.active}
-  | denied (closed : s.finalizing || s.exiting) :
-      Update s t {s with retries := s.retries+1}
-  | undo (pos : 0 < s.retries) : Update s t {s with retries := s.retries-1}
-  | finish (owns : t ∈ s.active) : Update s t {s with active := s.active.erase t}
-  | close (zero : s.canClose) : Update s t {s with finalizing := true}
-  | reopen (held : s.finalizing) : Update s t {s with finalizing := false}
-  | exit : Update s t {s with exiting := true}
+def CAS (close : Bool) (before after : Nat) : Prop :=
+  ∃ u e r : U32, u.val = before ∧ ring.gate u close e = ok r ∧ r ≠ u ∧ r.val = after
+
+theorem CAS.effect {close a b} (h : CAS close a b) :
+    a < 2^30-1 ∧ (close → a = 0) ∧ b = if close then 2^30 else a+1 := by
+  obtain ⟨u,e,r,rfl,call,changed,rfl⟩ := h
+  have spec := Concurrency.admission u e close
+  rw [call] at spec
+  obtain ⟨iff,write⟩ := (spec_ok _).mp spec
+  exact ⟨(iff.mp changed).2.1,(iff.mp changed).2.2,write changed⟩
+
+inductive Update (s : Gate) (t : ThreadId) (a b : Nat) : Gate → Prop where
+  | enter (call : CAS false a b) : Update s t a b {s with active := t :: s.active}
+  | finish (owns : t ∈ s.active) (sub : b = a-1) : Update s t a b {s with active := s.active.erase t}
+  | close (call : CAS true a b) : Update s t a b {s with finalizing := true}
+  | reopen (held : s.finalizing) (clear : b = a-2^30) : Update s t a b {s with finalizing := false}
+  | exit (set : b = if s.exiting then a else a+2^31) : Update s t a b {s with exiting := true}
 
 inductive History (g : Graph E) : E → Gate → Prop where
-  | initial (e : E) (zero : g.val e = 0) : History g e ⟨[],0,false,false⟩
+  | initial (e : E) (zero : g.val e = 0) : History g e ⟨[],false,false⟩
   | step {s u a b} (past : History g a s) (next : rmw g a b)
-      (action : Update s (g.thread b) u) (room : u.count < 2^30)
-      (result : g.val b = u.word) : History g b u
+      (action : Update s (g.thread b) (g.val a) (g.val b) u) : History g b u
 
-theorem emptyGate {s : Gate} (zero : s.canClose) : s.active = [] := by
-  unfold Gate.canClose Gate.word Gate.count at zero
+theorem emptyGate {s : Gate} (zero : s.word = 0) : s.active = [] := by
+  unfold Gate.word Gate.count at zero
   apply List.length_eq_zero_iff.mp
   omega
 
@@ -44,16 +48,28 @@ theorem invariant {s : Gate} {a} (h : History g a s) :
     s.safe ∧ g.val a = s.word ∧ s.count < 2^30 := by
   induction h with
   | initial _ zero => exact ⟨by simp [Gate.safe],zero,by decide⟩
-  | step _ _ action room result ih =>
-    refine ⟨?_,result,room⟩
-    have ok := ih.1
-    unfold Gate.safe at *
+  | @step s u a b past next action ih =>
+    obtain ⟨safe,val,bound⟩ := ih
     cases action with
-    | close zero => have h := emptyGate zero; exact fun _ => h
-    | finish owns => exact fun hf => False.elim (by rw [ok hf] at owns; cases owns)
-    | enter hf _ => simp [hf]
-    | reopen => simp
-    | _ => exact ok
+    | enter call =>
+      have h := call.effect
+      cases hf : s.finalizing <;> cases hx : s.exiting <;>
+        simp [Gate.safe,Gate.word,Gate.count,hf,hx] at * <;> omega
+    | close call =>
+      have h := call.effect
+      have empty := emptyGate (val.symm.trans (h.2.1 rfl))
+      cases hx : s.exiting <;> simp [Gate.safe,Gate.word,Gate.count,empty,hx] at * <;> omega
+    | finish owns sub =>
+      have pos := List.length_pos_of_mem owns
+      refine ⟨fun hf => False.elim (by rw [safe hf] at owns; cases owns),?_⟩
+      simp only [Gate.word,Gate.count,List.length_erase_of_mem owns] at *
+      omega
+    | reopen held clear =>
+      simp [Gate.safe,Gate.word,Gate.count,held] at *
+      omega
+    | exit set =>
+      refine ⟨safe,?_,bound⟩
+      cases hx : s.exiting <;> simp [Gate.word,Gate.count,hx] at * <;> omega
 
 theorem noReclaim (v : Valid g m) {s : Gate} {a b t} (h : History g a s)
     (active : t ∈ s.active) (next : rmw g a b) :
@@ -86,20 +102,16 @@ theorem interrupts (s : Frame) (xs : List Operation) :
     rw [List.foldl_cons, ← keep, ih, keep]
     cases op <;> simp [Redlines.guard,step]; rfl
 
--- The child handler latches the flag. Inherited forwarding targets are
--- external calls. Only profiler-issued effects are represented here.
-inductive Request where | observe | resolve | finalize | flush | fork
-
-def childStep (s : Bool × List Request) (op : Request) : Bool × List Request :=
-  if s.1 then s else match op with
-  | .fork => (true,s.2)
-  | _ => (false,op :: s.2)
-
-theorem forked (xs : List Request) (effects : List Request) :
-    (Request.fork :: xs).foldl childStep (false,effects) = (true,effects) := by
-  change xs.foldl childStep (true,effects) = _
+-- After the child handler every subsequent admission or drain is a no-op.
+theorem forked (e : U32) (xs : List Bool) (u : U32) :
+    ring.fork_gen e true ⦃ epoch => epoch = CoreModels.core.num.U32.MAX ∧
+      xs.foldlM (fun word close => ring.gate word close epoch) u = ok u ⦄ := by
+  unfold ring.fork_gen
+  simp only [ite_true, spec_ok, true_and]
   induction xs with
   | nil => rfl
-  | cons _ _ ih => exact ih
+  | cons close rest ih =>
+    simp [List.foldlM,ring.gate] at ih ⊢
+    exact ih
 
 end WeakMemory

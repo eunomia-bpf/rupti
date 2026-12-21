@@ -7,16 +7,6 @@ pub enum Read {
     Time = 0x20800403,
     Correlation = 0x20800406,
 }
-#[repr(C)]
-pub struct Control {
-    pub client: u32,
-    pub object: u32,
-    pub cmd: u32,
-    pub flags: u32,
-    pub params: u64,
-    pub size: u32,
-    pub status: u32,
-}
 impl Read {
     #[allow(clippy::manual_is_multiple_of)]
     pub fn frame(self, client: u32, object: u32, params: u64, len: usize) -> Option<Control> {
@@ -87,7 +77,7 @@ pub fn bracket(before: u64, after: u64, gpu: u64) -> Option<(Sample, u64)> {
     let width = after - before;
     Some((Sample { cpu: before + width / 2, gpu }, width))
 }
-use crate::{fecs, pma::RegOp};
+use crate::pma::RegOp;
 #[cfg(not(charon))]
 use core::mem::{offset_of, size_of};
 macro_rules! wire {
@@ -95,6 +85,7 @@ macro_rules! wire {
  #[repr(C)] pub struct $name { $(pub $f:$ty),+ }
  #[cfg(not(charon))] const _:()={assert!(size_of::<$name>()==$size);$(assert!(offset_of!($name,$f)==$off);)+}; };
 }
+wire!(Control 32 {client:u32=0,object:u32=4,cmd:u32=8,flags:u32=12,params:u64=16,size:u32=24,status:u32=28});
 wire!(Alloc 32 {client:u32=0,parent:u32=4,object:u32=8,class:u32=12,params:u64=16,len:u32=24,status:u32=28});
 wire!(Stream 56 {mem:u32=0,off:u64=8,size:u64=16,available:u32=24,base:u64=32,ctx:u8=40,channel:u32=44,va:u64=48});
 wire!(Cursor 48 {consumed:u64=0,update:u8=8,wait:u8=9,available:u64=16,request:u8=24,put:u64=32,channel:u32=40,overflow:u8=44});
@@ -112,11 +103,11 @@ const _: () = {
             && offset_of!(RegOp, value) == 20
             && offset_of!(RegOp, mask) == 28
     );
-    assert!(size_of::<fecs::Header>() == 32 && offset_of!(fecs::Header, dropped) == 16);
+    assert!(size_of::<crate::fecs::Header>() == 32 && offset_of!(crate::fecs::Header, dropped) == 16);
     assert!(
-        size_of::<fecs::Record>() == 32
-            && offset_of!(fecs::Record, tag) == 8
-            && offset_of!(fecs::Record, timestamp) == 24
+        size_of::<crate::fecs::Record>() == 32
+            && offset_of!(crate::fecs::Record, tag) == 8
+            && offset_of!(crate::fecs::Record, timestamp) == 24
     );
 };
 
@@ -176,12 +167,6 @@ impl Stream {
 }
 #[cfg(not(charon))]
 const _: () = {
-    assert!(size_of::<Control>() == 32 && offset_of!(Control, cmd) == 8 && offset_of!(Control, flags) == 12);
-    assert!(
-        offset_of!(Control, params) == 16
-            && offset_of!(Control, size) == 24
-            && offset_of!(Control, status) == 28
-    );
     assert!(size_of::<Sample>() == 16 && offset_of!(Sample, gpu) == 8);
     assert!(
         size_of::<Correlation>() == 264

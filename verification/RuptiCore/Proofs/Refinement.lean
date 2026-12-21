@@ -290,3 +290,84 @@ theorem trace (xs : List TraceOp) (s : State) (h : Invariant s) :
     have hm : j < (commit s op r).hot.val.length := hp.2.2.2.1 ▸ hj
     exact le_trans (hp.2.2.2.2 j hj hm) (ht.2.2.2.2 j hm hk)
 end Refinement
+
+namespace Refinement
+theorem plan (kind : I32) (rank n used budget : Usize) :
+    graph.plan kind rank n used budget ⦃ r =>
+      (r ≠ .None ↔ kind.val = 0 ∧ rank.val < n.val ∧ n.val ≤ 32 ∧
+        used.val < budget.val ∧ used.val < n.val) ∧
+      ∀ a b c, r = .Some (a,b,c) → a.val = 3*rank.val ∧ b.val = a.val+1 ∧
+        c.val = a.val+2 ∧ c.val < 3*n.val ∧ used.val+1 ≤ budget.val ⦄ := by
+  unfold graph.plan graph.bracket
+  step*; simp_all [global_simps]; scalar_tac
+
+theorem advance (s : Slice U32) (d : U32) :
+    graph.advance s d ⦃ r => ∀ i next, r = .Some (i,next) →
+      ∃ h : i.val < s.val.length, i.val < 32 ∧ (s.val[i.val]'h &&& (~~~d)) = 0#u32 ∧
+      ∃ bit : U32, bit.val = (1 <<< i.val) % U32.size ∧ (d &&& bit) = 0#u32 ∧ next = d ||| bit ⦄ := by
+  have scan : graph.ready_loop s d 0#usize ⦃ i =>
+      ∀ h : i.val < s.val.length, i.val < 32 →
+       (s.val[i.val]'h &&& (~~~d)) = 0#u32 ∧
+        ∃ bit : U32, bit.val = (1 <<< i.val) % U32.size ∧ (d &&& bit) = 0#u32 ⦄ := by
+    unfold graph.ready_loop
+    apply loop.spec_decr_nat (fun i => s.val.length - i.val) (fun _ => True)
+    · intro i _
+      unfold graph.ready_loop.body CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+      step*
+    · trivial
+  have ready : graph.ready s d ⦃ r => ∀ i, r = .Some i →
+      ∃ h : i.val < s.val.length, i.val < 32 ∧ (s.val[i.val]'h &&& (~~~d)) = 0#u32 ∧
+      ∃ bit : U32, bit.val = (1 <<< i.val) % U32.size ∧ (d &&& bit) = 0#u32 ⦄ := by
+    unfold graph.ready CoreModels.core.slice.Slice.len rust_primitives.slice.slice_length
+    apply spec_bind scan
+    intro i hi
+    step*
+  unfold graph.advance
+  apply spec_bind ready
+  intro r hr
+  cases r with
+  | none => simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+  | some i =>
+    obtain ⟨h,lt,deps,bit,eq,free⟩ := hr i rfl
+    simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, global_simps, show ¬ 32 ≤ i.val by omega]
+    step*
+end Refinement
+
+namespace Refinement
+-- Each successor is an actual return of the planner for this source rank.
+-- A callback failure aborts the traversal and leaves a finite prefix.
+inductive Splice (n budget : Usize) : Nat → Nat → List Nat → Prop where
+  | start : Splice n budget 0 0 []
+  | skip {i u : Usize} {k : I32} {xs} (prev : Splice n budget i.val u.val xs)
+      (call : graph.plan k i n u budget = ok .None) :
+      Splice n budget (i.val+1) u.val xs
+  | pair {i u : Usize} {k : I32} {xs} {a b c : Usize} (prev : Splice n budget i.val u.val xs)
+      (call : graph.plan k i n u budget = ok (.Some (a,b,c))) :
+      Splice n budget (i.val+1) (u.val+1) (a.val :: b.val :: c.val :: xs)
+
+theorem brackets {n budget rank used slots} (h : Splice n budget rank used slots) :
+    used ≤ budget.val ∧ slots.length = 3*used ∧ slots.Nodup ∧
+    ∀ x ∈ slots, x < 3*rank ∧ x < 3*n.val := by
+  induction h with
+  | start => simp
+  | skip prev call ih =>
+    refine ⟨ih.1,ih.2.1,ih.2.2.1,fun x hx => ?_⟩
+    have := ih.2.2.2 x hx
+    omega
+  | @pair i u k xs a b c prev call ih =>
+    have spec := plan k i n u budget
+    rw [call] at spec
+    obtain ⟨aa,bb,cc,hi,limit⟩ := ((spec_ok _).mp spec).2 a b c rfl
+    obtain ⟨_,len,unique,bound⟩ := ih
+    refine ⟨limit,by simp; omega,?_,?_⟩
+    · have out : ∀ x : Nat, 3*i.val ≤ x → x ∉ xs := by
+        intro x le hx
+        have := bound x hx
+        omega
+      simp only [List.nodup_cons,List.mem_cons]
+      grind
+    · intro x hx
+      simp only [List.mem_cons] at hx
+      grind
+
+end Refinement

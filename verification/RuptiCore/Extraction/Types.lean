@@ -257,7 +257,7 @@ inductive rm_proto.Read where
 | Correlation : rm_proto.Read
 
 /-- [rupti_core::rm_proto::Control]
-    Source: 'core/src/rm_proto.rs', lines 11:0-19:1
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 88:0-88:108
     Visibility: public -/
 structure rm_proto.Control where
   client : Std.U32
@@ -269,14 +269,14 @@ structure rm_proto.Control where
   status : Std.U32
 
 /-- [rupti_core::rm_proto::Sample]
-    Source: 'core/src/rm_proto.rs', lines 35:0-38:1
+    Source: 'core/src/rm_proto.rs', lines 25:0-28:1
     Visibility: public -/
 structure rm_proto.Sample where
   cpu : Std.U64
   gpu : Std.U64
 
 /-- [rupti_core::rm_proto::Correlation]
-    Source: 'core/src/rm_proto.rs', lines 41:0-46:1
+    Source: 'core/src/rm_proto.rs', lines 31:0-36:1
     Visibility: public -/
 structure rm_proto.Correlation where
   clock : Std.U8
@@ -285,7 +285,7 @@ structure rm_proto.Correlation where
   samples : Array rm_proto.Sample 16#usize
 
 /-- [rupti_core::rm_proto::Alloc]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 98:0-98:108
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 89:0-89:108
     Visibility: public -/
 structure rm_proto.Alloc where
   client : Std.U32
@@ -297,7 +297,7 @@ structure rm_proto.Alloc where
   status : Std.U32
 
 /-- [rupti_core::rm_proto::Stream]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 99:0-99:114
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 90:0-90:114
     Visibility: public -/
 structure rm_proto.Stream where
   mem : Std.U32
@@ -310,7 +310,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- [rupti_core::rm_proto::Cursor]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 100:0-100:127
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 91:0-91:127
     Visibility: public -/
 structure rm_proto.Cursor where
   consumed : Std.U64
@@ -323,7 +323,7 @@ structure rm_proto.Cursor where
   overflow : Std.U8
 
 /-- [rupti_core::rm_proto::Batch]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 101:0-101:85
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 92:0-92:85
     Visibility: public -/
 structure rm_proto.Batch where
   count : Std.U32
@@ -333,7 +333,7 @@ structure rm_proto.Batch where
   ops : Array pma.RegOp 124#usize
 
 /-- [rupti_core::rm_proto::Credits]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 102:0-102:90
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 93:0-93:90
     Visibility: public -/
 structure rm_proto.Credits where
   channel : Std.U8
@@ -343,7 +343,7 @@ structure rm_proto.Credits where
   entries : Array (Array Std.U16 2#usize) 63#usize
 
 /-- [rupti_core::rm_proto::Buffer]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 103:0-103:197
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 94:0-94:197
     Visibility: public -/
 structure rm_proto.Buffer where
   header : Std.U64
@@ -362,7 +362,7 @@ structure rm_proto.Buffer where
   extra : Std.U32
 
 /-- [rupti_core::rm_proto::Binding]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 104:0-104:91
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 95:0-95:91
     Visibility: public -/
 structure rm_proto.Binding where
   buffer : Std.U32
@@ -373,7 +373,7 @@ structure rm_proto.Binding where
   reason : Std.U32
 
 /-- [rupti_core::rm_proto::Map]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 105:0-105:130
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 96:0-96:130
     Visibility: public -/
 structure rm_proto.Map where
   client : Std.U32
@@ -387,7 +387,7 @@ structure rm_proto.Map where
   fd : Std.I32
 
 /-- [rupti_core::rm_proto::Unmap]
-    Source: 'core/src/rm_proto.rs', lines 95:12-95:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 106:0-106:97
+    Source: 'core/src/rm_proto.rs', lines 85:12-85:48; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 97:0-97:97
     Visibility: public -/
 structure rm_proto.Unmap where
   client : Std.U32
