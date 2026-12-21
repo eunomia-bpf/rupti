@@ -1,12 +1,8 @@
 #![no_std]
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, AtomicPtr, Ordering::*},
-};
-use rupti_core::{
-    clock::Clock,
-    ring::{Record, Ring},
-};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
+use rupti_core::clock::Clock;
+use rupti_core::ring::{Record, Ring};
 #[rustfmt::skip] mod common;
 #[rustfmt::skip] mod graph;
 #[rustfmt::skip] mod profiler;

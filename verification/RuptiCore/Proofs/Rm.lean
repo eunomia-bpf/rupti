@@ -21,4 +21,9 @@ theorem framing (r : Read) (c o : U32) (p : U64) (n : Usize) :
   unfold Read.frame
   cases r <;> step* <;> simp_all [allowed, global_simps, U64.rMax]
 
+theorem regops_mode (m : U32) :
+    pma.valid_mode m ⦃ ok => ok = true ↔ m.val = 0 ∨ m.val = 1 ⦄ := by
+  unfold pma.valid_mode
+  step*
+
 end RmProof

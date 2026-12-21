@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export LC_ALL=C
 cd "$(dirname "$0")/.."
 prefix=
 out=target/release
@@ -30,6 +31,12 @@ grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
   cut -d' ' -f2 | tr -d '(' | sort > "$out/header"
 diff -u "$out/header" "$out/exports"
 test "$(wc -l < "$out/exports")" -eq 33
+diff -u tests/rupti.abi "$out/exports"
+python3 tests/abi.py > "$out/layout.c"
+"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude "$out/layout.c" -o "$out/layout"
+run "$out/layout" > "$out/layout.abi"
+diff -u tests/layout.abi "$out/layout.abi"
+CC="$cc" benchmarks/build_probe.sh "$out/openrm_probe" "${triple:-}"
 # Force every archive member into the link.
 echo 'int main(void){return 0;}' | "$cc" -x c - -x none -Wl,--whole-archive "$archive" -Wl,--no-whole-archive,-z,defs -pthread -o "$out/link"
 run "$out/link"

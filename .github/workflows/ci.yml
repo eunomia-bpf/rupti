@@ -5,6 +5,34 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: 1.98.1
 jobs:
+  genmc:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    steps:
+      - name: Build GenMC 0.20.0 with LLVM 19
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git g++ cmake make clang-19 llvm-19-dev libclang-19-dev libffi-dev zlib1g-dev libedit-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://codeload.github.com/MPI-SWS/genmc/tar.gz/fab5bba7d9efaf76990227c2f59d62c11c7ea2a3 -o genmc.tgz
+          echo '548a3d740b7f613ffd1738a594258ca321f64e6a69aadddf735e2d6e9c4fed90  genmc.tgz' | sha256sum -c
+          mkdir genmc
+          tar xf genmc.tgz -C genmc --strip-components=1
+          cmake -S genmc -B build -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+          cmake --build build -j3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Explore all bounded ring executions
+        run: |
+          for memory in rc11 arm8; do
+            "$RUNNER_TEMP/build/bin/genmc" --"$memory" --disable-estimation --disable-spin-assume tests/genmc_ring.c > "$RUNNER_TEMP/result" 2>&1 || { cat "$RUNNER_TEMP/result"; exit 1; }
+            cat "$RUNNER_TEMP/result"
+            grep -F 'No errors were detected.' "$RUNNER_TEMP/result"
+            grep -E 'complete executions explored: [1-9]' "$RUNNER_TEMP/result"
+            if grep -E 'blocked executions seen: [1-9]' "$RUNNER_TEMP/result"; then exit 1; fi
+          done
+
   miri:
     runs-on: ubuntu-24.04
     steps:
@@ -29,6 +57,9 @@ jobs:
           cargo fmt --check
           cargo clippy --workspace --all-targets -- -D warnings
           tests/budget.sh
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo clippy --manifest-path fuzz/Cargo.toml --locked --no-default-features --features smoke --bin smoke -- -D warnings
+          cargo run --manifest-path fuzz/Cargo.toml --release --locked --no-default-features --features smoke --bin smoke
           cargo test --release -p rupti-core
       - if: matrix.arch == 'aarch64'
         run: |
@@ -52,12 +83,7 @@ jobs:
           for major in 12 13; do
             qemu-x86_64 -E LD_PRELOAD="$PWD/libcupti.so.$major" "./cupti-tests/negative-$major"
           done
-      - name: Compile the OpenRM probe
-        run: |
-          cc=gcc
-          if [ "${{ matrix.arch }}" = aarch64 ]; then cc=aarch64-linux-gnu-gcc; fi
-          "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -c benchmarks/openrm_probe.c -o "$RUNNER_TEMP/probe.o"
-      - name: Check shared library dependencies and glibc versions
+      - name: Check library and probe dependencies and glibc versions
         run: |
           out=target/release
           dump=objdump
@@ -77,6 +103,8 @@ jobs:
               grep -E 'TLS +LOCAL .* in_resolve$' "$RUNNER_TEMP/symbols"
               grep -E 'TLS +LOCAL .* inside$' "$RUNNER_TEMP/symbols"
             fi
+          done
+          for so in "$out"/{librupti.so,librupti_cupti.so,librupti_cupti.so.12,openrm_probe}; do
             readelf -d "$so" | awk -v ld="[$loader]" '/NEEDED/ && $NF != "[libc.so.6]" && $NF != ld {print; exit 1}'
             readelf -V "$so" | grep -Eo 'GLIBC_[0-9.]+' | sort -Vu > "$RUNNER_TEMP/versions"
             echo GLIBC_2.34 >> "$RUNNER_TEMP/versions"
@@ -107,8 +135,9 @@ jobs:
           curl -fsSL https://github.com/hacspec/hax/releases/download/cargo-hax-v0.5.1/cargo-hax-x86_64-unknown-linux-gnu.tar.zst -o hax.tar.zst
           echo '5ac30d212d682b9e4f83ae7de3611b03a9e1eb716a7c308909c166418e3941a9  hax.tar.zst' | sha256sum -c
           tar --zstd -xf hax.tar.zst -C "$RUNNER_TEMP"
-          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst |
-            tar --zstd -xf - -C "$RUNNER_TEMP"
+          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst -o lean.tar.zst
+          echo '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  lean.tar.zst' | sha256sum -c
+          tar --zstd -xf lean.tar.zst -C "$RUNNER_TEMP"
           export PATH="$RUNNER_TEMP:$RUNNER_TEMP/lean-4.36.0-linux/bin:$PATH"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/lean-4.36.0-linux/bin" >> "$GITHUB_PATH"

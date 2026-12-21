@@ -37,6 +37,14 @@ typedef struct {
 
 typedef struct { uint32_t subDeviceId; } nv2080_alloc_t;
 
+/* NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS (580.173.02 and 610.57.04). */
+typedef struct {
+    uint32_t hObjectError, hObjectEccError, hVASpace, engineType;
+    uint8_t plugin, pad[3];
+} nv_channel_group_t;
+_Static_assert(sizeof(nv_channel_group_t) == 20 && offsetof(nv_channel_group_t, engineType) == 12,
+               "channel group allocation");
+
 typedef struct {
     uint32_t owner, type, flags, width, height;
     int32_t  pitch;
@@ -72,14 +80,24 @@ static uint64_t mono_raw_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-static int parse_pos_int(const char *s) {
-    int v = 0;
-    while (s && *s >= '0' && *s <= '9') {
-        int digit = *s++ - '0';
-        if (v > (INT_MAX - digit) / 10) return 0;
-        v = v * 10 + digit;
+static int parse_u32(const char *s, uint32_t *out) {
+    uint32_t v = 0, base = 10;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        base = 16;
+        s += 2;
     }
-    return v;
+    if (!*s) return 0;
+    for (; *s; ++s) {
+        uint32_t d;
+        if (*s >= '0' && *s <= '9') d = *s - '0';
+        else if (*s >= 'a' && *s <= 'f') d = *s - 'a' + 10;
+        else if (*s >= 'A' && *s <= 'F') d = *s - 'A' + 10;
+        else return 0;
+        if (d >= base || v > (UINT32_MAX - d) / base) return 0;
+        v = v * base + d;
+    }
+    *out = v;
+    return 1;
 }
 
 static int rm_alloc(int fd, uint32_t root, uint32_t parent, uint32_t obj,
@@ -117,35 +135,37 @@ static int rm_alloc_sysmem(int fd, uint32_t client, uint32_t parent, uint32_t cl
 
 static const rupti_profile blackwell = {0, 0x2000000, 0x2000000};
 
-static int batch_error(const char *phase, int rc, const rupti_batch *batch) {
+static int batch_status(const char *phase, int rc, const rupti_batch *batch) {
     fprintf(stderr, "[stream] %s rc=%d (0x%x) count=%u passed=%u direct=%u\n",
             phase, rc, (unsigned)rc, batch->count, batch->passed, batch->direct);
-    unsigned failures = 0;
     for (uint32_t i = 0; i < batch->count && i < 124; ++i) {
         const rupti_reg *op = &batch->ops[i];
-        if (!op->status) continue;
-        ++failures;
         fprintf(stderr, "[stream] batch.ops[%u] status=0x%02x op=%u kind=%u "
                 "offset=0x%08x value=0x%08x mask=0x%08x\n",
                 i, op->status, op->op, op->kind, op->offset, op->value, op->mask);
     }
-    if (!failures && batch->count)
-        fprintf(stderr, "[stream] EXEC_REG_OPS returned no nonzero per-operation status\n");
     return rc;
+}
+
+/* Called before the static probe reuses the scratch batch. */
+void probe_batch(const rupti_batch *batch) {
+    batch_status("EXEC_REG_OPS", 0, batch);
 }
 
 /* The four read-only counter register offsets come from the chip profile.
  * The packet ring is not a counter image. */
 static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4], int baseline) {
-    rupti_batch b = {.count = 4};
+    rupti_batch b = {.count = 4, .mode = 1};
     uint32_t words[4], delta[4];
     const uint32_t offsets[] = {0, 4, 8, 12};
     for (unsigned i = 0; i < 4; ++i)
         b.ops[i] = (rupti_reg){.offset = regs[i], .mask = UINT32_MAX};
     int rc = rupti_pm_exec(rm, &blackwell, &b);
-    if (rc || b.count != 4) return batch_error("counter read", rc ? rc : -EPROTO, &b);
+    if (!rc && b.count != 4) rc = -EPROTO;
+    batch_status("counter read", rc, &b);
+    if (rc) return rc;
     for (unsigned i = 0; i < 4; ++i) {
-        if (b.ops[i].status) return batch_error("counter read", -EIO, &b);
+        if (b.ops[i].status) return -EIO;
         words[i] = b.ops[i].value;
     }
     rc = rupti_counter_deltas(words, 4, prev, offsets, delta);
@@ -163,9 +183,9 @@ static int hotter(const void *a, const void *b) {
 static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *dma,
                       const uint16_t *counts, size_t gpcs, uint32_t max_tpc,
                       int seconds, const uint32_t *regs) {
-    rupti_batch batch = {0};
+    rupti_batch batch = {.mode = pma->ctxsw ? 0 : 1};
     int rc = rupti_pc_program(rm, &blackwell, &batch, pma->channel, 1, max_tpc, counts, gpcs);
-    if (rc) return batch_error(batch.count ? "EXEC_REG_OPS" : "topology/credits", rc, &batch);
+    if (rc) return batch_status(batch.count ? "EXEC_REG_OPS" : "topology/credits", rc, &batch);
     uint32_t prev[4] = {0};
     if (regs && (rc = counters(rm, regs, prev, 1))) return rc;
     rupti_partial states[2048] = {{0}};
@@ -223,24 +243,22 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
 }
 
 int main(int argc, char **argv) {
-    int seconds = argc > 1 ? parse_pos_int(argv[1]) : 3;
-    if (seconds < 1) seconds = 1;
-
-    int stream = argc > 2 && !strcmp(argv[2], "--pma-stream");
+    int pc_stream = argc > 2 && !strcmp(argv[2], "--pc-stream");
+    int stream = pc_stream || (argc > 2 && !strcmp(argv[2], "--pma-stream"));
+    uint32_t duration = 3;
     int read_regs = argc == 8 && stream && !strcmp(argv[3], "--counters");
-    if (argc > 2 && !(argc == 3 && stream) && !read_regs) {
-        fprintf(stderr, "usage: %s [seconds [--pma-stream [--counters SM TENSOR L2 HBM]]]\n", argv[0]);
+    if ((argc > 1 && (!parse_u32(argv[1], &duration) || !duration || duration > INT_MAX)) ||
+        (argc > 2 && !(argc == 3 && stream) && !read_regs)) {
+        fprintf(stderr, "usage: %s [seconds [--pma-stream|--pc-stream [--counters SM TENSOR L2 HBM]]]\n", argv[0]);
         return 2;
     }
+    int seconds = (int)duration;
     uint32_t regs[4];
     for (int i = 0; read_regs && i < 4; ++i) {
-        char *end;
-        unsigned long off = strtoul(argv[4+i], &end, 0);
-        if (end == argv[4+i] || *end || off % 4 || off >= blackwell.read_end) {
+        if (!parse_u32(argv[4+i], &regs[i]) || regs[i] % 4 || regs[i] >= blackwell.read_end) {
             fprintf(stderr, "invalid counter offset: %s\n", argv[4+i]);
             return 2;
         }
-        regs[i] = (uint32_t)off;
     }
     int stream_rc = stream ? -ENODEV : 0;
     int fd = open("/dev/nvidiactl", O_RDWR | O_CLOEXEC);
@@ -387,7 +405,17 @@ int main(int argc, char **argv) {
     /* 4. MAXWELL_PROFILER_DEVICE (0xB2CC) + PMA Stream + SMPC + HS Credits */
     uint32_t h_pm = 0x30000001u, h_pma_buf = 0x30000002u, h_pma_avail = 0x30000003u;
     rupti_rm rm_pm = { .fd = fd, .client = client, .parent = hsub, .object = h_pm };
-    rc = rupti_pm_open(&rm_pm, 0, 0, 0);
+    uint32_t h_tsg = 0x30000004u;
+    rupti_rm tsg = {fd, client, hdev, h_tsg};
+    if (pc_stream) {
+        nv_channel_group_t group = {.engineType = 1};
+        rc = rm_alloc(fd, client, hdev, h_tsg, 0xa06c, &group, sizeof(group), NULL);
+        printf("[5] KEPLER_CHANNEL_GROUP_A (GR) rc=0x%x target=0x%x\n", rc, h_tsg);
+        if (rc) { stream_rc = rc; goto cleanup; }
+        rc = rupti_pm_open(&rm_pm, 0, client, h_tsg);
+    } else {
+        rc = rupti_pm_open(&rm_pm, 0, 0, 0);
+    }
     printf("[5] rupti_pm_open (0xB2CC) rc=0x%x\n", rc);
     if (stream && rc) stream_rc = rc;
     if (rc == 0) {
@@ -408,9 +436,10 @@ int main(int argc, char **argv) {
 
             rupti_pma pma; memset(&pma, 0, sizeof(pma));
             pma.memory = h_pma_buf; pma.size = pma_size; pma.available = h_pma_avail;
-            int src = rupti_pm_start(&rm_pm, &pma, 0);
-            printf("[5] rupti_pm_start(pc=0, SMPC) rc=0x%x channel=%u va=0x%llx\n",
-                   src, pma.channel, (unsigned long long)pma.va);
+            pma.ctxsw = pc_stream;
+            int src = rupti_pm_start(&rm_pm, &pma, pc_stream);
+            printf("[5] rupti_pm_start(pc=%d, %s) rc=0x%x channel=%u va=0x%llx\n",
+                   pc_stream, pc_stream ? "PC_SAMPLER" : "SMPC", src, pma.channel, (unsigned long long)pma.va);
             if (src == 0) {
                 if (stream) {
                     if (!is_blackwell || !complete) stream_rc = -ENOTSUP;
@@ -428,18 +457,20 @@ int main(int argc, char **argv) {
                     printf("[5] rupti_pm_credits rc=0x%x rupti_pm_update rc=0x%x avail=%llu put=%llu overflow=%u\n",
                            crc, urc, (unsigned long long)cur.available, (unsigned long long)cur.put, cur.overflow);
                 }
-                int stop_rc = rupti_pm_stop(&rm_pm, pma.channel, 0);
-                printf("[5] rupti_pm_stop(pc=0) rc=0x%x\n", stop_rc);
+                int stop_rc = rupti_pm_stop(&rm_pm, pma.channel, pc_stream);
+                printf("[5] rupti_pm_stop(pc=%d) rc=0x%x\n", pc_stream, stop_rc);
                 if (stream && !stream_rc) stream_rc = stop_rc;
             } else if (stream) stream_rc = src;
             if (mb_rc == 0) rupti_rm_unmap(&rm_pm, &map_buf);
             if (mfd_buf >= 0) close(mfd_buf);
-            rupti_rm r1 = { fd, client, hdev, h_pma_buf }, r2 = { fd, client, hdev, h_pma_avail };
-            rupti_rm_free(&r1); rupti_rm_free(&r2);
         }
         rupti_rm_free(&rm_pm);
+        if (!a2) rupti_rm_free(&(rupti_rm){fd, client, hdev, h_pma_avail});
+        if (!a1) rupti_rm_free(&(rupti_rm){fd, client, hdev, h_pma_buf});
     }
+    if (pc_stream) rupti_rm_free(&tsg);
 
+cleanup: ;
     rupti_rm r_sub = { fd, client, hdev, hsub };
     rupti_rm r_dev = { fd, client, client, hdev };
     rupti_rm r_cli = { fd, client, client, client };

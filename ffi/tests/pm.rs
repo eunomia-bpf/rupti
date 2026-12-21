@@ -12,6 +12,7 @@ mod rm {
 
     pub const IOCTL: usize = 16;
     thread_local! {
+        pub static PHASES: RefCell<Vec<(u32,u32,u32,u8)>> = const { RefCell::new(Vec::new()) };
         pub static SCRIPT: RefCell<VecDeque<(u32, u32)>> = const { RefCell::new(VecDeque::new()) };
     }
     pub unsafe fn syscall(_: usize, _: usize, request: usize, arg: usize) -> isize {
@@ -23,6 +24,17 @@ mod rm {
             assert_eq!(frame.size, 3);
             // Only context profiling is permitted when the query succeeds.
             (frame.params as *mut [u8; 3]).write([0, 1, 0]);
+        }
+        if cmd == 0xb0cc010a {
+            let b = &mut *(frame.params as *mut rupti_core::rm_proto::Batch);
+            PHASES.with_borrow_mut(|v| v.push((b.mode, b.count, b.ops[0].offset, b.ops[0].kind)));
+            if status == 4 {
+                b.ops[1].status = 4;
+                b.ops[2].status = 0x20;
+                frame.status = 0;
+                return 0;
+            }
+            b.passed = 1;
         }
         frame.status = status;
         0
@@ -56,6 +68,37 @@ mod profiler {
         run(1, &setup, 0);
         run(0, &setup[..1], -13);
         run(1, &[(0xb0cc011d, 0x55)], 0x55);
+    }
+    #[test]
+    fn blackwell_phases() {
+        let rm = Rm { fd: 3, client: 1, parent: 2, object: 3 };
+        let profile = ChipProfile { first: 0, read_end: 0x2000000, write_end: 0x2000000 };
+        let mut b: Batch = unsafe { core::mem::zeroed() };
+        let program = |b: &mut Batch| unsafe { rupti_pc_program(&rm, &profile, b, 7, 1, 1, &1, 1) };
+        for mode in [0, 1] {
+            b.mode = mode;
+            crate::rm::SCRIPT.with_borrow_mut(|s| {
+                s.push_back((0xb0cc010e, 0));
+                s.extend([(0xb0cc010a, 0); 5]);
+            });
+            assert_eq!(program(&mut b), 0);
+            assert_eq!(
+                crate::rm::PHASES.take(),
+                [
+                    (mode, 8, 0x2b1128, 0),
+                    (mode, 4, 0x200300, 0),
+                    (mode, 1, 0x424304, 0),
+                    (mode, 18, 0x200928, 0),
+                    (mode, 1, 0x4243dc, 1)
+                ]
+            );
+        }
+        crate::rm::SCRIPT.with_borrow_mut(|s| s.extend([(0xb0cc010e, 0), (0xb0cc010a, 4)]));
+        assert_eq!(program(&mut b), -5);
+        assert_eq!((b.count, b.ops[0].status, b.ops[1].status, b.ops[2].status), (8, 0, 4, 0x20));
+        b.mode = 2;
+        assert_eq!(program(&mut b), -22);
+        assert_eq!(unsafe { rupti_pm_exec(&rm, &profile, &mut b) }, -22);
     }
     #[test]
     fn invalid_batch_never_reaches_ioctl() {

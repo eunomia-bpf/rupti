@@ -6,20 +6,19 @@ postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
 by `cfg(charon)`. Both builds use the same queue transition functions.
 
-Lean 4 is the sole formal verification system. The package has **274
-theorems** across 4,696 audited declarations and checks **121/121 extracted production functions**. Including
-20 generated loop definitions and bodies gives 141/141. No bounded
-verification harnesses remain.
+All proof obligations use Lean 4. The package has **275
+theorems** across 4,699 audited declarations and checks **122/122 extracted production functions**. Including
+20 generated loop definitions and bodies gives 142/142.
 
 | Production source | Lines |
 | --- | ---: |
-| Safe Rust core | 1,658 |
-| C ABI and build script | 445 |
+| Safe Rust core | 1,661 |
+| C ABI and build script | 442 |
 | CUPTI and build script | 816 |
 | Public header | 81 |
 | Total | 3,000 |
 
-The safe Rust share is 55.27%. It includes the atomic storage adapter.
+The safe Rust share is 55.37%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
 
 [Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
@@ -39,7 +38,25 @@ retry counts toward attempts. The test checks that attempts equal consumed
 plus live plus dropped before testing saturation and reset. Miri uses a
 smaller workload. Its results apply to the executions it observes.
 
+[The C11 ring check](../tests/genmc_ring.c) follows the atomic adapter.
+Two producers each attempt two writes into two slots. One consumer tries
+two pops during the race and drains after both joins. Head reservation is
+relaxed. Producers acquire tail and sequence, then publish with release.
+The consumer acquires sequence, reserves tail by release CAS, reads eight
+relaxed words and releases the recycled sequence. The drop count uses
+relaxed CAS with retry. Strong CAS there removes spurious failures while
+preserving interference. Progress assumes finite spurious retries.
+
+GenMC 0.20.0 with LLVM 19.1.7 explored 5,182 complete RC11 executions
+and 4,724 ARMv8 executions with zero blocked executions or errors.
+The assertions check word integrity, unique delivery, producer order,
+accepted IDs, and conservation before and after draining. These counts
+apply to the bounded program, excluding infinite stuttering. They do
+not establish fairness, arbitrary queue sizes or device DMA ordering.
+
 ## Reproduce
+
+See [offline reproduction and ABI checks](reproducibility.md).
 
 Install cargo-hax 0.5.1 and Lean 4.36.0. The pinned backend uses Charon
 nightly-2026.12.03, Aeneas build-cfd79c8 and hax-lean v0.3.46. The first run

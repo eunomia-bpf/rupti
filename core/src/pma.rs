@@ -131,3 +131,6 @@ pub fn sm_write(bw: bool, g: u32, t: u32, sm: u32, i: u32) -> Option<(u32, u32)>
         _ => None,
     }
 }
+pub fn valid_mode(mode: u32) -> bool {
+    mode <= 1
+}

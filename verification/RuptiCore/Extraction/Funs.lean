@@ -2925,6 +2925,12 @@ def pma.sm_write
           else ok core.option.Option.None
         | _ => ok core.option.Option.None
 
+/-- [rupti_core::pma::valid_mode]:
+    Source: 'core/src/pma.rs', lines 134:0-136:1
+    Visibility: public -/
+def pma.valid_mode (mode : Std.U32) : RustM Bool := do
+  ok (mode <= 1#u32)
+
 /-- [rupti_core::report::gpfifo]:
     Source: 'core/src/report.rs', lines 2:0-4:1
     Visibility: public -/

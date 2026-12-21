@@ -1,0 +1,39 @@
+[package]
+name = "rupti-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+rupti-core = { path = "../core" }
+libfuzzer-sys = { version = "0.4", optional = true }
+
+[features]
+smoke = []
+default = ["libfuzzer-sys"]
+
+[[bin]]
+name = "fuzz_dma"
+path = "fuzz_dma.rs"
+required-features = ["libfuzzer-sys"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_activity"
+path = "fuzz_activity.rs"
+required-features = ["libfuzzer-sys"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smoke"
+path = "smoke.rs"
+required-features = ["smoke"]
