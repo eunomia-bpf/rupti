@@ -1,0 +1,286 @@
+import RuptiCore.Proofs.Lifecycle
+import RuptiCore.Proofs.Contracts
+import RuptiCore.Proofs.Stack
+import RuptiCore.Proofs.Records
+
+open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
+set_option maxHeartbeats 4000000
+namespace Refinement
+
+/-- One serial lane, one queue and one sampler configuration. Accounting
+uses mathematical integers so that a trace can outlive a machine counter. -/
+structure State where
+  ids : correlation.Stack
+  lane : timeline.Fifo
+  timer : clock.Clock
+  graph : graph.Replay
+  contexts : Slice fecs.Context
+  capacity : U64
+  head : U64
+  tail : U64
+  attempts : Nat
+  drops : Nat
+  submitted : Nat
+  retired : Nat
+  refused : Nat
+  cursor : U64
+  previous : Array U32 4#usize
+  wide : Bool
+  partials : Slice pc.Partial
+  samples : Array pc.Sample 4#usize
+  hot : Slice pc.Hot
+
+def Invariant (s : State) : Prop :=
+  RingProof.valid s.capacity s.head s.tail s.attempts s.drops ∧
+  ActivityProof.invariant s.lane ∧
+  s.submitted = s.retired + s.lane.len.val + s.refused ∧
+  (∀ j (hj : j < s.partials.val.length), s.partials.val[j].used.val < (if s.wide then 9 else 8))
+
+inductive TraceOp
+  | push (k : Usize) (v : U64)
+  | pop (k : Usize)
+  | reset
+  | encode (work : activity.Work) (start stop : U64) (rc : I32)
+  | prepare (u : U64) (w : activity.Work) (last : CoreModels.core.option.Option activity.Work)
+  | enqueue
+  | retire
+  | offer
+  | take
+  | conflict
+  | convert (gpu : U64)
+  | replay (armed : Bool)
+  | complete (status : I32)
+  | switchContext (record : fecs.Record) (gap : Bool)
+  | report (words : Slice (Array U64 2#usize)) (get put key : U32) (id : U64)
+  | span (available size : U64) (overflow : Bool)
+  | deltas (words : Slice U32) (offsets : Array U32 4#usize)
+  | validate (profile : pma.ChipProfile) (ops : Slice pma.RegOp)
+  | feed (state : pc.Partial) (byte : U8)
+  | packet (data : Array U8 32#usize)
+  | credit (addr key n active issued : U64)
+
+abbrev Opt := CoreModels.core.option.Option
+
+abbrev Result : TraceOp → Type
+  | .push .. => I32 × correlation.Stack
+  | .pop .. => (I32 × U64) × correlation.Stack
+  | .reset => correlation.Stack
+  | .encode .. => Array U64 28#usize
+  | .prepare .. => Opt Bool × timeline.Fifo
+  | .enqueue | .retire => timeline.Fifo
+  | .offer => U64 × Bool
+  | .take => U64 × U64
+  | .conflict => Unit
+  | .convert .. => Opt U64 × clock.Clock
+  | .replay .. => graph.Replay
+  | .complete .. => I32 × graph.Replay
+  | .switchContext .. => Opt (U64 × U64) × Slice fecs.Context
+  | .report .. => Opt (U32 × U64 × U64)
+  | .span .. => Opt (U64 × U64 × U64)
+  | .deltas .. => Opt (Array U32 4#usize) × Array U32 4#usize
+  | .validate .. => Bool
+  | .feed .. => Opt pc.Sample × pc.Partial
+  | .packet .. => Opt (pc.Header × Usize) × Slice pc.Partial × Array pc.Sample 4#usize
+  | .credit .. => Slice pc.Hot
+
+def transition (s : State) : (op : TraceOp) → RustM (Result op)
+  | .push k v => s.ids.push k v
+  | .pop k => s.ids.pop k
+  | .reset => s.ids.reset
+  | .encode w a b rc => activity.encode w a b rc
+  | .prepare u w last => s.lane.prepare u w last
+  | .enqueue => s.lane.finish
+  | .retire => s.lane.retire s.lane.head
+  | .offer => ring.offer s.head s.tail s.capacity
+  | .take => ring.take s.head s.tail s.capacity
+  | .conflict => ok ()
+  | .convert t => s.timer.convert t
+  | .replay b => do let g ← s.graph.discard; g.launch b
+  | .complete rc => s.graph.complete rc
+  | .switchContext r gap => fecs.track s.contexts r gap
+  | .report w g p k id => report.consume w g p k id
+  | .span a n o => pma.span s.cursor a n o
+  | .deltas w o => pma.deltas w s.previous o
+  | .validate p ops => pma.validate p ops
+  | .feed st byte => st.feed byte s.wide
+  | .packet d => pc.packet d s.partials s.wide s.samples
+  | .credit p k n a i => pc.add s.hot p k n a i
+
+def commit (s : State) : (op : TraceOp) → Result op → State
+  | .push .., r => {s with ids := r.2}
+  | .pop .., r => {s with ids := r.2}
+  | .reset, r => {s with ids := r}
+  | .prepare .., r => {s with lane := r.2}
+  | .enqueue, r => {s with lane := r, submitted := s.submitted+1, refused := s.refused + (if s.lane.len.val = 1023 then 1 else 0)}
+  | .retire, r => {s with lane := r, retired := s.retired + (s.lane.len.val - r.len.val)}
+  | .offer, r => {s with head := r.1, attempts := s.attempts+1, drops := s.drops + r.2.toNat}
+  | .take, r => {s with tail := r.1}
+  | .conflict, _ => {s with attempts := s.attempts+1, drops := s.drops+1}
+  | .convert .., r => {s with timer := r.2}
+  | .replay .., r => {s with graph := r}
+  | .complete .., r => {s with graph := r.2}
+  | .switchContext .., r => {s with contexts := r.2}
+  | .span .., r => match r with
+    | .None => s
+    | .Some (_,_,t) => {s with cursor := t}
+  | .deltas .., r => {s with previous := r.2}
+  | .packet .., r => {s with partials := r.2.1, samples := r.2.2}
+  | .credit .., r => {s with hot := r}
+  | _, _ => s
+
+/-- Allowed observations at the interface of each operation. -/
+def AbstractProfiler (s : State) : (op : TraceOp) → Result op → Prop
+  | .push k v, r => (r.1.val ≠ 0 → r.2 = s.ids) ∧
+      (r.1.val = 0 → 0 < k.val ∧ k.val < 6 ∧ StackProof.top r.2 k v ∧
+        ∀ j, j ≠ k.val → r.2.heads.val[j]? = s.ids.heads.val[j]?)
+  | .pop k, r => (r.1.1.val ≠ 0 → r.2 = s.ids) ∧
+      (r.1.1.val = 0 → 0 < k.val ∧ k.val < 6 ∧ StackProof.top s.ids k r.1.2 ∧
+        r.2.heads.val[k.val]? = s.ids.links.val[r.2.free.val]? ∧
+        ∀ j, j ≠ k.val → r.2.heads.val[j]? = s.ids.heads.val[j]?)
+  | .reset, r => r.free.val = 0 ∧ r.used.val = 0 ∧ ∀ k : Nat, 0 < k → k < 6 → r.heads.val[k]? = some 0#u8
+  | .encode w a _ _, r => (r.val[0]'(by simp)).val % 4294967296 = w.kind.val ∧
+      (w.kind.val = 3 ∨ w.kind.val = 10 → r.val[2]? = some a ∧
+       (r.val[3]'(by simp)).val ≥ a.val ∧ (r.val[11]'(by simp)).val / 4294967296 = w.id.val)
+  | .prepare u w last, r =>
+      r.2.head = s.lane.head ∧ r.2.tail = s.lane.tail ∧ r.2.len = s.lane.len ∧ r.2.chain = false ∧
+      (r.1 = .None ↔ s.lane.len.val ≥ 1023) ∧
+      (r.1 = .Some true → s.lane.chain ∧ s.lane.stream = u ∧ s.lane.len.val ≠ 0 ∧
+        w.graph.val = 0 ∧ (w.kind.val = 3 ∨ w.kind.val = 10) ∧
+        ∃ prev, last = .Some prev ∧ prev.stream = w.stream ∧ prev.graph.val = 0 ∧
+          prev.kind = w.kind ∧ UScalar.wrapping_add prev.id 1#u32 = w.id)
+  | .enqueue, r => ActivityProof.invariant r ∧ r.head = s.lane.head ∧ r.len.val = min 1023 (s.lane.len.val+1)
+  | .retire, r => ActivityProof.invariant r ∧ r.tail = s.lane.tail ∧ (r = s.lane ∨ r.len.val+1 = s.lane.len.val)
+  | .offer, r => s.tail.val ≤ r.1.val ∧ r.1.val-s.tail.val ≤ s.capacity.val ∧
+      r.1.val + r.2.toNat = s.head.val+1
+  | .take, r => s.tail.val ≤ r.1.val ∧ r.1.val ≤ s.head.val ∧ s.head.val-r.1.val ≤ s.capacity.val ∧
+      (r.1 = s.tail ∨ (r.1.val = s.tail.val+1 ∧ r.2.val = s.tail.val+s.capacity.val))
+  | .conflict, _ => True
+  | .convert t, r => s.timer.last.val ≤ r.2.last.val ∧
+      (r.1 = .None ↔ s.timer.dg.val = 0 ∨ t.val < s.timer.gpu.val ∨ ClockProof.affine s.timer t ≥ 2^64) ∧
+      ∀ v, r.1 = .Some v → v = r.2.last ∧ v.val = max s.timer.last.val (ClockProof.affine s.timer t)
+  | .replay b, r => r.pending.val = b.toNat ∧ s.graph.lost.val ≤ r.lost.val
+  | .complete rc, r => (rc.val = 600 → r.2 = s.graph) ∧
+      (r.1.val = 1 → s.graph.pending.val ≠ 0 ∧ rc.val = 0 ∧ r.2.pending.val = 0)
+  | .switchContext v _, r => r.2.val.length = s.contexts.val.length ∧
+      ∀ a b, r.1 = .Some (a,b) → a.val ≤ v.timestamp.val ∧ b.val ≤ v.timestamp.val
+  | .report w g _ k id, r => ∀ i c t, r = .Some (i,c,t) →
+      i ≠ g ∧ c = id ∧ i.val < w.val.length ∧ ∃ v, w.val[g.val]? = some v ∧
+        (v.val[0]'(by simp)).val % 2^32 = k.val ∧ v.val[1]? = some t
+  | .span a n o, r => ∀ x y t, r = .Some (x,y,t) → o = false ∧ x.val+y.val = a.val ∧
+      t.val < n.val ∧ s.cursor.val+x.val ≤ n.val ∧
+      (s.cursor.val+a.val = t.val ∨ s.cursor.val+a.val = n.val+t.val)
+  | .deltas .., r => (r.1 = .None → r.2 = s.previous) ∧
+      ∀ v, r.1 = .Some v → ContractProof.difference s.previous r.2 v 4
+  | .validate p ops, b => b = true → 0 < ops.val.length ∧ ops.val.length ≤ 124 ∧ ProtocolProof.checked p ops ops.val.length
+  | .feed .., r => r.2.used.val < (if s.wide then 9 else 8) ∧ ∀ v, r.1 = .Some v → SamplingProof.decoded v
+  | .packet .., r => r.2.1.val.length = s.partials.val.length ∧
+      (∀ j (hj : j < r.2.1.val.length), r.2.1.val[j].used.val < (if s.wide then 9 else 8)) ∧
+      ∀ h n, r.1 = .Some (h,n) → h.tpc.val < s.partials.val.length ∧ n.val ≤ 4 ∧ h.len.val ≤ 28
+  | .credit .., r => SamplingProof.monotone s.hot r
+
+theorem discard (g : graph.Replay) :
+    g.discard ⦃ r => r.pending.val = 0 ∧ g.lost.val ≤ r.lost.val ⦄ := by
+  unfold graph.Replay.discard CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
+  step*; simp_all [global_simps]; exact PcProof.sat _ _
+
+theorem single (s : State) (op : TraceOp) (h : Invariant s) :
+    transition s op ⦃ r => AbstractProfiler s op r ⦄ := by
+  obtain ⟨⟨le,bound,_⟩,lane,_,valid⟩ := h
+  cases op <;> simp only [transition,AbstractProfiler]
+  · exact StackProof.push _ _ _
+  · exact StackProof.pop _ _
+  · exact ActivityProof.reset _
+  · exact RecordProof.encode _ _ _ _
+  · exact LifecycleProof.prepare _ _ _ _
+  · exact ActivityProof.enqueue _ lane
+  · exact ActivityProof.retire _ lane _
+  · exact RingProof.offer_safe _ _ _ le bound
+  · exact RingProof.take_safe _ _ _ le bound
+  · simp
+  · exact ContractProof.clock _ _
+  · rename_i b
+    apply spec_bind (discard _)
+    intro g hg
+    cases b
+    · simp [graph.Replay.launch]
+      apply spec_mono (discard _)
+      intro t ht
+      exact ⟨ht.1,le_trans hg.2 ht.2⟩
+    · simp [graph.Replay.launch,hg.2]
+  · unfold graph.Replay.complete
+    split_ifs <;> simp_all [global_simps]
+    apply spec_bind (discard _)
+    intros; simp
+  · exact ProtocolProof.track _ _ _
+  · exact ContractProof.report _ _ _ _ _
+  · exact DmaProof.span _ _ _ _
+  · exact ContractProof.deltas _ _ _
+  · exact ProtocolProof.batch _ _
+  · exact SamplingProof.byte _ _ _
+  · exact SamplingProof.packet _ _ _ _ valid
+  · exact SamplingProof.hot _ _ _ _ _ _
+
+def Progress (s t : State) : Prop :=
+  s.timer.last.val ≤ t.timer.last.val ∧ s.drops ≤ t.drops ∧ s.refused ≤ t.refused ∧
+  SamplingProof.monotone s.hot t.hot
+
+theorem preserve (s : State) (op : TraceOp) (r : Result op) (h : Invariant s)
+    (a : AbstractProfiler s op r) : Invariant (commit s op r) ∧ Progress s (commit s op r) := by
+  obtain ⟨ring,lane,balance,valid⟩ := h
+  cases op <;> simp only [AbstractProfiler] at a
+  case span =>
+    cases r <;> simp [commit,Invariant,Progress,SamplingProof.monotone,ring,lane,balance,valid]
+    exact valid
+  all_goals simp [commit,Invariant,Progress,SamplingProof.monotone,ring,lane,balance,valid]
+  all_goals try exact valid
+  all_goals try exact a.1
+  all_goals try exact a.2.1
+  all_goals try exact a
+  case prepare =>
+    simp [ActivityProof.invariant,a.1,a.2.1,a.2.2.1]
+    exact lane
+  case enqueue =>
+    refine ⟨a.1,?_⟩
+    unfold ActivityProof.invariant at lane
+    split_ifs <;> omega
+  case retire =>
+    refine ⟨a.1,?_⟩
+    rcases a.2.2 with h|h
+    · rw [h]; simp
+    · omega
+  all_goals unfold RingProof.valid at *; omega
+
+/-- Typed observations keep returned data and mutated storage together. -/
+def run : List TraceOp → State → RustM (List ((op : TraceOp) × Result op) × State)
+  | [], s => ok ([],s)
+  | op :: xs, s => do
+    let r ← transition s op
+    let (ys,t) ← run xs (commit s op r)
+    ok (⟨op,r⟩ :: ys,t)
+
+inductive Refines : State → List TraceOp → List ((op : TraceOp) × Result op) → State → Prop
+  | nil {s} : Refines s [] [] s
+  | cons {s t op xs ys} {r : Result op} :
+      AbstractProfiler s op r → Invariant (commit s op r) →
+      Refines (commit s op r) xs ys t → Refines s (op::xs) (⟨op,r⟩::ys) t
+
+theorem trace (xs : List TraceOp) (s : State) (h : Invariant s) :
+    run xs s ⦃ out => Refines s xs out.1 out.2 ∧ Invariant out.2 ∧ Progress s out.2 ⦄ := by
+  induction xs generalizing s with
+  | nil =>
+    simp only [run,spec_ok]
+    exact ⟨.nil,h,by simp [Progress,SamplingProof.monotone]⟩
+  | cons op xs ih =>
+    simp only [run]
+    apply spec_bind (single s op h)
+    intro r hr
+    obtain ⟨hv,hp⟩ := preserve s op r h hr
+    apply spec_bind (ih _ hv)
+    rintro ⟨ys,t⟩ ⟨path,inv,ht⟩
+    apply (spec_ok _).mpr
+    refine ⟨.cons hr hv path,inv,le_trans hp.1 ht.1,le_trans hp.2.1 ht.2.1,
+      le_trans hp.2.2.1 ht.2.2.1, hp.2.2.2.1.trans ht.2.2.2.1,?_⟩
+    intro j hj hk
+    have hm : j < (commit s op r).hot.val.length := hp.2.2.2.1 ▸ hj
+    exact le_trans (hp.2.2.2.2 j hj hm) (ht.2.2.2.2 j hm hk)
+end Refinement

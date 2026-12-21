@@ -33,6 +33,11 @@ jobs:
         run: tests/run.sh ${{ matrix.arch }}
       - name: Check CUDA 12 and 13 activity libraries
         run: tests/cupti.sh ${{ matrix.arch }}
+      - name: Compile the OpenRM probe
+        run: |
+          cc=gcc
+          if [ "${{ matrix.arch }}" = aarch64 ]; then cc=aarch64-linux-gnu-gcc; fi
+          "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -c benchmarks/openrm_probe.c -o "$RUNNER_TEMP/probe.o"
       - name: Check shared library dependencies and glibc versions
         run: |
           out=target/release
@@ -59,25 +64,6 @@ jobs:
             tar xz -C "$INLINE_HOOK" --strip-components=1
           (cd "$INLINE_HOOK" && cargo build --release -p inline-hook && ln -s target/release lib)
           tests/examples.sh
-
-  kani:
-    runs-on: ubuntu-24.04
-    env:
-      RUSTUP_TOOLCHAIN: nightly-2026-08-21
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustc-dev,llvm-tools
-          curl -fsSL -H 'Accept: application/octet-stream' https://api.github.com/repositories/351882164/releases/assets/566906903 -o kani.tar.gz
-          echo '32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3  kani.tar.gz' | sha256sum -c
-          tar xzf kani.tar.gz -C "$RUNNER_TEMP"
-          export KANI_HOME="$RUNNER_TEMP/kani-0.68.0"
-          export PATH="$KANI_HOME/bin:$PATH"
-          export LD_LIBRARY_PATH="$(rustc --print sysroot)/lib"
-          kani-driver core/src/lib.rs -Z unstable-options --harness-timeout 100s
-          kani-driver tests/boundary.rs -Z unstable-options --harness-timeout 100s
 
   lean:
     runs-on: ubuntu-24.04

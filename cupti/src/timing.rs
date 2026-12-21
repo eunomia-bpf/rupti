@@ -1,10 +1,8 @@
-use super::{emit_work, Work};
-use core::{ cell::UnsafeCell, sync::atomic::{AtomicBool, Ordering::*} };
-use rupti_core::timeline::{self, Fifo, N};
+use super::{emit_work, Work}; use core::{ cell::UnsafeCell, sync::atomic::{AtomicBool, Ordering::*} };
+use rupti_core::timeline::{self, Fifo, N, Slot};
 extern "C" { fn make_event(out: &mut u64) -> i32; fn drop_event(handle: u64) -> i32;
     fn put_event(handle: u64, stream: u64) -> i32; fn ready_event(handle: u64) -> i32;
     fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32; fn timestamp() -> u64; fn lost(); }
-use timeline::Slot;
 struct Timeline { context: usize, anchor: u64, epoch: u64, slots: [Slot; N], q: Fifo }
 fn interval(a: u64, b: u64) -> Option<u64> {
     if a == 0 || b == 0 { return None; }
@@ -24,9 +22,8 @@ impl Timeline {
                 let q = ready_event(slot.end);
                 if q == 600 && !release { busy = true; } else {
                     let start = timeline::start(slot.chained, slot.start, prev);
-                    if q != 0 { lost(); drop_event(slot.end); } else if let Some((offset, length)) = interval(self.anchor, start).zip(interval(start, slot.end))
-                    {
-                        let time = self.epoch.saturating_add(offset); emit_work(w, time, time.saturating_add(length), 0);
+                    if q != 0 { lost(); drop_event(slot.end); } else if let Some((offset, length)) = interval(self.anchor, start).zip(interval(start, slot.end)) {
+                        let (a,b) = timeline::interval(self.epoch,offset,length); emit_work(w,a,b,0);
                     } else { lost(); }
                     slot.clear(q != 0);
                 }
@@ -37,11 +34,9 @@ impl Timeline {
     }
     unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
         if self.anchor == 0 {
-            let mut event = 0;
-            if make_event(&mut event) != 0 { return false; }
-            let t = timestamp();
-            if put_event(event, stream) != 0 { drop_event(event); return false; }
-            self.epoch = t.saturating_add(timestamp().saturating_sub(t) / 2); self.anchor = event; self.context = context;
+            let mut event = 0; if make_event(&mut event) != 0 { return false; }
+            let t = timestamp(); if put_event(event, stream) != 0 { drop_event(event); return false; }
+            self.epoch = timeline::anchor(t,timestamp()); self.anchor = event; self.context = context;
         }
         if self.q.len >= N - 4 { self.poll(false, false); }
         let last = &self.slots[timeline::previous(self.q.tail) & 1023].work;
@@ -50,20 +45,13 @@ impl Timeline {
         if slot.end == 0 && make_event(&mut slot.end) != 0 { return false; }
         if !chained {
             if slot.start == 0 && make_event(&mut slot.start) != 0 { return false; }
-            if put_event(slot.start, stream) != 0 {
-                drop_event(slot.start); slot.start = 0; return false;
-            }
+            if put_event(slot.start, stream) != 0 { drop_event(slot.start); slot.start = 0; return false; }
         }
-        slot.stage(w, chained);
-        true
+        slot.stage(w, chained); true
     }
     unsafe fn finish(&mut self, success: bool) {
-        let slot = &mut self.slots[self.q.tail & 1023];
-        if !success { slot.work = None; return; }
-        if put_event(slot.end, self.q.stream) != 0 {
-            slot.work = None; drop_event(slot.end); slot.end = 0; lost();
-            return;
-        }
+        let slot = &mut self.slots[self.q.tail & 1023]; if !success { slot.clear(false); return; }
+        if put_event(slot.end, self.q.stream) != 0 { drop_event(slot.end); slot.clear(true); lost(); return; }
         self.q.finish();
     }
     unsafe fn release(&mut self) {
@@ -99,8 +87,7 @@ static LANES: [Lane; 16] = [const { Lane(AtomicBool::new(false), UnsafeCell::new
 #[no_mangle] unsafe extern "C" fn gpu_flush(release: bool) {
     for lane in &LANES {
         if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_ok() {
-            let t = &mut *lane.1.get(); t.poll(true, release);
-            if release { t.release(); }
+            let t = &mut *lane.1.get(); t.poll(true, release); if release { t.release(); }
             lane.0.store(false, Release);
         }
     }

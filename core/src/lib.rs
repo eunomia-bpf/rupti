@@ -4,8 +4,6 @@ pub mod activity;
 pub mod clock;
 pub mod correlation;
 pub mod event;
-#[cfg(kani)]
-mod proofs;
 pub mod ring;
 pub mod rm_proto;
 pub mod timeline;

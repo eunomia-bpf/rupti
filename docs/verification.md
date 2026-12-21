@@ -6,6 +6,22 @@ postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
 by `cfg(charon)`. Both builds use the same queue transition functions.
 
+Lean 4 is the sole formal verification system. The package has **196
+theorems** and checks **121/121 extracted production functions**. Including
+20 generated loop definitions and bodies gives 141/141. No bounded
+verification harnesses remain.
+
+| Production source | Lines |
+| --- | ---: |
+| Safe Rust core | 1,656 |
+| C ABI and build script | 429 |
+| CUPTI and build script | 829 |
+| Public header | 81 |
+| Total | 2,995 |
+
+The safe Rust share is 55.29%. It includes the atomic storage adapter.
+The [budget check](../tests/budget.sh) counts all core Rust files.
+
 ## Reproduce
 
 Install cargo-hax 0.5.1 and Lean 4.36.0. The pinned backend uses Charon
@@ -37,6 +53,42 @@ are accepted. The generated external-function template contains no obligations.
 The compiler, extraction translation, library semantics and Lean kernel are
 part of the trusted base.
 
+## Coverage and trace refinement
+
+The coverage gate enumerates definitions returning `RustM` in the generated
+function module. It excludes derived trait machinery and compiler internals.
+It starts from theorem statements in the proof modules and follows referenced
+definitions through specifications and extracted callees. A missing function
+fails the build. Generated loop helpers are checked separately in the same
+pass. This measures dependency reachability. Each theorem's postcondition
+determines which behaviors it covers.
+
+[Refinement](../verification/RuptiCore/Proofs/Refinement.lean) defines typed
+operations, their extracted transitions, and the allowed results in
+`AbstractProfiler`. For any valid initial state, `Refinement.trace` proves by
+induction on `List TraceOp` that execution succeeds, every observation satisfies
+its contract, and every intermediate state preserves the accounting invariants.
+
+* The timeline tracks external IDs by domain, kernel headers, predecessor
+  eligibility, graph replay, clock conversions, FECS intervals and report
+  joins. Successful pops return the selected head's ID. Submissions equal
+  retired entries plus FIFO occupancy plus refusals. Ring attempts equal
+  retired entries plus live entries plus drops, including conflicts.
+* PMA spans split at the stream boundary. An overflow rejects the read.
+  Failed counter reads preserve the baseline. Successful reads give the
+  wrapping difference from each previous counter. Accepted batches satisfy
+  the chip bounds at every index.
+* The sampler carries per-TPC partials across packets at a fixed 8-byte or
+  9-byte width. The trace preserves the partial bounds, nondecreasing last
+  clock value, table length and each slot's sample count. A replacement may
+  change the PC and stall key stored in a slot.
+
+The trace starts at the safe transition interface. Caller-supplied data
+includes work, event observations, coherent DMA snapshots and register
+profiles. It describes sequential calls and counts drops in natural numbers.
+The operations do not reconstruct a concurrent CUDA application from its
+binary or establish the validity of an external address.
+
 ## What the theorems say
 
 | Source | Proven over extracted functions |
@@ -60,26 +112,22 @@ definitions.
 The drop theorem assumes a coherent snapshot. Graph proofs assume the
 driver implements the requested dependencies. Replay conservation counts
 a discarded pending sample as lost when the loss counter has room.
-The FIFO proofs apply to individual transitions from arbitrary valid states.
+The FIFO transition proofs compose across arbitrary valid traces.
 A pressure poll can retire a prefix of any length within the lane capacity.
 The proofs of append and iteration concern offsets within a declared region.
 Pointer validity, callback behavior, actual storage size, interleavings,
 loader behavior and hardware execution remain caller or platform obligations.
 
-## Bounded checks
+[Boundary](../verification/RuptiCore/Proofs/Boundary.lean) and
+[Contracts](../verification/RuptiCore/Proofs/Contracts.lean) check the shared
+queue codec, timing arithmetic, OpenRM frames, return codes and cursor rules.
+[Lifecycle](../verification/RuptiCore/Proofs/Lifecycle.lean) covers event reuse,
+failure publication and queue recycling. [Stack](../verification/RuptiCore/Proofs/Stack.lean)
+covers allocation through capacity and free-list reuse.
+[Records](../verification/RuptiCore/Proofs/Records.lean) checks the encoded
+activity header, kernel timestamps and correlation field.
+[Sampling](../verification/RuptiCore/Proofs/Sampling.lean) checks decoded
+alignment, packet state and per-slot monotonicity.
 
-Use Kani 0.68.0 with the compiler and library paths in [CI](../.github/workflows/ci.yml).
-
-```sh
-kani-driver core/src/lib.rs -Z unstable-options --harness-timeout 100s
-kani-driver tests/boundary.rs -Z unstable-options --harness-timeout 100s
-```
-
-Kani checks Rust MIR, including bounded queue operations, activity encoding,
-chaining, stack capacity, cursor handling and DMA boundary calls. Threaded
-tests exercise publication under contention. The C suites check symbol
-versions, record layouts, callbacks, graph restoration and RM failures.
-The production budget counts all source files in both ABI layers, both
-build scripts, the C header and core Rust sources except the harness file.
-The core percentage describes code placement. It does not measure the
-fraction of statements covered by a theorem.
+Native and AArch64 tests cover ABI layout, symbol versions, raw memory
+access, threaded publication, callbacks and driver failure paths.

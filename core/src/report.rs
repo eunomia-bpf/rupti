@@ -61,3 +61,10 @@ pub fn qmd(w: &[u32; 32], v5: bool, slot: u8) -> Option<(u64, u32)> {
         Some((((w[i + 1] & 255) as u64) << 32 | w[i] as u64, w[i + 2]))
     }
 }
+pub fn publish(payload: u64, time: u64, expected: u32, id: u64) -> Option<crate::ring::Record> {
+    if let Some((b, time)) = join(payload as u32, time, expected, id) {
+        Some(crate::ring::Record { kind: 11, time, b, ..Default::default() })
+    } else {
+        None
+    }
+}

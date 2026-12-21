@@ -1,7 +1,6 @@
 extern "C" { fn getpid() -> i32; }
 fn graph_pid() -> u64 { unsafe { getpid() as u64 } }
-use super::{common::Callbacks, rupti_observe, Record, SavedErrno};
-use rupti_core::graph;
+use super::{common::Callbacks, rupti_observe, SavedErrno}; use rupti_core::graph;
 type H = *mut u8; type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
 #[repr(C)]
 pub struct Graph { cb: Callbacks, nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
@@ -61,12 +60,10 @@ impl Graph {
     fn owns(&self, x: H) -> bool { graph::owned(graph_pid(), self.state.owner, self.state.exec, x as u64) }
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_release(s: &mut Graph) -> i32 {
-    let _e = SavedErrno::new();
-    if s.state.owner != graph_pid() || s.state.exec != 0 || !s.restore() { return -1; }
+    let _e = SavedErrno::new(); if s.state.owner != graph_pid() || s.state.exec != 0 || !s.restore() { return -1; }
     let mut rc = 0;
     for slot in &mut s.slots {
-        let (a, b) = graph::take(slot);
-        if a != 0 && (s.cb.destroy)(a) != 0 { slot.start = a; rc = -1; }
+        let (a, b) = graph::take(slot); if a != 0 && (s.cb.destroy)(a) != 0 { slot.start = a; rc = -1; }
         if b != 0 && (s.cb.destroy)(b) != 0 { slot.end = b; rc = -1; }
     }
     if s.completion != 0 && (s.cb.destroy)(s.completion) != 0 { rc = -1; } else { s.completion = 0; }
@@ -75,19 +72,15 @@ impl Graph {
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_instantiate(s: &mut Graph, budget: usize, f: Instantiate, out: *mut H,
     g: H, err: *mut H, log: H, len: usize) -> i32 {
-    let pid = graph_pid();
-    if budget == 0 || out.is_null() || !s.state.claim(pid) { return f(out, g, err, log, len); }
-    let saved = SavedErrno::new(); let ok = s.splice(g as u64, budget).is_some();
-    if !ok { rupti_graph_release(s); }
+    let pid = graph_pid(); if budget == 0 || out.is_null() || !s.state.claim(pid) { return f(out, g, err, log, len); }
+    let saved = SavedErrno::new(); let ok = s.splice(g as u64, budget).is_some(); if !ok { rupti_graph_release(s); }
     drop(saved); let rc = f(out, g, err, log, len); let _e = SavedErrno::new();
     if ok { s.restore(); if rc == 0 { s.state.exec = *out as u64; } else { rupti_graph_release(s); } }
     rc
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_poll(s: &mut Graph) -> i32 {
-    let _e = SavedErrno::new();
-    if !s.owns(s.state.exec as H) || s.state.pending == 0 { return 0; }
-    let rc = s.state.complete((s.cb.query)(s.completion));
-    if rc != 1 { return rc; }
+    let _e = SavedErrno::new(); if !s.owns(s.state.exec as H) || s.state.pending == 0 { return 0; }
+    let rc = s.state.complete((s.cb.query)(s.completion)); if rc != 1 { return rc; }
     let elapsed = |a, b| {
         let mut ms = 0.0;
         if (s.cb.elapsed)(&mut ms, a, b) == 0 && ms.is_finite() && ms >= 0.0 { Some((ms as f64 * 1e6) as u64) } else { None }
@@ -98,8 +91,7 @@ impl Graph {
             elapsed(s.epoch, x.start).and_then(|v| s.ptimer.checked_add(v))
         };
         if let (Some(time), Some(a)) = (time, elapsed(x.start, x.end)) {
-            rupti_observe(Record { kind: 9, time, object: x.node, stream: s.stream, a, b: s.id, c: x.function, d: s.epoch,
-                });
+            rupti_observe(x.record(time,a,s.stream,s.id,s.epoch));
         } else { s.state.lost = s.state.lost.saturating_add(1); }
     }
     1
@@ -118,9 +110,7 @@ impl Graph {
     rc
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_graph_destroy(s: &mut Graph, f: unsafe extern "C" fn(H) -> i32, x: H) -> i32 {
-    let tracked = s.owns(x);
-    if tracked { rupti_graph_poll(s); }
-    let rc = f(x);
-    if tracked && rc == 0 { s.state.destroy(true); rupti_graph_release(s); }
+    let tracked = s.owns(x); if tracked { rupti_graph_poll(s); }
+    let rc = f(x); if tracked && rc == 0 { s.state.destroy(true); rupti_graph_release(s); }
     rc
 }

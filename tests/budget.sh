@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 count() { cat "$@" | wc -l; }
-core=$(find core/src -maxdepth 1 -name '*.rs' ! -name proofs.rs -exec cat {} + | wc -l)
+core=$(count core/src/*.rs)
 ffi=$(count ffi/src/* ffi/build.rs)
 cupti=$(count cupti/src/* cupti/build.rs)
 header=$(count include/rupti.h)

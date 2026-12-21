@@ -30,10 +30,8 @@ static void drain(Graph *s) {
   while (rupti_ring_pop(&r) == 1) {
     if (r.kind != 9) continue;
     for (U i = 0; i < s->count; i++) {
-      Work w = s->nodes[i];
-      if (w.node != r.object) continue;
-      graph_work(&w,&s->launch,r.b,uid((H)r.stream)); emit_work(&w,r.time,r.time+r.a,0);
-      break;
+      Work w = s->nodes[i]; if (w.node != r.object) continue;
+      graph_work(&w,&s->launch,r.b,uid((H)r.stream)); emit_work(&w,r.time,r.time+r.a,0); break;
     }
   }
   atomic_fetch_add_explicit(&drops, s->graph.lost, memory_order_relaxed); s->graph.lost = 0;
@@ -41,8 +39,7 @@ static void drain(Graph *s) {
 static void poll_graphs(void) {
   if (!live_graphs || atomic_exchange(&graph_busy, true)) return;
   for (U i = 0; i < 32; i++) {
-    Graph *s = &graphs[i];
-    if (s->graph.pending) { rupti_graph_poll(&s->graph); drain(s); }
+    Graph *s = &graphs[i]; if (s->graph.pending) { rupti_graph_poll(&s->graph); drain(s); }
   }
   graph_busy = false;
 }
@@ -56,17 +53,14 @@ static int via_params(H *out, H g, H *error, char *log, size_t n) {
 // executable destruction, buffer delivery and reuse of the registry slot.
 static void describe(Graph *s, H g) {
   if (!s->sources && nodes((Q)g, NULL, &s->sources)) return;
-  size_t n = s->sources;
-  if (!n || n > SIZE_MAX / sizeof(Q)) return;
-  Q *list = malloc(n * sizeof(Q));
-  if (!list) return;
+  size_t n = s->sources; if (!n || n > SIZE_MAX / sizeof(Q)) return;
+  Q *list = malloc(n * sizeof(Q)); if (!list) return;
   bool known = !nodes((Q)g, list, &n) && n == s->sources;
   for (size_t i = 0; known && i < n; i++) {
     int type; known = !node_type(list[i], &type);
     if (known && !type) s->kernels++;
   }
-  free(list);
-  if (!known) return;
+  free(list); if (!known) return;
   static struct { size_t sources, kernels; char text[80]; } labels[128];
   for (size_t i = 0; i < 128; i++) {
     if (!labels[i].sources) {
@@ -79,8 +73,7 @@ static void describe(Graph *s, H g) {
 static int instantiate(Call *call, rupti_instantiate_fn real, H *out, H g, H *error, char *log, size_t n) {
   if (!(call->mask & (BIT(10) | BIT(3))) || atomic_exchange(&graph_busy, true)) return real(out, g, error, log, n);
   Graph *s = NULL;
-  for (U i = 0; i < 32; i++)
-    if (!graphs[i].exec && !graphs[i].graph.owner) { s = &graphs[i]; break; }
+  for (U i = 0; i < 32; i++) if (!graphs[i].exec && !graphs[i].graph.owner) { s = &graphs[i]; break; }
   if (!s) { graph_busy = false; return real(out, g, error, log, n); }
   memset(s, 0, sizeof *s);
   s->graph.api = (rupti_graph_api){
@@ -108,8 +101,7 @@ static int with_params(Call *call, int (*real)(H *, H, H), H *out, H g, H params
 static Op graph_op(H exec, H stream) {
   U id = uid(exec);
   // Kineto requires a nonempty launch shape for its occupancy calculation.
-  Op op = kernel(NULL, (Dim){1, 1, 1}, (Dim){1, 1, 1}, 0, stream); op.w.graph = id ? id : 1;
-  return op;
+  Op op = kernel(NULL, (Dim){1, 1, 1}, (Dim){1, 1, 1}, 0, stream); op.w.graph = id ? id : 1; return op;
 }
 static int replay(Call *call, int (*real)(H, H), H exec, H stream) {
   H queue = !stream && call->site->ptsz ? (H)2 : stream;
@@ -134,15 +126,12 @@ static int replay(Call *call, int (*real)(H, H), H exec, H stream) {
 static int destroy_exec(int (*real)(H), H exec) {
   if (!live_graphs || atomic_exchange(&graph_busy, true)) return real(exec);
   for (U i = 0; i < 32; i++) {
-    Graph *s = &graphs[i];
-    if (!exec || s->exec != exec) continue;
+    Graph *s = &graphs[i]; if (!exec || s->exec != exec) continue;
     int rc;
     if (s->graph.exec) { rupti_graph_poll(&s->graph); drain(s); rc = rupti_graph_destroy(&s->graph, real, exec); drain(s); } else { rc = real(exec); }
     if (!rc) s->exec = NULL;
-    bool any = false;
-    for (U j = 0; j < 32; j++) any |= graphs[j].exec != NULL;
-    live_graphs = any;
-    if (!any) refresh();
+    bool any = false; for (U j = 0; j < 32; j++) any |= graphs[j].exec != NULL;
+    live_graphs = any; if (!any) refresh();
     graph_busy = false; return rc;
   }
   graph_busy = false; return real(exec);

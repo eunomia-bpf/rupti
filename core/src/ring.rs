@@ -44,3 +44,15 @@ pub fn take(head: u64, tail: u64, n: u64) -> (u64, u64) {
 }
 #[cfg(not(charon))]
 pub use crate::atomic::Ring;
+impl Record {
+    pub fn pack(r: Self) -> [u64; 8] {
+        [r.kind, r.time, r.object, r.stream, r.a, r.b, r.c, r.d]
+    }
+    pub fn unpack(words: [u64; 8]) -> Self {
+        let [kind, time, object, stream, a, b, c, d] = words;
+        Self { kind, time, object, stream, a, b, c, d }
+    }
+}
+pub fn writable(seq: u64, pos: u64, capacity: u64) -> bool {
+    seq == pos || (pos < capacity && seq == u64::MAX)
+}

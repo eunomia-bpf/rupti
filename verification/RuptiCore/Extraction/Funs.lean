@@ -1622,6 +1622,15 @@ def fecs.track
               { pid := i3, vm := i4, mig := i5, id := i6, state := s1 }
           ok (core.option.Option.Some p1, table1)
 
+/-- [rupti_core::fecs::publish]:
+    Source: 'core/src/fecs.rs', lines 150:0-152:1
+    Visibility: public -/
+def fecs.publish (rc : Std.I32) (record : fecs.Record) : RustM Bool := do
+  if rc = 0#i32
+  then let o ← fecs.identity record
+       core.option.Option.is_some o
+  else ok false
+
 /-- [rupti_core::graph::MAX_GRAPH_NODES]
     Source: 'core/src/graph.rs', lines 3:0-3:38
     Visibility: public -/
@@ -2035,6 +2044,26 @@ def graph.route
         then ok 1#u32
         else ok 2#u32
   else ok 0#u32
+
+/-- [rupti_core::graph::{rupti_core::graph::Slot}::record]:
+    Source: 'core/src/graph.rs', lines 160:4-171:5
+    Visibility: public -/
+def graph.Slot.record
+  (self : graph.Slot) (time : Std.U64) (duration : Std.U64) (stream : Std.U64)
+  (id : Std.U64) (epoch : Std.U64) :
+  RustM ring.Record
+  := do
+  ok
+    {
+      kind := 9#u64,
+      time,
+      object := self.node,
+      stream,
+      a := duration,
+      b := id,
+      c := self.function,
+      d := epoch
+    }
 
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
@@ -3054,6 +3083,39 @@ def report.qmd
           let i15 ← Array.index_usize w i14
           ok (core.option.Option.Some (i13, i15))
 
+/-- [rupti_core::ring::{impl core::default::Default for rupti_core::ring::Record}::default]:
+    Source: 'core/src/ring.rs', lines 2:22-2:29
+    Visibility: public -/
+def ring.Record.Insts.CoreDefaultDefault.default : RustM ring.Record := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  ok
+    {
+      kind := i,
+      time := i,
+      object := i,
+      stream := i,
+      a := i,
+      b := i,
+      c := i,
+      d := i
+    }
+
+/-- [rupti_core::report::publish]:
+    Source: 'core/src/report.rs', lines 64:0-70:1
+    Visibility: public -/
+def report.publish
+  (payload : Std.U64) (time : Std.U64) (expected : Std.U32) (id : Std.U64) :
+  RustM (core.option.Option ring.Record)
+  := do
+  let i ← lift (UScalar.cast .U32 payload)
+  let o ← report.join i time expected id
+  match o with
+  | core.option.Option.None => ok core.option.Option.None
+  | core.option.Option.Some p =>
+    let (b, time1) := p
+    let r ← ring.Record.Insts.CoreDefaultDefault.default
+    ok (core.option.Option.Some { r with kind := 11#u64, time := time1, b })
+
 /-- [rupti_core::ring::{impl core::clone::Clone for rupti_core::ring::Record}::clone]:
     Source: 'core/src/ring.rs', lines 2:9-2:14
     Visibility: public -/
@@ -3076,23 +3138,6 @@ impl_def ring.Record.Insts.CoreCloneClone : core.clone.Clone ring.Record := {
 def ring.Record.Insts.CoreMarkerCopy : core.marker.Copy ring.Record := {
   cloneCloneInst := ring.Record.Insts.CoreCloneClone
 }
-
-/-- [rupti_core::ring::{impl core::default::Default for rupti_core::ring::Record}::default]:
-    Source: 'core/src/ring.rs', lines 2:22-2:29
-    Visibility: public -/
-def ring.Record.Insts.CoreDefaultDefault.default : RustM ring.Record := do
-  let i ← core.U64.Insts.CoreDefaultDefault.default
-  ok
-    {
-      kind := i,
-      time := i,
-      object := i,
-      stream := i,
-      a := i,
-      b := i,
-      c := i,
-      d := i
-    }
 
 /-- Trait implementation: [rupti_core::ring::{impl core::default::Default for rupti_core::ring::Record}]
     Source: 'core/src/ring.rs', lines 2:22-2:29 -/
@@ -3206,6 +3251,41 @@ def ring.take
       else let i1 ← tail + 1#u64
            let i2 ← tail + n
            ok (i1, i2)
+
+/-- [rupti_core::ring::{rupti_core::ring::Record}::pack]:
+    Source: 'core/src/ring.rs', lines 48:4-50:5
+    Visibility: public -/
+def ring.Record.pack (r : ring.Record) : RustM (Array Std.U64 8#usize) := do
+  ok
+    (Array.make 8#usize [
+      r.kind, r.time, r.object, r.stream, r.a, r.b, r.c, r.d
+      ])
+
+/-- [rupti_core::ring::{rupti_core::ring::Record}::unpack]:
+    Source: 'core/src/ring.rs', lines 51:4-54:5
+    Visibility: public -/
+def ring.Record.unpack
+  (words : Array Std.U64 8#usize) : RustM ring.Record := do
+  let kind ← Array.index_usize words 0#usize
+  let time ← Array.index_usize words 1#usize
+  let object ← Array.index_usize words 2#usize
+  let stream ← Array.index_usize words 3#usize
+  let a ← Array.index_usize words 4#usize
+  let b ← Array.index_usize words 5#usize
+  let c ← Array.index_usize words 6#usize
+  let d ← Array.index_usize words 7#usize
+  ok { kind, time, object, stream, a, b, c, d }
+
+/-- [rupti_core::ring::writable]:
+    Source: 'core/src/ring.rs', lines 56:0-58:1
+    Visibility: public -/
+def ring.writable
+  (seq : Std.U64) (pos : Std.U64) (capacity : Std.U64) : RustM Bool := do
+  if seq = pos
+  then ok true
+  else if pos < capacity
+       then ok (seq = core.num.U64.MAX)
+       else ok false
 
 /-- [rupti_core::rm_proto::RM_CONTROL]
     Source: 'core/src/rm_proto.rs', lines 3:0-3:41
@@ -3356,6 +3436,204 @@ def rm_proto.Correlation.request : RustM rm_proto.Correlation := do
 def rm_proto.Correlation.valid (self : rm_proto.Correlation) : RustM Bool := do
   if self.clock = 3#u8
   then ok (self.count = 2#u8)
+  else ok false
+
+/-- [rupti_core::rm_proto::command]:
+    Source: 'core/src/rm_proto.rs', lines 56:0-66:1
+    Visibility: public -/
+def rm_proto.command
+  (client : Std.U32) (object : Std.U32) (cmd : Std.U32) (params : Std.U64)
+  (size : Std.U32) :
+  RustM rm_proto.Control
+  := do
+  if size = 0#u32
+  then
+    ok
+      {
+        client,
+        object,
+        cmd,
+        flags := 0#u32,
+        params := 0#u64,
+        size,
+        status := core.num.U32.MAX
+      }
+  else
+    ok
+      {
+        client,
+        object,
+        cmd,
+        flags := 0#u32,
+        params,
+        size,
+        status := core.num.U32.MAX
+      }
+
+/-- [rupti_core::rm_proto::status]:
+    Source: 'core/src/rm_proto.rs', lines 67:0-73:1
+    Visibility: public -/
+def rm_proto.status (rc : Std.I64) (nv : Std.U32) : RustM Std.I32 := do
+  if rc < 0#i64
+  then ok (IScalar.cast .I32 rc)
+  else ok (UScalar.hcast .I32 nv)
+
+/-- [rupti_core::rm_proto::permission]:
+    Source: 'core/src/rm_proto.rs', lines 74:0-82:1
+    Visibility: public -/
+def rm_proto.permission
+  (rc : Std.I32) (context : Bool) (device : Std.U8) («local» : Std.U8) :
+  RustM Std.I32
+  := do
+  if rc = 86#i32
+  then ok 0#i32
+  else
+    if rc = 0#i32
+    then
+      let local1 ← if context
+                     then ok «local»
+                     else ok device
+      if local1 = 0#u8
+      then ok (-13)#i32
+      else ok rc
+    else ok rc
+
+/-- [rupti_core::rm_proto::bracket]:
+    Source: 'core/src/rm_proto.rs', lines 83:0-89:1
+    Visibility: public -/
+def rm_proto.bracket
+  (before : Std.U64) (after : Std.U64) (gpu : Std.U64) :
+  RustM (core.option.Option (rm_proto.Sample × Std.U64))
+  := do
+  if after < before
+  then ok core.option.Option.None
+  else
+    let width ← after - before
+    let i ← width / 2#u64
+    let i1 ← before + i
+    ok (core.option.Option.Some ({ cpu := i1, gpu }, width))
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Batch}::write]:
+    Source: 'core/src/rm_proto.rs', lines 124:4-131:5
+    Visibility: public -/
+def rm_proto.Batch.write
+  (self : rm_proto.Batch) (offset : Std.U32) (value : Std.U32) (mask : Std.U32)
+  (kind : Std.U8) :
+  RustM (Bool × rm_proto.Batch)
+  := do
+  if self.count >= 124#u32
+  then ok (false, self)
+  else
+    let ro ← pma.RegOp.Insts.CoreDefaultDefault.default
+    let i ← lift (UScalar.cast .Usize self.count)
+    let a ←
+      Array.update self.ops i { ro with op := 1#u8, kind, offset, value, mask }
+    let i1 ← self.count + 1#u32
+    ok (true, { self with count := i1, ops := a })
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Buffer}::request]:
+    Source: 'core/src/rm_proto.rs', lines 135:4-155:5
+    Visibility: public -/
+def rm_proto.Buffer.request
+  (sub : Std.U32) (hdr : Std.U32) (records : Std.U32) (count : Std.U32) :
+  RustM (core.option.Option rm_proto.Buffer)
+  := do
+  if count < 2#u32
+  then ok core.option.Option.None
+  else
+    let i ← core.num.U32.MAX / 32#u32
+    if count > i
+    then ok core.option.Option.None
+    else
+      ok (core.option.Option.Some
+        {
+          header := 0#u64,
+          data := 0#u64,
+          size := 32#u32,
+          count,
+          var := 0#u64,
+          bytes := 0#u32,
+          threshold := 0#u32,
+          notify := 0#u64,
+          free := 0#u32,
+          sub,
+          flags := 0#u32,
+          hdr,
+          records,
+          extra := 0#u32
+        })
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Binding}::request]:
+    Source: 'core/src/rm_proto.rs', lines 158:4-160:5
+    Visibility: public -/
+def rm_proto.Binding.request (buffer : Std.U32) : RustM rm_proto.Binding := do
+  ok
+    {
+      buffer,
+      size := 24#u32,
+      lod := 0#u32,
+      filter := 0#u32,
+      all := 0#u8,
+      reason := 0#u32
+    }
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Map}::request]:
+    Source: 'core/src/rm_proto.rs', lines 163:4-165:5
+    Visibility: public -/
+def rm_proto.Map.request
+  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (len : Std.U64)
+  (fd : Std.I32) :
+  RustM rm_proto.Map
+  := do
+  ok
+    {
+      client,
+      device,
+      memory,
+      offset := 0#u64,
+      len,
+      linear := 0#u64,
+      status := core.num.U32.MAX,
+      flags := 1#u32,
+      fd
+    }
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Unmap}::request]:
+    Source: 'core/src/rm_proto.rs', lines 168:4-170:5
+    Visibility: public -/
+def rm_proto.Unmap.request
+  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (linear : Std.U64) :
+  RustM rm_proto.Unmap
+  := do
+  ok
+    {
+      client,
+      device,
+      memory,
+      linear,
+      status := core.num.U32.MAX,
+      flags := 0#u32
+    }
+
+/-- [rupti_core::rm_proto::{rupti_core::rm_proto::Stream}::valid]:
+    Source: 'core/src/rm_proto.rs', lines 173:4-175:5
+    Visibility: public -/
+def rm_proto.Stream.valid
+  (self : rm_proto.Stream) (pc1 : Std.I32) : RustM Bool := do
+  if self.ctx <= 1#u8
+  then
+    if pc1 = 0#i32
+    then
+      if self.size != 0#u64
+      then ok (self.size <= 4292870144#u64)
+      else ok false
+    else
+      if pc1 = 1#i32
+      then
+        if self.size != 0#u64
+        then ok (self.size <= 4292870144#u64)
+        else ok false
+      else ok false
   else ok false
 
 /-- [rupti_core::timeline::N]
@@ -3577,5 +3855,26 @@ def timeline.Slot.clear
   if failed
   then ok { self with «end» := 0#u64, work := core.option.Option.None }
   else ok { self with work := core.option.Option.None }
+
+/-- [rupti_core::timeline::anchor]:
+    Source: 'core/src/timeline.rs', lines 108:0-114:1
+    Visibility: public -/
+def timeline.anchor (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
+  if after <= before
+  then ok before
+  else let i ← after - before
+       let i1 ← i / 2#u64
+       before + i1
+
+/-- [rupti_core::timeline::interval]:
+    Source: 'core/src/timeline.rs', lines 115:0-118:1
+    Visibility: public -/
+def timeline.interval
+  (epoch : Std.U64) (offset : Std.U64) (duration : Std.U64) :
+  RustM (Std.U64 × Std.U64)
+  := do
+  let time ← core.num.U64.saturating_add epoch offset
+  let i ← core.num.U64.saturating_add time duration
+  ok (time, i)
 
 end rupti_core
