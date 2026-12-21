@@ -31,7 +31,7 @@ theorem flush (q : timeline.Fifo) :
   simp [timeline.Fifo.scan]
 
 theorem chain (q : timeline.Fifo) (u : U64) (a b : activity.Work)
-    (link : q.chain = true) (space : q.len.val < 1023) (live : q.len ≠ 0#usize)
+    (link : q.chain = true) (space : q.len.val < 16383) (live : q.len ≠ 0#usize)
     (kernel : a.kind = 10#u32) (same : b.kind = a.kind)
     (plain : a.graph = 0#u32) (prev : b.graph = 0#u32) (stream : b.stream = a.stream)
     (seq : UScalar.wrapping_add b.id 1#u32 = a.id) :

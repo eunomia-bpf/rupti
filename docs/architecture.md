@@ -24,7 +24,7 @@ Record sizes in bytes follow the target reader.
 | Synchronization | 40 | 56 |
 | External ID | 24 | 24 |
 
-A lane owns a context, an anchor event and a 1,024-slot FIFO. Adjacent
+Each of eight lanes owns a context, an anchor event and a 16,384-slot FIFO. Adjacent
 same-stream kernels can borrow the previous end event as their start.
 The spare slot behind the head protects that handle across wraparound.
 A flush, disabled range or stream change breaks the chain. Normal submission

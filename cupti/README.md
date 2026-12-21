@@ -67,14 +67,14 @@ need their own calling convention and argument forwarding.
   timeline anchors a CUDA event to a host midpoint and converts elapsed
   intervals into callback ticks. Queueing at the anchor can shift absolute
   times. Kernel resource attributes that require hardware queries remain zero.
-* Each of 16 timelines has a 1,024-slot FIFO. One slot protects the oldest
+* Each of eight timelines has a 16,384-slot FIFO. One slot protects the oldest
   shared boundary. Consecutive kernels on the same context and stream share
   an end/start event. Their durations can include idle time or unobserved
   work between submissions. Stream changes, observed gaps and flushes start
   a fresh interval. Each chained end needs one elapsed-time query. The
   cached offset is discarded across holes and failures. Single-precision
-  elapsed times lose resolution far from the anchor. Near capacity, each
-  submission polls at most 64 slots and stops at the first busy head.
+  elapsed times lose resolution far from the anchor. With 16,380 or more
+  pending slots, a submission polls up to 64 and stops at the first busy head.
   Collection uses queries and never requests device synchronization. Flush
   returns completed records. Pending work can appear on a later flush, even
   after a forced flush. Synchronize the workload before the final flush for

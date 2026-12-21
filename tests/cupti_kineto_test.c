@@ -195,6 +195,7 @@ static void timed(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
   free(p);
 }
 static void timeline(Handle driver) {
+  enum { capacity = 16384, pressure = capacity - 4, batch = 50 * 320 };
   void (*stats)(U *) = dlsym(driver, "mock_stats");
   void (*ready)(U) = dlsym(driver, "mock_ready");
   void (*complete)(U) = dlsym(driver, "mock_complete");
@@ -220,7 +221,7 @@ static void timeline(Handle driver) {
   assert(now[0] == base[0] && now[1] == base[1] + 397);
   assert(now[2] == base[2] + 1 && now[3] == base[3]);
   assert(now[4] == base[4] + 1);
-  for (U i = 395; i < 1023; i++)
+  for (U i = 395; i < capacity - 1; i++)
     OK(LAUNCH());
   stats(now);
   assert(now[0] == base[0] + 3);
@@ -234,9 +235,9 @@ static void timeline(Handle driver) {
   OK(LAUNCH());
   ready(1);
   OK(cuptiActivityFlushAll(0));
-  assert(samples == 1025);
+  assert(samples == capacity + 1);
   stats(now);
-  assert(now[5] - base[5] == 1028); // First start, busy boundary and failed reservation.
+  assert(now[5] - base[5] == capacity + 4); // First start, busy boundary and failed reservation.
 
   stats(base);
   OK(LAUNCH());
@@ -253,18 +254,27 @@ static void timeline(Handle driver) {
   stats(now);
   assert(now[1] == base[1] + 10);
   OK(cuptiActivityFlushAll(1));
-  assert(samples == 1030);
+  assert(samples == capacity + 6);
   stats(base);
-  for (U i = 0; i < 9600; i++) {
+  for (U i = 0; i < batch; i++)
     OK(LAUNCH());
-    if (i == 1020) {
-      stats(now);
-      assert(now[0] - base[0] == 64);
-    }
-  }
+  stats(now);
+  assert(now[0] == base[0] && now[5] == base[5]);
   OK(cuptiActivityFlushAll(1));
   stats(now);
-  assert(samples == 10630 && now[4] == base[4] && now[5] - base[5] == 9601);
+  assert(samples == capacity + 6 + batch && now[4] == base[4]);
+  assert(now[0] - base[0] == batch && now[5] - base[5] == batch + 1);
+
+  stats(base);
+  for (U i = 0; i < pressure; i++)
+    OK(LAUNCH());
+  stats(now);
+  assert(now[0] == base[0] && now[5] == base[5]);
+  OK(LAUNCH());
+  stats(now);
+  assert(now[0] - base[0] == 64 && now[5] - base[5] == 65);
+  OK(cuptiActivityFlushAll(1));
+  assert(samples == capacity + 6 + batch + pressure + 1);
   OK(context((Handle)8));
   OK(LAUNCH());
   stats(now);

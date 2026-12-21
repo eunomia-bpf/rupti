@@ -18,7 +18,7 @@ impl Timeline {
         if !flush { left = left.min(64); }
         while left != 0 {
             let cached = self.last_end_ns.take();
-            let prev = self.slots[timeline::previous(i) & 1023].end; let slot = &mut self.slots[i & 1023];
+            let prev = self.slots[timeline::previous(i) & (N - 1)].end; let slot = &mut self.slots[i & (N - 1)];
             let mut busy = false;
             if let Some(w) = &slot.work {
                 let q = ready_event(slot.end);
@@ -45,9 +45,9 @@ impl Timeline {
             self.epoch = timeline::anchor(t,timestamp()); self.anchor = event; self.context = context;
         }
         if self.q.len >= N - 4 { self.poll(false, false); }
-        let last = &self.slots[timeline::previous(self.q.tail) & 1023].work;
+        let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)].work;
         let Some(chained) = self.q.prepare(stream, &w, last) else { return false };
-        let slot = &mut self.slots[self.q.tail & 1023];
+        let slot = &mut self.slots[self.q.tail & (N - 1)];
         if slot.end == 0 && make_event(&mut slot.end) != 0 { return false; }
         if !chained {
             if slot.start == 0 && make_event(&mut slot.start) != 0 { return false; }
@@ -56,24 +56,25 @@ impl Timeline {
         slot.stage(w, chained); true
     }
     unsafe fn finish(&mut self, success: bool) {
-        let slot = &mut self.slots[self.q.tail & 1023]; if !success { slot.clear(false); return; }
+        let slot = &mut self.slots[self.q.tail & (N - 1)]; if !success { slot.clear(false); return; }
         if put_event(slot.end, self.q.stream) != 0 { drop_event(slot.end); slot.clear(true); lost(); return; }
         self.q.finish();
     }
     unsafe fn release(&mut self) {
         if self.anchor == 0 { return; } drop_event(self.anchor);
-        for slot in &self.slots {
+        for slot in &mut self.slots {
             if slot.start != 0 { drop_event(slot.start); }
             if slot.end != 0 { drop_event(slot.end); }
+            *slot = Slot::empty();
         }
-        *self = Self::new();
+        self.context = 0; self.anchor = 0; self.epoch = 0; self.last_end_ns = None; self.q = Fifo::empty();
     }
 }
 // An in-flight call owns one timeline until its exit. Competing threads
 // try another timeline. No waiting for either another caller or a GPU.
 struct Lane(AtomicBool, UnsafeCell<Timeline>);
 unsafe impl Sync for Lane {}
-static LANES: [Lane; 16] = [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 16];
+static LANES: [Lane; 8] = [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 8];
 #[no_mangle] unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
     for step in 0..LANES.len() {
         let i = hint.wrapping_add(step) % LANES.len(); let lane = &LANES[i];
