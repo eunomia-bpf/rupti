@@ -6,18 +6,18 @@ postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
 by `cfg(charon)`. Both builds use the same queue transition functions.
 
-Lean 4 is the sole formal verification system. The package has **196
-theorems** and checks **121/121 extracted production functions**. Including
+Lean 4 is the sole formal verification system. The package has **258
+theorems** across 4,499 audited declarations and checks **121/121 extracted production functions**. Including
 20 generated loop definitions and bodies gives 141/141. No bounded
 verification harnesses remain.
 
 | Production source | Lines |
 | --- | ---: |
-| Safe Rust core | 1,656 |
-| C ABI and build script | 429 |
-| CUPTI and build script | 829 |
+| Safe Rust core | 1,658 |
+| C ABI and build script | 444 |
+| CUPTI and build script | 816 |
 | Public header | 81 |
-| Total | 2,995 |
+| Total | 2,999 |
 
 The safe Rust share is 55.29%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
@@ -115,8 +115,8 @@ a discarded pending sample as lost when the loss counter has room.
 The FIFO transition proofs compose across arbitrary valid traces.
 A pressure poll can retire a prefix of any length within the lane capacity.
 The proofs of append and iteration concern offsets within a declared region.
-Pointer validity, callback behavior, actual storage size, interleavings,
-loader behavior and hardware execution remain caller or platform obligations.
+The additional contracts below describe interleavings and external memory.
+Hardware execution and actual address validity remain platform obligations.
 
 [Boundary](../verification/RuptiCore/Proofs/Boundary.lean) and
 [Contracts](../verification/RuptiCore/Proofs/Contracts.lean) check the shared
@@ -131,3 +131,100 @@ alignment, packet state and per-slot monotonicity.
 
 Native and AArch64 tests cover ABI layout, symbol versions, raw memory
 access, threaded publication, callbacks and driver failure paths.
+
+## Preload safety
+
+Four modules add 62 theorems to the original 196. The proofs use the same
+root dependency and axiom checks. All 121 extracted production functions
+remain covered. The additional contracts do not increase that denominator.
+
+### Queue ordering and progress
+
+[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) contains 23
+theorems. A successful head CAS assigns a ticket. Eight word stores precede
+release publication. The consumer acquires the ready sequence, reserves the
+tail with a release CAS, reads eight words and releases the recycled sequence.
+The last release controls reuse. The tail alone cannot grant write access.
+
+* `linearize` projects each step to a ticket FIFO allowing spurious try
+  failures. `conservation` counts an attempt at claim or refusal and a
+  consumption at tail reservation. Attempts equal consumed tickets plus
+  outstanding tickets plus drops, in natural numbers over any finite schedule.
+  `distinct_claims`, `consumed_once` and `exclusive` separate epochs and owners.
+  The extracted index equals the remainder for both capacities, 64 and 1,024.
+* `publication` uses program order, reads-from, per-location coherence and
+  release/acquire edges. It rules out sentinel, recycled, initial, older and
+  later sources for a ready ticket. Each of the eight reads sees that
+  ticket's write. The ARMv8 fragment assumes coherent atomic observations
+  and a successful recycle/acquire handoff for each intervening lap.
+  The compiler mapping and the complete architecture memory rules are trusted.
+* A suspended peer cannot force a reservation to wait. The owned suffix
+  decreases to publication or recycle without peer steps. A producer
+  suspended before publication can prevent FIFO delivery indefinitely.
+  Drop accounting and capture-depth updates use lock-free CAS retries.
+  There is no per-thread wait-free bound under continuing contention.
+  Enable masks, per-thread configuration and saturating losses are atomic
+  transitions. Collection resets the counter and starts a new epoch.
+
+### Address and permission checks
+
+[MemorySafety](../verification/RuptiCore/Proofs/MemorySafety.lean) contains
+12 theorems. `RegionMap` separates header, slots, activity windows, FECS
+headers and records, PMA spans, PC storage, reports, RM data, outputs and
+code. `spatial`, `rejected` and `frame` bound every byte of a checked access,
+keep invalid stores inert and preserve other regions and executable text.
+The extracted lemmas bound ring word addresses, appends, FECS and report
+indices, both PMA segments, packet counts and RM response sizes.
+
+The C layout uses a 24-byte header and 1,024 slots of 72 bytes each.
+`rupti_ring_bytes()` is 73,752 on both supported targets. Attach or reset
+only under exclusive access. Use the same layout on both ends and create
+a fresh mapping when changing versions. No producer grows or unmaps it.
+The caller supplies live, initialized, correctly typed, nonoverlapping
+objects of the advertised size, including valid function pointers and DMA
+snapshots. Numeric validation rejects null, misaligned or wrapping ranges
+at checked boundaries. An aligned pointer can still be dangling or refer
+to a shorter allocation. Release mappings only after the last user exits.
+
+### Loader and callback contracts
+
+[LoaderSafety](../verification/RuptiCore/Proofs/LoaderSafety.lean) contains
+12 theorems. A lookup first tries RTLD_NEXT and then an already loaded
+local library on a miss. The first pinned address wins publication.
+A miss is retryable after dlopen. Constructors can run in any order,
+including after the first intercepted call. The recursion bit is shared
+by all lookup sites on one thread. Nested calls forward cached targets or
+return CUDA error 3 if there is no target. Cached dispatch takes no loader
+lock. First use of a different helper can still require a lookup.
+Termination assumes that the system loader and forwarded functions return.
+The dynamic linker, ABI selection, DSO lifetime and target identity are trusted.
+
+[Redlines](../verification/RuptiCore/Proofs/Redlines.lean) contains 15
+theorems. `callback_frame` and `callback_isolation` require normal return,
+no retention of borrowed frames and writes limited to the permitted loan.
+Serialize registration, subscription changes, graph access and finalization
+with users of the affected objects. Keep callback code, user data and
+activity buffers valid through delivery. External routines may set errno.
+They must obey their ABI, return without unwinding and respect ownership.
+The shim cannot enforce these requirements in a foreign function.
+
+### Seven checks
+
+`Redlines.seven` combines the following guarantees. Native facts are
+premises checked by source review, compilation and tests.
+
+| Rule | Guarantee and boundary |
+| --- | --- |
+| Fork | A different PID bypasses collection. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
+| Signal reentry | A single interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
+| Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
+| Descriptors | The libraries open no descriptors. The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
+| Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
+| Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
+| Native ABI | CI checks 33 C exports and 21 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+
+The C tests trigger same-thread signal reentry, fork after activation and
+recursive ELF lookup through an indirect function resolver. They exercise
+late loading and cached forwarding on x86-64 and AArch64. These checks
+complement the contracts. They do not prove instruction-level refinement,
+global signal safety of host code or progress of external callbacks.

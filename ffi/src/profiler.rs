@@ -1,5 +1,5 @@
 // NVIDIA OpenRM NVOS21/00/54, cl90cd and ctrlb0ccprofiler (MIT).
-use super::{ rm::{syscall, IOCTL}, Record, SavedErrno }; use core::mem::{offset_of, size_of};
+use super::{ common::valid, rm::{syscall, IOCTL}, Record, SavedErrno }; use core::mem::{offset_of, size_of};
 use rupti_core::{ fecs, pc, pma::{self, ChipProfile}, report, rm_proto::* };
 #[repr(C)] pub struct Rm { fd:i32, client:u32, parent:u32, object:u32 }
 #[repr(C)] pub struct Mapping { device:u32,memory:u32,size:usize,linear:u64,address:*mut u8 }
@@ -8,9 +8,16 @@ const _: () = {
     assert!(size_of::<Mapping>()==32 && offset_of!(Mapping,device)==0 && offset_of!(Mapping,memory)==4
         && offset_of!(Mapping,size)==8 && offset_of!(Mapping,linear)==16 && offset_of!(Mapping,address)==24);
 };
+macro_rules! borrow {
+    ($($p:ident),* ; $($q:ident),* $(; $fail:ident)?) => {
+        if false $(|| !valid($p,1))* $(|| !valid($q,1))* { return borrow!(@err $($fail)?); }
+        $(let $p = &*$p;)* $(let $q = &mut *$q;)*
+    };
+    (@err) => {-22}; (@err void) => {{}};
+}
 impl Rm {
     fn io<T>(&self, number: usize, p: &mut T, status: fn(&T) -> u32) -> i32 {
-        if self.fd < 0 { return -9; }
+        if self.fd < 3 { return -9; }
         let r = unsafe { syscall(IOCTL, self.fd as usize, number, p as *mut _ as usize) };
         rupti_core::rm_proto::status(r as i64, status(p))
     }
@@ -24,14 +31,14 @@ impl Rm {
         self.io(RM_CONTROL, &mut c, |p| p.status)
     }
 }
-#[no_mangle] pub extern "C" fn rupti_rm_free(r: &Rm) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_rm_free(r: *const Rm) -> i32 { borrow!(r;);
     let mut f = [r.client, r.parent, r.object, u32::MAX];
     r.io(0xc0104629, &mut f, |p| p[3])
 }
-#[no_mangle] pub extern "C" fn rupti_pm_open(r: &Rm, mut sub: u32, client: u32, ctx: u32) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_open(r: *const Rm, mut sub: u32, client: u32, ctx: u32) -> i32 { borrow!(r;);
     if sub == 0 { r.alloc(0xb2cc, &mut [client, ctx]) } else { r.alloc(0xb1cc, &mut sub) }
 }
-#[no_mangle] pub extern "C" fn rupti_pm_permission(r: &Rm, out: &mut [u8; 3]) -> i32 { r.cmd(0xb0cc011d, out) }
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_permission(r: *const Rm, out: *mut [u8; 3]) -> i32 { borrow!(r;out); r.cmd(0xb0cc011d, out) }
 fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     let mut rc = 0;
     for i in (1..=stage).rev() {
@@ -43,8 +50,8 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     }
     rc
 }
-#[no_mangle] pub extern "C" fn rupti_pm_stop(r: &Rm, c: u32, pc: i32) -> i32 { stop(r, c, pc == 1, 5) }
-#[no_mangle] pub extern "C" fn rupti_pm_start(r: &Rm, s: &mut Stream, pc: i32) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_stop(r: *const Rm, c: u32, pc: i32) -> i32 { borrow!(r;); stop(r, c, pc == 1, 5) }
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_start(r: *const Rm, s: *mut Stream, pc: i32) -> i32 { borrow!(r;s);
     if !s.valid(pc) { return -22; }
     let mut permit = [0; 3];
     let rc = permission(rupti_pm_permission(r, &mut permit), s.ctx == 1, permit[0], permit[1]); if rc != 0 { return rc; }
@@ -58,28 +65,28 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     }
     0
 }
-#[no_mangle] pub extern "C" fn rupti_pm_update(r: &Rm, p: &mut Cursor) -> i32 { r.cmd(0xb0cc0109, p) }
-#[no_mangle] pub unsafe extern "C" fn rupti_pm_credits(r: &Rm, c: u32, counts: *const u16, n: usize) -> i32 {
-    if n == 0 || n > 63 || c > 255 || counts.is_null() { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_update(r: *const Rm, p: *mut Cursor) -> i32 { borrow!(r;p); r.cmd(0xb0cc0109, p) }
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_credits(r: *const Rm, c: u32, counts: *const u16, n: usize) -> i32 { borrow!(r;);
+    if n == 0 || n > 63 || c > 255 || !valid(counts,n) { return -22; }
     let mut p = Credits { channel: c as u8, count: n as u8, status: 0, index: 0, entries: [[0; 2]; 63] };
     for (i, e) in p.entries.iter_mut().take(n).enumerate() { *e = [2 | (i as u16) << 8, *counts.add(i)]; }
     let rc = r.cmd(0xb0cc010e, &mut p); if rc == 0 && p.status != 0 { -5 } else { rc }
 }
-#[no_mangle] pub extern "C" fn rupti_pm_exec(r: &Rm, p: &ChipProfile, b: &mut Batch) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_exec(r: *const Rm, p: *const ChipProfile, b: *mut Batch) -> i32 { borrow!(r,p;b);
     if b.mode != 0 || !b.ops.get(..b.count as usize).is_some_and(|ops| pma::validate(p, ops)) { return -22; }
     r.cmd(0xb0cc010a, b)
 }
-#[no_mangle] pub extern "C" fn rupti_pm_span(c: &Cursor, g: u64, n: u64, out: &mut [u64; 3]) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_pm_span(c: *const Cursor, g: u64, n: u64, out: *mut [u64; 3]) -> i32 { borrow!(c;out);
     if let Some((a, b, t)) = pma::span(g, c.available, n, c.overflow != 0) { *out = [a, b, t]; 0 } else { -75 }
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_counter_deltas(words: *const u32, len: usize, previous: &mut [u32; 4],
-    offsets: &[u32; 4], out: &mut [u32; 4]) -> i32 {
-    if words.is_null() || len > u32::MAX as usize { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_counter_deltas(words: *const u32, len: usize, previous: *mut [u32; 4],
+    offsets: *const [u32; 4], out: *mut [u32; 4]) -> i32 { borrow!(offsets;previous,out);
+    if !valid(words,len) || len > u32::MAX as usize { return -22; }
     if let Some(d) = pma::deltas(core::slice::from_raw_parts(words, len), previous, *offsets) { *out = d; 0 } else { -22 }
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_pc_packet(d: &[u8; 32], s: &mut [pc::Partial; 2048], bw: i32,
-    o: *mut [pc::Sample; 4], id: &mut u32, drop: &mut u32) -> i32 {
-    if o.is_null() { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_pc_packet(d: *const [u8; 32], s: *mut [pc::Partial; 2048], bw: i32,
+    o: *mut [pc::Sample; 4], id: *mut u32, drop: *mut u32) -> i32 { borrow!(d;s,id,drop);
+    if !valid(o,1) { return -22; }
     let mut out = [pc::Sample::default(); 4];
     if let Some((h, n)) = pc::packet(d, s, bw != 0, &mut out) {
         o.write(out); *id = h.tpc; *drop = h.dropped as u32; n as i32
@@ -87,11 +94,11 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
 }
 #[no_mangle] pub unsafe extern "C" fn rupti_pc_add(p: *mut pc::Hot, len: usize, pc: u64, k: u64, n: u64, a: u64, i: u64,
     ) -> i32 {
-    if p.is_null() || len == 0 || len > 65536 { return -22; }
+    if !valid(p,len) || len > 65536 { return -22; }
     pc::add(core::slice::from_raw_parts_mut(p, len), pc, k, n, a, i); 0
 }
-#[no_mangle] pub extern "C" fn rupti_fecs_enable(r: &Rm, on: i32) -> i32 { r.cmd(0x90cd0101, &mut [(on != 0) as u32, 1]) }
-#[no_mangle] pub extern "C" fn rupti_fecs_open(r: &Rm, sub: u32, hdr: u32, records: u32, count: u32) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_fecs_enable(r: *const Rm, on: i32) -> i32 { borrow!(r;); r.cmd(0x90cd0101, &mut [(on != 0) as u32, 1]) }
+#[no_mangle] pub unsafe extern "C" fn rupti_fecs_open(r: *const Rm, sub: u32, hdr: u32, records: u32, count: u32) -> i32 { borrow!(r;);
     let Some(mut b) = Buffer::request(sub,hdr,records,count) else { return -22; };
     let mut rc = r.alloc(0x90cd, &mut b); if rc != 0 { return rc; }
     let target = Rm { object: sub, ..*r }; let mut bind = Binding::request(r.object);
@@ -100,13 +107,12 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     if rc != 0 { rupti_rm_free(r); }
     rc
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_fecs_pop(r: &Rm, h: *const fecs::Header, data: *const fecs::Record, n: u32,
-    out: &mut fecs::Record, ready: &mut i32, snapshot: &mut fecs::Header) -> i32 {
-    *ready = 0;
-    if h.is_null() || data.is_null() { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_fecs_pop(r: *const Rm, h: *const fecs::Header, data: *const fecs::Record, n: u32,
+    out: *mut fecs::Record, ready: *mut i32, snapshot: *mut fecs::Header) -> i32 { borrow!(r;out,ready,snapshot);
+    if !valid(h,1) || !valid(data,n as usize) { return -22; }
     let get = (&raw const (*h).get).read_volatile(); let put = (&raw const (*h).put).read_volatile();
     if get >= n || put >= n { return -71; }
-    *snapshot = fecs::Header {
+    *ready = 0; *snapshot = fecs::Header {
         get, put, count: (&raw const (*h).count).read_volatile(), dropped: (&raw const (*h).dropped).read_volatile(),
         var_dropped: (&raw const (*h).var_dropped).read_volatile(),
     }; let Some((next, _, _)) = fecs::acknowledge(snapshot, n) else { return 0; };
@@ -114,29 +120,30 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 {
     let rc = r.cmd(0x90cd0102, &mut [next, 0]); if fecs::publish(rc, &v) { *out = v; *ready = 1; }
     rc
 }
-#[no_mangle] pub extern "C" fn rupti_fecs_step(s: &mut fecs::State, v: &fecs::Record, out: &mut [u64; 2]) {
-    let (a, b) = fecs::step(s, v.tag, v.timestamp); *out = [a, b];
+#[no_mangle] pub unsafe extern "C" fn rupti_fecs_step(s: *mut fecs::State, v: *const fecs::Record, out: *mut [u64; 2]) { borrow!(v;s,out;void);
+    let (a,b)=fecs::step(s,v.tag,v.timestamp); *out=[a,b];
 }
 extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn munmap(p: *mut u8, len: usize) -> i32; }
-#[no_mangle] pub unsafe extern "C" fn rupti_rm_map(r: &Rm, fd: i32, m: &mut Mapping) -> i32 {
-    let _e = SavedErrno::new(); if m.size == 0 || !m.address.is_null() { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_rm_map(r: *const Rm, fd: i32, m: *mut Mapping) -> i32 { borrow!(r;m);
+    let _e = SavedErrno::new(); if fd < 3 { return -9; }
+    if m.size == 0 || m.size > isize::MAX as usize || !m.address.is_null() { return -22; }
     let mut p = Map::request(r.client,m.device,m.memory,m.size as u64,fd);
     let rc = r.io(0xc038464e, &mut p, |p| p.status); if rc != 0 { return rc; }
     m.linear = p.linear; let addr = mmap(core::ptr::null_mut(), m.size, 1, 1, fd, 0);
     if addr as isize == -1 { let e = -*super::__errno_location(); rupti_rm_unmap(r, m); return e; }
     m.address = addr; 0
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_rm_unmap(r: &Rm, m: &mut Mapping) -> i32 {
+#[no_mangle] pub unsafe extern "C" fn rupti_rm_unmap(r: *const Rm, m: *mut Mapping) -> i32 { borrow!(r;m);
     let _e = SavedErrno::new();
     if !m.address.is_null() && munmap(m.address, m.size) != 0 { return -*super::__errno_location(); }
     m.address = core::ptr::null_mut();
     let mut p = Unmap::request(r.client,m.device,m.memory,m.linear);
     r.io(0xc020464f, &mut p, |p| p.status)
 }
-#[no_mangle] pub unsafe extern "C" fn rupti_report_pop(data: *const [u64; 2], n: u32, get: &mut u32, put: u32,
-    expected: u32, id: u64, out: &mut Record) -> i32 {
-    if data.is_null() { return -22; }
+#[no_mangle] pub unsafe extern "C" fn rupti_report_pop(data: *const [u64; 2], n: u32, get: *mut u32, put: u32,
+    expected: u32, id: u64, out: *mut Record) -> i32 { borrow!(;get,out);
+    if !valid(data,n as usize) { return -22; }
     let Some(next) = fecs::next(*get, put, n) else { return 0; };
     core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
     let [payload, time] = data.add(*get as usize).read_volatile();
@@ -144,9 +151,9 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
 }
 /// Profile sequence from tinygrad runtime/ops_nv.py. Caller supplies the
 /// logical topology, chip bounds and scratch storage for a single batch.
-#[no_mangle] pub unsafe extern "C" fn rupti_pc_program(r: &Rm, p: &ChipProfile, b: &mut Batch, c: u32, bw: i32, max: u32,
-    counts: *const u16, n: usize) -> i32 {
-    if counts.is_null() || !(1..=63).contains(&n) || !(1..=16).contains(&max) || c > 255 || !(0..=1).contains(&bw) {
+#[no_mangle] pub unsafe extern "C" fn rupti_pc_program(r: *const Rm, p: *const ChipProfile, b: *mut Batch, c: u32, bw: i32, max: u32,
+    counts: *const u16, n: usize) -> i32 { borrow!(r,p;b);
+    if !valid(counts,n) || !(1..=63).contains(&n) || !(1..=16).contains(&max) || c > 255 || !(0..=1).contains(&bw) {
         return -22;
     }
     let tpcs = core::slice::from_raw_parts(counts, n); let bw = bw == 1;
