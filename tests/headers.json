@@ -1,0 +1,82 @@
+{
+  "cl90cd.h": {
+    "sha256": "6899d744ba30e024571d4c9e61b56380264f24a666ead38a2d31e1506778d69e",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/cl90cd.h"
+  },
+  "cl90cdfecs.h": {
+    "sha256": "0bf1d988db578777dc21252ad7be9e9bfdf1a351918e8f090c16cbaf8dd3d2d2",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/cl90cdfecs.h"
+  },
+  "cl90cdtypes.h": {
+    "sha256": "cef00967aa79e4fb6a29e4a74f342d06849d2444ec24c1b03aec37ec16050fe0",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/cl90cdtypes.h"
+  },
+  "clb1cc.h": {
+    "sha256": "0c98e20c335507e75bcf338cc280e3dbd81e94cb5f96362f464c789d5f6790e4",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clb1cc.h"
+  },
+  "clb2cc.h": {
+    "sha256": "80cb9c3aa2b77899728a2ddbf9d5bb18c25a55f597820a276c999c258a91d3b2",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clb2cc.h"
+  },
+  "clc56f.h": {
+    "sha256": "8b7a6d6d5d5e3538f2f3e3b975d00c4aa94bd2480008c49aefcfc2566e3f658e",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/class/clc56f.h"
+  },
+  "clc6c0qmd.h": {
+    "sha256": "9427646887d0620e5dbf0957b04d979413319c7dc37839267c05d7c6408cb004",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-doc/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/compute/clc6c0qmd.h"
+  },
+  "clc9c0qmd.h": {
+    "sha256": "12f61b40ca721248de170469c2673ba7f9f1ac5ea24e42e42b102e8c84d7f43b",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-doc/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/compute/clc9c0qmd.h"
+  },
+  "clcec0qmd.h": {
+    "sha256": "6ba3a6d4742a722346c725a1c95114a62738c9a165fe18ec1cdd84c2511b4cfc",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-doc/9fdf5c4062007929d9f4e6cbad9c9771fe61b880/classes/compute/clcec0qmd.h"
+  },
+  "ctrl2080gpu.h": {
+    "sha256": "e105b58db73b1f87f0d281899547c6bdbfb9565a29ffd10161b4a127758debbd",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gpu.h"
+  },
+  "ctrl2080gr.h": {
+    "sha256": "e04bf9965fc247c5770f2c670f1860e96b6226b00c4102e58d263000c173c60b",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gr.h"
+  },
+  "ctrl2080tmr.h": {
+    "sha256": "4b139d739487b771cce218d2daad5a7b2dc7b162ddbba0176eaab86b84161e76",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080tmr.h"
+  },
+  "ctrl90cd.h": {
+    "sha256": "337a645272692632a52bd6a4a626d558ba9afebec1eb512c9749f76086931779",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl90cd.h"
+  },
+  "ctrlb0ccpower.h": {
+    "sha256": "104356530fa800e0b00fd52a6b56c44fe19da18a008560baa30cea251572a902",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccpower.h"
+  },
+  "ctrlb0ccprofiler.h": {
+    "sha256": "9ad6642df0d322d057c806be310c9a5754ca3fea55e3b037ddb62e5e34fa578f",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h"
+  },
+  "decode.py": {
+    "sha256": "a526c41ead84b97110e883dbe09f895dc179a8ce8173c2d669cba0f5d2966a5f",
+    "url": "https://raw.githubusercontent.com/tinygrad/tinygrad/22a9e7928542a7ce44d88c99a234c3930c297224/extra/nv_pma/decode.py"
+  },
+  "nv-ioctl-numbers.h": {
+    "sha256": "60f90de095ef152ab36a3dabda979448870b182b4a082bebd7a1af2b70075623",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/nvidia/arch/nvalloc/unix/include/nv-ioctl-numbers.h"
+  },
+  "nv-unix-nvos-params-wrappers.h": {
+    "sha256": "d3ff263781baae28ade28d5fd7a9f69d2019e8f4ca7bfb5675fa280be77792e5",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/nvidia/arch/nvalloc/unix/include/nv-unix-nvos-params-wrappers.h"
+  },
+  "nv_escape.h": {
+    "sha256": "51da358aac86eba22c9ca9db137cd2b41e36f433b9848f99dbc1ce744f5115e7",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/nvidia/arch/nvalloc/unix/include/nv_escape.h"
+  },
+  "nvos.h": {
+    "sha256": "17b397b1c8b40b6c47756ab8b529ba3bc8510f8a3e667bfd641a8ea11ea3e7d2",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/nvos.h"
+  }
+}
