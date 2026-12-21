@@ -3,6 +3,7 @@ set -eu
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 prefix=
+python3 tests/check_abi_provenance.py
 out=target/release
 run() { "$@"; }
 case ${1:-native} in
@@ -25,6 +26,7 @@ aarch64)
 esac
 cc=${prefix}gcc
 so=$out/librupti.so
+python3 tests/check_abi_provenance.py "$so"
 archive=$out/librupti.a
 ${prefix}nm -D --defined-only "$so" | awk '{print $3}' | sort > "$out/exports"
 grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
