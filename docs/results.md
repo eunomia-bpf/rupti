@@ -1,25 +1,21 @@
 # Validation and hardware benchmarks
 
-Hardware measurements below were collected on commit `669cb74` using
-[benchmarks/run_gpu.sh](../benchmarks/run_gpu.sh),
-[benchmarks/openrm_probe.c](../benchmarks/openrm_probe.c),
-[benchmarks/pytorch_profiler.py](../benchmarks/pytorch_profiler.py) and
-[benchmarks/qwen_decode.py](../benchmarks/qwen_decode.py). All shared
-objects (`librupti.so`, `librupti_cupti.so`, `librupti_cupti.so.12`)
+Round 12 measures the [`6603f84` revision](https://github.com/eunomia-bpf/rupti/commit/6603f8498cbaa5de4b78df3cf82e4908f4575ec7)
+on an RTX 5090. The earlier two-platform OpenRM probe is reported separately.
+All shared objects (`librupti.so`, `librupti_cupti.so`, `librupti_cupti.so.12`)
 depend only on `libc.so.6` and the platform ELF loader (`<= GLIBC_2.34`)
 with zero C++ runtime dependencies.
 
 ## Real-GPU OpenRM hardware validation
 
-Out-of-process collector probes (`librupti.so`) were run directly against
-`/dev/nvidiactl` and `/dev/nvidia0` on two Blackwell platforms while live
-LLM inference services ran on the same GPUs (zero target restart or
-injection):
+The earlier [out-of-process probe](../benchmarks/openrm_probe.c) used
+`librupti.so` directly against `/dev/nvidiactl` and `/dev/nvidia0` while
+both Blackwell platforms served live requests without restart or injection.
 
 | Hardware & arch | OpenRM driver | Live workload | Verified OpenRM calls (`librupti.so`) | Live throughput (baseline -> rupti OOP) |
 | --- | --- | --- | --- | --- |
-| **NVIDIA GeForce RTX 5090** (GB202 `0x1b0/0x2`, `x86_64`) | `610.57.04` | Live NVFP4 LLM serving | `PTIMER` 10-sample calibration (`width 10.1/14.4/20.4 us`, `err = 0 ns`), `rupti_rm_correlation = 0`, `rupti_fecs_open = 0` (`0x90CD` over `0x90ce`), GR topology `11` GPCs (`max_tpc = 8`), `rupti_pm_open(0xB2CC) = 0`, `rupti_pm_start(pc=0, SMPC) = 0` (`va = 0x100000000`), `rupti_pm_credits = 0`, `rupti_pm_update = 0`, `rupti_pm_stop = 0` | `158.71 -> 174.50 tok/s` (no slowdown; within serving variance) |
-| **NVIDIA DGX Spark GB10** (`0x1b0/0xb`, `aarch64`) | `580.173.02` | Live 4-way TP SGLang LLM serving | `PTIMER` 10-sample calibration (`width 11.3/12.6/17.7 us`, `err = 0 ns`), `rupti_rm_correlation = 0`, `rupti_fecs_open = 0` (captured **7.17 s** of live active GPU context intervals in 12 s, `0` drops, `0` resets), GR topology `4` GPCs (`max_tpc = 6`), `rupti_pm_open(0xB2CC) = 0`, `rupti_pm_start(pc=0, SMPC) = 0` (`va = 0x100000000`), `rupti_pm_credits = 0`, `rupti_pm_update = 0`, `rupti_pm_stop = 0` | `56.47 -> 56.54 tok/s` (`-0.12%`, zero slowdown) |
+| **NVIDIA GeForce RTX 5090** (GB202 `0x1b0/0x2`, `x86_64`) | `610.57.04` | Live NVFP4 serving | `PTIMER` 10-sample calibration (`width 10.1/14.4/20.4 us`, `err = 0 ns`), `rupti_rm_correlation = 0`, `rupti_fecs_open = 0` (`0x90CD` over `0x90ce`), GR topology `11` GPCs (`max_tpc = 8`), `rupti_pm_open(0xB2CC) = 0`, `rupti_pm_start(pc=0, SMPC) = 0` (`va = 0x100000000`), `rupti_pm_credits = 0`, `rupti_pm_update = 0`, `rupti_pm_stop = 0` | `158.71 -> 174.50 tok/s` (no slowdown; within serving variance) |
+| **NVIDIA DGX Spark GB10** (`0x1b0/0xb`, `aarch64`) | `580.173.02` | Live 4-way TP SGLang serving | `PTIMER` 10-sample calibration (`width 11.3/12.6/17.7 us`, `err = 0 ns`), `rupti_rm_correlation = 0`, `rupti_fecs_open = 0` (captured **7.17 s** of live active GPU context intervals in 12 s, `0` drops, `0` resets), GR topology `4` GPCs (`max_tpc = 6`), `rupti_pm_open(0xB2CC) = 0`, `rupti_pm_start(pc=0, SMPC) = 0` (`va = 0x100000000`), `rupti_pm_credits = 0`, `rupti_pm_update = 0`, `rupti_pm_stop = 0` | `56.47 -> 56.54 tok/s` (`+0.12%` throughput) |
 
 Observed driver boundaries on both tested Blackwell OpenRM releases
 (`580.173.02` and `610.57.04`, running with `RmProfilingAdminOnly=1` from
@@ -31,21 +27,41 @@ PC-sampler DMA capture was not exercisable on these drivers; PC-sampler
 packet reassembly, 8-byte/9-byte decoding and hot-table aggregation remain
 validated via host/QEMU unit tests and Lean 4 proofs.
 
+### Round 12 register programming on the RTX 5090
+
+On GB202 with OpenRM `610.57.04`, device-wide `0xB2CC` (`SMPC`) accepted
+**1,879 of 1,880** Blackwell `EXEC_REG_OPS` writes. The successful writes
+returned `status=0x00` and were verified by live hardware readback.
+
+| Phase | Writes | Result |
+| --- | ---: | --- |
+| PMASYS sequence (`0x2b1128..0x2b0a10`) | 8 | Accepted |
+| TPC resets | 340 | Accepted |
+| `0x424304 = 0x80808a` | 1 | Accepted |
+| SM registers across 170 SMs | 1,530 | Accepted |
+| Final `GR_CTX` PC-sampler trigger at `0x4243dc` | 1 | `status=0x04` (`INVALID_OFFSET`) in device mode |
+
+The context-scoped attempt with `pc=1` on an empty `0xA06C` channel group
+returned `0x1f` (`NV_ERR_INVALID_STATE`). Neither attempt produced a live
+PC-sampler DMA capture. Host and QEMU tests exercise packet decoding, and
+[Lean 4 proofs](verification.md) cover the decoder within their stated
+assumptions. These checks cannot establish that the driver enables sampling.
+
 ## Blackwell streaming probe
 
 Build the standalone collector with
 `benchmarks/build_probe.sh target/openrm_probe`. The default
-`./openrm_probe 3` keeps the single update and stop sequence.
+`target/openrm_probe 3` keeps the single update and stop sequence.
 Both streaming modes require Blackwell (architecture `0x1b0`), a
 mapped PMA buffer and complete logical GR topology.
 
-* `./openrm_probe 3 --pc-stream` allocates a GR channel group
+* `target/openrm_probe 3 --pc-stream` allocates a GR channel group
   (`0xa06c`, engine 1) under the device. It supplies the client and group
   to `0xb2cc`, requests context switching and reserves PC sampling.
   The group belongs to the probe. It does not attach to an existing
   workload. A driver can reject an empty group and an idle context can
   yield zero samples. Check the reservation result and decoded count.
-* `./openrm_probe 3 --pma-stream` uses device-wide SMPC and register
+* `target/openrm_probe 3 --pma-stream` uses device-wide SMPC and register
   mode 1. The standalone build prints each submitted operation's status,
   including zeros, index, kind and byte offset. A nonzero status stops
   programming after that batch even when the ioctl succeeds.
@@ -66,46 +82,134 @@ There are no default counter addresses.
 The streaming path was exercised with simulated updates on x86-64 and
 AArch64, including a split read across the buffer end, a counter wrap,
 overflow and a denied register operation. Live streaming and counter
-values remain unmeasured. The earlier hardware results above cover
-reservation and a single update.
+values remain unmeasured.
 
 ## Real-GPU PyTorch Profiler comparison vs NVIDIA CUPTI
 
-Measured on **NVIDIA GeForce RTX 5090** (32 GiB VRAM, OpenRM `610.57.04`,
-PyTorch `2.13.0+cu130`, CUDA `13.0`). `rupti` was loaded via
-`LD_PRELOAD=libcupti.so.13` (`192 KiB`) with zero PyTorch modifications,
-exporting Chrome traces through unmodified `torch.profiler.profile`:
+Round 12 used **NVIDIA GeForce RTX 5090** (32 GiB VRAM, GB202, x86-64,
+OpenRM `610.57.04`), PyTorch `2.13.0+cu130` and CUDA `13.0` at `6603f84`.
+The baseline runs without profiling or preloading. Idle loads `rupti` via
+`LD_PRELOAD` with profiling off. Both profiled runs use `torch.profiler`,
+with NVIDIA CUPTI or the `rupti` drop-in for `libcupti.so.13`.
 
-| Workload (RTX 5090, PyTorch `2.13.0+cu130`) | Baseline | `rupti` preloaded idle | Official NVIDIA `libcupti.so.13` (`torch.profiler`) | Drop-in `rupti` `libcupti.so.13` (`torch.profiler`) |
-| --- | --- | --- | --- | --- |
-| **BF16 Transformer Training + AdamW** (`d=768, 6L, B=8, S=256`, 30 steps) | `10.28 ms` med (`10.14 ms` mean, p95 `10.61 ms`, RSS `1,305 MiB`) | `9.49 ms` med (`+128 KiB` RSS) | `14.04 ms` med (`14.76 ms` mean, p95 `18.22 ms`, RSS `2,118 MiB` / `+814 MiB`, `11,850` kernels) | `14.31 ms` med (`14.54 ms` mean, **p95 `16.01 ms`**, RSS `2,093 MiB` / `+788 MiB`, `9,600/9,600` correlated kernels, `8,850` ext IDs) |
-| **Small CUDA Graph Forward** (4-layer BF16 MLP, 8 kernels, 50 replays; per-node event splicing) | `0.0378 ms` med (RSS `981 MiB`) | — | `0.0463 ms` med (`+22.5%`, RSS `1,002 MiB` / `+20.9 MiB`, `400` kernels, `1.60 ms` GPU) | `0.0716 ms` med (`+89.4%`, RSS `986 MiB` / **`+4.7 MiB` = 4.5x less RSS**, `400/400` per-node kernels with exact CUTLASS/ATen names, `50/50` correlated, `2.86 ms` GPU) |
-| **Large CUDA Graph Forward** (`143` nodes / `131` kernels, 40 replays; whole-replay bracketing) | `1.7478 ms` med (RSS `1,308 MiB`) | — | `1.7955 ms` med (`+2.73%`, RSS `1,369 MiB` / `+60.3 MiB`, `5,240` events, `68.70 ms` GPU) | **`1.7520 ms` med (`+0.24%` — 11.4x lower overhead)**, RSS `1,318 MiB` / **`+9.4 MiB` (6.4x less RSS)**, `40/40` `<graph:143_nodes,131_kernels>`, `69.81 ms` GPU |
-| **`Qwen/Qwen2.5-0.5B-Instruct` BF16 `StaticCache` + CUDA Graph Decode** (64 tok x 5 iters) | `436.79 tok/s` (`146.52 ms`, RSS `1.77 GiB`) | **`436.49 tok/s` (`-0.07%`**, `-628 KiB` RSS) | `406.65 tok/s` (`-6.90%`, `157.38 ms`, RSS **`4.23 GiB` / `+2.46 GiB`**) | **`434.35 tok/s` (`-0.56%` — 12.3x lower overhead)**, `147.35 ms`, RSS **`2.12 GiB` / `+0.35 GiB` (7.0x less RSS)**, `15,420/15,420` correlated GPU kernels |
+RSS is peak host memory. Parentheses show changes from baseline.
+Overhead ratios compare the added latency or lost throughput, relative to
+the same baseline. Reported deltas and ratios can differ from calculations
+using rounded table entries. A dash means no measurement was reported.
 
-These historical measurements predate the current default. Both graph sizes
-now use whole-replay timing. Set `RUPTI_GRAPH_NODE_BUDGET=32` to reproduce
-the small graph's per-node mode. The benchmark runs both modes and reports
-the observed record counts and launch correlations separately. A whole
-replay supplies one interval for all eight kernels. The updated training
-and small-graph latencies have not been measured on a GPU.
+[`benchmarks/run_gpu.sh`](../benchmarks/run_gpu.sh) runs the OpenRM probe,
+[training and graphs](../benchmarks/pytorch_profiler.py) and, with
+`transformers` installed, [Qwen decode](../benchmarks/qwen_decode.py).
+For CUDA-only training, add `--cuda-only` to the training profiler commands.
+Run the multistream benchmark separately as shown below.
 
-Measurement notes
+### 1A. BF16 Transformer training with AdamW, CPU and CUDA
 
-* In eager BF16 training, `rupti` reported `397.2 ms` total GPU kernel time
-  versus `232.3 ms` from NVIDIA CUPTI because consecutive kernels on the
-  same stream share an end/start CUDA event boundary; the interval therefore
-  includes host launch gaps between consecutive submissions
-  ([compatibility guide](../cupti/README.md#timing-storage-and-scope)).
-* For tiny graphs (`<= 32` nodes, 38 us total), per-node CUDA event splicing
-  recovers every individual kernel's name and duration (`400/400`) but pays
-  an event-record boundary per kernel (~1.5 us/kernel on RTX 5090), raising
-  per-replay latency relative to NVIDIA's pushbuffer timestamping. For
-  production-sized graphs (`> 32` nodes, e.g. Transformer decode),
-  whole-replay bracketing costs two events per replay (`+0.24%` on the
-  143-node forward graph, `-0.56%` on Qwen2.5-0.5B decode, and `7.0x` lower
-  peak profiling RSS delta) while remaining within `1.6%` of NVIDIA's summed
-  GPU replay duration (`69.81 ms` vs `68.70 ms`).
+Both training runs use `d=768`, six layers, batch size 8, sequence length
+256 and 30 steps. This run records CPU and CUDA activity with `record_shapes=True`.
+
+| Mode | Median (ms) | Mean (ms) | p95 (ms) | RSS (MiB) | Kernel records | GPU time (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Baseline | 8.26 | 8.53 | 9.42 | 1,337 | — | — |
+| `rupti` idle | 9.43 | 9.08 | — | 1,337 (+0 KiB) | — | — |
+| NVIDIA CUPTI | 17.65 | 16.73 | 18.20 | 2,169 (+833) | 11,850 | 232.4 |
+| **`rupti`** | **12.38** | 13.44 | 15.48 | 2,145 (+808) | 9,600/9,600 correlated, 8,850 external IDs | 372.7 |
+
+Median profiling cost fell from 9.39 to 4.12 ms per step (**2.28× lower**).
+Median step time fell 29.8%, p95 fell 2.72 ms and the peak RSS increase
+fell 25 MiB. The idle result is a single run subject to CPU frequency
+variation. Qwen idle throughput rose 0.03% in the decode run below.
+
+The two profilers recorded different kernel counts. Correlation here
+counts matches within the `rupti` trace. Consecutive kernels on one stream
+[share an end/start event](../cupti/README.md#timing-storage-and-scope),
+so the summed `rupti` intervals can include host launch gaps.
+
+### 1B. BF16 Transformer training with AdamW, CUDA only
+
+Disabling CPU activity isolates the cost of CUDA profiling. The table
+reports wall time per step.
+
+| Profiler | Median (ms) | Mean (ms) | p95 (ms) | RSS (MiB) | Kernel records |
+| --- | ---: | ---: | ---: | ---: | --- |
+| NVIDIA CUPTI | 11.37 | 11.49 | 12.15 | 1,492 (+156) | 11,850 |
+| **`rupti`** | **11.16** | **11.17** | **11.34** | 1,453 (+116) | 9,600/9,600 correlated |
+
+`rupti` reduced median and mean step time, p95 (−0.81 ms) and added
+peak RSS (−40 MiB).
+
+### 2. Small CUDA Graph forward
+
+A four-layer BF16 MLP launched eight kernels per replay over 50 replays.
+
+| Mode | Median (ms) | Overhead | p95 (ms) | RSS (MiB) | Records | GPU time (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Baseline | 0.0379 | — | 0.0386 | 1,005 | — | — |
+| NVIDIA CUPTI | 0.0461 | +21.6% | 0.0479 | 1,026 (+21.4) | 400 kernels | 1.61 |
+| **`rupti` default** | **0.0411** | **+8.4%** | 0.0436 | 1,007 (+2.4) | 50/50 `<graph:8_nodes,8_kernels>` | 1.74 |
+| `rupti` per node | 0.0715 | +88.7% | — | 1,009 (+4.8) | 400/400 named CUTLASS/ATen kernels | 2.85 |
+
+Whole-replay bracketing gave 2.6× lower latency overhead and 8.8× less
+added RSS than NVIDIA CUPTI. Set `RUPTI_GRAPH_NODE_BUDGET=32` to splice
+events into the graph for individual names and durations. The extra
+event boundaries increased median replay time to 0.0715 ms.
+
+### 3. Large CUDA Graph forward
+
+The graph contained 143 nodes and 131 kernels per replay over 40 replays.
+
+| Mode | Median (ms) | Overhead | p95 (ms) | RSS (MiB) | Records | GPU time (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Baseline | 1.7554 | — | 1.7571 | 1,340 | — | — |
+| NVIDIA CUPTI | 1.7980 | +2.43% | 1.8016 | 1,402 (+62.3) | 5,240 kernels | 68.84 |
+| **`rupti`** | **1.7571** | **+0.10%** | 1.7602 | 1,350 (+10.0) | 40/40 `<graph:143_nodes,131_kernels>` | 70.02 |
+
+Timing each replay with two events added 0.0017 ms to the median, giving
+**25× lower latency overhead** and 6.2× less added RSS than NVIDIA CUPTI.
+
+### 4. Qwen BF16 decode with StaticCache and CUDA Graphs
+
+`Qwen/Qwen2.5-0.5B-Instruct` generated 64 tokens in each of five iterations.
+
+| Mode | Median tok/s | Change | Median (ms) | RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 435.84 | — | 146.84 | 1.86 |
+| `rupti` idle | 435.97 | +0.03% | — | −708 KiB vs baseline |
+| NVIDIA CUPTI | 406.43 | −6.75% | 157.47 | 4.44 (+2.58) |
+| **`rupti`** | **434.78** | **−0.24%** | 147.20 | 2.25 (+0.39) |
+
+`rupti` correlated 15,420/15,420 kernels. Round 12 reported **28× lower
+throughput loss** and 6.8× less added RSS than NVIDIA CUPTI. The displayed
+RSS deltas give 2.58 / 0.39 ≈ 6.6×, so the reported memory ratio cannot
+be reproduced from those figures alone.
+
+### 5. Concurrent compute and profiler start/stop
+
+Three CUDA streams ran BF16 GEMMs and asynchronous device-to-host copies
+for 60 cycles of 12 iterations each.
+
+| Mode | Median (ms) | Overhead | p95 (ms) | RSS drift | Peak RSS (MiB) | FD change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 1.0388 | — | 1.0540 | +20 KiB | 833 | 0 |
+| NVIDIA CUPTI | 2.8660 | +175.9% | 5.0510 | +26.7 MiB | 1,101 | +5 |
+| **`rupti`** | **1.5298** | **+47.3%** | **1.8004** | **+0.88 MiB** | 979 | **0** |
+
+Compared with NVIDIA CUPTI, `rupti` had 3.7× lower median overhead,
+2.8× lower p95 latency and 30× less RSS drift. No net file descriptor
+growth was observed in the `rupti` run.
+
+Run [the soak script](../benchmarks/soak_multistream.py) in fresh processes
+with no other preloads. It uses 1024 × 1024 matrices, pinned host buffers
+and one synchronization per cycle. Cycle latency includes profiler start
+and stop. It reports median, mean and p95, `VmRSS` drift from cycle 30 to
+60, peak `VmHWM` and the change in `/proc/self/fd` count since warmup.
+
+```sh
+./cupti/build.sh
+python3 benchmarks/soak_multistream.py --mode baseline
+python3 benchmarks/soak_multistream.py --mode profiler
+LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 benchmarks/soak_multistream.py --mode profiler
+```
 
 ## Host and QEMU validation
 
