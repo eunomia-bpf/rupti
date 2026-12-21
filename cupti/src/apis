@@ -67,3 +67,16 @@
 677 cuGetProcAddress_v2 | const char *name,H *out,int version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,false);
 406:407 cudaGetDriverEntryPoint | const char *name,H *out,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
 468:469 cudaGetDriverEntryPointByVersion | const char *name,H *out,U version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
+303 cuCtxSetCurrent | H ctx
+14 cuCtxPushCurrent | H ctx
+323 cuCtxPushCurrent_v2 | H ctx
+15 cuCtxPopCurrent | H *out
+324 cuCtxPopCurrent_v2 | H *out
+11 cuCtxDestroy | H ctx
+322 cuCtxDestroy_v2 | H ctx
+10 cuCtxCreate | H *out,U flags,int dev
+235 cuCtxCreate_v2 | H *out,U flags,int dev
+645 cuCtxCreate_v3 | H *out,H affinity,int count,U flags,int dev
+757 cuCtxCreate_v4 | H *out,H params,U flags,int dev
+16 cudaSetDevice | int dev
+164 cudaDeviceReset | void

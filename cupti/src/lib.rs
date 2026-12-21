@@ -1,9 +1,7 @@
 #![no_std]
-use rupti_core::{
-    activity::{self, Work},
-    correlation::Stack,
-    ring::{Record, Ring},
-};
+use rupti_core::activity::{self, Work};
+use rupti_core::correlation::Stack;
+use rupti_core::ring::{Record, Ring};
 #[path = "../../ffi/src/common.rs"]
 #[rustfmt::skip] mod common;
 #[path = "../../ffi/src/graph.rs"]
@@ -17,20 +15,19 @@ fn rupti_observe(r: Record) {
 const PROFILE: u32 = if cfg!(feature = "cuda12") { 12 } else { 13 + cfg!(feature = "kernel11") as u32 };
 const _: () = assert!(core::mem::size_of::<Stack>() == 600 && core::mem::size_of::<Work>() == 96);
 extern "C" {
-    fn append_record(data: *const u64, n: usize);
+    fn append_record(data: *const u64, n: usize, count: usize);
 }
 #[no_mangle]
 extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
     let words = activity::encode(w, start, end, result);
-    unsafe { append_record(words.as_ptr(), activity::size(w.kind, PROFILE)) }
+    unsafe { append_record(words.as_ptr(), activity::size(w.kind, PROFILE), 1) }
 }
 exports! {
 rupti_ring_pop(out: &mut Record) -> i32 { let Some(r) = NODES.pop() else { return 0 }; *out = r; 1 }
 stack_reset(s: &mut Stack) { s.reset() }
 stack_push(s: &mut Stack, k: u32, id: u64) -> i32 { s.push(k as usize, id) }
 stack_pop(s: &mut Stack, k: u32, out: Option<&mut u64>) -> i32 {
-    let (rc, id) = s.pop(k as usize); if let (0, Some(p)) = (rc,out) { *p=id }
-    rc
+    let (rc,id)=s.pop(k as usize); if let (0,Some(p))=(rc,out) { *p=id } rc
 }
 record_size(k: u32) -> usize { activity::size(k, PROFILE) }
 reserve(b: &mut activity::Buffer, n: usize) -> bool { b.reserve(n) }
@@ -42,8 +39,7 @@ route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, capture
 graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) { activity::graph_work(w, launch, id, stream) }
 next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {
     if !common::valid(out,1) || !activity::region(base as usize,len) {return 1}
-    let skip = !(*out).is_null();
-    let pos = if skip { (*out as usize).wrapping_sub(base as usize) } else { 0 };
+    let skip=!(*out).is_null(); let pos=if skip { (*out as usize).wrapping_sub(base as usize) } else { 0 };
     let mut c = activity::Cursor { pos, len, skip };
     loop {
         let rc = c.check(); if rc != 0 { return rc; }
@@ -54,17 +50,18 @@ next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {
 select_work(w: &mut Work, mask: u64, id: u32, runtime: bool, stream: u32, time: bool) -> bool {
     activity::select(w, mask, id, runtime, stream, time)
 }
-site_mask(mask: u64, driver: bool, api: bool, cb: bool, cleanup: bool) -> u64 {
-    activity::site_mask(mask, driver, api, cb, cleanup)
-}
+site_mask(m: u64, d: bool, api: bool, cb: bool, clean: bool) -> u64 { activity::site_mask(m,d,api,cb,clean) }
 depth_after(depth: u32, rc: i32, begin: bool) -> u32 { activity::capture(depth, rc, begin) }
 emit_api(api: &[u64; 5], stack: Option<&Stack>) {
-    if let Some(s) = stack {
-        let ids = [1, 2, 3, 4, 5].map(|k| s.peek(k));
-        for (i, v) in ids.into_iter().enumerate() {
-            if let Some(value) = v { append_record(activity::external(i as u32 + 1, value, api[4] as u32).as_ptr(), 24); }
+    let Some(s)=stack else { return append_record(api.as_ptr(),40,1) };
+    let mut buf=[0u64;20]; let mut used=0; // Five three-word IDs and one five-word API.
+    for k in 1..=5 {
+        if let Some(v)=s.peek(k) {
+            let record=activity::external(k as u32,v,api[4] as u32);
+            core::ptr::copy_nonoverlapping(record.as_ptr(),buf.as_mut_ptr().add(used),3); used+=3;
         }
     }
-    append_record(api.as_ptr(), 40);
+    core::ptr::copy_nonoverlapping(api.as_ptr(),buf.as_mut_ptr().add(used),5);
+    append_record(buf.as_ptr(),(used+5)*8,used/3+1);
 }
 }

@@ -116,3 +116,11 @@ pub fn interval(epoch: u64, offset: u64, duration: u64) -> (u64, u64) {
     let time = epoch.saturating_add(offset);
     (time, time.saturating_add(duration))
 }
+/// Clamp a rounded anchor-relative end before carrying it to the next kernel.
+pub fn bounds(start: u64, end: u64) -> (u64, u64) {
+    if end < start {
+        (start, 0)
+    } else {
+        (end, end - start)
+    }
+}

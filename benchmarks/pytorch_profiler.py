@@ -2,6 +2,8 @@
 """Real-GPU PyTorch torch.profiler benchmark comparing baseline, NVIDIA CUPTI, and rupti."""
 import argparse
 import json
+import os
+import tempfile
 import resource
 import statistics
 import time
@@ -65,6 +67,10 @@ def inspect_trace(path: str) -> dict:
     corr_k = {e.get("args", {}).get("correlation") for e in kernels if e.get("args", {}).get("correlation") is not None}
     corr_r = {e.get("args", {}).get("correlation") for e in runtime_api if e.get("args", {}).get("correlation") is not None}
     ext_k = {e.get("args", {}).get("External id") for e in kernels if e.get("args", {}).get("External id") is not None}
+    graphs = [e for e in kernels if e.get("args", {}).get("graph id")]
+    nodes = sum(bool(e["args"].get("graph node id")) for e in graphs)
+    replay = sum(e["name"].startswith("<graph:") and not e["args"].get("graph node id") for e in graphs)
+    ids = {e["args"].get("correlation") for e in graphs}
     sample_names = []
     for e in kernels:
         n = e.get("name", "")
@@ -73,6 +79,11 @@ def inspect_trace(path: str) -> dict:
         if len(sample_names) >= 5:
             break
     return {
+        "graph_nodes": nodes,
+        "whole_replays": replay,
+        "graph_records": len(graphs),
+        "graph_launches": len(ids & corr_r),
+        "graph_timed": sum(float(e.get("dur") or 0) > 0 for e in graphs),
         "total_events": len(events),
         "gpu_events": len(gpu_events),
         "kernel_events": len(kernels),
@@ -186,6 +197,12 @@ def main():
             prof.export_chrome_trace(args.trace_out)
             trace_info = inspect_trace(args.trace_out)
 
+        elif args.small_graph or args.cudagraph:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "trace.json")
+                prof.export_chrome_trace(path)
+                trace_info = inspect_trace(path)
+
     mapped = []
     with open("/proc/self/maps", "r", encoding="utf-8") as f:
         for line in f:
@@ -194,7 +211,21 @@ def main():
                 if p not in mapped:
                     mapped.append(p)
 
+    budget = os.getenv("RUPTI_GRAPH_NODE_BUDGET", "0")
+    budget = min(int(budget.lstrip("0")[:3] or 0), 32) if budget.isascii() and budget.isdecimal() else 0
+    mode = None
+    if trace_info and (args.small_graph or args.cudagraph):
+        mode = "per-node" if trace_info["graph_nodes"] else "whole-replay" if trace_info["whole_replays"] else "unknown"
+        if "rupti" in args.tag or any("librupti_cupti" in p for p in mapped) or trace_info["whole_replays"]:
+            nodes = min(budget, 8) if args.small_graph else 0
+            count = args.steps * (nodes or 1)
+            assert trace_info["graph_launches"] == args.steps, trace_info
+            assert trace_info["graph_records"] == trace_info["graph_timed"] == count, trace_info
+            assert trace_info["graph_nodes" if nodes else "whole_replays"] == count, trace_info
+
     print(json.dumps({
+        "graph_mode": mode,
+        "rupti_graph_node_budget": budget,
         "tag": args.tag,
         "mode": args.mode,
         "cudagraph": args.cudagraph,

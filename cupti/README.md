@@ -71,22 +71,33 @@ need their own calling convention and argument forwarding.
   shared boundary. Consecutive kernels on the same context and stream share
   an end/start event. Their durations can include idle time or unobserved
   work between submissions. Stream changes, observed gaps and flushes start
-  a fresh interval. Near capacity, polling stops at the first busy head.
+  a fresh interval. Each chained end needs one elapsed-time query. The
+  cached offset is discarded across holes and failures. Single-precision
+  elapsed times lose resolution far from the anchor. Near capacity, each
+  submission polls at most 64 slots and stops at the first busy head.
   Collection uses queries and never requests device synchronization. Flush
   returns completed records. Pending work can appear on a later flush, even
   after a forced flush. Synchronize the workload before the final flush for
   a complete trace. Finalization releases pool events and discards unfinished
   samples. Buffer allocation and completion execute on the calling thread.
-* The registry tracks 32 graph executables. During kernel collection, graphs
-  with up to 32 nodes and 128 edges can use per-node events with one pending
-  replay. Instantiation restores the source graph. Serialize graph operations
+* Whole-replay timing is the default for every graph. Set
+  `RUPTI_GRAPH_NODE_BUDGET=32` before loading the library to request per-node
+  timing. A decimal value caps the number of instrumented kernels at 32.
+  Missing, invalid or zero values select whole replays. The registry tracks
+  32 graph executables. Per-node timing supports up to 32 nodes and 128 edges
+  with one pending replay. The C API keeps its explicit budget argument.
+  Instantiation restores the source graph. Serialize graph operations
   and destroy executables through the intercepted API to release their events.
-* Larger graphs and graphs that decline instrumentation get one timed kernel
+* Whole replays and graphs that decline instrumentation get one timed kernel
   record per replay. The label includes source and kernel counts when available.
   Executables created before collection can use the launch API name. These
   records have a graph ID, node ID zero and placeholder 1×1×1 grid and block
   dimensions. Ignore derived occupancy for whole replays. Enumeration happens
   at instantiation, so replay timing costs two event records at any graph size.
+* The thread caches its current non-null context and device until an
+  intercepted context switch, device selection, reset or finalization.
+  Route context changes through intercepted APIs. Private dispatch paths
+  that bypass the shim can leave the cache stale.
 * The per-thread buffer attribute selects the initial buffer by thread.
   Eight shared buffers are available. Device buffer sizing hints have no
   effect. The drop count is process-wide and clears on read. Configuration
@@ -100,7 +111,7 @@ need their own calling convention and argument forwarding.
 ## Checks
 
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
-late loading and preload, checks symbol versions, and measures a pinned
+late loading and preload with both graph modes, checks symbol versions, and measures a pinned
 million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.
 `tests/examples.sh` includes the GOT test after the existing examples are built.
 
@@ -108,7 +119,9 @@ With CUDA 13.0 headers installed, compare the layouts independently. A
 PyTorch 2.13 CUDA 13.0 installation also supports an optional simulation that
 uses the real profiler to export a trace. It checks launch correlation,
 dimensions, external annotations, kernel, copy and fill durations, and a
-150-node replay linked to its CPU operation by external ID. The
+150-node replay linked to its CPU operation by external ID. It checks
+a one-node graph with the default and with `RUPTI_GRAPH_NODE_BUDGET=32`.
+The
 simulated device supplies fixed event intervals. This test measures host
 integration only.
 

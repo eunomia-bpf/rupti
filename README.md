@@ -15,13 +15,13 @@ correlation and OpenRM interfaces for collectors.
 ## Verification
 
 All formal proofs use Lean 4. The [verification suite](docs/verification.md)
-contains 275 theorems. It checks arbitrary finite traces, concurrent queue
+contains 300 theorems. It checks arbitrary finite traces, concurrent queue
 tickets and publication, memory regions, loader recursion and the seven
-preload safety contracts. The root audits 4,699 declarations and reaches
-122/122 extracted production functions, or 142/142 including generated loops.
+preload safety contracts. The root audits 5,093 declarations and reaches
+123/123 extracted production functions, or 143/143 including generated loops.
 
-The 3,000 production lines comprise 1,661 lines of `no_std` Rust with
-`#![forbid(unsafe_code)]` (55.37%), 442 in the C ABI layer, 816 in the
+The 2,999 production lines comprise 1,669 lines of `no_std` Rust with
+`#![forbid(unsafe_code)]` (55.65%), 442 in the C ABI layer, 807 in the
 CUPTI layer and 81 in the public header. The atomic adapter, pointer and
 callback operations and loader are specified separately in Lean. Their
 correspondence to native code, mapping validity, external call behavior
@@ -41,7 +41,9 @@ LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 train.py
 
 Use `libcupti.so.12` for CUDA 12. The [compatibility guide](cupti/README.md)
 describes intercepted APIs, loader limitations and how to interpret shared
-event boundaries and whole-graph timings.
+event boundaries and whole-graph timings. Graphs default to one correlated
+interval per replay. Set `RUPTI_GRAPH_NODE_BUDGET=32` before launch for
+per-node timing on small graphs. The table retains the original measurements.
 
 ## Real-GPU highlights
 

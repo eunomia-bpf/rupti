@@ -83,7 +83,14 @@ exporting Chrome traces through unmodified `torch.profiler.profile`:
 | **Large CUDA Graph Forward** (`143` nodes / `131` kernels, 40 replays; whole-replay bracketing) | `1.7478 ms` med (RSS `1,308 MiB`) | — | `1.7955 ms` med (`+2.73%`, RSS `1,369 MiB` / `+60.3 MiB`, `5,240` events, `68.70 ms` GPU) | **`1.7520 ms` med (`+0.24%` — 11.4x lower overhead)**, RSS `1,318 MiB` / **`+9.4 MiB` (6.4x less RSS)**, `40/40` `<graph:143_nodes,131_kernels>`, `69.81 ms` GPU |
 | **`Qwen/Qwen2.5-0.5B-Instruct` BF16 `StaticCache` + CUDA Graph Decode** (64 tok x 5 iters) | `436.79 tok/s` (`146.52 ms`, RSS `1.77 GiB`) | **`436.49 tok/s` (`-0.07%`**, `-628 KiB` RSS) | `406.65 tok/s` (`-6.90%`, `157.38 ms`, RSS **`4.23 GiB` / `+2.46 GiB`**) | **`434.35 tok/s` (`-0.56%` — 12.3x lower overhead)**, `147.35 ms`, RSS **`2.12 GiB` / `+0.35 GiB` (7.0x less RSS)**, `15,420/15,420` correlated GPU kernels |
 
-Measurement notes:
+These historical measurements predate the current default. Both graph sizes
+now use whole-replay timing. Set `RUPTI_GRAPH_NODE_BUDGET=32` to reproduce
+the small graph's per-node mode. The benchmark runs both modes and reports
+the observed record counts and launch correlations separately. A whole
+replay supplies one interval for all eight kernels. The updated training
+and small-graph latencies have not been measured on a GPU.
+
+Measurement notes
 
 * In eager BF16 training, `rupti` reported `397.2 ms` total GPU kernel time
   versus `232.3 ms` from NVIDIA CUPTI because consecutive kernels on the
@@ -94,7 +101,7 @@ Measurement notes:
   recovers every individual kernel's name and duration (`400/400`) but pays
   an event-record boundary per kernel (~1.5 us/kernel on RTX 5090), raising
   per-replay latency relative to NVIDIA's pushbuffer timestamping. For
-  production-sized graphs (`> 32` nodes, e.g. Transformer/LLM decode),
+  production-sized graphs (`> 32` nodes, e.g. Transformer decode),
   whole-replay bracketing costs two events per replay (`+0.24%` on the
   143-node forward graph, `-0.56%` on Qwen2.5-0.5B decode, and `7.0x` lower
   peak profiling RSS delta) while remaining within `1.6%` of NVIDIA's summed
@@ -135,17 +142,26 @@ partial sample. It can accompany new payload bytes.
 
 ### Microbenchmark timing
 
-`tests/cupti.sh` builds the libraries and runs a pinned million-call loop
-against a no-op runtime. One x86-64 run measured 2.20 ns for a direct call,
-2.48 ns with collection disabled and 169.09 ns with API and kernel
-activities enabled. External push plus pop took 5.91 ns. Scheduling,
-frequency and processor selection affect these means.
+The table reports medians of five runs of `tests/cupti.sh`'s million-call
+loop pinned to the same x86-64 CPU. The runtime and driver are simulated.
 
-### Simulated Kineto CI check
+| Operation | `4dc57bc` (ns) | Current (ns) |
+| --- | ---: | ---: |
+| Direct launch | 2.20 | 2.20 |
+| Idle wrapper | 2.20 | 2.20 |
+| API and kernel collection | 275.32 | 168.97 |
+| External push and pop together | 237.98 | 25.27 |
+
+A separate 9,600-launch chain used 9,601 elapsed-time calls and no additional
+context queries after warmup. A context change forced one new lookup.
+These checks measure host overhead and driver call counts.
+
+### Simulated Kineto check
 
 `tests/torch_kineto.sh` uses the installed PyTorch profiler and simulated
 driver intervals. PyTorch 2.13.0 with CUDA 13.0 exported correlated kernel,
-host-to-device copy, fill and 150-node replay records. The simulated
-125 microsecond intervals appeared as 125.002 microseconds in one run.
+host-to-device copy, fill and 150-node replay records. A one-node graph
+produced a whole-replay label by default and a named kernel with node ID
+55 in per-node mode. All intervals were within 5 microseconds of 125.
 
 See the [verification scope](verification.md) for formal proof boundaries.

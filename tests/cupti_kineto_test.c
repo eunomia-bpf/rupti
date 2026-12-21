@@ -93,7 +93,9 @@ static void check(uint8_t *p) {
     if (graph && !wide(p, 144)) {
       assert((api[id] == 311 || api[id] == 514) && external[id] == 41);
       assert(wide(p, 24) > wide(p, 16));
-      if (graph == 1150)
+      if (graph == 88)
+        assert(!strcmp(name, "<graph:1_nodes,1_kernels>"));
+      else if (graph == 1150)
         assert(!strcmp(name, "<graph:150_nodes,150_kernels>"));
       else if (graph == 2201)
         assert(!strcmp(name, "<graph:1201_nodes,1200_kernels>"));
@@ -196,8 +198,8 @@ static void timeline(Handle driver) {
   void (*stats)(U *) = dlsym(driver, "mock_stats");
   void (*ready)(U) = dlsym(driver, "mock_ready");
   void (*complete)(U) = dlsym(driver, "mock_complete");
-  void (*context)(Handle) = dlsym(driver, "mock_context");
-  U base[5], now[5];
+  int (*context)(Handle) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
+  U base[6], now[6];
   stats(base);
   ready(0);
   // A capture can begin before collection is enabled.
@@ -209,7 +211,7 @@ static void timeline(Handle driver) {
   OK(cuStreamEndCapture(STREAM, &g));
   stats(now);
   assert(now[3] == base[3] + 1 && now[1] == base[1]);
-  context((Handle)12);
+  OK(context((Handle)12));
   stats(base);
   for (U i = 0; i < 395; i++)
     OK(LAUNCH());
@@ -217,7 +219,7 @@ static void timeline(Handle driver) {
   // Anchor, first start and one end per kernel.
   assert(now[0] == base[0] && now[1] == base[1] + 397);
   assert(now[2] == base[2] + 1 && now[3] == base[3]);
-  assert(now[4] == base[4] + 395);
+  assert(now[4] == base[4] + 1);
   for (U i = 395; i < 1023; i++)
     OK(LAUNCH());
   stats(now);
@@ -233,6 +235,9 @@ static void timeline(Handle driver) {
   ready(1);
   OK(cuptiActivityFlushAll(0));
   assert(samples == 1025);
+  stats(now);
+  assert(now[5] - base[5] == 1028); // First start, busy boundary and failed reservation.
+
   stats(base);
   OK(LAUNCH());
   OK(cudaLaunchKernel(FUNC, GRID, BLOCK, NULL, 16, (Handle)10));
@@ -240,7 +245,7 @@ static void timeline(Handle driver) {
   OK(cuCtxSynchronize()); // Filtered synchronization breaks the chain.
   OK(LAUNCH());
   stats(now);
-  assert(now[1] == base[1] + 8 && now[4] == base[4] + 4);
+  assert(now[1] == base[1] + 8 && now[4] == base[4]);
   OK(cuptiActivityDisable(10));
   OK(LAUNCH());
   OK(cuptiActivityEnable(10));
@@ -249,6 +254,21 @@ static void timeline(Handle driver) {
   assert(now[1] == base[1] + 10);
   OK(cuptiActivityFlushAll(1));
   assert(samples == 1030);
+  stats(base);
+  for (U i = 0; i < 9600; i++) {
+    OK(LAUNCH());
+    if (i == 1020) {
+      stats(now);
+      assert(now[0] - base[0] == 64);
+    }
+  }
+  OK(cuptiActivityFlushAll(1));
+  stats(now);
+  assert(samples == 10630 && now[4] == base[4] && now[5] - base[5] == 9601);
+  OK(context((Handle)8));
+  OK(LAUNCH());
+  stats(now);
+  assert(now[4] == base[4]+1);
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
   assert(!drops);
   OK(cuptiFinalize());
@@ -384,8 +404,9 @@ int main(int argc, char **argv) {
     OK(cuptiActivityDisable(kinds[i]));
   OK(cuptiActivityFlushAll(1));
   assert(calls == exits && records[4] + records[5] == calls);
-  assert(records[39] == 2 * calls && kernels == 6 && graph_nodes == 1);
-  assert(replays == 6);
+  U splice = !!getenv("EXPECT_NODES");
+  assert(records[39] == 2 * calls && kernels == 6 && graph_nodes == splice);
+  assert(replays == 7 - splice);
   assert(records[1] == 1 && records[2] == 1 && records[36] == 1 &&
          records[38] == 3);
   assert(returns == requests && requests > 3);
