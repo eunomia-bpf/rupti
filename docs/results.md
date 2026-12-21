@@ -29,7 +29,7 @@ returned `NV_ERR_NOT_SUPPORTED` (`0x56`). `rupti_pm_start` falls through
 cleanly on `0x56` for `SMPC` (`0xb0cc0103`), while live hardware
 PC-sampler DMA capture was not exercisable on these drivers; PC-sampler
 packet reassembly, 8-byte/9-byte decoding and hot-table aggregation remain
-validated via host/QEMU unit tests, Kani and Lean 4 proofs.
+validated via host/QEMU unit tests and Lean 4 proofs.
 
 ## Real-GPU PyTorch Profiler comparison vs NVIDIA CUPTI
 

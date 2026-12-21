@@ -1,8 +1,7 @@
 # rupti
 
 Linux GPU profiling for x86-64 and AArch64 in pure Rust and C11 (zero C++
-dependencies, `<= 3,000` production LOC, `> 50%` `#![forbid(unsafe_code)]`
-core verified with Lean 4 and Kani). The CUDA 12 and 13 drop-ins implement
+dependencies). The CUDA 12 and 13 drop-ins implement
 the 21 CUPTI imports used by PyTorch 2.13 Kineto. The C11 API in
 [rupti.h](include/rupti.h) exposes the record ring, graph timing, clock
 correlation and OpenRM interfaces for collectors.
@@ -12,6 +11,18 @@ correlation and OpenRM interfaces for collectors.
 | Activity timeline | Kernel, copy, fill, synchronization and graph records, external IDs, FECS context switches, PTIMER and four-word reports |
 | PM sampling | Device or context profiler, PMA stream spans, overflow indication and counter deltas |
 | PC sampling | Per-TPC packet reassembly, 8-byte and 9-byte samples, bounded hot PC and stall aggregation |
+
+## Verification
+
+All formal proofs use Lean 4. The [verification suite](docs/verification.md)
+contains 196 theorems, including refinement over arbitrary finite operation
+traces. The build checks 100% extracted production function coverage
+(121/121, or 141/141 including generated loops) and audits proof dependencies.
+
+The 2,995 production lines comprise 1,656 lines of `no_std` Rust with
+`#![forbid(unsafe_code)]` (55.29%), 429 in the C ABI layer, 829 in the
+CUPTI layer and 81 in the public header. The proof boundary excludes
+atomic storage, raw pointers, callbacks and hardware execution.
 
 ## Profile a PyTorch application
 

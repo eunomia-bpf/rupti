@@ -29,8 +29,7 @@ rupti_ring_pop(out: &mut Record) -> i32 { let Some(r) = NODES.pop() else { retur
 stack_reset(s: &mut Stack) { s.reset() }
 stack_push(s: &mut Stack, k: u32, id: u64) -> i32 { s.push(k as usize, id) }
 stack_pop(s: &mut Stack, k: u32, out: Option<&mut u64>) -> i32 {
-    let (rc, id) = s.pop(k as usize);
-    if let (0, Some(p)) = (rc,out) { *p=id }
+    let (rc, id) = s.pop(k as usize); if let (0, Some(p)) = (rc,out) { *p=id }
     rc
 }
 record_size(k: u32) -> usize { activity::size(k, PROFILE) }
@@ -42,16 +41,13 @@ route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, capture
 }
 graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) { activity::graph_work(w, launch, id, stream) }
 next_record(base: *mut u8, len: usize, out: Option<&mut *mut u8>) -> i32 {
-    let Some(out) = out else { return 1 };
-    if !activity::region(base as usize,len) {return 1}
+    let Some(out) = out else { return 1 }; if !activity::region(base as usize,len) {return 1}
     let skip = !out.is_null();
     let pos = if skip { (*out as usize).wrapping_sub(base as usize) } else { 0 };
     let mut c = activity::Cursor { pos, len, skip };
     loop {
-        let rc = c.check();
-        if rc != 0 { return rc; }
-        let rc = c.consume(base.add(c.pos).cast::<u32>().read(), PROFILE);
-        if rc == 0 { *out = base.add(c.pos) }
+        let rc = c.check(); if rc != 0 { return rc; }
+        let rc = c.consume(base.add(c.pos).cast::<u32>().read(), PROFILE); if rc == 0 { *out = base.add(c.pos) }
         if rc >= 0 { return rc; }
     }
 }

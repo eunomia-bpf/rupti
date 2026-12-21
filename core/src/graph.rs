@@ -155,3 +155,18 @@ pub fn route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, 
         2
     }
 }
+
+impl Slot {
+    pub fn record(&self, time: u64, duration: u64, stream: u64, id: u64, epoch: u64) -> crate::ring::Record {
+        crate::ring::Record {
+            kind: 9,
+            time,
+            object: self.node,
+            stream,
+            a: duration,
+            b: id,
+            c: self.function,
+            d: epoch,
+        }
+    }
+}

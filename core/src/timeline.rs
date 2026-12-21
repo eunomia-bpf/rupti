@@ -105,3 +105,14 @@ impl Slot {
         }
     }
 }
+pub fn anchor(before: u64, after: u64) -> u64 {
+    if after <= before {
+        before
+    } else {
+        before + (after - before) / 2
+    }
+}
+pub fn interval(epoch: u64, offset: u64, duration: u64) -> (u64, u64) {
+    let time = epoch.saturating_add(offset);
+    (time, time.saturating_add(duration))
+}

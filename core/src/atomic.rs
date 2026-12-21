@@ -37,11 +37,10 @@ impl<const N: usize> Ring<N> {
         if !drop {
             if let Some(s) = self.slots.get(index(p, N as u64) as usize) {
                 let seq = s.seq.load(Acquire);
-                if (seq == p || (p < N as u64 && seq == u64::MAX))
+                if crate::ring::writable(seq, p, N as u64)
                     && self.head.compare_exchange(p, n, Relaxed, Relaxed).is_ok()
                 {
-                    for (a, b) in s.words.iter().zip([r.kind, r.time, r.object, r.stream, r.a, r.b, r.c, r.d])
-                    {
+                    for (a, b) in s.words.iter().zip(Record::pack(r)) {
                         a.store(b, Relaxed);
                     }
                     s.seq.store(n, Release);
@@ -67,8 +66,7 @@ impl<const N: usize> Ring<N> {
             *a = b.load(Relaxed);
         }
         s.seq.store(recycle, Release);
-        let [kind, time, object, stream, a, b, c, d] = words;
-        Some(Record { kind, time, object, stream, a, b, c, d })
+        Some(Record::unpack(words))
     }
 }
 impl<const N: usize> Default for Ring<N> {
