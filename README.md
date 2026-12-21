@@ -15,14 +15,18 @@ correlation and OpenRM interfaces for collectors.
 ## Verification
 
 All formal proofs use Lean 4. The [verification suite](docs/verification.md)
-contains 196 theorems, including refinement over arbitrary finite operation
-traces. The build checks 100% extracted production function coverage
-(121/121, or 141/141 including generated loops) and audits proof dependencies.
+contains 258 theorems. It checks arbitrary finite traces, concurrent queue
+tickets and publication, memory regions, loader recursion and the seven
+preload safety contracts. The root audits 4,499 declarations and reaches
+121/121 extracted production functions, or 141/141 including generated loops.
 
-The 2,995 production lines comprise 1,656 lines of `no_std` Rust with
-`#![forbid(unsafe_code)]` (55.29%), 429 in the C ABI layer, 829 in the
-CUPTI layer and 81 in the public header. The proof boundary excludes
-atomic storage, raw pointers, callbacks and hardware execution.
+The 2,999 production lines comprise 1,658 lines of `no_std` Rust with
+`#![forbid(unsafe_code)]` (55.29%), 444 in the C ABI layer, 816 in the
+CUPTI layer and 81 in the public header. The atomic adapter, pointer and
+callback operations and loader are specified separately in Lean. Their
+correspondence to native code, mapping validity, external call behavior
+and hardware ordering remain trusted. See the
+[assumptions and native checks](docs/verification.md#preload-safety).
 
 ## Profile a PyTorch application
 

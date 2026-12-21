@@ -41,12 +41,23 @@ jobs:
       - name: Check shared library dependencies and glibc versions
         run: |
           out=target/release
+          dump=objdump
           loader=ld-linux-x86-64.so.2
           if [ "${{ matrix.arch }}" = aarch64 ]; then
             out=target/aarch64-unknown-linux-gnu/release
+            dump=aarch64-linux-gnu-objdump
             loader=ld-linux-aarch64.so.1
           fi
           for so in "$out"/{librupti.so,librupti_cupti.so,librupti_cupti.so.12}; do
+            readelf -Ws "$so" > "$RUNNER_TEMP/symbols"
+            "$dump" -d "$so" > "$RUNNER_TEMP/assembly"
+            if grep -E '(^|[[:space:]<])(__tls_get_addr|__aarch64_read_tp_dynamic|malloc|calloc|realloc|free|[[:alnum:]_]*printf(_chk)?|puts|fwrite|write|open(at)?|pthread_mutex_lock|pthread_spin_lock|atexit|__cxa_atexit|rupti_unreachable_panic)(@|>|$)' "$RUNNER_TEMP"/{symbols,assembly}; then
+              exit 1
+            fi
+            if [[ $so == *cupti* ]]; then
+              grep -E 'TLS +LOCAL .* in_resolve$' "$RUNNER_TEMP/symbols"
+              grep -E 'TLS +LOCAL .* inside$' "$RUNNER_TEMP/symbols"
+            fi
             readelf -d "$so" | awk -v ld="[$loader]" '/NEEDED/ && $NF != "[libc.so.6]" && $NF != ld {print; exit 1}'
             readelf -V "$so" | grep -Eo 'GLIBC_[0-9.]+' | sort -Vu > "$RUNNER_TEMP/versions"
             echo GLIBC_2.34 >> "$RUNNER_TEMP/versions"
