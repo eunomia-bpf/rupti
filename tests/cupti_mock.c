@@ -21,7 +21,7 @@ static int lookup(const char *name, Handle *out, int version, Q flags,
   return 0;
 }
 static int instantiate(Handle *out, Handle g) {
-  assert(g == (Handle)150 || g == (Handle)1201 || g == (Handle)32);
+  assert(g == (Handle)18 || g == (Handle)150 || g == (Handle)1201 || g == (Handle)32);
   *out = (Handle)((uintptr_t)g + 1000);
   return 0;
 }
@@ -39,6 +39,11 @@ int cudaGraphInstantiateWithParams(Handle *out, Handle g, Handle params) {
   return instantiate(out, g);
 }
 int cudaGraphLaunch(Handle exec, Handle stream) {
+  if (exec == (Handle)1018) {
+    void (*run)(void) = dlsym(RTLD_DEFAULT, "mock_replay");
+    assert(run);
+    run();
+  }
   assert((uintptr_t)exec > 1000 && stream == STREAM);
   return 0;
 }
@@ -101,12 +106,12 @@ int cuGetProcAddress_v2(const char *name, Handle *out, int version, Q flags,
 }
 static U live, clock_tick, capturing, ready = 1, added, removed, links;
 static Handle markers[2];
-static U queries, devices, captures, contexts, completed;
+static U queries, devices, captures, contexts, completed, intervals;
 static Handle context = (Handle)8;
-void mock_context(Handle c) { context = c; }
+int cuCtxSetCurrent(Handle c) { context = c; return 0; }
 void mock_complete(U n) { completed = n; }
 void mock_stats(U *out) {
-  U stats[] = {queries, clock_tick, devices, captures, contexts};
+  U stats[] = {queries, clock_tick, devices, captures, contexts, intervals};
   memcpy(out, stats, sizeof stats);
 }
 U mock_live(void) { return live; }
@@ -165,7 +170,13 @@ int cuEventQuery(Handle e) {
 }
 int cuEventElapsedTime(float *ms, Handle a, Handle b) {
   assert(*(U *)a && *(U *)b >= *(U *)a);
+  intervals++;
   *ms = (*(U *)b - *(U *)a) * 0.125f;
+  return 0;
+}
+int cuFuncGetName(const char **out, Handle f) {
+  assert(f == (Handle)77);
+  *out = "driver_kernel";
   return 0;
 }
 int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
@@ -259,7 +270,7 @@ int cuGraphDestroyNode(Handle n) {
 }
 int cuGraphInstantiate(Handle *out, Handle g, Handle *err, char *log,
                        size_t n) {
-  assert(g == (Handle)18 && !err && !log && !n && added == 2 && links == 1 &&
+  assert(g == (Handle)18 && !err && !log && !n && added == 2 * links && links <= 1 &&
          !removed);
   *out = (Handle)88;
   return 0;
@@ -272,14 +283,18 @@ int cuGraphInstantiateWithParams(Handle *out, Handle g, Handle params) {
   assert(params == (Handle)71);
   return instantiate(out, g);
 }
+void mock_replay(void) {
+  assert(removed == added);
+  for (U i = 0; i < added; i++)
+    *(U *)markers[i] = ++clock_tick;
+}
 int cuGraphLaunch(Handle exec, Handle stream) {
   if ((uintptr_t)exec > 1000) {
     assert(stream == STREAM);
     return 0;
   }
-  assert(exec == (Handle)88 && stream == STREAM && removed == 2);
-  for (U i = 0; i < 2; i++)
-    *(U *)markers[i] = ++clock_tick;
+  assert(exec == (Handle)88 && stream == STREAM && removed == added);
+  mock_replay();
   return 0;
 }
 int cuGraphExecDestroy(Handle exec) {

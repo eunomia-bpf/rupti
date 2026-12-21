@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <unistd.h>
 #define TLS static __thread __attribute__((tls_model("initial-exec")))
 #define LOAD(p) atomic_load_explicit(&(p), memory_order_relaxed)
@@ -21,8 +23,7 @@ typedef struct { Dim grid,block; U smem; H stream,attrs; U count; } Launch;
 typedef void (*Request)(unsigned char **, size_t *, size_t *);
 typedef void (*Complete)(H, U, unsigned char *, size_t, size_t); typedef Q (*Clock)(void);
 typedef void (*Callback)(H, U, U, const void *);
-typedef struct { U site; const char *name; const void *params; int *result; const char *symbol; H context; U uid; Q *data;
-    U id; } Info;
+typedef struct { U site; const char *name; C params; int *result; const char *symbol; H context; U uid; Q *data; U id; } Info;
 typedef struct { U kind, cbid; Q start, end; U pid, tid, id; int result; } Api;
 typedef struct { U kind, id, device, context, stream, detail; Q bytes; const char *name; Dim grid, block;
     U dynamic, graph; Q node; U event, runtime; Q sequence; } Work;
@@ -36,12 +37,10 @@ extern U uid(H), copy_detail(U), route(Q,Q,Q,Q,bool,bool); extern void graph_wor
 extern void emit_api(const Api *, const void *); extern void emit_work(const Work *, Q, Q, int);
 extern int next_record(uint8_t *,size_t,void **);
 int cuptiActivityGetNextRecord(uint8_t *p,size_t n,void **c){return next_record(p,n,c);}
-extern size_t record_size(U); extern size_t gpu_begin(uintptr_t, Q, const Work *);
+extern size_t record_size(U); extern size_t gpu_begin(uintptr_t, Q, const Work *, size_t *); TLS size_t lane;
 extern void gpu_end(size_t, bool), gpu_flush(bool);
 static _Atomic(Clock) clock_fn; static _Atomic(double) ticks_per_ns = 1;
-static Q clock_ns(clockid_t id) {
-  struct timespec t = {0}; clock_gettime(id, &t); return (Q)t.tv_sec * 1000000000 + t.tv_nsec;
-}
+static Q clock_ns(clockid_t id) { struct timespec t = {0}; clock_gettime(id, &t); return (Q)t.tv_sec * 1000000000 + t.tv_nsec; }
 static double rate(Clock f) {
   Q t0 = clock_ns(CLOCK_MONOTONIC_RAW), a = f(), t1 = clock_ns(CLOCK_MONOTONIC_RAW); Q begin = t0 + (t1 - t0) / 2;
   for (U i = 0; i < 50000 && clock_ns(CLOCK_MONOTONIC_RAW) - begin < 250000; i++) {}
@@ -53,21 +52,28 @@ static _Atomic(Request) request; static _Atomic(Complete) complete;
 static _Atomic(Callback) subscriber; static _Atomic(H) user;
 static atomic_uintptr_t handle, serial; static atomic_uint next_id, generation;
 static atomic_size_t drops; static atomic_bool event_time, per_thread; TLS atomic_bool inside, in_resolve; TLS Q stack[75];
-TLS U epoch, pid, tid;
-static atomic_uint owner, users;
+TLS U epoch, pid, tid, ctx_epoch, device; TLS H cached_ctx;
+static atomic_uint owner, users; static atomic_bool forked_child; static U graph_budget;
 enum { FINALIZING=1u<<30, EXITING=1u<<31, CLOSED=FINALIZING|EXITING };
-static bool child(void) {
+static bool foreign_pid(void) {
   U self=getpid(), zero=0; if (!LOAD(owner)) atomic_compare_exchange_strong(&owner,&zero,self);
   return LOAD(owner)!=self;
 }
-__attribute__((constructor)) static void init(void) { (void)child(); }
-__attribute__((destructor)) static void shutdown_profile(void) { atomic_fetch_or(&users,EXITING); }
-static bool begin(void) {
-  if (inside || in_resolve || child()) return false;
-  inside=true; if (!(atomic_fetch_add(&users,1)&CLOSED)) return true;
-  atomic_fetch_sub(&users,1); inside=false; return false;
+static void on_fork(void) { atomic_store_explicit(&forked_child,true,memory_order_relaxed); }
+static bool child(void) { return LOAD(forked_child); }
+__attribute__((constructor)) static void init(void) {
+  if (foreign_pid() || pthread_atfork(NULL,NULL,on_fork)) on_fork();
+  const char *p=getenv("RUPTI_GRAPH_NODE_BUDGET"); U n=0;
+  if (p) { while (*p>='0' && *p<='9') { n=n*10+(*p++-'0'); if (n>32) n=32; } if (!*p) graph_budget=n; }
 }
-static void finish(void) { atomic_fetch_sub(&users,1); inside=false; }
+__attribute__((destructor)) static void shutdown_profile(void) { atomic_fetch_or(&users,EXITING); }
+static void finish(void) { atomic_fetch_sub_explicit(&users,1,memory_order_release); atomic_store_explicit(&inside,false,memory_order_release); }
+static bool begin(void) {
+  if (LOAD(inside) || LOAD(in_resolve) || child()) return false;
+  atomic_store_explicit(&inside,true,memory_order_relaxed);
+  if (!(atomic_fetch_add_explicit(&users,1,memory_order_acquire)&CLOSED)) return true;
+  finish(); return false;
+}
 #define BAD(p) (!(p) || (uintptr_t)(p)%__alignof__(*(p)) || (uintptr_t)(p)>UINTPTR_MAX-sizeof(*(p)))
 static void reset_stack(void) { U g = LOAD(generation); if (epoch != g) { stack_reset(stack); epoch = g; } }
 int cuptiActivityPushExternalCorrelationId(U k, Q id) { if (!begin()) return 12; reset_stack(); int rc=stack_push(stack,k,id); finish(); return rc; }
@@ -102,28 +108,34 @@ static void deliver(Buffer *b) {
   b->data = NULL; b->window=(Window){0};
 }
 static void flush_buffers(void) {
-  for (Buffer *b=buffers; b<buffers+8; ++b) {
-    if (!atomic_exchange_explicit(&b->busy, true, memory_order_acquire)) {
-      deliver(b); atomic_store_explicit(&b->busy, false, memory_order_release);
-    }
+  for (Buffer *b=buffers; b<buffers+8; ++b) if (!atomic_exchange_explicit(&b->busy,true,memory_order_acquire)) {
+    deliver(b); atomic_store_explicit(&b->busy,false,memory_order_release);
   }
 }
-void append_record(const void *data, size_t n) {
-  Request r = LOAD(request); if (!r) { lost(); return; }
+void append_record(const unsigned char *data, size_t n, size_t count) {
+  Request r = LOAD(request); if (!r) { lose(count); return; }
   for (U i = 0; i < 8; i++) {
     Buffer *b = &buffers[(i + (LOAD(per_thread) ? tid : 0)) % 8];
     if (atomic_exchange_explicit(&b->busy, true, memory_order_acquire)) continue;
-    size_t pos = b->window.used;
-    if (!reserve(&b->window,n)) {
-      deliver(b); pos = 0; b->done = complete;
-      if (b->done) r(&b->data, &b->window.capacity, &b->window.limit);
-      if (!b->data || (uintptr_t)b->data % 8 || b->window.capacity>INTPTR_MAX ||
-          (uintptr_t)b->data>UINTPTR_MAX-b->window.capacity || !reserve(&b->window,n)) { deliver(b); lost(); }
+    Window *w=&b->window;
+    while (count) {
+      size_t pos=w->used;
+      if (count>1 && (!w->limit || w->limit-w->count>=count) && reserve(w,n)) {
+        memcpy(b->data+pos,data,n); w->count+=count-1; break;
+      }
+      size_t len=count>1 ? 24 : n;
+      if (!reserve(w,len)) {
+        deliver(b); pos=0; b->done=complete;
+        if (b->done) r(&b->data,&w->capacity,&w->limit);
+        if (!b->data || (uintptr_t)b->data%8 || w->capacity>INTPTR_MAX ||
+            (uintptr_t)b->data>UINTPTR_MAX-w->capacity || !reserve(w,len)) { deliver(b); lost(); }
+      }
+      if (b->data) memcpy(b->data+pos,data,len);
+      data+=len; n-=len; count--;
     }
-    if (b->data) memcpy(b->data + pos, data, n);
     atomic_store_explicit(&b->busy, false, memory_order_release); return;
   }
-  lost();
+  lose(count);
 }
 typedef struct { U domain, id; const char *name; atomic_uint_fast64_t mask; atomic_bool callback, activity;
     _Atomic(H) bypass, dispatch; bool cleanup, ptsz; } Site;
@@ -135,12 +147,8 @@ static void refresh(void) {
 }
 static int activity(U k, bool on) {
   if (k>=63 || (!record_size(k) && k != 17)) return 21;
-  if (on) atomic_fetch_or(&kinds, BIT(k));
-  else {
-    atomic_fetch_and(&kinds, ~BIT(k));
-    // Break event chaining across idle ranges.
-    if (k == 3 || k == 10) atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
-  }
+  if (on) atomic_fetch_or(&kinds,BIT(k)); else atomic_fetch_and(&kinds,~BIT(k));
+  if (!on && (k==3 || k==10)) atomic_fetch_add_explicit(&next_id,1,memory_order_relaxed);
   if (k == 4 || k == 5) for (Site *s = sites; s->name; s++) if (s->domain == k - 3) s->activity = on;
   refresh(); return 0;
 }
@@ -156,8 +164,7 @@ int cuptiActivityEnableDriverApi(U id, uint8_t enable) { return filter(1, id, en
 int cuptiActivityEnableCudaEventDeviceTimestamps(uint8_t enable) { if (enable > 1) return 1; event_time = enable; return 0; }
 int cuptiActivitySetAttribute(U attribute, size_t *size, H value) {
   if (BAD(size) || !*size || !value) return 1;
-  if (attribute == 9) per_thread = *(uint8_t *)value != 0;
-  return 0;
+  if (attribute == 9) { per_thread = *(uint8_t *)value != 0; } return 0;
 }
 int cuptiSubscribe(H *out, Callback f, H data) {
   if (BAD(out) || !f) return 1;
@@ -181,15 +188,15 @@ int cuptiGetCallbackName(U domain, U id, const char **out) {
 }
 int cuptiGetVersion(U *out) { if (BAD(out)) return 1; *out = PROFILE == 12 ? 24 : 130001; return 0; }
 int cuptiGetResultString(int rc, const char **out) {
-  if (BAD(out)) return 1;
   static const char *const names[]={
     [0]="CUPTI_SUCCESS",[1]="CUPTI_ERROR_INVALID_PARAMETER",[12]="CUPTI_ERROR_MAX_LIMIT_REACHED",
     [18]="CUPTI_ERROR_QUEUE_EMPTY",[19]="CUPTI_ERROR_INVALID_HANDLE",[21]="CUPTI_ERROR_INVALID_KIND",
     [39]="CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED"};
+  if (BAD(out)) return 1;
   const char *name = (U)rc<40 ? names[rc] : NULL; *out=name?name:"CUPTI_ERROR_UNKNOWN"; return !name;
 }
 static H resolve(_Atomic(H) *cache, const char *name, const char *library) {
-  if (in_resolve || child() || (LOAD(users)&EXITING)) return NULL;
+  if (in_resolve || foreign_pid() || (LOAD(users)&EXITING)) return NULL;
   in_resolve=true; int saved = errno; H p = dlsym(RTLD_NEXT, name);
   if (!p) {
     H h = dlopen(library, RTLD_NOLOAD | RTLD_LAZY | RTLD_NODELETE);
@@ -205,7 +212,12 @@ static H resolve(_Atomic(H) *cache, const char *name, const char *library) {
 }
 #define NEXT(name,lib) ({ static _Atomic(H) addr; H ptr=addr; ptr ? ptr : resolve(&addr,#name,lib); })
 #define CALL(name,signature,params) ({ int(*fn) signature=NEXT(name,DRIVER); fn ? fn params : 3; })
-static H current(void) { H ctx = NULL; CALL(cuCtxGetCurrent, (H *), (&ctx)); return ctx; }
+static H current(void) {
+  U g=LOAD(generation); if (cached_ctx && ctx_epoch==g) return cached_ctx;
+  H ctx=NULL; int d=0; cached_ctx=NULL; device=0;
+  if (CALL(cuCtxGetCurrent,(H *),(&ctx)) || !ctx || CALL(cuCtxGetDevice,(int *),(&d))) return ctx;
+  device=d; ctx_epoch=g; return cached_ctx=ctx;
+}
 int make_event(Q *out) { H e = NULL; int rc = CALL(cuEventCreate, (H *, U), (&e, 0)); if (!rc) *out = (Q)e; return rc; }
 int drop_event(Q e) {
   int (*destroy)(H) = NEXT(cuEventDestroy_v2, DRIVER);
@@ -244,18 +256,14 @@ static Op kernel(H f, Dim grid, Dim block, Q bytes, H stream) {
 }
 static Op runtime_ex(const Config *c, H f) { return c ? kernel(f, c->grid, c->block, c->smem, c->stream) : (Op){0}; }
 static Op driver_ex(const Launch *c, H f) { if (!c) return (Op){0}; return kernel(f,c->grid,c->block,c->smem,c->stream); }
-static Op copy(U dir, size_t bytes, H stream) {
-  return (Op){.w={.kind=1,.detail=copy_detail(dir),.bytes=bytes},.stream=stream};
-}
+static Op copy(U dir, size_t bytes, H stream) { return (Op){.w={.kind=1,.detail=copy_detail(dir),.bytes=bytes},.stream=stream}; }
 static Op batch(C data, size_t n, bool volume, H stream) {
   size_t bytes = 0;
   if (!data || n>65536 || (uintptr_t)data>UINTPTR_MAX-n*112 || (uintptr_t)data%8) return (Op){0};
   for (size_t i=0; i<n; i++) {
-    if (volume) {
-      size_t shape[3]; memcpy(shape, (const uint8_t *)data + 112 * i + 80, sizeof shape);
-      bytes += shape[0] * shape[1] * shape[2];
-    } else
-      bytes += ((const size_t *)data)[i];
+    if (!volume) { bytes+=((const size_t *)data)[i]; continue; }
+    size_t shape[3]; memcpy(shape,(const uint8_t *)data+112*i+80,sizeof shape);
+    bytes+=shape[0]*shape[1]*shape[2];
   }
   Op op = copy(0, bytes, stream); op.w.sequence = n; return op;
 }
@@ -268,9 +276,8 @@ static U direction(U d) { return d == 0 ? 9 : d == 3 ? 8 : d > 3 ? 0 : d; }
 static Op fill(U v, Q bytes, H stream) { return (Op){.w = {.kind = 2, .detail = v, .bytes = bytes}, .stream = stream}; }
 static atomic_uint_fast64_t sequences[4096];
 static Op sync_op(U type, H stream, H event) {
-  U id = uid(event); Q seq = event ? LOAD(sequences[id % 4096]) : 0;
-  return (Op){.w = {.kind = type ? 38 : 36,.detail = type,.event = event ? id : UINT32_MAX,.sequence = seq},
-      .stream = stream};
+  U id=event ? uid(event) : UINT32_MAX; Q seq=event ? LOAD(sequences[id%4096]) : 0;
+  return (Op){.w={.kind=type?38:36,.detail=type,.event=id,.sequence=seq},.stream=stream};
 }
 typedef struct { Site *site; Callback callback; H data, ctx; Info info; Q correlation, mask; Api api; Work w;
     size_t ticket; } Call;
@@ -283,11 +290,6 @@ static bool capturing(H stream) {
   int (*check)(H, int *) = NEXT(cuStreamIsCapturing, DRIVER);
   return !check || check(stream, &state) || state;
 }
-static U device_for(H ctx) {
-  TLS H previous; TLS U cached; if (ctx && previous == ctx) return cached;
-  int device = 0; if (!CALL(cuCtxGetDevice, (int *), (&device))) { previous = ctx; cached = device; }
-  return device;
-}
 static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   if (!tid) { tid = gettid(); pid = LOAD(owner); }
   U id = atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1; c->mask = mask;
@@ -296,14 +298,13 @@ static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   bool time=select_work(w,mask,id,site->domain==2,op.stream==(H)2 ? tid : uid(op.stream),event_time);
   c->callback = mask & CALLBACK ? subscriber : NULL; H ctx = c->ctx = w->kind || c->callback ? current() : NULL;
   w->context = ctx ? uid(ctx) : 1;
-  if (w->kind) w->device = device_for(ctx);
+  if (w->kind) w->device = device;
   if (op.function && (w->kind || c->callback)) w->name = symbol(op.function, site->domain, NULL);
   if (c->callback) {
-    c->data = user; c->info = (Info){0,   site->name, params,          NULL, w->name,
-                     ctx, w->context, &c->correlation, id};
+    c->data=user; c->info=(Info){0,site->name,params,NULL,w->name,ctx,w->context,&c->correlation,id};
     c->callback(c->data, site->domain, site->id, &c->info);
   }
-  if (time && !capturing(op.stream)) { c->ticket = gpu_begin((uintptr_t)ctx, (Q)op.stream, w); if (!c->ticket) lost(); }
+  if (time && !capturing(op.stream)) { c->ticket = gpu_begin((uintptr_t)ctx, (Q)op.stream, w,&lane); if (!c->ticket) lost(); }
   c->api.start = timestamp();
 }
 static void leave(Call *c, int rc) {
@@ -326,7 +327,7 @@ static void redirect(int rc, const char *name, H *out, Q flags, const int *statu
   for (DriverHook *h = hooks; h->site; ++h) {
     Site *s = h->site; if (strncmp(name, s->name, n)) continue;
     const char *suffix = s->name + n;
-    if (*suffix && strcmp(suffix, "_v2") && strcmp(suffix, "_ptsz") && strcmp(suffix, "_v2_ptsz")) continue;
+    if (*suffix && strcmp(suffix, "_v2") && strcmp(suffix, "_v3") && strcmp(suffix, "_v4") && strcmp(suffix, "_ptsz") && strcmp(suffix, "_v2_ptsz")) continue;
     if (*out == h->wrapper || *out == h->thunk) return;
     H target = LOAD(h->target); if (!target) target = resolve(&h->target, s->name, DRIVER);
     if (*out == target) { *out = h->wrapper; return; }
@@ -338,10 +339,10 @@ static void redirect(int rc, const char *name, H *out, Q flags, const int *statu
   }
 }
 int cuptiFinalize(void) {
-  U zero=0; if (inside || in_resolve || child() || !atomic_compare_exchange_strong(&users,&zero,FINALIZING)) return 12;
+  U zero=0; if (inside || in_resolve || foreign_pid() || child() || !atomic_compare_exchange_strong_explicit(&users,&zero,FINALIZING,memory_order_acq_rel,memory_order_relaxed)) return 12;
   int saved=errno; inside=true; kinds=0;
   for (Site *s = sites; s->name; s++) s->activity = s->callback = false;
   refresh(); subscriber = NULL; user = NULL; handle = 0; poll_graphs(); gpu_flush(true); flush_buffers(); request = NULL;
   complete = NULL; clock_fn = NULL; ticks_per_ns = 1; event_time = false;
-  per_thread = false; drops = 0; generation++; inside=false; atomic_fetch_and(&users,~FINALIZING); errno = saved; return 0;
+  per_thread = false; drops = 0; generation++; cached_ctx=NULL; atomic_fetch_and_explicit(&users,~FINALIZING,memory_order_release); inside=false; errno = saved; return 0;
 }

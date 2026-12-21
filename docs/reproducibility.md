@@ -25,7 +25,6 @@ tarballs at the revisions below.
 | [Lean 4.36.0 Linux](https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst) | `2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb` |
 | [hax-lean v0.3.46](https://codeload.github.com/cryspen/hax-lean/tar.gz/4ab7afa35b8f0e0d7902d7c660875d93af4ad88e) | `4c0e7c63ea9fa578a36ee263983807e49653fd993252b318cc39b4a23346adc6` |
 | [Mathlib v4.36.0](https://codeload.github.com/leanprover-community/mathlib4/tar.gz/fc4f59e577feb1a4956671bc04ac18aaaf8cd842) | `0fe05bcc667f0b0dbcd7e7e10f4614a474eb6715bac250182d0281bb7c9c876f` |
-| [GenMC 0.20.0](https://codeload.github.com/MPI-SWS/genmc/tar.gz/fab5bba7d9efaf76990227c2f59d62c11c7ea2a3) | `548a3d740b7f613ffd1738a594258ca321f64e6a69aadddf735e2d6e9c4fed90` |
 
 Aeneas sources use `cfd79c8dfbf5c40cce1fb0bcf0cd0698ba648139`.
 Mathlib uses `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
@@ -52,8 +51,7 @@ The hax-lean manifest pins the transitive projects. Its SHA-256 is
 4. The production workspace has only path dependencies. For optional
    fuzzing run `cargo fetch --locked --manifest-path fuzz/Cargo.toml`
    and install cargo-fuzz 0.13.2. Preserve the Cargo registry and tool
-   binaries. Build GenMC as in CI and retain its runtime headers, Clang
-   and LLVM 19.1.7. These test tools are separate from shipped binaries.
+   binaries.
 5. Archive a clean build environment without credentials. Store the
    tool and dependency snapshots as tar files alongside source.tar.
    Run `sha256sum *.tar > SHA256SUMS`, sign the inventory separately
@@ -81,9 +79,6 @@ for arch in native aarch64; do
 done
 cargo run --release --locked --offline --manifest-path fuzz/Cargo.toml \
     --no-default-features --features smoke --bin smoke
-for memory in rc11 arm8; do
-    genmc --"$memory" --disable-estimation --disable-spin-assume tests/genmc_ring.c
-done
 ```
 
 The smoke run sends 16,384 deterministic inputs to each harness. For

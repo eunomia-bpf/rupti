@@ -1,3 +1,4 @@
+import RuptiCore.Verification.MasterNonDestruction
 import Lean
 import RuptiCore.Proofs.Refinement
 import RuptiCore.Proofs.Concurrency
@@ -17,7 +18,7 @@ private def sourceModule (env : Environment) (n : Name) : Name :=
 private partial def visit (env : Environment) (seen : NameSet) (n : Name) : NameSet := Id.run do
   if seen.contains n then return seen
   let m := sourceModule env n
-  unless (`RuptiCore.Proofs).isPrefixOf m || (`RuptiCore.Extraction).isPrefixOf m do return seen
+  unless (`RuptiCore.Proofs).isPrefixOf m || (`RuptiCore.Verification).isPrefixOf m || (`RuptiCore.Extraction).isPrefixOf m do return seen
   let some info := env.find? n | return seen
   let seen := seen.insert n
   let .defnInfo d := info | return seen
@@ -34,7 +35,7 @@ run_cmd do
   let mut functions : Array Name := #[]
   for (n, info) in env.constants do
     let m := sourceModule env n
-    let proof := (`RuptiCore.Proofs).isPrefixOf m
+    let proof := (`RuptiCore.Proofs).isPrefixOf m || (`RuptiCore.Verification).isPrefixOf m
     if proof || (`RuptiCore.Assumptions).isPrefixOf m || (`RuptiCore.Extraction).isPrefixOf m then
       audited := audited + 1
       for ax in ← Lean.collectAxioms n do
