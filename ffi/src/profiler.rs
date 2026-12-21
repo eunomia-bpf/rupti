@@ -113,8 +113,8 @@ fn stop(r: &Rm, mut channel: u32, pc: bool, stage: u8) -> i32 { let mut rc = 0;
         get, put, count: (&raw const (*h).count).read_volatile(), dropped: (&raw const (*h).dropped).read_volatile(),
         var_dropped: (&raw const (*h).var_dropped).read_volatile(),
     }; if r.fd < 3 { return -9; }
-    let Some((next, _, _)) = fecs::acknowledge(snapshot, n) else { return 0; };
-    core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire); let v = data.add(get as usize).read_volatile();
+    let fecs::Poll::Acquire(index,next) = fecs::profiler_poll_step(snapshot.get,snapshot.put,n) else { return 0; };
+    core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire); let v = data.add(index as usize).read_volatile();
     let rc = r.cmd(0x90cd0102, &mut [next, 0]); if fecs::publish(rc, &v) { *out = v; *ready = 1; }
     rc
 }
@@ -142,9 +142,9 @@ extern "C" { fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off
 #[no_mangle] pub unsafe extern "C" fn rupti_report_pop(data: *const [u64; 2], n: u32, get: *mut u32, put: u32,
     expected: u32, id: u64, out: *mut Record) -> i32 { borrow!(;get,out);
     if !valid(data,n as usize) || !(2..=u32::MAX / 16).contains(&n) || *get >= n || put >= n { return -22; }
-    let Some(next) = fecs::next(*get, put, n) else { return 0; };
+    let fecs::Poll::Acquire(index,next) = fecs::profiler_poll_step(*get, put, n) else { return 0; };
     core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
-    let [payload, time] = data.add(*get as usize).read_volatile();
+    let [payload, time] = data.add(index as usize).read_volatile();
     if let Some(record) = report::publish(payload, time, expected, id) { *out = record; *get = next; 1 } else { -71 }
 }
 /// Profile sequence from tinygrad runtime/ops_nv.py. Caller supplies the

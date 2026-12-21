@@ -1,14 +1,8 @@
+import RuptiCore.Proofs.TimelineProof
 import RuptiCore.Proofs.Concurrency
 import RuptiCore.Proofs.Redlines
 
 namespace WeakMemory
-
-open Aeneas Aeneas.Std RustM WP rupti_core in
-theorem offsets (a b : U64) :
-    timeline.bounds a b ⦃ r => r.1.val = max a.val b.val ∧
-      r.2.val = b.val - a.val ∧ a.val + r.2.val = r.1.val ⦄ := by
-  unfold timeline.bounds
-  step* <;> simp_all [global_simps]; scalar_tac
 
 abbrev ThreadId := Nat
 inductive Arch where | rc11 | armv8
@@ -484,4 +478,75 @@ theorem batch (ids : Nat) (h : ids ≤ 5) :
     ∀ j, j < ids → 24*j+24 ≤ 24*ids := by
   exact ⟨by omega,by omega,fun j hj => by omega⟩
 
+end WeakMemory
+
+namespace WeakMemory
+open Aeneas Aeneas.Std RustM WP rupti_core
+variable {E : Type} {g : Graph E}
+
+inductive HostAction where
+  | snapshot (get put : U32)
+  | acquire
+  | payload (index : U32)
+  | acknowledge (next : U32)
+
+def pollTrace (get put n : U32) : RustM (List HostAction) := do
+  let action ← rupti_core.fecs.profiler_poll_step get put n
+  match action with
+  | .Idle => ok [.snapshot get put]
+  | .Acquire j i => ok [.snapshot get put,.acquire,.payload j,.acknowledge i]
+
+theorem pollDecision (get put n : U32) :
+    pollTrace get put n ⦃ xs =>
+      (xs = [.snapshot get put] ↔ get.val ≥ n.val ∨ put.val ≥ n.val ∨ get.val = put.val) ∧
+      (xs ≠ [.snapshot get put] → ∃ i, xs = [.snapshot get put,.acquire,.payload get,.acknowledge i] ∧
+        i.val < n.val ∧ DmaProof.distance i.val put.val n.val + 1 =
+          DmaProof.distance get.val put.val n.val) ⦄ := by
+  obtain ⟨o,eq,h⟩ := spec_imp_exists (DmaProof.next get put n)
+  cases o <;> simp_all [pollTrace,rupti_core.fecs.profiler_poll_step]
+
+-- Lowering maps instruction positions to events on a single reader thread.
+-- It may insert arbitrary intervening instructions.
+structure Lowering (d : DeviceOrder g) (xs : List HostAction) where
+  event : Nat → E
+  atIndex : ∀ (i : Nat) (a : HostAction), xs[i]? = some a → match a with
+    | .snapshot get put => event i = d.header ∧ get.val = d.first % d.size ∧ put.val = d.put % d.size
+    | .acquire => event i = d.fence ∧ (g.dmb (event i) ∨ g.dma (event i))
+    | .payload j => event i = d.load d.first ∧ g.read (event i) ∧ j.val = d.first % d.size
+    | .acknowledge _ => event i = d.ack
+  thread : ∀ i, i < xs.length → g.thread (event i) = g.thread d.header
+  stamps : StrictMonoOn (fun i => g.stamp (event i)) (Set.Iio xs.length)
+
+theorem hostDMA (d : DeviceOrder g) (get put n : U32) (one : d.consumed = 1)
+    (size : n.val = d.size) :
+    pollTrace get put n ⦃ xs => xs ≠ [.snapshot get put] → Lowering d xs →
+      ∃ t : DMA g, t.toDeviceOrder = d ∧ po g d.header d.fence ∧
+        (g.dmb d.fence ∨ g.dma d.fence) ∧ po g d.fence (d.load d.first) ∧
+        po g (d.load d.first) d.ack ∧ get.val = d.first % n.val ∧ put.val = d.put % n.val ⦄ := by
+  apply spec_mono (pollDecision get put n)
+  intro xs spec live adapter
+  obtain ⟨i,rfl,_⟩ := spec.2 live
+  have h := adapter.atIndex 0 _ rfl
+  have f := adapter.atIndex 1 _ rfl
+  have r := adapter.atIndex 2 _ rfl
+  have a := adapter.atIndex 3 _ rfl
+  dsimp at h f r a
+  have ord (x y : Nat) (xy : x < y) (lt : y < 4) : po g (adapter.event x) (adapter.event y) :=
+    ⟨(adapter.thread x (by simp; omega)).trans (adapter.thread y lt).symm,
+     adapter.stamps (show x < 4 by omega) lt xy⟩
+  have hf := ord 0 1 (by decide) (by decide)
+  have fr := ord 1 2 (by decide) (by decide)
+  have ra := ord 2 3 (by decide) (by decide)
+  rw [h.1,f.1] at hf
+  rw [f.1,r.1] at fr
+  rw [r.1,a] at ra
+  have barrier := f.2
+  have rd := r.2.1
+  rw [f.1] at barrier
+  rw [r.1] at rd
+  refine ⟨⟨d,⟨hf,barrier⟩,?_⟩,rfl,hf,barrier,fr,ra,by rw [size]; exact h.2.1,by rw [size]; exact h.2.2⟩
+  intro j lo hi
+  have : j = d.first := by omega
+  subst j
+  exact ⟨rd,fr,ra⟩
 end WeakMemory

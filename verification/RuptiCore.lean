@@ -56,3 +56,11 @@ run_cmd do
   logInfo m!"Audited {audited} declarations, {proofs} theorems, covered {covered.size}/{production.size} production functions ({functions.size - missing.size}/{functions.size} including loops)"
   if production.isEmpty || proofs == 0 || !missing.isEmpty then
     throwError "Missing proof coverage: {missing}"
+
+#print axioms NonDestruction.universal_non_destruction
+#print axioms Refinement.lifecycle
+#print axioms Refinement.teardownSafe
+#print axioms Refinement.eventBudget
+#print axioms TimelineProof.once
+#print axioms WeakMemory.forkHandler
+#print axioms Redlines.seven

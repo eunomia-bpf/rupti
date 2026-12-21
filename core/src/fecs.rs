@@ -1,13 +1,7 @@
 //! NVIDIA cl90cd.h, cl90cdtypes.h and cl90cdfecs.h (MIT). Keep oldest.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct Header {
-    pub get: u32,
-    pub put: u32,
-    pub count: u64,
-    pub dropped: u64,
-    pub var_dropped: u64,
-}
+wire!(#[derive(Clone, Copy)]
+Header 32 {get:u32=0,put:u32=4,count:u64=8,dropped:u64=16,
+    var_dropped:u64=24});
 pub fn next(get: u32, put: u32, n: u32) -> Option<u32> {
     if get >= n || put >= n || get == put {
         None
@@ -17,19 +11,9 @@ pub fn next(get: u32, put: u32, n: u32) -> Option<u32> {
         Some(get + 1)
     }
 }
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct Record {
-    pub kind: u16,
-    pub subtype: u16,
-    pub var_data: u32,
-    pub tag: u8,
-    pub vm: u8,
-    pub seq: u16,
-    pub context: u32,
-    pub pid_mig: u64,
-    pub timestamp: u64,
-}
+wire!(#[derive(Clone, Copy)]
+Record 32 {kind:u16=0,subtype:u16=2,var_data:u32=4,tag:u8=8,vm:u8=9,
+    seq:u16=10,context:u32=12,pid_mig:u64=16,timestamp:u64=24});
 pub fn identity(r: &Record) -> Option<(u64, u16)> {
     match r.kind {
         134 => Some((r.pid_mig, 0)),
@@ -54,16 +38,9 @@ pub fn decode(w: [u64; 4]) -> Option<Record> {
     }
     Some(r)
 }
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct State {
-    pub active: u64,
-    pub request: u64,
-    pub save: u64,
-    pub restore: u64,
-    pub resets: u64,
-    pub flags: u32,
-}
+wire!(#[derive(Default, Clone, Copy)]
+State 48 {active:u64=0,request:u64=8,save:u64=16,restore:u64=24,
+    resets:u64=32,flags:u32=40});
 fn elapsed(t: u64, start: u64, valid: u32) -> u64 {
     if valid != 0 && t >= start {
         t - start
@@ -149,4 +126,16 @@ pub fn track(table: &mut [Context], r: &Record, gap: bool) -> Option<(u64, u64)>
 }
 pub fn publish(rc: i32, record: &Record) -> bool {
     rc == 0 && identity(record).is_some()
+}
+
+/// Only a live cursor authorizes the ordered fence, payload and credit.
+pub enum Poll {
+    Idle,
+    Acquire(u32, u32),
+}
+pub fn profiler_poll_step(get: u32, put: u32, n: u32) -> Poll {
+    match next(get, put, n) {
+        Some(i) => Poll::Acquire(get, i),
+        None => Poll::Idle,
+    }
 }

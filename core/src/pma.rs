@@ -1,25 +1,8 @@
 //! OpenRM ctrlb0ccprofiler.h and ctrl2080gpu.h. All limits are exclusive.
-#[repr(C)]
-pub struct ChipProfile {
-    pub first: u32,
-    pub read_end: u32,
-    pub write_end: u32,
-}
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-pub struct RegOp {
-    pub op: u8,
-    pub kind: u8,
-    pub status: u8,
-    pub quad: u8,
-    pub group: u32,
-    pub subgroup: u32,
-    pub offset: u32,
-    pub hi: u32,
-    pub value: u32,
-    pub mask_hi: u32,
-    pub mask: u32,
-}
+wire!(ChipProfile 12 {first:u32=0,read_end:u32=4,write_end:u32=8});
+wire!(#[derive(Default, Clone, Copy)]
+RegOp 32 {op:u8=0,kind:u8=1,status:u8=2,quad:u8=3,group:u32=4,
+    subgroup:u32=8,offset:u32=12,hi:u32=16,value:u32=20,mask_hi:u32=24,mask:u32=28});
 pub fn valid(p: &ChipProfile, r: &RegOp) -> bool {
     let end = if r.op == 0 { p.read_end } else { p.write_end };
     r.op <= 1

@@ -1,3 +1,4 @@
+import RuptiCore.Proofs.Dispatch
 import RuptiCore.Proofs.Completeness
 import RuptiCore.Proofs.Lifecycle
 import RuptiCore.Proofs.Contracts
@@ -370,4 +371,205 @@ theorem brackets {n budget rank used slots} (h : Splice n budget rank used slots
       simp only [List.mem_cons] at hx
       grind
 
+end Refinement
+
+namespace Refinement
+abbrev Triple := Usize × Usize × Usize
+def emit (p : Opt Triple) (xs : List Nat) :=
+  match p with
+  | .None => xs
+  | .Some (a,b,c) => a.val :: b.val :: c.val :: xs
+
+-- A successful call carries the exact Kahn choice and the planner result.
+theorem spliceStep (s : Slice U32) (k : Array I32 32#usize) (d : U32) (i u b : Usize) :
+    graph.splice_step s k d i u b ⦃ r => ∀ j t v p, r = .Some (j,t,v,p) →
+      i.val < 32 ∧ graph.advance s d = ok (.Some (j,t)) ∧
+      ∃ kind, k.val[j.val]? = some kind ∧ graph.plan kind i s.len u b = ok p ∧
+        v.val = match p with | .None => u.val | .Some _ => u.val+1 ⦄ := by
+  obtain ⟨a,ha,qa⟩ := spec_imp_exists (advance s d)
+  unfold graph.splice_step core.slice.Slice.len rust_primitives.slice.slice_length
+  cases a with
+  | none => simp [ha,core.option.Option.Insts.CoreOpsTry_traitTry.branch,core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+  | some a =>
+    obtain ⟨j,t⟩ := a
+    obtain ⟨_,lt,_⟩ := qa j t rfl
+    simp [ha,core.option.Option.Insts.CoreOpsTry_traitTry.branch,core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,global_simps,show ¬32 ≤ j.val by omega]
+    split_ifs <;> try simp
+    have idx : k.index_usize j ⦃ w => k.val[j.val]? = some w ⦄ := by
+      unfold Array.index_usize
+      step*; simp_all
+    apply spec_bind idx
+    intro w hw
+    obtain ⟨p,hp,_⟩ := spec_imp_exists (plan w i s.len u b)
+    cases p <;> simp [hp] <;> step*
+
+structure Prefix where
+  rank : Usize
+  used : Usize
+  mask : U32
+  slots : List Nat
+
+def spliceFold (s : Slice U32) (k : Array I32 32#usize) (b : Usize) :
+    Nat → Prefix → RustM Prefix
+  | 0, q => ok q
+  | fuel+1, q => do
+    let r ← graph.splice_step s k q.mask q.rank q.used b
+    match r with
+    | .None => ok q
+    | .Some (_,t,v,p) =>
+      let i ← q.rank + 1#usize
+      spliceFold s k b fuel ⟨i,v,t,emit p q.slots⟩
+
+theorem splicePrefix (s : Slice U32) (k : Array I32 32#usize) (b : Usize) (fuel : Nat) (q : Prefix)
+    (prev : Splice s.len b q.rank.val q.used.val q.slots) :
+    spliceFold s k b fuel q ⦃ r => Splice s.len b r.rank.val r.used.val r.slots ⦄ := by
+  induction fuel generalizing q with
+  | zero => simpa [spliceFold]
+  | succ fuel ih =>
+    simp only [spliceFold]
+    apply spec_bind (spliceStep _ _ _ _ _ _)
+    intro r hr
+    cases r with
+    | none => exact (spec_ok _).mpr prev
+    | some y =>
+      obtain ⟨j,t,v,p⟩ := y
+      obtain ⟨lt,_,kind,_,call,count⟩ := hr j t v p rfl
+      have inc : (q.rank + 1#usize : RustM Usize) ⦃ i => i.val = q.rank.val+1 ⦄ := by step*
+      apply spec_bind inc
+      intro i hi
+      apply ih
+      dsimp
+      rw [hi,count]
+      cases p with
+      | none => exact .skip prev call
+      | some triple =>
+        obtain ⟨a,m,z⟩ := triple
+        exact .pair prev call
+
+def splice (s : Slice U32) (k : Array I32 32#usize) (b : Usize) :=
+  spliceFold s k b s.val.length ⟨0#usize,0#usize,0#u32,[]⟩
+
+theorem constructs (s : Slice U32) (k : Array I32 32#usize) (b : Usize) :
+    splice s k b ⦃ r => Splice s.len b r.rank.val r.used.val r.slots ∧
+      r.used.val ≤ b.val ∧ r.slots.length = 3*r.used.val ∧ r.slots.Nodup ∧
+      ∀ x ∈ r.slots, x < 3*r.rank.val ∧ x < 3*s.len.val ⦄ := by
+  unfold splice
+  apply spec_mono (splicePrefix _ _ _ _ _ .start)
+  exact fun _ h => ⟨h, brackets h⟩
+
+theorem instantiate (s : graph.Replay) (x : U64) :
+    s.instantiate x ⦃ r => (r.1 ↔ x ≠ 0#u64 ∧ s.owner ≠ 0#u64 ∧ s.exec = 0#u64 ∧ s.pending = 0#u64) ∧
+      (r.1 → r.2 = {s with exec := x}) ∧ (¬r.1 → r.2 = s) ⦄ := by
+  unfold graph.Replay.instantiate
+  split_ifs <;> simp_all [global_simps]
+  scalar_tac
+
+theorem reclaim (s : graph.Replay) (pid : U64) :
+    s.reclaim pid ⦃ b => b ↔ pid ≠ 0#u64 ∧ s.owner = pid ∧ s.exec = 0#u64 ∧ s.pending = 0#u64 ⦄ := by
+  unfold graph.Replay.reclaim
+  split_ifs <;> simp_all
+
+theorem lifecycle (s : graph.Replay) (pid x : U64) (free : s.owner = 0#u64)
+    (idle : s.pending = 0#u64) (empty : s.exec = 0#u64) (p : pid ≠ 0#u64) (e : x ≠ 0#u64) :
+    (do let (_,a) ← s.claim pid
+        let (_,b) ← a.instantiate x
+        let c ← b.launch true
+        let (_,d) ← c.complete 600#i32
+        let early ← d.reclaim pid
+        let (_,f) ← d.complete 0#i32
+        let live ← f.reclaim pid
+        let t ← f.destroy true
+        let allowed ← t.reclaim pid
+        let z ← t.release true
+        ok (early,live,allowed,z)) ⦃ r => r = (false,false,true,s) ⦄ := by
+  simp [graph.Replay.claim,graph.Replay.instantiate,graph.Replay.launch,graph.Replay.complete,
+    graph.Replay.reclaim,graph.Replay.destroy,graph.Replay.discard,graph.Replay.release,free,idle,empty,p,e]
+  cases s
+  simp_all
+end Refinement
+
+namespace Refinement
+
+def EdgeSafe (p : Array U64 96#usize) (n : Usize) (a b : U64) (r : Opt (Usize × Usize × Bool)) :=
+  ∀ x y link, r = .Some (x,y,link) →
+      x.val < y.val ∧ y.val < 3*n.val ∧
+      ∃ i j, p.val[3*i+1]? = some a ∧ p.val[3*j+1]? = some b ∧
+        3*i+1 ≤ x.val ∧ x.val ≤ 3*i+2 ∧ 3*j ≤ y.val ∧ y.val ≤ 3*j+1 ∧
+        (link ↔ x.val = 3*i+2 ∨ y.val = 3*j)
+
+theorem spliceEdge (p : Array U64 96#usize) (slots : Array graph.Slot 32#usize) (n : Usize) (a b : U64) :
+    graph.splice_edge p slots n a b ⦃ r => EdgeSafe p n a b r ⦄ := by
+  obtain ⟨l,hl,ql⟩ := spec_imp_exists (DispatchProof.rank p a)
+  obtain ⟨r,hr,qr⟩ := spec_imp_exists (DispatchProof.rank p b)
+  unfold graph.splice_edge
+  cases l <;> cases r <;> simp [hl,hr,core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+  all_goals try solve | simp [EdgeSafe]
+  rename_i i j
+  obtain ⟨hi,src⟩ := ql i rfl
+  obtain ⟨hj,bj⟩ := qr j rfl
+  split_ifs <;> try solve | simp [EdgeSafe]
+  have idx (v : Usize) (lt : v.val < 32) : slots.index_usize v ⦃ w => slots.val[v.val]? = some w ⦄ := by
+    unfold Array.index_usize
+    step*; simp_all
+  apply spec_bind (idx i hi)
+  intro u _
+  apply spec_bind (idx j hj)
+  intro w _
+  apply spec_bind (DmaProof.bridge _ _ _ _ _)
+  intro opt h
+  cases opt with
+  | none => simp [EdgeSafe]
+  | some pair =>
+    obtain ⟨x,y⟩ := pair
+    have post := h x y rfl
+    simp
+    split <;> simp only [spec_ok] <;> unfold EdgeSafe <;> intro x' y' link eq <;> cases eq
+    all_goals
+      refine ⟨post.2.2.2.1,by omega,i.val,j.val,src,bj,?_⟩
+      split_ifs at * <;> simp_all [global_simps]
+end Refinement
+
+namespace Refinement
+
+-- The registry owns two handles per selected rank, a completion and
+-- at most one private reference. The caller's epoch is never released.
+theorem eventBudget (s : Slice U32) (k : Array I32 32#usize) (b : Usize) (privateRef : Bool) :
+    splice s k b ⦃ r => r.used.val ≤ 32 ∧ r.used.val ≤ b.val ∧
+      2*r.used.val + 1 + privateRef.toNat ≤ 66 ⦄ := by
+  have limit {n budget rank used slots} (h : Splice n budget rank used slots) : used ≤ 32 := by
+    induction h with
+    | start => decide
+    | skip _ _ ih => exact ih
+    | @pair i u kind xs a m z _ call _ =>
+      have spec := plan kind i n u budget
+      rw [call,spec_ok] at spec
+      have := spec.1.mp (by simp)
+      omega
+  apply spec_mono (constructs s k b)
+  intro r hr
+  have count := limit hr.1
+  exact ⟨count,hr.2.1,by cases privateRef <;> simp <;> omega⟩
+
+def teardown (s : graph.Replay) (pid : U64) (driver freed : Bool) := do
+  let t ← s.destroy driver
+  let allowed ← t.reclaim pid
+  if allowed then
+    let z ← t.release freed
+    ok (allowed,z)
+  else ok (allowed,t)
+
+theorem teardownSafe (s : graph.Replay) (pid : U64) (driver freed : Bool)
+    (owner : s.owner = pid) (localPid : pid ≠ 0#u64) (live : s.exec ≠ 0#u64) :
+    teardown s pid driver freed ⦃ r =>
+      r.1 = driver ∧ (¬driver → r.2 = s) ∧
+      (r.1 → r.2.pending = 0#u64 ∧ r.2.exec = 0#u64) ∧
+      r.2.owner = (if driver && freed then 0#u64 else pid) ⦄ := by
+  unfold teardown
+  cases driver <;> cases freed <;> by_cases idle : s.pending = 0#u64 <;>
+    simp [graph.Replay.destroy,graph.Replay.discard,graph.Replay.reclaim,graph.Replay.release,
+      CoreModels.core.num.U64.saturating_add,rust_primitives.arithmetic.saturating_add_u64,
+      idle,owner,localPid,live]
 end Refinement

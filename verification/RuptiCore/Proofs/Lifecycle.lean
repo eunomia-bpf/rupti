@@ -15,7 +15,7 @@ theorem prepare (q : timeline.Fifo) (u : U64) (w : activity.Work) (last : core.o
   cases last <;> split_ifs <;> simp_all [global_simps] <;> split_ifs <;> simp_all [global_simps]
   all_goals intro; assumption
 
-theorem owner (s : graph.Replay) (pid : U64) (h : s.owner.val = 0) (p : pid.val ≠ 0) :
+theorem owner (s : graph.Replay) (pid : U64) (h : s.owner.val = 0) (p : pid.val ≠ 0) (idle : s.pending.val = 0) (free : s.exec.val = 0) :
     s.claim pid ⦃ r => r.1 ∧ r.2.owner = pid ⦄ := by
   unfold graph.Replay.claim
   step*
@@ -25,7 +25,7 @@ theorem release (s : graph.Replay) (ok : Bool) (owner : s.owner.val ≠ 0) :
       (¬ok → r = s) ⦄ := by
   cases ok <;> simp [graph.Replay.destroy,graph.Replay.release,owner]
   unfold graph.Replay.discard CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
-  split <;> simp
+  by_cases h : s.pending = 0#u64 <;> simp [h]
 
 theorem harvest (s : graph.Replay) (h : s.pending.val ≠ 0) :
     s.complete 0#i32 ⦃ r => r.1.val = 1 ∧ r.2.pending.val = 0 ⦄ := by

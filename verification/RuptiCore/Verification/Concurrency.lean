@@ -115,3 +115,131 @@ theorem forked (e : U32) (xs : List Bool) (u : U32) :
     exact ih
 
 end WeakMemory
+
+namespace WeakMemory
+open Aeneas Aeneas.Std RustM WP rupti_core
+variable {E : Type} {g : Graph E}
+
+-- The operands come from the same entry points as the C11 RMWs.
+inductive Shim (g : Graph E) (s : Gate) (a b : E) : Gate → Prop where
+  | enter (acq : g.acq b) (rel : g.rel b) (call : CAS false (g.val a) (g.val b)) :
+      Shim g s a b {s with active := g.thread b :: s.active}
+  | close (acq : g.acq b) (rel : g.rel b) (call : CAS true (g.val a) (g.val b)) :
+      Shim g s a b {s with finalizing := true}
+  | finish (rel : g.rel b) (owns : g.thread b ∈ s.active) {arg : U32}
+      (operand : ring.gate_operand 0#u32 = ok arg) (sub : g.val b = g.val a - arg.val) :
+      Shim g s a b {s with active := s.active.erase (g.thread b)}
+  | reopen (acq : g.acq b) (rel : g.rel b) (held : s.finalizing) {arg : U32}
+      (operand : ring.gate_operand 1#u32 = ok arg) (clear : g.val b = g.val a &&& arg.val) :
+      Shim g s a b {s with finalizing := false}
+  | shutdown (acq : g.acq b) (rel : g.rel b) {arg : U32}
+      (operand : ring.gate_operand 2#u32 = ok arg) (set : g.val b = g.val a ||| arg.val) :
+      Shim g s a b {s with exiting := true}
+
+theorem operands : ring.gate_operand 0#u32 = ok 1#u32 ∧
+    ring.gate_operand 1#u32 = ok 3221225471#u32 ∧
+    ring.gate_operand 2#u32 = ok 2147483648#u32 := ⟨rfl,rfl,rfl⟩
+
+private theorem sameReturn {a b : U32} (h : ok a = ok b) : a = b := by
+  have eq : ok a ⦃ y => y = a ⦄ := (spec_ok _).mpr rfl
+  rw [h,spec_ok] at eq
+  exact eq.symm
+
+theorem shimStep {s u : Gate} {a b : E} (past : History g a s) (op : Shim g s a b u) :
+    Update s (g.thread b) (g.val a) (g.val b) u := by
+  obtain ⟨safe,word,bound⟩ := invariant past
+  cases op with
+  | enter _ _ call => exact .enter call
+  | close _ _ call => exact .close call
+  | finish _ own arg sub =>
+    apply Update.finish own
+    rw [operands.1] at arg
+    have val := sameReturn arg
+    rw [sub,← val]
+    rfl
+  | reopen _ _ held arg clear =>
+    apply Update.reopen held
+    rw [operands.2.1] at arg
+    have val := sameReturn arg
+    rw [clear,word,← val]
+    have empty := safe held
+    cases hx : s.exiting <;> simp [Gate.word,Gate.count,held,empty,hx]
+  | shutdown _ _ arg set =>
+    apply Update.exit
+    rw [operands.2.2] at arg
+    have val := sameReturn arg
+    rw [set,word,← val]
+    let low := s.count + s.finalizing.toNat * 2^30
+    have lt : low < 2^31 := by
+      unfold low
+      cases s.finalizing <;> simp <;> omega
+    have mask := Nat.or_two_pow_eq_add_of_lt lt
+    change (low + s.exiting.toNat * 2^31) ||| 2^31 = _
+    cases hx : s.exiting
+    · simpa [Gate.word,hx,low] using mask
+    · simp only [Bool.toNat_true,one_mul,ite_true,Gate.word,hx]
+      change (low + 2^31) ||| 2^31 = low + 2^31
+      rw [← mask,Nat.or_assoc,Nat.or_self]
+
+inductive ShimHistory (g : Graph E) : E → Gate → Prop where
+  | zero (a : E) (init : g.val a = 0) : ShimHistory g a ⟨[],false,false⟩
+  | step {a b s u} (past : ShimHistory g a s) (next : rmw g a b)
+      (call : Shim g s a b u) : ShimHistory g b u
+
+theorem shimHistory {a s} (h : ShimHistory g a s) : History g a s := by
+  induction h with
+  | zero a init => exact .initial a init
+  | step _ next call ih => exact .step ih next (shimStep ih call)
+
+theorem shutdownClosed {a b s u} (h : ShimHistory g a s) (closed : s.exiting)
+    (op : Shim g s a b u) :
+    u.exiting ∧ u.count ≤ s.count ∧ ∀ t, t ∈ u.active → t ∈ s.active := by
+  have word := (invariant (shimHistory h)).2.1
+  have high : 2^31 ≤ g.val a := by simp [word,Gate.word,closed]
+  cases op with
+  | enter _ _ call | close _ _ call => have := call.effect; omega
+  | finish _ owns _ _ =>
+    exact ⟨closed, by simp [Gate.count,List.length_erase_of_mem owns],fun _ mem => List.mem_of_mem_erase mem⟩
+  | _ => simp [Gate.count,closed]
+
+theorem forkHandler (e u : U32) (registered child : Bool) (requests : List Bool) :
+    ring.fork_event e registered child ⦃ epoch =>
+      (registered ∧ ¬child → epoch = e) ∧
+      (¬registered ∨ child → epoch = CoreModels.core.num.U32.MAX ∧
+        requests.foldlM (fun word close => ring.gate word close epoch) u = ok u) ⦄ := by
+  have h := forked e requests u
+  simp [ring.fork_gen] at h
+  cases registered <;> cases child <;> simp [ring.fork_event,ring.fork_gen,h]
+end WeakMemory
+
+namespace WeakMemory
+open Aeneas Aeneas.Std RustM WP rupti_core
+
+theorem callback (u e : U32) :
+    ring.callback_open u e ⦃ allowed =>
+      allowed ↔ u.val < 2^31 ∧ e ≠ CoreModels.core.num.U32.MAX ⦄ := by
+  unfold ring.callback_open
+  step*
+
+theorem noCallback {E : Type} {g : Graph E} {a s} (h : ShimHistory g a s)
+    (u e : U32) (read : u.val = g.val a) (terminal : s.exiting ∨ e = CoreModels.core.num.U32.MAX) :
+    ring.callback_open u e ⦃ allowed => allowed = false ⦄ := by
+  apply spec_mono (callback u e)
+  intro allowed ha
+  apply Bool.eq_false_iff.mpr
+  intro yes
+  have exit := terminal.resolve_right (ha.mp yes).2
+  have bound := (ha.mp yes).1
+  rw [read,(invariant (shimHistory h)).2.1] at bound
+  simp [Gate.word,exit] at bound
+
+theorem finishCount {E : Type} {g : Graph E} {a s} (h : ShimHistory g a s)
+    (t : ThreadId) (owns : t ∈ s.active) :
+    ring.gate_operand 0#u32 ⦃ arg =>
+      let u := {s with active := s.active.erase t}
+      arg.val ≤ g.val a ∧ g.val a - arg.val = u.word ∧ u.count + 1 = s.count ⦄ := by
+  rw [operands.1,spec_ok]
+  have pos := List.length_pos_of_mem owns
+  simp [Gate.count,Gate.word,(invariant (shimHistory h)).2.1,List.length_erase_of_mem owns]
+  omega
+end WeakMemory

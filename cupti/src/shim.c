@@ -39,10 +39,11 @@ extern size_t record_size(U); extern size_t gpu_begin(uintptr_t, Q, const Work *
 extern void gpu_end(size_t, bool), gpu_flush(bool);
 static _Atomic(Clock) clock_fn; static _Atomic(double) ticks_per_ns = 1;
 static Q clock_ns(clockid_t id) { struct timespec t = {0}; clock_gettime(id, &t); return (Q)t.tv_sec * 1000000000 + t.tv_nsec; }
+static bool can_call(void);
 static double rate(Clock f) {
-  Q t0 = clock_ns(CLOCK_MONOTONIC_RAW), a = f(), t1 = clock_ns(CLOCK_MONOTONIC_RAW); Q begin = t0 + (t1 - t0) / 2;
+  Q t0 = clock_ns(CLOCK_MONOTONIC_RAW), a = can_call() ? f() : 0, t1 = clock_ns(CLOCK_MONOTONIC_RAW); Q begin = t0 + (t1 - t0) / 2;
   for (U i = 0; i < 50000 && clock_ns(CLOCK_MONOTONIC_RAW) - begin < 250000; i++) {}
-  t0 = clock_ns(CLOCK_MONOTONIC_RAW); Q b = f(); t1 = clock_ns(CLOCK_MONOTONIC_RAW); Q end = t0 + (t1 - t0) / 2;
+  t0 = clock_ns(CLOCK_MONOTONIC_RAW); Q b = can_call() ? f() : 0; t1 = clock_ns(CLOCK_MONOTONIC_RAW); Q end = t0 + (t1 - t0) / 2;
   if (end <= begin || b <= a + 1) return 1.0;
   double ratio = (double)(b - a) / (double)(end - begin); return ratio > 0.99 && ratio < 1.01 ? 1.0 : ratio;
 }
@@ -51,25 +52,28 @@ static atomic_uintptr_t handle, serial; static atomic_uint next_id, generation;
 static atomic_size_t drops; static atomic_bool event_time, per_thread; TLS atomic_bool inside, in_resolve; TLS Q stack[75];
 TLS U epoch, pid, tid, ctx_epoch, device; TLS H cached_ctx;
 static atomic_uint owner, users; static U graph_budget;
-enum { FINALIZING=1u<<30, EXITING=1u<<31 };
+enum { FINISH, REOPEN, SHUTDOWN, EXITING=1u<<31 };
 static bool foreign_pid(void) {
   U self=getpid(), zero=0; if (!LOAD(owner)) atomic_compare_exchange_strong(&owner,&zero,self); return LOAD(owner)!=self;
 }
-extern U fork_gen(U,bool), user_gate(U,bool,U);
-static void on_fork(void) { generation=fork_gen(LOAD(generation),true); }
+extern U gate_operand(U), fork_event(U,bool,bool), fork_gen(U,bool), user_gate(U,bool,U);
+static void on_fork(void) { generation=fork_event(LOAD(generation),true,true); }
 static bool claim_user(bool close) { U old=LOAD(users), next;
   do { next=user_gate(old,close,LOAD(generation)); if (next==old) return false; }
   while (!atomic_compare_exchange_weak_explicit(&users,&old,next,memory_order_acq_rel,memory_order_relaxed));
   return true;
 }
+extern bool callback_open(U,U);
+static bool can_call(void) { return callback_open(atomic_load_explicit(&users,memory_order_acquire),LOAD(generation)); }
 static bool child(void) { return LOAD(generation)==UINT32_MAX; }
 __attribute__((constructor)) static void init(void) {
-  if (foreign_pid() || pthread_atfork(NULL,NULL,on_fork)) on_fork();
+  bool registered=!foreign_pid() && !pthread_atfork(NULL,NULL,on_fork);
+  if (!registered) generation=fork_event(LOAD(generation),false,false);
   const char *p=getenv("RUPTI_GRAPH_NODE_BUDGET"); U n=0;
   if (p) { while (*p>='0' && *p<='9') { n=n*10+(*p++-'0'); if (n>32) n=32; } if (!*p) graph_budget=n; }
 }
-__attribute__((destructor)) static void shutdown_profile(void) { atomic_fetch_or(&users,EXITING); }
-static void finish(void) { atomic_fetch_sub_explicit(&users,1,memory_order_release); atomic_store_explicit(&inside,false,memory_order_release); }
+__attribute__((destructor)) static void shutdown_profile(void) { atomic_fetch_or_explicit(&users,gate_operand(SHUTDOWN),memory_order_acq_rel); }
+static void finish(void) { atomic_fetch_sub_explicit(&users,gate_operand(FINISH),memory_order_release); atomic_store_explicit(&inside,false,memory_order_release); }
 static bool begin(void) { if (LOAD(inside) || LOAD(in_resolve) || child()) return false;
   atomic_store_explicit(&inside,true,memory_order_relaxed);
   if (claim_user(false)) return true;
@@ -79,7 +83,7 @@ static bool begin(void) { if (LOAD(inside) || LOAD(in_resolve) || child()) retur
 static void reset_stack(void) { U g = LOAD(generation); if (epoch != g) { stack_reset(stack); epoch = g; } }
 int cuptiActivityPushExternalCorrelationId(U k, Q id) { if (!begin()) return 12; reset_stack(); int rc=stack_push(stack,k,id); finish(); return rc; }
 int cuptiActivityPopExternalCorrelationId(U k, Q *out) { if ((out && BAD(out)) || !begin()) return 1; reset_stack(); int rc=stack_pop(stack,k,out); finish(); return rc; }
-Q timestamp(void) { Clock f = LOAD(clock_fn); return f ? f() : clock_ns(CLOCK_MONOTONIC); }
+Q timestamp(void) { Clock f = LOAD(clock_fn); return f && can_call() ? f() : clock_ns(CLOCK_MONOTONIC); }
 static void flush_buffers(void); static void poll_graphs(void);
 int cuptiActivityFlushAll(U flags) {
   (void)flags; if (!begin()) return 12; int saved=errno;
@@ -103,7 +107,7 @@ int cuptiActivityGetNumDroppedRecords(H ctx, U stream, size_t *out) {
 typedef struct { atomic_bool busy; unsigned char *data; Window window; Complete done; } Buffer;
 static Buffer buffers[8];
 static void deliver(Buffer *b) {
-  if (b->data) b->done(NULL, 0, b->data, b->window.capacity, b->window.used);
+  if (b->data && can_call()) b->done(NULL, 0, b->data, b->window.capacity, b->window.used);
   b->data = NULL; b->window=(Window){0};
 }
 static void flush_buffers(void) {
@@ -125,7 +129,7 @@ void append_record(const unsigned char *data, size_t n, size_t count) {
       size_t len=count>1 ? 24 : n;
       if (!reserve(w,len)) {
         deliver(b); pos=0; b->done=complete;
-        if (b->done) r(&b->data,&w->capacity,&w->limit);
+        if (b->done && can_call()) r(&b->data,&w->capacity,&w->limit);
         if (!b->data || (uintptr_t)b->data%8 || w->capacity>INTPTR_MAX ||
             (uintptr_t)b->data>UINTPTR_MAX-w->capacity || !reserve(w,len)) { deliver(b); lost(); }
       }
@@ -162,12 +166,12 @@ int cuptiActivityEnableCudaEventDeviceTimestamps(uint8_t enable) { if (enable > 
 int cuptiActivitySetAttribute(U attribute, size_t *size, H value) { if (BAD(size) || !*size || !value) return 1;
   if (attribute == 9) { per_thread = *(uint8_t *)value != 0; } return 0;
 }
-int cuptiSubscribe(H *out, Callback f, H data) { if (BAD(out) || !f) return 1;
+int cuptiSubscribe(H *out, Callback f, H data) { if (child() || BAD(out) || !f) return 1;
   uintptr_t empty = 0, token = atomic_fetch_add(&serial, 1) + 1;
   if (!atomic_compare_exchange_strong(&handle, &empty, token)) return 39;
   user = data; subscriber = f; *out = (H)token; return 0;
 }
-static int callbacks(U on, H h, U domain, U id) { if (!h || (uintptr_t)h != handle) return 19;
+static int callbacks(U on, H h, U domain, U id) { if (child() || !h || (uintptr_t)h != handle) return 19;
   if (on > 1 || domain > 6 || id >= 1024) return 1;
   for (Site *s = sites; s->name; s++) if ((!domain || s->domain == domain) && (!id || s->id == id)) s->callback = on;
   refresh(); return 0;
@@ -285,7 +289,7 @@ static void enter(Call *c, Site *site, Q mask, Op op, const void *params) {
   w->context = ctx ? uid(ctx) : 1;
   if (w->kind) w->device = device;
   if (op.function && (w->kind || c->callback)) w->name = symbol(op.function, site->domain, NULL);
-  if (c->callback) {
+  if (c->callback && can_call()) {
     c->data=user; c->info=(Info){0,site->name,params,NULL,w->name,ctx,w->context,&c->correlation,id};
     c->callback(c->data, site->domain, site->id, &c->info);
   }
@@ -297,7 +301,7 @@ static void leave(Call *c, int rc) { Q end = timestamp(); c->api.end = end < c->
   if (c->mask & BIT(c->api.kind)) { reset_stack(); emit_api(&c->api, c->mask & BIT(39) ? stack : NULL); }
   if (c->w.kind == 38) emit_work(&c->w, c->api.start, c->api.end, rc);
   if (c->w.kind == 36 && !rc) { sequences[c->w.event % 4096] = c->w.sequence; if (!event_time) emit_work(&c->w, 0, 0, 0); }
-  if (c->callback && c->callback == subscriber) {
+  if (c->callback && c->callback == subscriber && can_call()) {
     c->info.site = 1; c->info.result = &rc; c->callback(c->data, c->site->domain, c->site->id, &c->info);
   }
 }
@@ -327,5 +331,5 @@ int cuptiFinalize(void) { if (inside || in_resolve || foreign_pid() || child() |
   for (Site *s = sites; s->name; s++) s->activity = s->callback = false;
   refresh(); subscriber = NULL; user = NULL; handle = 0; poll_graphs(); gpu_flush(true); flush_buffers(); request = NULL;
   complete = NULL; clock_fn = NULL; ticks_per_ns = 1; event_time = false;
-  per_thread = false; drops = 0; generation=fork_gen(LOAD(generation),false); cached_ctx=NULL; atomic_fetch_and_explicit(&users,~FINALIZING,memory_order_release); inside=false; errno = saved; return 0;
+  per_thread = false; drops = 0; generation=fork_gen(LOAD(generation),false); cached_ctx=NULL; atomic_fetch_and_explicit(&users,gate_operand(REOPEN),memory_order_acq_rel); inside=false; errno = saved; return 0;
 }

@@ -1,15 +1,6 @@
-#[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct Record {
-    pub kind: u64,
-    pub time: u64,
-    pub object: u64,
-    pub stream: u64,
-    pub a: u64,
-    pub b: u64,
-    pub c: u64,
-    pub d: u64,
-}
+wire!(#[derive(Clone, Copy, Default, PartialEq, Eq)]
+Record 64 {kind:u64=0,time:u64=8,object:u64=16,
+    stream:u64=24,a:u64=32,b:u64=40,c:u64=48,d:u64=56});
 
 #[inline]
 pub fn index(pos: u64, n: u64) -> u64 {
@@ -92,4 +83,23 @@ pub fn fork_gen(epoch: u32, child: bool) -> u32 {
     } else {
         epoch.saturating_add(1)
     }
+}
+
+/// Operands for release subtraction, reopen AND and shutdown OR.
+pub fn gate_operand(op: u32) -> u32 {
+    match op {
+        0 => 1,
+        1 => 0xbfffffff,
+        _ => 0x80000000,
+    }
+}
+pub fn fork_event(epoch: u32, registered: bool, child: bool) -> u32 {
+    if registered && !child {
+        epoch
+    } else {
+        fork_gen(epoch, true)
+    }
+}
+pub fn callback_open(users: u32, epoch: u32) -> bool {
+    users < 0x80000000 && epoch != u32::MAX
 }

@@ -18,20 +18,16 @@ impl Timeline {
         while left != 0 {
             let cached = self.last_end_ns.take();
             let prev = self.slots[timeline::previous(i) & (N - 1)].end; let slot = &mut self.slots[i & (N - 1)];
-            let mut busy = false;
-            if let Some(w) = &slot.work {
-                let q = ready_event(slot.end);
-                if q == 600 && !release { busy = true; } else {
-                    let start = timeline::start(slot.chained, slot.start, prev);
-                    let offset = || cached.filter(|_| slot.chained).or_else(|| interval(self.anchor, start));
-                    if q != 0 { lost(); drop_event(slot.end); }
-                    else if let Some((a,b)) = offset().zip(interval(self.anchor, slot.end)) {
-                        let (end,len) = timeline::bounds(a,b); self.last_end_ns = Some(end);
-                        let (t,u) = timeline::interval(self.epoch,a,len); emit_work(w,t,u,0);
-                    } else { lost(); }
-                    slot.clear(q != 0);
-                } }
-            if slot.work.is_none() { self.q.retire(i) }
+            let end = slot.end; let q = if slot.work.is_some() { ready_event(end) } else { 0 };
+            if let Some(w) = self.q.poll_step(i, slot, q, release) {
+                let start = timeline::start(slot.chained, slot.start, prev);
+                let offset = || cached.filter(|_| slot.chained).or_else(|| interval(self.anchor, start));
+                if q != 0 { lost(); drop_event(end); }
+                else if let Some((a,b)) = offset().zip(interval(self.anchor, end)) {
+                    let (carry,t,u) = timeline::stamp(self.epoch,a,b); self.last_end_ns = Some(carry); emit_work(&w,t,u,0);
+                } else { lost(); }
+            }
+            let busy = slot.work.is_some();
             left = timeline::poll(busy, flush, release, left); i = timeline::next(i);
         }
         if flush || self.q.len == 0 { self.last_end_ns = None; }
@@ -43,26 +39,24 @@ impl Timeline {
             self.epoch = timeline::anchor(t,timestamp()); self.anchor = event; self.context = context;
         }
         if self.q.len >= N - 4 { self.poll(false, false); }
-        let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)].work;
-        let Some(chained) = self.q.prepare(stream, &w, last) else { return false }; let slot = &mut self.slots[self.q.tail & (N - 1)];
+        let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)]; let prev = last.end;
+        let Some(chained) = self.q.prepare(stream, &w, &last.work) else { return false }; let slot = &mut self.slots[self.q.tail & (N - 1)];
         if slot.end == 0 && make_event(&mut slot.end) != 0 { return false; }
         if !chained {
             if slot.start == 0 && make_event(&mut slot.start) != 0 { return false; }
             if put_event(slot.start, stream) != 0 { drop_event(slot.start); slot.start = 0; return false; }
         }
-        slot.stage(w, chained); true
+        slot.insert(w, chained, prev)
     }
     unsafe fn finish(&mut self, success: bool) {
-        let slot = &mut self.slots[self.q.tail & (N - 1)]; if !success { slot.clear(false); return; }
-        if put_event(slot.end, self.q.stream) != 0 { drop_event(slot.end); slot.clear(true); lost(); return; }
-        self.q.finish();
+        let slot = &mut self.slots[self.q.tail & (N - 1)]; let end = slot.end;
+        let recorded = success && put_event(end, self.q.stream) == 0;
+        self.q.commit(slot, success, recorded); if success && !recorded { drop_event(end); lost(); }
     }
     unsafe fn release(&mut self) {
         if self.anchor == 0 { return; } drop_event(self.anchor);
         for slot in &mut self.slots {
-            if slot.start != 0 { drop_event(slot.start); }
-            if slot.end != 0 { drop_event(slot.end); }
-            *slot = Slot::empty();
+            let (a,b) = slot.release(); for handle in [a,b] { if handle != 0 { drop_event(handle); } }
         }
         self.context = 0; self.anchor = 0; self.epoch = 0; self.last_end_ns = None; self.q = Fifo::empty();
     }
@@ -77,7 +71,7 @@ static LANES: [Lane; 8] = [const { Lane(AtomicBool::new(false), UnsafeCell::new(
         let i = hint.wrapping_add(step) % LANES.len(); let lane = &LANES[i];
         if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_err() { continue; }
         let t = &mut *lane.1.get();
-        if t.anchor != 0 && t.context != context { lane.0.store(false, Release); continue; }
+        if !timeline::accepts(t.anchor,t.context,context) { lane.0.store(false, Release); continue; }
         if t.begin(context, stream, *w) { *hint = i; return i + 1; }
         lane.0.store(false, Release); return 0;
     }

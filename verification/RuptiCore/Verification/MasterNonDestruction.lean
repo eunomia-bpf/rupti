@@ -73,6 +73,21 @@ structure Preservation : Prop where
   drain : ∀ users epoch : U32, users.val ≠ 0 → ring.gate users true epoch ⦃ next => next = users ⦄
   epoch : ∀ e child, ring.fork_gen e child ⦃ r =>
     r.val = if child then 2^32-1 else min (2^32-1) (e.val+1) ⦄
+  planner : ∀ s k b, Refinement.splice s k b ⦃ r =>
+    Refinement.Splice s.len b r.rank.val r.used.val r.slots ∧
+    r.used.val ≤ b.val ∧ r.slots.length = 3*r.used.val ∧ r.slots.Nodup ∧
+    ∀ x ∈ r.slots, x < 3*r.rank.val ∧ x < 3*s.len.val ⦄
+  edges : ∀ p slots n a b, graph.splice_edge p slots n a b ⦃ r => Refinement.EdgeSafe p n a b r ⦄
+  reclaim : ∀ (s : graph.Replay) pid, s.reclaim pid ⦃ b =>
+    b ↔ pid ≠ 0#u64 ∧ s.owner = pid ∧ s.exec = 0#u64 ∧ s.pending = 0#u64 ⦄
+  poll : ∀ (q : timeline.Fifo) s i rc release, ActivityProof.invariant q →
+    q.poll_step i s rc release ⦃ r => TimelineProof.PollSafe q s i rc release r ⦄
+  visits : ∀ xs s, TimelineProof.visits xs s ⦃ r =>
+    r.1 ++ TimelineProof.contents r.2.work = TimelineProof.contents s.work ⦄
+  timing : ∀ e a b, timeline.stamp e a b ⦃ r => r.1.val = max a.val b.val ∧
+    r.2.1.val = min (2^64-1) (e.val+a.val) ∧ r.2.2.val = min (2^64-1) (e.val+r.1.val) ∧
+    e.val ≤ r.2.1.val ∧ r.2.1.val ≤ r.2.2.val ⦄
+  artifacts : Redlines.Accepted
   splice : ∀ n budget rank used slots, Refinement.Splice n budget rank used slots →
     used ≤ budget.val ∧ slots.length = 3*used ∧ slots.Nodup ∧
     ∀ x ∈ slots, x < 3*rank ∧ x < 3*n.val
@@ -122,6 +137,16 @@ structure Concurrent {E : Type} (g : Graph E) (m : Arch) : Prop where
         g.input (d.load (d.first+i)) = g.val (d.data (d.first+i)) ∧
         ∀ k, d.live k → d.first+i < k → k % d.size = (d.first+i) % d.size →
           order g m (d.load (d.first+i)) (d.data k) ⦄
+  shim : ∀ a s, ShimHistory g a s → History g a s
+  shutdown : ∀ a b s u, ShimHistory g a s → s.exiting → Shim g s a b u →
+    u.exiting ∧ u.count ≤ s.count ∧ ∀ t, t ∈ u.active → t ∈ s.active
+  callbacks : ∀ a s, ShimHistory g a s → ∀ u e : U32, u.val = g.val a →
+    s.exiting ∨ e = CoreModels.core.num.U32.MAX → ring.callback_open u e ⦃ allowed => allowed = false ⦄
+  host : ∀ (d : DeviceOrder g) get put (n : U32), d.consumed = 1 → n.val = d.size →
+    pollTrace get put n ⦃ xs => xs ≠ [.snapshot get put] → Lowering d xs →
+      ∃ t : DMA g, t.toDeviceOrder = d ∧ po g d.header d.fence ∧
+        (g.dmb d.fence ∨ g.dma d.fence) ∧ po g d.fence (d.load d.first) ∧
+        po g (d.load d.first) d.ack ∧ get.val = d.first % n.val ∧ put.val = d.put % n.val ⦄
   teardown : ∀ s a b t, History g a s → t ∈ s.active → rmw g a b →
     s.finalizing = false ∧ g.input b ≠ 0
   cleanup : ∀ x a b c y, po g x a → g.rel a → Sequence g a b → rmw g b c →
@@ -134,7 +159,8 @@ theorem universal_non_destruction :
     ⟨Completeness.header,Completeness.decode,buffer,batch,RmProof.framing,
       Completeness.validate,DmaProof.next,Completeness.span,?_,Completeness.offer⟩,
     ⟨Refinement.trace,?_,?_,DmaProof.fork,?_,Redlines.host_errno,interrupts,forked,
-      Redlines.drain,Concurrency.generation,fun _ _ _ _ _ => Refinement.brackets,
+      Redlines.drain,Concurrency.generation,Refinement.constructs,Refinement.spliceEdge,
+      Refinement.reclaim,TimelineProof.poll,TimelineProof.balance,TimelineProof.times,Redlines.checkedArtifacts,fun _ _ _ _ _ => Refinement.brackets,
       Refinement.advance,DmaProof.bridge,ActivityProof.conservation⟩,?_⟩
   · intro m src r o n a bad; simp [store,bad]
   · exact fun _ _ _ _ ok loan _ _ => Redlines.callback_isolation ok loan
@@ -148,6 +174,7 @@ theorem universal_non_destruction :
       fun _ s _ => delivered v s,fun _ s _ _ r => ⟨(publication v s r).2,payload v s r⟩,
       fun _ s _ _ _ => conflict v s,fun _ s _ _ _ => WeakMemory.writers v s,
       fun _ s _ _ _ => later v s,fun d _ => dmaRead v d,
-      acknowledged v,pmaBytes v,fun _ _ _ _ => noReclaim v,fun _ _ _ _ _ => reclaimOrder m⟩
+      acknowledged v,pmaBytes v,fun _ _ => shimHistory,fun _ _ _ _ => shutdownClosed,fun _ _ => noCallback,hostDMA,
+      fun _ _ _ _ => noReclaim v,fun _ _ _ _ _ => reclaimOrder m⟩
 
 end NonDestruction
