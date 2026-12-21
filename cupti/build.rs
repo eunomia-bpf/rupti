@@ -54,18 +54,16 @@ fn generate(out: &std::path::Path) {
                 extra=format!(",{signature}"); forward=format!(",{args}"); "&packet"
             };
             let op = cols.next().filter(|s| !s.is_empty()).unwrap_or("(Op){0}");
-            let direct = format!("real({args})");
+            let changes = base.starts_with("cuCtx") && !base.starts_with("cuCtxSynchronize") || matches!(base,"cudaSetDevice"|"cudaDeviceReset");
+            let direct = if changes {format!("({{ int status=real({args}); cached_ctx=NULL; status; }})")} else {format!("real({args})")};
             let invoke = cols.next().filter(|s| !s.is_empty()).unwrap_or(&direct);
-            let post = cols.next().unwrap_or("");
-            let (always,post)=(post.starts_with('!'),post.trim_start_matches('!'));
-            wrappers.push_str(&format!(r#"
-typedef int (*Fn{index})({signature});
+            let post = cols.next().unwrap_or(""); let (always,post)=(post.starts_with('!'),post.trim_start_matches('!'));
+            wrappers.push_str(&format!(r#"typedef int (*Fn{index})({signature});
 static __attribute__((noinline)) int active{index}(Fn{index} real,Q mask{extra}) {{
     int saved=errno; Call call={{0}}; Site *site=&sites[{index}]; {packet}
     if(mask) enter(&call,site,mask,{op},{params});
     errno=saved; int rc={invoke}; saved=errno; {post}
-    if(mask) leave(&call,rc);
-    finish(); errno=saved; return rc;
+    if(mask) {{ leave(&call,rc); }} finish(); errno=saved; return rc;
 }}
 static __attribute__((noinline)) int slow{index}({signature}) {{
     static _Atomic(H) target; Site *site=&sites[{index}]; Fn{index} real=target;
@@ -77,19 +75,15 @@ static __attribute__((noinline)) int slow{index}({signature}) {{
 int {name}({signature}) {{
     Fn{index} real=LOAD(sites[{index}].bypass);
     return __builtin_expect(real!=NULL,1) ? {direct} : slow{index}({args});
-}}
-"#));
+}}"#));
             if domain == 1 {
                 let mut thunk = String::from("NULL");
                 if name.starts_with("cuLaunch") {
                     thunk = format!("dispatch{index}");
-                    wrappers.push_str(&format!(r#"
-static int {thunk}({signature}) {{
-    Site *site=&sites[{index}];
-    Fn{index} real=atomic_load_explicit(&site->dispatch,memory_order_acquire);
+                    wrappers.push_str(&format!(r#"static int {thunk}({signature}) {{
+    Site *site=&sites[{index}]; Fn{index} real=atomic_load_explicit(&site->dispatch,memory_order_acquire);
     Q mask=site->mask; return mask && begin() ? active{index}(real,mask{forward}) : {direct};
-}}
-"#));
+}}"#));
                 }
                 wrappers.push_str(&format!("static __typeof__({name}) local{index} __attribute__((alias(\"{name}\")));\n"));
                 hooks.push_str(&format!("{{&sites[{index}],local{index},{thunk},NULL}},\n"));

@@ -6,19 +6,19 @@ postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
 by `cfg(charon)`. Both builds use the same queue transition functions.
 
-All proof obligations use Lean 4. The package has **275
-theorems** across 4,699 audited declarations and checks **122/122 extracted production functions**. Including
-20 generated loop definitions and bodies gives 142/142.
+All proof obligations use Lean 4. The package has **300
+theorems** across 5,093 audited declarations and checks **123/123 extracted production functions**. Including
+20 generated loop definitions and bodies gives 143/143.
 
 | Production source | Lines |
 | --- | ---: |
-| Safe Rust core | 1,661 |
+| Safe Rust core | 1,669 |
 | C ABI and build script | 442 |
-| CUPTI and build script | 816 |
+| CUPTI and build script | 807 |
 | Public header | 81 |
-| Total | 3,000 |
+| Total | 2,999 |
 
-The safe Rust share is 55.37%. It includes the atomic storage adapter.
+The safe Rust share is 55.65%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
 
 [Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
@@ -37,22 +37,6 @@ all eight words in per-writer order and drains a known live suffix. Every
 retry counts toward attempts. The test checks that attempts equal consumed
 plus live plus dropped before testing saturation and reset. Miri uses a
 smaller workload. Its results apply to the executions it observes.
-
-[The C11 ring check](../tests/genmc_ring.c) follows the atomic adapter.
-Two producers each attempt two writes into two slots. One consumer tries
-two pops during the race and drains after both joins. Head reservation is
-relaxed. Producers acquire tail and sequence, then publish with release.
-The consumer acquires sequence, reserves tail by release CAS, reads eight
-relaxed words and releases the recycled sequence. The drop count uses
-relaxed CAS with retry. Strong CAS there removes spurious failures while
-preserving interference. Progress assumes finite spurious retries.
-
-GenMC 0.20.0 with LLVM 19.1.7 explored 5,182 complete RC11 executions
-and 4,724 ARMv8 executions with zero blocked executions or errors.
-The assertions check word integrity, unique delivery, producer order,
-accepted IDs, and conservation before and after draining. These counts
-apply to the bounded program, excluding infinite stuttering. They do
-not establish fairness, arbitrary queue sizes or device DMA ordering.
 
 ## Reproduce
 
@@ -73,10 +57,7 @@ declarations and package pins byte for byte, checks for proof holes, and runs
 review the generated diff and update the proofs.
 
 ```sh
-out=$(mktemp -d)
-(cd core && cargo hax into --output-dir "$out" lean \
-  --charon-args='--rustc-arg=--cfg=charon')
-cp -R "$out"/RuptiCore/Extraction* verification/RuptiCore/
+verification/extract.sh
 verification/check.sh
 ```
 
@@ -147,7 +128,7 @@ The drop theorem assumes a coherent snapshot. Graph proofs assume the
 driver implements the requested dependencies. Replay conservation counts
 a discarded pending sample as lost when the loss counter has room.
 The FIFO transition proofs compose across arbitrary valid traces.
-A pressure poll can retire a prefix of any length within the lane capacity.
+A pressure poll visits at most 64 entries. Explicit flushes scan the lane.
 The proofs of append and iteration concern offsets within a declared region.
 The additional contracts below describe interleavings and external memory.
 Hardware execution and actual address validity remain platform obligations.
@@ -168,9 +149,50 @@ access, threaded publication, callbacks and driver failure paths.
 
 ## Preload safety
 
-Four modules add 62 theorems to the original 196. The proofs use the same
-root dependency and axiom checks. All 121 extracted production functions
-remain covered. The additional contracts do not increase that denominator.
+[The top-level theorem](../verification/RuptiCore/Verification/MasterNonDestruction.lean)
+`NonDestruction.universal_non_destruction` combines spatial isolation,
+validator contracts, trace refinement and concurrent safety. Its domain
+is the checked interfaces below. For example, the ELF contract accepts
+only pinned lookup results supplied by the loader. ELF parsing, actual
+mapping lengths and foreign code behavior remain outside Lean.
+
+### Unbounded execution graphs
+
+[WeakMemory](../verification/RuptiCore/Verification/WeakMemory.lean)
+quantifies over an arbitrary event type and natural-number thread IDs.
+`po` uses thread-local positions. `rf` supplies a unique source for each
+read and `co` is strict and total on writes per location. RMW events have
+distinct input and output values. `sw` includes release sequences and
+release observations followed by a fence. RC11 uses the transitive closure
+of program order and synchronization as happens-before. The ARMv8-A
+fragment uses external observations, release and acquire order (STLR and
+LDAR), DMB ISH and device-fence edges. Both require acyclicity and coherent
+reads at the mapped operations. These are protocol-level axioms expressed
+as theorem premises. The full instruction set, compiler lowering and
+device cache maintenance are outside the proof.
+
+* A successful cursor CAS reads its immediate predecessor. Induction on
+  the nonwrapping ticket gives uniqueness. Slot sequence observations
+  select publication or the preceding free by value and slot congruence.
+  Induction backwards across arbitrary laps orders conflicting accesses.
+  Coherence excludes older writes and future laps as sources of any of the
+  eight words. The projection assumes the actual adapter uses the specified
+  locations, sequence sources and program order with exclusive cold reset.
+* FECS reads one retained record. PMA reads a prefix split at the end of
+  the allocation. A producer publishes a coherent cursor after writing
+  that prefix. The host fence follows the cursor observation. Reuse needs
+  a credit from the current or a later acknowledgement by the sole reader.
+  Under these device and driver contracts, each consumed position is below
+  the published limit and its read precedes every later overwrite. A CPU
+  fence alone cannot enforce the device contract.
+* [Lifecycle ordering](../verification/RuptiCore/Verification/Concurrency.lean)
+  follows arbitrary histories of the users word, including rejected increments
+  awaiting rollback. The count must fit below the two flag bits. Active calls
+  exclude a successful zero-to-finalizing CAS. Release sequences order work
+  before reclamation. A guarded trace tolerates arbitrary signal insertions.
+  The child handler must have run before new collection calls. The contract
+  excludes raw clone, fork inside a borrowed callback that resumes in the
+  child, and effects of application-issued CUDA calls through cached targets.
 
 ### Queue ordering and progress
 
@@ -249,8 +271,8 @@ premises checked by source review, compilation and tests.
 
 | Rule | Guarantee and boundary |
 | --- | --- |
-| Fork | A different PID bypasses collection. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
-| Signal reentry | A single interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
+| Fork | The pthread fork handler disables collection in the child. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
+| Signal reentry | An interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
 | Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
 | Descriptors | The libraries open no descriptors. The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |

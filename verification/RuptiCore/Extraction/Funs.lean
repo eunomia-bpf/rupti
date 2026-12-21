@@ -3883,4 +3883,14 @@ def timeline.interval
   let i ← core.num.U64.saturating_add time duration
   ok (time, i)
 
+/-- [rupti_core::timeline::bounds]:
+    Source: 'core/src/timeline.rs', lines 120:0-126:1
+    Visibility: public -/
+def timeline.bounds
+  (start : Std.U64) («end» : Std.U64) : RustM (Std.U64 × Std.U64) := do
+  if «end» < start
+  then ok (start, 0#u64)
+  else let i ← «end» - start
+       ok («end», i)
+
 end rupti_core

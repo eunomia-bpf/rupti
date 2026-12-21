@@ -1,6 +1,7 @@
 """Pass simulated CUDA work through the installed PyTorch profiler."""
 import ctypes as c
 import json
+import os
 import sys
 import time
 
@@ -20,6 +21,8 @@ cuda.cudaLaunchKernel.argtypes = [
 library = torch.library.Library("rupti_test", "DEF")
 library.define("replay() -> ()")
 graph = c.c_void_p()
+source = int(sys.argv[2])
+splice = source == 18 and bool(os.getenv("RUPTI_GRAPH_NODE_BUDGET"))
 
 
 @torch.library.impl(library, "replay", "CompositeExplicitAutograd")
@@ -34,7 +37,7 @@ with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as p:
         assert cuda.cudaLaunchKernel(43, Dim(7, 2, 3), Dim(32, 4, 1), None, 16, 9) == 0
         assert cuda.cudaMemcpyAsync(dst, src, c.c_size_t(32), 1, 9) == 0
         assert cuda.cudaMemsetAsync(dst, 42, c.c_size_t(32), 9) == 0
-        assert cuda.cudaGraphInstantiate(c.byref(graph), c.c_void_p(150), c.c_uint64(0)) == 0
+        assert cuda.cudaGraphInstantiate(c.byref(graph), c.c_void_p(source), c.c_uint64(0)) == 0
         torch.ops.rupti_test.replay()
         assert cuda.cudaGraphExecDestroy(graph) == 0
         time.sleep(0.002)  # Keep the simulated device intervals in the trace.
@@ -57,7 +60,9 @@ for kind, api in [("kernel", "cudaLaunchKernel"), ("gpu_memcpy", "cudaMemcpyAsyn
 assert any(r.get("cat") == "gpu_user_annotation" and r["name"] == "simulation" for r in rows)
 
 replay, = [r for r in rows if r.get("cat") == "kernel" and r["args"].get("graph id")]
-assert replay["args"]["graph id"] == 1150 and replay["args"]["graph node id"] == 0
+assert replay["args"]["graph id"] == 1000 + source and replay["args"]["graph node id"] == (55 if splice else 0)
+count = 1 if source == 18 else source
+assert replay["name"] == ("driver_kernel" if splice else f"<graph:{count}_nodes,{count}_kernels>")
 assert replay["args"]["correlation"] == runtime["cudaGraphLaunch"]
 assert 120 < replay["dur"] < 130
 print(torch.__version__, "graph", replay["name"], replay["dur"])

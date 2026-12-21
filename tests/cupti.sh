@@ -17,6 +17,7 @@ aarch64)
   ;;
 *) exit 2 ;;
 esac
+unset RUPTI_GRAPH_NODE_BUDGET EXPECT_NODES
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
@@ -38,8 +39,12 @@ for major in 12 13; do
   }
   caller
   run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
+  (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1; run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
+  (export RUPTI_GRAPH_NODE_BUDGET=32x; run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
+  (export RUPTI_GRAPH_NODE_BUDGET=999999999999999999999 EXPECT_NODES=1; run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
   caller -l:"$runtime" -l:libcuda.so.1
   run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
+  (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1; run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
   compile -DPROFILE=$major tests/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
     -l:"$lib" -l:"$runtime" -l:libcuda.so.1 -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/negative-$major"
   run LD_PRELOAD="$out/$lib" "$dir/negative-$major"
