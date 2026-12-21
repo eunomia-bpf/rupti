@@ -33,7 +33,7 @@ fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
 #[no_mangle] pub unsafe extern "C" fn rupti_rm_sample(fd: i32, client: u32, object: u32, now: Option<extern "C" fn() -> u64>,
     out: *mut Sample, width: *mut u64) -> i32 {
     if !super::valid(out,1) || !super::valid(width,1) { return -22; }
-    let Some(now) = now else { return -22; };
+    let Some(now) = now else { return -22; }; if fd < 3 { return -9; }
     let _saved = super::SavedErrno::new(); let before = now();
     let mut gpu = 0u64; let rc = control(fd, client, object, Read::Time, &mut gpu); let after = now();
     if rc != 0 { return rc; }
