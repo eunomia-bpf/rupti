@@ -5342,8 +5342,46 @@ def timeline.stamp
   let (t, u) ← timeline.interval epoch a len
   ok («end», t, u)
 
+/-- [rupti_core::timeline::span]:
+    Source: 'core/src/timeline.rs', lines 193:0-197:1
+    Visibility: public -/
+def timeline.span
+  (epoch : Std.U64) (start : Std.U64) (duration : Std.U64) :
+  RustM (Std.U64 × Std.U64 × Std.U64)
+  := do
+  let «end» ← core.num.U64.saturating_add start duration
+  let (t, u) ← timeline.interval epoch start duration
+  ok («end», t, u)
+
+/-- [rupti_core::timeline::reanchor]:
+    Source: 'core/src/timeline.rs', lines 199:0-206:1
+    Visibility: public -/
+def timeline.reanchor
+  (floor : Std.U64) (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
+  let next ← timeline.anchor before after
+  if next < floor
+  then ok floor
+  else ok next
+
+/-- [rupti_core::timeline::advance_floor]:
+    Source: 'core/src/timeline.rs', lines 207:0-213:1
+    Visibility: public -/
+def timeline.advance_floor
+  (floor : Std.U64) («end» : Std.U64) : RustM Std.U64 := do
+  if «end» > floor
+  then ok «end»
+  else ok floor
+
+/-- [rupti_core::timeline::stale_anchor]:
+    Source: 'core/src/timeline.rs', lines 214:0-216:1
+    Visibility: public -/
+def timeline.stale_anchor
+  (epoch : Std.U64) (now : Std.U64) (max_age : Std.U64) : RustM Bool := do
+  let i ← core.num.U64.saturating_sub now epoch
+  ok (i >= max_age)
+
 /-- [rupti_core::timeline::accepts]:
-    Source: 'core/src/timeline.rs', lines 190:0-192:1
+    Source: 'core/src/timeline.rs', lines 217:0-219:1
     Visibility: public -/
 def timeline.accepts
   (anchor : Std.U64) (owner : Std.Usize) (context : Std.Usize) :
@@ -5354,12 +5392,12 @@ def timeline.accepts
   else ok (owner = context)
 
 /-- [rupti_core::timeline::MAX_LANES]
-    Source: 'core/src/timeline.rs', lines 194:0-194:32
+    Source: 'core/src/timeline.rs', lines 221:0-221:32
     Visibility: public -/
 @[global_simps, irreducible] def timeline.MAX_LANES : Std.Usize := 64#usize
 
 /-- [rupti_core::timeline::lane_limit]:
-    Source: 'core/src/timeline.rs', lines 195:0-201:1
+    Source: 'core/src/timeline.rs', lines 222:0-228:1
     Visibility: public -/
 def timeline.lane_limit (requested : Std.Usize) : RustM Std.Usize := do
   if requested = 0#usize

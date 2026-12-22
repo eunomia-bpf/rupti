@@ -111,11 +111,13 @@ int cudaStreamSynchronize(Handle s) {
 int cuGetProcAddress(const char *name, Handle *out, int version, Q flags) {
   return lookup(name, out, version, flags, NULL);
 }
-int cuGetProcAddress_v2(const char *name, Handle *out, int version, Q flags,
-                        int *status) {
+static int local_cu_gpa_v2(const char *name, Handle *out, int version, Q flags,
+                           int *status) {
   return lookup(name, out, version, flags, status);
 }
-static _Atomic U live, clock_tick, capturing, ready = 1, added, removed, links;
+int cuGetProcAddress_v2(const char *name, Handle *out, int version, Q flags,
+                        int *status) __attribute__((alias("local_cu_gpa_v2")));
+static _Atomic U live, clock_tick, capturing, ready = 1, added, removed, links, small_step;
 static Handle markers[2];
 static _Atomic U queries, devices, captures, contexts, completed, intervals;
 static _Thread_local Handle context = (Handle)8;
@@ -127,6 +129,8 @@ void mock_stats(U *out) {
 }
 U mock_live(void) { return live; }
 void mock_ready(U value) { ready = value; }
+void mock_jump_clock(U tick) { clock_tick = tick; }
+void mock_small_step(U v) { small_step = v; }
 // Exercise synchronous reentry during a real symbol lookup.
 static int (*nested)(void);
 static U lookups;
@@ -182,7 +186,11 @@ int cuEventQuery(Handle e) {
 int cuEventElapsedTime(float *ms, Handle a, Handle b) {
   assert(*(U *)a && *(U *)b >= *(U *)a);
   intervals++;
-  *ms = (*(U *)b - *(U *)a) * 0.125f;
+  if (small_step) {
+    *ms = (float)((double)(*(U *)b - *(U *)a) * 0.001);
+  } else {
+    *ms = (*(U *)b - *(U *)a) * 0.125f;
+  }
   return 0;
 }
 int cuFuncGetName(const char **out, Handle f) {
@@ -306,8 +314,8 @@ int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
   *out = (Handle)77;
   return 0;
 }
-int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
-                   Handle *args, Handle *extra) {
+static int local_cu_launch(Handle f, U x, U y, U z, U a, U b, U c, U bytes,
+                           Handle s, Handle *args, Handle *extra) {
   if (f == (Handle)777) {
     assert(*(Q *)args[0] == (uintptr_t)mapped && !s);
     *mapped = 10000;
@@ -317,6 +325,8 @@ int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
          c == 1 && bytes == 16 && s == STREAM && !args && !extra);
   return 0;
 }
+int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
+                   Handle *args, Handle *extra) __attribute__((alias("local_cu_launch")));
 int cuLaunchKernel_ptsz(Handle f, U x, U y, U z, U a, U b, U c, U bytes,
                         Handle s, Handle *args, Handle *extra) {
   return cuLaunchKernel(f, x, y, z, a, b, c, bytes, s, args, extra);
@@ -534,4 +544,6 @@ int cuGraphExecDestroy(Handle exec) {
   assert(exec == (Handle)88 || (uintptr_t)exec > 1000);
   return 0;
 }
+Handle mock_raw_launch(void) { return (Handle)local_cu_launch; }
+Handle mock_raw_gpa(void) { return (Handle)local_cu_gpa_v2; }
 #endif
