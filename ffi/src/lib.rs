@@ -1,6 +1,17 @@
 #![no_std]
+#[cfg(feature = "std")]
+extern crate std;
+#[cfg(not(any(test, feature = "std")))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    extern "C" {
+        fn rupti_unreachable_panic() -> !;
+    }
+    unsafe { rupti_unreachable_panic() }
+}
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
+pub use rupti_core;
 use rupti_core::clock::Clock;
 use rupti_core::ring::{Record, Ring};
 mod common;
@@ -27,11 +38,13 @@ fn access(f: impl FnOnce(&mut Clock) -> bool) -> i32 {
     ok as i32
 }
 // Static compiler-builtins objects reference the personality even with abort.
+#[cfg(not(feature = "std"))]
 core::arch::global_asm!(".hidden rust_eh_personality");
+#[cfg(not(feature = "std"))]
 #[no_mangle]
 extern "C" fn rust_eh_personality() {}
 #[no_mangle]
-unsafe extern "C" fn rupti_ring_bytes() -> usize {
+pub extern "C" fn rupti_ring_bytes() -> usize {
     core::mem::size_of::<Ring<1024>>()
 }
 #[no_mangle]

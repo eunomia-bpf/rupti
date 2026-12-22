@@ -6,6 +6,7 @@ import RuptiCore.Proofs.Concurrency
 import RuptiCore.Proofs.MemorySafety
 import RuptiCore.Proofs.LoaderSafety
 import RuptiCore.Proofs.Redlines
+import RuptiCore.Proofs.Blackwell
 
 open Lean
 

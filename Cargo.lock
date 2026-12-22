@@ -3,18 +3,18 @@
 version = 4
 
 [[package]]
-name = "rupti-core"
-version = "0.1.0"
-
-[[package]]
-name = "rupti-cupti"
+name = "rupti"
 version = "0.1.0"
 dependencies = [
  "rupti-core",
 ]
 
 [[package]]
-name = "rupti-ffi"
+name = "rupti-core"
+version = "0.1.0"
+
+[[package]]
+name = "rupti-cupti"
 version = "0.1.0"
 dependencies = [
  "rupti-core",

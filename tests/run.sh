@@ -32,17 +32,17 @@ run() { "$@"; }
 case ${1:-native} in
 native)
   cc -std=c11 -Wall -Wextra -Werror -pedantic -x c -fsyntax-only include/rupti.h
-  cargo build --release -p rupti-ffi
-  cargo test --release -p rupti-ffi --test pm
+  cargo test --release -p rupti --test pm
+  cargo rustc --release -p rupti --no-default-features --crate-type staticlib,cdylib
   ;;
 aarch64)
   prefix=aarch64-linux-gnu-
   triple=aarch64-unknown-linux-gnu
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${prefix}gcc
   out=target/$triple/release
-  cargo build --release -p rupti-ffi --target "$triple"
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
-    cargo test --release -p rupti-ffi --test pm --target "$triple"
+    cargo test --release -p rupti --test pm --target "$triple"
+  cargo rustc --release -p rupti --no-default-features --crate-type staticlib,cdylib --target "$triple"
   run() { qemu-aarch64 -L /usr/aarch64-linux-gnu "$@"; }
   ;;
 *) exit 2 ;;
@@ -55,7 +55,7 @@ ${prefix}nm -D --defined-only "$so" | awk '{print $3}' | sort > "$out/exports"
 grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
   cut -d' ' -f2 | tr -d '(' | sort > "$out/header"
 diff -u "$out/header" "$out/exports"
-test "$(wc -l < "$out/exports")" -eq 36
+test "$(wc -l < "$out/exports")" -eq 38
 diff -u tests/rupti.abi "$out/exports"
 python3 tests/abi.py > "$out/layout.c"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude "$out/layout.c" -o "$out/layout"

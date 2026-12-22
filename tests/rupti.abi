@@ -14,11 +14,13 @@ rupti_observe
 rupti_pc_add
 rupti_pc_packet
 rupti_pc_program
+rupti_pc_program_topology
 rupti_pm_attach
 rupti_pm_credits
 rupti_pm_exec
 rupti_pm_open
 rupti_pm_permission
+rupti_pm_program
 rupti_pm_snapshot
 rupti_pm_span
 rupti_pm_start
