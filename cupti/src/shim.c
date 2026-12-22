@@ -460,7 +460,7 @@ typedef struct {
     const char *name;
     atomic_uint_fast64_t mask;
     atomic_bool callback, activity_enabled;
-    _Atomic(void *) bypass, dispatch;
+    _Atomic(void *) bypass, dispatch, target;
     bool cleanup, ptsz;
 } Site;
 
@@ -671,7 +671,7 @@ static DlsymFn real_dlsym_fn(void) {
 }
 
 static void *resolve(_Atomic(void *) *cache, const char *name, const char *library) {
-    if (in_resolve || foreign_pid() || (LOAD(users) & EXITING)) {
+    if (in_resolve) {
         return NULL;
     }
     DlsymFn real_dlsym = real_dlsym_fn();
@@ -935,6 +935,7 @@ typedef struct {
     ApiRecord api;
     Work work;
     size_t ticket;
+    bool event_record;
 } Call;
 
 static atomic_uint capture_depth;
@@ -970,6 +971,7 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
         (ApiRecord){.kind = site->domain + 3, .cbid = site->id, .pid = pid, .tid = tid, .id = id};
     Work *work = &call->work;
     *work = op.work;
+    call->event_record = (op.work.kind == 36);
     if (site->ptsz && !op.stream) {
         op.stream = (void *)2;
     }
@@ -1034,11 +1036,11 @@ static void leave(Call *call, int rc) {
     if (call->work.kind == 38) {
         emit_work(&call->work, call->api.start, call->api.end, rc);
     }
-    if (call->work.kind == 36 && !rc) {
+    if (call->event_record && !rc && (call->mask & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
         sequences[call->work.event % EVENT_SLOTS] = call->work.sequence;
-        if (!event_time) {
-            emit_work(&call->work, 0, 0, 0);
-        }
+    }
+    if (call->work.kind == 36 && !rc && !event_time) {
+        emit_work(&call->work, 0, 0, 0);
     }
     if (call->callback && call->callback == subscriber && can_call()) {
         call->info.site = 1;
@@ -1056,7 +1058,6 @@ static void exec_destroy_notice(void *);
 typedef struct {
     Site *site;
     void *wrapper, *thunk;
-    _Atomic(void *) target;
 } DriverHook;
 
 static void redirect(int, const char *, void **, uint64_t, const int *, bool);
@@ -1070,7 +1071,7 @@ int cuStreamCreateWithFlags(void **out, uint32_t flags) {
 static void redirect(int rc, const char *name, void **out, uint64_t flags, const int *status,
                      bool ptsz) {
     if (rc || !name || INVALID_POINTER(out) || (status && (INVALID_POINTER(status) || *status)) ||
-        !*out) {
+        !*out || foreign_pid() || in_fork_child() || (LOAD(users) & EXITING)) {
         return;
     }
     size_t length = strnlen(name, 128);
@@ -1091,9 +1092,9 @@ static void redirect(int rc, const char *name, void **out, uint64_t flags, const
         if (*out == hook->wrapper || *out == hook->thunk) {
             return;
         }
-        void *target = LOAD(hook->target);
+        void *target = LOAD(site->target);
         if (!target) {
-            target = resolve(&hook->target, site->name, DRIVER);
+            target = resolve(&site->target, site->name, DRIVER);
         }
         if (*out == target) {
             *out = hook->wrapper;
@@ -1123,9 +1124,9 @@ static void *dlsym_redirect(const char *symbol, void *addr) {
         if (addr == hook->wrapper || addr == hook->thunk) {
             return addr;
         }
-        void *target = LOAD(hook->target);
+        void *target = LOAD(site->target);
         if (!target) {
-            target = resolve(&hook->target, site->name, DRIVER);
+            target = resolve(&site->target, site->name, DRIVER);
         }
         return addr == target ? hook->wrapper : addr;
     }

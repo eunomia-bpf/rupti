@@ -168,10 +168,9 @@ fn generate(out: &std::path::Path) {
 }}
 
 static __attribute__((noinline)) int slow{index}({signature}) {{
-    static _Atomic(void *) target;
     Site *site = &sites[{index}];
-    Fn{index} real = target;
-    if (!real && !inside) real = resolve(&target, "{name}", {lib});
+    Fn{index} real = LOAD(site->target);
+    if (!real) real = resolve(&site->target, "{name}", {lib});
     uint64_t mask = site->mask;
     if (!real) return 3;
     if (!{always} && !mask) {{
@@ -204,7 +203,7 @@ int {name}({signature}) {{
                 wrappers.push_str(&format!(
                     "static int local{index}({signature}) __attribute__((alias(\"{name}\")));\n"
                 ));
-                hooks.push_str(&format!("{{&sites[{index}],local{index},{thunk},NULL}},\n"));
+                hooks.push_str(&format!("{{&sites[{index}],local{index},{thunk}}},\n"));
             }
             index += 1;
         }

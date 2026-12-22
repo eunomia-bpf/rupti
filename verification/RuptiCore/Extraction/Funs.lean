@@ -691,7 +691,7 @@ def activity.capture
     else ok depth
 
 /-- [rupti_core::activity::select]:
-    Source: 'core/src/activity.rs', lines 207:0-235:1
+    Source: 'core/src/activity.rs', lines 207:0-232:1
     Visibility: public -/
 def activity.select
   (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
@@ -718,28 +718,16 @@ def activity.select
       then ok 3#u32
       else ok w.kind
     else ok w.kind
-  let (i2, mask1) ←
-    if i1 = 36#u32
-    then
-      do
-      let i3 ← lift (UScalar.cast .U64 id)
-      let i4 ← 1#u64 <<< 38#i32
-      let i5 ← lift (mask &&& i4)
-      let i6 ←
-        if i5 != 0#u64
-        then do
-             let i7 ← 1#u64 <<< 36#i32
-             ok (mask ||| i7)
-        else ok mask
-      ok (i3, i6)
-    else ok (w.sequence, mask)
+  let i2 ← if i1 = 36#u32
+             then ok (UScalar.cast .U64 id)
+             else ok w.sequence
   let i3 ←
     if i1 >= 64#u32
     then ok 0#u32
     else
       do
       let i4 ← 1#u64 <<< i1
-      let i5 ← lift (mask1 &&& i4)
+      let i5 ← lift (mask &&& i4)
       if i5 = 0#u64
       then ok 0#u32
       else ok i1
@@ -784,7 +772,7 @@ def activity.select
       })
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::check]:
-    Source: 'core/src/activity.rs', lines 244:4-252:5
+    Source: 'core/src/activity.rs', lines 241:4-249:5
     Visibility: public -/
 def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
   if self.skip
@@ -803,7 +791,7 @@ def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
       else ok 1#i32
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::consume]:
-    Source: 'core/src/activity.rs', lines 253:4-264:5
+    Source: 'core/src/activity.rs', lines 250:4-261:5
     Visibility: public -/
 def activity.Cursor.consume
   (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
@@ -818,7 +806,7 @@ def activity.Cursor.consume
     else ok (0#i32, self)
 
 /-- [rupti_core::activity::graph_work]:
-    Source: 'core/src/activity.rs', lines 269:0-276:1
+    Source: 'core/src/activity.rs', lines 266:0-273:1
     Visibility: public -/
 def activity.graph_work
   (node : activity.Work) (launch : activity.Work) (id : Std.U32)
@@ -838,7 +826,7 @@ def activity.graph_work
     }
 
 /-- [rupti_core::activity::uid]:
-    Source: 'core/src/activity.rs', lines 278:0-280:1
+    Source: 'core/src/activity.rs', lines 275:0-277:1
     Visibility: public -/
 def activity.uid (value : Std.U64) : RustM Std.U32 := do
   let i ← value >>> 32#i32
@@ -846,7 +834,7 @@ def activity.uid (value : Std.U64) : RustM Std.U32 := do
   ok (UScalar.cast .U32 i1)
 
 /-- [rupti_core::activity::copy_detail]:
-    Source: 'core/src/activity.rs', lines 281:0-293:1
+    Source: 'core/src/activity.rs', lines 278:0-290:1
     Visibility: public -/
 def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   let «from» ←
@@ -873,7 +861,7 @@ def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   ok (i3 ||| i4)
 
 /-- [rupti_core::activity::{rupti_core::activity::Buffer}::reserve]:
-    Source: 'core/src/activity.rs', lines 299:4-307:5
+    Source: 'core/src/activity.rs', lines 296:4-304:5
     Visibility: public -/
 def activity.Buffer.reserve
   (self : activity.Buffer) (n : Std.Usize) :
@@ -891,7 +879,7 @@ def activity.Buffer.reserve
       ok (true, { self with count := i, used := «end» })
 
 /-- [rupti_core::activity::region]:
-    Source: 'core/src/activity.rs', lines 311:0-313:1
+    Source: 'core/src/activity.rs', lines 308:0-310:1
     Visibility: public -/
 def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   if base != 0#usize

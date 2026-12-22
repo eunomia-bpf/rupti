@@ -71,3 +71,49 @@ fn boundary_cases() {
     assert!(p.slots[i].state == State::Retired);
     assert!(p.reserve(0, 1, true).is_none());
 }
+
+#[test]
+fn select_cuda_event_requires_explicit_kind_36() {
+    use rupti_core::activity::{select, Work};
+
+    let mk = || Work {
+        kind: 36,
+        id: 0,
+        device: 0,
+        context: 0,
+        stream: 0,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [0; 3],
+        block: [0; 3],
+        dynamic: 0,
+        graph: 0,
+        node: 0,
+        event: 77,
+        runtime: 0,
+        sequence: 0,
+    };
+    for timestamps in [false, true] {
+        let mut w = mk();
+        let should_time = select(&mut w, 1u64 << 38, 123, true, 9, timestamps);
+        assert_eq!(w.kind, 0);
+        assert_eq!(w.sequence, 123);
+        assert!(!should_time);
+    }
+
+    for timestamps in [false, true] {
+        let mut w = mk();
+        let should_time = select(
+            &mut w,
+            (1u64 << 36) | (1u64 << 38),
+            456,
+            true,
+            9,
+            timestamps,
+        );
+        assert_eq!(w.kind, 36);
+        assert_eq!(w.sequence, 456);
+        assert_eq!(should_time, timestamps);
+    }
+}

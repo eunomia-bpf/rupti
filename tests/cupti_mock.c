@@ -107,6 +107,26 @@ int cudaStreamSynchronize(Handle s) {
   errno = EAGAIN;
   return 0;
 }
+int cudaStreamBeginCapture(Handle s, U mode) {
+  Handle driver = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_NOLOAD);
+  assert(driver);
+  int (*gpa)(const char *, Handle *, int, Q, int *) =
+      dlsym(driver, "cuGetProcAddress_v2");
+  assert(gpa);
+  Handle fn = NULL;
+  int status = -1;
+  assert(!gpa("cuStreamBeginCapture", &fn, 12000, 0, &status) && !status && fn);
+  dlclose(driver);
+  return ((int (*)(Handle, U))fn)(s, mode);
+}
+int cudaStreamEndCapture(Handle s, Handle *g) {
+  Handle driver = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_NOLOAD);
+  assert(driver);
+  int (*fn)(Handle, Handle *) = dlsym(driver, "cuStreamEndCapture");
+  assert(fn);
+  dlclose(driver);
+  return fn(s, g);
+}
 #else
 int cuGetProcAddress(const char *name, Handle *out, int version, Q flags) {
   return lookup(name, out, version, flags, NULL);

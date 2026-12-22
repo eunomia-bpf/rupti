@@ -63,6 +63,8 @@ int cuModuleGetFunction(Handle *, Handle, const char *);
 int cuLaunchKernel(Handle, U, U, U, U, U, U, U, Handle, Handle *, Handle *);
 int cuStreamBeginCapture_v2(Handle, U);
 int cuStreamEndCapture(Handle, Handle *);
+int cudaStreamBeginCapture(Handle, U);
+int cudaStreamEndCapture(Handle, Handle *);
 int cuGraphInstantiate(Handle *, Handle, Handle *, char *, size_t);
 int cuGraphInstantiateWithFlags(Handle *, Handle, Q);
 int cuGraphInstantiateWithParams(Handle *, Handle, Handle);
