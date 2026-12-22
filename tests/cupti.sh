@@ -57,6 +57,10 @@ if [ "${1:-native}" = native ]; then
   compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
     -l:libcudart.so.13 -l:libcuda.so.1 -ldl -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/bench"
   "$dir/bench"
+  (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
+   "$dir/bench"
+   MOCK_STAMP_FAILURE=1 "$dir/bench"
+   RUPTI_GRAPH_TIMING=events "$dir/bench")
   for banks in 1 8; do
     RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=$banks "$dir/bench"
   done

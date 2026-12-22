@@ -41,8 +41,8 @@ LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 train.py
 ```
 
 Use `libcupti.so.12` for CUDA 12. The [compatibility guide](cupti/README.md)
-describes intercepted APIs, loader limitations and how to interpret shared
-event boundaries and whole-graph timings. Graphs default to one correlated
+describes intercepted APIs, loader limitations and how to interpret ordered
+PTX stamps, shared events and whole-graph timings. Graphs default to one correlated
 interval per replay. Set `RUPTI_GRAPH_NODE_BUDGET=32` before launch for
 per-node timing on small graphs.
 

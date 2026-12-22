@@ -16,6 +16,9 @@ _Static_assert(sizeof(nv_channel_group_t) == 20 && offsetof(nv_channel_group_t, 
 typedef struct {
     int fd;
     uint32_t client, device, subdevice, tsg, instance;
+    struct {
+        uint32_t device, subdevice, instance;
+    } gpu[32];
 } CudaBinding;
 
 static void allocation(CudaBinding *ctx, int fd, const void *data, size_t size) {
@@ -40,19 +43,45 @@ static void allocation(CudaBinding *ctx, int fd, const void *data, size_t size) 
     memcpy(&len, (const uint8_t *)data + (size == 32 ? 24 : 32), sizeof len);
     memcpy(&params, (const uint8_t *)data + 16, sizeof params);
     if (fields[3] == 0x80 && params && (!len || len >= sizeof(uint32_t))) {
-        *ctx = (CudaBinding){.fd = fd, .client = fields[0], .device = fields[2]};
-        memcpy(&ctx->instance, (const void *)params, sizeof ctx->instance);
-    } else if (ctx->fd == fd && ctx->client == fields[0] && ctx->device == fields[1]) {
-        if (fields[3] == 0x2080)
-            ctx->subdevice = fields[2];
-        if (fields[3] == 0xa06c && !ctx->tsg) {
+        if (ctx->fd != fd || ctx->client != fields[0])
+            *ctx = (CudaBinding){.fd = fd, .client = fields[0]};
+        for (size_t i = 0; i < 32; ++i) {
+            if (ctx->gpu[i].device && ctx->gpu[i].device != fields[2])
+                continue;
+            ctx->gpu[i].device = fields[2];
+            ctx->gpu[i].subdevice = 0;
+            memcpy(&ctx->gpu[i].instance, (const void *)params, sizeof ctx->instance);
+            if (!ctx->device || (!ctx->tsg && !ctx->gpu[i].instance)) {
+                ctx->device = fields[2];
+                ctx->instance = ctx->gpu[i].instance;
+                ctx->subdevice = 0;
+            }
+            return;
+        }
+    }
+    if (ctx->fd != fd || ctx->client != fields[0] || !fields[1])
+        return;
+    for (size_t i = 0; i < 32; ++i) {
+        if (ctx->gpu[i].device != fields[1])
+            continue;
+        if (fields[3] == 0x2080) {
+            ctx->gpu[i].subdevice = fields[2];
+            if (ctx->device == fields[1])
+                ctx->subdevice = fields[2];
+        }
+        if (fields[3] == 0xa06c && (!ctx->tsg || (ctx->instance && !ctx->gpu[i].instance))) {
             if (!params || (len && len < sizeof(nv_channel_group_t)))
                 return;
             nv_channel_group_t group;
             memcpy(&group, (const void *)params, sizeof group);
-            if (group.engineType == 1)
+            if (group.engineType == 1) {
+                ctx->device = fields[1];
+                ctx->instance = ctx->gpu[i].instance;
+                ctx->subdevice = ctx->gpu[i].subdevice;
                 ctx->tsg = fields[2];
+            }
         }
+        return;
     }
 }
 

@@ -9,8 +9,6 @@
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include "rupti.h"
 #include "pma_packet.h"
 #include <inttypes.h>
@@ -81,7 +79,7 @@ static int workload(void) {
 }
 
 static int bind_cuda(void) {
-    static const char program[] = ".version 7.0\n.target sm_80\n.address_size 64\n"
+    static const char program[] = ".version 6.0\n.target sm_60\n.address_size 64\n"
                                   ".visible .entry sample_work() {\n"
                                   ".reg .pred more; .reg .u32 count; .reg .u64 start, now;\n"
                                   "mov.u64 start, %clock64; mov.u32 count, 0;\n"
@@ -248,27 +246,13 @@ static int hotter(const void *a, const void *b) {
     return (x->samples < y->samples) - (x->samples > y->samples);
 }
 
-// Submit on an independent OpenRM channel and wait for the queue fence
-// before reading PMM. This mode requires the benchmark's NV queue helper.
-static int submit_trigger(uint32_t gpu_id) {
-    char id[16];
-    snprintf(id, sizeof id, "%u", gpu_id);
-    char *args[] = {"python3", "benchmarks/pm_trigger.py", id, NULL};
-    pid_t child;
-    int rc = posix_spawnp(&child, args[0], NULL, NULL, args, environ);
-    if (rc)
-        return -rc;
-    int status;
-    while (waitpid(child, &status, 0) < 0) {
-        if (errno != EINTR)
-            return -errno;
-    }
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -EIO;
-}
+#include "pm_trigger_rm.h"
+#include "pm_counters.h"
 
 static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *dma,
                       const uint16_t *counts, size_t gpcs, uint32_t max_tpc, int seconds,
-                      const uint32_t *regs, int blackwell, int pc, int trigger, uint32_t gpu_id) {
+                      const uint32_t *regs, int blackwell, int pc, int trigger,
+                      const rupti_rm *sub, uint32_t instance) {
     rupti_batch batch = {.mode = pma->ctxsw ? 0 : 1};
     int rc = pc ? rupti_pc_program(rm, &register_bounds, &batch, pma->channel, blackwell, max_tpc,
                                    counts, gpcs)
@@ -278,15 +262,38 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     uint32_t prev[4] = {0};
     if (regs && (rc = counters(rm, regs, prev, 1)))
         return rc;
-    if (trigger && (rc = submit_trigger(gpu_id)))
-        return rc;
+    Trigger queue = {.instance = instance};
+    bool active = trigger || kernel;
+    if (active) {
+        int status = open_trigger(&queue, sub);
+        if (!status)
+            status = pulse(&queue);
+        fprintf(stderr, "[trigger] %s rc=%d (0x%x)\n", queue.stage, status, (unsigned)status);
+        if (status) {
+            int cleanup = close_trigger(&queue);
+            fprintf(stderr, "[trigger] cleanup rc=%d\n", cleanup);
+            if (trigger)
+                return status;
+            active = false;
+        }
+    }
     rupti_partial states[2048] = {{0}};
     rupti_hot hot[128] = {{0}};
     uint64_t get = 0, bytes = 0, packets = 0, samples = 0, drops = 0, pending = 0;
     uint64_t start = mono_raw_ns();
     while (mono_raw_ns() - start < (uint64_t)seconds * 1000000000ULL) {
-        if (kernel && (rc = workload()))
-            break;
+        if (kernel) {
+            rc = submit(kernel, 256, 1, 1, 128, 1, 1, 0, NULL, NULL, NULL);
+            if (!rc && active) {
+                int status = pulse(&queue);
+                if (status) {
+                    fprintf(stderr, "[trigger] pulse rc=%d (0x%x)\n", status, (unsigned)status);
+                    active = false;
+                }
+            }
+            if (rc || (rc = synchronize()))
+                break;
+        }
         rupti_cursor cur = {.channel = pma->channel, .update = 1, .wait = 1, .return_put = 1};
         rc = rupti_pm_update(rm, &cur);
         if (rc)
@@ -345,6 +352,12 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     }
     if (!rc && regs)
         rc = counters(rm, regs, prev, 0);
+    if (queue.count) {
+        int cleanup = close_trigger(&queue);
+        fprintf(stderr, "[trigger] submissions=%u cleanup rc=%d\n", queue.serial, cleanup);
+        if (!rc && cleanup)
+            rc = cleanup;
+    }
     printf("[stream] rc=%d dma_bytes=%" PRIu64 " packets=%" PRIu64 " decoded_samples=%" PRIu64
            " drop_flags=%" PRIu64 " trailing_bytes=%" PRIu64 "\n",
            rc, bytes, packets, samples, drops, pending);
@@ -359,17 +372,31 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
 }
 
 int main(int argc, char **argv) {
+    bool pm = argc > 1 && !strcmp(argv[1], "--pm-counters");
+    uint32_t profile[9];
+    if (pm) {
+        if (argc != 11) {
+            fprintf(stderr, "usage: %s --pm-counters START_REG START_VALUE RELEASE_REG "
+                            "RELEASE_VALUE SM TENSOR L2 HBM ELAPSED\n", argv[0]);
+            return 2;
+        }
+        for (int i = 0; i < 9; ++i) {
+            if (!parse_u32(argv[i + 2], &profile[i]) ||
+                ((i != 1 && i != 3) && (profile[i] % 4 || profile[i] >= register_bounds.read_end)))
+                return 2;
+        }
+    }
     int standalone = argc == 2 && !strcmp(argv[1], "--cuda-pc-stream");
     int live = standalone || (argc > 2 && !strcmp(argv[2], "--cuda-pc-stream"));
     int pc_stream = live || (argc > 2 && !strcmp(argv[2], "--pc-stream"));
     int trigger = argc > 2 && !strcmp(argv[2], "--pm-trigger");
-    int stream = trigger || pc_stream || (argc > 2 && !strcmp(argv[2], "--pma-stream"));
+    int stream = pm || trigger || pc_stream || (argc > 2 && !strcmp(argv[2], "--pma-stream"));
     uint32_t duration = 3;
     int read_regs = argc == 8 && stream && !strcmp(argv[3], "--counters");
     if ((trigger && !read_regs) ||
-        (!standalone && argc > 1 &&
+        (!pm && !standalone && argc > 1 &&
          (!parse_u32(argv[1], &duration) || !duration || duration > INT_MAX)) ||
-        (argc > 2 && !(argc == 3 && stream) && !read_regs)) {
+        (!pm && argc > 2 && !(argc == 3 && stream) && !read_regs)) {
         fprintf(stderr,
                 "usage: %s [seconds [--pma-stream|--pc-stream|--pm-trigger|--cuda-pc-stream "
                 "[--counters SM "
@@ -386,7 +413,7 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (live) {
+    if (live || pm) {
         int status = bind_cuda();
         if (status) {
             fprintf(stderr, "CUDA context or compute channel unavailable (%d)\n", status);
@@ -427,7 +454,7 @@ int main(int argc, char **argv) {
         GpuInfo info = {.id = gpu_ids[i]};
         if (rm_ctrl(fd, client, client, 0x205, &info, sizeof info))
             continue;
-        if (live) {
+        if (live || pm) {
             if (info.device != binding.instance)
                 continue;
         } else {
@@ -644,7 +671,11 @@ int main(int argc, char **argv) {
             printf("[5] rupti_pm_start(pc=%d, %s) rc=0x%x channel=%u va=0x%llx\n", pc_stream,
                    pc_stream ? "PC_SAMPLER" : "SMPC", src, pma.channel, (unsigned long long)pma.va);
             if (src == 0) {
-                if (stream) {
+                if (pm) {
+                    stream_rc = rupti_pm_credits(&rm_pm, pma.channel, topology.counts, n_gpc);
+                    if (!stream_rc)
+                        stream_rc = pm_counters(&rm_pm, hsub, profile);
+                } else if (stream) {
                     if (mb_rc || !map_buf.address)
                         stream_rc = mb_rc ? mb_rc : -EFAULT;
                     else if (pma.size != pma_size)
@@ -653,7 +684,8 @@ int main(int argc, char **argv) {
                         stream_rc =
                             stream_pma(&rm_pm, &pma, map_buf.address, topology.counts, n_gpc,
                                        topology.max_tpc, seconds, read_regs ? regs : NULL,
-                                       topology.blackwell, pc_stream, trigger, selected.id);
+                                       topology.blackwell, pc_stream, trigger, &subdevice,
+                                       selected.instance);
                 } else {
                     int crc = topology_rc
                                   ? topology_rc

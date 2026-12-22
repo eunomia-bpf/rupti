@@ -16,7 +16,7 @@ pub struct Graph {
     cb: Callbacks,
     nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
     kind: extern "C" fn(u64, *mut i32) -> i32,
-    params: extern "C" fn(u64, *mut u64) -> i32,
+    pub(crate) params: extern "C" fn(u64, *mut u64) -> i32,
     edges: extern "C" fn(u64, *mut u64, *mut u64, *mut usize) -> i32,
     event: extern "C" fn(*mut u64, u64, *const u64, usize, u64) -> i32,
     depend: extern "C" fn(u64, *const u64, *const u64, usize) -> i32,
@@ -29,12 +29,12 @@ pub struct Graph {
     ptimer: u64,
     pending_time: u64,
     reference: u64,
-    slots: graph::Registry,
-    nodes: [u64; 32],
+    pub(crate) slots: graph::Registry,
+    pub(crate) nodes: [u64; 32],
     from: [u64; 128],
     to: [u64; 128],
-    plan: graph::Plan,
-    incoming: [u32; 32],
+    pub(crate) plan: graph::Plan,
+    pub(crate) incoming: [u32; 32],
 }
 macro_rules! state {
     ($s:ident $(, $f:ident)?) => {
@@ -45,8 +45,14 @@ macro_rules! state {
         let $s = &mut *$s;
     };
 }
+pub(crate) struct Topology {
+    pub n: usize,
+    pub m: usize,
+    pub outgoing: [usize; 32],
+    pub kinds: [i32; 32],
+}
 impl Graph {
-    fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
+    pub(crate) fn inspect(&mut self, g: u64) -> Option<Topology> {
         let (mut n, mut m) = (0, 0);
         let edges = self.edges;
         if (self.nodes_fn)(g, core::ptr::null_mut(), &mut n) != 0
@@ -73,13 +79,27 @@ impl Graph {
                 *degree += usize::from(mask & (1 << index) != 0);
             }
         }
-        let mut ends = [0; 32];
         let mut kinds = [0; 32];
         for (&node, kind) in self.nodes.get(..n)?.iter().zip(&mut kinds) {
             if (self.kind)(node, kind) != 0 {
                 return None;
             }
         }
+        Some(Topology {
+            n,
+            m,
+            outgoing,
+            kinds,
+        })
+    }
+    fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
+        let Topology {
+            n,
+            m,
+            outgoing,
+            kinds,
+        } = self.inspect(g)?;
+        let mut ends = [0; 32];
         let (mut done, mut used) = (0, 0);
         for rank in 0..n {
             let (i, next, count, pair) =

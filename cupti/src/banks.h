@@ -4,15 +4,16 @@ static rupti_graph *bank(Graph *slot, size_t index) {
     return index ? &slot->extra[index - 1] : &slot->graph;
 }
 
-static void prepare_clone(Graph *slot, void *source) {
+static void prepare_clone(Graph *slot, void *source, bool events) {
     static _Atomic(void *) clone_cache, destroy_cache, find_cache, update_cache;
     int (*clone)(void **, void *) = load_symbol(&clone_cache, "cuGraphClone", DRIVER);
     int (*find)(void **, void *, void *) =
         load_symbol(&find_cache, "cuGraphNodeFindInClone", DRIVER);
     slot->free_clone = load_symbol(&destroy_cache, "cuGraphDestroy", DRIVER);
-    slot->retarget = load_symbol(&update_cache, "cuGraphExecEventRecordNodeSetEvent", DRIVER);
+    if (events)
+        slot->retarget = load_symbol(&update_cache, "cuGraphExecEventRecordNodeSetEvent", DRIVER);
     size_t n = 0;
-    if (!clone || !find || !slot->free_clone || !slot->retarget ||
+    if (!clone || !find || !slot->free_clone || (events && !slot->retarget) ||
         nodes((uintptr_t)source, NULL, &n) || n == 0 || n > 32 ||
         nodes((uintptr_t)source, slot->originals, &n) || n > 32)
         return;

@@ -46,6 +46,16 @@ int main(void) {
     assert(!cuptiActivityEnable(10));
     assert(!cuGraphInstantiate(&exec, (Handle)8, NULL, NULL, 0));
     const unsigned steps = 50000;
+    if (getenv("MOCK_STAMPS") && !getenv("MOCK_STAMP_FAILURE") &&
+        !getenv("RUPTI_GRAPH_TIMING")) {
+      assert(!cuGraphLaunch(exec, STREAM));
+      assert(!cuptiActivityFlushAll(0) && !bytes);
+      void (*publish)(void) = dlsym(RTLD_DEFAULT, "publish_stamp");
+      assert(publish);
+      publish();
+      assert(!cuptiActivityFlushAll(0) && bytes == 8 * 216);
+      bytes = 0;
+    }
     Q start = ns();
     for (unsigned i = 0; i < steps; ++i) {
       assert(!cuGraphLaunch(exec, STREAM));

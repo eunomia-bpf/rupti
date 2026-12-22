@@ -87,10 +87,26 @@ need their own calling convention and argument forwarding.
   Missing, invalid or zero values select whole replays. The registry tracks
   up to 256 graph executables (`RUPTI_GRAPH_CAPACITY`). Per-node timing
   supports up to 32 nodes and 128 edges. The C API retains its explicit budget.
-  A chain of eight kernels uses nine event nodes and nine elapsed-time
-  queries. The timeline supplies the anchor. A unique instrumented sink
-  supplies completion. Collection runs on bank reuse, flush or destruction.
-  `RUPTI_GRAPH_BANKS` selects one (default) to eight pending replays.
+  For a kernel-only graph within budget, the shim instruments a private
+  clone with single-thread PTX `%globaltimer` kernels. Eight kernels in a
+  chain use nine stamps. Original edges remain intact. Only roots and
+  fresh starts at branches gate kernels. A shadow boundary can run after
+  the next kernel starts, so durations estimate intervals between ordered
+  observations. A final system fence publishes the replay sequence.
+  Each executable buffers 64 replays. Flush, destruction and ring pressure
+  collect complete rows. An unfinished row overwritten on wrap counts as a
+  drop. Stream and context synchronization leave the rows buffered.
+  Calibration uses one probe per context. Destroy live executables through
+  the intercepted API even after finalization, since they still reference
+  their mapped memory. Use whole-replay timing for graphs updated via
+  original node handles or launched inside another stream capture.
+* `RUPTI_GRAPH_TIMING=events` selects the shared-event backend. This also
+  handles unavailable PTX or mapped memory, mixed graphs and partial budgets.
+  Register custom clocks before instantiation. The eight-kernel
+  chain uses nine event nodes and nine elapsed-time queries. The timeline
+  supplies the anchor. A unique instrumented sink supplies completion.
+  Collection runs on bank reuse, flush or destruction.
+  `RUPTI_GRAPH_BANKS` selects one (default) to eight pending event replays.
   Additional banks use a private clone and `cuGraphExecEventRecordNodeSetEvent`.
   Missing driver support falls back to one bank. Allow replays to complete
   before bank reuse. A busy bank can lose the older sample. Avoid executable

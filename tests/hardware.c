@@ -53,6 +53,30 @@ static void capture_binding(size_t size) {
   allocation(&ctx, 5, request, size);
   assert(ctx.tsg == 14);
 }
+static void four_devices(void) {
+  CudaBinding ctx = {0};
+  uint32_t request[12] = {11, 11};
+  for (uint32_t instance = 0; instance < 4; ++instance) {
+    uintptr_t params = (uintptr_t)&instance;
+    memcpy(&request[4], &params, sizeof params);
+    request[1] = 11;
+    request[2] = 12 + instance;
+    request[3] = 0x80;
+    allocation(&ctx, 5, request, sizeof request);
+    request[1] = request[2];
+    request[2] = 20 + instance;
+    request[3] = 0x2080;
+    allocation(&ctx, 5, request, sizeof request);
+  }
+  nv_channel_group_t group = {.engineType = 1};
+  uintptr_t params = (uintptr_t)&group;
+  memcpy(&request[4], &params, sizeof params);
+  request[1] = 12;
+  request[2] = 30;
+  request[3] = 0xa06c;
+  allocation(&ctx, 5, request, sizeof request);
+  assert(ctx.device == 12 && !ctx.instance && ctx.subdevice == 20 && ctx.tsg == 30);
+}
 static void graphs(void) {
   void *exec = 0;
   assert(rupti_graph_poll(&graph) == -1);
@@ -163,6 +187,7 @@ int main(void) {
          r.time == 88 && r.b == 42);
   capture_binding(32);
   capture_binding(48);
+  four_devices();
   graphs();
   puts("graph, DMA and RM checks passed");
 }

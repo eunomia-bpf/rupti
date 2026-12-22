@@ -2586,6 +2586,167 @@ def graph.capacity (requested : Std.Usize) : RustM Std.Usize := do
        then ok 256#usize
        else ok requested
 
+/-- [rupti_core::graph::shadow]:
+    Source: 'core/src/graph.rs', lines 292:0-310:1
+    Visibility: public -/
+def graph.shadow
+  (inputs : Std.Usize) (outputs : Std.Usize) (parent : Std.U64)
+  (next : Std.U64) :
+  RustM (core.option.Option (Std.U64 × Std.U64 × Std.U64 × Bool))
+  := do
+  if next = 0#u64
+  then ok core.option.Option.None
+  else
+    if next >= 64#u64
+    then ok core.option.Option.None
+    else
+      if parent >= next
+      then ok core.option.Option.None
+      else
+        if inputs = 0#usize
+        then
+          let i ← next + 1#u64
+          ok (core.option.Option.Some (0#u64, next, i, false))
+        else
+          if inputs = 1#usize
+          then
+            if outputs = 1#usize
+            then
+              if parent != 0#u64
+              then
+                let i ← next + 1#u64
+                ok (core.option.Option.Some (parent, next, i, false))
+              else
+                if next < 63#u64
+                then
+                  let i ← next + 1#u64
+                  let i1 ← next + 2#u64
+                  ok (core.option.Option.Some (next, i, i1, true))
+                else ok core.option.Option.None
+            else
+              if next < 63#u64
+              then
+                let i ← next + 1#u64
+                let i1 ← next + 2#u64
+                ok (core.option.Option.Some (next, i, i1, true))
+              else ok core.option.Option.None
+          else
+            if next < 63#u64
+            then
+              let i ← next + 1#u64
+              let i1 ← next + 2#u64
+              ok (core.option.Option.Some (next, i, i1, true))
+            else ok core.option.Option.None
+
+/-- [rupti_core::graph::{impl core::default::Default for rupti_core::graph::StampRing}::default]:
+    Source: 'core/src/graph.rs', lines 312:15-312:22
+    Visibility: public -/
+def graph.StampRing.Insts.CoreDefaultDefault.default
+  : RustM graph.StampRing := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  ok { head := i, pending := i, submitted := i, drained := i, lost := i }
+
+/-- Trait implementation: [rupti_core::graph::{impl core::default::Default for rupti_core::graph::StampRing}]
+    Source: 'core/src/graph.rs', lines 312:15-312:22 -/
+@[reducible]
+def graph.StampRing.Insts.CoreDefaultDefault : core.default.Default
+  graph.StampRing := {
+  default := graph.StampRing.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::StampRing}::clone]:
+    Source: 'core/src/graph.rs', lines 312:23-312:28
+    Visibility: public -/
+def graph.StampRing.Insts.CoreCloneClone.clone
+  (self : graph.StampRing) : RustM graph.StampRing := do
+  ok self
+
+/-- Trait implementation: [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::StampRing}]
+    Source: 'core/src/graph.rs', lines 312:23-312:28 -/
+@[reducible]
+impl_def graph.StampRing.Insts.CoreCloneClone : core.clone.Clone
+  graph.StampRing := {
+  clone := graph.StampRing.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    graph.StampRing.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::graph::{impl core::marker::Copy for rupti_core::graph::StampRing}]
+    Source: 'core/src/graph.rs', lines 312:29-312:33 -/
+@[reducible]
+def graph.StampRing.Insts.CoreMarkerCopy : core.marker.Copy graph.StampRing
+  := {
+  cloneCloneInst := graph.StampRing.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::graph::transition]:
+    Source: 'core/src/graph.rs', lines 316:0-336:1
+    Visibility: public -/
+def graph.transition
+  (q : graph.StampRing) (submit : Bool) : RustM graph.StampRing := do
+  if submit
+  then
+    if q.submitted = core.num.U64.MAX
+    then ok q
+    else
+      let i ← q.submitted + 1#u64
+      if q.pending < 64#u64
+      then
+        let i1 ← q.pending + 1#u64
+        ok { q with pending := i1, submitted := i }
+      else
+        let i1 ← core.num.U64.saturating_add q.lost 1#u64
+        if q.head < 63#u64
+        then
+          let i2 ← q.head + 1#u64
+          ok { q with head := i2, submitted := i, lost := i1 }
+        else ok { q with head := 0#u64, submitted := i, lost := i1 }
+  else
+    if q.pending = 0#u64
+    then ok q
+    else
+      let i ← q.pending - 1#u64
+      let i1 ← core.num.U64.saturating_add q.drained 1#u64
+      if q.head < 63#u64
+      then
+        let i2 ← q.head + 1#u64
+        ok { q with head := i2, pending := i, drained := i1 }
+      else ok { q with head := 0#u64, pending := i, drained := i1 }
+
+/-- [rupti_core::graph::host_stamp]:
+    Source: 'core/src/graph.rs', lines 338:0-344:1
+    Visibility: public -/
+def graph.host_stamp (raw : Std.U64) (offset : Std.I64) : RustM Std.U64 := do
+  if offset < 0#i64
+  then
+    let i ← core.num.I64.unsigned_abs offset
+    core.num.U64.saturating_sub raw i
+  else
+    let i ← lift (IScalar.hcast .U64 offset)
+    core.num.U64.saturating_add raw i
+
+/-- [rupti_core::graph::decode_slot]:
+    Source: 'core/src/graph.rs', lines 346:0-353:1
+    Visibility: public -/
+def graph.decode_slot
+  (raw : Array Std.U64 64#usize) (start : Std.Usize) («end» : Std.Usize)
+  (offset : Std.I64) :
+  RustM (core.option.Option (Std.U64 × Std.U64))
+  := do
+  if start >= «end»
+  then ok core.option.Option.None
+  else
+    if «end» >= 64#usize
+    then ok core.option.Option.None
+    else
+      let i ← Array.index_usize raw start
+      let a ← graph.host_stamp i offset
+      let i1 ← Array.index_usize raw «end»
+      let b ← graph.host_stamp i1 offset
+      if b < a
+      then ok (core.option.Option.Some (a, a))
+      else ok (core.option.Option.Some (a, b))
+
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
     Visibility: public -/
@@ -3373,7 +3534,7 @@ def pma.global_write
       then
         if 0#u32 <= i
         then
-          if i <= 5#u32
+          if i <= 9#u32
           then
             let i1 ← i * 4#u32
             let i2 ← 2822440#u32 + i1
@@ -3383,16 +3544,16 @@ def pma.global_write
             else ok (core.option.Option.Some (i2, 2147483648#u32))
           else
             match i with
-            | 6#uscalar =>
+            | 10#uscalar =>
               ok (core.option.Option.Some (2820644#u32, 67108865#u32))
-            | 7#uscalar =>
+            | 11#uscalar =>
               ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
             | _ => ok core.option.Option.None
         else
           match i with
-          | 6#uscalar =>
+          | 10#uscalar =>
             ok (core.option.Option.Some (2820644#u32, 67108865#u32))
-          | 7#uscalar =>
+          | 11#uscalar =>
             ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
           | _ => ok core.option.Option.None
       else

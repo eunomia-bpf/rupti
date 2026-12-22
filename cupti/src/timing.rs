@@ -260,3 +260,81 @@ unsafe extern "C" fn gpu_flush(release: bool) {
         }
     }
 }
+
+use rupti_core::graph::{self, StampRing};
+
+// This adapter runs only under the graph registry lock. Only fresh starts
+// need an incoming mask. The original node handles remain in enumeration order.
+fn plan_stamps(g: &mut super::graph::Graph, source: u64, budget: usize) -> Option<usize> {
+    let topology = g.inspect(source)?;
+    let n = topology.n;
+    if n > budget || topology.kinds.get(..n)?.iter().any(|&kind| kind != 0) {
+        return None;
+    }
+    let incoming = g.incoming.get(..n)?;
+    let mut ends = [0u64; 32];
+    let mut next = 1;
+    let mut done = 0;
+    for slot in g.slots.get_mut(..n)? {
+        let (i, mask) = graph::advance(incoming, done)?;
+        done = mask;
+        let deps = *incoming.get(i)?;
+        let parent = deps.trailing_zeros() as usize;
+        let (start, end, total, gate) = graph::shadow(
+            deps.count_ones() as usize,
+            topology.outgoing.get(parent).copied().unwrap_or(0),
+            ends.get(parent).copied().unwrap_or(0),
+            next,
+        )?;
+        let node = *g.nodes.get(i)?;
+        let mut function = 0;
+        if (g.params)(node, &mut function) != 0 {
+            return None;
+        }
+        *slot = graph::Slot {
+            node,
+            function,
+            start,
+            end,
+        };
+        *ends.get_mut(i)? = end;
+        *g.plan.get_mut((end as usize).checked_sub(1)?)? = if gate { u64::from(deps) } else { 0 };
+        next = total;
+    }
+    Some(next as usize)
+}
+
+#[no_mangle]
+unsafe extern "C" fn stamp_plan(g: &mut super::graph::Graph, source: u64, budget: usize) -> usize {
+    plan_stamps(g, source, budget).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
+    *q = graph::transition(*q, submit);
+}
+
+#[no_mangle]
+extern "C" fn stamp_decode(
+    raw: &[u64; 64],
+    slot: &graph::Slot,
+    offset: i64,
+    anchor: u64,
+    rate: f64,
+    work: &Work,
+) {
+    if let Some((start, end)) =
+        graph::decode_slot(raw, slot.start as usize, slot.end as usize, offset)
+    {
+        // Custom timestamp callbacks may count CPU cycles. Scale only the
+        // probe-relative displacement, preserving the full anchor precision.
+        let ticks = |v: u64| {
+            if rate == 1.0 {
+                v
+            } else {
+                anchor.saturating_add((v.saturating_sub(anchor) as f64 * rate) as u64)
+            }
+        };
+        emit_work(work, ticks(start), ticks(end), 0);
+    }
+}

@@ -59,6 +59,11 @@ mod rm {
                 frame.status = 0;
                 return 0;
             }
+            if status > 0xff {
+                b.ops[(status >> 8) as usize - 1].status = status as u8;
+                frame.status = 0;
+                return 0;
+            }
             b.passed = 1;
         }
         frame.status = status;
@@ -152,7 +157,7 @@ mod profiler {
             assert_eq!(
                 crate::rm::PHASES.take(),
                 [
-                    (mode, 8, 0x2b1128, 0),
+                    (mode, 12, 0x2b1128, 0),
                     (mode, 4, 0x200300, 0),
                     (mode, 1, 0x424304, 0),
                     (mode, 18, 0x200928, 0),
@@ -164,8 +169,25 @@ mod profiler {
         assert_eq!(program(&mut b), -5);
         assert_eq!(
             (b.count, b.ops[0].status, b.ops[1].status, b.ops[2].status),
-            (8, 0, 4, 0x20)
+            (12, 0, 4, 0x20)
         );
+        for (phase, error, expected) in [
+            (0, 0x504, 0),
+            (0, 0xa04, 0),
+            (0, 0x404, -5),
+            (0, 0x51b, -5),
+            (1, 0x104, 0),
+            (1, 0x11b, -5),
+            (3, 0x104, -5),
+            (4, 0x104, -5),
+        ] {
+            crate::rm::SCRIPT.with_borrow_mut(|s| {
+                s.clear();
+                s.push_back((0xb0cc010e, 0));
+                s.extend((0..5).map(|i| (0xb0cc010a, if i == phase { error } else { 0 })));
+            });
+            assert_eq!(program(&mut b), expected);
+        }
         b.mode = 2;
         assert_eq!(program(&mut b), -22);
         assert_eq!(unsafe { rupti_pm_exec(&rm, &profile, &mut b) }, -22);

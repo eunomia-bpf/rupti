@@ -153,3 +153,31 @@ fn published_release_fields() {
     assert!(graph::ready(&[2, 1], 0).is_none());
     assert!(graph::bridge(1, 0, 2, true, true).is_none());
 }
+
+#[test]
+fn shadow_boundaries_and_overwrite() {
+    // In a diamond both arms and the join require separate starts.
+    assert_eq!(graph::shadow(0, 0, 0, 1), Some((0, 1, 2, false)));
+    assert_eq!(graph::shadow(1, 2, 1, 2), Some((2, 3, 4, true)));
+    assert_eq!(graph::shadow(1, 2, 1, 4), Some((4, 5, 6, true)));
+    assert_eq!(graph::shadow(2, 1, 3, 6), Some((6, 7, 8, true)));
+    assert_eq!(graph::shadow(1, 1, 7, 8), Some((7, 8, 9, false)));
+    assert_eq!(graph::shadow(2, 1, 62, 63), None);
+    let mut ring = graph::StampRing::default();
+    for _ in 0..65 {
+        ring = graph::transition(ring, true);
+    }
+    assert_eq!((ring.head, ring.pending, ring.lost), (1, 64, 1));
+    for _ in 0..64 {
+        ring = graph::transition(ring, false);
+    }
+    assert_eq!((ring.head, ring.pending, ring.drained), (1, 0, 64));
+    let mut stamps = [0; 64];
+    stamps[0] = u64::MAX;
+    assert_eq!(
+        graph::decode_slot(&stamps, 0, 1, 1),
+        Some((u64::MAX, u64::MAX))
+    );
+    assert_eq!(graph::decode_slot(&stamps, 1, 2, i64::MIN), Some((0, 0)));
+    assert_eq!(graph::decode_slot(&stamps, 0, 64, 0), None);
+}

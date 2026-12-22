@@ -1096,6 +1096,7 @@ int cuptiFinalize(void) {
     user = NULL;
     handle = 0;
     poll_graphs(true);
+    retire_modules();
     gpu_flush(true);
     flush_buffers();
     request = NULL;

@@ -72,14 +72,16 @@
 323 cuCtxPushCurrent_v2 | void *context
 15 cuCtxPopCurrent | void **out
 324 cuCtxPopCurrent_v2 | void **out
-11 cuCtxDestroy | void *context
-322 cuCtxDestroy_v2 | void *context
+11 cuCtxDestroy | void *context ||| !if (!rc) context_gone(context, -1);
+322 cuCtxDestroy_v2 | void *context ||| !if (!rc) context_gone(context, -1);
+389 cuDevicePrimaryCtxReset | int dev ||| !if (!rc) context_gone(NULL, dev);
+545 cuDevicePrimaryCtxReset_v2 | int dev ||| !if (!rc) context_gone(NULL, dev);
 10 cuCtxCreate | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
 235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
 645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
 757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
 16 cudaSetDevice | int dev
-164 cudaDeviceReset | void
+164 cudaDeviceReset | void ||| !if (!rc) context_gone(call.context, device);
 243 cuMemAlloc_v2 | uint64_t *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
 371 cuMemAllocManaged | uint64_t *out, size_t bytes, uint32_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 5, true);
 294 cuMemAllocHost_v2 | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 2, true);

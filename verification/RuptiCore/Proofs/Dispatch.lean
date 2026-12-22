@@ -99,12 +99,12 @@ def registers (r : core.option.Option (U32 × U32)) : Option (Nat × Nat) :=
 set_option maxHeartbeats 3000000 in
 theorem global (b : Bool) (i n : U32) :
     pma.global_write b i n ⦃ r =>
-      (r ≠ .None ↔ 0 < n.val ∧ n.val ≤ 63 ∧ (if b then i.val < 8 else i.val ≤ n.val*2)) ∧
+      (r ≠ .None ↔ 0 < n.val ∧ n.val ≤ 63 ∧ (if b then i.val < 12 else i.val ≤ n.val*2)) ∧
       registers r = if n.val = 0 ∨ n.val > 63 then none else
         if b then
-          if i.val ≤ 5 then some (0x2b1128 + i.val*4, if i.val &&& 1 = 0 then 480 else 0x80000000)
-          else if i.val = 6 then some (0x2b0a24, 0x04000001)
-          else if i.val = 7 then some (0x2b0a10, 0x80000002) else none
+          if i.val ≤ 9 then some (0x2b1128 + i.val*4, if i.val &&& 1 = 0 then 480 else 0x80000000)
+          else if i.val = 10 then some (0x2b0a24, 0x04000001)
+          else if i.val = 11 then some (0x2b0a10, 0x80000002) else none
         else if i.val < n.val*2 then some (0x24a65c + i.val*4, 0xffffffff)
         else if i.val = n.val*2 then some (0x24a620, 0x2000007) else none ⦄ := by
   unfold pma.global_write
@@ -120,8 +120,8 @@ theorem global (b : Bool) (i n : U32) :
     rw [ite_eq_left hi]
     split
     · step* <;> simp_all [global_simps,registers] <;> scalar_tac
-    split <;> simp_all [global_simps, registers, show (6#32#uscalar : U32).val = 6 by rfl,
-      show (7#32#uscalar : U32).val = 7 by rfl] <;> scalar_tac
+    split <;> simp_all [global_simps, registers, show (10#32#uscalar : U32).val = 10 by rfl,
+      show (11#32#uscalar : U32).val = 11 by rfl] <;> scalar_tac
 
 theorem sm (b : Bool) (g t s i : U32) :
     pma.sm_write b g t s i ⦃ r =>

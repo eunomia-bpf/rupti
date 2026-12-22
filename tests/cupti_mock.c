@@ -190,13 +190,76 @@ int cuFuncGetName(const char **out, Handle f) {
   *out = "driver_kernel";
   return 0;
 }
+static Q *mapped;
+static U stamps;
+static Q *unpublished;
+int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
+  if (!getenv("MOCK_STAMPS")) return 1;
+  assert(!mapped && flags == 2 && bytes == 8 * (1 + 64 * 65));
+  *out = mapped = calloc(1, bytes);
+  return !mapped;
+}
+int cuMemHostGetDevicePointer_v2(Q *out, Handle host, U flags) {
+  assert(host == mapped && !flags);
+  *out = (uintptr_t)mapped;
+  return 0;
+}
+int cuMemFreeHost(Handle host) {
+  assert(host == mapped);
+  free(host);
+  mapped = NULL;
+  return 0;
+}
+int cuModuleLoadData(Handle *out, const char *ptx) {
+  assert(strstr(ptx, "%globaltimer") && strstr(ptx, "membar.sys"));
+  *out = (Handle)777;
+  return 0;
+}
+int cuModuleUnload(Handle m) {
+  assert(m == (Handle)777 && !mapped);
+  return 0;
+}
+int cuStreamSynchronize(Handle stream) { return stream != NULL; }
+int cuGraphAddKernelNode(Handle *out, Handle g, Handle *deps, size_t n, void *params) {
+  struct { Handle f; Dim grid, block; U shared; Handle *args, *extra; } k;
+  memcpy(&k, params, sizeof k);
+  U i = *(U *)k.args[1];
+  assert(g == (Handle)108 && *(Q *)k.args[0] == (uintptr_t)mapped && i == stamps);
+  assert(k.grid.x == 1 && k.block.x == 1 && n == (i ? 2 : 0));
+  if (i) {
+    assert((uintptr_t)deps[0] == 2099 + i && (uintptr_t)deps[1] == 5999 + i);
+    assert(k.f == (i == 8 ? (Handle)780 : (Handle)779));
+  }
+  if (i == 4 && getenv("MOCK_STAMP_FAILURE")) {
+    stamps = 0;
+    return 1;
+  }
+  *out = (Handle)(uintptr_t)(6000 + stamps++);
+  return 0;
+}
+void publish_stamp(void) {
+  assert(unpublished);
+  *unpublished = *mapped;
+  unpublished = NULL;
+}
 int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
+  if (m == (Handle)777) {
+    *out = !strcmp(n,"rupti_ts_probe") ? (Handle)777 :
+           !strcmp(n,"rupti_ts_begin") ? (Handle)778 :
+           !strcmp(n,"rupti_ts_mark") ? (Handle)779 : (Handle)780;
+    return 0;
+  }
   assert(!m && !strcmp(n, "driver_kernel"));
   *out = (Handle)77;
   return 0;
 }
 int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
                    Handle *args, Handle *extra) {
+  if (f == (Handle)777) {
+    assert(*(Q *)args[0] == (uintptr_t)mapped && !s);
+    *mapped = 10000;
+    return 0;
+  }
   assert(f == (Handle)77 && x == 7 && y == 2 && z == 3 && a == 32 && b == 4 &&
          c == 1 && bytes == 16 && s == STREAM && !args && !extra);
   return 0;
@@ -320,6 +383,10 @@ int cuGraphAddDependencies(Handle g, const Handle *a, const Handle *b,
     return 0;
   }
   if (g == (Handle)8 || g == (Handle)108) {
+    if (stamps) {
+      assert(stamps == 1 && n == 1 && *a == (Handle)6000 && *b == (Handle)2100);
+      return 0;
+    }
     assert(n == 1 && (uintptr_t)*a == 5000 + bridges);
     assert((uintptr_t)*b == 2000u + 100u * cloned + bridges);
     bridges++;
@@ -353,7 +420,10 @@ int cuGraphDestroyNode(Handle n) {
 int cuGraphInstantiate(Handle *out, Handle g, Handle *err, char *log,
                        size_t n) {
   if (g == (Handle)8 || g == (Handle)108) {
-    assert(boundaries == 9 && bridges == 8);
+    if (stamps)
+      assert(stamps == 9 && !boundaries && !bridges);
+    else
+      assert(boundaries == 9 && bridges == 8);
     *out = (Handle)1008;
     return 0;
   }
@@ -377,6 +447,15 @@ void mock_replay(void) {
 }
 int cuGraphLaunch(Handle exec, Handle stream) {
   if (exec == (Handle)1008) {
+    if (stamps) {
+      Q *row = mapped + 1 + (*mapped % 64) * 65;
+      for (U i = 0; i < 9; ++i) row[i] = 10000 + 100 * *mapped + i;
+      ++*mapped;
+      if (*mapped == 1) unpublished = row + 64;
+      else row[64] = *mapped;
+      assert(!live && !queries && !intervals);
+      return 0;
+    }
     for (U i = 0; i < 9; ++i) *(U *)chain[i] = ++clock_tick;
     return 0;
   }

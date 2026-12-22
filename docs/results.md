@@ -79,12 +79,23 @@ a mapped PMA buffer. Real-device validation of these paths is pending.
 * `target/openrm_probe --cuda-pc-stream` creates its own CUDA workload,
   observes successful RM allocations in the probe and borrows the live
   compute channel group. It requests PC sampling with context switching
-  disabled. An empty result fails the probe.
+  disabled. A separate OpenRM compute queue pulses PM_TRIGGER before and
+  during the workload. If the queue fails, the probe reports the failing
+  stage and status, then continues CUDA work and PMA collection. An empty
+  result fails the probe.
 * `target/openrm_probe 3 --pm-trigger --counters SM TENSOR L2 HBM` submits
   the compute PM trigger between two reads of configured counters.
-  Run from the repository root with the optional tinygrad queue provider
-  at revision 22a9e7928542a7ce44d88c99a234c3930c297224 on the Python path.
-  The queue must refer to the sampled OpenRM GPU.
+  The probe selects GPFIFO, compute and usermode classes from the sampled
+  device and waits for a GPU semaphore after submitting the method. This
+  explicit mode reports queue setup or submission failure to the caller.
+* `target/openrm_probe --pm-counters START_REG START_VALUE RELEASE_REG RELEASE_VALUE SM TENSOR L2 HBM ELAPSED`
+  uses SMPC and the CUDA workload. Supply the PMM STARTEXPERIMENT and
+  RELEASE register/value pairs and five configured global counter offsets
+  from the device profile, in decimal or hex. Use aligned byte offsets.
+  The probe attaches the collector, starts and stops CUPTI PM sampling,
+  decodes one sample and prints the five raw deltas. Put `librupti.so` and
+  `librupti_cupti.so` beside the probe or on the loader path. Selector
+  programming and command encodings depend on the target hardware.
 * `target/openrm_probe 3 --pc-stream` allocates a GR channel group
   (`0xa06c`, engine 1) under the device. It supplies the client and group
   to `0xb2cc`, requests context switching and reserves PC sampling.
@@ -93,8 +104,9 @@ a mapped PMA buffer. Real-device validation of these paths is pending.
   yield zero samples. Check the reservation result and decoded count.
 * `target/openrm_probe 3 --pma-stream` uses device-wide SMPC and register
   mode 1. The standalone build prints each submitted operation's status,
-  including zeros, index, kind and byte offset. A nonzero status stops
-  programming after that batch even when the ioctl succeeds.
+  including zeros, index, kind and byte offset. Blackwell permits status
+  0x04 only on PMM router clears and CBLOCKs 2 through 4. The two required
+  CBLOCKs, all SM writes and the final GR enable remain strict.
 
 Global writes, TPC reset, GR + 0x304, SM configuration and GR + 0x3dc
 use separate batches, split further at 124 operations. The last write
@@ -180,8 +192,8 @@ A four-layer BF16 MLP launched eight kernels per replay over 50 replays.
 | `rupti` per node | 0.0715 | +88.7% | — | 1,009 (+4.8) | 400/400 named CUTLASS/ATen kernels | 2.85 |
 
 Whole-replay bracketing gave 2.6× lower latency overhead and 8.8× less
-added RSS than NVIDIA CUPTI. Set `RUPTI_GRAPH_NODE_BUDGET=32` to splice
-events into the graph for individual names and durations. The extra
+added RSS than NVIDIA CUPTI. Use `RUPTI_GRAPH_NODE_BUDGET=32` with
+`RUPTI_GRAPH_TIMING=events` to select the event backend measured here. The extra
 event boundaries increased median replay time to 0.0715 ms.
 
 ### 3. Large CUDA Graph forward

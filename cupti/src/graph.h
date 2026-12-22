@@ -5,8 +5,10 @@ typedef struct {
     void **args, **extra;
 } KernelParams;
 
+typedef struct Stamps Stamps;
 typedef struct {
     void *exec;
+    Stamps *ts;
     size_t sources, kernels;
     const char *label;
     rupti_graph graph;
@@ -110,6 +112,7 @@ static int remove_node(uint64_t node) {
 }
 
 #include "banks.h"
+#include "ptx_graph.h"
 
 static void drain(Graph *slot, size_t index) {
     rupti_graph *state = bank(slot, index);
@@ -137,6 +140,16 @@ static void poll_graphs(bool release) {
         return;
     }
     for (Graph *slot = graphs; slot < graphs + graph_limit; slot++) {
+        if (slot->ts) {
+            drain_stamps(slot);
+            if (release) {
+                StampRing *q = &slot->ts->ring;
+                count_drops(q->pending);
+                while (q->pending)
+                    stamp_shift(q, false);
+            }
+            continue;
+        }
         for (size_t i = 0; i < slot->banks; ++i) {
             rupti_graph *state = bank(slot, i);
             if (state->pending) {
@@ -252,12 +265,16 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     building = slot;
     slot->banks = 1;
     slot->instantiate = real;
-    if (graph_budget && graph_banks > 1)
-        prepare_clone(slot, graph_handle);
-    int rc = graph_budget && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
+    int rc = 0;
+    if (!try_stamps(slot, graph_handle, out, error, log, n)) {
+        if (graph_budget && graph_banks > 1)
+            prepare_clone(slot, graph_handle, true);
+        void *source = slot->clone ? slot->clone : graph_handle;
+        rc = graph_budget && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
                  ? rupti_graph_instantiate(&slot->graph, graph_budget, via_source, out,
-                                           slot->clone ? slot->clone : graph_handle, error, log, n)
+                                           source, error, log, n)
                  : real(out, graph_handle, error, log, n);
+    }
     if (slot->clone && !slot->graph.exec) {
         slot->free_clone(slot->clone);
         slot->clone = NULL;
@@ -268,7 +285,7 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     if (!rc && out && *out) {
         int saved = errno;
         slot->exec = *out;
-        if (!slot->graph.exec) {
+        if (!slot->ts && !slot->graph.exec) {
             describe(slot, graph_handle);
         }
         if (!atomic_exchange(&live_graphs, true)) {
@@ -316,6 +333,11 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
         }
     }
     int saved = errno;
+    if (slot && slot->ts) {
+        int rc = launch_stamps(slot, call, real, stream);
+        graph_busy = false;
+        return rc;
+    }
     uint32_t mode = route((uint64_t)exec, slot ? slot->graph.owner : 0, pid,
                           slot ? slot->graph.exec : 0, call->work.kind != 0, capturing(queue));
     if (mode == 1 && !slot->invalid && rotate_bank(slot)) {
@@ -363,7 +385,15 @@ static int destroy_exec(int (*real)(void *), void *exec) {
     for (Graph *slot = graphs; slot < graphs + graph_limit; slot++) {
         if (exec && slot->exec == exec) {
             int rc, saved = errno;
-            if (slot->graph.exec) {
+            if (slot->ts) {
+                drain_stamps(slot);
+                errno = saved;
+                rc = real(exec);
+                saved = errno;
+                if (!rc)
+                    release_stamps(slot, false);
+                errno = saved;
+            } else if (slot->graph.exec) {
                 for (size_t i = 1; i < slot->banks; ++i) {
                     rupti_graph *state = bank(slot, i);
                     if (state->pending) {

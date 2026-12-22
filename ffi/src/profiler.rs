@@ -480,6 +480,9 @@ pub unsafe extern "C" fn rupti_pc_program(
     let bw = bw == 1;
     let gr = if bw { 0x424000 } else { 0x419800 };
     b.count = 0;
+    // Router offsets can overlap SM registers. Only the reset phase may
+    // ignore absent routers. CBLOCKs 0 and 1 are mandatory on all variants.
+    let mut resetting = false;
     macro_rules! flush {
         () => {
             if b.count != 0 {
@@ -490,7 +493,13 @@ pub unsafe extern "C" fn rupti_pc_program(
                 if rc != 0 {
                     return rc;
                 }
-                if b.count != count || b.ops.iter().take(count as usize).any(|op| op.status != 0) {
+                if b.count != count
+                    || b.ops.iter().take(count as usize).any(|op| {
+                        let optional =
+                            resetting || (bw && (0x2b1138..=0x2b114c).contains(&op.offset));
+                        op.status != 0 && !(optional && op.status == 4)
+                    })
+                {
                     return -5;
                 }
                 #[cfg(rupti_probe)]
@@ -535,6 +544,7 @@ pub unsafe extern "C" fn rupti_pc_program(
     }
     flush!();
     if bw {
+        resetting = true;
         for (g, &count) in tpcs.iter().enumerate() {
             for t in 0..count as u32 {
                 for reg in [0x100, 0x108, 0x110, 0x120] {
@@ -543,6 +553,7 @@ pub unsafe extern "C" fn rupti_pc_program(
             }
         }
         flush!();
+        resetting = false;
     }
     emit!(gr + 0x304, 0x80808a);
     flush!();

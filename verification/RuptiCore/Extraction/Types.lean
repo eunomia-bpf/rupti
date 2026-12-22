@@ -196,6 +196,16 @@ structure ring.Record where
   c : Std.U64
   d : Std.U64
 
+/-- [rupti_core::graph::StampRing]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 312:0-313:84
+    Visibility: public -/
+structure graph.StampRing where
+  head : Std.U64
+  pending : Std.U64
+  submitted : Std.U64
+  drained : Std.U64
+  lost : Std.U64
+
 /-- [rupti_core::pc::Header]
     Source: 'core/src/pc.rs', lines 3:0-7:1
     Visibility: public -/
