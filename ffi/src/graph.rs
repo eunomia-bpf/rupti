@@ -16,7 +16,7 @@ pub struct Graph {
     cb: Callbacks,
     nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
     kind: extern "C" fn(u64, *mut i32) -> i32,
-    params: extern "C" fn(u64, *mut u64) -> i32,
+    pub(crate) params: extern "C" fn(u64, *mut u64) -> i32,
     edges: extern "C" fn(u64, *mut u64, *mut u64, *mut usize) -> i32,
     event: extern "C" fn(*mut u64, u64, *const u64, usize, u64) -> i32,
     depend: extern "C" fn(u64, *const u64, *const u64, usize) -> i32,
@@ -29,12 +29,12 @@ pub struct Graph {
     ptimer: u64,
     pending_time: u64,
     reference: u64,
-    slots: graph::Registry,
-    nodes: [u64; 32],
+    pub(crate) slots: graph::Registry,
+    pub(crate) nodes: [u64; 32],
     from: [u64; 128],
     to: [u64; 128],
-    plan: graph::Plan,
-    incoming: [u32; 32],
+    pub(crate) plan: graph::Plan,
+    pub(crate) incoming: [u32; 32],
 }
 macro_rules! state {
     ($s:ident $(, $f:ident)?) => {
@@ -45,8 +45,14 @@ macro_rules! state {
         let $s = &mut *$s;
     };
 }
+pub(crate) struct Topology {
+    pub n: usize,
+    pub m: usize,
+    pub outgoing: [usize; 32],
+    pub kinds: [i32; 32],
+}
 impl Graph {
-    fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
+    pub(crate) fn inspect(&mut self, g: u64) -> Option<Topology> {
         let (mut n, mut m) = (0, 0);
         let edges = self.edges;
         if (self.nodes_fn)(g, core::ptr::null_mut(), &mut n) != 0
@@ -67,12 +73,33 @@ impl Graph {
                 return None;
             }
         }
+        let mut outgoing = [0usize; 32];
+        for mask in self.incoming.get(..n)? {
+            for (index, degree) in outgoing.iter_mut().enumerate() {
+                *degree += usize::from(mask & (1 << index) != 0);
+            }
+        }
         let mut kinds = [0; 32];
         for (&node, kind) in self.nodes.get(..n)?.iter().zip(&mut kinds) {
             if (self.kind)(node, kind) != 0 {
                 return None;
             }
         }
+        Some(Topology {
+            n,
+            m,
+            outgoing,
+            kinds,
+        })
+    }
+    fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
+        let Topology {
+            n,
+            m,
+            outgoing,
+            kinds,
+        } = self.inspect(g)?;
+        let mut ends = [0; 32];
         let (mut done, mut used) = (0, 0);
         for rank in 0..n {
             let (i, next, count, pair) =
@@ -83,40 +110,68 @@ impl Graph {
             let Some((a, _, z)) = pair else {
                 continue;
             };
+            let incoming = *self.incoming.get(i)?;
+            let parent = incoming.trailing_zeros() as usize;
+            let shared = graph::boundary(
+                incoming.count_ones() as usize,
+                outgoing.get(parent).copied().unwrap_or(0),
+                ends.get(parent).copied().unwrap_or(0),
+            );
             let s = self.slots.get_mut(rank)?;
-            let (mut function, mut a_ev, mut z_ev) = (0, 0, 0);
-            if (self.params)(node, &mut function) != 0 || (self.cb.create)(&mut a_ev) != 0 {
+            let (mut function, mut start, mut end) = (0, shared, 0);
+            if (self.params)(node, &mut function) != 0
+                || (start == 0 && (self.cb.create)(&mut start) != 0)
+            {
                 return None;
             }
-            if (self.cb.create)(&mut z_ev) != 0 || !graph::register(s, node, function, a_ev, z_ev) {
-                s.start = a_ev;
-                if a_ev != z_ev {
-                    s.end = z_ev;
+            if (self.cb.create)(&mut end) != 0 || !graph::register(s, node, function, start, end) {
+                s.start = start;
+                if start != end {
+                    s.end = end;
                 }
                 return None;
             }
-            let start = self.plan.get_mut(a)?;
-            if (self.event)(start, g, core::ptr::null(), 0, s.start) != 0
-                || (self.depend)(g, start, &node, 1) != 0
-                || (self.event)(self.plan.get_mut(z)?, g, &node, 1, s.end) != 0
-            {
+            *ends.get_mut(i)? = end;
+            if shared == 0 {
+                let marker = self.plan.get_mut(a)?;
+                if (self.event)(marker, g, core::ptr::null(), 0, start) != 0
+                    || (self.depend)(g, marker, &node, 1) != 0
+                {
+                    return None;
+                }
+            }
+            if (self.event)(self.plan.get_mut(z)?, g, &node, 1, end) != 0 {
                 return None;
             }
         }
         for (&a, &b) in self.from.get(..m)?.iter().zip(&self.to) {
             let (x, y, link) = graph::splice_edge(&self.plan, &self.slots, n, a, b)?;
-            if link && (self.depend)(g, self.plan.get(x)?, self.plan.get(y)?, 1) != 0 {
+            // A borrowed start has no marker. Link the producer directly to the kernel.
+            let target = if *self.plan.get(y)? == 0 {
+                b
+            } else {
+                *self.plan.get(y)?
+            };
+            if link && (self.depend)(g, self.plan.get(x)?, &target, 1) != 0 {
                 return None;
             }
         }
-        if used == 0
-            || (self.epoch == 0 && (self.cb.create)(&mut self.reference) != 0)
-            || (self.cb.create)(&mut self.completion) != 0
-        {
-            None
-        } else {
-            Some(())
+        let sinks = outgoing.get(..n)?.iter().filter(|&&d| d == 0).count();
+        let terminal = graph::terminal(sinks, self.slots.get(n.checked_sub(1)?)?.end);
+        if used == 0 || (terminal == 0 && (self.cb.create)(&mut self.completion) != 0) {
+            return None;
         }
+        Some(())
+    }
+    fn completion_event(&self) -> u64 {
+        if self.completion != 0 {
+            return self.completion;
+        }
+        self.slots
+            .iter()
+            .rev()
+            .find(|s| s.end != 0)
+            .map_or(0, |s| s.end)
     }
     fn restore(&mut self) -> bool {
         let mut ok = true;
@@ -141,6 +196,17 @@ pub unsafe extern "C" fn rupti_graph_release(s: *mut Graph) -> i32 {
         return -1;
     }
     let mut rc = 0;
+    // Clear all aliases before the first destruction, including failed splices.
+    // A retry can then see only the handles that failed to be destroyed.
+    for i in (0..s.slots.len()).rev() {
+        let (parents, tail) = s.slots.split_at_mut(i);
+        let Some(slot) = tail.first_mut() else {
+            continue;
+        };
+        for parent in parents {
+            slot.start = graph::owned_start(slot.start, parent.end);
+        }
+    }
     for slot in &mut s.slots {
         let (a, b) = graph::take(slot);
         if a != 0 && (s.cb.destroy)(a) != 0 {
@@ -207,7 +273,7 @@ pub unsafe extern "C" fn rupti_graph_poll(s: *mut Graph) -> i32 {
     if !s.owns(s.state.exec as H) || s.state.pending == 0 {
         return 0;
     }
-    let rc = s.state.complete((s.cb.query)(s.completion));
+    let rc = s.state.complete((s.cb.query)(s.completion_event()));
     if rc != 1 {
         return rc;
     }
@@ -219,16 +285,21 @@ pub unsafe extern "C" fn rupti_graph_poll(s: *mut Graph) -> i32 {
             None
         }
     };
+    let mut last = None;
     for x in &s.slots {
         if x.start == 0 {
             continue;
         }
-        let time = if s.epoch == 0 {
+        let previous = last.take().filter(|&(event, _)| event == x.start);
+        let time = if let Some((_, time)) = previous {
+            Some(time)
+        } else if s.epoch == 0 {
             elapsed(s.reference, x.start).and_then(|v| s.pending_time.checked_add(v))
         } else {
             elapsed(s.epoch, x.start).and_then(|v| s.ptimer.checked_add(v))
         };
         if let (Some(time), Some(a)) = (time, elapsed(x.start, x.end)) {
+            last = time.checked_add(a).map(|end| (x.end, end));
             rupti_observe(x.record(time, a, s.stream, s.id, s.epoch));
         } else {
             s.state.lost = s.state.lost.saturating_add(1);
@@ -249,10 +320,15 @@ pub unsafe extern "C" fn rupti_graph_launch(
     let mut armed = false;
     if tracked {
         let _e = SavedErrno::new();
-        rupti_graph_poll(s);
-        s.state.discard();
-        s.pending_time = (s.cb.now)();
-        armed = s.epoch != 0 || (s.cb.record)(s.reference, stream as u64) == 0;
+        if s.state.pending != 0 {
+            rupti_graph_poll(s);
+            s.state.discard();
+        }
+        armed = s.epoch != 0;
+        if !armed && (s.reference != 0 || (s.cb.create)(&mut s.reference) == 0) {
+            s.pending_time = (s.cb.now)();
+            armed = (s.cb.record)(s.reference, stream as u64) == 0;
+        }
     }
     let rc = f(x, stream);
     let _e = SavedErrno::new();
@@ -260,7 +336,7 @@ pub unsafe extern "C" fn rupti_graph_launch(
         s.id = id;
         s.stream = stream as u64;
         s.state
-            .launch(armed && (s.cb.record)(s.completion, s.stream) == 0);
+            .launch(armed && (s.completion == 0 || (s.cb.record)(s.completion, s.stream) == 0));
     }
     rc
 }

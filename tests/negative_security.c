@@ -1,5 +1,6 @@
 #include "cupti_test.h"
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -86,6 +87,11 @@ static void basic(void) {
 
 static void rm_checks(void) {
   rupti_rm r = {3, 1, 2, 3};
+  rupti_counter_snapshot reading = {0};
+  rupti_counter_source source = {0};
+  REJECT(rupti_pm_attach(&source) == -EINVAL);
+  REJECT(rupti_pm_snapshot(0, NULL, &reading) == -EINVAL);
+  REJECT(rupti_pm_snapshot(0, now, &reading) == -ENODEV);
   rupti_sample sample = {0};
   rupti_correlation corr = {0};
   rupti_mapping map = {.size = 4096};
@@ -112,6 +118,11 @@ static void rm_checks(void) {
     REJECT(rupti_rm_unmap(&r, p) == -EINVAL);
     REJECT(rupti_pm_open(p, 0, 0, 0) == -EINVAL);
     REJECT(rupti_pm_permission(p, permit) == -EINVAL);
+    rupti_topology topology = {0};
+    if (p) REJECT(rupti_pm_attach(p) == -EINVAL);
+    REJECT(rupti_pm_snapshot(0, now, p) == -EINVAL);
+    REJECT(rupti_rm_topology(p, &topology) == -EINVAL);
+    REJECT(rupti_rm_topology(&r, p) == -EINVAL);
     REJECT(rupti_pm_start(p, &stream, 0) == -EINVAL);
     REJECT(rupti_pm_start(&r, p, 0) == -EINVAL);
     REJECT(rupti_pm_stop(p, 0, 0) == -EINVAL);
@@ -284,12 +295,12 @@ static void packets(void) {
   uint16_t counts[] = {1};
   wire[4] = 8;
   for (size_t n = 0; n < 32; ++n)
-    REJECT(blackwell_packet(wire, n, counts, 1, states, pc, &drop) ==
+    REJECT(sample_packet(1, wire, n, counts, 1, states, pc, &drop) ==
            -EMSGSIZE);
   wire[5] = 2;
-  REJECT(blackwell_packet(wire, 32, counts, 1, states, pc, &drop) == -ERANGE);
+  REJECT(sample_packet(1, wire, 32, counts, 1, states, pc, &drop) == -ERANGE);
   wire[5] = 32;
-  REJECT(blackwell_packet(wire, 32, counts, 1, states, pc, &drop) == -ERANGE);
+  REJECT(sample_packet(1, wire, 32, counts, 1, states, pc, &drop) == -ERANGE);
   wire[5] = 0;
   assert(!rupti_pc_packet(wire, states, 1, pc, &id, &drop) &&
          states[0].used == 8);
@@ -379,12 +390,12 @@ static void *destroy_pending(void *exec) {
 }
 
 // Hold the driver in destruction with the completion event still pending.
-// An overlapping flush and another graph must leave its four events intact.
+// An overlapping flush and another graph must leave its two graph events intact.
 static void pending_graph(void) {
   Handle exec, other;
   pthread_t worker;
   assert(!cuGraphInstantiate(&exec, (Handle)18, NULL, NULL, 0));
-  assert(exec == (Handle)88 && mock_live() == 4);
+  assert(exec == (Handle)88 && mock_live() == 2);
   mock_ready(0);
   assert(!cuGraphLaunch(exec, STREAM));
   assert(!cuptiActivityFlushAll(0));
@@ -392,15 +403,15 @@ static void pending_graph(void) {
   mock_destroy_hook(pause_destroy);
   assert(!pthread_create(&worker, NULL, destroy_pending, exec));
   pthread_barrier_wait(&start);
-  assert(!cuptiActivityFlushAll(0) && mock_live() == 4);
+  assert(!cuptiActivityFlushAll(0) && mock_live() == 3);
   assert(!cudaGraphInstantiate(&other, (Handle)150, 0));
   assert(!cudaGraphLaunch(other, STREAM));
   assert(!cudaGraphExecDestroy(other));
   U held = mock_live();
-  assert(held >= 4);
+  assert(held >= 3);
   pthread_barrier_wait(&start);
   assert(!pthread_join(worker, NULL));
-  assert(mock_live() == held - 4);
+  assert(mock_live() == held - 2);
   mock_destroy_hook(NULL);
   assert(!pthread_barrier_destroy(&start));
   mock_ready(1);
@@ -496,6 +507,43 @@ static void done(Handle ctx, U stream, uint8_t *p, size_t size, size_t used) {
   assert(used == (mode == 4 ? 40 : 0));
   ++returns;
 }
+static int (*const controls[])(void *) = {
+    cuptiDeviceGetChipName,
+    cuptiPmSamplingCounterDataGetSampleInfo,
+    cuptiPmSamplingCounterDataImageInitialize,
+    cuptiPmSamplingDecodeData,
+    cuptiPmSamplingDisable,
+    cuptiPmSamplingEnable,
+    cuptiPmSamplingGetCounterAvailability,
+    cuptiPmSamplingGetCounterDataInfo,
+    cuptiPmSamplingGetCounterDataSize,
+    cuptiPmSamplingSetConfig,
+    cuptiPmSamplingStart,
+    cuptiPmSamplingStop,
+    cuptiProfilerDeInitialize,
+    cuptiProfilerHostConfigAddMetrics,
+    cuptiProfilerHostDeinitialize,
+    cuptiProfilerHostEvaluateToGpuValues,
+    cuptiProfilerHostGetConfigImage,
+    cuptiProfilerHostGetConfigImageSize,
+    cuptiProfilerHostGetNumOfPasses,
+    cuptiProfilerHostInitialize,
+    cuptiProfilerInitialize
+};
+
+static bool child_isolated(void) {
+    Q stamp;
+    U id;
+    Q params[10] = {sizeof params};
+    for (size_t i = 0; i < sizeof controls / sizeof *controls; ++i)
+        if (!controls[i](params)) return false;
+    return cuptiGetStreamId(NULL, STREAM, &id) && cuptiGetStreamIdEx(NULL, NULL, 1, &id) &&
+        cuptiGetGraphId(FUNC, &id) && cuptiGetGraphExecId(FUNC, &id) &&
+        cuptiGetGraphNodeId(FUNC, &stamp) && cuptiGetDeviceId(NULL, &id) &&
+        cuptiGetTimestamp(&stamp) && cuptiActivityEnableContext(FUNC, 10) &&
+        cuptiActivityDisableContext(FUNC, 10);
+}
+
 static void suite(void) {
   Handle sub = NULL, cursor = NULL;
   REJECT(cuptiSubscribe(&sub, NULL, NULL) == 1);
@@ -504,6 +552,10 @@ static void suite(void) {
   REJECT(cuptiActivityRegisterCallbacks(request, NULL) == 1);
   EACH_BAD {
     void *p = bad[i];
+    for (size_t j = 0; j < sizeof controls / sizeof *controls; ++j)
+        REJECT(controls[j](p) == 1);
+    REJECT(cuptiGetTimestamp(p) == 1);
+    REJECT(cuptiGetGraphNodeId(FUNC, p) == 1);
     REJECT(cuptiSubscribe(p, callback, NULL) == 1);
     REJECT(cuptiActivityGetNumDroppedRecords(NULL, 0, p) == 1);
     REJECT(cuptiActivityGetNextRecord(p, 40, &cursor) == 1);
@@ -551,7 +603,7 @@ static void suite(void) {
   pid_t pid = fork();
   assert(pid >= 0);
   if (!pid)
-    _exit(LAUNCH() || calls != 5 || cuptiActivityFlushAll(1) != 12 ||
+    _exit(!child_isolated() || LAUNCH() || calls != 5 || cuptiActivityFlushAll(1) != 12 ||
           cuptiActivityPushExternalCorrelationId(1, 1) != 12 ||
           cuptiFinalize() != 12);
   int status;
@@ -559,6 +611,11 @@ static void suite(void) {
          !WEXITSTATUS(status));
   assert(!cuptiActivityFlushAll(1) && returns == 4 && storage[0] == 5);
   assert(!cuptiUnsubscribe(sub) && !cuptiFinalize());
+  for (uintptr_t i = 1; i <= 64; ++i)
+    assert(!cuptiActivityEnableContext((Handle)i, 49));
+  REJECT(cuptiActivityEnableContext((Handle)65, 49) == 12);
+  REJECT(cuptiActivityEnableContext(NULL, 49) == 1);
+  assert(!cuptiFinalize());
   stress();
   teardown();
 }

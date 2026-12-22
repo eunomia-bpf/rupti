@@ -22,7 +22,7 @@ fn main() {
     let obj = out.join("shim.o");
     let map = out.join("exports.map");
     let exports = format!(
-        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; local: *; }};\n\
+        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; nvtx*; local: *; }};\n\
          libcudart.so.{major} {{ global: cuda*; __cuda*; }};\n"
     );
     fs::write(&map, exports).unwrap();
@@ -59,8 +59,9 @@ fn generate(out: &std::path::Path) {
     let private = "rupti_ring_pop rupti_graph_release rupti_graph_poll rupti_graph_launch \
         rupti_graph_instantiate rupti_graph_destroy depth_after site_mask \
         select_work stack_reset stack_push stack_pop reserve next_record \
-        record_size gpu_begin gpu_end gpu_flush emit_api emit_work uid \
-        graph_work route copy_detail user_gate fork_gen gate_operand fork_event \
+        stamp_plan stamp_shift stamp_decode \
+        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush emit_api emit_work uid \
+        graph_work route counter_delta copy_detail user_gate fork_gen gate_operand fork_event \
         callback_open"
         .split_whitespace()
         .map(|n| format!("__asm__(\".hidden {n}\");\n"))
@@ -86,7 +87,14 @@ fn generate(out: &std::path::Path) {
             } else {
                 (1, "DRIVER")
             };
-            let (cleanup, per_thread) = (base.ends_with("GraphExecDestroy"), !suffix.is_empty());
+            let (cleanup, per_thread) = (
+                base.ends_with("GraphExecDestroy")
+                    || base.ends_with("GraphLaunch")
+                    || base.starts_with("cuCtxDestroy")
+                    || base.contains("PrimaryCtxReset")
+                    || base == "cudaDeviceReset",
+                !suffix.is_empty(),
+            );
             sites.push_str(&format!(
                 "{{.domain={domain},.id={id},.cleanup={cleanup},\
                  .ptsz={per_thread},.name=\"{name}\"}},\n"
@@ -115,6 +123,7 @@ fn generate(out: &std::path::Path) {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("(Operation){0}");
             let changes = base.starts_with("cuCtx") && !base.starts_with("cuCtxSynchronize")
+                || base.starts_with("cuDevicePrimaryCtxReset")
                 || matches!(base, "cudaSetDevice" | "cudaDeviceReset");
             wrappers.push_str(&format!("typedef int (*Fn{index})({signature});\n"));
             let direct = if changes {

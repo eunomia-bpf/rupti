@@ -78,3 +78,48 @@ int cuGraphExecDestroy(Handle);
 #define STREAM ((Handle)9)
 #define FUNC ((Handle)43)
 #define LAUNCH() cudaLaunchKernel(FUNC, GRID, BLOCK, NULL, 16, STREAM)
+int cuptiActivityEnableContext(Handle, U);
+int cuptiActivityDisableContext(Handle, U);
+int cuptiGetDeviceId(Handle, U *);
+int cuptiGetStreamId(Handle, Handle, U *);
+int cuptiGetStreamIdEx(Handle, Handle, uint8_t, U *);
+int cuptiGetGraphId(Handle, U *);
+int cuptiGetGraphExecId(Handle, U *);
+int cuptiGetGraphNodeId(Handle, Q *);
+int cuptiDeviceGetChipName(void *);
+int cuptiGetTimestamp(Q *);
+int cudaMalloc(Handle *, size_t);
+int cudaFree(Handle);
+int cudaStreamCreate(Handle *);
+int cudaStreamDestroy(Handle);
+int cudaMemcpyPeerAsync(Handle, int, Handle, int, size_t, Handle);
+void nvtxMarkA(const char *);
+int nvtxRangePushA(const char *);
+int nvtxRangePop(void);
+Q nvtxRangeStartA(const char *);
+void nvtxRangeEnd(Q);
+int cuptiProfilerInitialize(void *);
+int cuptiProfilerDeInitialize(void *);
+int cuptiPmSamplingEnable(void *);
+int cuptiPmSamplingDisable(void *);
+int cuptiPmSamplingSetConfig(void *);
+int cuptiPmSamplingStart(void *);
+int cuptiPmSamplingStop(void *);
+int cuptiPmSamplingDecodeData(void *);
+int cuptiPmSamplingGetCounterAvailability(void *);
+int cuptiPmSamplingGetCounterDataSize(void *);
+int cuptiPmSamplingGetCounterDataInfo(void *);
+int cuptiPmSamplingCounterDataImageInitialize(void *);
+int cuptiPmSamplingCounterDataGetSampleInfo(void *);
+int cuptiProfilerHostInitialize(void *);
+int cuptiProfilerHostDeinitialize(void *);
+int cuptiProfilerHostConfigAddMetrics(void *);
+int cuptiProfilerHostGetConfigImageSize(void *);
+int cuptiProfilerHostGetConfigImage(void *);
+int cuptiProfilerHostGetNumOfPasses(void *);
+int cuptiProfilerHostEvaluateToGpuValues(void *);
+
+int cuGraphAddEmptyNode(Handle *, Handle, const Handle *, size_t);
+int cuGraphAddDependencies(Handle, const Handle *, const Handle *, size_t);
+int cuGraphClone(Handle *, Handle);
+int cuGraphDestroy(Handle);

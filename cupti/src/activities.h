@@ -1,0 +1,161 @@
+typedef struct {
+    void *context, *stream, *descriptor;
+} ResourceInfo;
+typedef struct {
+    void *graph, *original, *node, *source;
+    int type;
+    void *dependency, *exec;
+} GraphInfo;
+
+static void resource(uint32_t id, void *ctx, void *stream) {
+    ResourceInfo info = {ctx, stream, NULL};
+    report_callback(3, id, &info);
+}
+
+static void graph_notice(uint32_t id, GraphInfo info) {
+    report_callback(3, id, &info);
+}
+
+static void dependencies(void *graph, void *const *from, void *const *to, size_t n) {
+    if (!LOAD(domains[0]) || !from || !to)
+        return;
+    for (size_t i = 0; i < n; i++) {
+        graph_notice(15, (GraphInfo){.graph = graph, .node = to[i], .dependency = from[i]});
+    }
+}
+
+static void created_node(void *graph, void *node, void *const *deps, size_t count) {
+    if (!LOAD(domains[0]))
+        return;
+    GraphInfo info = {.graph = graph, .node = node, .type = -1};
+    node_type((uintptr_t)node, &info.type);
+    graph_notice(13, info);
+    for (size_t i = 0; deps && i < count; ++i) {
+        info.dependency = deps[i];
+        graph_notice(15, info);
+    }
+}
+
+static void cloned(void *graph, void *original) {
+    if (!LOAD(domains[0]))
+        return;
+    GraphInfo info = {.graph = graph, .original = original};
+    graph_notice(11, info);
+    static _Atomic(void *) cache;
+    int (*find)(void **, void *, void *) = load_symbol(&cache, "cuGraphNodeFindInClone", DRIVER);
+    uint64_t source[64];
+    size_t n = 0;
+    if (!find || nodes((uintptr_t)original, NULL, &n) || n > 64 ||
+        nodes((uintptr_t)original, source, &n) || n > 64) {
+        lost();
+        return;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        info.source = (void *)source[i];
+        if (find(&info.node, info.source, graph)) {
+            lost();
+            continue;
+        }
+        info.type = -1;
+        node_type(source[i], &info.type);
+        graph_notice(20, info);
+    }
+}
+
+static void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
+    if (create)
+        resource(3, call->context, stream);
+    if (!(call->mask & ACTIVITY_BIT(37)))
+        return;
+    Work work = {.kind = 37,
+                 .id = call->api.id,
+                 .context = call->work.context,
+                 .stream = uid(stream),
+                 .dynamic = (uint32_t)priority,
+                 .detail = create ? (flags & 1 ? 2u : 1u) : 0};
+    emit_work(&work, 0, 0, 0);
+}
+
+static void flush_overhead(uint64_t start) {
+    Work work = {.kind = 17, .dynamic = LOAD(owner), .stream = gettid()};
+    emit_work(&work, start, timestamp(), 0);
+}
+
+typedef struct {
+    atomic_bool busy;
+    uint64_t address, bytes, start;
+    uint32_t kind, context;
+} Allocation;
+static Allocation allocations[4096];
+
+static void reset_allocations(void) {
+    for (size_t i = 0; i < 4096; ++i)
+        allocations[i].address = 0;
+}
+
+static void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t kind, bool alloc) {
+    if (!address || !(call->mask & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49))))
+        return;
+    uint64_t stamp = timestamp(), start = 0;
+    uint32_t context = call->work.context;
+    size_t hash = (address ^ (address >> 12) ^ (address >> 25)) & 4095;
+    bool tracked = false;
+    for (size_t step = 0; step < 16; ++step) {
+        Allocation *entry = &allocations[(hash + step) & 4095];
+        if (atomic_exchange(&entry->busy, true))
+            continue;
+        if (alloc && !entry->address) {
+            entry->address = address;
+            entry->bytes = bytes;
+            entry->start = stamp;
+            entry->kind = kind;
+            entry->context = context;
+            tracked = true;
+        } else if (!alloc && entry->address == address &&
+                   (kind == 2 ? entry->kind == 2 : entry->context == context)) {
+            bytes = entry->bytes;
+            kind = entry->kind;
+            start = entry->start;
+            entry->address = 0;
+            tracked = true;
+        }
+        entry->busy = false;
+        if (tracked)
+            break;
+    }
+    if (!tracked && alloc)
+        lost();
+    Work work = {.kind = 49,
+                 .event = alloc ? 1u : 2u,
+                 .id = call->api.id,
+                 .context = context,
+                 .device = call->work.device,
+                 .dynamic = pid,
+                 .detail = kind,
+                 .node = address,
+                 .bytes = bytes,
+                 .stream = UINT32_MAX};
+    if (call->mask & ACTIVITY_BIT(49))
+        emit_work(&work, stamp, stamp, 0);
+    if ((call->mask & ACTIVITY_BIT(45)) && (!tracked || !alloc)) {
+        work.kind = 45;
+        emit_work(&work, alloc ? stamp : start, alloc ? 0 : stamp, 0);
+    }
+}
+
+static Operation peer_copy(size_t bytes, void *stream, uint32_t src, uint32_t dst, void *source,
+                           void *target, bool async) {
+    Operation op = copy_op(10, bytes, stream);
+    op.work.kind = 22;
+    if (!async)
+        op.work.detail &= 0xffffff;
+    op.work.grid.x = src;
+    op.work.grid.y = uid(source);
+    op.work.block.x = dst;
+    op.work.block.y = uid(target);
+    return op;
+}
+
+static void exec_destroy_notice(void *exec) {
+    graph_notice(19, (GraphInfo){.exec = exec});
+}

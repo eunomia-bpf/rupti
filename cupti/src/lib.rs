@@ -161,3 +161,12 @@ unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
     core::ptr::copy_nonoverlapping(api.as_ptr(), buf.as_mut_ptr().add(used), 5);
     append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1);
 }
+
+#[no_mangle]
+extern "C" fn counter_delta(before: &[u32; 5], after: &[u32; 5], out: &mut [u32; 5]) {
+    let mut previous = [before[0], before[1], before[2], before[3]];
+    if let Some(words) = rupti_core::pma::deltas(after, &mut previous, [0, 4, 8, 12]) {
+        out[..4].copy_from_slice(&words);
+        out[4] = after[4].wrapping_sub(before[4]);
+    }
+}

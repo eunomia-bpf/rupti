@@ -87,7 +87,7 @@ impl Timeline {
             self.last_end_ns = None;
         }
     }
-    unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
+    unsafe fn calibrate(&mut self, context: usize, stream: u64) -> bool {
         if self.anchor == 0 {
             let mut event = 0;
             if make_event(&mut event) != 0 {
@@ -101,6 +101,12 @@ impl Timeline {
             self.epoch = timeline::anchor(t, timestamp());
             self.anchor = event;
             self.context = context;
+        }
+        true
+    }
+    unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
+        if !self.calibrate(context, stream) {
+            return false;
         }
         if self.q.len >= N - 4 {
             self.poll(false, false);
@@ -160,13 +166,55 @@ impl Timeline {
 // try another timeline. No waiting for either another caller or a GPU.
 struct Lane(AtomicBool, UnsafeCell<Timeline>);
 unsafe impl Sync for Lane {}
-static LANES: [Lane; 8] =
-    [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 8];
+static LANES: [Lane; timeline::MAX_LANES] =
+    [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; timeline::MAX_LANES];
+static LIMIT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(timeline::MAX_LANES);
+
+#[no_mangle]
+extern "C" fn configure_limits(graphs: usize, lanes: usize) -> usize {
+    LIMIT.store(timeline::lane_limit(lanes), Relaxed);
+    rupti_core::graph::capacity(graphs)
+}
+
+// Borrow a context's calibration for graph replay. Finalization drains
+// graph records before retiring the timelines that own their anchors.
+#[no_mangle]
+unsafe extern "C" fn gpu_anchor(
+    context: usize,
+    stream: u64,
+    anchor: &mut u64,
+    epoch: &mut u64,
+) -> bool {
+    for lane in LANES.iter().take(LIMIT.load(Relaxed)) {
+        if lane
+            .0
+            .compare_exchange(false, true, Acquire, Relaxed)
+            .is_err()
+        {
+            continue;
+        }
+        let t = &mut *lane.1.get();
+        let ok = timeline::accepts(t.anchor, t.context, context) && t.calibrate(context, stream);
+        if ok {
+            *anchor = t.anchor;
+            *epoch = t.epoch;
+        }
+        lane.0.store(false, Release);
+        if ok {
+            return true;
+        }
+    }
+    false
+}
 #[no_mangle]
 unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
-    for step in 0..LANES.len() {
-        let i = hint.wrapping_add(step) % LANES.len();
-        let lane = &LANES[i];
+    let limit = LIMIT.load(Relaxed);
+    for step in 0..limit {
+        let Some(i) = hint.wrapping_add(step).checked_rem(limit) else {
+            return 0;
+        };
+        let Some(lane) = LANES.get(i) else { return 0 };
         if lane
             .0
             .compare_exchange(false, true, Acquire, Relaxed)
@@ -210,5 +258,83 @@ unsafe extern "C" fn gpu_flush(release: bool) {
             }
             lane.0.store(false, Release);
         }
+    }
+}
+
+use rupti_core::graph::{self, StampRing};
+
+// This adapter runs only under the graph registry lock. Only fresh starts
+// need an incoming mask. The original node handles remain in enumeration order.
+fn plan_stamps(g: &mut super::graph::Graph, source: u64, budget: usize) -> Option<usize> {
+    let topology = g.inspect(source)?;
+    let n = topology.n;
+    if n > budget || topology.kinds.get(..n)?.iter().any(|&kind| kind != 0) {
+        return None;
+    }
+    let incoming = g.incoming.get(..n)?;
+    let mut ends = [0u64; 32];
+    let mut next = 1;
+    let mut done = 0;
+    for slot in g.slots.get_mut(..n)? {
+        let (i, mask) = graph::advance(incoming, done)?;
+        done = mask;
+        let deps = *incoming.get(i)?;
+        let parent = deps.trailing_zeros() as usize;
+        let (start, end, total, gate) = graph::shadow(
+            deps.count_ones() as usize,
+            topology.outgoing.get(parent).copied().unwrap_or(0),
+            ends.get(parent).copied().unwrap_or(0),
+            next,
+        )?;
+        let node = *g.nodes.get(i)?;
+        let mut function = 0;
+        if (g.params)(node, &mut function) != 0 {
+            return None;
+        }
+        *slot = graph::Slot {
+            node,
+            function,
+            start,
+            end,
+        };
+        *ends.get_mut(i)? = end;
+        *g.plan.get_mut((end as usize).checked_sub(1)?)? = if gate { u64::from(deps) } else { 0 };
+        next = total;
+    }
+    Some(next as usize)
+}
+
+#[no_mangle]
+unsafe extern "C" fn stamp_plan(g: &mut super::graph::Graph, source: u64, budget: usize) -> usize {
+    plan_stamps(g, source, budget).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
+    *q = graph::transition(*q, submit);
+}
+
+#[no_mangle]
+extern "C" fn stamp_decode(
+    raw: &[u64; 64],
+    slot: &graph::Slot,
+    offset: i64,
+    anchor: u64,
+    rate: f64,
+    work: &Work,
+) {
+    if let Some((start, end)) =
+        graph::decode_slot(raw, slot.start as usize, slot.end as usize, offset)
+    {
+        // Custom timestamp callbacks may count CPU cycles. Scale only the
+        // probe-relative displacement, preserving the full anchor precision.
+        let ticks = |v: u64| {
+            if rate == 1.0 {
+                v
+            } else {
+                anchor.saturating_add((v.saturating_sub(anchor) as f64 * rate) as u64)
+            }
+        };
+        emit_work(work, ticks(start), ticks(end), 0);
     }
 }

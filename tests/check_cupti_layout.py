@@ -28,7 +28,7 @@ use std::io::{self,Write};
 fn main() {
     let profile = std::env::args().nth(1).unwrap().parse().unwrap();
     let mut out = io::stdout().lock();
-    for kind in [1, 2, 3, 10, 36, 38] {
+    for kind in [1, 2, 3, 10, 36, 38, 12, 17, 22, 37, 45, 49] {
         let w = Work {kind, id:12, device:13, context:14, stream:15,
             detail:if kind == 1 {copy_detail(1)} else {17}, bytes:19, name:20,
             grid:[21,22,23], block:[24,25,26], dynamic:27, graph:28, node:29,
@@ -48,6 +48,8 @@ fn main() {
 
 def records(major, includes):
     compiler = os.environ.get("CC", "cc")
+    subprocess.run(["c++", "-std=c++17", "-fsyntax-only", *["-I"+d for d in includes],
+                    "tests/profiler_layout.cpp"], check=True)
     with tempfile.TemporaryDirectory() as directory:
         out = Path(directory)
         subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", f"-DPROFILE={major}",

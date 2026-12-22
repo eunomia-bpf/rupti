@@ -1,6 +1,6 @@
 # CUDA activity compatibility
 
-Each Linux profile exports the 21 versioned CUPTI entry points imported by
+Each Linux profile exports 51 versioned CUPTI entry points including the 21 imported by
 PyTorch 2.13 Kineto. It forwards CUDA calls to the installed runtime and driver. The library
 itself has no CUDA or CUPTI dependency.
 
@@ -59,7 +59,8 @@ need their own calling convention and argument forwarding.
 * The idle wrapper loads a cached forwarding pointer. Enabling collection
   invalidates that pointer. First resolution and first use of an event pair
   incur loader and driver setup costs.
-* One subscriber receives runtime and driver entry and exit callbacks.
+* One subscriber receives runtime and driver entry and exit callbacks,
+  graph and stream resource notifications, synchronization and NVTX callbacks.
   Correlation data belongs to the subscriber. External IDs travel in separate
   activity records. The per-thread stack has 64 entries shared among kinds.
 * The host callback supplies API timestamps directly. At registration, the
@@ -67,7 +68,7 @@ need their own calling convention and argument forwarding.
   timeline anchors a CUDA event to a host midpoint and converts elapsed
   intervals into callback ticks. Queueing at the anchor can shift absolute
   times. Kernel resource attributes that require hardware queries remain zero.
-* Each of eight timelines has a 16,384-slot FIFO. One slot protects the oldest
+* Each of up to 64 timelines (`RUPTI_TIMELINES`) has a 16,384-slot FIFO. One slot protects the oldest
   shared boundary. Consecutive kernels on the same context and stream share
   an end/start event. Their durations can include idle time or unobserved
   work between submissions. Stream changes, observed gaps and flushes start
@@ -84,9 +85,32 @@ need their own calling convention and argument forwarding.
   `RUPTI_GRAPH_NODE_BUDGET=32` before loading the library to request per-node
   timing. A decimal value caps the number of instrumented kernels at 32.
   Missing, invalid or zero values select whole replays. The registry tracks
-  32 graph executables. Per-node timing supports up to 32 nodes and 128 edges
-  with one pending replay. The C API keeps its explicit budget argument.
-  Instantiation restores the source graph. Serialize graph operations
+  up to 256 graph executables (`RUPTI_GRAPH_CAPACITY`). Per-node timing
+  supports up to 32 nodes and 128 edges. The C API retains its explicit budget.
+  For a kernel-only graph within budget, the shim instruments a private
+  clone with single-thread PTX `%globaltimer` kernels. Eight kernels in a
+  chain use nine stamps. Original edges remain intact. Only roots and
+  fresh starts at branches gate kernels. A shadow boundary can run after
+  the next kernel starts, so durations estimate intervals between ordered
+  observations. A final system fence publishes the replay sequence.
+  Each executable buffers 64 replays. Flush, destruction and ring pressure
+  collect complete rows. An unfinished row overwritten on wrap counts as a
+  drop. Stream and context synchronization leave the rows buffered.
+  Calibration uses one probe per context. Destroy live executables through
+  the intercepted API even after finalization, since they still reference
+  their mapped memory. Use whole-replay timing for graphs updated via
+  original node handles or launched inside another stream capture.
+* `RUPTI_GRAPH_TIMING=events` selects the shared-event backend. This also
+  handles unavailable PTX or mapped memory, mixed graphs and partial budgets.
+  Register custom clocks before instantiation. The eight-kernel
+  chain uses nine event nodes and nine elapsed-time queries. The timeline
+  supplies the anchor. A unique instrumented sink supplies completion.
+  Collection runs on bank reuse, flush or destruction.
+  `RUPTI_GRAPH_BANKS` selects one (default) to eight pending event replays.
+  Additional banks use a private clone and `cuGraphExecEventRecordNodeSetEvent`.
+  Missing driver support falls back to one bank. Allow replays to complete
+  before bank reuse. A busy bank can lose the older sample. Avoid executable
+  updates using original nodes with banking enabled. Serialize graph operations
   and destroy executables through the intercepted API to release their events.
 * Whole replays and graphs that decline instrumentation get one timed kernel
   record per replay. The label includes source and kernel counts when available.
@@ -103,10 +127,30 @@ need their own calling convention and argument forwarding.
   effect. The drop count is process-wide and clears on read. Configuration
   changes and finalization should run with producers quiescent. Keep all
   callbacks valid until outstanding calls return.
-* The scope is Kineto activity collection. There is no hardware counter
-  session, resource callback stream or synthesized overhead activity. The
-  [core proofs](../docs/verification.md) cover stack, FIFO, record bounds and
-  graph dispatch. The C calling convention and GPU execution need separate checks.
+* Context overrides use a fixed table of 64 entries. The device query
+  resolves the current context. Chip names describe compute capability
+  (`sm_XY`). Resource and NVTX notifications require intercepted calls.
+  The memory lifetime record is emitted on free. MEMORY2 reports individual
+  operations. Peer copies, streams, markers and flush overhead have separate
+  activity kinds. Numeric IDs follow the installed profile headers.
+
+## PM sampling
+
+The host API builds a one-pass plan for a single attached counter source.
+The collector must load librupti.so globally, program the counters and call
+`rupti_pm_attach` with the session and five global offsets in metric order.
+Keep the session alive until detached. The supported raw deltas are
+sm__cycles_active.sum, sm__pipe_tensor_cycles_active.sum, lts__t_sectors.sum,
+dram__bytes.sum and sm__cycles_elapsed.sum. Use the same implementation to
+produce and read config and counter images. Vendor images are incompatible.
+
+Start and stop read hardware snapshots. Decoding while running takes
+another snapshot after the minimum interval. There is no background
+sampling thread or automatic chip selector programming. The caller provides
+space for up to 65,536 samples. Unsupported sources and denied access
+return errors. FECS collection remains a separate collector operation.
+The [core proofs](../docs/verification.md) cover safe Rust. Native calls,
+driver behavior and hardware timing require separate validation.
 
 ## Checks
 

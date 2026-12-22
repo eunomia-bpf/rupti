@@ -71,9 +71,31 @@ assumptions. These checks cannot establish that the driver enables sampling.
 Build the standalone collector with
 `benchmarks/build_probe.sh target/openrm_probe`. The default
 `target/openrm_probe 3` keeps the single update and stop sequence.
-Both streaming modes require Blackwell (architecture `0x1b0`), a
-mapped PMA buffer and complete logical GR topology.
+The probe queries architecture, GPC and TPC masks and SM geometry.
+It selects register families for Ampere, Ada, Hopper and Blackwell and
+rejects unsupported geometry. Each mode needs profiling permission and
+a mapped PMA buffer. Real-device validation of these paths is pending.
 
+* `target/openrm_probe --cuda-pc-stream` creates its own CUDA workload,
+  observes successful RM allocations in the probe and borrows the live
+  compute channel group. It requests PC sampling with context switching
+  disabled. A separate OpenRM compute queue pulses PM_TRIGGER before and
+  during the workload. If the queue fails, the probe reports the failing
+  stage and status, then continues CUDA work and PMA collection. An empty
+  result fails the probe.
+* `target/openrm_probe 3 --pm-trigger --counters SM TENSOR L2 HBM` submits
+  the compute PM trigger between two reads of configured counters.
+  The probe selects GPFIFO, compute and usermode classes from the sampled
+  device and waits for a GPU semaphore after submitting the method. This
+  explicit mode reports queue setup or submission failure to the caller.
+* `target/openrm_probe --pm-counters START_REG START_VALUE RELEASE_REG RELEASE_VALUE SM TENSOR L2 HBM ELAPSED`
+  uses SMPC and the CUDA workload. Supply the PMM STARTEXPERIMENT and
+  RELEASE register/value pairs and five configured global counter offsets
+  from the device profile, in decimal or hex. Use aligned byte offsets.
+  The probe attaches the collector, starts and stops CUPTI PM sampling,
+  decodes one sample and prints the five raw deltas. Put `librupti.so` and
+  `librupti_cupti.so` beside the probe or on the loader path. Selector
+  programming and command encodings depend on the target hardware.
 * `target/openrm_probe 3 --pc-stream` allocates a GR channel group
   (`0xa06c`, engine 1) under the device. It supplies the client and group
   to `0xb2cc`, requests context switching and reserves PC sampling.
@@ -82,13 +104,14 @@ mapped PMA buffer and complete logical GR topology.
   yield zero samples. Check the reservation result and decoded count.
 * `target/openrm_probe 3 --pma-stream` uses device-wide SMPC and register
   mode 1. The standalone build prints each submitted operation's status,
-  including zeros, index, kind and byte offset. A nonzero status stops
-  programming after that batch even when the ioctl succeeds.
+  including zeros, index, kind and byte offset. Blackwell permits status
+  0x04 only on PMM router clears and CBLOCKs 2 through 4. The two required
+  CBLOCKs, all SM writes and the final GR enable remain strict.
 
 Global writes, TPC reset, GR + 0x304, SM configuration and GR + 0x3dc
 use separate batches, split further at 124 operations. The last write
 uses GR context scope. A failed start or program unwinds resources.
-The reader retains partial 9-byte samples by logical TPC across packets.
+The reader retains partial samples by logical TPC across packets.
 
 The output reports acknowledged bytes, complete packets, decoded samples,
 drop flags and the last incomplete suffix. Hot entries show the PC,
@@ -102,6 +125,31 @@ The streaming path was exercised with simulated updates on x86-64 and
 AArch64, including a split read across the buffer end, a counter wrap,
 overflow and a denied register operation. Live streaming and counter
 values remain unmeasured.
+
+### Live four-GPU OpenRM and multi-architecture validation (`1ada63c`)
+
+Revision [`1ada63c`](https://github.com/eunomia-bpf/rupti/commit/1ada63c49392553b3b48b5b15c715696b739fc46)
+was validated across four distinct Linux GPU platforms spanning x86-64 and
+AArch64, 4 KiB and 64 KiB host page sizes, Pascal (`sm_61`) through Blackwell
+(`sm_103`/`sm_120`/`sm_121`), and driver branches `580.x` and `610.x`:
+
+| Platform & arch | Driver / CUDA | Issue #6 (`cu12` & `cu13`) | 8-kernel native graph (80 replays) | Live OpenRM PC / PM collector (`openrm_probe`) |
+| --- | --- | --- | --- | --- |
+| **NVIDIA GeForce RTX 5090** (GB202 `0x1b0/0x2`, `x86_64`, 4 KiB) | `610.57.04` / CUDA `13.0` | Pass (`sm_120`, 40/40 graphs, all activities & callbacks) | PyTorch 50-replay table below (**0.0409 ms / +7.9% PTX per-node** vs CUPTI 0.0463 ms / +22.2%) | **`--cuda-pc-stream` `rc = 0`**: `1,880/1,880` regs, `1,238` pure-C `NVC6C0_PM_TRIGGER` pulses (`0xc96f/0xcec0/0xc661`), **394.9 MB (12,339,631 PMA packets)**, **38,121,402 decoded warp PC samples** (`0x1000571b720..760`, stall keys `5, 6, 10, 17`); **`--pm-counters` `rc = 0`** (`ns = 561,984`) |
+| **NVIDIA GB300** (GB100/103 `0x1a0/0x3`, `aarch64`, **64 KiB**, 4-GPU, unprivileged `RmProfilingAdminOnly=0`) | `610.57.04` / CUDA `12.9` & `13.4` | Pass (`sm_103`, 40/40 graphs, both `cu12` & `cu13`) | Base 17.44 us; CUPTI 26.94 us (+54.5%); **`rupti` whole 25.47 us (+46.0%)**; **`rupti` PTX 29.44 us** (6.7× lower overhead than events 97.47 us, 640/640 records) | Multi-GPU TSG bind, topology `8` GPCs / `152` SMs `[9,8,9,10,10,10,10,10]`, `rupti_pc_program = 0`, `3,314` pure-C trigger pulses (`0xc96f/0xcdc0/0xc661`), **`--pm-counters` `rc = 0`** (`ns = 580,288`); GB100 PMA stream returned 0 DMA bytes (GB100 PMA routing still open) |
+| **NVIDIA Tesla P40** (GP102 `sm_61`, `x86_64`, 4 KiB) | `580.178.04` / CUDA `12.6` & `13.3` | Pass (`sm_61`, 40/40 graphs, both `cu12` & `cu13`) | Base 20.11 us; `rupti` whole 23.17 us (+15.2%); `rupti` PTX 49.18 us vs events 67.59 us (640/640 records; `.target sm_60` verified on Pascal) | OpenRM cleanly returned `-ENOTSUP` (`-95`) on pre-Ampere topology |
+| **NVIDIA DGX Spark GB10** (`0x1b0/0xb`, `aarch64`, 4 KiB) | `580.173.02` / CUDA `13.0` | Pass (`sm_121`, 40/40 graphs, both `cu12` & `cu13`) | Lightweight check only (shared inference system) | Dynamic topology `4` GPCs / `48` SMs, 0 ns PTIMER calibration, FECS/SMPC/PMM-clear `0x04` tolerance verified; GB10 `sm=1` (`0x204a00`) PMM offset differs from GB202 and returned `0x04` |
+
+Notes on hardware boundaries at `1ada63c`:
+- Live RTX 5090 PC sampling (`--cuda-pc-stream`) resolved the previous
+  `1,879/1,880` (`0x4243dc`) rejection by binding `0xB2CC` to the live CUDA
+  `0xA06C` compute TSG (`ctxsw = 0`) and submitting `NVC6C0_PM_TRIGGER`
+  (`0x0140`) through the pure-C OpenRM compute queue (`benchmarks/pm_trigger_rm.h`).
+- `--pm-counters` verified end-to-end `cuptiProfiler*`, `cuptiPmSampling*`,
+  `cuptiProfilerHost*`, `rupti_pm_attach` and `STARTEXPERIMENT`/`RELEASE`
+  (`rc = 0` on both RTX 5090 and GB300). Because automatic chip-specific PMM
+  signal-mux programming remains collector-owned, unconfigured counter offsets
+  return zero deltas until a collector programs the target selectors.
 
 ## Real-GPU PyTorch Profiler comparison vs NVIDIA CUPTI
 
@@ -157,21 +205,25 @@ reports wall time per step.
 `rupti` reduced median and mean step time, p95 (−0.81 ms) and added
 peak RSS (−40 MiB).
 
-### 2. Small CUDA Graph forward
+### 2. Small CUDA Graph forward (RTX 5090, updated at `1ada63c`)
 
-A four-layer BF16 MLP launched eight kernels per replay over 50 replays.
+A four-layer BF16 MLP launched eight kernels per replay over 50 replays under
+`torch.profiler` on the RTX 5090 (OpenRM `610.57.04`, PyTorch `2.13.0+cu130`,
+CUDA `13.0`).
 
-| Mode | Median (ms) | Overhead | p95 (ms) | RSS (MiB) | Records | GPU time (ms) |
+| Mode (`1ada63c`) | Median (ms) | Overhead | p95 (ms) | RSS (MiB) | Records | GPU time (ms) |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
-| Baseline | 0.0379 | — | 0.0386 | 1,005 | — | — |
-| NVIDIA CUPTI | 0.0461 | +21.6% | 0.0479 | 1,026 (+21.4) | 400 kernels | 1.61 |
-| **`rupti` default** | **0.0411** | **+8.4%** | 0.0436 | 1,007 (+2.4) | 50/50 `<graph:8_nodes,8_kernels>` | 1.74 |
-| `rupti` per node | 0.0715 | +88.7% | — | 1,009 (+4.8) | 400/400 named CUTLASS/ATen kernels | 2.85 |
+| Baseline | 0.0379 | — | 0.0390 | 969 | — | — |
+| NVIDIA CUPTI (`libcupti.so.13`) | 0.0463 | +22.2% | 0.0486 | 990 (+20.6) | 400/400 kernels | 1.607 |
+| **`rupti` whole-replay (default)** | **0.0410** | **+8.2%** | **0.0430** | **972 (+2.4)** | 50/50 `<graph:8_nodes,8_kernels>` | 1.740 |
+| **`rupti` per-node PTX (`BUDGET=32`)** | **0.0409** | **+7.9%** | **0.0425** | **1,001 (+32.3)** | **400/400 named kernels (0 negative)** | **1.654** |
+| `rupti` per-node events (`TIMING=events`) | 0.0674 | +77.8% | 0.0702 | 974 (+4.8) | 400/400 named kernels | 2.964 |
 
-Whole-replay bracketing gave 2.6× lower latency overhead and 8.8× less
-added RSS than NVIDIA CUPTI. Set `RUPTI_GRAPH_NODE_BUDGET=32` to splice
-events into the graph for individual names and durations. The extra
-event boundaries increased median replay time to 0.0715 ms.
+Ordered single-thread PTX `%globaltimer` shadow stamps with 64 deferred ring
+rows cut per-node latency overhead by **2.80× vs NVIDIA CUPTI** (+7.9% vs
++22.2%) and **11.2× vs the earlier 0.0715 ms (+88.7%) event backend**, while
+matching CUPTI's summed GPU kernel time within 2.9% (1.654 vs 1.607 ms).
+Shadow stamp intervals are ordered estimates (see `cupti/README.md`).
 
 ### 3. Large CUDA Graph forward
 
@@ -236,7 +288,7 @@ The CI test suites run without GPU hardware using a simulated CUDA driver.
 Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
-profile supplies 21 versioned CUPTI functions. A separate test links the
+profile supplies 51 versioned CUPTI functions. A separate test links the
 full static archive.
 
 ### Negative cases
