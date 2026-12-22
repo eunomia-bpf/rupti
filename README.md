@@ -15,13 +15,13 @@ correlation and OpenRM interfaces for collectors.
 ## Verification
 
 All formal proofs use Lean 4. The [verification suite](docs/verification.md)
-contains 380 theorems. It checks arbitrary finite traces, concurrent queue
+contains 387 theorems. It checks arbitrary finite traces, concurrent queue
 tickets and publication, memory regions, loader recursion and the seven
-preload safety contracts. The root audits 6,216 declarations and reaches
-144/144 extracted production functions, or 164/164 including generated loops.
+preload safety contracts. The root audits 6,272 declarations and reaches
+150/150 extracted production functions, or 170/170 including generated loops.
 
 The [source breakdown](docs/verification.md#production-source) counts
-1,816 non-blank, non-comment lines in the verified core modules and 3,131
+1,916 non-blank, non-comment lines in the verified core modules and 4,712
 in the native trusted computing base. The entire `no_std` core forbids
 unsafe code. The atomic adapter, pointer and callback operations and loader
 are specified separately in Lean. Their
@@ -61,8 +61,8 @@ medians. RSS deltas are increases in peak host memory over baseline.
 | Qwen2.5-0.5B BF16 graph decode | 406.43 tok/s (−6.75%), +2.58 GiB | **434.78 tok/s (−0.24%)**, +0.39 GiB (28× lower throughput loss) |
 | Three streams, 60 profiler cycles | 2.8660 ms, +26.7 MiB RSS drift, +5 FDs | **1.5298 ms**, +0.88 MiB drift, zero net FD growth |
 
-The default records one interval per replay. On the small graph, opt-in
-per-node timing recovered all 400 kernel names at 0.0715 ms per replay.
+The default records one interval per replay. Before boundary sharing, opt-in
+per-node timing on the small graph recovered all 400 kernel names at 0.0715 ms per replay.
 With profiling off, preloaded Qwen decode reached 435.97 tok/s (+0.03%).
 
 OpenRM probes verified PTIMER, FECS and SMPC on the RTX 5090 and NVIDIA

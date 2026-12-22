@@ -13,8 +13,8 @@ use rupti_core::{
 };
 #[repr(C)]
 pub struct Rm {
-    fd: i32,
-    client: u32,
+    pub(super) fd: i32,
+    pub(super) client: u32,
     parent: u32,
     object: u32,
 }
@@ -564,5 +564,80 @@ pub unsafe extern "C" fn rupti_pc_program(
     flush!();
     emit!(gr + 0x3dc, 1, u32::MAX, 1);
     flush!();
+    0
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Topology {
+    architecture: u32,
+    implementation: u32,
+    blackwell: u32,
+    gpcs: u32,
+    max_tpc: u32,
+    sms: u32,
+    counts: [u16; 32],
+}
+
+// A GR route is two zeroed 64-bit words for the default instance.
+// Publish only a complete snapshot. Sparse masks use logical GPC order.
+#[no_mangle]
+pub unsafe extern "C" fn rupti_rm_topology(r: *const Rm, out: *mut Topology) -> i32 {
+    borrow!(r;out);
+    let mut arch = [0u32; 4];
+    let rc = r.cmd(0x20801701, &mut arch);
+    if rc != 0 {
+        return rc;
+    }
+    let Some(blackwell) = pma::register_family(arch[0]) else {
+        return -95;
+    };
+    let mut snapshot = Topology {
+        architecture: arch[0],
+        implementation: arch[1],
+        blackwell: blackwell.into(),
+        ..Topology::default()
+    };
+    // Read physical TPC capacity separately from the largest active mask.
+    // The verified sampler has two SM selectors per TPC.
+    let mut info = [[0x17u32, 0], [0x20, 0]];
+    let mut request = [2u64, info.as_mut_ptr() as u64, 0, 0];
+    let rc = r.cmd(0x20801201, &mut request);
+    if rc != 0 {
+        return rc;
+    }
+    let [[_, max_tpc], [_, sm_per_tpc]] = info;
+    if !(1..=16).contains(&max_tpc) || sm_per_tpc != 2 {
+        return -95;
+    }
+    snapshot.max_tpc = max_tpc;
+    let mut mask = [0u64; 3];
+    let rc = r.cmd(0x2080122a, &mut mask);
+    if rc != 0 {
+        return rc;
+    }
+    let mut gpcs = mask[2] as u32;
+    if gpcs == 0 {
+        return -71;
+    }
+    for entry in &mut snapshot.counts {
+        if gpcs == 0 {
+            break;
+        }
+        let mut request = [0, 0, gpcs.trailing_zeros() as u64];
+        let rc = r.cmd(0x2080122b, &mut request);
+        if rc != 0 {
+            return rc;
+        }
+        let count = (request[2] >> 32).count_ones();
+        if !(1..=max_tpc).contains(&count) {
+            return -71;
+        }
+        *entry = count as u16;
+        snapshot.gpcs += 1;
+        snapshot.sms += count * sm_per_tpc;
+        gpcs &= gpcs - 1;
+    }
+    *out = snapshot;
     0
 }

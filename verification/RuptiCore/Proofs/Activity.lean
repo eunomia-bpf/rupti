@@ -141,7 +141,11 @@ theorem profiles (k p : U32) :
       else if k.val = 2 then 88
       else if k.val = 3 ∨ k.val = 10 then (if p.val = 12 then 208 else if p.val = 13 then 216 else 224)
       else if k.val = 4 ∨ k.val = 5 then 40
-      else if k.val = 36 then 56
+      else if k.val = 12 ∨ k.val = 17 ∨ k.val = 36 then 56
+      else if k.val = 22 then (if p.val = 12 then 96 else 112)
+      else if k.val = 37 then 24
+      else if k.val = 45 then 80
+      else if k.val = 49 then 128
       else if k.val = 38 then (if p.val = 12 then 40 else 56)
       else if k.val = 39 then 24 else 0 ⦄ := by
   unfold activity.size
@@ -151,6 +155,12 @@ theorem profiles (k p : U32) :
   have v4 : (4#32#uscalar : U32).val = 4 := by rfl
   have v5 : (5#32#uscalar : U32).val = 5 := by rfl
   have v10 : (10#32#uscalar : U32).val = 10 := by rfl
+  have v12 : (12#32#uscalar : U32).val = 12 := by rfl
+  have v17 : (17#32#uscalar : U32).val = 17 := by rfl
+  have v22 : (22#32#uscalar : U32).val = 22 := by rfl
+  have v37 : (37#32#uscalar : U32).val = 37 := by rfl
+  have v45 : (45#32#uscalar : U32).val = 45 := by rfl
+  have v49 : (49#32#uscalar : U32).val = 49 := by rfl
   have v36 : (36#32#uscalar : U32).val = 36 := by rfl
   have v38 : (38#32#uscalar : U32).val = 38 := by rfl
   have v39 : (39#32#uscalar : U32).val = 39 := by rfl

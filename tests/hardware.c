@@ -18,7 +18,7 @@ static void graphs(void) {
   assert(rupti_graph_instantiate(&graph, 4, NULL, &exec, (void *)71, 0, 0, 0) == -1);
   assert(rupti_graph_instantiate(&graph, 4, cuGraphInstantiate, &exec,
                                   (void *)71, 0, 0, 0) == 42);
-  assert(!graph.owner && mock_count(0) == 10 && mock_count(1) == 10);
+  assert(!graph.owner && mock_count(0) == 8 && mock_count(1) == 8);
   mock_graph(&graph, 0);
   graph.epoch = 501;
   graph.ptimer = 1000000;
@@ -47,14 +47,14 @@ static void graphs(void) {
   mock_fail_destroy();
   assert(!rupti_graph_destroy(&graph, cuGraphExecDestroy, exec));
   assert(graph.owner && !rupti_graph_release(&graph));
-  assert(mock_count(0) == 19 && mock_count(0) == mock_count(1));
+  assert(mock_count(0) == 16 && mock_count(0) == mock_count(1));
   mock_graph(&graph, 0);
   graph.epoch = 0;
   assert(!rupti_graph_instantiate(&graph, 1, cuGraphInstantiate, &exec,
                                    (void *)71, 0, 0, 0));
   assert(!rupti_graph_launch(&graph, 125, cuGraphLaunch, exec, 0));
   assert(!rupti_graph_destroy(&graph, cuGraphExecDestroy, exec));
-  assert(mock_count(0) == 23 && mock_count(0) == mock_count(1));
+  assert(mock_count(0) == 20 && mock_count(0) == mock_count(1));
 }
 int main(void) {
   _Static_assert(sizeof(rupti_batch) == 3980 &&

@@ -71,9 +71,20 @@ assumptions. These checks cannot establish that the driver enables sampling.
 Build the standalone collector with
 `benchmarks/build_probe.sh target/openrm_probe`. The default
 `target/openrm_probe 3` keeps the single update and stop sequence.
-Both streaming modes require Blackwell (architecture `0x1b0`), a
-mapped PMA buffer and complete logical GR topology.
+The probe queries architecture, GPC and TPC masks and SM geometry.
+It selects register families for Ampere, Ada, Hopper and Blackwell and
+rejects unsupported geometry. Each mode needs profiling permission and
+a mapped PMA buffer. Real-device validation of these paths is pending.
 
+* `target/openrm_probe --cuda-pc-stream` creates its own CUDA workload,
+  observes successful RM allocations in the probe and borrows the live
+  compute channel group. It requests PC sampling with context switching
+  disabled. An empty result fails the probe.
+* `target/openrm_probe 3 --pm-trigger --counters SM TENSOR L2 HBM` submits
+  the compute PM trigger between two reads of configured counters.
+  Run from the repository root with the optional tinygrad queue provider
+  at revision 22a9e7928542a7ce44d88c99a234c3930c297224 on the Python path.
+  The queue must refer to the sampled OpenRM GPU.
 * `target/openrm_probe 3 --pc-stream` allocates a GR channel group
   (`0xa06c`, engine 1) under the device. It supplies the client and group
   to `0xb2cc`, requests context switching and reserves PC sampling.
@@ -88,7 +99,7 @@ mapped PMA buffer and complete logical GR topology.
 Global writes, TPC reset, GR + 0x304, SM configuration and GR + 0x3dc
 use separate batches, split further at 124 operations. The last write
 uses GR context scope. A failed start or program unwinds resources.
-The reader retains partial 9-byte samples by logical TPC across packets.
+The reader retains partial samples by logical TPC across packets.
 
 The output reports acknowledged bytes, complete packets, decoded samples,
 drop flags and the last incomplete suffix. Hot entries show the PC,
@@ -236,7 +247,7 @@ The CI test suites run without GPU hardware using a simulated CUDA driver.
 Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
-profile supplies 21 versioned CUPTI functions. A separate test links the
+profile supplies 51 versioned CUPTI functions. A separate test links the
 full static archive.
 
 ### Negative cases

@@ -19,6 +19,32 @@ mod rm {
         let frame = &mut *(arg as *mut Control);
         let (cmd, status) = SCRIPT.with_borrow_mut(|s| s.pop_front().unwrap());
         assert_eq!(frame.cmd, cmd);
+        if cmd == 0x20801701 {
+            assert_eq!(frame.size, 16);
+            (frame.params as *mut u32).write(0x190);
+        }
+        if cmd == 0x20801201 {
+            assert_eq!(frame.size, 32);
+            let request = &*(frame.params as *const [u64; 4]);
+            assert_eq!(request[0], 2);
+            let info = &mut *(request[1] as *mut [[u32; 2]; 2]);
+            assert_eq!(*info, [[0x17, 0], [0x20, 0]]);
+            info[0][1] = 6;
+            info[1][1] = 2;
+        }
+        if cmd == 0x2080122a {
+            assert_eq!(frame.size, 24);
+            (frame.params as *mut u64).add(2).write(0b1010);
+        }
+        if cmd == 0x2080122b {
+            assert_eq!(frame.size, 24);
+            let word = &mut *(frame.params as *mut u64).add(2);
+            *word |= match *word {
+                1 => 0b101 << 32,
+                3 => 0b111 << 32,
+                _ => panic!("unexpected GPC"),
+            };
+        }
         if cmd == 0xb0cc011d {
             assert_eq!(frame.size, 3);
             // Only context profiling is permitted when the query succeeds.
@@ -42,6 +68,34 @@ mod rm {
 
 mod profiler {
     include!("../src/profiler.rs");
+
+    #[test]
+    fn sparse_topology() {
+        let rm = Rm {
+            fd: 3,
+            client: 1,
+            parent: 2,
+            object: 3,
+        };
+        let mut out = Topology::default();
+        let script = [
+            (0x20801701, 0),
+            (0x20801201, 0),
+            (0x2080122a, 0),
+            (0x2080122b, 0),
+            (0x2080122b, 0),
+        ];
+        crate::rm::SCRIPT.with_borrow_mut(|s| s.extend(script));
+        assert_eq!(unsafe { rupti_rm_topology(&rm, &mut out) }, 0);
+        assert_eq!(
+            (out.blackwell, out.gpcs, out.sms, out.max_tpc),
+            (0, 2, 10, 6)
+        );
+        assert_eq!(out.counts[..2], [2, 3]);
+        crate::rm::SCRIPT.with_borrow_mut(|s| s.extend([(0x20801701, 7)]));
+        assert_eq!(unsafe { rupti_rm_topology(&rm, &mut out) }, 7);
+        assert_eq!(out.sms, 10);
+    }
 
     fn run(ctx: u8, script: &[(u32, u32)], expected: i32) {
         crate::rm::SCRIPT.with_borrow_mut(|s| s.extend(script));

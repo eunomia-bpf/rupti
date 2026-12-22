@@ -146,6 +146,7 @@ static _Atomic(BufferComplete) complete;
 static _Atomic(ApiCallback) subscriber;
 static _Atomic(void *) user;
 static atomic_uintptr_t handle, serial;
+static atomic_uint_fast64_t kinds;
 static atomic_uint next_id, generation;
 static atomic_size_t drops;
 static atomic_bool event_time, per_thread;
@@ -157,6 +158,21 @@ THREAD_LOCAL void *cached_ctx;
 // Admission, teardown and fork transitions share the Rust gate operations.
 static atomic_uint owner, users;
 static uint32_t graph_budget;
+static size_t graph_limit, graph_banks;
+extern size_t configure_limits(size_t, size_t);
+extern bool gpu_anchor(uintptr_t, uint64_t, uint64_t *, uint64_t *);
+
+static size_t capacity_value(const char *name) {
+    const char *value = getenv(name);
+    size_t result = 0;
+    while (value && *value) {
+        if (*value < '0' || *value > '9' || result > 256) {
+            return 0;
+        }
+        result = result * 10 + (*value++ - '0');
+    }
+    return result;
+}
 
 enum { FINISH, REOPEN, SHUTDOWN, EXITING = 1u << 31 };
 
@@ -203,6 +219,12 @@ __attribute__((constructor)) static void init(void) {
     bool registered = !foreign_pid() && !pthread_atfork(NULL, NULL, on_fork);
     if (!registered) {
         generation = fork_event(LOAD(generation), false, false);
+    }
+    graph_limit = configure_limits(capacity_value("RUPTI_GRAPH_CAPACITY"),
+                                   capacity_value("RUPTI_TIMELINES"));
+    graph_banks = capacity_value("RUPTI_GRAPH_BANKS");
+    if (graph_banks > 8 || graph_banks == 0) {
+        graph_banks = 1;
     }
     const char *value = getenv("RUPTI_GRAPH_NODE_BUDGET");
     uint32_t budget = 0;
@@ -277,7 +299,8 @@ uint64_t timestamp(void) {
 }
 
 static void flush_buffers(void);
-static void poll_graphs(void);
+static void poll_graphs(bool);
+static void flush_overhead(uint64_t);
 
 int cuptiActivityFlushAll(uint32_t flags) {
     (void)flags;
@@ -285,8 +308,10 @@ int cuptiActivityFlushAll(uint32_t flags) {
         return 12;
     }
     int saved = errno;
+    uint64_t start = (LOAD(kinds) & ACTIVITY_BIT(17)) ? timestamp() : 0;
     gpu_flush(false);
-    poll_graphs();
+    poll_graphs(false);
+    if (start) flush_overhead(start);
     flush_buffers();
     finish();
     errno = saved;
@@ -299,6 +324,7 @@ int cuptiActivityRegisterTimestampCallback(TimestampCallback read_ticks) {
     }
     int saved = errno;
     if (clock_fn != read_ticks) {
+        poll_graphs(true);
         gpu_flush(true);
         ticks_per_ns = measure_clock_rate(read_ticks);
     }
@@ -431,13 +457,15 @@ typedef struct {
 } Site;
 
 #include "sites.h"
-static atomic_uint_fast64_t kinds;
 static atomic_bool live_graphs;
+
+#include "scopes.h"
 
 static void refresh(void) {
     for (Site *site = sites; site->name; ++site) {
         uint64_t mask = site_mask(kinds, site->domain == 1, site->activity_enabled, site->callback,
                                   site->cleanup && live_graphs);
+        if (scoped || domains[0] || domains[1]) mask |= EXTRA_BIT;
         site->mask = mask;
         if (mask) {
             site->bypass = NULL;
@@ -446,7 +474,8 @@ static void refresh(void) {
 }
 
 static int set_activity(uint32_t kind, bool on) {
-    if (kind >= 63 || (!record_size(kind) && kind != 17)) {
+    if (in_fork_child()) return 12;
+    if (kind >= 61 || !record_size(kind)) {
         return 21;
     }
     if (on) {
@@ -533,8 +562,14 @@ static int set_callbacks(uint32_t on, void *subscription, uint32_t domain, uint3
     if (in_fork_child() || !subscription || (uintptr_t)subscription != handle) {
         return 19;
     }
-    if (on > 1 || domain > 6 || id >= 1024) {
+    if (on > 1 || domain > 5 || id >= 1024 || (domain >= 3 && id >= 64)) {
         return 1;
+    }
+    for (uint32_t d = 3; d <= 5; ++d) {
+        if (domain && domain != d) continue;
+        uint64_t bits = id ? ACTIVITY_BIT(id) : UINT64_MAX;
+        if (on) atomic_fetch_or(&domains[d - 3], bits);
+        else atomic_fetch_and(&domains[d - 3], ~bits);
     }
     for (Site *site = sites; site->name; site++) {
         if ((!domain || site->domain == domain) && (!id || site->id == id)) {
@@ -591,6 +626,9 @@ int cuptiGetResultString(int rc, const char **out) {
                                         [18] = "CUPTI_ERROR_QUEUE_EMPTY",
                                         [19] = "CUPTI_ERROR_INVALID_HANDLE",
                                         [21] = "CUPTI_ERROR_INVALID_KIND",
+                                        [3] = "CUPTI_ERROR_INVALID_CONTEXT",
+                                        [27] = "CUPTI_ERROR_NOT_SUPPORTED",
+                                        [35] = "CUPTI_ERROR_INSUFFICIENT_PRIVILEGES",
                                         [39] = "CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED"};
     if (INVALID_POINTER(out)) {
         return 1;
@@ -665,6 +703,8 @@ static void *current_context(void) {
     cached_ctx = context;
     return context;
 }
+
+#include "metadata.h"
 
 int make_event(uint64_t *out) {
     void *event = NULL;
@@ -848,7 +888,7 @@ static Operation sync_op(uint32_t type, void *stream, void *event) {
 typedef struct {
     Site *site;
     ApiCallback callback;
-    void *data, *context;
+    void *data, *context, *stream;
     CallbackInfo info;
     uint64_t correlation, mask;
     ApiRecord api;
@@ -881,6 +921,8 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
         pid = LOAD(owner);
     }
     uint32_t id = atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1;
+    void *context = (mask & EXTRA_BIT) ? current_context() : NULL;
+    mask = scoped_mask(context, mask);
     call->mask = mask;
     call->site = site;
     call->api =
@@ -890,15 +932,15 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
     if (site->ptsz && !op.stream) {
         op.stream = (void *)2;
     }
+    call->stream = op.stream;
     bool should_time = select_work(work, mask, id, site->domain == 2,
                                    op.stream == (void *)2 ? tid : uid(op.stream), event_time);
     call->callback = mask & CALLBACK_BIT ? subscriber : NULL;
-    void *context = work->kind || call->callback ? current_context() : NULL;
+    if (!context && (work->kind || call->callback || (mask & (ACTIVITY_BIT(45) |
+        ACTIVITY_BIT(49) | ACTIVITY_BIT(37))))) context = current_context();
     call->context = context;
     work->context = context ? uid(context) : 1;
-    if (work->kind) {
-        work->device = device;
-    }
+    work->device = device;
     if (op.function && (work->kind || call->callback)) {
         work->name = kernel_name(op.function, site->domain, NULL);
     }
@@ -914,6 +956,10 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
             .id = id,
         };
         call->callback(call->data, site->domain, site->id, &call->info);
+    }
+    if (work->kind == 22 && site->domain == 1) {
+        if (work->grid.y == work->context) work->grid.x = device;
+        if (work->block.y == work->context) work->block.x = device;
     }
     if (should_time && !capturing(op.stream)) {
         call->ticket = gpu_begin((uintptr_t)context, (uint64_t)op.stream, work, &lane);
@@ -935,6 +981,13 @@ static void leave(Call *call, int rc) {
         reset_stack();
         emit_api(&call->api, call->mask & ACTIVITY_BIT(39) ? stack : NULL);
     }
+    if (!rc && call->work.detail >= 3 && call->work.detail <= 4 &&
+        (call->site->id == 17 || call->site->id == 800 || call->site->id == 126 ||
+         call->site->id == 440 || call->site->id == 131 || call->site->id == 239 ||
+         call->site->id == 165)) {
+        void *sync[2] = {call->context, call->stream};
+        report_callback(4, call->work.detail == 3 ? 1 : 2, sync);
+    }
     if (call->work.kind == 38) {
         emit_work(&call->work, call->api.start, call->api.end, rc);
     }
@@ -951,7 +1004,11 @@ static void leave(Call *call, int rc) {
     }
 }
 
+static void exec_destroy_notice(void *);
 #include "graph.h"
+#include "activities.h"
+#include "nvtx.h"
+#include "profiler.h"
 
 typedef struct {
     Site *site;
@@ -961,6 +1018,11 @@ typedef struct {
 
 static void redirect(int, const char *, void **, uint64_t, const int *, bool);
 #include "wrappers.h"
+
+// The driver accepts flags in cuStreamCreate. Some loaders use the runtime spelling.
+int cuStreamCreateWithFlags(void **out, uint32_t flags) {
+    return cuStreamCreate(out, flags);
+}
 
 static void redirect(int rc, const char *name, void **out, uint64_t flags, const int *status,
                      bool ptsz) {
@@ -1016,6 +1078,9 @@ int cuptiFinalize(void) {
     int saved = errno;
     inside = true;
     kinds = 0;
+    reset_scopes();
+    reset_allocations();
+    profiler = (Profiler){0};
     for (Site *site = sites; site->name; site++) {
         site->callback = false;
         site->activity_enabled = false;
@@ -1024,7 +1089,7 @@ int cuptiFinalize(void) {
     subscriber = NULL;
     user = NULL;
     handle = 0;
-    poll_graphs();
+    poll_graphs(true);
     gpu_flush(true);
     flush_buffers();
     request = NULL;

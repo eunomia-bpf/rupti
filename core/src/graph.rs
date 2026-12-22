@@ -250,3 +250,39 @@ pub fn splice_edge(
     let (x, y) = bridge(i, j, n, l, r)?;
     Some((x, y, l || r))
 }
+
+/// A unique kernel edge can use the source's end as the target's start.
+/// A zero end denotes a predecessor outside the instrumentation budget.
+pub fn boundary(inputs: usize, outputs: usize, end: u64) -> u64 {
+    if inputs == 1 && outputs == 1 {
+        end
+    } else {
+        0
+    }
+}
+
+/// The producing slot owns its end, including after failed cleanup.
+pub fn owned_start(start: u64, producer: u64) -> u64 {
+    if start == producer {
+        0
+    } else {
+        start
+    }
+}
+
+/// In a finite DAG every path reaches a sink. A unique sink ranks last.
+pub fn terminal(sinks: usize, last_end: u64) -> u64 {
+    if sinks == 1 {
+        last_end
+    } else {
+        0
+    }
+}
+
+pub fn capacity(requested: usize) -> usize {
+    if requested == 0 || requested > 256 {
+        256
+    } else {
+        requested
+    }
+}

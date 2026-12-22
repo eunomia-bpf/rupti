@@ -122,3 +122,12 @@ pub fn sm_write(bw: bool, g: u32, t: u32, sm: u32, i: u32) -> Option<(u32, u32)>
 pub fn valid_mode(mode: u32) -> bool {
     mode <= 1
 }
+
+/// Select only register families with a known PC packet format.
+pub fn register_family(architecture: u32) -> Option<bool> {
+    match architecture {
+        0x170 | 0x180 | 0x190 => Some(false),
+        0x1a0 | 0x1b0 => Some(true),
+        _ => None,
+    }
+}

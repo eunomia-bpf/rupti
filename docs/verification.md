@@ -8,9 +8,9 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **380
-theorems** across 6,216 audited declarations and checks **144/144 extracted production functions**.
-Including 20 generated loop definitions and bodies gives 164/164.
+All proof obligations use Lean 4. The package has **387
+theorems** across 6,272 audited declarations and checks **150/150 extracted production functions**.
+Including 20 generated loop definitions and bodies gives 170/170.
 
 ## Production source
 
@@ -20,17 +20,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe core modules | 1,816 |
+| Verified safe core modules | 1,916 |
 | Native atomic adapter | 88 |
-| C ABI layer and build script | 1,070 |
-| CUPTI layer, wrapper inputs and build script | 1,898 |
-| Public headers | 75 |
-| Total | 4,947 |
+| C ABI layer and build script | 1,327 |
+| CUPTI layer, wrapper inputs and build script | 3,117 |
+| Public headers | 180 |
+| Total | 6,628 |
 
-The verified core modules account for 36.71% of production SLOC. Their
-ratio to the unverified FFI, CUPTI and header sources is 1,816 to 3,043.
+The verified core modules account for 28.91% of production SLOC. Their
+ratio to the unverified FFI, CUPTI and header sources is 1,916 to 4,624.
 The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 3,131 SLOC (63.29%). The adapter is safe Rust
+`core/src/atomic.rs`, for 4,712 SLOC (71.09%). The adapter is safe Rust
 but is excluded from extraction.
 
 The counts group files by module. They include type declarations and
@@ -139,6 +139,7 @@ definitions.
 | Source | Checked properties |
 | --- | --- |
 | [DMA](../verification/RuptiCore/Proofs/Dma.lean) | FECS empty and invalid cursor rejection, exact occupancy decrement, type filtering, interval bounds and reset. PMA split lengths, wrap and overflow safety. Graph bracket and bridge bounds, ownership and fork rejection. Report joins and cursor bounds. |
+| [Graph boundaries](../verification/RuptiCore/Verification/Graph.lean) | Unique chain edges, borrowed start ownership, terminal events, registry limits and architecture selection. |
 | [Protocols](../verification/RuptiCore/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
 | [PC](../verification/RuptiCore/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
 
@@ -361,7 +362,7 @@ tools remain outside the proof.
 | Descriptors | The libraries open no descriptors. The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 33 C exports and 21 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 36 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise
@@ -407,5 +408,5 @@ writers are live. The child bypasses profiling and cannot use inherited
 subscriber state. The graph test races two mock executable lifecycles
 against polling. A second fixture holds destruction inside the driver with
 one instrumented node pending. It verifies that a concurrent flush and
-another graph cannot consume the four owned events, then checks their
+another graph cannot consume the owned events, then checks their
 release after destruction. Both fixtures use a mock driver.

@@ -87,7 +87,7 @@ impl Timeline {
             self.last_end_ns = None;
         }
     }
-    unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
+    unsafe fn calibrate(&mut self, context: usize, stream: u64) -> bool {
         if self.anchor == 0 {
             let mut event = 0;
             if make_event(&mut event) != 0 {
@@ -101,6 +101,12 @@ impl Timeline {
             self.epoch = timeline::anchor(t, timestamp());
             self.anchor = event;
             self.context = context;
+        }
+        true
+    }
+    unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
+        if !self.calibrate(context, stream) {
+            return false;
         }
         if self.q.len >= N - 4 {
             self.poll(false, false);
@@ -160,13 +166,55 @@ impl Timeline {
 // try another timeline. No waiting for either another caller or a GPU.
 struct Lane(AtomicBool, UnsafeCell<Timeline>);
 unsafe impl Sync for Lane {}
-static LANES: [Lane; 8] =
-    [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 8];
+static LANES: [Lane; timeline::MAX_LANES] =
+    [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; timeline::MAX_LANES];
+static LIMIT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(timeline::MAX_LANES);
+
+#[no_mangle]
+extern "C" fn configure_limits(graphs: usize, lanes: usize) -> usize {
+    LIMIT.store(timeline::lane_limit(lanes), Relaxed);
+    rupti_core::graph::capacity(graphs)
+}
+
+// Borrow a context's calibration for graph replay. Finalization drains
+// graph records before retiring the timelines that own their anchors.
+#[no_mangle]
+unsafe extern "C" fn gpu_anchor(
+    context: usize,
+    stream: u64,
+    anchor: &mut u64,
+    epoch: &mut u64,
+) -> bool {
+    for lane in LANES.iter().take(LIMIT.load(Relaxed)) {
+        if lane
+            .0
+            .compare_exchange(false, true, Acquire, Relaxed)
+            .is_err()
+        {
+            continue;
+        }
+        let t = &mut *lane.1.get();
+        let ok = timeline::accepts(t.anchor, t.context, context) && t.calibrate(context, stream);
+        if ok {
+            *anchor = t.anchor;
+            *epoch = t.epoch;
+        }
+        lane.0.store(false, Release);
+        if ok {
+            return true;
+        }
+    }
+    false
+}
 #[no_mangle]
 unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
-    for step in 0..LANES.len() {
-        let i = hint.wrapping_add(step) % LANES.len();
-        let lane = &LANES[i];
+    let limit = LIMIT.load(Relaxed);
+    for step in 0..limit {
+        let Some(i) = hint.wrapping_add(step).checked_rem(limit) else {
+            return 0;
+        };
+        let Some(lane) = LANES.get(i) else { return 0 };
         if lane
             .0
             .compare_exchange(false, true, Acquire, Relaxed)

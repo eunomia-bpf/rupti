@@ -156,7 +156,8 @@ def layouts_check(headers, temp):
     for name in ["NV2080_CTRL_TIMER_GPU_CPU_TIME_MAX_SAMPLES", "NVB0CC_REGOPS_MAX_COUNT",
                  "NVB0CC_MAX_CREDIT_INFO_ENTRIES"]:
         c.append(f"#define {name} {number(text, name)}")
-    for tag in ["NV2080_CTRL_TIMER_GET_TIME_PARAMS", "NVOS00_PARAMETERS", "NVOS33_PARAMETERS",
+    for tag in ["NVOS64_PARAMETERS", "NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS",
+                "NV2080_CTRL_TIMER_GET_TIME_PARAMS", "NVOS00_PARAMETERS", "NVOS33_PARAMETERS",
                 "NVB0CC_CTRL_PMA_STREAM_HS_CREDITS_STATUS",
                 "NVB0CC_CTRL_PMA_STREAM_HS_CREDITS_INFO",
                 "NVB0CC_CTRL_HS_CREDITS_PARAMS", "NV_EVENT_BUFFER_RECORD_HEADER",
@@ -165,6 +166,9 @@ def layouts_check(headers, temp):
         if tag == "NV2080_CTRL_GPU_REG_OP":
             c.append(re.search(r"typedef\s+NV2080_CTRL_GPU_REG_OP\s+NVB0CC_GPU_REG_OP;", text)[0])
     c.append("typedef struct {" + declarations["nv_ioctl_nvos33_parameters_with_fd"] + "} Mapped;")
+    c.append('_Static_assert(sizeof(NVOS64_PARAMETERS)==48 && offsetof(NVOS64_PARAMETERS,status)==40,"NVOS64");')
+    c.append('_Static_assert(offsetof(NVOS21_PARAMETERS,status)==28,"NVOS21");')
+    c.append('_Static_assert(sizeof(NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS)==16,"ARCH");')
     c.append('_Static_assert(sizeof(NV2080_CTRL_TIMER_GET_TIME_PARAMS)==8,"PTIMER");')
     c.extend(["typedef struct { NV_EVENT_BUFFER_RECORD_HEADER h; NV_EVENT_BUFFER_FECS_RECORD_V2 r; } Event;",
               "_Static_assert(sizeof(NVOS00_PARAMETERS)==16,\"NVOS00\");",
@@ -221,6 +225,12 @@ def commands(headers):
         "ALLOC_PMA_STREAM FREE_PMA_STREAM BIND_PM_RESOURCES UNBIND_PM_RESOURCES "
         "PMA_STREAM_UPDATE_GET_PUT EXEC_REG_OPS RESERVE_PM_AREA_PC_SAMPLER RELEASE_PM_AREA_PC_SAMPLER "
         "SET_HS_CREDITS PERMISSION_QUERY POWER_REQUEST_FEATURES POWER_RELEASE_FEATURES").split()]
+    check(number(headers, "NV0080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPC_PER_GPC"), 0x17, "TPC capacity")
+    check(number(headers, "NV0080_CTRL_GR_INFO_INDEX_LITTER_NUM_SM_PER_TPC"), 0x20, "SM count")
+    names += ["NV2080_CTRL_CMD_GR_GET_INFO", "NV2080_CTRL_CMD_MC_GET_ARCH_INFO", "NV2080_CTRL_CMD_GR_GET_GPC_MASK",
+              "NV2080_CTRL_CMD_GR_GET_TPC_MASK"]
+    check(number(headers, "NV0000_CTRL_CMD_GPU_GET_ID_INFO_V2"), 0x205, "GPU instance")
+    check(number(headers, "NVC6C0_PM_TRIGGER"), 0x140, "compute PM trigger")
     magic = ord(re.search(r"#define\s+NV_IOCTL_MAGIC\s+'(.)'", headers)[1])
     ids = {number(headers, name) for name in names}
     for cmd, size in zip("FREE CONTROL ALLOC MAP_MEMORY UNMAP_MEMORY".split(), [16,32,32,56,32]):
@@ -317,7 +327,8 @@ def fields(headers, temp):
             assert_eq!(rupti_core::pc::reason(i as u8,{str(arch=="BLACKWELL").lower()}),r);
         }}""")
     for profile,sizes in [(12,[88,88,208,40,40,208,56,40,24]),(13,[96,88,216,40,40,216,56,56,24])]:
-        for kind,size in zip([1,2,3,4,5,10,36,38,39], sizes):
+        sizes += [56,56,96 if profile == 12 else 112,24,80,128]
+        for kind,size in zip([1,2,3,4,5,10,36,38,39,12,17,22,37,45,49], sizes):
             rust.append(f"assert_eq!(rupti_core::activity::size({kind},{profile}),{size});")
     rust.append("}")
     path = temp / "wire.rs"
