@@ -1,7 +1,7 @@
 import RuptiCore.Proofs.Storage
 import RuptiCore.Proofs.Activity
 open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
-set_option maxHeartbeats 12000000
+set_option maxHeartbeats 32000000
 set_option maxRecDepth 4096
 namespace RecordProof
 
@@ -77,13 +77,16 @@ theorem encode (w : activity.Work) (a b : U64) (rc : I32) :
   unfold activity.encode
   apply spec_bind (StorageProof.words _ _)
   intro z _
-  have he : (if b < a then ok a else ok b) ⦃ t => a.val ≤ t.val ⦄ := by split <;> simp; scalar_tac
-  apply spec_bind he
-  intro t ht
-  simp only [first, lift, bind_ok]
-  split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step* <;> simp_all [global_simps]
+  split <;> simp only [first, lift, bind_ok]
+  all_goals split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step* <;> simp_all [global_simps]
   all_goals try split_ifs <;> step* <;> simp_all [global_simps]
-  all_goals simp_all [show (1#32#uscalar : U32).val = 1 by rfl, show (2#32#uscalar : U32).val = 2 by rfl, show (3#32#uscalar : U32).val = 3 by rfl, show (10#32#uscalar : U32).val = 10 by rfl, show (36#32#uscalar : U32).val = 36 by rfl, show (38#32#uscalar : U32).val = 38 by rfl]
+  all_goals simp_all [show (1#32#uscalar : U32).val = 1 by rfl, show (2#32#uscalar : U32).val = 2 by rfl, show (3#32#uscalar : U32).val = 3 by rfl, show (10#32#uscalar : U32).val = 10 by rfl, show (12#32#uscalar : U32).val = 12 by rfl,
+    show (17#32#uscalar : U32).val = 17 by rfl,
+    show (22#32#uscalar : U32).val = 22 by rfl,
+    show (37#32#uscalar : U32).val = 37 by rfl,
+    show (45#32#uscalar : U32).val = 45 by rfl,
+    show (49#32#uscalar : U32).val = 49 by rfl,
+    show (36#32#uscalar : U32).val = 36 by rfl, show (38#32#uscalar : U32).val = 38 by rfl]
 end RecordProof
 
 namespace RecordProof
@@ -196,6 +199,23 @@ def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
     [packed w.kind w.detail,w.bytes.val,a.val,z,packed w.device w.context,packed w.stream w.id,
      if k = 2 then 196609 else if w.runtime = 0#u32 then 0 else w.id.val,0,0,0,0,
      if w.sequence = 0#u64 then 1 else w.sequence.val] ++ List.replicate 16 0
+  else if k = 12 then
+    [packed w.kind w.detail,a.val,packed w.id 2#u32,packed w.dynamic w.stream,0,w.name.val] ++
+      List.replicate 22 0
+  else if k = 17 then
+    [packed w.kind 65536#u32,packed 2#u32 w.dynamic,w.stream.val,a.val,z] ++ List.replicate 23 0
+  else if k = 22 then
+    [packed w.kind w.detail,w.bytes.val,a.val,z,packed w.device w.context,
+     packed w.stream (grid[0]'(by simp [grid])),packed (grid[1]'(by simp [grid]))
+     (block[0]'(by simp [block])),packed (block[1]'(by simp [block])) w.id] ++ List.replicate 20 0
+  else if k = 37 then
+    [packed w.kind w.context,packed w.stream w.dynamic,packed w.detail w.id] ++ List.replicate 25 0
+  else if k = 45 then
+    [packed w.kind w.detail,w.node.val,w.bytes.val,a.val,b.val,0,0,
+     packed w.dynamic w.device,w.context.val] ++ List.replicate 19 0
+  else if k = 49 then
+    [packed w.kind w.event,packed w.detail w.id,w.node.val,w.bytes.val,a.val,0,
+     packed w.dynamic w.device,packed w.context w.stream] ++ List.replicate 20 0
   else if k = 36 then
     [packed w.kind w.id,packed w.context w.stream,w.event.val,w.device.val,0,z,w.sequence.val] ++
       List.replicate 21 0
@@ -204,18 +224,14 @@ def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
       (rc.val % 4294967296).toNat] ++ List.replicate 21 0
   else k :: List.replicate 27 0
 
-set_option maxHeartbeats 16000000 in
+set_option maxHeartbeats 32000000 in
 theorem encode_exact (w : activity.Work) (a b : U64) (rc : I32) :
     activity.encode w a b rc ⦃ r => r.val.map (·.val) = layout w a b rc ⦄ := by
   unfold activity.encode
   apply spec_bind (StorageProof.words _ _)
   intro z hz
-  have he : (if b < a then ok a else ok b) ⦃ t => t.val = if b < a then a.val else b.val ⦄ := by
-    split <;> simp_all
-  apply spec_bind he
-  intro t ht
-  simp only [first, lift, bind_ok]
-  split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step*
+  split <;> simp only [first, lift, bind_ok]
+  all_goals split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step*
   all_goals try split_ifs <;> step*
   all_goals subst z
   all_goals simp_all [global_simps,layout,show U64.size = 18446744073709551616 by scalar_tac,Array.repeat,List.replicate_succ,
@@ -223,6 +239,12 @@ theorem encode_exact (w : activity.Work) (a b : U64) (rc : I32) :
     show (2#32#uscalar : U32).val = 2 by rfl,
     show (3#32#uscalar : U32).val = 3 by rfl,
     show (10#32#uscalar : U32).val = 10 by rfl,
+    show (12#32#uscalar : U32).val = 12 by rfl,
+    show (17#32#uscalar : U32).val = 17 by rfl,
+    show (22#32#uscalar : U32).val = 22 by rfl,
+    show (37#32#uscalar : U32).val = 37 by rfl,
+    show (45#32#uscalar : U32).val = 45 by rfl,
+    show (49#32#uscalar : U32).val = 49 by rfl,
     show (36#32#uscalar : U32).val = 36 by rfl,
     show (38#32#uscalar : U32).val = 38 by rfl]
 end RecordProof

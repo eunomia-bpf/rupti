@@ -26,6 +26,17 @@ static int instantiate(Handle *out, Handle g) {
   return 0;
 }
 #ifdef RUNTIME
+int cudaMalloc(Handle *out, size_t bytes) {
+    assert(bytes == 128);
+    *out = (Handle)4096;
+    return 0;
+}
+int cudaFree(Handle p) { return p != (Handle)4096; }
+int cudaStreamCreate(Handle *out) { *out = STREAM; return 0; }
+int cudaStreamDestroy(Handle stream) { return stream != STREAM; }
+int cudaMemcpyPeerAsync(Handle dst, int dc, Handle src, int sc, size_t bytes, Handle stream) {
+    return !dst || !src || dc != 2 || sc != 1 || bytes != 256 || stream != STREAM;
+}
 int cudaGraphInstantiate(Handle *out, Handle g, Q flags) {
   assert(!flags);
   return instantiate(out, g);
@@ -179,13 +190,76 @@ int cuFuncGetName(const char **out, Handle f) {
   *out = "driver_kernel";
   return 0;
 }
+static Q *mapped;
+static U stamps;
+static Q *unpublished;
+int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
+  if (!getenv("MOCK_STAMPS")) return 1;
+  assert(!mapped && flags == 2 && bytes == 8 * (1 + 64 * 65));
+  *out = mapped = calloc(1, bytes);
+  return !mapped;
+}
+int cuMemHostGetDevicePointer_v2(Q *out, Handle host, U flags) {
+  assert(host == mapped && !flags);
+  *out = (uintptr_t)mapped;
+  return 0;
+}
+int cuMemFreeHost(Handle host) {
+  assert(host == mapped);
+  free(host);
+  mapped = NULL;
+  return 0;
+}
+int cuModuleLoadData(Handle *out, const char *ptx) {
+  assert(strstr(ptx, "%globaltimer") && strstr(ptx, "membar.sys"));
+  *out = (Handle)777;
+  return 0;
+}
+int cuModuleUnload(Handle m) {
+  assert(m == (Handle)777 && !mapped);
+  return 0;
+}
+int cuStreamSynchronize(Handle stream) { return stream != NULL; }
+int cuGraphAddKernelNode(Handle *out, Handle g, Handle *deps, size_t n, void *params) {
+  struct { Handle f; Dim grid, block; U shared; Handle *args, *extra; } k;
+  memcpy(&k, params, sizeof k);
+  U i = *(U *)k.args[1];
+  assert(g == (Handle)108 && *(Q *)k.args[0] == (uintptr_t)mapped && i == stamps);
+  assert(k.grid.x == 1 && k.block.x == 1 && n == (i ? 2 : 0));
+  if (i) {
+    assert((uintptr_t)deps[0] == 2099 + i && (uintptr_t)deps[1] == 5999 + i);
+    assert(k.f == (i == 8 ? (Handle)780 : (Handle)779));
+  }
+  if (i == 4 && getenv("MOCK_STAMP_FAILURE")) {
+    stamps = 0;
+    return 1;
+  }
+  *out = (Handle)(uintptr_t)(6000 + stamps++);
+  return 0;
+}
+void publish_stamp(void) {
+  assert(unpublished);
+  *unpublished = *mapped;
+  unpublished = NULL;
+}
 int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
+  if (m == (Handle)777) {
+    *out = !strcmp(n,"rupti_ts_probe") ? (Handle)777 :
+           !strcmp(n,"rupti_ts_begin") ? (Handle)778 :
+           !strcmp(n,"rupti_ts_mark") ? (Handle)779 : (Handle)780;
+    return 0;
+  }
   assert(!m && !strcmp(n, "driver_kernel"));
   *out = (Handle)77;
   return 0;
 }
 int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
                    Handle *args, Handle *extra) {
+  if (f == (Handle)777) {
+    assert(*(Q *)args[0] == (uintptr_t)mapped && !s);
+    *mapped = 10000;
+    return 0;
+  }
   assert(f == (Handle)77 && x == 7 && y == 2 && z == 3 && a == 32 && b == 4 &&
          c == 1 && bytes == 16 && s == STREAM && !args && !extra);
   return 0;
@@ -211,7 +285,54 @@ int cuStreamEndCapture(Handle s, Handle *g) {
   capturing = 0;
   return 0;
 }
+int rupti_pm_snapshot(uint32_t ordinal, Q (*now)(void), rupti_counter_snapshot *sample) {
+    static U tick;
+    if (ordinal || !now) return -1;
+    ++tick;
+    sample->time = 500 * tick;
+    for (U i = 0; i < 5; ++i) sample->words[i] = (tick - 4) * (i + 1);
+    return 0;
+}
+static Handle chain[9];
+static U boundaries, bridges;
+static int cloned;
+int cuDeviceGetAttribute(int *out, int attr, int index) {
+    if (index || (attr != 75 && attr != 76)) return 1;
+    *out = attr == 75 ? 9 : 0;
+    return 0;
+}
+int cuGraphAddEmptyNode(Handle *out, Handle graph, const Handle *deps, size_t count) {
+  assert(graph == (Handle)55 && count == 1 && *deps == (Handle)2000);
+  *out = (Handle)2001;
+  return 0;
+}
+int cuGraphClone(Handle *out, Handle source) {
+    if (source != (Handle)8) return 1;
+    *out = (Handle)108;
+    cloned = 1;
+    return 0;
+}
+int cuGraphDestroy(Handle source) {
+    assert(cloned && source == (Handle)108);
+    cloned = 0;
+    return 0;
+}
+int cuGraphNodeFindInClone(Handle *out, Handle source, Handle copy) {
+    assert(cloned && copy == (Handle)108);
+    *out = (Handle)((uintptr_t)source + 100);
+    return 0;
+}
+int cuGraphExecEventRecordNodeSetEvent(Handle exec, Handle node, Handle event) {
+    assert(cloned && exec == (Handle)1008 && (uintptr_t)node >= 5000 && (uintptr_t)node < 5009);
+    chain[(uintptr_t)node - 5000] = event;
+    return 0;
+}
 int cuGraphGetNodes(Handle g, Handle *array, size_t *n) {
+  if (g == (Handle)108) {
+    if (array) for (size_t i = 0; i < 8; ++i) array[i] = (Handle)(2100+i);
+    *n = 8;
+    return 0;
+  }
   if (g != (Handle)18) {
     size_t count = (uintptr_t)g;
     if (array) {
@@ -228,8 +349,14 @@ int cuGraphGetNodes(Handle g, Handle *array, size_t *n) {
   return 0;
 }
 int cuGraphGetEdges(Handle g, Handle *a, Handle *b, size_t *count) {
-  (void)a;
-  (void)b;
+  if (g == (Handle)8 || g == (Handle)108) {
+    if (a) for (size_t i = 0; i < 7; ++i) {
+      a[i] = (Handle)(2000 + 100 * cloned + i);
+      b[i] = (Handle)(2001 + 100 * cloned + i);
+    }
+    *count = 7;
+    return 0;
+  }
   assert(g == (Handle)18 || g == (Handle)32);
   *count = g == (Handle)32 ? 129 : 0;
   return 0;
@@ -245,18 +372,39 @@ int cuGraphKernelNodeGetParams(Handle n, void *out) {
     Dim grid, block;
     U shared;
   } p = {(Handle)77, GRID, BLOCK, 16};
-  assert(n == (Handle)55);
+  assert(n == (Handle)55 || (uintptr_t)n >= 2000);
   memcpy(out, &p, sizeof p);
   return 0;
 }
 int cuGraphAddDependencies(Handle g, const Handle *a, const Handle *b,
                            size_t n) {
+  if (g == (Handle)55) {
+    assert(n == 1 && *a == (Handle)2001 && *b == (Handle)2002);
+    return 0;
+  }
+  if (g == (Handle)8 || g == (Handle)108) {
+    if (stamps) {
+      assert(stamps == 1 && n == 1 && *a == (Handle)6000 && *b == (Handle)2100);
+      return 0;
+    }
+    assert(n == 1 && (uintptr_t)*a == 5000 + bridges);
+    assert((uintptr_t)*b == 2000u + 100u * cloned + bridges);
+    bridges++;
+    return 0;
+  }
   assert(g == (Handle)18 && *a == (Handle)101 && *b == (Handle)55 && n == 1);
   links++;
   return 0;
 }
 int cuGraphAddEventRecordNode(Handle *out, Handle g, const Handle *dep,
                               size_t n, Handle e) {
+  if (g == (Handle)8 || g == (Handle)108) {
+    assert(boundaries < 9 && n == !!boundaries);
+    assert(!n || (uintptr_t)*dep == 1999u + 100u * cloned + boundaries);
+    *out = (Handle)(uintptr_t)(5000 + boundaries);
+    chain[boundaries++] = e;
+    return 0;
+  }
   assert(g == (Handle)18 && added < 2 && n == added &&
          (!n || *dep == (Handle)55));
   markers[added++] = e;
@@ -264,12 +412,21 @@ int cuGraphAddEventRecordNode(Handle *out, Handle g, const Handle *dep,
   return 0;
 }
 int cuGraphDestroyNode(Handle n) {
+  if ((uintptr_t)n >= 5000) { assert(!cloned); return 0; }
   assert(n == (Handle)101 || n == (Handle)102);
   removed++;
   return 0;
 }
 int cuGraphInstantiate(Handle *out, Handle g, Handle *err, char *log,
                        size_t n) {
+  if (g == (Handle)8 || g == (Handle)108) {
+    if (stamps)
+      assert(stamps == 9 && !boundaries && !bridges);
+    else
+      assert(boundaries == 9 && bridges == 8);
+    *out = (Handle)1008;
+    return 0;
+  }
   assert(g == (Handle)18 && !err && !log && !n && added == 2 * links && links <= 1 &&
          !removed);
   *out = (Handle)88;
@@ -289,6 +446,19 @@ void mock_replay(void) {
     *(U *)markers[i] = ++clock_tick;
 }
 int cuGraphLaunch(Handle exec, Handle stream) {
+  if (exec == (Handle)1008) {
+    if (stamps) {
+      Q *row = mapped + 1 + (*mapped % 64) * 65;
+      for (U i = 0; i < 9; ++i) row[i] = 10000 + 100 * *mapped + i;
+      ++*mapped;
+      if (*mapped == 1) unpublished = row + 64;
+      else row[64] = *mapped;
+      assert(!live && !queries && !intervals);
+      return 0;
+    }
+    for (U i = 0; i < 9; ++i) *(U *)chain[i] = ++clock_tick;
+    return 0;
+  }
   if ((uintptr_t)exec > 1000) {
     assert(stream == STREAM);
     return 0;

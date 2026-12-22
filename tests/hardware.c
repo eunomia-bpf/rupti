@@ -1,4 +1,5 @@
 #include "rupti.h"
+#include "../benchmarks/cuda_context.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -11,6 +12,71 @@ extern void mock_ready(int), mock_fail_destroy(void);
 extern unsigned mock_count(unsigned);
 static rupti_graph graph;
 static rupti_partial partial[2048];
+static void capture_binding(size_t size) {
+  uint32_t request[12] = {11, 11, 12, 0x80};
+  size_t length = size == 32 ? 6 : 8;
+  size_t status = size == 32 ? 7 : 10;
+  uint32_t instance = 3;
+  uintptr_t params = (uintptr_t)&instance;
+  memcpy(&request[4], &params, sizeof params);
+  request[length] = sizeof instance;
+  request[11] = UINT32_MAX;
+  CudaBinding ctx = {0};
+  request[status] = 1;
+  allocation(&ctx, 5, request, size);
+  assert(!ctx.device);
+  request[status] = 0;
+  if (size == 48) {
+    request[9] = 1;
+    allocation(&ctx, 5, request, size);
+    assert(!ctx.device);
+    request[9] = 0;
+  }
+  allocation(&ctx, 5, request, size);
+  assert(ctx.fd == 5 && ctx.client == 11 && ctx.device == 12 && ctx.instance == 3);
+  request[1] = 12;
+  request[2] = 13;
+  request[3] = 0x2080;
+  allocation(&ctx, 5, request, size);
+  assert(ctx.subdevice == 13);
+  nv_channel_group_t group = {.engineType = 2};
+  params = (uintptr_t)&group;
+  memcpy(&request[4], &params, sizeof params);
+  request[length] = sizeof group;
+  request[2] = 14;
+  request[3] = 0xa06c;
+  allocation(&ctx, 5, request, size);
+  assert(!ctx.tsg);
+  group.engineType = 1;
+  allocation(&ctx, 6, request, size);
+  assert(!ctx.tsg);
+  allocation(&ctx, 5, request, size);
+  assert(ctx.tsg == 14);
+}
+static void four_devices(void) {
+  CudaBinding ctx = {0};
+  uint32_t request[12] = {11, 11};
+  for (uint32_t instance = 0; instance < 4; ++instance) {
+    uintptr_t params = (uintptr_t)&instance;
+    memcpy(&request[4], &params, sizeof params);
+    request[1] = 11;
+    request[2] = 12 + instance;
+    request[3] = 0x80;
+    allocation(&ctx, 5, request, sizeof request);
+    request[1] = request[2];
+    request[2] = 20 + instance;
+    request[3] = 0x2080;
+    allocation(&ctx, 5, request, sizeof request);
+  }
+  nv_channel_group_t group = {.engineType = 1};
+  uintptr_t params = (uintptr_t)&group;
+  memcpy(&request[4], &params, sizeof params);
+  request[1] = 12;
+  request[2] = 30;
+  request[3] = 0xa06c;
+  allocation(&ctx, 5, request, sizeof request);
+  assert(ctx.device == 12 && !ctx.instance && ctx.subdevice == 20 && ctx.tsg == 30);
+}
 static void graphs(void) {
   void *exec = 0;
   assert(rupti_graph_poll(&graph) == -1);
@@ -18,7 +84,7 @@ static void graphs(void) {
   assert(rupti_graph_instantiate(&graph, 4, NULL, &exec, (void *)71, 0, 0, 0) == -1);
   assert(rupti_graph_instantiate(&graph, 4, cuGraphInstantiate, &exec,
                                   (void *)71, 0, 0, 0) == 42);
-  assert(!graph.owner && mock_count(0) == 10 && mock_count(1) == 10);
+  assert(!graph.owner && mock_count(0) == 8 && mock_count(1) == 8);
   mock_graph(&graph, 0);
   graph.epoch = 501;
   graph.ptimer = 1000000;
@@ -47,14 +113,14 @@ static void graphs(void) {
   mock_fail_destroy();
   assert(!rupti_graph_destroy(&graph, cuGraphExecDestroy, exec));
   assert(graph.owner && !rupti_graph_release(&graph));
-  assert(mock_count(0) == 19 && mock_count(0) == mock_count(1));
+  assert(mock_count(0) == 16 && mock_count(0) == mock_count(1));
   mock_graph(&graph, 0);
   graph.epoch = 0;
   assert(!rupti_graph_instantiate(&graph, 1, cuGraphInstantiate, &exec,
                                    (void *)71, 0, 0, 0));
   assert(!rupti_graph_launch(&graph, 125, cuGraphLaunch, exec, 0));
   assert(!rupti_graph_destroy(&graph, cuGraphExecDestroy, exec));
-  assert(mock_count(0) == 23 && mock_count(0) == mock_count(1));
+  assert(mock_count(0) == 20 && mock_count(0) == mock_count(1));
 }
 int main(void) {
   _Static_assert(sizeof(rupti_batch) == 3980 &&
@@ -119,6 +185,9 @@ int main(void) {
   uint32_t g = 1;
   assert(rupti_report_pop(words, 2, &g, 0, 7, 42, &r) == 1 && !g &&
          r.time == 88 && r.b == 42);
+  capture_binding(32);
+  capture_binding(48);
+  four_devices();
   graphs();
   puts("graph, DMA and RM checks passed");
 }

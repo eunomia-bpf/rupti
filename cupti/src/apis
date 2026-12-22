@@ -26,7 +26,7 @@
 277:421 cuMemcpyHtoDAsync_v2 | uint64_t dst, const void *src, size_t bytes, void *stream | copy_op(1, bytes, stream)
 279:422 cuMemcpyDtoHAsync_v2 | void *dst, uint64_t src, size_t bytes, void *stream | copy_op(2, bytes, stream)
 281:423 cuMemcpyDtoDAsync_v2 | uint64_t dst, uint64_t src, size_t bytes, void *stream | copy_op(8, bytes, stream)
-319:426 cuMemcpyPeerAsync | uint64_t dst, void *dc, uint64_t src, void *sc, size_t bytes, void *stream | copy_op(10, bytes, stream)
+319:426 cuMemcpyPeerAsync | uint64_t dst, void *dc, uint64_t src, void *sc, size_t bytes, void *stream | peer_copy(bytes, stream, UINT32_MAX, UINT32_MAX, sc, dc, true)
 283:420 cuMemcpyAtoHAsync_v2 | void *dst, void *src, size_t offset, size_t bytes, void *stream | copy_op(4, bytes, stream)
 293:419 cuMemcpyHtoAAsync_v2 | void *dst, size_t offset, const void *src, size_t bytes, void *stream | copy_op(3, bytes, stream)
 289:424 cuMemcpy2DAsync_v2 | const void *desc, void *stream | rectangular_copy(desc, stream, 2)
@@ -72,11 +72,59 @@
 323 cuCtxPushCurrent_v2 | void *context
 15 cuCtxPopCurrent | void **out
 324 cuCtxPopCurrent_v2 | void **out
-11 cuCtxDestroy | void *context
-322 cuCtxDestroy_v2 | void *context
-10 cuCtxCreate | void **out, uint32_t flags, int dev
-235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev
-645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev
-757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev
+11 cuCtxDestroy | void *context ||| !if (!rc) context_gone(context, -1);
+322 cuCtxDestroy_v2 | void *context ||| !if (!rc) context_gone(context, -1);
+389 cuDevicePrimaryCtxReset | int dev ||| !if (!rc) context_gone(NULL, dev);
+545 cuDevicePrimaryCtxReset_v2 | int dev ||| !if (!rc) context_gone(NULL, dev);
+10 cuCtxCreate | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
+235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
+645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
+757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
 16 cudaSetDevice | int dev
-164 cudaDeviceReset | void
+164 cudaDeviceReset | void ||| !if (!rc) context_gone(call.context, device);
+243 cuMemAlloc_v2 | uint64_t *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
+371 cuMemAllocManaged | uint64_t *out, size_t bytes, uint32_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 5, true);
+294 cuMemAllocHost_v2 | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 2, true);
+20 cudaMalloc | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
+25 cudaMallocHost | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 2, true);
+206 cudaMallocManaged | void * *out, size_t bytes, uint32_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 5, true);
+549 cuMemCreate | uint64_t *out, size_t bytes, const void *props, uint64_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
+245 cuMemFree_v2 | uint64_t address ||| if (!rc) memory_event(&call, (uintptr_t)address, 0, 3, false);
+38 cuMemFreeHost | void * address ||| if (!rc) memory_event(&call, (uintptr_t)address, 0, 2, false);
+22 cudaFree | void * address ||| if (!rc) memory_event(&call, (uintptr_t)address, 0, 3, false);
+26 cudaFreeHost | void * address ||| if (!rc) memory_event(&call, (uintptr_t)address, 0, 2, false);
+550 cuMemRelease | uint64_t address ||| if (!rc) memory_event(&call, (uintptr_t)address, 0, 3, false);
+551 cuMemMap | uint64_t address, size_t bytes, size_t offset, uint64_t memory, uint64_t flags ||| if (!rc) memory_event(&call, address, bytes, 3, true);
+552 cuMemUnmap | uint64_t address, size_t bytes ||| if (!rc) memory_event(&call, address, bytes, 3, false);
+318 cuMemcpyPeer | uint64_t dst, void *dc, uint64_t src, void *sc, size_t bytes | peer_copy(bytes, NULL, UINT32_MAX, UINT32_MAX, sc, dc, false)
+160 cudaMemcpyPeer | void *dst, int dc, const void *src, int sc, size_t bytes | peer_copy(bytes, NULL, sc, dc, NULL, NULL, false)
+161 cudaMemcpyPeerAsync | void *dst, int dc, const void *src, int sc, size_t bytes, void *stream | peer_copy(bytes, stream, sc, dc, NULL, NULL, true)
+124 cuStreamCreate | void **out, uint32_t flags ||| if (!rc && out) stream_event(&call, *out, flags, 0, true);
+367 cuStreamCreateWithPriority | void **out, uint32_t flags, int priority ||| if (!rc && out) stream_event(&call, *out, flags, priority, true);
+129 cudaStreamCreate | void **out ||| if (!rc && out) stream_event(&call, *out, 0, 0, true);
+198 cudaStreamCreateWithFlags | void **out, uint32_t flags ||| if (!rc && out) stream_event(&call, *out, flags, 0, true);
+202 cudaStreamCreateWithPriority | void **out, uint32_t flags, int priority ||| if (!rc && out) stream_event(&call, *out, flags, priority, true);
+127 cuStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
+326 cuStreamDestroy_v2 | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
+201 cudaStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
+502 cuGraphAddKernelNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+689 cuGraphAddKernelNode_v2 | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+504 cuGraphAddMemcpyNode | void **out, void *graph, void *const *deps, size_t count, void *params, void *context ||| if (!rc && out) created_node(graph, *out, deps, count);
+506 cuGraphAddMemsetNode | void **out, void *graph, void *const *deps, size_t count, void *params, void *context ||| if (!rc && out) created_node(graph, *out, deps, count);
+525 cuGraphAddChildGraphNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+526 cuGraphAddEmptyNode | void **out, void *graph, void *const *deps, size_t count ||| if (!rc && out) created_node(graph, *out, deps, count);
+530 cuGraphAddHostNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+589 cuGraphAddEventRecordNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+590 cuGraphAddEventWaitNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+618 cuGraphAddExternalSemaphoresSignalNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+621 cuGraphAddExternalSemaphoresWaitNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+638 cuGraphAddMemAllocNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+639 cuGraphAddMemFreeNode | void **out, void *graph, void *const *deps, size_t count, uint64_t address ||| if (!rc && out) created_node(graph, *out, deps, count);
+669 cuGraphAddBatchMemOpNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+712 cuGraphAddNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+723 cuGraphAddNode_v2 | void **out, void *graph, void *const *deps, const void *edges, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+863 cuGraphAddNode_v3 | void **out, void *graph, void *const *deps, const void *edges, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
+523 cuGraphClone | void **out, void *original ||| if (!rc && out) cloned(*out, original);
+518 cuGraphAddDependencies | void *graph, void *const *from, void *const *to, size_t count ||| if (!rc) dependencies(graph, from, to, count);
+727 cuGraphAddDependencies_v2 | void *graph, void *const *from, void *const *to, const void *edge, size_t count ||| if (!rc) dependencies(graph, from, to, count);
+517 cuGraphDestroy | void *graph || (graph_notice(10, (GraphInfo){.graph=graph}), real(graph))

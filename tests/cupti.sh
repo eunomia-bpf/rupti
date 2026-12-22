@@ -19,7 +19,7 @@ aarch64)
 esac
 CC="$cc" python3 tests/check_cupti_layout.py
 python3 tests/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
-unset RUPTI_GRAPH_NODE_BUDGET EXPECT_NODES
+unset RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
@@ -32,8 +32,8 @@ for major in 12 13; do
   sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti_test.h | sort > "$dir/expected"
   diff -u "$dir/expected" "$dir/symbols"
   sed "s/MAJOR/$major/" tests/cupti.abi | diff -u - "$dir/symbols"
-  test "$(wc -l < "$dir/symbols")" -eq 21
-  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^(cu|__cuda).*@@libcu(pti|dart)\.so\./ {exit 1}'
+  test "$(wc -l < "$dir/symbols")" -eq 51
+  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^(cu|__cuda|nvtx).*@@libcu(pti|dart)\.so\./ {exit 1}'
   echo "$runtime { global: cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {
@@ -47,6 +47,8 @@ for major in 12 13; do
   caller -l:"$runtime" -l:libcuda.so.1
   run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
   (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1; run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
+  (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1 RUPTI_GRAPH_BANKS=8 EXPECT_BANKS=1
+   run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
   compile -DPROFILE=$major tests/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
     -l:"$lib" -l:"$runtime" -l:libcuda.so.1 -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/negative-$major"
   (export RUPTI_GRAPH_NODE_BUDGET=32; run LD_PRELOAD="$out/$lib" "$dir/negative-$major")
@@ -55,4 +57,11 @@ if [ "${1:-native}" = native ]; then
   compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
     -l:libcudart.so.13 -l:libcuda.so.1 -ldl -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/bench"
   "$dir/bench"
+  (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
+   "$dir/bench"
+   MOCK_STAMP_FAILURE=1 "$dir/bench"
+   RUPTI_GRAPH_TIMING=events "$dir/bench")
+  for banks in 1 8; do
+    RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=$banks "$dir/bench"
+  done
 fi

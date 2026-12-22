@@ -221,6 +221,8 @@ def main():
         mode = "per-node" if trace_info["graph_nodes"] else "whole-replay" if trace_info["whole_replays"] else "unknown"
         if "rupti" in args.tag or any("librupti_cupti" in p for p in mapped) or trace_info["whole_replays"]:
             nodes = min(budget, 8) if args.small_graph else 0
+            if nodes == 8:
+                assert trace_info["graph_records"] == args.steps * 8, trace_info
             count = args.steps * (nodes or 1)
             assert trace_info["graph_launches"] == args.steps, trace_info
             assert trace_info["graph_records"] == trace_info["graph_timed"] == count, trace_info
@@ -229,6 +231,7 @@ def main():
     print(json.dumps({
         "graph_mode": mode,
         "rupti_graph_node_budget": budget,
+        "rupti_graph_banks": os.getenv("RUPTI_GRAPH_BANKS", "1"),
         "tag": args.tag,
         "mode": args.mode,
         "cuda_only": args.cuda_only,

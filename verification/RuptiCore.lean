@@ -1,3 +1,4 @@
+import RuptiCore.Verification.Graph
 import RuptiCore.Verification.MasterNonDestruction
 import Lean
 import RuptiCore.Proofs.Refinement
