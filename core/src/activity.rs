@@ -206,7 +206,7 @@ pub fn capture(depth: u32, status: i32, begin: bool) -> u32 {
 }
 pub fn select(
     w: &mut Work,
-    mut mask: u64,
+    mask: u64,
     id: u32,
     runtime: bool,
     stream: u32,
@@ -224,9 +224,6 @@ pub fn select(
     }
     if w.kind == 36 {
         w.sequence = id as u64;
-        if mask & (1 << 38) != 0 {
-            mask |= 1 << 36;
-        }
     }
     if w.kind >= 64 || mask & (1 << w.kind) == 0 {
         w.kind = 0;

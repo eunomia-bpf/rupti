@@ -112,15 +112,12 @@ theorem copy_exact (x : U32) :
 def fallback (k : U32) (m : U64) :=
   if k = 10#u32 ∧ m.val &&& 1024 = 0 then 3#u32 else k
 
-def expanded (k : U32) (m : U64) :=
-  if k = 36#u32 ∧ m.val &&& 274877906944 ≠ 0 then m.val ||| 68719476736 else m.val
-
 def filtered (k : U32) (m : Nat) :=
   if k.val ≥ 64 ∨ m &&& ((1 <<< k.val) % U64.size) = 0 then 0#u32 else k
 
 theorem select_exact (w : activity.Work) (m : U64) (id s : U32) (r t : Bool) :
     activity.select w m id r s t ⦃ out =>
-      out.2.kind = filtered (fallback w.kind m) (expanded (fallback w.kind m) m) ∧
+      out.2.kind = filtered (fallback w.kind m) m.val ∧
       out.2.id = id ∧ out.2.runtime.val = r.toNat ∧
       out.2.stream = (if w.kind = 38#u32 ∧ (w.detail = 1#u32 ∨ w.detail = 4#u32)
         then core.num.U32.MAX else s) ∧
@@ -147,33 +144,61 @@ theorem select_exact (w : activity.Work) (m : U64) (id s : U32) (r t : Bool) :
   intro u hu
   apply spec_bind kind
   intro k hk
-  have seq : (if k = 36#u32 then do
-      let v ← lift (UScalar.cast .U64 id)
-      let b ← 1#u64 <<< 38#i32
-      let x ← lift (m &&& b)
-      let y ← if x != 0#u64 then do
-        let a ← 1#u64 <<< 36#i32
-        ok (m ||| a)
-        else ok m
-      ok (v,y)
-    else ok (w.sequence,m)) ⦃ z => z.1.val = (if k = 36#u32 then id.val else w.sequence.val) ∧
-      z.2.val = expanded k m ⦄ := by
-    unfold expanded
-    step*; split <;> step*; simp_all [global_simps]
+  have seq : (if k = 36#u32 then ok (UScalar.cast .U64 id) else ok w.sequence)
+      ⦃ v => v.val = (if k = 36#u32 then id.val else w.sequence.val) ⦄ := by
+    split_ifs <;> simp_all [global_simps]
   apply spec_bind seq
-  rintro ⟨v,y⟩ ⟨hv,hy⟩
+  intro v hv
   have finalKind : (if k ≥ 64#u32 then ok 0#u32 else do
       let bit ← 1#u64 <<< k
-      let x ← lift (y &&& bit)
-      if x = 0#u64 then ok 0#u32 else ok k) ⦃ z => z = filtered k y.val ⦄ := by
+      let x ← lift (m &&& bit)
+      if x = 0#u64 then ok 0#u32 else ok k) ⦃ z => z = filtered k m.val ⦄ := by
     unfold filtered
     step*; simp_all [global_simps]
   have same : k = 36#u32 ↔ w.kind = 36#u32 := by rw [hk]; unfold fallback; split <;> simp_all
   apply spec_bind finalKind
   intro z hz
   simp only [same] at hv
-  rw [hy,hk] at hz
+  rw [hk] at hz
   split_ifs <;> simp [hz,hu,hv,hi] <;> grind
+
+theorem select_cuda_event_requires_explicit_bit
+    (w : activity.Work) (m : U64) (id s : U32) (r t : Bool)
+    (hno36 : m.val &&& 68719476736 = 0) :
+    activity.select w m id r s t ⦃ out =>
+      out.2.kind ≠ 36#u32 ∧
+      (w.kind = 36#u32 → out.2.kind = 0#u32 ∧ out.1 = false ∧ out.2.sequence.val = id.val) ⦄ := by
+  have width : U64.size = 18446744073709551616 := by scalar_tac
+  have h := select_exact w m id s r t
+  refine spec_mono h ?_
+  intro out ⟨hkind, _, _, _, hseq, htime⟩
+  have hbit36 : (1 <<< (36#u32).val) % U64.size = 68719476736 := by
+    rw [width]; decide
+  constructor
+  · intro h36
+    rw [h36] at hkind
+    unfold filtered at hkind
+    split at hkind
+    · exact absurd hkind (by decide)
+    · rename_i hneg
+      have hfb : fallback w.kind m = 36#u32 := hkind.symm
+      rw [hfb, hbit36] at hneg
+      exact hneg (Or.inr hno36)
+  · intro hw36
+    have hfb : fallback w.kind m = 36#u32 := by
+      unfold fallback; simp [hw36]
+    have hzero : out.2.kind = 0#u32 := by
+      rw [hkind, hfb]
+      unfold filtered
+      rw [hbit36]
+      simp [hno36]
+    have hnot : out.1 = false := by
+      cases h1 : out.1
+      · rfl
+      · exfalso
+        have := htime.mp h1
+        exact this.1 hzero
+    exact ⟨hzero, hnot, by simpa [hw36] using hseq⟩
 end RecordProof
 
 namespace RecordProof
