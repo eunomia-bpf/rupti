@@ -1,13 +1,15 @@
-use crate::ring::{index, offer, take, Record};
-use core::sync::atomic::{AtomicU64, Ordering::*};
+use crate::ring::{claim, index, orders, Record};
+use core::sync::atomic::{AtomicU64, Ordering, Ordering::*};
 #[repr(C)]
 struct Slot {
     seq: AtomicU64,
     words: [AtomicU64; 8],
 }
-impl Slot {
-    const fn new(i: u64) -> Self {
-        Self { seq: AtomicU64::new(i), words: [const { AtomicU64::new(0) }; 8] }
+fn order(tag: u8) -> Ordering {
+    match tag {
+        1 => Acquire,
+        2 => Release,
+        _ => Relaxed,
     }
 }
 /// Bounded MPMC queue. A contended reservation fails immediately. No counter wrap:
@@ -21,7 +23,8 @@ pub struct Ring<const N: usize> {
 }
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
-        let slots = [const { Slot::new(u64::MAX) }; N];
+        let slots =
+            [const { Slot { seq: AtomicU64::new(u64::MAX), words: [const { AtomicU64::new(0) }; 8] } }; N];
         Self { head: AtomicU64::new(0), tail: AtomicU64::new(0), slots, dropped: AtomicU64::new(0) }
     }
     /// Requires exclusive cold access, including after fork.
@@ -33,41 +36,36 @@ impl<const N: usize> Ring<N> {
             s.seq.store(u64::MAX, Relaxed);
         }
     }
+    fn reserve(&self, push: bool) -> Option<(&Slot, u64)> {
+        let (read, cas, _, _) = orders(push);
+        let h = self.head.load(Relaxed);
+        let t = self.tail.load(if push { Acquire } else { Relaxed });
+        let (cursor, p) = if push { (&self.head, h) } else { (&self.tail, t) };
+        let s = self.slots.get(index(p, N as u64) as usize)?;
+        let (next, stamp) = claim(push, h, t, N as u64, s.seq.load(order(read)))?;
+        cursor.compare_exchange(p, next, order(cas), Relaxed).ok()?;
+        Some((s, stamp))
+    }
     pub fn push(&self, r: Record) -> bool {
-        let p = self.head.load(Relaxed);
-        let (n, drop) = offer(p, self.tail.load(Acquire), N as u64);
-        if !drop {
-            if let Some(s) = self.slots.get(index(p, N as u64) as usize) {
-                let seq = s.seq.load(Acquire);
-                if crate::ring::writable(seq, p, N as u64)
-                    && self.head.compare_exchange(p, n, Relaxed, Relaxed).is_ok()
-                {
-                    for (a, b) in s.words.iter().zip(Record::pack(r)) {
-                        a.store(b, Relaxed);
-                    }
-                    s.seq.store(n, Release);
-                    return true;
-                }
-            }
+        let Some((s, stamp)) = self.reserve(true) else {
+            let _ = self.dropped.try_update(Relaxed, Relaxed, |d| d.checked_add(1));
+            return false;
+        };
+        let (_, _, word, publish) = orders(true);
+        for (a, b) in s.words.iter().zip(Record::pack(r)) {
+            a.store(b, order(word));
         }
-        let _ = self.dropped.try_update(Relaxed, Relaxed, |d| d.checked_add(1));
-        false
+        s.seq.store(stamp, order(publish));
+        true
     }
     pub fn pop(&self) -> Option<Record> {
-        let p = self.tail.load(Relaxed);
-        let (n, recycle) = take(self.head.load(Relaxed), p, N as u64);
-        if n == p {
-            return None;
-        }
-        let s = self.slots.get(index(p, N as u64) as usize)?;
-        if s.seq.load(Acquire) != n || self.tail.compare_exchange(p, n, Release, Relaxed).is_err() {
-            return None;
-        }
+        let (s, stamp) = self.reserve(false)?;
+        let (_, _, word, publish) = orders(false);
         let mut words = [0; 8];
         for (a, b) in words.iter_mut().zip(s.words.iter()) {
-            *a = b.load(Relaxed);
+            *a = b.load(order(word));
         }
-        s.seq.store(recycle, Release);
+        s.seq.store(stamp, order(publish));
         Some(Record::unpack(words))
     }
 }

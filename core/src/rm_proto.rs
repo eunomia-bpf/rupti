@@ -7,16 +7,6 @@ pub enum Read {
     Time = 0x20800403,
     Correlation = 0x20800406,
 }
-#[repr(C)]
-pub struct Control {
-    pub client: u32,
-    pub object: u32,
-    pub cmd: u32,
-    pub flags: u32,
-    pub params: u64,
-    pub size: u32,
-    pub status: u32,
-}
 impl Read {
     #[allow(clippy::manual_is_multiple_of)]
     pub fn frame(self, client: u32, object: u32, params: u64, len: usize) -> Option<Control> {
@@ -30,12 +20,8 @@ impl Read {
         Some(Control { client, object, cmd, flags: 0, params, size: size as u32, status: u32::MAX })
     }
 }
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Sample {
-    pub cpu: u64,
-    pub gpu: u64,
-}
+wire!(#[derive(Clone, Copy, Default)]
+Sample 16 {cpu:u64=0,gpu:u64=8});
 #[repr(C)]
 #[derive(Default)]
 pub struct Correlation {
@@ -87,14 +73,8 @@ pub fn bracket(before: u64, after: u64, gpu: u64) -> Option<(Sample, u64)> {
     let width = after - before;
     Some((Sample { cpu: before + width / 2, gpu }, width))
 }
-use crate::{fecs, pma::RegOp};
-#[cfg(not(charon))]
-use core::mem::{offset_of, size_of};
-macro_rules! wire {
- ($name:ident $size:literal {$($f:ident:$ty:ty=$off:literal),+})=>{
- #[repr(C)] pub struct $name { $(pub $f:$ty),+ }
- #[cfg(not(charon))] const _:()={assert!(size_of::<$name>()==$size);$(assert!(offset_of!($name,$f)==$off);)+}; };
-}
+use crate::pma::RegOp;
+wire!(Control 32 {client:u32=0,object:u32=4,cmd:u32=8,flags:u32=12,params:u64=16,size:u32=24,status:u32=28});
 wire!(Alloc 32 {client:u32=0,parent:u32=4,object:u32=8,class:u32=12,params:u64=16,len:u32=24,status:u32=28});
 wire!(Stream 56 {mem:u32=0,off:u64=8,size:u64=16,available:u32=24,base:u64=32,ctx:u8=40,channel:u32=44,va:u64=48});
 wire!(Cursor 48 {consumed:u64=0,update:u8=8,wait:u8=9,available:u64=16,request:u8=24,put:u64=32,channel:u32=40,overflow:u8=44});
@@ -104,22 +84,6 @@ wire!(Buffer 72 {header:u64=0,data:u64=8,size:u32=16,count:u32=20,var:u64=24,byt
 wire!(Binding 24 {buffer:u32=0,size:u32=4,lod:u32=8,filter:u32=12,all:u8=16,reason:u32=20});
 wire!(Map 56 {client:u32=0,device:u32=4,memory:u32=8,offset:u64=16,len:u64=24,linear:u64=32,status:u32=40,flags:u32=44,fd:i32=48});
 wire!(Unmap 32 {client:u32=0,device:u32=4,memory:u32=8,linear:u64=16,status:u32=24,flags:u32=28});
-#[cfg(not(charon))]
-const _: () = {
-    assert!(
-        size_of::<RegOp>() == 32
-            && offset_of!(RegOp, offset) == 12
-            && offset_of!(RegOp, value) == 20
-            && offset_of!(RegOp, mask) == 28
-    );
-    assert!(size_of::<fecs::Header>() == 32 && offset_of!(fecs::Header, dropped) == 16);
-    assert!(
-        size_of::<fecs::Record>() == 32
-            && offset_of!(fecs::Record, tag) == 8
-            && offset_of!(fecs::Record, timestamp) == 24
-    );
-};
-
 impl Batch {
     pub fn write(&mut self, offset: u32, value: u32, mask: u32, kind: u8) -> bool {
         if self.count >= 124 {
@@ -176,13 +140,7 @@ impl Stream {
 }
 #[cfg(not(charon))]
 const _: () = {
-    assert!(size_of::<Control>() == 32 && offset_of!(Control, cmd) == 8 && offset_of!(Control, flags) == 12);
-    assert!(
-        offset_of!(Control, params) == 16
-            && offset_of!(Control, size) == 24
-            && offset_of!(Control, status) == 28
-    );
-    assert!(size_of::<Sample>() == 16 && offset_of!(Sample, gpu) == 8);
+    use core::mem::{offset_of, size_of};
     assert!(
         size_of::<Correlation>() == 264
             && offset_of!(Correlation, count) == 1

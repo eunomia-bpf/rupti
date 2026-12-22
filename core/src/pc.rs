@@ -20,15 +20,9 @@ pub fn header(word: u32) -> Option<Header> {
 pub fn decode_tpc_id(id: u32) -> (u32, u32, u32) {
     (id >> 5, (id >> 1) & 15, id & 1)
 }
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct Sample {
-    pub pc: u64,
-    pub key: u8,
-    pub wave: u8,
-    pub active: bool,
-    pub reason: u8,
-}
+wire!(#[derive(Default, Clone, Copy)]
+Sample 16 {pc:u64=0,key:u8=8,wave:u8=9,active:bool=10,
+    reason:u8=11});
 pub fn reason(key: u8, bw: bool) -> u8 {
     if bw {
         match key {
@@ -75,12 +69,8 @@ pub fn blackwell(x: u64, y: u8) -> Sample {
         reason: reason(key, true),
     }
 }
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-pub struct Partial {
-    pub bits: u64,
-    pub used: u8,
-}
+wire!(#[derive(Default, Clone, Copy)]
+Partial 16 {bits:u64=0,used:u8=8});
 impl Partial {
     pub fn reset(&mut self, dropped: bool) {
         if dropped {
@@ -139,17 +129,11 @@ pub fn packet(
     }
     Some((h, n))
 }
+wire!(
 /// Space-Saving, keyed by PC and raw stall key. Lane counts require an external source.
 #[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub struct Hot {
-    pub pc: u64,
-    pub key: u64,
-    pub samples: u64,
-    pub error: u64,
-    pub active_lanes: u64,
-    pub issued_lanes: u64,
-}
+Hot 48 {pc:u64=0,key:u64=8,samples:u64=16,error:u64=24,
+    active_lanes:u64=32,issued_lanes:u64=40});
 pub fn credit(h: &mut Hot, n: u64, active: u64, issued: u64) {
     h.samples = h.samples.saturating_add(n);
     h.active_lanes = h.active_lanes.saturating_add(active);

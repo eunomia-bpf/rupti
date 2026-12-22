@@ -1,5 +1,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
+/// Keep the C layout checks next to the fields they constrain.
+macro_rules! wire {
+    ($(#[$attr:meta])* $name:ident $size:literal {$($f:ident:$ty:ty=$off:literal),+}) => {
+        $(#[$attr])* #[repr(C)] pub struct $name { $(pub $f:$ty),+ }
+        #[cfg(not(charon))] const _: () = {
+            assert!(core::mem::size_of::<$name>() == $size);
+            $(assert!(core::mem::offset_of!($name,$f) == $off);)+
+        };
+    };
+}
 pub mod activity;
 pub mod clock;
 pub mod correlation;

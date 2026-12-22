@@ -31,7 +31,7 @@ fn main() {
 }
 #[rustfmt::skip]
 fn generate(out: &std::path::Path) {
-    let private = "rupti_ring_pop rupti_graph_release rupti_graph_poll rupti_graph_launch rupti_graph_instantiate rupti_graph_destroy depth_after site_mask select_work stack_reset stack_push stack_pop reserve next_record record_size gpu_begin gpu_end gpu_flush emit_api emit_work uid graph_work route copy_detail"
+    let private = "rupti_ring_pop rupti_graph_release rupti_graph_poll rupti_graph_launch rupti_graph_instantiate rupti_graph_destroy depth_after site_mask select_work stack_reset stack_push stack_pop reserve next_record record_size gpu_begin gpu_end gpu_flush emit_api emit_work uid graph_work route copy_detail user_gate fork_gen gate_operand fork_event callback_open"
         .split_whitespace().map(|n| format!("__asm__(\".hidden {n}\");\n")).collect::<String>();
     fs::write(out.join("private.h"), private).unwrap();
     let (mut sites,mut wrappers,mut hooks)=(String::from("static Site sites[]={\n"),String::new(),String::from("static DriverHook hooks[]={\n"));

@@ -89,7 +89,7 @@ theorem destroy (s : graph.Replay) (ok : Bool) :
       (¬ok → r = s) ∧ r.owner = s.owner ⦄ := by
   unfold graph.Replay.destroy graph.Replay.discard CoreModels.core.num.U64.saturating_add
     CoreModels.rust_primitives.arithmetic.saturating_add_u64
-  cases ok <;> step*
+  cases ok <;> split_ifs <;> simp_all [global_simps]
 
 theorem release (s : graph.Replay) (ok : Bool) (live : s.exec.val ≠ 0) :
     s.release ok ⦃ r => r = s ⦄ := by
@@ -205,11 +205,9 @@ theorem conservation (s : graph.Replay) (one : s.pending.val ≤ 1)
     s.destroy true ⦃ t => t.lost.val = s.lost.val + s.pending.val ∧ t.pending.val = 0 ⦄ := by
   unfold graph.Replay.destroy graph.Replay.discard CoreModels.core.num.U64.saturating_add
     CoreModels.rust_primitives.arithmetic.saturating_add_u64
-  step*
+  simp only [ite_true]
+  split <;> simp_all [global_simps]
   simp only [UScalar.saturating_add, UScalar.max_UScalarTy_U64_eq, U64.max_eq]
-  constructor
-  swap
-  · rfl
   change (BitVec.ofNat 64 (min 18446744073709551615 (s.lost.val+1))).toNat = _
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
   scalar_tac

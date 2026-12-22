@@ -1,4 +1,4 @@
-import RuptiCore.Proofs.Boundary
+import RuptiCore.Proofs.Completeness
 
 namespace Concurrency
 
@@ -303,5 +303,48 @@ theorem loss_trace (s : Config) (h : s.drops < 2^64) (xs : List Change)
     obtain ⟨bound,inc⟩ := counter h op
     obtain ⟨le,ok⟩ := ih _ bound epoch.2
     exact ⟨Nat.le_trans (inc (Ne.symm epoch.1)) le,ok⟩
+
+end Concurrency
+
+namespace Concurrency
+open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
+set_option maxHeartbeats 4000000
+
+theorem tags (b : Bool) :
+    ring.orders b = ok (1#u8, if b then 0#u8 else 2#u8, 0#u8, 2#u8) := by
+  cases b <;> rfl
+
+theorem reserve (b : Bool) (h t n s : U64) :
+    ring.claim b h t n s ⦃ r => ∀ x y, r = .Some (x,y) →
+      2 ≤ n.val ∧ (if b then h.val else t.val) + n.val < 2^64 ∧
+      x.val = (if b then h.val else t.val) + 1 ∧
+      (if b then y = x ∧ t.val ≤ h.val ∧ h.val < t.val+n.val ∧
+        (n.val ≤ h.val → s.val = h.val)
+       else y.val = t.val+n.val ∧ s.val = t.val+1 ∧ t.val < h.val) ⦄ := by
+  unfold ring.claim
+  cases b
+  · apply spec_bind (Completeness.take h t n)
+    intro r hr
+    rcases r with ⟨x,y⟩
+    step*
+  · apply spec_bind (Completeness.offer h t n)
+    rintro ⟨x,lost⟩ hr
+    obtain ⟨b,eq,hb⟩ := spec_imp_exists (BoundaryProof.writable s h n)
+    cases lost <;> cases b <;> simp_all [global_simps]; grind
+
+theorem admission (u e : U32) (close : Bool) :
+    ring.gate u close e ⦃ r =>
+      (r ≠ u ↔ e ≠ core.num.U32.MAX ∧ u.val < 2^30-1 ∧ (close → u.val = 0)) ∧
+      (r ≠ u → r.val = if close then 2^30 else u.val+1) ⦄ := by
+  unfold ring.gate
+  cases close <;> step*
+
+theorem generation (e : U32) (child : Bool) :
+    ring.fork_gen e child ⦃ r =>
+      r.val = if child then 2^32-1 else min (2^32-1) (e.val+1) ⦄ := by
+  unfold ring.fork_gen CoreModels.core.num.U32.saturating_add rust_primitives.arithmetic.saturating_add_u32
+  cases child <;> simp [global_simps, UScalar.saturating_add, U32.rMax, U32.max_eq]
+  change (BitVec.ofNat 32 (min 4294967295 (e.val+1))).toNat = _
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
 
 end Concurrency

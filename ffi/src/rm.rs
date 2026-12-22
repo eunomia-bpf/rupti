@@ -1,10 +1,7 @@
 use core::arch::asm; use rupti_core::rm_proto::{Correlation, Read, Sample, RM_CONTROL};
-#[cfg(target_arch = "x86_64")]
-pub(super) const IOCTL: usize = 16;
-#[cfg(target_arch = "aarch64")]
-pub(super) const IOCTL: usize = 29;
-pub(super) unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
-    let r: isize;
+#[cfg(target_arch = "x86_64")] pub(super) const IOCTL: usize = 16;
+#[cfg(target_arch = "aarch64")] pub(super) const IOCTL: usize = 29;
+pub(super) unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize { let r: isize;
     unsafe {
         #[cfg(target_arch = "x86_64")]
         asm!("syscall",inlateout("rax") n as isize=>r,in("rdi") a,in("rsi") b,in("rdx") c,lateout("rcx") _,lateout("r11") _,options(nostack));

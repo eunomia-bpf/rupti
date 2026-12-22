@@ -33,6 +33,48 @@ def check(value, expected, label):
         raise ValueError(f"{label}: {value} != {expected}")
 
 
+def adapters():
+    # Source correspondence only. These checks do not establish instruction lowering.
+    def compact(path):
+        return re.sub(r"\s+", "", (ROOT / path).read_text())
+
+    shim = compact("cupti/src/shim.c")
+    calls = re.findall(r"atomic_\w+\(&users,[^;]*?memory_order_\w+\)", shim)
+    check(sorted(calls), sorted([
+        "atomic_load_explicit(&users,memory_order_acquire)",
+        "atomic_compare_exchange_weak_explicit(&users,&old,next,memory_order_acq_rel,memory_order_relaxed)",
+        "atomic_fetch_sub_explicit(&users,gate_operand(FINISH),memory_order_release)",
+        "atomic_fetch_and_explicit(&users,gate_operand(REOPEN),memory_order_acq_rel)",
+        "atomic_fetch_or_explicit(&users,gate_operand(SHUTDOWN),memory_order_acq_rel)",
+    ]), "users atomic operations")
+    for statement in (
+        "returncallback_open(atomic_load_explicit(&users,memory_order_acquire),LOAD(generation));",
+        "if(c->callback&&can_call())",
+        "if(c->callback&&c->callback==subscriber&&can_call())",
+        "if(b->data&&can_call())b->done(",
+        "if(b->done&&can_call())r(",
+        "enum{FINISH,REOPEN,SHUTDOWN,EXITING=1u<<31}",
+        "next=user_gate(old,close,LOAD(generation));if(next==old)returnfalse;",
+        "registered=!foreign_pid()&&!pthread_atfork(NULL,NULL,on_fork);",
+        "if(!registered)generation=fork_event(LOAD(generation),false,false);",
+        "on_fork(void){generation=fork_event(LOAD(generation),true,true);}",
+        "generation=fork_gen(LOAD(generation),false);",
+        "if(LOAD(inside)||LOAD(in_resolve)||child())returnfalse;",
+    ):
+        check(shim.count(statement), 1, statement)
+    profiler = compact("ffi/src/profiler.rs")
+    for name, sequence in (
+        ("rupti_fecs_pop", ["(*h).get).read_volatile()", "(*h).put).read_volatile()",
+                            "profiler_poll_step(snapshot.get,snapshot.put,n)", "fence(core::sync::atomic::Ordering::Acquire)",
+                            "data.add(indexasusize).read_volatile()", "r.cmd(0x90cd0102,&mut[next,0])", "fecs::publish(rc,&v)"]),
+        ("rupti_report_pop", ["profiler_poll_step(*get,put,n)", "fence(core::sync::atomic::Ordering::Acquire)",
+                              "data.add(indexasusize).read_volatile()", "report::publish(", "*get=next"]),
+    ):
+        body = profiler.split("fn"+name+"(", 1)[1].split("#[no_mangle]", 1)[0]
+        positions = [body.index(tok) for tok in sequence]
+        check(positions, sorted(positions), name+" access order")
+
+
 def binary(path):
     def dump(flag):
         return subprocess.check_output(["readelf", "-W", flag, path], text=True)
@@ -51,6 +93,37 @@ def binary(path):
             raise ValueError(f"exported errno accessor: {path}")
         if name.startswith(("_Z", "__gxx_", "__cxa_throw")):
             raise ValueError(f"unexpected symbol: {line}")
+
+    # Normalize each ELF independently and keep the digest beside that exact build.
+    so = Path(path)
+    cupti = "cupti" in so.name
+    proof = (ROOT / "verification/RuptiCore/Proofs/Redlines.lean").read_text().splitlines()
+    exports = [row.split()[7] for row in symbols.splitlines()
+               if len(row.split()) >= 8 and row.split()[4] in ("GLOBAL", "WEAK")
+               and row.split()[6] != "UND" and (not cupti or row.split()[7].startswith("cupti"))]
+    forbidden = r"(__tls_get_addr|__aarch64_read_tp_dynamic|malloc|calloc|realloc|free|\w*printf(_chk)?|puts|fwrite|write|open(at)?|pthread_mutex_lock|pthread_spin_lock|atexit|__cxa_atexit)"
+    imports = [r.split()[7].split("@")[0] for r in symbols.splitlines()
+               if len(r.split()) >= 8 and r.split()[6] == "UND"]
+    blocked = [name for name in imports if re.fullmatch(forbidden, name)]
+    table = dump("-s")
+    source = ROOT / ("cupti" if cupti else "ffi") / "src/lib.rs"
+    facts = [len(exports), needed == ["libc.so.6"], all(tuple(map(int, v.split("."))) <= (2, 34)
+             for v in versions), "rupti_unreachable_panic" not in table,
+             "#![no_std]" in source.read_text().splitlines(), len(blocked)]
+    label = "cuptiFacts" if cupti else "hostFacts"
+    declarations = [f"def {label} : Binary := ⟨" + ", ".join(str(v).lower() for v in facts) + "⟩"]
+    if cupti:
+        tls = all(re.search(r"TLS +LOCAL .* "+name+r"$", table, re.M) for name in ("inside", "in_resolve"))
+        tls = tls and "STATIC_TLS" in dump("-d")
+        build = (ROOT / "cupti/build.rs").read_text()
+        limit = int(re.search(r"-Wframe-larger-than=(\d+).*?-Werror", build)[1])
+        declarations.append(f"def shimFacts : Bool × Nat := ({str(tls).lower()}, {limit})")
+    for declaration in declarations:
+        check(proof.count(declaration), 1, f"{path} verification mismatch {declaration} {blocked}")
+    receipt = {"sha256": hashlib.sha256(so.read_bytes()).hexdigest(), "checked": declarations,
+               "versions": sorted(set(versions)), "exports": sorted(exports)}
+    so.with_name(so.name + ".checked.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(so.name, receipt["sha256"], *declarations)
 
 
 # Field order here names corresponding Rust fields, including explicit padding.
@@ -258,6 +331,7 @@ if __name__ == "__main__":
     import sys
     os.chdir(ROOT)
     if sys.argv[1:]:
+        adapters()
         for path in sys.argv[1:]:
             binary(path)
     else:
