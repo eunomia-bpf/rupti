@@ -24,7 +24,7 @@ before merging.
 Run from the repository root with Rust 1.98.1 and a GNU C compiler.
 
 ```sh
-cargo fmt --check
+tests/run.sh fmt
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --release -p rupti-core
 tests/budget.sh
@@ -49,9 +49,12 @@ TRACE_OUTPUT="$PWD/target/kineto.json" tests/torch_kineto.sh
 
 ## Engineering limits
 
-- Keep production at or below 3,000 lines. At least 50% must be safe Rust.
-  `tests/budget.sh` enforces the stricter 55% minimum. Keep the `no_std`
-  core free of unsafe code and runtime dependencies.
+- Run `cargo fmt --all` and `cargo fmt --manifest-path fuzz/Cargo.toml`.
+  Use the default 100-column Rust style throughout. CI rejects local
+  formatter configuration files and formatting exemptions.
+- Keep the `no_std` core free of unsafe code and runtime dependencies.
+  Report [production SLOC](docs/verification.md#production-source) with
+  `tests/budget.sh` and explain changes to the native trusted computing base.
 - Use Rust and C11 only. Preserve preload safety, versioned exports and the
   `GLIBC_2.34` ceiling. Link only libc and the platform loader.
 - Use Lean 4 for proofs, with no Kani, GenMC, `sorry` or additional axioms.

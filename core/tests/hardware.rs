@@ -22,7 +22,10 @@ fn interleaved_tpc_and_drop() {
     };
     assert_eq!(feed(2047, false, &bytes[..7]).0, 0);
     assert_eq!(feed(127, false, &bytes[..4]).0, 0);
-    assert_eq!(feed(2047, false, &bytes[7..]), (1, (v & ((1 << 45) - 1)) << 4, 0));
+    assert_eq!(
+        feed(2047, false, &bytes[7..]),
+        (1, (v & ((1 << 45) - 1)) << 4, 0)
+    );
     assert_eq!(feed(127, true, &[1; 28]).2, 4);
     assert_eq!(feed(127, true, &[]).2, 0);
     assert_eq!(pc::decode_tpc_id(2047), (63, 15, 1));
@@ -31,12 +34,28 @@ fn interleaved_tpc_and_drop() {
     }
     let x = (1u64 << 52) | 0x1234;
     let b = ((x << 8) | 0xc8).to_le_bytes();
-    assert_eq!(pc::packet(&frame(4, false, &b), &mut state, true, &mut out).unwrap().1, 0);
-    assert_eq!(pc::packet(&frame(4, false, &[0xb8]), &mut state, true, &mut out).unwrap().1, 1);
+    assert_eq!(
+        pc::packet(&frame(4, false, &b), &mut state, true, &mut out)
+            .unwrap()
+            .1,
+        0
+    );
+    assert_eq!(
+        pc::packet(&frame(4, false, &[0xb8]), &mut state, true, &mut out)
+            .unwrap()
+            .1,
+        1
+    );
     let s = out[0];
-    assert_eq!((s.pc, s.key, s.reason, s.wave, s.active), (x << 4, 8, 4, 59, true));
+    assert_eq!(
+        (s.pc, s.key, s.reason, s.wave, s.active),
+        (x << 4, 8, 4, 59, true)
+    );
     let a = pc::ampere((1 << 62) | (63 << 50) | (9 << 45) | ((1 << 45) - 1));
-    assert_eq!((a.pc, a.wave, a.active, a.reason), (((1 << 45) - 1) << 4, 63, true, 4));
+    assert_eq!(
+        (a.pc, a.wave, a.active, a.reason),
+        (((1 << 45) - 1) << 4, 63, true, 4)
+    );
 }
 #[test]
 fn context_intervals() {
@@ -60,7 +79,13 @@ fn context_intervals() {
     assert_eq!(record(1, 65, 7, true), (0, 0));
     for n in 2..100 {
         for g in 0..n {
-            let h = fecs::Header { get: g, put: (g + n - 1) % n, count: 0, dropped: 12, var_dropped: 7 };
+            let h = fecs::Header {
+                get: g,
+                put: (g + n - 1) % n,
+                count: 0,
+                dropped: 12,
+                var_dropped: 7,
+            };
             assert_eq!(fecs::acknowledge(&h, n), Some(((g + 1) % n, 12, 7)));
             assert!(fecs::next(g, g, n).is_none());
         }
@@ -68,8 +93,18 @@ fn context_intervals() {
 }
 #[test]
 fn counters_and_bounds() {
-    let p = pma::ChipProfile { first: 0x244000, read_end: 0x244008, write_end: 0x244004 };
-    let mut op = pma::RegOp { offset: p.first, op: 1, mask: 1, value: 1, ..Default::default() };
+    let p = pma::ChipProfile {
+        first: 0x244000,
+        read_end: 0x244008,
+        write_end: 0x244004,
+    };
+    let mut op = pma::RegOp {
+        offset: p.first,
+        op: 1,
+        mask: 1,
+        value: 1,
+        ..Default::default()
+    };
     assert!(pma::validate(&p, &[op; 124]));
     assert!(!pma::validate(&p, &[op; 125]));
     op.offset += 4;
@@ -79,10 +114,16 @@ fn counters_and_bounds() {
     op.offset -= 1;
     assert!(!pma::valid(&p, &op));
     let mut prev = [u32::MAX, 0, 1, 2];
-    assert_eq!(pma::deltas(&[0, 1, 2, 3], &mut prev, [0, 4, 8, 12]), Some([1; 4]));
+    assert_eq!(
+        pma::deltas(&[0, 1, 2, 3], &mut prev, [0, 4, 8, 12]),
+        Some([1; 4])
+    );
     assert_eq!(pma::deltas(&[4, 5], &mut prev, [0, 4, 8, 12]), None);
     assert_eq!(prev, [0, 1, 2, 3]);
-    assert_eq!(pma::span(u64::MAX - 1, u64::MAX, u64::MAX, false), Some((1, u64::MAX - 1, u64::MAX - 1)));
+    assert_eq!(
+        pma::span(u64::MAX - 1, u64::MAX, u64::MAX, false),
+        Some((1, u64::MAX - 1, u64::MAX - 1))
+    );
     let mut top = [pc::Hot::default(); 2];
     for i in [1, 1, 2, 3, 1] {
         pc::add(&mut top, i, 11, 1, 32, 12);
@@ -93,7 +134,10 @@ fn counters_and_bounds() {
 #[test]
 fn published_release_fields() {
     assert_eq!(report::gpfifo(0x101, 2 | (16 << 10)), (0x200000100, 16));
-    assert_eq!(report::pushbuffer([0x20040004, 1, 32, 7, 2]), Some((0x100000020, 7)));
+    assert_eq!(
+        report::pushbuffer([0x20040004, 1, 32, 7, 2]),
+        Some((0x100000020, 7))
+    );
     assert!(report::pushbuffer([0x20040004, 1, 32, 7, (1 << 24) | 2]).is_none());
     let mut w = [0; 32];
     w[18] = 3 << 4;

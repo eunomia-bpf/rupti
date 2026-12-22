@@ -12,16 +12,32 @@ All proof obligations use Lean 4. The package has **380
 theorems** across 6,216 audited declarations and checks **144/144 extracted production functions**.
 Including 20 generated loop definitions and bodies gives 164/164.
 
-| Production source | Lines |
-| --- | ---: |
-| Safe Rust core | 1,703 |
-| C ABI and build script | 429 |
-| CUPTI and build script | 785 |
-| Public header | 81 |
-| Total | 2,998 |
+## Production source
 
-The safe Rust share is 56.80%. It includes the atomic storage adapter.
-The [budget check](../tests/budget.sh) counts all core Rust files.
+[Run the count](../tests/budget.sh) with `tests/budget.sh`. Each physical
+line containing code counts once, including lines with trailing comments.
+Blank and comment-only lines are excluded.
+
+| Production source | SLOC |
+| --- | ---: |
+| Verified safe core modules | 1,816 |
+| Native atomic adapter | 88 |
+| C ABI layer and build script | 1,070 |
+| CUPTI layer, wrapper inputs and build script | 1,898 |
+| Public headers | 75 |
+| Total | 4,947 |
+
+The verified core modules account for 36.71% of production SLOC. Their
+ratio to the unverified FFI, CUPTI and header sources is 1,816 to 3,043.
+The native trusted computing base (TCB) also includes the 88 lines in
+`core/src/atomic.rs`, for 3,131 SLOC (63.29%). The adapter is safe Rust
+but is excluded from extraction.
+
+The counts group files by module. They include type declarations and
+compile-time layout checks. Proof coverage is measured separately by
+extracted function. The count includes the wrapper generator and its
+`cupti/src/apis` input once each. Generated output, tests, benchmarks,
+external libraries and the toolchain are outside this source metric.
 
 [Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
 gives acceptance and rejection conditions for RM requests, register

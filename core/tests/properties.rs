@@ -22,7 +22,11 @@ fn millions_of_transitions() {
         rng ^= rng >> 7;
         rng ^= rng << 17;
         if rng & 1 == 0 {
-            let r = Record { a: step, b: !step, ..Record::default() };
+            let r = Record {
+                a: step,
+                b: !step,
+                ..Record::default()
+            };
             if ring.push(r) {
                 reference.push_back(r);
             } else {

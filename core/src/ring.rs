@@ -41,7 +41,16 @@ impl Record {
     }
     pub fn unpack(words: [u64; 8]) -> Self {
         let [kind, time, object, stream, a, b, c, d] = words;
-        Self { kind, time, object, stream, a, b, c, d }
+        Self {
+            kind,
+            time,
+            object,
+            stream,
+            a,
+            b,
+            c,
+            d,
+        }
     }
 }
 pub fn writable(seq: u64, pos: u64, capacity: u64) -> bool {

@@ -2,6 +2,29 @@
 set -eu
 export LC_ALL=C
 cd "$(dirname "$0")/.."
+# Check the whole tree, including untracked files and the separate fuzz workspace.
+python3 - <<'CHECK'
+import os
+import re
+from pathlib import Path
+
+skip = re.compile(rb"rustfmt\s*::\s*skip")
+for root, dirs, files in os.walk("."):
+    if root == "." and ".git" in dirs:
+        dirs.remove(".git")
+    for name in files:
+        path = Path(root, name)
+        if name in ("rustfmt.toml", ".rustfmt.toml"):
+            raise SystemExit(f"{path}: use the default Rust formatter configuration")
+        if name.endswith(".rs") and skip.search(path.read_bytes()):
+            raise SystemExit(f"{path}: Rust formatting cannot be skipped")
+CHECK
+cargo fmt --all -- --check
+cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+if [ "${1:-}" = fmt ]; then
+  exit 0
+fi
+
 prefix=
 python3 tests/check_abi_provenance.py
 out=target/release

@@ -1,82 +1,82 @@
 # Callback number[:per-thread number], ELF name, C arguments, operation, optional invocation, post-call action (! also when idle)
-211:214 cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
-505:506 __cudaLaunchKernel | H f,Dim grid,Dim block,H *args,size_t bytes,H stream | kernel(f,grid,block,bytes,stream)
-430:431 cudaLaunchKernelExC | const Config *config,H f,H *args | runtime_ex(config,f)
-41:225 cudaMemcpyAsync | H dst,C src,size_t n,U dir,H stream | copy(direction(dir),n,stream)
-51:235 cudaMemsetAsync | H dst,int value,size_t n,H stream | fill((uint8_t)value,n,stream)
-131:239 cudaStreamSynchronize | H stream | sync_op(3,stream,NULL)
-165 cudaDeviceSynchronize | void | sync_op(4,NULL,NULL)
-135:242 cudaEventRecord | H event,H stream | sync_op(0,stream,event)
-137 cudaEventSynchronize | H event | sync_op(1,NULL,event)
-147:247 cudaStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
-315:316 cudaStreamBeginCapture | H stream,U mode ||| !capture_change(rc,true);
-319:320 cudaStreamEndCapture | H stream,H *out ||| !capture_change(rc,false);
-443 cudaGraphInstantiate | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
-418 cudaGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
-436:437 cudaGraphInstantiateWithParams | H *out,H g,H params || with_params(&call,real,out,g,params)
-311:312 cudaGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
-313 cudaGraphExecDestroy | H exec || destroy_exec(real,exec)
-307:442 cuLaunchKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args,H *extra | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
-652:653 cuLaunchKernelEx | const Launch *config,H f,H *args,H *extra | driver_ex(config,f)
-23 cuModuleGetFunction | H *out,H module,const char *name ||| if(!rc && out)symbol(*out,1,name);
-306:418 cuMemcpyAsync | Q dst,Q src,size_t n,H stream | copy(0,n,stream)
-60 cuMemcpyHtoDAsync | U dst,C src,U n,H stream | copy(1,n,stream)
-62 cuMemcpyDtoHAsync | H dst,U src,U n,H stream | copy(2,n,stream)
-64 cuMemcpyDtoDAsync | U dst,U src,U n,H stream | copy(8,n,stream)
-277:421 cuMemcpyHtoDAsync_v2 | Q dst,C src,size_t n,H stream | copy(1,n,stream)
-279:422 cuMemcpyDtoHAsync_v2 | H dst,Q src,size_t n,H stream | copy(2,n,stream)
-281:423 cuMemcpyDtoDAsync_v2 | Q dst,Q src,size_t n,H stream | copy(8,n,stream)
-319:426 cuMemcpyPeerAsync | Q dst,H dc,Q src,H sc,size_t n,H stream | copy(10,n,stream)
-283:420 cuMemcpyAtoHAsync_v2 | H dst,H src,size_t offset,size_t n,H stream | copy(4,n,stream)
-293:419 cuMemcpyHtoAAsync_v2 | H dst,size_t offset,C src,size_t n,H stream | copy(3,n,stream)
-289:424 cuMemcpy2DAsync_v2 | C desc,H stream | rectangular(desc,stream,2)
-291:425 cuMemcpy3DAsync_v2 | C desc,H stream | rectangular(desc,stream,3)
-321:427 cuMemcpy3DPeerAsync | C desc,H stream | rectangular(desc,stream,3)
-216:428 cuMemsetD8Async | Q dst,uint8_t v,size_t n,H stream | fill(v,n,stream)
-218:429 cuMemsetD16Async | Q dst,uint16_t v,size_t n,H stream | fill(v,2*n,stream)
-220:430 cuMemsetD32Async | Q dst,U v,size_t n,H stream | fill(v,4*n,stream)
-119:441 cuEventRecord | H event,H stream | sync_op(0,stream,event)
-121 cuEventSynchronize | H event | sync_op(1,NULL,event)
-295:436 cuStreamWaitEvent | H stream,H event,U flags | sync_op(2,stream,event)
-126:440 cuStreamSynchronize | H stream | sync_op(3,stream,NULL)
-17 cuCtxSynchronize | void | sync_op(4,NULL,NULL)
-800 cuCtxSynchronize_v2 | H context | sync_op(4,NULL,NULL)
-495:496 cuStreamBeginCapture | H stream ||| !capture_change(rc,true);
-539:540 cuStreamBeginCapture_v2 | H stream,U mode ||| !capture_change(rc,true);
-497:498 cuStreamEndCapture | H stream,H *out ||| !capture_change(rc,false);
-513 cuGraphInstantiate | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
-578 cuGraphInstantiate_v2 | H *out,H g,H *err,char *log,size_t n || instantiate(&call,real,out,g,err,log,n)
-643 cuGraphInstantiateWithFlags | H *out,H g,Q flags || with_flags(&call,real,out,g,flags)
-656:657 cuGraphInstantiateWithParams | H *out,H g,H params || with_params(&call,real,out,g,params)
-514:515 cuGraphLaunch | H exec,H stream | graph_op(exec,stream) | replay(&call,real,exec,stream)
-516 cuGraphExecDestroy | H exec || destroy_exec(real,exec)
-66 cuMemcpyHtoAAsync | H dst,U offset,C src,U n,H stream | copy(3,n,stream)
-67 cuMemcpyAtoHAsync | H dst,H src,U offset,U n,H stream | copy(4,n,stream)
-68 cuMemcpy2DAsync | C desc,H stream | copy(0,0,stream)
-69 cuMemcpy3DAsync | C desc,H stream | copy(0,0,stream)
-776:777 cuMemcpyBatchAsync | Q *dst,Q *src,size_t *sizes,size_t n,H attrs,size_t *indices,size_t count,size_t *failed,H stream | batch(sizes,n,false,stream)
-796:797 cuMemcpyBatchAsync_v2 | Q *dst,Q *src,size_t *sizes,size_t n,H attrs,size_t *indices,size_t count,H stream | batch(sizes,n,false,stream)
-778:779 cuMemcpy3DBatchAsync | size_t n,H operations,size_t *failed,Q flags,H stream | batch(operations,n,true,stream)
-798:799 cuMemcpy3DBatchAsync_v2 | size_t n,H operations,Q flags,H stream | batch(operations,n,true,stream)
-587:588 cuEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
-370:371 cudaEventRecordWithFlags | H event,H stream,U flags | sync_op(0,stream,event)
-452:453 cudaStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
-720:721 cuStreamBeginCaptureToGraph | H stream,H graph,C deps,C edges,size_t count,U mode ||| !capture_change(rc,true);
-477:478 cuLaunchCooperativeKernel | H f,U x,U y,U z,U bx,U by,U bz,U bytes,H stream,H *args | kernel(f,(Dim){x,y,z},(Dim){bx,by,bz},bytes,stream)
-626 cuGetProcAddress | const char *name,H *out,int version,Q flags ||| !redirect(rc,name,out,flags,NULL,false);
-677 cuGetProcAddress_v2 | const char *name,H *out,int version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,false);
-406:407 cudaGetDriverEntryPoint | const char *name,H *out,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
-468:469 cudaGetDriverEntryPointByVersion | const char *name,H *out,U version,Q flags,int *status ||| !redirect(rc,name,out,flags,status,site->ptsz);
-303 cuCtxSetCurrent | H ctx
-14 cuCtxPushCurrent | H ctx
-323 cuCtxPushCurrent_v2 | H ctx
-15 cuCtxPopCurrent | H *out
-324 cuCtxPopCurrent_v2 | H *out
-11 cuCtxDestroy | H ctx
-322 cuCtxDestroy_v2 | H ctx
-10 cuCtxCreate | H *out,U flags,int dev
-235 cuCtxCreate_v2 | H *out,U flags,int dev
-645 cuCtxCreate_v3 | H *out,H affinity,int count,U flags,int dev
-757 cuCtxCreate_v4 | H *out,H params,U flags,int dev
+211:214 cudaLaunchKernel | void *function, Dimensions grid, Dimensions block, void **args, size_t bytes, void *stream | kernel(function, grid, block, bytes, stream)
+505:506 __cudaLaunchKernel | void *function, Dimensions grid, Dimensions block, void **args, size_t bytes, void *stream | kernel(function, grid, block, bytes, stream)
+430:431 cudaLaunchKernelExC | const RuntimeLaunchConfig *config, void *function, void **args | runtime_launch(config, function)
+41:225 cudaMemcpyAsync | void *dst, const void *src, size_t bytes, uint32_t direction_code, void *stream | copy_op(direction(direction_code), bytes, stream)
+51:235 cudaMemsetAsync | void *dst, int value, size_t bytes, void *stream | fill_op((uint8_t)value, bytes, stream)
+131:239 cudaStreamSynchronize | void *stream | sync_op(3, stream, NULL)
+165 cudaDeviceSynchronize | void | sync_op(4, NULL, NULL)
+135:242 cudaEventRecord | void *event, void *stream | sync_op(0, stream, event)
+137 cudaEventSynchronize | void *event | sync_op(1, NULL, event)
+147:247 cudaStreamWaitEvent | void *stream, void *event, uint32_t flags | sync_op(2, stream, event)
+315:316 cudaStreamBeginCapture | void *stream, uint32_t mode ||| !capture_change(rc, true);
+319:320 cudaStreamEndCapture | void *stream, void **out ||| !capture_change(rc, false);
+443 cudaGraphInstantiate | void **out, void *graph_handle, uint64_t flags || with_flags(&call, real, out, graph_handle, flags)
+418 cudaGraphInstantiateWithFlags | void **out, void *graph_handle, uint64_t flags || with_flags(&call, real, out, graph_handle, flags)
+436:437 cudaGraphInstantiateWithParams | void **out, void *graph_handle, void *params || with_params(&call, real, out, graph_handle, params)
+311:312 cudaGraphLaunch | void *exec, void *stream | graph_op(exec, stream) | replay(&call, real, exec, stream)
+313 cudaGraphExecDestroy | void *exec || destroy_exec(real, exec)
+307:442 cuLaunchKernel | void *function, uint32_t x, uint32_t y, uint32_t z, uint32_t bx, uint32_t by, uint32_t bz, uint32_t bytes, void *stream, void **args, void **extra | kernel(function, (Dimensions){x, y, z}, (Dimensions){bx, by, bz}, bytes, stream)
+652:653 cuLaunchKernelEx | const DriverLaunchConfig *config, void *function, void **args, void **extra | driver_launch(config, function)
+23 cuModuleGetFunction | void **out, void *module, const char *name ||| if(!rc && out)kernel_name(*out, 1, name);
+306:418 cuMemcpyAsync | uint64_t dst, uint64_t src, size_t bytes, void *stream | copy_op(0, bytes, stream)
+60 cuMemcpyHtoDAsync | uint32_t dst, const void *src, uint32_t bytes, void *stream | copy_op(1, bytes, stream)
+62 cuMemcpyDtoHAsync | void *dst, uint32_t src, uint32_t bytes, void *stream | copy_op(2, bytes, stream)
+64 cuMemcpyDtoDAsync | uint32_t dst, uint32_t src, uint32_t bytes, void *stream | copy_op(8, bytes, stream)
+277:421 cuMemcpyHtoDAsync_v2 | uint64_t dst, const void *src, size_t bytes, void *stream | copy_op(1, bytes, stream)
+279:422 cuMemcpyDtoHAsync_v2 | void *dst, uint64_t src, size_t bytes, void *stream | copy_op(2, bytes, stream)
+281:423 cuMemcpyDtoDAsync_v2 | uint64_t dst, uint64_t src, size_t bytes, void *stream | copy_op(8, bytes, stream)
+319:426 cuMemcpyPeerAsync | uint64_t dst, void *dc, uint64_t src, void *sc, size_t bytes, void *stream | copy_op(10, bytes, stream)
+283:420 cuMemcpyAtoHAsync_v2 | void *dst, void *src, size_t offset, size_t bytes, void *stream | copy_op(4, bytes, stream)
+293:419 cuMemcpyHtoAAsync_v2 | void *dst, size_t offset, const void *src, size_t bytes, void *stream | copy_op(3, bytes, stream)
+289:424 cuMemcpy2DAsync_v2 | const void *desc, void *stream | rectangular_copy(desc, stream, 2)
+291:425 cuMemcpy3DAsync_v2 | const void *desc, void *stream | rectangular_copy(desc, stream, 3)
+321:427 cuMemcpy3DPeerAsync | const void *desc, void *stream | rectangular_copy(desc, stream, 3)
+216:428 cuMemsetD8Async | uint64_t dst, uint8_t value, size_t elements, void *stream | fill_op(value, elements, stream)
+218:429 cuMemsetD16Async | uint64_t dst, uint16_t value, size_t elements, void *stream | fill_op(value, 2 * elements, stream)
+220:430 cuMemsetD32Async | uint64_t dst, uint32_t value, size_t elements, void *stream | fill_op(value, 4 * elements, stream)
+119:441 cuEventRecord | void *event, void *stream | sync_op(0, stream, event)
+121 cuEventSynchronize | void *event | sync_op(1, NULL, event)
+295:436 cuStreamWaitEvent | void *stream, void *event, uint32_t flags | sync_op(2, stream, event)
+126:440 cuStreamSynchronize | void *stream | sync_op(3, stream, NULL)
+17 cuCtxSynchronize | void | sync_op(4, NULL, NULL)
+800 cuCtxSynchronize_v2 | void *context | sync_op(4, NULL, NULL)
+495:496 cuStreamBeginCapture | void *stream ||| !capture_change(rc, true);
+539:540 cuStreamBeginCapture_v2 | void *stream, uint32_t mode ||| !capture_change(rc, true);
+497:498 cuStreamEndCapture | void *stream, void **out ||| !capture_change(rc, false);
+513 cuGraphInstantiate | void **out, void *graph_handle, void **err, char *log, size_t log_size || instantiate(&call, real, out, graph_handle, err, log, log_size)
+578 cuGraphInstantiate_v2 | void **out, void *graph_handle, void **err, char *log, size_t log_size || instantiate(&call, real, out, graph_handle, err, log, log_size)
+643 cuGraphInstantiateWithFlags | void **out, void *graph_handle, uint64_t flags || with_flags(&call, real, out, graph_handle, flags)
+656:657 cuGraphInstantiateWithParams | void **out, void *graph_handle, void *params || with_params(&call, real, out, graph_handle, params)
+514:515 cuGraphLaunch | void *exec, void *stream | graph_op(exec, stream) | replay(&call, real, exec, stream)
+516 cuGraphExecDestroy | void *exec || destroy_exec(real, exec)
+66 cuMemcpyHtoAAsync | void *dst, uint32_t offset, const void *src, uint32_t bytes, void *stream | copy_op(3, bytes, stream)
+67 cuMemcpyAtoHAsync | void *dst, void *src, uint32_t offset, uint32_t bytes, void *stream | copy_op(4, bytes, stream)
+68 cuMemcpy2DAsync | const void *desc, void *stream | copy_op(0, 0, stream)
+69 cuMemcpy3DAsync | const void *desc, void *stream | copy_op(0, 0, stream)
+776:777 cuMemcpyBatchAsync | uint64_t *dst, uint64_t *src, size_t *sizes, size_t operation_count, void *attributes, size_t *indices, size_t count, size_t *failed, void *stream | batch_copy(sizes, operation_count, false, stream)
+796:797 cuMemcpyBatchAsync_v2 | uint64_t *dst, uint64_t *src, size_t *sizes, size_t operation_count, void *attributes, size_t *indices, size_t count, void *stream | batch_copy(sizes, operation_count, false, stream)
+778:779 cuMemcpy3DBatchAsync | size_t operation_count, void *operations, size_t *failed, uint64_t flags, void *stream | batch_copy(operations, operation_count, true, stream)
+798:799 cuMemcpy3DBatchAsync_v2 | size_t operation_count, void *operations, uint64_t flags, void *stream | batch_copy(operations, operation_count, true, stream)
+587:588 cuEventRecordWithFlags | void *event, void *stream, uint32_t flags | sync_op(0, stream, event)
+370:371 cudaEventRecordWithFlags | void *event, void *stream, uint32_t flags | sync_op(0, stream, event)
+452:453 cudaStreamBeginCaptureToGraph | void *stream, void *graph, const void *deps, const void *edges, size_t count, uint32_t mode ||| !capture_change(rc, true);
+720:721 cuStreamBeginCaptureToGraph | void *stream, void *graph, const void *deps, const void *edges, size_t count, uint32_t mode ||| !capture_change(rc, true);
+477:478 cuLaunchCooperativeKernel | void *function, uint32_t x, uint32_t y, uint32_t z, uint32_t bx, uint32_t by, uint32_t bz, uint32_t bytes, void *stream, void **args | kernel(function, (Dimensions){x, y, z}, (Dimensions){bx, by, bz}, bytes, stream)
+626 cuGetProcAddress | const char *name, void **out, int version, uint64_t flags ||| !redirect(rc, name, out, flags, NULL, false);
+677 cuGetProcAddress_v2 | const char *name, void **out, int version, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, false);
+406:407 cudaGetDriverEntryPoint | const char *name, void **out, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, site->ptsz);
+468:469 cudaGetDriverEntryPointByVersion | const char *name, void **out, uint32_t version, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, site->ptsz);
+303 cuCtxSetCurrent | void *context
+14 cuCtxPushCurrent | void *context
+323 cuCtxPushCurrent_v2 | void *context
+15 cuCtxPopCurrent | void **out
+324 cuCtxPopCurrent_v2 | void **out
+11 cuCtxDestroy | void *context
+322 cuCtxDestroy_v2 | void *context
+10 cuCtxCreate | void **out, uint32_t flags, int dev
+235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev
+645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev
+757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev
 16 cudaSetDevice | int dev
 164 cudaDeviceReset | void
