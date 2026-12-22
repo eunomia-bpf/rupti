@@ -23,9 +23,18 @@ pub struct Ring<const N: usize> {
 }
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
-        let slots =
-            [const { Slot { seq: AtomicU64::new(u64::MAX), words: [const { AtomicU64::new(0) }; 8] } }; N];
-        Self { head: AtomicU64::new(0), tail: AtomicU64::new(0), slots, dropped: AtomicU64::new(0) }
+        let slots = [const {
+            Slot {
+                seq: AtomicU64::new(u64::MAX),
+                words: [const { AtomicU64::new(0) }; 8],
+            }
+        }; N];
+        Self {
+            head: AtomicU64::new(0),
+            tail: AtomicU64::new(0),
+            slots,
+            dropped: AtomicU64::new(0),
+        }
     }
     /// Requires exclusive cold access, including after fork.
     pub fn reset(&mut self) {
@@ -40,7 +49,11 @@ impl<const N: usize> Ring<N> {
         let (read, cas, _, _) = orders(push);
         let h = self.head.load(Relaxed);
         let t = self.tail.load(if push { Acquire } else { Relaxed });
-        let (cursor, p) = if push { (&self.head, h) } else { (&self.tail, t) };
+        let (cursor, p) = if push {
+            (&self.head, h)
+        } else {
+            (&self.tail, t)
+        };
         let s = self.slots.get(index(p, N as u64) as usize)?;
         let (next, stamp) = claim(push, h, t, N as u64, s.seq.load(order(read)))?;
         cursor.compare_exchange(p, next, order(cas), Relaxed).ok()?;
@@ -48,7 +61,9 @@ impl<const N: usize> Ring<N> {
     }
     pub fn push(&self, r: Record) -> bool {
         let Some((s, stamp)) = self.reserve(true) else {
-            let _ = self.dropped.try_update(Relaxed, Relaxed, |d| d.checked_add(1));
+            let _ = self
+                .dropped
+                .try_update(Relaxed, Relaxed, |d| d.checked_add(1));
             return false;
         };
         let (_, _, word, publish) = orders(true);

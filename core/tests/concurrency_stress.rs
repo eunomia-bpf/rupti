@@ -4,7 +4,9 @@ use std::thread;
 
 fn record(id: u64) -> Record {
     Record::unpack(std::array::from_fn(|i| {
-        (id + 1).wrapping_mul(0x9e3779b97f4a7c15).rotate_left(i as u32 * 7)
+        (id + 1)
+            .wrapping_mul(0x9e3779b97f4a7c15)
+            .rotate_left(i as u32 * 7)
     }))
 }
 
@@ -28,8 +30,9 @@ fn concurrent_queue_integrity() {
         let id = if index < N {
             index
         } else {
-            let w =
-                (0..WRITERS).find(|&w| record((N + w + next[w] * WRITERS) as u64).kind == r.kind).unwrap();
+            let w = (0..WRITERS)
+                .find(|&w| record((N + w + next[w] * WRITERS) as u64).kind == r.kind)
+                .unwrap();
             next[w] += 1;
             N + w + (next[w] - 1) * WRITERS
         };
@@ -66,7 +69,11 @@ fn concurrent_queue_integrity() {
                 thread::yield_now();
             }
         }
-        N + 1 + producers.into_iter().map(|t| t.join().unwrap()).sum::<usize>()
+        N + 1
+            + producers
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .sum::<usize>()
     });
     let mut live = 0;
     while let Some(r) = ring.pop() {
@@ -75,7 +82,10 @@ fn concurrent_queue_integrity() {
     }
     assert_eq!(live, N);
     assert_eq!(next, [PER_WRITER; WRITERS]);
-    assert_eq!(attempts, consumed + live + ring.dropped.load(Ordering::Relaxed) as usize);
+    assert_eq!(
+        attempts,
+        consumed + live + ring.dropped.load(Ordering::Relaxed) as usize
+    );
     ring.dropped.store(u64::MAX, Ordering::Relaxed);
     for i in 0..N {
         assert!(ring.push(record(i as u64)));

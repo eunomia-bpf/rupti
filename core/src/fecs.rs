@@ -120,7 +120,13 @@ pub fn track(table: &mut [Context], r: &Record, gap: bool) -> Option<(u64, u64)>
     }
     let c = &mut table[r.context as usize % table.len()];
     if c.pid != pid || c.vm != r.vm || c.mig != mig || c.id != r.context {
-        *c = Context { pid, vm: r.vm, mig, id: r.context, state: State::default() };
+        *c = Context {
+            pid,
+            vm: r.vm,
+            mig,
+            id: r.context,
+            state: State::default(),
+        };
     }
     Some(step(&mut c.state, r.tag, r.timestamp))
 }

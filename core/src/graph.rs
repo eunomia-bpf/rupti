@@ -13,7 +13,10 @@ pub fn bridge(src: usize, dst: usize, n: usize, left: bool, right: bool) -> Opti
     if src >= dst || dst >= n || n > 32 {
         None
     } else {
-        Some((3 * src + if left { 2 } else { 1 }, 3 * dst + if right { 0 } else { 1 }))
+        Some((
+            3 * src + if left { 2 } else { 1 },
+            3 * dst + if right { 0 } else { 1 },
+        ))
     }
 }
 /// Kahn step. Incoming masks are indexed by original enumeration.
@@ -44,7 +47,12 @@ pub fn register(s: &mut Slot, node: u64, function: u64, start: u64, end: u64) ->
     if s.start != 0 || s.end != 0 || start == 0 || end == 0 || start == end {
         false
     } else {
-        *s = Slot { node, function, start, end };
+        *s = Slot {
+            node,
+            function,
+            start,
+            end,
+        };
         true
     }
 }
@@ -123,8 +131,12 @@ pub fn find(nodes: &[u64; 32], n: usize, key: u64) -> Option<usize> {
     None
 }
 pub fn connect(nodes: &[u64; 32], n: usize, incoming: &mut [u32; 32], a: u64, b: u64) -> bool {
-    let Some(i) = find(nodes, n, a) else { return false };
-    let Some(j) = find(nodes, n, b) else { return false };
+    let Some(i) = find(nodes, n, a) else {
+        return false;
+    };
+    let Some(j) = find(nodes, n, b) else {
+        return false;
+    };
     if i >= 32 || j >= 32 || i == j {
         return false;
     }
@@ -146,7 +158,14 @@ pub fn rank(plan: &Plan, key: u64) -> Option<usize> {
 /// Select a replay path for the intercepted handle. Only the owning process
 /// may query or reuse event nodes. Unregistered handles can still be timed
 /// by recording a start and end around the whole launch.
-pub fn route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, capturing: bool) -> u32 {
+pub fn route(
+    exec: u64,
+    owner: u64,
+    pid: u64,
+    instrumented: u64,
+    enabled: bool,
+    capturing: bool,
+) -> u32 {
     if !enabled || capturing || exec == 0 {
         0
     } else if owned(pid, owner, instrumented, exec) {
@@ -157,7 +176,14 @@ pub fn route(exec: u64, owner: u64, pid: u64, instrumented: u64, enabled: bool, 
 }
 
 impl Slot {
-    pub fn record(&self, time: u64, duration: u64, stream: u64, id: u64, epoch: u64) -> crate::ring::Record {
+    pub fn record(
+        &self,
+        time: u64,
+        duration: u64,
+        stream: u64,
+        id: u64,
+        epoch: u64,
+    ) -> crate::ring::Record {
         crate::ring::Record {
             kind: 9,
             time,
@@ -177,7 +203,13 @@ pub fn advance(incoming: &[u32], done: u32) -> Option<(usize, u32)> {
     }
     Some((i, done | (1 << i)))
 }
-pub fn plan(kind: i32, rank: usize, n: usize, used: usize, budget: usize) -> Option<(usize, usize, usize)> {
+pub fn plan(
+    kind: i32,
+    rank: usize,
+    n: usize,
+    used: usize,
+    budget: usize,
+) -> Option<(usize, usize, usize)> {
     if kind != 0 {
         return None;
     }
@@ -203,7 +235,13 @@ pub fn splice_step(
         None => Some((i, next, used, None)),
     }
 }
-pub fn splice_edge(plan: &Plan, slots: &Registry, n: usize, a: u64, b: u64) -> Option<(usize, usize, bool)> {
+pub fn splice_edge(
+    plan: &Plan,
+    slots: &Registry,
+    n: usize,
+    a: u64,
+    b: u64,
+) -> Option<(usize, usize, bool)> {
     let (i, j) = (rank(plan, a)?, rank(plan, b)?);
     if i >= 32 || j >= 32 {
         return None;

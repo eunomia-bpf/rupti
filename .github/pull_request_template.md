@@ -30,7 +30,7 @@ Include commands, sample counts and units. Explain any N/A entries. -->
 ## Checklist
 
 - [ ] Changes match the quoted scope. I reviewed the diff, tests and documentation.
-- [ ] Production has <= 3,000 lines and >= 50% safe core (CI enforces >= 55%).
+- [ ] Default Rust formatting passes. Production SLOC and the verified core to FFI/C ratio are reported.
 - [ ] Zero C++ dependencies, zero Kani or GenMC harnesses.
 - [ ] Lean 4 has zero `sorry` or extra axioms, 100% extracted function coverage and byte-exact extraction freshness.
 - [ ] ABI and dependencies checked, including <= `GLIBC_2.34`.

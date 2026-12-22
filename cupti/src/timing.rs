@@ -1,89 +1,214 @@
-use super::{emit_work, Work}; use core::{ cell::UnsafeCell, sync::atomic::{AtomicBool, Ordering::*} };
-use rupti_core::timeline::{self, Fifo, N, Slot};
-extern "C" { fn make_event(out: &mut u64) -> i32; fn drop_event(handle: u64) -> i32;
-    fn put_event(handle: u64, stream: u64) -> i32; fn ready_event(handle: u64) -> i32;
-    fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32; fn timestamp() -> u64; fn lost(); }
-struct Timeline { context: usize, anchor: u64, epoch: u64, last_end_ns: Option<u64>, slots: [Slot; N], q: Fifo }
+use super::{emit_work, Work};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, Ordering::*},
+};
+use rupti_core::timeline::{self, Fifo, Slot, N};
+extern "C" {
+    fn make_event(out: &mut u64) -> i32;
+    fn drop_event(handle: u64) -> i32;
+    fn put_event(handle: u64, stream: u64) -> i32;
+    fn ready_event(handle: u64) -> i32;
+    fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32;
+    fn timestamp() -> u64;
+    fn lost();
+}
+struct Timeline {
+    context: usize,
+    anchor: u64,
+    epoch: u64,
+    last_end_ns: Option<u64>,
+    slots: [Slot; N],
+    q: Fifo,
+}
 fn interval(a: u64, b: u64) -> Option<u64> {
-    if a == 0 || b == 0 { return None; }
+    if a == 0 || b == 0 {
+        return None;
+    }
     let mut ms = 0.;
-    if unsafe { elapsed(&mut ms, a, b) } == 0 && ms.is_finite() && ms >= 0. { Some((ms as f64 * 1e6) as u64) } else { None }
+    if unsafe { elapsed(&mut ms, a, b) } == 0 && ms.is_finite() && ms >= 0. {
+        Some((ms as f64 * 1e6) as u64)
+    } else {
+        None
+    }
 }
 impl Timeline {
-    const fn new() -> Self { Self { context: 0, anchor: 0, epoch: 0, last_end_ns: None, q: Fifo::empty(), slots: [const { Slot::empty() }; N] } }
+    const fn new() -> Self {
+        Self {
+            context: 0,
+            anchor: 0,
+            epoch: 0,
+            last_end_ns: None,
+            q: Fifo::empty(),
+            slots: [const { Slot::empty() }; N],
+        }
+    }
     // Pressure polling stops on the first busy head. An explicit flush also
     // visits later streams, leaving completed holes until the head advances.
-    unsafe fn poll(&mut self, flush: bool, release: bool) { let mut i = self.q.head; let mut left = self.q.scan(flush);
-        if !flush { left = left.min(64); }
+    unsafe fn poll(&mut self, flush: bool, release: bool) {
+        let mut i = self.q.head;
+        let mut left = self.q.scan(flush);
+        if !flush {
+            left = left.min(64);
+        }
         while left != 0 {
             let cached = self.last_end_ns.take();
-            let prev = self.slots[timeline::previous(i) & (N - 1)].end; let slot = &mut self.slots[i & (N - 1)];
-            let end = slot.end; let q = if slot.work.is_some() { ready_event(end) } else { 0 };
+            let prev = self.slots[timeline::previous(i) & (N - 1)].end;
+            let slot = &mut self.slots[i & (N - 1)];
+            let end = slot.end;
+            let q = if slot.work.is_some() {
+                ready_event(end)
+            } else {
+                0
+            };
             if let Some(w) = self.q.poll_step(i, slot, q, release) {
                 let start = timeline::start(slot.chained, slot.start, prev);
-                let offset = || cached.filter(|_| slot.chained).or_else(|| interval(self.anchor, start));
-                if q != 0 { lost(); drop_event(end); }
-                else if let Some((a,b)) = offset().zip(interval(self.anchor, end)) {
-                    let (carry,t,u) = timeline::stamp(self.epoch,a,b); self.last_end_ns = Some(carry); emit_work(&w,t,u,0);
-                } else { lost(); }
+                let offset = || {
+                    cached
+                        .filter(|_| slot.chained)
+                        .or_else(|| interval(self.anchor, start))
+                };
+                if q != 0 {
+                    lost();
+                    drop_event(end);
+                } else if let Some((a, b)) = offset().zip(interval(self.anchor, end)) {
+                    let (carry, t, u) = timeline::stamp(self.epoch, a, b);
+                    self.last_end_ns = Some(carry);
+                    emit_work(&w, t, u, 0);
+                } else {
+                    lost();
+                }
             }
             let busy = slot.work.is_some();
-            left = timeline::poll(busy, flush, release, left); i = timeline::next(i);
+            left = timeline::poll(busy, flush, release, left);
+            i = timeline::next(i);
         }
-        if flush || self.q.len == 0 { self.last_end_ns = None; }
+        if flush || self.q.len == 0 {
+            self.last_end_ns = None;
+        }
     }
     unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
         if self.anchor == 0 {
-            let mut event = 0; if make_event(&mut event) != 0 { return false; }
-            let t = timestamp(); if put_event(event, stream) != 0 { drop_event(event); return false; }
-            self.epoch = timeline::anchor(t,timestamp()); self.anchor = event; self.context = context;
+            let mut event = 0;
+            if make_event(&mut event) != 0 {
+                return false;
+            }
+            let t = timestamp();
+            if put_event(event, stream) != 0 {
+                drop_event(event);
+                return false;
+            }
+            self.epoch = timeline::anchor(t, timestamp());
+            self.anchor = event;
+            self.context = context;
         }
-        if self.q.len >= N - 4 { self.poll(false, false); }
-        let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)]; let prev = last.end;
-        let Some(chained) = self.q.prepare(stream, &w, &last.work) else { return false }; let slot = &mut self.slots[self.q.tail & (N - 1)];
-        if slot.end == 0 && make_event(&mut slot.end) != 0 { return false; }
+        if self.q.len >= N - 4 {
+            self.poll(false, false);
+        }
+        let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)];
+        let prev = last.end;
+        let Some(chained) = self.q.prepare(stream, &w, &last.work) else {
+            return false;
+        };
+        let slot = &mut self.slots[self.q.tail & (N - 1)];
+        if slot.end == 0 && make_event(&mut slot.end) != 0 {
+            return false;
+        }
         if !chained {
-            if slot.start == 0 && make_event(&mut slot.start) != 0 { return false; }
-            if put_event(slot.start, stream) != 0 { drop_event(slot.start); slot.start = 0; return false; }
+            if slot.start == 0 && make_event(&mut slot.start) != 0 {
+                return false;
+            }
+            if put_event(slot.start, stream) != 0 {
+                drop_event(slot.start);
+                slot.start = 0;
+                return false;
+            }
         }
         slot.insert(w, chained, prev)
     }
     unsafe fn finish(&mut self, success: bool) {
-        let slot = &mut self.slots[self.q.tail & (N - 1)]; let end = slot.end;
+        let slot = &mut self.slots[self.q.tail & (N - 1)];
+        let end = slot.end;
         let recorded = success && put_event(end, self.q.stream) == 0;
-        self.q.commit(slot, success, recorded); if success && !recorded { drop_event(end); lost(); }
+        self.q.commit(slot, success, recorded);
+        if success && !recorded {
+            drop_event(end);
+            lost();
+        }
     }
     unsafe fn release(&mut self) {
-        if self.anchor == 0 { return; } drop_event(self.anchor);
-        for slot in &mut self.slots {
-            let (a,b) = slot.release(); for handle in [a,b] { if handle != 0 { drop_event(handle); } }
+        if self.anchor == 0 {
+            return;
         }
-        self.context = 0; self.anchor = 0; self.epoch = 0; self.last_end_ns = None; self.q = Fifo::empty();
+        drop_event(self.anchor);
+        for slot in &mut self.slots {
+            let (a, b) = slot.release();
+            for handle in [a, b] {
+                if handle != 0 {
+                    drop_event(handle);
+                }
+            }
+        }
+        self.context = 0;
+        self.anchor = 0;
+        self.epoch = 0;
+        self.last_end_ns = None;
+        self.q = Fifo::empty();
     }
 }
 // An in-flight call owns one timeline until its exit. Competing threads
 // try another timeline. No waiting for either another caller or a GPU.
 struct Lane(AtomicBool, UnsafeCell<Timeline>);
 unsafe impl Sync for Lane {}
-static LANES: [Lane; 8] = [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 8];
-#[no_mangle] unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
+static LANES: [Lane; 8] =
+    [const { Lane(AtomicBool::new(false), UnsafeCell::new(Timeline::new())) }; 8];
+#[no_mangle]
+unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
     for step in 0..LANES.len() {
-        let i = hint.wrapping_add(step) % LANES.len(); let lane = &LANES[i];
-        if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_err() { continue; }
+        let i = hint.wrapping_add(step) % LANES.len();
+        let lane = &LANES[i];
+        if lane
+            .0
+            .compare_exchange(false, true, Acquire, Relaxed)
+            .is_err()
+        {
+            continue;
+        }
         let t = &mut *lane.1.get();
-        if !timeline::accepts(t.anchor,t.context,context) { lane.0.store(false, Release); continue; }
-        if t.begin(context, stream, *w) { *hint = i; return i + 1; }
-        lane.0.store(false, Release); return 0;
+        if !timeline::accepts(t.anchor, t.context, context) {
+            lane.0.store(false, Release);
+            continue;
+        }
+        if t.begin(context, stream, *w) {
+            *hint = i;
+            return i + 1;
+        }
+        lane.0.store(false, Release);
+        return 0;
     }
     0
 }
-#[no_mangle] unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
-    if let Some(lane) = LANES.get(ticket.wrapping_sub(1)) { (*lane.1.get()).finish(success); lane.0.store(false, Release); }
+#[no_mangle]
+unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
+    if let Some(lane) = LANES.get(ticket.wrapping_sub(1)) {
+        (*lane.1.get()).finish(success);
+        lane.0.store(false, Release);
+    }
 }
-#[no_mangle] unsafe extern "C" fn gpu_flush(release: bool) {
+#[no_mangle]
+unsafe extern "C" fn gpu_flush(release: bool) {
     for lane in &LANES {
-        if lane.0.compare_exchange(false, true, Acquire, Relaxed).is_ok() {
-            let t = &mut *lane.1.get(); t.poll(true, release); if release { t.release(); }
+        if lane
+            .0
+            .compare_exchange(false, true, Acquire, Relaxed)
+            .is_ok()
+        {
+            let t = &mut *lane.1.get();
+            t.poll(true, release);
+            if release {
+                t.release();
+            }
             lane.0.store(false, Release);
-        } }
+        }
+    }
 }
