@@ -3,8 +3,7 @@ typedef struct { H exec; size_t sources, kernels; const char *label; rupti_graph
     Work launch; U count; } Graph;
 static Graph graphs[32]; static atomic_bool graph_busy; TLS Graph *building; TLS int (*instantiate_flags)(H *, H, Q);
 TLS Q flags_arg; TLS int (*instantiate_params)(H *, H, H); TLS H params_arg;
-static int nodes(Q g, Q *n, size_t *count) {
-  int rc = CALL(cuGraphGetNodes, (H, H *, size_t *), ((H)g, (H *)n, count));
+static int nodes(Q g, Q *n, size_t *count) { int rc = CALL(cuGraphGetNodes, (H, H *, size_t *), ((H)g, (H *)n, count));
   if (!rc && !n && building) building->sources = *count;
   return rc;
 }
@@ -37,8 +36,7 @@ static void poll_graphs(void) {
 }
 static int via_flags(H *out, H g, H *error, char *log, size_t n) { (void)error; (void)log; (void)n; return instantiate_flags(out, g, flags_arg); }
 static int via_params(H *out, H g, H *error, char *log, size_t n) { (void)error; (void)log; (void)n; return instantiate_params(out, g, params_arg); }
-static char *decimal(char *p, size_t n) {
-  size_t scale=1000; while (scale>1 && scale>n) scale/=10;
+static char *decimal(char *p, size_t n) { size_t scale=1000; while (scale>1 && scale>n) scale/=10;
   do { *p++='0'+n/scale; n%=scale; scale/=10; } while (scale); return p;
 }
 static void describe(Graph *s, H g) {
@@ -82,11 +80,8 @@ static int with_flags(Call *call, int (*real)(H *, H, Q), H *out, H g, Q flags) 
 static int with_params(Call *call, int (*real)(H *, H, H), H *out, H g, H params) {
   instantiate_params = real; params_arg = params; return instantiate(call, via_params, out, g, NULL, NULL, 0);
 }
-static Op graph_op(H exec, H stream) {
-  Op op=kernel(NULL,(Dim){1,1,1},(Dim){1,1,1},0,stream); op.w.graph=uid(exec) ?: 1; return op;
-}
-static int replay(Call *call, int (*real)(H, H), H exec, H stream) {
-  H queue = !stream && call->site->ptsz ? (H)2 : stream;
+static Op graph_op(H exec, H stream) { Op op=kernel(NULL,(Dim){1,1,1},(Dim){1,1,1},0,stream); op.w.graph=uid(exec) ?: 1; return op; }
+static int replay(Call *call, int (*real)(H, H), H exec, H stream) { H queue = !stream && call->site->ptsz ? (H)2 : stream;
   Graph *s = NULL; bool locked = live_graphs && !atomic_exchange(&graph_busy,true);
   if (locked) for (U i=0;i<32;i++) if (exec && graphs[i].exec==exec) { s=&graphs[i]; break; }
   int saved=errno; U mode = route((Q)exec,s?s->graph.owner:0,pid,s?s->graph.exec:0,call->w.kind!=0,capturing(queue));

@@ -23,6 +23,11 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
     unsafe { append_record(words.as_ptr(), activity::size(w.kind, PROFILE), 1) }
 }
 exports! {
+callback_open(u: u32, e: u32) -> bool { rupti_core::ring::callback_open(u,e) }
+gate_operand(op: u32) -> u32 { rupti_core::ring::gate_operand(op) }
+fork_event(e: u32, registered: bool, child: bool) -> u32 { rupti_core::ring::fork_event(e,registered,child) }
+user_gate(u: u32, close: bool, epoch: u32) -> u32 { rupti_core::ring::gate(u,close,epoch) }
+fork_gen(epoch: u32, child: bool) -> u32 { rupti_core::ring::fork_gen(epoch,child) }
 rupti_ring_pop(out: &mut Record) -> i32 { let Some(r) = NODES.pop() else { return 0 }; *out = r; 1 }
 stack_reset(s: &mut Stack) { s.reset() }
 stack_push(s: &mut Stack, k: u32, id: u64) -> i32 { s.push(k as usize, id) }

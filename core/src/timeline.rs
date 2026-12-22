@@ -60,6 +60,20 @@ impl Fifo {
             self.len -= 1;
         }
     }
+    pub fn commit(&mut self, slot: &mut Slot, success: bool, recorded: bool) {
+        if success && recorded {
+            self.finish();
+        } else {
+            slot.clear(success);
+        }
+    }
+    pub fn poll_step(&mut self, i: usize, slot: &mut Slot, status: i32, release: bool) -> Option<Work> {
+        let w = slot.resolve(status, release);
+        if slot.work.is_none() {
+            self.retire(i);
+        }
+        w
+    }
     pub fn scan(&mut self, flush: bool) -> usize {
         if flush {
             self.chain = false;
@@ -94,6 +108,27 @@ impl Slot {
     pub const fn empty() -> Self {
         Self { start: 0, end: 0, chained: false, work: None }
     }
+    pub fn insert(&mut self, w: Work, chained: bool, prev: u64) -> bool {
+        let a = start(chained, self.start, prev);
+        if self.work.is_some() || a == 0 || self.end == 0 || a == self.end {
+            return false;
+        }
+        self.stage(w, chained);
+        true
+    }
+    pub fn resolve(&mut self, status: i32, release: bool) -> Option<Work> {
+        let w = self.work;
+        if w.is_none() || (status == 600 && !release) {
+            return None;
+        }
+        self.clear(status != 0);
+        w
+    }
+    pub fn release(&mut self) -> (u64, u64) {
+        let pair = (self.start, self.end);
+        *self = Self::empty();
+        pair
+    }
     pub fn stage(&mut self, w: Work, chained: bool) {
         self.chained = chained;
         self.work = Some(w);
@@ -123,4 +158,13 @@ pub fn bounds(start: u64, end: u64) -> (u64, u64) {
     } else {
         (end, end - start)
     }
+}
+
+pub fn stamp(epoch: u64, a: u64, b: u64) -> (u64, u64, u64) {
+    let (end, len) = bounds(a, b);
+    let (t, u) = interval(epoch, a, len);
+    (end, t, u)
+}
+pub fn accepts(anchor: u64, owner: usize, context: usize) -> bool {
+    anchor == 0 || owner == context
 }

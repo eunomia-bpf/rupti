@@ -1,25 +1,9 @@
 //! Native little-endian Kineto records, always in complete 8-byte words.
 //! CUDA 12, 13 and the optional priority extension use different prefixes.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Work {
-    pub kind: u32,
-    pub id: u32,
-    pub device: u32,
-    pub context: u32,
-    pub stream: u32,
-    pub detail: u32,
-    pub bytes: u64,
-    pub name: usize,
-    pub grid: [u32; 3],
-    pub block: [u32; 3],
-    pub dynamic: u32,
-    pub graph: u32,
-    pub node: u64,
-    pub event: u32,
-    pub runtime: u32,
-    pub sequence: u64,
-}
+wire!(#[derive(Clone, Copy)]
+Work 96 {kind:u32=0,id:u32=4,device:u32=8,context:u32=12,stream:u32=16,
+    detail:u32=20,bytes:u64=24,name:usize=32,grid:[u32; 3]=40,block:[u32; 3]=52,dynamic:u32=64,
+    graph:u32=68,node:u64=72,event:u32=80,runtime:u32=84,sequence:u64=88});
 pub fn size(kind: u32, profile: u32) -> usize {
     match kind {
         1 => {
@@ -239,15 +223,10 @@ pub fn copy_detail(dir: u32) -> u32 {
     };
     dir | (from << 8) | (to << 16) | (1 << 24)
 }
+wire!(
 /// Subscriber storage is acquired and returned by the ABI layer. A failed
 /// reservation leaves the cursor unchanged so delivery can use the old size.
-#[repr(C)]
-pub struct Buffer {
-    pub capacity: usize,
-    pub limit: usize,
-    pub count: usize,
-    pub used: usize,
-}
+Buffer 32 {capacity:usize=0,limit:usize=8,count:usize=16,used:usize=24});
 impl Buffer {
     pub fn reserve(&mut self, n: usize) -> bool {
         let end = append(self.used, self.capacity, self.count, self.limit, n);

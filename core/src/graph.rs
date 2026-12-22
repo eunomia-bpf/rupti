@@ -28,14 +28,8 @@ pub fn ready(incoming: &[u32], done: u32) -> Option<usize> {
         None
     }
 }
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct Slot {
-    pub node: u64,
-    pub function: u64,
-    pub start: u64,
-    pub end: u64,
-}
+wire!(#[derive(Default, Clone, Copy)]
+Slot 32 {node:u64=0,function:u64=8,start:u64=16,end:u64=24});
 pub fn take(s: &mut Slot) -> (u64, u64) {
     let pair = (s.start, s.end);
     s.start = 0;
@@ -58,18 +52,23 @@ pub fn register(s: &mut Slot, node: u64, function: u64, start: u64, end: u64) ->
 pub fn per_node(n: usize) -> bool {
     n > 0 && n <= 32
 }
+wire!(
 /// A nonzero exec refers to an instrumented graph. Pending is the single
 /// outstanding completion. Overwriting or destroying it accounts for a loss.
-#[repr(C)]
-pub struct Replay {
-    pub owner: u64,
-    pub exec: u64,
-    pub pending: u64,
-    pub lost: u64,
-}
+Replay 32 {owner:u64=0,exec:u64=8,pending:u64=16,lost:u64=24});
 impl Replay {
+    pub fn instantiate(&mut self, exec: u64) -> bool {
+        if exec == 0 || self.owner == 0 || self.exec != 0 || self.pending != 0 {
+            return false;
+        }
+        self.exec = exec;
+        true
+    }
+    pub fn reclaim(&self, pid: u64) -> bool {
+        pid != 0 && self.owner == pid && self.exec == 0 && self.pending == 0
+    }
     pub fn claim(&mut self, pid: u64) -> bool {
-        if pid == 0 || self.owner != 0 {
+        if pid == 0 || self.owner != 0 || self.pending != 0 || self.exec != 0 {
             return false;
         }
         self.owner = pid;
@@ -100,12 +99,12 @@ impl Replay {
     }
     pub fn destroy(&mut self, success: bool) {
         if success {
-            self.exec = 0;
             self.discard();
+            self.exec = 0;
         }
     }
     pub fn release(&mut self, success: bool) {
-        if success && self.exec == 0 {
+        if success && self.exec == 0 && self.pending == 0 {
             self.owner = 0;
         }
     }
@@ -132,7 +131,8 @@ pub fn connect(nodes: &[u64; 32], n: usize, incoming: &mut [u32; 32], a: u64, b:
     incoming[j] |= 1 << i;
     true
 }
-pub fn rank(plan: &[u64; 96], key: u64) -> Option<usize> {
+pub type Plan = [u64; 96];
+pub fn rank(plan: &Plan, key: u64) -> Option<usize> {
     let mut i = 0;
     while i < 32 {
         if plan[3 * i + 1] == key {
@@ -169,4 +169,46 @@ impl Slot {
             d: epoch,
         }
     }
+}
+pub fn advance(incoming: &[u32], done: u32) -> Option<(usize, u32)> {
+    let i = ready(incoming, done)?;
+    if i >= 32 {
+        return None;
+    }
+    Some((i, done | (1 << i)))
+}
+pub fn plan(kind: i32, rank: usize, n: usize, used: usize, budget: usize) -> Option<(usize, usize, usize)> {
+    if kind != 0 {
+        return None;
+    }
+    bracket(rank, n, used, budget)
+}
+
+pub type Pair = (usize, usize, usize);
+pub fn splice_step(
+    incoming: &[u32],
+    kinds: &[i32; 32],
+    done: u32,
+    rank: usize,
+    used: usize,
+    budget: usize,
+) -> Option<(usize, u32, usize, Option<Pair>)> {
+    let (i, next) = advance(incoming, done)?;
+    if i >= 32 || rank >= incoming.len() || incoming.len() > 32 || used > rank {
+        return None;
+    }
+    let pair = plan(kinds[i], rank, incoming.len(), used, budget);
+    match pair {
+        Some(_) => Some((i, next, used + 1, pair)),
+        None => Some((i, next, used, None)),
+    }
+}
+pub fn splice_edge(plan: &Plan, slots: &Registry, n: usize, a: u64, b: u64) -> Option<(usize, usize, bool)> {
+    let (i, j) = (rank(plan, a)?, rank(plan, b)?);
+    if i >= 32 || j >= 32 {
+        return None;
+    }
+    let (l, r) = (slots[i].end != 0, slots[j].start != 0);
+    let (x, y) = bridge(i, j, n, l, r)?;
+    Some((x, y, l || r))
 }
