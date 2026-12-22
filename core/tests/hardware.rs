@@ -273,6 +273,9 @@ fn blackwell_profiles_and_sparse_selectors() {
     assert!(pma::pmm_program_write(u32::MAX - 3, 1).is_none());
     assert!(pma::pmm_program_write(1, 0).is_none());
     assert_eq!(pma::gpc_router_reset(Gb100, 2, 4), Some((0x1906ec, 1)));
+    assert_eq!(pma::gpc_router_reset(Gb20b, 1, 0), Some((0x184108, 0)));
+    assert_eq!(pma::gpc_router_reset(Gb20b, 1, 9), Some((0x1842ec, 1)));
+    assert_eq!(pma::gpc_router_reset(Gb20b, 1, 10), None);
 }
 
 #[test]

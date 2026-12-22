@@ -120,7 +120,7 @@ mod profiler {
         };
         for (architecture, implementation, phases, physical_sm, sm1) in [
             (0x1a0, 0, 19, 0x181400, 0x182800),
-            (0x1b0, 0xb, 18, 0x180e00, 0x181a00),
+            (0x1b0, 0xb, 19, 0x180e00, 0x181a00),
             (0x1b0, 2, 17, 0x201c00, 0x201e00),
         ] {
             let mut top = Topology {
@@ -148,7 +148,12 @@ mod profiler {
             assert!(ops.iter().any(|r| r.offset == sm1 + 0x128 && r.value == 3));
             assert_eq!((ops[0].offset, ops[0].value, ops[0].kind), (0x4243dc, 0, 1));
             let last = ops.last().unwrap();
-            assert_eq!((last.offset, last.value, last.kind), (0x4243dc, 1, 1));
+            let en = if architecture == 0x1b0 && implementation == 0xb {
+                0x0b
+            } else {
+                1
+            };
+            assert_eq!((last.offset, last.value, last.kind), (0x4243dc, en, 1));
             crate::rm::SCRIPT.with_borrow_mut(|s| s.push_back((0xb0cc010a, 0)));
             let mut out = [0; 9];
             assert_eq!(

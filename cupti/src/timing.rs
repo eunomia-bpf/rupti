@@ -120,6 +120,9 @@ impl Timeline {
         }
         let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)];
         let prev = last.end;
+        if self.q.chain && (prev == 0 || ready_event(prev) != 600) {
+            self.q.break_chain();
+        }
         let Some(chained) = self.q.prepare(stream, &w, &last.work) else {
             return false;
         };

@@ -237,13 +237,31 @@ pub fn sm_write_for(v: Variant, g: u32, logical_tpc: u32, sm: u32, i: u32) -> Op
 }
 
 pub fn gpc_router_reset(v: Variant, g: u32, i: u32) -> Option<(u32, u32)> {
-    if g >= 63 || i >= 5 {
+    if g >= 63 {
         return None;
     }
     match v {
         Variant::Gb100 => {
+            if i >= 5 {
+                return None;
+            }
             let base = 0x180600 + g * 0x8000;
             match i {
+                0 => Some((base + 0x108, 0)),
+                1 => Some((base + 0x110, 0)),
+                2 => Some((base + 0x120, 0)),
+                3 => Some((base + 0x100, 0)),
+                4 => Some((base + 0xec, 1)),
+                _ => None,
+            }
+        }
+        Variant::Gb20b => {
+            if i >= 10 {
+                return None;
+            }
+            let base = 0x180000 + g * 0x4000 + if i < 5 { 0 } else { 0x200 };
+            let step = if i < 5 { i } else { i - 5 };
+            match step {
                 0 => Some((base + 0x108, 0)),
                 1 => Some((base + 0x110, 0)),
                 2 => Some((base + 0x120, 0)),

@@ -810,7 +810,8 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
         }
     }
     b.flush(false)?;
-    b.write(gr + 0x3dc, 1, 1)?;
+    let enable = if matches!(v, Variant::Gb20b) { 0x0b } else { 1 };
+    b.write(gr + 0x3dc, enable, 1)?;
     b.flush(false)
 }
 

@@ -272,7 +272,7 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     if (regs && (rc = counters(rm, regs, prev, 1)))
         return rc;
     Trigger queue = {.instance = instance};
-    bool active = trigger || kernel;
+    bool active = trigger || (kernel && !(top->architecture == 0x1b0 && top->implementation == 0xb));
     if (active) {
         int status = open_trigger(&queue, sub);
         if (!status)
@@ -689,15 +689,22 @@ int main(int argc, char **argv) {
                 uint16_t credits[32];
                 memcpy(credits, topology.counts, sizeof credits);
                 int crc = 0;
-                if (topology.architecture == 0x1a0) {
+                bool is_gb100 = topology.architecture == 0x1a0;
+                bool is_gb20b = topology.architecture == 0x1b0 && topology.implementation == 0xb;
+                if (pc_stream && (is_gb100 || is_gb20b)) {
                     rupti_batch disable = {.count = 1, .mode = 1};
                     disable.ops[0] = (rupti_reg){.op = 1, .kind = 1, .offset = 0x4243dc,
                                                .mask = UINT32_MAX};
                     crc = rupti_pm_exec(&rm_pm, &register_bounds, &disable);
                     if (!crc && (disable.count != 1 || disable.ops[0].status))
                         crc = -EIO;
+                }
+                if (is_gb100) {
                     for (size_t i = 0; i < n_gpc; ++i)
                         credits[i] = topology.counts[i] * 2 < 40 ? topology.counts[i] * 2 : 40;
+                } else if (is_gb20b) {
+                    for (size_t i = 0; i < n_gpc; ++i)
+                        credits[i] = 40;
                 }
                 if (!crc)
                     crc = rupti_pm_credits(&rm_pm, pma.channel, credits, n_gpc);

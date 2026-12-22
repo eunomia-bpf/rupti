@@ -158,15 +158,37 @@ theorem pmm_program (base i : U32) :
 
 theorem router (v : pma.Variant) (g i : U32) :
     pma.gpc_router_reset v g i ⦃ r => ∀ a value, r = .Some (a,value) →
-      v = .Gb100 ∧ g.val < 63 ∧ i.val < 5 ∧
-      0x180600 + g.val*0x8000 ≤ a.val ∧
-      a.val ≤ 0x180600 + g.val*0x8000 + 0x120 ∧ a.val % 4 = 0 ⦄ := by
-  cases v <;> simp only [pma.gpc_router_reset,Aeneas.Std.lift,bind_ok]
-  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
-  all_goals step
-  all_goals step
-  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
-  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+      g.val < 63 ∧ a.val % 4 = 0 ∧
+      ((v = .Gb100 ∧ i.val < 5 ∧
+        0x180600 + g.val*0x8000 ≤ a.val ∧
+        a.val ≤ 0x180600 + g.val*0x8000 + 0x120) ∨
+       (v = .Gb20b ∧ i.val < 10 ∧
+        0x180000 + g.val*0x4000 ≤ a.val ∧
+        a.val ≤ 0x180000 + g.val*0x4000 + 0x320)) ⦄ := by
+  cases v <;> simp only [pma.gpc_router_reset]
+  · split <;> simp [global_simps]
+  · split <;> simp [global_simps]
+  · split
+    · simp [global_simps]
+    · split
+      · simp [global_simps]
+      · step
+        step
+        split <;> (try step) <;> simp_all [global_simps] <;> omega
+  · split
+    · simp [global_simps]
+    · split
+      · simp [global_simps]
+      · step
+        step
+        by_cases h5 : i < 5#u32
+        · simp only [h5, ↓reduceIte, bind_ok]
+          step
+          split <;> (try step) <;> simp_all [global_simps] <;> omega
+        · simp only [h5, ↓reduceIte, bind_ok]
+          step
+          step
+          split <;> (try step) <;> simp_all [global_simps] <;> omega
 
 theorem global_program (v : pma.Variant) (i n : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
     pma.global_write_for v i n ⦃ r => ∀ a value, r = .Some (a,value) →

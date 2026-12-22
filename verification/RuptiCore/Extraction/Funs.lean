@@ -3929,7 +3929,7 @@ def pma.sm_write_for
                 else ok core.option.Option.None
 
 /-- [rupti_core::pma::gpc_router_reset]:
-    Source: 'core/src/pma.rs', lines 239:0-257:1
+    Source: 'core/src/pma.rs', lines 239:0-275:1
     Visibility: public -/
 def pma.gpc_router_reset
   (v : pma.Variant) (g : Std.U32) (i : Std.U32) :
@@ -3938,13 +3938,13 @@ def pma.gpc_router_reset
   if g >= 63#u32
   then ok core.option.Option.None
   else
-    if i >= 5#u32
-    then ok core.option.Option.None
-    else
-      match v with
-      | pma.Variant.Legacy => ok core.option.Option.None
-      | pma.Variant.Gb202 => ok core.option.Option.None
-      | pma.Variant.Gb100 =>
+    match v with
+    | pma.Variant.Legacy => ok core.option.Option.None
+    | pma.Variant.Gb202 => ok core.option.Option.None
+    | pma.Variant.Gb100 =>
+      if i >= 5#u32
+      then ok core.option.Option.None
+      else
         let i1 ← g * 32768#u32
         let base ← 1574400#u32 + i1
         match i with
@@ -3964,10 +3964,39 @@ def pma.gpc_router_reset
           let i2 ← base + 236#u32
           ok (core.option.Option.Some (i2, 1#u32))
         | _ => ok core.option.Option.None
-      | pma.Variant.Gb20b => ok core.option.Option.None
+    | pma.Variant.Gb20b =>
+      if i >= 10#u32
+      then ok core.option.Option.None
+      else
+        let i1 ← g * 16384#u32
+        let i2 ← 1572864#u32 + i1
+        let i3 ← if i < 5#u32
+                   then ok 0#u32
+                   else ok 512#u32
+        let base ← i2 + i3
+        let step ← if i < 5#u32
+                     then ok i
+                     else i - 5#u32
+        match step with
+        | 0#uscalar =>
+          let i4 ← base + 264#u32
+          ok (core.option.Option.Some (i4, 0#u32))
+        | 1#uscalar =>
+          let i4 ← base + 272#u32
+          ok (core.option.Option.Some (i4, 0#u32))
+        | 2#uscalar =>
+          let i4 ← base + 288#u32
+          ok (core.option.Option.Some (i4, 0#u32))
+        | 3#uscalar =>
+          let i4 ← base + 256#u32
+          ok (core.option.Option.Some (i4, 0#u32))
+        | 4#uscalar =>
+          let i4 ← base + 236#u32
+          ok (core.option.Option.Some (i4, 1#u32))
+        | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_domains]:
-    Source: 'core/src/pma.rs', lines 260:0-267:1
+    Source: 'core/src/pma.rs', lines 278:0-285:1
     Visibility: public -/
 def pma.pmm_domains
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 4#usize)) := do
@@ -3990,7 +4019,7 @@ def pma.pmm_domains
         ]))
 
 /-- [rupti_core::pma::pmm_program_write]:
-    Source: 'core/src/pma.rs', lines 269:0-286:1
+    Source: 'core/src/pma.rs', lines 287:0-304:1
     Visibility: public -/
 def pma.pmm_program_write
   (base : Std.U32) (i : Std.U32) :
@@ -4038,7 +4067,7 @@ def pma.pmm_program_write
         | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_counter_profile]:
-    Source: 'core/src/pma.rs', lines 288:0-301:1
+    Source: 'core/src/pma.rs', lines 306:0-319:1
     Visibility: public -/
 def pma.pmm_counter_profile
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 9#usize)) := do
