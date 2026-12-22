@@ -812,11 +812,19 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
             continue;
         }
         if (!given) {
-            static _Atomic(void *) runtime_name, driver_name;
+            static _Atomic(void *) runtime_name, driver_name, kernel_name_fn;
             int (*lookup)(const char **, void *) =
                 domain == 2 ? load_symbol(&runtime_name, "cudaFuncGetName", RUNTIME)
                             : load_symbol(&driver_name, "cuFuncGetName", DRIVER);
-            if (!lookup || lookup(&given, function) || !given) {
+            if ((!lookup || lookup(&given, function) || !given) && domain == 1) {
+                // cuLaunchKernel/cuLaunchKernelEx also accept CUlibrary CUkernel handles.
+                int (*kernel)(const char **, void *) =
+                    load_symbol(&kernel_name_fn, "cuKernelGetName", DRIVER);
+                if (!kernel || kernel(&given, function) || !given) {
+                    return "<unknown>";
+                }
+            }
+            if (!given) {
                 return "<unknown>";
             }
         }
