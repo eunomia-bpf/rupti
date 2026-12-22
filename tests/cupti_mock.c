@@ -76,6 +76,12 @@ int cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
          (stream == STREAM || stream == (Handle)10));
   return 0;
 }
+int __cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
+                       Handle stream) {
+  assert(f == FUNC && grid.x == 7 && block.y == 4 && !args && bytes == 16 &&
+         (stream == STREAM || stream == (Handle)10));
+  return 0;
+}
 int cudaLaunchKernelExC(const rupti_runtime_config *c, Handle f, Handle *args) {
   return cudaLaunchKernel(f, c->grid, c->block, args, c->smem, c->stream);
 }

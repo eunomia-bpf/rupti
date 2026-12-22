@@ -48,6 +48,7 @@ int cuptiActivityGetNextRecord(uint8_t *, size_t, void **);
 int cuptiFinalize(void);
 
 int cudaLaunchKernel(Handle, Dim, Dim, Handle *, size_t, Handle);
+int __cudaLaunchKernel(Handle, Dim, Dim, Handle *, size_t, Handle);
 int cudaLaunchKernelExC(const rupti_runtime_config *, Handle, Handle *);
 int cudaMemcpyAsync(Handle, const void *, size_t, U, Handle);
 int cudaMemsetAsync(Handle, int, size_t, Handle);
