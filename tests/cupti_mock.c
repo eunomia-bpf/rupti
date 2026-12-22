@@ -214,8 +214,13 @@ int cuEventElapsedTime(float *ms, Handle a, Handle b) {
   return 0;
 }
 int cuFuncGetName(const char **out, Handle f) {
-  assert(f == (Handle)77);
+  if (f != (Handle)77) return 1;
   *out = "driver_kernel";
+  return 0;
+}
+int cuKernelGetName(const char **out, Handle f) {
+  if (f != (Handle)78) return 1;
+  *out = "library_kernel";
   return 0;
 }
 static Q *mapped;
@@ -341,8 +346,8 @@ static int local_cu_launch(Handle f, U x, U y, U z, U a, U b, U c, U bytes,
     *mapped = 10000;
     return 0;
   }
-  assert(f == (Handle)77 && x == 7 && y == 2 && z == 3 && a == 32 && b == 4 &&
-         c == 1 && bytes == 16 && s == STREAM && !args && !extra);
+  assert((f == (Handle)77 || f == (Handle)78) && x == 7 && y == 2 && z == 3 && a == 32 &&
+         b == 4 && c == 1 && bytes == 16 && s == STREAM && !args && !extra);
   return 0;
 }
 int cuLaunchKernel(Handle f, U x, U y, U z, U a, U b, U c, U bytes, Handle s,
@@ -353,8 +358,8 @@ int cuLaunchKernel_ptsz(Handle f, U x, U y, U z, U a, U b, U c, U bytes,
 }
 int mock_launch_ex(const rupti_launch_config *config, Handle f, Handle *args,
                    Handle *extra) {
-  assert(config->smem == 16 && config->stream == STREAM && f == (Handle)77 &&
-         !args && !extra);
+  assert(config->smem == 16 && config->stream == STREAM &&
+         (f == (Handle)77 || f == (Handle)78) && !args && !extra);
   return 0;
 }
 int cuStreamBeginCapture_v2(Handle s, U mode) {

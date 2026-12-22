@@ -854,6 +854,36 @@ static void sync_without_cuda_event_test(void) {
   OK(cuptiFinalize());
 }
 
+// Issue #17 regression: cuLaunchKernel/cuLaunchKernelEx accept CUkernel handles
+// where cuFuncGetName fails; the name must come from cuKernelGetName.
+static U ck_named, ck_done_count;
+static void ck_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  for (void *cur = NULL; !cuptiActivityGetNextRecord(p, n, &cur);) {
+    assert(word(cur, 0) == 10);
+    const char *name = (const char *)wide(cur, 104);
+    if (!strcmp(name, "library_kernel")) ck_named++;
+    ck_done_count++;
+  }
+  free(p);
+}
+static void cuda_library_names(void) {
+  ck_named = ck_done_count = 0;
+  OK(cuptiActivityRegisterCallbacks(request, ck_done));
+  OK(cuptiActivityEnable(10));
+  OK(cuLaunchKernel((Handle)78, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
+  Handle extended, address;
+  int status = -1;
+  OK(cuGetProcAddress_v2("cuLaunchKernelEx", &extended, 12000, 0, &status));
+  assert(!status && extended && extended != dlsym(RTLD_DEFAULT, "mock_launch_ex"));
+  rupti_launch_config cfg = {{7, 2, 3}, {32, 4, 1}, 16, STREAM, NULL, 0};
+  OK(((rupti_launch_ex_fn)extended)(&cfg, (Handle)78, NULL, NULL));
+  OK(cuptiActivityFlushAll(1));
+  assert(ck_done_count == 2 && ck_named == 2);
+  OK(cuptiFinalize());
+  (void)address;
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -1040,6 +1070,7 @@ int main(int argc, char **argv) {
   extensions(driver);
   sampling();
   dlsym_interception(argv[2]);
+  cuda_library_names();
   precision_and_reanchor(driver);
   nested_capture_active_test();
   sync_without_cuda_event_test();
