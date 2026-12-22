@@ -884,6 +884,36 @@ static void cuda_library_names(void) {
   (void)address;
 }
 
+// Issue #18 regression: CUDA 13 __cudaLaunchKernel must report the public
+// cudaLaunchKernel CBID (211), not 505, so Kineto names and correlates launches.
+static U ul_calls, ul_ids;
+static void ul_cb(Handle data, U domain, U id, const Info *info) {
+  assert(data == &sub && domain == 2);
+  if (info->site) return;
+  ul_calls++;
+  ul_ids = id;
+}
+static void ul_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  for (void *cur = NULL; !cuptiActivityGetNextRecord(p, n, &cur);) {
+    assert(word(cur, 0) == 5 && word(cur, 4) == 211);
+  }
+  free(p);
+}
+static void runtime_launch_cbid(void) {
+  ul_calls = ul_ids = 0;
+  OK(cuptiSubscribe(&sub, ul_cb, &sub));
+  OK(cuptiEnableCallback(1, sub, 2, 211));
+  OK(cuptiActivityRegisterCallbacks(request, ul_done));
+  OK(cuptiActivityEnable(5));
+  OK(__cudaLaunchKernel(FUNC, GRID, BLOCK, NULL, 16, STREAM));
+  OK(cuptiActivityFlushAll(1));
+  assert(ul_calls == 1 && ul_ids == 211);
+  OK(cuptiActivityDisable(5));
+  OK(cuptiUnsubscribe(sub));
+  OK(cuptiFinalize());
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -1071,6 +1101,7 @@ int main(int argc, char **argv) {
   sampling();
   dlsym_interception(argv[2]);
   cuda_library_names();
+  runtime_launch_cbid();
   precision_and_reanchor(driver);
   nested_capture_active_test();
   sync_without_cuda_event_test();

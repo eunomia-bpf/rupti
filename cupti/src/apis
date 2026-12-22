@@ -1,6 +1,6 @@
 # Callback number[:per-thread number], ELF name, C arguments, operation, optional invocation, post-call action (! also when idle)
 211:214 cudaLaunchKernel | void *function, Dimensions grid, Dimensions block, void **args, size_t bytes, void *stream | kernel(function, grid, block, bytes, stream)
-505:506 __cudaLaunchKernel | void *function, Dimensions grid, Dimensions block, void **args, size_t bytes, void *stream | kernel(function, grid, block, bytes, stream)
+211:214 __cudaLaunchKernel | void *function, Dimensions grid, Dimensions block, void **args, size_t bytes, void *stream | kernel(function, grid, block, bytes, stream)
 430:431 cudaLaunchKernelExC | const RuntimeLaunchConfig *config, void *function, void **args | runtime_launch(config, function)
 41:225 cudaMemcpyAsync | void *dst, const void *src, size_t bytes, uint32_t direction_code, void *stream | copy_op(direction(direction_code), bytes, stream)
 51:235 cudaMemsetAsync | void *dst, int value, size_t bytes, void *stream | fill_op((uint8_t)value, bytes, stream)
