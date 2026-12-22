@@ -193,8 +193,25 @@ int cuFuncGetName(const char **out, Handle f) {
 static Q *mapped;
 #ifdef DEVICE_STAMPS
 static Q *device_stamps;
+static Handle allocation_context, previous_context;
+static int context_pushed;
+int cuCtxPushCurrent_v2(Handle c) {
+  assert(!context_pushed);
+  previous_context = context;
+  context = c;
+  context_pushed = 1;
+  return 0;
+}
+int cuCtxPopCurrent_v2(Handle *out) {
+  assert(context_pushed);
+  *out = context;
+  context = previous_context;
+  context_pushed = 0;
+  return 0;
+}
 int cuMemAlloc_v2(Q *out, size_t bytes) {
   assert(!device_stamps && bytes == 8 * (1 + 64 * 64));
+  allocation_context = context;
   *out = (uintptr_t)(device_stamps = malloc(bytes));
   return !device_stamps;
 }
@@ -210,6 +227,7 @@ int cuMemsetD8_v2(Q ptr, unsigned char value, size_t bytes) {
   return 0;
 }
 int cuMemcpyDtoH_v2(void *out, Q ptr, size_t bytes) {
+  assert(context == allocation_context);
   assert(ptr >= (uintptr_t)(device_stamps + 1) && bytes && bytes % 512 == 0);
   assert(ptr + bytes <= (uintptr_t)(device_stamps + 1 + 64 * 64));
   memcpy(out, (void *)(uintptr_t)ptr, bytes);

@@ -86,6 +86,8 @@ static int (*unload_module)(void *);
 static int (*sync_context)(void);
 static int (*push_context)(void *);
 static int (*pop_context)(void **);
+static bool enter_module(StampModule *, bool *);
+static void leave_module(bool);
 
 static StampModule *stamp_module(Stamps *s, void *ctx) {
     StampModule *m = NULL;
@@ -266,9 +268,14 @@ static void drain_stamps(Graph *g) {
     if (s->device) {
         size_t first = count < 64 - q->head ? count : 64 - q->head;
         uint64_t base = s->gpu + offsetof(DeviceStampBuffer, raw);
-        int rc = copy_stamps(raw, base + q->head * sizeof raw[0], first * sizeof raw[0]);
-        if (!rc && first < count)
-            rc = copy_stamps(raw[first], base, (count - first) * sizeof raw[0]);
+        bool pushed = false;
+        int rc = 201;
+        if (enter_module(s->module, &pushed)) {
+            rc = copy_stamps(raw, base + q->head * sizeof raw[0], first * sizeof raw[0]);
+            if (!rc && first < count)
+                rc = copy_stamps(raw[first], base, (count - first) * sizeof raw[0]);
+            leave_module(pushed);
+        }
         if (rc) {
             count_drops(count);
             while (count--)
