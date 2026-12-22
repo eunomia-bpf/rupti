@@ -749,6 +749,111 @@ static void nvtx3_injection(void) {
   OK(cuptiFinalize());
 }
 
+
+// Issue #13 regression: nested runtime->driver capture call while inside==true
+// must resolve/forward instead of returning cudaErrorInitializationError (3),
+// and fork children calling an unresolved CUDA symbol must also forward cleanly.
+static U nested_driver_apis, nested_runtime_apis;
+static void nested_done(Handle c, U s, uint8_t *b, size_t size, size_t valid) {
+  (void)c;
+  (void)s;
+  (void)size;
+  for (void *p = NULL; !cuptiActivityGetNextRecord(b, valid, &p);) {
+    U kind = word(p, 0);
+    if (kind == 4)
+      nested_driver_apis++;
+    else if (kind == 5)
+      nested_runtime_apis++;
+  }
+  free(b);
+}
+
+static void nested_capture_and_fork_test(void) {
+  // First-ever capture call in process: cuStreamBeginCapture_v2 & cuStreamEndCapture
+  // have never been called directly, and profiling is disabled (mask == 0).
+  Handle g = NULL;
+  assert(cudaStreamBeginCapture(STREAM, 0) == 0);
+  assert(cudaStreamEndCapture(STREAM, &g) == 0 && g != NULL);
+
+  // Fork child calling a never-before-resolved CUDA symbol must forward cleanly.
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    _exit(cudaEventRecord((Handle)99, STREAM) == 0 ? 0 : 1);
+  }
+  int ws = 0;
+  assert(waitpid(child, &ws, 0) == child && WIFEXITED(ws) && !WEXITSTATUS(ws));
+}
+
+static void nested_capture_active_test(void) {
+  // Active driver+runtime API tracing (mask != 0): nested driver call inside==true
+  // must forward cleanly without double-recording driver APIs.
+  nested_driver_apis = nested_runtime_apis = 0;
+  OK(cuptiActivityRegisterCallbacks(request, nested_done));
+  OK(cuptiActivityEnable(4));
+  OK(cuptiActivityEnable(5));
+  Handle g = NULL;
+  assert(cudaStreamBeginCapture(STREAM, 0) == 0);
+  assert(cudaStreamEndCapture(STREAM, &g) == 0 && g != NULL);
+  OK(cuptiActivityDisable(4));
+  OK(cuptiActivityDisable(5));
+  OK(cuptiActivityFlushAll(1));
+  assert(nested_runtime_apis == 2 && nested_driver_apis == 0);
+  OK(cuptiFinalize());
+}
+
+// Issue #14 regression: enabling only SYNCHRONIZATION (38) must NOT implicitly
+// emit CUPTI_ACTIVITY_KIND_CUDA_EVENT (36) records (for both event_time=0 and 1),
+// while still updating event sequence correlation for STREAM_WAIT_EVENT.
+static U sync_only_events, sync_only_syncs, sync_only_wait_ev;
+static Q sync_only_wait_seq;
+static void sync_only_done(Handle c, U s, uint8_t *b, size_t size, size_t valid) {
+  (void)c;
+  (void)s;
+  (void)size;
+  for (void *p = NULL; !cuptiActivityGetNextRecord(b, valid, &p);) {
+    U kind = word(p, 0);
+    if (kind == 36)
+      sync_only_events++;
+    else if (kind == 38) {
+      sync_only_syncs++;
+      if (word(p, 4) == 2) {
+        sync_only_wait_ev = word(p, 36);
+        sync_only_wait_seq = PROFILE == 12 ? 0 : wide(p, 40);
+      }
+    }
+  }
+  free(b);
+}
+
+static void sync_without_cuda_event_test(void) {
+  OK(cuptiActivityRegisterCallbacks(request, sync_only_done));
+  OK(cuptiActivityEnable(38));
+  for (uint8_t ts = 0; ts <= 1; ++ts) {
+    OK(cuptiActivityEnableCudaEventDeviceTimestamps(ts));
+    sync_only_events = sync_only_syncs = sync_only_wait_ev = 0;
+    sync_only_wait_seq = 0;
+    OK(cudaEventRecord((Handle)77, STREAM));
+    OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
+    OK(cuptiActivityFlushAll(1));
+    assert(sync_only_events == 0);
+    assert(sync_only_syncs == 1 && sync_only_wait_ev == 77);
+    if (PROFILE != 12)
+      assert(sync_only_wait_seq != 0);
+  }
+  // Explicitly enabling kind 36 emits CUDA_EVENT records as requested.
+  OK(cuptiActivityEnableCudaEventDeviceTimestamps(0));
+  OK(cuptiActivityEnable(36));
+  sync_only_events = sync_only_syncs = 0;
+  OK(cudaEventRecord((Handle)77, STREAM));
+  OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
+  OK(cuptiActivityFlushAll(1));
+  assert(sync_only_events == 1 && sync_only_syncs == 1);
+  OK(cuptiActivityDisable(36));
+  OK(cuptiActivityDisable(38));
+  OK(cuptiFinalize());
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -757,6 +862,7 @@ int main(int argc, char **argv) {
   Handle runtime = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
   Handle driver = dlopen(argv[2], RTLD_LOCAL | RTLD_NOW);
   assert(runtime && driver);
+  nested_capture_and_fork_test();
   U (*live)(void) = dlsym(driver, "mock_live");
   void (*ready)(U) = dlsym(driver, "mock_ready");
   assert(live && ready && !live());
@@ -935,6 +1041,8 @@ int main(int argc, char **argv) {
   sampling();
   dlsym_interception(argv[2]);
   precision_and_reanchor(driver);
+  nested_capture_active_test();
+  sync_without_cuda_event_test();
   nvtx3_injection();
   assert(!live());
   dlclose(driver);

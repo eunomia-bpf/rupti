@@ -46,7 +46,7 @@ structure activity.Work where
   sequence : Std.U64
 
 /-- [rupti_core::activity::Cursor]
-    Source: 'core/src/activity.rs', lines 238:0-242:1
+    Source: 'core/src/activity.rs', lines 235:0-239:1
     Visibility: public -/
 structure activity.Cursor where
   pos : Std.Usize
@@ -54,7 +54,7 @@ structure activity.Cursor where
   skip : Bool
 
 /-- [rupti_core::activity::Buffer]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 294:0-297:72
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 291:0-294:72
     Visibility: public -/
 structure activity.Buffer where
   capacity : Std.Usize
