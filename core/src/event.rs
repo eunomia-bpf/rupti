@@ -16,8 +16,15 @@ pub struct Event {
     pub end: u64,
 }
 impl Event {
-    pub const EMPTY: Self =
-        Self { state: State::Free, generation: 0, object: 0, time: 0, stream: 0, start: 0, end: 0 };
+    pub const EMPTY: Self = Self {
+        state: State::Free,
+        generation: 0,
+        object: 0,
+        time: 0,
+        stream: 0,
+        start: 0,
+        end: 0,
+    };
 }
 impl Event {
     pub fn accepts(&self, generation: u64) -> bool {
@@ -57,7 +64,10 @@ impl Event {
         ready
     }
     pub fn reset(&mut self) {
-        *self = Self { generation: self.generation, ..Self::EMPTY };
+        *self = Self {
+            generation: self.generation,
+            ..Self::EMPTY
+        };
     }
 }
 /// Handles are supplied from cold setup. Retired handles remain owned until cold
@@ -69,7 +79,11 @@ pub struct Pool<const N: usize> {
 }
 impl<const N: usize> Pool<N> {
     pub const fn new() -> Self {
-        Self { slots: [Event::EMPTY; N], tick: 0, dropped: 0 }
+        Self {
+            slots: [Event::EMPTY; N],
+            tick: 0,
+            dropped: 0,
+        }
     }
     #[allow(clippy::manual_is_multiple_of)]
     pub fn reserve(&mut self, stream: u64, every: u64, open: bool) -> Option<usize> {

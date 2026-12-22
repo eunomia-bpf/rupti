@@ -49,17 +49,17 @@ def adapters():
     ]), "users atomic operations")
     for statement in (
         "returncallback_open(atomic_load_explicit(&users,memory_order_acquire),LOAD(generation));",
-        "if(c->callback&&can_call())",
-        "if(c->callback&&c->callback==subscriber&&can_call())",
-        "if(b->data&&can_call())b->done(",
-        "if(b->done&&can_call())r(",
+        "if(call->callback&&can_call())",
+        "if(call->callback&&call->callback==subscriber&&can_call())",
+        "if(buffer->data&&can_call()){buffer->done(",
+        "if(buffer->done&&can_call()){request_buffer(",
         "enum{FINISH,REOPEN,SHUTDOWN,EXITING=1u<<31}",
-        "next=user_gate(old,close,LOAD(generation));if(next==old)returnfalse;",
+        "next=user_gate(old,close,LOAD(generation));if(next==old){returnfalse;}",
         "registered=!foreign_pid()&&!pthread_atfork(NULL,NULL,on_fork);",
-        "if(!registered)generation=fork_event(LOAD(generation),false,false);",
+        "if(!registered){generation=fork_event(LOAD(generation),false,false);}",
         "on_fork(void){generation=fork_event(LOAD(generation),true,true);}",
         "generation=fork_gen(LOAD(generation),false);",
-        "if(LOAD(inside)||LOAD(in_resolve)||child())returnfalse;",
+        "if(LOAD(inside)||LOAD(in_resolve)||in_fork_child()){returnfalse;}",
     ):
         check(shim.count(statement), 1, statement)
     profiler = compact("ffi/src/profiler.rs")

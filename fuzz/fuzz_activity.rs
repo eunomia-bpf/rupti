@@ -9,10 +9,19 @@ pub fn exercise(bytes: &[u8]) {
     let mut stack = correlation::Stack::empty();
     let mut fifo = timeline::Fifo::empty();
     let mut last = None;
-    let mut replay = graph::Replay { owner: 0, exec: 0, pending: 0, lost: 0 };
+    let mut replay = graph::Replay {
+        owner: 0,
+        exec: 0,
+        pending: 0,
+        lost: 0,
+    };
     let mut edges = [0; 32];
     let nodes = std::array::from_fn(|i| i as u64);
-    let mut cursor = activity::Cursor { pos: 0, len: bytes.len(), skip: false };
+    let mut cursor = activity::Cursor {
+        pos: 0,
+        len: bytes.len(),
+        skip: false,
+    };
     let profile = 12 + bytes.last().copied().unwrap_or(0) as u32 % 3;
     while cursor.check() == 0 {
         let kind = u32::from_le_bytes(bytes[cursor.pos..cursor.pos + 4].try_into().unwrap());
@@ -29,13 +38,21 @@ pub fn exercise(bytes: &[u8]) {
         let [a, b, c, d] =
             std::array::from_fn(|i| u64::from_le_bytes(data[i * 8..i * 8 + 8].try_into().unwrap()));
         let (x, y) = (a as u32, (a >> 32) as u32);
-        let mut buffer =
-            activity::Buffer { capacity: a as usize, limit: b as usize, count: c as usize, used: d as usize };
+        let mut buffer = activity::Buffer {
+            capacity: a as usize,
+            limit: b as usize,
+            count: c as usize,
+            used: d as usize,
+        };
         if buffer.reserve(activity::size(x, profile)) {
             assert!(buffer.used <= buffer.capacity);
         }
         black_box(activity::region(a as usize, b as usize));
-        let mut header = activity::Cursor { pos: c as usize, len: d as usize, skip: b & 1 != 0 };
+        let mut header = activity::Cursor {
+            pos: c as usize,
+            len: d as usize,
+            skip: b & 1 != 0,
+        };
         black_box(header.check());
         black_box(header.consume(x, y));
         let mut work = activity::Work {
@@ -57,7 +74,14 @@ pub fn exercise(bytes: &[u8]) {
             sequence: a,
         };
         black_box(activity::encode(&work, b, c, d as i32));
-        black_box(activity::select(&mut work, d, y, b & 1 != 0, b as u32, c & 1 != 0));
+        black_box(activity::select(
+            &mut work,
+            d,
+            y,
+            b & 1 != 0,
+            b as u32,
+            c & 1 != 0,
+        ));
         for &op in chunk {
             let k = (op & 7) as usize;
             match op >> 6 {

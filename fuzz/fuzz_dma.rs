@@ -15,11 +15,19 @@ pub fn exercise(bytes: &[u8]) {
     for (i, chunk) in bytes.chunks(32).enumerate() {
         let mut packet = [0; 32];
         packet[..chunk.len()].copy_from_slice(chunk);
-        let [a, b, c, d] =
-            std::array::from_fn(|j| u64::from_le_bytes(packet[j * 8..j * 8 + 8].try_into().unwrap()));
-        let w: [u32; 8] =
-            std::array::from_fn(|j| u32::from_le_bytes(packet[j * 4..j * 4 + 4].try_into().unwrap()));
-        let h = fecs::Header { get: w[0], put: w[1], count: b, dropped: c, var_dropped: d };
+        let [a, b, c, d] = std::array::from_fn(|j| {
+            u64::from_le_bytes(packet[j * 8..j * 8 + 8].try_into().unwrap())
+        });
+        let w: [u32; 8] = std::array::from_fn(|j| {
+            u32::from_le_bytes(packet[j * 4..j * 4 + 4].try_into().unwrap())
+        });
+        let h = fecs::Header {
+            get: w[0],
+            put: w[1],
+            count: b,
+            dropped: c,
+            var_dropped: d,
+        };
         black_box(fecs::acknowledge(&h, w[2]));
         black_box(fecs::step(&mut state, packet[8], d));
         if let Some(r) = fecs::decode([a, b, c, d]) {
@@ -39,7 +47,11 @@ pub fn exercise(bytes: &[u8]) {
             mask_hi: w[6],
             mask: w[7],
         };
-        let profile = pma::ChipProfile { first: 0, read_end: w[1], write_end: w[2] };
+        let profile = pma::ChipProfile {
+            first: 0,
+            read_end: w[1],
+            write_end: w[2],
+        };
         black_box(pma::validate(&profile, &[op]));
         black_box(pma::valid_mode(w[0]));
         if let Some((x, y, next)) = pma::span(a, b, c, d & 1 != 0) {
@@ -61,7 +73,13 @@ pub fn exercise(bytes: &[u8]) {
         black_box(report::qmd(&qmd, a & 1 != 0, packet[1] & 3));
         black_box(report::pushbuffer(w[..5].try_into().unwrap()));
         black_box(report::gpfifo(w[0], w[1]));
-        black_box(report::consume(&[[a, b], [c, d]], w[2] & 3, w[3] & 3, w[4], d));
+        black_box(report::consume(
+            &[[a, b], [c, d]],
+            w[2] & 3,
+            w[3] & 3,
+            w[4],
+            d,
+        ));
         assert_eq!(report::publish(a, b, w[4], d).is_some(), w[0] == w[4]);
     }
     black_box(hot);

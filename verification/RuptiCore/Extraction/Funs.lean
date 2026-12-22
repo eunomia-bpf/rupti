@@ -381,7 +381,7 @@ def activity.capture
     else ok depth
 
 /-- [rupti_core::activity::select]:
-    Source: 'core/src/activity.rs', lines 150:0-167:1
+    Source: 'core/src/activity.rs', lines 150:0-178:1
     Visibility: public -/
 def activity.select
   (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
@@ -474,7 +474,7 @@ def activity.select
       })
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::check]:
-    Source: 'core/src/activity.rs', lines 176:4-184:5
+    Source: 'core/src/activity.rs', lines 187:4-195:5
     Visibility: public -/
 def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
   if self.skip
@@ -493,7 +493,7 @@ def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
       else ok 1#i32
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::consume]:
-    Source: 'core/src/activity.rs', lines 185:4-196:5
+    Source: 'core/src/activity.rs', lines 196:4-207:5
     Visibility: public -/
 def activity.Cursor.consume
   (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
@@ -508,7 +508,7 @@ def activity.Cursor.consume
     else ok (0#i32, self)
 
 /-- [rupti_core::activity::graph_work]:
-    Source: 'core/src/activity.rs', lines 201:0-208:1
+    Source: 'core/src/activity.rs', lines 212:0-219:1
     Visibility: public -/
 def activity.graph_work
   (node : activity.Work) (launch : activity.Work) (id : Std.U32)
@@ -528,7 +528,7 @@ def activity.graph_work
     }
 
 /-- [rupti_core::activity::uid]:
-    Source: 'core/src/activity.rs', lines 210:0-212:1
+    Source: 'core/src/activity.rs', lines 221:0-223:1
     Visibility: public -/
 def activity.uid (value : Std.U64) : RustM Std.U32 := do
   let i ← value >>> 32#i32
@@ -536,7 +536,7 @@ def activity.uid (value : Std.U64) : RustM Std.U32 := do
   ok (UScalar.cast .U32 i1)
 
 /-- [rupti_core::activity::copy_detail]:
-    Source: 'core/src/activity.rs', lines 213:0-225:1
+    Source: 'core/src/activity.rs', lines 224:0-236:1
     Visibility: public -/
 def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   let «from» ←
@@ -563,7 +563,7 @@ def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   ok (i3 ||| i4)
 
 /-- [rupti_core::activity::{rupti_core::activity::Buffer}::reserve]:
-    Source: 'core/src/activity.rs', lines 231:4-239:5
+    Source: 'core/src/activity.rs', lines 242:4-250:5
     Visibility: public -/
 def activity.Buffer.reserve
   (self : activity.Buffer) (n : Std.Usize) :
@@ -581,7 +581,7 @@ def activity.Buffer.reserve
       ok (true, { self with count := i, used := «end» })
 
 /-- [rupti_core::activity::region]:
-    Source: 'core/src/activity.rs', lines 243:0-245:1
+    Source: 'core/src/activity.rs', lines 254:0-256:1
     Visibility: public -/
 def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   if base != 0#usize
@@ -636,13 +636,13 @@ def clock.Clock.Insts.CoreDefaultDefault : core.default.Default clock.Clock
 }
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::new]:
-    Source: 'core/src/clock.rs', lines 11:4-13:5
+    Source: 'core/src/clock.rs', lines 11:4-19:5
     Visibility: public -/
 def clock.Clock.new : RustM clock.Clock := do
   ok { gpu := 0#u64, cpu := 0#u64, dg := 0#u64, dc := 0#u64, last := 0#u64 }
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::calibrate]:
-    Source: 'core/src/clock.rs', lines 14:4-23:5
+    Source: 'core/src/clock.rs', lines 20:4-29:5
     Visibility: public -/
 def clock.Clock.calibrate
   (self : clock.Clock) (g0 : Std.U64) (c0 : Std.U64) (g1 : Std.U64)
@@ -660,7 +660,7 @@ def clock.Clock.calibrate
       ok (true, { self with gpu := g0, cpu := c0, dg := i, dc := i1 })
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::map]:
-    Source: 'core/src/clock.rs', lines 24:4-30:5
+    Source: 'core/src/clock.rs', lines 30:4-36:5
     Visibility: public -/
 def clock.Clock.map (self : clock.Clock) (t : Std.U64) : RustM Std.U128 := do
   if self.dg = 0#u64
@@ -679,7 +679,7 @@ def clock.Clock.map (self : clock.Clock) (t : Std.U64) : RustM Std.U128 := do
       i4 + i5
 
 /-- [rupti_core::clock::{rupti_core::clock::Clock}::convert]:
-    Source: 'core/src/clock.rs', lines 31:4-43:5
+    Source: 'core/src/clock.rs', lines 37:4-49:5
     Visibility: public -/
 def clock.Clock.convert
   (self : clock.Clock) (t : Std.U64) :
@@ -732,7 +732,7 @@ def correlation.valid (kind : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::correlation::{rupti_core::correlation::Stack}::empty]:
-    Source: 'core/src/correlation.rs', lines 24:4-26:5
+    Source: 'core/src/correlation.rs', lines 24:4-32:5
     Visibility: public -/
 def correlation.Stack.empty : RustM correlation.Stack := do
   let a ← core.array.repeat 65#usize core.U64.Insts.CoreCloneClone 0#u64
@@ -741,7 +741,7 @@ def correlation.Stack.empty : RustM correlation.Stack := do
   ok { ids := a, links := a1, heads := a2, free := 0#u8, used := 0#u8 }
 
 /-- [rupti_core::correlation::{rupti_core::correlation::Stack}::reset]:
-    Source: 'core/src/correlation.rs', lines 27:4-35:5
+    Source: 'core/src/correlation.rs', lines 33:4-41:5
     Visibility: public -/
 def correlation.Stack.reset
   (self : correlation.Stack) : RustM correlation.Stack := do
@@ -753,7 +753,7 @@ def correlation.Stack.reset
   ok { self with heads := a4, free := 0#u8, used := 0#u8 }
 
 /-- [rupti_core::correlation::{rupti_core::correlation::Stack}::push]:
-    Source: 'core/src/correlation.rs', lines 36:4-53:5
+    Source: 'core/src/correlation.rs', lines 42:4-59:5
     Visibility: public -/
 def correlation.Stack.push
   (self : correlation.Stack) (kind : Std.Usize) (id : Std.U64) :
@@ -783,7 +783,7 @@ def correlation.Stack.push
   else ok (1#i32, self)
 
 /-- [rupti_core::correlation::{rupti_core::correlation::Stack}::peek]:
-    Source: 'core/src/correlation.rs', lines 54:4-64:5
+    Source: 'core/src/correlation.rs', lines 60:4-70:5
     Visibility: public -/
 def correlation.Stack.peek
   (self : correlation.Stack) (kind : Std.Usize) :
@@ -805,7 +805,7 @@ def correlation.Stack.peek
   else ok core.option.Option.None
 
 /-- [rupti_core::correlation::{rupti_core::correlation::Stack}::pop]:
-    Source: 'core/src/correlation.rs', lines 65:4-77:5
+    Source: 'core/src/correlation.rs', lines 71:4-83:5
     Visibility: public -/
 def correlation.Stack.pop
   (self : correlation.Stack) (kind : Std.Usize) :
@@ -909,7 +909,7 @@ def event.Event.Insts.CoreMarkerCopy : core.marker.Copy event.Event := {
 }
 
 /-- [rupti_core::event::{rupti_core::event::Event}::EMPTY]
-    Source: 'core/src/event.rs', lines 19:4-20:100
+    Source: 'core/src/event.rs', lines 19:4-27:6
     Visibility: public -/
 @[global_simps, irreducible]
 def event.Event.EMPTY : event.Event :=
@@ -924,7 +924,7 @@ def event.Event.EMPTY : event.Event :=
   }
 
 /-- [rupti_core::event::{rupti_core::event::Event}::accepts]:
-    Source: 'core/src/event.rs', lines 23:4-25:5
+    Source: 'core/src/event.rs', lines 30:4-32:5
     Visibility: public -/
 def event.Event.accepts
   (self : event.Event) (generation : Std.U64) : RustM Bool := do
@@ -939,7 +939,7 @@ def event.Event.accepts
   else ok false
 
 /-- [rupti_core::event::{rupti_core::event::Event}::acquire]:
-    Source: 'core/src/event.rs', lines 26:4-38:5
+    Source: 'core/src/event.rs', lines 33:4-45:5
     Visibility: public -/
 def event.Event.acquire
   (self : event.Event) (stream : Std.U64) : RustM (Bool × event.Event) := do
@@ -967,7 +967,7 @@ def event.Event.acquire
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::finish]:
-    Source: 'core/src/event.rs', lines 39:4-45:5
+    Source: 'core/src/event.rs', lines 46:4-52:5
     Visibility: public -/
 def event.Event.finish
   (self : event.Event) (ok1 : Bool) : RustM (Bool × event.Event) := do
@@ -985,7 +985,7 @@ def event.Event.finish
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::harvest]:
-    Source: 'core/src/event.rs', lines 46:4-58:5
+    Source: 'core/src/event.rs', lines 53:4-65:5
     Visibility: public -/
 def event.Event.harvest
   (self : event.Event) (ready : Bool) (error : Bool) :
@@ -1008,13 +1008,13 @@ def event.Event.harvest
   else ok (false, { self with state := s })
 
 /-- [rupti_core::event::{rupti_core::event::Event}::reset]:
-    Source: 'core/src/event.rs', lines 59:4-61:5
+    Source: 'core/src/event.rs', lines 66:4-71:5
     Visibility: public -/
 def event.Event.reset (self : event.Event) : RustM event.Event := do
   ok { event.Event.EMPTY with generation := self.generation }
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::new]:
-    Source: 'core/src/event.rs', lines 71:4-73:5
+    Source: 'core/src/event.rs', lines 81:4-87:5
     Visibility: public -/
 def event.Pool.new (N : Std.Usize) : RustM (event.Pool N) := do
   let a ←
@@ -1022,7 +1022,7 @@ def event.Pool.new (N : Std.Usize) : RustM (event.Pool N) := do
   ok { slots := a, tick := 0#u64, dropped := 0#u64 }
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]: loop body 0:
-    Source: 'core/src/event.rs', lines 82:8-84:9
+    Source: 'core/src/event.rs', lines 96:8-98:9
     Visibility: public -/
 @[rust_loop_body]
 def event.Pool.reserve_loop.body
@@ -1044,7 +1044,7 @@ def event.Pool.reserve_loop.body
   else ok (done (a, i))
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]: loop 0:
-    Source: 'core/src/event.rs', lines 82:8-84:9
+    Source: 'core/src/event.rs', lines 96:8-98:9
     Visibility: public -/
 @[rust_loop]
 def event.Pool.reserve_loop
@@ -1057,7 +1057,7 @@ def event.Pool.reserve_loop
     (a, i)
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::reserve]:
-    Source: 'core/src/event.rs', lines 75:4-91:5
+    Source: 'core/src/event.rs', lines 89:4-105:5
     Visibility: public -/
 def event.Pool.reserve
   {N : Std.Usize} (self : event.Pool N) (stream : Std.U64) (every : Std.U64)
@@ -1085,7 +1085,7 @@ def event.Pool.reserve
   else ok (core.option.Option.None, { self with tick := i })
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::recorded]:
-    Source: 'core/src/event.rs', lines 92:4-94:5
+    Source: 'core/src/event.rs', lines 106:4-108:5
     Visibility: public -/
 def event.Pool.recorded
   {N : Std.Usize} (self : event.Pool N) (i : Std.Usize) (ok1 : Bool) :
@@ -1100,7 +1100,7 @@ def event.Pool.recorded
   else ok (false, self)
 
 /-- [rupti_core::event::{rupti_core::event::Pool<N>}::query]:
-    Source: 'core/src/event.rs', lines 95:4-97:5
+    Source: 'core/src/event.rs', lines 109:4-111:5
     Visibility: public -/
 def event.Pool.query
   {N : Std.Usize} (self : event.Pool N) (i : Std.Usize) (ready : Bool)
@@ -1116,14 +1116,14 @@ def event.Pool.query
   else ok (false, self)
 
 /-- [rupti_core::event::{impl core::default::Default for rupti_core::event::Pool<N>}::default]:
-    Source: 'core/src/event.rs', lines 100:4-102:5
+    Source: 'core/src/event.rs', lines 114:4-116:5
     Visibility: public -/
 def event.Pool.Insts.CoreDefaultDefault.default
   (N : Std.Usize) : RustM (event.Pool N) := do
   event.Pool.new N
 
 /-- Trait implementation: [rupti_core::event::{impl core::default::Default for rupti_core::event::Pool<N>}]
-    Source: 'core/src/event.rs', lines 99:0-103:1 -/
+    Source: 'core/src/event.rs', lines 113:0-117:1 -/
 @[reducible]
 def event.Pool.Insts.CoreDefaultDefault (N : Std.Usize) : core.default.Default
   (event.Pool N) := {
@@ -1488,7 +1488,7 @@ def fecs.track_loop1
     (table, i)
 
 /-- [rupti_core::fecs::track]:
-    Source: 'core/src/fecs.rs', lines 107:0-126:1
+    Source: 'core/src/fecs.rs', lines 107:0-132:1
     Visibility: public -/
 def fecs.track
   (table : Slice fecs.Context) (r : fecs.Record) (gap : Bool) :
@@ -1623,7 +1623,7 @@ def fecs.track
           ok (core.option.Option.Some p1, table1)
 
 /-- [rupti_core::fecs::publish]:
-    Source: 'core/src/fecs.rs', lines 127:0-129:1
+    Source: 'core/src/fecs.rs', lines 133:0-135:1
     Visibility: public -/
 def fecs.publish (rc : Std.I32) (record : fecs.Record) : RustM Bool := do
   if rc = 0#i32
@@ -1632,7 +1632,7 @@ def fecs.publish (rc : Std.I32) (record : fecs.Record) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::fecs::profiler_poll_step]:
-    Source: 'core/src/fecs.rs', lines 136:0-141:1
+    Source: 'core/src/fecs.rs', lines 142:0-147:1
     Visibility: public -/
 def fecs.profiler_poll_step
   (get : Std.U32) (put : Std.U32) (n : Std.U32) : RustM fecs.Poll := do
@@ -1671,7 +1671,7 @@ def graph.bracket
           ok (core.option.Option.Some (a, i, i1))
 
 /-- [rupti_core::graph::bridge]:
-    Source: 'core/src/graph.rs', lines 12:0-18:1
+    Source: 'core/src/graph.rs', lines 12:0-21:1
     Visibility: public -/
 def graph.bridge
   (src : Std.Usize) (dst : Std.Usize) (n : Std.Usize) (left : Bool)
@@ -1700,7 +1700,7 @@ def graph.bridge
         ok (core.option.Option.Some (i2, i5))
 
 /-- [rupti_core::graph::ready]: loop body 0:
-    Source: 'core/src/graph.rs', lines 22:4-24:5
+    Source: 'core/src/graph.rs', lines 25:4-27:5
     Visibility: public -/
 @[rust_loop_body]
 def graph.ready_loop.body
@@ -1729,7 +1729,7 @@ def graph.ready_loop.body
   else ok (done i)
 
 /-- [rupti_core::graph::ready]: loop 0:
-    Source: 'core/src/graph.rs', lines 22:4-24:5
+    Source: 'core/src/graph.rs', lines 25:4-27:5
     Visibility: public -/
 @[rust_loop]
 def graph.ready_loop
@@ -1741,7 +1741,7 @@ def graph.ready_loop
     i
 
 /-- [rupti_core::graph::ready]:
-    Source: 'core/src/graph.rs', lines 20:0-30:1
+    Source: 'core/src/graph.rs', lines 23:0-33:1
     Visibility: public -/
 def graph.ready
   (incoming : Slice Std.U32) (done1 : Std.U32) :
@@ -1757,28 +1757,28 @@ def graph.ready
   else ok core.option.Option.None
 
 /-- [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}::default]:
-    Source: 'core/src/graph.rs', lines 31:15-31:22
+    Source: 'core/src/graph.rs', lines 34:15-34:22
     Visibility: public -/
 def graph.Slot.Insts.CoreDefaultDefault.default : RustM graph.Slot := do
   let i ← core.U64.Insts.CoreDefaultDefault.default
   ok { node := i, function := i, start := i, «end» := i }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 31:15-31:22 -/
+    Source: 'core/src/graph.rs', lines 34:15-34:22 -/
 @[reducible]
 def graph.Slot.Insts.CoreDefaultDefault : core.default.Default graph.Slot := {
   default := graph.Slot.Insts.CoreDefaultDefault.default
 }
 
 /-- [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}::clone]:
-    Source: 'core/src/graph.rs', lines 31:24-31:29
+    Source: 'core/src/graph.rs', lines 34:24-34:29
     Visibility: public -/
 def graph.Slot.Insts.CoreCloneClone.clone
   (self : graph.Slot) : RustM graph.Slot := do
   ok self
 
 /-- Trait implementation: [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 31:24-31:29 -/
+    Source: 'core/src/graph.rs', lines 34:24-34:29 -/
 @[reducible]
 impl_def graph.Slot.Insts.CoreCloneClone : core.clone.Clone graph.Slot := {
   clone := graph.Slot.Insts.CoreCloneClone.clone
@@ -1787,21 +1787,21 @@ impl_def graph.Slot.Insts.CoreCloneClone : core.clone.Clone graph.Slot := {
 }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::marker::Copy for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 31:31-31:35 -/
+    Source: 'core/src/graph.rs', lines 34:31-34:35 -/
 @[reducible]
 def graph.Slot.Insts.CoreMarkerCopy : core.marker.Copy graph.Slot := {
   cloneCloneInst := graph.Slot.Insts.CoreCloneClone
 }
 
 /-- [rupti_core::graph::take]:
-    Source: 'core/src/graph.rs', lines 33:0-38:1
+    Source: 'core/src/graph.rs', lines 36:0-41:1
     Visibility: public -/
 def graph.take
   (s : graph.Slot) : RustM ((Std.U64 × Std.U64) × graph.Slot) := do
   ok ((s.start, s.end), { s with start := 0#u64, «end» := 0#u64 })
 
 /-- [rupti_core::graph::owned]:
-    Source: 'core/src/graph.rs', lines 39:0-41:1
+    Source: 'core/src/graph.rs', lines 42:0-44:1
     Visibility: public -/
 def graph.owned
   (pid : Std.U64) (owner : Std.U64) (exec : Std.U64) (expected : Std.U64) :
@@ -1817,7 +1817,7 @@ def graph.owned
   else ok false
 
 /-- [rupti_core::graph::register]:
-    Source: 'core/src/graph.rs', lines 43:0-50:1
+    Source: 'core/src/graph.rs', lines 46:0-58:1
     Visibility: public -/
 def graph.register
   (s : graph.Slot) (node : Std.U64) (function : Std.U64) (start : Std.U64)
@@ -1841,7 +1841,7 @@ def graph.register
           else ok (true, { node, function, start, «end» })
 
 /-- [rupti_core::graph::per_node]:
-    Source: 'core/src/graph.rs', lines 52:0-54:1
+    Source: 'core/src/graph.rs', lines 60:0-62:1
     Visibility: public -/
 def graph.per_node (n : Std.Usize) : RustM Bool := do
   if n > 0#usize
@@ -1849,7 +1849,7 @@ def graph.per_node (n : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::instantiate]:
-    Source: 'core/src/graph.rs', lines 60:4-66:5
+    Source: 'core/src/graph.rs', lines 68:4-74:5
     Visibility: public -/
 def graph.Replay.instantiate
   (self : graph.Replay) (exec : Std.U64) : RustM (Bool × graph.Replay) := do
@@ -1867,7 +1867,7 @@ def graph.Replay.instantiate
         else ok (true, { self with exec })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::reclaim]:
-    Source: 'core/src/graph.rs', lines 67:4-69:5
+    Source: 'core/src/graph.rs', lines 75:4-77:5
     Visibility: public -/
 def graph.Replay.reclaim
   (self : graph.Replay) (pid : Std.U64) : RustM Bool := do
@@ -1881,7 +1881,7 @@ def graph.Replay.reclaim
   else ok false
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::claim]:
-    Source: 'core/src/graph.rs', lines 70:4-76:5
+    Source: 'core/src/graph.rs', lines 78:4-84:5
     Visibility: public -/
 def graph.Replay.claim
   (self : graph.Replay) (pid : Std.U64) : RustM (Bool × graph.Replay) := do
@@ -1899,7 +1899,7 @@ def graph.Replay.claim
         else ok (true, { self with owner := pid })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::discard]:
-    Source: 'core/src/graph.rs', lines 77:4-82:5
+    Source: 'core/src/graph.rs', lines 85:4-90:5
     Visibility: public -/
 def graph.Replay.discard (self : graph.Replay) : RustM graph.Replay := do
   if self.pending != 0#u64
@@ -1909,7 +1909,7 @@ def graph.Replay.discard (self : graph.Replay) : RustM graph.Replay := do
   else ok self
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::launch]:
-    Source: 'core/src/graph.rs', lines 83:4-88:5
+    Source: 'core/src/graph.rs', lines 91:4-96:5
     Visibility: public -/
 def graph.Replay.launch
   (self : graph.Replay) (armed : Bool) : RustM graph.Replay := do
@@ -1918,7 +1918,7 @@ def graph.Replay.launch
   else graph.Replay.discard { self with pending := 1#u64 }
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::complete]:
-    Source: 'core/src/graph.rs', lines 89:4-99:5
+    Source: 'core/src/graph.rs', lines 97:4-107:5
     Visibility: public -/
 def graph.Replay.complete
   (self : graph.Replay) (status : Std.I32) :
@@ -1936,7 +1936,7 @@ def graph.Replay.complete
       else ok (1#i32, { self with pending := 0#u64 })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::destroy]:
-    Source: 'core/src/graph.rs', lines 100:4-105:5
+    Source: 'core/src/graph.rs', lines 108:4-113:5
     Visibility: public -/
 def graph.Replay.destroy
   (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
@@ -1946,7 +1946,7 @@ def graph.Replay.destroy
   else ok self
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::release]:
-    Source: 'core/src/graph.rs', lines 106:4-110:5
+    Source: 'core/src/graph.rs', lines 114:4-118:5
     Visibility: public -/
 def graph.Replay.release
   (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
@@ -1961,7 +1961,7 @@ def graph.Replay.release
   else ok self
 
 /-- [rupti_core::graph::find]: loop body 0:
-    Source: 'core/src/graph.rs', lines 117:4-124:1
+    Source: 'core/src/graph.rs', lines 125:4-132:1
     Visibility: public -/
 @[rust_loop_body]
 def graph.find_loop.body
@@ -1982,7 +1982,7 @@ def graph.find_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti_core::graph::find]: loop 0:
-    Source: 'core/src/graph.rs', lines 117:4-124:1
+    Source: 'core/src/graph.rs', lines 125:4-132:1
     Visibility: public -/
 @[rust_loop]
 def graph.find_loop
@@ -1995,7 +1995,7 @@ def graph.find_loop
     i
 
 /-- [rupti_core::graph::find]:
-    Source: 'core/src/graph.rs', lines 115:0-124:1
+    Source: 'core/src/graph.rs', lines 123:0-132:1
     Visibility: public -/
 @[reducible]
 def graph.find
@@ -2005,7 +2005,7 @@ def graph.find
   graph.find_loop nodes n key 0#usize
 
 /-- [rupti_core::graph::connect]:
-    Source: 'core/src/graph.rs', lines 125:0-133:1
+    Source: 'core/src/graph.rs', lines 133:0-145:1
     Visibility: public -/
 def graph.connect
   (nodes : Array Std.U64 32#usize) (n : Std.Usize)
@@ -2036,7 +2036,7 @@ def graph.connect
             ok (true, incoming1)
 
 /-- [rupti_core::graph::rank]: loop body 0:
-    Source: 'core/src/graph.rs', lines 137:4-144:1
+    Source: 'core/src/graph.rs', lines 149:4-156:1
     Visibility: public -/
 @[rust_loop_body]
 def graph.rank_loop.body
@@ -2055,7 +2055,7 @@ def graph.rank_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti_core::graph::rank]: loop 0:
-    Source: 'core/src/graph.rs', lines 137:4-144:1
+    Source: 'core/src/graph.rs', lines 149:4-156:1
     Visibility: public -/
 @[rust_loop]
 def graph.rank_loop
@@ -2067,7 +2067,7 @@ def graph.rank_loop
     i
 
 /-- [rupti_core::graph::rank]:
-    Source: 'core/src/graph.rs', lines 135:0-144:1
+    Source: 'core/src/graph.rs', lines 147:0-156:1
     Visibility: public -/
 @[reducible]
 def graph.rank
@@ -2077,7 +2077,7 @@ def graph.rank
   graph.rank_loop plan key 0#usize
 
 /-- [rupti_core::graph::route]:
-    Source: 'core/src/graph.rs', lines 149:0-157:1
+    Source: 'core/src/graph.rs', lines 161:0-176:1
     Visibility: public -/
 def graph.route
   (exec : Std.U64) (owner : Std.U64) (pid : Std.U64) (instrumented : Std.U64)
@@ -2099,7 +2099,7 @@ def graph.route
   else ok 0#u32
 
 /-- [rupti_core::graph::{rupti_core::graph::Slot}::record]:
-    Source: 'core/src/graph.rs', lines 160:4-171:5
+    Source: 'core/src/graph.rs', lines 179:4-197:5
     Visibility: public -/
 def graph.Slot.record
   (self : graph.Slot) (time : Std.U64) (duration : Std.U64) (stream : Std.U64)
@@ -2119,7 +2119,7 @@ def graph.Slot.record
     }
 
 /-- [rupti_core::graph::advance]:
-    Source: 'core/src/graph.rs', lines 173:0-179:1
+    Source: 'core/src/graph.rs', lines 199:0-205:1
     Visibility: public -/
 def graph.advance
   (incoming : Slice Std.U32) (done1 : Std.U32) :
@@ -2140,7 +2140,7 @@ def graph.advance
       (Std.Usize × Std.U32) residual
 
 /-- [rupti_core::graph::plan]:
-    Source: 'core/src/graph.rs', lines 180:0-185:1
+    Source: 'core/src/graph.rs', lines 206:0-217:1
     Visibility: public -/
 def graph.plan
   (kind : Std.I32) (rank : Std.Usize) (n : Std.Usize) (used : Std.Usize)
@@ -2152,7 +2152,7 @@ def graph.plan
   else graph.bracket rank n used budget
 
 /-- [rupti_core::graph::splice_step]:
-    Source: 'core/src/graph.rs', lines 188:0-205:1
+    Source: 'core/src/graph.rs', lines 220:0-237:1
     Visibility: public -/
 def graph.splice_step
   (incoming : Slice Std.U32) (kinds : Array Std.I32 32#usize) (done1 : Std.U32)
@@ -2193,7 +2193,7 @@ def graph.splice_step
       Std.Usize × Std.Usize))) residual
 
 /-- [rupti_core::graph::splice_edge]:
-    Source: 'core/src/graph.rs', lines 206:0-214:1
+    Source: 'core/src/graph.rs', lines 238:0-252:1
     Visibility: public -/
 def graph.splice_edge
   (plan : Array Std.U64 96#usize) (slots : Array graph.Slot 32#usize)
@@ -2680,7 +2680,7 @@ def pc.add_loop
     (i, low)
 
 /-- [rupti_core::pc::add]:
-    Source: 'core/src/pc.rs', lines 142:0-162:1
+    Source: 'core/src/pc.rs', lines 142:0-169:1
     Visibility: public -/
 def pc.add
   (table : Slice pc.Hot) (pc1 : Std.U64) (key : Std.U64) (n : Std.U64)
@@ -2960,7 +2960,7 @@ def pma.deltas
   else ok (core.option.Option.None, previous)
 
 /-- [rupti_core::pma::sm_base]:
-    Source: 'core/src/pma.rs', lines 68:0-77:1
+    Source: 'core/src/pma.rs', lines 68:0-82:1
     Visibility: public -/
 def pma.sm_base
   (bw : Bool) (g : Std.U32) (t : Std.U32) (sm : Std.U32) (count : Std.U32)
@@ -3006,7 +3006,7 @@ def pma.sm_base
               ok (core.option.Option.Some i7)
 
 /-- [rupti_core::pma::global_write]:
-    Source: 'core/src/pma.rs', lines 81:0-99:1
+    Source: 'core/src/pma.rs', lines 86:0-104:1
     Visibility: public -/
 def pma.global_write
   (bw : Bool) (i : Std.U32) (n : Std.U32) :
@@ -3057,7 +3057,7 @@ def pma.global_write
           else ok core.option.Option.None
 
 /-- [rupti_core::pma::sm_write]:
-    Source: 'core/src/pma.rs', lines 100:0-116:1
+    Source: 'core/src/pma.rs', lines 105:0-121:1
     Visibility: public -/
 def pma.sm_write
   (bw : Bool) (g : Std.U32) (t : Std.U32) (sm : Std.U32) (i : Std.U32) :
@@ -3096,13 +3096,13 @@ def pma.sm_write
         | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::valid_mode]:
-    Source: 'core/src/pma.rs', lines 117:0-119:1
+    Source: 'core/src/pma.rs', lines 122:0-124:1
     Visibility: public -/
 def pma.valid_mode (mode : Std.U32) : RustM Bool := do
   ok (mode <= 1#u32)
 
 /-- [rupti_core::report::gpfifo]:
-    Source: 'core/src/report.rs', lines 2:0-4:1
+    Source: 'core/src/report.rs', lines 2:0-7:1
     Visibility: public -/
 def report.gpfifo
   (lo : Std.U32) (hi : Std.U32) : RustM (Std.U64 × Std.U32) := do
@@ -3117,14 +3117,14 @@ def report.gpfifo
   ok (i5, i7)
 
 /-- [rupti_core::report::release16]:
-    Source: 'core/src/report.rs', lines 5:0-7:1
+    Source: 'core/src/report.rs', lines 8:0-10:1
     Visibility: public -/
 def report.release16 (d : Std.U32) : RustM Bool := do
   let i ← lift (d &&& 16777247#u32)
   ok (i = 2#u32)
 
 /-- [rupti_core::report::join]:
-    Source: 'core/src/report.rs', lines 8:0-14:1
+    Source: 'core/src/report.rs', lines 11:0-17:1
     Visibility: public -/
 def report.join
   (payload : Std.U32) (timestamp : Std.U64) (expected : Std.U32)
@@ -3136,7 +3136,7 @@ def report.join
   else ok core.option.Option.None
 
 /-- [rupti_core::report::consume]:
-    Source: 'core/src/report.rs', lines 16:0-34:1
+    Source: 'core/src/report.rs', lines 19:0-37:1
     Visibility: public -/
 def report.consume
   (words : Slice (Array Std.U64 2#usize)) (get : Std.U32) (put : Std.U32)
@@ -3166,7 +3166,7 @@ def report.consume
         ok (core.option.Option.Some (next, id, t))
 
 /-- [rupti_core::report::pushbuffer]:
-    Source: 'core/src/report.rs', lines 36:0-42:1
+    Source: 'core/src/report.rs', lines 39:0-48:1
     Visibility: public -/
 def report.pushbuffer
   (w : Array Std.U32 5#usize) :
@@ -3194,7 +3194,7 @@ def report.pushbuffer
     else ok core.option.Option.None
 
 /-- [rupti_core::report::qmd]:
-    Source: 'core/src/report.rs', lines 45:0-63:1
+    Source: 'core/src/report.rs', lines 51:0-72:1
     Visibility: public -/
 def report.qmd
   (w : Array Std.U32 32#usize) (v5 : Bool) (slot : Std.U8) :
@@ -3277,7 +3277,7 @@ def ring.Record.Insts.CoreDefaultDefault.default : RustM ring.Record := do
     }
 
 /-- [rupti_core::report::publish]:
-    Source: 'core/src/report.rs', lines 64:0-70:1
+    Source: 'core/src/report.rs', lines 73:0-84:1
     Visibility: public -/
 def report.publish
   (payload : Std.U64) (time : Std.U64) (expected : Std.U32) (id : Std.U64) :
@@ -3438,7 +3438,7 @@ def ring.Record.pack (r : ring.Record) : RustM (Array Std.U64 8#usize) := do
       ])
 
 /-- [rupti_core::ring::{rupti_core::ring::Record}::unpack]:
-    Source: 'core/src/ring.rs', lines 42:4-45:5
+    Source: 'core/src/ring.rs', lines 42:4-54:5
     Visibility: public -/
 def ring.Record.unpack
   (words : Array Std.U64 8#usize) : RustM ring.Record := do
@@ -3453,7 +3453,7 @@ def ring.Record.unpack
   ok { kind, time, object, stream, a, b, c, d }
 
 /-- [rupti_core::ring::writable]:
-    Source: 'core/src/ring.rs', lines 47:0-49:1
+    Source: 'core/src/ring.rs', lines 56:0-58:1
     Visibility: public -/
 def ring.writable
   (seq : Std.U64) (pos : Std.U64) (capacity : Std.U64) : RustM Bool := do
@@ -3464,7 +3464,7 @@ def ring.writable
        else ok false
 
 /-- [rupti_core::ring::claim]:
-    Source: 'core/src/ring.rs', lines 52:0-65:1
+    Source: 'core/src/ring.rs', lines 61:0-74:1
     Visibility: public -/
 def ring.claim
   (push : Bool) (h : Std.U64) (t : Std.U64) (n : Std.U64) (seq : Std.U64) :
@@ -3490,7 +3490,7 @@ def ring.claim
     else ok core.option.Option.None
 
 /-- [rupti_core::ring::orders]:
-    Source: 'core/src/ring.rs', lines 67:0-69:1
+    Source: 'core/src/ring.rs', lines 76:0-78:1
     Visibility: public -/
 def ring.orders
   (push : Bool) : RustM (Std.U8 × Std.U8 × Std.U8 × Std.U8) := do
@@ -3499,7 +3499,7 @@ def ring.orders
   else ok (1#u8, 2#u8, 0#u8, 2#u8)
 
 /-- [rupti_core::ring::gate]:
-    Source: 'core/src/ring.rs', lines 71:0-79:1
+    Source: 'core/src/ring.rs', lines 80:0-88:1
     Visibility: public -/
 def ring.gate
   (users : Std.U32) (close : Bool) (epoch : Std.U32) : RustM Std.U32 := do
@@ -3521,7 +3521,7 @@ def ring.gate
            else users + 1#u32
 
 /-- [rupti_core::ring::fork_gen]:
-    Source: 'core/src/ring.rs', lines 80:0-86:1
+    Source: 'core/src/ring.rs', lines 89:0-95:1
     Visibility: public -/
 def ring.fork_gen (epoch : Std.U32) (child : Bool) : RustM Std.U32 := do
   if child
@@ -3529,7 +3529,7 @@ def ring.fork_gen (epoch : Std.U32) (child : Bool) : RustM Std.U32 := do
   else core.num.U32.saturating_add epoch 1#u32
 
 /-- [rupti_core::ring::gate_operand]:
-    Source: 'core/src/ring.rs', lines 89:0-95:1
+    Source: 'core/src/ring.rs', lines 98:0-104:1
     Visibility: public -/
 def ring.gate_operand (op : Std.U32) : RustM Std.U32 := do
   match op with
@@ -3538,7 +3538,7 @@ def ring.gate_operand (op : Std.U32) : RustM Std.U32 := do
   | _ => ok 2147483648#u32
 
 /-- [rupti_core::ring::fork_event]:
-    Source: 'core/src/ring.rs', lines 96:0-102:1
+    Source: 'core/src/ring.rs', lines 105:0-111:1
     Visibility: public -/
 def ring.fork_event
   (epoch : Std.U32) (registered : Bool) (child : Bool) : RustM Std.U32 := do
@@ -3549,7 +3549,7 @@ def ring.fork_event
   else ring.fork_gen epoch true
 
 /-- [rupti_core::ring::callback_open]:
-    Source: 'core/src/ring.rs', lines 103:0-105:1
+    Source: 'core/src/ring.rs', lines 112:0-114:1
     Visibility: public -/
 def ring.callback_open (users : Std.U32) (epoch : Std.U32) : RustM Bool := do
   if users < 2147483648#u32
@@ -3587,7 +3587,7 @@ def rm_proto.Read.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Read := {
 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Read}::frame]:
-    Source: 'core/src/rm_proto.rs', lines 12:4-21:5
+    Source: 'core/src/rm_proto.rs', lines 12:4-29:5
     Visibility: public -/
 def rm_proto.Read.frame
   (self : rm_proto.Read) (client : Std.U32) (object : Std.U32)
@@ -3630,14 +3630,14 @@ def rm_proto.Read.frame
             })
 
 /-- [rupti_core::rm_proto::{impl core::clone::Clone for rupti_core::rm_proto::Sample}::clone]:
-    Source: 'core/src/rm_proto.rs', lines 23:15-23:20
+    Source: 'core/src/rm_proto.rs', lines 31:15-31:20
     Visibility: public -/
 def rm_proto.Sample.Insts.CoreCloneClone.clone
   (self : rm_proto.Sample) : RustM rm_proto.Sample := do
   ok self
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::clone::Clone for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 23:15-23:20 -/
+    Source: 'core/src/rm_proto.rs', lines 31:15-31:20 -/
 @[reducible]
 impl_def rm_proto.Sample.Insts.CoreCloneClone : core.clone.Clone
   rm_proto.Sample := {
@@ -3647,7 +3647,7 @@ impl_def rm_proto.Sample.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::marker::Copy for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 23:22-23:26 -/
+    Source: 'core/src/rm_proto.rs', lines 31:22-31:26 -/
 @[reducible]
 def rm_proto.Sample.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Sample
   := {
@@ -3655,7 +3655,7 @@ def rm_proto.Sample.Insts.CoreMarkerCopy : core.marker.Copy rm_proto.Sample
 }
 
 /-- [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Sample}::default]:
-    Source: 'core/src/rm_proto.rs', lines 23:28-23:35
+    Source: 'core/src/rm_proto.rs', lines 31:28-31:35
     Visibility: public -/
 def rm_proto.Sample.Insts.CoreDefaultDefault.default
   : RustM rm_proto.Sample := do
@@ -3663,7 +3663,7 @@ def rm_proto.Sample.Insts.CoreDefaultDefault.default
   ok { cpu := i, gpu := i }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Sample}]
-    Source: 'core/src/rm_proto.rs', lines 23:28-23:35 -/
+    Source: 'core/src/rm_proto.rs', lines 31:28-31:35 -/
 @[reducible]
 def rm_proto.Sample.Insts.CoreDefaultDefault : core.default.Default
   rm_proto.Sample := {
@@ -3671,7 +3671,7 @@ def rm_proto.Sample.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Correlation}::default]:
-    Source: 'core/src/rm_proto.rs', lines 26:9-26:16
+    Source: 'core/src/rm_proto.rs', lines 34:9-34:16
     Visibility: public -/
 def rm_proto.Correlation.Insts.CoreDefaultDefault.default
   : RustM rm_proto.Correlation := do
@@ -3685,7 +3685,7 @@ def rm_proto.Correlation.Insts.CoreDefaultDefault.default
   ok { clock := i, count := i, pad := a, samples := a1 }
 
 /-- Trait implementation: [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Correlation}]
-    Source: 'core/src/rm_proto.rs', lines 26:9-26:16 -/
+    Source: 'core/src/rm_proto.rs', lines 34:9-34:16 -/
 @[reducible]
 def rm_proto.Correlation.Insts.CoreDefaultDefault : core.default.Default
   rm_proto.Correlation := {
@@ -3693,14 +3693,14 @@ def rm_proto.Correlation.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Correlation}::request]:
-    Source: 'core/src/rm_proto.rs', lines 34:4-36:5
+    Source: 'core/src/rm_proto.rs', lines 42:4-48:5
     Visibility: public -/
 def rm_proto.Correlation.request : RustM rm_proto.Correlation := do
   let c ← rm_proto.Correlation.Insts.CoreDefaultDefault.default
   ok { c with clock := 3#u8, count := 2#u8 }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Correlation}::valid]:
-    Source: 'core/src/rm_proto.rs', lines 37:4-39:5
+    Source: 'core/src/rm_proto.rs', lines 49:4-51:5
     Visibility: public -/
 def rm_proto.Correlation.valid (self : rm_proto.Correlation) : RustM Bool := do
   if self.clock = 3#u8
@@ -3708,7 +3708,7 @@ def rm_proto.Correlation.valid (self : rm_proto.Correlation) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::rm_proto::command]:
-    Source: 'core/src/rm_proto.rs', lines 42:0-52:1
+    Source: 'core/src/rm_proto.rs', lines 54:0-64:1
     Visibility: public -/
 def rm_proto.command
   (client : Std.U32) (object : Std.U32) (cmd : Std.U32) (params : Std.U64)
@@ -3740,7 +3740,7 @@ def rm_proto.command
       }
 
 /-- [rupti_core::rm_proto::status]:
-    Source: 'core/src/rm_proto.rs', lines 53:0-59:1
+    Source: 'core/src/rm_proto.rs', lines 65:0-71:1
     Visibility: public -/
 def rm_proto.status (rc : Std.I64) (nv : Std.U32) : RustM Std.I32 := do
   if rc < 0#i64
@@ -3748,7 +3748,7 @@ def rm_proto.status (rc : Std.I64) (nv : Std.U32) : RustM Std.I32 := do
   else ok (UScalar.hcast .I32 nv)
 
 /-- [rupti_core::rm_proto::permission]:
-    Source: 'core/src/rm_proto.rs', lines 60:0-68:1
+    Source: 'core/src/rm_proto.rs', lines 72:0-80:1
     Visibility: public -/
 def rm_proto.permission
   (rc : Std.I32) (context : Bool) (device : Std.U8) («local» : Std.U8) :
@@ -3768,7 +3768,7 @@ def rm_proto.permission
     else ok rc
 
 /-- [rupti_core::rm_proto::bracket]:
-    Source: 'core/src/rm_proto.rs', lines 69:0-75:1
+    Source: 'core/src/rm_proto.rs', lines 81:0-93:1
     Visibility: public -/
 def rm_proto.bracket
   (before : Std.U64) (after : Std.U64) (gpu : Std.U64) :
@@ -3783,7 +3783,7 @@ def rm_proto.bracket
     ok (core.option.Option.Some ({ cpu := i1, gpu }, width))
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Batch}::write]:
-    Source: 'core/src/rm_proto.rs', lines 88:4-95:5
+    Source: 'core/src/rm_proto.rs', lines 191:4-205:5
     Visibility: public -/
 def rm_proto.Batch.write
   (self : rm_proto.Batch) (offset : Std.U32) (value : Std.U32) (mask : Std.U32)
@@ -3801,7 +3801,7 @@ def rm_proto.Batch.write
     ok (true, { self with count := i1, ops := a })
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Buffer}::request]:
-    Source: 'core/src/rm_proto.rs', lines 99:4-119:5
+    Source: 'core/src/rm_proto.rs', lines 209:4-229:5
     Visibility: public -/
 def rm_proto.Buffer.request
   (sub : Std.U32) (hdr : Std.U32) (records : Std.U32) (count : Std.U32) :
@@ -3833,7 +3833,7 @@ def rm_proto.Buffer.request
         })
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Binding}::request]:
-    Source: 'core/src/rm_proto.rs', lines 122:4-124:5
+    Source: 'core/src/rm_proto.rs', lines 232:4-241:5
     Visibility: public -/
 def rm_proto.Binding.request (buffer : Std.U32) : RustM rm_proto.Binding := do
   ok
@@ -3847,7 +3847,7 @@ def rm_proto.Binding.request (buffer : Std.U32) : RustM rm_proto.Binding := do
     }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Map}::request]:
-    Source: 'core/src/rm_proto.rs', lines 127:4-129:5
+    Source: 'core/src/rm_proto.rs', lines 244:4-256:5
     Visibility: public -/
 def rm_proto.Map.request
   (client : Std.U32) (device : Std.U32) (memory : Std.U32) (len : Std.U64)
@@ -3868,7 +3868,7 @@ def rm_proto.Map.request
     }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Unmap}::request]:
-    Source: 'core/src/rm_proto.rs', lines 132:4-134:5
+    Source: 'core/src/rm_proto.rs', lines 259:4-268:5
     Visibility: public -/
 def rm_proto.Unmap.request
   (client : Std.U32) (device : Std.U32) (memory : Std.U32) (linear : Std.U64) :
@@ -3885,7 +3885,7 @@ def rm_proto.Unmap.request
     }
 
 /-- [rupti_core::rm_proto::{rupti_core::rm_proto::Stream}::valid]:
-    Source: 'core/src/rm_proto.rs', lines 137:4-139:5
+    Source: 'core/src/rm_proto.rs', lines 271:4-273:5
     Visibility: public -/
 def rm_proto.Stream.valid
   (self : rm_proto.Stream) (pc1 : Std.I32) : RustM Bool := do
@@ -3927,7 +3927,7 @@ def timeline.previous (i : Std.Usize) : RustM Std.Usize := do
   else i - 1#usize
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::empty]:
-    Source: 'core/src/timeline.rs', lines 27:4-29:5
+    Source: 'core/src/timeline.rs', lines 27:4-35:5
     Visibility: public -/
 def timeline.Fifo.empty : RustM timeline.Fifo := do
   ok
@@ -3940,7 +3940,7 @@ def timeline.Fifo.empty : RustM timeline.Fifo := do
     }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::prepare]:
-    Source: 'core/src/timeline.rs', lines 30:4-49:5
+    Source: 'core/src/timeline.rs', lines 36:4-55:5
     Visibility: public -/
 def timeline.Fifo.prepare
   (self : timeline.Fifo) (stream : Std.U64) (work : activity.Work)
@@ -4029,7 +4029,7 @@ def timeline.Fifo.prepare
     else ok (core.option.Option.Some false, { self with stream })
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::finish]:
-    Source: 'core/src/timeline.rs', lines 50:4-56:5
+    Source: 'core/src/timeline.rs', lines 56:4-62:5
     Visibility: public -/
 def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
   if self.len < 16383#usize
@@ -4040,7 +4040,7 @@ def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
   else ok self
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::retire]:
-    Source: 'core/src/timeline.rs', lines 57:4-62:5
+    Source: 'core/src/timeline.rs', lines 63:4-68:5
     Visibility: public -/
 def timeline.Fifo.retire
   (self : timeline.Fifo) (i : Std.Usize) : RustM timeline.Fifo := do
@@ -4055,7 +4055,7 @@ def timeline.Fifo.retire
   else ok self
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::clear]:
-    Source: 'core/src/timeline.rs', lines 136:4-141:5
+    Source: 'core/src/timeline.rs', lines 153:4-158:5
     Visibility: public -/
 def timeline.Slot.clear
   (self : timeline.Slot) (failed : Bool) : RustM timeline.Slot := do
@@ -4064,7 +4064,7 @@ def timeline.Slot.clear
   else ok { self with work := core.option.Option.None }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::commit]:
-    Source: 'core/src/timeline.rs', lines 63:4-69:5
+    Source: 'core/src/timeline.rs', lines 69:4-75:5
     Visibility: public -/
 def timeline.Fifo.commit
   (self : timeline.Fifo) (slot : timeline.Slot) (success : Bool)
@@ -4082,7 +4082,7 @@ def timeline.Fifo.commit
        ok (self, slot1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::resolve]:
-    Source: 'core/src/timeline.rs', lines 119:4-126:5
+    Source: 'core/src/timeline.rs', lines 136:4-143:5
     Visibility: public -/
 def timeline.Slot.resolve
   (self : timeline.Slot) (status : Std.I32) (release : Bool) :
@@ -4104,7 +4104,7 @@ def timeline.Slot.resolve
       ok (self.work, self1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::poll_step]:
-    Source: 'core/src/timeline.rs', lines 70:4-76:5
+    Source: 'core/src/timeline.rs', lines 76:4-88:5
     Visibility: public -/
 def timeline.Fifo.poll_step
   (self : timeline.Fifo) (i : Std.Usize) (slot : timeline.Slot)
@@ -4119,7 +4119,7 @@ def timeline.Fifo.poll_step
   else ok (w, self, slot1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::scan]:
-    Source: 'core/src/timeline.rs', lines 77:4-82:5
+    Source: 'core/src/timeline.rs', lines 89:4-94:5
     Visibility: public -/
 def timeline.Fifo.scan
   (self : timeline.Fifo) (flush : Bool) :
@@ -4130,7 +4130,7 @@ def timeline.Fifo.scan
   else ok (self.len, self)
 
 /-- [rupti_core::timeline::poll]:
-    Source: 'core/src/timeline.rs', lines 84:0-90:1
+    Source: 'core/src/timeline.rs', lines 96:0-102:1
     Visibility: public -/
 def timeline.poll
   (busy : Bool) (flush : Bool) (release : Bool) (remaining : Std.Usize) :
@@ -4149,7 +4149,7 @@ def timeline.poll
     else remaining - 1#usize
 
 /-- [rupti_core::timeline::start]:
-    Source: 'core/src/timeline.rs', lines 91:0-97:1
+    Source: 'core/src/timeline.rs', lines 103:0-109:1
     Visibility: public -/
 def timeline.start
   (chained : Bool) (own : Std.U64) (predecessor : Std.U64) :
@@ -4160,7 +4160,7 @@ def timeline.start
   else ok own
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::empty]:
-    Source: 'core/src/timeline.rs', lines 108:4-110:5
+    Source: 'core/src/timeline.rs', lines 120:4-127:5
     Visibility: public -/
 def timeline.Slot.empty : RustM timeline.Slot := do
   ok
@@ -4172,7 +4172,7 @@ def timeline.Slot.empty : RustM timeline.Slot := do
     }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::stage]:
-    Source: 'core/src/timeline.rs', lines 132:4-135:5
+    Source: 'core/src/timeline.rs', lines 149:4-152:5
     Visibility: public -/
 def timeline.Slot.stage
   (self : timeline.Slot) (w : activity.Work) (chained : Bool) :
@@ -4181,7 +4181,7 @@ def timeline.Slot.stage
   ok { self with chained, work := (core.option.Option.Some w) }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::insert]:
-    Source: 'core/src/timeline.rs', lines 111:4-118:5
+    Source: 'core/src/timeline.rs', lines 128:4-135:5
     Visibility: public -/
 def timeline.Slot.insert
   (self : timeline.Slot) (w : activity.Work) (chained : Bool) (prev : Std.U64)
@@ -4205,7 +4205,7 @@ def timeline.Slot.insert
              ok (true, self1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::release]:
-    Source: 'core/src/timeline.rs', lines 127:4-131:5
+    Source: 'core/src/timeline.rs', lines 144:4-148:5
     Visibility: public -/
 def timeline.Slot.release
   (self : timeline.Slot) : RustM ((Std.U64 × Std.U64) × timeline.Slot) := do
@@ -4213,7 +4213,7 @@ def timeline.Slot.release
   ok ((self.start, self.end), self1)
 
 /-- [rupti_core::timeline::anchor]:
-    Source: 'core/src/timeline.rs', lines 143:0-149:1
+    Source: 'core/src/timeline.rs', lines 160:0-166:1
     Visibility: public -/
 def timeline.anchor (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
   if after <= before
@@ -4223,7 +4223,7 @@ def timeline.anchor (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
        before + i1
 
 /-- [rupti_core::timeline::interval]:
-    Source: 'core/src/timeline.rs', lines 150:0-153:1
+    Source: 'core/src/timeline.rs', lines 167:0-170:1
     Visibility: public -/
 def timeline.interval
   (epoch : Std.U64) (offset : Std.U64) (duration : Std.U64) :
@@ -4234,7 +4234,7 @@ def timeline.interval
   ok (time, i)
 
 /-- [rupti_core::timeline::bounds]:
-    Source: 'core/src/timeline.rs', lines 155:0-161:1
+    Source: 'core/src/timeline.rs', lines 172:0-178:1
     Visibility: public -/
 def timeline.bounds
   (start : Std.U64) («end» : Std.U64) : RustM (Std.U64 × Std.U64) := do
@@ -4244,7 +4244,7 @@ def timeline.bounds
        ok («end», i)
 
 /-- [rupti_core::timeline::stamp]:
-    Source: 'core/src/timeline.rs', lines 163:0-167:1
+    Source: 'core/src/timeline.rs', lines 180:0-184:1
     Visibility: public -/
 def timeline.stamp
   (epoch : Std.U64) (a : Std.U64) (b : Std.U64) :
@@ -4255,7 +4255,7 @@ def timeline.stamp
   ok («end», t, u)
 
 /-- [rupti_core::timeline::accepts]:
-    Source: 'core/src/timeline.rs', lines 168:0-170:1
+    Source: 'core/src/timeline.rs', lines 185:0-187:1
     Visibility: public -/
 def timeline.accepts
   (anchor : Std.U64) (owner : Std.Usize) (context : Std.Usize) :

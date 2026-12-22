@@ -154,7 +154,14 @@ pub fn add(table: &mut [Hot], pc: u64, key: u64, n: u64, active: u64, issued: u6
     if i == table.len() && low < table.len() {
         i = low;
         let error = table[i].samples;
-        table[i] = Hot { pc, key, samples: error, error, active_lanes: 0, issued_lanes: 0 };
+        table[i] = Hot {
+            pc,
+            key,
+            samples: error,
+            error,
+            active_lanes: 0,
+            issued_lanes: 0,
+        };
     }
     if i < table.len() {
         credit(&mut table[i], n, active, issued);

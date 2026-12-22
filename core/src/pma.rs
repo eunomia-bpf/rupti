@@ -72,7 +72,12 @@ pub fn sm_base(bw: bool, g: u32, t: u32, sm: u32, count: u32, max: u32) -> Optio
     if bw {
         Some(0x200000 + g * 0x4000 + 0x800 + (t * 2 + sm) * 0x200)
     } else {
-        Some(0x180000 + g * 0x4000 + (max - count + t) * 0x200 + if sm == 0 { 0x400 } else { 0x1000 })
+        Some(
+            0x180000
+                + g * 0x4000
+                + (max - count + t) * 0x200
+                + if sm == 0 { 0x400 } else { 0x1000 },
+        )
     }
 }
 

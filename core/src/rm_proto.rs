@@ -17,7 +17,15 @@ impl Read {
         if len != size || params == 0 || params > limit || params % align != 0 {
             return None;
         }
-        Some(Control { client, object, cmd, flags: 0, params, size: size as u32, status: u32::MAX })
+        Some(Control {
+            client,
+            object,
+            cmd,
+            flags: 0,
+            params,
+            size: size as u32,
+            status: u32::MAX,
+        })
     }
 }
 wire!(#[derive(Clone, Copy, Default)]
@@ -32,7 +40,11 @@ pub struct Correlation {
 }
 impl Correlation {
     pub fn request() -> Self {
-        Self { clock: 3, count: 2, ..Self::default() }
+        Self {
+            clock: 3,
+            count: 2,
+            ..Self::default()
+        }
     }
     pub fn valid(&self) -> bool {
         self.clock == 3 && self.count == 2
@@ -71,25 +83,123 @@ pub fn bracket(before: u64, after: u64, gpu: u64) -> Option<(Sample, u64)> {
         return None;
     }
     let width = after - before;
-    Some((Sample { cpu: before + width / 2, gpu }, width))
+    Some((
+        Sample {
+            cpu: before + width / 2,
+            gpu,
+        },
+        width,
+    ))
 }
 use crate::pma::RegOp;
-wire!(Control 32 {client:u32=0,object:u32=4,cmd:u32=8,flags:u32=12,params:u64=16,size:u32=24,status:u32=28});
-wire!(Alloc 32 {client:u32=0,parent:u32=4,object:u32=8,class:u32=12,params:u64=16,len:u32=24,status:u32=28});
-wire!(Stream 56 {mem:u32=0,off:u64=8,size:u64=16,available:u32=24,base:u64=32,ctx:u8=40,channel:u32=44,va:u64=48});
-wire!(Cursor 48 {consumed:u64=0,update:u8=8,wait:u8=9,available:u64=16,request:u8=24,put:u64=32,channel:u32=40,overflow:u8=44});
-wire!(Batch 3980 {count:u32=0,mode:u32=4,passed:u8=8,direct:u8=9,ops:[RegOp;124]=12});
-wire!(Credits 256 {channel:u8=0,count:u8=1,status:u8=2,index:u8=3,entries:[[u16;2];63]=4});
-wire!(Buffer 72 {header:u64=0,data:u64=8,size:u32=16,count:u32=20,var:u64=24,bytes:u32=32,threshold:u32=36,notify:u64=40,free:u32=48,sub:u32=52,flags:u32=56,hdr:u32=60,records:u32=64,extra:u32=68});
-wire!(Binding 24 {buffer:u32=0,size:u32=4,lod:u32=8,filter:u32=12,all:u8=16,reason:u32=20});
-wire!(Map 56 {client:u32=0,device:u32=4,memory:u32=8,offset:u64=16,len:u64=24,linear:u64=32,status:u32=40,flags:u32=44,fd:i32=48});
-wire!(Unmap 32 {client:u32=0,device:u32=4,memory:u32=8,linear:u64=16,status:u32=24,flags:u32=28});
+wire!(Control 32 {
+    client: u32 = 0,
+    object: u32 = 4,
+    cmd: u32 = 8,
+    flags: u32 = 12,
+    params: u64 = 16,
+    size: u32 = 24,
+    status: u32 = 28
+});
+wire!(Alloc 32 {
+    client: u32 = 0,
+    parent: u32 = 4,
+    object: u32 = 8,
+    class: u32 = 12,
+    params: u64 = 16,
+    len: u32 = 24,
+    status: u32 = 28
+});
+wire!(Stream 56 {
+    mem: u32 = 0,
+    off: u64 = 8,
+    size: u64 = 16,
+    available: u32 = 24,
+    base: u64 = 32,
+    ctx: u8 = 40,
+    channel: u32 = 44,
+    va: u64 = 48
+});
+wire!(Cursor 48 {
+    consumed: u64 = 0,
+    update: u8 = 8,
+    wait: u8 = 9,
+    available: u64 = 16,
+    request: u8 = 24,
+    put: u64 = 32,
+    channel: u32 = 40,
+    overflow: u8 = 44
+});
+wire!(Batch 3980 {
+    count: u32 = 0,
+    mode: u32 = 4,
+    passed: u8 = 8,
+    direct: u8 = 9,
+    ops: [RegOp;124] = 12
+});
+wire!(Credits 256 {
+    channel: u8 = 0,
+    count: u8 = 1,
+    status: u8 = 2,
+    index: u8 = 3,
+    entries: [[u16;2];63] = 4
+});
+wire!(Buffer 72 {
+    header: u64 = 0,
+    data: u64 = 8,
+    size: u32 = 16,
+    count: u32 = 20,
+    var: u64 = 24,
+    bytes: u32 = 32,
+    threshold: u32 = 36,
+    notify: u64 = 40,
+    free: u32 = 48,
+    sub: u32 = 52,
+    flags: u32 = 56,
+    hdr: u32 = 60,
+    records: u32 = 64,
+    extra: u32 = 68
+});
+wire!(Binding 24 {
+    buffer: u32 = 0,
+    size: u32 = 4,
+    lod: u32 = 8,
+    filter: u32 = 12,
+    all: u8 = 16,
+    reason: u32 = 20
+});
+wire!(Map 56 {
+    client: u32 = 0,
+    device: u32 = 4,
+    memory: u32 = 8,
+    offset: u64 = 16,
+    len: u64 = 24,
+    linear: u64 = 32,
+    status: u32 = 40,
+    flags: u32 = 44,
+    fd: i32 = 48
+});
+wire!(Unmap 32 {
+    client: u32 = 0,
+    device: u32 = 4,
+    memory: u32 = 8,
+    linear: u64 = 16,
+    status: u32 = 24,
+    flags: u32 = 28
+});
 impl Batch {
     pub fn write(&mut self, offset: u32, value: u32, mask: u32, kind: u8) -> bool {
         if self.count >= 124 {
             return false;
         }
-        self.ops[self.count as usize] = RegOp { op: 1, kind, offset, value, mask, ..Default::default() };
+        self.ops[self.count as usize] = RegOp {
+            op: 1,
+            kind,
+            offset,
+            value,
+            mask,
+            ..Default::default()
+        };
         self.count += 1;
         true
     }
@@ -120,17 +230,41 @@ impl Buffer {
 }
 impl Binding {
     pub fn request(buffer: u32) -> Self {
-        Self { buffer, size: 24, lod: 0, filter: 0, all: 0, reason: 0 }
+        Self {
+            buffer,
+            size: 24,
+            lod: 0,
+            filter: 0,
+            all: 0,
+            reason: 0,
+        }
     }
 }
 impl Map {
     pub fn request(client: u32, device: u32, memory: u32, len: u64, fd: i32) -> Self {
-        Self { client, device, memory, offset: 0, len, linear: 0, status: u32::MAX, flags: 1, fd }
+        Self {
+            client,
+            device,
+            memory,
+            offset: 0,
+            len,
+            linear: 0,
+            status: u32::MAX,
+            flags: 1,
+            fd,
+        }
     }
 }
 impl Unmap {
     pub fn request(client: u32, device: u32, memory: u32, linear: u64) -> Self {
-        Self { client, device, memory, linear, status: u32::MAX, flags: 0 }
+        Self {
+            client,
+            device,
+            memory,
+            linear,
+            status: u32::MAX,
+            flags: 0,
+        }
     }
 }
 impl Stream {
