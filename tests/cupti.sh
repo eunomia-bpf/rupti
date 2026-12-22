@@ -34,7 +34,7 @@ for major in 12 13; do
   sed "s/MAJOR/$major/" tests/cupti.abi | diff -u - "$dir/symbols"
   test "$(wc -l < "$dir/symbols")" -eq 51
   nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjectionNvtx2)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
-  echo "$runtime { global: cuda*; local: *; };" > "$dir/runtime.map"
+  echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {
     compile -DPROFILE=$major tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
