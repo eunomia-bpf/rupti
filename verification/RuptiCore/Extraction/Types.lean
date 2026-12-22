@@ -266,6 +266,16 @@ structure pma.RegOp where
   mask_hi : Std.U32
   mask : Std.U32
 
+/-- [rupti_core::pma::Variant]
+    Source: 'core/src/pma.rs', lines 137:0-142:1
+    Visibility: public -/
+@[discriminant isize]
+inductive pma.Variant where
+| Legacy : pma.Variant
+| Gb202 : pma.Variant
+| Gb100 : pma.Variant
+| Gb20b : pma.Variant
+
 /-- [rupti_core::rm_proto::Read]
     Source: 'core/src/rm_proto.rs', lines 6:0-9:1
     Visibility: public -/
@@ -415,6 +425,19 @@ structure rm_proto.Unmap where
   status : Std.U32
   flags : Std.U32
 
+/-- [rupti_core::rm_proto::Topology]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 285:0-295:2
+    Visibility: public -/
+structure rm_proto.Topology where
+  architecture : Std.U32
+  implementation : Std.U32
+  blackwell : Std.U32
+  gpcs : Std.U32
+  max_tpc : Std.U32
+  sms : Std.U32
+  counts : Array Std.U16 32#usize
+  masks : Array Std.U32 32#usize
+
 /-- [rupti_core::timeline::Fifo]
     Source: 'core/src/timeline.rs', lines 19:0-25:1
     Visibility: public -/
@@ -426,7 +449,7 @@ structure timeline.Fifo where
   chain : Bool
 
 /-- [rupti_core::timeline::Slot]
-    Source: 'core/src/timeline.rs', lines 113:0-118:1
+    Source: 'core/src/timeline.rs', lines 118:0-123:1
     Visibility: public -/
 structure timeline.Slot where
   start : Std.U64

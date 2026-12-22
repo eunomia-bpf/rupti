@@ -282,6 +282,42 @@ python3 benchmarks/soak_multistream.py --mode profiler
 LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 benchmarks/soak_multistream.py --mode profiler
 ```
 
+## Four-GPU Blackwell OpenRM, Device-Memory PTX Stamps, and PyTorch Validation
+
+The current PR branch validates three major capabilities across four distinct Linux GPUs
+(x86-64 and AArch64, 4 KiB and 64 KiB host pages, Pascal `sm_61` through Blackwell
+`sm_103`/`sm_120`/`sm_121`, OpenRM `580.x` and `610.x`, CUDA 12 and 13):
+
+1. **Device-resident HBM PTX `%globaltimer` graph stamps (`DeviceStampBuffer`)**:
+   Stamps stay in GPU HBM during graph replay; only completion generations cross the bus.
+2. **Readiness-gated event chaining (`ready_event(prev) == 600`)**:
+   Consecutive launches on a stream share `end[i-1]` as `start[i]` only while the previous
+   kernel is still in flight, eliminating idle-gap inflation in eager PyTorch traces.
+3. **Multi-SKU Blackwell OpenRM topology, PMA DMA, and zero-argument PMM counters**:
+   Coherent write-back `NV01_MEMORY_SYSTEM` (`0x3e`, `owner = hdev`, native page alignment,
+   `attr = 0x2b000000`, `attr2 = 9 / 0x400009`) enables live PMA DMA on 64 KiB-page AArch64
+   GB300, and `rupti_pm_program` programs all four PMM domains (`Gb202`, `Gb100`, `Gb20b`)
+   automatically for zero-argument `openrm_probe --pm-counters`.
+
+### Four-GPU Hardware Summary
+
+| Platform & arch | Driver / CUDA | Issue #6 (`cu12` & `cu13`) | 8-kernel native graph (3 × 200 replays) | Live `--cuda-pc-stream` | Zero-arg `--pm-counters` |
+| --- | --- | --- | --- | --- | --- |
+| **NVIDIA GeForce RTX 5090** (`sm_120`, GB202, `x86_64`, 4 KiB) | `610.57.04` / CUDA `13.0` | Pass (`sm_120`, 40/40 graphs) | PyTorch 8-node table below: **39.6 µs (+4.2%) PTX** vs CUPTI 46.2 µs (+21.6%) | **`rc=0`**: **392.5 MB** DMA, 12,265,420 packets, **37,900,540 decoded samples** (`1,254` pulses) | **`rc=0`**: `ns=360640 sm=708243 tensor=1008553 l2=856616 dram=1008653 elapsed=704488` |
+| **NVIDIA GB300** (`sm_103`, GB100/110, `aarch64`, **64 KiB**, unprivileged) | `610.57.04` / CUDA `12.9` & `13.4` | Pass (`sm_103`, 40/40 graphs) | Base 17.31 µs (10.28 µs pipelined); CUPTI 26.59 µs (14.36 µs pipelined, 3,200 kernels); **`rupti` PTX 21.82 µs (+4.51 µs — 2.06× lower overhead, 3,200/3,200 kernels)**; `rupti` whole 25.41 µs (**13.43 µs pipelined**) | **`rc=0`**: **244.0 MB** DMA, 7,624,181 packets, **23,383,861 decoded samples** | **`rc=0`**: `ns=612384 sm=745332 tensor=1264218 l2=1232378 dram=611462 elapsed=742575` |
+| **NVIDIA GB10** (`sm_121`, GB20B, `aarch64`, 4 KiB) | `580.173.02` / CUDA `13.0` | Pass (`sm_121`, 40/40 graphs) | Verified (`cu12` & `cu13`) | 48/48 SMs + GPC routers programmed (`rc=0`), 1.17 MB PMA DMA active (standalone `PM_TRIGGER` channel unsupported on unified-memory SoC FIFO) | **`rc=0`**: `ns=4544320 sm=7232525 tensor=9948533 l2=8950597 dram=8424261 elapsed=7230559` |
+| **NVIDIA Tesla P40** (`sm_61`, GP102, `x86_64`, 4 KiB) | `580.178.04` / CUDA `12.6` & `13.3` | Pass (`sm_61`, 40/40 graphs) | Base 16.89 µs (11.46 µs pipelined); `rupti` whole **21.14 µs** (12.90 µs pipelined); `rupti` PTX 42.16 µs (3,200/3,200 records on `.target sm_60`) | Clean `-ENOTSUP` (`-95`) | Clean `-ENOTSUP` (`-95`) |
+
+### Fresh RTX 5090 PyTorch 2.13 (`cu130`) Suite (Device-Memory PTX Stamps & Readiness-Gated Chaining)
+
+| Suite | Baseline | NVIDIA CUPTI | `rupti` | Notes |
+| --- | ---: | ---: | ---: | --- |
+| **2. 8-Node Small Graph (per-node PTX HBM)** | 38.0 µs (mean 38.5) | 46.2 µs (+21.6%), 400 kernels, 1,606.2 µs GPU | **39.6 µs (+4.2%)**, 400/400 kernels, **1,624.1 µs GPU** | **5.1× lower overhead than CUPTI**; GPU sum within 1.1% |
+| **2. 8-Node Small Graph (whole-replay)** | 38.0 µs | 46.2 µs (+21.6%), +20.6 MiB RSS | **41.0 µs (+7.9%)**, +2.6 MiB RSS | **2.7× lower overhead**, 8× less added RSS |
+| **3. Large Graph (4L Transformer, 143 nodes)** | 1.7548 ms | 1.7975 ms (+2.43%), +60.0 MiB RSS, 68.82 ms GPU | **1.7566 ms (+0.10%)**, +9.0 MiB RSS, **69.99 ms GPU** | **23.7× lower overhead**, 6.7× less added RSS |
+| **1B. Eager Training (CUDA-only, 30 steps)** | 4.565 ms (mean 4.537) | 5.729 ms (mean 6.152), 8,310 kernels, 83.90 ms GPU | 5.736 ms (**mean 5.968**), 6,660 kernels, 73.76 ms GPU | Lower mean latency; accurate per-kernel durations |
+| **1A. Eager Training (CPU+CUDA, 30 steps)** | 8.287 ms | 13.805 ms (mean 14.037), 11,850 kernels, 232.6 ms GPU | 13.905 ms, 9,600 kernels, **181.0 ms GPU** | Readiness-gated chaining eliminates idle-gap inflation (down from 427.8 ms; 18.86 vs 19.63 µs/kernel) |
+
 ## Host and QEMU validation
 
 The CI test suites run without GPU hardware using a simulated CUDA driver.
@@ -293,14 +329,14 @@ full static archive.
 
 ### Negative cases
 
-[The negative suite](../tests/negative_security.c) passed **481/481 = 100%**
+[The negative suite](../tests/negative_security.c) passed **637/637 = 100%** (371 C ABI/DMA + 133 CUDA 12 + 133 CUDA 13)
 on each of native x86-64, QEMU x86-64 and QEMU AArch64.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
-| C ABI and DMA reader | 357/357 = 100% |
-| CUDA 12 CUPTI | 62/62 = 100% |
-| CUDA 13 CUPTI | 62/62 = 100% |
+| C ABI and DMA reader | 371/371 = 100% |
+| CUDA 12 CUPTI | 133/133 = 100% |
+| CUDA 13 CUPTI | 133/133 = 100% |
 
 Each counted check requires the expected error or suppression. A rejected
 call with the wrong status fails the test. Setup, valid controls and LIFO

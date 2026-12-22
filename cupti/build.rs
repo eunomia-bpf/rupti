@@ -60,7 +60,7 @@ fn generate(out: &std::path::Path) {
         rupti_graph_instantiate rupti_graph_destroy depth_after site_mask \
         select_work stack_reset stack_push stack_pop reserve next_record \
         stamp_plan stamp_shift stamp_decode \
-        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush emit_api emit_work uid \
+        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush gpu_break_chain emit_api emit_work uid \
         graph_work route counter_delta copy_detail user_gate fork_gen gate_operand fork_event \
         callback_open"
         .split_whitespace()

@@ -6,14 +6,6 @@ pub(super) fn valid<T>(p: *const T, n: usize) -> bool {
         && bytes <= isize::MAX as usize
         && (p as usize).checked_add(bytes).is_some()
 }
-#[cfg(not(test))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    extern "C" {
-        fn rupti_unreachable_panic() -> !;
-    }
-    unsafe { rupti_unreachable_panic() }
-}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Callbacks {

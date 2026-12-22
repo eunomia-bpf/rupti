@@ -61,6 +61,12 @@ if [ "${1:-native}" = native ]; then
    "$dir/bench"
    MOCK_STAMP_FAILURE=1 "$dir/bench"
    RUPTI_GRAPH_TIMING=events "$dir/bench")
+  # Exercise device rows and the mapped fallback with the same wrap/loss oracle.
+  compile -DDEVICE_STAMPS -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+  (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
+   "$dir/bench"
+   MOCK_STAMP_FAILURE=1 "$dir/bench")
+  compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
   for banks in 1 8; do
     RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=$banks "$dir/bench"
   done

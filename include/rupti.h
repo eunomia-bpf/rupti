@@ -97,6 +97,7 @@ typedef struct {
 typedef struct {
     uint32_t architecture, implementation, blackwell, gpcs, max_tpc, sms;
     uint16_t counts[32];
+    uint32_t masks[32];
 } rupti_topology;
 int rupti_rm_topology(const rupti_rm *subdevice, rupti_topology *out);
 /* Borrow a programmed session until detach (NULL). Registers are aligned
@@ -122,6 +123,10 @@ int rupti_pm_credits(const rupti_rm *, uint32_t channel, const uint16_t *, size_
 int rupti_pm_exec(const rupti_rm *, const rupti_profile *, rupti_batch *);
 int rupti_pc_program(const rupti_rm *, const rupti_profile *, rupti_batch *, uint32_t channel,
                      int blackwell, uint32_t max_tpc, const uint16_t *tpc_counts, size_t gpcs);
+/* Credits are configured separately, before programming the topology. */
+int rupti_pc_program_topology(const rupti_rm *, const rupti_profile *, const rupti_topology *);
+int rupti_pm_program(const rupti_rm *, const rupti_profile *, const rupti_topology *,
+                      uint32_t out_profile[9]);
 int rupti_pm_span(const rupti_cursor *, uint64_t get, uint64_t size, uint64_t out[3]);
 int rupti_counter_deltas(const uint32_t *, size_t, uint32_t previous[4], const uint32_t offsets[4],
                          uint32_t out[4]);
