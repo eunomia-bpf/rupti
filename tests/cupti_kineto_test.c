@@ -478,6 +478,277 @@ static void extensions(Handle driver) {
     OK(cuptiFinalize());
 }
 
+
+// Issue #8 regression: dlopen("libcuda.so.1", RTLD_LOCAL) + dlsym() interception.
+static U dlsym_drivers, dlsym_kernels;
+static void dlsym_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  void *cursor = NULL;
+  int rc;
+  while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+    U kind = word(cursor, 0);
+    if (kind == 4) dlsym_drivers++;
+    if (kind == 10) dlsym_kernels++;
+  }
+  assert(rc == 12);
+  free(p);
+}
+static void dlsym_interception(const char *driver_path) {
+  Handle h = dlopen(driver_path, RTLD_LAZY | RTLD_LOCAL);
+  assert(h);
+  Handle (*raw_launch)(void) = dlsym(h, "mock_raw_launch");
+  Handle (*raw_gpa)(void) = dlsym(h, "mock_raw_gpa");
+  void (*ready)(U) = dlsym(h, "mock_ready");
+  assert(raw_launch && raw_gpa && ready);
+  typedef int (*LaunchFn)(Handle, U, U, U, U, U, U, U, Handle, Handle *, Handle *);
+  typedef int (*GpaV2Fn)(const char *, Handle *, int, Q, int *);
+  typedef int (*LaunchExFn)(const rupti_launch_config *, Handle, Handle *, Handle *);
+  LaunchFn fn_launch = (LaunchFn)dlsym(h, "cuLaunchKernel");
+  GpaV2Fn fn_gpa = (GpaV2Fn)dlsym(h, "cuGetProcAddress_v2");
+  assert((Handle)fn_launch != raw_launch() && (Handle)fn_gpa != raw_gpa());
+  Handle ex_ptr = NULL;
+  int st = -1;
+  OK(fn_gpa("cuLaunchKernelEx", &ex_ptr, 12000, 0, &st));
+  assert(!st && ex_ptr && ex_ptr != dlsym(h, "mock_launch_ex"));
+  LaunchExFn fn_ex = (LaunchExFn)ex_ptr;
+
+  dlsym_drivers = 0;
+  dlsym_kernels = 0;
+  ready(1);
+  OK(cuptiActivityRegisterCallbacks(request, dlsym_done));
+  OK(cuptiActivityEnable(4));
+  OK(cuptiActivityEnable(10));
+  OK(fn_launch((Handle)77, 7, 2, 3, 32, 4, 1, 16, STREAM, NULL, NULL));
+  rupti_launch_config cfg = {{7, 2, 3}, {32, 4, 1}, 16, STREAM, NULL, 0};
+  OK(fn_ex(&cfg, (Handle)77, NULL, NULL));
+  OK(cuptiActivityFlushAll(1));
+  assert(dlsym_drivers == 2 && dlsym_kernels == 2);
+  OK(cuptiFinalize());
+  dlclose(h);
+}
+
+// Issue #9 regression: float32 precision loss at 250s anchor age & periodic re-anchoring.
+static Q synth_offset_ns;
+static Q synth_now(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (Q)ts.tv_sec * 1000000000ULL + (Q)ts.tv_nsec + synth_offset_ns;
+}
+static U prec_count;
+static Q prec_last_start, prec_last_end, prec_last_dur;
+static void prec_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  void *cursor = NULL;
+  int rc;
+  while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+    assert(word(cursor, 0) == 10);
+    Q s_ns = wide(cursor, 16), e_ns = wide(cursor, 24);
+    assert(e_ns > s_ns);
+    prec_last_start = s_ns;
+    prec_last_end = e_ns;
+    prec_last_dur = e_ns - s_ns;
+    prec_count++;
+  }
+  assert(rc == 12);
+  free(p);
+}
+static void precision_and_reanchor(Handle driver) {
+  void (*stats)(U *) = dlsym(driver, "mock_stats");
+  void (*ready)(U) = dlsym(driver, "mock_ready");
+  void (*jump)(U) = dlsym(driver, "mock_jump_clock");
+  void (*small)(U) = dlsym(driver, "mock_small_step");
+  assert(stats && ready && jump && small);
+  small(1);
+  ready(1);
+  prec_count = 0;
+  prec_last_start = prec_last_end = prec_last_dur = 0;
+  synth_offset_ns = 0;
+
+  // Part 1: default CLOCK_MONOTONIC (ticks_per_ns == 1.0 exact) verifies
+  // exact 1000 ns duration preservation at 250s float32 anchor age.
+  OK(cuptiActivityRegisterCallbacks(request, prec_done));
+  OK(cuptiActivityEnable(10));
+  OK(LAUNCH());
+  OK(cuptiActivityFlushAll(1));
+  assert(prec_count == 1 && prec_last_dur == 1000ULL);
+
+  jump(250000000U);
+  OK(LAUNCH());
+  OK(cuptiActivityFlushAll(1));
+  assert(prec_count == 2 && prec_last_dur == 1000ULL);
+  OK(cuptiFinalize());
+
+  // Part 2: custom timestamp callback verifies periodic monotonic re-anchoring
+  // after REANCHOR_NS (2s) with empty queue. Tolerate QEMU clock-rate jitter.
+  prec_count = 0;
+  prec_last_start = prec_last_end = prec_last_dur = 0;
+  synth_offset_ns = 0;
+  OK(cuptiActivityRegisterTimestampCallback(synth_now));
+  OK(cuptiActivityRegisterCallbacks(request, prec_done));
+  OK(cuptiActivityEnable(10));
+  OK(LAUNCH());
+  OK(cuptiActivityFlushAll(1));
+  assert(prec_count == 1 && prec_last_dur > 0);
+  Q end_before_reanchor = prec_last_end;
+
+  U before[6], after[6];
+  stats(before);
+  synth_offset_ns += 3000000000ULL;
+  OK(LAUNCH());
+  stats(after);
+  // Expect 3 cuEventRecord calls: re-anchor + start + end.
+  assert(after[1] - before[1] == 3);
+  OK(cuptiActivityFlushAll(1));
+  assert(prec_count == 2 && prec_last_dur > 0);
+  assert(prec_last_start >= end_before_reanchor);
+
+  OK(cuptiFinalize());
+  small(0);
+}
+
+// Issue #10 regression: NVTX3 InitializeInjectionNvtx2 + domains + registered strings + fork.
+typedef struct {
+  uint16_t version, size;
+  uint32_t category;
+  int32_t color_type;
+  uint32_t color;
+  int32_t payload_type, reserved0;
+  uint64_t payload;
+  int32_t message_type;
+  union {
+    const char *ascii;
+    const void *unicode;
+    void *registered;
+  } message;
+} TestNvtxAttr;
+
+typedef void (*TestNvtxFn)(void);
+typedef struct {
+  size_t struct_size;
+  int (*get_table)(uint32_t module, TestNvtxFn ***out_table, unsigned int *out_size);
+} TestNvtxCbTable;
+typedef struct {
+  size_t struct_size;
+  uint32_t version, reserved0;
+  void (*set_ver)(uint32_t version);
+} TestNvtxVerTable;
+
+static TestNvtxFn core_fns[16], core2_fns[16];
+static TestNvtxFn *core_ptrs[16], *core2_ptrs[16];
+static uint32_t injected_nvtx_ver;
+static void test_set_ver(uint32_t v) { injected_nvtx_ver = v; }
+static int test_get_table(uint32_t module, TestNvtxFn ***out_table, unsigned int *out_size) {
+  if (module == 1) {
+    *out_table = core_ptrs;
+    *out_size = 16;
+    return 1;
+  }
+  if (module == 5) {
+    *out_table = core2_ptrs;
+    *out_size = 16;
+    return 1;
+  }
+  return 0;
+}
+static TestNvtxCbTable test_cb_tbl = {sizeof(TestNvtxCbTable), test_get_table};
+static TestNvtxVerTable test_ver_tbl = {sizeof(TestNvtxVerTable), 3, 0, test_set_ver};
+static const void *test_get_export(uint32_t id) {
+  if (id == 1) return &test_cb_tbl;
+  if (id == 3) return &test_ver_tbl;
+  return NULL;
+}
+
+static U nvtx3_markers, nvtx3_reg_seen, nvtx3_ascii_seen;
+static void nvtx3_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  void *cursor = NULL;
+  int rc;
+  while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+    if (word(cursor, 0) == 12) {
+      nvtx3_markers++;
+      const char *name = *(const char **)((uint8_t *)cursor + 40);
+      if (name && !strcmp(name, "ncclAllReduce")) nvtx3_reg_seen++;
+      if (name && !strcmp(name, "ncclSend")) nvtx3_ascii_seen++;
+    }
+  }
+  assert(rc == 12);
+  free(p);
+}
+
+static void nvtx3_injection(void) {
+  const char *inj_path = getenv("NVTX_INJECTION64_PATH");
+  assert(inj_path && *inj_path);
+  for (int i = 0; i < 16; i++) {
+    core_fns[i] = NULL;
+    core2_fns[i] = NULL;
+    core_ptrs[i] = &core_fns[i];
+    core2_ptrs[i] = &core2_fns[i];
+  }
+  injected_nvtx_ver = 0;
+  int (*init_nvtx)(const void *(*)(uint32_t)) = dlsym(RTLD_DEFAULT, "InitializeInjectionNvtx2");
+  assert(init_nvtx && init_nvtx(test_get_export) == 1);
+  assert(injected_nvtx_ver == 3);
+  assert(core_fns[1] && core_fns[2] && core_fns[4] && core_fns[5] && core_fns[7] && core_fns[8] &&
+         core_fns[9] && core_fns[11]);
+  assert(core2_fns[1] && core2_fns[2] && core2_fns[3] && core2_fns[4] && core2_fns[5] &&
+         core2_fns[10] && core2_fns[12] && core2_fns[14]);
+
+  void *(*dom_create)(const char *) = (void *(*)(const char *))core2_fns[12];
+  void (*dom_destroy)(void *) = (void (*)(void *))core2_fns[14];
+  void *(*reg_str)(void *, const char *) = (void *(*)(void *, const char *))core2_fns[10];
+  void (*dom_mark)(void *, const TestNvtxAttr *) = (void (*)(void *, const TestNvtxAttr *))core2_fns[1];
+  Q (*dom_start)(void *, const TestNvtxAttr *) = (Q (*)(void *, const TestNvtxAttr *))core2_fns[2];
+  void (*dom_end)(void *, Q) = (void (*)(void *, Q))core2_fns[3];
+  int (*dom_push)(void *, const TestNvtxAttr *) = (int (*)(void *, const TestNvtxAttr *))core2_fns[4];
+  int (*dom_pop)(void *) = (int (*)(void *))core2_fns[5];
+  void (*mark_ex)(const TestNvtxAttr *) = (void (*)(const TestNvtxAttr *))core_fns[1];
+  int (*push_ex)(const TestNvtxAttr *) = (int (*)(const TestNvtxAttr *))core_fns[8];
+  int (*pop_core)(void) = (int (*)(void))core_fns[11];
+
+  // Domains and registered strings created before profiling starts must resolve later.
+  void *nccl = dom_create("NCCL");
+  assert(nccl);
+  void *s_allreduce = reg_str(nccl, "ncclAllReduce");
+  assert(s_allreduce);
+
+  nvtx3_markers = nvtx3_reg_seen = nvtx3_ascii_seen = 0;
+  OK(cuptiActivityRegisterCallbacks(request, nvtx3_done));
+  OK(cuptiActivityEnable(12));
+
+  TestNvtxAttr reg_attr = {.version = 3, .size = sizeof(TestNvtxAttr), .message_type = 3, .message = {.registered = s_allreduce}};
+  TestNvtxAttr asc_attr = {.version = 3, .size = sizeof(TestNvtxAttr), .message_type = 1, .message = {.ascii = "ncclSend"}};
+
+  dom_push(nccl, &reg_attr);
+  dom_push(nccl, &asc_attr);
+  dom_pop(nccl);
+  dom_pop(nccl);
+  dom_mark(nccl, &reg_attr);
+  Q rid = dom_start(nccl, &asc_attr);
+  assert(rid);
+  dom_end(nccl, rid);
+  push_ex(&asc_attr);
+  pop_core();
+  mark_ex(&asc_attr);
+  dom_destroy(nccl);
+
+  OK(cuptiActivityFlushAll(1));
+  assert(nvtx3_markers == 10 && nvtx3_reg_seen == 2 && nvtx3_ascii_seen == 4);
+
+  // Fork child must bypass NVTX3 emission cleanly without touching parent state.
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    assert(dom_create("child") == NULL);
+    assert(reg_str(nccl, "child") == NULL);
+    dom_push(nccl, &asc_attr);
+    dom_pop(nccl);
+    _exit(0);
+  }
+  int ws = 0;
+  assert(waitpid(child, &ws, 0) == child && WIFEXITED(ws) && !WEXITSTATUS(ws));
+  OK(cuptiFinalize());
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -492,8 +763,14 @@ int main(int argc, char **argv) {
   // Libraries cache these addresses before the first profiling range.
   Handle launch, ptsz, start, extended, address;
   int status = -1;
+  Handle (*raw_launch)(void) = dlsym(driver, "mock_raw_launch");
+  Handle (*raw_gpa)(void) = dlsym(driver, "mock_raw_gpa");
+  assert(raw_launch && raw_gpa);
   OK(cuGetProcAddress_v2("cuLaunchKernel", &launch, 12000, 0, &status));
-  assert(!status && launch && launch != dlsym(driver, "cuLaunchKernel"));
+  assert(!status && launch && launch != raw_launch());
+  assert(dlsym(driver, "cuLaunchKernel") == launch);
+  assert(dlsym(driver, "cuGetProcAddress_v2") == (Handle)cuGetProcAddress_v2);
+  assert((Handle)cuGetProcAddress_v2 != raw_gpa());
   OK(cuGetProcAddress("cuLaunchKernel", &ptsz, 12000, 2));
   assert(ptsz && ptsz != launch);
   OK(cudaGetDriverEntryPointByVersion("cuStreamBeginCapture", &start, 12000, 0,
@@ -656,6 +933,9 @@ int main(int argc, char **argv) {
   timeline(driver);
   extensions(driver);
   sampling();
+  dlsym_interception(argv[2]);
+  precision_and_reanchor(driver);
+  nvtx3_injection();
   assert(!live());
   dlclose(driver);
   dlclose(runtime);

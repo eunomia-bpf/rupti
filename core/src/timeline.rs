@@ -187,6 +187,33 @@ pub fn stamp(epoch: u64, a: u64, b: u64) -> (u64, u64, u64) {
     let (t, u) = interval(epoch, a, len);
     (end, t, u)
 }
+/// Compute a monotonic interval from an anchor-relative start offset and a
+/// direct start-to-end duration so long-lived anchors never collapse short
+/// kernels to zero duration under float32 rounding.
+pub fn span(epoch: u64, start: u64, duration: u64) -> (u64, u64, u64) {
+    let end = start.saturating_add(duration);
+    let (t, u) = interval(epoch, start, duration);
+    (end, t, u)
+}
+/// Advance the anchor epoch without moving backwards past any emitted end.
+pub fn reanchor(floor: u64, before: u64, after: u64) -> u64 {
+    let next = anchor(before, after);
+    if next < floor {
+        floor
+    } else {
+        next
+    }
+}
+pub fn advance_floor(floor: u64, end: u64) -> u64 {
+    if end > floor {
+        end
+    } else {
+        floor
+    }
+}
+pub fn stale_anchor(epoch: u64, now: u64, max_age: u64) -> bool {
+    now.saturating_sub(epoch) >= max_age
+}
 pub fn accepts(anchor: u64, owner: usize, context: usize) -> bool {
     anchor == 0 || owner == context
 }

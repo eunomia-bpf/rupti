@@ -240,6 +240,12 @@ __attribute__((constructor)) static void init(void) {
             graph_budget = budget;
         }
     }
+    if (!getenv("NVTX_INJECTION64_PATH")) {
+        Dl_info info;
+        if (dladdr((void *)init, &info) && info.dli_fname && *info.dli_fname) {
+            setenv("NVTX_INJECTION64_PATH", info.dli_fname, 0);
+        }
+    }
 }
 
 __attribute__((destructor)) static void shutdown_profile(void) {
@@ -640,20 +646,48 @@ int cuptiGetResultString(int rc, const char **out) {
     return !name;
 }
 
+typedef void *(*DlsymFn)(void *, const char *);
+
+static DlsymFn real_dlsym_fn(void) {
+    static _Atomic(void *) cached;
+    void *fn = LOAD(cached);
+    if (fn) {
+        return (DlsymFn)fn;
+    }
+#if defined(__aarch64__)
+    static const char *const vers[] = {"GLIBC_2.34", "GLIBC_2.17", NULL};
+#else
+    static const char *const vers[] = {"GLIBC_2.34", "GLIBC_2.2.5", NULL};
+#endif
+    for (size_t i = 0; vers[i]; ++i) {
+        fn = dlvsym(RTLD_NEXT, "dlsym", vers[i]);
+        if (fn) {
+            void *empty = NULL;
+            atomic_compare_exchange_strong(&cached, &empty, fn);
+            return (DlsymFn)LOAD(cached);
+        }
+    }
+    return NULL;
+}
+
 static void *resolve(_Atomic(void *) *cache, const char *name, const char *library) {
     if (in_resolve || foreign_pid() || (LOAD(users) & EXITING)) {
         return NULL;
     }
+    DlsymFn real_dlsym = real_dlsym_fn();
+    if (!real_dlsym) {
+        return NULL;
+    }
     in_resolve = true;
     int saved = errno;
-    void *address = dlsym(RTLD_NEXT, name);
+    void *address = real_dlsym(RTLD_NEXT, name);
     if (!address) {
         void *library_handle = dlopen(library, RTLD_NOLOAD | RTLD_LAZY | RTLD_NODELETE);
         if (!library_handle && !strcmp(library, RUNTIME)) {
             library_handle = dlopen("libcudart.so", RTLD_NOLOAD | RTLD_LAZY | RTLD_NODELETE);
         }
         if (library_handle) {
-            address = dlsym(library_handle, name);
+            address = real_dlsym(library_handle, name);
             dlclose(library_handle);
         }
     } else {
@@ -1079,6 +1113,53 @@ static void redirect(int rc, const char *name, void **out, uint64_t flags, const
         }
     }
 }
+
+static void *dlsym_redirect(const char *symbol, void *addr) {
+    for (DriverHook *hook = hooks; hook->site; ++hook) {
+        Site *site = hook->site;
+        if (strcmp(symbol, site->name)) {
+            continue;
+        }
+        if (addr == hook->wrapper || addr == hook->thunk) {
+            return addr;
+        }
+        void *target = LOAD(hook->target);
+        if (!target) {
+            target = resolve(&hook->target, site->name, DRIVER);
+        }
+        return addr == target ? hook->wrapper : addr;
+    }
+    return addr;
+}
+
+static void *intercept_dlsym(void *h, const char *symbol) {
+    DlsymFn real = real_dlsym_fn();
+    if (!real) {
+        return NULL;
+    }
+    void *addr = real(h, symbol);
+    if (!addr || !symbol || LOAD(inside) || LOAD(in_resolve) || h == RTLD_NEXT ||
+        foreign_pid() || in_fork_child() || (LOAD(users) & EXITING) ||
+        symbol[0] != 'c' || symbol[1] != 'u') {
+        return addr;
+    }
+    return dlsym_redirect(symbol, addr);
+}
+
+void *rupti_dlsym_old(void *h, const char *symbol) {
+    return intercept_dlsym(h, symbol);
+}
+
+void *rupti_dlsym_new(void *h, const char *symbol) {
+    return intercept_dlsym(h, symbol);
+}
+
+#if defined(__aarch64__)
+__asm__(".symver rupti_dlsym_old,dlsym@GLIBC_2.17");
+#else
+__asm__(".symver rupti_dlsym_old,dlsym@GLIBC_2.2.5");
+#endif
+__asm__(".symver rupti_dlsym_new,dlsym@@GLIBC_2.34");
 
 int cuptiFinalize(void) {
     if (inside || in_resolve || foreign_pid() || in_fork_child() || !claim_user(true)) {

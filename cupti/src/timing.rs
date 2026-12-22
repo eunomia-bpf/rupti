@@ -13,11 +13,13 @@ extern "C" {
     fn timestamp() -> u64;
     fn lost();
 }
+const REANCHOR_NS: u64 = 2_000_000_000;
 struct Timeline {
     context: usize,
     chain_epoch: u64,
     anchor: u64,
     epoch: u64,
+    max_end_ns: u64,
     last_end_ns: Option<u64>,
     slots: [Slot; N],
     q: Fifo,
@@ -40,6 +42,7 @@ impl Timeline {
             chain_epoch: 0,
             anchor: 0,
             epoch: 0,
+            max_end_ns: 0,
             last_end_ns: None,
             q: Fifo::empty(),
             slots: [const { Slot::empty() }; N],
@@ -73,9 +76,10 @@ impl Timeline {
                 if q != 0 {
                     lost();
                     drop_event(end);
-                } else if let Some((a, b)) = offset().zip(interval(self.anchor, end)) {
-                    let (carry, t, u) = timeline::stamp(self.epoch, a, b);
+                } else if let Some((a, dur)) = offset().zip(interval(start, end)) {
+                    let (carry, t, u) = timeline::span(self.epoch, a, dur);
                     self.last_end_ns = Some(carry);
+                    self.max_end_ns = timeline::advance_floor(self.max_end_ns, u);
                     emit_work(&w, t, u, 0);
                 } else {
                     lost();
@@ -100,9 +104,16 @@ impl Timeline {
                 drop_event(event);
                 return false;
             }
-            self.epoch = timeline::anchor(t, timestamp());
+            self.epoch = timeline::reanchor(self.max_end_ns, t, timestamp());
             self.anchor = event;
             self.context = context;
+        } else if self.q.len == 0 && timeline::stale_anchor(self.epoch, timestamp(), REANCHOR_NS) {
+            let t = timestamp();
+            if put_event(self.anchor, stream) == 0 {
+                self.epoch = timeline::reanchor(self.max_end_ns, t, timestamp());
+                self.last_end_ns = None;
+                self.q.break_chain();
+            }
         }
         true
     }
@@ -168,6 +179,7 @@ impl Timeline {
         self.context = 0;
         self.anchor = 0;
         self.epoch = 0;
+        self.max_end_ns = 0;
         self.last_end_ns = None;
         self.q = Fifo::empty();
     }

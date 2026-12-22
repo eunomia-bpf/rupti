@@ -142,4 +142,48 @@ theorem balance (xs : List (I32 × Bool)) (s : timeline.Slot) :
     split at h
     · cases h; rfl
     · simp [h.1,h.2.1,contents]
+
+theorem span_bounds (e a d : U64) :
+    timeline.span e a d ⦃ r =>
+      r.1.val = min (2^64-1) (a.val + d.val) ∧
+      r.2.1.val = min (2^64-1) (e.val + a.val) ∧
+      r.2.2.val = min (2^64-1) (r.2.1.val + d.val) ∧
+      e.val ≤ r.2.1.val ∧ r.2.1.val ≤ r.2.2.val ∧
+      (e.val + a.val + d.val < 2^64 → r.2.2.val - r.2.1.val = d.val) ⦄ := by
+  have sat (x y : U64) : (UScalar.saturating_add x y).val = min (2^64-1) (x.val + y.val) := by
+    simp only [UScalar.saturating_add, UScalar.max_UScalarTy_U64_eq, U64.max_eq]
+    change (BitVec.ofNat 64 (min 18446744073709551615 (x.val + y.val))).toNat = _
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    rfl
+  unfold timeline.span
+  simp [timeline.interval, CoreModels.core.num.U64.saturating_add,
+    rust_primitives.arithmetic.saturating_add_u64, sat]
+  scalar_tac
+
+theorem reanchor_monotonic (floor before after : U64) :
+    timeline.reanchor floor before after ⦃ r =>
+      floor.val ≤ r.val ∧ before.val + (after.val - before.val) / 2 ≤ r.val ⦄ := by
+  unfold timeline.reanchor timeline.anchor
+  split_ifs with h
+  · step* <;> scalar_tac
+  · step as ⟨i, hi⟩
+    step as ⟨i1, hi1⟩
+    step as ⟨next, hnext⟩
+    split_ifs <;> simp only [spec_ok] <;> scalar_tac
+
+theorem advance_floor_max (floor end_ns : U64) :
+    timeline.advance_floor floor end_ns ⦃ r => r.val = max floor.val end_ns.val ⦄ := by
+  unfold timeline.advance_floor
+  step* <;> scalar_tac
+
+theorem stale_anchor_spec (e now age : U64) :
+    timeline.stale_anchor e now age ⦃ b => b ↔ now.val - e.val ≥ age.val ⦄ := by
+  have sat (x y : U64) : (UScalar.saturating_sub x y).val = x.val - y.val := by
+    simp only [UScalar.saturating_sub]
+    change (BitVec.ofNat 64 (x.val - y.val)).toNat = _
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by scalar_tac)]
+  unfold timeline.stale_anchor
+  simp [CoreModels.core.num.U64.saturating_sub,
+    rust_primitives.arithmetic.saturating_sub_u64, sat]
+
 end TimelineProof
