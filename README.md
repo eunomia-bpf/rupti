@@ -21,7 +21,7 @@ preload safety contracts. The root audits 6,272 declarations and reaches
 150/150 extracted production functions, or 170/170 including generated loops.
 
 The [source breakdown](docs/verification.md#production-source) counts
-1,916 non-blank, non-comment lines in the verified core modules and 4,712
+1,916 non-blank, non-comment lines in the verified core modules and 4,714
 in the native trusted computing base. The entire `no_std` core forbids
 unsafe code. The atomic adapter, pointer and callback operations and loader
 are specified separately in Lean. Their

@@ -1,5 +1,5 @@
-#include <stdbool.h>
 #define _GNU_SOURCE
+#include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -42,14 +42,6 @@ typedef struct {
     uint32_t subDeviceId;
 } nv2080_alloc_t;
 
-/* NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS */
-typedef struct {
-    uint32_t hObjectError, hObjectEccError, hVASpace, engineType;
-    uint8_t plugin, pad[3];
-} nv_channel_group_t;
-_Static_assert(sizeof(nv_channel_group_t) == 20 && offsetof(nv_channel_group_t, engineType) == 12,
-               "channel group allocation");
-
 typedef struct {
     uint32_t owner, type, flags, width, height;
     int32_t pitch;
@@ -59,7 +51,75 @@ typedef struct {
     int32_t numaNode;
 } nv_mem_alloc_t;
 
+#include <dlfcn.h>
+#include <stdarg.h>
+#include <sys/syscall.h>
+
 #include "cuda_context.h"
+
+static _Thread_local int observing;
+static CudaBinding binding;
+static void *kernel;
+static int (*submit)(void *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
+                     void *, void **, void **);
+static int (*synchronize)(void);
+
+int ioctl(int fd, unsigned long request, ...) {
+    va_list args;
+    va_start(args, request);
+    void *payload = va_arg(args, void *);
+    va_end(args);
+    int rc = (int)syscall(SYS_ioctl, fd, request, payload);
+    if (!rc && observing && (request & 0xffff) == 0x462b)
+        allocation(&binding, fd, payload, _IOC_SIZE(request));
+    return rc;
+}
+
+static int workload(void) {
+    int rc = submit(kernel, 256, 1, 1, 128, 1, 1, 0, NULL, NULL, NULL);
+    return rc ? rc : synchronize();
+}
+
+static int bind_cuda(void) {
+    static const char program[] = ".version 7.0\n.target sm_80\n.address_size 64\n"
+                                  ".visible .entry sample_work() {\n"
+                                  ".reg .pred more; .reg .u32 count; .reg .u64 start, now;\n"
+                                  "mov.u64 start, %clock64; mov.u32 count, 0;\n"
+                                  "again: add.u32 count, count, 1; mov.u64 now, %clock64;\n"
+                                  "sub.u64 now, now, start; setp.lt.u64 more, now, 50000;\n"
+                                  "@more bra again; ret; }\n";
+    void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib)
+        return -ENODEV;
+    int (*init)(unsigned) = dlsym(lib, "cuInit");
+    int (*retain)(void **, int) = dlsym(lib, "cuDevicePrimaryCtxRetain");
+    int (*current)(void *) = dlsym(lib, "cuCtxSetCurrent");
+    int (*load)(void **, const void *) = dlsym(lib, "cuModuleLoadData");
+    int (*function)(void **, void *, const char *) = dlsym(lib, "cuModuleGetFunction");
+    submit = dlsym(lib, "cuLaunchKernel");
+    synchronize = dlsym(lib, "cuCtxSynchronize");
+    if (!init || !retain || !current || !load || !function || !submit || !synchronize)
+        return -ENOTSUP;
+    void *context = NULL, *module = NULL;
+    observing = 1;
+    int rc = init(0);
+    if (!rc)
+        rc = retain(&context, 0);
+    if (!rc)
+        rc = current(context);
+    if (!rc)
+        rc = load(&module, program);
+    if (!rc)
+        rc = function(&kernel, module, "sample_work");
+    if (!rc)
+        rc = workload();
+    observing = 0;
+    if (rc)
+        return rc;
+    if (binding.fd < 3 || !binding.client || !binding.device || !binding.subdevice || !binding.tsg)
+        return -ENODATA;
+    return 0;
+}
 
 static uint64_t mono_raw_ns(void) {
     struct timespec ts;
@@ -155,9 +215,7 @@ static int batch_status(const char *phase, int rc, const rupti_batch *batch) {
 }
 
 /* Called before the static probe reuses the scratch batch. */
-void probe_batch(const rupti_batch *batch) {
-    batch_status("EXEC_REG_OPS", 0, batch);
-}
+void probe_batch(const rupti_batch *batch) { batch_status("EXEC_REG_OPS", 0, batch); }
 
 /* The four read-only counter register offsets come from the chip profile.
  * The packet ring is not a counter image. */
@@ -597,10 +655,9 @@ int main(int argc, char **argv) {
                                        topology.max_tpc, seconds, read_regs ? regs : NULL,
                                        topology.blackwell, pc_stream, trigger, selected.id);
                 } else {
-                    uint16_t creds[64];
-                    for (size_t i = 0; i < n_gpc && i < 64; i++)
-                        creds[i] = 8;
-                    int crc = rupti_pm_credits(&rm_pm, pma.channel, creds, n_gpc < 64 ? n_gpc : 64);
+                    int crc = topology_rc
+                                  ? topology_rc
+                                  : rupti_pm_credits(&rm_pm, pma.channel, topology.counts, n_gpc);
                     rupti_cursor cur;
                     memset(&cur, 0, sizeof(cur));
                     cur.channel = pma.channel;

@@ -23,14 +23,14 @@ Blank and comment-only lines are excluded.
 | Verified safe core modules | 1,916 |
 | Native atomic adapter | 88 |
 | C ABI layer and build script | 1,327 |
-| CUPTI layer, wrapper inputs and build script | 3,117 |
+| CUPTI layer, wrapper inputs and build script | 3,119 |
 | Public headers | 180 |
-| Total | 6,628 |
+| Total | 6,630 |
 
-The verified core modules account for 28.91% of production SLOC. Their
-ratio to the unverified FFI, CUPTI and header sources is 1,916 to 4,624.
+The verified core modules account for 28.90% of production SLOC. Their
+ratio to the unverified FFI, CUPTI and header sources is 1,916 to 4,626.
 The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 4,712 SLOC (71.09%). The adapter is safe Rust
+`core/src/atomic.rs`, for 4,714 SLOC (71.10%). The adapter is safe Rust
 but is excluded from extraction.
 
 The counts group files by module. They include type declarations and

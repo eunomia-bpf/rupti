@@ -433,6 +433,13 @@ static void extensions(Handle driver) {
     OK(cuptiActivityFlushAll(0));
     assert(extra[45] == 2 && extra[49] == 2 && extra[37] == 2);
     assert(extra[12] == 5 && extra[17] == 1 && extra[22] == 1);
+    OK(cuptiActivityDisableContext((Handle)8, 17));
+    OK(cuptiActivityFlushAll(0));
+    assert(extra[17] == 1);
+    OK(cuptiActivityDisable(17));
+    OK(cuptiActivityEnableContext((Handle)8, 17));
+    OK(cuptiActivityFlushAll(0));
+    assert(extra[17] == 2);
     assert(notices[3][3] == 1 && notices[3][4] == 1);
     assert(notices[4][1] && notices[4][2] && notices[5][1] && notices[5][11]);
     OK(cuptiUnsubscribe(sub));

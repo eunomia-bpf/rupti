@@ -1,4 +1,5 @@
 #include "rupti.h"
+#include "../benchmarks/cuda_context.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -11,6 +12,47 @@ extern void mock_ready(int), mock_fail_destroy(void);
 extern unsigned mock_count(unsigned);
 static rupti_graph graph;
 static rupti_partial partial[2048];
+static void capture_binding(size_t size) {
+  uint32_t request[12] = {11, 11, 12, 0x80};
+  size_t length = size == 32 ? 6 : 8;
+  size_t status = size == 32 ? 7 : 10;
+  uint32_t instance = 3;
+  uintptr_t params = (uintptr_t)&instance;
+  memcpy(&request[4], &params, sizeof params);
+  request[length] = sizeof instance;
+  request[11] = UINT32_MAX;
+  CudaBinding ctx = {0};
+  request[status] = 1;
+  allocation(&ctx, 5, request, size);
+  assert(!ctx.device);
+  request[status] = 0;
+  if (size == 48) {
+    request[9] = 1;
+    allocation(&ctx, 5, request, size);
+    assert(!ctx.device);
+    request[9] = 0;
+  }
+  allocation(&ctx, 5, request, size);
+  assert(ctx.fd == 5 && ctx.client == 11 && ctx.device == 12 && ctx.instance == 3);
+  request[1] = 12;
+  request[2] = 13;
+  request[3] = 0x2080;
+  allocation(&ctx, 5, request, size);
+  assert(ctx.subdevice == 13);
+  nv_channel_group_t group = {.engineType = 2};
+  params = (uintptr_t)&group;
+  memcpy(&request[4], &params, sizeof params);
+  request[length] = sizeof group;
+  request[2] = 14;
+  request[3] = 0xa06c;
+  allocation(&ctx, 5, request, size);
+  assert(!ctx.tsg);
+  group.engineType = 1;
+  allocation(&ctx, 6, request, size);
+  assert(!ctx.tsg);
+  allocation(&ctx, 5, request, size);
+  assert(ctx.tsg == 14);
+}
 static void graphs(void) {
   void *exec = 0;
   assert(rupti_graph_poll(&graph) == -1);
@@ -119,6 +161,8 @@ int main(void) {
   uint32_t g = 1;
   assert(rupti_report_pop(words, 2, &g, 0, 7, 42, &r) == 1 && !g &&
          r.time == 88 && r.b == 42);
+  capture_binding(32);
+  capture_binding(48);
   graphs();
   puts("graph, DMA and RM checks passed");
 }

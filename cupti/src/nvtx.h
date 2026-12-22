@@ -26,10 +26,7 @@ static void marker(uint32_t id, const char *name, const char *text, uint64_t ran
     int saved = errno;
     const void *info[] = {name, id == 7 ? (const void *)&range : id == 11 ? NULL : &text, result};
     report_callback(5, id, info);
-    uint64_t mask = LOAD(kinds);
-    if (LOAD(scoped))
-        mask = scoped_mask(current_context(), mask);
-    if (mask & ACTIVITY_BIT(12)) {
+    if (current_mask() & ACTIVITY_BIT(12)) {
         if (range_generation != LOAD(generation)) {
             range_generation = LOAD(generation);
             depth = 0;

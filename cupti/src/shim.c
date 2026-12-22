@@ -301,6 +301,7 @@ uint64_t timestamp(void) {
 static void flush_buffers(void);
 static void poll_graphs(bool);
 static void flush_overhead(uint64_t);
+static uint64_t current_mask(void);
 
 int cuptiActivityFlushAll(uint32_t flags) {
     (void)flags;
@@ -308,7 +309,7 @@ int cuptiActivityFlushAll(uint32_t flags) {
         return 12;
     }
     int saved = errno;
-    uint64_t start = (LOAD(kinds) & ACTIVITY_BIT(17)) ? timestamp() : 0;
+    uint64_t start = (current_mask() & ACTIVITY_BIT(17)) ? timestamp() : 0;
     gpu_flush(false);
     poll_graphs(false);
     if (start) flush_overhead(start);
@@ -702,6 +703,11 @@ static void *current_context(void) {
     ctx_epoch = current_epoch;
     cached_ctx = context;
     return context;
+}
+
+static uint64_t current_mask(void) {
+    uint64_t mask = LOAD(kinds);
+    return LOAD(scoped) ? scoped_mask(current_context(), mask) : mask;
 }
 
 #include "metadata.h"
