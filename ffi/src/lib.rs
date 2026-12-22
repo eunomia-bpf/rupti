@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::*};
 use rupti_core::clock::Clock;
 use rupti_core::ring::{Record, Ring};
 mod common;
+mod counters;
 mod graph;
 mod profiler;
 mod rm;

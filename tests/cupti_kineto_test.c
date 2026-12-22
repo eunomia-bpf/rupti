@@ -283,6 +283,194 @@ static void timeline(Handle driver) {
   assert(!drops);
   OK(cuptiFinalize());
 }
+#include "../cupti/src/profiler_params.h"
+
+static void sampling(void) {
+    ProfilerInitialize init = {sizeof init, NULL};
+    OK(cuptiProfilerInitialize(&init));
+    ProfilerHostInitialize host = {sizeof host, NULL, 1, "sm_90", NULL, NULL};
+    OK(cuptiProfilerHostInitialize(&host));
+    const char *names[] = {"sm__cycles_active.sum", "sm__pipe_tensor_cycles_active.sum",
+                           "lts__t_sectors.sum", "dram__bytes.sum", "sm__cycles_elapsed.sum"};
+    ProfilerHostConfigAddMetrics metrics = {sizeof metrics, NULL, host.pHostObject, names, 5};
+    OK(cuptiProfilerHostConfigAddMetrics(&metrics));
+    ProfilerHostGetConfigImageSize size = {sizeof size, NULL, host.pHostObject, 0};
+    OK(cuptiProfilerHostGetConfigImageSize(&size));
+    uint8_t config[32];
+    assert(size.configImageSize <= sizeof config);
+    ProfilerHostGetConfigImage image = {
+        sizeof image, NULL, host.pHostObject, size.configImageSize, config};
+    OK(cuptiProfilerHostGetConfigImage(&image));
+    ProfilerHostGetNumOfPasses passes = {sizeof passes, NULL, size.configImageSize, config, 0};
+    OK(cuptiProfilerHostGetNumOfPasses(&passes));
+    assert(passes.numOfPasses == 1);
+    PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
+    int status = cuptiPmSamplingEnable(&enable);
+    if (getenv("LAZY_TEST")) {
+        assert(status == 27 || status == 35);
+    } else {
+        assert(status == 0);
+        Handle object = enable.pPmSamplingObject;
+        PmSamplingGetCounterAvailability available = {sizeof available, NULL, 0, 0, NULL};
+        OK(cuptiPmSamplingGetCounterAvailability(&available));
+        assert(available.counterAvailabilityImageSize != 0);
+        PmSamplingSetConfig setup = {
+            sizeof setup, NULL, object, image.configImageSize, config, 4096, 100, 1, 0};
+        OK(cuptiPmSamplingSetConfig(&setup));
+        PmSamplingGetCounterDataSize required = {sizeof required, NULL, object, names, 5, 2, 0};
+        OK(cuptiPmSamplingGetCounterDataSize(&required));
+        uint8_t data[512];
+        size_t n = required.counterDataSize;
+        assert(n <= sizeof data);
+        PmSamplingCounterDataImageInitialize buffer = {sizeof buffer, NULL, object, n, data};
+        OK(cuptiPmSamplingCounterDataImageInitialize(&buffer));
+        PmSamplingStart start = {sizeof start, NULL, object};
+        PmSamplingStop stop = {sizeof stop, NULL, object};
+        PmSamplingDecodeData decode = {sizeof decode, NULL, object, data, n, 0, 0};
+        OK(cuptiPmSamplingStart(&start));
+        OK(cuptiPmSamplingDecodeData(&decode));
+        OK(cuptiPmSamplingStop(&stop));
+        OK(cuptiPmSamplingDecodeData(&decode));
+        PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, n, 0, 0, 0};
+        OK(cuptiPmSamplingGetCounterDataInfo(&info));
+        assert(info.numTotalSamples == 2 && info.numCompletedSamples == 2);
+        PmSamplingCounterDataGetSampleInfo sample = {sizeof sample, NULL, object, data, n, 0, 0, 0};
+        OK(cuptiPmSamplingCounterDataGetSampleInfo(&sample));
+        assert(sample.endTimestamp - sample.startTimestamp == 500);
+        double values[5] = {0};
+        ProfilerHostEvaluateToGpuValues evaluate = {
+            sizeof evaluate, NULL, host.pHostObject, data, n, 0, names, 5, values};
+        OK(cuptiProfilerHostEvaluateToGpuValues(&evaluate));
+        for (U i = 0; i < 5; ++i) assert(values[i] == i + 1);
+        evaluate.rangeIndex = SIZE_MAX;
+        assert(cuptiProfilerHostEvaluateToGpuValues(&evaluate) == 1);
+        PmSamplingDisable disable = {sizeof disable, NULL, object};
+        OK(cuptiPmSamplingDisable(&disable));
+        assert(cuptiPmSamplingStart(&start) == 19);
+    }
+    ProfilerHostDeinitialize release = {sizeof release, NULL, host.pHostObject};
+    OK(cuptiProfilerHostDeinitialize(&release));
+    ProfilerDeInitialize end = {sizeof end, NULL};
+    OK(cuptiProfilerDeInitialize(&end));
+}
+
+static U extra[64], notices[6][32];
+static void extra_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+    assert(!ctx && !stream && capacity == 512 && n <= capacity);
+    void *cursor = NULL;
+    int rc;
+    while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
+        U kind = word(cursor, 0);
+        assert(kind < 64);
+        extra[kind]++;
+        if (kind == 10) {
+            assert(wide(cursor, 144) >= 2000 && wide(cursor, 144) < 2008);
+            assert(wide(cursor, 24) > wide(cursor, 16));
+        }
+        if (kind == 45) assert(wide(cursor, 16) == 128);
+        if (kind == 49) assert(wide(cursor, 24) == 128 && word(cursor, 56) == 8);
+        if (kind == 37) assert(word(cursor, 8) == 9);
+        if (kind == 22) assert(wide(cursor, 8) == 256 && word(cursor, 44) == 1);
+    }
+    assert(rc == 12);
+    free(p);
+}
+
+static void notice(Handle data, U domain, U id, const Info *info) {
+    assert(!data && info && domain >= 3 && domain <= 5 && id < 32);
+    notices[domain][id]++;
+}
+
+static void extensions(Handle driver) {
+    Handle sub, stream, memory;
+    U id;
+    Q value;
+    struct {size_t size; void *reserved; size_t device; const char *name;} chip = {0};
+    chip.size = sizeof chip;
+    OK(cuptiGetDeviceId((Handle)8, &id));
+    assert(id == 2);
+    OK(cuptiGetGraphId((Handle)8, &id));
+    assert(id == 8);
+    OK(cuptiGetGraphExecId((Handle)88, &id));
+    assert(id == 88);
+    OK(cuptiGetGraphNodeId((Handle)2000, &value));
+    assert(value == 2000);
+    OK(cuptiGetStreamId(NULL, STREAM, &id));
+    assert(id == 9);
+    OK(cuptiGetStreamIdEx(NULL, NULL, 1, &id));
+    assert(id);
+    OK(cuptiGetTimestamp(&value));
+    assert(value);
+    OK(cuptiDeviceGetChipName(&chip));
+    assert(!strcmp(chip.name, "sm_90"));
+    OK(cuptiSubscribe(&sub, notice, NULL));
+    for (U d = 3; d <= 5; ++d) OK(cuptiEnableDomain(1, sub, d));
+    OK(cuptiActivityRegisterCallbacks(request, extra_done));
+    U kinds[] = {12,17,22,37,45};
+    for (size_t i = 0; i < 5; ++i) OK(cuptiActivityEnable(kinds[i]));
+    OK(cuptiActivityEnableContext((Handle)8, 49));
+    OK(cudaMalloc(&memory, 128));
+    OK(cudaFree(memory));
+    OK(cuptiActivityDisableContext((Handle)8, 49));
+    OK(cudaMalloc(&memory, 128));
+    OK(cudaFree(memory));
+    Handle first = (Handle)2000, middle, last = (Handle)2002, copy;
+    OK(cuGraphAddEmptyNode(&middle, (Handle)55, &first, 1));
+    OK(cuGraphAddDependencies((Handle)55, &middle, &last, 1));
+    OK(cuGraphClone(&copy, (Handle)8));
+    OK(cuGraphDestroy(copy));
+    assert(notices[3][13] == 1 && notices[3][15] == 2);
+    assert(notices[3][11] == 1 && notices[3][20] == 8 && notices[3][10] == 1);
+    OK(cudaStreamCreate(&stream));
+    OK(cudaMemcpyPeerAsync(memory, 2, memory, 1, 256, stream));
+    OK(cudaStreamSynchronize(stream));
+    OK(cudaStreamDestroy(stream));
+    OK(cuCtxSynchronize());
+    nvtxMarkA("instant");
+    nvtxRangePushA("range");
+    nvtxRangePop();
+    nvtxRangeEnd(nvtxRangeStartA("async"));
+    OK(cuptiActivityFlushAll(0));
+    assert(extra[45] == 2 && extra[49] == 2 && extra[37] == 2);
+    assert(extra[12] == 5 && extra[17] == 1 && extra[22] == 1);
+    OK(cuptiActivityDisableContext((Handle)8, 17));
+    OK(cuptiActivityFlushAll(0));
+    assert(extra[17] == 1);
+    OK(cuptiActivityDisable(17));
+    OK(cuptiActivityEnableContext((Handle)8, 17));
+    OK(cuptiActivityFlushAll(0));
+    assert(extra[17] == 2);
+    assert(notices[3][3] == 1 && notices[3][4] == 1);
+    assert(notices[4][1] && notices[4][2] && notices[5][1] && notices[5][11]);
+    OK(cuptiUnsubscribe(sub));
+    OK(cuptiFinalize());
+    if (!getenv("EXPECT_NODES")) return;
+    void (*stats)(U *) = dlsym(driver, "mock_stats");
+    U before[6], after[6];
+    Handle exec;
+    OK(cuptiActivityRegisterCallbacks(request, extra_done));
+    OK(cuptiActivityEnable(10));
+    OK(cuptiSubscribe(&sub, notice, NULL));
+    OK(cuptiEnableCallback(1, sub, 3, 19));
+    OK(cuGraphInstantiate(&exec, (Handle)8, NULL, NULL, 0));
+    stats(before);
+    for (U step = 0; step < 19; ++step) {
+        OK(cuGraphLaunch(exec, STREAM));
+        OK(cuCtxSynchronize());
+        stats(after);
+        if (getenv("EXPECT_BANKS") && step < 8) assert(after[5] == before[5]);
+    }
+    OK(cuptiActivityFlushAll(1));
+    stats(after);
+    assert(extra[10] == 19 * 8);
+    assert(after[5] - before[5] == 19 * 9 && after[1] - before[1] == 19 * 9 + 1);
+    assert(after[0] - before[0] == 19);
+    OK(cuGraphExecDestroy(exec));
+    assert(notices[3][19] == 1);
+    OK(cuptiUnsubscribe(sub));
+    OK(cuptiFinalize());
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -459,6 +647,8 @@ int main(int argc, char **argv) {
          21);
   assert(!cursor);
   timeline(driver);
+  extensions(driver);
+  sampling();
   assert(!live());
   dlclose(driver);
   dlclose(runtime);

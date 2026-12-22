@@ -1,40 +1,135 @@
 #include <cupti_activity.h>
 #include <cupti_activity_deprecated.h>
 #include <stddef.h>
-#define SIZE(t,n) _Static_assert(sizeof(CUpti_Activity##t)==n,#t)
-#define FIELD(t,f,n) _Static_assert(offsetof(CUpti_Activity##t,f)==n,#t "." #f)
-#define COMMON(t) FIELD(t,kind,0)
-#define KERNEL(t,n) SIZE(t,n); COMMON(t); FIELD(t,start,16); FIELD(t,end,24); \
- FIELD(t,completed,32); FIELD(t,deviceId,40); FIELD(t,contextId,44); \
- FIELD(t,streamId,48); FIELD(t,gridX,52); FIELD(t,gridY,56); FIELD(t,gridZ,60); \
- FIELD(t,blockX,64); FIELD(t,blockY,68); FIELD(t,blockZ,72); FIELD(t,dynamicSharedMemory,80); \
- FIELD(t,correlationId,92); FIELD(t,gridId,96); FIELD(t,name,104); FIELD(t,graphNodeId,144); FIELD(t,graphId,156)
-#define MEMORY(t,n) SIZE(t,n); COMMON(t); FIELD(t,bytes,8); FIELD(t,start,16); FIELD(t,end,24); \
- FIELD(t,deviceId,32); FIELD(t,contextId,36); FIELD(t,streamId,40); FIELD(t,correlationId,44)
-#define COPY(t,n) MEMORY(t,n); FIELD(t,copyKind,4); FIELD(t,srcKind,5); FIELD(t,dstKind,6); \
- FIELD(t,flags,7); FIELD(t,runtimeCorrelationId,48)
-#define SYNC(t,n) SIZE(t,n); COMMON(t); FIELD(t,type,4); FIELD(t,start,8); FIELD(t,end,16); \
- FIELD(t,correlationId,24); FIELD(t,contextId,28); FIELD(t,streamId,32); FIELD(t,cudaEventId,36)
+#define SIZE(t, n) _Static_assert(sizeof(CUpti_Activity##t) == n, #t)
+#define FIELD(t, f, n) _Static_assert(offsetof(CUpti_Activity##t, f) == n, #t "." #f)
+#define COMMON(t) FIELD(t, kind, 0)
+#define KERNEL(t, n)                                                                               \
+  SIZE(t, n);                                                                                      \
+  COMMON(t);                                                                                       \
+  FIELD(t, start, 16);                                                                             \
+  FIELD(t, end, 24);                                                                               \
+  FIELD(t, completed, 32);                                                                         \
+  FIELD(t, deviceId, 40);                                                                          \
+  FIELD(t, contextId, 44);                                                                         \
+  FIELD(t, streamId, 48);                                                                          \
+  FIELD(t, gridX, 52);                                                                             \
+  FIELD(t, gridY, 56);                                                                             \
+  FIELD(t, gridZ, 60);                                                                             \
+  FIELD(t, blockX, 64);                                                                            \
+  FIELD(t, blockY, 68);                                                                            \
+  FIELD(t, blockZ, 72);                                                                            \
+  FIELD(t, dynamicSharedMemory, 80);                                                               \
+  FIELD(t, correlationId, 92);                                                                     \
+  FIELD(t, gridId, 96);                                                                            \
+  FIELD(t, name, 104);                                                                             \
+  FIELD(t, graphNodeId, 144);                                                                      \
+  FIELD(t, graphId, 156)
+#define MEMORY(t, n)                                                                               \
+  SIZE(t, n);                                                                                      \
+  COMMON(t);                                                                                       \
+  FIELD(t, bytes, 8);                                                                              \
+  FIELD(t, start, 16);                                                                             \
+  FIELD(t, end, 24);                                                                               \
+  FIELD(t, deviceId, 32);                                                                          \
+  FIELD(t, contextId, 36);                                                                         \
+  FIELD(t, streamId, 40);                                                                          \
+  FIELD(t, correlationId, 44)
+#define COPY(t, n)                                                                                 \
+  MEMORY(t, n);                                                                                    \
+  FIELD(t, copyKind, 4);                                                                           \
+  FIELD(t, srcKind, 5);                                                                            \
+  FIELD(t, dstKind, 6);                                                                            \
+  FIELD(t, flags, 7);                                                                              \
+  FIELD(t, runtimeCorrelationId, 48)
+#define SYNC(t, n)                                                                                 \
+  SIZE(t, n);                                                                                      \
+  COMMON(t);                                                                                       \
+  FIELD(t, type, 4);                                                                               \
+  FIELD(t, start, 8);                                                                              \
+  FIELD(t, end, 16);                                                                               \
+  FIELD(t, correlationId, 24);                                                                     \
+  FIELD(t, contextId, 28);                                                                         \
+  FIELD(t, streamId, 32);                                                                          \
+  FIELD(t, cudaEventId, 36)
 
-SIZE(API,40); COMMON(API); FIELD(API,cbid,4); FIELD(API,start,8); FIELD(API,end,16);
-FIELD(API,processId,24); FIELD(API,threadId,28); FIELD(API,correlationId,32); FIELD(API,returnValue,36);
-SIZE(ExternalCorrelation,24); COMMON(ExternalCorrelation); FIELD(ExternalCorrelation,externalKind,4);
-FIELD(ExternalCorrelation,externalId,8); FIELD(ExternalCorrelation,correlationId,16);
-MEMORY(Memset4,88); FIELD(Memset4,value,4); FIELD(Memset4,flags,48); FIELD(Memset4,memoryKind,50);
-KERNEL(Kernel9,208);
-COPY(Memcpy5,88);
-SYNC(Synchronization,40);
+SIZE(API, 40);
+COMMON(API);
+FIELD(API, cbid, 4);
+FIELD(API, start, 8);
+FIELD(API, end, 16);
+FIELD(API, processId, 24);
+FIELD(API, threadId, 28);
+FIELD(API, correlationId, 32);
+FIELD(API, returnValue, 36);
+SIZE(ExternalCorrelation, 24);
+COMMON(ExternalCorrelation);
+FIELD(ExternalCorrelation, externalKind, 4);
+FIELD(ExternalCorrelation, externalId, 8);
+FIELD(ExternalCorrelation, correlationId, 16);
+MEMORY(Memset4, 88);
+FIELD(Memset4, value, 4);
+FIELD(Memset4, flags, 48);
+FIELD(Memset4, memoryKind, 50);
+KERNEL(Kernel9, 208);
+COPY(Memcpy5, 88);
+SYNC(Synchronization, 40);
 #if PROFILE == 13
-KERNEL(Kernel10,216); FIELD(Kernel10,isDeviceLaunched,208);
-COPY(Memcpy6,96); FIELD(Memcpy6,copyCount,88);
-SYNC(Synchronization2,56); FIELD(Synchronization2,cudaEventSyncId,40); FIELD(Synchronization2,returnValue,48);
-KERNEL(Kernel11,224); FIELD(Kernel11,priority,216);
+KERNEL(Kernel10, 216);
+FIELD(Kernel10, isDeviceLaunched, 208);
+COPY(Memcpy6, 96);
+FIELD(Memcpy6, copyCount, 88);
+SYNC(Synchronization2, 56);
+FIELD(Synchronization2, cudaEventSyncId, 40);
+FIELD(Synchronization2, returnValue, 48);
+KERNEL(Kernel11, 224);
+FIELD(Kernel11, priority, 216);
 #endif
-SIZE(CudaEvent2,56); COMMON(CudaEvent2); FIELD(CudaEvent2,correlationId,4);
-FIELD(CudaEvent2,contextId,8); FIELD(CudaEvent2,streamId,12); FIELD(CudaEvent2,eventId,16);
-FIELD(CudaEvent2,deviceId,24); FIELD(CudaEvent2,deviceTimestamp,40); FIELD(CudaEvent2,cudaEventSyncId,48);
-_Static_assert(sizeof(CUpti_CallbackData)==72 && offsetof(CUpti_CallbackData,correlationId)==64,"callback");
+SIZE(CudaEvent2, 56);
+COMMON(CudaEvent2);
+FIELD(CudaEvent2, correlationId, 4);
+FIELD(CudaEvent2, contextId, 8);
+FIELD(CudaEvent2, streamId, 12);
+FIELD(CudaEvent2, eventId, 16);
+FIELD(CudaEvent2, deviceId, 24);
+FIELD(CudaEvent2, deviceTimestamp, 40);
+FIELD(CudaEvent2, cudaEventSyncId, 48);
+_Static_assert(sizeof(CUpti_CallbackData) == 72 &&
+                   offsetof(CUpti_CallbackData, correlationId) == 64,
+               "callback");
 
+#include <cupti_profiler_target.h>
+#include <cupti_pmsampling.h>
+#include <cupti_target.h>
+_Static_assert(CUPTI_ACTIVITY_KIND_MARKER == 12 && CUPTI_ACTIVITY_KIND_OVERHEAD == 17 &&
+                   CUPTI_ACTIVITY_KIND_MEMCPY2 == 22 && CUPTI_ACTIVITY_KIND_STREAM == 37 &&
+                   CUPTI_ACTIVITY_KIND_MEMORY == 45 && CUPTI_ACTIVITY_KIND_MEMORY2 == 49,
+               "activity kinds");
+SIZE(Marker2, 56);
+FIELD(Marker2, name, 40);
+SIZE(Overhead3, 56);
+FIELD(Overhead3, start, 24);
+SIZE(Stream, 24);
+FIELD(Stream, correlationId, 20);
+SIZE(Memory, 80);
+FIELD(Memory, start, 24);
+FIELD(Memory, processId, 56);
+SIZE(Memory4, 128);
+FIELD(Memory4, address, 16);
+FIELD(Memory4, streamId, 60);
+#if PROFILE == 12
+SIZE(MemcpyPtoP4, 96);
+typedef CUpti_ActivityMemcpyPtoP4 Peer;
+#else
+SIZE(MemcpyPtoP5, 112);
+typedef CUpti_ActivityMemcpyPtoP5 Peer;
+#endif
+_Static_assert(offsetof(Peer, correlationId) == 60, "peer");
+_Static_assert(sizeof(CUpti_ResourceData) == 24 && sizeof(CUpti_SynchronizeData) == 16 &&
+                   sizeof(CUpti_NvtxData) == 24 && sizeof(CUpti_GraphData) == 56 &&
+                   offsetof(CUpti_GraphData, graphExec) == 48,
+               "callbacks");
+_Static_assert(offsetof(CUpti_Device_GetChipName_Params, pChipName) == 24, "chip");
 #ifdef CHECK_RECORDS
 #include <assert.h>
 #include <stdio.h>
@@ -50,10 +145,12 @@ typedef CUpti_ActivitySynchronization2 Sync;
 #endif
 
 #define READ(r) assert(fread(&(r), sizeof(r), 1, stdin) == 1)
-#define CHECK_MEMORY(r) do { \
-  assert((r).bytes == 19 && (r).start == 100 && (r).end == 200); \
-  assert((r).deviceId == 13 && (r).contextId == 14 && (r).streamId == 15 && (r).correlationId == 12); \
-} while (0)
+#define CHECK_MEMORY(r)                                                                            \
+  do {                                                                                             \
+    assert((r).bytes == 19 && (r).start == 100 && (r).end == 200);                                 \
+    assert((r).deviceId == 13 && (r).contextId == 14 && (r).streamId == 15 &&                      \
+           (r).correlationId == 12);                                                               \
+  } while (0)
 
 // Interpret the Rust encoder output directly with the vendor declarations.
 int main(void) {
@@ -82,7 +179,8 @@ int main(void) {
   CUpti_ActivityCudaEvent2 e;
   READ(e);
   assert(e.kind == 36 && e.correlationId == 12 && e.contextId == 14 && e.streamId == 15);
-  assert(e.eventId == 30 && e.deviceId == 13 && e.deviceTimestamp == 200 && e.cudaEventSyncId == 32);
+  assert(e.eventId == 30 && e.deviceId == 13 && e.deviceTimestamp == 200 &&
+         e.cudaEventSyncId == 32);
   Sync s;
   READ(s);
   assert(s.kind == 38 && s.type == 17 && s.start == 100 && s.end == 200);
@@ -90,6 +188,31 @@ int main(void) {
 #if PROFILE == 13
   assert(s.cudaEventSyncId == 32 && s.returnValue == 33);
 #endif
+  CUpti_ActivityMarker2 marker;
+  READ(marker);
+  assert(marker.id == 12 && marker.timestamp == 100 && (uintptr_t)marker.name == 20);
+  CUpti_ActivityOverhead3 overhead;
+  READ(overhead);
+  assert(overhead.overheadKind == CUPTI_ACTIVITY_OVERHEAD_CUPTI_BUFFER_FLUSH);
+  assert(overhead.start == 100 && overhead.end == 200);
+  Peer peer;
+  READ(peer);
+  CHECK_MEMORY(peer);
+  assert(peer.srcDeviceId == 21 && peer.srcContextId == 22);
+  assert(peer.dstDeviceId == 24 && peer.dstContextId == 25);
+  CUpti_ActivityStream stream;
+  READ(stream);
+  assert(stream.contextId == 14 && stream.streamId == 15 && stream.priority == 27);
+  assert(stream.correlationId == 12 && stream.flag == 17);
+  CUpti_ActivityMemory lifetime;
+  READ(lifetime);
+  assert(lifetime.address == 29 && lifetime.bytes == 19 && lifetime.processId == 27);
+  assert(lifetime.start == 100 && lifetime.end == 200 && lifetime.contextId == 14);
+  CUpti_ActivityMemory4 memory;
+  READ(memory);
+  assert(memory.memoryOperationType == 30 && memory.memoryKind == 17);
+  assert(memory.address == 29 && memory.timestamp == 100 && memory.bytes == 19);
+  assert(memory.processId == 27 && memory.deviceId == 13 && memory.correlationId == 12);
   CUpti_ActivityExternalCorrelation x;
   READ(x);
   assert(x.kind == 39 && x.externalKind == 2 && x.externalId == 34 && x.correlationId == 12);

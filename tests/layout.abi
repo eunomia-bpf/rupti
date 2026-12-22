@@ -1,6 +1,8 @@
 rupti_batch 3980/4 count=0/4 mode=4/4 passed=8/1 direct=9/1 pad=10/2 ops=12/3968
 rupti_callbacks 48/8 now=0/8 create=8/8 destroy=16/8 record=24/8 query=32/8 elapsed=40/8
 rupti_correlation 264/8 clock=0/1 count=1/1 pad=2/6 samples=8/256
+rupti_counter_snapshot 32/8 time=0/8 words=8/20 reserved=28/4
+rupti_counter_source 48/4 profiler=0/16 subdevice=16/4 ordinal=20/4 registers=24/20 read_end=44/4
 rupti_cursor 48/8 consumed=0/8 update=8/1 wait=9/1 pad=10/6 available=16/8 return_put=24/1 reserved=25/7 put=32/8 channel=40/4 overflow=44/1 padding=45/3
 rupti_fecs_header 32/8 get=0/4 put=4/4 count=8/8 dropped=16/8 var_dropped=24/8
 rupti_fecs_record 32/8 kind=0/2 subtype=2/2 var_data=4/4 tag=8/1 vm=9/1 seq=10/2 context=12/4 pid_mig=16/8 timestamp=24/8
@@ -18,3 +20,4 @@ rupti_record 64/8 kind=0/8 time=8/8 object=16/8 stream=24/8 a=32/8 b=40/8 c=48/8
 rupti_reg 32/4 op=0/1 kind=1/1 status=2/1 quad=3/1 group=4/4 subgroup=8/4 offset=12/4 hi=16/4 value=20/4 mask_hi=24/4 mask=28/4
 rupti_rm 16/4 fd=0/4 client=4/4 parent=8/4 object=12/4
 rupti_sample 16/8 cpu=0/8 gpu=8/8
+rupti_topology 88/4 architecture=0/4 implementation=4/4 blackwell=8/4 gpcs=12/4 max_tpc=16/4 sms=20/4 counts=24/64

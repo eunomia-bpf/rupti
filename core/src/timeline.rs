@@ -185,3 +185,12 @@ pub fn stamp(epoch: u64, a: u64, b: u64) -> (u64, u64, u64) {
 pub fn accepts(anchor: u64, owner: usize, context: usize) -> bool {
     anchor == 0 || owner == context
 }
+
+pub const MAX_LANES: usize = 64;
+pub fn lane_limit(requested: usize) -> usize {
+    if requested == 0 || requested > 64 {
+        64
+    } else {
+        requested
+    }
+}

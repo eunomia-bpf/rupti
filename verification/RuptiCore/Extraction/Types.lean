@@ -46,7 +46,7 @@ structure activity.Work where
   sequence : Std.U64
 
 /-- [rupti_core::activity::Cursor]
-    Source: 'core/src/activity.rs', lines 181:0-185:1
+    Source: 'core/src/activity.rs', lines 238:0-242:1
     Visibility: public -/
 structure activity.Cursor where
   pos : Std.Usize
@@ -54,7 +54,7 @@ structure activity.Cursor where
   skip : Bool
 
 /-- [rupti_core::activity::Buffer]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 237:0-240:72
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 294:0-297:72
     Visibility: public -/
 structure activity.Buffer where
   capacity : Std.Usize
@@ -195,6 +195,16 @@ structure ring.Record where
   b : Std.U64
   c : Std.U64
   d : Std.U64
+
+/-- [rupti_core::graph::StampRing]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 312:0-313:84
+    Visibility: public -/
+structure graph.StampRing where
+  head : Std.U64
+  pending : Std.U64
+  submitted : Std.U64
+  drained : Std.U64
+  lost : Std.U64
 
 /-- [rupti_core::pc::Header]
     Source: 'core/src/pc.rs', lines 3:0-7:1

@@ -24,7 +24,17 @@ pub fn size(kind: u32, profile: u32) -> usize {
             }
         }
         4 | 5 => 40,
-        36 => 56,
+        12 | 17 | 36 => 56,
+        22 => {
+            if profile == 12 {
+                96
+            } else {
+                112
+            }
+        }
+        37 => 24,
+        45 => 80,
+        49 => 128,
         38 => {
             if profile == 12 {
                 40
@@ -99,6 +109,53 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
                 r[6] = w.id as u64;
             }
             r[11] = if w.sequence == 0 { 1 } else { w.sequence };
+        }
+        12 => {
+            r[0] = pair(w.kind, w.detail);
+            r[1] = start;
+            r[2] = pair(w.id, 2);
+            r[3] = pair(w.dynamic, w.stream);
+            r[5] = w.name as u64;
+        }
+        17 => {
+            r[0] = pair(w.kind, 65536);
+            r[1] = pair(2, w.dynamic);
+            r[2] = w.stream as u64;
+            r[3] = start;
+            r[4] = end;
+        }
+        22 => {
+            r[0] = pair(w.kind, w.detail);
+            r[1] = w.bytes;
+            r[2] = start;
+            r[3] = end;
+            r[4] = pair(w.device, w.context);
+            r[5] = pair(w.stream, w.grid[0]);
+            r[6] = pair(w.grid[1], w.block[0]);
+            r[7] = pair(w.block[1], w.id);
+        }
+        37 => {
+            r[0] = pair(w.kind, w.context);
+            r[1] = pair(w.stream, w.dynamic);
+            r[2] = pair(w.detail, w.id);
+        }
+        45 => {
+            r[0] = pair(w.kind, w.detail);
+            r[1] = w.node;
+            r[2] = w.bytes;
+            r[3] = start;
+            r[4] = stop;
+            r[7] = pair(w.dynamic, w.device);
+            r[8] = w.context as u64;
+        }
+        49 => {
+            r[0] = pair(w.kind, w.event);
+            r[1] = pair(w.detail, w.id);
+            r[2] = w.node;
+            r[3] = w.bytes;
+            r[4] = start;
+            r[6] = pair(w.dynamic, w.device);
+            r[7] = pair(w.context, w.stream);
         }
         36 => {
             r[0] = pair(w.kind, w.id);

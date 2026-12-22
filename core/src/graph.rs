@@ -250,3 +250,104 @@ pub fn splice_edge(
     let (x, y) = bridge(i, j, n, l, r)?;
     Some((x, y, l || r))
 }
+
+/// A unique kernel edge can use the source's end as the target's start.
+/// A zero end denotes a predecessor outside the instrumentation budget.
+pub fn boundary(inputs: usize, outputs: usize, end: u64) -> u64 {
+    if inputs == 1 && outputs == 1 {
+        end
+    } else {
+        0
+    }
+}
+
+/// The producing slot owns its end, including after failed cleanup.
+pub fn owned_start(start: u64, producer: u64) -> u64 {
+    if start == producer {
+        0
+    } else {
+        start
+    }
+}
+
+/// In a finite DAG every path reaches a sink. A unique sink ranks last.
+pub fn terminal(sinks: usize, last_end: u64) -> u64 {
+    if sinks == 1 {
+        last_end
+    } else {
+        0
+    }
+}
+
+pub fn capacity(requested: usize) -> usize {
+    if requested == 0 || requested > 256 {
+        256
+    } else {
+        requested
+    }
+}
+
+/// A topological step. Zero is the common root. A positive borrowed stamp
+/// orders only the shadow chain. A fresh start must also gate the kernel.
+pub fn shadow(
+    inputs: usize,
+    outputs: usize,
+    parent: u64,
+    next: u64,
+) -> Option<(u64, u64, u64, bool)> {
+    if next == 0 || next >= 64 || parent >= next {
+        return None;
+    }
+    if inputs == 0 {
+        Some((0, next, next + 1, false))
+    } else if inputs == 1 && outputs == 1 && parent != 0 {
+        Some((parent, next, next + 1, false))
+    } else if next < 63 {
+        Some((next, next + 1, next + 2, true))
+    } else {
+        None
+    }
+}
+
+wire!(#[derive(Default,Clone,Copy)]
+StampRing 40 {head:u64=0,pending:u64=8,submitted:u64=16,drained:u64=24,lost:u64=32});
+
+/// Commit only successful launches. An unready oldest row is lost on wrap.
+pub fn transition(mut q: StampRing, submit: bool) -> StampRing {
+    if submit {
+        if q.submitted == u64::MAX {
+            return q;
+        }
+        q.submitted += 1;
+        if q.pending < 64 {
+            q.pending += 1;
+            return q;
+        }
+        q.lost = q.lost.saturating_add(1);
+    } else {
+        if q.pending == 0 {
+            return q;
+        }
+        q.pending -= 1;
+        q.drained = q.drained.saturating_add(1);
+    }
+    q.head = if q.head < 63 { q.head + 1 } else { 0 };
+    q
+}
+
+pub fn host_stamp(raw: u64, offset: i64) -> u64 {
+    if offset < 0 {
+        raw.saturating_sub(offset.unsigned_abs())
+    } else {
+        raw.saturating_add(offset as u64)
+    }
+}
+
+pub fn decode_slot(raw: &[u64; 64], start: usize, end: usize, offset: i64) -> Option<(u64, u64)> {
+    if start >= end || end >= 64 {
+        return None;
+    }
+    let a = host_stamp(raw[start], offset);
+    let b = host_stamp(raw[end], offset);
+    Some((a, if b < a { a } else { b }))
+}

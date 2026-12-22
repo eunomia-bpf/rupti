@@ -89,9 +89,9 @@ pub fn global_write(bw: bool, i: u32, n: u32) -> Option<(u32, u32)> {
     }
     if bw {
         match i {
-            0..=5 => Some((0x2b1128 + i * 4, if i & 1 == 0 { 480 } else { 0x80000000 })),
-            6 => Some((0x2b0a24, 0x04000001)),
-            7 => Some((0x2b0a10, 0x80000002)),
+            0..=9 => Some((0x2b1128 + i * 4, if i & 1 == 0 { 480 } else { 0x80000000 })),
+            10 => Some((0x2b0a24, 0x04000001)),
+            11 => Some((0x2b0a10, 0x80000002)),
             _ => None,
         }
     } else if i < n * 2 {
@@ -121,4 +121,13 @@ pub fn sm_write(bw: bool, g: u32, t: u32, sm: u32, i: u32) -> Option<(u32, u32)>
 }
 pub fn valid_mode(mode: u32) -> bool {
     mode <= 1
+}
+
+/// Select only register families with a known PC packet format.
+pub fn register_family(architecture: u32) -> Option<bool> {
+    match architecture {
+        0x170 | 0x180 | 0x190 => Some(false),
+        0x1a0 | 0x1b0 => Some(true),
+        _ => None,
+    }
 }

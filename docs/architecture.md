@@ -93,20 +93,21 @@ five-argument instantiate function after capture ends. The drop-in uses
 the same graph implementation. It also handles flag and parameter variants
 and brackets the entire replay for oversize or uninstrumented executables.
 
-The planner scans at most 32 nodes and 128 edges. Kahn ordering assigns
-rank i three positions 3i, 3i+1, 3i+2. A sampled kernel occupies the middle
-position between its two event nodes. Every original edge remains. For
-each affected edge, an additional edge runs from the predecessor's end
-(or unsampled predecessor) to the successor's start (or unsampled
-successor). All edges strictly increase rank or position within a bracket.
+The planner scans at most 32 nodes and 128 edges in topological order.
+It keeps original edges. Adjacent instrumented kernels share one event
+when the first has one successor and the second has one predecessor.
+The first kernel owns that event. The second borrows it as a start
+and reuses the computed timestamp. Other edges connect the end of the
+predecessor to the start of the successor, using the original node for
+an unsampled endpoint. No dependency connects an event to itself.
 Destroying temporary nodes removes the added dependencies. Oversize graphs
 pass through. Setup failures trigger cleanup before forwarding. Instantiate
 failure also drains the pairs. Monitor cleanup errors through retained
 ownership and retry `rupti_graph_release` before discarding state.
 
 Use `rupti_graph_launch` with a unique correlation ID. Poll with
-`rupti_graph_poll` after submission. A stream event after the launch guards
-the elapsed-time queries. A new launch supersedes any unread sample and
+`rupti_graph_poll` after submission. A unique instrumented sink guards
+the elapsed-time queries. Other graphs use a separate stream event. A new launch supersedes any unread sample and
 increments `lost`. The executable reuses its event pairs. Provide a completed
 timing event in `epoch` and its measured PTIMER value in `ptimer` for
 GPU-domain starts. Otherwise the adapter records a stream reference and
