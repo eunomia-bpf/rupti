@@ -8,9 +8,9 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **412
-theorems** across 6,973 audited declarations and checks **163/163 extracted production functions**.
-Including 20 generated loop definitions and bodies gives 183/183.
+All proof obligations use Lean 4. The package has **416
+theorems** across 7,001 audited declarations and checks **167/167 extracted production functions**.
+Including 20 generated loop definitions and bodies gives 187/187.
 
 ## Production source
 
@@ -20,17 +20,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe core modules | 2,163 |
+| Verified safe core modules | 2,186 |
 | Native atomic adapter | 88 |
 | C ABI layer and build script | 1,560 |
-| CUPTI layer, wrapper inputs and build script | 3,644 |
+| CUPTI layer, wrapper inputs and build script | 3,964 |
 | Public headers | 184 |
-| Total | 7,639 |
+| Total | 7,982 |
 
-The verified core modules account for 28.32% of production SLOC. Their
-ratio to the unverified FFI, CUPTI and header sources is 2,163 to 5,388.
+The verified core modules account for 27.39% of production SLOC. Their
+ratio to the unverified FFI, CUPTI and header sources is 2,186 to 5,708.
 The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 5,476 SLOC (71.68%). The adapter is safe Rust
+`core/src/atomic.rs`, for 5,796 SLOC (72.61%). The adapter is safe Rust
 but is excluded from extraction.
 
 The counts group files by module. They include type declarations and

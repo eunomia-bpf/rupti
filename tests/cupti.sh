@@ -33,7 +33,7 @@ for major in 12 13; do
   diff -u "$dir/expected" "$dir/symbols"
   sed "s/MAJOR/$major/" tests/cupti.abi | diff -u - "$dir/symbols"
   test "$(wc -l < "$dir/symbols")" -eq 51
-  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^(cu|__cuda|nvtx).*@@libcu(pti|dart)\.so\./ {exit 1}'
+  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjectionNvtx2)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
   echo "$runtime { global: cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {

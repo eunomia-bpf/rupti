@@ -317,3 +317,34 @@ fn mixed_timeline_and_sync_gaps() {
         }
     }
 }
+
+#[test]
+fn timeline_span_and_reanchor_monotonic() {
+    let (carry, start, end) = rupti_core::timeline::span(10_000_000_000, 250_000_000_000, 1_000);
+    assert_eq!(carry, 250_000_001_000);
+    assert_eq!(start, 260_000_000_000);
+    assert_eq!(end, 260_000_001_000);
+    assert_eq!(end - start, 1_000);
+
+    // Re-anchor never moves backwards past floor even if host clock lags.
+    assert_eq!(
+        rupti_core::timeline::reanchor(end, end - 500, end - 100),
+        end
+    );
+    assert_eq!(
+        rupti_core::timeline::reanchor(end, end + 1_000, end + 3_000),
+        end + 2_000
+    );
+    assert_eq!(rupti_core::timeline::advance_floor(end, end - 1), end);
+    assert_eq!(rupti_core::timeline::advance_floor(end, end + 50), end + 50);
+    assert!(!rupti_core::timeline::stale_anchor(
+        1_000,
+        2_000_000_999,
+        2_000_000_000
+    ));
+    assert!(rupti_core::timeline::stale_anchor(
+        1_000,
+        2_000_001_000,
+        2_000_000_000
+    ));
+}

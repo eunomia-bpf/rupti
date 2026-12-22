@@ -21,9 +21,16 @@ fn main() {
     generate(&out);
     let obj = out.join("shim.o");
     let map = out.join("exports.map");
+    let glibc_old = if target.starts_with("aarch64") {
+        "GLIBC_2.17"
+    } else {
+        "GLIBC_2.2.5"
+    };
     let exports = format!(
-        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; nvtx*; local: *; }};\n\
-         libcudart.so.{major} {{ global: cuda*; __cuda*; }};\n"
+        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; nvtx*; InitializeInjectionNvtx2; local: *; }};\n\
+         libcudart.so.{major} {{ global: cuda*; __cuda*; }};\n\
+         {glibc_old} {{ global: dlsym; }};\n\
+         GLIBC_2.34 {{ global: dlsym; }};\n"
     );
     fs::write(&map, exports).unwrap();
     assert!(Command::new(cc)

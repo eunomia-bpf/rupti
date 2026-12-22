@@ -6,7 +6,7 @@
 
 - **5.1×–23.7× lower CUDA Graph overhead than NVIDIA CUPTI**: device-resident PTX `%globaltimer` shadow stamps capture every node of an 8-kernel PyTorch graph at **+4.2%** overhead vs **+21.6%** for NVIDIA CUPTI on RTX 5090 (**+26.1%** vs **+53.6%** on GB300); whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **Direct OpenRM hardware telemetry across Blackwell SKUs**: zero-argument PMM hardware counters (`sm`, `tensor`, `l2`, `dram`, `elapsed`) verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages, unprivileged)**, and **GB10 (`sm_121`)**; live warp PC sampling verified at **37.9M** decoded samples on RTX 5090 and **23.4M** decoded samples on GB300.
-- **Formally verified in Lean 4**: **412 theorems** across **6,973 audited declarations** covering **163/163** extracted `no_std` safe-Rust production functions (**183/183** including generated loops), **0** proof holes, and only the standard Lean axioms `[propext, Classical.choice, Quot.sound]`.
+- **Formally verified in Lean 4**: **416 theorems** across **7,001 audited declarations** covering **167/167** extracted `no_std` safe-Rust production functions (**187/187** including generated loops), **0** proof holes, and only the standard Lean axioms `[propext, Classical.choice, Quot.sound]`.
 - **Minimal native footprint**: `librupti.so`, `librupti_cupti.so`, and `librupti_cupti.so.12` link only against `libc.so.6` and the platform ELF loader (`<= GLIBC_2.34`) on Linux `x86_64` and `aarch64`, with zero C++ runtime dependencies.
 
 ---
@@ -88,10 +88,10 @@ See [docs/results.md](docs/results.md) for full methodology, per-round numbers, 
 
 All core state machines in `core/src/*.rs` (`#![no_std]`, `#![forbid(unsafe_code)]`) are extracted to Lean 4 via Charon/Aeneas and verified by `verification/check.sh` on every CI run:
 
-- **Proof coverage**: **412 theorems** across **6,973 audited declarations**, directly covering **163/163** extracted production functions (**183/183** including generated loops).
+- **Proof coverage**: **416 theorems** across **7,001 audited declarations**, directly covering **167/167** extracted production functions (**187/187** including generated loops).
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and verifies that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
 - **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent SPSC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
-- **Source budget (`tests/budget.sh`)**: **7,639** production SLOC total — **2,163** verified core SLOC (28.32%) and **5,476** native TCB SLOC (FFI 1,560, CUPTI shim 3,644, headers 184, atomic adapter 88).
+- **Source budget (`tests/budget.sh`)**: **7,982** production SLOC total — **2,186** verified core SLOC (27.39%) and **5,796** native TCB SLOC (FFI 1,560, CUPTI shim 3,964, headers 184, atomic adapter 88).
 - **Negative & ABI hardening**: **371/371** C ABI & DMA negative cases + **133/133** CUPTI 12/13 negative cases (including 128-signal reentry storms and `fork()` safety), 38 pinned `librupti.so` C exports, and 51 pinned versioned `libcupti.so.{12,13}` exports validated on native `x86_64` and QEMU `aarch64`.
 
 See [docs/verification.md](docs/verification.md) for the exact theorem index and trust boundaries.
@@ -105,7 +105,7 @@ See [docs/verification.md](docs/verification.md) for the exact theorem index and
 | Verified safe core | `core/` (`rupti-core`) | `#![no_std]`, `#![forbid(unsafe_code)]` state machines extracted to Lean 4 |
 | C11 ABI & OpenRM collector | `ffi/` (`rupti`), `include/rupti.h` | `librupti.so` / `librupti.a` (38 C exports) for ring, clock, graph & OpenRM RM/PMA/PMM |
 | CUPTI 12 & 13 drop-in shims | `cupti/` | `libcupti.so.12` / `libcupti.so.13` (51 versioned exports) + HBM PTX `%globaltimer` graph stamps |
-| Formal proofs | `verification/` | Lean 4.36 + Aeneas extraction & 412 theorems (`./verification/check.sh`) |
+| Formal proofs | `verification/` | Lean 4.36 + Aeneas extraction & 416 theorems (`./verification/check.sh`) |
 | Standalone probes & benchmarks | `benchmarks/` | `openrm_probe.c`, `pytorch_profiler.py`, `qwen_decode.py`, `soak_multistream.py` |
 
 ### Building & testing from source
