@@ -53,7 +53,13 @@ int main(void) {
       void (*publish)(void) = dlsym(RTLD_DEFAULT, "publish_stamp");
       assert(publish);
       publish();
+      int (*set_context)(Handle) = dlsym(RTLD_DEFAULT, "cuCtxSetCurrent");
+      int (*get_context)(Handle *) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+      Handle current;
+      assert(set_context && get_context && !set_context((Handle)12));
       assert(!cuptiActivityFlushAll(0) && bytes == 8 * 216);
+      assert(!get_context(&current) && current == (Handle)12);
+      assert(!set_context((Handle)8));
       bytes = 0;
     }
     Q start = ns();

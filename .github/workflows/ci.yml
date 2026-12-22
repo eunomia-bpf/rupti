@@ -42,6 +42,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           tests/budget.sh
+          tests/package.sh
           python3 tests/check_abi_provenance.py
           python3 tests/check_cupti_layout.py
           cargo clippy --manifest-path fuzz/Cargo.toml --locked --no-default-features --features smoke --bin smoke -- -D warnings

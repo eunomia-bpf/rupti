@@ -11,6 +11,7 @@ mod rm {
 
     pub const IOCTL: usize = 16;
     thread_local! {
+        pub static OPS: RefCell<Vec<rupti_core::pma::RegOp>> = const { RefCell::new(Vec::new()) };
         pub static PHASES: RefCell<Vec<(u32,u32,u32,u8)>> = const { RefCell::new(Vec::new()) };
         pub static SCRIPT: RefCell<VecDeque<(u32, u32)>> = const { RefCell::new(VecDeque::new()) };
     }
@@ -52,6 +53,7 @@ mod rm {
         }
         if cmd == 0xb0cc010a {
             let b = &mut *(frame.params as *mut rupti_core::rm_proto::Batch);
+            OPS.with_borrow_mut(|v| v.extend_from_slice(&b.ops[..b.count as usize]));
             PHASES.with_borrow_mut(|v| v.push((b.mode, b.count, b.ops[0].offset, b.ops[0].kind)));
             if status == 4 {
                 b.ops[1].status = 4;
@@ -97,9 +99,78 @@ mod profiler {
             (0, 2, 10, 6)
         );
         assert_eq!(out.counts[..2], [2, 3]);
+        assert_eq!(out.masks[..2], [0b101, 0b111]);
         crate::rm::SCRIPT.with_borrow_mut(|s| s.extend([(0x20801701, 7)]));
         assert_eq!(unsafe { rupti_rm_topology(&rm, &mut out) }, 7);
         assert_eq!(out.sms, 10);
+    }
+
+    #[test]
+    fn physical_topology_and_auto_counters() {
+        let rm = Rm {
+            fd: 3,
+            client: 1,
+            parent: 2,
+            object: 3,
+        };
+        let profile = ChipProfile {
+            first: 0,
+            read_end: 0x2000000,
+            write_end: 0x2000000,
+        };
+        for (architecture, implementation, phases, physical_sm, sm1) in [
+            (0x1a0, 0, 19, 0x181400, 0x182800),
+            (0x1b0, 0xb, 19, 0x180e00, 0x181a00),
+            (0x1b0, 2, 17, 0x201c00, 0x201e00),
+        ] {
+            let mut top = Topology {
+                architecture,
+                implementation,
+                blackwell: 1,
+                gpcs: 1,
+                max_tpc: 6,
+                sms: 4,
+                ..Topology::default()
+            };
+            top.counts[0] = 2;
+            top.masks[0] = 0b100001;
+            crate::rm::SCRIPT.with_borrow_mut(|s| {
+                s.clear();
+                s.extend((0..phases).map(|_| (0xb0cc010a, 0)));
+            });
+            crate::rm::OPS.take();
+            assert_eq!(unsafe { rupti_pc_program_topology(&rm, &profile, &top) }, 0);
+            crate::rm::SCRIPT.with_borrow(|s| assert!(s.is_empty()));
+            let ops = crate::rm::OPS.take();
+            assert!(ops
+                .iter()
+                .any(|r| r.offset == physical_sm + 0x128 && r.value == 2));
+            assert!(ops.iter().any(|r| r.offset == sm1 + 0x128 && r.value == 3));
+            assert_eq!((ops[0].offset, ops[0].value, ops[0].kind), (0x4243dc, 0, 1));
+            let last = ops.last().unwrap();
+            let en = if architecture == 0x1b0 && implementation == 0xb {
+                0x0b
+            } else {
+                1
+            };
+            assert_eq!((last.offset, last.value, last.kind), (0x4243dc, en, 1));
+            crate::rm::SCRIPT.with_borrow_mut(|s| s.push_back((0xb0cc010a, 0)));
+            let mut out = [0; 9];
+            assert_eq!(
+                unsafe { rupti_pm_program(&rm, &profile, &top, &mut out) },
+                0
+            );
+            let expected =
+                pma::pmm_counter_profile(pma::variant(architecture, implementation).unwrap());
+            assert_eq!(Some(out), expected);
+            assert_eq!(crate::rm::OPS.take().len(), 36);
+            top.masks[0] = 1;
+            assert_eq!(
+                unsafe { rupti_pc_program_topology(&rm, &profile, &top) },
+                -22
+            );
+            crate::rm::SCRIPT.with_borrow(|s| assert!(s.is_empty()));
+        }
     }
 
     fn run(ctx: u8, script: &[(u32, u32)], expected: i32) {

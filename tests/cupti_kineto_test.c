@@ -217,14 +217,14 @@ static void timeline(Handle driver) {
   for (U i = 0; i < 395; i++)
     OK(LAUNCH());
   stats(now);
-  // Anchor, first start and one end per kernel.
-  assert(now[0] == base[0] && now[1] == base[1] + 397);
+  // Anchor, first start and one end per kernel; 394 readiness checks gate chaining.
+  assert(now[0] == base[0] + 394 && now[1] == base[1] + 397);
   assert(now[2] == base[2] + 1 && now[3] == base[3]);
   assert(now[4] == base[4] + 1);
   for (U i = 395; i < capacity - 1; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] + 3);
+  assert(now[0] == base[0] + (capacity - 2) + 3);
   OK(LAUNCH()); // Full and still busy.
   size_t drops;
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
@@ -247,6 +247,8 @@ static void timeline(Handle driver) {
   OK(LAUNCH());
   stats(now);
   assert(now[1] == base[1] + 8 && now[4] == base[4]);
+  // When the predecessor has already completed (ready(1)), chaining must break so idle gaps
+  // are never attributed to the next kernel.
   OK(cuptiActivityDisable(10));
   OK(LAUNCH());
   OK(cuptiActivityEnable(10));
@@ -255,24 +257,29 @@ static void timeline(Handle driver) {
   assert(now[1] == base[1] + 10);
   OK(cuptiActivityFlushAll(1));
   assert(samples == capacity + 6);
+  // Busy back-to-back stream chains across the entire batch.
+  ready(0);
   stats(base);
   for (U i = 0; i < batch; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] && now[5] == base[5]);
+  assert(now[0] == base[0] + batch - 1 && now[5] == base[5]);
+  ready(1);
   OK(cuptiActivityFlushAll(1));
   stats(now);
   assert(samples == capacity + 6 + batch && now[4] == base[4]);
-  assert(now[0] - base[0] == batch && now[5] - base[5] == batch + 1);
+  assert(now[0] - base[0] == 2 * batch - 1 && now[5] - base[5] == batch + 1);
 
+  ready(0);
   stats(base);
   for (U i = 0; i < pressure; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] && now[5] == base[5]);
+  assert(now[0] == base[0] + pressure - 1 && now[5] == base[5]);
+  ready(1);
   OK(LAUNCH());
   stats(now);
-  assert(now[0] - base[0] == 64 && now[5] - base[5] == 65);
+  assert(now[0] - base[0] == pressure + 64 && now[5] - base[5] == 65);
   OK(cuptiActivityFlushAll(1));
   assert(samples == capacity + 6 + batch + pressure + 1);
   OK(context((Handle)8));

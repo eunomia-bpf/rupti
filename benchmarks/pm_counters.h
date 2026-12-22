@@ -12,7 +12,8 @@ static int pmm_command(const rupti_rm *rm, const char *name, const uint32_t *pai
 }
 
 static int sample_counters(void *lib, const rupti_rm *rm, const uint32_t *profile) {
-    bool started = false;
+    bool started = false, enabled = false;
+    void *h = NULL, *obj = NULL;
     int rc = 0;
 #define PM(Type, var, ...)                                                                         \
     Type var = {sizeof(Type), NULL, __VA_ARGS__};                                                  \
@@ -26,20 +27,25 @@ static int sample_counters(void *lib, const rupti_rm *rm, const uint32_t *profil
     PM(ProfilerHostInitialize, host, 1, "OpenRM", NULL, NULL);
     const char *names[] = {"sm__cycles_active.sum", "sm__pipe_tensor_cycles_active.sum",
                            "lts__t_sectors.sum", "dram__bytes.sum", "sm__cycles_elapsed.sum"};
-    void *h = host.pHostObject;
+    h = host.pHostObject;
     PM(ProfilerHostConfigAddMetrics, metrics, h, names, 5);
     PM(ProfilerHostGetConfigImageSize, size, h, 0);
     uint8_t config[32], data[512];
-    if (size.configImageSize > sizeof config)
-        return -EOVERFLOW;
+    if (size.configImageSize > sizeof config) {
+        rc = -EOVERFLOW;
+        goto done;
+    }
     PM(ProfilerHostGetConfigImage, image, h, size.configImageSize, config);
     PM(PmSamplingEnable, enable, 0, NULL);
-    void *obj = enable.pPmSamplingObject;
+    obj = enable.pPmSamplingObject;
+    enabled = true;
     PM(PmSamplingSetConfig, setup, obj, image.configImageSize, config, 4096, 1, 1, 0);
     PM(PmSamplingGetCounterDataSize, required, obj, names, 5, 1, 0);
     size_t n = required.counterDataSize;
-    if (n > sizeof data)
-        return -EOVERFLOW;
+    if (n > sizeof data) {
+        rc = -EOVERFLOW;
+        goto done;
+    }
     PM(PmSamplingCounterDataImageInitialize, buffer, obj, n, data);
     rc = pmm_command(rm, "STARTEXPERIMENT", profile);
     if (rc)
@@ -66,16 +72,31 @@ static int sample_counters(void *lib, const rupti_rm *rm, const uint32_t *profil
     printf("[PM] ns=%" PRIu64 " sm=%.0f tensor=%.0f l2=%.0f dram=%.0f elapsed=%.0f\n",
            sample.endTimestamp - sample.startTimestamp, values[0], values[1], values[2],
            values[3], values[4]);
-    PM(PmSamplingDisable, disable, obj);
-    PM(ProfilerHostDeinitialize, release, h);
+    if (values[0] == 0 && values[1] == 0 && values[2] == 0 && values[3] == 0 && values[4] == 0)
+        rc = -ENODATA;
 #undef PM
 done:
-    if (started)
-        pmm_command(rm, "RELEASE", profile + 2);
+    if (started) {
+        int status = pmm_command(rm, "RELEASE", profile + 2);
+        if (!rc) rc = status;
+    }
+    if (enabled) {
+        PmSamplingDisable disable = {sizeof disable, NULL, obj};
+        int (*stop)(PmSamplingDisable *) = dlsym(lib, "cuptiPmSamplingDisable");
+        int status = stop ? stop(&disable) : -ENOSYS;
+        if (!rc) rc = status;
+    }
+    if (h) {
+        ProfilerHostDeinitialize release = {sizeof release, NULL, h};
+        int (*stop)(ProfilerHostDeinitialize *) = dlsym(lib, "cuptiProfilerHostDeinitialize");
+        int status = stop ? stop(&release) : -ENOSYS;
+        if (!rc) rc = status;
+    }
     return rc;
 }
 
-static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile) {
+static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile,
+                        const rupti_topology *top) {
     // Use the same shared collector instance that the CUPTI shim resolves.
     void *lib = dlopen("librupti_cupti.so", RTLD_NOW | RTLD_GLOBAL);
     void *host = dlopen("librupti.so", RTLD_NOW | RTLD_GLOBAL);
@@ -97,6 +118,16 @@ static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile
         }
     } else {
         fprintf(stderr, "[PM] missing librupti.so or librupti_cupti.so in loader path\n");
+    }
+    const uint32_t gb202[] = {0x200800, 0x200a00, 0x180400, 0x200000};
+    const uint32_t gb100[] = {0x180a00, 0x181e00, 0x201800, 0x24c000};
+    const uint32_t gb20b[] = {0x180400, 0x181000, 0x200200, 0x240000};
+    const uint32_t *domains = top->architecture == 0x1a0 ? gb100 :
+        top->architecture == 0x1b0 ? (top->implementation == 0xb ? gb20b : gb202) : NULL;
+    for (unsigned i = 0; domains && i < 4; ++i) {
+        uint32_t pair[] = {domains[i] + 0x9c, 0};
+        int status = pmm_command(rm, "STOP PMM", pair);
+        if (!rc) rc = status;
     }
     if (host)
         dlclose(host);

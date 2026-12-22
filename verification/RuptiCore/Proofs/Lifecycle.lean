@@ -8,12 +8,20 @@ theorem prepare (q : timeline.Fifo) (u : U64) (w : activity.Work) (last : core.o
       r.2.head = q.head ∧ r.2.tail = q.tail ∧ r.2.len = q.len ∧ r.2.chain = false ∧
       (r.1 = .None ↔ q.len.val ≥ 16383) ∧
       (r.1 = .Some true → q.chain ∧ q.stream = u ∧ q.len.val ≠ 0 ∧
-        w.graph.val = 0 ∧ (w.kind.val = 3 ∨ w.kind.val = 10) ∧
-        ∃ prev, last = .Some prev ∧ prev.stream = w.stream ∧ prev.graph.val = 0 ∧
-          prev.kind = w.kind ∧ UScalar.wrapping_add prev.id 1#u32 = w.id) ⦄ := by
-  unfold timeline.Fifo.prepare CoreModels.core.num.U32.wrapping_add rust_primitives.arithmetic.wrapping_add_u32
-  cases last <;> split_ifs <;> simp_all [global_simps] <;> split_ifs <;> simp_all [global_simps]
-  all_goals intro; assumption
+        (w.kind.val = 1 ∨ w.kind.val = 2 ∨ w.kind.val = 3 ∨ w.kind.val = 10) ∧
+        ∃ prev, last = .Some prev ∧ prev.stream = w.stream ∧
+          (prev.kind.val = 1 ∨ prev.kind.val = 2 ∨ prev.kind.val = 3 ∨ prev.kind.val = 10)) ⦄ := by
+  rcases q with ⟨head,tail,len,queue,chain⟩
+  cases chain <;> cases last <;> simp only [timeline.Fifo.prepare]
+  all_goals repeat' (first
+    | (solve | simp_all [global_simps,
+        show (1#32#uscalar : U32).val = 1 by rfl,
+        show (2#32#uscalar : U32).val = 2 by rfl,
+        show (3#32#uscalar : U32).val = 3 by rfl,
+        show (10#32#uscalar : U32).val = 10 by rfl,
+        show (16383#usize).val = 16383 by rfl])
+    | split)
+  all_goals grind
 
 theorem owner (s : graph.Replay) (pid : U64) (h : s.owner.val = 0) (p : pid.val ≠ 0) (idle : s.pending.val = 0) (free : s.exec.val = 0) :
     s.claim pid ⦃ r => r.1 ∧ r.2.owner = pid ⦄ := by

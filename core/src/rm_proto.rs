@@ -281,3 +281,15 @@ const _: () = {
             && offset_of!(Correlation, samples) == 8
     );
 };
+
+wire!(#[derive(Default)]
+Topology 216 {
+    architecture: u32 = 0,
+    implementation: u32 = 4,
+    blackwell: u32 = 8,
+    gpcs: u32 = 12,
+    max_tpc: u32 = 16,
+    sms: u32 = 20,
+    counts: [u16; 32] = 24,
+    masks: [u32; 32] = 88
+});
