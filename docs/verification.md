@@ -4,21 +4,23 @@ The proofs import [generated Rust definitions](../verification/RuptiCore/Extract
 The Rust functions execute in the Aeneas result and effect semantics. A total
 postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
-by `cfg(charon)`. Both builds use the same queue transition functions.
+by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
+epoch and graph planning functions. The native adapter still issues the
+atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **300
-theorems** across 5,093 audited declarations and checks **123/123 extracted production functions**. Including
-20 generated loop definitions and bodies gives 143/143.
+All proof obligations use Lean 4. The package has **380
+theorems** across 6,216 audited declarations and checks **144/144 extracted production functions**.
+Including 20 generated loop definitions and bodies gives 164/164.
 
 | Production source | Lines |
 | --- | ---: |
-| Safe Rust core | 1,669 |
-| C ABI and build script | 442 |
-| CUPTI and build script | 807 |
+| Safe Rust core | 1,703 |
+| C ABI and build script | 429 |
+| CUPTI and build script | 785 |
 | Public header | 81 |
-| Total | 2,999 |
+| Total | 2,998 |
 
-The safe Rust share is 55.65%. It includes the atomic storage adapter.
+The safe Rust share is 56.80%. It includes the atomic storage adapter.
 The [budget check](../tests/budget.sh) counts all core Rust files.
 
 [Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
@@ -124,11 +126,41 @@ definitions.
 | [Protocols](../verification/RuptiCore/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
 | [PC](../verification/RuptiCore/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
 
-The drop theorem assumes a coherent snapshot. Graph proofs assume the
-driver implements the requested dependencies. Replay conservation counts
-a discarded pending sample as lost when the loss counter has room.
-The FIFO transition proofs compose across arbitrary valid traces.
-A pressure poll visits at most 64 entries. Explicit flushes scan the lane.
+The graph adapter snapshots the node kinds, builds incoming masks with
+`connect`, and drives `splice_step` once per rank. `Refinement.constructs`
+folds this extracted step from zero over the enumeration. Each success
+identifies the return of `advance` and the call to `plan` with the selected
+kind. A refusal terminates the prefix. Each accepted rank contributes
+three unique positions in start, original, end order. `spliceEdge` checks
+the two handle lookups and the forward dependency between outer endpoints.
+The registry holds at most 32 pairs, one completion and an optional
+private reference, for a maximum of 66 owned events.
+
+`lifecycle` follows claim, instantiate, launch, busy and successful polls,
+destroy and release. `teardownSafe` covers arbitrary pending state and
+both driver and cleanup outcomes. Successful driver destruction retires
+the pending observation as a loss before clearing the executable. A
+failed driver call retains ownership. Reclamation requires the same
+process, no executable and no pending observation. A failed event cleanup
+retains the owner for retry. Counters saturate. This concerns host ownership.
+The CUDA driver must support deferred destruction of in-flight resources,
+honor dependencies and return distinct live handles. Enumeration, rollback
+calls, handle validity and physical completion remain driver obligations.
+
+[TimelineProof](../verification/RuptiCore/Proofs/TimelineProof.lean) checks
+lane context eligibility, vacant-slot insertion, distinct nonzero event
+pairs, successful commit and cancellation. A lane reserves one of 16,384
+slots so the oldest pending interval can borrow its predecessor's end.
+Only the head retires. A flush can complete later slots and leave holes.
+`balance` partitions the work for any list of observations into completions
+(including explicit losses) and the remaining work. A second release
+returns zero handles. The timestamp theorem clamps a rounded end to the
+start and saturates both epoch additions. Chained intervals carry that end
+forward. Independent streams need not finish in timestamp order. The
+adapter must acquire a unique lane, pair tickets, perform the specified
+queries and release each returned handle. Pressure polling visits at most
+64 entries. Explicit flushes scan the lane.
+
 The proofs of append and iteration concern offsets within a declared region.
 The additional contracts below describe interleavings and external memory.
 Hardware execution and actual address validity remain platform obligations.
@@ -171,14 +203,36 @@ reads at the mapped operations. These are protocol-level axioms expressed
 as theorem premises. The full instruction set, compiler lowering and
 device cache maintenance are outside the proof.
 
-* A successful cursor CAS reads its immediate predecessor. Induction on
-  the nonwrapping ticket gives uniqueness. Slot sequence observations
+* `Issued` records an actual successful `ring.claim` return. The proof
+  derives the cursor increment, stamp and wrap guard from that call.
+  `Tagged` connects the extracted order numbers to native event labels.
+  The excluded `core/src/atomic.rs` adapter must issue the CAS, word
+  transfers and sequence operations at the indicated addresses. It maps
+  0, 1 and 2 to relaxed, acquire and release. Rust and C compiler lowering
+  and the CPU implementation of each ordering remain trusted. A successful cursor CAS reads its immediate predecessor. Induction on
+  the nonwrapping ticket gives uniqueness. Per-location coherence and
+  program order put each writer's reservations in increasing ticket order. Slot sequence observations
   select publication or the preceding free by value and slot congruence.
   Induction backwards across arbitrary laps orders conflicting accesses.
   Coherence excludes older writes and future laps as sources of any of the
   eight words. The projection assumes the actual adapter uses the specified
   locations, sequence sources and program order with exclusive cold reset.
-* FECS reads one retained record. PMA reads a prefix split at the end of
+* `DeviceOrder` is the hardware contract. It requires publication after
+  data writes, coherent snapshot and payload sources, and credit before
+  overwrite. `profiler_poll_step` consumes FECS volatile cursor values
+  or the supplied report cursor. An invalid or empty observation stops
+  after the snapshot. A live observation authorizes the Acquire fence,
+  the payload at get and the proposed next cursor. `hostDMA` builds a
+  `DMA` witness including program order from header to fence to load to
+  acknowledgement. `Lowering` requires that the native reader maps each
+  trace position to the specified event, in increasing instruction order
+  on the same thread. FECS publication still requires a successful ioctl.
+  Report consumption commits only on a matching payload. PMA uses
+  `span` before the host fence and relies on the caller for later reads.
+  Volatile reads alone do not guarantee coherence. OpenRM ABI, mapping
+  lifetime, DMA visibility and the compiler's fence mapping are trusted.
+  The FECS theorem links the extracted next index and both drop counters
+  to a retained record. PMA reads a prefix split at the end of
   the allocation. A producer publishes a coherent cursor after writing
   that prefix. The host fence follows the cursor observation. Reuse needs
   a credit from the current or a later acknowledgement by the sole reader.
@@ -186,18 +240,30 @@ device cache maintenance are outside the proof.
   the published limit and its read precedes every later overwrite. A CPU
   fence alone cannot enforce the device contract.
 * [Lifecycle ordering](../verification/RuptiCore/Verification/Concurrency.lean)
-  follows arbitrary histories of the users word, including rejected increments
-  awaiting rollback. The count must fit below the two flag bits. Active calls
-  exclude a successful zero-to-finalizing CAS. Release sequences order work
+  derives the count bound and the encoded word from the initial zero and
+  successful modifications. The native wrapper retries failed comparisons.
+  Denied calls leave the word unchanged. The extracted gate rejects the
+  reserved count and both flags. Active calls exclude a successful drain.
+  `shimHistory` derives the abstract update for every successful
+  acquire-release CAS, release subtraction, acquire-release reopen AND
+  and acquire-release shutdown OR. The latter three use extracted operands.
+  Finishing removes one active entry. Reopening preserves the exit bit.
+  Shutdown prevents new admissions. `noCallback` denies dispatch when
+  the Acquire check observes exit or the epoch is terminal. A callback
+  already past its check can finish. Shutdown does not wait for it.
+  Pairing admitted calls with normal returns and the correct thread is
+  a caller and adapter obligation. `forkHandler` preserves the parent
+  epoch and permanently disables admission on registration failure or
+  in the child. Finalization saturates the epoch. Release sequences order work
   before reclamation. A guarded trace tolerates arbitrary signal insertions.
   The child handler must have run before new collection calls. The contract
-  excludes raw clone, fork inside a borrowed callback that resumes in the
-  child, and effects of application-issued CUDA calls through cached targets.
+  excludes raw clone, fork inside a callback or borrowed frame that resumes
+  in the child, and effects of application-issued CUDA calls through cached targets.
 
 ### Queue ordering and progress
 
-[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) contains 23
-theorems. A successful head CAS assigns a ticket. Eight word stores precede
+[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) checks the extracted
+reservation and gate decisions. A successful head CAS assigns a ticket. Eight word stores precede
 release publication. The consumer acquires the ready sequence, reserves the
 tail with a release CAS, reads eight words and releases the recycled sequence.
 The last release controls reuse. The tail alone cannot grant write access.
@@ -212,7 +278,8 @@ The last release controls reuse. The tail alone cannot grant write access.
   release/acquire edges. It rules out sentinel, recycled, initial, older and
   later sources for a ready ticket. Each of the eight reads sees that
   ticket's write. The ARMv8 fragment assumes coherent atomic observations
-  and a successful recycle/acquire handoff for each intervening lap.
+  and the native event mapping. The proof derives the intervening handoffs
+  from sequence values and reads-from sources.
   The compiler mapping and the complete architecture memory rules are trusted.
 * A suspended peer cannot force a reservation to wait. The owned suffix
   decreases to publication or recycle without peer steps. A producer
@@ -266,8 +333,9 @@ The shim cannot enforce these requirements in a foreign function.
 
 ### Seven checks
 
-`Redlines.seven` combines the following guarantees. Native facts are
-premises checked by source review, compilation and tests.
+`Redlines.seven` combines the following guarantees. The theorem uses
+the checked declarations described below. The binary reader and build
+tools remain outside the proof.
 
 | Rule | Guarantee and boundary |
 | --- | --- |
@@ -287,13 +355,20 @@ global signal safety of host code or progress of external callbacks.
 
 ### ABI evidence for `Redlines.Accepted`
 
-The native premise is checked outside Lean. The export lists in
-`tests/run.sh` and `tests/cupti.sh` supply the 33 C and 21 CUPTI symbols.
-CI checks static TLS, frame limits and forbidden calls. The ELF check in
-`tests/check_abi_provenance.py` additionally requires exactly one dependency
-(`libc.so.6`), GLIBC through 2.34 and no exported errno accessor. An import
-of the libc accessor is required for errno preservation. These checks apply only
-to the binaries inspected during that run.
+For each ELF file, `tests/run.sh` and `tests/cupti.sh` invoke
+`tests/check_abi_provenance.py`. It reconstructs the declarations used by
+`Redlines.checkedArtifacts`, compares them with the Lean source and writes
+a sibling `.checked.json` receipt with the SHA-256 digest, export names
+and GLIBC versions. The host and two toolkit builds are checked separately.
+The shell scripts also compare exact export lists against the ABI files.
+The checks cover libc-only dependencies, GLIBC through 2.34, forbidden
+imports, absence of the panic target, the Rust no_std declaration and
+local static TLS for the shim. The 1,536-byte frame limit is a compiler
+diagnostic enforced as an error. Total stack depth remains unbounded by that check. Source checks
+verify the four users-word operations and their orders, fork registration
+and the relative order of the cursor, fence, data and credit operations.
+Lean does not parse binaries or prove that the toolchain preserved these
+operations. The evidence applies only to the builds named by the receipts.
 
 `tests/headers.json` pins each input by revision and SHA-256. OpenRM supplies
 the control and allocation declarations and the C56F channel fields. QMD

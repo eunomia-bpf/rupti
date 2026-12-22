@@ -171,20 +171,39 @@ theorem silent (xs : List Operation) : ∀ e ∈ xs.flatMap effects, Silent e :=
   obtain ⟨op,_,h⟩ := List.mem_flatMap.mp he
   cases op <;> simp [effects] at h <;> unfold Silent <;> grind
 
-structure Native where
-  initialExec : Bool
-  noStd : Bool
+structure Binary where
+  exports : Nat
+  libcOnly : Bool
+  glibcThrough234 : Bool
   noPanic : Bool
-  frameBytes : Nat
-  cExports : Nat
-  cuptiExports : Nat
+  noStd : Bool
+  forbiddenImports : Nat
 
-def Accepted (b : Native) := b.initialExec ∧ b.noStd ∧ b.noPanic ∧ b.frameBytes ≤ 1536 ∧
-  b.cExports = 33 ∧ b.cuptiExports = 21
+-- tests/check_abi_provenance.py reconstructs these declarations for each ELF.
+def hostFacts : Binary := ⟨33, true, true, true, true, 0⟩
+def cuptiFacts : Binary := ⟨21, true, true, true, true, 0⟩
+def shimFacts : Bool × Nat := (true, 1536)
+
+def Binary.checked (b : Binary) (n : Nat) : Prop :=
+  b.exports = n ∧ b.libcOnly ∧ b.glibcThrough234 ∧ b.noPanic ∧ b.noStd ∧ b.forbiddenImports = 0
+
+def Accepted : Prop :=
+  hostFacts.checked 33 ∧ cuptiFacts.checked 21 ∧ shimFacts.1 ∧ shimFacts.2 ≤ 1536
+
+theorem checkedArtifacts : Accepted := by
+  simp [Accepted,Binary.checked,hostFacts,cuptiFacts,shimFacts]
+
+open Aeneas Aeneas.Std RustM WP rupti_core in
+theorem drain (users epoch : U32) (busy : users.val ≠ 0) :
+    ring.gate users true epoch ⦃ next => next = users ⦄ := by
+  apply spec_mono (Concurrency.admission users epoch true)
+  intro r spec
+  by_contra changed
+  exact busy ((spec.1.mp changed).2.2 rfl)
 
 open Concurrency
 
-theorem seven (b : Native) (built : Accepted b) (g : Gate) (pid : Nat) (child : pid ≠ g.owner)
+theorem seven (g : Gate) (pid : Nat) (child : pid ≠ g.owner)
     (s : Frame) (h : s.depth ≤ 64) (op : Operation) (xs : List Operation)
     (fd : FD) (old v : Nat) (bad : fd.number < 3 ∨ fd.live = false) (cs : List Control)
     (cfg : Config) (bound : cfg.drops < 2^64) (change : Change) :
@@ -194,10 +213,9 @@ theorem seven (b : Native) (built : Accepted b) (g : Gate) (pid : Nat) (child : 
     (cs.foldl control g).mapped = g.mapped ∧
     ((∀ e ∈ xs.flatMap effects, Silent e) ∧ (update cfg change).drops < 2^64 ∧
       MemorySafety.ringBytes = 73752) ∧
-    (b.initialExec ∧ b.noStd ∧ b.noPanic ∧ b.frameBytes ≤ 1536 ∧ b.cExports+b.cuptiExports = 54) := by
-  obtain ⟨tls,std,panic,frame,c,cu⟩ := built
+    Accepted := by
   exact ⟨by simp [control,child], ⟨interrupt s op,(stack_trace s xs h).1⟩,
     (stack_trace s xs h).2, fd_failure fd old v bad,no_unmap g cs,
-    ⟨silent xs,(counter bound change).1,rfl⟩,tls,std,panic,frame,by omega⟩
+    ⟨silent xs,(counter bound change).1,rfl⟩,checkedArtifacts⟩
 
 end Redlines
