@@ -15,15 +15,16 @@ correlation and OpenRM interfaces for collectors.
 ## Verification
 
 All formal proofs use Lean 4. The [verification suite](docs/verification.md)
-contains 300 theorems. It checks arbitrary finite traces, concurrent queue
+contains 380 theorems. It checks arbitrary finite traces, concurrent queue
 tickets and publication, memory regions, loader recursion and the seven
-preload safety contracts. The root audits 5,093 declarations and reaches
-123/123 extracted production functions, or 143/143 including generated loops.
+preload safety contracts. The root audits 6,216 declarations and reaches
+144/144 extracted production functions, or 164/164 including generated loops.
 
-The 3,000 production lines comprise 1,669 lines of `no_std` Rust with
-`#![forbid(unsafe_code)]` (55.63%), 442 in the C ABI layer, 808 in the
-CUPTI layer and 81 in the public header. The atomic adapter, pointer and
-callback operations and loader are specified separately in Lean. Their
+The [source breakdown](docs/verification.md#production-source) counts
+1,816 non-blank, non-comment lines in the verified core modules and 3,131
+in the native trusted computing base. The entire `no_std` core forbids
+unsafe code. The atomic adapter, pointer and callback operations and loader
+are specified separately in Lean. Their
 correspondence to native code, mapping validity, external call behavior
 and hardware ordering remain trusted. See the
 [assumptions and native checks](docs/verification.md#preload-safety).

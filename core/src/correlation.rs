@@ -22,7 +22,13 @@ pub fn valid(kind: usize) -> bool {
 }
 impl Stack {
     pub const fn empty() -> Self {
-        Self { ids: [0; 65], links: [0; 65], heads: [0; 6], free: 0, used: 0 }
+        Self {
+            ids: [0; 65],
+            links: [0; 65],
+            heads: [0; 6],
+            free: 0,
+            used: 0,
+        }
     }
     pub fn reset(&mut self) {
         self.heads[1] = 0;

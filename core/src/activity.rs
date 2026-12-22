@@ -147,10 +147,21 @@ pub fn capture(depth: u32, status: i32, begin: bool) -> u32 {
     }
     depth
 }
-pub fn select(w: &mut Work, mut mask: u64, id: u32, runtime: bool, stream: u32, timestamps: bool) -> bool {
+pub fn select(
+    w: &mut Work,
+    mut mask: u64,
+    id: u32,
+    runtime: bool,
+    stream: u32,
+    timestamps: bool,
+) -> bool {
     w.runtime = runtime as u32;
     w.id = id;
-    w.stream = if w.kind == 38 && (w.detail == 1 || w.detail == 4) { u32::MAX } else { stream };
+    w.stream = if w.kind == 38 && (w.detail == 1 || w.detail == 4) {
+        u32::MAX
+    } else {
+        stream
+    };
     if w.kind == 10 && mask & (1 << 10) == 0 {
         w.kind = 3;
     }

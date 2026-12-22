@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 #[path = "../src/common.rs"]
-#[rustfmt::skip]
 mod common;
 use common::{__errno_location, SavedErrno};
 use rupti_core::ring::Record;
@@ -46,7 +45,12 @@ mod profiler {
 
     fn run(ctx: u8, script: &[(u32, u32)], expected: i32) {
         crate::rm::SCRIPT.with_borrow_mut(|s| s.extend(script));
-        let r = Rm { fd: 3, client: 0, parent: 0, object: 0 };
+        let r = Rm {
+            fd: 3,
+            client: 0,
+            parent: 0,
+            object: 0,
+        };
         let mut stream: Stream = unsafe { core::mem::zeroed() };
         stream.size = 4096;
         stream.ctx = ctx;
@@ -71,8 +75,17 @@ mod profiler {
     }
     #[test]
     fn blackwell_phases() {
-        let rm = Rm { fd: 3, client: 1, parent: 2, object: 3 };
-        let profile = ChipProfile { first: 0, read_end: 0x2000000, write_end: 0x2000000 };
+        let rm = Rm {
+            fd: 3,
+            client: 1,
+            parent: 2,
+            object: 3,
+        };
+        let profile = ChipProfile {
+            first: 0,
+            read_end: 0x2000000,
+            write_end: 0x2000000,
+        };
         let mut b: Batch = unsafe { core::mem::zeroed() };
         let program = |b: &mut Batch| unsafe { rupti_pc_program(&rm, &profile, b, 7, 1, 1, &1, 1) };
         for mode in [0, 1] {
@@ -95,7 +108,10 @@ mod profiler {
         }
         crate::rm::SCRIPT.with_borrow_mut(|s| s.extend([(0xb0cc010e, 0), (0xb0cc010a, 4)]));
         assert_eq!(program(&mut b), -5);
-        assert_eq!((b.count, b.ops[0].status, b.ops[1].status, b.ops[2].status), (8, 0, 4, 0x20));
+        assert_eq!(
+            (b.count, b.ops[0].status, b.ops[1].status, b.ops[2].status),
+            (8, 0, 4, 0x20)
+        );
         b.mode = 2;
         assert_eq!(program(&mut b), -22);
         assert_eq!(unsafe { rupti_pm_exec(&rm, &profile, &mut b) }, -22);
@@ -103,8 +119,17 @@ mod profiler {
     #[test]
     fn invalid_batch_never_reaches_ioctl() {
         // The empty command script panics on any ioctl, including a valid prefix.
-        let rm = Rm { fd: 3, client: 1, parent: 2, object: 3 };
-        let profile = ChipProfile { first: 4, read_end: 16, write_end: 12 };
+        let rm = Rm {
+            fd: 3,
+            client: 1,
+            parent: 2,
+            object: 3,
+        };
+        let profile = ChipProfile {
+            first: 4,
+            read_end: 16,
+            write_end: 12,
+        };
         let mut batch: Batch = unsafe { core::mem::zeroed() };
         assert!(batch.write(4, 1, 1, 0));
         assert!(batch.write(profile.write_end, 1, 1, 0));

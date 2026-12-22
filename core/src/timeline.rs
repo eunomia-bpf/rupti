@@ -25,7 +25,13 @@ pub struct Fifo {
 }
 impl Fifo {
     pub const fn empty() -> Self {
-        Self { head: 0, tail: 0, len: 0, stream: 0, chain: false }
+        Self {
+            head: 0,
+            tail: 0,
+            len: 0,
+            stream: 0,
+            chain: false,
+        }
     }
     pub fn prepare(&mut self, stream: u64, work: &Work, last: &Option<Work>) -> Option<bool> {
         let link = self.chain;
@@ -67,7 +73,13 @@ impl Fifo {
             slot.clear(success);
         }
     }
-    pub fn poll_step(&mut self, i: usize, slot: &mut Slot, status: i32, release: bool) -> Option<Work> {
+    pub fn poll_step(
+        &mut self,
+        i: usize,
+        slot: &mut Slot,
+        status: i32,
+        release: bool,
+    ) -> Option<Work> {
         let w = slot.resolve(status, release);
         if slot.work.is_none() {
             self.retire(i);
@@ -106,7 +118,12 @@ pub struct Slot {
 }
 impl Slot {
     pub const fn empty() -> Self {
-        Self { start: 0, end: 0, chained: false, work: None }
+        Self {
+            start: 0,
+            end: 0,
+            chained: false,
+            work: None,
+        }
     }
     pub fn insert(&mut self, w: Work, chained: bool, prev: u64) -> bool {
         let a = start(chained, self.start, prev);
