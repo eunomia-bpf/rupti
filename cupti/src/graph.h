@@ -26,6 +26,7 @@ typedef struct {
 } Graph;
 
 static Graph graphs[256];
+static uint32_t graph_high;
 static atomic_bool graph_busy;
 THREAD_LOCAL Graph *building;
 THREAD_LOCAL int (*instantiate_flags)(void **, void *, uint64_t);
@@ -285,6 +286,9 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     if (!rc && out && *out) {
         int saved = errno;
         slot->exec = *out;
+        uint32_t high = (uint32_t)(slot - graphs) + 1;
+        if (high > graph_high)
+            graph_high = high;
         if (!slot->ts && !slot->graph.exec) {
             describe(slot, graph_handle);
         }
@@ -325,7 +329,7 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
     Graph *slot = NULL;
     bool locked = live_graphs && !atomic_exchange(&graph_busy, true);
     if (locked) {
-        for (uint32_t i = 0; i < graph_limit; i++) {
+        for (uint32_t i = 0; i < graph_high; i++) {
             if (exec && graphs[i].exec == exec) {
                 slot = &graphs[i];
                 break;
@@ -423,6 +427,8 @@ static int destroy_exec(int (*real)(void *), void *exec) {
             }
             if (!rc) {
                 slot->exec = NULL;
+                while (graph_high && !graphs[graph_high - 1].exec)
+                    --graph_high;
             }
             bool any = false;
             for (uint32_t j = 0; j < graph_limit; j++) {

@@ -32,12 +32,23 @@ theorem flush (q : timeline.Fifo) :
 
 theorem chain (q : timeline.Fifo) (u : U64) (a b : activity.Work)
     (link : q.chain = true) (space : q.len.val < 16383) (live : q.len ≠ 0#usize)
-    (kernel : a.kind = 10#u32) (same : b.kind = a.kind)
-    (plain : a.graph = 0#u32) (prev : b.graph = 0#u32) (stream : b.stream = a.stream)
-    (seq : UScalar.wrapping_add b.id 1#u32 = a.id) :
+    (timed : a.kind = 1#u32 ∨ a.kind = 2#u32 ∨ a.kind = 3#u32 ∨ a.kind = 10#u32)
+    (prior : b.kind = 1#u32 ∨ b.kind = 2#u32 ∨ b.kind = 3#u32 ∨ b.kind = 10#u32)
+    (stream : b.stream = a.stream) :
     q.prepare u a (.Some b) ⦃ r => r.1 = .Some (decide (q.stream = u)) ∧ r.2.chain = false ⦄ := by
-  unfold timeline.Fifo.prepare CoreModels.core.num.U32.wrapping_add rust_primitives.arithmetic.wrapping_add_u32
-  by_cases h : q.stream = u <;> simp [global_simps, Nat.not_le.mpr space,link,h,live,kernel,same,plain,prev,stream]; split <;> simp_all
+  unfold timeline.Fifo.prepare
+  rcases timed with h|h|h|h <;> rcases prior with j|j|j|j <;>
+    by_cases eq : q.stream = u <;>
+    simp [global_simps,Nat.not_le.mpr space,link,eq,live,h,j,stream]
+
+theorem break_chain (q : timeline.Fifo) :
+    q.break_chain ⦃ r => r = {q with chain := false} ⦄ := by
+  simp [timeline.Fifo.break_chain]
+
+theorem sync_gap (q : timeline.Fifo) (u : U64) (w : activity.Work)
+    (last : core.option.Option activity.Work) (room : q.len.val < 16383) :
+    (do let r ← q.break_chain; r.prepare u w last) ⦃ r => r.1 = .Some false ⦄ := by
+  simp [timeline.Fifo.break_chain,timeline.Fifo.prepare,global_simps,Nat.not_le.mpr room]
 
 theorem route (x o p i : U64) :
     (do let b ← graph.owned p o i x

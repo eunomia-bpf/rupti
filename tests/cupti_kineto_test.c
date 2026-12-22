@@ -252,7 +252,7 @@ static void timeline(Handle driver) {
   OK(cuptiActivityEnable(10));
   OK(LAUNCH());
   stats(now);
-  assert(now[1] == base[1] + 10);
+  assert(now[1] == base[1] + 9);
   OK(cuptiActivityFlushAll(1));
   assert(samples == capacity + 6);
   stats(base);

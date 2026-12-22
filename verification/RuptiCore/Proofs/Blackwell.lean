@@ -1,0 +1,208 @@
+import RuptiCore.Extraction
+open Aeneas Aeneas.Std RustM WP rupti_core CoreModels
+set_option maxHeartbeats 6000000
+namespace BlackwellProof
+
+-- Normalize the scalar patterns emitted by the extractor before splitting indices.
+private theorem word_0 : (0#32#uscalar : U32).val = 0 := rfl
+private theorem word_1 : (1#32#uscalar : U32).val = 1 := rfl
+private theorem word_2 : (2#32#uscalar : U32).val = 2 := rfl
+private theorem word_3 : (3#32#uscalar : U32).val = 3 := rfl
+private theorem word_4 : (4#32#uscalar : U32).val = 4 := rfl
+private theorem word_5 : (5#32#uscalar : U32).val = 5 := rfl
+private theorem word_6 : (6#32#uscalar : U32).val = 6 := rfl
+private theorem word_7 : (7#32#uscalar : U32).val = 7 := rfl
+private theorem word_8 : (8#32#uscalar : U32).val = 8 := rfl
+private theorem word_9 : (9#32#uscalar : U32).val = 9 := rfl
+private theorem word_10 : (10#32#uscalar : U32).val = 10 := rfl
+private theorem word_11 : (11#32#uscalar : U32).val = 11 := rfl
+private theorem word_12 : (12#32#uscalar : U32).val = 12 := rfl
+private theorem word_13 : (13#32#uscalar : U32).val = 13 := rfl
+private theorem word_14 : (14#32#uscalar : U32).val = 14 := rfl
+private theorem word_15 : (15#32#uscalar : U32).val = 15 := rfl
+private theorem word_16 : (16#32#uscalar : U32).val = 16 := rfl
+private theorem word_17 : (17#32#uscalar : U32).val = 17 := rfl
+private theorem word_18 : (18#32#uscalar : U32).val = 18 := rfl
+private theorem word_19 : (19#32#uscalar : U32).val = 19 := rfl
+private theorem word_20 : (20#32#uscalar : U32).val = 20 := rfl
+attribute [local simp] word_0 word_1 word_2 word_3 word_4 word_5 word_6 word_7 word_8 word_9 word_10 word_11 word_12 word_13 word_14 word_15 word_16 word_17 word_18 word_19 word_20
+
+def registers (r : core.option.Option (U32 × U32)) : Option (Nat × Nat) :=
+  match r with
+  | .None => none
+  | .Some (a,v) => some (a.val,v.val)
+
+
+def chip (a i : U32) : core.option.Option pma.Variant :=
+  if a.val = 0x170 ∨ a.val = 0x180 ∨ a.val = 0x190 then .Some .Legacy
+  else if a.val = 0x1a0 then .Some .Gb100
+  else if a.val = 0x1b0 then .Some (if i.val = 0xb then .Gb20b else .Gb202)
+  else .None
+
+theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
+  unfold pma.variant
+  split <;> simp_all [chip,global_simps,
+    show (368#32#uscalar : U32).val = 368 by rfl,
+    show (384#32#uscalar : U32).val = 384 by rfl,
+    show (400#32#uscalar : U32).val = 400 by rfl,
+    show (416#32#uscalar : U32).val = 416 by rfl,
+    show (432#32#uscalar : U32).val = 432 by rfl,
+    show (11#32#uscalar : U32).val = 11 by rfl]
+  all_goals split_ifs <;> simp_all [global_simps] <;> scalar_tac
+
+def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
+  match v with
+  | .Legacy => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
+  | .Gb202 => 0x200000 + g*0x4000 + 0x800 + (t*2+s)*0x200
+  | .Gb100 => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1e00) + t*0x200
+  | .Gb20b => 0x180000 + g*0x4000 + (if s = 0 then 0x400 else 0x1000) + t*0x200
+
+-- Physical capacities separate the two SM banks on each layout. The public
+-- planner accepts the wider selector field; this theorem states the bank
+-- isolation property for selectors within the corresponding physical bank.
+def bankCapacity : pma.Variant → Nat
+  | .Legacy => 6
+  | .Gb202 => 16
+  | .Gb100 => 10
+  | .Gb20b => 6
+
+theorem sm_disjoint (v : pma.Variant) (g h t u sm other count limit : Nat)
+    (capacity : limit ≤ bankCapacity v) (active : count ≤ limit)
+    (a : t < count) (b : u < count) (c : sm < 2) (d : other < 2)
+    (distinct : g ≠ h ∨ t ≠ u ∨ sm ≠ other) :
+    smAddress v g t sm count limit + 0x128 < smAddress v h u other count limit ∨
+      smAddress v h u other count limit + 0x128 < smAddress v g t sm count limit := by
+  cases v <;> simp only [smAddress,bankCapacity] at *
+  all_goals try split_ifs
+  all_goals omega
+
+theorem sm_base (v : pma.Variant) (g t s count limit : U32) :
+    pma.sm_base_for v g t s count limit ⦃ r => ∀ a, r = .Some a →
+      g.val < 63 ∧ t.val < 16 ∧ s.val < 2 ∧ count.val ≤ limit.val ∧ limit.val ≤ 16 ∧
+      a.val = smAddress v g.val t.val s.val count.val limit.val ∧
+      a.val % 512 = 0 ∧ a.val + 0x128 < 0x400000 ⦄ := by
+  cases v <;> unfold pma.sm_base_for pma.sm_base smAddress <;> step*
+  all_goals try (split <;> step*)
+  all_goals simp_all [global_simps]
+  all_goals omega
+
+def domainList : pma.Variant → List U32
+  | .Legacy => []
+  | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
+  | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
+  | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
+
+theorem domains (v : pma.Variant) :
+    pma.pmm_domains v ⦃ r => (r = .None ↔ v = .Legacy) ∧
+      ∀ a, r = .Some a → a.val = domainList v ⦄ := by
+  cases v <;> simp [pma.pmm_domains,domainList]
+
+theorem domains_disjoint (v : pma.Variant) :
+    (domainList v).Pairwise (fun a b => a.val + 0xec < b.val ∨ b.val + 0xec < a.val) := by
+  cases v <;> decide
+
+def profileList : pma.Variant → List U32
+  | .Legacy => []
+  | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x200a78#u32,
+      0x180478#u32,0x200078#u32,0x2008bc#u32]
+  | .Gb100 => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181e78#u32,
+      0x201878#u32,0x24c078#u32,0x180abc#u32]
+  | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
+      0x200278#u32,0x240078#u32,0x1804bc#u32]
+
+theorem profile (v : pma.Variant) :
+    pma.pmm_counter_profile v ⦃ r => (r = .None ↔ v = .Legacy) ∧
+      ∀ a, r = .Some a → a.val = profileList v ⦄ := by
+  cases v <;> simp [pma.pmm_counter_profile,pma.pmm_domains,profileList,
+    core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
+    Array.index_usize,Array.make]
+  all_goals step* <;> simp_all [Array.make,global_simps] <;> scalar_tac
+
+def pmmStep (i : Nat) : Option (Nat × Nat) :=
+  match i with
+  | 0 => some (0x9c,0)
+  | 1 => some (0xec,1)
+  | 2 => some (0x50,0x1b1a1918)
+  | 3 => some (0x40,0x1d1c)
+  | 4 => some (0x20,0x0c10003f)
+  | 5 => some (0x30,0x08000000)
+  | 6 => some (0x34,0x0a000000)
+  | 7 => some (0x6c,2)
+  | 8 => some (0x9c,5)
+  | _ => none
+
+theorem pmm_program (base i : U32) :
+    pma.pmm_program_write base i ⦃ r =>
+      registers r = if base.val % 4 = 0 ∧ base.val + 0xec < 2^32 then
+        (pmmStep i.val).map (fun (off,value) => (base.val+off,value)) else none ⦄ := by
+  unfold pma.pmm_program_write
+  rw [show core.num.U32.MAX = 0xffffffff#u32 by rfl]
+  have subtract : ((0xffffffff#u32 - 236#u32) : RustM U32) = ok 0xffffff13#u32 := by
+    rfl
+  rw [subtract]
+  simp only [Aeneas.Std.lift,bind_ok,pmmStep,Option.map]
+  repeat' (first
+    | (solve | simp_all [global_simps,registers,
+        show ∀ x : Nat, x &&& 3 = x % 4 from fun x => Nat.and_two_pow_sub_one_eq_mod x 2])
+    | split)
+  all_goals step* <;> simp_all [global_simps,registers]
+  all_goals first | grind | scalar_tac
+
+ theorem pmm_step_bounds (i off value : Nat) (h : pmmStep i = some (off,value)) :
+    i < 9 ∧ off % 4 = 0 ∧ off ≤ 0xec := by
+  unfold pmmStep at h
+  split at h <;> simp_all <;> omega
+
+theorem router (v : pma.Variant) (g i : U32) :
+    pma.gpc_router_reset v g i ⦃ r => ∀ a value, r = .Some (a,value) →
+      v = .Gb100 ∧ g.val < 63 ∧ i.val < 5 ∧
+      0x180600 + g.val*0x8000 ≤ a.val ∧
+      a.val ≤ 0x180600 + g.val*0x8000 + 0x120 ∧ a.val % 4 = 0 ⦄ := by
+  cases v <;> simp only [pma.gpc_router_reset,Aeneas.Std.lift,bind_ok]
+  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  all_goals step
+  all_goals step
+  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+
+theorem global_program (v : pma.Variant) (i n : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
+    pma.global_write_for v i n ⦃ r => ∀ a value, r = .Some (a,value) →
+      0 < n.val ∧ n.val ≤ 63 ∧ a.val % 4 = 0 ∧ a.val + 4 < 0x500000 ∧ i.val < 15 ⦄ := by
+  rcases modern with rfl|rfl
+  all_goals simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
+  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+
+theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
+    pma.sm_write_for v g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
+      g.val < 63 ∧ t.val < 16 ∧ sm.val < 2 ∧ a.val % 4 = 0 ∧ a.val ≤ 0x128 ∧ i.val < 21 ⦄ := by
+  rcases modern with rfl|rfl
+  all_goals simp only [pma.sm_write_for,Aeneas.Std.lift,bind_ok]
+  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+
+
+theorem global_legacy (i n : U32) :
+    pma.global_write_for .Legacy i n = pma.global_write false i n := by
+  simp [pma.global_write_for,pma.global_write]
+  repeat' (first | (solve | simp_all [global_simps]) | split)
+
+theorem global_gb202 (i n : U32) :
+    pma.global_write_for .Gb202 i n = pma.global_write true i n := by
+  simp [pma.global_write_for,pma.global_write]
+  repeat' (first | (solve | simp_all [global_simps]) | split)
+
+theorem sm_legacy (g t sm i : U32) :
+    pma.sm_write_for .Legacy g t sm i = pma.sm_write false g t sm i := by
+  simp [pma.sm_write_for,pma.sm_write]
+  repeat' (first | (solve | simp_all [global_simps]) | split)
+
+theorem sm_gb202 (g t sm i : U32) :
+    pma.sm_write_for .Gb202 g t sm i = pma.sm_write true g t sm i := by
+  simp [pma.sm_write_for,pma.sm_write]
+  repeat' (first | (solve | simp_all [global_simps]) | split)
+
+end BlackwellProof

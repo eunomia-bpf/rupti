@@ -110,6 +110,7 @@ extern size_t gpu_begin(uintptr_t, uint64_t, const Work *, size_t *);
 THREAD_LOCAL size_t lane;
 extern void gpu_end(size_t, bool);
 extern void gpu_flush(bool);
+extern void gpu_break_chain(uintptr_t);
 
 // Calibrate the callback against the midpoint of each pair of host timestamps.
 static _Atomic(TimestampCallback) clock_fn;
@@ -945,6 +946,8 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
     if (!context && (work->kind || call->callback || (mask & (ACTIVITY_BIT(45) |
         ACTIVITY_BIT(49) | ACTIVITY_BIT(37))))) context = current_context();
     call->context = context;
+    if (op.work.kind == 38 && op.work.detail >= 1 && op.work.detail <= 4)
+        gpu_break_chain((uintptr_t)context);
     work->context = context ? uid(context) : 1;
     work->device = device;
     if (op.function && (work->kind || call->callback)) {

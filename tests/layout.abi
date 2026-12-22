@@ -20,4 +20,4 @@ rupti_record 64/8 kind=0/8 time=8/8 object=16/8 stream=24/8 a=32/8 b=40/8 c=48/8
 rupti_reg 32/4 op=0/1 kind=1/1 status=2/1 quad=3/1 group=4/4 subgroup=8/4 offset=12/4 hi=16/4 value=20/4 mask_hi=24/4 mask=28/4
 rupti_rm 16/4 fd=0/4 client=4/4 parent=8/4 object=12/4
 rupti_sample 16/8 cpu=0/8 gpu=8/8
-rupti_topology 88/4 architecture=0/4 implementation=4/4 blackwell=8/4 gpcs=12/4 max_tpc=16/4 sms=20/4 counts=24/64
+rupti_topology 216/4 architecture=0/4 implementation=4/4 blackwell=8/4 gpcs=12/4 max_tpc=16/4 sms=20/4 counts=24/64 masks=88/128

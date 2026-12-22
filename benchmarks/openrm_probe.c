@@ -197,6 +197,15 @@ static int rm_alloc_sysmem(int fd, uint32_t client, uint32_t parent, uint32_t cl
     return rm_alloc(fd, client, parent, hmem, cls, &m, sizeof(m), NULL);
 }
 
+/* PMA DMA needs coherent write-back memory and the native RM page alignment. */
+static int alloc_pma(int fd, uint32_t client, uint32_t hdev, uint32_t hmem,
+                     uint64_t bytes, size_t pgsz, int available) {
+    nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2b000000u,
+                        .attr2 = available ? 0x400009u : 9u,
+                        .size = bytes, .alignment = pgsz};
+    return rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
+}
+
 static const rupti_profile register_bounds = {0, 0x2000000, 0x2000000};
 
 static int batch_status(const char *phase, int rc, const rupti_batch *batch) {
@@ -250,15 +259,15 @@ static int hotter(const void *a, const void *b) {
 #include "pm_counters.h"
 
 static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *dma,
-                      const uint16_t *counts, size_t gpcs, uint32_t max_tpc, int seconds,
-                      const uint32_t *regs, int blackwell, int pc, int trigger,
+                      const rupti_topology *top, int seconds,
+                      const uint32_t *regs, int pc, int trigger,
                       const rupti_rm *sub, uint32_t instance) {
-    rupti_batch batch = {.mode = pma->ctxsw ? 0 : 1};
-    int rc = pc ? rupti_pc_program(rm, &register_bounds, &batch, pma->channel, blackwell, max_tpc,
-                                   counts, gpcs)
-                : rupti_pm_credits(rm, pma->channel, counts, gpcs);
+    const uint16_t *counts = top->counts;
+    size_t gpcs = top->gpcs;
+    int blackwell = top->blackwell;
+    int rc = pc ? rupti_pc_program_topology(rm, &register_bounds, top) : 0;
     if (rc)
-        return batch_status(batch.count ? "EXEC_REG_OPS" : "topology/credits", rc, &batch);
+        return rc;
     uint32_t prev[4] = {0};
     if (regs && (rc = counters(rm, regs, prev, 1)))
         return rc;
@@ -375,12 +384,12 @@ int main(int argc, char **argv) {
     bool pm = argc > 1 && !strcmp(argv[1], "--pm-counters");
     uint32_t profile[9];
     if (pm) {
-        if (argc != 11) {
+        if (argc != 2 && argc != 11) {
             fprintf(stderr, "usage: %s --pm-counters START_REG START_VALUE RELEASE_REG "
                             "RELEASE_VALUE SM TENSOR L2 HBM ELAPSED\n", argv[0]);
             return 2;
         }
-        for (int i = 0; i < 9; ++i) {
+        for (int i = 0; argc == 11 && i < 9; ++i) {
             if (!parse_u32(argv[i + 2], &profile[i]) ||
                 ((i != 1 && i != 3) && (profile[i] % 4 || profile[i] >= register_bounds.read_end)))
                 return 2;
@@ -621,6 +630,12 @@ int main(int argc, char **argv) {
     }
 
     size_t n_gpc = topology.gpcs;
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        stream_rc = -EINVAL;
+        goto cleanup;
+    }
+    size_t pgsz = (size_t)page_size;
     /* 4. MAXWELL_PROFILER_DEVICE (0xB2CC) + PMA Stream + SMPC + HS Credits */
     uint32_t h_pm = 0x30000001u, h_pma_buf = 0x30000002u, h_pma_avail = 0x30000003u;
     rupti_rm rm_pm = {.fd = fd, .client = client, .parent = hsub, .object = h_pm};
@@ -649,9 +664,9 @@ int main(int argc, char **argv) {
         printf("[5] rupti_pm_permission rc=0x%x permit=[%u,%u,%u]\n", prc, permit[0], permit[1],
                permit[2]);
 
-        uint64_t pma_size = 4ULL * 1024ULL * 1024ULL;
-        int a1 = rm_alloc_sysmem(fd, client, hdev, 0x3e, h_pma_buf, pma_size, 0, 1, 0);
-        int a2 = rm_alloc_sysmem(fd, client, hdev, 0x3e, h_pma_avail, 4096, 1, 0, 1);
+        uint64_t pma_size = (topology.architecture == 0x1a0 ? 64ULL : 32ULL) * 1024 * 1024;
+        int a1 = alloc_pma(fd, client, hdev, h_pma_buf, pma_size, pgsz, 0);
+        int a2 = alloc_pma(fd, client, hdev, h_pma_avail, pgsz, pgsz, 1);
         printf("[5] PMA sysmem alloc buf=0x%x avail=0x%x\n", a1, a2);
         if (stream && (a1 || a2))
             stream_rc = a1 ? a1 : a2;
@@ -671,10 +686,30 @@ int main(int argc, char **argv) {
             printf("[5] rupti_pm_start(pc=%d, %s) rc=0x%x channel=%u va=0x%llx\n", pc_stream,
                    pc_stream ? "PC_SAMPLER" : "SMPC", src, pma.channel, (unsigned long long)pma.va);
             if (src == 0) {
-                if (pm) {
-                    stream_rc = rupti_pm_credits(&rm_pm, pma.channel, topology.counts, n_gpc);
+                uint16_t credits[32];
+                memcpy(credits, topology.counts, sizeof credits);
+                int crc = 0;
+                if (topology.architecture == 0x1a0) {
+                    rupti_batch disable = {.count = 1, .mode = 1};
+                    disable.ops[0] = (rupti_reg){.op = 1, .kind = 1, .offset = 0x4243dc,
+                                               .mask = UINT32_MAX};
+                    crc = rupti_pm_exec(&rm_pm, &register_bounds, &disable);
+                    if (!crc && (disable.count != 1 || disable.ops[0].status))
+                        crc = -EIO;
+                    for (size_t i = 0; i < n_gpc; ++i)
+                        credits[i] = topology.counts[i] * 2 < 40 ? topology.counts[i] * 2 : 40;
+                }
+                if (!crc)
+                    crc = rupti_pm_credits(&rm_pm, pma.channel, credits, n_gpc);
+                if (crc) {
+                    stream_rc = crc;
+                } else if (pm) {
+                    if (argc == 2)
+                        stream_rc = rupti_pm_program(&rm_pm, &register_bounds, &topology, profile);
+                    else
+                        stream_rc = 0;
                     if (!stream_rc)
-                        stream_rc = pm_counters(&rm_pm, hsub, profile);
+                        stream_rc = pm_counters(&rm_pm, hsub, profile, &topology);
                 } else if (stream) {
                     if (mb_rc || !map_buf.address)
                         stream_rc = mb_rc ? mb_rc : -EFAULT;
@@ -682,14 +717,11 @@ int main(int argc, char **argv) {
                         stream_rc = -EPROTO;
                     else
                         stream_rc =
-                            stream_pma(&rm_pm, &pma, map_buf.address, topology.counts, n_gpc,
-                                       topology.max_tpc, seconds, read_regs ? regs : NULL,
-                                       topology.blackwell, pc_stream, trigger, &subdevice,
+                            stream_pma(&rm_pm, &pma, map_buf.address, &topology,
+                                       seconds, read_regs ? regs : NULL,
+                                       pc_stream, trigger, &subdevice,
                                        selected.instance);
                 } else {
-                    int crc = topology_rc
-                                  ? topology_rc
-                                  : rupti_pm_credits(&rm_pm, pma.channel, topology.counts, n_gpc);
                     rupti_cursor cur;
                     memset(&cur, 0, sizeof(cur));
                     cur.channel = pma.channel;

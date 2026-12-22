@@ -191,11 +191,43 @@ int cuFuncGetName(const char **out, Handle f) {
   return 0;
 }
 static Q *mapped;
+#ifdef DEVICE_STAMPS
+static Q *device_stamps;
+int cuMemAlloc_v2(Q *out, size_t bytes) {
+  assert(!device_stamps && bytes == 8 * (1 + 64 * 64));
+  *out = (uintptr_t)(device_stamps = malloc(bytes));
+  return !device_stamps;
+}
+int cuMemFree_v2(Q ptr) {
+  assert(ptr == (uintptr_t)device_stamps);
+  free(device_stamps);
+  device_stamps = NULL;
+  return 0;
+}
+int cuMemsetD8_v2(Q ptr, unsigned char value, size_t bytes) {
+  assert(ptr == (uintptr_t)device_stamps && bytes == 8 * (1 + 64 * 64) && !value);
+  memset(device_stamps, value, bytes);
+  return 0;
+}
+int cuMemcpyDtoH_v2(void *out, Q ptr, size_t bytes) {
+  assert(ptr >= (uintptr_t)(device_stamps + 1) && bytes && bytes % 512 == 0);
+  assert(ptr + bytes <= (uintptr_t)(device_stamps + 1 + 64 * 64));
+  memcpy(out, (void *)(uintptr_t)ptr, bytes);
+  return 0;
+}
+#define STAMP_BASE device_stamps
+#define STAMP_STRIDE 64
+#define HOST_BYTES 512
+#else
+#define STAMP_BASE mapped
+#define STAMP_STRIDE 65
+#define HOST_BYTES (8 * (1 + 64 * 65))
+#endif
 static U stamps;
 static Q *unpublished;
 int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
   if (!getenv("MOCK_STAMPS")) return 1;
-  assert(!mapped && flags == 2 && bytes == 8 * (1 + 64 * 65));
+  assert(!mapped && flags == 2 && bytes == HOST_BYTES);
   *out = mapped = calloc(1, bytes);
   return !mapped;
 }
@@ -224,7 +256,10 @@ int cuGraphAddKernelNode(Handle *out, Handle g, Handle *deps, size_t n, void *pa
   struct { Handle f; Dim grid, block; U shared; Handle *args, *extra; } k;
   memcpy(&k, params, sizeof k);
   U i = *(U *)k.args[1];
-  assert(g == (Handle)108 && *(Q *)k.args[0] == (uintptr_t)mapped && i == stamps);
+#ifdef DEVICE_STAMPS
+  assert(*(Q *)k.args[2] == (uintptr_t)mapped);
+#endif
+  assert(g == (Handle)108 && *(Q *)k.args[0] == (uintptr_t)STAMP_BASE && i == stamps);
   assert(k.grid.x == 1 && k.block.x == 1 && n == (i ? 2 : 0));
   if (i) {
     assert((uintptr_t)deps[0] == 2099 + i && (uintptr_t)deps[1] == 5999 + i);
@@ -239,7 +274,7 @@ int cuGraphAddKernelNode(Handle *out, Handle g, Handle *deps, size_t n, void *pa
 }
 void publish_stamp(void) {
   assert(unpublished);
-  *unpublished = *mapped;
+  *unpublished = *STAMP_BASE;
   unpublished = NULL;
 }
 int cuModuleGetFunction(Handle *out, Handle m, const char *n) {
@@ -448,11 +483,17 @@ void mock_replay(void) {
 int cuGraphLaunch(Handle exec, Handle stream) {
   if (exec == (Handle)1008) {
     if (stamps) {
-      Q *row = mapped + 1 + (*mapped % 64) * 65;
-      for (U i = 0; i < 9; ++i) row[i] = 10000 + 100 * *mapped + i;
-      ++*mapped;
-      if (*mapped == 1) unpublished = row + 64;
-      else row[64] = *mapped;
+      Q slot = *STAMP_BASE % 64;
+      Q *row = STAMP_BASE + 1 + slot * STAMP_STRIDE;
+      for (U i = 0; i < 9; ++i) row[i] = 10000 + 100 * *STAMP_BASE + i;
+      ++*STAMP_BASE;
+#ifdef DEVICE_STAMPS
+      Q *done = mapped + slot;
+#else
+      Q *done = row + 64;
+#endif
+      if (*STAMP_BASE == 1) unpublished = done;
+      else *done = *STAMP_BASE;
       assert(!live && !queries && !intervals);
       return 0;
     }

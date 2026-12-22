@@ -181,3 +181,136 @@ fn shadow_boundaries_and_overwrite() {
     assert_eq!(graph::decode_slot(&stamps, 1, 2, i64::MIN), Some((0, 0)));
     assert_eq!(graph::decode_slot(&stamps, 0, 64, 0), None);
 }
+
+#[test]
+fn blackwell_profiles_and_sparse_selectors() {
+    use pma::Variant::*;
+    for (arch, implementation, bases, control, mux) in [
+        (
+            0x1b0,
+            2,
+            [0x200800, 0x200a00, 0x180400, 0x200000],
+            0xa0,
+            0x1e201f,
+        ),
+        (
+            0x1a0,
+            0,
+            [0x180a00, 0x181e00, 0x201800, 0x24c000],
+            0x20,
+            0x1e001f,
+        ),
+        (
+            0x1b0,
+            0xb,
+            [0x180400, 0x181000, 0x200200, 0x240000],
+            0xa0,
+            0x1e201f,
+        ),
+    ] {
+        let v = pma::variant(arch, implementation).unwrap();
+        assert_eq!(pma::pmm_domains(v), Some(bases));
+        let [sm0, sm1, fbp, sys] = bases;
+        assert_eq!(
+            pma::pmm_counter_profile(v),
+            Some([
+                sm0 + 0x9c,
+                5,
+                sm0 + 0x9c,
+                0,
+                sm0 + 0x78,
+                sm1 + 0x78,
+                fbp + 0x78,
+                sys + 0x78,
+                sm0 + 0xbc,
+            ])
+        );
+        let program = [
+            (0x9c, 0),
+            (0xec, 1),
+            (0x50, 0x1b1a1918),
+            (0x40, 0x1d1c),
+            (0x20, 0x0c10003f),
+            (0x30, 0x08000000),
+            (0x34, 0x0a000000),
+            (0x6c, 2),
+            (0x9c, 5),
+        ];
+        for base in bases {
+            for (i, (off, value)) in program.into_iter().enumerate() {
+                assert_eq!(
+                    pma::pmm_program_write(base, i as u32),
+                    Some((base + off, value))
+                );
+            }
+            assert_eq!(pma::pmm_program_write(base, 9), None);
+        }
+        let step = if matches!(v, Gb202) { 0x400 } else { 0x200 };
+        // Two logical TPCs at physical selectors zero and five.
+        assert_eq!(pma::sm_base_for(v, 0, 5, 0, 2, 6), Some(sm0 + 5 * step));
+        assert_eq!(pma::sm_base_for(v, 0, 5, 1, 2, 6), Some(sm1 + 5 * step));
+        let writes: Vec<_> = (0..32)
+            .map_while(|i| pma::sm_write_for(v, 0, 1, 1, i))
+            .collect();
+        assert!(writes.contains(&(0x108, control)));
+        assert!(writes.contains(&(0x50, mux)));
+        assert!(writes.contains(&(0x128, 3)));
+        for args in [
+            (63, 0, 0, 1, 1),
+            (0, 16, 0, 1, 1),
+            (0, 0, 2, 1, 1),
+            (0, 0, 0, 2, 1),
+            (0, 0, 0, 1, 17),
+        ] {
+            assert_eq!(
+                pma::sm_base_for(v, args.0, args.1, args.2, args.3, args.4),
+                None
+            );
+        }
+    }
+    assert!(pma::variant(0x200, 0).is_none());
+    assert!(pma::pmm_domains(Legacy).is_none());
+    assert!(pma::pmm_program_write(u32::MAX - 3, 1).is_none());
+    assert!(pma::pmm_program_write(1, 0).is_none());
+    assert_eq!(pma::gpc_router_reset(Gb100, 2, 4), Some((0x1906ec, 1)));
+}
+
+#[test]
+fn mixed_timeline_and_sync_gaps() {
+    use rupti_core::{activity::Work, timeline::Fifo};
+    let work = |kind, id, graph, stream| Work {
+        kind,
+        id,
+        graph,
+        stream,
+        device: 0,
+        context: 0,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [0; 3],
+        block: [0; 3],
+        dynamic: 0,
+        node: 0,
+        event: 0,
+        runtime: 0,
+        sequence: 0,
+    };
+    for kind in [1, 2, 3, 10] {
+        for next in [1, 2, 3, 10] {
+            let mut q = Fifo::empty();
+            let a = work(kind, 1, 7, 5);
+            let b = work(next, 100, 11, 5);
+            assert_eq!(q.prepare(5, &a, &None), Some(false));
+            q.finish();
+            assert_eq!(q.prepare(5, &b, &Some(a)), Some(true));
+            q.finish();
+            q.break_chain();
+            assert_eq!(q.prepare(5, &b, &Some(a)), Some(false));
+            q.finish();
+            assert_eq!(q.prepare(6, &work(next, 101, 9, 6), &Some(b)), Some(false));
+            q.finish();
+            assert_eq!(q.prepare(6, &work(38, 102, 0, 6), &Some(b)), Some(false));
+        }
+    }
+}

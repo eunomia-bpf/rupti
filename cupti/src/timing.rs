@@ -15,6 +15,7 @@ extern "C" {
 }
 struct Timeline {
     context: usize,
+    chain_epoch: u64,
     anchor: u64,
     epoch: u64,
     last_end_ns: Option<u64>,
@@ -36,6 +37,7 @@ impl Timeline {
     const fn new() -> Self {
         Self {
             context: 0,
+            chain_epoch: 0,
             anchor: 0,
             epoch: 0,
             last_end_ns: None,
@@ -110,6 +112,11 @@ impl Timeline {
         }
         if self.q.len >= N - 4 {
             self.poll(false, false);
+        }
+        let epoch = CHAIN_EPOCH.load(Acquire);
+        if self.chain_epoch != epoch {
+            self.q.break_chain();
+            self.chain_epoch = epoch;
         }
         let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)];
         let prev = last.end;
@@ -197,6 +204,8 @@ unsafe extern "C" fn gpu_anchor(
         let t = &mut *lane.1.get();
         let ok = timeline::accepts(t.anchor, t.context, context) && t.calibrate(context, stream);
         if ok {
+            // A graph with its own node markers is outside this event FIFO.
+            t.q.break_chain();
             *anchor = t.anchor;
             *epoch = t.epoch;
         }
@@ -242,6 +251,13 @@ unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
         (*lane.1.get()).finish(success);
         lane.0.store(false, Release);
     }
+}
+// Mark even a busy lane: its owner observes this generation on the next begin.
+static CHAIN_EPOCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[no_mangle]
+extern "C" fn gpu_break_chain(_context: usize) {
+    CHAIN_EPOCH.fetch_add(1, Release);
 }
 #[no_mangle]
 unsafe extern "C" fn gpu_flush(release: bool) {
@@ -311,6 +327,10 @@ unsafe extern "C" fn stamp_plan(g: &mut super::graph::Graph, source: u64, budget
 
 #[no_mangle]
 extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
+    if submit {
+        // Timestamp graphs likewise insert GPU work outside the event FIFO.
+        CHAIN_EPOCH.fetch_add(1, Release);
+    }
     *q = graph::transition(*q, submit);
 }
 

@@ -1,4 +1,12 @@
 #![no_std]
+#[cfg(not(test))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    extern "C" {
+        fn rupti_unreachable_panic() -> !;
+    }
+    unsafe { rupti_unreachable_panic() }
+}
 use rupti_core::activity::{self, Work};
 use rupti_core::correlation::Stack;
 use rupti_core::ring::{Record, Ring};

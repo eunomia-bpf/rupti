@@ -578,18 +578,6 @@ pub unsafe extern "C" fn rupti_pc_program(
     0
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct Topology {
-    architecture: u32,
-    implementation: u32,
-    blackwell: u32,
-    gpcs: u32,
-    max_tpc: u32,
-    sms: u32,
-    counts: [u16; 32],
-}
-
 // A GR route is two zeroed 64-bit words for the default instance.
 // Publish only a complete snapshot. Sparse masks use logical GPC order.
 #[no_mangle]
@@ -631,7 +619,7 @@ pub unsafe extern "C" fn rupti_rm_topology(r: *const Rm, out: *mut Topology) -> 
     if gpcs == 0 {
         return -71;
     }
-    for entry in &mut snapshot.counts {
+    for (entry, mask) in snapshot.counts.iter_mut().zip(&mut snapshot.masks) {
         if gpcs == 0 {
             break;
         }
@@ -640,8 +628,9 @@ pub unsafe extern "C" fn rupti_rm_topology(r: *const Rm, out: *mut Topology) -> 
         if rc != 0 {
             return rc;
         }
-        let count = (request[2] >> 32).count_ones();
-        if !(1..=max_tpc).contains(&count) {
+        *mask = (request[2] >> 32) as u32;
+        let count = mask.count_ones();
+        if !(1..=max_tpc).contains(&count) || *mask >> max_tpc != 0 {
             return -71;
         }
         *entry = count as u16;
@@ -651,4 +640,220 @@ pub unsafe extern "C" fn rupti_rm_topology(r: *const Rm, out: *mut Topology) -> 
     }
     *out = snapshot;
     0
+}
+
+struct Program<'a> {
+    rm: &'a Rm,
+    profile: &'a ChipProfile,
+    batch: Batch,
+}
+impl<'a> Program<'a> {
+    fn new(rm: &'a Rm, profile: &'a ChipProfile) -> Self {
+        Self {
+            rm,
+            profile,
+            batch: Batch {
+                count: 0,
+                mode: 1,
+                passed: 0,
+                direct: 0,
+                ops: [pma::RegOp::default(); 124],
+            },
+        }
+    }
+    fn flush(&mut self, optional: bool) -> Result<(), i32> {
+        let b = &mut self.batch;
+        if b.count == 0 {
+            return Ok(());
+        }
+        let count = b.count;
+        let rc = unsafe { rupti_pm_exec(self.rm, self.profile, b) };
+        if rc != 0 {
+            return Err(rc);
+        }
+        if b.count != count
+            || b.ops
+                .iter()
+                .take(count as usize)
+                .any(|op| op.status != 0 && !(optional && op.status == 4))
+        {
+            return Err(-5);
+        }
+        #[cfg(rupti_probe)]
+        unsafe {
+            extern "C" {
+                fn probe_batch(b: *const Batch);
+            }
+            probe_batch(b);
+        }
+        b.count = 0;
+        b.passed = 0;
+        b.direct = 0;
+        Ok(())
+    }
+    fn write(&mut self, offset: u32, value: u32, kind: u8) -> Result<(), i32> {
+        if self.batch.count == 124 {
+            self.flush(false)?;
+        }
+        if self.batch.write(offset, value, u32::MAX, kind) {
+            Ok(())
+        } else {
+            Err(-22)
+        }
+    }
+}
+
+fn topology_variant(top: &Topology) -> Result<pma::Variant, i32> {
+    let v = pma::variant(top.architecture, top.implementation).ok_or(-95)?;
+    if !(1..=32).contains(&top.gpcs) || !(1..=16).contains(&top.max_tpc) {
+        return Err(-22);
+    }
+    let mut sms = 0;
+    for (&count, &mask) in top.counts.iter().zip(&top.masks).take(top.gpcs as usize) {
+        let count = count as u32;
+        if count == 0
+            || count > top.max_tpc
+            || mask.count_ones() != count
+            || mask >> top.max_tpc != 0
+        {
+            return Err(-22);
+        }
+        sms += count * 2;
+    }
+    if sms != top.sms {
+        return Err(-22);
+    }
+    Ok(v)
+}
+
+fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
+    use pma::Variant;
+    let v = topology_variant(top)?;
+    let gr = if matches!(v, Variant::Legacy) {
+        0x419800
+    } else {
+        0x424000
+    };
+    let mut b = Program::new(r, p);
+    b.write(gr + 0x3dc, 0, 1)?;
+    b.flush(false)?;
+    if matches!(v, Variant::Legacy) {
+        for g in 0..top.gpcs {
+            // Preserve the other bits of the legacy GPC routing register.
+            if !b.batch.write(0x244000 + g * 0x200, 0x100, 0x100, 0) {
+                return Err(-22);
+            }
+        }
+        b.flush(false)?;
+    }
+    for i in 0.. {
+        let Some((reg, value)) = pma::global_write_for(v, i, top.gpcs) else {
+            break;
+        };
+        b.write(reg, value, 0)?;
+        // GB202 has optional CBLOCKs on smaller implementations.
+        let optional = matches!(v, Variant::Gb202) && (0x2b1138..=0x2b114c).contains(&reg);
+        b.flush(optional)?;
+    }
+    for (g, &mask) in top.masks.iter().take(top.gpcs as usize).enumerate() {
+        let g = g as u32;
+        for i in 0.. {
+            let Some((reg, value)) = pma::gpc_router_reset(v, g, i) else {
+                break;
+            };
+            b.write(reg, value, 0)?;
+        }
+        if matches!(v, Variant::Gb202) {
+            for t in 0..top.max_tpc {
+                if mask & (1 << t) != 0 {
+                    for reg in [0x100, 0x108, 0x110, 0x120] {
+                        b.write(0x200200 + g * 0x4000 + t * 0x200 + reg, 0, 0)?;
+                    }
+                }
+            }
+        }
+        b.flush(matches!(v, Variant::Gb202))?;
+    }
+    if matches!(v, Variant::Legacy | Variant::Gb202) {
+        b.write(gr + 0x304, 0x80808a, 0)?;
+        b.flush(false)?;
+    }
+    for (g, (&count, &mask)) in top
+        .counts
+        .iter()
+        .zip(&top.masks)
+        .take(top.gpcs as usize)
+        .enumerate()
+    {
+        let g = g as u32;
+        let count = count as u32;
+        let mut logical = 0;
+        for physical in 0..top.max_tpc {
+            if mask & (1 << physical) == 0 {
+                continue;
+            }
+            let t = if matches!(v, Variant::Legacy) {
+                logical
+            } else {
+                physical
+            };
+            for sm in 0..2 {
+                let base = pma::sm_base_for(v, g, t, sm, count, top.max_tpc).ok_or(-22)?;
+                for i in 0.. {
+                    let Some((reg, value)) = pma::sm_write_for(v, g, logical, sm, i) else {
+                        break;
+                    };
+                    b.write(base + reg, value, 0)?;
+                }
+            }
+            logical += 1;
+        }
+    }
+    b.flush(false)?;
+    b.write(gr + 0x3dc, 1, 1)?;
+    b.flush(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pc_program_topology(
+    r: *const Rm,
+    p: *const ChipProfile,
+    top: *const Topology,
+) -> i32 {
+    borrow!(r,p,top;);
+    program_pc(r, p, top).err().unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_program(
+    r: *const Rm,
+    p: *const ChipProfile,
+    top: *const Topology,
+    out: *mut [u32; 9],
+) -> i32 {
+    borrow!(r,p,top;out);
+    let result = (|| {
+        let v = topology_variant(top)?;
+        let domains = pma::pmm_domains(v).ok_or(-95)?;
+        let profile = pma::pmm_counter_profile(v).ok_or(-95)?;
+        let mut b = Program::new(r, p);
+        for base in domains {
+            for i in 0..9 {
+                let (reg, value) = pma::pmm_program_write(base, i).ok_or(-22)?;
+                b.write(reg, value, 0)?;
+            }
+        }
+        if let Err(rc) = b.flush(false) {
+            // A failed batch may have started a prefix of the four units.
+            b.batch.count = 0;
+            for base in domains {
+                b.write(base + 0x9c, 0, 0)?;
+            }
+            let _ = b.flush(false);
+            return Err(rc);
+        }
+        *out = profile;
+        Ok(())
+    })();
+    result.err().unwrap_or(0)
 }

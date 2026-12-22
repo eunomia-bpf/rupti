@@ -41,17 +41,22 @@ impl Fifo {
         }
         let same = self.stream == stream;
         self.stream = stream;
-        if link && same && self.len != 0 && (work.kind == 3 || work.kind == 10) && work.graph == 0 {
+        if link
+            && same
+            && self.len != 0
+            && (work.kind == 1 || work.kind == 2 || work.kind == 3 || work.kind == 10)
+        {
             if let Some(w) = last {
                 return Some(
-                    w.kind == work.kind
-                        && w.graph == 0
-                        && w.id.wrapping_add(1) == work.id
+                    (w.kind == 1 || w.kind == 2 || w.kind == 3 || w.kind == 10)
                         && w.stream == work.stream,
                 );
             }
         }
         Some(false)
+    }
+    pub fn break_chain(&mut self) {
+        self.chain = false;
     }
     pub fn finish(&mut self) {
         if self.len < 16383 {

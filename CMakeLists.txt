@@ -17,8 +17,8 @@ if(RUPTI_RUST_TARGET)
 endif()
 string(APPEND output "/release")
 add_custom_target(rupti_build ALL
-  COMMAND ${CMAKE_COMMAND} -E env ${linker} ${CARGO} build --locked --release
-          --target-dir "${root}/target" -p rupti-ffi ${args}
+  COMMAND ${CMAKE_COMMAND} -E env ${linker} ${CARGO} rustc --crate-type staticlib,cdylib --locked --release
+          --target-dir "${root}/target" -p rupti --no-default-features ${args}
   WORKING_DIRECTORY "${root}"
   BYPRODUCTS "${output}/librupti.so" "${output}/librupti.a" VERBATIM)
 foreach(kind IN ITEMS static shared)

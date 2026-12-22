@@ -3626,6 +3626,442 @@ def pma.register_family
   | 432#uscalar => ok (core.option.Option.Some true)
   | _ => ok core.option.Option.None
 
+/-- [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::Variant}::clone]:
+    Source: 'core/src/pma.rs', lines 136:9-136:14
+    Visibility: public -/
+def pma.Variant.Insts.CoreCloneClone.clone
+  (self : pma.Variant) : RustM pma.Variant := do
+  ok self
+
+/-- Trait implementation: [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::Variant}]
+    Source: 'core/src/pma.rs', lines 136:9-136:14 -/
+@[reducible]
+impl_def pma.Variant.Insts.CoreCloneClone : core.clone.Clone pma.Variant := {
+  clone := pma.Variant.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pma.Variant.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::pma::{impl core::marker::Copy for rupti_core::pma::Variant}]
+    Source: 'core/src/pma.rs', lines 136:16-136:20 -/
+@[reducible]
+def pma.Variant.Insts.CoreMarkerCopy : core.marker.Copy pma.Variant := {
+  cloneCloneInst := pma.Variant.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::pma::variant]:
+    Source: 'core/src/pma.rs', lines 144:0-152:1
+    Visibility: public -/
+def pma.variant
+  (arch : Std.U32) (implementation : Std.U32) :
+  RustM (core.option.Option pma.Variant)
+  := do
+  match arch with
+  | 368#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
+  | 384#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
+  | 400#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
+  | 416#uscalar => ok (core.option.Option.Some pma.Variant.Gb100)
+  | 432#uscalar =>
+    if implementation = 11#u32
+    then ok (core.option.Option.Some pma.Variant.Gb20b)
+    else ok (core.option.Option.Some pma.Variant.Gb202)
+  | _ => ok core.option.Option.None
+
+/-- [rupti_core::pma::sm_base_for]:
+    Source: 'core/src/pma.rs', lines 155:0-176:1
+    Visibility: public -/
+def pma.sm_base_for
+  (v : pma.Variant) (g : Std.U32) (phys_tpc : Std.U32) (sm : Std.U32)
+  (count : Std.U32) (max : Std.U32) :
+  RustM (core.option.Option Std.U32)
+  := do
+  if g >= 63#u32
+  then ok core.option.Option.None
+  else
+    if sm >= 2#u32
+    then ok core.option.Option.None
+    else
+      if phys_tpc >= 16#u32
+      then ok core.option.Option.None
+      else
+        if count > max
+        then ok core.option.Option.None
+        else
+          if max > 16#u32
+          then ok core.option.Option.None
+          else
+            match v with
+            | pma.Variant.Legacy => pma.sm_base false g phys_tpc sm count max
+            | pma.Variant.Gb202 =>
+              let i ← g * 16384#u32
+              let i1 ← 2097152#u32 + i
+              let i2 ← i1 + 2048#u32
+              let i3 ← phys_tpc * 2#u32
+              let i4 ← i3 + sm
+              let i5 ← i4 * 512#u32
+              let i6 ← i2 + i5
+              ok (core.option.Option.Some i6)
+            | pma.Variant.Gb100 =>
+              let i ← g * 32768#u32
+              let i1 ← 1572864#u32 + i
+              let i2 ← if sm = 0#u32
+                         then ok 2560#u32
+                         else ok 7680#u32
+              let i3 ← i1 + i2
+              let i4 ← phys_tpc * 512#u32
+              let i5 ← i3 + i4
+              ok (core.option.Option.Some i5)
+            | pma.Variant.Gb20b =>
+              let i ← g * 16384#u32
+              let i1 ← 1572864#u32 + i
+              let i2 ← if sm = 0#u32
+                         then ok 1024#u32
+                         else ok 4096#u32
+              let i3 ← i1 + i2
+              let i4 ← phys_tpc * 512#u32
+              let i5 ← i3 + i4
+              ok (core.option.Option.Some i5)
+
+/-- [rupti_core::pma::global_write_for]:
+    Source: 'core/src/pma.rs', lines 178:0-207:1
+    Visibility: public -/
+def pma.global_write_for
+  (v : pma.Variant) (i : Std.U32) (n : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  if n = 0#u32
+  then ok core.option.Option.None
+  else
+    if n > 63#u32
+    then ok core.option.Option.None
+    else
+      match v with
+      | pma.Variant.Legacy => pma.global_write false i n
+      | pma.Variant.Gb202 => pma.global_write true i n
+      | pma.Variant.Gb100 =>
+        if i >= 15#u32
+        then ok core.option.Option.None
+        else
+          match i with
+          | 0#uscalar => ok (core.option.Option.Some (2822488#u32, 0#u32))
+          | 1#uscalar => ok (core.option.Option.Some (2822492#u32, 0#u32))
+          | 2#uscalar => ok (core.option.Option.Some (2822512#u32, 0#u32))
+          | 9#uscalar => ok (core.option.Option.Some (2822464#u32, 0#u32))
+          | 10#uscalar => ok (core.option.Option.Some (2822468#u32, 0#u32))
+          | 11#uscalar => ok (core.option.Option.Some (4342532#u32, 0#u32))
+          | 12#uscalar =>
+            ok (core.option.Option.Some (4342532#u32, 8421514#u32))
+          | 13#uscalar =>
+            ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+          | 14#uscalar =>
+            ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+          | _ =>
+            if 3#u32 <= i
+            then
+              if i <= 8#u32
+              then
+                let i1 ← i - 3#u32
+                let i2 ← i1 * 4#u32
+                let i3 ← 2822440#u32 + i2
+                let i4 ← lift (i &&& 1#u32)
+                if i4 = 1#u32
+                then ok (core.option.Option.Some (i3, 503316480#u32))
+                else ok (core.option.Option.Some (i3, 2048#u32))
+              else ok core.option.Option.None
+            else ok core.option.Option.None
+      | pma.Variant.Gb20b =>
+        if i >= 15#u32
+        then ok core.option.Option.None
+        else
+          match i with
+          | 0#uscalar => ok (core.option.Option.Some (2822488#u32, 0#u32))
+          | 1#uscalar => ok (core.option.Option.Some (2822492#u32, 0#u32))
+          | 2#uscalar => ok (core.option.Option.Some (2822512#u32, 0#u32))
+          | 9#uscalar => ok (core.option.Option.Some (2822464#u32, 0#u32))
+          | 10#uscalar => ok (core.option.Option.Some (2822468#u32, 0#u32))
+          | 11#uscalar => ok (core.option.Option.Some (4342532#u32, 0#u32))
+          | 12#uscalar =>
+            ok (core.option.Option.Some (4342532#u32, 8421514#u32))
+          | 13#uscalar =>
+            ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+          | 14#uscalar =>
+            ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+          | _ =>
+            if 3#u32 <= i
+            then
+              if i <= 8#u32
+              then
+                let i1 ← i - 3#u32
+                let i2 ← i1 * 4#u32
+                let i3 ← 2822440#u32 + i2
+                let i4 ← lift (i &&& 1#u32)
+                if i4 = 1#u32
+                then ok (core.option.Option.Some (i3, 8#u32))
+                else ok (core.option.Option.Some (i3, 1024#u32))
+              else ok core.option.Option.None
+            else ok core.option.Option.None
+
+/-- [rupti_core::pma::sm_write_for]:
+    Source: 'core/src/pma.rs', lines 209:0-237:1
+    Visibility: public -/
+def pma.sm_write_for
+  (v : pma.Variant) (g : Std.U32) (logical_tpc : Std.U32) (sm : Std.U32)
+  (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  if g >= 63#u32
+  then ok core.option.Option.None
+  else
+    if logical_tpc >= 16#u32
+    then ok core.option.Option.None
+    else
+      if sm >= 2#u32
+      then ok core.option.Option.None
+      else
+        match v with
+        | pma.Variant.Legacy => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Gb202 => pma.sm_write true g logical_tpc sm i
+        | pma.Variant.Gb100 =>
+          if i >= 21#u32
+          then ok core.option.Option.None
+          else
+            match i with
+            | 0#uscalar => ok (core.option.Option.Some (236#u32, 1#u32))
+            | 1#uscalar => ok (core.option.Option.Some (108#u32, 2#u32))
+            | 2#uscalar => ok (core.option.Option.Some (264#u32, 32#u32))
+            | 3#uscalar => ok (core.option.Option.Some (288#u32, 1048576#u32))
+            | 4#uscalar => ok (core.option.Option.Some (256#u32, 0#u32))
+            | 16#uscalar =>
+              ok (core.option.Option.Some (64#u32, 421009174#u32))
+            | 17#uscalar =>
+              ok (core.option.Option.Some (72#u32, 488381210#u32))
+            | 18#uscalar => ok (core.option.Option.Some (80#u32, 1966111#u32))
+            | 19#uscalar =>
+              let i1 ← g <<< 5#i32
+              let i2 ← logical_tpc <<< 1#i32
+              let i3 ← lift (i1 ||| i2)
+              let i4 ← lift (i3 ||| sm)
+              ok (core.option.Option.Some (296#u32, i4))
+            | 20#uscalar => ok (core.option.Option.Some (156#u32, 5#u32))
+            | _ =>
+              if 5#u32 <= i
+              then
+                if i <= 9#u32
+                then
+                  let i1 ← i - 5#u32
+                  let i2 ← i1 * 4#u32
+                  let i3 ← 204#u32 + i2
+                  ok (core.option.Option.Some (i3, 0#u32))
+                else
+                  if 10#u32 <= i
+                  then
+                    if i <= 15#u32
+                    then
+                      let i1 ← i - 10#u32
+                      let i2 ← i1 * 4#u32
+                      let i3 ← 64#u32 + i2
+                      ok (core.option.Option.Some (i3, 0#u32))
+                    else ok core.option.Option.None
+                  else ok core.option.Option.None
+              else
+                if 10#u32 <= i
+                then
+                  if i <= 15#u32
+                  then
+                    let i1 ← i - 10#u32
+                    let i2 ← i1 * 4#u32
+                    let i3 ← 64#u32 + i2
+                    ok (core.option.Option.Some (i3, 0#u32))
+                  else ok core.option.Option.None
+                else ok core.option.Option.None
+        | pma.Variant.Gb20b =>
+          if i >= 21#u32
+          then ok core.option.Option.None
+          else
+            match i with
+            | 0#uscalar => ok (core.option.Option.Some (236#u32, 1#u32))
+            | 1#uscalar => ok (core.option.Option.Some (108#u32, 2#u32))
+            | 2#uscalar => ok (core.option.Option.Some (264#u32, 160#u32))
+            | 3#uscalar => ok (core.option.Option.Some (288#u32, 1048576#u32))
+            | 4#uscalar => ok (core.option.Option.Some (256#u32, 0#u32))
+            | 16#uscalar =>
+              ok (core.option.Option.Some (64#u32, 421009174#u32))
+            | 17#uscalar =>
+              ok (core.option.Option.Some (72#u32, 488381210#u32))
+            | 18#uscalar => ok (core.option.Option.Some (80#u32, 1974303#u32))
+            | 19#uscalar =>
+              let i1 ← g <<< 5#i32
+              let i2 ← logical_tpc <<< 1#i32
+              let i3 ← lift (i1 ||| i2)
+              let i4 ← lift (i3 ||| sm)
+              ok (core.option.Option.Some (296#u32, i4))
+            | 20#uscalar => ok (core.option.Option.Some (156#u32, 5#u32))
+            | _ =>
+              if 5#u32 <= i
+              then
+                if i <= 9#u32
+                then
+                  let i1 ← i - 5#u32
+                  let i2 ← i1 * 4#u32
+                  let i3 ← 204#u32 + i2
+                  ok (core.option.Option.Some (i3, 0#u32))
+                else
+                  if 10#u32 <= i
+                  then
+                    if i <= 15#u32
+                    then
+                      let i1 ← i - 10#u32
+                      let i2 ← i1 * 4#u32
+                      let i3 ← 64#u32 + i2
+                      ok (core.option.Option.Some (i3, 0#u32))
+                    else ok core.option.Option.None
+                  else ok core.option.Option.None
+              else
+                if 10#u32 <= i
+                then
+                  if i <= 15#u32
+                  then
+                    let i1 ← i - 10#u32
+                    let i2 ← i1 * 4#u32
+                    let i3 ← 64#u32 + i2
+                    ok (core.option.Option.Some (i3, 0#u32))
+                  else ok core.option.Option.None
+                else ok core.option.Option.None
+
+/-- [rupti_core::pma::gpc_router_reset]:
+    Source: 'core/src/pma.rs', lines 239:0-257:1
+    Visibility: public -/
+def pma.gpc_router_reset
+  (v : pma.Variant) (g : Std.U32) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  if g >= 63#u32
+  then ok core.option.Option.None
+  else
+    if i >= 5#u32
+    then ok core.option.Option.None
+    else
+      match v with
+      | pma.Variant.Legacy => ok core.option.Option.None
+      | pma.Variant.Gb202 => ok core.option.Option.None
+      | pma.Variant.Gb100 =>
+        let i1 ← g * 32768#u32
+        let base ← 1574400#u32 + i1
+        match i with
+        | 0#uscalar =>
+          let i2 ← base + 264#u32
+          ok (core.option.Option.Some (i2, 0#u32))
+        | 1#uscalar =>
+          let i2 ← base + 272#u32
+          ok (core.option.Option.Some (i2, 0#u32))
+        | 2#uscalar =>
+          let i2 ← base + 288#u32
+          ok (core.option.Option.Some (i2, 0#u32))
+        | 3#uscalar =>
+          let i2 ← base + 256#u32
+          ok (core.option.Option.Some (i2, 0#u32))
+        | 4#uscalar =>
+          let i2 ← base + 236#u32
+          ok (core.option.Option.Some (i2, 1#u32))
+        | _ => ok core.option.Option.None
+      | pma.Variant.Gb20b => ok core.option.Option.None
+
+/-- [rupti_core::pma::pmm_domains]:
+    Source: 'core/src/pma.rs', lines 260:0-267:1
+    Visibility: public -/
+def pma.pmm_domains
+  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 4#usize)) := do
+  match v with
+  | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Gb202 =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        2099200#u32, 2099712#u32, 1573888#u32, 2097152#u32
+        ]))
+  | pma.Variant.Gb100 =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1575424#u32, 1580544#u32, 2103296#u32, 2408448#u32
+        ]))
+  | pma.Variant.Gb20b =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+
+/-- [rupti_core::pma::pmm_program_write]:
+    Source: 'core/src/pma.rs', lines 269:0-286:1
+    Visibility: public -/
+def pma.pmm_program_write
+  (base : Std.U32) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  let i1 ← lift (base &&& 3#u32)
+  if i1 != 0#u32
+  then ok core.option.Option.None
+  else
+    let i2 ← core.num.U32.MAX - 236#u32
+    if base > i2
+    then ok core.option.Option.None
+    else
+      if i >= 9#u32
+      then ok core.option.Option.None
+      else
+        match i with
+        | 0#uscalar =>
+          let i3 ← base + 156#u32
+          ok (core.option.Option.Some (i3, 0#u32))
+        | 1#uscalar =>
+          let i3 ← base + 236#u32
+          ok (core.option.Option.Some (i3, 1#u32))
+        | 2#uscalar =>
+          let i3 ← base + 80#u32
+          ok (core.option.Option.Some (i3, 454695192#u32))
+        | 3#uscalar =>
+          let i3 ← base + 64#u32
+          ok (core.option.Option.Some (i3, 7452#u32))
+        | 4#uscalar =>
+          let i3 ← base + 32#u32
+          ok (core.option.Option.Some (i3, 202375231#u32))
+        | 5#uscalar =>
+          let i3 ← base + 48#u32
+          ok (core.option.Option.Some (i3, 134217728#u32))
+        | 6#uscalar =>
+          let i3 ← base + 52#u32
+          ok (core.option.Option.Some (i3, 167772160#u32))
+        | 7#uscalar =>
+          let i3 ← base + 108#u32
+          ok (core.option.Option.Some (i3, 2#u32))
+        | 8#uscalar =>
+          let i3 ← base + 156#u32
+          ok (core.option.Option.Some (i3, 5#u32))
+        | _ => ok core.option.Option.None
+
+/-- [rupti_core::pma::pmm_counter_profile]:
+    Source: 'core/src/pma.rs', lines 288:0-301:1
+    Visibility: public -/
+def pma.pmm_counter_profile
+  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 9#usize)) := do
+  let o ← pma.pmm_domains v
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let sm0 ← Array.index_usize val 0#usize
+    let sm1 ← Array.index_usize val 1#usize
+    let fbp ← Array.index_usize val 2#usize
+    let sys ← Array.index_usize val 3#usize
+    let i ← sm0 + 156#u32
+    let i1 ← sm0 + 120#u32
+    let i2 ← sm1 + 120#u32
+    let i3 ← fbp + 120#u32
+    let i4 ← sys + 120#u32
+    let i5 ← sm0 + 188#u32
+    ok (core.option.Option.Some
+      (Array.make 9#usize [ i, 5#u32, i, 0#u32, i1, i2, i3, i4, i5 ]))
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Array Std.U32 9#usize) residual
+
 /-- [rupti_core::report::gpfifo]:
     Source: 'core/src/report.rs', lines 2:0-7:1
     Visibility: public -/
@@ -4430,6 +4866,38 @@ def rm_proto.Stream.valid
       else ok false
   else ok false
 
+/-- [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Topology}::default]:
+    Source: 'core/src/rm_proto.rs', lines 285:15-285:22
+    Visibility: public -/
+def rm_proto.Topology.Insts.CoreDefaultDefault.default
+  : RustM rm_proto.Topology := do
+  let i ← core.U32.Insts.CoreDefaultDefault.default
+  let a ←
+    core.Array.Insts.CoreDefaultDefault.default 32#usize
+      core.U16.Insts.CoreDefaultDefault
+  let a1 ←
+    core.Array.Insts.CoreDefaultDefault.default 32#usize
+      core.U32.Insts.CoreDefaultDefault
+  ok
+    {
+      architecture := i,
+      implementation := i,
+      blackwell := i,
+      gpcs := i,
+      max_tpc := i,
+      sms := i,
+      counts := a,
+      masks := a1
+    }
+
+/-- Trait implementation: [rupti_core::rm_proto::{impl core::default::Default for rupti_core::rm_proto::Topology}]
+    Source: 'core/src/rm_proto.rs', lines 285:15-285:22 -/
+@[reducible]
+def rm_proto.Topology.Insts.CoreDefaultDefault : core.default.Default
+  rm_proto.Topology := {
+  default := rm_proto.Topology.Insts.CoreDefaultDefault.default
+}
+
 /-- [rupti_core::timeline::N]
     Source: 'core/src/timeline.rs', lines 4:0-4:27
     Visibility: public -/
@@ -4465,7 +4933,7 @@ def timeline.Fifo.empty : RustM timeline.Fifo := do
     }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::prepare]:
-    Source: 'core/src/timeline.rs', lines 36:4-55:5
+    Source: 'core/src/timeline.rs', lines 36:4-57:5
     Visibility: public -/
 def timeline.Fifo.prepare
   (self : timeline.Fifo) (stream : Std.U64) (work : activity.Work)
@@ -4481,70 +4949,129 @@ def timeline.Fifo.prepare
       then
         if self.len != 0#usize
         then
-          if work.kind = 3#u32
+          if work.kind = 1#u32
           then
-            if work.graph = 0#u32
-            then
-              match last with
-              | core.option.Option.None =>
-                ok (core.option.Option.Some false,
+            match last with
+            | core.option.Option.None =>
+              ok (core.option.Option.Some false,
+                { self with stream, chain := false })
+            | core.option.Option.Some w =>
+              if w.kind = 1#u32
+              then
+                ok (core.option.Option.Some (w.stream = work.stream),
                   { self with stream, chain := false })
-              | core.option.Option.Some w =>
-                if w.kind = work.kind
+              else
+                if w.kind = 2#u32
                 then
-                  if w.graph = 0#u32
+                  ok (core.option.Option.Some (w.stream = work.stream),
+                    { self with stream, chain := false })
+                else
+                  if w.kind = 3#u32
                   then
-                    let i ← core.num.U32.wrapping_add w.id 1#u32
-                    if i = work.id
+                    ok (core.option.Option.Some (w.stream = work.stream),
+                      { self with stream, chain := false })
+                  else
+                    if w.kind = 10#u32
                     then
                       ok (core.option.Option.Some (w.stream = work.stream),
                         { self with stream, chain := false })
                     else
                       ok (core.option.Option.Some false,
                         { self with stream, chain := false })
-                  else
-                    ok (core.option.Option.Some false,
-                      { self with stream, chain := false })
-                else
-                  ok (core.option.Option.Some false,
-                    { self with stream, chain := false })
-            else
-              ok (core.option.Option.Some false,
-                { self with stream, chain := false })
           else
-            if work.kind = 10#u32
+            if work.kind = 2#u32
             then
-              if work.graph = 0#u32
-              then
-                match last with
-                | core.option.Option.None =>
-                  ok (core.option.Option.Some false,
+              match last with
+              | core.option.Option.None =>
+                ok (core.option.Option.Some false,
+                  { self with stream, chain := false })
+              | core.option.Option.Some w =>
+                if w.kind = 1#u32
+                then
+                  ok (core.option.Option.Some (w.stream = work.stream),
                     { self with stream, chain := false })
-                | core.option.Option.Some w =>
-                  if w.kind = work.kind
+                else
+                  if w.kind = 2#u32
                   then
-                    if w.graph = 0#u32
+                    ok (core.option.Option.Some (w.stream = work.stream),
+                      { self with stream, chain := false })
+                  else
+                    if w.kind = 3#u32
                     then
-                      let i ← core.num.U32.wrapping_add w.id 1#u32
-                      if i = work.id
+                      ok (core.option.Option.Some (w.stream = work.stream),
+                        { self with stream, chain := false })
+                    else
+                      if w.kind = 10#u32
                       then
                         ok (core.option.Option.Some (w.stream = work.stream),
                           { self with stream, chain := false })
                       else
                         ok (core.option.Option.Some false,
                           { self with stream, chain := false })
-                    else
-                      ok (core.option.Option.Some false,
-                        { self with stream, chain := false })
+            else
+              if work.kind = 3#u32
+              then
+                match last with
+                | core.option.Option.None =>
+                  ok (core.option.Option.Some false,
+                    { self with stream, chain := false })
+                | core.option.Option.Some w =>
+                  if w.kind = 1#u32
+                  then
+                    ok (core.option.Option.Some (w.stream = work.stream),
+                      { self with stream, chain := false })
                   else
+                    if w.kind = 2#u32
+                    then
+                      ok (core.option.Option.Some (w.stream = work.stream),
+                        { self with stream, chain := false })
+                    else
+                      if w.kind = 3#u32
+                      then
+                        ok (core.option.Option.Some (w.stream = work.stream),
+                          { self with stream, chain := false })
+                      else
+                        if w.kind = 10#u32
+                        then
+                          ok (core.option.Option.Some (w.stream = work.stream),
+                            { self with stream, chain := false })
+                        else
+                          ok (core.option.Option.Some false,
+                            { self with stream, chain := false })
+              else
+                if work.kind = 10#u32
+                then
+                  match last with
+                  | core.option.Option.None =>
                     ok (core.option.Option.Some false,
                       { self with stream, chain := false })
-              else
-                ok (core.option.Option.Some false,
-                  { self with stream, chain := false })
-            else
-              ok (core.option.Option.Some false,
-                { self with stream, chain := false })
+                  | core.option.Option.Some w =>
+                    if w.kind = 1#u32
+                    then
+                      ok (core.option.Option.Some (w.stream = work.stream),
+                        { self with stream, chain := false })
+                    else
+                      if w.kind = 2#u32
+                      then
+                        ok (core.option.Option.Some (w.stream = work.stream),
+                          { self with stream, chain := false })
+                      else
+                        if w.kind = 3#u32
+                        then
+                          ok (core.option.Option.Some (w.stream = work.stream),
+                            { self with stream, chain := false })
+                        else
+                          if w.kind = 10#u32
+                          then
+                            ok (core.option.Option.Some (w.stream =
+                              work.stream),
+                              { self with stream, chain := false })
+                          else
+                            ok (core.option.Option.Some false,
+                              { self with stream, chain := false })
+                else
+                  ok (core.option.Option.Some false,
+                    { self with stream, chain := false })
         else
           ok (core.option.Option.Some false,
             { self with stream, chain := false })
@@ -4553,8 +5080,15 @@ def timeline.Fifo.prepare
           { self with stream, chain := false })
     else ok (core.option.Option.Some false, { self with stream })
 
+/-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::break_chain]:
+    Source: 'core/src/timeline.rs', lines 58:4-60:5
+    Visibility: public -/
+def timeline.Fifo.break_chain
+  (self : timeline.Fifo) : RustM timeline.Fifo := do
+  ok { self with chain := false }
+
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::finish]:
-    Source: 'core/src/timeline.rs', lines 56:4-62:5
+    Source: 'core/src/timeline.rs', lines 61:4-67:5
     Visibility: public -/
 def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
   if self.len < 16383#usize
@@ -4565,7 +5099,7 @@ def timeline.Fifo.finish (self : timeline.Fifo) : RustM timeline.Fifo := do
   else ok self
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::retire]:
-    Source: 'core/src/timeline.rs', lines 63:4-68:5
+    Source: 'core/src/timeline.rs', lines 68:4-73:5
     Visibility: public -/
 def timeline.Fifo.retire
   (self : timeline.Fifo) (i : Std.Usize) : RustM timeline.Fifo := do
@@ -4580,7 +5114,7 @@ def timeline.Fifo.retire
   else ok self
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::clear]:
-    Source: 'core/src/timeline.rs', lines 153:4-158:5
+    Source: 'core/src/timeline.rs', lines 158:4-163:5
     Visibility: public -/
 def timeline.Slot.clear
   (self : timeline.Slot) (failed : Bool) : RustM timeline.Slot := do
@@ -4589,7 +5123,7 @@ def timeline.Slot.clear
   else ok { self with work := core.option.Option.None }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::commit]:
-    Source: 'core/src/timeline.rs', lines 69:4-75:5
+    Source: 'core/src/timeline.rs', lines 74:4-80:5
     Visibility: public -/
 def timeline.Fifo.commit
   (self : timeline.Fifo) (slot : timeline.Slot) (success : Bool)
@@ -4607,7 +5141,7 @@ def timeline.Fifo.commit
        ok (self, slot1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::resolve]:
-    Source: 'core/src/timeline.rs', lines 136:4-143:5
+    Source: 'core/src/timeline.rs', lines 141:4-148:5
     Visibility: public -/
 def timeline.Slot.resolve
   (self : timeline.Slot) (status : Std.I32) (release : Bool) :
@@ -4629,7 +5163,7 @@ def timeline.Slot.resolve
       ok (self.work, self1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::poll_step]:
-    Source: 'core/src/timeline.rs', lines 76:4-88:5
+    Source: 'core/src/timeline.rs', lines 81:4-93:5
     Visibility: public -/
 def timeline.Fifo.poll_step
   (self : timeline.Fifo) (i : Std.Usize) (slot : timeline.Slot)
@@ -4644,7 +5178,7 @@ def timeline.Fifo.poll_step
   else ok (w, self, slot1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Fifo}::scan]:
-    Source: 'core/src/timeline.rs', lines 89:4-94:5
+    Source: 'core/src/timeline.rs', lines 94:4-99:5
     Visibility: public -/
 def timeline.Fifo.scan
   (self : timeline.Fifo) (flush : Bool) :
@@ -4655,7 +5189,7 @@ def timeline.Fifo.scan
   else ok (self.len, self)
 
 /-- [rupti_core::timeline::poll]:
-    Source: 'core/src/timeline.rs', lines 96:0-102:1
+    Source: 'core/src/timeline.rs', lines 101:0-107:1
     Visibility: public -/
 def timeline.poll
   (busy : Bool) (flush : Bool) (release : Bool) (remaining : Std.Usize) :
@@ -4674,7 +5208,7 @@ def timeline.poll
     else remaining - 1#usize
 
 /-- [rupti_core::timeline::start]:
-    Source: 'core/src/timeline.rs', lines 103:0-109:1
+    Source: 'core/src/timeline.rs', lines 108:0-114:1
     Visibility: public -/
 def timeline.start
   (chained : Bool) (own : Std.U64) (predecessor : Std.U64) :
@@ -4685,7 +5219,7 @@ def timeline.start
   else ok own
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::empty]:
-    Source: 'core/src/timeline.rs', lines 120:4-127:5
+    Source: 'core/src/timeline.rs', lines 125:4-132:5
     Visibility: public -/
 def timeline.Slot.empty : RustM timeline.Slot := do
   ok
@@ -4697,7 +5231,7 @@ def timeline.Slot.empty : RustM timeline.Slot := do
     }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::stage]:
-    Source: 'core/src/timeline.rs', lines 149:4-152:5
+    Source: 'core/src/timeline.rs', lines 154:4-157:5
     Visibility: public -/
 def timeline.Slot.stage
   (self : timeline.Slot) (w : activity.Work) (chained : Bool) :
@@ -4706,7 +5240,7 @@ def timeline.Slot.stage
   ok { self with chained, work := (core.option.Option.Some w) }
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::insert]:
-    Source: 'core/src/timeline.rs', lines 128:4-135:5
+    Source: 'core/src/timeline.rs', lines 133:4-140:5
     Visibility: public -/
 def timeline.Slot.insert
   (self : timeline.Slot) (w : activity.Work) (chained : Bool) (prev : Std.U64)
@@ -4730,7 +5264,7 @@ def timeline.Slot.insert
              ok (true, self1)
 
 /-- [rupti_core::timeline::{rupti_core::timeline::Slot}::release]:
-    Source: 'core/src/timeline.rs', lines 144:4-148:5
+    Source: 'core/src/timeline.rs', lines 149:4-153:5
     Visibility: public -/
 def timeline.Slot.release
   (self : timeline.Slot) : RustM ((Std.U64 × Std.U64) × timeline.Slot) := do
@@ -4738,7 +5272,7 @@ def timeline.Slot.release
   ok ((self.start, self.end), self1)
 
 /-- [rupti_core::timeline::anchor]:
-    Source: 'core/src/timeline.rs', lines 160:0-166:1
+    Source: 'core/src/timeline.rs', lines 165:0-171:1
     Visibility: public -/
 def timeline.anchor (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
   if after <= before
@@ -4748,7 +5282,7 @@ def timeline.anchor (before : Std.U64) (after : Std.U64) : RustM Std.U64 := do
        before + i1
 
 /-- [rupti_core::timeline::interval]:
-    Source: 'core/src/timeline.rs', lines 167:0-170:1
+    Source: 'core/src/timeline.rs', lines 172:0-175:1
     Visibility: public -/
 def timeline.interval
   (epoch : Std.U64) (offset : Std.U64) (duration : Std.U64) :
@@ -4759,7 +5293,7 @@ def timeline.interval
   ok (time, i)
 
 /-- [rupti_core::timeline::bounds]:
-    Source: 'core/src/timeline.rs', lines 172:0-178:1
+    Source: 'core/src/timeline.rs', lines 177:0-183:1
     Visibility: public -/
 def timeline.bounds
   (start : Std.U64) («end» : Std.U64) : RustM (Std.U64 × Std.U64) := do
@@ -4769,7 +5303,7 @@ def timeline.bounds
        ok («end», i)
 
 /-- [rupti_core::timeline::stamp]:
-    Source: 'core/src/timeline.rs', lines 180:0-184:1
+    Source: 'core/src/timeline.rs', lines 185:0-189:1
     Visibility: public -/
 def timeline.stamp
   (epoch : Std.U64) (a : Std.U64) (b : Std.U64) :
@@ -4780,7 +5314,7 @@ def timeline.stamp
   ok («end», t, u)
 
 /-- [rupti_core::timeline::accepts]:
-    Source: 'core/src/timeline.rs', lines 185:0-187:1
+    Source: 'core/src/timeline.rs', lines 190:0-192:1
     Visibility: public -/
 def timeline.accepts
   (anchor : Std.U64) (owner : Std.Usize) (context : Std.Usize) :
@@ -4791,12 +5325,12 @@ def timeline.accepts
   else ok (owner = context)
 
 /-- [rupti_core::timeline::MAX_LANES]
-    Source: 'core/src/timeline.rs', lines 189:0-189:32
+    Source: 'core/src/timeline.rs', lines 194:0-194:32
     Visibility: public -/
 @[global_simps, irreducible] def timeline.MAX_LANES : Std.Usize := 64#usize
 
 /-- [rupti_core::timeline::lane_limit]:
-    Source: 'core/src/timeline.rs', lines 190:0-196:1
+    Source: 'core/src/timeline.rs', lines 195:0-201:1
     Visibility: public -/
 def timeline.lane_limit (requested : Std.Usize) : RustM Std.Usize := do
   if requested = 0#usize

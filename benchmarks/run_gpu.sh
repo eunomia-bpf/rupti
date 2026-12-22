@@ -8,7 +8,7 @@ OPENRM_SECS="${OPENRM_SECS:-4}"
 MODEL="${MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
 
 mkdir -p "$TRACE_DIR"
-cargo build --locked --release -p rupti-ffi
+cargo rustc --locked --release -p rupti --no-default-features --crate-type staticlib,cdylib
 ./cupti/build.sh
 
 benchmarks/build_probe.sh "$TRACE_DIR/openrm_probe"
