@@ -524,3 +524,126 @@ pub fn etbl_stream_arg_slot(domain: u32, id: u32) -> i32 {
         -1
     }
 }
+
+/// Activity record kinds whose delivery order must remain strictly FIFO across
+/// concurrent `bufferCompleted` callbacks (CUPTI_ACTIVITY_KIND_MARKER = 12,
+/// CUPTI_ACTIVITY_KIND_MARKER_DATA = 13).
+pub fn buffer_is_ordered_kind(kind: u32) -> bool {
+    kind == 12 || kind == 13
+}
+
+/// Number of pool buffer slots to probe for an activity record.
+/// Ordered records route through the single dedicated slot `0` so START and END
+/// markers can never split across buffers or deliver out of order.
+/// Unordered records avoid slot `0` whenever `reserve_ordered && pool > 1`.
+pub fn buffer_probe_count(pool: usize, ordered: bool, reserve_ordered: bool) -> usize {
+    let p = if pool > 64 { 64 } else { pool };
+    if p == 0 {
+        0
+    } else if ordered {
+        1
+    } else if reserve_ordered && p > 1 {
+        p - 1
+    } else {
+        p
+    }
+}
+
+/// Pool slot index `< min(pool, 64)` for probe iteration `step`.
+/// Ordered records always select slot `0`. Unordered records stay in `1..p`
+/// whenever `reserve_ordered && p > 1`.
+pub fn buffer_probe_slot(
+    pool: usize,
+    step: usize,
+    tid: usize,
+    per_thread: bool,
+    ordered: bool,
+    reserve_ordered: bool,
+) -> usize {
+    let p = if pool > 64 { 64 } else { pool };
+    if p <= 1 || ordered {
+        0
+    } else if reserve_ordered {
+        let span = p - 1;
+        let base = if per_thread { tid % span } else { 0 };
+        1 + ((step % span + base) % span)
+    } else {
+        let base = if per_thread { tid % p } else { 0 };
+        (step % p + base) % p
+    }
+}
+
+/// Synchronous memory allocation/release classifier for export-table exit
+/// dispatch (`domain == 1` Driver, `domain == 2` Runtime).
+///
+/// Returns `0` for non-memory CBIDs, or `(layout_tag << 4) | (alloc << 3) | mkind`:
+/// - `mkind`: `2` PINNED, `3` DEVICE, `4` ARRAY, `5` MANAGED
+/// - `alloc`: `8` = allocation, `0` = release
+/// - `layout_tag`:
+///   - `1`: standard 64-bit (`alloc ? (*p[0], p[1]) : (p[0], 0)`)
+///   - `2`: direct 64-bit with byte length (`p[0], p[1]`: `cuMemMap`/`cuMemUnmap`)
+///   - `3`: legacy 32-bit `CUdeviceptr_v1` (`cuMemAlloc` 29 / `cuMemFree` 33)
+///   - `4`: legacy 32-bit pitch (`cuMemAllocPitch` 31)
+///   - `5`: 64-bit pitch (`cuMemAllocPitch_v2` 244 / `cudaMallocPitch` 21)
+///   - `6`: array with channel format (`cudaMallocArray` 23)
+///   - `7`: 3D pitched allocation (`cudaMalloc3D` 140)
+pub fn sync_mem_op_kind(domain: u32, id: u32) -> u32 {
+    if domain == 1 {
+        match id {
+            29 => 0x3b,
+            31 => 0x4b,
+            33 => 0x33,
+            38 => 0x12,
+            243 | 549 => 0x1b,
+            244 => 0x5b,
+            245 | 550 => 0x13,
+            294 => 0x1a,
+            371 => 0x1d,
+            551 => 0x2b,
+            552 => 0x23,
+            _ => 0,
+        }
+    } else if domain == 2 {
+        match id {
+            20 => 0x1b,
+            21 => 0x5b,
+            22 => 0x13,
+            23 => 0x6c,
+            24 => 0x14,
+            25 => 0x1a,
+            26 => 0x12,
+            140 => 0x7b,
+            206 => 0x1d,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
+/// Saturating `u64` multiplication without overflow.
+pub fn sat_mul_u64(a: u64, b: u64) -> u64 {
+    if a == 0 || b == 0 {
+        0
+    } else if a > u64::MAX / b {
+        u64::MAX
+    } else {
+        a * b
+    }
+}
+
+/// Overflow-safe allocated byte count for pitched, 2D/3D, and array allocations.
+pub fn alloc_extent_bytes(row: u64, h: u64, d: u64, elem: u64) -> u64 {
+    sat_mul_u64(sat_mul_u64(sat_mul_u64(row, h), d), elem)
+}
+
+/// Bytes per element for `cudaChannelFormatDesc { x, y, z, w }` (clamping any
+/// negative channel bit-width to zero, rounding bit sum up to whole bytes).
+#[expect(clippy::manual_div_ceil, reason = "extract division into Lean")]
+pub fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
+    let bx = if x > 0 { x as u64 } else { 0 };
+    let by = if y > 0 { y as u64 } else { 0 };
+    let bz = if z > 0 { z as u64 } else { 0 };
+    let bw = if w > 0 { w as u64 } else { 0 };
+    (bx + by + bz + bw + 7) / 8
+}

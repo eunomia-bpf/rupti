@@ -1319,6 +1319,158 @@ def activity.etbl_stream_arg_slot
       | _ => ok (-1)#i32
     else ok (-1)#i32
 
+/-- [rupti_core::activity::buffer_is_ordered_kind]:
+    Source: 'core/src/activity.rs', lines 531:0-533:1
+    Visibility: public -/
+def activity.buffer_is_ordered_kind (kind : Std.U32) : RustM Bool := do
+  if kind = 12#u32
+  then ok true
+  else ok (kind = 13#u32)
+
+/-- [rupti_core::activity::buffer_probe_count]:
+    Source: 'core/src/activity.rs', lines 539:0-550:1
+    Visibility: public -/
+def activity.buffer_probe_count
+  (pool : Std.Usize) (ordered : Bool) (reserve_ordered : Bool) :
+  RustM Std.Usize
+  := do
+  let p ← if pool > 64#usize
+            then ok 64#usize
+            else ok pool
+  if p = 0#usize
+  then ok 0#usize
+  else
+    if ordered
+    then ok 1#usize
+    else
+      if reserve_ordered
+      then if p > 1#usize
+           then p - 1#usize
+           else ok p
+      else ok p
+
+/-- [rupti_core::activity::buffer_probe_slot]:
+    Source: 'core/src/activity.rs', lines 555:0-574:1
+    Visibility: public -/
+def activity.buffer_probe_slot
+  (pool : Std.Usize) (step : Std.Usize) (tid : Std.Usize) (per_thread : Bool)
+  (ordered : Bool) (reserve_ordered : Bool) :
+  RustM Std.Usize
+  := do
+  let p ← if pool > 64#usize
+            then ok 64#usize
+            else ok pool
+  if p <= 1#usize
+  then ok 0#usize
+  else
+    if ordered
+    then ok 0#usize
+    else
+      if reserve_ordered
+      then
+        let span ← p - 1#usize
+        let base ← if per_thread
+                     then tid % span
+                     else ok 0#usize
+        let i ← step % span
+        let i1 ← i + base
+        let i2 ← i1 % span
+        1#usize + i2
+      else
+        let base ← if per_thread
+                     then tid % p
+                     else ok 0#usize
+        let i ← step % p
+        let i1 ← i + base
+        i1 % p
+
+/-- [rupti_core::activity::sync_mem_op_kind]:
+    Source: 'core/src/activity.rs', lines 590:0-622:1
+    Visibility: public -/
+def activity.sync_mem_op_kind
+  (domain : Std.U32) (id : Std.U32) : RustM Std.U32 := do
+  if domain = 1#u32
+  then
+    match id with
+    | 29#uscalar => ok 59#u32
+    | 31#uscalar => ok 75#u32
+    | 33#uscalar => ok 51#u32
+    | 38#uscalar => ok 18#u32
+    | 243#uscalar => ok 27#u32
+    | 549#uscalar => ok 27#u32
+    | 244#uscalar => ok 91#u32
+    | 245#uscalar => ok 19#u32
+    | 550#uscalar => ok 19#u32
+    | 294#uscalar => ok 26#u32
+    | 371#uscalar => ok 29#u32
+    | 551#uscalar => ok 43#u32
+    | 552#uscalar => ok 35#u32
+    | _ => ok 0#u32
+  else
+    if domain = 2#u32
+    then
+      match id with
+      | 20#uscalar => ok 27#u32
+      | 21#uscalar => ok 91#u32
+      | 22#uscalar => ok 19#u32
+      | 23#uscalar => ok 108#u32
+      | 24#uscalar => ok 20#u32
+      | 25#uscalar => ok 26#u32
+      | 26#uscalar => ok 18#u32
+      | 140#uscalar => ok 123#u32
+      | 206#uscalar => ok 29#u32
+      | _ => ok 0#u32
+    else ok 0#u32
+
+/-- [rupti_core::activity::sat_mul_u64]:
+    Source: 'core/src/activity.rs', lines 625:0-633:1
+    Visibility: public -/
+def activity.sat_mul_u64 (a : Std.U64) (b : Std.U64) : RustM Std.U64 := do
+  if a = 0#u64
+  then ok 0#u64
+  else
+    if b = 0#u64
+    then ok 0#u64
+    else
+      let i ← core.num.U64.MAX / b
+      if a > i
+      then ok core.num.U64.MAX
+      else a * b
+
+/-- [rupti_core::activity::alloc_extent_bytes]:
+    Source: 'core/src/activity.rs', lines 636:0-638:1
+    Visibility: public -/
+def activity.alloc_extent_bytes
+  (row : Std.U64) (h : Std.U64) (d : Std.U64) (elem : Std.U64) :
+  RustM Std.U64
+  := do
+  let i ← activity.sat_mul_u64 row h
+  let i1 ← activity.sat_mul_u64 i d
+  activity.sat_mul_u64 i1 elem
+
+/-- [rupti_core::activity::channel_elem_bytes]:
+    Source: 'core/src/activity.rs', lines 643:0-649:1
+    Visibility: public -/
+def activity.channel_elem_bytes
+  (x : Std.I32) (y : Std.I32) (z : Std.I32) (w : Std.I32) : RustM Std.U64 := do
+  let bx ← if x > 0#i32
+             then ok (IScalar.hcast .U64 x)
+             else ok 0#u64
+  let «by» ← if y > 0#i32
+                 then ok (IScalar.hcast .U64 y)
+                 else ok 0#u64
+  let bz ← if z > 0#i32
+             then ok (IScalar.hcast .U64 z)
+             else ok 0#u64
+  let bw ← if w > 0#i32
+             then ok (IScalar.hcast .U64 w)
+             else ok 0#u64
+  let i ← bx + «by»
+  let i1 ← i + bz
+  let i2 ← i1 + bw
+  let i3 ← i2 + 7#u64
+  i3 / 8#u64
+
 /-- [rupti_core::clock::{impl core::clone::Clone for rupti_core::clock::Clock}::clone]:
     Source: 'core/src/clock.rs', lines 2:9-2:14
     Visibility: public -/
@@ -4496,6 +4648,19 @@ def hw_stamp.qmd_disarm_can_clear
        then ok (seq_before = seq_now)
        else ok false
   else ok false
+
+/-- [rupti_core::hw_stamp::retire_wait_action]:
+    Source: 'core/src/hw_stamp.rs', lines 543:0-551:1
+    Visibility: public -/
+def hw_stamp.retire_wait_action
+  (active : Std.U32) (elapsed_ns : Std.U64) (limit_ns : Std.U64) :
+  RustM Std.U32
+  := do
+  if active = 0#u32
+  then ok 0#u32
+  else if elapsed_ns >= limit_ns
+       then ok 2#u32
+       else ok 1#u32
 
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
