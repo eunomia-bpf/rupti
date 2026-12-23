@@ -830,8 +830,50 @@ def activity.capture
            else ok depth
     else ok depth
 
+/-- [rupti_core::activity::capture_should_remove_stream]:
+    Source: 'core/src/activity.rs', lines 246:0-248:1
+    Visibility: public -/
+def activity.capture_should_remove_stream (status : Std.I32) : RustM Bool := do
+  if status = 0#i32
+  then ok true
+  else ok (status = 901#i32)
+
+/-- [rupti_core::activity::nvtx_marker_detail]:
+    Source: 'core/src/activity.rs', lines 252:0-260:1
+    Visibility: public -/
+def activity.nvtx_marker_detail (id : Std.U32) : RustM Std.U32 := do
+  if id = 1#u32
+  then ok 1#u32
+  else
+    if id = 4#u32
+    then ok 2#u32
+    else if id = 8#u32
+         then ok 2#u32
+         else ok 4#u32
+
+/-- [rupti_core::activity::nvtx_should_shift]:
+    Source: 'core/src/activity.rs', lines 266:0-274:1
+    Visibility: public -/
+def activity.nvtx_should_shift
+  (pos : Std.U32) (cur : Std.U32) (home : Std.U32) (cap : Std.U32) :
+  RustM Bool
+  := do
+  if cap = 0#u32
+  then ok false
+  else
+    let i ← cap - 1#u32
+    let i1 ← lift (cap &&& i)
+    if i1 != 0#u32
+    then ok false
+    else
+      let i2 ← core.num.U32.wrapping_sub pos home
+      let d_pos ← lift (i2 &&& i)
+      let i3 ← core.num.U32.wrapping_sub cur home
+      let d_cur ← lift (i3 &&& i)
+      ok (d_pos < d_cur)
+
 /-- [rupti_core::activity::select]:
-    Source: 'core/src/activity.rs', lines 243:0-268:1
+    Source: 'core/src/activity.rs', lines 275:0-300:1
     Visibility: public -/
 def activity.select
   (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
@@ -912,7 +954,7 @@ def activity.select
       })
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::check]:
-    Source: 'core/src/activity.rs', lines 277:4-285:5
+    Source: 'core/src/activity.rs', lines 309:4-317:5
     Visibility: public -/
 def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
   if self.skip
@@ -931,7 +973,7 @@ def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
       else ok 1#i32
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::consume]:
-    Source: 'core/src/activity.rs', lines 286:4-297:5
+    Source: 'core/src/activity.rs', lines 318:4-329:5
     Visibility: public -/
 def activity.Cursor.consume
   (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
@@ -946,7 +988,7 @@ def activity.Cursor.consume
     else ok (0#i32, self)
 
 /-- [rupti_core::activity::graph_work]:
-    Source: 'core/src/activity.rs', lines 302:0-309:1
+    Source: 'core/src/activity.rs', lines 334:0-341:1
     Visibility: public -/
 def activity.graph_work
   (node : activity.Work) (launch : activity.Work) (id : Std.U32)
@@ -966,7 +1008,7 @@ def activity.graph_work
     }
 
 /-- [rupti_core::activity::next_handle]:
-    Source: 'core/src/activity.rs', lines 312:0-318:1
+    Source: 'core/src/activity.rs', lines 344:0-350:1
     Visibility: public -/
 def activity.next_handle (last : Std.U32) : RustM Std.U32 := do
   if last >= 4294967294#u32
@@ -974,7 +1016,7 @@ def activity.next_handle (last : Std.U32) : RustM Std.U32 := do
   else last + 1#u32
 
 /-- [rupti_core::activity::lookup_handle]:
-    Source: 'core/src/activity.rs', lines 320:0-326:1
+    Source: 'core/src/activity.rs', lines 352:0-358:1
     Visibility: public -/
 def activity.lookup_handle
   (key : Std.U64) (stored : Std.U64) (id : Std.U32) : RustM Std.U32 := do
@@ -985,7 +1027,7 @@ def activity.lookup_handle
   else ok 0#u32
 
 /-- [rupti_core::activity::intern_slot]:
-    Source: 'core/src/activity.rs', lines 328:0-330:1
+    Source: 'core/src/activity.rs', lines 360:0-362:1
     Visibility: public -/
 def activity.intern_slot
   (hash : Std.U32) (step : Std.U32) : RustM Std.U32 := do
@@ -995,7 +1037,7 @@ def activity.intern_slot
   i2 % 65536#u32
 
 /-- [rupti_core::activity::intern_action]:
-    Source: 'core/src/activity.rs', lines 331:0-339:1
+    Source: 'core/src/activity.rs', lines 363:0-371:1
     Visibility: public -/
 def activity.intern_action
   (occupied : Bool) (same_hash : Bool) (equal : Bool) : RustM Std.U32 := do
@@ -1008,7 +1050,7 @@ def activity.intern_action
   else ok 1#u32
 
 /-- [rupti_core::activity::buffer_bound]:
-    Source: 'core/src/activity.rs', lines 341:0-353:1
+    Source: 'core/src/activity.rs', lines 373:0-385:1
     Visibility: public -/
 def activity.buffer_bound
   (pool : Bool) (value : Std.Usize) : RustM Std.Usize := do
@@ -1026,7 +1068,7 @@ def activity.buffer_bound
       else ok value
 
 /-- [rupti_core::activity::chip_id_from_rm]:
-    Source: 'core/src/activity.rs', lines 356:0-401:1
+    Source: 'core/src/activity.rs', lines 388:0-433:1
     Visibility: public -/
 def activity.chip_id_from_rm
   (arch : Std.U32) (implementation : Std.U32) : RustM Std.U32 := do
@@ -1081,7 +1123,7 @@ def activity.chip_id_from_rm
       | _ => ok 0#u32
 
 /-- [rupti_core::activity::chip_id_from_cc]:
-    Source: 'core/src/activity.rs', lines 403:0-423:1
+    Source: 'core/src/activity.rs', lines 435:0-455:1
     Visibility: public -/
 def activity.chip_id_from_cc
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -1124,7 +1166,7 @@ def activity.chip_id_from_cc
   | _ => ok 0#u32
 
 /-- [rupti_core::activity::copy_detail]:
-    Source: 'core/src/activity.rs', lines 424:0-436:1
+    Source: 'core/src/activity.rs', lines 456:0-468:1
     Visibility: public -/
 def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   let «from» ←
@@ -1151,7 +1193,7 @@ def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   ok (i3 ||| i4)
 
 /-- [rupti_core::activity::{rupti_core::activity::Buffer}::reserve]:
-    Source: 'core/src/activity.rs', lines 442:4-450:5
+    Source: 'core/src/activity.rs', lines 474:4-482:5
     Visibility: public -/
 def activity.Buffer.reserve
   (self : activity.Buffer) (n : Std.Usize) :
@@ -1169,7 +1211,7 @@ def activity.Buffer.reserve
       ok (true, { self with count := i, used := «end» })
 
 /-- [rupti_core::activity::region]:
-    Source: 'core/src/activity.rs', lines 454:0-456:1
+    Source: 'core/src/activity.rs', lines 486:0-488:1
     Visibility: public -/
 def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   if base != 0#usize
@@ -4349,6 +4391,19 @@ def hw_stamp.dom3_decode_dims
     let i5 ← lift (UScalar.cast .U32 i4)
     let i6 ← lift (UScalar.cast .U32 w7)
     ok (Array.make 6#usize [ gx, gy, i2, i3, i5, i6 ])
+
+/-- [rupti_core::hw_stamp::qmd_disarm_can_clear]:
+    Source: 'core/src/hw_stamp.rs', lines 535:0-537:1
+    Visibility: public -/
+def hw_stamp.qmd_disarm_can_clear
+  (active : Bool) (seq_before : Std.U32) (seq_now : Std.U32) (err : Std.I32) :
+  RustM Bool
+  := do
+  if active
+  then if err = 0#i32
+       then ok (seq_before = seq_now)
+       else ok false
+  else ok false
 
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
