@@ -34,7 +34,11 @@ def registers (r : core.option.Option (U32 × U32)) : Option (Nat × Nat) :=
 
 
 def chip (a i : U32) : core.option.Option pma.Variant :=
-  if a.val = 0x170 ∨ a.val = 0x180 ∨ a.val = 0x190 then .Some .Legacy
+  if a.val = 0x140 then .Some .Volta
+  else if a.val = 0x160 then .Some .Turing
+  else if a.val = 0x170 then .Some .Ampere
+  else if a.val = 0x180 then .Some .Hopper
+  else if a.val = 0x190 then .Some .Ada
   else if a.val = 0x1a0 then .Some .Gb100
   else if a.val = 0x1b0 then .Some (if i.val = 0xb then .Gb20b else .Gb202)
   else .None
@@ -42,6 +46,8 @@ def chip (a i : U32) : core.option.Option pma.Variant :=
 theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
   unfold pma.variant
   split <;> simp_all [chip,global_simps,
+    show (320#32#uscalar : U32).val = 320 by rfl,
+    show (352#32#uscalar : U32).val = 352 by rfl,
     show (368#32#uscalar : U32).val = 368 by rfl,
     show (384#32#uscalar : U32).val = 384 by rfl,
     show (400#32#uscalar : U32).val = 400 by rfl,
@@ -51,45 +57,60 @@ theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
 
 def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
   match v with
-  | .Legacy => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
+  | .Legacy | .Volta | .Turing | .Ampere | .Hopper | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
   | .Gb202 => 0x200000 + g*0x4000 + 0x800 + (t*2+s)*0x200
   | .Gb100 => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1e00) + t*0x200
   | .Gb20b => 0x180000 + g*0x4000 + (if s = 0 then 0x400 else 0x1000) + t*0x200
 
--- Physical capacities separate the two SM banks on each layout. The public
--- planner accepts the wider selector field; this theorem states the bank
--- isolation property for selectors within the corresponding physical bank.
+-- The planner rejects limits above a bank's capacity before writing any SM.
 def bankCapacity : pma.Variant → Nat
-  | .Legacy => 6
+  | .Legacy | .Volta | .Turing | .Ampere | .Hopper | .Ada => 6
   | .Gb202 => 16
   | .Gb100 => 10
   | .Gb20b => 6
 
+-- A sparse physical selector can exceed the active count on Blackwell.
+def selectorLimit (v : pma.Variant) (count limit : Nat) : Nat :=
+  match v with
+  | .Gb202 | .Gb100 | .Gb20b => limit
+  | _ => count
+
 theorem sm_disjoint (v : pma.Variant) (g h t u sm other count limit : Nat)
     (capacity : limit ≤ bankCapacity v) (active : count ≤ limit)
-    (a : t < count) (b : u < count) (c : sm < 2) (d : other < 2)
+    (a : t < selectorLimit v count limit) (b : u < selectorLimit v count limit) (c : sm < 2) (d : other < 2)
     (distinct : g ≠ h ∨ t ≠ u ∨ sm ≠ other) :
     smAddress v g t sm count limit + 0x128 < smAddress v h u other count limit ∨
       smAddress v h u other count limit + 0x128 < smAddress v g t sm count limit := by
-  cases v <;> simp only [smAddress,bankCapacity] at *
+  cases v <;> simp only [smAddress,bankCapacity,selectorLimit] at *
   all_goals try split_ifs
   all_goals omega
 
 theorem sm_base (v : pma.Variant) (g t s count limit : U32) :
     pma.sm_base_for v g t s count limit ⦃ r => ∀ a, r = .Some a →
       g.val < 63 ∧ t.val < 16 ∧ s.val < 2 ∧ count.val ≤ limit.val ∧ limit.val ≤ 16 ∧
+      t.val < selectorLimit v count.val limit.val ∧ limit.val ≤ bankCapacity v ∧
       a.val = smAddress v g.val t.val s.val count.val limit.val ∧
       a.val % 512 = 0 ∧ a.val + 0x128 < 0x400000 ⦄ := by
-  cases v <;> unfold pma.sm_base_for pma.sm_base smAddress <;> step*
+  cases v <;> unfold pma.sm_base_for pma.sm_base smAddress bankCapacity selectorLimit <;> step*
   all_goals try (split <;> step*)
   all_goals simp_all [global_simps]
   all_goals omega
 
+theorem gb10_registers (g t s count limit : U32) (topology : g.val < 32) :
+    pma.sm_base_for .Gb20b g t s count limit ⦃ r =>
+      ∀ a, r = .Some a → a.val + 0x128 < 0x204a00 ⦄ := by
+  apply spec_mono (sm_base .Gb20b g t s count limit)
+  intro r h a ha
+  have facts := h a ha
+  simp only [smAddress] at facts
+  split at facts <;> omega
+
 def domainList : pma.Variant → List U32
   | .Legacy => []
+  | .Hopper => [0x180400#u32,0x181000#u32,0x200800#u32,0x244000#u32]
   | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
   | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
-  | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
+  | .Volta | .Turing | .Ampere | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
 
 theorem domains (v : pma.Variant) :
     pma.pmm_domains v ⦃ r => (r = .None ↔ v = .Legacy) ∧
@@ -102,11 +123,13 @@ theorem domains_disjoint (v : pma.Variant) :
 
 def profileList : pma.Variant → List U32
   | .Legacy => []
+  | .Hopper => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
+      0x200878#u32,0x244078#u32,0x1804bc#u32]
   | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x200a78#u32,
       0x180478#u32,0x200078#u32,0x2008bc#u32]
   | .Gb100 => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181e78#u32,
       0x201878#u32,0x24c078#u32,0x180abc#u32]
-  | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
+  | .Volta | .Turing | .Ampere | .Ada | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
       0x200278#u32,0x240078#u32,0x1804bc#u32]
 
 theorem profile (v : pma.Variant) :
@@ -166,8 +189,7 @@ theorem router (v : pma.Variant) (g i : U32) :
         0x180000 + g.val*0x4000 ≤ a.val ∧
         a.val ≤ 0x180000 + g.val*0x4000 + 0x320)) ⦄ := by
   cases v <;> simp only [pma.gpc_router_reset]
-  · split <;> simp [global_simps]
-  · split <;> simp [global_simps]
+  all_goals try (solve | split <;> simp [global_simps])
   · split
     · simp [global_simps]
     · split
@@ -209,24 +231,38 @@ theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v
   all_goals scalar_tac
 
 
-theorem global_legacy (i n : U32) :
-    pma.global_write_for .Legacy i n = pma.global_write false i n := by
-  simp [pma.global_write_for,pma.global_write]
-  simp_all [global_simps]
+def preBlackwell : pma.Variant → Bool
+  | .Gb100 | .Gb202 | .Gb20b => false
+  | _ => true
+
+theorem global_legacy (v : pma.Variant) (h : preBlackwell v) (i n : U32) :
+    pma.global_write_for v i n = pma.global_write false i n := by
+  cases v <;> simp_all [preBlackwell]
+  all_goals simp [pma.global_write_for,pma.global_write]
+  all_goals simp_all [global_simps]
 
 theorem global_gb202 (i n : U32) :
     pma.global_write_for .Gb202 i n = pma.global_write true i n := by
   simp [pma.global_write_for,pma.global_write]
   simp_all [global_simps]
 
-theorem sm_legacy (g t sm i : U32) :
-    pma.sm_write_for .Legacy g t sm i = pma.sm_write false g t sm i := by
-  simp [pma.sm_write_for,pma.sm_write]
-  simp_all [global_simps]
+theorem sm_legacy (v : pma.Variant) (h : preBlackwell v) (g t sm i : U32) :
+    pma.sm_write_for v g t sm i = pma.sm_write false g t sm i := by
+  cases v <;> simp_all [preBlackwell]
+  all_goals simp [pma.sm_write_for,pma.sm_write]
+  all_goals simp_all [global_simps]
 
 theorem sm_gb202 (g t sm i : U32) :
     pma.sm_write_for .Gb202 g t sm i = pma.sm_write true g t sm i := by
   simp [pma.sm_write_for,pma.sm_write]
   simp_all [global_simps]
+
+theorem trigger (v : pma.Variant) (i : U32) :
+    pma.pm_stream_enable_write v i ⦃ r =>
+      (r ≠ .None ↔ i.val < (if preBlackwell v then 1 else 3)) ∧
+      ∀ a value, r = .Some (a,value) → a.val % 4 = 0 ∧ a.val < 0x300000 ⦄ := by
+  cases v <;> simp only [pma.pm_stream_enable_write,preBlackwell]
+  all_goals split <;> simp_all [global_simps]
+  all_goals omega
 
 end BlackwellProof

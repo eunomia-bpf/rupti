@@ -293,3 +293,22 @@ Topology 216 {
     counts: [u16; 32] = 24,
     masks: [u32; 32] = 88
 });
+
+// NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL and GET_HS_CREDITS_MAPPING.
+// Pool IDs are opaque and need not equal the array indices.
+wire!(CreditPool 4 {total:u16=0, id:u8=2, kind:u8=3});
+wire!(CreditPools 124 {pools:[CreditPool;30]=0, count:u32=120});
+wire!(CreditMapping 194 {count:u16=0,status:u8=2,index:u8=3,queries:[[u8;3];63]=4,pad:u8=193});
+
+/// Equal share of a single GPC pool, subject to the per-router limit.
+pub fn credit_share(total: u32, members: u32) -> u32 {
+    if members == 0 {
+        return 0;
+    }
+    let share = total / members;
+    if share > 40 {
+        40
+    } else {
+        share
+    }
+}

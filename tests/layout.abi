@@ -7,6 +7,7 @@ rupti_cursor 48/8 consumed=0/8 update=8/1 wait=9/1 pad=10/6 available=16/8 retur
 rupti_fecs_header 32/8 get=0/4 put=4/4 count=8/8 dropped=16/8 var_dropped=24/8
 rupti_fecs_record 32/8 kind=0/2 subtype=2/2 var_data=4/4 tag=8/1 vm=9/1 seq=10/2 context=12/4 pid_mig=16/8 timestamp=24/8
 rupti_fecs_state 48/8 active=0/8 request=8/8 save=16/8 restore=24/8 resets=32/8 flags=40/4 pad=44/4
+rupti_full_snapshot 96/8 time=0/8 words=8/80 peak_warps=88/4 reserved=92/4
 rupti_graph 4416/8 api=0/104 owner=104/8 exec=112/8 pending=120/8 lost=128/8 completion=136/8 stream=144/8 correlation=152/8 epoch=160/8 ptimer=168/8 pending_time=176/8 reference=184/8 slots=192/1024 nodes=1216/256 from=1472/1024 to=2496/1024 plan=3520/768 incoming=4288/128
 rupti_graph_api 104/8 events=0/48 nodes=48/8 type=56/8 params=64/8 edges=72/8 event_node=80/8 depend=88/8 destroy_node=96/8
 rupti_graph_slot 32/8 node=0/8 function=8/8 start=16/8 end=24/8
