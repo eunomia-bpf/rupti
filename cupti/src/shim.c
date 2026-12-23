@@ -1198,6 +1198,19 @@ static Symbol *kernel_snapshot(const char *name, KernelResources resources) {
     return NULL;
 }
 
+static atomic_int ctx_cache_cfg = -1;
+static bool etbl_in_internal_cb(void);
+static int refresh_ctx_cache_cfg(void) {
+    static _Atomic(void *) ctx_cache_fn;
+    int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
+    int cc = -1;
+    if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
+        atomic_store_explicit(&ctx_cache_cfg, cc, memory_order_relaxed);
+        return cc;
+    }
+    return -1;
+}
+
 static KernelResources query_resources(void *fn, bool library, uint32_t domain, uint32_t dev) {
     KernelResources r = {0};
     if (in_fork_child()) return r;
@@ -1223,10 +1236,12 @@ static KernelResources query_resources(void *fn, bool library, uint32_t domain, 
         if (func ? func(&v, attrs[i], fn) : (!kernel || kernel(&v, attrs[i], fn, dev))) continue;
         if (v >= 0) values[i] = v;
     }
-    static _Atomic(void *) ctx_cache_fn;
-    int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
-    int cc = 0;
-    if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
+    int cc = atomic_load_explicit(&ctx_cache_cfg, memory_order_relaxed);
+    if (!etbl_in_internal_cb()) {
+        int live = refresh_ctx_cache_cfg();
+        if (live >= 0) cc = live;
+    }
+    if (cc >= 0 && cc <= 15) {
         r.cache_config = (uint8_t)(((unsigned)cc << 4) | (unsigned)cc);
     } else if (values[3] > 0 && values[3] <= 15) {
         r.cache_config = (uint8_t)(((unsigned)values[3] << 4) | (unsigned)values[3]);
@@ -1634,7 +1649,7 @@ static void stamp_metadata(Work *);
 // correlation stack. Only the outermost allocator owns the lifetime event.
 typedef struct {
     Dimensions cluster;
-    uint32_t epoch, symbols;
+    uint32_t epoch, symbols, shared;
     Work transfer;
     uint64_t start;
     bool stamped;
@@ -1646,6 +1661,10 @@ static atomic_bool detaching;
 
 static DispatchState *dispatch_state(void) {
     return (DispatchState *)(etbl_tls_ptr()+1);
+}
+
+static uint32_t dispatch_shared_bytes(void) {
+    return dispatch_state()->shared;
 }
 
 static void enable_metadata(EtblEnableCbFn enable, uint32_t h, uint64_t k) {
@@ -1711,7 +1730,8 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
     if (ok && d == 1) driver_metadata(id, p);
     if (etbl_tls.depth != 1) return;
     uint64_t mask = etbl_fast_mask(cb->context);
-    if (ok && s->transfer.kind && !s->stamped && !LOAD(capture_depth) &&
+    if (ok && s->transfer.kind && !s->stamped &&
+        !etbl_stream_capturing(s->transfer.stream ? (void *)2 : NULL) &&
         (mask & ACTIVITY_BIT(s->transfer.kind))) {
         s->transfer.id = etbl_tls.corr_id;
         s->transfer.context = uid(cb->context);
@@ -1746,14 +1766,27 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
     }
     if (!etbl_tls.depth) {
         s->cluster = (Dimensions){0};
+        s->shared = 0;
         s->transfer.kind = 0;
         if (p && sync_transfer_id(d,id)) transfer_enter(s,d,id,p);
     }
     // Other API packets can be smaller than a pointer.
-    if (p && domain == 6 && (id == 652 || id == 653))
-        s->cluster = driver_launch((void *)p[0], NULL).cluster;
-    if (p && domain == 7 && (id == 430 || id == 431))
-        s->cluster = runtime_launch((void *)p[0], NULL).cluster;
+    if (p && domain == 6 && (id == 652 || id == 653)) {
+        Operation op = driver_launch((void *)p[0], NULL);
+        s->cluster = op.cluster;
+        s->shared = op.work.dynamic;
+    }
+    if (p && domain == 7 && (id == 430 || id == 431)) {
+        Operation op = runtime_launch((void *)p[0], NULL);
+        s->cluster = op.cluster;
+        s->shared = op.work.dynamic;
+    }
+    if (p && domain == 6 && (id == 307 || id == 442)) {
+        s->shared = (uint32_t)p[4];
+    }
+    if (p && domain == 7 && (id == 211 || id == 214)) {
+        s->shared = (uint32_t)p[5];
+    }
 }
 
 static void etbl_dispatch(void *ud, uint32_t domain, uint32_t id, const void *data) {
