@@ -42,7 +42,7 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
         let mut k = activity::KernelResources {
             registers_per_thread: 0,
             shared_memory_config: 0,
-            reserved: 0,
+            cache_config: 0,
             static_shared_memory: w.detail,
             local_memory_per_thread: 0,
             shared_memory_executed: 0,

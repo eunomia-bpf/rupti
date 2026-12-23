@@ -39,7 +39,7 @@ int cuDeviceGetAttribute(int *out, int attr, int dev) {
     *out = cc[dev][attr-75]; return 0;
 }
 int cuFuncGetAttribute(int *out, int a, Handle f) {
-    static const int values[10] = {[1]=4096,[3]=32,[4]=72,[8]=98304,[9]=50};
+    static const int values[10] = {[1]=4096,[3]=32,[4]=72,[7]=2,[8]=98304,[9]=50};
     if (f == (Handle)88) return 1;
     assert(a >= 0 && a < 10 && values[a]);
     ++queries;
@@ -229,11 +229,11 @@ static void request(uint8_t **p, size_t *capacity, size_t *max) {
 static void check_kernel(void *p) {
     if (unavailable) {
         assert(!word(p,4) && !word(p,76) && word(p,80)==128 && !word(p,84));
-        assert(!word(p,88) && !word(p,140) && !wide(p,192));
+        assert(!word(p,88) && word(p,140)==128 && !wide(p,192));
         assert(!word(p,176) && !word(p,180) && !word(p,184));
         return;
     }
-    assert(word(p,4)==(72u<<16 | 50u<<8));
+    assert(word(p,4)==(72u<<16 | 50u<<8 | 0x22u));
     assert(word(p,80)==128 && word(p,84)==32 && word(p,88)==1024 && wide(p,192)==1024);
     assert(word(p,140)==98304 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
     const char *name=(const char *)wide(p,104);
@@ -354,16 +354,16 @@ static void kernels_test(void) {
                               .attrs=attrs,.count=2};
     rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
     for (U i=0;i<2;++i) OK(launch(&cfg,FUNC,NULL,NULL));
-    assert(stats(0)==5);
+    assert(stats(0)==6);
     for (U i=0;i<2;++i) OK(API(cudaLaunchKernelExC)(&rt,FUNC,NULL));
     no_drops();
-    assert(counts[10]==4 && stats(0)==10);
+    assert(counts[10]==4 && stats(0)==12);
     unavailable=true;
     rupti_launch_config plain=cfg;
     plain.attrs=NULL; plain.count=0;
     for (U i=0;i<2;++i) OK(launch(&plain,(Handle)44,NULL,NULL));
     no_drops();
-    assert(counts[10]==6 && stats(0)==15);
+    assert(counts[10]==6 && stats(0)==18);
     unavailable=false;
     OK(FN(cuModuleUnload,Handle)(FUNC));
     reload=true; kernel_index=0;

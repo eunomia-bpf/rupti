@@ -37,7 +37,7 @@ fn main() {
         if kind == 3 || kind == 10 {
             w.set_kernel(&KernelResources {registers_per_thread:301,shared_memory_config:75,
                 static_shared_memory:17,local_memory_per_thread:64,shared_memory_executed:98304,
-                cluster:[4,2,1],reserved:0,padding:0});
+                cluster:[4,2,1],cache_config:0x21,padding:0});
         }
         for word in &encode(&w,100,200,33)[..size(kind,profile)/8] {
             out.write_all(&word.to_le_bytes()).unwrap();

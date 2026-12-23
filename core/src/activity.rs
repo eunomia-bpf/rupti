@@ -7,15 +7,22 @@ Work 96 {kind:u32=0,id:u32=4,device:u32=8,context:u32=12,stream:u32=16,
 // Kernel variant of Work. The transport is shared with graph and timing queues.
 // Reuse the copy/event payload after select() so their ABI stays unchanged.
 wire!(#[derive(Clone, Copy)]
-KernelResources 32 {registers_per_thread:u16=0,shared_memory_config:u8=2,reserved:u8=3,
+KernelResources 32 {registers_per_thread:u16=0,shared_memory_config:u8=2,cache_config:u8=3,
     static_shared_memory:u32=4,local_memory_per_thread:u32=8,shared_memory_executed:u32=12,
     cluster:[u32; 3]=16,padding:u32=28});
 impl Work {
     pub fn set_kernel(&mut self, k: &KernelResources) {
         self.detail = k.static_shared_memory;
-        let header =
-            ((k.registers_per_thread as u32) << 16) | ((k.shared_memory_config as u32) << 8);
-        self.bytes = pair(header, k.shared_memory_executed);
+        let header = ((k.registers_per_thread as u32) << 16)
+            | ((k.shared_memory_config as u32) << 8)
+            | (k.cache_config as u32);
+        let floor = k.static_shared_memory.saturating_add(self.dynamic);
+        let executed = if k.shared_memory_executed >= floor {
+            k.shared_memory_executed
+        } else {
+            floor
+        };
+        self.bytes = pair(header, executed);
         self.event = k.local_memory_per_thread;
         self.sequence = pair(k.cluster[0], k.cluster[1]);
         self.runtime = k.cluster[2];

@@ -210,13 +210,36 @@ def packed (lo hi : U32) := lo.val ||| hi.val <<< 32 % U64.size
 theorem resources (w : activity.Work) (k : activity.KernelResources) :
     w.set_kernel k ⦃ r => r.detail = k.static_shared_memory ∧
       r.event = k.local_memory_per_thread ∧
-      r.bytes.val = ((k.registers_per_thread.val <<< 16) % U32.size |||
-        (k.shared_memory_config.val <<< 8) % U32.size ||| (k.shared_memory_executed.val <<< 32) % U64.size) ∧
+      r.bytes.val = ((((k.registers_per_thread.val <<< 16) % U32.size |||
+        (k.shared_memory_config.val <<< 8) % U32.size) ||| k.cache_config.val) |||
+        (max k.shared_memory_executed.val
+          (min (k.static_shared_memory.val + w.dynamic.val) U32.max) <<< 32) % U64.size) ∧
       r.sequence.val = packed (k.cluster.val[0]'(by simp)) (k.cluster.val[1]'(by simp)) ∧
       r.runtime = k.cluster.val[2]'(by simp) ∧ r.grid = w.grid ∧ r.block = w.block ⦄ := by
-  unfold activity.Work.set_kernel
+  unfold activity.Work.set_kernel CoreModels.core.num.U32.saturating_add
+    rust_primitives.arithmetic.saturating_add_u32
   step*
-  simp_all [global_simps,packed]
+  have hsat : (UScalar.saturating_add k.static_shared_memory w.dynamic).val =
+      min (k.static_shared_memory.val + w.dynamic.val) U32.max := by
+    simp only [UScalar.saturating_add, UScalar.max_UScalarTy_U32_eq, U32.max_eq]
+    change (BitVec.ofNat 32 (min 4294967295 (k.static_shared_memory.val + w.dynamic.val))).toNat = _
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    omega
+  split
+  · rename_i hge
+    step*
+    have hex : max k.shared_memory_executed.val
+        (min (k.static_shared_memory.val + w.dynamic.val) U32.max) =
+        k.shared_memory_executed.val := by scalar_tac
+    rw [hex]; clear hex hsat hge
+    simp_all [global_simps, packed]
+  · rename_i hge
+    step*
+    have hex : max k.shared_memory_executed.val
+        (min (k.static_shared_memory.val + w.dynamic.val) U32.max) =
+        (UScalar.saturating_add k.static_shared_memory w.dynamic).val := by scalar_tac
+    rw [hex]; clear hex hsat hge
+    simp_all [global_simps, packed]
 
 def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
   let z := if b < a then a.val else b.val

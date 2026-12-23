@@ -1141,7 +1141,7 @@ int elapsed(float *ms, uint64_t start, uint64_t end) {
 // immutable snapshots so an unload cannot rename a previously queued launch.
 typedef struct {
     uint16_t registers;
-    uint8_t config, reserved;
+    uint8_t config, cache_config;
     uint32_t shared, local, executed;
     Dimensions cluster;
     uint32_t padding;
@@ -1213,19 +1213,29 @@ static KernelResources query_resources(void *fn, bool library, uint32_t domain, 
         load_symbol(&func_attr, "cuFuncGetAttribute", DRIVER);
     int (*kernel)(int *, int, void *, int) = library || !func ?
         load_symbol(&kernel_attr, "cuKernelGetAttribute", DRIVER) : NULL;
-    int values[5] = {0};
-    const int attrs[] = {1, 3, 4, 8, 9};
-    for (unsigned i = 0; i < 5; ++i) {
+    int values[6] = {0};
+    // 1=SHARED_SIZE_BYTES, 3=LOCAL_SIZE_BYTES, 4=NUM_REGS, 7=CACHE_MODE_CA,
+    // 8=MAX_DYNAMIC_SHARED_SIZE_BYTES, 9=PREFERRED_SHARED_MEMORY_CARVEOUT.
+    const int attrs[] = {1, 3, 4, 7, 8, 9};
+    for (unsigned i = 0; i < 6; ++i) {
         int v = 0;
         // A failed attribute query does not change the type of the handle.
         if (func ? func(&v, attrs[i], fn) : (!kernel || kernel(&v, attrs[i], fn, dev))) continue;
         if (v >= 0) values[i] = v;
     }
+    static _Atomic(void *) ctx_cache_fn;
+    int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
+    int cc = 0;
+    if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
+        r.cache_config = (uint8_t)(((unsigned)cc << 4) | (unsigned)cc);
+    } else if (values[3] > 0 && values[3] <= 15) {
+        r.cache_config = (uint8_t)(((unsigned)values[3] << 4) | (unsigned)values[3]);
+    }
     r.shared = values[0];
     r.local = values[1];
     if (values[2] <= UINT16_MAX) r.registers = values[2];
-    r.executed = values[3];
-    if (values[4] <= 100) r.config = values[4];
+    r.executed = values[4];
+    if (values[5] <= 100) r.config = values[5];
     return r;
 }
 

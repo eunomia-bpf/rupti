@@ -1403,12 +1403,12 @@ static bool etbl_ensure_init(void) {
     if (get_et(&tc, &uuid_tc) != 0 || !tc || *(const size_t *)tc < 80 ||
         get_et(&pb, &uuid_pb) != 0 || !pb || *(const size_t *)pb < 240 ||
         get_et(&pt, &uuid_pt) != 0 || !pt || *(const size_t *)pt < 56) {
-        atomic_store_explicit(&etbl_state, -1, memory_order_release);
+        atomic_store_explicit(&etbl_state, 0, memory_order_release);
         return false;
     }
     uint64_t pt_test = 0;
     if (((EtblPtimerFn)((const void **)pt)[6])(0, &pt_test) != 0) {
-        atomic_store_explicit(&etbl_state, -1, memory_order_release);
+        atomic_store_explicit(&etbl_state, 0, memory_order_release);
         return false;
     }
     uint32_t h = 0;

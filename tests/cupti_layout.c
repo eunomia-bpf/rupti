@@ -20,6 +20,7 @@ _Static_assert(CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_EVENT_SYNCHRONIZE == 1 &&
   FIELD(t, deviceId, 40);                                                                          \
   FIELD(t, contextId, 44);                                                                         \
   FIELD(t, streamId, 48);                                                                          \
+  FIELD(t, cacheConfig, 4);                                                                        \
   FIELD(t, sharedMemoryConfig, 5);                                                                 \
   FIELD(t, registersPerThread, 6);                                                                 \
   FIELD(t, localMemoryPerThread, 84);                                                              \
@@ -200,6 +201,7 @@ int main(void) {
     assert(k.gridX == 21 && k.gridY == 22 && k.gridZ == 23);
     assert(k.blockX == 24 && k.blockY == 25 && k.blockZ == 26);
     assert(k.staticSharedMemory == 17 && k.dynamicSharedMemory == 27 && k.correlationId == 12 && k.gridId == 12);
+    assert(k.cacheConfig.config.requested == 1 && k.cacheConfig.config.executed == 2);
     assert(k.sharedMemoryConfig == 75 && k.registersPerThread == 301);
     assert(k.sharedMemoryExecuted == 98304 && k.localMemoryPerThread == 64);
     uint64_t total = 64ULL * 21 * 22 * 23 * 24 * 25 * 26;
