@@ -316,10 +316,11 @@ struct Client {
     mapping: Mapping,
     channel: Option<u32>,
     programmed: Option<pma::Variant>,
-    gpc0_mask: u32,
-    gpc0_count: u16,
+    gpcs: u32,
+    gpc_masks: [u32; 32],
     max_tpc: u32,
-    armed_units: bool,
+    armed_bases: [u32; 13],
+    armed_count: usize,
     stream: StreamAcc,
 }
 impl Client {
@@ -350,10 +351,11 @@ impl Client {
             },
             channel: None,
             programmed: None,
-            gpc0_mask: 0,
-            gpc0_count: 0,
+            gpcs: 0,
+            gpc_masks: [0; 32],
             max_tpc: 0,
-            armed_units: false,
+            armed_bases: [0; 13],
+            armed_count: 0,
             stream: StreamAcc::default(),
         };
         let mut arg = 0u32;
@@ -469,8 +471,8 @@ impl Client {
         self.allocate(AVAILABLE, page as u64, page as u64)?;
         checked(unsafe { rupti_pm_start(&profiler, &mut stream, 0) })?;
         self.channel = Some(stream.channel);
-        self.gpc0_mask = top.masks[0];
-        self.gpc0_count = top.counts[0];
+        self.gpcs = top.gpcs;
+        self.gpc_masks = top.masks;
         self.max_tpc = top.max_tpc;
         checked(set_stream_credits(&profiler, stream.channel, &top))?;
         let mut profile = [0; 9];
@@ -566,9 +568,9 @@ impl Client {
             }
         }
         if let Some(v) = self.programmed.take() {
-            if self.armed_units {
-                self.armed_units = false;
-                disarm_stream_units(&profiler, v);
+            if self.armed_count > 0 {
+                disarm_stream_units(&profiler, &self.armed_bases, self.armed_count);
+                self.armed_count = 0;
             }
             let rel = release_domains(&profiler, v, &BOUNDS);
             if rc == 0 {
@@ -668,7 +670,13 @@ fn push_write(batch: &mut Batch, offset: u32, value: u32, mask: u32) -> bool {
     true
 }
 
-fn program_stream_muxes(profiler: &Rm, v: pma::Variant, mask0: u32, max_tpc: u32) {
+fn program_stream_muxes(
+    profiler: &Rm,
+    v: pma::Variant,
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+) {
     let mut batch: Batch = unsafe { core::mem::zeroed() };
     batch.mode = 1;
     let mut i = 0u32;
@@ -679,29 +687,44 @@ fn program_stream_muxes(profiler: &Rm, v: pma::Variant, mask0: u32, max_tpc: u32
         }
         i = i.saturating_add(1);
     }
-    let mut slot = 0u32;
-    for phys in 0..max_tpc.min(16) {
-        if mask0 & (1u32 << phys) == 0 {
-            continue;
-        }
-        let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, phys, slot) else {
+    for group in 0..6u32 {
+        let Some((gpc, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) else {
             break;
         };
-        let _ = push_write(&mut batch, off, val, mask);
-        slot = slot.saturating_add(1);
+        let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) else {
+            break;
+        };
+        if !push_write(&mut batch, off, val, mask) {
+            let _ = exec_batch_ops(profiler, &mut batch, false);
+            let _ = push_write(&mut batch, off, val, mask);
+        }
     }
     let _ = exec_batch_ops(profiler, &mut batch, false);
 }
 
-fn program_stream_units(profiler: &Rm, v: pma::Variant, gpc0_count: u16) {
-    let tpc_cnt = u32::from(gpc0_count);
+fn program_stream_units(
+    profiler: &Rm,
+    v: pma::Variant,
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+    armed: &mut [u32; 13],
+) -> usize {
     let mut batch: Batch = unsafe { core::mem::zeroed() };
     batch.mode = 1;
-    for slot in 0..14u32 {
-        if pma::pmm_stream_slot_tpc(slot).is_some_and(|t| t >= tpc_cnt) {
-            continue;
-        }
-        let Some((base, profile, tag)) = pma::pmm_stream_unit(v, slot) else {
+    let mut armed_count = 0usize;
+    for slot in 0..13u32 {
+        let (gpc, local_tpc) = match pma::pmm_stream_slot_tpc(slot) {
+            Some(group) => {
+                let Some((g, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group)
+                else {
+                    continue;
+                };
+                (g, local)
+            }
+            None => (0, 0),
+        };
+        let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) else {
             continue;
         };
         let mut step = 0u32;
@@ -710,16 +733,20 @@ fn program_stream_units(profiler: &Rm, v: pma::Variant, gpc0_count: u16) {
             step = step.saturating_add(1);
         }
         let _ = exec_batch_ops(profiler, &mut batch, false);
+        if let Some(entry) = armed.get_mut(armed_count) {
+            *entry = base;
+            armed_count += 1;
+        }
     }
+    armed_count
 }
 
-fn disarm_stream_units(profiler: &Rm, v: pma::Variant) {
+fn disarm_stream_units(profiler: &Rm, armed: &[u32; 13], count: usize) {
     let mut batch: Batch = unsafe { core::mem::zeroed() };
     batch.mode = 1;
-    for slot in 0..14u32 {
-        if let Some((base, _, _)) = pma::pmm_stream_unit(v, slot) {
-            let _ = push_write(&mut batch, base + 0x9c, 0, u32::MAX);
-        }
+    for &base in armed.iter().take(count) {
+        let _ = push_write(&mut batch, base + 0x9c, 0, u32::MAX);
+        let _ = push_write(&mut batch, base + 0x108, 0, u32::MAX);
     }
     let _ = exec_batch_ops(profiler, &mut batch, false);
 }
@@ -727,20 +754,21 @@ fn disarm_stream_units(profiler: &Rm, v: pma::Variant) {
 fn exec_periodic_setup(
     profiler: &Rm,
     v: pma::Variant,
-    mask0: u32,
-    gpc0_count: u16,
+    gpcs: u32,
     max_tpc: u32,
+    masks: &[u32; 32],
     interval_ns: u64,
-) -> i32 {
+    armed: &mut [u32; 13],
+) -> Result<usize, i32> {
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
-        return if pma::pm_interval_valid(interval_ns) {
+        return Err(if pma::pm_interval_valid(interval_ns) {
             -95
         } else {
             -22
-        };
+        });
     }
     let Some(start_idx) = pma::pm_periodic_start_index(v) else {
-        return -95;
+        return Err(-95);
     };
     let mut batch: Batch = unsafe { core::mem::zeroed() };
     batch.mode = 1;
@@ -750,23 +778,28 @@ fn exec_periodic_setup(
             break;
         };
         if !push_write(&mut batch, offset, value, mask) {
-            return -28;
+            return Err(-28);
         }
         idx = idx.saturating_add(1);
     }
     let rc = exec_batch_ops(profiler, &mut batch, true);
     if rc != 0 {
-        return rc;
+        return Err(rc);
     }
-    program_stream_muxes(profiler, v, mask0, max_tpc);
-    program_stream_units(profiler, v, gpc0_count);
+    program_stream_muxes(profiler, v, gpcs, max_tpc, masks);
+    let armed_count = program_stream_units(profiler, v, gpcs, max_tpc, masks, armed);
     while let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
         if !push_write(&mut batch, offset, value, mask) {
-            return -28;
+            return Err(-28);
         }
         idx = idx.saturating_add(1);
     }
-    exec_batch_ops(profiler, &mut batch, true)
+    let rc = exec_batch_ops(profiler, &mut batch, true);
+    if rc != 0 {
+        disarm_stream_units(profiler, armed, armed_count);
+        return Err(rc);
+    }
+    Ok(armed_count)
 }
 
 fn read_pma_packet(base: *const u8, offset: u64) -> [u32; 8] {
@@ -903,23 +936,32 @@ pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
             return -95;
         };
         let profiler = client.profiler();
-        let rc = exec_periodic_setup(
+        if client.armed_count > 0 {
+            disarm_stream_units(&profiler, &client.armed_bases, client.armed_count);
+            client.armed_count = 0;
+        }
+        let mut armed = [0u32; 13];
+        match exec_periodic_setup(
             &profiler,
             v,
-            client.gpc0_mask,
-            client.gpc0_count,
+            client.gpcs,
             client.max_tpc,
+            &client.gpc_masks,
             interval_ns,
-        );
-        if rc == 0 {
-            client.armed_units = true;
-            client.stream.get = 0;
-            client.stream.has_pending = false;
-            client.stream.cur_ts = 0;
-            client.stream.cur_words = [0; 20];
-            client.stream.streaming = true;
+            &mut armed,
+        ) {
+            Ok(armed_count) => {
+                client.armed_bases = armed;
+                client.armed_count = armed_count;
+                client.stream.get = 0;
+                client.stream.has_pending = false;
+                client.stream.cur_ts = 0;
+                client.stream.cur_words = [0; 20];
+                client.stream.streaming = true;
+                0
+            }
+            Err(rc) => rc,
         }
-        rc
     })
 }
 

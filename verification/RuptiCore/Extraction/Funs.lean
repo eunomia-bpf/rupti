@@ -6382,7 +6382,7 @@ def pma.pm_periodic_ticks
   else ok core.option.Option.None
 
 /-- [rupti_core::pma::pm_periodic_setup_write]:
-    Source: 'core/src/pma.rs', lines 523:0-594:1
+    Source: 'core/src/pma.rs', lines 526:0-572:1
     Visibility: public -/
 def pma.pm_periodic_setup_write
   (v : pma.Variant) (interval_ns : Std.U64) (i : Std.U32) :
@@ -6392,97 +6392,40 @@ def pma.pm_periodic_setup_write
   let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
-    let o1 ← pma.pmm_domains v
-    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let sm0 ← Array.index_usize val1 0#usize
-      let sm1 ← Array.index_usize val1 1#usize
-      let fbp ← Array.index_usize val1 2#usize
-      let sys ← Array.index_usize val1 3#usize
-      match v with
-      | pma.Variant.Legacy => ok core.option.Option.None
-      | pma.Variant.Volta => ok core.option.Option.None
-      | pma.Variant.Turing => ok core.option.Option.None
-      | pma.Variant.Ampere => ok core.option.Option.None
-      | pma.Variant.Hopper =>
-        match i with
-        | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-        | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-        | 2#uscalar =>
-          ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
-        | 21#uscalar =>
-          let i1 ← lift (UScalar.cast .U32 val)
-          ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
-        | 22#uscalar =>
-          ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
-        | 23#uscalar =>
-          ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
-        | 24#uscalar =>
-          ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
-        | 25#uscalar =>
-          ok (core.option.Option.Some (2401824#u32, 33554439#u32,
-            core.num.U32.MAX))
-        | 26#uscalar =>
-          let i1 ← sm0 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 27#uscalar =>
-          let i1 ← sm0 + 296#u32
-          ok (core.option.Option.Some (i1, 1013#u32, core.num.U32.MAX))
-        | 28#uscalar =>
-          let i1 ← sm0 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 29#uscalar =>
-          let i1 ← sm1 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 30#uscalar =>
-          let i1 ← sm1 + 296#u32
-          ok (core.option.Option.Some (i1, 1014#u32, core.num.U32.MAX))
-        | 31#uscalar =>
-          let i1 ← sm1 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 32#uscalar =>
-          let i1 ← fbp + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 33#uscalar =>
-          let i1 ← fbp + 296#u32
-          ok (core.option.Option.Some (i1, 1359#u32, core.num.U32.MAX))
-        | 34#uscalar =>
-          let i1 ← fbp + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 35#uscalar =>
-          let i1 ← sys + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 36#uscalar =>
-          let i1 ← sys + 296#u32
-          ok (core.option.Option.Some (i1, 1012#u32, core.num.U32.MAX))
-        | 37#uscalar =>
-          let i1 ← sys + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 38#uscalar =>
-          ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
-        | _ =>
-          if 3#u32 <= i
+    match v with
+    | pma.Variant.Legacy => ok core.option.Option.None
+    | pma.Variant.Volta => ok core.option.Option.None
+    | pma.Variant.Turing => ok core.option.Option.None
+    | pma.Variant.Ampere => ok core.option.Option.None
+    | pma.Variant.Hopper =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
+      | 21#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
+      | 22#uscalar =>
+        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
+      | 23#uscalar =>
+        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
+      | 24#uscalar =>
+        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
+      | 25#uscalar =>
+        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
+          core.num.U32.MAX))
+      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
+      | _ =>
+        if 3#u32 <= i
+        then
+          if i <= 14#u32
           then
-            if i <= 14#u32
-            then
-              let i1 ← i - 3#u32
-              let i2 ← i1 * 4#u32
-              let i3 ← 2401884#u32 + i2
-              ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                core.num.U32.MAX))
-            else
-              if 15#u32 <= i
-              then
-                if i <= 20#u32
-                then
-                  let i1 ← i - 15#u32
-                  let i2 ← i1 * 4#u32
-                  let i3 ← 2401976#u32 + i2
-                  ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                    core.num.U32.MAX))
-                else ok core.option.Option.None
-              else ok core.option.Option.None
+            let i1 ← i - 3#u32
+            let i2 ← i1 * 4#u32
+            let i3 ← 2401884#u32 + i2
+            ok (core.option.Option.Some (i3, core.num.U32.MAX,
+              core.num.U32.MAX))
           else
             if 15#u32 <= i
             then
@@ -6495,84 +6438,47 @@ def pma.pm_periodic_setup_write
                   core.num.U32.MAX))
               else ok core.option.Option.None
             else ok core.option.Option.None
-      | pma.Variant.Ada =>
-        match i with
-        | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-        | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-        | 2#uscalar =>
-          ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
-        | 21#uscalar =>
-          let i1 ← lift (UScalar.cast .U32 val)
-          ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
-        | 22#uscalar =>
-          ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
-        | 23#uscalar =>
-          ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
-        | 24#uscalar =>
-          ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
-        | 25#uscalar =>
-          ok (core.option.Option.Some (2401824#u32, 33554439#u32,
-            core.num.U32.MAX))
-        | 26#uscalar =>
-          let i1 ← sm0 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 27#uscalar =>
-          let i1 ← sm0 + 296#u32
-          ok (core.option.Option.Some (i1, 1013#u32, core.num.U32.MAX))
-        | 28#uscalar =>
-          let i1 ← sm0 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 29#uscalar =>
-          let i1 ← sm1 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 30#uscalar =>
-          let i1 ← sm1 + 296#u32
-          ok (core.option.Option.Some (i1, 1014#u32, core.num.U32.MAX))
-        | 31#uscalar =>
-          let i1 ← sm1 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 32#uscalar =>
-          let i1 ← fbp + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 33#uscalar =>
-          let i1 ← fbp + 296#u32
-          ok (core.option.Option.Some (i1, 1359#u32, core.num.U32.MAX))
-        | 34#uscalar =>
-          let i1 ← fbp + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 35#uscalar =>
-          let i1 ← sys + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 36#uscalar =>
-          let i1 ← sys + 296#u32
-          ok (core.option.Option.Some (i1, 1012#u32, core.num.U32.MAX))
-        | 37#uscalar =>
-          let i1 ← sys + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 38#uscalar =>
-          ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
-        | _ =>
-          if 3#u32 <= i
+        else
+          if 15#u32 <= i
           then
-            if i <= 14#u32
+            if i <= 20#u32
             then
-              let i1 ← i - 3#u32
+              let i1 ← i - 15#u32
               let i2 ← i1 * 4#u32
-              let i3 ← 2401884#u32 + i2
+              let i3 ← 2401976#u32 + i2
               ok (core.option.Option.Some (i3, core.num.U32.MAX,
                 core.num.U32.MAX))
-            else
-              if 15#u32 <= i
-              then
-                if i <= 20#u32
-                then
-                  let i1 ← i - 15#u32
-                  let i2 ← i1 * 4#u32
-                  let i3 ← 2401976#u32 + i2
-                  ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                    core.num.U32.MAX))
-                else ok core.option.Option.None
-              else ok core.option.Option.None
+            else ok core.option.Option.None
+          else ok core.option.Option.None
+    | pma.Variant.Ada =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
+      | 21#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
+      | 22#uscalar =>
+        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
+      | 23#uscalar =>
+        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
+      | 24#uscalar =>
+        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
+      | 25#uscalar =>
+        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
+          core.num.U32.MAX))
+      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
+      | _ =>
+        if 3#u32 <= i
+        then
+          if i <= 14#u32
+          then
+            let i1 ← i - 3#u32
+            let i2 ← i1 * 4#u32
+            let i3 ← 2401884#u32 + i2
+            ok (core.option.Option.Some (i3, core.num.U32.MAX,
+              core.num.U32.MAX))
           else
             if 15#u32 <= i
             then
@@ -6585,306 +6491,201 @@ def pma.pm_periodic_setup_write
                   core.num.U32.MAX))
               else ok core.option.Option.None
             else ok core.option.Option.None
-      | pma.Variant.Gb202 =>
-        match i with
-        | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-        | 1#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-        | 2#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 3#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-        | 4#uscalar =>
-          ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-        | 5#uscalar =>
-          ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-        | 6#uscalar =>
-          ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-        | 7#uscalar =>
-          ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 8#uscalar =>
-          ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 11#uscalar =>
-          ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 13#uscalar =>
-          ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-        | 14#uscalar =>
-          ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-        | 15#uscalar =>
-          ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-        | 16#uscalar =>
-          let i1 ← lift (UScalar.cast .U32 val)
-          ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-        | 17#uscalar =>
-          let i1 ← val >>> 32#i32
-          let i2 ← lift (UScalar.cast .U32 i1)
-          ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-        | 18#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-            core.num.U32.MAX))
-        | 19#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-            core.num.U32.MAX))
-        | 20#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 21#uscalar =>
-          let i1 ← sm0 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 22#uscalar =>
-          let i1 ← sm0 + 296#u32
-          ok (core.option.Option.Some (i1, 1013#u32, core.num.U32.MAX))
-        | 23#uscalar =>
-          let i1 ← sm0 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 24#uscalar =>
-          let i1 ← sm1 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 25#uscalar =>
-          let i1 ← sm1 + 296#u32
-          ok (core.option.Option.Some (i1, 1014#u32, core.num.U32.MAX))
-        | 26#uscalar =>
-          let i1 ← sm1 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 27#uscalar =>
-          let i1 ← fbp + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 28#uscalar =>
-          let i1 ← fbp + 296#u32
-          ok (core.option.Option.Some (i1, 1359#u32, core.num.U32.MAX))
-        | 29#uscalar =>
-          let i1 ← fbp + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 30#uscalar =>
-          let i1 ← sys + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 31#uscalar =>
-          let i1 ← sys + 296#u32
-          ok (core.option.Option.Some (i1, 1012#u32, core.num.U32.MAX))
-        | 32#uscalar =>
-          let i1 ← sys + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 33#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-        | 34#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-        | _ => ok core.option.Option.None
-      | pma.Variant.Gb100 =>
-        match i with
-        | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-        | 1#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-        | 2#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 3#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-        | 4#uscalar =>
-          ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-        | 5#uscalar =>
-          ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-        | 6#uscalar =>
-          ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-        | 7#uscalar =>
-          ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 8#uscalar =>
-          ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 11#uscalar =>
-          ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 13#uscalar =>
-          ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-        | 14#uscalar =>
-          ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-        | 15#uscalar =>
-          ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-        | 16#uscalar =>
-          let i1 ← lift (UScalar.cast .U32 val)
-          ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-        | 17#uscalar =>
-          let i1 ← val >>> 32#i32
-          let i2 ← lift (UScalar.cast .U32 i1)
-          ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-        | 18#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-            core.num.U32.MAX))
-        | 19#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-            core.num.U32.MAX))
-        | 20#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 21#uscalar =>
-          let i1 ← sm0 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 22#uscalar =>
-          let i1 ← sm0 + 296#u32
-          ok (core.option.Option.Some (i1, 1013#u32, core.num.U32.MAX))
-        | 23#uscalar =>
-          let i1 ← sm0 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 24#uscalar =>
-          let i1 ← sm1 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 25#uscalar =>
-          let i1 ← sm1 + 296#u32
-          ok (core.option.Option.Some (i1, 1014#u32, core.num.U32.MAX))
-        | 26#uscalar =>
-          let i1 ← sm1 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 27#uscalar =>
-          let i1 ← fbp + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 28#uscalar =>
-          let i1 ← fbp + 296#u32
-          ok (core.option.Option.Some (i1, 1359#u32, core.num.U32.MAX))
-        | 29#uscalar =>
-          let i1 ← fbp + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 30#uscalar =>
-          let i1 ← sys + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 31#uscalar =>
-          let i1 ← sys + 296#u32
-          ok (core.option.Option.Some (i1, 1012#u32, core.num.U32.MAX))
-        | 32#uscalar =>
-          let i1 ← sys + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 33#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-        | 34#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-        | _ => ok core.option.Option.None
-      | pma.Variant.Gb20b =>
-        match i with
-        | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-        | 1#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-        | 2#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 3#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-        | 4#uscalar =>
-          ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-        | 5#uscalar =>
-          ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-        | 6#uscalar =>
-          ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-        | 7#uscalar =>
-          ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 8#uscalar =>
-          ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 11#uscalar =>
-          ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-            core.num.U32.MAX))
-        | 13#uscalar =>
-          ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-        | 14#uscalar =>
-          ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-        | 15#uscalar =>
-          ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-        | 16#uscalar =>
-          let i1 ← lift (UScalar.cast .U32 val)
-          ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-        | 17#uscalar =>
-          let i1 ← val >>> 32#i32
-          let i2 ← lift (UScalar.cast .U32 i1)
-          ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-        | 18#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-            core.num.U32.MAX))
-        | 19#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-            core.num.U32.MAX))
-        | 20#uscalar =>
-          ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-            core.num.U32.MAX))
-        | 21#uscalar =>
-          let i1 ← sm0 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 22#uscalar =>
-          let i1 ← sm0 + 296#u32
-          ok (core.option.Option.Some (i1, 1013#u32, core.num.U32.MAX))
-        | 23#uscalar =>
-          let i1 ← sm0 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 24#uscalar =>
-          let i1 ← sm1 + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 25#uscalar =>
-          let i1 ← sm1 + 296#u32
-          ok (core.option.Option.Some (i1, 1014#u32, core.num.U32.MAX))
-        | 26#uscalar =>
-          let i1 ← sm1 + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 27#uscalar =>
-          let i1 ← fbp + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 28#uscalar =>
-          let i1 ← fbp + 296#u32
-          ok (core.option.Option.Some (i1, 1359#u32, core.num.U32.MAX))
-        | 29#uscalar =>
-          let i1 ← fbp + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 30#uscalar =>
-          let i1 ← sys + 264#u32
-          ok (core.option.Option.Some (i1, 67108864#u32, core.num.U32.MAX))
-        | 31#uscalar =>
-          let i1 ← sys + 296#u32
-          ok (core.option.Option.Some (i1, 1012#u32, core.num.U32.MAX))
-        | 32#uscalar =>
-          let i1 ← sys + 156#u32
-          ok (core.option.Option.Some (i1, 5#u32, core.num.U32.MAX))
-        | 33#uscalar =>
-          ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-        | 34#uscalar =>
-          ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-        | _ => ok core.option.Option.None
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-        (Std.U32 × Std.U32 × Std.U32) residual
+        else
+          if 15#u32 <= i
+          then
+            if i <= 20#u32
+            then
+              let i1 ← i - 15#u32
+              let i2 ← i1 * 4#u32
+              let i3 ← 2401976#u32 + i2
+              ok (core.option.Option.Some (i3, core.num.U32.MAX,
+                core.num.U32.MAX))
+            else ok core.option.Option.None
+          else ok core.option.Option.None
+    | pma.Variant.Gb202 =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
+    | pma.Variant.Gb100 =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
+    | pma.Variant.Gb20b =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
       (Std.U32 × Std.U32 × Std.U32) residual
 
 /-- [rupti_core::pma::pm_periodic_start_index]:
-    Source: 'core/src/pma.rs', lines 597:0-603:1
+    Source: 'core/src/pma.rs', lines 575:0-581:1
     Visibility: public -/
 def pma.pm_periodic_start_index
   (v : pma.Variant) : RustM (core.option.Option Std.U32) := do
@@ -6893,14 +6694,14 @@ def pma.pm_periodic_start_index
   | pma.Variant.Volta => ok core.option.Option.None
   | pma.Variant.Turing => ok core.option.Option.None
   | pma.Variant.Ampere => ok core.option.Option.None
-  | pma.Variant.Hopper => ok (core.option.Option.Some 38#u32)
-  | pma.Variant.Ada => ok (core.option.Option.Some 38#u32)
-  | pma.Variant.Gb202 => ok (core.option.Option.Some 33#u32)
-  | pma.Variant.Gb100 => ok (core.option.Option.Some 33#u32)
-  | pma.Variant.Gb20b => ok (core.option.Option.Some 33#u32)
+  | pma.Variant.Hopper => ok (core.option.Option.Some 26#u32)
+  | pma.Variant.Ada => ok (core.option.Option.Some 26#u32)
+  | pma.Variant.Gb202 => ok (core.option.Option.Some 21#u32)
+  | pma.Variant.Gb100 => ok (core.option.Option.Some 21#u32)
+  | pma.Variant.Gb20b => ok (core.option.Option.Some 21#u32)
 
 /-- [rupti_core::pma::pm_periodic_stop_write]:
-    Source: 'core/src/pma.rs', lines 607:0-621:1
+    Source: 'core/src/pma.rs', lines 585:0-599:1
     Visibility: public -/
 def pma.pm_periodic_stop_write
   (v : pma.Variant) (i : Std.U32) :
@@ -6938,7 +6739,7 @@ def pma.pm_periodic_stop_write
     | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_unit_mux_write]:
-    Source: 'core/src/pma.rs', lines 625:0-648:1
+    Source: 'core/src/pma.rs', lines 603:0-634:1
     Visibility: public -/
 def pma.pmm_unit_mux_write
   (v : pma.Variant) (i : Std.U32) :
@@ -6951,17 +6752,47 @@ def pma.pmm_unit_mux_write
   | pma.Variant.Ampere =>
     match i with
     | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
       ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
     | _ => ok core.option.Option.None
   | pma.Variant.Hopper =>
     match i with
     | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
       ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
     | _ => ok core.option.Option.None
   | pma.Variant.Ada =>
     match i with
     | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
       ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
     | _ => ok core.option.Option.None
   | pma.Variant.Gb202 =>
     match i with
@@ -6984,6 +6815,14 @@ def pma.pmm_unit_mux_write
       ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
     | 1#uscalar =>
       ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
     | _ => ok core.option.Option.None
   | pma.Variant.Gb20b =>
     match i with
@@ -6991,250 +6830,308 @@ def pma.pmm_unit_mux_write
       ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
     | 1#uscalar =>
       ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1311568#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
     | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_tpc_mux_write]:
-    Source: 'core/src/pma.rs', lines 653:0-672:1
+    Source: 'core/src/pma.rs', lines 643:0-673:1
     Visibility: public -/
 def pma.pmm_tpc_mux_write
-  (v : pma.Variant) (phys_tpc : Std.U32) (slot : Std.U32) :
+  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
   RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
   := do
-  if phys_tpc >= 16#u32
+  if gpc >= 63#u32
   then ok core.option.Option.None
   else
-    if slot >= 6#u32
+    if local_tpc >= 16#u32
     then ok core.option.Option.None
     else
-      let val ←
-        match slot with
-        | 0#uscalar => ok 11633281#u32
-        | 1#uscalar => ok 11665025#u32
-        | 2#uscalar => ok 11634305#u32
-        | 3#uscalar => ok 11635329#u32
-        | 4#uscalar => ok 11634049#u32
-        | _ => ok 11635073#u32
+      if slot >= 6#u32
+      then ok core.option.Option.None
+      else
+        let val ←
+          match slot with
+          | 0#uscalar => ok 11633281#u32
+          | 1#uscalar => ok 11665025#u32
+          | 2#uscalar => ok 11634305#u32
+          | 3#uscalar => ok 11635329#u32
+          | 4#uscalar => ok 11634049#u32
+          | _ => ok 11635073#u32
+        match v with
+        | pma.Variant.Legacy => ok core.option.Option.None
+        | pma.Variant.Volta => ok core.option.Option.None
+        | pma.Variant.Turing => ok core.option.Option.None
+        | pma.Variant.Ampere => ok core.option.Option.None
+        | pma.Variant.Hopper =>
+          let i ← gpc * 32768#u32
+          let i1 ← 5260036#u32 + i
+          let i2 ← local_tpc * 2048#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Ada =>
+          let i ← gpc * 32768#u32
+          let i1 ← 5260036#u32 + i
+          let i2 ← local_tpc * 2048#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb202 =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb100 =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb20b =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+
+/-- [rupti_core::pma::pmm_stream_tpc_slot]: loop body 0:
+    Source: 'core/src/pma.rs', lines 691:4-708:1
+    Visibility: public -/
+@[rust_loop_body]
+def pma.pmm_stream_tpc_slot_loop.body
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
+  (seen : Std.U32) :
+  RustM (ControlFlow (Std.U32 × Std.U32 × Std.U32 × Std.U32)
+    (core.option.Option (Std.U32 × Std.U32 × Std.U32)))
+  := do
+  if g < gpcs
+  then
+    if g < 32#u32
+    then
+      if phys >= max_tpc
+      then let g1 ← g + 1#u32
+           ok (cont (g1, 0#u32, 0#u32, seen))
+      else
+        if phys >= 16#u32
+        then let g1 ← g + 1#u32
+             ok (cont (g1, 0#u32, 0#u32, seen))
+        else
+          let i ← lift (UScalar.cast .Usize g)
+          let i1 ← Array.index_usize masks i
+          let i2 ← 1#u32 <<< phys
+          let i3 ← lift (i1 &&& i2)
+          if i3 != 0#u32
+          then
+            if seen = target
+            then ok (done (core.option.Option.Some (g, phys, «local»)))
+            else
+              let seen1 ← seen + 1#u32
+              let local1 ← «local» + 1#u32
+              let phys1 ← phys + 1#u32
+              ok (cont (g, phys1, local1, seen1))
+          else let phys1 ← phys + 1#u32
+               ok (cont (g, phys1, «local», seen))
+    else ok (done core.option.Option.None)
+  else ok (done core.option.Option.None)
+
+/-- [rupti_core::pma::pmm_stream_tpc_slot]: loop 0:
+    Source: 'core/src/pma.rs', lines 691:4-708:1
+    Visibility: public -/
+@[rust_loop]
+def pma.pmm_stream_tpc_slot_loop
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
+  (seen : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (g1, phys1, local1, seen1) => pma.pmm_stream_tpc_slot_loop.body gpcs
+      max_tpc masks target g1 phys1 local1 seen1)
+    (g, phys, «local», seen)
+
+/-- [rupti_core::pma::pmm_stream_tpc_slot]:
+    Source: 'core/src/pma.rs', lines 678:0-708:1
+    Visibility: public -/
+def pma.pmm_stream_tpc_slot
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if gpcs = 0#u32
+  then ok core.option.Option.None
+  else
+    if gpcs > 32#u32
+    then ok core.option.Option.None
+    else
+      if max_tpc = 0#u32
+      then ok core.option.Option.None
+      else
+        if max_tpc > 16#u32
+        then ok core.option.Option.None
+        else
+          if target >= 6#u32
+          then ok core.option.Option.None
+          else
+            pma.pmm_stream_tpc_slot_loop gpcs max_tpc masks target 0#u32 0#u32
+              0#u32 0#u32
+
+/-- [rupti_core::pma::pmm_stream_unit]:
+    Source: 'core/src/pma.rs', lines 713:0-750:1
+    Visibility: public -/
+def pma.pmm_stream_unit
+  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if gpc >= 63#u32
+  then ok core.option.Option.None
+  else
+    if local_tpc >= 16#u32
+    then ok core.option.Option.None
+    else
       match v with
       | pma.Variant.Legacy => ok core.option.Option.None
       | pma.Variant.Volta => ok core.option.Option.None
       | pma.Variant.Turing => ok core.option.Option.None
       | pma.Variant.Ampere => ok core.option.Option.None
       | pma.Variant.Hopper =>
-        let i ← phys_tpc * 2048#u32
-        let i1 ← 5260036#u32 + i
-        ok (core.option.Option.Some (i1, val, 16777215#u32))
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2099200#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2100224#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2100224#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2375680#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
       | pma.Variant.Ada =>
-        let i ← phys_tpc * 2048#u32
-        let i1 ← 5260036#u32 + i
-        ok (core.option.Option.Some (i1, val, 16777215#u32))
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2098688#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
       | pma.Variant.Gb202 =>
-        let i ← phys_tpc * 4096#u32
-        let i1 ← 5260036#u32 + i
-        ok (core.option.Option.Some (i1, val, 16777215#u32))
+        let i ← gpc * 16384#u32
+        let i1 ← 2099200#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 2103296#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (1573888#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (1574912#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 1574912#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2502656#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
       | pma.Variant.Gb100 =>
-        let i ← phys_tpc * 4096#u32
-        let i1 ← 5260036#u32 + i
-        ok (core.option.Option.Some (i1, val, 16777215#u32))
+        let i ← gpc * 32768#u32
+        let i1 ← 1575424#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1580544#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2103296#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2104320#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2104320#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2408448#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
       | pma.Variant.Gb20b =>
-        let i ← phys_tpc * 4096#u32
-        let i1 ← 5260036#u32 + i
-        ok (core.option.Option.Some (i1, val, 16777215#u32))
-
-/-- [rupti_core::pma::pmm_stream_unit]:
-    Source: 'core/src/pma.rs', lines 676:0-701:1
-    Visibility: public -/
-def pma.pmm_stream_unit
-  (v : pma.Variant) (slot : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
-  := do
-  match v with
-  | pma.Variant.Legacy => ok core.option.Option.None
-  | pma.Variant.Volta => ok core.option.Option.None
-  | pma.Variant.Turing => ok core.option.Option.None
-  | pma.Variant.Ampere => ok core.option.Option.None
-  | pma.Variant.Hopper =>
-    match slot with
-    | 0#uscalar => ok (core.option.Option.Some (1573888#u32, 0#u32, 1013#u32))
-    | 1#uscalar => ok (core.option.Option.Some (1576960#u32, 1#u32, 1014#u32))
-    | 2#uscalar =>
-      let i ← 1573888#u32 + 512#u32
-      ok (core.option.Option.Some (i, 2#u32, 1015#u32))
-    | 3#uscalar =>
-      let i ← 1576960#u32 + 512#u32
-      ok (core.option.Option.Some (i, 3#u32, 1016#u32))
-    | 4#uscalar =>
-      let i ← 1573888#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 4#u32, 1017#u32))
-    | 5#uscalar =>
-      let i ← 1576960#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 5#u32, 1018#u32))
-    | 6#uscalar =>
-      let i ← 1573888#u32 + 1536#u32
-      ok (core.option.Option.Some (i, 6#u32, 1019#u32))
-    | 7#uscalar =>
-      let i ← 1573888#u32 + 2048#u32
-      ok (core.option.Option.Some (i, 7#u32, 1020#u32))
-    | 8#uscalar =>
-      let i ← 1573888#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 5#u32, 1021#u32))
-    | 9#uscalar =>
-      let i ← 1576960#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 7#u32, 1022#u32))
-    | 10#uscalar => ok (core.option.Option.Some (2099200#u32, 8#u32, 1359#u32))
-    | 11#uscalar => ok (core.option.Option.Some (2100224#u32, 9#u32, 1361#u32))
-    | 12#uscalar =>
-      let i ← 2100224#u32 + 512#u32
-      ok (core.option.Option.Some (i, 10#u32, 1362#u32))
-    | 13#uscalar =>
-      ok (core.option.Option.Some (2375680#u32, 11#u32, 1012#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Ada =>
-    match slot with
-    | 0#uscalar => ok (core.option.Option.Some (1573888#u32, 0#u32, 1013#u32))
-    | 1#uscalar => ok (core.option.Option.Some (1576960#u32, 1#u32, 1014#u32))
-    | 2#uscalar =>
-      let i ← 1573888#u32 + 512#u32
-      ok (core.option.Option.Some (i, 2#u32, 1015#u32))
-    | 3#uscalar =>
-      let i ← 1576960#u32 + 512#u32
-      ok (core.option.Option.Some (i, 3#u32, 1016#u32))
-    | 4#uscalar =>
-      let i ← 1573888#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 4#u32, 1017#u32))
-    | 5#uscalar =>
-      let i ← 1576960#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 5#u32, 1018#u32))
-    | 6#uscalar =>
-      let i ← 1573888#u32 + 1536#u32
-      ok (core.option.Option.Some (i, 6#u32, 1019#u32))
-    | 7#uscalar =>
-      let i ← 1573888#u32 + 2048#u32
-      ok (core.option.Option.Some (i, 7#u32, 1020#u32))
-    | 8#uscalar =>
-      let i ← 1573888#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 5#u32, 1021#u32))
-    | 9#uscalar =>
-      let i ← 1576960#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 7#u32, 1022#u32))
-    | 10#uscalar => ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
-    | 11#uscalar => ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
-    | 12#uscalar =>
-      let i ← 2098688#u32 + 512#u32
-      ok (core.option.Option.Some (i, 10#u32, 1362#u32))
-    | 13#uscalar =>
-      ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb202 =>
-    match slot with
-    | 0#uscalar => ok (core.option.Option.Some (2099200#u32, 0#u32, 1013#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2103296#u32, 1#u32, 1014#u32))
-    | 2#uscalar =>
-      let i ← 2099200#u32 + 512#u32
-      ok (core.option.Option.Some (i, 2#u32, 1015#u32))
-    | 3#uscalar =>
-      let i ← 2103296#u32 + 512#u32
-      ok (core.option.Option.Some (i, 3#u32, 1016#u32))
-    | 4#uscalar =>
-      let i ← 2099200#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 4#u32, 1017#u32))
-    | 5#uscalar =>
-      let i ← 2103296#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 5#u32, 1018#u32))
-    | 6#uscalar =>
-      let i ← 2099200#u32 + 1536#u32
-      ok (core.option.Option.Some (i, 6#u32, 1019#u32))
-    | 7#uscalar =>
-      let i ← 2099200#u32 + 2048#u32
-      ok (core.option.Option.Some (i, 7#u32, 1020#u32))
-    | 8#uscalar =>
-      let i ← 2099200#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 5#u32, 1021#u32))
-    | 9#uscalar =>
-      let i ← 2103296#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 7#u32, 1022#u32))
-    | 10#uscalar => ok (core.option.Option.Some (1573888#u32, 8#u32, 1359#u32))
-    | 11#uscalar => ok (core.option.Option.Some (1574912#u32, 9#u32, 1361#u32))
-    | 12#uscalar =>
-      let i ← 1574912#u32 + 512#u32
-      ok (core.option.Option.Some (i, 10#u32, 1362#u32))
-    | 13#uscalar =>
-      ok (core.option.Option.Some (2502656#u32, 11#u32, 1012#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb100 =>
-    match slot with
-    | 0#uscalar => ok (core.option.Option.Some (1575424#u32, 0#u32, 1013#u32))
-    | 1#uscalar => ok (core.option.Option.Some (1580544#u32, 1#u32, 1014#u32))
-    | 2#uscalar =>
-      let i ← 1575424#u32 + 512#u32
-      ok (core.option.Option.Some (i, 2#u32, 1015#u32))
-    | 3#uscalar =>
-      let i ← 1580544#u32 + 512#u32
-      ok (core.option.Option.Some (i, 3#u32, 1016#u32))
-    | 4#uscalar =>
-      let i ← 1575424#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 4#u32, 1017#u32))
-    | 5#uscalar =>
-      let i ← 1580544#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 5#u32, 1018#u32))
-    | 6#uscalar =>
-      let i ← 1575424#u32 + 1536#u32
-      ok (core.option.Option.Some (i, 6#u32, 1019#u32))
-    | 7#uscalar =>
-      let i ← 1575424#u32 + 2048#u32
-      ok (core.option.Option.Some (i, 7#u32, 1020#u32))
-    | 8#uscalar =>
-      let i ← 1575424#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 5#u32, 1021#u32))
-    | 9#uscalar =>
-      let i ← 1580544#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 7#u32, 1022#u32))
-    | 10#uscalar => ok (core.option.Option.Some (2103296#u32, 8#u32, 1359#u32))
-    | 11#uscalar => ok (core.option.Option.Some (2104320#u32, 9#u32, 1361#u32))
-    | 12#uscalar =>
-      let i ← 2104320#u32 + 512#u32
-      ok (core.option.Option.Some (i, 10#u32, 1362#u32))
-    | 13#uscalar =>
-      ok (core.option.Option.Some (2408448#u32, 11#u32, 1012#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb20b =>
-    match slot with
-    | 0#uscalar => ok (core.option.Option.Some (1573888#u32, 0#u32, 1013#u32))
-    | 1#uscalar => ok (core.option.Option.Some (1576960#u32, 1#u32, 1014#u32))
-    | 2#uscalar =>
-      let i ← 1573888#u32 + 512#u32
-      ok (core.option.Option.Some (i, 2#u32, 1015#u32))
-    | 3#uscalar =>
-      let i ← 1576960#u32 + 512#u32
-      ok (core.option.Option.Some (i, 3#u32, 1016#u32))
-    | 4#uscalar =>
-      let i ← 1573888#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 4#u32, 1017#u32))
-    | 5#uscalar =>
-      let i ← 1576960#u32 + 1024#u32
-      ok (core.option.Option.Some (i, 5#u32, 1018#u32))
-    | 6#uscalar =>
-      let i ← 1573888#u32 + 1536#u32
-      ok (core.option.Option.Some (i, 6#u32, 1019#u32))
-    | 7#uscalar =>
-      let i ← 1573888#u32 + 2048#u32
-      ok (core.option.Option.Some (i, 7#u32, 1020#u32))
-    | 8#uscalar =>
-      let i ← 1573888#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 5#u32, 1021#u32))
-    | 9#uscalar =>
-      let i ← 1576960#u32 + 2560#u32
-      ok (core.option.Option.Some (i, 7#u32, 1022#u32))
-    | 10#uscalar => ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
-    | 11#uscalar => ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
-    | 12#uscalar =>
-      let i ← 2098688#u32 + 512#u32
-      ok (core.option.Option.Some (i, 10#u32, 1362#u32))
-    | 13#uscalar =>
-      ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
-    | _ => ok core.option.Option.None
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2098688#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_stream_slot_tpc]:
-    Source: 'core/src/pma.rs', lines 705:0-715:1
+    Source: 'core/src/pma.rs', lines 754:0-764:1
     Visibility: public -/
 def pma.pmm_stream_slot_tpc
   (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -7244,15 +7141,14 @@ def pma.pmm_stream_slot_tpc
   | 2#uscalar => ok (core.option.Option.Some 1#u32)
   | 3#uscalar => ok (core.option.Option.Some 1#u32)
   | 4#uscalar => ok (core.option.Option.Some 2#u32)
-  | 5#uscalar => ok (core.option.Option.Some 2#u32)
-  | 6#uscalar => ok (core.option.Option.Some 3#u32)
-  | 7#uscalar => ok (core.option.Option.Some 4#u32)
+  | 5#uscalar => ok (core.option.Option.Some 3#u32)
+  | 6#uscalar => ok (core.option.Option.Some 4#u32)
+  | 7#uscalar => ok (core.option.Option.Some 5#u32)
   | 8#uscalar => ok (core.option.Option.Some 5#u32)
-  | 9#uscalar => ok (core.option.Option.Some 5#u32)
   | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_metric_program_write]:
-    Source: 'core/src/pma.rs', lines 719:0-862:1
+    Source: 'core/src/pma.rs', lines 768:0-912:1
     Visibility: public -/
 def pma.pmm_metric_program_write
   (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
@@ -7332,6 +7228,7 @@ def pma.pmm_metric_program_write
                   else ok 1048591#u32
               | 14#uscalar =>
                 match profile with
+                | 0#uscalar => ok 205520897#u32
                 | 1#uscalar => ok 34078721#u32
                 | 3#uscalar => ok 34078721#u32
                 | 8#uscalar => ok 34078721#u32
@@ -7365,7 +7262,7 @@ def pma.pmm_metric_program_write
                   else ok 0#u32
               | 17#uscalar =>
                 match profile with
-                | 0#uscalar => ok 7452#u32
+                | 0#uscalar => ok 11410716#u32
                 | 2#uscalar => ok 2459013258#u32
                 | 5#uscalar => ok 1583176795#u32
                 | 6#uscalar => ok 1667391840#u32
@@ -7465,77 +7362,77 @@ def pma.pmm_metric_program_write
             ok (core.option.Option.Some (i3, value))
 
 /-- [rupti_core::pma::PMA_TAG_SYS]
-    Source: 'core/src/pma.rs', lines 864:0-864:35
+    Source: 'core/src/pma.rs', lines 914:0-914:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM0]
-    Source: 'core/src/pma.rs', lines 865:0-865:35
+    Source: 'core/src/pma.rs', lines 915:0-915:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM1]
-    Source: 'core/src/pma.rs', lines 866:0-866:35
+    Source: 'core/src/pma.rs', lines 916:0-916:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_L1]
-    Source: 'core/src/pma.rs', lines 867:0-867:37
+    Source: 'core/src/pma.rs', lines 917:0-917:37
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_TENSOR]
-    Source: 'core/src/pma.rs', lines 868:0-868:41
+    Source: 'core/src/pma.rs', lines 918:0-918:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_ACTIVE]
-    Source: 'core/src/pma.rs', lines 869:0-869:41
+    Source: 'core/src/pma.rs', lines 919:0-919:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_STALL_LSB]
-    Source: 'core/src/pma.rs', lines 870:0-870:44
+    Source: 'core/src/pma.rs', lines 920:0-920:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_STALL_WAIT]
-    Source: 'core/src/pma.rs', lines 871:0-871:45
+    Source: 'core/src/pma.rs', lines 921:0-921:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_STALL_BAR]
-    Source: 'core/src/pma.rs', lines 872:0-872:44
+    Source: 'core/src/pma.rs', lines 922:0-922:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_STALL_SSB]
-    Source: 'core/src/pma.rs', lines 873:0-873:44
+    Source: 'core/src/pma.rs', lines 923:0-923:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
 
 /-- [rupti_core::pma::PMA_TAG_SM_STALL_MATH]
-    Source: 'core/src/pma.rs', lines 874:0-874:45
+    Source: 'core/src/pma.rs', lines 924:0-924:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
 
 /-- [rupti_core::pma::PMA_TAG_FBP]
-    Source: 'core/src/pma.rs', lines 875:0-875:35
+    Source: 'core/src/pma.rs', lines 925:0-925:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
 
 /-- [rupti_core::pma::PMA_TAG_FBP_LTS]
-    Source: 'core/src/pma.rs', lines 876:0-876:39
+    Source: 'core/src/pma.rs', lines 926:0-926:39
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
 
 /-- [rupti_core::pma::PMA_TAG_FBP_LTS_HIT]
-    Source: 'core/src/pma.rs', lines 877:0-877:43
+    Source: 'core/src/pma.rs', lines 927:0-927:43
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
 
 /-- [rupti_core::pma::decode_pma_packet]:
-    Source: 'core/src/pma.rs', lines 899:0-938:1
+    Source: 'core/src/pma.rs', lines 949:0-988:1
     Visibility: public -/
 def pma.decode_pma_packet
   (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
@@ -7687,7 +7584,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti_core::pma::pma_record_apply]:
-    Source: 'core/src/pma.rs', lines 943:0-1004:1
+    Source: 'core/src/pma.rs', lines 993:0-1055:1
     Visibility: public -/
 def pma.pma_record_apply
   (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
@@ -7707,7 +7604,10 @@ def pma.pma_record_apply
       let i4 ← Array.index_usize acc1 6#usize
       let i5 ← core.num.U32.wrapping_add i4 rec.ev0
       let acc2 ← Array.update acc1 6#usize i5
-      ok (true, acc2)
+      let i6 ← Array.index_usize acc2 0#usize
+      let i7 ← core.num.U32.wrapping_add i6 rec.ev1
+      let acc3 ← Array.update acc2 0#usize i7
+      ok (true, acc3)
     else
       if rec.tag = pma.PMA_TAG_SM1
       then

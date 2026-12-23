@@ -314,13 +314,14 @@ fn qmd_rel0_external_guard() {
 #[test]
 fn pma_extra_and_periodic_stream_contract() {
     use rupti_core::pma::{
-        decode_pma_packet, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
+        decode_pma_packet, eval_metric, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
         pm_periodic_start_index, pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply,
-        pmm_extra_registers, pmm_metric_program_write, pmm_stream_slot_tpc, pmm_stream_unit,
-        pmm_tpc_mux_write, pmm_unit_mux_write, valid, ChipProfile, RegOp, Variant, PMA_TAG_FBP,
-        PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE,
-        PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR, PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH,
-        PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT, PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
+        pmm_domains, pmm_extra_registers, pmm_metric_program_write, pmm_stream_slot_tpc,
+        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, valid,
+        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT,
+        PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE, PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR,
+        PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT,
+        PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
     };
     let bounds = ChipProfile {
         first: 0,
@@ -361,14 +362,15 @@ fn pma_extra_and_periodic_stream_contract() {
         assert!(pm_periodic_ticks(v, 49_999).is_none());
         assert!(pm_periodic_ticks(v, 1_000_001).is_none());
         let expected_len = match v {
-            Variant::Hopper | Variant::Ada => 39,
-            _ => 35,
+            Variant::Hopper | Variant::Ada => 27,
+            _ => 23,
         };
         let expected_start = match v {
-            Variant::Hopper | Variant::Ada => 38,
-            _ => 33,
+            Variant::Hopper | Variant::Ada => 26,
+            _ => 21,
         };
         assert_eq!(pm_periodic_start_index(v), Some(expected_start));
+        let doms = pmm_domains(v).unwrap();
         for i in 0..expected_len {
             let (off, val, mask) = pm_periodic_setup_write(v, 100_000, i).unwrap();
             let op = RegOp {
@@ -379,6 +381,13 @@ fn pma_extra_and_periodic_stream_contract() {
                 ..Default::default()
             };
             assert!(valid(&bounds, &op), "invalid setup op {i} off=0x{off:x}");
+            // PMASYS-only setup must never arm legacy PMM domain bases (no GB202 0x200000 collision).
+            for base in doms {
+                assert!(
+                    off < base || off >= base + 0x200,
+                    "setup op {i} off=0x{off:x} collides with domain base 0x{base:x}"
+                );
+            }
         }
         assert!(pm_periodic_setup_write(v, 100_000, expected_len).is_none());
         for i in 0..2 {
@@ -394,7 +403,7 @@ fn pma_extra_and_periodic_stream_contract() {
         }
         assert!(pm_periodic_stop_write(v, 2).is_none());
 
-        // Unit muxes, per-TPC unicast muxes, and all 14 metric stream PMM units must validate.
+        // Unit muxes, per-GPC/TPC unicast muxes, and all 13 metric stream PMM units must validate.
         let mut ui = 0;
         while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
             let op = RegOp {
@@ -407,22 +416,48 @@ fn pma_extra_and_periodic_stream_contract() {
             assert!(valid(&bounds, &op));
             ui += 1;
         }
-        assert!(ui > 0);
-        for slot in 0..6 {
-            let (off, val, mask) = pmm_tpc_mux_write(v, slot + 1, slot).unwrap();
-            let op = RegOp {
-                op: 1,
-                offset: off,
-                value: val,
-                mask,
-                ..Default::default()
-            };
-            assert!(valid(&bounds, &op));
+        let expected_mux = if matches!(v, Variant::Gb20b) { 4 } else { 7 };
+        assert_eq!(ui, expected_mux);
+        for gpc in [0u32, 1u32] {
+            for slot in 0..6 {
+                let (off, val, mask) = pmm_tpc_mux_write(v, gpc, slot + 1, slot).unwrap();
+                let op = RegOp {
+                    op: 1,
+                    offset: off,
+                    value: val,
+                    mask,
+                    ..Default::default()
+                };
+                assert!(valid(&bounds, &op));
+            }
         }
-        assert!(pmm_tpc_mux_write(v, 16, 0).is_none());
-        assert!(pmm_tpc_mux_write(v, 0, 6).is_none());
-        for slot in 0..14 {
-            let (base, profile, tag) = pmm_stream_unit(v, slot).unwrap();
+        let (off_g0, _, _) = pmm_tpc_mux_write(v, 0, 0, 0).unwrap();
+        let (off_g1, _, _) = pmm_tpc_mux_write(v, 1, 0, 0).unwrap();
+        let (expected_base, expected_gpc_stride) = match v {
+            Variant::Hopper | Variant::Ada => (0x0050_4304, 0x8000),
+            _ => (0x0050_5304, 0x10000),
+        };
+        assert_eq!(off_g0, expected_base);
+        assert_eq!(off_g1 - off_g0, expected_gpc_stride);
+        if matches!(v, Variant::Gb100 | Variant::Gb202 | Variant::Gb20b) {
+            assert_ne!(off_g0, 0x0050_4304);
+            assert_ne!(off_g1, 0x0051_4304);
+        }
+        assert!(pmm_tpc_mux_write(v, 63, 0, 0).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 16, 0).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 0, 6).is_none());
+
+        let mut seen_tags = std::collections::BTreeSet::new();
+        let mut seen_bases = std::collections::BTreeSet::new();
+        for slot in 0..13 {
+            let (gpc, local_tpc) = match pmm_stream_slot_tpc(slot) {
+                Some(group) if group >= 4 => (1, group - 4),
+                Some(group) => (0, group),
+                None => (0, 0),
+            };
+            let (base, profile, tag) = pmm_stream_unit(v, gpc, local_tpc, slot).unwrap();
+            assert!(seen_tags.insert(tag), "duplicate tag 0x{tag:x}");
+            assert!(seen_bases.insert(base), "duplicate base 0x{base:x}");
             for step in 0..29 {
                 let (off, val) = pmm_metric_program_write(base, profile, tag, step).unwrap();
                 let op = RegOp {
@@ -436,13 +471,42 @@ fn pma_extra_and_periodic_stream_contract() {
             }
             assert!(pmm_metric_program_write(base, profile, tag, 29).is_none());
         }
-        assert!(pmm_stream_unit(v, 14).is_none());
+        assert!(pmm_stream_unit(v, 0, 0, 13).is_none());
+        assert!(pmm_stream_unit(v, 63, 0, 0).is_none());
+        assert!(pmm_stream_unit(v, 0, 16, 0).is_none());
     }
     assert!(pm_periodic_ticks(Variant::Volta, 100_000).is_none());
     assert!(pm_periodic_start_index(Variant::Legacy).is_none());
     assert_eq!(pmm_stream_slot_tpc(0), Some(0));
-    assert_eq!(pmm_stream_slot_tpc(9), Some(5));
-    assert_eq!(pmm_stream_slot_tpc(10), None);
+    assert_eq!(pmm_stream_slot_tpc(4), Some(2));
+    assert_eq!(pmm_stream_slot_tpc(8), Some(5));
+    assert_eq!(pmm_stream_slot_tpc(9), None);
+
+    // Multi-GPC TPC slot spill when GPC 0 has fewer than 6 active TPCs (2 GPCs x 4 TPCs/GPC).
+    let mut masks4 = [0u32; 32];
+    masks4[0] = 0b1111;
+    masks4[1] = 0b10110; // phys TPCs 1, 2, 4 active -> local 0, 1, 2
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 0), Some((0, 0, 0)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 3), Some((0, 3, 3)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 4), Some((1, 1, 0)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 5), Some((1, 2, 1)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 6), None);
+    let mut masks_small = [0u32; 32];
+    masks_small[0] = 0b0111;
+    assert_eq!(pmm_stream_tpc_slot(1, 4, &masks_small, 2), Some((0, 2, 2)));
+    assert_eq!(pmm_stream_tpc_slot(1, 4, &masks_small, 3), None);
+    assert_eq!(pmm_stream_tpc_slot(0, 4, &masks4, 0), None);
+    assert_eq!(pmm_stream_tpc_slot(33, 4, &masks4, 0), None);
+
+    // Profile 0 co-locates sm__cycles_active (0xae) in ev1 (0x24 = 0x0c40_0001, 0x40 = 0x00ae_1d1c).
+    assert_eq!(
+        pmm_metric_program_write(0x20_0800, 0, 0x3f5, 14),
+        Some((0x20_0824, 0x0c40_0001))
+    );
+    assert_eq!(
+        pmm_metric_program_write(0x20_0800, 0, 0x3f5, 17),
+        Some((0x20_0840, 0x00ae_1d1c))
+    );
 
     // Real silicon packet shapes: trigger (0x0e), GPC/SYS (0x06), and FBP (0x0a).
     let trig = decode_pma_packet(&[0x181cc21c, 0x0e00ff00, 0, 0, 1, 0, 0xb8ead440, 0x18f3de04]);
@@ -455,11 +519,21 @@ fn pma_extra_and_periodic_stream_contract() {
         decode_pma_packet(&[el, (hdr << 24) | (tag << 8), e0, e1, e2, e3, 1, 0])
     };
 
-    // Feed all 14 metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
-    let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 0, 0, 0);
-    let sm0_b = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 250, 0, 0, 0); // second partition sums!
+    // Co-located SM0 carries elapsed, warps_active (ev0), and sm__cycles_active (ev1) atomically.
+    let mut partial = [0u32; 20];
+    let sm0_partial = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 240, 10, 0, 0);
+    assert!(pma_record_apply(&mut partial, &sm0_partial));
+    assert_eq!(partial[0], 10);
+    assert_eq!(partial[4], 18_000);
+    assert_eq!(partial[6], 240);
+    assert_eq!(eval_metric(3, &partial, 48), (24_000, 480)); // exact 50% occupancy on 1 active TPC!
+
+    // Feed all metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
+    let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 200, 0, 0);
+    let sm0_b = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 250, 300, 0, 0); // second partition sums!
     assert!(pma_record_apply(&mut acc, &sm0_a));
     assert!(pma_record_apply(&mut acc, &sm0_b));
+    assert_eq!(acc[0], 500);
     assert_eq!(acc[4], 36_000);
     assert_eq!(acc[6], 350);
 
@@ -477,7 +551,7 @@ fn pma_extra_and_periodic_stream_contract() {
     ));
     assert!(pma_record_apply(
         &mut acc,
-        &mk_pkt(0x06, PMA_TAG_SM_ACTIVE, 0, 500, 0, 0, 0)
+        &mk_pkt(0x06, PMA_TAG_SM_ACTIVE, 0, 0, 0, 0, 0)
     ));
     assert!(pma_record_apply(
         &mut acc,

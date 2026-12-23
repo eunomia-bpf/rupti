@@ -71,6 +71,9 @@ struct Driver {
     unmapped: usize,
     arch: u32,
     impl_id: u32,
+    gpc_mask: u64,
+    tpc_mask: u64,
+    max_tpc_val: u32,
     extra_pools: bool,
     dma_avail: u64,
     dma_consumed: u64,
@@ -171,10 +174,14 @@ mod rm {
             }
             0x20801201 => {
                 let a = &*(p as *const [u64; 4]);
-                *(a[1] as *mut [[u32; 2]; 2]) = [[0x17, 10], [0x20, 2]];
+                let mt = if d.max_tpc_val != 0 { d.max_tpc_val } else { 10 };
+                *(a[1] as *mut [[u32; 2]; 2]) = [[0x17, mt], [0x20, 2]];
             }
-            0x2080122a => (*(p as *mut [u64; 3]))[2] = 255,
-            0x2080122b => (*(p as *mut [u64; 3]))[2] |= 1023 << 32,
+            0x2080122a => (*(p as *mut [u64; 3]))[2] = if d.gpc_mask != 0 { d.gpc_mask } else { 255 },
+            0x2080122b => {
+                let tm = if d.tpc_mask != 0 { d.tpc_mask } else { 1023 };
+                (*(p as *mut [u64; 3]))[2] |= tm << 32;
+            }
             0xb0cc011d => *(p as *mut u8) = 1,
             0xb0cc0115 => {
                 assert_eq!(c.size, 124);
@@ -274,12 +281,11 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         // Sample 1 trigger (ts = 1_000_000 ns, seq = 1) + all 14 hardware PMM tags
         // including two partitions of SM0 (multi-partition accumulation) and FBP hdr=0x0a!
         [0, 0x0e00_ff00, 0, 0, 1, 0, 1_000_000, 0],
-        pkt(0x06, 0x1f5, 18_000, 100, 0, 0, 0, 1), // SM0 part 0 (elapsed + warps)
-        pkt(0x06, 0x1f5, 18_000, 150, 0, 0, 0, 1), // SM0 part 1 -> sum elapsed=36k, warps=250
-        pkt(0x06, 0x1f6, 0, 10, 20, 30, 40, 1),    // SM1 inst_issued = 100
-        pkt(0x06, 0x1f7, 0, 60, 17, 0, 0, 1),      // L1TEX = 77 (acc[7])
-        pkt(0x06, 0x1f8, 0, 1, 2, 3, 4, 1),        // Tensor = 10 (acc[1])
-        pkt(0x06, 0x1f9, 0, 500, 0, 0, 0, 1),      // SM active = 500 (acc[0])
+        pkt(0x06, 0x1f5, 18_000, 100, 200, 0, 0, 1), // SM0 part 0 (elapsed + warps + co-located active)
+        pkt(0x06, 0x1f5, 18_000, 150, 300, 0, 0, 1), // SM0 part 1 -> elapsed=36k, warps=250, active=500
+        pkt(0x06, 0x1f6, 0, 10, 20, 30, 40, 1),      // SM1 inst_issued = 100
+        pkt(0x06, 0x1f7, 0, 60, 17, 0, 0, 1),        // L1TEX = 77 (acc[7])
+        pkt(0x06, 0x1f8, 0, 1, 2, 3, 4, 1),          // Tensor = 10 (acc[1])
         pkt(0x06, 0x1fa, 0, 5, 5, 5, 5, 1),        // long_sb = 20 (acc[15])
         pkt(0x06, 0x1fb, 0, 6, 6, 6, 6, 1),        // wait = 24 (acc[16])
         pkt(0x06, 0x1fc, 0, 7, 7, 7, 7, 1),        // barrier = 28 (acc[17])
@@ -291,9 +297,8 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         pkt(0x06, 0x1f4, 0, 130, 140, 110, 120, 1), // SYS PCIe r=130, w=140 (acc[14]), NVL=110/120
         // Sample 2 trigger (ts = 1_100_000 ns, seq = 2) + second interval counts
         [0, 0x0e00_ff00, 0, 0, 2, 0, 1_100_000, 0],
-        pkt(0x06, 0x1f5, 36_000, 50, 0, 0, 0, 2),
-        pkt(0x06, 0x1f5, 36_000, 75, 0, 0, 0, 2),
-        pkt(0x06, 0x1f9, 0, 200, 0, 0, 0, 2),
+        pkt(0x06, 0x1f5, 36_000, 50, 80, 0, 0, 2),
+        pkt(0x06, 0x1f5, 36_000, 75, 120, 0, 0, 2),
         pkt(0x0a, 0x14f, 0, 50, 60, 0, 0, 2),
         pkt(0x06, 0x1f4, 0, 10, 20, 0, 0, 2),
     ];
@@ -385,10 +390,16 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(d.dma_consumed, avail);
     // Multi-domain credits (8 GPC + FBP0 + SYS0 = 10 entries) were programmed!
     assert_eq!(d.credits.len(), 10);
-    // Verify periodic period register (0x2b1120 = 10800), muxes, and stop ops were emitted!
+    // Verify periodic period register (0x2b1120 = 10800), GB100 unit muxes, and stop ops!
     assert!(d.writes.contains(&(0x2b1120, 10_800)));
     assert!(d.writes.contains(&(0x2b111c, 0x0010_0106)));
+    assert!(d.writes.contains(&(0x0042_440c, 0x3000_6f6f)));
     assert!(d.writes.contains(&(0x0042_4304, 0x00b1_8281)));
+    assert!(d.writes.contains(&(0x0017_e350, 0x0000_0021)));
+    assert!(d.writes.contains(&(0x0014_0550, 0x0000_0001)));
+    assert!(d.writes.contains(&(0x009a_01e0, 0x0000_06c1)));
+    assert!(d.writes.contains(&(0x009a_01e4, 0x0000_06c1)));
+    assert!(d.writes.contains(&(0x0008_79e0, 0x8000_0000)));
 }
 
 #[test]
@@ -437,13 +448,93 @@ fn hopper_gh100_periodic_pma_dma_stream() {
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
-    // Verify Hopper PMASYS periodic registers (0x24a698 = 10800, 0x24a694 = 0x46 -> 1 -> 0, 0x24a620)!
+    // Verify Hopper PMASYS periodic registers and all 7 non-SM/SM unit mux enables!
     assert!(d.writes.contains(&(0x24a698, 10_800)));
     assert!(d.writes.contains(&(0x24a694, 0x0000_0046)));
     assert!(d.writes.contains(&(0x24a694, 1)));
     assert!(d.writes.contains(&(0x24a694, 0)));
     assert!(d.writes.contains(&(0x24a620, 0x0200_0007)));
+    assert!(d.writes.contains(&(0x0041_9c0c, 0x3000_6f6f)));
     assert!(d.writes.contains(&(0x0041_9b04, 0x00b1_8281)));
+    assert!(d.writes.contains(&(0x0017_e350, 0x0000_0021)));
+    assert!(d.writes.contains(&(0x0014_0550, 0x0000_0001)));
+    assert!(d.writes.contains(&(0x009a_01e0, 0x0000_06c1)));
+    assert!(d.writes.contains(&(0x009a_01e4, 0x0000_06c1)));
+    assert!(d.writes.contains(&(0x0008_79e0, 0x8000_0000)));
+}
+
+#[test]
+fn gb202_no_sys_collision_and_gpc1_spill() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    // 2 GPCs x 4 TPCs/GPC (< 6 TPCs per GPC) on GB202: slots 6..8 must spill onto GPC 1!
+    DRIVER.replace(Driver {
+        mode: 1,
+        arch: 0x1b0,
+        impl_id: 2,
+        gpc_mask: 0x3,
+        tpc_mask: 0xf,
+        max_tpc_val: 4,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    // Zero legacy 0x20_0000 (PMA_TAG_SYS) or 0x20_0a00 (PMA_TAG_SM1) collision!
+    assert!(!d.writes.contains(&(0x20_0128, 0x3f4)));
+    assert!(!d.writes.contains(&(0x20_0108, 0x0400_0000)));
+    assert!(!d.writes.contains(&(0x20_0b28, 0x3f6)));
+    assert_eq!(
+        d.writes.iter().filter(|&&w| w.1 == 0x3f4 && (w.0 & 0x1ff) == 0x128).count(),
+        1
+    );
+    assert!(d.writes.contains(&(0x26_3128, 0x3f4)));
+    assert!(d.writes.contains(&(0x20_1928, 0x3f6)));
+    // Co-located SM0 active cycles programmed on 0x20_0800!
+    assert!(d.writes.contains(&(0x20_0824, 0x0c40_0001)));
+    assert!(d.writes.contains(&(0x20_0840, 0x00ae_1d1c)));
+    // Never touch GPC TPC broadcast (0x504304 / 0x514304); unicast logical TPCs start at 0x505304.
+    assert!(!d
+        .writes
+        .iter()
+        .any(|&(off, _)| off == 0x0050_4304 || off == 0x0051_4304));
+    assert!(d.writes.contains(&(0x0050_5304, 0x00b1_8281)));
+    assert!(d.writes.contains(&(0x0050_6304, 0x00b1_fe81)));
+    // Spill onto GPC 1: unicast SM_PM_CTRL at +0x10000 (0x515304, 0x516304) and PMM at +0x4000!
+    assert!(d.writes.contains(&(0x0051_5304, 0x00b1_8581)));
+    assert!(d.writes.contains(&(0x0051_6304, 0x00b1_8981)));
+    assert!(d.writes.contains(&(0x20_4928, 0x3fc))); // barrier on GPC 1 local 0
+    assert!(d.writes.contains(&(0x20_4b28, 0x3fd))); // short_scoreboard on GPC 1 local 1
+    assert!(d.writes.contains(&(0x20_5b28, 0x3fe))); // math_pipe_throttle on GPC 1 local 1
+    // Disarm cleaned up GPC 1 spilled units on close!
+    assert!(d.writes.contains(&(0x20_489c, 0)));
+    assert!(d.writes.contains(&(0x20_4a9c, 0)));
+    assert!(d.writes.contains(&(0x20_5a9c, 0)));
+}
+
+#[test]
+fn gb20b_lts_and_fbpa_unit_muxes() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        mode: 1,
+        arch: 0x1b0,
+        impl_id: 0xb, // Variant::Gb20b
+        gpc_mask: 0xf,
+        tpc_mask: 0x3f,
+        max_tpc_val: 6,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    assert!(d.writes.contains(&(0x0042_440c, 0x3000_6f6f)));
+    assert!(d.writes.contains(&(0x0042_4304, 0x00b1_8281)));
+    assert!(d.writes.contains(&(0x0014_0350, 0x0000_0021)));
+    assert!(d.writes.contains(&(0x0014_0550, 0x0000_0001)));
+    assert!(!d.writes.iter().any(|&(off, _)| off == 0x0008_79e0));
 }
 
 #[test]
