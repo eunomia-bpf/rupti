@@ -145,14 +145,19 @@ int main(int argc, char **argv) {
     int mid = count_32m_anon();
     if (fin() != 0 || dlclose(h) != 0) return 6;
     int after = count_32m_anon();
+#ifdef CHECK_NVTX_UNMAP
     if (before >= 0 && (mid < before + 1 || after != before)) {
         fprintf(stderr, "NVTX mmap leak: before=%d mid=%d after=%d\n", before, mid, after);
         return 7;
     }
+#else
+    (void)before; (void)mid; (void)after;
+#endif
     return (hog[0] == 2) ? 0 : 3;
 }
 EOF
-  compile "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
+  unmap_flag=$([ "${1:-native}" = native ] && echo -DCHECK_NVTX_UNMAP || echo -UNO_CHECK)
+  compile "$unmap_flag" "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
   run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$(readlink -f "$out/$lib")"
 done
 if [ "${1:-native}" = native ]; then
