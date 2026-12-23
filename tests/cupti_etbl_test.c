@@ -10,6 +10,7 @@ typedef void (*Callback)(void *, U, U, const void *);
 static Callback callback;
 static _Atomic unsigned char enabled[25][1024];
 static _Atomic U waits, queries, pins, ring_allocs, ring_frees, qmd_gpu_writes, all_disables, ts_releases;
+static _Atomic(Handle) capture_probe;
 #define GPU_BASE UINT64_C(0x2150000000)
 static U sm(void) { return getenv("RUPTI_TEST_SM") ? atoi(getenv("RUPTI_TEST_SM")) : 120; }
 static _Alignas(32) unsigned char ring[65536 * 32];
@@ -35,6 +36,7 @@ int cuFuncGetAttribute(int *out, int attr, Handle f) {
   return 0;
 }
 int cuStreamIsCapturing(Handle stream, int *state) {
+  atomic_store(&capture_probe, stream);
   *state = (stream == (Handle)19) ? 1 : 0;
   return 0;
 }
@@ -66,6 +68,7 @@ U cb_is_enabled(U dom, U id) { return atomic_load(&enabled[dom][id]); }
 U all_disable_count(void) { return atomic_load(&all_disables); }
 U ts_release_count(void) { return atomic_load(&ts_releases); }
 U wait_idle_count(void) { return atomic_load(&waits); }
+Handle capture_probe_value(void) { return atomic_load(&capture_probe); }
 static int subscribe(U *h, Callback cb, void *data) {
   assert(!data);
   callback = cb;
@@ -228,6 +231,7 @@ U cb_is_enabled(U, U);
 U all_disable_count(void);
 U ts_release_count(void);
 U wait_idle_count(void);
+Handle capture_probe_value(void);
 int cudaMemcpyAsync(void *, const void *, size_t, uint32_t, void *);
 int cudaMemsetAsync(void *, int, size_t, void *);
 int cuMemCreate(uint64_t *, size_t, const void *, uint64_t);
@@ -686,6 +690,30 @@ int main(void) {
     assert(!cuptiActivityDisable(49));
     assert(!cuptiActivityDisable(37));
     assert(!cuptiActivityDisable(4));
+  }
+
+  // Issue #47: etbl_api_stream argument indices for CUDA 13 batch v2 and legacy 32-bit async copies.
+  {
+    Q beg18[2] = {18, 0};
+    call(6, 539, beg18);
+    struct { Q v[8]; Q after; } mb = {{0, 0, 0, 0, 0, 0, 1, 17}, 18};
+    struct { Q v[4]; Q after; } mb3 = {{1, 0, 0, 17}, 18};
+    struct { Q v[3]; Q after; } dh = {{0x1000, (7ULL << 32) | 0x2000, 17}, 18};
+    struct { Q v[3]; Q after; } dd = {{0x1000 | ((Q)0x2000 << 32), 64, 17}, 18};
+    call(6, 796, mb.v);
+    assert(capture_probe_value() == (Handle)17);
+    call(6, 797, mb.v);
+    assert(capture_probe_value() == (Handle)17);
+    call(6, 798, mb3.v);
+    assert(capture_probe_value() == (Handle)17);
+    call(6, 799, mb3.v);
+    assert(capture_probe_value() == (Handle)17);
+    call(6, 62, dh.v);
+    assert(capture_probe_value() == (Handle)17);
+    call(6, 64, dd.v);
+    assert(capture_probe_value() == (Handle)17);
+    Q end18[2] = {18, 0};
+    call(6, 497, end18);
   }
 
   // Issue #41.2 & #44.2: Forked multi-stream capture (stream 19) suppresses pushbuffer writes,

@@ -1260,17 +1260,23 @@ static bool etbl_api_stream(uint32_t domain, uint32_t id, const void *params, vo
     case 68: case 69: case 70: case 234: case 289: case 291: case 321:
     case 424: case 425: case 427:
         *out = args[1]; return true;
-    case 60: case 62: case 64: case 216: case 218: case 220: case 277: case 279:
+    case 62: case 64:
+        *out = args[2]; return true;
+    case 60: case 216: case 218: case 220: case 277: case 279:
     case 281: case 306: case 418: case 421: case 422: case 423: case 428:
     case 429: case 430:
         *out = args[3]; return true;
     case 66: case 67: case 283: case 293: case 419: case 420:
-    case 778: case 779: case 798: case 799:
+    case 778: case 779:
         *out = args[4]; return true;
     case 307: case 319: case 426: case 442: case 477: case 478:
         *out = args[5]; return true;
-    case 776: case 777: case 796: case 797:
+    case 776: case 777:
         *out = args[8]; return true;
+    case 798: case 799:
+        *out = args[3]; return true;
+    case 796: case 797:
+        *out = args[7]; return true;
     case 652: case 653:
         if (!args[0]) return false;
         *out = ((const DriverLaunchConfig *)args[0])->stream;
