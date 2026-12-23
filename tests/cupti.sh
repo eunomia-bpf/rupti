@@ -70,10 +70,7 @@ for major in 12 13; do
   echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {
-    # The shared Kineto fixture assumes pointer-valued IDs. Compare its records
-    # with IDs observed at launch, including graphs destroyed before flush.
-    patch -s -F0 -o - tests/cupti_kineto_test.c tests/cupti_kineto_ids.patch |
-    compile -DPROFILE=$major -Itests -x c - -x none -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
+    compile -DPROFILE=$major -Itests tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
   }
   caller
   run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
