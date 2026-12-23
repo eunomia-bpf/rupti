@@ -126,6 +126,58 @@ def check_stream_offsets(major, includes, out, rlib, compiler):
     csrc.write_text("\n".join(checks) + "\n")
     subprocess.run([compiler, "-std=c11", "-fsyntax-only", *["-I"+d for d in includes], str(csrc)], check=True)
 
+
+def check_sync_mem_layouts(major, includes, out, compiler):
+    checks = (
+        "#include <stddef.h>\n"
+        "#include <stdint.h>\n"
+        "#include <cupti.h>\n"
+        "_Static_assert(offsetof(cuMemAlloc_params, dptr) == 0 && sizeof(CUdeviceptr_v1) == 4 &&\n"
+        "               offsetof(cuMemAlloc_params, bytesize) == 8 && sizeof(((cuMemAlloc_params *)0)->bytesize) == 4,\n"
+        '               "cuMemAlloc_params layout");\n'
+        "_Static_assert(offsetof(cuMemAllocPitch_params, dptr) == 0 &&\n"
+        "               offsetof(cuMemAllocPitch_params, pPitch) == 8 &&\n"
+        "               offsetof(cuMemAllocPitch_params, WidthInBytes) == 16 &&\n"
+        "               offsetof(cuMemAllocPitch_params, Height) == 20 &&\n"
+        "               sizeof(((cuMemAllocPitch_params *)0)->WidthInBytes) == 4 &&\n"
+        "               sizeof(((cuMemAllocPitch_params *)0)->Height) == 4,\n"
+        '               "cuMemAllocPitch_params layout");\n'
+        "_Static_assert(offsetof(cuMemFree_params, dptr) == 0 && sizeof(cuMemFree_params) == 4,\n"
+        '               "cuMemFree_params layout");\n'
+        "_Static_assert(offsetof(cuMemAllocPitch_v2_params, dptr) == 0 &&\n"
+        "               offsetof(cuMemAllocPitch_v2_params, pPitch) == 8 &&\n"
+        "               offsetof(cuMemAllocPitch_v2_params, WidthInBytes) == 16 &&\n"
+        "               offsetof(cuMemAllocPitch_v2_params, Height) == 24,\n"
+        '               "cuMemAllocPitch_v2_params layout");\n'
+        "_Static_assert(offsetof(cudaMallocPitch_v3020_params, devPtr) == 0 &&\n"
+        "               offsetof(cudaMallocPitch_v3020_params, pitch) == 8 &&\n"
+        "               offsetof(cudaMallocPitch_v3020_params, width) == 16 &&\n"
+        "               offsetof(cudaMallocPitch_v3020_params, height) == 24,\n"
+        '               "cudaMallocPitch_v3020_params layout");\n'
+        "_Static_assert(offsetof(cudaMallocArray_v3020_params, array) == 0 &&\n"
+        "               offsetof(cudaMallocArray_v3020_params, desc) == 8 &&\n"
+        "               offsetof(cudaMallocArray_v3020_params, width) == 16 &&\n"
+        "               offsetof(cudaMallocArray_v3020_params, height) == 24,\n"
+        '               "cudaMallocArray_v3020_params layout");\n'
+        "_Static_assert(offsetof(cudaFreeArray_v3020_params, array) == 0,\n"
+        '               "cudaFreeArray_v3020_params layout");\n'
+        "_Static_assert(offsetof(cudaMalloc3D_v3020_params, pitchedDevPtr) == 0 &&\n"
+        "               offsetof(cudaMalloc3D_v3020_params, extent) == 8 &&\n"
+        "               offsetof(struct cudaPitchedPtr, ptr) == 0 &&\n"
+        "               offsetof(struct cudaPitchedPtr, pitch) == 8 &&\n"
+        "               offsetof(struct cudaExtent, width) == 0 &&\n"
+        "               offsetof(struct cudaExtent, height) == 8 &&\n"
+        "               offsetof(struct cudaExtent, depth) == 16 &&\n"
+        "               offsetof(struct cudaChannelFormatDesc, x) == 0 &&\n"
+        "               offsetof(struct cudaChannelFormatDesc, y) == 4 &&\n"
+        "               offsetof(struct cudaChannelFormatDesc, z) == 8 &&\n"
+        "               offsetof(struct cudaChannelFormatDesc, w) == 12,\n"
+        '               "cudaMalloc3D_v3020_params / channel layout");\n'
+    )
+    csrc = out / f"sync_mem_layouts_{major}.c"
+    csrc.write_text(checks)
+    subprocess.run([compiler, "-std=c11", "-fsyntax-only", *["-I"+d for d in includes], str(csrc)], check=True)
+
 def records(major, includes):
     compiler = os.environ.get("CC", "cc")
     subprocess.run(["c++", "-std=c++17", "-fsyntax-only", *["-I"+d for d in includes],
@@ -137,6 +189,7 @@ def records(major, includes):
         subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti_core", "--crate-type=rlib",
                         "core/src/lib.rs", "-o", out/"librupti_core.rlib"], check=True)
         check_stream_offsets(major, includes, out, out/"librupti_core.rlib", compiler)
+        check_sync_mem_layouts(major, includes, out, compiler)
         subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={out/'librupti_core.rlib'}",
                         "-", "-o", out/"encode"], input=encoder.encode(), check=True)
         data = subprocess.check_output([out/"encode", str(major)])

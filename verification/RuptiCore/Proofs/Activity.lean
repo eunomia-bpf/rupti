@@ -458,4 +458,183 @@ theorem etbl_stream_arg_slot_spec (domain id : U32) :
              · exact absurd h (by decide))
     · simp [h6, h7, spec_ok]
 
+
+private theorem min_mul_min (x y m : Nat) : min (min x m * y) m = min (x * y) m := by
+  by_cases hy : y = 0
+  · subst hy; simp
+  · by_cases hx : x ≤ m
+    · simp [Nat.min_eq_left hx]
+    · have h1 : m ≤ m * y := Nat.le_mul_of_pos_right m (Nat.pos_of_ne_zero hy)
+      have h2 : m ≤ x * y := Nat.le_trans h1 (Nat.mul_le_mul_right y (by omega))
+      simp [Nat.min_eq_right (by omega : m ≤ x), Nat.min_eq_right h1, Nat.min_eq_right h2]
+
+theorem buffer_is_ordered_kind_spec (kind : U32) :
+    activity.buffer_is_ordered_kind kind ⦃ ok_ord =>
+      ok_ord = true ↔ (kind = 12#u32 ∨ kind = 13#u32) ⦄ := by
+  unfold activity.buffer_is_ordered_kind
+  by_cases h12 : kind = 12#u32
+  · simp [h12, spec_ok]
+  · by_cases h13 : kind = 13#u32 <;> simp [h12, h13, spec_ok]
+
+theorem buffer_probe_count_spec (pool : Usize) (ordered reserve_ordered : Bool) :
+    activity.buffer_probe_count pool ordered reserve_ordered ⦃ cnt =>
+      let p := min pool.val 64
+      (p = 0 → cnt.val = 0) ∧
+      (p > 0 → ordered = true → cnt.val = 1) ∧
+      (p > 1 → ordered = false → reserve_ordered = true → cnt.val = p - 1) ∧
+      (p > 0 → ordered = false → (reserve_ordered = false ∨ p = 1) → cnt.val = p) ∧
+      cnt.val ≤ p ⦄ := by
+  unfold activity.buffer_probe_count
+  by_cases hp : pool > 64#usize <;> simp only [hp, ↓reduceIte] <;>
+    step* <;> cases ordered <;> cases reserve_ordered <;> step* <;> scalar_tac
+
+theorem buffer_probe_slot_spec
+    (pool step_i tid : Usize) (per_thread ordered reserve_ordered : Bool) :
+    activity.buffer_probe_slot pool step_i tid per_thread ordered reserve_ordered ⦃ slot =>
+      let p := min pool.val 64
+      (p = 0 → slot.val = 0) ∧
+      (p > 0 → slot.val < p) ∧
+      (ordered = true → slot.val = 0) ∧
+      (ordered = false → reserve_ordered = true → p > 1 → 1 ≤ slot.val ∧ slot.val < p) ⦄ := by
+  unfold activity.buffer_probe_slot
+  by_cases hp : pool > 64#usize <;> simp only [hp, ↓reduceIte] <;>
+    step* <;> cases ordered <;> cases reserve_ordered <;> cases per_thread <;>
+    simp only [Bool.false_eq_true, ↓reduceIte] <;> step* <;>
+    (try have hmlt := Nat.mod_lt i1.val (by scalar_tac : 0 < span.val)) <;>
+    have hmlt2 := Nat.mod_lt i1.val (by scalar_tac : 0 < pool.val) <;>
+    scalar_tac
+
+theorem sync_mem_op_kind_spec (domain id : U32) :
+    activity.sync_mem_op_kind domain id ⦃ op =>
+      (domain ≠ 1#u32 ∧ domain ≠ 2#u32 → op = 0#u32) ∧
+      (op ≠ 0#u32 → 2 ≤ op.val % 8 ∧ op.val % 8 ≤ 5 ∧ 1 ≤ op.val / 16 ∧ op.val / 16 ≤ 7) ∧
+      (domain = 1#u32 ∧ id = 29#u32 → op = 59#u32) ∧
+      (domain = 1#u32 ∧ id = 31#u32 → op = 75#u32) ∧
+      (domain = 1#u32 ∧ id = 33#u32 → op = 51#u32) ∧
+      (domain = 1#u32 ∧ id = 244#u32 → op = 91#u32) ∧
+      (domain = 2#u32 ∧ id = 21#u32 → op = 91#u32) ∧
+      (domain = 2#u32 ∧ id = 23#u32 → op = 108#u32) ∧
+      (domain = 2#u32 ∧ id = 24#u32 → op = 20#u32) ∧
+      (domain = 2#u32 ∧ id = 140#u32 → op = 123#u32) ⦄ := by
+  unfold activity.sync_mem_op_kind
+  by_cases hd1 : domain = 1#u32
+  · subst hd1
+    simp only [↓reduceIte]
+    split <;> simp only [spec_ok] <;>
+      first
+      | decide
+      | (refine ⟨by intro h; exact (h.1 rfl).elim, by decide, ?_, ?_, ?_, ?_,
+                 by rintro ⟨h, _⟩; exact absurd h (by decide),
+                 by rintro ⟨h, _⟩; exact absurd h (by decide),
+                 by rintro ⟨h, _⟩; exact absurd h (by decide),
+                 by rintro ⟨h, _⟩; exact absurd h (by decide)⟩
+         · rintro ⟨_, rfl⟩; exact (‹29#u32 = 29#u32 → False› rfl).elim
+         · rintro ⟨_, rfl⟩; exact (‹31#u32 = 31#u32 → False› rfl).elim
+         · rintro ⟨_, rfl⟩; exact (‹33#u32 = 33#u32 → False› rfl).elim
+         · rintro ⟨_, rfl⟩; exact (‹244#u32 = 244#u32 → False› rfl).elim)
+  · simp only [hd1, ↓reduceIte]
+    by_cases hd2 : domain = 2#u32
+    · subst hd2
+      simp only [↓reduceIte]
+      split <;> simp only [spec_ok] <;>
+        first
+        | decide
+        | (refine ⟨by intro h; exact (h.2 rfl).elim, by decide,
+                   by rintro ⟨h, _⟩; exact absurd h (by decide),
+                   by rintro ⟨h, _⟩; exact absurd h (by decide),
+                   by rintro ⟨h, _⟩; exact absurd h (by decide),
+                   by rintro ⟨h, _⟩; exact absurd h (by decide),
+                   ?_, ?_, ?_, ?_⟩
+           · rintro ⟨_, rfl⟩; exact (‹21#u32 = 21#u32 → False› rfl).elim
+           · rintro ⟨_, rfl⟩; exact (‹23#u32 = 23#u32 → False› rfl).elim
+           · rintro ⟨_, rfl⟩; exact (‹24#u32 = 24#u32 → False› rfl).elim
+           · rintro ⟨_, rfl⟩; exact (‹140#u32 = 140#u32 → False› rfl).elim)
+    · simp [hd1, hd2, spec_ok]
+
+theorem sat_mul_u64_spec (a b : U64) :
+    activity.sat_mul_u64 a b ⦃ r =>
+      r.val = min (a.val * b.val) U64.max ⦄ := by
+  unfold activity.sat_mul_u64
+  have hrmax : U64.rMax = U64.max := by simp [U64.rMax, U64.max, U64.numBits]
+  have hmax_val : core.num.U64.MAX.val = U64.max := by
+    unfold core.num.U64.MAX; scalar_tac
+  by_cases ha : a = 0#u64
+  · subst ha; simp [spec_ok]
+  · by_cases hb : b = 0#u64
+    · subst hb; simp [spec_ok, ha]
+    · simp only [ha, hb, ↓reduceIte]
+      have hbpos : 0 < b.val := by scalar_tac
+      step as ⟨q, hq⟩
+      have hq_eq : q.val = U64.max / b.val := by
+        rw [hq, hrmax]
+      by_cases hgt : a > q
+      · simp only [hgt, ↓reduceIte, spec_ok]
+        have h1 : q.val < a.val := by scalar_tac
+        have h2 : U64.max < (U64.max / b.val + 1) * b.val := by
+          have hmod := Nat.div_add_mod U64.max b.val
+          have hlt := Nat.mod_lt U64.max hbpos
+          have hstep : (U64.max / b.val + 1) * b.val = b.val * (U64.max / b.val) + b.val := by
+            rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm]
+          omega
+        have h3 : (U64.max / b.val + 1) * b.val ≤ a.val * b.val :=
+          Nat.mul_le_mul_right b.val (by omega)
+        rw [hmax_val]
+        omega
+      · simp only [hgt, ↓reduceIte]
+        have hle : a.val * b.val ≤ U64.max := by
+          have h1 : a.val ≤ U64.max / b.val := by scalar_tac
+          calc a.val * b.val ≤ (U64.max / b.val) * b.val := Nat.mul_le_mul_right b.val h1
+            _ ≤ U64.max := Nat.div_mul_le_self U64.max b.val
+        step as ⟨prod, hprod⟩
+        scalar_tac
+
+theorem alloc_extent_bytes_spec (row h d elem : U64) :
+    activity.alloc_extent_bytes row h d elem ⦃ r =>
+      r.val = min (row.val * h.val * d.val * elem.val) U64.max ⦄ := by
+  unfold activity.alloc_extent_bytes
+  apply spec_bind (sat_mul_u64_spec row h)
+  intro i hi
+  apply spec_bind (sat_mul_u64_spec i d)
+  intro i1 hi1
+  apply spec_mono (sat_mul_u64_spec i1 elem)
+  intro r hr
+  rw [hr, hi1, hi, min_mul_min, Nat.mul_assoc, min_mul_min, ← Nat.mul_assoc]
+
+private theorem hcast_i32_pos (v : I32) (h : v > 0#i32) :
+    (IScalar.hcast .U64 v).val = v.val.toNat := by
+  have h0 : 0 ≤ v.bv.toInt := by change 0 ≤ v.val; scalar_tac
+  have hmsb : v.bv.msb = false := by
+    rw [BitVec.msb_eq_toInt, decide_eq_false_iff_not]
+    omega
+  have hse : BitVec.signExtend 64 v.bv = BitVec.setWidth 64 v.bv :=
+    BitVec.signExtend_eq_setWidth_of_msb_false hmsb
+  have hnat : (BitVec.signExtend 64 v.bv).toNat = v.bv.toNat := by
+    rw [hse, BitVec.toNat_setWidth]
+    have hlt : v.bv.toNat < 2 ^ 64 := Nat.lt_trans v.bv.isLt (by decide)
+    exact Nat.mod_eq_of_lt hlt
+  have hti : v.bv.toInt = ↑v.bv.toNat := by
+    have hcond := BitVec.toInt_eq_toNat_cond v.bv
+    have hlt := v.bv.isLt
+    split_ifs at hcond <;> omega
+  change (BitVec.signExtend 64 v.bv).toNat = v.bv.toInt.toNat
+  rw [hnat, hti]
+  rfl
+
+theorem channel_elem_bytes_spec (x y z w : I32) :
+    activity.channel_elem_bytes x y z w ⦃ r =>
+      let bx := if 0 < x.val then x.val.toNat else 0
+      let by_ := if 0 < y.val then y.val.toNat else 0
+      let bz := if 0 < z.val then z.val.toNat else 0
+      let bw := if 0 < w.val then w.val.toNat else 0
+      r.val = (bx + by_ + bz + bw + 7) / 8 ∧ r.val ≤ 1073741824 ⦄ := by
+  unfold activity.channel_elem_bytes
+  by_cases hx : x > 0#i32 <;> by_cases hy : y > 0#i32 <;>
+    by_cases hz : z > 0#i32 <;> by_cases hw : w > 0#i32 <;>
+    simp only [hx, hy, hz, hw, ↓reduceIte] <;>
+    (try have hx' := hcast_i32_pos x hx) <;>
+    (try have hy' := hcast_i32_pos y hy) <;>
+    (try have hz' := hcast_i32_pos z hz) <;>
+    (try have hw' := hcast_i32_pos w hw) <;>
+    step*
+
 end ActivityProof

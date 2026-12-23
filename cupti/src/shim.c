@@ -101,6 +101,12 @@ static uint32_t uid(void *);
 extern uint32_t next_handle(uint32_t);
 extern uint32_t lookup_handle(uint64_t, uint64_t, uint32_t);
 extern size_t buffer_bound(bool, size_t);
+extern size_t buffer_probe_count(size_t, bool, bool);
+extern size_t buffer_probe_slot(size_t, size_t, size_t, bool, bool, bool);
+extern uint32_t sync_mem_op_kind(uint32_t, uint32_t);
+extern uint64_t alloc_extent_bytes(uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t channel_elem_bytes(int32_t, int32_t, int32_t, int32_t);
+extern uint32_t hw_retire_wait_action(uint32_t, uint64_t, uint64_t);
 extern uint32_t intern_slot(uint32_t, uint32_t);
 extern uint32_t intern_action(bool, bool, bool);
 extern uint32_t chip_id_from_rm(uint32_t, uint32_t);
@@ -612,6 +618,7 @@ enum { BUFFER_COUNT = 64, EXTERNAL_RECORD_BYTES = 24 };
 
 static Buffer buffers[BUFFER_COUNT];
 static atomic_size_t pool_limit = BUFFER_COUNT, buffer_size = SIZE_MAX;
+static atomic_uint ordered_owner;
 
 static void deliver(Buffer *buffer) {
     if (buffer->data && can_call()) {
@@ -622,6 +629,7 @@ static void deliver(Buffer *buffer) {
 }
 
 static bool flush_buffers(void) {
+    if (!tid) tid = (uint32_t)gettid();
     bool flushed = true;
     uint64_t deadline = 0;
     for (Buffer *buffer = buffers; buffer < buffers + BUFFER_COUNT; ++buffer) {
@@ -633,58 +641,106 @@ static bool flush_buffers(void) {
             }
             sched_yield();
         }
+        if (buffer == buffers) {
+            atomic_store_explicit(&ordered_owner, tid, memory_order_relaxed);
+        }
         deliver(buffer);
+        if (buffer == buffers) {
+            atomic_store_explicit(&ordered_owner, 0, memory_order_relaxed);
+        }
         atomic_store_explicit(&buffer->busy, false, memory_order_release);
     next: ;
     }
     return flushed;
 }
 
-void append_record(const unsigned char *data, size_t bytes, size_t count) {
+static void append_to_buffer(Buffer *buffer, BufferRequest request_buffer,
+                             const unsigned char *data, size_t bytes, size_t count) {
+    BufferWindow *window = &buffer->window;
+    while (count) {
+        // Copy the whole group when possible. Otherwise split off one correlation record.
+        size_t offset = window->used;
+        if (count > 1 && (!window->limit || window->limit - window->count >= count) &&
+            reserve(window, bytes)) {
+            memcpy(buffer->data + offset, data, bytes);
+            window->count += count - 1;
+            break;
+        }
+        size_t record_bytes = count > 1 ? EXTERNAL_RECORD_BYTES : bytes;
+        if (!reserve(window, record_bytes)) {
+            deliver(buffer);
+            offset = 0;
+            buffer->done = complete;
+            if (buffer->done && can_call()) {
+                request_buffer(&buffer->data, &window->capacity, &window->limit);
+                size_t cap = LOAD(buffer_size);
+                if (window->capacity > cap) window->capacity = cap;
+            }
+            if (!buffer->data || (uintptr_t)buffer->data % 8 || window->capacity > INTPTR_MAX ||
+                (uintptr_t)buffer->data > UINTPTR_MAX - window->capacity ||
+                !reserve(window, record_bytes)) {
+                deliver(buffer);
+                lost();
+            }
+        }
+        if (buffer->data) {
+            memcpy(buffer->data + offset, data, record_bytes);
+        }
+        data += record_bytes;
+        bytes -= record_bytes;
+        count--;
+    }
+}
+
+void append_record(const unsigned char *data, size_t bytes, size_t count, bool ordered) {
     BufferRequest request_buffer = LOAD(request);
     if (!request_buffer) {
         count_drops(count);
         return;
     }
-    uint32_t pool = LOAD(pool_limit);
-    for (uint32_t i = 0; i < pool; i++) {
-        Buffer *buffer = &buffers[(i + (LOAD(per_thread) ? tid : 0)) % pool];
+    if (!tid) tid = (uint32_t)gettid();
+    size_t pool = LOAD(pool_limit);
+    bool reserve_ordered = (LOAD(kinds) & ACTIVITY_BIT(12)) != 0;
+    size_t tries = buffer_probe_count(pool, ordered, reserve_ordered);
+    if (!tries) {
+        count_drops(count);
+        return;
+    }
+    if (ordered) {
+        if (atomic_load_explicit(&ordered_owner, memory_order_relaxed) == tid) {
+            count_drops(count);
+            return;
+        }
+        size_t slot = buffer_probe_slot(pool, 0, tid, LOAD(per_thread), true, reserve_ordered);
+        Buffer *buffer = &buffers[slot];
+        uint64_t deadline = 0;
+        while (atomic_exchange_explicit(&buffer->busy, true, memory_order_acquire)) {
+            if (!deadline) deadline = clock_ns(CLOCK_MONOTONIC) + 1000000000;
+            if (clock_ns(CLOCK_MONOTONIC) >= deadline) {
+                count_drops(count);
+                return;
+            }
+            sched_yield();
+        }
+        atomic_store_explicit(&ordered_owner, tid, memory_order_relaxed);
+        append_to_buffer(buffer, request_buffer, data, bytes, count);
+        atomic_store_explicit(&ordered_owner, 0, memory_order_relaxed);
+        atomic_store_explicit(&buffer->busy, false, memory_order_release);
+        return;
+    }
+    bool pt = LOAD(per_thread);
+    for (size_t i = 0; i < tries; i++) {
+        size_t slot = buffer_probe_slot(pool, i, tid, pt, false, reserve_ordered);
+        Buffer *buffer = &buffers[slot];
         if (atomic_exchange_explicit(&buffer->busy, true, memory_order_acquire)) {
             continue;
         }
-        BufferWindow *window = &buffer->window;
-        while (count) {
-            // Copy the whole group when possible. Otherwise split off one correlation record.
-            size_t offset = window->used;
-            if (count > 1 && (!window->limit || window->limit - window->count >= count) &&
-                reserve(window, bytes)) {
-                memcpy(buffer->data + offset, data, bytes);
-                window->count += count - 1;
-                break;
-            }
-            size_t record_bytes = count > 1 ? EXTERNAL_RECORD_BYTES : bytes;
-            if (!reserve(window, record_bytes)) {
-                deliver(buffer);
-                offset = 0;
-                buffer->done = complete;
-                if (buffer->done && can_call()) {
-                    request_buffer(&buffer->data, &window->capacity, &window->limit);
-                    size_t cap = LOAD(buffer_size);
-                    if (window->capacity > cap) window->capacity = cap;
-                }
-                if (!buffer->data || (uintptr_t)buffer->data % 8 || window->capacity > INTPTR_MAX ||
-                    (uintptr_t)buffer->data > UINTPTR_MAX - window->capacity ||
-                    !reserve(window, record_bytes)) {
-                    deliver(buffer);
-                    lost();
-                }
-            }
-            if (buffer->data) {
-                memcpy(buffer->data + offset, data, record_bytes);
-            }
-            data += record_bytes;
-            bytes -= record_bytes;
-            count--;
+        if (slot == 0) {
+            atomic_store_explicit(&ordered_owner, tid, memory_order_relaxed);
+        }
+        append_to_buffer(buffer, request_buffer, data, bytes, count);
+        if (slot == 0) {
+            atomic_store_explicit(&ordered_owner, 0, memory_order_relaxed);
         }
         atomic_store_explicit(&buffer->busy, false, memory_order_release);
         return;
@@ -839,11 +895,7 @@ static void forget_primary(unsigned ordinal) {
 static void nvtx_advance_start_epoch(void);
 
 static bool sync_memory_op(unsigned d, unsigned id) {
-    if (d == 1) {
-        return id == 38 || id == 243 || id == 245 || id == 294 || id == 371 ||
-               (id >= 549 && id <= 552);
-    }
-    return id == 20 || id == 22 || id == 25 || id == 26 || id == 206;
+    return sync_mem_op_kind(d, id) != 0;
 }
 
 static bool stream_lifecycle_op(unsigned d, unsigned id) {
@@ -1795,6 +1847,14 @@ static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
                 (d == 2 && (id == 430 || id == 431))) etbl_want_bit(want, d, id);
         }
     }
+    if (mem_on) {
+        static const uint32_t drv_mem[] = {29, 31, 33, 244};
+        static const uint32_t rt_mem[] = {21, 23, 24, 140};
+        for (unsigned i = 0; i < sizeof drv_mem / sizeof *drv_mem; ++i)
+            etbl_want_bit(want, 1, drv_mem[i]);
+        for (unsigned i = 0; i < sizeof rt_mem / sizeof *rt_mem; ++i)
+            etbl_want_bit(want, 2, rt_mem[i]);
+    }
     if (strm_on) {
         etbl_want_bit(want, 2, 130); // cudaStreamDestroy_v3020
     }
@@ -1850,6 +1910,73 @@ static void transfer_enter(DispatchState *s, unsigned domain, unsigned id, const
     s->stamped = false;
 }
 
+static void dispatch_sync_memory(Call *call, uint32_t mop, const void *raw) {
+    const uintptr_t *p = (const uintptr_t *)raw;
+    const uint8_t *b = (const uint8_t *)raw;
+    uint32_t tag = (mop >> 4) & 0xfu, mkind = mop & 7u;
+    bool alloc = (mop & 8u) != 0;
+    uintptr_t address = 0;
+    size_t bytes = 0;
+    if (tag == 1) {
+        address = p[0];
+        if (alloc) {
+            if (!address) return;
+            memcpy(&address, (const void *)address, sizeof address);
+            bytes = (size_t)p[1];
+        }
+    } else if (tag == 2) {
+        address = p[0];
+        bytes = (size_t)p[1];
+    } else if (tag == 3) {
+        uint32_t dev32 = 0;
+        if (alloc) {
+            if (!p[0]) return;
+            memcpy(&dev32, (const void *)p[0], sizeof dev32);
+            uint32_t sz32 = 0;
+            memcpy(&sz32, b + 8, sizeof sz32);
+            bytes = sz32;
+        } else {
+            memcpy(&dev32, raw, sizeof dev32);
+        }
+        address = dev32;
+    } else if (tag == 4) {
+        if (!p[0]) return;
+        uint32_t dev32 = 0, pitch32 = 0, w32 = 0, h32 = 0;
+        memcpy(&dev32, (const void *)p[0], sizeof dev32);
+        if (p[1]) memcpy(&pitch32, (const void *)p[1], sizeof pitch32);
+        memcpy(&w32, b + 16, sizeof w32);
+        memcpy(&h32, b + 20, sizeof h32);
+        address = dev32;
+        bytes = (size_t)alloc_extent_bytes(pitch32 ? pitch32 : w32, h32, 1, 1);
+    } else if (tag == 5) {
+        if (!p[0]) return;
+        memcpy(&address, (const void *)p[0], sizeof address);
+        size_t pitch = 0;
+        if (p[1]) memcpy(&pitch, (const void *)p[1], sizeof pitch);
+        bytes = (size_t)alloc_extent_bytes(pitch ? pitch : (size_t)p[2], (size_t)p[3], 1, 1);
+    } else if (tag == 6) {
+        if (!p[0]) return;
+        memcpy(&address, (const void *)p[0], sizeof address);
+        uint64_t elem = 0;
+        if (p[1]) {
+            int32_t ch[4] = {0};
+            memcpy(ch, (const void *)p[1], sizeof ch);
+            elem = channel_elem_bytes(ch[0], ch[1], ch[2], ch[3]);
+        }
+        size_t h = (size_t)p[3];
+        bytes = (size_t)alloc_extent_bytes((size_t)p[2], h ? h : 1, 1, elem);
+    } else if (tag == 7) {
+        if (!p[0]) return;
+        uintptr_t pp[2] = {0, 0};
+        memcpy(pp, (const void *)p[0], sizeof pp);
+        address = pp[0];
+        size_t row = pp[1] ? (size_t)pp[1] : (size_t)p[1];
+        size_t h = (size_t)p[2], dp = (size_t)p[3];
+        bytes = (size_t)alloc_extent_bytes(row, h ? h : 1, dp ? dp : 1, 1);
+    }
+    memory_event(call, address, bytes, mkind, alloc);
+}
+
 static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d, unsigned id) {
     const uintptr_t *p = cb->functionParams;
     bool ok = !cb->functionReturnValue || !*(const int *)cb->functionReturnValue;
@@ -1885,20 +2012,9 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
         async_memory(&call, address, alloc ? p[1] : 0, alloc, (void *)stream);
         return;
     }
-    if (sync_memory_op(d, id)) {
-        bool alloc = d == 1 ? (id == 243 || id == 294 || id == 371 || id == 549 || id == 551)
-                            : (id == 20 || id == 25 || id == 206);
-        bool indirect = alloc && !(d == 1 && id == 551);
-        uint32_t mkind = (d == 1 ? (id == 294 || id == 38) : (id == 25 || id == 26))   ? 2u
-                         : (d == 1 ? id == 371 : id == 206)                            ? 5u
-                                                                                       : 3u;
-        uintptr_t address = p[0];
-        if (indirect) {
-            if (!address) return;
-            memcpy(&address, (void *)address, sizeof address);
-        }
-        size_t bytes = (alloc || (d == 1 && id == 552)) ? (size_t)p[1] : 0;
-        memory_event(&call, address, bytes, mkind, alloc);
+    uint32_t mop = sync_mem_op_kind(d, id);
+    if (mop) {
+        dispatch_sync_memory(&call, mop, cb->functionParams);
         return;
     }
     if (stream_lifecycle_op(d, id)) {

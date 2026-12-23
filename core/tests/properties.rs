@@ -688,3 +688,80 @@ fn nvtx_backward_shift_and_wave1_guards() {
         );
     }
 }
+
+#[test]
+fn buffer_ordering_sync_mem_and_retire_wait() {
+    assert!(rupti_core::activity::buffer_is_ordered_kind(12));
+    assert!(rupti_core::activity::buffer_is_ordered_kind(13));
+    assert!(!rupti_core::activity::buffer_is_ordered_kind(10));
+    assert!(!rupti_core::activity::buffer_is_ordered_kind(49));
+
+    for pool in 0..=80usize {
+        let p = pool.min(64);
+        for &reserve_ordered in &[false, true] {
+            for &ordered in &[false, true] {
+                let cnt = rupti_core::activity::buffer_probe_count(pool, ordered, reserve_ordered);
+                if p == 0 {
+                    assert_eq!(cnt, 0);
+                } else if ordered {
+                    assert_eq!(cnt, 1);
+                } else if reserve_ordered && p > 1 {
+                    assert_eq!(cnt, p - 1);
+                } else {
+                    assert_eq!(cnt, p);
+                }
+                for step in 0..cnt {
+                    for tid in [0usize, 1, 7, 63, 64, 9999] {
+                        for &pt in &[false, true] {
+                            let slot = rupti_core::activity::buffer_probe_slot(
+                                pool,
+                                step,
+                                tid,
+                                pt,
+                                ordered,
+                                reserve_ordered,
+                            );
+                            assert!(slot < p);
+                            if ordered {
+                                assert_eq!(slot, 0);
+                            } else if reserve_ordered && p > 1 {
+                                assert!(slot >= 1 && slot < p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(1, 29), 0x3b);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(1, 31), 0x4b);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(1, 33), 0x33);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(1, 244), 0x5b);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(2, 21), 0x5b);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(2, 23), 0x6c);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(2, 24), 0x14);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(2, 140), 0x7b);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(3, 29), 0);
+    assert_eq!(rupti_core::activity::sync_mem_op_kind(1, 9999), 0);
+
+    assert_eq!(
+        rupti_core::activity::alloc_extent_bytes(256, 16, 1, 1),
+        4096
+    );
+    assert_eq!(
+        rupti_core::activity::alloc_extent_bytes(u64::MAX, 2, 1, 1),
+        u64::MAX
+    );
+    assert_eq!(rupti_core::activity::alloc_extent_bytes(0, 16, 4, 4), 0);
+    assert_eq!(rupti_core::activity::channel_elem_bytes(32, 32, 0, 0), 8);
+    assert_eq!(rupti_core::activity::channel_elem_bytes(8, 8, 8, 8), 4);
+    assert_eq!(rupti_core::activity::channel_elem_bytes(-5, 0, 0, 0), 0);
+    assert_eq!(rupti_core::activity::channel_elem_bytes(1, 0, 0, 0), 1);
+
+    assert_eq!(rupti_core::hw_stamp::retire_wait_action(0, 0, 100), 0);
+    assert_eq!(rupti_core::hw_stamp::retire_wait_action(0, 200, 100), 0);
+    assert_eq!(rupti_core::hw_stamp::retire_wait_action(1, 50, 100), 1);
+    assert_eq!(rupti_core::hw_stamp::retire_wait_action(1, 100, 100), 2);
+    assert_eq!(rupti_core::hw_stamp::retire_wait_action(3, 999, 100), 2);
+}

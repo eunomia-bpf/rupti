@@ -246,12 +246,17 @@ int cuMemMap(uint64_t, size_t, size_t, uint64_t, uint64_t);
 int cuMemUnmap(uint64_t, size_t);
 static _Atomic U counts[64], sync_types[5], runtime[1024], driver_cb[1024];
 static _Atomic U marker_flags[8], mem2_ops[4], stream_ev_count, last_stream_flag, last_stream_prio;
+static _Atomic U small_buf_mode, nvtx_order_check, nvtx_oob_inversions, nvtx_checked_starts, nvtx_checked_ends;
+static _Atomic unsigned char nvtx_seen_start[131072];
+typedef struct { U op, mkind; Q addr, bytes; } Mem2Rec;
+static _Atomic U mem2_log_on, mem2_log_n;
+static Mem2Rec mem2_log[32];
 static _Atomic Q last_memset_bytes;
 static _Atomic U last_memset_val;
 static _Atomic U last_k_gx, last_k_gy, last_k_gz, last_k_bx, last_k_by, last_k_bz, last_k_smem;
 static void request(uint8_t **out, size_t *size, size_t *limit) {
   *limit = 0;
-  *size = 65536;
+  *size = atomic_load(&small_buf_mode) ? 512 : 65536;
   *out = malloc(*size);
   assert(*out);
 }
@@ -305,6 +310,18 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
       U fl = word(p, 4);
       assert(fl < 8);
       atomic_fetch_add(&marker_flags[fl], 1);
+      if (atomic_load(&nvtx_order_check)) {
+        U mid = word(p, 16) & 131071u;
+        if (fl == 2) {
+          atomic_store_explicit(&nvtx_seen_start[mid], 1, memory_order_release);
+          atomic_fetch_add(&nvtx_checked_starts, 1);
+        } else if (fl == 4) {
+          if (!atomic_load_explicit(&nvtx_seen_start[mid], memory_order_acquire)) {
+            atomic_fetch_add(&nvtx_oob_inversions, 1);
+          }
+          atomic_fetch_add(&nvtx_checked_ends, 1);
+        }
+      }
     } else if (kind == 36) {
       assert(word(p, 16) == event && word(p, 12) == stream);
     } else if (kind == 37) {
@@ -316,6 +333,15 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
     } else if (kind == 49) {
       U op = word(p, 4);
       if (op < 4) atomic_fetch_add(&mem2_ops[op], 1);
+      if (atomic_load(&mem2_log_on)) {
+        U idx = atomic_fetch_add(&mem2_log_n, 1);
+        if (idx < 32) {
+          Q addr = 0, bytes = 0;
+          memcpy(&addr, (const char *)p + 16, sizeof addr);
+          memcpy(&bytes, (const char *)p + 24, sizeof bytes);
+          mem2_log[idx] = (Mem2Rec){.op = op, .mkind = word(p, 8), .addr = addr, .bytes = bytes};
+        }
+      }
     } else if (kind == 1) {
       assert(word(p, 8) == 4096);
     } else if (kind == 2) {
@@ -326,6 +352,7 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
     }
     atomic_fetch_add(&counts[kind], 1);
   }
+  if (atomic_load(&small_buf_mode)) sched_yield();
   free(buf);
 }
 static void api(U d, U id, U exit_site, const void *args) {
@@ -404,6 +431,37 @@ static void *sync_stress_worker(void *arg) {
   assert(!cuptiActivityEnable(kind));
   return NULL;
 }
+
+static void *nvtx_order_worker(void *arg) {
+  int id = (int)(intptr_t)arg;
+  for (int i = 0; i < 400; ++i) {
+    nvtxRangePushA("order_push");
+    if ((i & 3) == 0) sched_yield();
+    nvtxRangePop();
+    uint64_t r = nvtxRangeStartA("order_start");
+    if ((i & 3) == 1) sched_yield();
+    nvtxRangeEnd(r);
+  }
+  (void)id;
+  return NULL;
+}
+
+static void *noise_api_worker(void *arg) {
+  (void)arg;
+  for (int i = 0; i < 600; ++i) {
+    Q a[2] = {0x9000ULL + (Q)i, 64};
+    call(6, 551, a);
+    call(6, 552, a);
+  }
+  return NULL;
+}
+
+static void *retire_ctx_thread(void *arg) {
+  Q destroy_args[] = {(Q)(uintptr_t)arg};
+  call(6, 11, destroy_args);
+  return NULL;
+}
+
 int main(void) {
   assert(!cuptiActivityRegisterCallbacks(request, done));
   assert(!cuptiActivityEnable(38) && !cuptiActivityEnable(36));
@@ -859,6 +917,167 @@ int main(void) {
     Q end18[2] = {18, (Q)&g_out};
     call(6, 497, end18);
     assert(munmap(guard, 2 * pg) == 0);
+    assert(!cuptiFinalize());
+  }
+  // Issue #49.1: Concurrent multi-thread NVTX START/END markers under tiny 512 B buffers
+  // and concurrent non-marker traffic must deliver zero END-before-START inversions and zero drops.
+  {
+    memset((void *)nvtx_seen_start, 0, sizeof nvtx_seen_start);
+    atomic_store(&nvtx_oob_inversions, 0);
+    atomic_store(&nvtx_checked_starts, 0);
+    atomic_store(&nvtx_checked_ends, 0);
+    atomic_store(&small_buf_mode, 1);
+    atomic_store(&nvtx_order_check, 1);
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(12));
+    assert(!cuptiActivityEnable(49));
+    pthread_t th[6];
+    for (int i = 0; i < 4; ++i)
+      assert(!pthread_create(&th[i], NULL, nvtx_order_worker, (void *)(intptr_t)i));
+    for (int i = 4; i < 6; ++i)
+      assert(!pthread_create(&th[i], NULL, noise_api_worker, NULL));
+    for (int i = 0; i < 6; ++i)
+      assert(!pthread_join(th[i], NULL));
+    assert(!cuptiActivityFlushAll(1));
+    size_t dropped = 99;
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &dropped));
+    assert(dropped == 0);
+    assert(atomic_load(&nvtx_oob_inversions) == 0);
+    assert(atomic_load(&nvtx_checked_starts) == 4 * 400 * 2);
+    assert(atomic_load(&nvtx_checked_ends) == 4 * 400 * 2);
+    atomic_store(&nvtx_order_check, 0);
+    atomic_store(&small_buf_mode, 0);
+    assert(!cuptiFinalize());
+  }
+
+  // Issue #49.2: Rare sync_memory_op allocators armed and decoded accurately with exact
+  // guard-page-bounded parameter structs (including 4-byte cuMemFree_params).
+  {
+    atomic_store(&mem2_log_n, 0);
+    atomic_store(&mem2_log_on, 1);
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(49));
+    U drv_ids[] = {29, 31, 33, 244};
+    for (size_t i = 0; i < sizeof drv_ids / sizeof drv_ids[0]; ++i)
+      assert(cb_is_enabled(6, drv_ids[i]) == 1);
+    U rt_ids[] = {21, 23, 24, 140};
+    for (size_t i = 0; i < sizeof rt_ids / sizeof rt_ids[0]; ++i)
+      assert(cb_is_enabled(7, rt_ids[i]) == 1);
+
+    size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *guard = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(guard != MAP_FAILED);
+    assert(mprotect(guard + pg, pg, PROT_NONE) == 0);
+
+    // 1. cuMemAlloc (CBID 29): 4-byte CUdeviceptr_v1* + u32 bytesize
+    uint32_t *d32 = (uint32_t *)(guard + pg - 4);
+    *d32 = 0x11223344u;
+    struct { uint32_t *dptr; uint32_t bytesize; } p29 = {d32, 4096u};
+    uint8_t *g29 = guard + pg - sizeof p29;
+    // Use separate readable area for d32 so p29 sits flush against guard page.
+    uint32_t out_d32 = 0x11223344u;
+    p29.dptr = &out_d32;
+    memcpy(g29, &p29, sizeof p29);
+    call(6, 29, g29);
+
+    // 2. cuMemAllocPitch (CBID 31): u32* dptr, u32* pitch, u32 width, u32 height, u32 elem
+    uint32_t out_p31_d = 0x22334455u, out_p31_pitch = 512u;
+    struct { uint32_t *d; uint32_t *p; uint32_t w, h, e; } p31 = {&out_p31_d, &out_p31_pitch, 300u, 8u, 4u};
+    uint8_t *g31 = guard + pg - sizeof p31;
+    memcpy(g31, &p31, sizeof p31);
+    call(6, 31, g31);
+
+    // 3. cuMemFree (CBID 33): exact 4-byte struct flush against PROT_NONE page!
+    uint32_t p33 = 0x11223344u;
+    uint8_t *g33 = guard + pg - 4;
+    memcpy(g33, &p33, 4);
+    call(6, 33, g33);
+
+    // 4. cuMemAllocPitch_v2 (CBID 244): u64* dptr, size_t* pitch, size_t w, size_t h, u32 elem
+    Q out_p244_d = 0x1000244000ULL;
+    size_t out_p244_pitch = 1024;
+    struct { Q *d; size_t *p; size_t w, h; uint32_t e; } p244 = {&out_p244_d, &out_p244_pitch, 700, 16, 4};
+    uint8_t *g244 = guard + pg - sizeof p244;
+    memcpy(g244, &p244, sizeof p244);
+    call(6, 244, g244);
+
+    // 5. cudaMallocPitch (CBID 21): void** d, size_t* pitch, size_t w, size_t h
+    void *out_rt21 = (void *)0x2000210000ULL;
+    size_t out_rt21_pitch = 256;
+    struct { void **d; size_t *p; size_t w, h; } p21 = {&out_rt21, &out_rt21_pitch, 200, 10};
+    uint8_t *g21 = guard + pg - sizeof p21;
+    memcpy(g21, &p21, sizeof p21);
+    call(7, 21, g21);
+
+    // 6. cudaMallocArray (CBID 23): cudaArray_t* arr, desc*, size_t w, size_t h, u32 flags
+    void *out_arr = (void *)0x3000230000ULL;
+    int32_t desc[5] = {32, 32, 0, 0, 0}; // 64 bits = 8 bytes/elem
+    struct { void **a; const int32_t *d; size_t w, h; uint32_t f; } p23 = {&out_arr, desc, 64, 4, 0};
+    uint8_t *g23 = guard + pg - sizeof p23;
+    memcpy(g23, &p23, sizeof p23);
+    call(7, 23, g23);
+
+    // 7. cudaFreeArray (CBID 24): cudaArray_t arr
+    void *p24 = (void *)0x3000230000ULL;
+    uint8_t *g24 = guard + pg - sizeof p24;
+    memcpy(g24, &p24, sizeof p24);
+    call(7, 24, g24);
+
+    // 8. cudaMalloc3D (CBID 140): cudaPitchedPtr* pp, cudaExtent {w, h, d}
+    struct { void *ptr; size_t pitch, xsize, ysize; } pp140 = {(void *)0x4001400000ULL, 512, 300, 8};
+    struct { void *pp; size_t w, h, d; } p140 = {&pp140, 300, 8, 4};
+    uint8_t *g140 = guard + pg - sizeof p140;
+    memcpy(g140, &p140, sizeof p140);
+    call(7, 140, g140);
+
+    assert(!cuptiActivityFlushAll(1));
+    atomic_store(&mem2_log_on, 0);
+    assert(atomic_load(&mem2_log_n) == 8);
+    Mem2Rec want[8] = {
+        {1, 3, 0x11223344ULL, 4096},          // cuMemAlloc (ALLOCATION = 1)
+        {1, 3, 0x22334455ULL, 512 * 8},       // cuMemAllocPitch
+        {2, 3, 0x11223344ULL, 4096},          // cuMemFree (RELEASE = 2, matched size)
+        {1, 3, 0x1000244000ULL, 1024 * 16},   // cuMemAllocPitch_v2
+        {1, 3, 0x2000210000ULL, 256 * 10},    // cudaMallocPitch
+        {1, 4, 0x3000230000ULL, 64 * 4 * 8},  // cudaMallocArray (ARRAY = 4)
+        {2, 4, 0x3000230000ULL, 64 * 4 * 8},  // cudaFreeArray (ARRAY = 4, matched size)
+        {1, 3, 0x4001400000ULL, 512 * 8 * 4}, // cudaMalloc3D
+    };
+    for (int i = 0; i < 8; ++i) {
+      assert(mem2_log[i].op == want[i].op);
+      assert(mem2_log[i].mkind == want[i].mkind);
+      assert(mem2_log[i].addr == want[i].addr);
+      assert(mem2_log[i].bytes == want[i].bytes);
+    }
+    assert(munmap(guard, 2 * pg) == 0);
+    assert(!cuptiFinalize());
+  }
+
+  // Issue #49.3: Bounded wait fallback in etbl_retire_ctx avoids unbounded hang when
+  // an outer API exit callback is dropped while holding r->active > 0, defers free
+  // safely without UAF, and reclaims cleanly once active returns to 0.
+  {
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(10));
+    Handle pb = STREAM;
+    Q lp[8] = {(Q)FUNC, 1ULL | (1ULL << 32), 1ULL | (32ULL << 32), 1ULL | (1ULL << 32), 0, 9ULL, 0, 0};
+    Q kw[9] = {[1] = 8, [2] = 9, [4] = (Q)FUNC, [6] = (Q)&pb};
+    api(6, 307, 0, lp);
+    fire(3, 1, kw);
+    fire(3, 4, kw);
+    // Deliberately hold r->active == 1 (simulating dropped outer exit during en_all(0)).
+    U frees_before = ring_free_count();
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    pthread_t rt;
+    assert(!pthread_create(&rt, NULL, retire_ctx_thread, (void *)8));
+    assert(!pthread_join(rt, NULL));
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+    assert(ms >= 80.0 && ms < 2000.0);
+    assert(ring_free_count() == frees_before); // deferred, no premature cuMemFreeHost UAF
+    // Now release the held ring on outer exit and finalize cleanly.
+    api(6, 307, 1, lp);
     assert(!cuptiFinalize());
   }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");

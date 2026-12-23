@@ -580,7 +580,7 @@ static int etbl_ensure_ring(void *ctx) {
 
 static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
     HwCtxRing *r = &hw_rings[idx];
-    if (!retiring && atomic_load_explicit(&r->ctx, memory_order_acquire) <= 1) {
+    if (!retiring && atomic_load_explicit(&r->ctx, memory_order_acquire) <= 2) {
         return;
     }
     if (!r->host || !r->meta || !r->state) {
@@ -696,7 +696,7 @@ static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
 static void etbl_drain_ring(size_t idx, bool flush) {
     HwCtxRing *r = &hw_rings[idx];
     atomic_fetch_add_explicit(&r->active, 1, memory_order_acq_rel);
-    if (atomic_load_explicit(&r->ctx, memory_order_acquire) > 1) {
+    if (atomic_load_explicit(&r->ctx, memory_order_acquire) > 2) {
         etbl_drain_ring_inner(idx, flush, false);
     }
     atomic_fetch_sub_explicit(&r->active, 1, memory_order_release);
@@ -707,7 +707,7 @@ static void etbl_drain(bool flush) {
         return;
     }
     for (size_t i = 0; i < HW_MAX_CTXS; ++i) {
-        if (atomic_load_explicit(&hw_rings[i].ctx, memory_order_acquire) > 1) {
+        if (atomic_load_explicit(&hw_rings[i].ctx, memory_order_acquire) > 2) {
             etbl_drain_ring(i, flush);
         }
     }
@@ -719,24 +719,79 @@ static void etbl_recalibrate_all(void) {
     }
     etbl_tls.in_alloc = true;
     for (size_t i = 0; i < HW_MAX_CTXS; ++i) {
-        if (atomic_load_explicit(&hw_rings[i].ctx, memory_order_acquire) > 1) {
+        if (atomic_load_explicit(&hw_rings[i].ctx, memory_order_acquire) > 2) {
             etbl_calibrate_ring(i, hw_rings[i].dev);
         }
     }
     etbl_tls.in_alloc = false;
 }
 
+enum { ETBL_CTX_DEFERRED = 2, ETBL_RETIRE_WAIT_NS = 100000000 };
+
+static void etbl_reclaim_deferred(void) {
+    for (size_t i = 0; i < HW_MAX_CTXS; ++i) {
+        HwCtxRing *r = &hw_rings[i];
+        uintptr_t c = atomic_load_explicit(&r->ctx, memory_order_acquire);
+        if (c != ETBL_CTX_DEFERRED ||
+            atomic_load_explicit(&r->active, memory_order_acquire) != 0) {
+            continue;
+        }
+        if (!atomic_compare_exchange_strong_explicit(&r->ctx, &c, 1, memory_order_acq_rel,
+                                                     memory_order_acquire)) {
+            continue;
+        }
+        if (atomic_load_explicit(&r->active, memory_order_acquire) != 0) {
+            atomic_store_explicit(&r->ctx, ETBL_CTX_DEFERRED, memory_order_release);
+            continue;
+        }
+        uint32_t live = atomic_exchange_explicit(&r->qmd_live, 0, memory_order_acq_rel);
+        if (live) {
+            atomic_fetch_sub_explicit(&qmd_patched_live, live, memory_order_release);
+        }
+        atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+        Work *meta = r->meta;
+        _Atomic uint8_t *st = r->state;
+        QmdOrig *qo = r->qmd_orig;
+        r->host = NULL;
+        r->meta = NULL;
+        r->state = NULL;
+        r->qmd_orig = NULL;
+        r->gpu_va = 0;
+        r->tramp_va = 0;
+        r->tramp_mod = NULL;
+        r->tramp_tried = false;
+        atomic_store_explicit(&r->head, 0, memory_order_relaxed);
+        atomic_store_explicit(&r->cached_head, 0, memory_order_relaxed);
+        atomic_store_explicit(&r->tail, 0, memory_order_relaxed);
+        if (meta) {
+            munmap(meta, HW_RING_CAP * sizeof(Work));
+        }
+        if (st) {
+            munmap((void *)st, HW_RING_CAP);
+        }
+        if (qo) {
+            munmap(qo, QMD_ORIG_CAP * sizeof(QmdOrig));
+        }
+        atomic_store_explicit(&r->ctx, 0, memory_order_release);
+        if (etbl_tls.last_ring == (int)i) {
+            etbl_tls.last_ctx = NULL;
+            etbl_tls.last_ring = -1;
+        }
+    }
+}
+
 static void etbl_retire_ctx(void *ctx, int dev_ord) {
     if (!etbl_active() || in_fork_child()) {
         return;
     }
+    etbl_reclaim_deferred();
     static _Atomic(void *) fn_free_host, fn_mod_unload;
     int (*free_h)(void *) = load_symbol(&fn_free_host, "cuMemFreeHost", DRIVER);
     int (*unload_mod)(void *) = load_symbol(&fn_mod_unload, "cuModuleUnload", DRIVER);
     for (size_t i = 0; i < HW_MAX_CTXS; ++i) {
         HwCtxRing *r = &hw_rings[i];
         uintptr_t c = atomic_load_explicit(&r->ctx, memory_order_acquire);
-        if (c <= 1) {
+        if (c <= ETBL_CTX_DEFERRED) {
             continue;
         }
         if (!((ctx && c == (uintptr_t)ctx) || (!ctx && dev_ord >= 0 && r->dev == dev_ord))) {
@@ -746,8 +801,35 @@ static void etbl_retire_ctx(void *ctx, int dev_ord) {
                                                      memory_order_acquire)) {
             continue;
         }
-        while (atomic_load_explicit(&r->active, memory_order_acquire) != 0) {
+        uint64_t wait_start = 0;
+        bool deferred = false;
+        for (;;) {
+            uint32_t act = atomic_load_explicit(&r->active, memory_order_acquire);
+            uint64_t elapsed = 0;
+            if (act != 0) {
+                uint64_t now = clock_ns(CLOCK_MONOTONIC);
+                if (!wait_start) {
+                    wait_start = now;
+                }
+                elapsed = now >= wait_start ? now - wait_start : 0;
+            }
+            uint32_t action = hw_retire_wait_action(act, elapsed, ETBL_RETIRE_WAIT_NS);
+            if (action == 0) {
+                break;
+            }
+            if (action == 2) {
+                deferred = true;
+                break;
+            }
             sched_yield();
+        }
+        if (deferred) {
+            atomic_store_explicit(&r->ctx, ETBL_CTX_DEFERRED, memory_order_release);
+            if (etbl_tls.last_ring == (int)i) {
+                etbl_tls.last_ctx = NULL;
+                etbl_tls.last_ring = -1;
+            }
+            continue;
         }
         etbl_drain_ring_inner(i, true, true);
         uint32_t live = atomic_exchange_explicit(&r->qmd_live, 0, memory_order_acq_rel);
@@ -2290,6 +2372,7 @@ static void etbl_finalize(void) {
     etbl_applied_dom_all[0] = etbl_applied_dom_all[1] = false;
     etbl_applied_fixed = 0;
     etbl_drain(true);
+    etbl_reclaim_deferred();
     etbl_sig_a = 0;
     etbl_sig_b = 0;
     detach_driver();
