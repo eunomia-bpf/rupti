@@ -1012,6 +1012,62 @@ pub unsafe extern "C" fn rupti_pm_topology_credits(
     unsafe { rupti_pm_credits(r, c, counts.as_ptr(), n) }
 }
 
+fn extra_credit_sys(r: &Rm) -> Option<u16> {
+    let mut pools: CreditPools = unsafe { core::mem::zeroed() };
+    if r.cmd(0xb0cc0115, &mut pools) != 0 {
+        return None;
+    }
+    let mut found = false;
+    let mut sys = 16u16;
+    for pool in pools.pools.iter().take((pools.count & 0xff) as usize) {
+        if pool.kind == 3 && pool.total > 0 {
+            found = true;
+            sys = pool.total.min(16);
+        } else if pool.kind == 1 && pool.total > 0 {
+            found = true;
+        }
+    }
+    found.then_some(sys)
+}
+
+pub(super) fn set_stream_credits(r: &Rm, c: u32, top: &Topology) -> i32 {
+    if c > 255 || topology_variant(top).is_err() {
+        return -22;
+    }
+    let Some(sys_credits) = extra_credit_sys(r) else {
+        return unsafe { rupti_pm_topology_credits(r, c, top) };
+    };
+    let n = top.gpcs as usize;
+    let mut counts = top.counts;
+    let Some(entries) = counts.get_mut(..n) else {
+        return -22;
+    };
+    if let Err(rc) = query_credits(r, entries) {
+        return rc;
+    }
+    if n + 2 > 63 {
+        return unsafe { rupti_pm_credits(r, c, counts.as_ptr(), n) };
+    }
+    let mut p = Credits {
+        channel: c as u8,
+        count: (n + 2) as u8,
+        status: 0,
+        index: 0,
+        entries: [[0; 2]; 63],
+    };
+    for (i, &cnt) in counts.iter().take(n).enumerate() {
+        p.entries[i] = [2 | ((i as u16) << 8), cnt];
+    }
+    p.entries[n] = [1, 16];
+    p.entries[n + 1] = [3, sys_credits];
+    let rc = r.cmd(0xb0cc010e, &mut p);
+    if rc == 0 && p.status == 0 {
+        0
+    } else {
+        unsafe { rupti_pm_credits(r, c, counts.as_ptr(), n) }
+    }
+}
+
 pub(super) fn release_domains(r: &Rm, v: pma::Variant, p: &ChipProfile) -> i32 {
     let Some(domains) = pma::pmm_domains(v) else {
         return -95;

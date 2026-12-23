@@ -315,8 +315,12 @@ fn qmd_rel0_external_guard() {
 fn pma_extra_and_periodic_stream_contract() {
     use rupti_core::pma::{
         decode_pma_packet, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
-        pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply, pmm_extra_registers, valid,
-        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SYS,
+        pm_periodic_start_index, pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply,
+        pmm_extra_registers, pmm_metric_program_write, pmm_stream_slot_tpc, pmm_stream_unit,
+        pmm_tpc_mux_write, pmm_unit_mux_write, valid, ChipProfile, RegOp, Variant, PMA_TAG_FBP,
+        PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE,
+        PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR, PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH,
+        PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT, PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
     };
     let bounds = ChipProfile {
         first: 0,
@@ -345,12 +349,27 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(peak_warps(Variant::Legacy, 100), 0);
     assert!(pmm_extra_registers(Variant::Legacy).is_none());
 
-    assert_eq!(pm_periodic_ticks(Variant::Gb202, 100_000), Some(10_800));
-    assert!(pm_periodic_ticks(Variant::Gb202, 49_999).is_none());
-    assert!(pm_periodic_ticks(Variant::Hopper, 100_000).is_none());
-
-    for v in [Variant::Gb100, Variant::Gb202, Variant::Gb20b] {
-        for i in 0..35 {
+    // Hopper, Ada and Blackwell all support 108 MHz hardware periodic PMA triggers.
+    for v in [
+        Variant::Hopper,
+        Variant::Ada,
+        Variant::Gb100,
+        Variant::Gb202,
+        Variant::Gb20b,
+    ] {
+        assert_eq!(pm_periodic_ticks(v, 100_000), Some(10_800));
+        assert!(pm_periodic_ticks(v, 49_999).is_none());
+        assert!(pm_periodic_ticks(v, 1_000_001).is_none());
+        let expected_len = match v {
+            Variant::Hopper | Variant::Ada => 39,
+            _ => 35,
+        };
+        let expected_start = match v {
+            Variant::Hopper | Variant::Ada => 38,
+            _ => 33,
+        };
+        assert_eq!(pm_periodic_start_index(v), Some(expected_start));
+        for i in 0..expected_len {
             let (off, val, mask) = pm_periodic_setup_write(v, 100_000, i).unwrap();
             let op = RegOp {
                 op: 1,
@@ -361,7 +380,7 @@ fn pma_extra_and_periodic_stream_contract() {
             };
             assert!(valid(&bounds, &op), "invalid setup op {i} off=0x{off:x}");
         }
-        assert!(pm_periodic_setup_write(v, 100_000, 35).is_none());
+        assert!(pm_periodic_setup_write(v, 100_000, expected_len).is_none());
         for i in 0..2 {
             let (off, val, mask) = pm_periodic_stop_write(v, i).unwrap();
             let op = RegOp {
@@ -374,40 +393,151 @@ fn pma_extra_and_periodic_stream_contract() {
             assert!(valid(&bounds, &op));
         }
         assert!(pm_periodic_stop_write(v, 2).is_none());
-    }
 
-    // Real silicon packet shapes from Blackwell periodic PMA DMA stream:
+        // Unit muxes, per-TPC unicast muxes, and all 14 metric stream PMM units must validate.
+        let mut ui = 0;
+        while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op));
+            ui += 1;
+        }
+        assert!(ui > 0);
+        for slot in 0..6 {
+            let (off, val, mask) = pmm_tpc_mux_write(v, slot + 1, slot).unwrap();
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op));
+        }
+        assert!(pmm_tpc_mux_write(v, 16, 0).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 6).is_none());
+        for slot in 0..14 {
+            let (base, profile, tag) = pmm_stream_unit(v, slot).unwrap();
+            for step in 0..29 {
+                let (off, val) = pmm_metric_program_write(base, profile, tag, step).unwrap();
+                let op = RegOp {
+                    op: 1,
+                    offset: off,
+                    value: val,
+                    mask: u32::MAX,
+                    ..Default::default()
+                };
+                assert!(valid(&bounds, &op));
+            }
+            assert!(pmm_metric_program_write(base, profile, tag, 29).is_none());
+        }
+        assert!(pmm_stream_unit(v, 14).is_none());
+    }
+    assert!(pm_periodic_ticks(Variant::Volta, 100_000).is_none());
+    assert!(pm_periodic_start_index(Variant::Legacy).is_none());
+    assert_eq!(pmm_stream_slot_tpc(0), Some(0));
+    assert_eq!(pmm_stream_slot_tpc(9), Some(5));
+    assert_eq!(pmm_stream_slot_tpc(10), None);
+
+    // Real silicon packet shapes: trigger (0x0e), GPC/SYS (0x06), and FBP (0x0a).
     let trig = decode_pma_packet(&[0x181cc21c, 0x0e00ff00, 0, 0, 1, 0, 0xb8ead440, 0x18f3de04]);
     assert_eq!(trig.kind, 1);
     assert_eq!(trig.seq, 1);
     assert_eq!(trig.timestamp_ns, 0x18f3de04_b8ead440);
 
-    let sm0 = decode_pma_packet(&[0x000145cc, 0x0601f500, 11, 22, 33, 44, 1, 0]);
-    assert_eq!(sm0.kind, 2);
-    assert_eq!(sm0.tag, PMA_TAG_SM0);
-    assert_eq!(sm0.seq, 1);
     let mut acc = [0u32; 20];
-    assert!(pma_record_apply(&mut acc, &sm0));
-    assert_eq!(acc[0], 11);
-    assert_eq!(acc[4], 0x000145cc);
-    assert_eq!(acc[5], 22);
-    assert_eq!(acc[15], 33);
-    assert_eq!(acc[16], 44);
+    let mk_pkt = |hdr: u32, tag: u32, el: u32, e0: u32, e1: u32, e2: u32, e3: u32| {
+        decode_pma_packet(&[el, (hdr << 24) | (tag << 8), e0, e1, e2, e3, 1, 0])
+    };
 
-    let sm1 = decode_pma_packet(&[0x00013d2a, 0x0601f600, 51, 52, 53, 54, 1, 0]);
-    assert_eq!(sm1.tag, PMA_TAG_SM1);
-    assert!(pma_record_apply(&mut acc, &sm1));
-    assert_eq!((acc[1], acc[6], acc[18], acc[19]), (51, 52, 53, 54));
+    // Feed all 14 metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
+    let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 0, 0, 0);
+    let sm0_b = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 250, 0, 0, 0); // second partition sums!
+    assert!(pma_record_apply(&mut acc, &sm0_a));
+    assert!(pma_record_apply(&mut acc, &sm0_b));
+    assert_eq!(acc[4], 36_000);
+    assert_eq!(acc[6], 350);
 
-    let fbp = decode_pma_packet(&[0, 0x06014f00, 61, 62, 63, 64, 1, 0]);
-    assert_eq!(fbp.tag, PMA_TAG_FBP);
-    assert!(pma_record_apply(&mut acc, &fbp));
-    assert_eq!((acc[2], acc[8], acc[9], acc[10]), (61, 62, 63, 64));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM1, 0, 10, 20, 30, 40)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_L1, 0, 70, 7, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_TENSOR, 0, 1, 2, 3, 4)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_ACTIVE, 0, 500, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_LSB, 0, 5, 5, 5, 5)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_WAIT, 0, 6, 6, 6, 6)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_BAR, 0, 7, 7, 7, 7)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_SSB, 0, 8, 8, 8, 8)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_MATH, 0, 9, 9, 9, 9)
+    ));
+    // FBP packets arrive with header 0x0a on hardware!
+    let fbp_dram = mk_pkt(0x0a, PMA_TAG_FBP, 0, 300, 400, 0, 0);
+    assert_eq!(fbp_dram.kind, 2);
+    assert_eq!(fbp_dram.tag, PMA_TAG_FBP);
+    assert!(pma_record_apply(&mut acc, &fbp_dram));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x0a, PMA_TAG_FBP_LTS, 0, 800, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x0a, PMA_TAG_FBP_LTS_HIT, 0, 150, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SYS, 0, 130, 140, 110, 120)
+    ));
 
-    let sys = decode_pma_packet(&[0x000130ef, 0x0601f400, 71, 72, 73, 74, 1, 0]);
-    assert_eq!(sys.tag, PMA_TAG_SYS);
-    assert!(pma_record_apply(&mut acc, &sys));
-    assert_eq!((acc[3], acc[11], acc[12], acc[13]), (71, 72, 73, 74));
+    assert_eq!(acc[0], 500); // sm__cycles_active
+    assert_eq!(acc[1], 10); // sm__pipe_tensor_cycles_active
+    assert_eq!(acc[2], 800); // lts__t_sectors
+    assert_eq!(acc[3], 700); // dram__bytes == read + write
+    assert_eq!(acc[4], 36_000); // sm__cycles_elapsed
+    assert_eq!(acc[5], 100); // sm__inst_issued
+    assert_eq!(acc[6], 350); // sm__warps_active (multi-partition sum!)
+    assert_eq!(acc[7], 77); // l1tex__t_sectors (previously zero!)
+    assert_eq!(acc[8], 600); // lts__t_sectors_lookup_hit (150 * 4)
+    assert_eq!(acc[9], 300); // dram__bytes_read
+    assert_eq!(acc[10], 400); // dram__bytes_write
+    assert_eq!(acc[11], 110); // nvlrx__bytes
+    assert_eq!(acc[12], 120); // nvltx__bytes
+    assert_eq!(acc[13], 130); // pcie__read_bytes
+    assert_eq!(acc[14], 140); // pcie__write_bytes (previously zero!)
+    assert_eq!(acc[15], 20); // stalled_long_scoreboard
+    assert_eq!(acc[16], 24); // stalled_wait
+    assert_eq!(acc[17], 28); // stalled_barrier (previously zero!)
+    assert_eq!(acc[18], 32); // stalled_short_scoreboard
+    assert_eq!(acc[19], 36); // stalled_math_pipe_throttle
+    assert!(acc.iter().all(|&w| w > 0));
 
     let unk = decode_pma_packet(&[0; 8]);
     assert_eq!(unk.kind, 0);

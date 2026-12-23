@@ -69,6 +69,9 @@ struct Driver {
     freed: usize,
     mapped: usize,
     unmapped: usize,
+    arch: u32,
+    impl_id: u32,
+    extra_pools: bool,
     dma_avail: u64,
     dma_consumed: u64,
     dma_packets: Vec<[u32; 8]>,
@@ -161,7 +164,11 @@ mod rm {
         match c.cmd {
             0x201 => *(p as *mut u32) = 3,
             0x205 => *(p as *mut [u32; 8]) = [3, 0, 0, 0, 0, 0, 17, 0],
-            0x20801701 => *(p as *mut [u32; 4]) = [0x1a0, 3, 0, 0],
+            0x20801701 => {
+                let arch = if d.arch != 0 { d.arch } else { 0x1a0 };
+                let imp = if d.impl_id != 0 { d.impl_id } else { 3 };
+                *(p as *mut [u32; 4]) = [arch, imp, 0, 0];
+            }
             0x20801201 => {
                 let a = &*(p as *const [u64; 4]);
                 *(a[1] as *mut [[u32; 2]; 2]) = [[0x17, 10], [0x20, 2]];
@@ -187,6 +194,14 @@ mod rm {
                     id: 4,
                     kind: 2,
                 };
+                if d.extra_pools {
+                    a.count = 3;
+                    a.pools[2] = CreditPool {
+                        total: 20,
+                        id: 0,
+                        kind: 3,
+                    };
+                }
             }
             0xb0cc0116 => {
                 assert_eq!(c.size, 194);
@@ -252,23 +267,40 @@ static AUTO_ORD0_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn auto_open_full_21_metrics_and_pma_dma_stream() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let pkt = |hdr: u32, tag: u32, el: u32, e0: u32, e1: u32, e2: u32, e3: u32, seq: u32| {
+        [el, (hdr << 24) | (tag << 8), e0, e1, e2, e3, seq, 0]
+    };
     let packets = vec![
-        // Sample 1 trigger (ts = 1_000_000 ns, seq = 1) + 4 PMM counter packets
+        // Sample 1 trigger (ts = 1_000_000 ns, seq = 1) + all 14 hardware PMM tags
+        // including two partitions of SM0 (multi-partition accumulation) and FBP hdr=0x0a!
         [0, 0x0e00_ff00, 0, 0, 1, 0, 1_000_000, 0],
-        [18_000, 0x0601_f500, 100, 200, 10, 20, 1, 0],
-        [18_000, 0x0601_f600, 300, 400, 30, 40, 1, 0],
-        [18_000, 0x0601_4f00, 500, 600, 700, 800, 1, 0],
-        [18_000, 0x0601_f400, 900, 1000, 1100, 1200, 1, 0],
-        // Sample 2 trigger (ts = 1_100_000 ns, seq = 2) + 4 PMM counter packets
+        pkt(0x06, 0x1f5, 18_000, 100, 0, 0, 0, 1), // SM0 part 0 (elapsed + warps)
+        pkt(0x06, 0x1f5, 18_000, 150, 0, 0, 0, 1), // SM0 part 1 -> sum elapsed=36k, warps=250
+        pkt(0x06, 0x1f6, 0, 10, 20, 30, 40, 1),    // SM1 inst_issued = 100
+        pkt(0x06, 0x1f7, 0, 60, 17, 0, 0, 1),      // L1TEX = 77 (acc[7])
+        pkt(0x06, 0x1f8, 0, 1, 2, 3, 4, 1),        // Tensor = 10 (acc[1])
+        pkt(0x06, 0x1f9, 0, 500, 0, 0, 0, 1),      // SM active = 500 (acc[0])
+        pkt(0x06, 0x1fa, 0, 5, 5, 5, 5, 1),        // long_sb = 20 (acc[15])
+        pkt(0x06, 0x1fb, 0, 6, 6, 6, 6, 1),        // wait = 24 (acc[16])
+        pkt(0x06, 0x1fc, 0, 7, 7, 7, 7, 1),        // barrier = 28 (acc[17])
+        pkt(0x06, 0x1fd, 0, 8, 8, 8, 8, 1),        // short_sb = 32 (acc[18])
+        pkt(0x06, 0x1fe, 0, 9, 9, 9, 9, 1),        // math = 36 (acc[19])
+        pkt(0x0a, 0x14f, 0, 300, 400, 0, 0, 1),    // FBP DRAM (hdr=0x0a!) read=300, write=400, tot=700
+        pkt(0x0a, 0x151, 0, 800, 0, 0, 0, 1),      // FBP LTS total = 800 (acc[2])
+        pkt(0x0a, 0x152, 0, 150, 0, 0, 0, 1),      // FBP LTS hits = 150*4 = 600 (acc[8])
+        pkt(0x06, 0x1f4, 0, 130, 140, 110, 120, 1), // SYS PCIe r=130, w=140 (acc[14]), NVL=110/120
+        // Sample 2 trigger (ts = 1_100_000 ns, seq = 2) + second interval counts
         [0, 0x0e00_ff00, 0, 0, 2, 0, 1_100_000, 0],
-        [36_000, 0x0601_f500, 250, 500, 15, 25, 2, 0],
-        [36_000, 0x0601_f600, 650, 900, 35, 45, 2, 0],
-        [36_000, 0x0601_4f00, 1100, 1300, 1500, 1700, 2, 0],
-        [36_000, 0x0601_f400, 1900, 2100, 2300, 2500, 2, 0],
+        pkt(0x06, 0x1f5, 36_000, 50, 0, 0, 0, 2),
+        pkt(0x06, 0x1f5, 36_000, 75, 0, 0, 0, 2),
+        pkt(0x06, 0x1f9, 0, 200, 0, 0, 0, 2),
+        pkt(0x0a, 0x14f, 0, 50, 60, 0, 0, 2),
+        pkt(0x06, 0x1f4, 0, 10, 20, 0, 0, 2),
     ];
     let avail = (packets.len() * 32) as u64;
     DRIVER.replace(Driver {
         mode: 0,
+        extra_pools: true,
         dma_avail: avail,
         dma_packets: packets,
         ..Default::default()
@@ -305,11 +337,27 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(overflow, 0);
     assert_eq!(count, 1); // Sample 1 flushed when Sample 2 trigger arrived
     assert_eq!(out[0].time, 1_000_000);
-    assert_eq!(out[0].words[0], 100);
-    assert_eq!(out[0].words[4], 18_000);
-    assert_eq!(out[0].words[1], 300);
-    assert_eq!(out[0].words[2], 500);
-    assert_eq!(out[0].words[3], 900);
+    assert!(out[0].words.iter().all(|&w| w > 0));
+    assert_eq!(out[0].words[0], 500);
+    assert_eq!(out[0].words[1], 10);
+    assert_eq!(out[0].words[2], 800);
+    assert_eq!(out[0].words[3], 700);
+    assert_eq!(out[0].words[4], 36_000);
+    assert_eq!(out[0].words[5], 100);
+    assert_eq!(out[0].words[6], 250);
+    assert_eq!(out[0].words[7], 77);
+    assert_eq!(out[0].words[8], 600);
+    assert_eq!(out[0].words[9], 300);
+    assert_eq!(out[0].words[10], 400);
+    assert_eq!(out[0].words[11], 110);
+    assert_eq!(out[0].words[12], 120);
+    assert_eq!(out[0].words[13], 130);
+    assert_eq!(out[0].words[14], 140);
+    assert_eq!(out[0].words[15], 20);
+    assert_eq!(out[0].words[16], 24);
+    assert_eq!(out[0].words[17], 28);
+    assert_eq!(out[0].words[18], 32);
+    assert_eq!(out[0].words[19], 36);
     assert!(out[0].peak_warps > 0);
 
     // Stop flushes the final pending sample (Sample 2) on next drain!
@@ -322,8 +370,12 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     );
     assert_eq!(count, 1);
     assert_eq!(out[0].time, 1_100_000);
-    assert_eq!(out[0].words[0], 250);
-    assert_eq!(out[0].words[4], 36_000);
+    // Monotonic accumulation of per-interval counters + reset-then-sum elapsed across partitions!
+    assert_eq!(out[0].words[0], 700);     // 500 + 200
+    assert_eq!(out[0].words[3], 810);     // 700 + (50 + 60)
+    assert_eq!(out[0].words[4], 72_000);  // 36_000 + 36_000
+    assert_eq!(out[0].words[6], 375);     // 250 + 50 + 75
+    assert_eq!(out[0].words[14], 160);    // 140 + 20
 
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
@@ -331,9 +383,67 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(d.unmapped, 1);
     assert_eq!(d.freed, 1);
     assert_eq!(d.dma_consumed, avail);
-    // Verify periodic period register (0x2b1120 = 10800 = 0x2a30 for 100us) & stop ops were emitted!
+    // Multi-domain credits (8 GPC + FBP0 + SYS0 = 10 entries) were programmed!
+    assert_eq!(d.credits.len(), 10);
+    // Verify periodic period register (0x2b1120 = 10800), muxes, and stop ops were emitted!
     assert!(d.writes.contains(&(0x2b1120, 10_800)));
     assert!(d.writes.contains(&(0x2b111c, 0x0010_0106)));
+    assert!(d.writes.contains(&(0x0042_4304, 0x00b1_8281)));
+}
+
+#[test]
+fn hopper_gh100_periodic_pma_dma_stream() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let packets = vec![
+        [0, 0x0e00_ff00, 0, 0, 1, 0, 2_000_000, 0],
+        [18_000, 0x0601_f500, 400, 0, 0, 0, 1, 0],
+        [0, 0x0a01_4f00, 100, 200, 0, 0, 1, 0],
+        [0, 0x0e00_ff00, 0, 0, 2, 0, 2_100_000, 0],
+        [36_000, 0x0601_f500, 120, 0, 0, 0, 2, 0],
+    ];
+    let avail = (packets.len() * 32) as u64;
+    DRIVER.replace(Driver {
+        mode: 0,
+        arch: 0x180, // Variant::Hopper (GH100)
+        impl_id: 0,
+        extra_pools: true,
+        dma_avail: avail,
+        dma_packets: packets,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    // Hopper must start hardware periodic PMA DMA directly (0, not -95)!
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let mut out = [
+        counters::FullSnapshot::default(),
+        counters::FullSnapshot::default(),
+    ];
+    let mut count = 0usize;
+    let mut overflow = 0i32;
+    assert_eq!(
+        unsafe {
+            counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+        },
+        0
+    );
+    assert_eq!(overflow, 0);
+    assert_eq!(count, 1);
+    assert_eq!(out[0].time, 2_000_000);
+    assert_eq!(out[0].words[4], 18_000);
+    assert_eq!(out[0].words[6], 400);
+    assert_eq!(out[0].words[3], 300);
+    assert_eq!(out[0].words[9], 100);
+    assert_eq!(out[0].words[10], 200);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    // Verify Hopper PMASYS periodic registers (0x24a698 = 10800, 0x24a694 = 0x46 -> 1 -> 0, 0x24a620)!
+    assert!(d.writes.contains(&(0x24a698, 10_800)));
+    assert!(d.writes.contains(&(0x24a694, 0x0000_0046)));
+    assert!(d.writes.contains(&(0x24a694, 1)));
+    assert!(d.writes.contains(&(0x24a694, 0)));
+    assert!(d.writes.contains(&(0x24a620, 0x0200_0007)));
+    assert!(d.writes.contains(&(0x0041_9b04, 0x00b1_8281)));
 }
 
 #[test]

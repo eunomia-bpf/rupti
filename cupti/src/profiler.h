@@ -1,6 +1,7 @@
 #include "profiler_params.h"
 
-enum { PLAN_SIGNATURE = 0x52555032, MAX_SAMPLES = 65536, MAX_GPUS = 16, METRIC_COUNT = 21 };
+enum { PLAN_SIGNATURE = 0x52555032, MAX_SAMPLES = 65536, MAX_GPUS = 16, METRIC_COUNT = 21,
+       DMA_DRAIN_BATCH = 256, DMA_DRAIN_ROUNDS = 16 };
 enum { ALL_METRICS = (1u << METRIC_COUNT) - 1, BASIC_METRICS = 0x2b3 };
 static const char *const metrics[METRIC_COUNT] = {
     "sm__cycles_active.sum",
@@ -51,7 +52,7 @@ typedef struct {
     atomic_bool busy;
     _Atomic(void *) object;
     MetricPlan plan, config;
-    bool running, stopped, continuous, dma_stream, dma_primed;
+    bool running, stopped, continuous, dma_stream, dma_primed, dma_overflow;
     uint32_t device, available;
     uint64_t interval, capacity, consumed;
     Reader reader;
@@ -61,6 +62,7 @@ typedef struct {
     atomic_int error;
     _Atomic uint64_t published;
     SampleCell *ring;
+    rupti_full_snapshot *dma_batch;
 } Profiler;
 
 static Profiler profilers[MAX_GPUS], hosts[MAX_GPUS];
@@ -441,17 +443,20 @@ static void release_ring(Profiler *p) {
     if (p->ring)
         munmap(p->ring, p->capacity * sizeof(SampleCell));
     p->ring = NULL;
+    if (p->dma_batch)
+        munmap(p->dma_batch, DMA_DRAIN_BATCH * sizeof(rupti_full_snapshot));
+    p->dma_batch = NULL;
     p->stopped = false;
 }
 
 static int drain_dma_samples(Profiler *p, bool *overflow_out) {
-    if (!p->dma_stream || !p->reader.stream_drain)
+    if (!p->dma_stream || !p->reader.stream_drain || !p->dma_batch)
         return 0;
-    rupti_full_snapshot batch[8];
-    for (unsigned round = 0; round < 256; ++round) {
+    rupti_full_snapshot *batch = p->dma_batch;
+    for (unsigned round = 0; round < DMA_DRAIN_ROUNDS; ++round) {
         size_t count = 0;
         int ov = 0;
-        int rc = p->reader.stream_drain(p->device, batch, 8, &count, &ov);
+        int rc = p->reader.stream_drain(p->device, batch, DMA_DRAIN_BATCH, &count, &ov);
         if (rc)
             return pm_status(rc);
         if (ov) {
@@ -477,7 +482,7 @@ static int drain_dma_samples(Profiler *p, bool *overflow_out) {
             publish_sample(p, &sample);
             p->previous = batch[i];
         }
-        if (count < 8)
+        if (count < DMA_DRAIN_BATCH)
             break;
     }
     return 0;
@@ -507,10 +512,20 @@ static int start_pm(Profiler *p, PmSamplingStart *params) {
     p->error = 0;
     p->dma_stream = false;
     p->dma_primed = false;
+    p->dma_overflow = false;
     if (p->continuous) {
         bool hw_ok = p->reader.stream_start && p->reader.stream_stop && p->reader.stream_drain &&
                      p->reader.stream_start(p->device, p->interval) == 0;
         if (hw_ok) {
+            rupti_full_snapshot *batch =
+                mmap(NULL, DMA_DRAIN_BATCH * sizeof(rupti_full_snapshot), PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (batch == MAP_FAILED) {
+                p->reader.stream_stop(p->device);
+                release_ring(p);
+                return 2;
+            }
+            p->dma_batch = batch;
             p->dma_stream = true;
         } else if (pthread_create(&p->worker, NULL, sample_worker, p)) {
             release_ring(p);
@@ -547,6 +562,7 @@ static int stop_pm(Profiler *p, PmSamplingStop *params) {
     if (p->dma_stream) {
         bool dma_ov = false;
         int drc = drain_dma_samples(p, &dma_ov);
+        p->dma_overflow |= dma_ov;
         if (drc && !p->error)
             p->error = drc;
     }
@@ -562,6 +578,7 @@ static int disable_pm(Profiler *p, PmSamplingDisable *params) {
         return rc;
     p->dma_stream = false;
     p->dma_primed = false;
+    p->dma_overflow = false;
     release_ring(p);
     rc = close_reader(&p->reader, p->device);
     p->object = NULL;
@@ -591,7 +608,9 @@ static int decode(Profiler *p, PmSamplingDecodeData *params) {
             return rc;
     }
     uint64_t end = p->published;
-    params->overflow = pm_catch_up(&p->consumed, end, p->capacity, false) || dma_ov;
+    bool latched_ov = p->dma_overflow;
+    p->dma_overflow = false;
+    params->overflow = pm_catch_up(&p->consumed, end, p->capacity, false) || dma_ov || latched_ov;
     while (p->consumed < end && header.count < capacity) {
         if (!copy_sample(p, data + sizeof header + header.count * sizeof(CounterSample))) {
             params->overflow = 1;
