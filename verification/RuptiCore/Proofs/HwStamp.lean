@@ -139,7 +139,8 @@ theorem normalize_runtime_cbid_spec (cbid : U32) :
 
 theorem pushbuf_engine_valid (kind hint : U32) :
     pushbuf_engine kind hint ⦃ e =>
-      e = 0#u32 ∨ e = 2#u32 ∨ e = 3#u32 ∨ e = 6#u32 ⦄ := by
+      (e = 0#u32 ∨ e = 2#u32 ∨ e = 3#u32 ∨ e = 6#u32) ∧
+      (kind = 2#u32 ∧ hint = 0#u32 → e = 0#u32) ⦄ := by
   unfold pushbuf_engine
   step*
 
@@ -180,13 +181,13 @@ theorem graph_stamp_offset_spec (bank slot row_slots : Usize) :
       match r with
       | .None => True
       | .Some off =>
-          bank.val < 64 ∧ 0 < row_slots.val ∧ row_slots.val ≤ 4097 ∧
+          bank.val < 64 ∧ 0 < row_slots.val ∧ row_slots.val ≤ 8193 ∧
           slot.val < row_slots.val ∧ off.val = bank.val * row_slots.val + slot.val ∧
           off.val < 64 * row_slots.val ⦄ := by
   unfold graph_stamp_offset
   step*
   have hb : bank.val < 64 := by scalar_tac
-  have hr : row_slots.val ≤ 4097 := by scalar_tac
+  have hr : row_slots.val ≤ 8193 := by scalar_tac
   have hs : slot.val < row_slots.val := by scalar_tac
   have h1 : bank.val * row_slots.val + slot.val < (bank.val + 1) * row_slots.val := by
     rw [Nat.add_mul, Nat.one_mul]; omega
@@ -252,7 +253,7 @@ private def cb0 (lo hi mask : U32) (shift : Nat) : CoreModels.core.option.Option
 theorem qmd_cb0_va_spec (v : U16) (lo hi : U32) :
     qmd_cb0_va v lo hi = ok (
       if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then cb0 lo hi 0x7ffff#u32 6
-      else if v = 3#u16 then cb0 lo hi 0x1ffff#u32 0 else .None) := by
+      else if v = 3#u16 ∨ v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then cb0 lo hi 0x1ffff#u32 0 else .None) := by
   simp only [qmd_cb0_va, or_cases_ite, cb0, apply_ite ok, BitVec.shiftLeft_zero,
     lift, bind_ok, shl32, shl6]
   rfl
@@ -276,13 +277,12 @@ private lemma merge_preserves (orig addr keep field : U32)
 
 theorem qmd_patch_prog_spec (v : U16) (va : U64) (orig : U32) :
     qmd_patch_prog v va orig = ok (
-      if va = 0#u64 then .None
+      if va = 0#u64 ∨ va &&& 15#u64 ≠ 0#u64 then .None
       else if v = 5#u16 then
-        if va &&& 15#u64 ≠ 0#u64 then .None else
         .Some (wordAt va 4, mergeHi orig (wordAt va 36) 0xffe00000#u32 0x001fffff#u32)
       else if v = 260#u16 ∨ v = 4#u16 then
         .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfe000000#u32 0x01ffffff#u32)
-      else if v = 3#u16 then
+      else if v = 3#u16 ∨ v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then
         .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfffe0000#u32 0x0001ffff#u32)
       else .None) := by
   simp only [qmd_patch_prog, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
@@ -298,6 +298,9 @@ theorem qmd_patch_rel_spec (v : U16) (va : U64) (orig ctrl : U32) :
       else if v = 3#u16 then
         .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32 |||
           0x800000#u32, ctrl)
+      else if v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0x7bffff00#u32 0xff#u32,
+          ctrl ||| 0x800#u32)
       else .None) := by
   simp only [qmd_patch_rel, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
     BitVec.ushiftRight_zero, bne_iff_ne, shr32]
@@ -305,13 +308,13 @@ theorem qmd_patch_rel_spec (v : U16) (va : U64) (orig ctrl : U32) :
 
 theorem qmd_program_control (v : U16) (va : U64) (orig lo hi : U32)
     (h : qmd_patch_prog v va orig = ok (.Some (lo, hi))) :
-    va ≠ 0#u64 ∧ (v = 5#u16 → va &&& 15#u64 = 0#u64) ∧
+    va ≠ 0#u64 ∧ va &&& 15#u64 = 0#u64 ∧
     (let mask := if v = 5#u16 then 0xffe00000#u32
-                 else if v = 3#u16 then 0xfffe0000#u32 else 0xfe000000#u32
+                 else if v = 3#u16 ∨ v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then 0xfffe0000#u32 else 0xfe000000#u32
      hi &&& mask = orig &&& mask) := by
   rw [qmd_patch_prog_spec] at h
   split_ifs at h <;> cases RustM.ok_injective h
-  all_goals refine ⟨by assumption, by intros; scalar_tac, ?_⟩
+  all_goals refine ⟨by tauto, by tauto, ?_⟩
   all_goals split_ifs <;> first | exact merge_preserves _ _ _ _ (by decide) | scalar_tac
 
 theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
@@ -320,6 +323,8 @@ theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
     (if v = 3#u16 then
        hi &&& 0x1f7fff00#u32 = orig &&& 0x1f7fff00#u32 ∧
        hi &&& 0x800000#u32 = 0x800000#u32 ∧ out = ctrl
+     else if v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then
+       hi &&& 0x7bffff00#u32 = orig &&& 0x7bffff00#u32 ∧ out = ctrl ||| 0x800#u32
      else
        hi &&& 0xfe000000#u32 = orig &&& 0xfe000000#u32 ∧
        out &&& 0x10000#u32 = 0x10000#u32) := by
@@ -327,7 +332,7 @@ theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
   split_ifs at h <;> cases RustM.ok_injective h
   all_goals refine ⟨by scalar_tac, mask_eq_zero_of_not_bne va ?_, ?_⟩
   all_goals try (rw [bne_iff_ne]; tauto)
-  · rw [ite_eq_right (by scalar_tac)]
+  · rw [ite_eq_right (by scalar_tac), ite_eq_right (by scalar_tac)]
     refine ⟨merge_preserves _ _ _ _ (by decide), ?_⟩
     apply uscalar_eq_of_bv
     exact bv_bit_set (ctrl &&& 0xeff9ffff#u32).bv (0x10000#u32).bv
@@ -339,6 +344,89 @@ theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
     · apply uscalar_eq_of_bv
       exact bv_bit_set (mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32).bv (0x800000#u32).bv
 
+  · rw [ite_eq_right (by assumption), ite_eq_left (by assumption)]
+    exact ⟨merge_preserves _ _ _ _ (by decide), rfl⟩
+
+theorem driver_arch (a b : U32) :
+    qmd.qmd_trampoline_arch a b =
+      (if a = 7#u32 ∧ (b = 0#u32 ∨ b = 2#u32 ∨ b = 5#u32)
+       then ok 6#u32 else qmd_trampoline_arch a b) := by
+  unfold qmd.qmd_trampoline_arch
+  split_ifs <;> first | rfl | tauto
+
+theorem driver_offset (v : U16) :
+    qmd.qmd_cb0_ts_offset v =
+      (if v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16
+       then ok (.Some 0x1880#u64) else qmd_cb0_ts_offset v) := by
+  simp only [qmd.qmd_cb0_ts_offset, or_cases_ite]
+
+private lemma bv_shl_low4 (a b : BitVec UScalarTy.U64.numBits) :
+    ((a <<< 36) ||| (b <<< 4)) &&& (15#u64).bv = (0#u64).bv := by
+  apply BitVec.eq_of_getElem_eq
+  intro i hi
+  have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ 4 ≤ i := by omega
+  rcases h with rfl | rfl | rfl | rfl | hge
+  · simp
+  · simp
+  · simp
+  · simp
+  · simp only [BitVec.getElem_and]
+    have h15 : (15#u64).bv[i] = false := by
+      change Nat.testBit 15 i = false
+      rw [Nat.testBit, Nat.shiftRight_eq_div_pow]
+      have hpow : 16 ≤ 2 ^ i := by
+        have := Nat.pow_le_pow_right (by omega : 0 < 2) hge
+        omega
+      rw [Nat.div_eq_of_lt (by omega)]; rfl
+    rw [h15]; simp
+
+theorem driver_pc_offset (v : U16) :
+    qmd.qmd_cb0_pc_offset v ⦃ r =>
+      (∀ p, r = .Some p →
+        ∃ t, qmd.qmd_cb0_ts_offset v = ok (.Some t) ∧
+          (p.val + 8 ≤ t.val ∨ t.val + 8 ≤ p.val)) ∧
+      (r = .None → qmd.qmd_cb0_ts_offset v = ok .None) ⦄ := by
+  unfold qmd.qmd_cb0_pc_offset qmd.qmd_cb0_ts_offset qmd_cb0_ts_offset
+  step*
+
+theorem driver_decode_prog (v : U16) (lo hi : U32) :
+    qmd.qmd_decode_prog v lo hi ⦃ r =>
+      ∀ va, r = .Some va → va ≠ 0#u64 ∧ va &&& 15#u64 = 0#u64 ⦄ := by
+  unfold qmd.qmd_decode_prog
+  step*
+  intro va hva; cases hva
+  refine ⟨by scalar_tac, ?_⟩
+  apply uscalar_eq_of_bv
+  simpa [va_post1, i2_post1, i4_post1] using bv_shl_low4 i1.bv i3.bv
+
+@[local step] theorem release_result (v : U16) (va : U64) (hi ctrl : U32) :
+    qmd_patch_rel v va hi ctrl ⦃ r => qmd_patch_rel v va hi ctrl = ok r ⦄ := by
+  rw [qmd_patch_rel_spec, spec_ok]
+
+set_option maxHeartbeats 4000000 in
+theorem prepare_slot (v : U16) (base : U64) (slot : Usize) (hi ctrl : U32) :
+    qmd_prepare_slot v base slot hi ctrl ⦃ r => ∀ p lo h c, r = .Some (p,lo,h,c) →
+      slot.val < 65536 ∧ base.val > 0 ∧ p.val = base.val + slot.val*32 + 8 ∧
+      ∃ e : U64, e.val = p.val + 8 ∧ e.val < 2^57 ∧
+        qmd_patch_rel v e hi ctrl = ok (.Some (lo,h,c)) ⦄ := by
+  unfold qmd_prepare_slot HW_RING_CAP HW_SLOT_BYTES HW_END_OFFSET
+  step*
+  all_goals
+    cases o with
+    | none =>
+      simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+    | some t =>
+      rcases t with ⟨lo,high,control⟩
+      simp only [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, bind_ok]
+      step*
+      rintro _ _ _ _ h
+      cases h
+      refine ⟨?_, ?_, ?_, «end», ?_, ?_, ?_⟩ <;> scalar_tac
+
 theorem decode_qmd_pair_spec (bt et : U64) :
     decode_qmd_pair bt et ⦃ r =>
       match r with
@@ -346,5 +434,35 @@ theorem decode_qmd_pair_spec (bt et : U64) :
       | .Some p => bt ≠ 0#u64 ∧ et ≠ 0#u64 ∧ p.1 = bt ∧ p.2.val = max bt.val et.val ⦄ := by
   unfold decode_qmd_pair
   step* <;> scalar_tac
+
+end HwStampProof
+
+namespace HwStampProof
+open hw_stamp
+
+private def axis (x : U32) : U32 := if x = 0#u32 then 1#u32 else x
+
+theorem axis_spec (x : U32) : qmd_dim x = ok (axis x) ∧ axis x ≠ 0#u32 := by
+  unfold qmd_dim axis
+  split <;> simp_all
+
+private def upper (x : U32) : U32 := ⟨x.bv >>> 16⟩
+
+theorem dimensions (legacy : Bool) (x y z a b : U32) :
+    qmd_extract_dims legacy x y z a b = ok (
+      axis x, axis (y &&& 65535#u32), axis (z &&& 65535#u32),
+      axis (if legacy then upper a else a &&& 65535#u32),
+      axis (if legacy then b &&& 65535#u32 else upper a),
+      axis (if legacy then upper b else b &&& 255#u32)) := by
+  have shift (w : U32) : w >>> 16#i32 = ok (upper w) := by rfl
+  have dim (w : U32) := (axis_spec w).1
+  cases legacy <;> simp only [qmd_extract_dims, Bool.false_eq_true, ↓reduceIte,
+    lift, bind_ok, shift, dim] <;> rfl
+
+theorem cb_nonzero (v : U16) (lo hi : U32) (va : U64)
+    (h : qmd_cb0_va v lo hi = ok (.Some va)) : va ≠ 0#u64 := by
+  rw [qmd_cb0_va_spec] at h
+  simp only [cb0] at h
+  split_ifs at h <;> cases RustM.ok_injective h <;> assumption
 
 end HwStampProof

@@ -5,16 +5,40 @@ typedef struct {
     void **args, **extra;
 } KernelParams;
 
+enum {
+    GRAPH_MAX_NODES = 4096,
+    EVENT_NODES = sizeof(((rupti_graph *)0)->slots) / sizeof(rupti_graph_slot)
+};
+
+// The event ABI has fixed arrays. Larger graphs use the dynamic PTX planner.
+static uint32_t graph_node_budget(void) {
+    const char *mode = getenv("RUPTI_GRAPH_TIMING");
+    if (mode && !strcmp(mode, "whole"))
+        return 0;
+    const char *p = getenv("RUPTI_GRAPH_NODE_BUDGET");
+    if (!p)
+        return GRAPH_MAX_NODES;
+    uint32_t n = 0;
+    for (; *p; ++p) {
+        if (*p < '0' || *p > '9')
+            return 0;
+        if (n < GRAPH_MAX_NODES)
+            n = n * 10 + (*p - '0');
+    }
+    return n > GRAPH_MAX_NODES ? GRAPH_MAX_NODES : n;
+}
+
 typedef struct Stamps Stamps;
 typedef struct DynStamps DynStamps;
 typedef struct {
-    void *exec;
+    void *exec, *source, *context;
+    bool hardware, whole;
     Stamps *ts;
     DynStamps *dyn;
-    size_t sources, kernels;
+    size_t sources, kernels, capacity;
     const char *label;
     rupti_graph graph;
-    Work nodes[32];
+    Work *nodes;
     Work launch[8];
     uint32_t count;
     size_t active, banks, markers;
@@ -23,13 +47,89 @@ typedef struct {
     int (*retarget)(void *, void *, void *);
     rupti_instantiate_fn instantiate;
     bool retained, invalid;
-    uint64_t event_nodes[64], events[8][64], originals[32], copies[32];
+    uint64_t event_nodes[64], events[8][64], *originals, *copies;
     rupti_graph extra[7];
 } Graph;
 
 static Graph graphs[256];
-static uint32_t graph_high;
+static atomic_uint graph_high;
 static atomic_bool graph_busy;
+static atomic_bool graph_locks[256], event_fifo;
+static _Atomic(void *) graph_keys[256];
+
+static void graph_publish(Graph *slot, void *exec) {
+    size_t i = slot - graphs;
+    slot->exec = exec;
+    atomic_store_explicit(&graph_keys[i], exec, memory_order_release);
+    if (i >= graph_high)
+        graph_high = i + 1;
+}
+
+static void graph_unlock(Graph *slot) {
+    atomic_store_explicit(&graph_locks[slot - graphs], false, memory_order_release);
+}
+
+// Untracked executables can be destroyed while another driver's destroy
+// callback is blocked. They have no local metadata or resources to release.
+static bool graph_registered(void *exec) {
+    size_t high = atomic_load_explicit(&graph_high, memory_order_acquire);
+    for (size_t i = 0; exec && i < high; ++i)
+        if (atomic_load_explicit(&graph_keys[i], memory_order_acquire) == exec)
+            return true;
+    return false;
+}
+
+// Serialize submissions only within one executable. Its device sequence and
+// host submission order must agree, including during polling and destruction.
+static Graph *graph_lock(void *exec) {
+    if (!exec || !LOAD(live_graphs))
+        return NULL;
+    size_t high = atomic_load_explicit(&graph_high, memory_order_acquire);
+    for (size_t i = 0; i < high; ++i) {
+        if (atomic_load_explicit(&graph_keys[i], memory_order_acquire) != exec)
+            continue;
+        while (atomic_exchange_explicit(&graph_locks[i], true, memory_order_acquire)) {}
+        if (atomic_load_explicit(&graph_keys[i], memory_order_acquire) == exec)
+            return &graphs[i];
+        graph_unlock(&graphs[i]);
+    }
+    return NULL;
+}
+
+static void *graph_map(size_t bytes) {
+    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+
+static size_t graph_storage_bytes(size_t count) {
+    return count * (sizeof(Work) + 2 * sizeof(uint64_t));
+}
+
+static void graph_free_storage(Graph *g) {
+    atomic_store_explicit(&graph_keys[g - graphs], NULL, memory_order_release);
+    if (g->nodes)
+        munmap(g->nodes, graph_storage_bytes(g->capacity));
+    g->nodes = NULL;
+    g->exec = NULL;
+}
+
+static bool graph_storage(Graph *g, size_t count) {
+    if (!count || count > GRAPH_MAX_NODES)
+        return false;
+    g->nodes = graph_map(graph_storage_bytes(count));
+    if (!g->nodes)
+        return false;
+    g->capacity = count;
+    g->originals = (uint64_t *)(g->nodes + count);
+    g->copies = g->originals + count;
+    return true;
+}
+
+// Only the public event ABI shares a single completion FIFO.
+static void event_enter(void) {
+    while (atomic_exchange_explicit(&event_fifo, true, memory_order_acquire)) {}
+}
+
 THREAD_LOCAL Graph *building;
 THREAD_LOCAL int (*instantiate_flags)(void **, void *, uint64_t);
 THREAD_LOCAL uint64_t flags_arg;
@@ -57,7 +157,7 @@ static int params(uint64_t node, uint64_t *function) {
     static _Atomic(void *) cache;
     int (*driver)(void *, KernelParams *) =
         load_symbol(&cache, "cuGraphKernelNodeGetParams", DRIVER);
-    if (!driver || driver((void *)node, &params_data) || !building || building->count >= 32) {
+    if (!driver || driver((void *)node, &params_data) || !building || building->count >= EVENT_NODES) {
         return 1;
     }
     *function = (uint64_t)params_data.function;
@@ -114,9 +214,153 @@ static int remove_node(uint64_t node) {
     return (driver ? driver((void *)node) : 3);
 }
 
+// Capture dependencies are node handles. An event wait may expose several
+// parents, so sample only the single new leaf after a work submission.
+typedef struct { void *graph; uint64_t node; uint32_t stream; } CaptureNode;
+static CaptureNode capture_nodes[4 * GRAPH_MAX_NODES];
+static atomic_bool capture_busy;
+
+static uint32_t capture_stream(void *graph, uint64_t node, void *stream) {
+    size_t cap = sizeof capture_nodes / sizeof *capture_nodes;
+    size_t i = (node ^ (node >> 9)) % cap;
+    uint32_t result = 0;
+    while (atomic_exchange(&capture_busy, true)) {}
+    for (size_t k = 0; k < cap; ++k, i = (i + 1) % cap) {
+        CaptureNode *c = &capture_nodes[i];
+        if (!c->node || (c->node == node && c->graph == graph) || (!c->graph && stream)) {
+            if (stream)
+                *c = (CaptureNode){graph, node, uid(stream)};
+            result = c->stream;
+            break;
+        }
+    }
+    capture_busy = false;
+    return result;
+}
+
+static void capture_forget(void *graph) {
+    while (atomic_exchange(&capture_busy, true)) {}
+    for (size_t i = 0; i < sizeof capture_nodes / sizeof *capture_nodes; ++i)
+        if (capture_nodes[i].graph == graph)
+            capture_nodes[i].graph = NULL;
+    capture_busy = false;
+}
+
+static bool graph_order_nodes(void *, uint64_t *, size_t);
+
+static void *graph_child(uint64_t node) {
+    static _Atomic(void *) key;
+    int (*child)(void *, void **) = load_symbol(&key, "cuGraphChildGraphNodeGetGraph", DRIVER);
+    void *sub = NULL;
+    return child && !child((void *)node, &sub) ? sub : NULL;
+}
+
+// Read through child graph nodes without modifying the application's graph.
+// Use the actual child node handles, even after the source graph is destroyed.
+static bool graph_describe_nodes(Graph *g, void *graph, size_t *remaining, unsigned depth,
+                                 uint64_t container) {
+    size_t n = 0;
+    if (depth > 64 || nodes((uintptr_t)graph, NULL, &n))
+        return false;
+    if (n > *remaining) {
+        g->whole = true;
+        return false;
+    }
+    if (!n)
+        return true;
+    *remaining -= n;
+    uint64_t *list = graph_map(n * sizeof *list);
+    if (!list)
+        return false;
+    bool ok = graph_order_nodes(graph, list, n);
+    for (size_t i = 0; ok && i < n; ++i) {
+        int type;
+        if (node_type(list[i], &type)) {
+            ok = false;
+            break;
+        }
+        if (type == 4) {
+            void *sub = graph_child(list[i]);
+            ok = sub && graph_describe_nodes(g, sub, remaining, depth + 1,
+                                             container ? container : list[i]);
+            continue;
+        }
+        if (type < 0 || type > 2)
+            continue;
+        if (g->count >= g->capacity) {
+            ok = false;
+            break;
+        }
+        g->originals[g->count] = container;
+        Work *w = &g->nodes[g->count];
+        *w = (Work){.kind = type ? (uint32_t)type : 10, .node = list[i],
+                    .graph = uid(graph), .stream = capture_stream(graph, list[i], NULL)};
+        if (!type) {
+            static _Atomic(void *) key;
+            int (*get)(void *, KernelParams *) =
+                load_symbol(&key, "cuGraphKernelNodeGetParams", DRIVER);
+            KernelParams kp = {0};
+            if (!get || get((void *)list[i], &kp)) {
+                ok = false;
+                break;
+            }
+            g->copies[g->count] = (uintptr_t)kp.function;
+            w->block = kp.block;
+            w->grid = kp.grid;
+            w->dynamic = kp.shared;
+        }
+        ++g->count;
+    }
+    munmap(list, n * sizeof *list);
+    return ok;
+}
+
+static void graph_metadata(Graph *g, void *source) {
+    size_t budget = graph_node_budget();
+    g->count = 0;
+    g->whole = false;
+    g->source = source;
+    if (!g->nodes && !graph_storage(g, budget))
+        return;
+    if (budget > g->capacity) budget = g->capacity;
+    if (!graph_describe_nodes(g, source, &budget, 0, 0))
+        g->count = 0;
+}
+
+// A successful child setter preserves topology. Replace just its contiguous
+// group of leaves, even when the original parent graph has been destroyed.
+static void graph_update_child(Graph *g, uint64_t container, void *child) {
+    size_t first = 0, count = g->count;
+    while (first < count && g->originals[first] != container)
+        ++first;
+    if (first == count)
+        return;
+    size_t end = first;
+    while (end < count && g->originals[end] == container)
+        ++end;
+    size_t remaining = g->capacity;
+    g->count = first;
+    bool ok = child && graph_describe_nodes(g, child, &remaining, 1, container);
+    g->count = ok && g->count == end ? count : 0;
+}
+
 #include "banks.h"
 #include "ptx_graph.h"
 #include "dyn_graph.h"
+
+static bool graph_order_nodes(void *graph, uint64_t *list, size_t n) {
+    if (n == 1) {
+        size_t actual = n;
+        return !nodes((uintptr_t)graph, list, &actual) && actual == n;
+    }
+    size_t count;
+    uint32_t work;
+    if (!dyn_collect_topology(graph, n, true, true, &count, &work) || count != n)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+        list[i] = dyn_nodes[dyn_order[i]];
+    return true;
+}
 
 static void drain(Graph *slot, size_t index) {
     rupti_graph *state = bank(slot, index);
@@ -144,6 +388,9 @@ static void poll_graphs(bool release) {
         return;
     }
     for (Graph *slot = graphs; slot < graphs + graph_limit; slot++) {
+        if (!slot->exec || atomic_exchange_explicit(&graph_locks[slot - graphs], true,
+                                                   memory_order_acquire))
+            continue;
         if (slot->ts) {
             drain_stamps(slot);
             if (release) {
@@ -152,6 +399,7 @@ static void poll_graphs(bool release) {
                 while (q->pending)
                     stamp_shift(q, false);
             }
+            graph_unlock(slot);
             continue;
         }
         if (slot->dyn) {
@@ -162,8 +410,10 @@ static void poll_graphs(bool release) {
                 while (q->pending)
                     stamp_shift(q, false);
             }
+            graph_unlock(slot);
             continue;
         }
+        event_enter();
         for (size_t i = 0; i < slot->banks; ++i) {
             rupti_graph *state = bank(slot, i);
             if (state->pending) {
@@ -176,6 +426,8 @@ static void poll_graphs(bool release) {
                 state->pending = state->epoch = state->ptimer = 0;
             }
         }
+        event_fifo = false;
+        graph_unlock(slot);
     }
     graph_busy = false;
 }
@@ -211,9 +463,9 @@ static void describe(Graph *slot, void *graph_handle) {
     if (!slot->sources && nodes((uint64_t)graph_handle, NULL, &slot->sources)) {
         return;
     }
-    static uint64_t list[4096];
+    static uint64_t list[GRAPH_MAX_NODES];
     size_t n = slot->sources;
-    if (!n || n > 4096) {
+    if (!n || n > GRAPH_MAX_NODES) {
         return;
     }
     bool known = !nodes((uint64_t)graph_handle, list, &n) && n == slot->sources;
@@ -280,13 +532,15 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     slot->banks = 1;
     slot->instantiate = real;
     int rc = 0;
-    bool ts_ineligible = false;
-    if (!try_stamps(slot, graph_handle, out, error, log, n, &ts_ineligible)) {
+    size_t budget = graph_node_budget();
+    bool legacy = budget && graph_budget && graph_storage(slot, EVENT_NODES);
+    bool ts_ineligible = !legacy;
+    if (!legacy || !try_stamps(slot, graph_handle, out, error, log, n, &ts_ineligible)) {
         DynStamps *ds = NULL;
         const char *mode = getenv("RUPTI_GRAPH_TIMING");
-        if (ts_ineligible && graph_budget && !(mode && !strcmp(mode, "events")) && !INVALID_POINTER(out) &&
+        if (ts_ineligible && budget && !(mode && !strcmp(mode, "events")) && !INVALID_POINTER(out) &&
             load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)) {
-            ds = dyn_splice_graph(graph_handle, current_context(), -1, graph_budget);
+            ds = dyn_splice_graph(graph_handle, current_context(), -1, budget);
             if (ds) {
                 rc = real(out, graph_handle, error, log, n);
                 dyn_strip_injected();
@@ -299,10 +553,10 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
             }
         }
         if (!ds) {
-            if (graph_budget && graph_banks > 1)
+            if (legacy && graph_banks > 1)
                 prepare_clone(slot, graph_handle, true);
             void *source = slot->clone ? slot->clone : graph_handle;
-            rc = graph_budget && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
+            rc = legacy && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
                      ? rupti_graph_instantiate(&slot->graph, graph_budget, via_source, out,
                                                source, error, log, n)
                      : real(out, graph_handle, error, log, n);
@@ -317,17 +571,16 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     building = NULL;
     if (!rc && out && *out) {
         int saved = errno;
-        slot->exec = *out;
-        uint32_t high = (uint32_t)(slot - graphs) + 1;
-        if (high > graph_high)
-            graph_high = high;
         if (!slot->ts && !slot->dyn && !slot->graph.exec) {
             describe(slot, graph_handle);
         }
+        graph_publish(slot, *out);
         if (!atomic_exchange(&live_graphs, true)) {
             refresh();
         }
         errno = saved;
+    } else {
+        graph_free_storage(slot);
     }
     graph_busy = false;
     return rc;
@@ -358,20 +611,11 @@ static Operation graph_op(void *exec, void *stream) {
 
 static int replay(Call *call, int (*real)(void *, void *), void *exec, void *stream) {
     void *queue = !stream && call->site->ptsz ? (void *)2 : stream;
-    Graph *slot = NULL;
-    bool locked = live_graphs && !atomic_exchange(&graph_busy, true);
-    if (locked) {
-        for (uint32_t i = 0; i < graph_high; i++) {
-            if (exec && graphs[i].exec == exec) {
-                slot = &graphs[i];
-                break;
-            }
-        }
-    }
+    Graph *slot = graph_lock(exec);
     int saved = errno;
     if (slot && slot->ts) {
         int rc = launch_stamps(slot, call, real, stream);
-        graph_busy = false;
+        graph_unlock(slot);
         return rc;
     }
     if (slot && slot->dyn) {
@@ -384,14 +628,18 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
         if (!rc) {
             if (q->pending == DYN_BANKS)
                 lost();
-            ds->work[q->submitted & (DYN_BANKS - 1)] = call->work;
+            size_t bank_idx = q->submitted & (DYN_BANKS - 1);
+            dyn_forget(ds, bank_idx);
+            ds->work[bank_idx] = call->work;
+            ds->launch_mask[bank_idx] = call->mask;
             if (ds->module->clock != clock_fn) {
-                ds->work[q->submitted & (DYN_BANKS - 1)].kind = 0;
+                ds->work[bank_idx].kind = 0;
+                ds->launch_mask[bank_idx] = 0;
                 lost();
             }
             stamp_shift(q, true);
         }
-        graph_busy = false;
+        graph_unlock(slot);
         return rc;
     }
     uint32_t mode = route((uint64_t)exec, slot ? slot->graph.owner : 0, pid,
@@ -407,19 +655,21 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
             state->ptimer = base;
         }
         errno = saved;
+        event_enter();
         int rc = rupti_graph_launch(state, call->api.id, real, exec, stream);
         saved = errno;
         if (pending || state->lost) {
             drain(slot, index);
         }
         slot->launch[index] = call->work;
-        graph_busy = false;
+        event_fifo = false;
+        graph_unlock(slot);
         errno = saved;
         return rc;
     }
     call->work.name = slot && slot->label ? slot->label : call->site->name;
-    if (locked) {
-        graph_busy = false;
+    if (slot) {
+        graph_unlock(slot);
     }
     if (!mode) {
         errno = saved;
@@ -435,11 +685,12 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
 
 static int destroy_exec(int (*real)(void *), void *exec) {
     exec_destroy_notice(exec);
-    if (!live_graphs || atomic_exchange(&graph_busy, true)) {
+    if (!live_graphs || !graph_registered(exec))
         return real(exec);
-    }
+    while (atomic_exchange(&graph_busy, true)) {}
     for (Graph *slot = graphs; slot < graphs + graph_limit; slot++) {
         if (exec && slot->exec == exec) {
+            while (atomic_exchange(&graph_locks[slot - graphs], true)) {}
             int rc, saved = errno;
             if (slot->ts) {
                 drain_stamps(slot);
@@ -460,6 +711,7 @@ static int destroy_exec(int (*real)(void *), void *exec) {
                 }
                 errno = saved;
             } else if (slot->graph.exec) {
+                event_enter();
                 for (size_t i = 1; i < slot->banks; ++i) {
                     rupti_graph *state = bank(slot, i);
                     if (state->pending) {
@@ -483,12 +735,13 @@ static int destroy_exec(int (*real)(void *), void *exec) {
                     }
                     slot->banks = 0;
                 }
+                event_fifo = false;
                 errno = saved;
             } else {
                 rc = real(exec);
             }
             if (!rc) {
-                slot->exec = NULL;
+                graph_free_storage(slot);
                 while (graph_high && !graphs[graph_high - 1].exec)
                     --graph_high;
             }
@@ -500,6 +753,7 @@ static int destroy_exec(int (*real)(void *), void *exec) {
             if (!any) {
                 refresh();
             }
+            graph_unlock(slot);
             graph_busy = false;
             return rc;
         }

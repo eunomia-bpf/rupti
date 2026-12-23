@@ -1,6 +1,48 @@
 //! Topological ranks. Reserve three virtual slots per original node.
 //! Keep each original edge and add a dependency between its outer endpoints.
-pub const MAX_GRAPH_NODES: usize = 32;
+pub const MAX_GRAPH_NODES: usize = 4096;
+
+/// Dynamic PTX planner. The fixed-size event ABI below has a separate layout.
+pub mod scale {
+    use super::MAX_GRAPH_NODES;
+
+    pub fn per_node(n: usize, budget: usize) -> bool {
+        n > 0 && n <= budget && n <= MAX_GRAPH_NODES
+    }
+
+    pub fn bracket(
+        rank: usize,
+        n: usize,
+        used: usize,
+        budget: usize,
+    ) -> Option<(usize, usize, usize)> {
+        if rank >= n || n > MAX_GRAPH_NODES || used >= budget || used >= n {
+            None
+        } else {
+            let start = 3 * rank;
+            Some((start, start + 1, start + 2))
+        }
+    }
+}
+
+/// Kahn step over residual indegrees. Removed vertices have a nonzero sentinel.
+pub fn ready_words(pending: &[u32]) -> Option<usize> {
+    if pending.len() > MAX_GRAPH_NODES {
+        return None;
+    }
+    let mut i = 0;
+    while i < pending.len() && pending[i] != 0 {
+        i += 1;
+    }
+    if i < pending.len() {
+        Some(i)
+    } else {
+        None
+    }
+}
+
+// The public rupti_graph event ABI reserves 32 slots.
+
 pub fn bracket(rank: usize, n: usize, used: usize, budget: usize) -> Option<(usize, usize, usize)> {
     if rank >= n || n > 32 || used >= budget || used >= n {
         None
@@ -10,7 +52,7 @@ pub fn bracket(rank: usize, n: usize, used: usize, budget: usize) -> Option<(usi
     }
 }
 pub fn bridge(src: usize, dst: usize, n: usize, left: bool, right: bool) -> Option<(usize, usize)> {
-    if src >= dst || dst >= n || n > 32 {
+    if src >= dst || dst >= n || n > 4096 {
         None
     } else {
         Some((
@@ -42,7 +84,7 @@ pub fn take(s: &mut Slot) -> (u64, u64) {
 pub fn owned(pid: u64, owner: u64, exec: u64, expected: u64) -> bool {
     pid != 0 && pid == owner && exec != 0 && exec == expected
 }
-pub type Registry = [Slot; MAX_GRAPH_NODES];
+pub type Registry = [Slot; 32];
 pub fn register(s: &mut Slot, node: u64, function: u64, start: u64, end: u64) -> bool {
     if s.start != 0 || s.end != 0 || start == 0 || end == 0 || start == end {
         false

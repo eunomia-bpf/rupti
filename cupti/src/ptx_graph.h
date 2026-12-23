@@ -68,6 +68,7 @@ struct Stamps {
     bool device;
     StampRing ring;
     Work work[64];
+    uint64_t (*raw)[64];
 };
 static StampModule modules[16];
 
@@ -149,7 +150,7 @@ static bool add_stamp(Graph *g, uint64_t *out, void *fn, uint32_t index,
 
 static bool splice_stamps(Graph *g) {
     StampModule *m = g->ts->module;
-    uint64_t markers[64], ends[32], deps[32];
+    uint64_t markers[64], ends[EVENT_NODES], deps[EVENT_NODES];
     if (!add_stamp(g, markers, m->begin, 0, NULL, 0))
         return false;
     bool linear = true;
@@ -158,7 +159,7 @@ static bool splice_stamps(Graph *g) {
         uint32_t mask = g->graph.plan[k->end - 1];
         if (mask) {
             size_t n = 0;
-            for (unsigned j = 0; j < 32; ++j)
+            for (unsigned j = 0; j < EVENT_NODES; ++j)
                 if (mask & (1u << j))
                     deps[n++] = g->graph.nodes[j];
             if (!add_stamp(g, &markers[k->start], m->mark, k->start, deps, n))
@@ -205,8 +206,12 @@ static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log
     if (!ctx || !gpu_ptr || !free_host || !unload_module || !sync_context || capturing(NULL))
         return false;
     prepare_clone(g, source, false);
-    if (!g->clone)
+    if (!g->clone) {
+        // The fixed-size planner cannot clone large graphs. The dynamic
+        // backend operates directly on the original graph in this case.
+        *ineligible = true;
         return false;
+    }
     Stamps *s = &stamps[g - graphs];
     g->ts = s;
     s->device = alloc_device && free_device && copy_stamps && zero_device;
@@ -215,7 +220,9 @@ static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log
     if (!planned) {
         *ineligible = true;
     }
-    bool ok = planned && !pin((void **)&s->host, host_bytes, 2);
+    if (planned && s->device)
+        s->raw = graph_map(64 * sizeof *s->raw);
+    bool ok = planned && (!s->device || s->raw) && !pin((void **)&s->host, host_bytes, 2);
     if (ok) {
         memset(s->host, 0, host_bytes);
         if (s->device) {
@@ -246,6 +253,8 @@ static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log
         free_device(s->gpu);
     if (s->host)
         free_host(s->host);
+    if (s->raw)
+        munmap(s->raw, 64 * sizeof *s->raw);
     memset(s, 0, sizeof *s);
     g->ts = NULL;
     g->count = 0;
@@ -268,7 +277,7 @@ static void drain_stamps(Graph *g) {
     }
     if (!count)
         return;
-    static uint64_t raw[64][64]; // Serialized by graph_busy.
+    uint64_t (*raw)[64] = s->raw;
     if (s->device) {
         size_t first = count < 64 - q->head ? count : 64 - q->head;
         uint64_t base = s->gpu + offsetof(DeviceStampBuffer, raw);
@@ -369,6 +378,8 @@ static void release_stamps(Graph *g, bool dead) {
         *m = (StampModule){0};
     }
     leave_module(pushed);
+    if (s->raw)
+        munmap(s->raw, 64 * sizeof *s->raw);
     memset(s, 0, sizeof *s);
     g->ts = NULL;
 }
@@ -387,8 +398,10 @@ static void context_gone(void *context, int ordinal) {
         }
         for (Graph *g = graphs; g < graphs + graph_limit; ++g) {
             if (g->ts && g->ts->module == m) {
+                while (atomic_exchange(&graph_locks[g - graphs], true)) {}
                 release_stamps(g, true);
-                g->exec = NULL;
+                graph_free_storage(g);
+                graph_unlock(g);
             }
         }
         *m = (StampModule){0};

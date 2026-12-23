@@ -390,11 +390,6 @@ static HW_CLOCKS: [HwClock; 16] =
     [const { HwClock(AtomicBool::new(false), UnsafeCell::new(Clock::new())) }; 16];
 
 #[no_mangle]
-extern "C" fn hw_slot_index(seq: u64) -> usize {
-    hw_stamp::slot_index(seq)
-}
-
-#[no_mangle]
 extern "C" fn hw_slot_va(base_va: u64, slot: usize, is_end: bool) -> u64 {
     hw_stamp::slot_va(base_va, slot, is_end)
 }
@@ -489,7 +484,7 @@ unsafe extern "C" fn hw_emit_pair(
 
 #[no_mangle]
 extern "C" fn hw_qmd_arch(major: u32, minor: u32) -> u32 {
-    hw_stamp::qmd_trampoline_arch(major, minor)
+    hw_stamp::qmd::qmd_trampoline_arch(major, minor)
 }
 
 #[no_mangle]
@@ -499,7 +494,17 @@ extern "C" fn hw_qmd_cb0_va(qmd_ver: u16, w_lo: u32, w_hi: u32) -> u64 {
 
 #[no_mangle]
 extern "C" fn hw_qmd_cb0_ts_offset(qmd_ver: u16) -> u64 {
-    hw_stamp::qmd_cb0_ts_offset(qmd_ver).unwrap_or(0)
+    hw_stamp::qmd::qmd_cb0_ts_offset(qmd_ver).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_cb0_pc_offset(qmd_ver: u16) -> u64 {
+    hw_stamp::qmd::qmd_cb0_pc_offset(qmd_ver).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_decode_prog(qmd_ver: u16, lo: u32, hi: u32) -> u64 {
+    hw_stamp::qmd::qmd_decode_prog(qmd_ver, lo, hi).unwrap_or(0)
 }
 
 #[no_mangle]
@@ -519,28 +524,72 @@ extern "C" fn hw_qmd_patch_prog(
 }
 
 #[no_mangle]
-extern "C" fn hw_qmd_patch_rel(
-    qmd_ver: u16,
-    end_va: u64,
-    orig_hi: u32,
-    orig_ctrl: u32,
-    out_lo: &mut u32,
-    out_hi: &mut u32,
-    out_ctrl: &mut u32,
-) -> bool {
-    let Some((lo, hi, ctrl)) = hw_stamp::qmd_patch_rel(qmd_ver, end_va, orig_hi, orig_ctrl) else {
-        return false;
-    };
-    *out_lo = lo;
-    *out_hi = hi;
-    *out_ctrl = ctrl;
-    true
-}
-
-#[no_mangle]
 unsafe extern "C" fn hw_emit_qmd_pair(idx: usize, beg_ts: u64, end_ts: u64, work: &Work) -> bool {
     let Some((raw_s, raw_e)) = hw_stamp::decode_qmd_pair(beg_ts, end_ts) else {
         return false;
     };
     unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
+}
+
+#[repr(C)]
+struct QmdSlot {
+    begin: u64,
+    lo: u32,
+    hi: u32,
+    ctrl: u32,
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_prepare_slot(
+    ver: u16,
+    base: u64,
+    slot: usize,
+    hi: u32,
+    ctrl: u32,
+    out: &mut QmdSlot,
+) -> bool {
+    let Some((begin, lo, hi, ctrl)) = hw_stamp::qmd_prepare_slot(ver, base, slot, hi, ctrl) else {
+        return false;
+    };
+    *out = QmdSlot {
+        begin,
+        lo,
+        hi,
+        ctrl,
+    };
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn graph_ready(
+    pending: *const u32,
+    n: usize,
+    rank: usize,
+    budget: usize,
+) -> usize {
+    if !graph::scale::per_node(n, budget) || graph::scale::bracket(rank, n, rank, budget).is_none()
+    {
+        return usize::MAX;
+    }
+    // The planner owns n initialized residual indegrees for the duration of the call.
+    graph::ready_words(unsafe { core::slice::from_raw_parts(pending, n) }).unwrap_or(usize::MAX)
+}
+
+#[no_mangle]
+extern "C" fn graph_forward(i: usize, j: usize, n: usize) -> bool {
+    graph::bridge(i, j, n, true, true).is_some()
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_extract_dims(
+    legacy: bool,
+    grid: &[u32; 3],
+    block: &[u32; 2],
+    out_grid: &mut [u32; 3],
+    out_block: &mut [u32; 3],
+) {
+    let (x, y, z, a, b, c) =
+        hw_stamp::qmd_extract_dims(legacy, grid[0], grid[1], grid[2], block[0], block[1]);
+    *out_grid = [x, y, z];
+    *out_block = [a, b, c];
 }

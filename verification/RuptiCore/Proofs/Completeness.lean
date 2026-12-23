@@ -1,3 +1,5 @@
+import RuptiCore.Verification.Graph
+import RuptiCore.Proofs.HwStamp
 import RuptiCore.Proofs.Stack
 import RuptiCore.Proofs.Boundary
 
@@ -230,5 +232,34 @@ theorem remove_handle (live : U64 → U32) (key : U64) (last : U32)
   · intro a b
     dsimp only
     split_ifs <;> simp_all [distinctHandles,global_simps]; grind
+
+theorem graph_step (s : Slice U32) (n rank budget : Usize) (len : n.val = s.val.length) :
+    (do let enabled ← graph.scale.per_node n budget
+        let span ← graph.scale.bracket rank n rank budget
+        let node ← graph.ready_words s
+        ok (enabled,span,node)) ⦃ r => ∀ x y z i, r = (true,.Some (x,y,z),.Some i) →
+          ∃ h : i.val < s.val.length, s.val[i.val]'h = 0#u32 ∧
+            z.val < 3*n.val ∧ n.val ≤ 4096 ∧ n.val ≤ budget.val ⦄ := by
+  apply spec_bind (GraphScale.eligible n budget)
+  intro b hb
+  apply spec_bind (GraphScale.bracket rank n rank budget)
+  intro a ha
+  apply spec_bind (GraphScale.ready s)
+  intro c hc
+  rw [spec_ok]
+  rintro x y z i h
+  cases h
+  obtain ⟨hi,hbound,hz⟩ := hc i rfl
+  exact ⟨hi,hz,(ha.2 x y z rfl).2.2.2.1,by omega,((hb.mp rfl).2.1)⟩
+
+theorem prepared_release (v : U16) (base : U64) (slot : Usize) (hi ctrl : U32) :
+    hw_stamp.qmd_prepare_slot v base slot hi ctrl ⦃ r => ∀ p lo h c,
+      r = .Some (p,lo,h,c) → p.val = base.val + slot.val * 32 + 8 ∧
+        ∃ e : U64, e.val = p.val + 8 ∧ e ≠ 0#u64 ∧ e &&& 15#u64 = 0#u64 ⦄ := by
+  apply spec_mono (HwStampProof.prepare_slot v base slot hi ctrl)
+  intro r hr p lo h c eq
+  obtain ⟨_,_,hp,e,he,_,rel⟩ := hr p lo h c eq
+  have safe := HwStampProof.qmd_release_control v e hi ctrl lo h c rel
+  exact ⟨hp,e,he,safe.1,safe.2.1⟩
 
 end Completeness

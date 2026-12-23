@@ -2230,12 +2230,91 @@ def fecs.profiler_poll_step
   | core.option.Option.Some i => ok (fecs.Poll.Acquire get i)
 
 /-- [rupti_core::graph::MAX_GRAPH_NODES]
-    Source: 'core/src/graph.rs', lines 3:0-3:38
+    Source: 'core/src/graph.rs', lines 3:0-3:40
     Visibility: public -/
-@[global_simps, irreducible] def graph.MAX_GRAPH_NODES : Std.Usize := 32#usize
+@[global_simps, irreducible]
+def graph.MAX_GRAPH_NODES : Std.Usize := 4096#usize
+
+/-- [rupti_core::graph::scale::per_node]:
+    Source: 'core/src/graph.rs', lines 9:4-11:5
+    Visibility: public -/
+def graph.scale.per_node
+  (n : Std.Usize) (budget : Std.Usize) : RustM Bool := do
+  if n > 0#usize
+  then if n <= budget
+       then ok (n <= graph.MAX_GRAPH_NODES)
+       else ok false
+  else ok false
+
+/-- [rupti_core::graph::scale::bracket]:
+    Source: 'core/src/graph.rs', lines 13:4-25:5
+    Visibility: public -/
+def graph.scale.bracket
+  (rank : Std.Usize) (n : Std.Usize) (used : Std.Usize) (budget : Std.Usize) :
+  RustM (core.option.Option (Std.Usize × Std.Usize × Std.Usize))
+  := do
+  if rank >= n
+  then ok core.option.Option.None
+  else
+    if n > graph.MAX_GRAPH_NODES
+    then ok core.option.Option.None
+    else
+      if used >= budget
+      then ok core.option.Option.None
+      else
+        if used >= n
+        then ok core.option.Option.None
+        else
+          let start ← 3#usize * rank
+          let i ← start + 1#usize
+          let i1 ← start + 2#usize
+          ok (core.option.Option.Some (start, i, i1))
+
+/-- [rupti_core::graph::ready_words]: loop body 0:
+    Source: 'core/src/graph.rs', lines 34:4-36:5
+    Visibility: public -/
+@[rust_loop_body]
+def graph.ready_words_loop.body
+  (pending : Slice Std.U32) (i : Std.Usize) :
+  RustM (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i1 ← core.slice.Slice.len pending
+  if i < i1
+  then
+    let i2 ← Slice.index_usize pending i
+    if i2 != 0#u32
+    then let i3 ← i + 1#usize
+         ok (cont i3)
+    else ok (done i)
+  else ok (done i)
+
+/-- [rupti_core::graph::ready_words]: loop 0:
+    Source: 'core/src/graph.rs', lines 34:4-36:5
+    Visibility: public -/
+@[rust_loop]
+def graph.ready_words_loop
+  (pending : Slice Std.U32) (i : Std.Usize) : RustM Std.Usize := do
+  loop
+    (fun i1 => graph.ready_words_loop.body pending i1)
+    i
+
+/-- [rupti_core::graph::ready_words]:
+    Source: 'core/src/graph.rs', lines 29:0-42:1
+    Visibility: public -/
+def graph.ready_words
+  (pending : Slice Std.U32) : RustM (core.option.Option Std.Usize) := do
+  let i ← core.slice.Slice.len pending
+  if i > graph.MAX_GRAPH_NODES
+  then ok core.option.Option.None
+  else
+    let i1 ← graph.ready_words_loop pending 0#usize
+    let i2 ← core.slice.Slice.len pending
+    if i1 < i2
+    then ok (core.option.Option.Some i1)
+    else ok core.option.Option.None
 
 /-- [rupti_core::graph::bracket]:
-    Source: 'core/src/graph.rs', lines 4:0-11:1
+    Source: 'core/src/graph.rs', lines 46:0-53:1
     Visibility: public -/
 def graph.bracket
   (rank : Std.Usize) (n : Std.Usize) (used : Std.Usize) (budget : Std.Usize) :
@@ -2259,7 +2338,7 @@ def graph.bracket
           ok (core.option.Option.Some (a, i, i1))
 
 /-- [rupti_core::graph::bridge]:
-    Source: 'core/src/graph.rs', lines 12:0-21:1
+    Source: 'core/src/graph.rs', lines 54:0-63:1
     Visibility: public -/
 def graph.bridge
   (src : Std.Usize) (dst : Std.Usize) (n : Std.Usize) (left : Bool)
@@ -2272,7 +2351,7 @@ def graph.bridge
     if dst >= n
     then ok core.option.Option.None
     else
-      if n > 32#usize
+      if n > 4096#usize
       then ok core.option.Option.None
       else
         let i ← 3#usize * src
@@ -2288,7 +2367,7 @@ def graph.bridge
         ok (core.option.Option.Some (i2, i5))
 
 /-- [rupti_core::graph::ready]: loop body 0:
-    Source: 'core/src/graph.rs', lines 25:4-27:5
+    Source: 'core/src/graph.rs', lines 67:4-69:5
     Visibility: public -/
 @[rust_loop_body]
 def graph.ready_loop.body
@@ -2317,7 +2396,7 @@ def graph.ready_loop.body
   else ok (done i)
 
 /-- [rupti_core::graph::ready]: loop 0:
-    Source: 'core/src/graph.rs', lines 25:4-27:5
+    Source: 'core/src/graph.rs', lines 67:4-69:5
     Visibility: public -/
 @[rust_loop]
 def graph.ready_loop
@@ -2329,7 +2408,7 @@ def graph.ready_loop
     i
 
 /-- [rupti_core::graph::ready]:
-    Source: 'core/src/graph.rs', lines 23:0-33:1
+    Source: 'core/src/graph.rs', lines 65:0-75:1
     Visibility: public -/
 def graph.ready
   (incoming : Slice Std.U32) (done1 : Std.U32) :
@@ -2345,28 +2424,28 @@ def graph.ready
   else ok core.option.Option.None
 
 /-- [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}::default]:
-    Source: 'core/src/graph.rs', lines 34:15-34:22
+    Source: 'core/src/graph.rs', lines 76:15-76:22
     Visibility: public -/
 def graph.Slot.Insts.CoreDefaultDefault.default : RustM graph.Slot := do
   let i ← core.U64.Insts.CoreDefaultDefault.default
   ok { node := i, function := i, start := i, «end» := i }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::default::Default for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 34:15-34:22 -/
+    Source: 'core/src/graph.rs', lines 76:15-76:22 -/
 @[reducible]
 def graph.Slot.Insts.CoreDefaultDefault : core.default.Default graph.Slot := {
   default := graph.Slot.Insts.CoreDefaultDefault.default
 }
 
 /-- [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}::clone]:
-    Source: 'core/src/graph.rs', lines 34:24-34:29
+    Source: 'core/src/graph.rs', lines 76:24-76:29
     Visibility: public -/
 def graph.Slot.Insts.CoreCloneClone.clone
   (self : graph.Slot) : RustM graph.Slot := do
   ok self
 
 /-- Trait implementation: [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 34:24-34:29 -/
+    Source: 'core/src/graph.rs', lines 76:24-76:29 -/
 @[reducible]
 impl_def graph.Slot.Insts.CoreCloneClone : core.clone.Clone graph.Slot := {
   clone := graph.Slot.Insts.CoreCloneClone.clone
@@ -2375,21 +2454,21 @@ impl_def graph.Slot.Insts.CoreCloneClone : core.clone.Clone graph.Slot := {
 }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::marker::Copy for rupti_core::graph::Slot}]
-    Source: 'core/src/graph.rs', lines 34:31-34:35 -/
+    Source: 'core/src/graph.rs', lines 76:31-76:35 -/
 @[reducible]
 def graph.Slot.Insts.CoreMarkerCopy : core.marker.Copy graph.Slot := {
   cloneCloneInst := graph.Slot.Insts.CoreCloneClone
 }
 
 /-- [rupti_core::graph::take]:
-    Source: 'core/src/graph.rs', lines 36:0-41:1
+    Source: 'core/src/graph.rs', lines 78:0-83:1
     Visibility: public -/
 def graph.take
   (s : graph.Slot) : RustM ((Std.U64 × Std.U64) × graph.Slot) := do
   ok ((s.start, s.end), { s with start := 0#u64, «end» := 0#u64 })
 
 /-- [rupti_core::graph::owned]:
-    Source: 'core/src/graph.rs', lines 42:0-44:1
+    Source: 'core/src/graph.rs', lines 84:0-86:1
     Visibility: public -/
 def graph.owned
   (pid : Std.U64) (owner : Std.U64) (exec : Std.U64) (expected : Std.U64) :
@@ -2405,7 +2484,7 @@ def graph.owned
   else ok false
 
 /-- [rupti_core::graph::register]:
-    Source: 'core/src/graph.rs', lines 46:0-58:1
+    Source: 'core/src/graph.rs', lines 88:0-100:1
     Visibility: public -/
 def graph.register
   (s : graph.Slot) (node : Std.U64) (function : Std.U64) (start : Std.U64)
@@ -2429,7 +2508,7 @@ def graph.register
           else ok (true, { node, function, start, «end» })
 
 /-- [rupti_core::graph::per_node]:
-    Source: 'core/src/graph.rs', lines 60:0-62:1
+    Source: 'core/src/graph.rs', lines 102:0-104:1
     Visibility: public -/
 def graph.per_node (n : Std.Usize) : RustM Bool := do
   if n > 0#usize
@@ -2437,7 +2516,7 @@ def graph.per_node (n : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::instantiate]:
-    Source: 'core/src/graph.rs', lines 68:4-74:5
+    Source: 'core/src/graph.rs', lines 110:4-116:5
     Visibility: public -/
 def graph.Replay.instantiate
   (self : graph.Replay) (exec : Std.U64) : RustM (Bool × graph.Replay) := do
@@ -2455,7 +2534,7 @@ def graph.Replay.instantiate
         else ok (true, { self with exec })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::reclaim]:
-    Source: 'core/src/graph.rs', lines 75:4-77:5
+    Source: 'core/src/graph.rs', lines 117:4-119:5
     Visibility: public -/
 def graph.Replay.reclaim
   (self : graph.Replay) (pid : Std.U64) : RustM Bool := do
@@ -2469,7 +2548,7 @@ def graph.Replay.reclaim
   else ok false
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::claim]:
-    Source: 'core/src/graph.rs', lines 78:4-84:5
+    Source: 'core/src/graph.rs', lines 120:4-126:5
     Visibility: public -/
 def graph.Replay.claim
   (self : graph.Replay) (pid : Std.U64) : RustM (Bool × graph.Replay) := do
@@ -2487,7 +2566,7 @@ def graph.Replay.claim
         else ok (true, { self with owner := pid })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::discard]:
-    Source: 'core/src/graph.rs', lines 85:4-90:5
+    Source: 'core/src/graph.rs', lines 127:4-132:5
     Visibility: public -/
 def graph.Replay.discard (self : graph.Replay) : RustM graph.Replay := do
   if self.pending != 0#u64
@@ -2497,7 +2576,7 @@ def graph.Replay.discard (self : graph.Replay) : RustM graph.Replay := do
   else ok self
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::launch]:
-    Source: 'core/src/graph.rs', lines 91:4-96:5
+    Source: 'core/src/graph.rs', lines 133:4-138:5
     Visibility: public -/
 def graph.Replay.launch
   (self : graph.Replay) (armed : Bool) : RustM graph.Replay := do
@@ -2506,7 +2585,7 @@ def graph.Replay.launch
   else graph.Replay.discard { self with pending := 1#u64 }
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::complete]:
-    Source: 'core/src/graph.rs', lines 97:4-107:5
+    Source: 'core/src/graph.rs', lines 139:4-149:5
     Visibility: public -/
 def graph.Replay.complete
   (self : graph.Replay) (status : Std.I32) :
@@ -2524,7 +2603,7 @@ def graph.Replay.complete
       else ok (1#i32, { self with pending := 0#u64 })
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::destroy]:
-    Source: 'core/src/graph.rs', lines 108:4-113:5
+    Source: 'core/src/graph.rs', lines 150:4-155:5
     Visibility: public -/
 def graph.Replay.destroy
   (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
@@ -2534,7 +2613,7 @@ def graph.Replay.destroy
   else ok self
 
 /-- [rupti_core::graph::{rupti_core::graph::Replay}::release]:
-    Source: 'core/src/graph.rs', lines 114:4-118:5
+    Source: 'core/src/graph.rs', lines 156:4-160:5
     Visibility: public -/
 def graph.Replay.release
   (self : graph.Replay) (success : Bool) : RustM graph.Replay := do
@@ -2549,7 +2628,7 @@ def graph.Replay.release
   else ok self
 
 /-- [rupti_core::graph::find]: loop body 0:
-    Source: 'core/src/graph.rs', lines 125:4-132:1
+    Source: 'core/src/graph.rs', lines 167:4-174:1
     Visibility: public -/
 @[rust_loop_body]
 def graph.find_loop.body
@@ -2570,7 +2649,7 @@ def graph.find_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti_core::graph::find]: loop 0:
-    Source: 'core/src/graph.rs', lines 125:4-132:1
+    Source: 'core/src/graph.rs', lines 167:4-174:1
     Visibility: public -/
 @[rust_loop]
 def graph.find_loop
@@ -2583,7 +2662,7 @@ def graph.find_loop
     i
 
 /-- [rupti_core::graph::find]:
-    Source: 'core/src/graph.rs', lines 123:0-132:1
+    Source: 'core/src/graph.rs', lines 165:0-174:1
     Visibility: public -/
 @[reducible]
 def graph.find
@@ -2593,7 +2672,7 @@ def graph.find
   graph.find_loop nodes n key 0#usize
 
 /-- [rupti_core::graph::connect]:
-    Source: 'core/src/graph.rs', lines 133:0-145:1
+    Source: 'core/src/graph.rs', lines 175:0-187:1
     Visibility: public -/
 def graph.connect
   (nodes : Array Std.U64 32#usize) (n : Std.Usize)
@@ -2624,7 +2703,7 @@ def graph.connect
             ok (true, incoming1)
 
 /-- [rupti_core::graph::rank]: loop body 0:
-    Source: 'core/src/graph.rs', lines 149:4-156:1
+    Source: 'core/src/graph.rs', lines 191:4-198:1
     Visibility: public -/
 @[rust_loop_body]
 def graph.rank_loop.body
@@ -2643,7 +2722,7 @@ def graph.rank_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti_core::graph::rank]: loop 0:
-    Source: 'core/src/graph.rs', lines 149:4-156:1
+    Source: 'core/src/graph.rs', lines 191:4-198:1
     Visibility: public -/
 @[rust_loop]
 def graph.rank_loop
@@ -2655,7 +2734,7 @@ def graph.rank_loop
     i
 
 /-- [rupti_core::graph::rank]:
-    Source: 'core/src/graph.rs', lines 147:0-156:1
+    Source: 'core/src/graph.rs', lines 189:0-198:1
     Visibility: public -/
 @[reducible]
 def graph.rank
@@ -2665,7 +2744,7 @@ def graph.rank
   graph.rank_loop plan key 0#usize
 
 /-- [rupti_core::graph::route]:
-    Source: 'core/src/graph.rs', lines 161:0-176:1
+    Source: 'core/src/graph.rs', lines 203:0-218:1
     Visibility: public -/
 def graph.route
   (exec : Std.U64) (owner : Std.U64) (pid : Std.U64) (instrumented : Std.U64)
@@ -2687,7 +2766,7 @@ def graph.route
   else ok 0#u32
 
 /-- [rupti_core::graph::{rupti_core::graph::Slot}::record]:
-    Source: 'core/src/graph.rs', lines 179:4-197:5
+    Source: 'core/src/graph.rs', lines 221:4-239:5
     Visibility: public -/
 def graph.Slot.record
   (self : graph.Slot) (time : Std.U64) (duration : Std.U64) (stream : Std.U64)
@@ -2707,7 +2786,7 @@ def graph.Slot.record
     }
 
 /-- [rupti_core::graph::advance]:
-    Source: 'core/src/graph.rs', lines 199:0-205:1
+    Source: 'core/src/graph.rs', lines 241:0-247:1
     Visibility: public -/
 def graph.advance
   (incoming : Slice Std.U32) (done1 : Std.U32) :
@@ -2728,7 +2807,7 @@ def graph.advance
       (Std.Usize × Std.U32) residual
 
 /-- [rupti_core::graph::plan]:
-    Source: 'core/src/graph.rs', lines 206:0-217:1
+    Source: 'core/src/graph.rs', lines 248:0-259:1
     Visibility: public -/
 def graph.plan
   (kind : Std.I32) (rank : Std.Usize) (n : Std.Usize) (used : Std.Usize)
@@ -2740,7 +2819,7 @@ def graph.plan
   else graph.bracket rank n used budget
 
 /-- [rupti_core::graph::splice_step]:
-    Source: 'core/src/graph.rs', lines 220:0-237:1
+    Source: 'core/src/graph.rs', lines 262:0-279:1
     Visibility: public -/
 def graph.splice_step
   (incoming : Slice Std.U32) (kinds : Array Std.I32 32#usize) (done1 : Std.U32)
@@ -2781,7 +2860,7 @@ def graph.splice_step
       Std.Usize × Std.Usize))) residual
 
 /-- [rupti_core::graph::splice_edge]:
-    Source: 'core/src/graph.rs', lines 238:0-252:1
+    Source: 'core/src/graph.rs', lines 280:0-294:1
     Visibility: public -/
 def graph.splice_edge
   (plan : Array Std.U64 96#usize) (slots : Array graph.Slot 32#usize)
@@ -2824,7 +2903,7 @@ def graph.splice_edge
       (Std.Usize × Std.Usize × Bool) residual
 
 /-- [rupti_core::graph::boundary]:
-    Source: 'core/src/graph.rs', lines 256:0-262:1
+    Source: 'core/src/graph.rs', lines 298:0-304:1
     Visibility: public -/
 def graph.boundary
   (inputs : Std.Usize) (outputs : Std.Usize) («end» : Std.U64) :
@@ -2837,7 +2916,7 @@ def graph.boundary
   else ok 0#u64
 
 /-- [rupti_core::graph::owned_start]:
-    Source: 'core/src/graph.rs', lines 265:0-271:1
+    Source: 'core/src/graph.rs', lines 307:0-313:1
     Visibility: public -/
 def graph.owned_start
   (start : Std.U64) (producer : Std.U64) : RustM Std.U64 := do
@@ -2846,7 +2925,7 @@ def graph.owned_start
   else ok start
 
 /-- [rupti_core::graph::terminal]:
-    Source: 'core/src/graph.rs', lines 274:0-280:1
+    Source: 'core/src/graph.rs', lines 316:0-322:1
     Visibility: public -/
 def graph.terminal
   (sinks : Std.Usize) (last_end : Std.U64) : RustM Std.U64 := do
@@ -2855,7 +2934,7 @@ def graph.terminal
   else ok 0#u64
 
 /-- [rupti_core::graph::capacity]:
-    Source: 'core/src/graph.rs', lines 282:0-288:1
+    Source: 'core/src/graph.rs', lines 324:0-330:1
     Visibility: public -/
 def graph.capacity (requested : Std.Usize) : RustM Std.Usize := do
   if requested = 0#usize
@@ -2865,7 +2944,7 @@ def graph.capacity (requested : Std.Usize) : RustM Std.Usize := do
        else ok requested
 
 /-- [rupti_core::graph::shadow]:
-    Source: 'core/src/graph.rs', lines 292:0-310:1
+    Source: 'core/src/graph.rs', lines 334:0-352:1
     Visibility: public -/
 def graph.shadow
   (inputs : Std.Usize) (outputs : Std.Usize) (parent : Std.U64)
@@ -2917,7 +2996,7 @@ def graph.shadow
             else ok core.option.Option.None
 
 /-- [rupti_core::graph::{impl core::default::Default for rupti_core::graph::StampRing}::default]:
-    Source: 'core/src/graph.rs', lines 312:15-312:22
+    Source: 'core/src/graph.rs', lines 354:15-354:22
     Visibility: public -/
 def graph.StampRing.Insts.CoreDefaultDefault.default
   : RustM graph.StampRing := do
@@ -2925,7 +3004,7 @@ def graph.StampRing.Insts.CoreDefaultDefault.default
   ok { head := i, pending := i, submitted := i, drained := i, lost := i }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::default::Default for rupti_core::graph::StampRing}]
-    Source: 'core/src/graph.rs', lines 312:15-312:22 -/
+    Source: 'core/src/graph.rs', lines 354:15-354:22 -/
 @[reducible]
 def graph.StampRing.Insts.CoreDefaultDefault : core.default.Default
   graph.StampRing := {
@@ -2933,14 +3012,14 @@ def graph.StampRing.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::StampRing}::clone]:
-    Source: 'core/src/graph.rs', lines 312:23-312:28
+    Source: 'core/src/graph.rs', lines 354:23-354:28
     Visibility: public -/
 def graph.StampRing.Insts.CoreCloneClone.clone
   (self : graph.StampRing) : RustM graph.StampRing := do
   ok self
 
 /-- Trait implementation: [rupti_core::graph::{impl core::clone::Clone for rupti_core::graph::StampRing}]
-    Source: 'core/src/graph.rs', lines 312:23-312:28 -/
+    Source: 'core/src/graph.rs', lines 354:23-354:28 -/
 @[reducible]
 impl_def graph.StampRing.Insts.CoreCloneClone : core.clone.Clone
   graph.StampRing := {
@@ -2950,7 +3029,7 @@ impl_def graph.StampRing.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [rupti_core::graph::{impl core::marker::Copy for rupti_core::graph::StampRing}]
-    Source: 'core/src/graph.rs', lines 312:29-312:33 -/
+    Source: 'core/src/graph.rs', lines 354:29-354:33 -/
 @[reducible]
 def graph.StampRing.Insts.CoreMarkerCopy : core.marker.Copy graph.StampRing
   := {
@@ -2958,7 +3037,7 @@ def graph.StampRing.Insts.CoreMarkerCopy : core.marker.Copy graph.StampRing
 }
 
 /-- [rupti_core::graph::transition]:
-    Source: 'core/src/graph.rs', lines 316:0-336:1
+    Source: 'core/src/graph.rs', lines 358:0-378:1
     Visibility: public -/
 def graph.transition
   (q : graph.StampRing) (submit : Bool) : RustM graph.StampRing := do
@@ -2992,7 +3071,7 @@ def graph.transition
       else ok { q with head := 0#u64, pending := i, drained := i1 }
 
 /-- [rupti_core::graph::host_stamp]:
-    Source: 'core/src/graph.rs', lines 338:0-344:1
+    Source: 'core/src/graph.rs', lines 380:0-386:1
     Visibility: public -/
 def graph.host_stamp (raw : Std.U64) (offset : Std.I64) : RustM Std.U64 := do
   if offset < 0#i64
@@ -3004,7 +3083,7 @@ def graph.host_stamp (raw : Std.U64) (offset : Std.I64) : RustM Std.U64 := do
     core.num.U64.saturating_add raw i
 
 /-- [rupti_core::graph::decode_slot]:
-    Source: 'core/src/graph.rs', lines 346:0-353:1
+    Source: 'core/src/graph.rs', lines 388:0-395:1
     Visibility: public -/
 def graph.decode_slot
   (raw : Array Std.U64 64#usize) (start : Std.Usize) («end» : Std.Usize)
@@ -3238,7 +3317,7 @@ def hw_stamp.normalize_runtime_cbid (cbid : Std.U32) : RustM Std.U32 := do
        else ok cbid
 
 /-- [rupti_core::hw_stamp::pushbuf_engine]:
-    Source: 'core/src/hw_stamp.rs', lines 114:0-128:1
+    Source: 'core/src/hw_stamp.rs', lines 114:0-132:1
     Visibility: public -/
 def hw_stamp.pushbuf_engine
   (kind : Std.U32) (hint : Std.U32) : RustM Std.U32 := do
@@ -3249,7 +3328,9 @@ def hw_stamp.pushbuf_engine
     then ok 0#u32
     else
       if kind = 2#u32
-      then ok 6#u32
+      then if hint = 0#u32
+           then ok 0#u32
+           else ok 6#u32
       else
         if kind = 1#u32
         then
@@ -3275,7 +3356,7 @@ def hw_stamp.pushbuf_engine
           else ok 0#u32
 
 /-- [rupti_core::hw_stamp::map_driver_domain]:
-    Source: 'core/src/hw_stamp.rs', lines 131:0-143:1
+    Source: 'core/src/hw_stamp.rs', lines 135:0-147:1
     Visibility: public -/
 def hw_stamp.map_driver_domain (internal : Std.U32) : RustM Std.U32 := do
   if internal = 6#u32
@@ -3291,7 +3372,7 @@ def hw_stamp.map_driver_domain (internal : Std.U32) : RustM Std.U32 := do
            else ok 0#u32
 
 /-- [rupti_core::hw_stamp::sync_action]:
-    Source: 'core/src/hw_stamp.rs', lines 147:0-179:1
+    Source: 'core/src/hw_stamp.rs', lines 151:0-183:1
     Visibility: public -/
 def hw_stamp.sync_action
   (domain : Std.U32) (cbid : Std.U32) : RustM Std.U32 := do
@@ -3367,7 +3448,7 @@ def hw_stamp.sync_action
     else ok 0#u32
 
 /-- [rupti_core::hw_stamp::graph_stamp_offset]:
-    Source: 'core/src/hw_stamp.rs', lines 182:0-187:1
+    Source: 'core/src/hw_stamp.rs', lines 186:0-191:1
     Visibility: public -/
 def hw_stamp.graph_stamp_offset
   (bank : Std.Usize) (slot : Std.Usize) (row_slots : Std.Usize) :
@@ -3379,7 +3460,7 @@ def hw_stamp.graph_stamp_offset
     if row_slots = 0#usize
     then ok core.option.Option.None
     else
-      if row_slots > 4097#usize
+      if row_slots > 8193#usize
       then ok core.option.Option.None
       else
         if slot >= row_slots
@@ -3390,7 +3471,7 @@ def hw_stamp.graph_stamp_offset
           ok (core.option.Option.Some i1)
 
 /-- [rupti_core::hw_stamp::qmd_trampoline_arch]:
-    Source: 'core/src/hw_stamp.rs', lines 191:0-205:1
+    Source: 'core/src/hw_stamp.rs', lines 195:0-209:1
     Visibility: public -/
 def hw_stamp.qmd_trampoline_arch
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -3414,8 +3495,196 @@ def hw_stamp.qmd_trampoline_arch
              then ok 5#u32
              else ok 0#u32
 
+/-- [rupti_core::hw_stamp::qmd::qmd_trampoline_arch]:
+    Source: 'core/src/hw_stamp.rs', lines 213:4-219:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_trampoline_arch
+  (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
+  if major = 7#u32
+  then
+    if minor = 0#u32
+    then ok 6#u32
+    else
+      if minor = 2#u32
+      then ok 6#u32
+      else
+        if minor = 5#u32
+        then ok 6#u32
+        else hw_stamp.qmd_trampoline_arch major minor
+  else hw_stamp.qmd_trampoline_arch major minor
+
+/-- [rupti_core::hw_stamp::qmd_cb0_ts_offset]:
+    Source: 'core/src/hw_stamp.rs', lines 296:0-306:1
+    Visibility: public -/
+def hw_stamp.qmd_cb0_ts_offset
+  (qmd_ver : Std.U16) : RustM (core.option.Option Std.U64) := do
+  if qmd_ver = 5#u16
+  then ok (core.option.Option.Some 368#u64)
+  else
+    if qmd_ver = 260#u16
+    then ok (core.option.Option.Some 368#u64)
+    else
+      if qmd_ver = 4#u16
+      then ok (core.option.Option.Some 288#u64)
+      else
+        if qmd_ver = 3#u16
+        then ok (core.option.Option.Some 6272#u64)
+        else ok core.option.Option.None
+
+/-- [rupti_core::hw_stamp::qmd::qmd_cb0_ts_offset]:
+    Source: 'core/src/hw_stamp.rs', lines 221:4-227:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_cb0_ts_offset
+  (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
+  if ver = 2#u16
+  then ok (core.option.Option.Some 6272#u64)
+  else
+    if ver = 514#u16
+    then ok (core.option.Option.Some 6272#u64)
+    else
+      if ver = 770#u16
+      then ok (core.option.Option.Some 6272#u64)
+      else hw_stamp.qmd_cb0_ts_offset ver
+
+/-- [rupti_core::hw_stamp::qmd::qmd_cb0_pc_offset]:
+    Source: 'core/src/hw_stamp.rs', lines 231:4-241:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_cb0_pc_offset
+  (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
+  if ver = 5#u16
+  then ok (core.option.Option.Some 664#u64)
+  else
+    if ver = 260#u16
+    then ok (core.option.Option.Some 664#u64)
+    else
+      if ver = 4#u16
+      then ok (core.option.Option.Some 280#u64)
+      else
+        if ver = 3#u16
+        then ok (core.option.Option.Some 6240#u64)
+        else
+          if ver = 2#u16
+          then ok (core.option.Option.Some 6240#u64)
+          else
+            if ver = 514#u16
+            then ok (core.option.Option.Some 6240#u64)
+            else
+              if ver = 770#u16
+              then ok (core.option.Option.Some 6240#u64)
+              else ok core.option.Option.None
+
+/-- [rupti_core::hw_stamp::qmd::qmd_decode_prog]:
+    Source: 'core/src/hw_stamp.rs', lines 244:4-269:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_decode_prog
+  (ver : Std.U16) (lo : Std.U32) (hi : Std.U32) :
+  RustM (core.option.Option Std.U64)
+  := do
+  if ver = 5#u16
+  then
+    let i ← lift (hi &&& 2097151#u32)
+    let i1 ← lift (UScalar.cast .U64 i)
+    let i2 ← i1 <<< 36#i32
+    let i3 ← lift (UScalar.cast .U64 lo)
+    let i4 ← i3 <<< 4#i32
+    let va ← lift (i2 ||| i4)
+    if va = 0#u64
+    then ok core.option.Option.None
+    else ok (core.option.Option.Some va)
+  else
+    if ver = 260#u16
+    then
+      let i ← lift (hi &&& 33554431#u32)
+      let i1 ← lift (UScalar.cast .U64 i)
+      let i2 ← i1 <<< 32#i32
+      let i3 ← lift (UScalar.cast .U64 lo)
+      let va ← lift (i2 ||| i3)
+      if va = 0#u64
+      then ok core.option.Option.None
+      else
+        let i4 ← lift (va &&& 15#u64)
+        if i4 != 0#u64
+        then ok core.option.Option.None
+        else ok (core.option.Option.Some va)
+    else
+      if ver = 4#u16
+      then
+        let i ← lift (hi &&& 33554431#u32)
+        let i1 ← lift (UScalar.cast .U64 i)
+        let i2 ← i1 <<< 32#i32
+        let i3 ← lift (UScalar.cast .U64 lo)
+        let va ← lift (i2 ||| i3)
+        if va = 0#u64
+        then ok core.option.Option.None
+        else
+          let i4 ← lift (va &&& 15#u64)
+          if i4 != 0#u64
+          then ok core.option.Option.None
+          else ok (core.option.Option.Some va)
+      else
+        if ver = 3#u16
+        then
+          let i ← lift (hi &&& 131071#u32)
+          let i1 ← lift (UScalar.cast .U64 i)
+          let i2 ← i1 <<< 32#i32
+          let i3 ← lift (UScalar.cast .U64 lo)
+          let va ← lift (i2 ||| i3)
+          if va = 0#u64
+          then ok core.option.Option.None
+          else
+            let i4 ← lift (va &&& 15#u64)
+            if i4 != 0#u64
+            then ok core.option.Option.None
+            else ok (core.option.Option.Some va)
+        else
+          if ver = 2#u16
+          then
+            let i ← lift (hi &&& 131071#u32)
+            let i1 ← lift (UScalar.cast .U64 i)
+            let i2 ← i1 <<< 32#i32
+            let i3 ← lift (UScalar.cast .U64 lo)
+            let va ← lift (i2 ||| i3)
+            if va = 0#u64
+            then ok core.option.Option.None
+            else
+              let i4 ← lift (va &&& 15#u64)
+              if i4 != 0#u64
+              then ok core.option.Option.None
+              else ok (core.option.Option.Some va)
+          else
+            if ver = 514#u16
+            then
+              let i ← lift (hi &&& 131071#u32)
+              let i1 ← lift (UScalar.cast .U64 i)
+              let i2 ← i1 <<< 32#i32
+              let i3 ← lift (UScalar.cast .U64 lo)
+              let va ← lift (i2 ||| i3)
+              if va = 0#u64
+              then ok core.option.Option.None
+              else
+                let i4 ← lift (va &&& 15#u64)
+                if i4 != 0#u64
+                then ok core.option.Option.None
+                else ok (core.option.Option.Some va)
+            else
+              if ver = 770#u16
+              then
+                let i ← lift (hi &&& 131071#u32)
+                let i1 ← lift (UScalar.cast .U64 i)
+                let i2 ← i1 <<< 32#i32
+                let i3 ← lift (UScalar.cast .U64 lo)
+                let va ← lift (i2 ||| i3)
+                if va = 0#u64
+                then ok core.option.Option.None
+                else
+                  let i4 ← lift (va &&& 15#u64)
+                  if i4 != 0#u64
+                  then ok core.option.Option.None
+                  else ok (core.option.Option.Some va)
+              else ok core.option.Option.None
+
 /-- [rupti_core::hw_stamp::qmd_cb0_va]:
-    Source: 'core/src/hw_stamp.rs', lines 208:0-228:1
+    Source: 'core/src/hw_stamp.rs', lines 273:0-293:1
     Visibility: public -/
 def hw_stamp.qmd_cb0_va
   (qmd_ver : Std.U16) (w_lo : Std.U32) (w_hi : Std.U32) :
@@ -3467,28 +3736,43 @@ def hw_stamp.qmd_cb0_va
           if va = 0#u64
           then ok core.option.Option.None
           else ok (core.option.Option.Some va)
-        else ok core.option.Option.None
-
-/-- [rupti_core::hw_stamp::qmd_cb0_ts_offset]:
-    Source: 'core/src/hw_stamp.rs', lines 231:0-241:1
-    Visibility: public -/
-def hw_stamp.qmd_cb0_ts_offset
-  (qmd_ver : Std.U16) : RustM (core.option.Option Std.U64) := do
-  if qmd_ver = 5#u16
-  then ok (core.option.Option.Some 368#u64)
-  else
-    if qmd_ver = 260#u16
-    then ok (core.option.Option.Some 368#u64)
-    else
-      if qmd_ver = 4#u16
-      then ok (core.option.Option.Some 288#u64)
-      else
-        if qmd_ver = 3#u16
-        then ok (core.option.Option.Some 6272#u64)
-        else ok core.option.Option.None
+        else
+          if qmd_ver = 2#u16
+          then
+            let i ← lift (w_hi &&& 131071#u32)
+            let hi ← lift (UScalar.cast .U64 i)
+            let i1 ← hi <<< 32#i32
+            let i2 ← lift (UScalar.cast .U64 w_lo)
+            let va ← lift (i1 ||| i2)
+            if va = 0#u64
+            then ok core.option.Option.None
+            else ok (core.option.Option.Some va)
+          else
+            if qmd_ver = 514#u16
+            then
+              let i ← lift (w_hi &&& 131071#u32)
+              let hi ← lift (UScalar.cast .U64 i)
+              let i1 ← hi <<< 32#i32
+              let i2 ← lift (UScalar.cast .U64 w_lo)
+              let va ← lift (i1 ||| i2)
+              if va = 0#u64
+              then ok core.option.Option.None
+              else ok (core.option.Option.Some va)
+            else
+              if qmd_ver = 770#u16
+              then
+                let i ← lift (w_hi &&& 131071#u32)
+                let hi ← lift (UScalar.cast .U64 i)
+                let i1 ← hi <<< 32#i32
+                let i2 ← lift (UScalar.cast .U64 w_lo)
+                let va ← lift (i1 ||| i2)
+                if va = 0#u64
+                then ok core.option.Option.None
+                else ok (core.option.Option.Some va)
+              else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd_patch_prog]:
-    Source: 'core/src/hw_stamp.rs', lines 245:0-267:1
+    Source: 'core/src/hw_stamp.rs', lines 310:0-329:1
     Visibility: public -/
 def hw_stamp.qmd_patch_prog
   (qmd_ver : Std.U16) (tramp_va : Std.U64) (orig_hi : Std.U32) :
@@ -3497,12 +3781,12 @@ def hw_stamp.qmd_patch_prog
   if tramp_va = 0#u64
   then ok core.option.Option.None
   else
-    if qmd_ver = 5#u16
-    then
-      let i ← lift (tramp_va &&& 15#u64)
-      if i != 0#u64
-      then ok core.option.Option.None
-      else
+    let i ← lift (tramp_va &&& 15#u64)
+    if i != 0#u64
+    then ok core.option.Option.None
+    else
+      if qmd_ver = 5#u16
+      then
         let i1 ← tramp_va >>> 4#i32
         let lo ← lift (UScalar.cast .U32 i1)
         let i2 ← lift (orig_hi &&& 4292870144#u32)
@@ -3511,40 +3795,70 @@ def hw_stamp.qmd_patch_prog
         let i5 ← lift (i4 &&& 2097151#u32)
         let hi ← lift (i2 ||| i5)
         ok (core.option.Option.Some (lo, hi))
-    else
-      if qmd_ver = 260#u16
-      then
-        let lo ← lift (UScalar.cast .U32 tramp_va)
-        let i ← lift (orig_hi &&& 4261412864#u32)
-        let i1 ← tramp_va >>> 32#i32
-        let i2 ← lift (UScalar.cast .U32 i1)
-        let i3 ← lift (i2 &&& 33554431#u32)
-        let hi ← lift (i ||| i3)
-        ok (core.option.Option.Some (lo, hi))
       else
-        if qmd_ver = 4#u16
+        if qmd_ver = 260#u16
         then
           let lo ← lift (UScalar.cast .U32 tramp_va)
-          let i ← lift (orig_hi &&& 4261412864#u32)
-          let i1 ← tramp_va >>> 32#i32
-          let i2 ← lift (UScalar.cast .U32 i1)
-          let i3 ← lift (i2 &&& 33554431#u32)
-          let hi ← lift (i ||| i3)
+          let i1 ← lift (orig_hi &&& 4261412864#u32)
+          let i2 ← tramp_va >>> 32#i32
+          let i3 ← lift (UScalar.cast .U32 i2)
+          let i4 ← lift (i3 &&& 33554431#u32)
+          let hi ← lift (i1 ||| i4)
           ok (core.option.Option.Some (lo, hi))
         else
-          if qmd_ver = 3#u16
+          if qmd_ver = 4#u16
           then
             let lo ← lift (UScalar.cast .U32 tramp_va)
-            let i ← lift (orig_hi &&& 4294836224#u32)
-            let i1 ← tramp_va >>> 32#i32
-            let i2 ← lift (UScalar.cast .U32 i1)
-            let i3 ← lift (i2 &&& 131071#u32)
-            let hi ← lift (i ||| i3)
+            let i1 ← lift (orig_hi &&& 4261412864#u32)
+            let i2 ← tramp_va >>> 32#i32
+            let i3 ← lift (UScalar.cast .U32 i2)
+            let i4 ← lift (i3 &&& 33554431#u32)
+            let hi ← lift (i1 ||| i4)
             ok (core.option.Option.Some (lo, hi))
-          else ok core.option.Option.None
+          else
+            if qmd_ver = 3#u16
+            then
+              let lo ← lift (UScalar.cast .U32 tramp_va)
+              let i1 ← lift (orig_hi &&& 4294836224#u32)
+              let i2 ← tramp_va >>> 32#i32
+              let i3 ← lift (UScalar.cast .U32 i2)
+              let i4 ← lift (i3 &&& 131071#u32)
+              let hi ← lift (i1 ||| i4)
+              ok (core.option.Option.Some (lo, hi))
+            else
+              if qmd_ver = 2#u16
+              then
+                let lo ← lift (UScalar.cast .U32 tramp_va)
+                let i1 ← lift (orig_hi &&& 4294836224#u32)
+                let i2 ← tramp_va >>> 32#i32
+                let i3 ← lift (UScalar.cast .U32 i2)
+                let i4 ← lift (i3 &&& 131071#u32)
+                let hi ← lift (i1 ||| i4)
+                ok (core.option.Option.Some (lo, hi))
+              else
+                if qmd_ver = 514#u16
+                then
+                  let lo ← lift (UScalar.cast .U32 tramp_va)
+                  let i1 ← lift (orig_hi &&& 4294836224#u32)
+                  let i2 ← tramp_va >>> 32#i32
+                  let i3 ← lift (UScalar.cast .U32 i2)
+                  let i4 ← lift (i3 &&& 131071#u32)
+                  let hi ← lift (i1 ||| i4)
+                  ok (core.option.Option.Some (lo, hi))
+                else
+                  if qmd_ver = 770#u16
+                  then
+                    let lo ← lift (UScalar.cast .U32 tramp_va)
+                    let i1 ← lift (orig_hi &&& 4294836224#u32)
+                    let i2 ← tramp_va >>> 32#i32
+                    let i3 ← lift (UScalar.cast .U32 i2)
+                    let i4 ← lift (i3 &&& 131071#u32)
+                    let hi ← lift (i1 ||| i4)
+                    ok (core.option.Option.Some (lo, hi))
+                  else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd_patch_rel]:
-    Source: 'core/src/hw_stamp.rs', lines 271:0-292:1
+    Source: 'core/src/hw_stamp.rs', lines 333:0-358:1
     Visibility: public -/
 def hw_stamp.qmd_patch_rel
   (qmd_ver : Std.U16) (end_va : Std.U64) (orig_hi : Std.U32)
@@ -3604,10 +3918,142 @@ def hw_stamp.qmd_patch_rel
               let i5 ← lift (i1 ||| i4)
               let hi ← lift (i5 ||| 8388608#u32)
               ok (core.option.Option.Some (lo, hi, orig_ctrl))
-            else ok core.option.Option.None
+            else
+              if qmd_ver = 2#u16
+              then
+                let i1 ← lift (orig_hi &&& 2080374528#u32)
+                let i2 ← end_va >>> 32#i32
+                let i3 ← lift (UScalar.cast .U32 i2)
+                let i4 ← lift (i3 &&& 255#u32)
+                let hi ← lift (i1 ||| i4)
+                let i5 ← lift (UScalar.cast .U32 end_va)
+                let i6 ← lift (orig_ctrl ||| 2048#u32)
+                ok (core.option.Option.Some (i5, hi, i6))
+              else
+                if qmd_ver = 514#u16
+                then
+                  let i1 ← lift (orig_hi &&& 2080374528#u32)
+                  let i2 ← end_va >>> 32#i32
+                  let i3 ← lift (UScalar.cast .U32 i2)
+                  let i4 ← lift (i3 &&& 255#u32)
+                  let hi ← lift (i1 ||| i4)
+                  let i5 ← lift (UScalar.cast .U32 end_va)
+                  let i6 ← lift (orig_ctrl ||| 2048#u32)
+                  ok (core.option.Option.Some (i5, hi, i6))
+                else
+                  if qmd_ver = 770#u16
+                  then
+                    let i1 ← lift (orig_hi &&& 2080374528#u32)
+                    let i2 ← end_va >>> 32#i32
+                    let i3 ← lift (UScalar.cast .U32 i2)
+                    let i4 ← lift (i3 &&& 255#u32)
+                    let hi ← lift (i1 ||| i4)
+                    let i5 ← lift (UScalar.cast .U32 end_va)
+                    let i6 ← lift (orig_ctrl ||| 2048#u32)
+                    ok (core.option.Option.Some (i5, hi, i6))
+                  else ok core.option.Option.None
+
+/-- [rupti_core::hw_stamp::qmd_prepare_slot]:
+    Source: 'core/src/hw_stamp.rs', lines 361:0-378:1
+    Visibility: public -/
+def hw_stamp.qmd_prepare_slot
+  (ver : Std.U16) (base : Std.U64) (slot : Std.Usize) (hi : Std.U32)
+  (ctrl : Std.U32) :
+  RustM (core.option.Option (Std.U64 × Std.U32 × Std.U32 × Std.U32))
+  := do
+  if base = 0#u64
+  then ok core.option.Option.None
+  else
+    if base > 144115188073758720#u64
+    then ok core.option.Option.None
+    else
+      if slot >= hw_stamp.HW_RING_CAP
+      then ok core.option.Option.None
+      else
+        let i ← lift (UScalar.cast .U64 slot)
+        let i1 ← i * hw_stamp.HW_SLOT_BYTES
+        let begin ← base + i1
+        let «end» ← begin + hw_stamp.HW_END_OFFSET
+        if ver = 2#u16
+        then
+          if «end» >= 1099511627776#u64
+          then ok core.option.Option.None
+          else
+            let o ← hw_stamp.qmd_patch_rel ver «end» hi ctrl
+            let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val =>
+              let (lo, high, control) := val
+              let i2 ← begin + 8#u64
+              ok (core.option.Option.Some (i2, lo, high, control))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
+        else
+          if ver = 514#u16
+          then
+            if «end» >= 1099511627776#u64
+            then ok core.option.Option.None
+            else
+              let o ← hw_stamp.qmd_patch_rel ver «end» hi ctrl
+              let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let (lo, high, control) := val
+                let i2 ← begin + 8#u64
+                ok (core.option.Option.Some (i2, lo, high, control))
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
+          else
+            if ver = 770#u16
+            then
+              if «end» >= 1099511627776#u64
+              then ok core.option.Option.None
+              else
+                let o ← hw_stamp.qmd_patch_rel ver «end» hi ctrl
+                let cf ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let (lo, high, control) := val
+                  let i2 ← begin + 8#u64
+                  ok (core.option.Option.Some (i2, lo, high, control))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
+            else
+              if ver = 3#u16
+              then
+                if «end» >= 1099511627776#u64
+                then ok core.option.Option.None
+                else
+                  let o ← hw_stamp.qmd_patch_rel ver «end» hi ctrl
+                  let cf ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+                  match cf with
+                  | core.ops.control_flow.ControlFlow.Continue val =>
+                    let (lo, high, control) := val
+                    let i2 ← begin + 8#u64
+                    ok (core.option.Option.Some (i2, lo, high, control))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
+              else
+                let o ← hw_stamp.qmd_patch_rel ver «end» hi ctrl
+                let cf ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let (lo, high, control) := val
+                  let i2 ← begin + 8#u64
+                  ok (core.option.Option.Some (i2, lo, high, control))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
 
 /-- [rupti_core::hw_stamp::decode_qmd_pair]:
-    Source: 'core/src/hw_stamp.rs', lines 295:0-301:1
+    Source: 'core/src/hw_stamp.rs', lines 381:0-387:1
     Visibility: public -/
 def hw_stamp.decode_qmd_pair
   (begin_ts : Std.U64) (end_ts : Std.U64) :
@@ -3622,6 +4068,46 @@ def hw_stamp.decode_qmd_pair
       if end_ts < begin_ts
       then ok (core.option.Option.Some (begin_ts, begin_ts))
       else ok (core.option.Option.Some (begin_ts, end_ts))
+
+/-- [rupti_core::hw_stamp::qmd_dim]:
+    Source: 'core/src/hw_stamp.rs', lines 390:0-396:1
+    Visibility: public -/
+def hw_stamp.qmd_dim (x : Std.U32) : RustM Std.U32 := do
+  if x = 0#u32
+  then ok 1#u32
+  else ok x
+
+/-- [rupti_core::hw_stamp::qmd_extract_dims]:
+    Source: 'core/src/hw_stamp.rs', lines 399:0-420:1
+    Visibility: public -/
+def hw_stamp.qmd_extract_dims
+  (legacy : Bool) (x : Std.U32) (y : Std.U32) (z : Std.U32) (a : Std.U32)
+  (b : Std.U32) :
+  RustM (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32)
+  := do
+  let (bx, «by», bz) ←
+    if legacy
+    then
+      do
+      let i ← a >>> 16#i32
+      let i1 ← lift (b &&& 65535#u32)
+      let i2 ← b >>> 16#i32
+      ok (i, i1, i2)
+    else
+      do
+      let i ← lift (a &&& 65535#u32)
+      let i1 ← a >>> 16#i32
+      let i2 ← lift (b &&& 255#u32)
+      ok (i, i1, i2)
+  let i ← hw_stamp.qmd_dim x
+  let i1 ← lift (y &&& 65535#u32)
+  let i2 ← hw_stamp.qmd_dim i1
+  let i3 ← lift (z &&& 65535#u32)
+  let i4 ← hw_stamp.qmd_dim i3
+  let i5 ← hw_stamp.qmd_dim bx
+  let i6 ← hw_stamp.qmd_dim «by»
+  let i7 ← hw_stamp.qmd_dim bz
+  ok (i, i2, i4, i5, i6, i7)
 
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
