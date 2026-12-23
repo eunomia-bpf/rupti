@@ -46,9 +46,8 @@ theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
     show (384#32#uscalar : U32).val = 384 by rfl,
     show (400#32#uscalar : U32).val = 400 by rfl,
     show (416#32#uscalar : U32).val = 416 by rfl,
-    show (432#32#uscalar : U32).val = 432 by rfl,
-    show (11#32#uscalar : U32).val = 11 by rfl]
-  all_goals split_ifs <;> simp_all [global_simps] <;> scalar_tac
+    show (432#32#uscalar : U32).val = 432 by rfl]
+  split_ifs <;> simp_all [global_simps]
 
 def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
   match v with
@@ -119,7 +118,7 @@ theorem profile (v : pma.Variant) :
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
     Array.index_usize,Array.make]
-  all_goals step* <;> simp_all [Array.make,global_simps] <;> scalar_tac
+  all_goals (step*; simp_all [global_simps]; scalar_tac)
 
 def pmmStep (i : Nat) : Option (Nat × Nat) :=
   match i with
@@ -148,13 +147,14 @@ theorem pmm_program (base i : U32) :
     | (solve | simp_all [global_simps,registers,
         show ∀ x : Nat, x &&& 3 = x % 4 from fun x => Nat.and_two_pow_sub_one_eq_mod x 2])
     | split)
-  all_goals step* <;> simp_all [global_simps,registers]
-  all_goals first | grind | scalar_tac
+  all_goals step*
+  all_goals simp_all [global_simps,registers]
+  all_goals grind
 
  theorem pmm_step_bounds (i off value : Nat) (h : pmmStep i = some (off,value)) :
     i < 9 ∧ off % 4 = 0 ∧ off ≤ 0xec := by
   unfold pmmStep at h
-  split at h <;> simp_all <;> omega
+  split at h <;> simp_all
 
 theorem router (v : pma.Variant) (g i : U32) :
     pma.gpc_router_reset v g i ⦃ r => ∀ a value, r = .Some (a,value) →
@@ -196,7 +196,7 @@ theorem global_program (v : pma.Variant) (i n : U32) (modern : v = .Gb100 ∨ v 
   rcases modern with rfl|rfl
   all_goals simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
   all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
-  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+  all_goals (step*; simp_all [global_simps]; scalar_tac)
 
 theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
     pma.sm_write_for v g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
@@ -204,27 +204,29 @@ theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v
   rcases modern with rfl|rfl
   all_goals simp only [pma.sm_write_for,Aeneas.Std.lift,bind_ok]
   all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
-  all_goals step* <;> simp_all [global_simps] <;> scalar_tac
+  all_goals step*
+  all_goals simp_all [global_simps]
+  all_goals scalar_tac
 
 
 theorem global_legacy (i n : U32) :
     pma.global_write_for .Legacy i n = pma.global_write false i n := by
   simp [pma.global_write_for,pma.global_write]
-  repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp_all [global_simps]
 
 theorem global_gb202 (i n : U32) :
     pma.global_write_for .Gb202 i n = pma.global_write true i n := by
   simp [pma.global_write_for,pma.global_write]
-  repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp_all [global_simps]
 
 theorem sm_legacy (g t sm i : U32) :
     pma.sm_write_for .Legacy g t sm i = pma.sm_write false g t sm i := by
   simp [pma.sm_write_for,pma.sm_write]
-  repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp_all [global_simps]
 
 theorem sm_gb202 (g t sm i : U32) :
     pma.sm_write_for .Gb202 g t sm i = pma.sm_write true g t sm i := by
   simp [pma.sm_write_for,pma.sm_write]
-  repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp_all [global_simps]
 
 end BlackwellProof

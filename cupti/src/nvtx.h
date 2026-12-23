@@ -6,7 +6,10 @@ typedef struct {
 } NvtxFrame;
 
 THREAD_LOCAL uint32_t depth, range_generation;
-THREAD_LOCAL NvtxFrame ranges[64];
+_Static_assert(sizeof(NvtxFrame[64]) <= TLS_OFF_ETBL - TLS_OFF_NVTX, "nvtx ranges fit");
+static inline NvtxFrame *nvtx_ranges(void) {
+    return (NvtxFrame *)(tls_page() + TLS_OFF_NVTX);
+}
 static atomic_uint marker_id;
 
 typedef struct {
@@ -111,8 +114,8 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
             key = atomic_fetch_add(&marker_id, 1) + 1;
         if (id == 8) {
             if (depth < 64) {
-                ranges[depth].domain = domain;
-                ranges[depth].key = key;
+                nvtx_ranges()[depth].domain = domain;
+                nvtx_ranges()[depth].key = key;
             } else {
                 key = 0;
             }
@@ -123,15 +126,15 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
             if (depth <= 64) {
                 uint32_t match = depth;
                 for (uint32_t k = depth; k > 0; --k) {
-                    if (ranges[k - 1].domain == domain) {
+                    if (nvtx_ranges()[k - 1].domain == domain) {
                         match = k - 1;
                         break;
                     }
                 }
                 if (match < depth) {
-                    key = ranges[match].key;
+                    key = nvtx_ranges()[match].key;
                     for (uint32_t k = match; k + 1 < depth; ++k)
-                        ranges[k] = ranges[k + 1];
+                        nvtx_ranges()[k] = nvtx_ranges()[k + 1];
                 }
             }
             --depth;

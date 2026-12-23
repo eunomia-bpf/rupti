@@ -22,6 +22,7 @@ pub mod timeline;
 mod atomic;
 pub mod fecs;
 pub mod graph;
+pub mod hw_stamp;
 pub mod pc;
 pub mod pma;
 pub mod report;

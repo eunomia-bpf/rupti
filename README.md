@@ -4,9 +4,9 @@
 
 `rupti` replaces `libcupti.so.12` / `libcupti.so.13` via `LD_PRELOAD` for PyTorch (`torch.profiler` / Kineto) and native CUDA workloads, and provides a standalone OpenRM collector (`librupti.so`) for out-of-process clock calibration, context-switch tracing, live Blackwell warp PC sampling, and hardware PMM counters.
 
-- **5.1×–23.7× lower CUDA Graph overhead than NVIDIA CUPTI**: device-resident PTX `%globaltimer` shadow stamps capture every node of an 8-kernel PyTorch graph at **+4.2%** overhead vs **+21.6%** for NVIDIA CUPTI on RTX 5090 (**+26.1%** vs **+53.6%** on GB300); whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
+- **2.2×–23.7× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **Direct OpenRM hardware telemetry across Blackwell SKUs**: zero-argument PMM hardware counters (`sm`, `tensor`, `l2`, `dram`, `elapsed`) verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages, unprivileged)**, and **GB10 (`sm_121`)**; live warp PC sampling verified at **37.9M** decoded samples on RTX 5090 and **23.4M** decoded samples on GB300.
-- **Formally verified in Lean 4**: **417 theorems** across **6,997 audited declarations** covering **167/167** extracted `no_std` safe-Rust production functions (**187/187** including generated loops), **0** proof holes, and only the standard Lean axioms `[propext, Classical.choice, Quot.sound]`.
+- **Formally verified in Lean 4**: **441 theorems** across **7,258 audited declarations** covering **187/187** extracted `no_std` safe-Rust production functions (**207/207** including generated loops), **0** proof holes, and only the standard Lean axioms `[propext, Classical.choice, Quot.sound]`.
 - **Minimal native footprint**: `librupti.so`, `librupti_cupti.so`, and `librupti_cupti.so.12` link only against `libc.so.6` and the platform ELF loader (`<= GLIBC_2.34`) on Linux `x86_64` and `aarch64`, with zero C++ runtime dependencies.
 
 ---
@@ -57,7 +57,17 @@ LD_LIBRARY_PATH="$PWD/target/release" ./target/release/openrm_probe --pm-counter
 
 ## Real-GPU Benchmarks vs NVIDIA CUPTI
 
-### PyTorch 2.13 + CUDA 13.0 on NVIDIA GeForce RTX 5090 (`sm_120`, OpenRM `610.57.04`)
+### PyTorch 2.13 + CUDA 13.0 on NVIDIA GeForce RTX 5090 (`sm_120`, OpenRM `610.57.04`, default zero-env-var mode)
+
+| Workload | Baseline | NVIDIA CUPTI (`libcupti.so.13`) | `rupti` Drop-in / `LD_PRELOAD` | Overhead & Parity |
+| --- | ---: | ---: | ---: | --- |
+| **Dense Eager (25,800 kernels + 400 memcpy)** | 3.983 ms | 5.664 ms (+42.2%; post-stop 5.272 ms, +32.4%) | **4.755 ms / 4.736 ms** (+18.9%–+19.4%; post-stop **3.960 ms**, 0%) | **2.23× lower overhead**, 0% post-stop; exact 25,800 k / 400 mc / 26,626 rt |
+| **Eager Training 1A (CPU+CUDA, 4L, 30 steps)** | 9.368 ms | 17.798 ms (+90.0%) | **15.330 ms / 12.378 ms** (+32.1%–+63.6%) | **1.41×–2.80× lower overhead**; exact 11,850 k / 540 mc / 930 ms / 13,921 rt |
+| **Eager Training 1B (CUDA-only, 4L, 30 steps)** | 4.720 ms | 5.967 ms (+26.4%) | **5.265 ms / 5.209 ms** (+10.4%–+11.5%) | **2.29×–2.55× lower overhead**; exact 8,310 k / 360 mc / 360 ms / 9,451 rt |
+| **8-Node Small CUDA Graph (per-node QMD, default)** | 37.9 µs | 46.5 µs (+22.7%), 400 kernels | **41.6 µs / 41.7 µs** (+9.8%–+10.0%), 400/400 kernels | **2.26×–2.32× lower overhead**; exact 400 k / 151 rt (0.14% GPU sum match) |
+| **143-Node Large CUDA Graph (per-node QMD, default)** | 1.7471 ms | 1.7956 ms (+2.78%), 5,240 kernels, 480 memsets | **1.8058 ms / 1.8081 ms** (+3.36%–+3.49%), 5,240/5,240 kernels, 480/480 memsets | Within **0.56%** (0 occupancy errors); exact 5,240 k / 480 ms / 664 rt |
+
+#### Optional PTX HBM & Whole-Replay Graph Modes (RTX 5090, `sm_120`)
 
 | Workload | Baseline | NVIDIA CUPTI (`libcupti.so.13`) | `rupti` (`LD_PRELOAD`) | Overhead comparison |
 | --- | ---: | ---: | ---: | --- |
@@ -88,7 +98,7 @@ See [docs/results.md](docs/results.md) for full methodology, per-round numbers, 
 
 All core state machines in `core/src/*.rs` (`#![no_std]`, `#![forbid(unsafe_code)]`) are extracted to Lean 4 via Charon/Aeneas and verified by `verification/check.sh` on every CI run:
 
-- **Proof coverage**: **417 theorems** across **6,997 audited declarations**, directly covering **167/167** extracted production functions (**187/187** including generated loops).
+- **Proof coverage**: **441 theorems** across **7,258 audited declarations**, directly covering **187/187** extracted production functions (**207/207** including generated loops).
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and verifies that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
 - **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent SPSC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
 - **Source budget (`tests/budget.sh`)**: **7,979** production SLOC total — **2,183** verified core SLOC (27.36%) and **5,796** native TCB SLOC (FFI 1,560, CUPTI shim 3,964, headers 184, atomic adapter 88).

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "rupti.h"
 #include <dlfcn.h>
+#include <link.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -9,6 +10,7 @@
 #include <time.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define THREAD_LOCAL static _Thread_local __attribute__((tls_model("initial-exec")))
@@ -111,6 +113,21 @@ THREAD_LOCAL size_t lane;
 extern void gpu_end(size_t, bool);
 extern void gpu_flush(bool);
 extern void gpu_break_chain(uintptr_t);
+extern uint32_t hw_normalize_cbid(uint32_t);
+static atomic_bool graph_budget_explicit;
+static bool etbl_active(void);
+static bool etbl_ensure_init(void);
+static void etbl_sync_domains(void);
+static void etbl_drain(bool);
+static void etbl_finalize(void);
+static void etbl_recalibrate_all(void);
+static void etbl_retire_ctx(void *, int);
+static void etbl_set_api_bit(uint32_t, uint32_t, bool);
+static void etbl_set_api_all(uint32_t, bool);
+static void etbl_set_cb_bit(uint32_t, uint32_t, bool);
+static void etbl_set_cb_all(uint32_t, bool);
+static void etbl_reset_bits(void);
+static const char *etbl_cached_cb_name(uint32_t, uint32_t);
 
 // Calibrate the callback against the midpoint of each pair of host timestamps.
 static _Atomic(TimestampCallback) clock_fn;
@@ -152,7 +169,79 @@ static atomic_uint next_id, generation;
 static atomic_size_t drops;
 static atomic_bool event_time, per_thread;
 THREAD_LOCAL atomic_bool inside, in_resolve;
-THREAD_LOCAL uint64_t stack[75];
+// Keep static PT_TLS tiny (<160 B) so late dlopen("libcupti.so.13") inside
+// PyTorch/libgomp processes never hits glibc's static TLS surplus limit.
+// Per-thread scratch (external-id stack, NVTX range stack, export-table TLS)
+// lives in a lock-free 256-slot BSS slab with anonymous mmap overflow.
+#define TLS_PAGE_BYTES 4096u
+#define TLS_POOL_SLOTS 256u
+#define TLS_OFF_STACK  0u
+#define TLS_OFF_NVTX   640u
+#define TLS_OFF_ETBL   1664u
+
+static _Alignas(64) uint8_t tls_pool[TLS_POOL_SLOTS][TLS_PAGE_BYTES];
+static atomic_uint tls_pool_used[TLS_POOL_SLOTS];
+static _Alignas(64) uint8_t tls_emergency[TLS_PAGE_BYTES];
+static atomic_int tls_key_state;
+static pthread_key_t tls_key;
+THREAD_LOCAL uint8_t *tls_page_ptr;
+
+static void tls_page_dtor(void *ptr) {
+    if (!ptr || ptr == tls_emergency) {
+        return;
+    }
+    uintptr_t p = (uintptr_t)ptr;
+    uintptr_t base = (uintptr_t)tls_pool;
+    if (p >= base && p < base + sizeof(tls_pool)) {
+        size_t idx = (size_t)(p - base) / TLS_PAGE_BYTES;
+        memset(ptr, 0, TLS_PAGE_BYTES);
+        atomic_store_explicit(&tls_pool_used[idx], 0, memory_order_release);
+    } else {
+        munmap(ptr, TLS_PAGE_BYTES);
+    }
+}
+
+__attribute__((noinline)) static uint8_t *tls_page_alloc(void) {
+    if (LOAD(tls_key_state) == 0) {
+        int expected = 0;
+        if (atomic_compare_exchange_strong_explicit(&tls_key_state, &expected, 1,
+                                                    memory_order_acq_rel, memory_order_relaxed)) {
+            int rc = pthread_key_create(&tls_key, tls_page_dtor);
+            atomic_store_explicit(&tls_key_state, rc == 0 ? 2 : -1, memory_order_release);
+        }
+    }
+    uint8_t *slot = NULL;
+    static atomic_uint tls_hint;
+    uint32_t start = atomic_fetch_add_explicit(&tls_hint, 1, memory_order_relaxed);
+    for (uint32_t i = 0; i < TLS_POOL_SLOTS; ++i) {
+        uint32_t idx = (start + i) & (TLS_POOL_SLOTS - 1);
+        if (atomic_load_explicit(&tls_pool_used[idx], memory_order_relaxed) == 0 &&
+            atomic_exchange_explicit(&tls_pool_used[idx], 1, memory_order_acq_rel) == 0) {
+            slot = tls_pool[idx];
+            break;
+        }
+    }
+    if (!slot) {
+        void *m = mmap(NULL, TLS_PAGE_BYTES, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        slot = (m && m != MAP_FAILED) ? (uint8_t *)m : tls_emergency;
+    }
+    tls_page_ptr = slot;
+    if (atomic_load_explicit(&tls_key_state, memory_order_acquire) == 2 && slot != tls_emergency) {
+        (void)pthread_setspecific(tls_key, slot);
+    }
+    return slot;
+}
+
+static inline uint8_t *tls_page(void) {
+    uint8_t *p = tls_page_ptr;
+    return __builtin_expect(p != NULL, 1) ? p : tls_page_alloc();
+}
+
+static inline uint64_t *ext_stack(void) {
+    return (uint64_t *)(tls_page() + TLS_OFF_STACK);
+}
+_Static_assert(sizeof(uint64_t[75]) <= TLS_OFF_NVTX - TLS_OFF_STACK, "ext_stack fits");
 THREAD_LOCAL uint32_t epoch, pid, tid, ctx_epoch, device;
 THREAD_LOCAL void *cached_ctx;
 
@@ -232,18 +321,31 @@ __attribute__((constructor)) static void init(void) {
     if (value) {
         while (*value >= '0' && *value <= '9') {
             budget = budget * 10 + (*value++ - '0');
-            if (budget > 32) {
-                budget = 32;
+            if (budget > 2048) {
+                budget = 2048;
             }
         }
         if (!*value) {
             graph_budget = budget;
+            graph_budget_explicit = true;
         }
     }
     if (!getenv("NVTX_INJECTION64_PATH")) {
         Dl_info info;
         if (dladdr((void *)init, &info) && info.dli_fname && *info.dli_fname) {
-            setenv("NVTX_INJECTION64_PATH", info.dli_fname, 0);
+            const char *soname = "libcupti.so." STRING(PROFILE);
+            const char *chosen = info.dli_fname;
+            void *h = dlopen(soname, RTLD_NOLOAD | RTLD_LAZY);
+            if (h) {
+                // Compare the mapping itself, even if a dependency exports the same symbols.
+                struct link_map *map = NULL;
+                if (!dlinfo(h, RTLD_DI_LINKMAP, &map) && map &&
+                    (void *)map->l_addr == info.dli_fbase) {
+                    chosen = soname;
+                }
+                dlclose(h);
+            }
+            setenv("NVTX_INJECTION64_PATH", chosen, 0);
         }
     }
 }
@@ -275,29 +377,28 @@ static bool begin(void) {
 static void reset_stack(void) {
     uint32_t current_epoch = LOAD(generation);
     if (epoch != current_epoch) {
-        stack_reset(stack);
+        stack_reset(ext_stack());
         epoch = current_epoch;
     }
 }
 
+// Thread-local external correlation stack: never invokes user callbacks, so no
+// global `users` CAS pin is needed on the 100k+/step PyTorch RecordFunction path.
 int cuptiActivityPushExternalCorrelationId(uint32_t kind, uint64_t id) {
-    if (!begin()) {
+    if (in_fork_child() || (LOAD(users) & EXITING) || LOAD(inside) || LOAD(in_resolve)) {
         return 12;
     }
     reset_stack();
-    int rc = stack_push(stack, kind, id);
-    finish();
-    return rc;
+    return stack_push(ext_stack(), kind, id);
 }
 
 int cuptiActivityPopExternalCorrelationId(uint32_t kind, uint64_t *out) {
-    if ((out && INVALID_POINTER(out)) || !begin()) {
+    if ((out && INVALID_POINTER(out)) || in_fork_child() || (LOAD(users) & EXITING) ||
+        LOAD(inside) || LOAD(in_resolve)) {
         return 1;
     }
     reset_stack();
-    int rc = stack_pop(stack, kind, out);
-    finish();
-    return rc;
+    return stack_pop(ext_stack(), kind, out);
 }
 
 uint64_t timestamp(void) {
@@ -317,6 +418,7 @@ int cuptiActivityFlushAll(uint32_t flags) {
     }
     int saved = errno;
     uint64_t start = (current_mask() & ACTIVITY_BIT(17)) ? timestamp() : 0;
+    etbl_drain(true);
     gpu_flush(false);
     poll_graphs(false);
     if (start) flush_overhead(start);
@@ -331,12 +433,17 @@ int cuptiActivityRegisterTimestampCallback(TimestampCallback read_ticks) {
         return 1;
     }
     int saved = errno;
-    if (clock_fn != read_ticks) {
+    bool changed = (clock_fn != read_ticks);
+    if (changed) {
+        etbl_drain(true);
         poll_graphs(true);
         gpu_flush(true);
         ticks_per_ns = measure_clock_rate(read_ticks);
     }
     clock_fn = read_ticks;
+    if (changed) {
+        etbl_recalibrate_all();
+    }
     finish();
     errno = saved;
     return 0;
@@ -470,8 +577,29 @@ static atomic_bool live_graphs;
 #include "scopes.h"
 
 static void refresh(void) {
+    uint64_t k = LOAD(kinds);
+    if (k || LOAD(subscriber) || LOAD(scoped) || LOAD(domains[0]) || LOAD(domains[1])) {
+        etbl_ensure_init();
+    }
+    if (etbl_active()) {
+        etbl_sync_domains();
+        uint64_t aux = k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49) | ACTIVITY_BIT(37));
+        for (Site *site = sites; site->name; ++site) {
+            uint64_t mask = 0;
+            if (aux && (strstr(site->name, "Mem") || strstr(site->name, "Malloc") ||
+                        strstr(site->name, "Free") || strstr(site->name, "StreamCreate") ||
+                        strstr(site->name, "StreamDestroy"))) {
+                mask = aux | EXTRA_BIT;
+            }
+            site->mask = mask;
+            if (mask) {
+                site->bypass = NULL;
+            }
+        }
+        return;
+    }
     for (Site *site = sites; site->name; ++site) {
-        uint64_t mask = site_mask(kinds, site->domain == 1, site->activity_enabled, site->callback,
+        uint64_t mask = site_mask(k, site->domain == 1, site->activity_enabled, site->callback,
                                   site->cleanup && live_graphs);
         if (scoped || domains[0] || domains[1]) mask |= EXTRA_BIT;
         site->mask = mask;
@@ -491,10 +619,14 @@ static int set_activity(uint32_t kind, bool on) {
     } else {
         atomic_fetch_and(&kinds, ~ACTIVITY_BIT(kind));
     }
+    if (!on && (kind == 1 || kind == 2 || kind == 3 || kind == 10)) {
+        gpu_break_chain(0);
+    }
     if (!on && (kind == 3 || kind == 10)) {
         atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
     }
     if (kind == 4 || kind == 5) {
+        etbl_set_api_all(kind - 3, on);
         for (Site *site = sites; site->name; site++) {
             if (site->domain == kind - 3) {
                 site->activity_enabled = on;
@@ -517,6 +649,7 @@ static int set_api_activity(uint32_t domain, uint32_t id, uint8_t enable) {
     if (!id || id >= 1024 || enable > 1) {
         return 1;
     }
+    etbl_set_api_bit(domain, id, enable != 0);
     for (Site *site = sites; site->name; site++) {
         if (site->domain == domain && site->id == id) {
             site->activity_enabled = enable;
@@ -579,6 +712,13 @@ static int set_callbacks(uint32_t on, void *subscription, uint32_t domain, uint3
         if (on) atomic_fetch_or(&domains[d - 3], bits);
         else atomic_fetch_and(&domains[d - 3], ~bits);
     }
+    if (domain <= 2) {
+        if (!id) {
+            etbl_set_cb_all(domain, on != 0);
+        } else {
+            etbl_set_cb_bit(domain, id, on != 0);
+        }
+    }
     for (Site *site = sites; site->name; site++) {
         if ((!domain || site->domain == domain) && (!id || site->id == id)) {
             site->callback = on;
@@ -615,6 +755,11 @@ int cuptiGetCallbackName(uint32_t domain, uint32_t id, const char **out) {
             *out = site->name;
             return 0;
         }
+    }
+    const char *cached = etbl_cached_cb_name(domain, id);
+    if (cached) {
+        *out = cached;
+        return 0;
     }
     return 1;
 }
@@ -792,21 +937,22 @@ int elapsed(float *ms, uint64_t start, uint64_t end) {
 // Names outlive asynchronous completion and CUDA module unloading.
 typedef struct {
     atomic_uintptr_t key;
-    char name[512];
+    atomic_uint static_bytes_plus_one;
+    char name[1024];
 } Symbol;
 
-static Symbol names[4096];
+static Symbol names[8192];
 
-static const char *kernel_name(void *function, uint32_t domain, const char *given) {
+static Symbol *kernel_symbol(void *function, uint32_t domain, const char *given) {
     uintptr_t key = (uintptr_t)function;
     if (!key || key == UINTPTR_MAX) {
-        return "<unknown>";
+        return NULL;
     }
-    for (uint32_t i = 0; i < 16; i++) {
-        Symbol *entry = &names[((key >> 4) + i) % 4096];
+    for (uint32_t i = 0; i < 64; i++) {
+        Symbol *entry = &names[((key >> 4) + i) % 8192];
         uintptr_t old = atomic_load_explicit(&entry->key, memory_order_acquire);
         if (old == key) {
-            return entry->name;
+            return entry;
         }
         if (old) {
             continue;
@@ -821,11 +967,11 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
                 int (*kernel)(const char **, void *) =
                     load_symbol(&kernel_name_fn, "cuKernelGetName", DRIVER);
                 if (!kernel || kernel(&given, function) || !given) {
-                    return "<unknown>";
+                    return NULL;
                 }
             }
             if (!given) {
-                return "<unknown>";
+                return NULL;
             }
         }
         if (!atomic_compare_exchange_strong(&entry->key, &old, UINTPTR_MAX)) {
@@ -835,9 +981,14 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
         memcpy(entry->name, given, length);
         entry->name[length] = 0;
         atomic_store_explicit(&entry->key, key, memory_order_release);
-        return entry->name;
+        return entry;
     }
-    return "<unknown>";
+    return NULL;
+}
+
+static const char *kernel_name(void *function, uint32_t domain, const char *given) {
+    Symbol *symbol = kernel_symbol(function, domain, given);
+    return symbol ? symbol->name : "<unknown>";
 }
 
 typedef struct {
@@ -975,8 +1126,9 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
     mask = scoped_mask(context, mask);
     call->mask = mask;
     call->site = site;
+    uint32_t norm_id = site->domain == 2 ? hw_normalize_cbid(site->id) : site->id;
     call->api =
-        (ApiRecord){.kind = site->domain + 3, .cbid = site->id, .pid = pid, .tid = tid, .id = id};
+        (ApiRecord){.kind = site->domain + 3, .cbid = norm_id, .pid = pid, .tid = tid, .id = id};
     Work *work = &call->work;
     *work = op.work;
     call->event_record = (op.work.kind == 36);
@@ -1008,7 +1160,7 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
             .data = &call->correlation,
             .id = id,
         };
-        call->callback(call->data, site->domain, site->id, &call->info);
+        call->callback(call->data, site->domain, norm_id, &call->info);
     }
     if (work->kind == 22 && site->domain == 1) {
         if (work->grid.y == work->context) work->grid.x = device;
@@ -1032,7 +1184,7 @@ static void leave(Call *call, int rc) {
     }
     if (call->mask & ACTIVITY_BIT(call->api.kind)) {
         reset_stack();
-        emit_api(&call->api, call->mask & ACTIVITY_BIT(39) ? stack : NULL);
+        emit_api(&call->api, call->mask & ACTIVITY_BIT(39) ? ext_stack() : NULL);
     }
     if (!rc && call->work.detail >= 3 && call->work.detail <= 4 &&
         (call->site->id == 17 || call->site->id == 800 || call->site->id == 126 ||
@@ -1053,13 +1205,14 @@ static void leave(Call *call, int rc) {
     if (call->callback && call->callback == subscriber && can_call()) {
         call->info.site = 1;
         call->info.result = &rc;
-        call->callback(call->data, call->site->domain, call->site->id, &call->info);
+        call->callback(call->data, call->site->domain, call->api.cbid, &call->info);
     }
 }
 
 static void exec_destroy_notice(void *);
 #include "graph.h"
 #include "activities.h"
+#include "etbl.h"
 #include "nvtx.h"
 #include "profiler.h"
 
@@ -1180,6 +1333,7 @@ int cuptiFinalize(void) {
     reset_scopes();
     reset_allocations();
     profiler = (Profiler){0};
+    etbl_reset_bits();
     for (Site *site = sites; site->name; site++) {
         site->callback = false;
         site->activity_enabled = false;
@@ -1188,8 +1342,10 @@ int cuptiFinalize(void) {
     subscriber = NULL;
     user = NULL;
     handle = 0;
+    etbl_finalize();
     poll_graphs(true);
     retire_modules();
+    dyn_retire_modules();
     gpu_flush(true);
     flush_buffers();
     request = NULL;

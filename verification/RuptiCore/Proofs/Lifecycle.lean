@@ -15,10 +15,6 @@ theorem prepare (q : timeline.Fifo) (u : U64) (w : activity.Work) (last : core.o
   cases chain <;> cases last <;> simp only [timeline.Fifo.prepare]
   all_goals repeat' (first
     | (solve | simp_all [global_simps,
-        show (1#32#uscalar : U32).val = 1 by rfl,
-        show (2#32#uscalar : U32).val = 2 by rfl,
-        show (3#32#uscalar : U32).val = 3 by rfl,
-        show (10#32#uscalar : U32).val = 10 by rfl,
         show (16383#usize).val = 16383 by rfl])
     | split)
   all_goals grind
