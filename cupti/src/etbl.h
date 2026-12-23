@@ -75,6 +75,7 @@ extern size_t hw_scan_limit(uint64_t, uint64_t, bool);
 extern uint8_t hw_dom3_calibrate(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern void hw_dom3_decode_dims(uint8_t, uint64_t, uint64_t, uint64_t, uint32_t[6]);
 extern bool capture_should_remove_stream(int);
+extern int etbl_stream_arg_slot(uint32_t, uint32_t);
 extern bool hw_qmd_disarm_can_clear(bool, uint32_t, uint32_t, int);
 static atomic_uchar etbl_dom3_layout;
 
@@ -1237,46 +1238,18 @@ static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tl
 static bool etbl_api_stream(uint32_t domain, uint32_t id, const void *params, void **out) {
     if (!params) return false;
     void *const *args = params;
-    if (domain == 7) {
-        switch (id) {
-        case 147: case 247: *out = args[0]; return true;
-        case 145: case 163: case 246: case 250: *out = args[1]; return true;
-        case 51: case 235: *out = args[3]; return true;
-        case 41: case 225: *out = args[4]; return true;
-        case 52: case 161: case 236: *out = args[5]; return true;
-        case 211: case 214: case 269: case 270: case 505: case 506:
-            *out = args[6]; return true;
-        case 44: case 228: *out = args[7]; return true;
-        case 143: case 244: *out = args[8]; return true;
-        case 430: case 431:
-            if (!args[0]) return false;
-            *out = ((const RuntimeLaunchConfig *)args[0])->stream;
-            return true;
-        default: return false;
-        }
-    }
-    switch (id) {
-    case 295: case 436: *out = args[0]; return true;
-    case 68: case 69: case 70: case 234: case 289: case 291: case 321:
-    case 424: case 425: case 427:
-        *out = args[1]; return true;
-    case 60: case 62: case 64: case 216: case 218: case 220: case 277: case 279:
-    case 281: case 306: case 418: case 421: case 422: case 423: case 428:
-    case 429: case 430:
-        *out = args[3]; return true;
-    case 66: case 67: case 283: case 293: case 419: case 420:
-    case 778: case 779: case 798: case 799:
-        *out = args[4]; return true;
-    case 307: case 319: case 426: case 442: case 477: case 478:
-        *out = args[5]; return true;
-    case 776: case 777: case 796: case 797:
-        *out = args[8]; return true;
-    case 652: case 653:
-        if (!args[0]) return false;
-        *out = ((const DriverLaunchConfig *)args[0])->stream;
+    int slot = etbl_stream_arg_slot(domain, id);
+    if (slot >= 0) {
+        *out = args[slot];
         return true;
-    default: return false;
     }
+    if (slot == -2) {
+        if (!args[0]) return false;
+        *out = domain == 7 ? ((const RuntimeLaunchConfig *)args[0])->stream
+                           : ((const DriverLaunchConfig *)args[0])->stream;
+        return true;
+    }
+    return false;
 }
 
 static void etbl_capture_leaf(uint32_t domain, uint32_t id, const void *params) {

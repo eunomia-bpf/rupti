@@ -208,6 +208,11 @@ unsafe extern "C" fn depth_after(depth: u32, rc: i32, begin: bool) -> u32 {
 extern "C" fn capture_should_remove_stream(rc: i32) -> bool {
     activity::capture_should_remove_stream(rc)
 }
+
+#[no_mangle]
+extern "C" fn etbl_stream_arg_slot(domain: u32, id: u32) -> i32 {
+    activity::etbl_stream_arg_slot(domain, id)
+}
 #[no_mangle]
 extern "C" fn marker_detail(id: u32) -> u32 {
     activity::nvtx_marker_detail(id)

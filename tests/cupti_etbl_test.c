@@ -1,9 +1,12 @@
+#define _GNU_SOURCE
 // Exercise export-table registration and replay without a CUDA installation.
 #include "cupti_test.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <time.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 typedef void (*Callback)(void *, U, U, const void *);
 #ifdef ETBL_DRIVER
@@ -34,8 +37,11 @@ int cuFuncGetAttribute(int *out, int attr, Handle f) {
   *out = 2048;
   return 0;
 }
+static _Atomic U cap_query_mask;
 int cuStreamIsCapturing(Handle stream, int *state) {
-  *state = (stream == (Handle)19) ? 1 : 0;
+  uintptr_t s = (uintptr_t)stream;
+  if (s >= 21 && s <= 27) atomic_fetch_or(&cap_query_mask, 1u << (s - 21));
+  *state = (s == 19 || (s >= 21 && s <= 27)) ? 1 : 0;
   return 0;
 }
 int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
@@ -65,6 +71,8 @@ U qmd_write_count(void) { return atomic_load(&qmd_gpu_writes); }
 U cb_is_enabled(U dom, U id) { return atomic_load(&enabled[dom][id]); }
 U all_disable_count(void) { return atomic_load(&all_disables); }
 U ts_release_count(void) { return atomic_load(&ts_releases); }
+U cap_query_mask_get(void) { return atomic_load(&cap_query_mask); }
+void cap_query_mask_reset(void) { atomic_store(&cap_query_mask, 0); }
 U wait_idle_count(void) { return atomic_load(&waits); }
 static int subscribe(U *h, Callback cb, void *data) {
   assert(!data);
@@ -227,6 +235,8 @@ U qmd_write_count(void);
 U cb_is_enabled(U, U);
 U all_disable_count(void);
 U ts_release_count(void);
+U cap_query_mask_get(void);
+void cap_query_mask_reset(void);
 U wait_idle_count(void);
 int cudaMemcpyAsync(void *, const void *, size_t, uint32_t, void *);
 int cudaMemsetAsync(void *, int, size_t, void *);
@@ -800,6 +810,55 @@ int main(void) {
     U frees_before = ring_free_count();
     call(6, 11, destroy_args);
     assert(ring_free_count() == frees_before + 1);
+    assert(!cuptiFinalize());
+  }
+
+  // Issue #47: Exact-sized parameter structs placed flush against a PROT_NONE guard page
+  // verify zero out-of-bounds reads and exact stream capture for CUDA 13 batch v2 (796/797,
+  // 798/799) and legacy 32-bit async copy APIs (62/64/67).
+  {
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(10));
+    cap_query_mask_reset();
+    size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *guard = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(guard != MAP_FAILED);
+    assert(mprotect(guard + pg, pg, PROT_NONE) == 0);
+
+    // Begin capture on root stream 18 so capture_depth > 0 exercises etbl_api_stream().
+    Q beg18[2] = {18, 0};
+    call(6, 539, beg18);
+
+    struct { U cbid; size_t sz; size_t stream_off; Q stream_id; } cases[] = {
+        {796, 64, 56, 21}, // cuMemcpyBatchAsync_v2 (8 pointers, stream @ args[7])
+        {797, 64, 56, 22}, // cuMemcpyBatchAsync_v2_ptsz (8 pointers, stream @ args[7])
+        {798, 32, 24, 23}, // cuMemcpy3DBatchAsync_v2 (4 pointers, stream @ args[3])
+        {799, 32, 24, 24}, // cuMemcpy3DBatchAsync_v2_ptsz (4 pointers, stream @ args[3])
+        { 62, 24, 16, 25}, // cuMemcpyDtoHAsync (void*, u32, u32, CUstream @ args[2])
+        { 64, 24, 16, 26}, // cuMemcpyDtoDAsync (u32, u32, u32, pad, CUstream @ args[2])
+        { 67, 32, 24, 27}, // cuMemcpyAtoHAsync (void*, void*, u32, u32, CUstream @ args[3])
+    };
+    U rel_before = ts_release_count();
+    U wfi_before = wait_idle_count();
+    Handle pb = STREAM;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+      // Flush at end of readable page: reading even 1 byte past cases[i].sz triggers SIGSEGV!
+      uint8_t *p = guard + pg - cases[i].sz;
+      memset(p, 0, cases[i].sz);
+      memcpy(p + cases[i].stream_off, &cases[i].stream_id, sizeof(Q));
+      api(6, cases[i].cbid, 0, p);
+      api(6, cases[i].cbid, 1, p);
+      Q k[9] = {[1] = 8, [2] = cases[i].stream_id, [4] = (Q)FUNC, [6] = (Q)&pb};
+      fire(3, 4, k);
+      fire(3, 5, k);
+      assert(ts_release_count() == rel_before && wait_idle_count() == wfi_before);
+    }
+    assert(cap_query_mask_get() == 0x7fu);
+
+    Q g_out = 0;
+    Q end18[2] = {18, (Q)&g_out};
+    call(6, 497, end18);
+    assert(munmap(guard, 2 * pg) == 0);
     assert(!cuptiFinalize());
   }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");
