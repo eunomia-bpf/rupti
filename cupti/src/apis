@@ -5,6 +5,7 @@
 41:225 cudaMemcpyAsync | void *dst, const void *src, size_t bytes, uint32_t direction_code, void *stream | copy_op(direction(direction_code), bytes, stream)
 51:235 cudaMemsetAsync | void *dst, int value, size_t bytes, void *stream | fill_op((uint8_t)value, bytes, stream)
 131:239 cudaStreamSynchronize | void *stream | sync_op(3, stream, NULL)
+126 cudaThreadSynchronize | void | sync_op(4, NULL, NULL)
 165 cudaDeviceSynchronize | void | sync_op(4, NULL, NULL)
 135:242 cudaEventRecord | void *event, void *stream | sync_op(0, stream, event)
 137 cudaEventSynchronize | void *event | sync_op(1, NULL, event)
@@ -128,3 +129,10 @@
 518 cuGraphAddDependencies | void *graph, void *const *from, void *const *to, size_t count ||| if (!rc) dependencies(graph, from, to, count);
 727 cuGraphAddDependencies_v2 | void *graph, void *const *from, void *const *to, const void *edge, size_t count ||| if (!rc) dependencies(graph, from, to, count);
 517 cuGraphDestroy | void *graph || (graph_notice(10, (GraphInfo){.graph=graph}), real(graph))
+10 cudaGetLastError | void
+11 cudaPeekAtLastError | void
+138 cudaEventQuery | void *event
+200 cudaDeviceGetAttribute | int *value, int attr, int device
+251 cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags | int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize, uint32_t flags
+317:318 cudaStreamIsCapturing | void *stream, int *status
+336 cudaGetFuncBySymbol | void **functionPtr, const void *symbolPtr

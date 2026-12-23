@@ -117,3 +117,153 @@ fn select_cuda_event_requires_explicit_kind_36() {
         assert_eq!(should_time, timestamps);
     }
 }
+
+#[test]
+fn hw_stamp_invariants() {
+    use rupti_core::{clock::Clock, hw_stamp::*};
+
+    assert_eq!(slot_index(0), 0);
+    assert_eq!(slot_index(65535), 65535);
+    assert_eq!(slot_index(65536), 0);
+    assert_eq!(slot_va(0x1000, 3, false), 0x1000 + 96);
+    assert_eq!(slot_va(0x1000, 3, true), 0x1000 + 112);
+
+    assert_eq!(decode_pair(0, 10, 1, 20), None);
+    assert_eq!(decode_pair(1, 10, 0, 20), None);
+    assert_eq!(decode_pair(1, 50, 1, 40), Some((50, 50)));
+    assert_eq!(decode_pair(1, 50, 1, 80), Some((50, 80)));
+
+    let mut clk = Clock::new();
+    assert!(clk.calibrate(1000, 5000, 2000, 6000));
+    assert_eq!(calibrate_pair(&clk, 1200, 1500), Some((5200, 5500)));
+    assert_eq!(calibrate_pair(&clk, 1500, 1200), Some((5500, 5500)));
+
+    let mut cur = HwCursor::new();
+    assert_eq!(cur.reserve(), Some(0));
+    assert_eq!(cur.pending(), 1);
+    assert_eq!(cur.scan_limit(false), 1);
+    assert_eq!(cur.retire(false), None);
+    assert_eq!(cur.retire(true), Some(0));
+    assert_eq!(cur.pending(), 0);
+    cur.tail = cur.head + HW_RING_CAP as u64;
+    assert_eq!(cur.reserve(), None);
+    assert_eq!(cur.dropped, 1);
+
+    assert_eq!(normalize_runtime_cbid(505), 211);
+    assert_eq!(normalize_runtime_cbid(506), 214);
+    assert_eq!(normalize_runtime_cbid(211), 211);
+    assert_eq!(normalize_runtime_cbid(41), 41);
+
+    assert_eq!(pushbuf_engine(10, 99), 0);
+    assert_eq!(pushbuf_engine(2, 99), 6);
+    assert_eq!(pushbuf_engine(1, 3), 3);
+    assert_eq!(pushbuf_engine(1, 99), 2);
+
+    assert_eq!(map_driver_domain(6), 1);
+    assert_eq!(map_driver_domain(7), 2);
+    assert_eq!(map_driver_domain(2), 3);
+    assert_eq!(map_driver_domain(5), 4);
+    assert_eq!(map_driver_domain(3), 0);
+
+    assert_eq!(graph_stamp_offset(0, 0, 144), Some(0));
+    assert_eq!(graph_stamp_offset(7, 143, 144), Some(7 * 144 + 143));
+    assert_eq!(graph_stamp_offset(64, 0, 144), None);
+    assert_eq!(graph_stamp_offset(0, 144, 144), None);
+}
+
+#[test]
+fn qmd_trampoline_arch_and_cb0_contract() {
+    use rupti_core::hw_stamp::{
+        decode_qmd_pair, qmd_cb0_ts_offset, qmd_cb0_va, qmd_patch_prog, qmd_patch_rel,
+        qmd_trampoline_arch,
+    };
+    assert_eq!(qmd_trampoline_arch(12, 0), 1);
+    assert_eq!(qmd_trampoline_arch(10, 0), 2);
+    assert_eq!(qmd_trampoline_arch(9, 0), 3);
+    assert_eq!(qmd_trampoline_arch(8, 9), 4);
+    assert_eq!(qmd_trampoline_arch(8, 0), 5);
+    assert_eq!(qmd_trampoline_arch(8, 6), 5);
+    assert_eq!(qmd_trampoline_arch(7, 5), 0);
+
+    // Null CB0 and unknown QMD versions must be rejected cleanly.
+    assert_eq!(qmd_cb0_va(0x0005, 0, 0), None);
+    assert_eq!(qmd_cb0_va(0x0005, 0, 0xfff8_0000), None);
+    assert_eq!(qmd_cb0_va(0x9999, 0x1000, 1), None);
+    assert_eq!(
+        qmd_cb0_va(0x0005, 0x0400_0421, 0x0000_0004),
+        Some(0x0000_0101_0001_0840)
+    );
+    assert_eq!(
+        qmd_cb0_va(0x0003, 0x1234_5678, 0xfff0_0005),
+        Some(0x0000_0005_1234_5678)
+    );
+
+    assert_eq!(qmd_cb0_ts_offset(0x0005), Some(0x170));
+    assert_eq!(qmd_cb0_ts_offset(0x0104), Some(0x170));
+    assert_eq!(qmd_cb0_ts_offset(0x0004), Some(0x120));
+    assert_eq!(qmd_cb0_ts_offset(0x0003), Some(0x1880));
+    assert_eq!(qmd_cb0_ts_offset(0x0002), None);
+
+    // Program address patching preserves unrelated upper control bits and checks alignment.
+    assert_eq!(qmd_patch_prog(0x0005, 0, 0), None);
+    assert_eq!(qmd_patch_prog(0x0005, 0x1000_0004, 0), None);
+    let (plo, phi) = qmd_patch_prog(0x0005, 0x0000_0100_0571_b700, 0xabc0_0000).unwrap();
+    assert_eq!(plo, 0x0057_1b70);
+    assert_eq!(phi & 0xffe0_0000, 0xabc0_0000 & 0xffe0_0000);
+    assert_eq!(phi & 0x001f_ffff, 0x10);
+    let (plo4, phi4) = qmd_patch_prog(0x0104, 0x0000_007f_1234_5600, 0xfe00_0000).unwrap();
+    assert_eq!(plo4, 0x1234_5600);
+    assert_eq!(phi4, 0xfe00_007f);
+    let (plo3, phi3) = qmd_patch_prog(0x0003, 0x0000_0015_8765_4320, 0xdead_0000).unwrap();
+    assert_eq!(plo3, 0x8765_4320);
+    assert_eq!(phi3, 0xdeac_0015);
+
+    // Release semaphore patching enforces 16-byte alignment and arms release enable bit.
+    assert_eq!(qmd_patch_rel(0x0005, 0, 0, 0), None);
+    assert_eq!(qmd_patch_rel(0x0005, 0x1008, 0, 0), None);
+    let (rlo, rhi, rctrl) =
+        qmd_patch_rel(0x0005, 0x0000_712d_7900_0010, 0xaa00_0000, 0x1006_0001).unwrap();
+    assert_eq!(rlo, 0x7900_0010);
+    assert_eq!(rhi & 0xfe00_0000, 0xaa00_0000 & 0xfe00_0000);
+    assert_eq!(rhi & 0x01ff_ffff, 0x712d);
+    assert_eq!(rctrl, 0x0001_0001);
+    let (rlo3, rhi3, rctrl3) =
+        qmd_patch_rel(0x0003, 0x0000_0055_2200_0030, 0x1234_5600, 0x77).unwrap();
+    assert_eq!(rlo3, 0x2200_0030);
+    assert_eq!(rhi3 & 0x0080_0000, 0x0080_0000);
+    assert_eq!(rhi3 & 0xff, 0x55);
+    assert_eq!(rctrl3, 0x77);
+
+    // Monotonic QMD timestamp pair decoding.
+    assert_eq!(decode_qmd_pair(0, 100), None);
+    assert_eq!(decode_qmd_pair(100, 0), None);
+    assert_eq!(decode_qmd_pair(100, 250), Some((100, 250)));
+    assert_eq!(decode_qmd_pair(250, 100), Some((250, 250)));
+}
+
+#[test]
+fn sync_actions_by_domain() {
+    use rupti_core::hw_stamp::sync_action;
+
+    for id in 0..1024 {
+        let driver = match id {
+            121 => 1,
+            295 | 436 => 2,
+            126 | 440 => 3,
+            17 | 800 => 4,
+            119 | 441 | 587 | 588 => 5,
+            _ => 0,
+        };
+        let runtime = match id {
+            137 => 1,
+            147 | 247 => 2,
+            131 | 239 => 3,
+            126 | 165 => 4, // 166 is cudaDeviceGetLimit in both toolkits.
+            135 | 242 | 370 | 371 => 5,
+            _ => 0,
+        };
+        assert_eq!(sync_action(1, id), driver, "driver {id}");
+        assert_eq!(sync_action(2, id), runtime, "runtime {id}");
+        assert_eq!(sync_action(3, id), 0);
+    }
+}

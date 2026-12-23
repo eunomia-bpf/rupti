@@ -46,7 +46,7 @@ const _: () = {
 macro_rules! borrow {
     ($($p:ident),* ; $($q:ident),* $(; $fail:ident)?) => {
         if false $(|| !valid($p,1))* $(|| !valid($q,1))* { return borrow!(@err $($fail)?); }
-        $(let $p = &*$p;)* $(let $q = &mut *$q;)*
+        $(let $p = unsafe { &*$p };)* $(let $q = unsafe { &mut *$q };)*
     };
     (@err) => {-22}; (@err void) => {{}};
 }
@@ -136,7 +136,7 @@ pub unsafe extern "C" fn rupti_pm_start(r: *const Rm, s: *mut Stream, pc: i32) -
     }
     let mut permit = [0; 3];
     let rc = permission(
-        rupti_pm_permission(r, &mut permit),
+        unsafe { rupti_pm_permission(r, &mut permit) },
         s.ctx == 1,
         permit[0],
         permit[1],
@@ -189,7 +189,7 @@ pub unsafe extern "C" fn rupti_pm_credits(
         entries: [[0; 2]; 63],
     };
     for (i, e) in p.entries.iter_mut().take(n).enumerate() {
-        *e = [2 | (i as u16) << 8, *counts.add(i)];
+        *e = [2 | (i as u16) << 8, unsafe { *counts.add(i) }];
     }
     let rc = r.cmd(0xb0cc010e, &mut p);
     if rc == 0 && p.status != 0 {
@@ -242,7 +242,8 @@ pub unsafe extern "C" fn rupti_counter_deltas(
     if !valid(words, len) || len > u32::MAX as usize {
         return -22;
     }
-    if let Some(d) = pma::deltas(core::slice::from_raw_parts(words, len), previous, *offsets) {
+    let slice = unsafe { core::slice::from_raw_parts(words, len) };
+    if let Some(d) = pma::deltas(slice, previous, *offsets) {
         *out = d;
         0
     } else {
@@ -264,7 +265,7 @@ pub unsafe extern "C" fn rupti_pc_packet(
     }
     let mut out = [pc::Sample::default(); 4];
     if let Some((h, n)) = pc::packet(d, s, bw != 0, &mut out) {
-        o.write(out);
+        unsafe { o.write(out) };
         *id = h.tpc;
         *drop = h.dropped as u32;
         n as i32
@@ -285,7 +286,14 @@ pub unsafe extern "C" fn rupti_pc_add(
     if !valid(p, len) || len > 65536 {
         return -22;
     }
-    pc::add(core::slice::from_raw_parts_mut(p, len), pc, k, n, a, i);
+    pc::add(
+        unsafe { core::slice::from_raw_parts_mut(p, len) },
+        pc,
+        k,
+        n,
+        a,
+        i,
+    );
     0
 }
 #[no_mangle]
@@ -311,10 +319,10 @@ pub unsafe extern "C" fn rupti_fecs_open(
     }
     rc = Rm { object: sub, ..*r }.cmd(0x20801238, &mut Binding::request(r.object));
     if rc == 0 {
-        rc = rupti_fecs_enable(r, 1);
+        rc = unsafe { rupti_fecs_enable(r, 1) };
     }
     if rc != 0 {
-        rupti_rm_free(r);
+        unsafe { rupti_rm_free(r) };
     }
     rc
 }
@@ -332,8 +340,8 @@ pub unsafe extern "C" fn rupti_fecs_pop(
     if Buffer::request(0, 0, 0, n).is_none() || !valid(h, 1) || !valid(data, n as usize) {
         return -22;
     }
-    let get = (&raw const (*h).get).read_volatile();
-    let put = (&raw const (*h).put).read_volatile();
+    let get = unsafe { (&raw const (*h).get).read_volatile() };
+    let put = unsafe { (&raw const (*h).put).read_volatile() };
     if get >= n || put >= n {
         return -71;
     }
@@ -341,9 +349,9 @@ pub unsafe extern "C" fn rupti_fecs_pop(
     *snapshot = fecs::Header {
         get,
         put,
-        count: (&raw const (*h).count).read_volatile(),
-        dropped: (&raw const (*h).dropped).read_volatile(),
-        var_dropped: (&raw const (*h).var_dropped).read_volatile(),
+        count: unsafe { (&raw const (*h).count).read_volatile() },
+        dropped: unsafe { (&raw const (*h).dropped).read_volatile() },
+        var_dropped: unsafe { (&raw const (*h).var_dropped).read_volatile() },
     };
     if r.fd < 3 {
         return -9;
@@ -353,7 +361,7 @@ pub unsafe extern "C" fn rupti_fecs_pop(
         return 0;
     };
     core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
-    let v = data.add(index as usize).read_volatile();
+    let v = unsafe { data.add(index as usize).read_volatile() };
     let rc = r.cmd(0x90cd0102, &mut [next, 0]);
     if fecs::publish(rc, &v) {
         *out = v;
@@ -391,10 +399,10 @@ pub unsafe extern "C" fn rupti_rm_map(r: *const Rm, fd: i32, m: *mut Mapping) ->
         return rc;
     }
     m.linear = p.linear;
-    let addr = mmap(core::ptr::null_mut(), m.size, 1, 1, fd, 0);
+    let addr = unsafe { mmap(core::ptr::null_mut(), m.size, 1, 1, fd, 0) };
     if addr as isize == -1 {
-        let e = -*super::__errno_location();
-        rupti_rm_unmap(r, m);
+        let e = unsafe { -*super::__errno_location() };
+        unsafe { rupti_rm_unmap(r, m) };
         return e;
     }
     m.address = addr;
@@ -413,8 +421,8 @@ pub unsafe extern "C" fn rupti_rm_unmap(r: *const Rm, m: *mut Mapping) -> i32 {
     {
         return -22;
     }
-    if !m.address.is_null() && munmap(m.address, m.size) != 0 {
-        return -*super::__errno_location();
+    if !m.address.is_null() && unsafe { munmap(m.address, m.size) } != 0 {
+        return unsafe { -*super::__errno_location() };
     }
     m.address = core::ptr::null_mut();
     r.io(
@@ -441,7 +449,7 @@ pub unsafe extern "C" fn rupti_report_pop(
         return 0;
     };
     core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
-    let [payload, time] = data.add(index as usize).read_volatile();
+    let [payload, time] = unsafe { data.add(index as usize).read_volatile() };
     if let Some(record) = report::publish(payload, time, expected, id) {
         *out = record;
         *get = next;
@@ -473,109 +481,16 @@ pub unsafe extern "C" fn rupti_pc_program(
     {
         return -22;
     }
-    let tpcs = core::slice::from_raw_parts(counts, n);
+    let tpcs = unsafe { core::slice::from_raw_parts(counts, n) };
     if tpcs.iter().any(|&x| x == 0 || x as u32 > max) {
         return -22;
     }
     let bw = bw == 1;
     let gr = if bw { 0x424000 } else { 0x419800 };
     b.count = 0;
-    // Router offsets can overlap SM registers. Only the reset phase may
-    // ignore absent routers. CBLOCKs 0 and 1 are mandatory on all variants.
-    let mut resetting = false;
-    macro_rules! flush {
-        () => {
-            if b.count != 0 {
-                b.passed = 0;
-                b.direct = 0;
-                let count = b.count;
-                let rc = rupti_pm_exec(r, p, b);
-                if rc != 0 {
-                    return rc;
-                }
-                if b.count != count
-                    || b.ops.iter().take(count as usize).any(|op| {
-                        let optional =
-                            resetting || (bw && (0x2b1138..=0x2b114c).contains(&op.offset));
-                        op.status != 0 && !(optional && op.status == 4)
-                    })
-                {
-                    return -5;
-                }
-                #[cfg(rupti_probe)]
-                if b.mode == 1 {
-                    extern "C" {
-                        fn probe_batch(b: *const Batch);
-                    }
-                    probe_batch(b);
-                }
-                b.count = 0;
-            }
-        };
-    }
-    macro_rules! emit {
-        ($off:expr,$val:expr) => {
-            emit!($off, $val, u32::MAX, 0)
-        };
-        ($off:expr,$val:expr,$mask:expr,$kind:expr) => {{
-            if b.count >= 124 {
-                flush!();
-            }
-            if !b.write($off, $val, $mask, $kind) {
-                return -22;
-            }
-        }};
-    }
-    if !bw {
-        for g in 0..n as u32 {
-            emit!(0x244000 + g * 0x200, 0x100, 0x100, 0);
-        }
-        flush!();
-    }
-    let rc = rupti_pm_credits(r, c, counts, n);
-    if rc != 0 {
-        return rc;
-    }
-    for i in 0.. {
-        let Some((reg, v)) = pma::global_write(bw, i, n as u32) else {
-            break;
-        };
-        emit!(reg, v);
-    }
-    flush!();
-    if bw {
-        resetting = true;
-        for (g, &count) in tpcs.iter().enumerate() {
-            for t in 0..count as u32 {
-                for reg in [0x100, 0x108, 0x110, 0x120] {
-                    emit!(0x200000 + g as u32 * 0x4000 + 0x200 + t * 0x200 + reg, 0);
-                }
-            }
-        }
-        flush!();
-        resetting = false;
-    }
-    emit!(gr + 0x304, 0x80808a);
-    flush!();
-    for (g, &count) in tpcs.iter().enumerate() {
-        let g = g as u32;
-        for t in 0..count as u32 {
-            for sm in 0..2 {
-                let Some(base) = pma::sm_base(bw, g, t, sm, count as u32, max) else {
-                    return -22;
-                };
-                let mut i = 0;
-                while let Some((reg, v)) = pma::sm_write(bw, g, t, sm, i) {
-                    emit!(base + reg, v);
-                    i += 1;
-                }
-            }
-        }
-    }
-    flush!();
-    emit!(gr + 0x3dc, 1, u32::MAX, 1);
-    flush!();
-    0
+    let mut ctx = LegacyProgram { r, p, b, bw };
+    let rc = ctx.run(c, counts, tpcs, gr, max);
+    rc.err().unwrap_or(0)
 }
 
 // A GR route is two zeroed 64-bit words for the default instance.
@@ -726,17 +641,127 @@ fn topology_variant(top: &Topology) -> Result<pma::Variant, i32> {
     Ok(v)
 }
 
-fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
+struct LegacyProgram<'a> {
+    r: &'a Rm,
+    p: &'a ChipProfile,
+    b: &'a mut Batch,
+    bw: bool,
+}
+
+impl LegacyProgram<'_> {
+    fn flush(&mut self, resetting: bool) -> Result<(), i32> {
+        if self.b.count == 0 {
+            return Ok(());
+        }
+        self.b.passed = 0;
+        self.b.direct = 0;
+        let count = self.b.count;
+        let rc = unsafe { rupti_pm_exec(self.r, self.p, self.b) };
+        if rc != 0 {
+            return Err(rc);
+        }
+        if self.b.count != count
+            || self.b.ops.iter().take(count as usize).any(|op| {
+                let optional = resetting || (self.bw && (0x2b1138..=0x2b114c).contains(&op.offset));
+                op.status != 0 && !(optional && op.status == 4)
+            })
+        {
+            return Err(-5);
+        }
+        #[cfg(rupti_probe)]
+        if self.b.mode == 1 {
+            extern "C" {
+                fn probe_batch(b: *const Batch);
+            }
+            unsafe { probe_batch(self.b) };
+        }
+        self.b.count = 0;
+        Ok(())
+    }
+
+    fn emit(
+        &mut self,
+        resetting: bool,
+        off: u32,
+        val: u32,
+        mask: u32,
+        kind: u8,
+    ) -> Result<(), i32> {
+        if self.b.count >= 124 {
+            self.flush(resetting)?;
+        }
+        if self.b.write(off, val, mask, kind) {
+            Ok(())
+        } else {
+            Err(-22)
+        }
+    }
+
+    fn program_sms(&mut self, tpcs: &[u16], max: u32) -> Result<(), i32> {
+        for (g, &count) in tpcs.iter().enumerate() {
+            let g = g as u32;
+            for t in 0..count as u32 {
+                for sm in 0..2 {
+                    let base = pma::sm_base(self.bw, g, t, sm, count as u32, max).ok_or(-22)?;
+                    for i in 0.. {
+                        let Some((reg, v)) = pma::sm_write(self.bw, g, t, sm, i) else {
+                            break;
+                        };
+                        self.emit(false, base + reg, v, u32::MAX, 0)?;
+                    }
+                }
+            }
+        }
+        self.flush(false)
+    }
+
+    fn run(
+        &mut self,
+        c: u32,
+        counts: *const u16,
+        tpcs: &[u16],
+        gr: u32,
+        max: u32,
+    ) -> Result<(), i32> {
+        let n = tpcs.len();
+        if !self.bw {
+            for g in 0..n as u32 {
+                self.emit(false, 0x244000 + g * 0x200, 0x100, 0x100, 0)?;
+            }
+            self.flush(false)?;
+        }
+        let rc = unsafe { rupti_pm_credits(self.r, c, counts, n) };
+        if rc != 0 {
+            return Err(rc);
+        }
+        for i in 0.. {
+            let Some((reg, v)) = pma::global_write(self.bw, i, n as u32) else {
+                break;
+            };
+            self.emit(false, reg, v, u32::MAX, 0)?;
+        }
+        self.flush(false)?;
+        if self.bw {
+            for (g, &count) in tpcs.iter().enumerate() {
+                for t in 0..count as u32 {
+                    for reg in [0x100, 0x108, 0x110, 0x120] {
+                        let off = 0x200000 + g as u32 * 0x4000 + 0x200 + t * 0x200 + reg;
+                        self.emit(true, off, 0, u32::MAX, 0)?;
+                    }
+                }
+            }
+            self.flush(true)?;
+        }
+        self.emit(false, gr + 0x304, 0x80808a, u32::MAX, 0)?;
+        self.flush(false)?;
+        self.program_sms(tpcs, max)?;
+        self.emit(false, gr + 0x3dc, 1, u32::MAX, 1)?;
+        self.flush(false)
+    }
+}
+
+fn program_pc_globals(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Result<(), i32> {
     use pma::Variant;
-    let v = topology_variant(top)?;
-    let gr = if matches!(v, Variant::Legacy) {
-        0x419800
-    } else {
-        0x424000
-    };
-    let mut b = Program::new(r, p);
-    b.write(gr + 0x3dc, 0, 1)?;
-    b.flush(false)?;
     if matches!(v, Variant::Legacy) {
         for g in 0..top.gpcs {
             // Preserve the other bits of the legacy GPC routing register.
@@ -755,6 +780,10 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
         let optional = matches!(v, Variant::Gb202) && (0x2b1138..=0x2b114c).contains(&reg);
         b.flush(optional)?;
     }
+    Ok(())
+}
+
+fn program_pc_routers(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Result<(), i32> {
     for (g, &mask) in top.masks.iter().take(top.gpcs as usize).enumerate() {
         let g = g as u32;
         for i in 0.. {
@@ -763,7 +792,7 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
             };
             b.write(reg, value, 0)?;
         }
-        if matches!(v, Variant::Gb202) {
+        if matches!(v, pma::Variant::Gb202) {
             for t in 0..top.max_tpc {
                 if mask & (1 << t) != 0 {
                     for reg in [0x100, 0x108, 0x110, 0x120] {
@@ -772,12 +801,12 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
                 }
             }
         }
-        b.flush(matches!(v, Variant::Gb202))?;
+        b.flush(matches!(v, pma::Variant::Gb202))?;
     }
-    if matches!(v, Variant::Legacy | Variant::Gb202) {
-        b.write(gr + 0x304, 0x80808a, 0)?;
-        b.flush(false)?;
-    }
+    Ok(())
+}
+
+fn program_pc_sms(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Result<(), i32> {
     for (g, (&count, &mask)) in top
         .counts
         .iter()
@@ -792,7 +821,7 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
             if mask & (1 << physical) == 0 {
                 continue;
             }
-            let t = if matches!(v, Variant::Legacy) {
+            let t = if matches!(v, pma::Variant::Legacy) {
                 logical
             } else {
                 physical
@@ -809,7 +838,27 @@ fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
             logical += 1;
         }
     }
+    b.flush(false)
+}
+
+fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
+    use pma::Variant;
+    let v = topology_variant(top)?;
+    let gr = if matches!(v, Variant::Legacy) {
+        0x419800
+    } else {
+        0x424000
+    };
+    let mut b = Program::new(r, p);
+    b.write(gr + 0x3dc, 0, 1)?;
     b.flush(false)?;
+    program_pc_globals(&mut b, v, top)?;
+    program_pc_routers(&mut b, v, top)?;
+    if matches!(v, Variant::Legacy | Variant::Gb202) {
+        b.write(gr + 0x304, 0x80808a, 0)?;
+        b.flush(false)?;
+    }
+    program_pc_sms(&mut b, v, top)?;
     let enable = if matches!(v, Variant::Gb20b) { 0x0b } else { 1 };
     b.write(gr + 0x3dc, enable, 1)?;
     b.flush(false)

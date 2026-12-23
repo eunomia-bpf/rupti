@@ -7,6 +7,7 @@ import RuptiCore.Proofs.MemorySafety
 import RuptiCore.Proofs.LoaderSafety
 import RuptiCore.Proofs.Redlines
 import RuptiCore.Proofs.Blackwell
+import RuptiCore.Proofs.HwStamp
 
 open Lean
 

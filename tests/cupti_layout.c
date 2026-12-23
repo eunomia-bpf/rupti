@@ -1,6 +1,13 @@
 #include <cupti_activity.h>
 #include <cupti_activity_deprecated.h>
 #include <stddef.h>
+#include <cupti_runtime_cbid.h>
+_Static_assert(CUPTI_RUNTIME_TRACE_CBID_cudaThreadSynchronize_v3020 == 126 &&
+               CUPTI_RUNTIME_TRACE_CBID_cudaDeviceGetLimit_v3020 == 166, "runtime CBIDs");
+_Static_assert(CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_EVENT_SYNCHRONIZE == 1 &&
+               CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_STREAM_WAIT_EVENT == 2 &&
+               CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_STREAM_SYNCHRONIZE == 3 &&
+               CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_CONTEXT_SYNCHRONIZE == 4, "sync types");
 #define SIZE(t, n) _Static_assert(sizeof(CUpti_Activity##t) == n, #t)
 #define FIELD(t, f, n) _Static_assert(offsetof(CUpti_Activity##t, f) == n, #t "." #f)
 #define COMMON(t) FIELD(t, kind, 0)
@@ -19,6 +26,7 @@
   FIELD(t, blockX, 64);                                                                            \
   FIELD(t, blockY, 68);                                                                            \
   FIELD(t, blockZ, 72);                                                                            \
+  FIELD(t, staticSharedMemory, 76);                                                                \
   FIELD(t, dynamicSharedMemory, 80);                                                               \
   FIELD(t, correlationId, 92);                                                                     \
   FIELD(t, gridId, 96);                                                                            \
@@ -173,7 +181,7 @@ int main(void) {
     assert(k.deviceId == 13 && k.contextId == 14 && k.streamId == 15);
     assert(k.gridX == 21 && k.gridY == 22 && k.gridZ == 23);
     assert(k.blockX == 24 && k.blockY == 25 && k.blockZ == 26);
-    assert(k.dynamicSharedMemory == 27 && k.correlationId == 12 && k.gridId == 12);
+    assert(k.staticSharedMemory == 17 && k.dynamicSharedMemory == 27 && k.correlationId == 12 && k.gridId == 12);
     assert((uintptr_t)k.name == 20 && k.graphId == 28 && k.graphNodeId == 29);
   }
   CUpti_ActivityCudaEvent2 e;

@@ -88,7 +88,7 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
             r[6] = pair(w.stream, w.grid[0]);
             r[7] = pair(w.grid[1], w.grid[2]);
             r[8] = pair(w.block[0], w.block[1]);
-            r[9] = w.block[2] as u64;
+            r[9] = pair(w.block[2], w.detail); // kernel static shared bytes
             r[10] = w.dynamic as u64;
             r[11] = pair(0, w.id);
             r[12] = w.id as u64;

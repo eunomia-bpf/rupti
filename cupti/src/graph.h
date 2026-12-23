@@ -6,9 +6,11 @@ typedef struct {
 } KernelParams;
 
 typedef struct Stamps Stamps;
+typedef struct DynStamps DynStamps;
 typedef struct {
     void *exec;
     Stamps *ts;
+    DynStamps *dyn;
     size_t sources, kernels;
     const char *label;
     rupti_graph graph;
@@ -114,6 +116,7 @@ static int remove_node(uint64_t node) {
 
 #include "banks.h"
 #include "ptx_graph.h"
+#include "dyn_graph.h"
 
 static void drain(Graph *slot, size_t index) {
     rupti_graph *state = bank(slot, index);
@@ -145,6 +148,16 @@ static void poll_graphs(bool release) {
             drain_stamps(slot);
             if (release) {
                 StampRing *q = &slot->ts->ring;
+                count_drops(q->pending);
+                while (q->pending)
+                    stamp_shift(q, false);
+            }
+            continue;
+        }
+        if (slot->dyn) {
+            dyn_drain(slot->dyn);
+            if (release) {
+                StampRing *q = &slot->dyn->ring;
                 count_drops(q->pending);
                 while (q->pending)
                     stamp_shift(q, false);
@@ -267,14 +280,33 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
     slot->banks = 1;
     slot->instantiate = real;
     int rc = 0;
-    if (!try_stamps(slot, graph_handle, out, error, log, n)) {
-        if (graph_budget && graph_banks > 1)
-            prepare_clone(slot, graph_handle, true);
-        void *source = slot->clone ? slot->clone : graph_handle;
-        rc = graph_budget && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
-                 ? rupti_graph_instantiate(&slot->graph, graph_budget, via_source, out,
-                                           source, error, log, n)
-                 : real(out, graph_handle, error, log, n);
+    bool ts_ineligible = false;
+    if (!try_stamps(slot, graph_handle, out, error, log, n, &ts_ineligible)) {
+        DynStamps *ds = NULL;
+        const char *mode = getenv("RUPTI_GRAPH_TIMING");
+        if (ts_ineligible && graph_budget && !(mode && !strcmp(mode, "events")) && !INVALID_POINTER(out) &&
+            load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)) {
+            ds = dyn_splice_graph(graph_handle, current_context(), -1, graph_budget);
+            if (ds) {
+                rc = real(out, graph_handle, error, log, n);
+                dyn_strip_injected();
+                if (!rc && *out) {
+                    slot->dyn = ds;
+                } else {
+                    dyn_release(ds, false);
+                    ds = NULL;
+                }
+            }
+        }
+        if (!ds) {
+            if (graph_budget && graph_banks > 1)
+                prepare_clone(slot, graph_handle, true);
+            void *source = slot->clone ? slot->clone : graph_handle;
+            rc = graph_budget && load_symbol(&destroy_node, "cuGraphDestroyNode", DRIVER)
+                     ? rupti_graph_instantiate(&slot->graph, graph_budget, via_source, out,
+                                               source, error, log, n)
+                     : real(out, graph_handle, error, log, n);
+        }
     }
     if (slot->clone && !slot->graph.exec) {
         slot->free_clone(slot->clone);
@@ -289,7 +321,7 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
         uint32_t high = (uint32_t)(slot - graphs) + 1;
         if (high > graph_high)
             graph_high = high;
-        if (!slot->ts && !slot->graph.exec) {
+        if (!slot->ts && !slot->dyn && !slot->graph.exec) {
             describe(slot, graph_handle);
         }
         if (!atomic_exchange(&live_graphs, true)) {
@@ -339,6 +371,26 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
     int saved = errno;
     if (slot && slot->ts) {
         int rc = launch_stamps(slot, call, real, stream);
+        graph_busy = false;
+        return rc;
+    }
+    if (slot && slot->dyn) {
+        DynStamps *ds = slot->dyn;
+        StampRing *q = &ds->ring;
+        if (q->pending == DYN_BANKS)
+            dyn_drain(ds);
+        errno = saved;
+        int rc = real(slot->exec, stream);
+        if (!rc) {
+            if (q->pending == DYN_BANKS)
+                lost();
+            ds->work[q->submitted & (DYN_BANKS - 1)] = call->work;
+            if (ds->module->clock != clock_fn) {
+                ds->work[q->submitted & (DYN_BANKS - 1)].kind = 0;
+                lost();
+            }
+            stamp_shift(q, true);
+        }
         graph_busy = false;
         return rc;
     }
@@ -396,6 +448,16 @@ static int destroy_exec(int (*real)(void *), void *exec) {
                 saved = errno;
                 if (!rc)
                     release_stamps(slot, false);
+                errno = saved;
+            } else if (slot->dyn) {
+                dyn_drain(slot->dyn);
+                errno = saved;
+                rc = real(exec);
+                saved = errno;
+                if (!rc) {
+                    dyn_release(slot->dyn, false);
+                    slot->dyn = NULL;
+                }
                 errno = saved;
             } else if (slot->graph.exec) {
                 for (size_t i = 1; i < slot->banks; ++i) {

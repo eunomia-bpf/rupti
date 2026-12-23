@@ -62,7 +62,7 @@ impl Timeline {
             let slot = &mut self.slots[i & (N - 1)];
             let end = slot.end;
             let q = if slot.work.is_some() {
-                ready_event(end)
+                unsafe { ready_event(end) }
             } else {
                 0
             };
@@ -74,15 +74,17 @@ impl Timeline {
                         .or_else(|| interval(self.anchor, start))
                 };
                 if q != 0 {
-                    lost();
-                    drop_event(end);
+                    unsafe {
+                        lost();
+                        drop_event(end);
+                    }
                 } else if let Some((a, dur)) = offset().zip(interval(start, end)) {
                     let (carry, t, u) = timeline::span(self.epoch, a, dur);
                     self.last_end_ns = Some(carry);
                     self.max_end_ns = timeline::advance_floor(self.max_end_ns, u);
                     emit_work(&w, t, u, 0);
                 } else {
-                    lost();
+                    unsafe { lost() };
                 }
             }
             let busy = slot.work.is_some();
@@ -96,21 +98,23 @@ impl Timeline {
     unsafe fn calibrate(&mut self, context: usize, stream: u64) -> bool {
         if self.anchor == 0 {
             let mut event = 0;
-            if make_event(&mut event) != 0 {
+            if unsafe { make_event(&mut event) } != 0 {
                 return false;
             }
-            let t = timestamp();
-            if put_event(event, stream) != 0 {
-                drop_event(event);
+            let t = unsafe { timestamp() };
+            if unsafe { put_event(event, stream) } != 0 {
+                unsafe { drop_event(event) };
                 return false;
             }
-            self.epoch = timeline::reanchor(self.max_end_ns, t, timestamp());
+            self.epoch = timeline::reanchor(self.max_end_ns, t, unsafe { timestamp() });
             self.anchor = event;
             self.context = context;
-        } else if self.q.len == 0 && timeline::stale_anchor(self.epoch, timestamp(), REANCHOR_NS) {
-            let t = timestamp();
-            if put_event(self.anchor, stream) == 0 {
-                self.epoch = timeline::reanchor(self.max_end_ns, t, timestamp());
+        } else if self.q.len == 0
+            && timeline::stale_anchor(self.epoch, unsafe { timestamp() }, REANCHOR_NS)
+        {
+            let t = unsafe { timestamp() };
+            if unsafe { put_event(self.anchor, stream) } == 0 {
+                self.epoch = timeline::reanchor(self.max_end_ns, t, unsafe { timestamp() });
                 self.last_end_ns = None;
                 self.q.break_chain();
             }
@@ -118,11 +122,11 @@ impl Timeline {
         true
     }
     unsafe fn begin(&mut self, context: usize, stream: u64, w: Work) -> bool {
-        if !self.calibrate(context, stream) {
+        if !unsafe { self.calibrate(context, stream) } {
             return false;
         }
         if self.q.len >= N - 4 {
-            self.poll(false, false);
+            unsafe { self.poll(false, false) };
         }
         let epoch = CHAIN_EPOCH.load(Acquire);
         if self.chain_epoch != epoch {
@@ -131,22 +135,22 @@ impl Timeline {
         }
         let last = &self.slots[timeline::previous(self.q.tail) & (N - 1)];
         let prev = last.end;
-        if self.q.chain && (prev == 0 || ready_event(prev) != 600) {
+        if self.q.chain && prev == 0 {
             self.q.break_chain();
         }
         let Some(chained) = self.q.prepare(stream, &w, &last.work) else {
             return false;
         };
         let slot = &mut self.slots[self.q.tail & (N - 1)];
-        if slot.end == 0 && make_event(&mut slot.end) != 0 {
+        if slot.end == 0 && unsafe { make_event(&mut slot.end) } != 0 {
             return false;
         }
         if !chained {
-            if slot.start == 0 && make_event(&mut slot.start) != 0 {
+            if slot.start == 0 && unsafe { make_event(&mut slot.start) } != 0 {
                 return false;
             }
-            if put_event(slot.start, stream) != 0 {
-                drop_event(slot.start);
+            if unsafe { put_event(slot.start, stream) } != 0 {
+                unsafe { drop_event(slot.start) };
                 slot.start = 0;
                 return false;
             }
@@ -156,23 +160,25 @@ impl Timeline {
     unsafe fn finish(&mut self, success: bool) {
         let slot = &mut self.slots[self.q.tail & (N - 1)];
         let end = slot.end;
-        let recorded = success && put_event(end, self.q.stream) == 0;
+        let recorded = success && unsafe { put_event(end, self.q.stream) } == 0;
         self.q.commit(slot, success, recorded);
         if success && !recorded {
-            drop_event(end);
-            lost();
+            unsafe {
+                drop_event(end);
+                lost();
+            }
         }
     }
     unsafe fn release(&mut self) {
         if self.anchor == 0 {
             return;
         }
-        drop_event(self.anchor);
+        unsafe { drop_event(self.anchor) };
         for slot in &mut self.slots {
             let (a, b) = slot.release();
             for handle in [a, b] {
                 if handle != 0 {
-                    drop_event(handle);
+                    unsafe { drop_event(handle) };
                 }
             }
         }
@@ -216,8 +222,9 @@ unsafe extern "C" fn gpu_anchor(
         {
             continue;
         }
-        let t = &mut *lane.1.get();
-        let ok = timeline::accepts(t.anchor, t.context, context) && t.calibrate(context, stream);
+        let t = unsafe { &mut *lane.1.get() };
+        let ok = timeline::accepts(t.anchor, t.context, context)
+            && unsafe { t.calibrate(context, stream) };
         if ok {
             // A graph with its own node markers is outside this event FIFO.
             t.q.break_chain();
@@ -246,12 +253,12 @@ unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut
         {
             continue;
         }
-        let t = &mut *lane.1.get();
+        let t = unsafe { &mut *lane.1.get() };
         if !timeline::accepts(t.anchor, t.context, context) {
             lane.0.store(false, Release);
             continue;
         }
-        if t.begin(context, stream, *w) {
+        if unsafe { t.begin(context, stream, *w) } {
             *hint = i;
             return i + 1;
         }
@@ -263,7 +270,7 @@ unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut
 #[no_mangle]
 unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
     if let Some(lane) = LANES.get(ticket.wrapping_sub(1)) {
-        (*lane.1.get()).finish(success);
+        unsafe { (*lane.1.get()).finish(success) };
         lane.0.store(false, Release);
     }
 }
@@ -282,10 +289,10 @@ unsafe extern "C" fn gpu_flush(release: bool) {
             .compare_exchange(false, true, Acquire, Relaxed)
             .is_ok()
         {
-            let t = &mut *lane.1.get();
-            t.poll(true, release);
+            let t = unsafe { &mut *lane.1.get() };
+            unsafe { t.poll(true, release) };
             if release {
-                t.release();
+                unsafe { t.release() };
             }
             lane.0.store(false, Release);
         }
@@ -372,4 +379,168 @@ extern "C" fn stamp_decode(
         };
         emit_work(work, ticks(start), ticks(end), 0);
     }
+}
+
+use rupti_core::clock::Clock;
+use rupti_core::hw_stamp::{self, HwCursor};
+
+struct HwClock(AtomicBool, UnsafeCell<Clock>);
+unsafe impl Sync for HwClock {}
+static HW_CLOCKS: [HwClock; 16] =
+    [const { HwClock(AtomicBool::new(false), UnsafeCell::new(Clock::new())) }; 16];
+
+#[no_mangle]
+extern "C" fn hw_slot_index(seq: u64) -> usize {
+    hw_stamp::slot_index(seq)
+}
+
+#[no_mangle]
+extern "C" fn hw_slot_va(base_va: u64, slot: usize, is_end: bool) -> u64 {
+    hw_stamp::slot_va(base_va, slot, is_end)
+}
+
+#[no_mangle]
+extern "C" fn hw_normalize_cbid(cbid: u32) -> u32 {
+    hw_stamp::normalize_runtime_cbid(cbid)
+}
+
+#[no_mangle]
+extern "C" fn hw_pushbuf_engine(kind: u32, hint: u32) -> u32 {
+    hw_stamp::pushbuf_engine(kind, hint)
+}
+
+#[no_mangle]
+extern "C" fn hw_map_domain(internal: u32) -> u32 {
+    hw_stamp::map_driver_domain(internal)
+}
+
+#[no_mangle]
+extern "C" fn hw_sync_action(domain: u32, cbid: u32) -> u32 {
+    hw_stamp::sync_action(domain, cbid)
+}
+
+#[no_mangle]
+extern "C" fn hw_scan_limit(head: u64, tail: u64, flush: bool) -> usize {
+    let cur = HwCursor {
+        head,
+        tail,
+        dropped: 0,
+    };
+    cur.scan_limit(flush)
+}
+
+#[no_mangle]
+extern "C" fn hw_graph_offset(bank: usize, slot: usize, row_slots: usize) -> usize {
+    hw_stamp::graph_stamp_offset(bank, slot, row_slots).unwrap_or(usize::MAX)
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
+    let Some(slot) = HW_CLOCKS.get(idx) else {
+        return false;
+    };
+    while slot
+        .0
+        .compare_exchange_weak(false, true, Acquire, Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    let ok = unsafe { (*slot.1.get()).calibrate(g0, c0, g1, c1) };
+    slot.0.store(false, Release);
+    ok
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_emit_raw(idx: usize, raw_s: u64, raw_e: u64, work: &Work) -> bool {
+    let Some(slot) = HW_CLOCKS.get(idx) else {
+        return false;
+    };
+    while slot
+        .0
+        .compare_exchange_weak(false, true, Acquire, Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    let clock = unsafe { *slot.1.get() };
+    slot.0.store(false, Release);
+    let Some((s, e)) = hw_stamp::calibrate_pair(&clock, raw_s, raw_e) else {
+        return false;
+    };
+    emit_work(work, s, e, 0);
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_emit_pair(
+    idx: usize,
+    bp: u32,
+    bt: u64,
+    ep: u32,
+    et: u64,
+    work: &Work,
+) -> bool {
+    let Some((raw_s, raw_e)) = hw_stamp::decode_pair(bp, bt, ep, et) else {
+        return false;
+    };
+    unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_arch(major: u32, minor: u32) -> u32 {
+    hw_stamp::qmd_trampoline_arch(major, minor)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_cb0_va(qmd_ver: u16, w_lo: u32, w_hi: u32) -> u64 {
+    hw_stamp::qmd_cb0_va(qmd_ver, w_lo, w_hi).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_cb0_ts_offset(qmd_ver: u16) -> u64 {
+    hw_stamp::qmd_cb0_ts_offset(qmd_ver).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_patch_prog(
+    qmd_ver: u16,
+    tramp_va: u64,
+    orig_hi: u32,
+    out_lo: &mut u32,
+    out_hi: &mut u32,
+) -> bool {
+    let Some((lo, hi)) = hw_stamp::qmd_patch_prog(qmd_ver, tramp_va, orig_hi) else {
+        return false;
+    };
+    *out_lo = lo;
+    *out_hi = hi;
+    true
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_patch_rel(
+    qmd_ver: u16,
+    end_va: u64,
+    orig_hi: u32,
+    orig_ctrl: u32,
+    out_lo: &mut u32,
+    out_hi: &mut u32,
+    out_ctrl: &mut u32,
+) -> bool {
+    let Some((lo, hi, ctrl)) = hw_stamp::qmd_patch_rel(qmd_ver, end_va, orig_hi, orig_ctrl) else {
+        return false;
+    };
+    *out_lo = lo;
+    *out_hi = hi;
+    *out_ctrl = ctrl;
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_emit_qmd_pair(idx: usize, beg_ts: u64, end_ts: u64, work: &Work) -> bool {
+    let Some((raw_s, raw_e)) = hw_stamp::decode_qmd_pair(beg_ts, end_ts) else {
+        return false;
+    };
+    unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
 }
