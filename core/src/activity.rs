@@ -324,9 +324,9 @@ pub fn lookup_handle(key: u64, stored: u64, id: u32) -> u32 {
         0
     }
 }
-/// Linear probing over all 4096 intern slots, including wraparound.
+/// Linear probing over all 65536 intern slots, including wraparound.
 pub fn intern_slot(hash: u32, step: u32) -> u32 {
-    (hash % 4096 + step % 4096) % 4096
+    (hash % 65536 + step % 65536) % 65536
 }
 pub fn intern_action(occupied: bool, same_hash: bool, equal: bool) -> u32 {
     if !occupied {

@@ -55,56 +55,165 @@ static atomic_uint nvtx_reg_used;
 static char nvtx_domains[256][64];
 static atomic_uint nvtx_dom_used;
 
+enum {
+    NVTX_INTERN_CAP = 65536,
+    NVTX_ARENA_BYTES = 32 * 1024 * 1024,
+    NVTX_START_CAP = 65536,
+};
+
 typedef struct {
-    atomic_uint state; // empty, publishing, immutable
+    atomic_uint state; // 0=empty, 1=publishing, >=2=live(gen<<1)
     uint32_t hash;
     const char *text;
 } Marker;
-static Marker markers[4096];
-static char marker_text[4 * 1024 * 1024];
+
+typedef struct {
+    atomic_uint state; // 0=empty, 1=publishing, (gen<<2)|1=live, (gen<<2)|2=tombstone
+    uint64_t range;
+} NvtxStartSlot;
+
+static _Atomic(void *) markers_ptr;
+static _Atomic(void *) marker_text_ptr;
+static _Atomic(void *) nvtx_starts_ptr;
+static atomic_uint nvtx_intern_gen = 1;
 static atomic_size_t marker_used;
 
+static void *nvtx_ensure_mmap(_Atomic(void *) *slot, size_t bytes) {
+    void *cur = atomic_load_explicit(slot, memory_order_acquire);
+    if (cur) return cur;
+    void *mem = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return NULL;
+    void *expect = NULL;
+    if (atomic_compare_exchange_strong_explicit(slot, &expect, mem, memory_order_acq_rel,
+                                                memory_order_acquire)) {
+        return mem;
+    }
+    munmap(mem, bytes);
+    return expect;
+}
+
+static Marker *nvtx_markers_table(void) {
+    return (Marker *)nvtx_ensure_mmap(&markers_ptr, NVTX_INTERN_CAP * sizeof(Marker));
+}
+
+static char *nvtx_marker_arena(void) {
+    return (char *)nvtx_ensure_mmap(&marker_text_ptr, NVTX_ARENA_BYTES);
+}
+
+static NvtxStartSlot *nvtx_starts_table(void) {
+    return (NvtxStartSlot *)nvtx_ensure_mmap(&nvtx_starts_ptr,
+                                             NVTX_START_CAP * sizeof(NvtxStartSlot));
+}
+
 static void reset_markers(void) {
-    for (size_t i = 0; i < 4096; ++i) markers[i].state = 0;
-    marker_used = 0;
-    marker_id = 0;
+    uint32_t next = atomic_fetch_add_explicit(&nvtx_intern_gen, 1, memory_order_acq_rel) + 1;
+    if ((next & 0x3fffffffu) == 0) {
+        atomic_store_explicit(&nvtx_intern_gen, 1, memory_order_release);
+    }
+    atomic_store_explicit(&marker_used, 0, memory_order_release);
+    atomic_store_explicit(&marker_id, 0, memory_order_release);
+}
+
+static uint32_t nvtx_live_tag(void) {
+    uint32_t g = atomic_load_explicit(&nvtx_intern_gen, memory_order_acquire) & 0x3fffffffu;
+    return g ? (g << 1) : 2u;
+}
+
+static uint32_t nvtx_start_gen(void) {
+    uint32_t g = atomic_load_explicit(&nvtx_intern_gen, memory_order_acquire) & 0x3fffffffu;
+    return g ? g : 1u;
+}
+
+static void nvtx_start_record(uint64_t range_id) {
+    if (!range_id) return;
+    NvtxStartSlot *tbl = nvtx_starts_table();
+    if (!tbl) return;
+    uint32_t gen = nvtx_start_gen();
+    uint32_t live = (gen << 2) | 1u;
+    uint32_t h = (uint32_t)(range_id ^ (range_id >> 32)) * 2654435761u;
+    for (unsigned step = 0; step < NVTX_START_CAP; ++step) {
+        NvtxStartSlot *s = &tbl[intern_slot(h, step)];
+        for (;;) {
+            uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
+            if (st == 1) continue;
+            if (st == live && s->range == range_id) return;
+            if (st == live) break;
+            if (!atomic_compare_exchange_strong_explicit(&s->state, &st, 1, memory_order_acq_rel,
+                                                         memory_order_acquire))
+                continue;
+            s->range = range_id;
+            atomic_store_explicit(&s->state, live, memory_order_release);
+            return;
+        }
+    }
+}
+
+static bool nvtx_start_consume(uint64_t range_id) {
+    if (!range_id) return false;
+    NvtxStartSlot *tbl = (NvtxStartSlot *)atomic_load_explicit(&nvtx_starts_ptr,
+                                                               memory_order_acquire);
+    if (!tbl) return false;
+    uint32_t gen = nvtx_start_gen();
+    uint32_t live = (gen << 2) | 1u;
+    uint32_t tomb = (gen << 2) | 2u;
+    uint32_t h = (uint32_t)(range_id ^ (range_id >> 32)) * 2654435761u;
+    for (unsigned step = 0; step < NVTX_START_CAP; ++step) {
+        NvtxStartSlot *s = &tbl[intern_slot(h, step)];
+        for (;;) {
+            uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
+            if (st == 1) continue;
+            if (st == live) {
+                if (s->range == range_id) {
+                    if (atomic_compare_exchange_strong_explicit(&s->state, &st, tomb,
+                                                                memory_order_acq_rel,
+                                                                memory_order_acquire))
+                        return true;
+                    continue;
+                }
+                break;
+            }
+            if (st == tomb) break;
+            return false;
+        }
+    }
+    return false;
 }
 
 static const char *marker_name(const char *text) {
     if (!text) return NULL;
-    size_t length = strnlen(text, sizeof marker_text);
-    if (length == sizeof marker_text) {
-        lost();
-        return "<marker>";
-    }
+    Marker *markers = nvtx_markers_table();
+    char *marker_text = nvtx_marker_arena();
+    if (!markers || !marker_text) return "<marker>";
+    size_t length = strnlen(text, NVTX_ARENA_BYTES);
+    if (length == NVTX_ARENA_BYTES) return "<marker>";
     uint32_t hash = 2166136261u;
     for (size_t i = 0; i < length; ++i)
         hash = (hash ^ (unsigned char)text[i]) * 16777619u;
-    for (unsigned step = 0; step < 4096; ++step) {
+    uint32_t live = nvtx_live_tag();
+    for (unsigned step = 0; step < NVTX_INTERN_CAP; ++step) {
         Marker *slot = &markers[intern_slot(hash, step)];
         for (;;) {
             unsigned state = atomic_load_explicit(&slot->state, memory_order_acquire);
             if (state == 1) continue;
-            bool match = state && slot->hash == hash;
-            unsigned action = intern_action(state, match, match && !strcmp(text, slot->text));
+            bool occupied = (state == live);
+            bool match = occupied && slot->hash == hash;
+            unsigned action = intern_action(occupied, match, match && !strcmp(text, slot->text));
             if (!action) break;
             if (action == 2) return slot->text;
             if (!atomic_compare_exchange_strong(&slot->state, &state, 1)) continue;
             size_t offset = LOAD(marker_used);
             do {
-                if (length >= sizeof marker_text - offset) {
-                    slot->state = 0;
-                    lost();
+                if (length >= NVTX_ARENA_BYTES - offset) {
+                    atomic_store_explicit(&slot->state, 0, memory_order_release);
                     return "<marker>";
                 }
             } while (!atomic_compare_exchange_weak(&marker_used, &offset, offset + length + 1));
             slot->hash = hash;
             slot->text = memcpy(marker_text + offset, text, length + 1);
-            atomic_store_explicit(&slot->state, 2, memory_order_release);
+            atomic_store_explicit(&slot->state, live, memory_order_release);
             return slot->text;
         }
     }
-    lost();
     return "<marker>";
 }
 
@@ -145,14 +254,23 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
             depth = 0;
         }
         uint32_t key = (uint32_t)range;
+        bool drop_overflow = false;
         if (id == 1 || id == 8)
             key = atomic_fetch_add(&marker_id, 1) + 1;
+        if (id == 4 && key) {
+            nvtx_start_record(range);
+        } else if (id == 7) {
+            if (!nvtx_start_consume(range)) {
+                key = 0;
+            }
+        }
         if (id == 8) {
             if (depth < 64) {
                 nvtx_ranges()[depth].domain = domain;
                 nvtx_ranges()[depth].key = key;
             } else {
                 key = 0;
+                drop_overflow = true;
             }
             if (depth != UINT32_MAX)
                 ++depth;
@@ -185,7 +303,7 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
                          .name = marker_name(text)};
             uint64_t now = timestamp();
             emit_work(&work, now, now, 0);
-        } else {
+        } else if (drop_overflow) {
             lost();
         }
     }
@@ -300,7 +418,6 @@ static void *nvtx3_domain_create_a(const char *name) {
         }
         return (void *)(uintptr_t)(index + 1);
     }
-    lost();
     return NULL;
 }
 
@@ -321,7 +438,6 @@ static void *nvtx3_domain_register_string_a(void *domain, const char *str) {
         nvtx_reg_strings[index][len] = '\0';
         return (void *)(uintptr_t)(index + 1);
     }
-    lost();
     return NULL;
 }
 

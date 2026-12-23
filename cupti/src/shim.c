@@ -12,6 +12,7 @@
 #include <sched.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define THREAD_LOCAL static _Thread_local __attribute__((tls_model("initial-exec")))
@@ -500,7 +501,93 @@ static void count_drops(size_t count) {
     }
 }
 
+static atomic_size_t drops_pool, drops_etbl, drops_graph, drops_other;
+static atomic_int debug_env_state; // 0=uninit, 1=off, 2=on
+static atomic_bool debug_backend_logged;
+
+static bool rupti_debug_enabled(void) {
+    int st = atomic_load_explicit(&debug_env_state, memory_order_acquire);
+    if (!st) {
+        const char *v = getenv("RUPTI_DEBUG");
+        st = (v && v[0] && v[0] != '0') ? 2 : 1;
+        atomic_store_explicit(&debug_env_state, st, memory_order_release);
+    }
+    return st == 2;
+}
+
+static size_t dbg_append_str(char *buf, size_t pos, size_t cap, const char *s) {
+    while (*s && pos < cap) buf[pos++] = *s++;
+    return pos;
+}
+
+static size_t dbg_append_u64(char *buf, size_t pos, size_t cap, uint64_t v) {
+    char tmp[24];
+    size_t n = 0;
+    do {
+        tmp[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    } while (v && n < sizeof tmp);
+    while (n && pos < cap) buf[pos++] = tmp[--n];
+    return pos;
+}
+
+static void rupti_debug_emit(const char *buf, size_t len) {
+    (void)syscall(SYS_write, 2, buf, len);
+}
+
+static void rupti_debug_log_backend(const char *backend) {
+    if (!rupti_debug_enabled()) return;
+    if (atomic_exchange_explicit(&debug_backend_logged, true, memory_order_acq_rel)) return;
+    char buf[96];
+    size_t n = 0;
+    n = dbg_append_str(buf, n, sizeof buf, "[rupti] backend=");
+    n = dbg_append_str(buf, n, sizeof buf, backend);
+    n = dbg_append_str(buf, n, sizeof buf, "\n");
+    rupti_debug_emit(buf, n);
+}
+
+static void rupti_debug_log_finalize(bool etbl_was_active) {
+    if (!rupti_debug_enabled()) return;
+    size_t p = atomic_exchange_explicit(&drops_pool, 0, memory_order_acq_rel);
+    size_t e = atomic_exchange_explicit(&drops_etbl, 0, memory_order_acq_rel);
+    size_t g = atomic_exchange_explicit(&drops_graph, 0, memory_order_acq_rel);
+    size_t o = atomic_exchange_explicit(&drops_other, 0, memory_order_acq_rel);
+    char buf[192];
+    size_t n = 0;
+    n = dbg_append_str(buf, n, sizeof buf, "[rupti] finalize backend=");
+    n = dbg_append_str(buf, n, sizeof buf, etbl_was_active ? "etbl" : "events");
+    n = dbg_append_str(buf, n, sizeof buf, " drops_total=");
+    n = dbg_append_u64(buf, n, sizeof buf, (uint64_t)(p + e + g + o));
+    n = dbg_append_str(buf, n, sizeof buf, " pool=");
+    n = dbg_append_u64(buf, n, sizeof buf, (uint64_t)p);
+    n = dbg_append_str(buf, n, sizeof buf, " etbl=");
+    n = dbg_append_u64(buf, n, sizeof buf, (uint64_t)e);
+    n = dbg_append_str(buf, n, sizeof buf, " graph=");
+    n = dbg_append_u64(buf, n, sizeof buf, (uint64_t)g);
+    n = dbg_append_str(buf, n, sizeof buf, " other=");
+    n = dbg_append_u64(buf, n, sizeof buf, (uint64_t)o);
+    n = dbg_append_str(buf, n, sizeof buf, "\n");
+    rupti_debug_emit(buf, n);
+    atomic_store_explicit(&debug_backend_logged, false, memory_order_release);
+}
+
+static void lost_pool(void) {
+    atomic_fetch_add_explicit(&drops_pool, 1, memory_order_relaxed);
+    count_drops(1);
+}
+
+static void lost_etbl(void) {
+    atomic_fetch_add_explicit(&drops_etbl, 1, memory_order_relaxed);
+    count_drops(1);
+}
+
+static void lost_graph(void) {
+    atomic_fetch_add_explicit(&drops_graph, 1, memory_order_relaxed);
+    count_drops(1);
+}
+
 void lost(void) {
+    atomic_fetch_add_explicit(&drops_other, 1, memory_order_relaxed);
     count_drops(1);
 }
 
@@ -947,6 +1034,8 @@ int cuptiUnsubscribe(void *subscription) {
     return 0;
 }
 
+#include "cbid_names.h"
+
 int cuptiGetCallbackName(uint32_t domain, uint32_t id, const char **out) {
     if (INVALID_POINTER(out)) {
         return 1;
@@ -960,6 +1049,11 @@ int cuptiGetCallbackName(uint32_t domain, uint32_t id, const char **out) {
     const char *cached = etbl_cached_cb_name(domain, id);
     if (cached) {
         *out = cached;
+        return 0;
+    }
+    const char *static_name = cbid_static_name(domain, id);
+    if (static_name) {
+        *out = static_name;
         return 0;
     }
     return 1;
@@ -1648,11 +1742,11 @@ static void stamp_metadata(Work *);
 // entry points before CUPTI was loaded. Pair entry/exit with the existing
 // correlation stack. Only the outermost allocator owns the lifetime event.
 typedef struct {
-    Dimensions cluster;
+    Dimensions cluster, launch_grid, launch_block;
     uint32_t epoch, symbols, shared;
     Work transfer;
     uint64_t start;
-    bool stamped;
+    bool stamped, launch_dims_valid;
 } DispatchState;
 _Static_assert(sizeof(EtblTls) + sizeof(DispatchState) <= TLS_PAGE_BYTES - TLS_OFF_ETBL,
                "dispatch state fits");
@@ -1667,6 +1761,15 @@ static uint32_t dispatch_shared_bytes(void) {
     return dispatch_state()->shared;
 }
 
+static bool dispatch_launch_dims(Dimensions *grid, Dimensions *block, uint32_t *shared) {
+    DispatchState *s = dispatch_state();
+    if (!s->launch_dims_valid) return false;
+    *grid = s->launch_grid;
+    *block = s->launch_block;
+    *shared = s->shared;
+    return true;
+}
+
 static void enable_metadata(EtblEnableCbFn enable, uint32_t h, uint64_t k) {
     bool all = LOAD(scoped);
     for (Site *s = sites; s->name; ++s) {
@@ -1676,9 +1779,17 @@ static void enable_metadata(EtblEnableCbFn enable, uint32_t h, uint64_t k) {
         if (sync_transfer_id(d, id) && (all || (k & 6)))
             enable(1, h, 5+d, id);
         if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
-            if ((d == 1 && (id == 22 || id == 680 || id == 652 || id == 653)) ||
+            if ((d == 1 && (id == 22 || id == 680)) ||
                 (d == 2 && (id == 430 || id == 431))) enable(1, h, 5+d, id);
         }
+    }
+    if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
+        static const uint32_t drv_launch[] = {307, 442, 477, 478, 652, 653};
+        static const uint32_t rt_launch[] = {211, 214, 269, 270, 430, 431};
+        for (unsigned i = 0; i < sizeof drv_launch / sizeof *drv_launch; ++i)
+            enable(1, h, 6, drv_launch[i]);
+        for (unsigned i = 0; i < sizeof rt_launch / sizeof *rt_launch; ++i)
+            enable(1, h, 7, rt_launch[i]);
     }
     static const uint32_t lifecycle[] = {10,11,14,15,122,127,235,303,322,323,324,325,326,
                                          386,389,517,545,645,757};
@@ -1727,6 +1838,11 @@ static void transfer_enter(DispatchState *s, unsigned domain, unsigned id, const
 static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d, unsigned id) {
     const uintptr_t *p = cb->functionParams;
     bool ok = !cb->functionReturnValue || !*(const int *)cb->functionReturnValue;
+    if ((d == 1 && (id == 307 || id == 442 || id == 477 || id == 478 || id == 652 || id == 653)) ||
+        (d == 2 && (id == 211 || id == 214 || id == 269 || id == 270 || id == 430 || id == 431))) {
+        s->launch_dims_valid = false;
+        s->shared = 0;
+    }
     if (ok && d == 1) driver_metadata(id, p);
     if (etbl_tls.depth != 1) return;
     uint64_t mask = etbl_fast_mask(cb->context);
@@ -1766,26 +1882,41 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
     }
     if (!etbl_tls.depth) {
         s->cluster = (Dimensions){0};
+        s->launch_grid = (Dimensions){0};
+        s->launch_block = (Dimensions){0};
         s->shared = 0;
+        s->launch_dims_valid = false;
         s->transfer.kind = 0;
         if (p && sync_transfer_id(d,id)) transfer_enter(s,d,id,p);
     }
-    // Other API packets can be smaller than a pointer.
+    // Capture public-ABI launch geometry & sharedMemBytes across all driver/runtime branches.
     if (p && domain == 6 && (id == 652 || id == 653)) {
         Operation op = driver_launch((void *)p[0], NULL);
         s->cluster = op.cluster;
+        s->launch_grid = op.work.grid;
+        s->launch_block = op.work.block;
         s->shared = op.work.dynamic;
+        s->launch_dims_valid = true;
     }
     if (p && domain == 7 && (id == 430 || id == 431)) {
         Operation op = runtime_launch((void *)p[0], NULL);
         s->cluster = op.cluster;
+        s->launch_grid = op.work.grid;
+        s->launch_block = op.work.block;
         s->shared = op.work.dynamic;
+        s->launch_dims_valid = true;
     }
-    if (p && domain == 6 && (id == 307 || id == 442)) {
+    if (p && domain == 6 && (id == 307 || id == 442 || id == 477 || id == 478)) {
+        s->launch_grid = (Dimensions){(uint32_t)p[1], (uint32_t)(p[1] >> 32), (uint32_t)p[2]};
+        s->launch_block = (Dimensions){(uint32_t)(p[2] >> 32), (uint32_t)p[3], (uint32_t)(p[3] >> 32)};
         s->shared = (uint32_t)p[4];
+        s->launch_dims_valid = true;
     }
-    if (p && domain == 7 && (id == 211 || id == 214)) {
+    if (p && domain == 7 && (id == 211 || id == 214 || id == 269 || id == 270)) {
+        s->launch_grid = (Dimensions){(uint32_t)p[1], (uint32_t)(p[1] >> 32), (uint32_t)p[2]};
+        s->launch_block = (Dimensions){(uint32_t)(p[2] >> 32), (uint32_t)p[3], (uint32_t)(p[3] >> 32)};
         s->shared = (uint32_t)p[5];
+        s->launch_dims_valid = true;
     }
 }
 
@@ -1971,11 +2102,13 @@ int cuptiFinalize(void) {
     subscriber = NULL;
     user = NULL;
     handle = 0;
+    bool etbl_was = etbl_active();
     etbl_finalize();
     poll_graphs(true);
     retire_modules();
     dyn_retire_modules();
     gpu_flush(true);
+    rupti_debug_log_finalize(etbl_was);
     flush_buffers();
     request = NULL;
     complete = NULL;

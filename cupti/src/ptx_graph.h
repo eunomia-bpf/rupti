@@ -319,11 +319,11 @@ static int launch_stamps(Graph *g, Call *call, int (*real)(void *, void *), void
     int rc = real(g->exec, stream);
     if (!rc) {
         if (q->pending == 64)
-            lost();
+            lost_graph();
         s->work[q->submitted & 63] = call->work;
         if (s->module->clock != clock_fn) {
             s->work[q->submitted & 63].kind = 0;
-            lost();
+            lost_graph();
         }
         stamp_shift(q, true);
     }
