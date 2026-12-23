@@ -340,3 +340,50 @@ theorem absent (xs : List pc.Hot) (f : Key → Nat) (inv : summary xs f)
   obtain ⟨l,hl,rfl⟩ := List.mem_iff_getElem.mp hv
   exact floor l hl
 end SamplingProof
+
+namespace SamplingProof
+
+theorem interval (t : U64) :
+    pma.pm_interval_valid t ⦃ b => b = true ↔ 50000 ≤ t.val ∧ t.val ≤ 1000000 ⦄ := by
+  unfold pma.pm_interval_valid
+  step*
+
+theorem catch_up (s : pma.SampleRing) (p n : U64) :
+    s.catch_up p n ⦃ t =>
+      t.read.val = max s.read.val (p.val - n.val) ∧
+      (t.overflow = true ↔ s.overflow = true ∨ s.read.val + n.val < p.val) ⦄ := by
+  unfold pma.SampleRing.catch_up
+  step* <;> simp_all [global_simps] <;> omega
+
+theorem wrap (i n : U64) (positive : 0 < n.val) :
+    pma.SampleRing.index i n ⦃ j =>
+      j.val = i.val % n.val ∧ j.val < n.val ∧ (i.val + n.val) % n.val = j.val ⦄ := by
+  unfold pma.SampleRing.index
+  step*; simp_all [global_simps,Nat.mod_lt _ positive]
+
+@[local step] theorem percent (a : U32) (b : U64) :
+    pma.percentage a b ⦃ r => 0 < r.2.val ∧ r.1.val ≤ 100 * r.2.val ∧
+      r.1.val < 2^40 ∧ (b.val = 0 → r.1.val = 0) ⦄ := by
+  unfold pma.percentage
+  step*; simp_all [global_simps]; scalar_tac
+
+theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) :
+    pma.eval_metric i d peak ⦃ r => 0 < r.2.val ∧ r.1.val < 2^40 ∧
+      (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ 16 ≤ i.val → r.1.val ≤ 100 * r.2.val) ⦄ := by
+  have product (x y : U32) : x.val * y.val < 2^64 := by
+    have h := Nat.mul_le_mul (show x.val ≤ 4294967295 by scalar_tac)
+      (show y.val ≤ 4294967295 by scalar_tac)
+    omega
+  unfold pma.eval_metric
+  split <;> step*
+  all_goals simp_all [global_simps,
+    show (0#32#uscalar : U32).val = 0 by rfl,
+    show (1#32#uscalar : U32).val = 1 by rfl,
+    show (2#32#uscalar : U32).val = 2 by rfl,
+    show (4#32#uscalar : U32).val = 4 by rfl,
+    show (6#32#uscalar : U32).val = 6 by rfl,
+    show (7#32#uscalar : U32).val = 7 by rfl,
+    show (9#32#uscalar : U32).val = 9 by rfl]
+  all_goals scalar_tac
+
+end SamplingProof

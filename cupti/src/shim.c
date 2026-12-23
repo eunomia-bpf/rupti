@@ -1332,7 +1332,7 @@ int cuptiFinalize(void) {
     kinds = 0;
     reset_scopes();
     reset_allocations();
-    profiler = (Profiler){0};
+    profiler_cleanup();
     etbl_reset_bits();
     for (Site *site = sites; site->name; site++) {
         site->callback = false;

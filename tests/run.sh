@@ -55,7 +55,7 @@ ${prefix}nm -D --defined-only "$so" | awk '{print $3}' | sort > "$out/exports"
 grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
   cut -d' ' -f2 | tr -d '(' | sort > "$out/header"
 diff -u "$out/header" "$out/exports"
-test "$(wc -l < "$out/exports")" -eq 38
+test "$(wc -l < "$out/exports")" -eq 45
 diff -u tests/rupti.abi "$out/exports"
 python3 tests/abi.py > "$out/layout.c"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude "$out/layout.c" -o "$out/layout"

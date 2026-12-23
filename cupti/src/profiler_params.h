@@ -162,3 +162,16 @@ typedef struct {
     size_t numMetrics;
     double *pMetricValues;
 } ProfilerHostEvaluateToGpuValues;
+
+// Opaque, versioned configuration and counter data images.
+typedef struct {
+    uint32_t signature, mask;
+} MetricPlan;
+typedef struct {
+    uint64_t start, end;
+    uint32_t delta[20], peak_warps, reserved;
+} CounterSample;
+typedef struct {
+    MetricPlan plan;
+    size_t count;
+} ImageHeader;

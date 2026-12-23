@@ -224,3 +224,11 @@ theorem assemble (s : pc.Partial) (x : U8) (bw : Bool) :
   cases bw <;> step* <;> split <;> step* <;> split <;> step* <;> split <;> step*
   simp_all [global_simps]; grind
 end PcProof
+
+theorem PcProof.enable (v : pma.Variant) :
+    pma.pc_enable_value v ⦃ r => r.val =
+      match v with
+      | .Gb100 => 15
+      | .Gb20b => 11
+      | _ => 1 ⦄ := by
+  cases v <;> simp [pma.pc_enable_value, global_simps]

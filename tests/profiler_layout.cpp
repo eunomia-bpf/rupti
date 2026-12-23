@@ -233,3 +233,9 @@ static_assert(offsetof(CUpti_Profiler_Host_EvaluateToGpuValues_Params, pMetricVa
               offsetof(ProfilerHostEvaluateToGpuValues, pMetricValues));
 static_assert(sizeof(CUpti_Profiler_Host_EvaluateToGpuValues_Params) ==
               sizeof(ProfilerHostEvaluateToGpuValues));
+
+static_assert(sizeof(MetricPlan) == 8);
+static_assert(sizeof(ImageHeader) == 16);
+static_assert(sizeof(CounterSample) == 104);
+static_assert(offsetof(CounterSample, delta) == 16);
+static_assert(offsetof(CounterSample, peak_warps) == 96);

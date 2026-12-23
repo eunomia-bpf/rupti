@@ -265,7 +265,11 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     const uint16_t *counts = top->counts;
     size_t gpcs = top->gpcs;
     int blackwell = top->blackwell;
-    int rc = pc ? rupti_pc_program_topology(rm, &register_bounds, top) : 0;
+    uint32_t profile[9];
+    int rc = pc ? rupti_pc_program_topology(rm, &register_bounds, top)
+                : rupti_pm_program(rm, &register_bounds, top, profile);
+    if (!rc && !pc)
+        rc = rupti_pm_stream_enable(rm, &register_bounds, top);
     if (rc)
         return rc;
     uint32_t prev[4] = {0};
@@ -629,7 +633,6 @@ int main(int argc, char **argv) {
         rupti_rm_free(&r2);
     }
 
-    size_t n_gpc = topology.gpcs;
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) {
         stream_rc = -EINVAL;
@@ -686,8 +689,6 @@ int main(int argc, char **argv) {
             printf("[5] rupti_pm_start(pc=%d, %s) rc=0x%x channel=%u va=0x%llx\n", pc_stream,
                    pc_stream ? "PC_SAMPLER" : "SMPC", src, pma.channel, (unsigned long long)pma.va);
             if (src == 0) {
-                uint16_t credits[32];
-                memcpy(credits, topology.counts, sizeof credits);
                 int crc = 0;
                 bool is_gb100 = topology.architecture == 0x1a0;
                 bool is_gb20b = topology.architecture == 0x1b0 && topology.implementation == 0xb;
@@ -699,15 +700,9 @@ int main(int argc, char **argv) {
                     if (!crc && (disable.count != 1 || disable.ops[0].status))
                         crc = -EIO;
                 }
-                if (is_gb100) {
-                    for (size_t i = 0; i < n_gpc; ++i)
-                        credits[i] = topology.counts[i] * 2 < 40 ? topology.counts[i] * 2 : 40;
-                } else if (is_gb20b) {
-                    for (size_t i = 0; i < n_gpc; ++i)
-                        credits[i] = 40;
-                }
+                // Query chiplet credit pools and their logical GPC mapping after bind.
                 if (!crc)
-                    crc = rupti_pm_credits(&rm_pm, pma.channel, credits, n_gpc);
+                    crc = rupti_pm_topology_credits(&rm_pm, pma.channel, &topology);
                 if (crc) {
                     stream_rc = crc;
                 } else if (pm) {

@@ -150,3 +150,17 @@ theorem region (base n : Usize) :
   scalar_tac
 
 end Completeness
+
+theorem Completeness.sampling_family (a : U32) :
+    pma.sampling_register_family a ⦃ r =>
+      (r = .Some false ↔ a.val = 320 ∨ a.val = 352 ∨ a.val = 368 ∨ a.val = 384 ∨ a.val = 400) ∧
+      (r = .Some true ↔ a.val = 416 ∨ a.val = 432) ⦄ := by
+  unfold pma.sampling_register_family pma.register_family
+  split <;> (try split) <;> simp_all [global_simps,
+    show (320#32#uscalar : U32).val = 320 by rfl,
+    show (352#32#uscalar : U32).val = 352 by rfl,
+    show (368#32#uscalar : U32).val = 368 by rfl,
+    show (384#32#uscalar : U32).val = 384 by rfl,
+    show (400#32#uscalar : U32).val = 400 by rfl,
+    show (416#32#uscalar : U32).val = 416 by rfl,
+    show (432#32#uscalar : U32).val = 432 by rfl]

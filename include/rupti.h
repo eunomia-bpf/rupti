@@ -111,6 +111,19 @@ typedef struct {
     uint32_t words[5], reserved;
 } rupti_counter_snapshot;
 int rupti_pm_attach(const rupti_counter_source *);
+/* Optional extended collector. Extra register order is issued instructions,
+ * active warps, L1 sectors, L2 hits, DRAM read/write bytes, NVLink RX/TX bytes,
+ * PCIe read/write bytes and stalled warps (long scoreboard, wait, barrier,
+ * short scoreboard, math pipe throttle). Supply peak warps per active SM. */
+typedef struct {
+    uint64_t time;
+    uint32_t words[20], peak_warps, reserved;
+} rupti_full_snapshot;
+int rupti_pm_attach_full(const rupti_counter_source *, const uint32_t extra[15], uint32_t peak_warps);
+int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_snapshot *);
+int rupti_pm_detach(uint32_t ordinal);
+int rupti_pm_auto_open(uint32_t ordinal);
+int rupti_pm_auto_close(uint32_t ordinal);
 int rupti_pm_snapshot(uint32_t ordinal, uint64_t (*now)(void), rupti_counter_snapshot *);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
@@ -120,6 +133,8 @@ int rupti_pm_start(const rupti_rm *, rupti_pma *, int pc_window);
 int rupti_pm_stop(const rupti_rm *, uint32_t channel, int pc_window);
 int rupti_pm_update(const rupti_rm *, rupti_cursor *);
 int rupti_pm_credits(const rupti_rm *, uint32_t channel, const uint16_t *, size_t);
+int rupti_pm_stream_enable(const rupti_rm *, const rupti_profile *, const rupti_topology *);
+int rupti_pm_topology_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_exec(const rupti_rm *, const rupti_profile *, rupti_batch *);
 int rupti_pc_program(const rupti_rm *, const rupti_profile *, rupti_batch *, uint32_t channel,
                      int blackwell, uint32_t max_tpc, const uint16_t *tpc_counts, size_t gpcs);

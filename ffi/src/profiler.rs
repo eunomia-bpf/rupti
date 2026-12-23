@@ -12,11 +12,12 @@ use rupti_core::{
     rm_proto::*,
 };
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Rm {
     pub(super) fd: i32,
     pub(super) client: u32,
-    parent: u32,
-    object: u32,
+    pub(super) parent: u32,
+    pub(super) object: u32,
 }
 #[repr(C)]
 pub struct Mapping {
@@ -51,14 +52,14 @@ macro_rules! borrow {
     (@err) => {-22}; (@err void) => {{}};
 }
 impl Rm {
-    fn io<T>(&self, number: usize, p: &mut T, status: fn(&T) -> u32) -> i32 {
+    pub(super) fn io<T>(&self, number: usize, p: &mut T, status: fn(&T) -> u32) -> i32 {
         if self.fd < 3 {
             return -9;
         }
         let r = unsafe { syscall(IOCTL, self.fd as usize, number, p as *mut _ as usize) };
         rupti_core::rm_proto::status(r as i64, status(p))
     }
-    fn alloc<T>(&self, class: u32, p: &mut T) -> i32 {
+    pub(super) fn alloc<T>(&self, class: u32, p: &mut T) -> i32 {
         let mut a = Alloc {
             client: self.client,
             parent: self.parent,
@@ -70,7 +71,7 @@ impl Rm {
         };
         self.io(0xc020462b, &mut a, |p| p.status)
     }
-    fn cmd<T>(&self, cmd: u32, p: &mut T) -> i32 {
+    pub(super) fn cmd<T>(&self, cmd: u32, p: &mut T) -> i32 {
         let mut c = command(
             self.client,
             self.object,
@@ -760,9 +761,16 @@ impl LegacyProgram<'_> {
     }
 }
 
+fn pre_blackwell(v: pma::Variant) -> bool {
+    !matches!(
+        v,
+        pma::Variant::Gb100 | pma::Variant::Gb202 | pma::Variant::Gb20b
+    )
+}
+
 fn program_pc_globals(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Result<(), i32> {
     use pma::Variant;
-    if matches!(v, Variant::Legacy) {
+    if pre_blackwell(v) {
         for g in 0..top.gpcs {
             // Preserve the other bits of the legacy GPC routing register.
             if !b.batch.write(0x244000 + g * 0x200, 0x100, 0x100, 0) {
@@ -821,11 +829,7 @@ fn program_pc_sms(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Resul
             if mask & (1 << physical) == 0 {
                 continue;
             }
-            let t = if matches!(v, pma::Variant::Legacy) {
-                logical
-            } else {
-                physical
-            };
+            let t = if pre_blackwell(v) { logical } else { physical };
             for sm in 0..2 {
                 let base = pma::sm_base_for(v, g, t, sm, count, top.max_tpc).ok_or(-22)?;
                 for i in 0.. {
@@ -844,22 +848,20 @@ fn program_pc_sms(b: &mut Program<'_>, v: pma::Variant, top: &Topology) -> Resul
 fn program_pc(r: &Rm, p: &ChipProfile, top: &Topology) -> Result<(), i32> {
     use pma::Variant;
     let v = topology_variant(top)?;
-    let gr = if matches!(v, Variant::Legacy) {
-        0x419800
-    } else {
-        0x424000
-    };
+    // Reject an overlapping bank layout before the first register write.
+    pma::sm_base_for(v, 0, 0, 0, 1, top.max_tpc).ok_or(-95)?;
+    let gr = if pre_blackwell(v) { 0x419800 } else { 0x424000 };
     let mut b = Program::new(r, p);
     b.write(gr + 0x3dc, 0, 1)?;
     b.flush(false)?;
     program_pc_globals(&mut b, v, top)?;
     program_pc_routers(&mut b, v, top)?;
-    if matches!(v, Variant::Legacy | Variant::Gb202) {
+    if pre_blackwell(v) || matches!(v, Variant::Gb202) {
         b.write(gr + 0x304, 0x80808a, 0)?;
         b.flush(false)?;
     }
     program_pc_sms(&mut b, v, top)?;
-    let enable = if matches!(v, Variant::Gb20b) { 0x0b } else { 1 };
+    let enable = pma::pc_enable_value(v);
     b.write(gr + 0x3dc, enable, 1)?;
     b.flush(false)
 }
@@ -906,4 +908,119 @@ pub unsafe extern "C" fn rupti_pm_program(
         Ok(())
     })();
     result.err().unwrap_or(0)
+}
+
+// Continuous PMA routing is independent of the snapshot-only PMM program.
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_enable(
+    r: *const Rm,
+    p: *const ChipProfile,
+    top: *const Topology,
+) -> i32 {
+    borrow!(r,p,top;);
+    let result = (|| {
+        let v = topology_variant(top)?;
+        let mut b = Program::new(r, p);
+        for i in 0..3 {
+            if let Some((reg, value)) = pma::pm_stream_enable_write(v, i) {
+                b.write(reg, value, 0)?;
+            }
+        }
+        b.flush(false)
+    })();
+    result.err().unwrap_or(0)
+}
+
+fn unsupported(rc: i32) -> bool {
+    matches!(rc, 0x24 | 0x56 | -25 | -95)
+}
+
+fn pool_shares(pools: &CreditPools, map: &CreditMapping, out: &mut [u16]) -> Result<(), i32> {
+    if map.status != 0 || map.count as usize != out.len() {
+        return Err(-71);
+    }
+    let pools = pools.pools.get(..pools.count as usize).ok_or(-71)?;
+    let queries = map.queries.get(..out.len()).ok_or(-71)?;
+    for (g, (entry, &[kind, index, id])) in out.iter_mut().zip(queries).enumerate() {
+        if kind != 2 || index as usize != g {
+            return Err(-71);
+        }
+        let mut matches = pools.iter().filter(|p| p.kind == 2 && p.id == id);
+        let total = matches.next().ok_or(-71)?.total;
+        if matches.next().is_some() {
+            return Err(-71);
+        }
+        let members = queries.iter().filter(|q| q[2] == id).count();
+        *entry = credit_share(total.into(), members as u32) as u16;
+        if *entry == 0 {
+            return Err(-28);
+        }
+    }
+    Ok(())
+}
+
+fn query_credits(r: &Rm, out: &mut [u16]) -> Result<(), i32> {
+    let mut pools: CreditPools = unsafe { core::mem::zeroed() };
+    let mut rc = r.cmd(0xb0cc0115, &mut pools);
+    if rc == 0 {
+        let mut map: CreditMapping = unsafe { core::mem::zeroed() };
+        map.count = out.len() as u16;
+        for (g, q) in map.queries.iter_mut().take(out.len()).enumerate() {
+            *q = [2, g as u8, 0xff];
+        }
+        rc = r.cmd(0xb0cc0116, &mut map);
+        if rc == 0 {
+            return pool_shares(&pools, &map, out);
+        }
+    }
+    if !unsupported(rc) {
+        return Err(rc);
+    }
+    let mut total = 0u32;
+    let rc = r.cmd(0xb0cc010d, &mut total);
+    if rc == 0 {
+        let share = credit_share(total, out.len() as u32);
+        if share == 0 {
+            return Err(-28);
+        }
+        out.fill(share as u16);
+    } else if !unsupported(rc) {
+        return Err(rc);
+    }
+    // Pre-pool drivers without a total query retain one credit per TPC.
+    Ok(())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_topology_credits(
+    r: *const Rm,
+    c: u32,
+    top: *const Topology,
+) -> i32 {
+    borrow!(r,top;);
+    if c > 255 || topology_variant(top).is_err() {
+        return -22;
+    }
+    let mut counts = top.counts;
+    let n = top.gpcs as usize;
+    let Some(entries) = counts.get_mut(..n) else {
+        return -22;
+    };
+    if let Err(rc) = query_credits(r, entries) {
+        return rc;
+    }
+    unsafe { rupti_pm_credits(r, c, counts.as_ptr(), n) }
+}
+
+pub(super) fn release_domains(r: &Rm, v: pma::Variant, p: &ChipProfile) -> i32 {
+    let Some(domains) = pma::pmm_domains(v) else {
+        return -95;
+    };
+    let mut b = Program::new(r, p);
+    for base in domains {
+        if let Err(rc) = b.write(base + 0x9c, 0, 0) {
+            return rc;
+        }
+    }
+    b.flush(false).err().unwrap_or(0)
 }

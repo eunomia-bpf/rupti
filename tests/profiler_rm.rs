@@ -1,0 +1,310 @@
+// Drive the production setup, programming and rollback paths through RM frames.
+#![allow(dead_code)]
+#[path = "../ffi/src/common.rs"]
+mod common;
+mod counters {
+    include!("../ffi/src/counters.rs");
+
+    extern "C" fn now() -> u64 {
+        1
+    }
+
+    #[test]
+    fn borrowed_devices() {
+        // Keep ordinal zero free for the automatic-client test.
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for ordinal in [1, 15] {
+                let gate = &barrier;
+                scope.spawn(move || {
+                    let source = Source {
+                        profiler: Rm {
+                            fd: 4,
+                            client: 10,
+                            parent: 11,
+                            object: 12,
+                        },
+                        subdevice: 11,
+                        ordinal,
+                        registers: [ordinal * 4; 5],
+                        read_end: 4096,
+                    };
+                    let extra = [ordinal * 8; 15];
+                    assert_eq!(unsafe { rupti_pm_attach_full(&source, &extra, 64) }, 0);
+                    assert_eq!(unsafe { rupti_pm_attach(&source) }, -16);
+                    gate.wait();
+                    assert_eq!(rupti_pm_auto_open(ordinal), 0);
+                    assert_eq!(rupti_pm_auto_close(ordinal), 0);
+                    let mut sample = FullSnapshot::default();
+                    assert_eq!(
+                        unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
+                        0
+                    );
+                    assert_eq!(sample.words[..5], source.registers);
+                    assert_eq!(sample.words[5..], extra);
+                    assert_eq!(sample.peak_warps, 64);
+                    assert_eq!(rupti_pm_detach(ordinal), 0);
+                    assert_eq!(
+                        unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
+                        -19
+                    );
+                });
+            }
+        });
+        assert_eq!(rupti_pm_auto_open(16), -22);
+    }
+}
+#[path = "../ffi/src/profiler.rs"]
+mod profiler;
+use common::{__errno_location, SavedErrno};
+use rupti_core::{pma::*, ring::Record, rm_proto::*};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Driver {
+    mode: u32,
+    calls: Vec<u32>,
+    credits: Vec<u16>,
+    writes: Vec<(u32, u32)>,
+    freed: usize,
+}
+thread_local! {static DRIVER:RefCell<Driver>=RefCell::new(Driver::default());}
+
+mod rm {
+    use super::*;
+    use std::{ffi::CStr, fs::File, os::fd::IntoRawFd};
+    pub const IOCTL: usize = 16;
+
+    pub unsafe fn syscall(n: usize, _fd: usize, request: usize, arg: usize) -> isize {
+        if n != IOCTL {
+            let path = CStr::from_ptr(request as *const i8).to_str().unwrap();
+            assert!(matches!(path, "/dev/nvidiactl" | "/dev/nvidia17"));
+            return File::open("/dev/null").unwrap().into_raw_fd() as isize;
+        }
+        DRIVER.with_borrow_mut(|d| match request {
+            0xc020462b => {
+                let a = &mut *(arg as *mut Alloc);
+                match a.class {
+                    0x41 => a.object = 123,
+                    0x80 => assert_eq!(a.len, 56),
+                    0x2080 => assert_eq!(a.len, 4),
+                    0xb2cc => assert_eq!(a.len, 8),
+                    0x3e => {
+                        assert_eq!(a.len, 128);
+                        let args = &*(a.params as *const [u64; 16]);
+                        assert!(args[8] >= args[9] && args[9].is_power_of_two());
+                    }
+                    _ => panic!("unexpected class"),
+                }
+                a.status = 0;
+            }
+            0xc0104629 => {
+                (*(arg as *mut [u32; 4]))[3] = 0;
+                d.freed += 1;
+            }
+            RM_CONTROL => control(&mut *(arg as *mut Control), d),
+            _ => panic!("unexpected request"),
+        });
+        0
+    }
+    unsafe fn control(c: &mut Control, d: &mut Driver) {
+        d.calls.push(c.cmd);
+        c.status = 0;
+        let p = c.params;
+        match c.cmd {
+            0x201 => *(p as *mut u32) = 3,
+            0x205 => *(p as *mut [u32; 8]) = [3, 0, 0, 0, 0, 0, 17, 0],
+            0x20801701 => *(p as *mut [u32; 4]) = [0x1a0, 3, 0, 0],
+            0x20801201 => {
+                let a = &*(p as *const [u64; 4]);
+                *(a[1] as *mut [[u32; 2]; 2]) = [[0x17, 10], [0x20, 2]];
+            }
+            0x2080122a => (*(p as *mut [u64; 3]))[2] = 255,
+            0x2080122b => (*(p as *mut [u64; 3]))[2] |= 1023 << 32,
+            0xb0cc011d => *(p as *mut u8) = 1,
+            0xb0cc0115 => {
+                assert_eq!(c.size, 124);
+                if d.mode == 1 {
+                    c.status = 0x56;
+                    return;
+                }
+                let a = &mut *(p as *mut CreditPools);
+                a.count = 2;
+                a.pools[0] = CreditPool {
+                    total: 160,
+                    id: 9,
+                    kind: 2,
+                };
+                a.pools[1] = CreditPool {
+                    total: if d.mode == 2 { 104 } else { 160 },
+                    id: 4,
+                    kind: 2,
+                };
+            }
+            0xb0cc0116 => {
+                assert_eq!(c.size, 194);
+                if d.mode == 3 {
+                    c.status = 0x24;
+                    return;
+                }
+                let a = &mut *(p as *mut CreditMapping);
+                assert_eq!(a.count, 8);
+                for (i, q) in a.queries[..8].iter_mut().enumerate() {
+                    assert_eq!(q[..2], [2, i as u8]);
+                    q[2] = if i < 4 { 9 } else { 4 };
+                }
+                if d.mode == 4 {
+                    a.queries[4][2] = 10;
+                }
+            }
+            0xb0cc010d => *(p as *mut u32) = 160,
+            0xb0cc010e => {
+                let a = &*(p as *const Credits);
+                d.credits = a.entries[..a.count as usize].iter().map(|q| q[1]).collect();
+            }
+            0xb0cc010a => {
+                let b = &mut *(p as *mut Batch);
+                for op in &mut b.ops[..b.count as usize] {
+                    if op.op == 1 {
+                        d.writes.push((op.offset, op.value));
+                    } else {
+                        op.value = op.offset;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    pub unsafe fn rupti_rm_sample(
+        _: i32,
+        _: u32,
+        _: u32,
+        _: Option<extern "C" fn() -> u64>,
+        time: &mut Sample,
+        _: &mut u64,
+    ) -> i32 {
+        time.gpu = 100;
+        0
+    }
+}
+
+#[test]
+fn auto_setup_and_rollback() {
+    for mode in 0..=4 {
+        DRIVER.replace(Driver {
+            mode,
+            ..Default::default()
+        });
+        let rc = counters::rupti_pm_auto_open(0);
+        assert_eq!(rc, if mode == 4 { -71 } else { 0 });
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+        let d = DRIVER.take();
+        assert_eq!(d.freed, 1);
+        assert!(d.calls.contains(&0xb0cc0108));
+        if mode == 4 {
+            assert!(d.credits.is_empty());
+            continue;
+        }
+        let expected = match mode {
+            1 | 3 => vec![20; 8],
+            2 => vec![40, 40, 40, 40, 26, 26, 26, 26],
+            _ => vec![40; 8],
+        };
+        assert_eq!(d.credits, expected);
+        assert!(d.writes.contains(&(0x2b111c, 1)));
+        assert_eq!(d.writes.last(), Some(&(0x24c09c, 0)));
+    }
+}
+
+#[test]
+fn profiles_and_writes() {
+    use Variant::*;
+    let r = profiler::Rm {
+        fd: 4,
+        client: 1,
+        parent: 2,
+        object: 3,
+    };
+    let p = ChipProfile {
+        first: 0,
+        read_end: 0x500000,
+        write_end: 0x500000,
+    };
+    for (arch, imp, expected, enable) in [
+        (0x140, 0, Volta, 1),
+        (0x160, 0, Turing, 1),
+        (0x170, 0, Ampere, 1),
+        (0x180, 0, Hopper, 1),
+        (0x190, 0, Ada, 1),
+        (0x1a0, 3, Gb100, 15),
+        (0x1b0, 2, Gb202, 1),
+        (0x1b0, 11, Gb20b, 11),
+    ] {
+        let v = variant(arch, imp).unwrap();
+        assert_eq!(
+            std::mem::discriminant(&v),
+            std::mem::discriminant(&expected)
+        );
+        assert_eq!(register_family(arch), Some(arch >= 0x1a0));
+        let bases = pmm_domains(v).unwrap();
+        if arch < 0x1a0 || imp == 11 {
+            assert_eq!(
+                bases,
+                if arch == 0x180 {
+                    [0x180400, 0x181000, 0x200800, 0x244000]
+                } else {
+                    [0x180400, 0x181000, 0x200200, 0x240000]
+                }
+            );
+        }
+        let mut top = Topology {
+            architecture: arch,
+            implementation: imp,
+            max_tpc: 6,
+            gpcs: 4,
+            sms: 48,
+            ..Default::default()
+        };
+        top.counts[..4].fill(6);
+        top.masks[..4].fill(63);
+        assert_eq!(
+            unsafe { profiler::rupti_pc_program_topology(&r, &p, &top) },
+            0
+        );
+        let ops = DRIVER.take().writes;
+        assert_eq!(
+            ops.last(),
+            Some(&(if arch < 0x1a0 { 0x419bdc } else { 0x4243dc }, enable))
+        );
+        if imp == 11 {
+            assert!(!ops.iter().any(|&(a, _)| (0x204a00..0x204c00).contains(&a)));
+        }
+        let mut profile = [0; 9];
+        assert_eq!(
+            unsafe { profiler::rupti_pm_program(&r, &p, &top, &mut profile) },
+            0
+        );
+        assert_eq!(DRIVER.take().writes.len(), 36);
+        assert_eq!(Some(profile), pmm_counter_profile(v));
+        assert_eq!(unsafe { profiler::rupti_pm_stream_enable(&r, &p, &top) }, 0);
+        assert_eq!(DRIVER.take().writes.len(), if arch < 0x1a0 { 1 } else { 3 });
+    }
+    assert!(register_family(0x150).is_none());
+}
+
+#[test]
+fn ring_and_metrics() {
+    let r = SampleRing {
+        read: 2,
+        overflow: false,
+    }
+    .catch_up(7, 3);
+    assert_eq!((r.read, r.overflow), (4, true));
+    assert!(r.catch_up(7, 3).overflow);
+    assert_eq!(SampleRing::index(u64::MAX, 4), 3);
+    for metric in 0..21 {
+        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX);
+        assert!(den > 0 && num < 1 << 40);
+        assert_eq!(eval_metric(metric, &[0; 20], 64), (0, 1));
+    }
+}
