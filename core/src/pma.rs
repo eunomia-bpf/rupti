@@ -518,11 +518,13 @@ pub fn pm_periodic_ticks(v: Variant, interval_ns: u64) -> Option<u64> {
     }
 }
 
-/// Indexed register-op writes `(offset, value, mask)` that arm Hopper, Ada,
-/// and Blackwell autonomous hardware periodic PMA DMA streaming.
+/// Indexed PMASYS-only register-op writes `(offset, value, mask)` that arm
+/// Hopper, Ada, and Blackwell autonomous hardware periodic PMA DMA streaming.
+/// Individual PMM stream units are programmed exclusively by `pmm_stream_unit`
+/// so no legacy domain base can collide on stream tags (e.g. `GB202`
+/// `0x20_0000` vs `0x26_3000`).
 pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(u32, u32, u32)> {
     let ticks = pm_periodic_ticks(v, interval_ns)?;
-    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
     let all = u32::MAX;
     match v {
         Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
@@ -547,20 +549,8 @@ pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(
             18 => Some((0x2b111c, 0x0010_0106, all)),
             19 => Some((0x2b0a24, 0x0400_0000, all)),
             20 => Some((0x2b0a10, 0x8000_0002, all)),
-            21 => Some((sm0 + 0x108, 0x0400_0000, all)),
-            22 => Some((sm0 + 0x128, 0x0000_03f5, all)),
-            23 => Some((sm0 + 0x9c, 5, all)),
-            24 => Some((sm1 + 0x108, 0x0400_0000, all)),
-            25 => Some((sm1 + 0x128, 0x0000_03f6, all)),
-            26 => Some((sm1 + 0x9c, 5, all)),
-            27 => Some((fbp + 0x108, 0x0400_0000, all)),
-            28 => Some((fbp + 0x128, 0x0000_054f, all)),
-            29 => Some((fbp + 0x9c, 5, all)),
-            30 => Some((sys + 0x108, 0x0400_0000, all)),
-            31 => Some((sys + 0x128, 0x0000_03f4, all)),
-            32 => Some((sys + 0x9c, 5, all)),
-            33 => Some((0x2b0a24, 1, 1)),
-            34 => Some((0x2b111c, 1, 1)),
+            21 => Some((0x2b0a24, 1, 1)),
+            22 => Some((0x2b111c, 1, 1)),
             _ => None,
         },
         Variant::Hopper | Variant::Ada => match i {
@@ -574,19 +564,7 @@ pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(
             23 => Some((0x24a72c, 0, all)),
             24 => Some((0x24a694, 0x0000_0046, all)),
             25 => Some((0x24a620, 0x0200_0007, all)),
-            26 => Some((sm0 + 0x108, 0x0400_0000, all)),
-            27 => Some((sm0 + 0x128, 0x0000_03f5, all)),
-            28 => Some((sm0 + 0x9c, 5, all)),
-            29 => Some((sm1 + 0x108, 0x0400_0000, all)),
-            30 => Some((sm1 + 0x128, 0x0000_03f6, all)),
-            31 => Some((sm1 + 0x9c, 5, all)),
-            32 => Some((fbp + 0x108, 0x0400_0000, all)),
-            33 => Some((fbp + 0x128, 0x0000_054f, all)),
-            34 => Some((fbp + 0x9c, 5, all)),
-            35 => Some((sys + 0x108, 0x0400_0000, all)),
-            36 => Some((sys + 0x128, 0x0000_03f4, all)),
-            37 => Some((sys + 0x9c, 5, all)),
-            38 => Some((0x24a694, 1, 1)),
+            26 => Some((0x24a694, 1, 1)),
             _ => None,
         },
         _ => None,
@@ -596,8 +574,8 @@ pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(
 /// First `pm_periodic_setup_write` index that arms the periodic trigger pulse.
 pub fn pm_periodic_start_index(v: Variant) -> Option<u32> {
     match v {
-        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some(33),
-        Variant::Hopper | Variant::Ada => Some(38),
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some(21),
+        Variant::Hopper | Variant::Ada => Some(26),
         _ => None,
     }
 }
@@ -624,7 +602,7 @@ pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
 /// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
 pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     match v {
-        Variant::Gb202 => match i {
+        Variant::Gb202 | Variant::Gb100 => match i {
             0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
             1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
             2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
@@ -634,24 +612,41 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
             _ => None,
         },
-        Variant::Gb100 | Variant::Gb20b => match i {
+        Variant::Gb20b => match i {
             0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
             1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0014_0350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
             _ => None,
         },
         Variant::Hopper | Variant::Ada | Variant::Ampere => match i {
-            0 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+            0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
             _ => None,
         },
         _ => None,
     }
 }
 
-/// Per-TPC unicast `SM_PM_CTRL` writes so six TPCs simultaneously drive
-/// warps/instructions/L1, Tensor Core active cycles, and all five warp stall
-/// groups in a single autonomous PMA DMA pass.
-pub fn pmm_tpc_mux_write(v: Variant, phys_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
-    if phys_tpc >= 16 || slot >= 6 {
+/// Per-TPC unicast `SM_PM_CTRL` writes across any GPC so six active logical
+/// TPCs (spilling onto GPC 1+ on SKUs with fewer than 6 TPCs per GPC)
+/// simultaneously drive warps/instructions/L1, Tensor Core active cycles, and
+/// all five warp stall groups in a single autonomous PMA DMA pass.
+/// On Blackwell (`GB100`/`GB202`/`GB20b`), `0x0050_4304 + gpc * 0x10000` is
+/// the GPC-wide TPC broadcast register; unicast logical TPC `t` is addressed
+/// at `0x0050_5304 + gpc * 0x10000 + t * 0x1000`.
+pub fn pmm_tpc_mux_write(
+    v: Variant,
+    gpc: u32,
+    local_tpc: u32,
+    slot: u32,
+) -> Option<(u32, u32, u32)> {
+    if gpc >= 63 || local_tpc >= 16 || slot >= 6 {
         return None;
     }
     let val = match slot {
@@ -663,53 +658,107 @@ pub fn pmm_tpc_mux_write(v: Variant, phys_tpc: u32, slot: u32) -> Option<(u32, u
         _ => 0x00b1_8981,
     };
     match v {
-        Variant::Gb202 | Variant::Gb100 | Variant::Gb20b => {
-            Some((0x0050_4304 + phys_tpc * 0x1000, val, 0x00ff_ffff))
-        }
-        Variant::Hopper | Variant::Ada => Some((0x0050_4304 + phys_tpc * 0x0800, val, 0x00ff_ffff)),
+        Variant::Gb202 | Variant::Gb100 | Variant::Gb20b => Some((
+            0x0050_5304 + gpc * 0x10000 + local_tpc * 0x1000,
+            val,
+            0x00ff_ffff,
+        )),
+        Variant::Hopper | Variant::Ada => Some((
+            0x0050_4304 + gpc * 0x8000 + local_tpc * 0x0800,
+            val,
+            0x00ff_ffff,
+        )),
         _ => None,
     }
 }
 
-/// Stream PMM unit descriptors `(base, profile, perfmon_id)` for slots `0..14`,
-/// covering all 20 metric counter words (21 CUPTI PM Sampling metrics).
-pub fn pmm_stream_unit(v: Variant, slot: u32) -> Option<(u32, u32, u32)> {
-    let (sm0, sm1, dram, lts, sys) = match v {
-        Variant::Gb202 => (0x20_0800, 0x20_1800, 0x18_0400, 0x18_0800, 0x26_3000),
-        Variant::Gb100 => (0x18_0a00, 0x18_1e00, 0x20_1800, 0x20_1c00, 0x24_c000),
-        Variant::Hopper => (0x18_0400, 0x18_1000, 0x20_0800, 0x20_0c00, 0x24_4000),
-        Variant::Ada | Variant::Gb20b => (0x18_0400, 0x18_1000, 0x20_0200, 0x20_0600, 0x24_0000),
+/// Resolve logical stream TPC group `target` (`0..6`) to `(gpc, phys_tpc,
+/// local_tpc)` by scanning active TPC bits across `masks[0..gpcs]`, spilling
+/// cleanly onto GPC 1+ whenever earlier GPCs have fewer than 6 active TPCs.
+pub fn pmm_stream_tpc_slot(
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+    target: u32,
+) -> Option<(u32, u32, u32)> {
+    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 6 {
+        return None;
+    }
+    let mut g = 0u32;
+    let mut phys = 0u32;
+    let mut local = 0u32;
+    let mut seen = 0u32;
+    while g < gpcs && g < 32 {
+        if phys >= max_tpc || phys >= 16 {
+            g += 1;
+            phys = 0;
+            local = 0;
+        } else {
+            if (masks[g as usize] & (1u32 << phys)) != 0 {
+                if seen == target {
+                    return Some((g, phys, local));
+                }
+                seen += 1;
+                local += 1;
+            }
+            phys += 1;
+        }
+    }
+    None
+}
+
+/// Stream PMM unit descriptors `(base, profile, perfmon_id)` for slots `0..13`
+/// at `(gpc, local_tpc)`, covering all 20 metric counter words (21 CUPTI PM
+/// Sampling metrics) with `sm__cycles_active` co-located in slot `0` (`SM0`).
+pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
+    if gpc >= 63 || local_tpc >= 16 {
+        return None;
+    }
+    let (sm0_base, sm1_base, gpc_stride, dram, lts, sys) = match v {
+        Variant::Gb202 => (
+            0x20_0800, 0x20_1800, 0x4000, 0x18_0400, 0x18_0800, 0x26_3000,
+        ),
+        Variant::Gb100 => (
+            0x18_0a00, 0x18_1e00, 0x8000, 0x20_1800, 0x20_1c00, 0x24_c000,
+        ),
+        Variant::Hopper => (
+            0x18_0400, 0x18_1000, 0x4000, 0x20_0800, 0x20_0c00, 0x24_4000,
+        ),
+        Variant::Ada | Variant::Gb20b => (
+            0x18_0400, 0x18_1000, 0x4000, 0x20_0200, 0x20_0600, 0x24_0000,
+        ),
         _ => return None,
     };
+    let sm0 = sm0_base + gpc * gpc_stride + local_tpc * 0x200;
+    let sm1 = sm1_base + gpc * gpc_stride + local_tpc * 0x200;
     match slot {
         0 => Some((sm0, 0, 0x3f5)),
         1 => Some((sm1, 1, 0x3f6)),
-        2 => Some((sm0 + 0x200, 2, 0x3f7)),
-        3 => Some((sm1 + 0x200, 3, 0x3f8)),
-        4 => Some((sm0 + 0x400, 4, 0x3f9)),
-        5 => Some((sm1 + 0x400, 5, 0x3fa)),
-        6 => Some((sm0 + 0x600, 6, 0x3fb)),
-        7 => Some((sm0 + 0x800, 7, 0x3fc)),
-        8 => Some((sm0 + 0xa00, 5, 0x3fd)),
-        9 => Some((sm1 + 0xa00, 7, 0x3fe)),
-        10 => Some((dram, 8, 0x54f)),
-        11 => Some((lts, 9, 0x551)),
-        12 => Some((lts + 0x200, 10, 0x552)),
-        13 => Some((sys, 11, 0x3f4)),
+        2 => Some((sm0, 2, 0x3f7)),
+        3 => Some((sm1, 3, 0x3f8)),
+        4 => Some((sm1, 5, 0x3fa)),
+        5 => Some((sm0, 6, 0x3fb)),
+        6 => Some((sm0, 7, 0x3fc)),
+        7 => Some((sm0, 5, 0x3fd)),
+        8 => Some((sm1, 7, 0x3fe)),
+        9 => Some((dram, 8, 0x54f)),
+        10 => Some((lts, 9, 0x551)),
+        11 => Some((lts + 0x200, 10, 0x552)),
+        12 => Some((sys, 11, 0x3f4)),
         _ => None,
     }
 }
 
-/// Logical TPC index required inside GPC 0 for stream slot `slot` (`0..10`),
-/// or `None` for non-SM (FBP/SYS) slots.
+/// Logical TPC group (`0..6`) required for SM stream slot `slot` (`0..9`),
+/// or `None` for non-SM (FBP/SYS) slots `9..13`.
 pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {
     match slot {
         0 | 1 => Some(0),
         2 | 3 => Some(1),
-        4 | 5 => Some(2),
-        6 => Some(3),
-        7 => Some(4),
-        8 | 9 => Some(5),
+        4 => Some(2),
+        5 => Some(3),
+        6 => Some(4),
+        7 | 8 => Some(5),
         _ => None,
     }
 }
@@ -755,6 +804,7 @@ pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Op
             _ => 0x0010_000f,
         },
         14 => match profile {
+            0 => 0x0c40_0001,
             1 | 3 | 8 | 11 => 0x0208_0001,
             2 => 0x0c38_001f,
             5..=7 => 0x0c30_000f,
@@ -771,7 +821,7 @@ pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Op
             _ => 0,
         },
         17 => match profile {
-            0 => 0x0000_1d1c,
+            0 => 0x00ae_1d1c,
             2 => 0x9291_908a,
             5 => 0x5e5d_5c5b,
             6 => 0x6362_6160,
@@ -952,6 +1002,7 @@ pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
     if rec.tag == PMA_TAG_SM0 {
         acc[4] = acc[4].wrapping_add(rec.elapsed);
         acc[6] = acc[6].wrapping_add(rec.ev0);
+        acc[0] = acc[0].wrapping_add(rec.ev1);
         true
     } else if rec.tag == PMA_TAG_SM1 {
         acc[5] = acc[5].wrapping_add(sum4);

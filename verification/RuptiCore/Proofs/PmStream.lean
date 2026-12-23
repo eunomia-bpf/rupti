@@ -107,8 +107,13 @@ theorem pm_periodic_ticks_spec (v : Variant) (interval_ns : U64) :
     · cases v <;> simp [hlo, hhi, global_simps]
   · cases v <;> simp [hlo, global_simps]
 
+/-- Every write emitted by `pm_periodic_setup_write` is aligned, in-bounds,
+    properly masked, and strictly restricted to PMASYS register blocks
+    (`0x24a620..=0x24a72c` on Hopper/Ada or `0x2b0a10..=0x2b117c` on Blackwell),
+    mechanically guaranteeing zero collision with PMM stream unit bases. -/
 private def setupOk (i off val mask : U32) : Prop :=
-  i.val < 39 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
+  i.val < 27 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
+  ((0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) ∧
   mask ≠ 0#u32 ∧
   (mask = CoreModels.core.num.U32.MAX ∨
    (val = 0#u32 ∧ mask = 1#u32) ∨
@@ -117,15 +122,12 @@ private def setupOk (i off val mask : U32) : Prop :=
    (val = 0x00001700#u32 ∧ mask = 0x00003f00#u32))
 
 private lemma setupOk_max (i off val : U32)
-    (hi : i.val < 39) (ha : off.val % 4 = 0) (hb : off.val + 4 ≤ 0x2000000) :
+    (hi : i.val < 27) (ha : off.val % 4 = 0) (hb : off.val + 4 ≤ 0x2000000)
+    (hpma : (0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) :
     setupOk i off val CoreModels.core.num.U32.MAX :=
-  ⟨hi, ha, hb, by decide, Or.inl rfl⟩
+  ⟨hi, ha, hb, hpma, by decide, Or.inl rfl⟩
 
-private lemma setup_hopper_arm (t : U64) (sm0 sm1 fbp sys i : U32)
-    (hsm0a : sm0.val % 4 = 0) (hsm0b : sm0.val + 0x130 ≤ 0x2000000)
-    (hsm1a : sm1.val % 4 = 0) (hsm1b : sm1.val + 0x130 ≤ 0x2000000)
-    (hfbpa : fbp.val % 4 = 0) (hfbpb : fbp.val + 0x130 ≤ 0x2000000)
-    (hsysa : sys.val % 4 = 0) (hsysb : sys.val + 0x130 ≤ 0x2000000) :
+private lemma setup_hopper_arm (t : U64) (i : U32) :
     (match i with
       | 0#uscalar => ok (CoreModels.core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
       | 1#uscalar => ok (CoreModels.core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
@@ -137,19 +139,7 @@ private lemma setup_hopper_arm (t : U64) (sm0 sm1 fbp sys i : U32)
       | 23#uscalar => ok (CoreModels.core.option.Option.Some (2402092#u32, 0#u32, CoreModels.core.num.U32.MAX))
       | 24#uscalar => ok (CoreModels.core.option.Option.Some (2401940#u32, 70#u32, CoreModels.core.num.U32.MAX))
       | 25#uscalar => ok (CoreModels.core.option.Option.Some (2401824#u32, 33554439#u32, CoreModels.core.num.U32.MAX))
-      | 26#uscalar => do let i1 ← sm0 + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 27#uscalar => do let i1 ← sm0 + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1013#u32, CoreModels.core.num.U32.MAX))
-      | 28#uscalar => do let i1 ← sm0 + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 29#uscalar => do let i1 ← sm1 + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 30#uscalar => do let i1 ← sm1 + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1014#u32, CoreModels.core.num.U32.MAX))
-      | 31#uscalar => do let i1 ← sm1 + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 32#uscalar => do let i1 ← fbp + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 33#uscalar => do let i1 ← fbp + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1359#u32, CoreModels.core.num.U32.MAX))
-      | 34#uscalar => do let i1 ← fbp + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 35#uscalar => do let i1 ← sys + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 36#uscalar => do let i1 ← sys + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1012#u32, CoreModels.core.num.U32.MAX))
-      | 37#uscalar => do let i1 ← sys + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 38#uscalar => ok (CoreModels.core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
+      | 26#uscalar => ok (CoreModels.core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
       | _ =>
         if 3#u32 <= i then
           if i <= 14#u32 then do
@@ -179,18 +169,6 @@ private lemma setup_hopper_arm (t : U64) (sm0 sm1 fbp sys i : U32)
   · simp [global_simps, setupOk]; decide
   · simp [global_simps, setupOk]; decide
   · simp [global_simps, setupOk]; decide
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
-  · step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega
   · simp [global_simps, setupOk]; decide
   · have h3 : (3#u32).val = 3 := rfl
     have h14 : (14#u32).val = 14 := rfl
@@ -207,11 +185,7 @@ private lemma setup_hopper_arm (t : U64) (sm0 sm1 fbp sys i : U32)
     · simp [global_simps]
     · simp [global_simps]
 
-private lemma setup_blackwell_arm (t : U64) (sm0 sm1 fbp sys i : U32)
-    (hsm0a : sm0.val % 4 = 0) (hsm0b : sm0.val + 0x130 ≤ 0x2000000)
-    (hsm1a : sm1.val % 4 = 0) (hsm1b : sm1.val + 0x130 ≤ 0x2000000)
-    (hfbpa : fbp.val % 4 = 0) (hfbpb : fbp.val + 0x130 ≤ 0x2000000)
-    (hsysa : sys.val % 4 = 0) (hsysb : sys.val + 0x130 ≤ 0x2000000) :
+private lemma setup_blackwell_arm (t : U64) (i : U32) :
     (match i with
       | 0#uscalar => ok (CoreModels.core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
       | 1#uscalar => ok (CoreModels.core.option.Option.Some (2820644#u32, 0#u32, CoreModels.core.num.U32.MAX))
@@ -239,20 +213,8 @@ private lemma setup_blackwell_arm (t : U64) (sm0 sm1 fbp sys i : U32)
       | 18#uscalar => ok (CoreModels.core.option.Option.Some (2822428#u32, 1048838#u32, CoreModels.core.num.U32.MAX))
       | 19#uscalar => ok (CoreModels.core.option.Option.Some (2820644#u32, 67108864#u32, CoreModels.core.num.U32.MAX))
       | 20#uscalar => ok (CoreModels.core.option.Option.Some (2820624#u32, 2147483650#u32, CoreModels.core.num.U32.MAX))
-      | 21#uscalar => do let i1 ← sm0 + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 22#uscalar => do let i1 ← sm0 + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1013#u32, CoreModels.core.num.U32.MAX))
-      | 23#uscalar => do let i1 ← sm0 + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 24#uscalar => do let i1 ← sm1 + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 25#uscalar => do let i1 ← sm1 + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1014#u32, CoreModels.core.num.U32.MAX))
-      | 26#uscalar => do let i1 ← sm1 + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 27#uscalar => do let i1 ← fbp + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 28#uscalar => do let i1 ← fbp + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1359#u32, CoreModels.core.num.U32.MAX))
-      | 29#uscalar => do let i1 ← fbp + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 30#uscalar => do let i1 ← sys + 264#u32; ok (CoreModels.core.option.Option.Some (i1, 67108864#u32, CoreModels.core.num.U32.MAX))
-      | 31#uscalar => do let i1 ← sys + 296#u32; ok (CoreModels.core.option.Option.Some (i1, 1012#u32, CoreModels.core.num.U32.MAX))
-      | 32#uscalar => do let i1 ← sys + 156#u32; ok (CoreModels.core.option.Option.Some (i1, 5#u32, CoreModels.core.num.U32.MAX))
-      | 33#uscalar => ok (CoreModels.core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-      | 34#uscalar => ok (CoreModels.core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | 21#uscalar => ok (CoreModels.core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (CoreModels.core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
       | _ => ok CoreModels.core.option.Option.None)
     ⦃ r => ∀ off val mask, r = .Some (off, val, mask) → setupOk i off val mask ⦄ := by
   split
@@ -260,7 +222,7 @@ private lemma setup_blackwell_arm (t : U64) (sm0 sm1 fbp sys i : U32)
     first
     | (simp [global_simps]; done)
     | (simp [global_simps, setupOk]; decide)
-    | (step*; intro off val mask h; cases h; apply setupOk_max <;> first | decide | omega)
+    | (step*; intro off val mask h; cases h; apply setupOk_max <;> decide)
 
 theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32) :
     pm_periodic_setup_write v interval_ns i ⦃ r =>
@@ -275,42 +237,23 @@ theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32)
       global_simps]
   | some t =>
     simp only [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, bind_ok]
-    apply spec_bind (pmm_domains_bounds v)
-    intro doms ⟨_, hdoms⟩
-    cases doms with
-    | none =>
-      simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
-        CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
-        global_simps]
-    | some d =>
-      obtain ⟨h0a, h0b, h1a, h1b, h2a, h2b, h3a, h3b⟩ := hdoms d rfl
-      simp only [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, bind_ok]
-      step; step; step; step
-      have hsm0a : sm0.val % 4 = 0 := by rw [sm0_post1]; exact h0a
-      have hsm0b : sm0.val + 0x130 ≤ 0x2000000 := by rw [sm0_post1]; exact h0b
-      have hsm1a : sm1.val % 4 = 0 := by rw [sm1_post1]; exact h1a
-      have hsm1b : sm1.val + 0x130 ≤ 0x2000000 := by rw [sm1_post1]; exact h1b
-      have hfbpa : fbp.val % 4 = 0 := by rw [fbp_post1]; exact h2a
-      have hfbpb : fbp.val + 0x130 ≤ 0x2000000 := by rw [fbp_post1]; exact h2b
-      have hsysa : sys.val % 4 = 0 := by rw [sys_post1]; exact h3a
-      have hsysb : sys.val + 0x130 ≤ 0x2000000 := by rw [sys_post1]; exact h3b
-      cases v <;> dsimp only
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · exact setup_hopper_arm t sm0 sm1 fbp sys i hsm0a hsm0b hsm1a hsm1b hfbpa hfbpb hsysa hsysb
-      · exact setup_hopper_arm t sm0 sm1 fbp sys i hsm0a hsm0b hsm1a hsm1b hfbpa hfbpb hsysa hsysb
-      · exact setup_blackwell_arm t sm0 sm1 fbp sys i hsm0a hsm0b hsm1a hsm1b hfbpa hfbpb hsysa hsysb
-      · exact setup_blackwell_arm t sm0 sm1 fbp sys i hsm0a hsm0b hsm1a hsm1b hfbpa hfbpb hsysa hsysb
-      · exact setup_blackwell_arm t sm0 sm1 fbp sys i hsm0a hsm0b hsm1a hsm1b hfbpa hfbpb hsysa hsysb
+    cases v <;> dsimp only
+    · simp [global_simps]
+    · simp [global_simps]
+    · simp [global_simps]
+    · simp [global_simps]
+    · exact setup_hopper_arm t i
+    · exact setup_hopper_arm t i
+    · exact setup_blackwell_arm t i
+    · exact setup_blackwell_arm t i
+    · exact setup_blackwell_arm t i
 
 theorem pm_periodic_start_index_spec (v : Variant) :
     pm_periodic_start_index v ⦃ r =>
       (r = .None ↔ v = .Legacy ∨ v = .Volta ∨ v = .Turing ∨ v = .Ampere) ∧
       ∀ idx, r = .Some idx →
-        ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ∧ idx = 33#u32) ∨
-        ((v = .Hopper ∨ v = .Ada) ∧ idx = 38#u32) ⦄ := by
+        ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ∧ idx = 21#u32) ∨
+        ((v = .Hopper ∨ v = .Ada) ∧ idx = 26#u32) ⦄ := by
   cases v <;> simp [pm_periodic_start_index, global_simps]
 
 theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
@@ -341,71 +284,192 @@ theorem pmm_unit_mux_write_spec (v : Variant) (i : U32) :
   · simp [global_simps]
   · simp [global_simps]
   · simp [global_simps]
-  · split <;> simp [global_simps]; decide
-  · split <;> simp [global_simps]; decide
-  · split <;> simp [global_simps]; decide
+  · split <;> simp [global_simps] <;> decide
+  · split <;> simp [global_simps] <;> decide
+  · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
 
-theorem pmm_tpc_mux_write_spec (v : Variant) (phys_tpc : U32) (slot : U32) :
-    pmm_tpc_mux_write v phys_tpc slot ⦃ r =>
+theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
+    pmm_tpc_mux_write v gpc local_tpc slot ⦃ r =>
       ∀ off val mask, r = .Some (off, val, mask) →
-        phys_tpc.val < 16 ∧ slot.val < 6 ∧
+        gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 6 ∧
         off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
-        mask = 0x00ffffff#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32 ⦄ := by
+        mask = 0x00ffffff#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32 ∧
+        ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) →
+          off.val = 0x505304 + gpc.val * 0x10000 + local_tpc.val * 0x1000 ∧
+          off.val ≠ 0x504304 + gpc.val * 0x10000) ⦄ := by
   unfold pmm_tpc_mux_write
-  by_cases hp : phys_tpc ≥ 16#u32
-  · simp [hp, global_simps]
-  · simp only [hp, ↓reduceIte]
-    by_cases hs : slot ≥ 6#u32
-    · simp [hs, global_simps]
-    · simp only [hs, ↓reduceIte]
-      have hplt : phys_tpc.val < 16 := by scalar_tac
-      have hslt : slot.val < 6 := by scalar_tac
-      have hval :
-          (match slot with
-            | 0#uscalar => ok 11633281#u32
-            | 1#uscalar => ok 11665025#u32
-            | 2#uscalar => ok 11634305#u32
-            | 3#uscalar => ok 11635329#u32
-            | 4#uscalar => ok 11634049#u32
-            | _ => ok 11635073#u32) ⦃ val => (val.bv &&& ~~~(16777215#u32).bv) = 0#32 ⦄ := by
-        split <;> simp [global_simps]
-      apply spec_bind hval
-      intro val hval_ok
-      cases v
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · step*; intro off v' mask h; cases h; exact ⟨hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok⟩
-      · step*; intro off v' mask h; cases h; exact ⟨hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok⟩
-      · step*; intro off v' mask h; cases h; exact ⟨hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok⟩
-      · step*; intro off v' mask h; cases h; exact ⟨hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok⟩
-      · step*; intro off v' mask h; cases h; exact ⟨hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok⟩
+  by_cases hg : gpc ≥ 63#u32
+  · simp [hg, global_simps]
+  · simp only [hg, ↓reduceIte]
+    by_cases hp : local_tpc ≥ 16#u32
+    · simp [hp, global_simps]
+    · simp only [hp, ↓reduceIte]
+      by_cases hs : slot ≥ 6#u32
+      · simp [hs, global_simps]
+      · simp only [hs, ↓reduceIte]
+        have hglt : gpc.val < 63 := by scalar_tac
+        have hplt : local_tpc.val < 16 := by scalar_tac
+        have hslt : slot.val < 6 := by scalar_tac
+        have hval :
+            (match slot with
+              | 0#uscalar => ok 11633281#u32
+              | 1#uscalar => ok 11665025#u32
+              | 2#uscalar => ok 11634305#u32
+              | 3#uscalar => ok 11635329#u32
+              | 4#uscalar => ok 11634049#u32
+              | _ => ok 11635073#u32) ⦃ val => (val.bv &&& ~~~(16777215#u32).bv) = 0#32 ⦄ := by
+          split <;> simp [global_simps]
+        apply spec_bind hval
+        intro val hval_ok
+        cases v
+        · simp [global_simps]
+        · simp [global_simps]
+        · simp [global_simps]
+        · simp [global_simps]
+        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun h => by rcases h with h | h | h <;> cases h⟩
+        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun h => by rcases h with h | h | h <;> cases h⟩
+        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
+        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
+        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
 
-theorem pmm_stream_unit_spec (v : Variant) (slot : U32) :
-    pmm_stream_unit v slot ⦃ r =>
+theorem pmm_stream_tpc_slot_loop_spec
+    (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32)
+    (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 6)
+    (g phys loc seen : U32)
+    (hg : g.val ≤ gpcs.val) (hp : phys.val ≤ max_tpc.val)
+    (hl : loc.val ≤ phys.val) (hs : seen.val ≤ target.val) :
+    pmm_stream_tpc_slot_loop gpcs max_tpc masks target g phys loc seen ⦃ r =>
+      ∀ g' phys' loc', r = .Some (g', phys', loc') →
+        g'.val < gpcs.val ∧ g'.val < 32 ∧
+        phys'.val < max_tpc.val ∧ phys'.val < 16 ∧
+        loc'.val ≤ phys'.val ∧
+        ∀ (hg' : g'.val < 32),
+          ((masks.val[g'.val]'(by simp [masks.property]; exact hg')).bv &&& (1#32 <<< phys'.val)) ≠ 0#32 ⦄ := by
+  unfold pmm_stream_tpc_slot_loop
+  apply loop.spec_decr_nat
+    (fun s => (gpcs.val - s.1.val) * (max_tpc.val + 1) + (max_tpc.val - s.2.1.val))
+    (fun s => s.1.val ≤ gpcs.val ∧ s.2.1.val ≤ max_tpc.val ∧ s.2.2.1.val ≤ s.2.1.val ∧ s.2.2.2.val ≤ target.val)
+  · rintro ⟨g0, p0, l0, s0⟩ ⟨hg0, hp0, hl0, hs0⟩
+    dsimp only at hg0 hp0 hl0 hs0
+    unfold pmm_stream_tpc_slot_loop.body
+    by_cases hc1 : g0 < gpcs
+    · simp only [hc1, ↓reduceIte]
+      have hg0lt : g0.val < gpcs.val := by scalar_tac
+      have hc2 : g0 < 32#u32 := by scalar_tac
+      simp only [hc2, ↓reduceIte]
+      by_cases hc3 : p0 >= max_tpc
+      · simp only [hc3, ↓reduceIte]
+        have hp0eq : p0.val = max_tpc.val := by scalar_tac
+        step*
+        refine ⟨by scalar_tac, by scalar_tac, by scalar_tac, hs0, ?_⟩
+        have hstep : gpcs.val - (g0.val + 1) + 1 = gpcs.val - g0.val := by omega
+        have hmul : (gpcs.val - g0.val) * (max_tpc.val + 1) =
+            (gpcs.val - (g0.val + 1)) * (max_tpc.val + 1) + (max_tpc.val + 1) := by
+          rw [← hstep, Nat.add_mul, Nat.one_mul]
+        scalar_tac
+      · simp only [hc3, ↓reduceIte]
+        have hp0lt : p0.val < max_tpc.val := by scalar_tac
+        have hc4 : ¬(p0 >= 16#u32) := by scalar_tac
+        simp only [hc4, ↓reduceIte]
+        step; step; step; step
+        by_cases hbit : (i3 != 0#u32) = true
+        · simp only [hbit, ↓reduceIte]
+          by_cases hseen : s0 = target
+          · simp only [hseen, ↓reduceIte]
+            step*
+          · simp only [hseen, ↓reduceIte]
+            have hs0lt : s0.val < target.val := by
+              have : s0.val ≠ target.val := fun h => hseen (UScalar.eq_of_val_eq h)
+              omega
+            step*
+        · simp only [hbit, Bool.false_eq_true, ↓reduceIte]
+          step*
+    · simp [hc1, global_simps]
+  · exact ⟨hg, hp, hl, hs⟩
+
+theorem pmm_stream_tpc_slot_spec
+    (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32) :
+    pmm_stream_tpc_slot gpcs max_tpc masks target ⦃ r =>
+      ∀ g phys loc, r = .Some (g, phys, loc) →
+        g.val < gpcs.val ∧ g.val < 32 ∧
+        phys.val < max_tpc.val ∧ phys.val < 16 ∧
+        loc.val ≤ phys.val ∧ target.val < 6 ∧
+        ∀ (hg' : g.val < 32),
+          ((masks.val[g.val]'(by simp [masks.property]; exact hg')).bv &&& (1#32 <<< phys.val)) ≠ 0#32 ⦄ := by
+  unfold pmm_stream_tpc_slot
+  by_cases h1 : gpcs = 0#u32
+  · simp [h1, global_simps]
+  · simp only [h1, ↓reduceIte]
+    by_cases h2 : gpcs > 32#u32
+    · simp [h2, global_simps]
+    · simp only [h2, ↓reduceIte]
+      by_cases h3 : max_tpc = 0#u32
+      · simp [h3, global_simps]
+      · simp only [h3, ↓reduceIte]
+        by_cases h4 : max_tpc > 16#u32
+        · simp [h4, global_simps]
+        · simp only [h4, ↓reduceIte]
+          by_cases h5 : target >= 6#u32
+          · simp [h5, global_simps]
+          · simp only [h5, ↓reduceIte]
+            have hgpcs_hi : gpcs.val ≤ 32 := by scalar_tac
+            have hmax_hi : max_tpc.val ≤ 16 := by scalar_tac
+            have htgt : target.val < 6 := by scalar_tac
+            apply spec_mono (pmm_stream_tpc_slot_loop_spec gpcs max_tpc masks target
+              hgpcs_hi hmax_hi htgt 0#u32 0#u32 0#u32 0#u32
+              (by scalar_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac))
+            intro r hr g phys loc heq
+            obtain ⟨a, b, c, d, e, f⟩ := hr g phys loc heq
+            exact ⟨a, b, c, d, e, htgt, f⟩
+
+theorem pmm_stream_unit_spec (v : Variant) (gpc local_tpc slot : U32) :
+    pmm_stream_unit v gpc local_tpc slot ⦃ r =>
       ∀ base profile tag, r = .Some (base, profile, tag) →
-        slot.val < 14 ∧ base.val % 4 = 0 ∧ base.val + 0x130 ≤ 0x2000000 ∧
+        gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 13 ∧
+        base.val % 4 = 0 ∧ base.val + 0x130 ≤ 0x2000000 ∧
         profile.val < 12 ∧ tag.val ≤ 0x0fff ⦄ := by
   unfold pmm_stream_unit
-  cases v <;> dsimp only
-  · simp [global_simps]
-  · simp [global_simps]
-  · simp [global_simps]
-  · simp [global_simps]
-  · split <;> first | (simp [global_simps]; done) | (simp [global_simps]; decide) | (step*; intro b p t h; cases h; exact ⟨by decide, by omega, by omega, by decide, by decide⟩)
-  · split <;> first | (simp [global_simps]; done) | (simp [global_simps]; decide) | (step*; intro b p t h; cases h; exact ⟨by decide, by omega, by omega, by decide, by decide⟩)
-  · split <;> first | (simp [global_simps]; done) | (simp [global_simps]; decide) | (step*; intro b p t h; cases h; exact ⟨by decide, by omega, by omega, by decide, by decide⟩)
-  · split <;> first | (simp [global_simps]; done) | (simp [global_simps]; decide) | (step*; intro b p t h; cases h; exact ⟨by decide, by omega, by omega, by decide, by decide⟩)
-  · split <;> first | (simp [global_simps]; done) | (simp [global_simps]; decide) | (step*; intro b p t h; cases h; exact ⟨by decide, by omega, by omega, by decide, by decide⟩)
+  by_cases hg : gpc ≥ 63#u32
+  · simp [hg, global_simps]
+  · simp only [hg, ↓reduceIte]
+    by_cases ht : local_tpc ≥ 16#u32
+    · simp [ht, global_simps]
+    · simp only [ht, ↓reduceIte]
+      have hglt : gpc.val < 63 := by scalar_tac
+      have htlt : local_tpc.val < 16 := by scalar_tac
+      cases v <;> dsimp only
+      · simp [global_simps]
+      · simp [global_simps]
+      · simp [global_simps]
+      · simp [global_simps]
+      · step; step; step; step; step; step
+        split <;> first
+          | (simp [global_simps]; done)
+          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
+      · step; step; step; step; step; step
+        split <;> first
+          | (simp [global_simps]; done)
+          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
+      · step; step; step; step; step; step
+        split <;> first
+          | (simp [global_simps]; done)
+          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
+      · step; step; step; step; step; step
+        split <;> first
+          | (simp [global_simps]; done)
+          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
+      · step; step; step; step; step; step
+        split <;> first
+          | (simp [global_simps]; done)
+          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
 
 theorem pmm_stream_slot_tpc_spec (slot : U32) :
     pmm_stream_slot_tpc slot ⦃ r =>
-      (r = .None ↔ slot.val ≥ 10) ∧
-      ∀ t, r = .Some t → slot.val < 10 ∧ t.val < 6 ⦄ := by
+      (r = .None ↔ slot.val ≥ 9) ∧
+      ∀ t, r = .Some t → slot.val < 9 ∧ t.val < 6 ⦄ := by
   unfold pmm_stream_slot_tpc
   split
   · simp [global_simps]; decide
@@ -417,15 +481,14 @@ theorem pmm_stream_slot_tpc_spec (slot : U32) :
   · simp [global_simps]; decide
   · simp [global_simps]; decide
   · simp [global_simps]; decide
-  · simp [global_simps]; decide
-  · rename_i _ h0 h1 h2 h3 h4 h5 h6 h7 h8 h9
+  · rename_i _ h0 h1 h2 h3 h4 h5 h6 h7 h8
     simp [global_simps]
     by_contra hlt
-    have hv : slot.val < 10 := by omega
+    have hv : slot.val < 9 := by omega
     have hcases :
         slot.val = 0 ∨ slot.val = 1 ∨ slot.val = 2 ∨ slot.val = 3 ∨ slot.val = 4 ∨
-        slot.val = 5 ∨ slot.val = 6 ∨ slot.val = 7 ∨ slot.val = 8 ∨ slot.val = 9 := by omega
-    rcases hcases with he | he | he | he | he | he | he | he | he | he
+        slot.val = 5 ∨ slot.val = 6 ∨ slot.val = 7 ∨ slot.val = 8 := by omega
+    rcases hcases with he | he | he | he | he | he | he | he | he
     · exact h0 (UScalar.eq_of_val_eq he)
     · exact h1 (UScalar.eq_of_val_eq he)
     · exact h2 (UScalar.eq_of_val_eq he)
@@ -435,7 +498,6 @@ theorem pmm_stream_slot_tpc_spec (slot : U32) :
     · exact h6 (UScalar.eq_of_val_eq he)
     · exact h7 (UScalar.eq_of_val_eq he)
     · exact h8 (UScalar.eq_of_val_eq he)
-    · exact h9 (UScalar.eq_of_val_eq he)
 
 private lemma metric_value_total (profile tag i : U32) :
     (match i with
@@ -477,6 +539,7 @@ private lemma metric_value_total (profile tag i : U32) :
           else ok 1048591#u32
       | 14#uscalar =>
         match profile with
+        | 0#uscalar => ok 205520897#u32
         | 1#uscalar => ok 34078721#u32 | 3#uscalar => ok 34078721#u32
         | 8#uscalar => ok 34078721#u32 | 11#uscalar => ok 34078721#u32
         | 2#uscalar => ok 204996639#u32
@@ -500,7 +563,7 @@ private lemma metric_value_total (profile tag i : U32) :
           else ok 0#u32
       | 17#uscalar =>
         match profile with
-        | 0#uscalar => ok 7452#u32 | 2#uscalar => ok 2459013258#u32
+        | 0#uscalar => ok 11410716#u32 | 2#uscalar => ok 2459013258#u32
         | 5#uscalar => ok 1583176795#u32 | 6#uscalar => ok 1667391840#u32
         | 7#uscalar => ok 1498961750#u32 | 9#uscalar => ok 28#u32 | _ => ok 0#u32
       | 18#uscalar =>
@@ -617,7 +680,7 @@ theorem decode_pma_packet_spec (w : Array U32 8#usize) :
 
 theorem pma_record_apply_spec (acc : Array U32 20#usize) (rec : PmaRecord) :
     pma_record_apply acc rec ⦃ p =>
-      p.1 = true ↔
+      (p.1 = true ↔
         (rec.kind = 2#u8 ∧
          (rec.tag = PMA_TAG_SM0 ∨ rec.tag = PMA_TAG_SM1 ∨
           rec.tag = PMA_TAG_SM_L1 ∨ rec.tag = PMA_TAG_SM_TENSOR ∨
@@ -625,9 +688,16 @@ theorem pma_record_apply_spec (acc : Array U32 20#usize) (rec : PmaRecord) :
           rec.tag = PMA_TAG_SM_STALL_WAIT ∨ rec.tag = PMA_TAG_SM_STALL_BAR ∨
           rec.tag = PMA_TAG_SM_STALL_SSB ∨ rec.tag = PMA_TAG_SM_STALL_MATH ∨
           rec.tag = PMA_TAG_FBP ∨ rec.tag = PMA_TAG_FBP_LTS ∨
-          rec.tag = PMA_TAG_FBP_LTS_HIT ∨ rec.tag = PMA_TAG_SYS)) ⦄ := by
+          rec.tag = PMA_TAG_FBP_LTS_HIT ∨ rec.tag = PMA_TAG_SYS))) ∧
+      (rec.kind = 2#u8 → rec.tag = PMA_TAG_SM0 →
+        (p.2.val[0]'(by simp [p.2.property])).val = ((acc.val[0]'(by simp [acc.property])).val + rec.ev1.val) % 2^32 ∧
+        (p.2.val[4]'(by simp [p.2.property])).val = ((acc.val[4]'(by simp [acc.property])).val + rec.elapsed.val) % 2^32 ∧
+        (p.2.val[6]'(by simp [p.2.property])).val = ((acc.val[6]'(by simp [acc.property])).val + rec.ev0.val) % 2^32) ⦄ := by
   unfold pma_record_apply CoreModels.core.num.U32.wrapping_add CoreModels.rust_primitives.arithmetic.wrapping_add_u32
   step*
+  refine ⟨by simp_all [bne_iff_ne]; scalar_tac, fun _ => ?_⟩
+  have hbits : 2 ^ U32.numBits = 4294967296 := by simp [U32.numBits]
+  simp [acc3_post, acc2_post, acc1_post, i6_post1, i4_post1, i2_post1, Array.set_val_eq, U32.size, hbits]
 
 end PmStreamProof
 
