@@ -361,9 +361,24 @@ static void marker(uint32_t id, const char *name, const char *text, uint64_t ran
     marker_in_domain(id, name, NULL, text, range, result);
 }
 
+// Cache both hits and misses for optional libnvToolsExt.so.1 so repeated NVTX
+// calls never re-enter dlsym/dlopen on the hot path when libnvToolsExt is absent.
+static void *nvtx_next_symbol(_Atomic(void *) *cache, const char *name) {
+    void *p = atomic_load_explicit(cache, memory_order_acquire);
+    if (p)
+        return p == (void *)(uintptr_t)1 ? NULL : p;
+    void *sym = resolve(cache, name, NVTX_LIBRARY);
+    if (!sym) {
+        void *empty = NULL;
+        atomic_compare_exchange_strong_explicit(cache, &empty, (void *)(uintptr_t)1,
+                                                memory_order_release, memory_order_relaxed);
+    }
+    return sym;
+}
+
 void nvtxMarkA(const char *message) {
     static _Atomic(void *) cache;
-    void (*real)(const char *) = load_symbol(&cache, "nvtxMarkA", NVTX_LIBRARY);
+    void (*real)(const char *) = nvtx_next_symbol(&cache, "nvtxMarkA");
     if (real)
         real(message);
     marker(1, "nvtxMarkA", message, 0, NULL);
@@ -371,7 +386,7 @@ void nvtxMarkA(const char *message) {
 
 int nvtxRangePushA(const char *message) {
     static _Atomic(void *) cache;
-    int (*real)(const char *) = load_symbol(&cache, "nvtxRangePushA", NVTX_LIBRARY);
+    int (*real)(const char *) = nvtx_next_symbol(&cache, "nvtxRangePushA");
     int rc = real ? real(message) : (int)depth;
     marker(8, "nvtxRangePushA", message, 0, &rc);
     return rc;
@@ -379,7 +394,7 @@ int nvtxRangePushA(const char *message) {
 
 int nvtxRangePop(void) {
     static _Atomic(void *) cache;
-    int (*real)(void) = load_symbol(&cache, "nvtxRangePop", NVTX_LIBRARY);
+    int (*real)(void) = nvtx_next_symbol(&cache, "nvtxRangePop");
     int rc = real ? real() : (int)depth - 1;
     marker(11, "nvtxRangePop", NULL, 0, &rc);
     return rc;
@@ -387,7 +402,7 @@ int nvtxRangePop(void) {
 
 uint64_t nvtxRangeStartA(const char *message) {
     static _Atomic(void *) cache;
-    uint64_t (*real)(const char *) = load_symbol(&cache, "nvtxRangeStartA", NVTX_LIBRARY);
+    uint64_t (*real)(const char *) = nvtx_next_symbol(&cache, "nvtxRangeStartA");
     uint64_t key = real ? real(message) : atomic_fetch_add(&marker_id, 1) + 1;
     marker(4, "nvtxRangeStartA", message, key, &key);
     return key;
@@ -395,7 +410,7 @@ uint64_t nvtxRangeStartA(const char *message) {
 
 void nvtxRangeEnd(uint64_t range) {
     static _Atomic(void *) cache;
-    void (*real)(uint64_t) = load_symbol(&cache, "nvtxRangeEnd", NVTX_LIBRARY);
+    void (*real)(uint64_t) = nvtx_next_symbol(&cache, "nvtxRangeEnd");
     if (real)
         real(range);
     marker(7, "nvtxRangeEnd", NULL, range, NULL);
