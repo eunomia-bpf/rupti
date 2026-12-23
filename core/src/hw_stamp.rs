@@ -418,3 +418,53 @@ pub fn qmd_extract_dims(
         qmd_dim(bz),
     )
 }
+
+/// Decode the existing Release-0 target GPU VA from raw QMD `(rel_lo, rel_hi)` words.
+pub fn qmd_decode_rel_va(qmd_ver: u16, lo: u32, hi: u32) -> u64 {
+    if qmd_ver == 0x0005 || qmd_ver == 0x0104 || qmd_ver == 0x0004 {
+        (((hi & 0x01ff_ffff) as u64) << 32) | (lo as u64)
+    } else if qmd_ver == 0x0003 || qmd_ver == 2 || qmd_ver == 0x0202 || qmd_ver == 0x0302 {
+        (((hi & 0xff) as u64) << 32) | (lo as u64)
+    } else {
+        0
+    }
+}
+
+/// Check whether Release-0 is already enabled in raw QMD control/header words.
+pub fn qmd_rel0_armed(qmd_ver: u16, orig_hi: u32, orig_ctrl: u32) -> bool {
+    if qmd_ver == 0x0005 || qmd_ver == 0x0104 || qmd_ver == 0x0004 {
+        (orig_ctrl & 0x0001_0000) != 0
+    } else if qmd_ver == 0x0003 {
+        (orig_hi & 0x0080_0000) != 0
+    } else if qmd_ver == 2 || qmd_ver == 0x0202 || qmd_ver == 0x0302 {
+        (orig_ctrl & 0x0800) != 0
+    } else {
+        true
+    }
+}
+
+/// Check whether `va` lies strictly inside `[ring_base, ring_base + ring_bytes)` without overflow.
+pub fn qmd_va_in_ring(va: u64, ring_base: u64, ring_bytes: u64) -> bool {
+    ring_base != 0 && ring_bytes != 0 && va >= ring_base && (va - ring_base) < ring_bytes
+}
+
+/// Permit patching QMD Release-0 only when it is currently unarmed or already points
+/// into this profiler's timestamp ring (never overwriting an external CUDA dependency).
+pub fn qmd_can_patch_rel0(
+    qmd_ver: u16,
+    ring_base: u64,
+    ring_bytes: u64,
+    orig_lo: u32,
+    orig_hi: u32,
+    orig_ctrl: u32,
+) -> bool {
+    if !qmd_rel0_armed(qmd_ver, orig_hi, orig_ctrl) {
+        true
+    } else {
+        qmd_va_in_ring(
+            qmd_decode_rel_va(qmd_ver, orig_lo, orig_hi),
+            ring_base,
+            ring_bytes,
+        )
+    }
+}

@@ -157,7 +157,7 @@ static void private_launch(void) {
     }
     rupti_launch_config c = CONFIG;
     Handle pb = STREAM, params[] = {&c,FUNC,NULL,NULL};
-    Q kernel[] = {0,(Q)current,9,9,(Q)FUNC,2ULL|(1ULL<<32),1ULL|(8ULL<<32),2ULL|(1ULL<<32),128};
+    Q kernel[] = {0,(Q)current,9,9,(Q)FUNC,2ULL|(1ULL<<32),8ULL|(2ULL<<32),1ULL|(1ULL<<32),1};
     api(6,652,0,params);
     fire(3,1,kernel); kernel[6]=(Q)&pb; fire(3,4,kernel); fire(3,5,kernel);
     api(6,652,1,params);
