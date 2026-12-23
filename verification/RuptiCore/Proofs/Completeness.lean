@@ -233,8 +233,6 @@ theorem remove_handle (live : U64 → U32) (key : U64) (last : U32)
     dsimp only
     split_ifs <;> simp_all [distinctHandles,global_simps]; grind
 
-namespace Completeness
-
 theorem graph_step (s : Slice U32) (n rank budget : Usize) (len : n.val = s.val.length) :
     (do let enabled ← graph.scale.per_node n budget
         let span ← graph.scale.bracket rank n rank budget

@@ -216,6 +216,16 @@ static U word(const void *p, U off) {
     memcpy(&v, (const char *)p + off, 4);
     return v;
 }
+static U sid(Q h) {
+    U id = 0;
+    assert(!cuptiGetStreamId(NULL, (Handle)(uintptr_t)h, &id));
+    return id;
+}
+static U gid(Q h) {
+    U id = 0;
+    assert(!cuptiGetGraphId((Handle)(uintptr_t)h, &id));
+    return id;
+}
 static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
     assert(!ctx && !st && used <= cap);
     for (void *p = NULL; !cuptiActivityGetNextRecord(buf, used, &p);) {
@@ -225,7 +235,7 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
             U index = i == 0 || i == MEMORY - 1 ? i : MEMORY - 1 - i;
             U new_row = records >= MEMORY;
             assert(kind == 1 + (index & 1));
-            assert(word(p, 40) == 9);
+            assert(word(p, 40) == sid(9));
             if (kind == 1) {
                 assert(word(p, 8) == (new_row && !index ? 160 : 32));
             } else {
@@ -240,19 +250,19 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
         U i = expected_n ? records % expected_n : 0;
         assert(word(p, 0) == 10 && word(p, 16) && word(p, 24));
         if (!expected_n) {
-            assert(!id && graph == EXEC);
+            assert(!id && graph == gid(EXEC));
             ++records;
             continue;
         }
         if (expected_n == 1) {
-            assert(id == LEAF && graph == CHILD && word(p, 48) == 27);
+            assert(id == LEAF && graph == gid(CHILD) && word(p, 48) == sid(27));
         } else {
-            assert(graph == expected_n && id >= NODE(0) && id < NODE(expected_n));
+            assert(graph == gid(expected_n) && id >= NODE(0) && id < NODE(expected_n));
             if (!i)
                 assert(id == NODE(0));
             if (i == expected_n - 1)
                 assert(id == NODE(i));
-            assert(word(p, 48) == 21 + (id & 1));
+            assert(word(p, 48) == sid(21 + (id & 1)));
         }
         const char *name;
         memcpy(&name, (char *)p + 104, 8);

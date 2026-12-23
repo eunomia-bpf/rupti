@@ -312,14 +312,7 @@ static uint32_t qmd_clamp(uint32_t v, uint32_t hi) {
     return v == 0 ? 1u : (v > hi ? hi : v);
 }
 
-static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
-                             Dimensions *block) {
-    uint32_t g[3], b[2];
-    size_t grid_off = ver == 5 ? 0x9c : qmd_legacy(ver) ? 0x30 : 0x80;
-    size_t block_off = ver == 5 ? 0x88 : qmd_legacy(ver) ? 0x48 : 0x90;
-    memcpy(g, qmd + grid_off, sizeof g);
-    memcpy(b, qmd + block_off, sizeof b);
-    hw_qmd_extract_dims(qmd_legacy(ver), g, b, grid, block);
+static void qmd_clamp_dims(Dimensions *grid, Dimensions *block) {
     grid->x = qmd_clamp(grid->x, 0x7fffffffu);
     grid->y = qmd_clamp(grid->y, 65535u);
     grid->z = qmd_clamp(grid->z, 65535u);
@@ -328,27 +321,6 @@ static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
     uint32_t max_z = 1024u / (bx * by);
     uint32_t bz = qmd_clamp(block->z, max_z < 64u ? max_z : 64u);
     *block = (Dimensions){bx, by, bz};
-}
-
-// The QMD allocation includes reserved and dynamic bytes. Only the function
-// attribute describes static storage. Cache it alongside the persistent name.
-static uint32_t qmd_static_bytes(Symbol *symbol, void *function) {
-    if (!symbol) {
-        return 0;
-    }
-    uint32_t cached = LOAD(symbol->static_bytes_plus_one);
-    if (cached) {
-        return cached - 1;
-    }
-    static _Atomic(void *) fn;
-    int (*query)(int *, int, void *) = load_symbol(&fn, "cuFuncGetAttribute", DRIVER);
-    int bytes = 0;
-    // CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES. Larger allocations require dynamic opt-in.
-    if (!query || query(&bytes, 1, function) || bytes < 0 || bytes > 48 * 1024) {
-        bytes = 0;
-    }
-    atomic_store_explicit(&symbol->static_bytes_plus_one, (unsigned)bytes + 1, memory_order_relaxed);
-    return (uint32_t)bytes;
 }
 
 static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
@@ -414,8 +386,8 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
             return;
         tls->in_alloc = true;
         Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
-        uint32_t bytes = qmd_static_bytes(symbol, (void *)w[3]);
         tls->in_alloc = false;
+        uint32_t bytes = symbol ? symbol->resources.shared : 0;
         *nc = (QmdNodeCache){
             .qmd_cpu = qmd_cpu, .fn = (void *)w[3], .generation = gen,
             .tramp_va = tramp_va, .cb0 = cb0, .ts_ptr = va + off, .pc_ptr = va + pc_off, .ver = ver,
@@ -428,6 +400,7 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         memcpy(nc->grid, grid, 12);
         memcpy(nc->block, block, 8);
         hw_qmd_extract_dims(legacy, nc->grid, nc->block, &nc->tpl.grid, &nc->tpl.block);
+        qmd_clamp_dims(&nc->tpl.grid, &nc->tpl.block);
     }
     unsigned prog_off = nc->prog_off, rel_off = nc->rel_off, ctrl_off = nc->ctrl_off;
     uint32_t plo, phi, rhi, ctrl = 0;
