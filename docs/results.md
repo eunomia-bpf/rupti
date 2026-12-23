@@ -318,6 +318,18 @@ The current PR branch validates three major capabilities across four distinct Li
 | **1B. Eager Training (CUDA-only, 30 steps)** | 4.565 ms (mean 4.537) | 5.729 ms (mean 6.152), 8,310 kernels, 83.90 ms GPU | 5.736 ms (**mean 5.968**), 6,660 kernels, 73.76 ms GPU | Lower mean latency; accurate per-kernel durations |
 | **1A. Eager Training (CPU+CUDA, 30 steps)** | 8.287 ms | 13.805 ms (mean 14.037), 11,850 kernels, 232.6 ms GPU | 13.905 ms, 9,600 kernels, **181.0 ms GPU** | Readiness-gated chaining eliminates idle-gap inflation (down from 427.8 ms; 18.86 vs 19.63 µs/kernel) |
 
+### Hardware Export-Table Ring & Clean-Room QMD Graph Timing (RTX 5090, Zero Env Vars)
+
+Measured on **NVIDIA GeForce RTX 5090** (`sm_120`, OpenRM `610.57.04`, CUDA `13.0`, PyTorch `2.13.0+cu130`) with default settings (zero environment variables, both wheel drop-in replacement and `LD_PRELOAD`), auditing every Chrome trace event category against NVIDIA CUPTI (`libcupti.so.13`):
+
+| Workload | Baseline | NVIDIA CUPTI (`libcupti.so.13`) | `rupti` Drop-in | `rupti` `LD_PRELOAD` | Trace Parity & Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **1. Dense Eager (25,800 k + 400 mc)** | 3.983 ms | 5.664 ms (+42.2%; post-stop 5.272 ms) | **4.755 ms** (+19.4%; post-stop **3.960 ms**) | **4.736 ms** (+18.9%; post-stop **3.993 ms**) | **2.23× lower overhead**, 0% post-stop vs +32.4%; exact 25,800 k / 400 mc / 26,626 rt (`INVALID=0`) |
+| **2. PyTorch 1A (CPU+CUDA, 30 steps)** | 9.368 ms | 17.798 ms (+90.0%) | **15.330 ms** (+63.6%) | **12.378 ms** (+32.1%) | **1.41×–2.80× lower overhead**; exact 11,850 k / 540 mc / 930 ms / 13,921 rt (`INVALID=0`) |
+| **3. PyTorch 1B (CUDA-only, 30 steps)** | 4.720 ms | 5.967 ms (+26.4%) | **5.265 ms** (+11.5%) | **5.209 ms** (+10.4%) | **2.29×–2.55× lower overhead**; exact 8,310 k / 360 mc / 360 ms / 9,451 rt (`INVALID=0`) |
+| **4. S2 8-Node Small Graph (50 steps)** | 37.9 µs | 46.5 µs (+22.7%), 400 k, 1,610.8 µs GPU | **41.6 µs** (+9.8%), 400 k, 1,619.9 µs GPU | **41.7 µs** (+10.0%), 400 k, 1,608.6 µs GPU | **2.26×–2.32× lower overhead**; exact 400 k / 151 rt (`unk=0`, `<=0=0`) |
+| **5. S3 143-Node Large Graph (40 steps)** | 1.7471 ms | 1.7956 ms (+2.78%), 5,240 k, 480 ms, 68.71 ms GPU | **1.8058 ms** (+3.36%), 5,240 k, 480 ms, 69.09 ms GPU | **1.8081 ms** (+3.49%), 5,240 k, 480 ms, 68.35 ms GPU | Within **0.56%** (`10.2 µs`, 0 Kineto occupancy warnings); exact 5,240 k / 480 ms / 664 rt (`unk=0`, `<=0=0`, `INVALID=0`) |
+
 ## Host and QEMU validation
 
 The CI test suites run without GPU hardware using a simulated CUDA driver.

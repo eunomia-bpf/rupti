@@ -225,6 +225,9 @@ typedef struct {
     uint64_t g_launch_mask;
     bool in_graph_qmd;
     uint32_t g_node_seq;
+    int g_qmd_ring;
+    uint32_t g_qmd_kind;
+    void *qmd_cache;
 } EtblTls;
 
 _Static_assert(sizeof(EtblTls) <= TLS_PAGE_BYTES - TLS_OFF_ETBL, "etbl_tls fits");
@@ -456,6 +459,10 @@ static void etbl_drain_ring(size_t idx, bool flush) {
         }
         if (st == HW_ST_ABORT) {
             lost();
+            atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].begin.timestamp, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].end.timestamp, 0, memory_order_relaxed);
             if (advancing) {
                 atomic_store_explicit(&r->state[slot], HW_ST_FREE, memory_order_relaxed);
                 new_head = seq + 1;
@@ -477,6 +484,8 @@ static void etbl_drain_ring(size_t idx, bool flush) {
             if (!hw_emit_qmd_pair(idx, bt, et, &r->meta[slot])) {
                 lost();
             }
+            atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].begin.timestamp, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].end.timestamp, 0, memory_order_relaxed);
         } else {
@@ -496,6 +505,8 @@ static void etbl_drain_ring(size_t idx, bool flush) {
             }
             atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].begin.timestamp, 0, memory_order_relaxed);
+            atomic_store_explicit(&r->host[slot].end.timestamp, 0, memory_order_relaxed);
         }
         if (advancing) {
             atomic_store_explicit(&r->state[slot], HW_ST_FREE, memory_order_relaxed);
@@ -579,8 +590,6 @@ static int etbl_reserve_slot(HwCtxRing *r, size_t ring_idx, uint32_t *out_slot) 
     uint64_t seq = atomic_fetch_add_explicit(&r->tail, 1, memory_order_relaxed);
     size_t slot = hw_slot_index(seq);
     atomic_store_explicit(&r->state[slot], HW_ST_FREE, memory_order_relaxed);
-    atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
-    atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
     *out_slot = (uint32_t)slot;
     return 0;
 }
@@ -693,6 +702,8 @@ static void etbl_graph_end_inst(int rc) {
     graph_busy = false;
 }
 
+static inline uint64_t etbl_fast_mask(void *ctx);
+
 static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr_id) {
     etbl_tls.g_launch_slot = NULL;
     etbl_tls.in_graph_replay = false;
@@ -713,6 +724,7 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
             qidx = etbl_ensure_ring(ctx);
         }
         if (qidx >= 0 && hw_rings[qidx].tramp_va != 0) {
+            uint64_t qmask = etbl_fast_mask(ctx);
             uint32_t g_id = uid(exec);
             etbl_tls.g_launch_work = (Work){
                 .id = corr_id,
@@ -721,6 +733,8 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
                 .stream = uid(strm),
                 .graph = g_id ? g_id : 1,
             };
+            etbl_tls.g_qmd_ring = qidx;
+            etbl_tls.g_qmd_kind = (qmask & ACTIVITY_BIT(10)) ? 10 : ((qmask & ACTIVITY_BIT(3)) ? 3 : 0);
             etbl_tls.in_graph_qmd = true;
             return;
         }
@@ -1062,6 +1076,9 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
 
 static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
                            EtblPbRelTsFn fn_rel, EtblTls *tls) {
+    if (tls->in_graph_qmd) {
+        return;
+    }
     if (cbid == 1) {
         tls->k_stream = (void *)w[3] ? (void *)w[3] : (void *)w[2];
         tls->k_func = (void *)w[4];
@@ -1314,15 +1331,17 @@ static void etbl_on_callback(void *ud, uint32_t domain, uint32_t cbid, const voi
         etbl_on_api(domain, cbid, (const EtblApiCbData *)cbdata, tls);
         return;
     }
-    if (domain == 3) {
-        etbl_on_kernel(cbid, (const uint64_t *)cbdata, (EtblPbWfiFn)etbl_pb[5],
-                       (EtblPbRelTsFn)etbl_pb[29], tls);
+    if (domain == 11 && cbid == 3) {
+        qmd_on_graph_kernel((const uint64_t *)cbdata, tls);
+    } else if (domain == 3) {
+        if (!tls->in_graph_qmd) {
+            etbl_on_kernel(cbid, (const uint64_t *)cbdata, (EtblPbWfiFn)etbl_pb[5],
+                           (EtblPbRelTsFn)etbl_pb[29], tls);
+        }
     } else if (domain == 8) {
         etbl_on_memcpy(cbid, (const uint64_t *)cbdata, (EtblPbRelTsFn)etbl_pb[29], tls);
     } else if (domain == 9) {
         etbl_on_memset(cbid, (const uint64_t *)cbdata, (EtblPbRelTsFn)etbl_pb[29], tls);
-    } else if (domain == 11 && cbid == 3) {
-        qmd_on_graph_kernel((const uint64_t *)cbdata, tls);
     } else if (domain == 24 && cbid == 8) {
         uint32_t *out = *(uint32_t *const *)((const uint8_t *)cbdata + 0x30);
         if (out) {

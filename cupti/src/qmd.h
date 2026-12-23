@@ -22,6 +22,38 @@ static const void **etbl_304;
 static atomic_bool etbl_qmd_build_lock;
 static uint8_t etbl_qmd_cubin_buf[2048];
 
+#define QMD_NODE_CACHE_CAP 512u
+typedef struct {
+    const void *qmd_cpu;
+    const void *fn;
+    uint64_t cb0_va;
+    uint64_t cb0_ts_off;
+    uint64_t tramp_va;
+    const char *name;
+    Dimensions grid;
+    Dimensions block;
+    uint32_t static_bytes;
+    uint32_t cb0_lo, cb0_hi;
+    uint32_t g0, g1, g2, b0, b1;
+    uint32_t p_lo, p_hi;
+    uint16_t ver;
+    bool prog_cached;
+} QmdNodeCache;
+static QmdNodeCache *qmd_get_cache(EtblTls *tls) {
+    QmdNodeCache *c = (QmdNodeCache *)tls->qmd_cache;
+    if (c) {
+        return c;
+    }
+    void *p = mmap(NULL, sizeof(QmdNodeCache) * QMD_NODE_CACHE_CAP, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return NULL;
+    }
+    tls->qmd_cache = p;
+    return (QmdNodeCache *)p;
+}
+
+
 static const uint64_t qmd_code_sm100_120[24][2] = {
     {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
     {0x00005300ff0077acULL, 0x003e240008000a00ULL}, // LDCU.64 UR0, c[0x0][0x298]
@@ -273,13 +305,26 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     if (!ctx || !qmd_cpu || !qmd_va || !etbl_valid_pb(pb) || !w[8]) {
         return;
     }
-    uint64_t mask = etbl_fast_mask(ctx);
-    if (!(mask & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
-        return;
-    }
-    int ridx = etbl_find_ring(ctx);
-    if (ridx < 0) {
-        return;
+    int ridx;
+    uint32_t kkind;
+    if (tls->in_graph_qmd && tls->g_qmd_ring >= 0 &&
+        atomic_load_explicit(&hw_rings[tls->g_qmd_ring].ctx, memory_order_relaxed) ==
+            (uintptr_t)ctx) {
+        ridx = tls->g_qmd_ring;
+        kkind = tls->g_qmd_kind;
+        if (!kkind) {
+            return;
+        }
+    } else {
+        uint64_t mask = etbl_fast_mask(ctx);
+        kkind = (mask & ACTIVITY_BIT(10)) ? 10 : ((mask & ACTIVITY_BIT(3)) ? 3 : 0);
+        if (!kkind) {
+            return;
+        }
+        ridx = etbl_find_ring(ctx);
+        if (ridx < 0) {
+            return;
+        }
     }
     HwCtxRing *r = &hw_rings[ridx];
     uint64_t tramp_va = r->tramp_va;
@@ -290,39 +335,97 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     uint32_t cb0_lo = 0, cb0_hi = 0;
     memcpy(&cb0_lo, qmd_cpu + cb0_off, 4);
     memcpy(&cb0_hi, qmd_cpu + cb0_off + 4, 4);
-    uint64_t cb0_va = hw_qmd_cb0_va(ver, cb0_lo, cb0_hi);
-    uint64_t cb0_ts_off = hw_qmd_cb0_ts_offset(ver);
-    if (!cb0_va || !cb0_ts_off) {
-        return;
+    size_t grid_off = ver == 5 ? 0x9cu : ver == 3 ? 0x30u : 0x80u;
+    size_t block_off = ver == 5 ? 0x88u : ver == 3 ? 0x48u : 0x90u;
+    uint32_t graw[3], braw[2];
+    memcpy(graw, qmd_cpu + grid_off, sizeof graw);
+    memcpy(braw, qmd_cpu + block_off, sizeof braw);
+    QmdNodeCache *ctbl = qmd_get_cache(tls);
+    uintptr_t ck = ((uintptr_t)qmd_cpu >> 8) ^ ((uintptr_t)qmd_cpu >> 17);
+    QmdNodeCache *nc = ctbl ? &ctbl[ck & (QMD_NODE_CACHE_CAP - 1u)] : NULL;
+    bool hit = (nc && nc->qmd_cpu == qmd_cpu && nc->fn == (const void *)w[3] && nc->ver == ver &&
+                nc->tramp_va == tramp_va && nc->cb0_lo == cb0_lo && nc->cb0_hi == cb0_hi &&
+                nc->g0 == graw[0] && nc->g1 == graw[1] && nc->g2 == graw[2] &&
+                nc->b0 == braw[0] && nc->b1 == braw[1]);
+    uint64_t cb0_va, cb0_ts_off;
+    const char *kname;
+    Dimensions grid, block;
+    uint32_t static_bytes;
+    if (hit) {
+        cb0_va = nc->cb0_va;
+        cb0_ts_off = nc->cb0_ts_off;
+        kname = nc->name;
+        grid = nc->grid;
+        block = nc->block;
+        static_bytes = nc->static_bytes;
+    } else {
+        cb0_va = hw_qmd_cb0_va(ver, cb0_lo, cb0_hi);
+        cb0_ts_off = hw_qmd_cb0_ts_offset(ver);
+        if (!cb0_va || !cb0_ts_off) {
+            return;
+        }
+        tls->in_alloc = true;
+        Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
+        static_bytes = qmd_static_bytes(symbol, (void *)w[3]);
+        tls->in_alloc = false;
+        kname = symbol ? symbol->name : "<unknown>";
+        qmd_extract_dims(ver, qmd_cpu, &grid, &block);
+        if (nc) *nc = (QmdNodeCache){
+            .qmd_cpu = qmd_cpu, .fn = (const void *)w[3], .cb0_va = cb0_va,
+            .cb0_ts_off = cb0_ts_off, .tramp_va = tramp_va, .name = kname,
+            .grid = grid, .block = block, .static_bytes = static_bytes,
+            .cb0_lo = cb0_lo, .cb0_hi = cb0_hi,
+            .g0 = graw[0], .g1 = graw[1], .g2 = graw[2], .b0 = braw[0], .b1 = braw[1],
+            .ver = ver,
+        };
     }
     uint32_t slot = 0;
     if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
         return;
     }
-    atomic_store_explicit(&r->host[slot].begin.timestamp, 0, memory_order_relaxed);
-    atomic_store_explicit(&r->host[slot].end.timestamp, 0, memory_order_relaxed);
-    uint64_t beg_ts_va = hw_slot_va(r->gpu_va, slot, false) + 8;
-    uint64_t end_sem_va = hw_slot_va(r->gpu_va, slot, true);
+    uint64_t beg_sem_va = hw_slot_va(r->gpu_va, slot, false);
+    uint64_t beg_ts_va = beg_sem_va + 8;
+    uint64_t end_sem_va = beg_sem_va + 16;
     uint32_t prog_off = (ver == 0x0005) ? 0x80u : ((ver == 0x0104 || ver == 0x0004) ? 0x98u : 0xc0u);
     uint32_t rel_off = (ver == 0x0003) ? 0x70u : 0x60u;
     uint32_t ctrl_off = (ver == 0x0005) ? 0x24u : ((ver == 0x0104 || ver == 0x0004) ? 0x28u : 0u);
-    uint32_t orig_phi = 0, orig_rhi = 0, orig_ctrl = 0;
+    uint32_t orig_plo = 0, orig_phi = 0, orig_rhi = 0, orig_ctrl = 0;
+    memcpy(&orig_plo, qmd_cpu + prog_off, 4);
     memcpy(&orig_phi, qmd_cpu + prog_off + 4, 4);
     memcpy(&orig_rhi, qmd_cpu + rel_off + 4, 4);
     if (ctrl_off) {
         memcpy(&orig_ctrl, qmd_cpu + ctrl_off, 4);
     }
     uint32_t p_lo = 0, p_hi = 0, r_lo = 0, r_hi = 0, r_ctrl = 0;
-    if (!hw_qmd_patch_prog(ver, tramp_va, orig_phi, &p_lo, &p_hi) ||
-        !hw_qmd_patch_rel(ver, end_sem_va, orig_rhi, orig_ctrl, &r_lo, &r_hi, &r_ctrl)) {
+    bool prog_dirty;
+    if (hit && nc->prog_cached && orig_plo == nc->p_lo && orig_phi == nc->p_hi) {
+        p_lo = nc->p_lo;
+        p_hi = nc->p_hi;
+        prog_dirty = false;
+    } else {
+        if (!hw_qmd_patch_prog(ver, tramp_va, orig_phi, &p_lo, &p_hi)) {
+            atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+            return;
+        }
+        prog_dirty = (orig_plo != p_lo) || (orig_phi != p_hi);
+        if (nc) {
+            nc->p_lo = p_lo;
+            nc->p_hi = p_hi;
+            nc->prog_cached = true;
+        }
+    }
+    if (!hw_qmd_patch_rel(ver, end_sem_va, orig_rhi, orig_ctrl, &r_lo, &r_hi, &r_ctrl)) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         return;
     }
-    memcpy(qmd_cpu + prog_off, &p_lo, 4);
-    memcpy(qmd_cpu + prog_off + 4, &p_hi, 4);
+    bool ctrl_dirty = ctrl_off && (orig_ctrl != r_ctrl);
+    if (prog_dirty) {
+        memcpy(qmd_cpu + prog_off, &p_lo, 4);
+        memcpy(qmd_cpu + prog_off + 4, &p_hi, 4);
+    }
     memcpy(qmd_cpu + rel_off, &r_lo, 4);
     memcpy(qmd_cpu + rel_off + 4, &r_hi, 4);
-    if (ctrl_off) {
+    if (ctrl_dirty) {
         memcpy(qmd_cpu + ctrl_off, &r_ctrl, 4);
     }
     const uint8_t *raw = (const uint8_t *)w;
@@ -331,29 +434,25 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     tls->in_alloc = true;
     int e = wr(ctx, pb, cb0_va + cb0_ts_off, &beg_ts_va, 8, 0);
     if (!in_place_only) {
-        if (!e) e = wr(ctx, pb, qmd_va + prog_off, qmd_cpu + prog_off, 8, 0);
+        if (!e && prog_dirty) e = wr(ctx, pb, qmd_va + prog_off, qmd_cpu + prog_off, 8, 0);
         if (!e) e = wr(ctx, pb, qmd_va + rel_off, qmd_cpu + rel_off, 8, 0);
-        if (!e && ctrl_off) e = wr(ctx, pb, qmd_va + ctrl_off, qmd_cpu + ctrl_off, 4, 0);
+        if (!e && ctrl_dirty) e = wr(ctx, pb, qmd_va + ctrl_off, qmd_cpu + ctrl_off, 4, 0);
     }
-    Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
-    uint32_t static_bytes = qmd_static_bytes(symbol, (void *)w[3]);
     tls->in_alloc = false;
     if (e != 0) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         return;
     }
-    Dimensions grid = {0}, block = {0};
-    qmd_extract_dims(ver, qmd_cpu, &grid, &block);
     uint32_t cid = tls->depth
                        ? tls->corr_id
                        : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
     r->meta[slot] = (Work){
-        .kind = (mask & ACTIVITY_BIT(10)) ? 10 : 3,
+        .kind = kkind,
         .id = cid,
         .device = (uint32_t)r->dev,
         .context = r->ctx_uid,
         .stream = tls->in_graph_qmd ? tls->g_launch_work.stream : uid((void *)w[8]),
-        .name = symbol ? symbol->name : "<unknown>",
+        .name = kname,
         .grid = grid,
         .block = block,
         .detail = static_bytes,
