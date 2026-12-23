@@ -413,3 +413,29 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(unk.kind, 0);
     assert!(!pma_record_apply(&mut acc, &unk));
 }
+
+#[test]
+fn dom3_layout_calibration_and_decode() {
+    use rupti_core::activity::intern_slot;
+    use rupti_core::hw_stamp::{dom3_calibrate, dom3_decode_dims};
+    // CUDA 13 / Hopper H20 layout: w5=(4,1), w6=(64,8), w7=(1,1) -> grid=(4,1,1), block=(64,8,1)
+    let w5 = 4u64 | (1u64 << 32);
+    let w6 = 64u64 | (8u64 << 32);
+    let w7 = 1u64 | (1u64 << 32);
+    assert_eq!(dom3_calibrate(w5, w6, w7, [4, 1, 1], [64, 8, 1]), 1);
+    assert_eq!(dom3_decode_dims(1, w5, w6, w7), [4, 1, 1, 64, 8, 1]);
+    assert_eq!(dom3_decode_dims(0, w5, w6, w7), [4, 1, 1, 64, 8, 1]);
+    // Legacy layout: w5=(4,1), w6=(2,64), w7=(8,3) -> grid=(4,1,2), block=(64,8,3)
+    let lw5 = 4u64 | (1u64 << 32);
+    let lw6 = 2u64 | (64u64 << 32);
+    let lw7 = 8u64 | (3u64 << 32);
+    assert_eq!(dom3_calibrate(lw5, lw6, lw7, [4, 1, 2], [64, 8, 3]), 2);
+    assert_eq!(dom3_decode_dims(2, lw5, lw6, lw7), [4, 1, 2, 64, 8, 3]);
+    // Ambiguous symmetric launch (gz == bx == by == bz == 1) must return 0 (uncalibrated)
+    let sw6 = 1u64 | (1u64 << 32);
+    let sw7 = 1u64 | (1u64 << 32);
+    assert_eq!(dom3_calibrate(w5, sw6, sw7, [4, 1, 1], [1, 1, 1]), 0);
+    // 65536-slot NVTX intern probe stays in bounds with wraparound
+    assert_eq!(intern_slot(65535, 1), 0);
+    assert!(intern_slot(0xdead_beef, 12345) < 65536);
+}

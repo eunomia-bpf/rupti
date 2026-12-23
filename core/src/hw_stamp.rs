@@ -468,3 +468,63 @@ pub fn qmd_can_patch_rel0(
         )
     }
 }
+
+/// Auto-calibrate the driver-internal DOM=3 CBID=1 dimension layout against a
+/// launch whose exact dimensions are known from the public Driver/Runtime ABI.
+/// Returns `1` for CUDA 13 layout (`w5=(gx,gy), w6=(bx,by), w7=(bz,gz)`),
+/// `2` for legacy layout (`w5=(gx,gy), w6=(gz,bx), w7=(by,bz)`), or `0` if
+/// ambiguous / unmatched.
+pub fn dom3_calibrate(w5: u64, w6: u64, w7: u64, grid: [u32; 3], block: [u32; 3]) -> u8 {
+    let gx = grid[0];
+    let gy = grid[1];
+    let gz = grid[2];
+    let bx = block[0];
+    let by = block[1];
+    let bz = block[2];
+    let v13 = (w5 as u32) == gx
+        && ((w5 >> 32) as u32) == gy
+        && ((w7 >> 32) as u32) == gz
+        && (w6 as u32) == bx
+        && ((w6 >> 32) as u32) == by
+        && (w7 as u32) == bz;
+    let leg = (w5 as u32) == gx
+        && ((w5 >> 32) as u32) == gy
+        && (w6 as u32) == gz
+        && ((w6 >> 32) as u32) == bx
+        && (w7 as u32) == by
+        && ((w7 >> 32) as u32) == bz;
+    if v13 && !leg {
+        1
+    } else if leg && !v13 {
+        2
+    } else {
+        0
+    }
+}
+
+/// Decode `[grid_x, grid_y, grid_z, block_x, block_y, block_z]` from DOM=3 CBID=1
+/// words using the calibrated layout (`2` = legacy, otherwise CUDA 13 layout).
+/// Never interprets `w8` (a monotonic launch ID on CUDA 13) as shared memory.
+pub fn dom3_decode_dims(layout: u8, w5: u64, w6: u64, w7: u64) -> [u32; 6] {
+    let gx = w5 as u32;
+    let gy = (w5 >> 32) as u32;
+    if layout == 2 {
+        [
+            gx,
+            gy,
+            w6 as u32,
+            (w6 >> 32) as u32,
+            w7 as u32,
+            (w7 >> 32) as u32,
+        ]
+    } else {
+        [
+            gx,
+            gy,
+            (w7 >> 32) as u32,
+            w6 as u32,
+            (w6 >> 32) as u32,
+            w7 as u32,
+        ]
+    }
+}

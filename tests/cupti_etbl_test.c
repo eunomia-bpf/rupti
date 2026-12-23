@@ -164,6 +164,7 @@ U cb_is_enabled(U, U);
 static _Atomic U counts[40], sync_types[5], runtime[1024];
 static _Atomic Q last_memset_bytes;
 static _Atomic U last_memset_val;
+static _Atomic U last_k_gx, last_k_gy, last_k_gz, last_k_bx, last_k_by, last_k_bz, last_k_smem;
 static void request(uint8_t **out, size_t *size, size_t *limit) {
   *limit = 0;
   *size = 65536;
@@ -186,11 +187,18 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
       const char *name;
       memcpy(&name, (char *)p + 104, sizeof name);
       assert(!strcmp(name, "graph_kernel"));
-      assert(word(p, 76) == 2048 && !word(p, 80));
-      if (atomic_load(&counts[10]) < 5240) assert(word(p, 156) && word(p, 144));
-      U dims[] = {7, 2, 3, 32, 4, 2};
       U kidx = atomic_load(&counts[10]);
+      atomic_store(&last_k_gx, word(p, 52));
+      atomic_store(&last_k_gy, word(p, 56));
+      atomic_store(&last_k_gz, word(p, 60));
+      atomic_store(&last_k_bx, word(p, 64));
+      atomic_store(&last_k_by, word(p, 68));
+      atomic_store(&last_k_bz, word(p, 72));
+      atomic_store(&last_k_smem, word(p, 80));
       if (kidx < 5240) {
+        assert(word(p, 76) == 2048 && !word(p, 80));
+        assert(word(p, 156) && word(p, 144));
+        U dims[] = {7, 2, 3, 32, 4, 2};
         for (U i = 0; i < 6; ++i)
           assert(word(p, 52 + 4 * i) == (kidx % 131 == 130 ? 1 : dims[i]));
       }
@@ -412,6 +420,68 @@ int main(void) {
     for (U i = 0; i < 2; ++i) assert(!pthread_create(&sth[i], NULL, sync_stress_worker, &kinds_toggle[i]));
     for (U i = 0; i < 2; ++i) assert(!pthread_join(sth[i], NULL));
     assert(cb_is_enabled(8, 1) && cb_is_enabled(9, 1));
+  }
+
+  // Issue #34: Hopper CUDA 13.0 multi-dim launch via public ABI + calibrated DOM=3 fallback,
+  // verifying w[8]=234916 (monotonic launch ID) never corrupts dynamicSharedMemory.
+  {
+    Handle pb = STREAM;
+    Q lp[8] = {
+      (Q)FUNC,
+      4ULL | (1ULL << 32),    // grid=(4, 1, 1)
+      1ULL | (64ULL << 32),   // gz=1, bx=64
+      8ULL | (1ULL << 32),    // by=8, bz=1
+      2064ULL,                // dynamicSharedMemory=2064
+      9ULL,                   // stream
+      0, 0
+    };
+    Q k13[9] = {
+      [1] = 8, [2] = 9, [3] = 0xdeadbeefULL, [4] = (Q)FUNC,
+      [5] = 4ULL | (1ULL << 32),    // gx=4, gy=1
+      [6] = 64ULL | (8ULL << 32),   // bx=64, by=8
+      [7] = 1ULL | (1ULL << 32),    // bz=1, gz=1
+      [8] = 234916ULL               // monotonic launch counter (MUST NOT become smem!)
+    };
+    api(6, 307, 0, lp);
+    fire(3, 1, k13);
+    k13[6] = (Q)&pb;
+    fire(3, 4, k13);
+    fire(3, 5, k13);
+    api(6, 307, 1, lp);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&last_k_gx) == 4 && atomic_load(&last_k_gy) == 1 && atomic_load(&last_k_gz) == 1);
+    assert(atomic_load(&last_k_bx) == 64 && atomic_load(&last_k_by) == 8 && atomic_load(&last_k_bz) == 1);
+    assert(atomic_load(&last_k_smem) == 2064);
+
+    // Direct DOM=3 without public API callback: calibrated layout decodes (13,1,1)/(512,1,1) & smem=0.
+    Q k13_direct[9] = {
+      [1] = 8, [2] = 9, [3] = 0xdeadbeefULL, [4] = (Q)FUNC,
+      [5] = 13ULL | (1ULL << 32),
+      [6] = 512ULL | (1ULL << 32),
+      [7] = 1ULL | (1ULL << 32),
+      [8] = 234929ULL
+    };
+    fire(3, 1, k13_direct);
+    k13_direct[6] = (Q)&pb;
+    fire(3, 4, k13_direct);
+    fire(3, 5, k13_direct);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&last_k_gx) == 13 && atomic_load(&last_k_gy) == 1 && atomic_load(&last_k_gz) == 1);
+    assert(atomic_load(&last_k_bx) == 512 && atomic_load(&last_k_by) == 1 && atomic_load(&last_k_bz) == 1);
+    assert(atomic_load(&last_k_smem) == 0);
+  }
+
+  // Issue #35: Static CBID name fallback resolves all CUDA 12/13 Driver & Runtime CBIDs deterministically.
+  {
+    const char *nm = NULL;
+    assert(!cuptiGetCallbackName(1, 16, &nm) && !strcmp(nm, "cuCtxGetDevice"));
+    assert(!cuptiGetCallbackName(1, 19, &nm) && !strcmp(nm, "cuModuleLoadData"));
+    assert(!cuptiGetCallbackName(1, 86, &nm) && !strcmp(nm, "cuFuncSetCacheConfig"));
+    assert(!cuptiGetCallbackName(1, 481, &nm) && !strcmp(nm, "cuFuncSetAttribute"));
+    assert(!cuptiGetCallbackName(1, 553, &nm) && !strcmp(nm, "cuMemSetAccess"));
+    assert(!cuptiGetCallbackName(2, 27, &nm) && !strcmp(nm, "cudaHostAlloc_v3020"));
+    assert(cuptiGetCallbackName(1, 0, &nm) != 0);
+    assert(cuptiGetCallbackName(2, 0, &nm) != 0);
   }
 
   // Issue #33.4: Context retire reclaims pinned host ring memory (zero leak).
