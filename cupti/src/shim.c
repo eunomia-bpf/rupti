@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -95,7 +96,14 @@ typedef struct {
 } BufferWindow;
 
 extern bool reserve(BufferWindow *, size_t);
-extern uint32_t uid(void *);
+static uint32_t uid(void *);
+extern uint32_t next_handle(uint32_t);
+extern uint32_t lookup_handle(uint64_t, uint64_t, uint32_t);
+extern size_t buffer_bound(bool, size_t);
+extern uint32_t intern_slot(uint32_t, uint32_t);
+extern uint32_t intern_action(bool, bool, bool);
+extern uint32_t chip_id_from_rm(uint32_t, uint32_t);
+extern uint32_t chip_id_from_cc(uint32_t, uint32_t);
 extern uint32_t copy_detail(uint32_t);
 extern uint32_t route(uint64_t, uint64_t, uint64_t, uint64_t, bool, bool);
 extern void graph_work(Work *, const Work *, uint32_t, uint32_t);
@@ -164,6 +172,27 @@ static _Atomic(BufferComplete) complete;
 static _Atomic(ApiCallback) subscriber;
 static _Atomic(void *) user;
 static atomic_uintptr_t handle, serial;
+static atomic_uint active_callbacks;
+static atomic_bool subscribed;
+THREAD_LOCAL unsigned callback_depth;
+
+// The second check closes the race between admission and unsubscribe.
+static bool callback_enter(void) {
+    if (!subscribed) return false;
+    atomic_fetch_add(&active_callbacks, 1);
+    if (!subscribed) {
+        atomic_fetch_sub(&active_callbacks, 1);
+        return false;
+    }
+    ++callback_depth;
+    return true;
+}
+
+static void callback_leave(void) {
+    --callback_depth;
+    atomic_fetch_sub(&active_callbacks, 1);
+}
+
 static atomic_uint_fast64_t kinds;
 static atomic_uint next_id, generation;
 static atomic_size_t drops;
@@ -406,7 +435,7 @@ uint64_t timestamp(void) {
     return read_ticks && can_call() ? read_ticks() : clock_ns(CLOCK_MONOTONIC);
 }
 
-static void flush_buffers(void);
+static bool flush_buffers(void);
 static void poll_graphs(bool);
 static void flush_overhead(uint64_t);
 static uint64_t current_mask(void);
@@ -422,10 +451,10 @@ int cuptiActivityFlushAll(uint32_t flags) {
     gpu_flush(false);
     poll_graphs(false);
     if (start) flush_overhead(start);
-    flush_buffers();
+    bool flushed = flush_buffers();
     finish();
     errno = saved;
-    return 0;
+    return flushed ? 0 : 12;
 }
 
 int cuptiActivityRegisterTimestampCallback(TimestampCallback read_ticks) {
@@ -492,9 +521,10 @@ typedef struct {
     BufferComplete done;
 } Buffer;
 
-enum { BUFFER_COUNT = 8, EXTERNAL_RECORD_BYTES = 24 };
+enum { BUFFER_COUNT = 64, EXTERNAL_RECORD_BYTES = 24 };
 
 static Buffer buffers[BUFFER_COUNT];
+static atomic_size_t pool_limit = BUFFER_COUNT, buffer_size = SIZE_MAX;
 
 static void deliver(Buffer *buffer) {
     if (buffer->data && can_call()) {
@@ -504,13 +534,23 @@ static void deliver(Buffer *buffer) {
     buffer->window = (BufferWindow){0};
 }
 
-static void flush_buffers(void) {
+static bool flush_buffers(void) {
+    bool flushed = true;
+    uint64_t deadline = 0;
     for (Buffer *buffer = buffers; buffer < buffers + BUFFER_COUNT; ++buffer) {
-        if (!atomic_exchange_explicit(&buffer->busy, true, memory_order_acquire)) {
-            deliver(buffer);
-            atomic_store_explicit(&buffer->busy, false, memory_order_release);
+        while (atomic_exchange_explicit(&buffer->busy, true, memory_order_acquire)) {
+            if (!deadline) deadline = clock_ns(CLOCK_MONOTONIC) + 1000000000;
+            if (clock_ns(CLOCK_MONOTONIC) >= deadline) {
+                flushed = false;
+                goto next;
+            }
+            sched_yield();
         }
+        deliver(buffer);
+        atomic_store_explicit(&buffer->busy, false, memory_order_release);
+    next: ;
     }
+    return flushed;
 }
 
 void append_record(const unsigned char *data, size_t bytes, size_t count) {
@@ -519,8 +559,9 @@ void append_record(const unsigned char *data, size_t bytes, size_t count) {
         count_drops(count);
         return;
     }
-    for (uint32_t i = 0; i < BUFFER_COUNT; i++) {
-        Buffer *buffer = &buffers[(i + (LOAD(per_thread) ? tid : 0)) % BUFFER_COUNT];
+    uint32_t pool = LOAD(pool_limit);
+    for (uint32_t i = 0; i < pool; i++) {
+        Buffer *buffer = &buffers[(i + (LOAD(per_thread) ? tid : 0)) % pool];
         if (atomic_exchange_explicit(&buffer->busy, true, memory_order_acquire)) {
             continue;
         }
@@ -541,6 +582,8 @@ void append_record(const unsigned char *data, size_t bytes, size_t count) {
                 buffer->done = complete;
                 if (buffer->done && can_call()) {
                     request_buffer(&buffer->data, &window->capacity, &window->limit);
+                    size_t cap = LOAD(buffer_size);
+                    if (window->capacity > cap) window->capacity = cap;
                 }
                 if (!buffer->data || (uintptr_t)buffer->data % 8 || window->capacity > INTPTR_MAX ||
                     (uintptr_t)buffer->data > UINTPTR_MAX - window->capacity ||
@@ -574,11 +617,152 @@ typedef struct {
 #include "sites.h"
 static atomic_bool live_graphs;
 
+#define report_callback dispatch_resource
 #include "scopes.h"
+#undef report_callback
+static void report_callback(uint32_t domain, uint32_t id, const void *data) {
+    if (id < 64 && LOAD(domains[domain-3]) && callback_enter()) {
+        dispatch_resource(domain, id, data);
+        callback_leave();
+    }
+}
+
+// A shard serializes insertion and removal of a key. Each shard has 256
+// slots. The shared counter cannot wrap or overlap a per-thread stream ID.
+enum { ID_SHARDS = 256, ID_SLOTS = 256 };
+typedef struct { uintptr_t key; uint32_t id; } HandleSlot;
+static struct {
+    atomic_bool busy;
+    HandleSlot slots[ID_SLOTS];
+} identifiers[ID_SHARDS];
+static atomic_uint last_handle = 0x7fffffff;
+
+static uint32_t handle_hash(uintptr_t key) {
+    key ^= key >> 33;
+    key *= UINT64_C(0xff51afd7ed558ccd);
+    return (uint32_t)(key ^ (key >> 33));
+}
+
+static uint32_t mapped_id(void *object, bool remove) {
+    uintptr_t key = (uintptr_t)object;
+    if (!key || in_fork_child()) return 0;
+    uint32_t hash = handle_hash(key), shard = hash % ID_SHARDS, id = 0;
+    while (atomic_exchange_explicit(&identifiers[shard].busy, true, memory_order_acquire))
+        sched_yield();
+    HandleSlot *empty = NULL;
+    for (unsigned i = 0; i < ID_SLOTS; ++i) {
+        HandleSlot *slot = &identifiers[shard].slots[((hash >> 8) + i) % ID_SLOTS];
+        if (!slot->id && !empty) empty = slot;
+        if (!slot->key) break;
+        id = lookup_handle(key, slot->key, slot->id);
+        if (id) {
+            if (remove) slot->id = 0; // Tombstone preserves the probe chain.
+            break;
+        }
+    }
+    if (!remove && !id && empty) {
+        unsigned last = LOAD(last_handle);
+        do {
+            id = next_handle(last);
+        } while (id && !atomic_compare_exchange_weak(&last_handle, &last, id));
+        if (id) *empty = (HandleSlot){key, id};
+    }
+    atomic_store_explicit(&identifiers[shard].busy, false, memory_order_release);
+    return id;
+}
+
+static uint32_t uid(void *object) {
+    if ((uintptr_t)object <= 1) return (uintptr_t)object;
+    if (object == (void *)2) return (uint32_t)gettid();
+    return mapped_id(object, false);
+}
+
+static void forget_id(void *object) {
+    mapped_id(object, true);
+}
+
+// A zero ordinal marks a pending publication. Look through tombstones
+// before inserting so a later bind cannot duplicate an existing key.
+enum { CONTEXT_CAP = 4096 };
+typedef struct { atomic_uintptr_t key; atomic_uint dev; } DeviceSlot;
+static DeviceSlot contexts[CONTEXT_CAP];
+static atomic_uint context_epoch;
+static _Atomic(void *) primary_context[256];
+
+static bool context_device(void *ctx, uint32_t *out, bool record) {
+    uintptr_t key = (uintptr_t)ctx;
+    if (!key || key == UINTPTR_MAX || in_fork_child()) return false;
+    uint32_t hash = handle_hash(key);
+    for (;;) {
+        DeviceSlot *free_slot = NULL;
+        uintptr_t expected = 0;
+        for (unsigned i = 0; i < CONTEXT_CAP; ++i) {
+            DeviceSlot *s = &contexts[(hash+i) % CONTEXT_CAP];
+            uintptr_t k = s->key;
+            if (k == key) {
+                if (record) return true; // The ordinal is immutable until destroy.
+                unsigned d = s->dev;
+                if (!d || s->key != key) return false;
+                *out = d - 1;
+                return true;
+            }
+            if (record && !free_slot && (!k || k == UINTPTR_MAX)) {
+                free_slot = s;
+                expected = k;
+            }
+            if (!k) break;
+        }
+        if (!free_slot) return false;
+        if (atomic_compare_exchange_strong(&free_slot->key, &expected, key)) {
+            free_slot->dev = *out + 1;
+            return true;
+        }
+    }
+}
+
+static void remember_context(void *ctx, uint32_t ordinal) {
+    context_device(ctx, &ordinal, true);
+}
+
+static void remember_primary(void *ctx, unsigned ordinal) {
+    if (ordinal < 256) primary_context[ordinal] = ctx;
+    remember_context(ctx, ordinal);
+}
+
+static void forget_context(void *ctx) {
+    if (!ctx) return;
+    uint32_t hash = handle_hash((uintptr_t)ctx);
+    for (unsigned i = 0; i < CONTEXT_CAP; ++i) {
+        DeviceSlot *s = &contexts[(hash+i) % CONTEXT_CAP];
+        if (!s->key) break;
+        if (s->key == (uintptr_t)ctx) {
+            s->dev = 0;
+            s->key = UINTPTR_MAX;
+        }
+    }
+    atomic_fetch_add(&context_epoch, 1);
+    cached_ctx = NULL;
+    forget_id(ctx);
+}
+
+static void forget_primary(unsigned ordinal) {
+    if (ordinal < 256) forget_context(atomic_exchange(&primary_context[ordinal], NULL));
+}
+
+static bool async_allocator(unsigned d, unsigned id) {
+    return d == 1 ? (id >= 598 && id <= 601) || id == 611 || id == 612
+                  : (id >= 373 && id <= 376) || id == 391 || id == 392;
+}
+
+static bool sync_transfer_id(unsigned d, unsigned id) {
+    return d == 1 ? (id >= 249 && id <= 251) || id == 276 || id == 278 || id == 280 ||
+                    (id >= 397 && id <= 399) || (id >= 411 && id <= 413)
+                  : id == 31 || id == 49 || id == 215 || id == 233;
+}
 
 static void refresh(void) {
     uint64_t k = LOAD(kinds);
-    if (k || LOAD(subscriber) || LOAD(scoped) || LOAD(domains[0]) || LOAD(domains[1])) {
+    if (k || LOAD(subscribed) || LOAD(scoped) || LOAD(domains[0]) || LOAD(domains[1])) {
         etbl_ensure_init();
     }
     if (etbl_active()) {
@@ -586,7 +770,8 @@ static void refresh(void) {
         uint64_t aux = k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49) | ACTIVITY_BIT(37));
         for (Site *site = sites; site->name; ++site) {
             uint64_t mask = 0;
-            if (aux && (strstr(site->name, "Mem") || strstr(site->name, "Malloc") ||
+            if (aux && !async_allocator(site->domain, site->id) &&
+                !sync_transfer_id(site->domain, site->id) && (strstr(site->name, "Mem") || strstr(site->name, "Malloc") ||
                         strstr(site->name, "Free") || strstr(site->name, "StreamCreate") ||
                         strstr(site->name, "StreamDestroy"))) {
                 mask = aux | EXTRA_BIT;
@@ -679,9 +864,20 @@ int cuptiActivitySetAttribute(uint32_t attribute, size_t *size, void *value) {
     if (INVALID_POINTER(size) || !*size || !value) {
         return 1;
     }
-    if (attribute == 9) {
-        per_thread = *(uint8_t *)value != 0;
+    if (in_fork_child()) return 12;
+    if (attribute == 9 || attribute == 17) {
+        uint8_t on = *(uint8_t *)value;
+        if (on > 1) return 1;
+        if (attribute == 9) per_thread = on;
+        else event_time = on;
+        return 0;
     }
+    if (attribute != 0 && attribute != 2) return 27;
+    if (*size != sizeof(size_t) || INVALID_POINTER((size_t *)value)) return 1;
+    size_t n = buffer_bound(attribute == 2, *(size_t *)value);
+    if (!n) return 1;
+    if (attribute == 2) pool_limit = n;
+    else buffer_size = n;
     return 0;
 }
 
@@ -695,6 +891,8 @@ int cuptiSubscribe(void **out, ApiCallback callback, void *data) {
     }
     user = data;
     subscriber = callback;
+    subscribed = true;
+    refresh();
     *out = (void *)token;
     return 0;
 }
@@ -737,13 +935,16 @@ int cuptiEnableDomain(uint32_t on, void *subscription, uint32_t domain) {
 }
 
 int cuptiUnsubscribe(void *subscription) {
-    int rc = set_callbacks(0, subscription, 0, 0);
-    if (!rc) {
-        subscriber = NULL;
-        user = NULL;
-        handle = 0;
-    }
-    return rc;
+    if (callback_depth || inside) return 12;
+    if (in_fork_child() || !subscription || (uintptr_t)subscription != handle ||
+        !atomic_exchange(&subscribed, false)) return 19;
+    set_callbacks(0, subscription, 0, 0);
+    while (atomic_load(&active_callbacks)) sched_yield();
+    subscriber = NULL;
+    user = NULL;
+    etbl_finalize();
+    handle = 0;
+    return 0;
 }
 
 int cuptiGetCallbackName(uint32_t domain, uint32_t id, const char **out) {
@@ -863,7 +1064,8 @@ static void *load_symbol(_Atomic(void *) *cache, const char *name, const char *l
 
 static void *current_context(void) {
     static _Atomic(void *) get_context, get_device;
-    uint32_t current_epoch = LOAD(generation);
+    if (in_fork_child()) return NULL;
+    uint32_t current_epoch = LOAD(context_epoch);
     if (cached_ctx && ctx_epoch == current_epoch) {
         return cached_ctx;
     }
@@ -879,6 +1081,7 @@ static void *current_context(void) {
     if (!read_device || read_device(&ordinal)) {
         return context;
     }
+    remember_context(context, ordinal);
     device = ordinal;
     ctx_epoch = current_epoch;
     cached_ctx = context;
@@ -934,56 +1137,206 @@ int elapsed(float *ms, uint64_t start, uint64_t end) {
     return rc;
 }
 
-// Names outlive asynchronous completion and CUDA module unloading.
+// The lookup table is recyclable. Records (and graph executables) retain
+// immutable snapshots so an unload cannot rename a previously queued launch.
 typedef struct {
-    atomic_uintptr_t key;
+    uint16_t registers;
+    uint8_t config, cache_config;
+    uint32_t shared, local, executed;
+    Dimensions cluster;
+    uint32_t padding;
+} KernelResources;
+_Static_assert(sizeof(KernelResources) == 32 && offsetof(KernelResources, cluster) == 16,
+               "kernel resources");
+typedef struct {
     atomic_uint static_bytes_plus_one;
+    KernelResources resources;
     char name[1024];
 } Symbol;
+typedef struct {
+    atomic_uintptr_t key;
+    _Atomic(Symbol *) symbol;
+    void *owner;
+    atomic_uint domain, ordinal;
+    bool library;
+    uint64_t pending;
+    const char *given;
+} Binding;
+enum { NAME_CAP = 8192, SNAPSHOT_CAP = 65536 };
+static Binding names[NAME_CAP];
+static Symbol snapshots[SNAPSHOT_CAP];
+static uint32_t snapshot_index[SNAPSHOT_CAP], snapshot_count;
+static uint64_t binding_serial;
+static atomic_bool symbol_lock;
+static void lock_symbols(void) {
+    while (atomic_exchange_explicit(&symbol_lock, true, memory_order_acquire)) sched_yield();
+}
+static atomic_uint symbol_epoch;
 
-static Symbol names[8192];
+static Symbol *kernel_snapshot(const char *name, KernelResources resources) {
+    if (!name) name = "<unknown>";
+    size_t len = strnlen(name, sizeof snapshots[0].name - 1);
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < len; ++i)
+        hash = (hash ^ (unsigned char)name[i]) * 16777619u;
+    for (unsigned i = 0; i < SNAPSHOT_CAP; ++i) {
+        uint32_t *index = &snapshot_index[(hash+i) % SNAPSHOT_CAP];
+        Symbol *s;
+        if (!*index) {
+            s = &snapshots[snapshot_count];
+            *index = ++snapshot_count;
+            memcpy(s->name, name, len);
+            s->name[len] = 0;
+            s->resources = resources;
+            s->static_bytes_plus_one = resources.shared + 1;
+            return s;
+        }
+        s = &snapshots[*index - 1];
+        if (!memcmp(&s->resources, &resources, sizeof resources) &&
+            !strncmp(s->name, name, len) && !s->name[len]) return s;
+    }
+    return NULL;
+}
+
+static KernelResources query_resources(void *fn, bool library, uint32_t domain, uint32_t dev) {
+    KernelResources r = {0};
+    if (in_fork_child()) return r;
+    static _Atomic(void *) runtime_fn, func_attr, kernel_attr;
+    if (domain == 2) {
+        // A host stub is not a CUfunction. Resolve it before using driver APIs.
+        int (*get)(void **, void *) = load_symbol(&runtime_fn, "cudaGetFuncBySymbol", RUNTIME);
+        void *resolved = NULL;
+        if (!get || get(&resolved, fn) || !resolved) return r;
+        fn = resolved;
+    }
+    int (*func)(int *, int, void *) = library ? NULL :
+        load_symbol(&func_attr, "cuFuncGetAttribute", DRIVER);
+    int (*kernel)(int *, int, void *, int) = library || !func ?
+        load_symbol(&kernel_attr, "cuKernelGetAttribute", DRIVER) : NULL;
+    int values[6] = {0};
+    // 1=SHARED_SIZE_BYTES, 3=LOCAL_SIZE_BYTES, 4=NUM_REGS, 7=CACHE_MODE_CA,
+    // 8=MAX_DYNAMIC_SHARED_SIZE_BYTES, 9=PREFERRED_SHARED_MEMORY_CARVEOUT.
+    const int attrs[] = {1, 3, 4, 7, 8, 9};
+    for (unsigned i = 0; i < 6; ++i) {
+        int v = 0;
+        // A failed attribute query does not change the type of the handle.
+        if (func ? func(&v, attrs[i], fn) : (!kernel || kernel(&v, attrs[i], fn, dev))) continue;
+        if (v >= 0) values[i] = v;
+    }
+    static _Atomic(void *) ctx_cache_fn;
+    int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
+    int cc = 0;
+    if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
+        r.cache_config = (uint8_t)(((unsigned)cc << 4) | (unsigned)cc);
+    } else if (values[3] > 0 && values[3] <= 15) {
+        r.cache_config = (uint8_t)(((unsigned)values[3] << 4) | (unsigned)values[3]);
+    }
+    r.shared = values[0];
+    r.local = values[1];
+    if (values[2] <= UINT16_MAX) r.registers = values[2];
+    r.executed = values[4];
+    if (values[5] <= 100) r.config = values[5];
+    return r;
+}
+
+static const char *lookup_name(void *fn, uint32_t domain, bool *library) {
+    static _Atomic(void *) rt, driver, kernel;
+    const char *name = NULL;
+    int (*get)(const char **, void *) = domain == 2
+        ? load_symbol(&rt, "cudaFuncGetName", RUNTIME)
+        : load_symbol(&driver, "cuFuncGetName", DRIVER);
+    if (get && !get(&name, fn) && name) return name;
+    if (domain == 1) {
+        get = load_symbol(&kernel, "cuKernelGetName", DRIVER);
+        if (get && !get(&name, fn) && name) {
+            *library = true;
+            return name;
+        }
+    }
+    return NULL;
+}
+
+static Binding *find_binding(uintptr_t key, unsigned domain, unsigned dev, bool insert) {
+    uint32_t hash = handle_hash(key) ^ domain ^ (dev << 3);
+    Binding *empty = NULL;
+    for (unsigned i = 0; i < NAME_CAP; ++i) {
+        Binding *b = &names[(hash+i) % NAME_CAP];
+        uintptr_t old = b->key;
+        if (old == key && b->domain == domain && b->ordinal == dev) return b;
+        if (!old || old == UINTPTR_MAX) {
+            if (!empty) empty = b;
+            if (!old) break;
+        }
+    }
+    if (!empty || !insert) return NULL;
+    empty->domain = domain;
+    empty->ordinal = dev;
+    empty->key = key;
+    return empty;
+}
+
+static void bind_symbol(void *function, void *owner, bool library, const char *given) {
+    if (in_fork_child() || !function || !given) return;
+    lock_symbols();
+    Binding *b = find_binding((uintptr_t)function, 1, device, true);
+    if (b) {
+        b->owner = owner;
+        b->library = library;
+        Symbol *text = kernel_snapshot(given, (KernelResources){0});
+        b->given = text ? text->name : NULL;
+    }
+    atomic_store_explicit(&symbol_lock, false, memory_order_release);
+}
+
+static void invalidate_symbols(void *owner) {
+    if (in_fork_child()) return;
+    lock_symbols();
+    for (size_t i = 0; i < NAME_CAP; ++i) {
+        Binding *b = &names[i];
+        if (!b->key || b->key == UINTPTR_MAX || (owner && b->owner && b->owner != owner)) continue;
+        b->key = owner ? UINTPTR_MAX : 0;
+        b->pending = 0;
+        b->symbol = NULL;
+        b->owner = NULL;
+        b->given = NULL;
+        b->library = false;
+    }
+    atomic_fetch_add(&symbol_epoch, 1);
+    atomic_store_explicit(&symbol_lock, false, memory_order_release);
+}
 
 static Symbol *kernel_symbol(void *function, uint32_t domain, const char *given) {
     uintptr_t key = (uintptr_t)function;
-    if (!key || key == UINTPTR_MAX) {
-        return NULL;
+    if (!key || key == UINTPTR_MAX || in_fork_child()) return NULL;
+    unsigned dev = device;
+    Binding *b = find_binding(key, domain, dev, false);
+    Symbol *s = b ? b->symbol : NULL;
+    if (s && b->key == key && b->domain == domain && b->ordinal == dev) return s;
+
+    // Never hold the registry across loader or driver calls. A racing
+    // launch can use the registered name while the first query runs.
+    lock_symbols();
+    b = find_binding(key, domain, dev, true);
+    if (!b || b->symbol || b->pending) {
+        s = b ? b->symbol : NULL;
+        if (b && !s && b->given) s = kernel_snapshot(b->given, (KernelResources){0});
+        atomic_store_explicit(&symbol_lock, false, memory_order_release);
+        return s;
     }
-    for (uint32_t i = 0; i < 64; i++) {
-        Symbol *entry = &names[((key >> 4) + i) % 8192];
-        uintptr_t old = atomic_load_explicit(&entry->key, memory_order_acquire);
-        if (old == key) {
-            return entry;
-        }
-        if (old) {
-            continue;
-        }
-        if (!given) {
-            static _Atomic(void *) runtime_name, driver_name, kernel_name_fn;
-            int (*lookup)(const char **, void *) =
-                domain == 2 ? load_symbol(&runtime_name, "cudaFuncGetName", RUNTIME)
-                            : load_symbol(&driver_name, "cuFuncGetName", DRIVER);
-            if ((!lookup || lookup(&given, function) || !given) && domain == 1) {
-                // cuLaunchKernel/cuLaunchKernelEx also accept CUlibrary CUkernel handles.
-                int (*kernel)(const char **, void *) =
-                    load_symbol(&kernel_name_fn, "cuKernelGetName", DRIVER);
-                if (!kernel || kernel(&given, function) || !given) {
-                    return NULL;
-                }
-            }
-            if (!given) {
-                return NULL;
-            }
-        }
-        if (!atomic_compare_exchange_strong(&entry->key, &old, UINTPTR_MAX)) {
-            continue;
-        }
-        size_t length = strnlen(given, sizeof entry->name - 1);
-        memcpy(entry->name, given, length);
-        entry->name[length] = 0;
-        atomic_store_explicit(&entry->key, key, memory_order_release);
-        return entry;
-    }
-    return NULL;
+    uint64_t ticket = b->pending = ++binding_serial;
+    bool library = b->library;
+    if (!given) given = b->given;
+    atomic_store_explicit(&symbol_lock, false, memory_order_release);
+    if (!given) given = lookup_name(function, domain, &library);
+    KernelResources resources = query_resources(function, library, domain, dev);
+    lock_symbols();
+    if (b->pending == ticket) {
+        b->pending = 0;
+        s = kernel_snapshot(given, resources);
+        b->symbol = s;
+    } else s = NULL;
+    atomic_store_explicit(&symbol_lock, false, memory_order_release);
+    return s;
 }
 
 static const char *kernel_name(void *function, uint32_t domain, const char *given) {
@@ -991,9 +1344,56 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
     return symbol ? symbol->name : "<unknown>";
 }
 
+typedef struct { uint32_t id, pad; uint64_t value[8]; } LaunchAttribute;
+static Dimensions launch_cluster(const LaunchAttribute *attrs, uint32_t count) {
+    Dimensions cluster = {0};
+    if (INVALID_POINTER(attrs) || count > 65536 || (uintptr_t)attrs > UINTPTR_MAX - count*sizeof *attrs)
+        return cluster;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (attrs[i].id == 4) {
+            memcpy(&cluster, attrs[i].value, sizeof cluster);
+            break;
+        }
+    }
+    return cluster;
+}
+
+static void set_cluster(Work *w, Dimensions d) {
+    w->sequence = d.x | ((uint64_t)d.y << 32);
+    w->runtime = d.z;
+}
+
+void kernel_resources(const Work *w, KernelResources *out) {
+    uintptr_t offset = (uintptr_t)w->name - (uintptr_t)snapshots[0].name;
+    if (offset < sizeof snapshots && offset % sizeof(Symbol) == 0)
+        *out = snapshots[offset / sizeof(Symbol)].resources;
+    out->cluster = (Dimensions){w->sequence, w->sequence >> 32, w->runtime};
+}
+
+// This entry is used only by the software graph paths with real CUgraphNodes.
+void graph_cluster(Work *w) {
+    static _Atomic(void *) cache;
+    if ((w->kind != 3 && w->kind != 10) || !w->node || in_fork_child()) return;
+    // The graph registry serializes software replays. A recycled exec
+    // pointer receives a new graph ID, so cannot inherit an old cluster.
+    typedef struct { uint64_t node; uint32_t graph; Dimensions dims; } ClusterEntry;
+    static ClusterEntry entries[65536];
+    ClusterEntry *entry = &entries[handle_hash(w->node ^ ((uint64_t)w->graph << 32)) % 65536];
+    if (entry->node != w->node || entry->graph != w->graph) {
+        int (*get)(void *, int, void *) =
+            load_symbol(&cache, "cuGraphKernelNodeGetAttribute", DRIVER);
+        uint64_t value[8] = {0};
+        *entry = (ClusterEntry){.node = w->node, .graph = w->graph};
+        if (get && !get((void *)(uintptr_t)w->node, 4, value))
+            memcpy(&entry->dims, value, sizeof entry->dims);
+    }
+    set_cluster(w, entry->dims);
+}
+
 typedef struct {
     Work work;
     void *stream, *function;
+    Dimensions cluster;
 } Operation;
 
 static Operation kernel(void *function, Dimensions grid, Dimensions block, uint64_t bytes,
@@ -1007,14 +1407,18 @@ static Operation runtime_launch(const RuntimeLaunchConfig *config, void *functio
     if (!config) {
         return (Operation){0};
     }
-    return kernel(function, config->grid, config->block, config->shared_bytes, config->stream);
+    Operation op = kernel(function, config->grid, config->block, config->shared_bytes, config->stream);
+    op.cluster = launch_cluster(config->attributes, config->count);
+    return op;
 }
 
 static Operation driver_launch(const DriverLaunchConfig *config, void *function) {
     if (!config) {
         return (Operation){0};
     }
-    return kernel(function, config->grid, config->block, config->shared_bytes, config->stream);
+    Operation op = kernel(function, config->grid, config->block, config->shared_bytes, config->stream);
+    op.cluster = launch_cluster(config->attributes, config->count);
+    return op;
 }
 
 static Operation copy_op(uint32_t direction_code, size_t bytes, void *stream) {
@@ -1071,6 +1475,12 @@ static uint32_t direction(uint32_t kind) {
 
 static Operation fill_op(uint32_t value, uint64_t bytes, void *stream) {
     return (Operation){.work = {.kind = 2, .detail = value, .bytes = bytes}, .stream = stream};
+}
+
+static Operation sync_transfer(Operation op) {
+    if (op.work.kind == 1) op.work.detail &= 0xffffff;
+    else op.work.event = 1;
+    return op;
 }
 
 enum { EVENT_SLOTS = 4096 };
@@ -1138,7 +1548,7 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
     call->stream = op.stream;
     bool should_time = select_work(work, mask, id, site->domain == 2,
                                    op.stream == (void *)2 ? tid : uid(op.stream), event_time);
-    call->callback = mask & CALLBACK_BIT ? subscriber : NULL;
+    call->callback = (mask & CALLBACK_BIT) && callback_enter() ? subscriber : NULL;
     if (!context && (work->kind || call->callback || (mask & (ACTIVITY_BIT(45) |
         ACTIVITY_BIT(49) | ACTIVITY_BIT(37))))) context = current_context();
     call->context = context;
@@ -1146,6 +1556,7 @@ static void enter(Call *call, Site *site, uint64_t mask, Operation op, const voi
         gpu_break_chain((uintptr_t)context);
     work->context = context ? uid(context) : 1;
     work->device = device;
+    if (op.work.kind == 10) set_cluster(work, op.cluster);
     if (op.function && (work->kind || call->callback)) {
         work->name = kernel_name(op.function, site->domain, NULL);
     }
@@ -1207,12 +1618,195 @@ static void leave(Call *call, int rc) {
         call->info.result = &rc;
         call->callback(call->data, call->site->domain, call->api.cbid, &call->info);
     }
+    if (call->callback) callback_leave();
 }
 
 static void exec_destroy_notice(void *);
 #include "graph.h"
 #include "activities.h"
+static void etbl_dispatch(void *, uint32_t, uint32_t, const void *);
+static void enable_metadata(int (*)(uint32_t,uint32_t,uint32_t,uint32_t),uint32_t,uint64_t);
+static void detach_driver(void);
+static void stamp_metadata(Work *);
 #include "etbl.h"
+// Driver ToolsCallback registration also covers callers that retained private
+// entry points before CUPTI was loaded. Pair entry/exit with the existing
+// correlation stack. Only the outermost allocator owns the lifetime event.
+typedef struct {
+    Dimensions cluster;
+    uint32_t epoch, symbols;
+    Work transfer;
+    uint64_t start;
+    bool stamped;
+} DispatchState;
+_Static_assert(sizeof(EtblTls) + sizeof(DispatchState) <= TLS_PAGE_BYTES - TLS_OFF_ETBL,
+               "dispatch state fits");
+static atomic_uint dispatch_epoch, dispatch_readers;
+static atomic_bool detaching;
+
+static DispatchState *dispatch_state(void) {
+    return (DispatchState *)(etbl_tls_ptr()+1);
+}
+
+static void enable_metadata(EtblEnableCbFn enable, uint32_t h, uint64_t k) {
+    bool all = LOAD(scoped);
+    for (Site *s = sites; s->name; ++s) {
+        uint32_t d = s->domain, id = s->id;
+        if (async_allocator(d, id) && (all || (k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49)))))
+            enable(1, h, 5+d, id);
+        if (sync_transfer_id(d, id) && (all || (k & 6)))
+            enable(1, h, 5+d, id);
+        if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
+            if ((d == 1 && (id == 22 || id == 680 || id == 652 || id == 653)) ||
+                (d == 2 && (id == 430 || id == 431))) enable(1, h, 5+d, id);
+        }
+    }
+    static const uint32_t lifecycle[] = {10,11,14,15,122,127,235,303,322,323,324,325,326,
+                                         386,389,517,545,645,757};
+    if (k || all || subscribed)
+        for (unsigned i = 0; i < sizeof lifecycle / sizeof *lifecycle; ++i)
+            enable(1, h, 6, lifecycle[i]);
+}
+
+static void driver_metadata(uint32_t id, const uintptr_t *p) {
+    if (!p) return;
+    switch (id) {
+    case 11: case 322: forget_context((void *)p[0]); break;
+    case 22: case 680: invalidate_symbols((void *)p[0]); break;
+    case 122: case 127: case 325: case 326: case 516: case 517:
+        forget_id((void *)p[0]); break;
+    case 389: case 545: forget_primary(*(const unsigned *)p); break;
+    case 386:
+        if (p[0]) remember_primary(*(void **)p[0], p[1]);
+        break;
+    case 10: case 14: case 15: case 235: case 303: case 323: case 324: case 645: case 757:
+        cached_ctx = NULL;
+        current_context();
+        break;
+    }
+}
+
+static void transfer_enter(DispatchState *s, unsigned domain, unsigned id, const uintptr_t *p) {
+    Operation op;
+    bool ptds = domain == 2 ? id >= 215 : id >= 397;
+    if (domain == 2) {
+        op = id == 31 || id == 215 ? copy_op(direction(p[3]), p[2], NULL)
+                                   : fill_op((uint8_t)p[1], p[2], NULL);
+    } else if (id <= 251 || id >= 411) {
+        unsigned shift = id >= 411 ? id-411 : id-249;
+        op = fill_op(p[1] & (UINT32_MAX >> (32-(8u << shift))), p[2] << shift, NULL);
+    } else {
+        op = copy_op(id == 276 || id == 397 ? 1 : id == 278 || id == 398 ? 2 : 8, p[2], NULL);
+    }
+    s->transfer = sync_transfer(op).work;
+    s->transfer.stream = ptds ? tid : 0;
+    s->transfer.runtime = domain == 2;
+    s->start = timestamp();
+    s->stamped = false;
+}
+
+static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d, unsigned id) {
+    const uintptr_t *p = cb->functionParams;
+    bool ok = !cb->functionReturnValue || !*(const int *)cb->functionReturnValue;
+    if (ok && d == 1) driver_metadata(id, p);
+    if (etbl_tls.depth != 1) return;
+    uint64_t mask = etbl_fast_mask(cb->context);
+    if (ok && s->transfer.kind && !s->stamped && !LOAD(capture_depth) &&
+        (mask & ACTIVITY_BIT(s->transfer.kind))) {
+        s->transfer.id = etbl_tls.corr_id;
+        s->transfer.context = uid(cb->context);
+        s->transfer.device = device;
+        emit_work(&s->transfer, s->start, timestamp(), 0);
+    }
+    s->transfer.kind = 0;
+    if (!ok || !p || !async_allocator(d,id)) return;
+    bool alloc = id != 375 && id != 376 && id != 600 && id != 601;
+    bool pool = id == 391 || id == 392 || id == 611 || id == 612;
+    uintptr_t stream = p[alloc ? (pool ? 3 : 2) : 1];
+    if (!stream && (d == 1 ? (id == 599 || id == 601 || id == 612) : !(id & 1)))
+        stream = 2;
+    uintptr_t address = p[0];
+    if (alloc && address) memcpy(&address, (void *)address, sizeof address);
+    Call call = {.mask = mask, .api.id = etbl_tls.corr_id,
+                 .work = {.context = uid(cb->context), .device = device}};
+    async_memory(&call, address, alloc ? p[1] : 0, alloc, (void *)stream);
+}
+
+static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData *cb) {
+    DispatchState *s = dispatch_state();
+    unsigned d = domain - 5;
+    const uintptr_t *p = cb->functionParams;
+    if (cb->context && cb->context != cached_ctx) {
+        cached_ctx = NULL;
+        if (!context_device(cb->context, &device, false)) current_context();
+    }
+    if (cb->callbackSite) {
+        dispatch_exit(s, cb, d, id);
+        return;
+    }
+    if (!etbl_tls.depth) {
+        s->cluster = (Dimensions){0};
+        s->transfer.kind = 0;
+        if (p && sync_transfer_id(d,id)) transfer_enter(s,d,id,p);
+    }
+    // Other API packets can be smaller than a pointer.
+    if (p && domain == 6 && (id == 652 || id == 653))
+        s->cluster = driver_launch((void *)p[0], NULL).cluster;
+    if (p && domain == 7 && (id == 430 || id == 431))
+        s->cluster = runtime_launch((void *)p[0], NULL).cluster;
+}
+
+static void etbl_dispatch(void *ud, uint32_t domain, uint32_t id, const void *data) {
+    if (!data || in_fork_child() || !begin()) return;
+    atomic_fetch_add(&dispatch_readers, 1);
+    if (!detaching && etbl_active() && !etbl_tls.in_alloc) {
+        DispatchState *state = dispatch_state();
+        if (state->epoch != LOAD(dispatch_epoch)) {
+            etbl_tls.depth = 0;
+            etbl_tls.outer_reported = false;
+            *state = (DispatchState){.epoch = LOAD(dispatch_epoch)};
+        }
+        if (state->symbols != LOAD(symbol_epoch)) {
+            if (etbl_tls.qmd_cache)
+                memset(etbl_tls.qmd_cache, 0, QMD_NODE_CACHE_CAP * sizeof(QmdNodeCache));
+            state->symbols = LOAD(symbol_epoch);
+        }
+        if (!tid) { tid = gettid(); pid = LOAD(owner); }
+        if (domain == 6 || domain == 7) dispatch_metadata(domain, id, data);
+        etbl_on_callback(ud, domain, id, data);
+    }
+    atomic_fetch_sub(&dispatch_readers, 1);
+    finish();
+}
+
+static void detach_driver(void) {
+    detaching = true;
+    while (atomic_load(&dispatch_readers)) sched_yield();
+    atomic_fetch_add(&dispatch_epoch, 1);
+    EtblUnsubscribeFn drop = (EtblUnsubscribeFn)etbl_tc[4];
+    if (drop && !drop(etbl_handle)) {
+        etbl_state = 0;
+        etbl_qmd_ready = false;
+    }
+    detaching = false;
+}
+
+int InitializeInjection(void) {
+    return !in_fork_child() && etbl_ensure_init();
+}
+
+static void stamp_metadata(Work *w) {
+    DispatchState *s = dispatch_state();
+    if (w->kind == 10 || w->kind == 3) {
+        if (etbl_tls.depth) set_cluster(w, s->cluster);
+    } else if (s->transfer.kind == w->kind) {
+        s->stamped = true;
+        w->event = s->transfer.event;
+        w->runtime = s->transfer.runtime;
+        w->detail = s->transfer.detail;
+    }
+}
+
 #include "nvtx.h"
 #include "profiler.h"
 
@@ -1339,6 +1933,8 @@ int cuptiFinalize(void) {
         site->activity_enabled = false;
     }
     refresh();
+    subscribed = false;
+    while (atomic_load(&active_callbacks)) sched_yield();
     subscriber = NULL;
     user = NULL;
     handle = 0;
@@ -1354,6 +1950,15 @@ int cuptiFinalize(void) {
     ticks_per_ns = 1;
     event_time = false;
     per_thread = false;
+    pool_limit = BUFFER_COUNT;
+    buffer_size = SIZE_MAX;
+    reset_markers();
+    invalidate_symbols(NULL);
+    if (!LOAD(live_graphs)) {
+        memset(snapshot_index, 0, sizeof snapshot_index);
+        snapshot_count = 0;
+    }
+    atomic_fetch_add(&context_epoch, 1);
     drops = 0;
     generation = fork_gen(LOAD(generation), false);
     cached_ctx = NULL;

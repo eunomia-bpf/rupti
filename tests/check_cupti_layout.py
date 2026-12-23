@@ -23,16 +23,22 @@ wheels = {
 }
 
 encoder = """
-use rupti_core::activity::{copy_detail, encode, external, size, Work};
+use rupti_core::activity::{copy_detail, encode, external, size, Work, KernelResources};
+use rupti_core::activity::{chip_id_from_rm, chip_id_from_cc, next_handle, lookup_handle};
 use std::io::{self,Write};
 fn main() {
     let profile = std::env::args().nth(1).unwrap().parse().unwrap();
     let mut out = io::stdout().lock();
     for kind in [1, 2, 3, 10, 36, 38, 12, 17, 22, 37, 45, 49] {
-        let w = Work {kind, id:12, device:13, context:14, stream:15,
+        let mut w = Work {kind, id:12, device:13, context:14, stream:15,
             detail:if kind == 1 {copy_detail(1)} else {17}, bytes:19, name:20,
             grid:[21,22,23], block:[24,25,26], dynamic:27, graph:28, node:29,
-            event:30, runtime:1, sequence:32};
+            event:if kind == 2 {0} else {30}, runtime:1, sequence:if kind == 49 {1} else {32}};
+        if kind == 3 || kind == 10 {
+            w.set_kernel(&KernelResources {registers_per_thread:301,shared_memory_config:75,
+                static_shared_memory:17,local_memory_per_thread:64,shared_memory_executed:98304,
+                cluster:[4,2,1],cache_config:0x21,padding:0});
+        }
         for word in &encode(&w,100,200,33)[..size(kind,profile)/8] {
             out.write_all(&word.to_le_bytes()).unwrap();
         }
@@ -40,6 +46,16 @@ fn main() {
     for word in external(2,34,12) {
         out.write_all(&word.to_le_bytes()).unwrap();
     }
+    for (i,code) in [0x130,0x132,0x134,0x136,0x137,0x138,0x140,0x14b,
+        0x162,0x164,0x166,0x168,0x167,0x170,0x172,0x173,0x174,0x176,0x177,
+        0x17b,0x180,0x192,0x193,0x194,0x196,0x197,0x1a0,0x1a2,0x1a3,0x1a4,
+        0x1b2,0x1b3,0x1b5,0x1b6,0x1b7,0x1bb,0x1bc,0x1ac].into_iter().enumerate() {
+        assert_eq!(chip_id_from_rm(code & !15,code & 15),i as u32+1);
+    }
+    assert_eq!(chip_id_from_rm(0x170,0x12),0);
+    assert_eq!(chip_id_from_cc(99,0),0);
+    assert_eq!(next_handle(u32::MAX-1),0);
+    assert_eq!(lookup_handle(1,1,0),0);
     assert_eq!(size(3,14),224);
     assert_eq!(size(10,14),224);
 }
@@ -61,6 +77,11 @@ def records(major, includes):
         data = subprocess.check_output([out/"encode", str(major)])
         run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"] if compiler.startswith("aarch64-") else []
         subprocess.run([*run, out/"read"], input=data, check=True)
+        if major == 13:
+            subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", "-DPROFILE=13", "-DKERNEL11",
+                            *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
+            data = subprocess.check_output([out/"encode", "14"])
+            subprocess.run([*run, out/"read"], input=data, check=True)
 
 for major, packages in wheels.items():
     includes = []

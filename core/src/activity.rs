@@ -4,6 +4,35 @@ wire!(#[derive(Clone, Copy)]
 Work 96 {kind:u32=0,id:u32=4,device:u32=8,context:u32=12,stream:u32=16,
     detail:u32=20,bytes:u64=24,name:usize=32,grid:[u32; 3]=40,block:[u32; 3]=52,dynamic:u32=64,
     graph:u32=68,node:u64=72,event:u32=80,runtime:u32=84,sequence:u64=88});
+// Kernel variant of Work. The transport is shared with graph and timing queues.
+// Reuse the copy/event payload after select() so their ABI stays unchanged.
+wire!(#[derive(Clone, Copy)]
+KernelResources 32 {registers_per_thread:u16=0,shared_memory_config:u8=2,cache_config:u8=3,
+    static_shared_memory:u32=4,local_memory_per_thread:u32=8,shared_memory_executed:u32=12,
+    cluster:[u32; 3]=16,padding:u32=28});
+impl Work {
+    pub fn set_kernel(&mut self, k: &KernelResources) {
+        self.detail = k.static_shared_memory;
+        let header = ((k.registers_per_thread as u32) << 16)
+            | ((k.shared_memory_config as u32) << 8)
+            | (k.cache_config as u32);
+        let floor = k.static_shared_memory.saturating_add(self.dynamic);
+        let executed = if k.shared_memory_executed >= floor {
+            k.shared_memory_executed
+        } else {
+            floor
+        };
+        self.bytes = pair(header, executed);
+        self.event = k.local_memory_per_thread;
+        self.sequence = pair(k.cluster[0], k.cluster[1]);
+        self.runtime = k.cluster[2];
+    }
+}
+fn volume(d: [u32; 3], n: u64) -> u64 {
+    n.saturating_mul(d[0] as u64)
+        .saturating_mul(d[1] as u64)
+        .saturating_mul(d[2] as u64)
+}
 pub fn size(kind: u32, profile: u32) -> usize {
     match kind {
         1 => {
@@ -81,6 +110,8 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
     r[0] = w.kind as u64;
     match w.kind {
         3 | 10 => {
+            let total = volume(w.grid, volume(w.block, w.event as u64));
+            r[0] = pair(w.kind, w.bytes as u32);
             r[2] = start;
             r[3] = end;
             r[4] = end;
@@ -89,12 +120,16 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
             r[7] = pair(w.grid[1], w.grid[2]);
             r[8] = pair(w.block[0], w.block[1]);
             r[9] = pair(w.block[2], w.detail); // kernel static shared bytes
-            r[10] = w.dynamic as u64;
-            r[11] = pair(0, w.id);
+            r[10] = pair(w.dynamic, w.event);
+            r[11] = pair(total as u32, w.id);
             r[12] = w.id as u64;
             r[13] = w.name as u64;
+            r[17] = w.bytes & 0xffff_ffff_0000_0000;
             r[18] = w.node;
             r[19] = pair(0, w.graph);
+            r[22] = w.sequence;
+            r[23] = w.runtime as u64;
+            r[24] = total;
         }
         1 | 2 => {
             r[0] = pair(w.kind, w.detail);
@@ -104,7 +139,7 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
             r[4] = pair(w.device, w.context);
             r[5] = pair(w.stream, w.id);
             if w.kind == 2 {
-                r[6] = 1 | (3 << 16);
+                r[6] = if w.event == 0 { 1 } else { 0 } | (3 << 16);
             } else if w.runtime != 0 {
                 r[6] = w.id as u64;
             }
@@ -156,6 +191,7 @@ pub fn encode(w: &Work, start: u64, stop: u64, result: i32) -> [u64; 28] {
             r[4] = start;
             r[6] = pair(w.dynamic, w.device);
             r[7] = pair(w.context, w.stream);
+            r[9] = w.sequence;
         }
         36 => {
             r[0] = pair(w.kind, w.id);
@@ -271,9 +307,119 @@ pub fn graph_work(node: &mut Work, launch: &Work, id: u32, stream: u32) {
     node.id = id;
     node.stream = stream;
 }
-/// Fold a 64-bit handle into Kineto's 32-bit identifier space.
-pub fn uid(value: u64) -> u32 {
-    (value ^ (value >> 32)) as u32
+/// IDs above the Linux TID range keep per-thread default streams disjoint.
+/// Zero signals exhaustion. Never wrap into an earlier generation.
+pub fn next_handle(last: u32) -> u32 {
+    if last >= 0xffff_fffe {
+        0
+    } else {
+        last + 1
+    }
+}
+/// A retired (zero ID) or mismatched slot is never a hit.
+pub fn lookup_handle(key: u64, stored: u64, id: u32) -> u32 {
+    if key != 0 && key == stored {
+        id
+    } else {
+        0
+    }
+}
+/// Linear probing over all 4096 intern slots, including wraparound.
+pub fn intern_slot(hash: u32, step: u32) -> u32 {
+    (hash % 4096 + step % 4096) % 4096
+}
+pub fn intern_action(occupied: bool, same_hash: bool, equal: bool) -> u32 {
+    if !occupied {
+        1
+    } else if same_hash && equal {
+        2
+    } else {
+        0
+    }
+}
+/// A zero return rejects a request without changing the previous setting.
+pub fn buffer_bound(pool: bool, value: usize) -> usize {
+    if pool {
+        if value > 64 {
+            64
+        } else {
+            value
+        }
+    } else if value < 8 || value > isize::MAX as usize {
+        0
+    } else {
+        value
+    }
+}
+
+/// Stable indices into the CUPTI chip-name table. Zero means unknown.
+pub fn chip_id_from_rm(arch: u32, implementation: u32) -> u32 {
+    if implementation > 15 || arch & 15 != 0 {
+        return 0;
+    }
+    match arch | implementation {
+        0x130 => 1,
+        0x132 => 2,
+        0x134 => 3,
+        0x136 => 4,
+        0x137 => 5,
+        0x138 => 6,
+        0x140 => 7,
+        0x14b => 8,
+        0x162 => 9,
+        0x164 => 10,
+        0x166 => 11,
+        0x168 => 12,
+        0x167 => 13,
+        0x170 => 14,
+        0x172 => 15,
+        0x173 => 16,
+        0x174 => 17,
+        0x176 => 18,
+        0x177 => 19,
+        0x17b => 20,
+        0x180 | 0x181 => 21,
+        0x192 => 22,
+        0x193 => 23,
+        0x194 => 24,
+        0x196 => 25,
+        0x197 => 26,
+        0x1a0 => 27,
+        0x1a2 => 28,
+        0x1a3 => 29,
+        0x1a4 => 30,
+        0x1b2 => 31,
+        0x1b3 => 32,
+        0x1b5 => 33,
+        0x1b6 => 34,
+        0x1b7 => 35,
+        0x1bb => 36,
+        0x1bc => 37,
+        0x1ac => 38,
+        _ => 0,
+    }
+}
+/// Compute capability identifies a family, not a specific SKU.
+pub fn chip_id_from_cc(major: u32, minor: u32) -> u32 {
+    match (major, minor) {
+        (6, 0) => 1,
+        (6, 1) => 2,
+        (6, 2) => 39,
+        (7, 0) => 7,
+        (7, 2) => 8,
+        (7, 5) => 9,
+        (8, 0) => 14,
+        (8, 6) => 15,
+        (8, 7) => 20,
+        (8, 9) => 22,
+        (9, 0) => 21,
+        (10, 0) => 27,
+        (10, 3) => 29,
+        (11, 0) => 38,
+        (12, 0) => 31,
+        (12, 1) => 36,
+        _ => 0,
+    }
 }
 pub fn copy_detail(dir: u32) -> u32 {
     let from = match dir {

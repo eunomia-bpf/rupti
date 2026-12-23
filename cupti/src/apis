@@ -16,10 +16,10 @@
 418 cudaGraphInstantiateWithFlags | void **out, void *graph_handle, uint64_t flags || with_flags(&call, real, out, graph_handle, flags)
 436:437 cudaGraphInstantiateWithParams | void **out, void *graph_handle, void *params || with_params(&call, real, out, graph_handle, params)
 311:312 cudaGraphLaunch | void *exec, void *stream | graph_op(exec, stream) | replay(&call, real, exec, stream)
-313 cudaGraphExecDestroy | void *exec || destroy_exec(real, exec)
+313 cudaGraphExecDestroy | void *exec || destroy_exec(real, exec) | !if (!rc) forget_id(exec);
 307:442 cuLaunchKernel | void *function, uint32_t x, uint32_t y, uint32_t z, uint32_t bx, uint32_t by, uint32_t bz, uint32_t bytes, void *stream, void **args, void **extra | kernel(function, (Dimensions){x, y, z}, (Dimensions){bx, by, bz}, bytes, stream)
 652:653 cuLaunchKernelEx | const DriverLaunchConfig *config, void *function, void **args, void **extra | driver_launch(config, function)
-23 cuModuleGetFunction | void **out, void *module, const char *name ||| if(!rc && out)kernel_name(*out, 1, name);
+23 cuModuleGetFunction | void **out, void *module, const char *name ||| if (!rc && out) bind_symbol(*out, module, false, name);
 306:418 cuMemcpyAsync | uint64_t dst, uint64_t src, size_t bytes, void *stream | copy_op(0, bytes, stream)
 60 cuMemcpyHtoDAsync | uint32_t dst, const void *src, uint32_t bytes, void *stream | copy_op(1, bytes, stream)
 62 cuMemcpyDtoHAsync | void *dst, uint32_t src, uint32_t bytes, void *stream | copy_op(2, bytes, stream)
@@ -50,7 +50,7 @@
 643 cuGraphInstantiateWithFlags | void **out, void *graph_handle, uint64_t flags || with_flags(&call, real, out, graph_handle, flags)
 656:657 cuGraphInstantiateWithParams | void **out, void *graph_handle, void *params || with_params(&call, real, out, graph_handle, params)
 514:515 cuGraphLaunch | void *exec, void *stream | graph_op(exec, stream) | replay(&call, real, exec, stream)
-516 cuGraphExecDestroy | void *exec || destroy_exec(real, exec)
+516 cuGraphExecDestroy | void *exec || destroy_exec(real, exec) | !if (!rc) forget_id(exec);
 66 cuMemcpyHtoAAsync | void *dst, uint32_t offset, const void *src, uint32_t bytes, void *stream | copy_op(3, bytes, stream)
 67 cuMemcpyAtoHAsync | void *dst, void *src, uint32_t offset, uint32_t bytes, void *stream | copy_op(4, bytes, stream)
 68 cuMemcpy2DAsync | const void *desc, void *stream | copy_op(0, 0, stream)
@@ -68,21 +68,21 @@
 677 cuGetProcAddress_v2 | const char *name, void **out, int version, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, false);
 406:407 cudaGetDriverEntryPoint | const char *name, void **out, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, site->ptsz);
 468:469 cudaGetDriverEntryPointByVersion | const char *name, void **out, uint32_t version, uint64_t flags, int *status ||| !redirect(rc, name, out, flags, status, site->ptsz);
-303 cuCtxSetCurrent | void *context
-14 cuCtxPushCurrent | void *context
-323 cuCtxPushCurrent_v2 | void *context
-15 cuCtxPopCurrent | void **out
-324 cuCtxPopCurrent_v2 | void **out
-11 cuCtxDestroy | void *context ||| !if (!rc) context_gone(context, -1);
-322 cuCtxDestroy_v2 | void *context ||| !if (!rc) context_gone(context, -1);
-389 cuDevicePrimaryCtxReset | int dev ||| !if (!rc) context_gone(NULL, dev);
-545 cuDevicePrimaryCtxReset_v2 | int dev ||| !if (!rc) context_gone(NULL, dev);
-10 cuCtxCreate | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
-235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
-645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
-757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev ||| if (!rc && out) resource(1, *out, NULL);
-16 cudaSetDevice | int dev
-164 cudaDeviceReset | void ||| !if (!rc) context_gone(call.context, device);
+303 cuCtxSetCurrent | void *context ||| !if (!rc) current_context();
+14 cuCtxPushCurrent | void *context ||| !if (!rc) current_context();
+323 cuCtxPushCurrent_v2 | void *context ||| !if (!rc) current_context();
+15 cuCtxPopCurrent | void **out ||| !if (!rc) current_context();
+324 cuCtxPopCurrent_v2 | void **out ||| !if (!rc) current_context();
+11 cuCtxDestroy | void *context ||| !if (!rc) { forget_context(context); context_gone(context, -1); }
+322 cuCtxDestroy_v2 | void *context ||| !if (!rc) { forget_context(context); context_gone(context, -1); }
+389 cuDevicePrimaryCtxReset | int dev ||| !if (!rc) { forget_primary(dev); context_gone(NULL, dev); }
+545 cuDevicePrimaryCtxReset_v2 | int dev ||| !if (!rc) { forget_primary(dev); context_gone(NULL, dev); }
+10 cuCtxCreate | void **out, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
+235 cuCtxCreate_v2 | void **out, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
+645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
+757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
+16 cudaSetDevice | int dev ||| !if (!rc) current_context();
+164 cudaDeviceReset | void ||| !if (!rc) { forget_context(call.context); context_gone(call.context, device); }
 243 cuMemAlloc_v2 | uint64_t *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
 371 cuMemAllocManaged | uint64_t *out, size_t bytes, uint32_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 5, true);
 294 cuMemAllocHost_v2 | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 2, true);
@@ -105,9 +105,9 @@
 129 cudaStreamCreate | void **out ||| if (!rc && out) stream_event(&call, *out, 0, 0, true);
 198 cudaStreamCreateWithFlags | void **out, uint32_t flags ||| if (!rc && out) stream_event(&call, *out, flags, 0, true);
 202 cudaStreamCreateWithPriority | void **out, uint32_t flags, int priority ||| if (!rc && out) stream_event(&call, *out, flags, priority, true);
-127 cuStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
-326 cuStreamDestroy_v2 | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
-201 cudaStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | if (!rc) stream_event(&call, stream, 0, 0, false);
+127 cuStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | !if (!rc) { stream_event(&call, stream, 0, 0, false); forget_id(stream); }
+326 cuStreamDestroy_v2 | void *stream || (resource(4, call.context, stream), real(stream)) | !if (!rc) { stream_event(&call, stream, 0, 0, false); forget_id(stream); }
+201 cudaStreamDestroy | void *stream || (resource(4, call.context, stream), real(stream)) | !if (!rc) { stream_event(&call, stream, 0, 0, false); forget_id(stream); }
 502 cuGraphAddKernelNode | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
 689 cuGraphAddKernelNode_v2 | void **out, void *graph, void *const *deps, size_t count, void *params ||| if (!rc && out) created_node(graph, *out, deps, count);
 504 cuGraphAddMemcpyNode | void **out, void *graph, void *const *deps, size_t count, void *params, void *context ||| if (!rc && out) created_node(graph, *out, deps, count);
@@ -128,7 +128,7 @@
 523 cuGraphClone | void **out, void *original ||| if (!rc && out) cloned(*out, original);
 518 cuGraphAddDependencies | void *graph, void *const *from, void *const *to, size_t count ||| if (!rc) dependencies(graph, from, to, count);
 727 cuGraphAddDependencies_v2 | void *graph, void *const *from, void *const *to, const void *edge, size_t count ||| if (!rc) dependencies(graph, from, to, count);
-517 cuGraphDestroy | void *graph || (graph_notice(10, (GraphInfo){.graph=graph}), real(graph))
+517 cuGraphDestroy | void *graph || (graph_notice(10, (GraphInfo){.graph=graph}), real(graph)) | !if (!rc) forget_id(graph);
 10 cudaGetLastError | void
 11 cudaPeekAtLastError | void
 138 cudaEventQuery | void *event
@@ -136,3 +136,25 @@
 251 cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags | int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize, uint32_t flags
 317:318 cudaStreamIsCapturing | void *stream, int *status
 336 cudaGetFuncBySymbol | void **functionPtr, const void *symbolPtr
+31:215 cudaMemcpy | void *dst, const void *src, size_t bytes, uint32_t direction_code | sync_transfer(copy_op(direction(direction_code), bytes, NULL))
+49:233 cudaMemset | void *dst, int value, size_t bytes | sync_transfer(fill_op((uint8_t)value, bytes, NULL))
+276:397 cuMemcpyHtoD_v2 | uint64_t dst, const void *src, size_t bytes | sync_transfer(copy_op(1, bytes, NULL))
+278:398 cuMemcpyDtoH_v2 | void *dst, uint64_t src, size_t bytes | sync_transfer(copy_op(2, bytes, NULL))
+280:399 cuMemcpyDtoD_v2 | uint64_t dst, uint64_t src, size_t bytes | sync_transfer(copy_op(8, bytes, NULL))
+249:411 cuMemsetD8_v2 | uint64_t dst, uint8_t value, size_t elements | sync_transfer(fill_op(value, elements, NULL))
+250:412 cuMemsetD16_v2 | uint64_t dst, uint16_t value, size_t elements | sync_transfer(fill_op(value, 2 * elements, NULL))
+251:413 cuMemsetD32_v2 | uint64_t dst, uint32_t value, size_t elements | sync_transfer(fill_op(value, 4 * elements, NULL))
+373:374 cudaMallocAsync | void **out, size_t bytes, void *stream ||| if (!rc && out) async_memory(&call, (uintptr_t)*out, bytes, true, stream);
+375:376 cudaFreeAsync | void *address, void *stream ||| if (!rc) async_memory(&call, (uintptr_t)address, 0, false, stream);
+391:392 cudaMallocFromPoolAsync | void **out, size_t bytes, void *pool, void *stream ||| if (!rc && out) async_memory(&call, (uintptr_t)*out, bytes, true, stream);
+598:599 cuMemAllocAsync | uint64_t *out, size_t bytes, void *stream ||| if (!rc && out) async_memory(&call, *out, bytes, true, stream);
+600:601 cuMemFreeAsync | uint64_t address, void *stream ||| if (!rc) async_memory(&call, address, 0, false, stream);
+611:612 cuMemAllocFromPoolAsync | uint64_t *out, size_t bytes, void *pool, void *stream ||| if (!rc && out) async_memory(&call, *out, bytes, true, stream);
+22 cuModuleUnload | void *module ||| !if (!rc) invalidate_symbols(module);
+680 cuLibraryUnload | void *library ||| !if (!rc) invalidate_symbols(library);
+681 cuLibraryGetKernel | void **out, void *library, const char *name ||| if (!rc && out) bind_symbol(*out, library, true, name);
+386 cuDevicePrimaryCtxRetain | void **out, int dev ||| !if (!rc && out) remember_primary(*out, dev);
+122 cuEventDestroy | void *event ||| !if (!rc) forget_id(event);
+325 cuEventDestroy_v2 | void *event ||| !if (!rc) forget_id(event);
+136 cudaEventDestroy | void *event ||| !if (!rc) forget_id(event);
+314 cudaGraphDestroy | void *graph ||| !if (!rc) forget_id(graph);
