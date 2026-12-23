@@ -535,3 +535,17 @@ pub fn dom3_decode_dims(layout: u8, w5: u64, w6: u64, w7: u64) -> [u32; 6] {
 pub fn qmd_disarm_can_clear(active: bool, seq_before: u32, seq_now: u32, err: i32) -> bool {
     active && err == 0 && seq_before == seq_now
 }
+
+/// Bounded wait decision for `etbl_retire_ctx` draining active ring users.
+/// Returns `0` when safe to drain and free (`active == 0`), `1` to yield and
+/// retry (`elapsed_ns < limit_ns`), or `2` to defer cleanup and quarantine the
+/// slot without hanging or causing use-after-free.
+pub fn retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
+    if active == 0 {
+        0
+    } else if elapsed_ns >= limit_ns {
+        2
+    } else {
+        1
+    }
+}

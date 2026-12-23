@@ -692,4 +692,27 @@ theorem qmd_disarm_can_clear_spec (active : Bool) (seq_before seq_now : U32) (er
     · by_cases hs : seq_before = seq_now <;> simp [he, hs, spec_ok]
     · simp [he, spec_ok]
 
+
+theorem retire_wait_action_spec (active : U32) (elapsed_ns limit_ns : U64) :
+    retire_wait_action active elapsed_ns limit_ns ⦃ act =>
+      (act = 0#u32 ↔ active = 0#u32) ∧
+      (act = 1#u32 ↔ active ≠ 0#u32 ∧ elapsed_ns.val < limit_ns.val) ∧
+      (act = 2#u32 ↔ active ≠ 0#u32 ∧ limit_ns.val ≤ elapsed_ns.val) ⦄ := by
+  unfold retire_wait_action
+  by_cases ha : active = 0#u32
+  · simp [ha, spec_ok]
+  · by_cases he : elapsed_ns ≥ limit_ns
+    · simp only [ha, he, ↓reduceIte, spec_ok]
+      have hle : limit_ns.val ≤ elapsed_ns.val := by scalar_tac
+      refine ⟨by simp, ?_, by simp [ha, hle]⟩
+      constructor
+      · intro h; exact absurd h (by decide)
+      · intro h; omega
+    · simp only [ha, he, ↓reduceIte, spec_ok]
+      have hlt : elapsed_ns.val < limit_ns.val := by scalar_tac
+      refine ⟨by simp, by simp [ha, hlt], ?_⟩
+      constructor
+      · intro h; exact absurd h (by decide)
+      · intro h; omega
+
 end HwStampProof
