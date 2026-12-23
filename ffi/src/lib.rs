@@ -1,4 +1,5 @@
 #![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
 #[cfg(feature = "std")]
 extern crate std;
 #[cfg(not(any(test, feature = "std")))]
@@ -54,13 +55,13 @@ unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i32) 
         return -1;
     }
     if initialize != 0 {
-        r.write(Ring::new())
+        unsafe { r.write(Ring::new()) };
     }
     RING.store(r, Release);
     0
 }
 #[no_mangle]
-unsafe extern "C" fn rupti_observe(r: Record) -> i32 {
+extern "C" fn rupti_observe(r: Record) -> i32 {
     ring().push(r) as i32
 }
 #[no_mangle]
@@ -69,7 +70,7 @@ unsafe extern "C" fn rupti_ring_pop(out: *mut Record) -> i32 {
         return -1;
     }
     let Some(r) = ring().pop() else { return 0 };
-    out.write(r);
+    unsafe { out.write(r) };
     1
 }
 #[no_mangle]
@@ -83,7 +84,7 @@ unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
     }
     access(|c| {
         c.convert(g).is_some_and(|t| {
-            out.write(t);
+            unsafe { out.write(t) };
             true
         })
     })

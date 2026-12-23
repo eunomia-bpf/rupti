@@ -5,7 +5,6 @@ edition = "2021"
 license.workspace = true
 repository.workspace = true
 description = "Safe, formally verified state machines for Linux CUDA profiling"
-homepage = "https://github.com/eunomia-bpf/rupti"
 readme = "README.md"
 keywords = ["cuda", "profiling", "gpu", "no-std", "verification"]
 categories = ["development-tools::profiling", "no-std"]

@@ -38,11 +38,13 @@ pub struct Graph {
 }
 macro_rules! state {
     ($s:ident $(, $f:ident)?) => {
-        if !valid($s, 1) || (0..13).any(|i| $s.cast::<usize>().add(i).read() == 0) {
+        if !valid($s, 1)
+            || (0..13).any(|i| unsafe { $s.cast::<usize>().add(i).read() } == 0)
+        {
             return -1;
         }
         $(let Some($f) = $f else { return -1; };)?
-        let $s = &mut *$s;
+        let $s = unsafe { &mut *$s };
     };
 }
 pub(crate) struct Topology {
@@ -92,6 +94,67 @@ impl Graph {
             kinds,
         })
     }
+    fn splice_node(
+        &mut self,
+        g: u64,
+        rank: usize,
+        i: usize,
+        pair: (usize, usize, usize),
+        outgoing: &[usize; 32],
+        ends: &mut [u64; 32],
+    ) -> Option<()> {
+        let (a, _, z) = pair;
+        let node = *self.nodes.get(i)?;
+        let incoming = *self.incoming.get(i)?;
+        let parent = incoming.trailing_zeros() as usize;
+        let shared = graph::boundary(
+            incoming.count_ones() as usize,
+            outgoing.get(parent).copied().unwrap_or(0),
+            ends.get(parent).copied().unwrap_or(0),
+        );
+        let s = self.slots.get_mut(rank)?;
+        let (mut function, mut start, mut end) = (0, shared, 0);
+        if (self.params)(node, &mut function) != 0
+            || (start == 0 && (self.cb.create)(&mut start) != 0)
+        {
+            return None;
+        }
+        if (self.cb.create)(&mut end) != 0 || !graph::register(s, node, function, start, end) {
+            s.start = start;
+            if start != end {
+                s.end = end;
+            }
+            return None;
+        }
+        *ends.get_mut(i)? = end;
+        if shared == 0 {
+            let marker = self.plan.get_mut(a)?;
+            if (self.event)(marker, g, core::ptr::null(), 0, start) != 0
+                || (self.depend)(g, marker, &node, 1) != 0
+            {
+                return None;
+            }
+        }
+        if (self.event)(self.plan.get_mut(z)?, g, &node, 1, end) != 0 {
+            return None;
+        }
+        Some(())
+    }
+    fn splice_edges(&mut self, g: u64, n: usize, m: usize) -> Option<()> {
+        for (&a, &b) in self.from.get(..m)?.iter().zip(&self.to) {
+            let (x, y, link) = graph::splice_edge(&self.plan, &self.slots, n, a, b)?;
+            // A borrowed start has no marker. Link the producer directly to the kernel.
+            let target = if *self.plan.get(y)? == 0 {
+                b
+            } else {
+                *self.plan.get(y)?
+            };
+            if link && (self.depend)(g, self.plan.get(x)?, &target, 1) != 0 {
+                return None;
+            }
+        }
+        Some(())
+    }
     fn splice(&mut self, g: u64, budget: usize) -> Option<()> {
         let Topology {
             n,
@@ -105,57 +168,12 @@ impl Graph {
             let (i, next, count, pair) =
                 graph::splice_step(self.incoming.get(..n)?, &kinds, done, rank, used, budget)?;
             (done, used) = (next, count);
-            let node = *self.nodes.get(i)?;
-            *self.plan.get_mut(3 * rank + 1)? = node;
-            let Some((a, _, z)) = pair else {
-                continue;
-            };
-            let incoming = *self.incoming.get(i)?;
-            let parent = incoming.trailing_zeros() as usize;
-            let shared = graph::boundary(
-                incoming.count_ones() as usize,
-                outgoing.get(parent).copied().unwrap_or(0),
-                ends.get(parent).copied().unwrap_or(0),
-            );
-            let s = self.slots.get_mut(rank)?;
-            let (mut function, mut start, mut end) = (0, shared, 0);
-            if (self.params)(node, &mut function) != 0
-                || (start == 0 && (self.cb.create)(&mut start) != 0)
-            {
-                return None;
-            }
-            if (self.cb.create)(&mut end) != 0 || !graph::register(s, node, function, start, end) {
-                s.start = start;
-                if start != end {
-                    s.end = end;
-                }
-                return None;
-            }
-            *ends.get_mut(i)? = end;
-            if shared == 0 {
-                let marker = self.plan.get_mut(a)?;
-                if (self.event)(marker, g, core::ptr::null(), 0, start) != 0
-                    || (self.depend)(g, marker, &node, 1) != 0
-                {
-                    return None;
-                }
-            }
-            if (self.event)(self.plan.get_mut(z)?, g, &node, 1, end) != 0 {
-                return None;
+            *self.plan.get_mut(3 * rank + 1)? = *self.nodes.get(i)?;
+            if let Some(pair) = pair {
+                self.splice_node(g, rank, i, pair, &outgoing, &mut ends)?;
             }
         }
-        for (&a, &b) in self.from.get(..m)?.iter().zip(&self.to) {
-            let (x, y, link) = graph::splice_edge(&self.plan, &self.slots, n, a, b)?;
-            // A borrowed start has no marker. Link the producer directly to the kernel.
-            let target = if *self.plan.get(y)? == 0 {
-                b
-            } else {
-                *self.plan.get(y)?
-            };
-            if link && (self.depend)(g, self.plan.get(x)?, &target, 1) != 0 {
-                return None;
-            }
-        }
+        self.splice_edges(g, n, m)?;
         let sinks = outgoing.get(..n)?.iter().filter(|&&d| d == 0).count();
         let terminal = graph::terminal(sinks, self.slots.get(n.checked_sub(1)?)?.end);
         if used == 0 || (terminal == 0 && (self.cb.create)(&mut self.completion) != 0) {
@@ -248,20 +266,20 @@ pub unsafe extern "C" fn rupti_graph_instantiate(
     }
     let pid = graph_pid();
     if budget == 0 || !s.state.claim(pid) {
-        return f(out, g, err, log, len);
+        return unsafe { f(out, g, err, log, len) };
     }
     let saved = SavedErrno::new();
     let ok = s.splice(g as u64, budget).is_some();
     if !ok {
-        rupti_graph_release(s);
+        unsafe { rupti_graph_release(s) };
     }
     drop(saved);
-    let rc = f(out, g, err, log, len);
+    let rc = unsafe { f(out, g, err, log, len) };
     let _e = SavedErrno::new();
     if ok {
         s.restore();
-        if rc != 0 || !s.state.instantiate(*out as u64) {
-            rupti_graph_release(s);
+        if rc != 0 || !s.state.instantiate(unsafe { *out } as u64) {
+            unsafe { rupti_graph_release(s) };
         }
     }
     rc
@@ -321,7 +339,7 @@ pub unsafe extern "C" fn rupti_graph_launch(
     if tracked {
         let _e = SavedErrno::new();
         if s.state.pending != 0 {
-            rupti_graph_poll(s);
+            unsafe { rupti_graph_poll(s) };
             s.state.discard();
         }
         armed = s.epoch != 0;
@@ -330,7 +348,7 @@ pub unsafe extern "C" fn rupti_graph_launch(
             armed = (s.cb.record)(s.reference, stream as u64) == 0;
         }
     }
-    let rc = f(x, stream);
+    let rc = unsafe { f(x, stream) };
     let _e = SavedErrno::new();
     if tracked && rc == 0 {
         s.id = id;
@@ -349,12 +367,12 @@ pub unsafe extern "C" fn rupti_graph_destroy(
     state!(s, f);
     let tracked = s.owns(x);
     if tracked {
-        rupti_graph_poll(s);
+        unsafe { rupti_graph_poll(s) };
     }
-    let rc = f(x);
+    let rc = unsafe { f(x) };
     if tracked && rc == 0 {
         s.state.destroy(true);
-        rupti_graph_release(s);
+        unsafe { rupti_graph_release(s) };
     }
     rc
 }

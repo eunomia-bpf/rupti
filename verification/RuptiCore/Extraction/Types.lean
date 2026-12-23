@@ -206,6 +206,14 @@ structure graph.StampRing where
   drained : Std.U64
   lost : Std.U64
 
+/-- [rupti_core::hw_stamp::HwCursor]
+    Source: 'core/src/hw_stamp.rs', lines 53:0-57:1
+    Visibility: public -/
+structure hw_stamp.HwCursor where
+  head : Std.U64
+  tail : Std.U64
+  dropped : Std.U64
+
 /-- [rupti_core::pc::Header]
     Source: 'core/src/pc.rs', lines 3:0-7:1
     Visibility: public -/

@@ -1,0 +1,471 @@
+// Clean-room multi-architecture QMD hardware graph-kernel timestamping.
+// Redirects graph kernel QMD entry PC to a minimal 6-register start-timestamp
+// trampoline and arms the QMD completion semaphore, avoiding PTX marker launches.
+
+typedef int (*EtblCbl72Fn)(void *, uint32_t);
+typedef int (*EtblT304InitFn)(uint32_t);
+typedef int (*EtblT304WriteFn)(void *, void **, uint64_t, const void *, uint32_t, uint32_t);
+typedef int (*EtblModLoadFn)(void *, void **, const void *, uint32_t, uint32_t, uint32_t);
+typedef int (*EtblModGetFuncFn)(void *, void *, const char *, void **);
+typedef int (*EtblModGetCodeVaFn)(void *, uint64_t *);
+
+extern uint32_t hw_qmd_arch(uint32_t, uint32_t);
+extern uint64_t hw_qmd_cb0_va(uint16_t, uint32_t, uint32_t);
+extern uint64_t hw_qmd_cb0_ts_offset(uint16_t);
+extern bool hw_qmd_patch_prog(uint16_t, uint64_t, uint32_t, uint32_t *, uint32_t *);
+extern bool hw_qmd_patch_rel(uint16_t, uint64_t, uint32_t, uint32_t, uint32_t *, uint32_t *,
+                             uint32_t *);
+
+static const void **etbl_cbl;
+static const void **etbl_mod;
+static const void **etbl_304;
+static atomic_bool etbl_qmd_build_lock;
+static uint8_t etbl_qmd_cubin_buf[2048];
+
+#define QMD_NODE_CACHE_CAP 512u
+typedef struct {
+    const void *qmd_cpu;
+    const void *fn;
+    uint64_t cb0_va;
+    uint64_t cb0_ts_off;
+    uint64_t tramp_va;
+    const char *name;
+    Dimensions grid;
+    Dimensions block;
+    uint32_t static_bytes;
+    uint32_t cb0_lo, cb0_hi;
+    uint32_t g0, g1, g2, b0, b1;
+    uint32_t p_lo, p_hi;
+    uint16_t ver;
+    bool prog_cached;
+} QmdNodeCache;
+static QmdNodeCache *qmd_get_cache(EtblTls *tls) {
+    QmdNodeCache *c = (QmdNodeCache *)tls->qmd_cache;
+    if (c) {
+        return c;
+    }
+    void *p = mmap(NULL, sizeof(QmdNodeCache) * QMD_NODE_CACHE_CAP, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return NULL;
+    }
+    tls->qmd_cache = p;
+    return (QmdNodeCache *)p;
+}
+
+
+static const uint64_t qmd_code_sm100_120[24][2] = {
+    {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
+    {0x00005300ff0077acULL, 0x003e240008000a00ULL}, // LDCU.64 UR0, c[0x0][0x298]
+    {0x0000000000027919ULL, 0x0032240000002500ULL}, // S2R R2, SR_CTAID.X
+    {0x0000000000037919ULL, 0x0032240000002600ULL}, // S2R R3, SR_CTAID.Y
+    {0x0000000000047919ULL, 0x0032240000002700ULL}, // S2R R4, SR_CTAID.Z
+    {0x0000000302057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R2, R3, RZ, 0xfc
+    {0x0000000405057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R5, R4, RZ, 0xfc
+    {0x000000000500780cULL, 0x003fde0003f04270ULL}, // ISETP.GT.AND P0, PT, R5, 0, PT
+    {0x0000000000000959ULL, 0x003fea000b800000ULL}, // @P0 JMXU UR0
+    {0x0000000000027919ULL, 0x0032240000002000ULL}, // S2R R2, SR_TID
+    {0x000000000200780cULL, 0x003fde0003f02270ULL}, // ISETP.EQ.AND P0, PT, R2, 0, PT
+    {0x00005c00ff020b82ULL, 0x0032240000000a00ULL}, // @P0 LDC.64 R2, c[0x0][0x170]
+    {0x0000000002000386ULL, 0x0033e40000100b00ULL}, // @P0 STG.E.64 [R2], R0
+    {0x0000000000007959ULL, 0x003fea000b800000ULL}, // JMXU UR0
+    {0xfffffffc00fc7947ULL, 0x000fc0000383ffffULL}, // BRA self
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL},
+};
+
+static const uint64_t qmd_code_sm90[24][2] = {
+    {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
+    {0x0000000000027919ULL, 0x0032240000002500ULL}, // S2R R2, SR_CTAID.X
+    {0x0000000000037919ULL, 0x0032240000002600ULL}, // S2R R3, SR_CTAID.Y
+    {0x0000000000047919ULL, 0x0032240000002700ULL}, // S2R R4, SR_CTAID.Z
+    {0x0000000302057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R2, R3, RZ, 0xfc
+    {0x0000000405057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R5, R4, RZ, 0xfc
+    {0x000000000500780cULL, 0x003fde0003f04270ULL}, // ISETP.GT.AND P0, PT, R5, 0, PT
+    {0x0000460100000b4aULL, 0x003fe40003800000ULL}, // @P0 JMP.U c[0x0][0x118]
+    {0x0000000000027919ULL, 0x0032240000002000ULL}, // S2R R2, SR_TID
+    {0x000000000200780cULL, 0x003fde0003f02270ULL}, // ISETP.EQ.AND P0, PT, R2, 0, PT
+    {0x00004800ff020b82ULL, 0x0032240000000a00ULL}, // @P0 LDC.64 R2, c[0x0][0x120]
+    {0x0000000002000386ULL, 0x0033e40000100b00ULL}, // @P0 STG.E.64 [R2], R0
+    {0x0000460000007b4aULL, 0x003fe40003800000ULL}, // JMP c[0x0][0x118]
+    {0xfffffffc00fc7947ULL, 0x000fc0000383ffffULL}, // BRA self
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+};
+
+static const uint64_t qmd_code_sm80_89[24][2] = {
+    {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
+    {0x0000000000027919ULL, 0x0032240000002500ULL}, // S2R R2, SR_CTAID.X
+    {0x0000000000037919ULL, 0x0032240000002600ULL}, // S2R R3, SR_CTAID.Y
+    {0x0000000000047919ULL, 0x0032240000002700ULL}, // S2R R4, SR_CTAID.Z
+    {0x0000000302057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R2, R3, RZ, 0xfc
+    {0x0000000405057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R5, R4, RZ, 0xfc
+    {0x000000000500780cULL, 0x003fde0003f04270ULL}, // ISETP.GT.AND P0, PT, R5, 0, PT
+    {0x0006180100000b4aULL, 0x003fe40003800000ULL}, // @P0 JMP.U c[0x0][0x1860]
+    {0x0000000000027919ULL, 0x0032240000002000ULL}, // S2R R2, SR_TID
+    {0x000000000200780cULL, 0x003fde0003f02270ULL}, // ISETP.EQ.AND P0, PT, R2, 0, PT
+    {0x00062000ff020b82ULL, 0x0032240000000a00ULL}, // @P0 LDC.64 R2, c[0x0][0x1880]
+    {0x0000000002000386ULL, 0x0033e40000100b00ULL}, // @P0 STG.E.64 [R2], R0
+    {0x0006180000007b4aULL, 0x003fe40003800000ULL}, // JMP c[0x0][0x1860]
+    {0xfffffff000007947ULL, 0x000fc0000383ffffULL}, // BRA self
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+};
+
+static size_t qmd_build_cubin(uint32_t arch, uint8_t *out, size_t cap) {
+    uint16_t sm_code = 0;
+    uint32_t e_flags = 0;
+    const void *code = NULL;
+    if (arch == 1) {
+        sm_code = 0x78; e_flags = 0x06007804u; code = qmd_code_sm100_120;
+    } else if (arch == 2) {
+        sm_code = 0x64; e_flags = 0x06006404u; code = qmd_code_sm100_120;
+    } else if (arch == 3) {
+        sm_code = 0x5a; e_flags = 0x06005a04u; code = qmd_code_sm90;
+    } else if (arch == 4) {
+        sm_code = 0x59; e_flags = 0x05005904u; code = qmd_code_sm80_89;
+    } else if (arch == 5) {
+        sm_code = 0x50; e_flags = 0x05005004u; code = qmd_code_sm80_89;
+    } else {
+        return 0;
+    }
+    static const char shstr[] =
+        "\0.symtab\0.shstrtab\0.strtab\0.text.rupti_start_stamp\0.nv.compat\0.note.nv.cuinfo\0.note.nv.tkinfo";
+    static const char strt[] =
+        "\0.rupti_start_stamp_end\0.text.rupti_start_stamp\0rupti_start_stamp";
+    static const uint8_t compat[4] = {2, 9, 0, 0};
+    uint8_t cuinfo[32] = {
+        0x0c,0x00,0x00,0x00, 0x08,0x00,0x00,0x00, 0xe8,0x03,0x00,0x00,
+        'N','V','I','D','I','A',' ','C','o','r','p',0x00,
+        0x02,0x00, (uint8_t)sm_code, (uint8_t)(sm_code >> 8), 0x83,0x00, 0x00,0x00,
+    };
+    static const uint8_t tkinfo[64] = {
+        0x0c,0x00,0x00,0x00, 0x28,0x00,0x00,0x00, 0xd0,0x07,0x00,0x00,
+        'N','V','I','D','I','A',' ','C','o','r','p',0x00,
+        0x02,0x00,0x00,0x00, 0x00,0x00,0x00,0x00,
+        0x01,0x00,0x00,0x00, 0x07,0x00,0x00,0x00, 0x0b,0x00,0x00,0x00, 0x0f,0x00,0x00,0x00,
+        0x00,'r','u','p','t','i',0x00,'1','.','0',0x00,'0','.','1',0x00,0x00,
+    };
+    const size_t code_sz = 384;
+    const size_t shdr_off = 64;
+    const size_t off_sym = 64 + 8 * 64;
+    const size_t off_shstr = off_sym + 8 * 24;
+    const size_t off_str = (off_shstr + sizeof(shstr) + 7) & ~(size_t)7;
+    const size_t off_text = (off_str + sizeof(strt) + 63) & ~(size_t)63;
+    const size_t off_comp = off_text + code_sz;
+    const size_t off_cu = off_comp + sizeof(compat);
+    const size_t off_tk = off_cu + sizeof(cuinfo);
+    const size_t total = off_tk + sizeof(tkinfo);
+    if (total > cap) {
+        return 0;
+    }
+    memset(out, 0, total);
+    static const uint8_t ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0x41, 8};
+    memcpy(out, ident, 16);
+    uint16_t e_type = 1, e_mach = 190, e_ehsz = 64, e_shent = 64, e_shnum = 8, e_shstr = 2;
+    uint32_t e_ver = 1;
+    uint64_t e_shoff = shdr_off;
+    memcpy(out + 16, &e_type, 2);
+    memcpy(out + 18, &e_mach, 2);
+    memcpy(out + 20, &e_ver, 4);
+    memcpy(out + 40, &e_shoff, 8);
+    memcpy(out + 48, &e_flags, 4);
+    memcpy(out + 52, &e_ehsz, 2);
+    memcpy(out + 58, &e_shent, 2);
+    memcpy(out + 60, &e_shnum, 2);
+    memcpy(out + 62, &e_shstr, 2);
+    struct {
+        uint32_t name, type;
+        uint64_t flags, addr, off, sz;
+        uint32_t link, info;
+        uint64_t align, entsz;
+    } sh[8] = {
+        {0},
+        {1, 2, 0, 0, off_sym, 8 * 24, 3, 8, 4, 24},
+        {9, 3, 0, 0, off_shstr, sizeof(shstr), 0, 0, 0, 1},
+        {19, 3, 0, 0, off_str, sizeof(strt), 0, 0, 0, 1},
+        {27, 1, 6, 0, off_text, code_sz, 1, (6u << 24) | 7u, 64, 0},
+        {51, 0x70000086u, 0, 0, off_comp, sizeof(compat), 0, 0, 4, 0},
+        {62, 7, 0x01000000ULL, 0, off_cu, sizeof(cuinfo), 7, 5, 4, 0},
+        {78, 7, 0x02000000ULL, 0, off_tk, sizeof(tkinfo), 0, 0, 4, 0},
+    };
+    struct {
+        uint32_t name;
+        uint8_t info, other;
+        uint16_t shndx;
+        uint64_t val, sz;
+    } syms[8] = {
+        {0},
+        {0, 0x03, 0, 4, 0, 0},
+        {0, 0x03, 0, 5, 0, 0},
+        {0, 0x03, 0, 6, 0, 0},
+        {0, 0x03, 0, 7, 0, 0},
+        {1, 0x00, 0, 4, code_sz, 0},
+        {24, 0x00, 0, 4, 0, 0},
+        {48, 0x02, 0, 4, 0, code_sz},
+    };
+    memcpy(out + shdr_off, sh, sizeof(sh));
+    memcpy(out + off_sym, syms, sizeof(syms));
+    memcpy(out + off_shstr, shstr, sizeof(shstr));
+    memcpy(out + off_str, strt, sizeof(strt));
+    memcpy(out + off_text, code, code_sz);
+    memcpy(out + off_comp, compat, sizeof(compat));
+    memcpy(out + off_cu, cuinfo, sizeof(cuinfo));
+    memcpy(out + off_tk, tkinfo, sizeof(tkinfo));
+    return total;
+}
+
+static void qmd_init_ring(HwCtxRing *r, void *ctx) {
+    if (!LOAD(etbl_qmd_ready) || !ctx || r->tramp_tried) {
+        return;
+    }
+    r->tramp_tried = true;
+    ((EtblCbl72Fn)etbl_cbl[72])(ctx, 1);
+    static _Atomic(void *) fn_attr;
+    int (*dev_attr)(int *, int, int) = load_symbol(&fn_attr, "cuDeviceGetAttribute", DRIVER);
+    int major = 0, minor = 0;
+    if (!dev_attr || dev_attr(&major, 75, r->dev) != 0 || dev_attr(&minor, 76, r->dev) != 0) {
+        return;
+    }
+    uint32_t arch = hw_qmd_arch((uint32_t)major, (uint32_t)minor);
+    if (!arch) {
+        return;
+    }
+    while (atomic_exchange_explicit(&etbl_qmd_build_lock, true, memory_order_acquire)) {
+    }
+    size_t sz = qmd_build_cubin(arch, etbl_qmd_cubin_buf, sizeof(etbl_qmd_cubin_buf));
+    void *mod = NULL, *fn = NULL;
+    uint64_t va = 0;
+    if (sz && ((EtblModLoadFn)etbl_mod[28])(ctx, &mod, etbl_qmd_cubin_buf, 0, 0, 0) == 0 &&
+        ((EtblModGetFuncFn)etbl_mod[6])(ctx, mod, "rupti_start_stamp", &fn) == 0 &&
+        ((EtblModGetCodeVaFn)etbl_mod[39])(fn, &va) == 0 && va != 0) {
+        r->tramp_mod = mod;
+        r->tramp_va = va;
+    }
+    atomic_store_explicit(&etbl_qmd_build_lock, false, memory_order_release);
+}
+
+static uint32_t qmd_clamp(uint32_t v, uint32_t hi) {
+    return v == 0 ? 1u : (v > hi ? hi : v);
+}
+
+static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
+                             Dimensions *block) {
+    // Grid Y and Z occupy the low halves of successive words on all three layouts.
+    uint32_t g[3], b[2];
+    size_t grid_off = ver == 5 ? 0x9c : ver == 3 ? 0x30 : 0x80;
+    size_t block_off = ver == 5 ? 0x88 : ver == 3 ? 0x48 : 0x90;
+    memcpy(g, qmd + grid_off, sizeof g);
+    memcpy(b, qmd + block_off, sizeof b);
+    *grid = (Dimensions){qmd_clamp(g[0], 0x7fffffffu), qmd_clamp(g[1] & 0xffffu, 65535u),
+                         qmd_clamp(g[2] & 0xffffu, 65535u)};
+    // v3 starts at bit 592, halfway through word 18. v4/v5 have an 8-bit Z.
+    uint32_t bx = ver == 3 ? (b[0] >> 16) : (b[0] & 0xffffu);
+    uint32_t by = ver == 3 ? (b[1] & 0xffffu) : (b[0] >> 16);
+    uint32_t bz = ver == 3 ? (b[1] >> 16) : (b[1] & 0xffu);
+    bx = qmd_clamp(bx, 1024u);
+    by = qmd_clamp(by, 1024u / bx);
+    uint32_t max_z = 1024u / (bx * by);
+    bz = qmd_clamp(bz, max_z < 64u ? max_z : 64u);
+    *block = (Dimensions){bx, by, bz};
+}
+
+// The QMD allocation includes reserved and dynamic bytes. Only the function
+// attribute describes static storage. Cache it alongside the persistent name.
+static uint32_t qmd_static_bytes(Symbol *symbol, void *function) {
+    if (!symbol) {
+        return 0;
+    }
+    uint32_t cached = LOAD(symbol->static_bytes_plus_one);
+    if (cached) {
+        return cached - 1;
+    }
+    static _Atomic(void *) fn;
+    int (*query)(int *, int, void *) = load_symbol(&fn, "cuFuncGetAttribute", DRIVER);
+    int bytes = 0;
+    // CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES. Larger allocations require dynamic opt-in.
+    if (!query || query(&bytes, 1, function) || bytes < 0 || bytes > 48 * 1024) {
+        bytes = 0;
+    }
+    atomic_store_explicit(&symbol->static_bytes_plus_one, (unsigned)bytes + 1, memory_order_relaxed);
+    return (uint32_t)bytes;
+}
+
+static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
+    if (!LOAD(etbl_qmd_ready) || LOAD(capture_depth)) {
+        return;
+    }
+    void *ctx = (void *)w[1];
+    uint8_t *qmd_cpu = (uint8_t *)w[4];
+    uint64_t qmd_va = w[5];
+    uint16_t ver = (uint16_t)(w[6] & 0xffffu);
+    void **pb = (void **)w[7];
+    if (!ctx || !qmd_cpu || !qmd_va || !etbl_valid_pb(pb) || !w[8]) {
+        return;
+    }
+    int ridx;
+    uint32_t kkind;
+    if (tls->in_graph_qmd && tls->g_qmd_ring >= 0 &&
+        atomic_load_explicit(&hw_rings[tls->g_qmd_ring].ctx, memory_order_relaxed) ==
+            (uintptr_t)ctx) {
+        ridx = tls->g_qmd_ring;
+        kkind = tls->g_qmd_kind;
+        if (!kkind) {
+            return;
+        }
+    } else {
+        uint64_t mask = etbl_fast_mask(ctx);
+        kkind = (mask & ACTIVITY_BIT(10)) ? 10 : ((mask & ACTIVITY_BIT(3)) ? 3 : 0);
+        if (!kkind) {
+            return;
+        }
+        ridx = etbl_find_ring(ctx);
+        if (ridx < 0) {
+            return;
+        }
+    }
+    HwCtxRing *r = &hw_rings[ridx];
+    uint64_t tramp_va = r->tramp_va;
+    if (!tramp_va) {
+        return;
+    }
+    uint32_t cb0_off = (ver == 0x0005) ? 0xa8u : ((ver == 0x0104 || ver == 0x0004) ? 0xc0u : 0x80u);
+    uint32_t cb0_lo = 0, cb0_hi = 0;
+    memcpy(&cb0_lo, qmd_cpu + cb0_off, 4);
+    memcpy(&cb0_hi, qmd_cpu + cb0_off + 4, 4);
+    size_t grid_off = ver == 5 ? 0x9cu : ver == 3 ? 0x30u : 0x80u;
+    size_t block_off = ver == 5 ? 0x88u : ver == 3 ? 0x48u : 0x90u;
+    uint32_t graw[3], braw[2];
+    memcpy(graw, qmd_cpu + grid_off, sizeof graw);
+    memcpy(braw, qmd_cpu + block_off, sizeof braw);
+    QmdNodeCache *ctbl = qmd_get_cache(tls);
+    uintptr_t ck = ((uintptr_t)qmd_cpu >> 8) ^ ((uintptr_t)qmd_cpu >> 17);
+    QmdNodeCache *nc = ctbl ? &ctbl[ck & (QMD_NODE_CACHE_CAP - 1u)] : NULL;
+    bool hit = (nc && nc->qmd_cpu == qmd_cpu && nc->fn == (const void *)w[3] && nc->ver == ver &&
+                nc->tramp_va == tramp_va && nc->cb0_lo == cb0_lo && nc->cb0_hi == cb0_hi &&
+                nc->g0 == graw[0] && nc->g1 == graw[1] && nc->g2 == graw[2] &&
+                nc->b0 == braw[0] && nc->b1 == braw[1]);
+    uint64_t cb0_va, cb0_ts_off;
+    const char *kname;
+    Dimensions grid, block;
+    uint32_t static_bytes;
+    if (hit) {
+        cb0_va = nc->cb0_va;
+        cb0_ts_off = nc->cb0_ts_off;
+        kname = nc->name;
+        grid = nc->grid;
+        block = nc->block;
+        static_bytes = nc->static_bytes;
+    } else {
+        cb0_va = hw_qmd_cb0_va(ver, cb0_lo, cb0_hi);
+        cb0_ts_off = hw_qmd_cb0_ts_offset(ver);
+        if (!cb0_va || !cb0_ts_off) {
+            return;
+        }
+        tls->in_alloc = true;
+        Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
+        static_bytes = qmd_static_bytes(symbol, (void *)w[3]);
+        tls->in_alloc = false;
+        kname = symbol ? symbol->name : "<unknown>";
+        qmd_extract_dims(ver, qmd_cpu, &grid, &block);
+        if (nc) *nc = (QmdNodeCache){
+            .qmd_cpu = qmd_cpu, .fn = (const void *)w[3], .cb0_va = cb0_va,
+            .cb0_ts_off = cb0_ts_off, .tramp_va = tramp_va, .name = kname,
+            .grid = grid, .block = block, .static_bytes = static_bytes,
+            .cb0_lo = cb0_lo, .cb0_hi = cb0_hi,
+            .g0 = graw[0], .g1 = graw[1], .g2 = graw[2], .b0 = braw[0], .b1 = braw[1],
+            .ver = ver,
+        };
+    }
+    uint32_t slot = 0;
+    if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
+        return;
+    }
+    uint64_t beg_sem_va = hw_slot_va(r->gpu_va, slot, false);
+    uint64_t beg_ts_va = beg_sem_va + 8;
+    uint64_t end_sem_va = beg_sem_va + 16;
+    uint32_t prog_off = (ver == 0x0005) ? 0x80u : ((ver == 0x0104 || ver == 0x0004) ? 0x98u : 0xc0u);
+    uint32_t rel_off = (ver == 0x0003) ? 0x70u : 0x60u;
+    uint32_t ctrl_off = (ver == 0x0005) ? 0x24u : ((ver == 0x0104 || ver == 0x0004) ? 0x28u : 0u);
+    uint32_t orig_plo = 0, orig_phi = 0, orig_rhi = 0, orig_ctrl = 0;
+    memcpy(&orig_plo, qmd_cpu + prog_off, 4);
+    memcpy(&orig_phi, qmd_cpu + prog_off + 4, 4);
+    memcpy(&orig_rhi, qmd_cpu + rel_off + 4, 4);
+    if (ctrl_off) {
+        memcpy(&orig_ctrl, qmd_cpu + ctrl_off, 4);
+    }
+    uint32_t p_lo = 0, p_hi = 0, r_lo = 0, r_hi = 0, r_ctrl = 0;
+    bool prog_dirty;
+    if (hit && nc->prog_cached && orig_plo == nc->p_lo && orig_phi == nc->p_hi) {
+        p_lo = nc->p_lo;
+        p_hi = nc->p_hi;
+        prog_dirty = false;
+    } else {
+        if (!hw_qmd_patch_prog(ver, tramp_va, orig_phi, &p_lo, &p_hi)) {
+            atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+            return;
+        }
+        prog_dirty = (orig_plo != p_lo) || (orig_phi != p_hi);
+        if (nc) {
+            nc->p_lo = p_lo;
+            nc->p_hi = p_hi;
+            nc->prog_cached = true;
+        }
+    }
+    if (!hw_qmd_patch_rel(ver, end_sem_va, orig_rhi, orig_ctrl, &r_lo, &r_hi, &r_ctrl)) {
+        atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+        return;
+    }
+    bool ctrl_dirty = ctrl_off && (orig_ctrl != r_ctrl);
+    if (prog_dirty) {
+        memcpy(qmd_cpu + prog_off, &p_lo, 4);
+        memcpy(qmd_cpu + prog_off + 4, &p_hi, 4);
+    }
+    memcpy(qmd_cpu + rel_off, &r_lo, 4);
+    memcpy(qmd_cpu + rel_off + 4, &r_hi, 4);
+    if (ctrl_dirty) {
+        memcpy(qmd_cpu + ctrl_off, &r_ctrl, 4);
+    }
+    const uint8_t *raw = (const uint8_t *)w;
+    bool in_place_only = (raw[0x32] != 0) && (raw[0x33] != 0);
+    EtblT304WriteFn wr = (EtblT304WriteFn)etbl_304[3];
+    tls->in_alloc = true;
+    int e = wr(ctx, pb, cb0_va + cb0_ts_off, &beg_ts_va, 8, 0);
+    if (!in_place_only) {
+        if (!e && prog_dirty) e = wr(ctx, pb, qmd_va + prog_off, qmd_cpu + prog_off, 8, 0);
+        if (!e) e = wr(ctx, pb, qmd_va + rel_off, qmd_cpu + rel_off, 8, 0);
+        if (!e && ctrl_dirty) e = wr(ctx, pb, qmd_va + ctrl_off, qmd_cpu + ctrl_off, 4, 0);
+    }
+    tls->in_alloc = false;
+    if (e != 0) {
+        atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+        return;
+    }
+    uint32_t cid = tls->depth
+                       ? tls->corr_id
+                       : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
+    r->meta[slot] = (Work){
+        .kind = kkind,
+        .id = cid,
+        .device = (uint32_t)r->dev,
+        .context = r->ctx_uid,
+        .stream = tls->in_graph_qmd ? tls->g_launch_work.stream : uid((void *)w[8]),
+        .name = kname,
+        .grid = grid,
+        .block = block,
+        .detail = static_bytes,
+        .dynamic = 0,
+        .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
+        .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
+    };
+    atomic_store_explicit(&r->state[slot], HW_ST_QMD, memory_order_release);
+}

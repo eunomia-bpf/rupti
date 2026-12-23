@@ -58,4 +58,49 @@ print(f"Verified core modules: {core} ({core / total:.2%})")
 print(f"Unverified FFI/C: {boundary} (FFI {ffi}, CUPTI {cupti}, headers {headers})")
 print(f"Verified core : FFI/C = {core}:{boundary} ({core / boundary:.3f})")
 print(f"Native TCB: {tcb} ({tcb / total:.2%}, including {atomic} atomic adapter SLOC)")
+
+# Unsafe surface and cyclomatic-complexity guardrails for Rust FFI/CUPTI crates.
+assert "#![forbid(unsafe_code)]" in Path("core/src/lib.rs").read_text(), "core must forbid unsafe_code"
+for crate_lib in ("ffi/src/lib.rs", "cupti/src/lib.rs"):
+    assert "#![deny(unsafe_op_in_unsafe_fn)]" in Path(crate_lib).read_text(), f"{crate_lib} must deny unsafe_op_in_unsafe_fn"
+
+def rust_fn_cc(path: Path):
+    txt = re.sub(r"//[^\n]*", "", path.read_text())
+    txt = re.sub(r'"(?:\\.|[^"\\])*"', '""', txt)
+    out = []
+    for m in re.finditer(r'(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(', txt):
+        pos = m.end()
+        depth = 1
+        while pos < len(txt) and depth > 0:
+            if txt[pos] == "(": depth += 1
+            elif txt[pos] == ")": depth -= 1
+            pos += 1
+        brace = txt.find("{", pos)
+        semi = txt.find(";", pos)
+        if brace < 0 or (0 <= semi < brace):
+            continue
+        bdepth, end = 1, brace + 1
+        while end < len(txt) and bdepth > 0:
+            if txt[end] == "{": bdepth += 1
+            elif txt[end] == "}": bdepth -= 1
+            end += 1
+        body = txt[brace:end]
+        cc = 1 + len(re.findall(r"\b(if|else\s+if|for|while|loop|match)\b", body)) + len(re.findall(r"&&|\|\||\?", body))
+        out.append((cc, f"{path}:{m.group(1)}"))
+    return out
+
+max_cc = (0, "")
+unsafe_blocks = 0
+transmutes = 0
+for d in ("ffi/src", "cupti/src"):
+    for rs in sorted(Path(d).glob("*.rs")):
+        raw = rs.read_text()
+        unsafe_blocks += len(re.findall(r"\bunsafe\s*\{", raw))
+        transmutes += len(re.findall(r"\btransmute\b", raw))
+        for item in rust_fn_cc(rs):
+            if item > max_cc:
+                max_cc = item
+assert transmutes == 0, f"unexpected transmute count in Rust FFI/CUPTI: {transmutes}"
+assert max_cc[0] <= 20, f"Rust FFI/CUPTI function {max_cc[1]} exceeds CC<=20 (got {max_cc[0]})"
+print(f"Rust FFI/CUPTI unsafe blocks: {unsafe_blocks} (transmute={transmutes}, max CC={max_cc[0]} in {max_cc[1]})")
 PY

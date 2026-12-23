@@ -1,0 +1,350 @@
+import RuptiCore.Extraction
+import RuptiCore.Proofs.Clock
+
+open Aeneas Aeneas.Std RustM WP rupti_core
+set_option maxHeartbeats 1000000
+namespace HwStampProof
+open hw_stamp clock
+
+private lemma cast_u64_65536 :
+    (UScalar.cast UScalarTy.U64 65536#usize).val = 65536 := by
+  have h : (65536#usize).val = 65536 := by rfl
+  scalar_tac
+
+private lemma cast_usize_le (x : U64) (hx : x.val ≤ 65536) :
+    (UScalar.cast UScalarTy.Usize x).val = x.val := by
+  rw [UScalar.cast_val_eq]
+  have hbits : 32 ≤ UScalarTy.Usize.numBits := by
+    cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits]
+  have hpow : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := Nat.pow_le_pow_right (by decide) hbits
+  exact Nat.mod_eq_of_lt (by omega)
+
+@[step] theorem slot_index_spec (seq : U64) :
+    slot_index seq ⦃ i => i.val = seq.val % 65536 ∧ i.val < 65536 ⦄ := by
+  unfold slot_index HW_RING_CAP
+  step*
+  have hi : i.val = 65536 := by rw [i_post]; exact cast_u64_65536
+  have h1 : i1.val = seq.val % 65536 := by rw [i1_post, hi]
+  have hlt : i1.val < 65536 := by rw [h1]; exact Nat.mod_lt _ (by decide)
+  rw [cast_usize_le i1 (Nat.le_of_lt hlt)]
+  exact ⟨h1, hlt⟩
+
+@[step] theorem slot_va_spec (base_va : U64) (slot : Usize) (is_end : Bool) :
+    slot_va base_va slot is_end ⦃ va =>
+      va.val = (base_va.val + ((slot.val % 65536) * 32 + if is_end then 16 else 0)) % U64.size ⦄ := by
+  unfold slot_va HW_RING_CAP HW_SLOT_BYTES HW_END_OFFSET
+    CoreModels.core.num.U64.wrapping_add CoreModels.rust_primitives.arithmetic.wrapping_add_u64
+  cases is_end <;> simp only [↓reduceIte, Bool.false_eq_true] <;> step* <;>
+    simp_all [U64.size_eq]
+
+theorem slot_va_distinct_halves (base_va : U64) (slot : Usize)
+    (halign : base_va.val + 65536 * 32 ≤ U64.size) :
+    (do let a ← slot_va base_va slot false
+        let b ← slot_va base_va slot true
+        ok (a, b)) ⦃ p => p.1.val + 16 = p.2.val ∧ p.1 ≠ p.2 ⦄ := by
+  step*
+  have hm : slot.val % 65536 < 65536 := Nat.mod_lt _ (by decide)
+  have ha : base_va.val + slot.val % 65536 * 32 < U64.size := by omega
+  have hb : base_va.val + (slot.val % 65536 * 32 + 16) < U64.size := by omega
+  have ha_eq : a.val = base_va.val + slot.val % 65536 * 32 := by
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at a_post
+    rw [a_post, Nat.mod_eq_of_lt ha]
+  have hb_eq : b.val = base_va.val + (slot.val % 65536 * 32 + 16) := by
+    simp only [↓reduceIte] at b_post
+    rw [b_post, Nat.mod_eq_of_lt hb]
+  refine ⟨by omega, ?_⟩
+  intro heq
+  have : a.val = b.val := congrArg UScalar.val heq
+  omega
+
+theorem decode_pair_spec (bp : U32) (bt : U64) (ep : U32) (et : U64) :
+    decode_pair bp bt ep et ⦃ r =>
+      match r with
+      | .None => bp = 0#u32 ∨ ep = 0#u32
+      | .Some p => bp ≠ 0#u32 ∧ ep ≠ 0#u32 ∧ p.1 = bt ∧ p.1.val ≤ p.2.val ∧
+          (bt.val ≤ et.val → p.2 = et) ⦄ := by
+  unfold decode_pair
+  step*
+  · exact ⟨by assumption, by assumption, Nat.le_refl _, fun h => by scalar_tac⟩
+  · exact ⟨by assumption, by assumption, by scalar_tac, fun _ => trivial⟩
+
+theorem calibrate_pair_spec (c : Clock) (a b : U64) :
+    calibrate_pair c a b ⦃ r =>
+      match r with
+      | .None => True
+      | .Some p => p.1.val ≤ p.2.val ∧ p.1.val = ClockProof.affine c a ⦄ := by
+  unfold calibrate_pair
+  by_cases hba : b < a <;> simp only [hba, ↓reduceIte] <;> step* <;>
+    simp_all [global_simps, U64.rMax] <;> scalar_tac
+
+theorem cursor_new_spec :
+    HwCursor.new ⦃ c => c.head = 0#u64 ∧ c.tail = 0#u64 ∧ c.dropped = 0#u64 ⦄ := by
+  unfold HwCursor.new
+  step*
+
+@[step] theorem cursor_pending_spec (c : HwCursor) :
+    c.pending ⦃ n => n.val = c.tail.val - c.head.val ⦄ := by
+  have sat (x y : U64) : (UScalar.saturating_sub x y).val = x.val - y.val := by
+    simp only [UScalar.saturating_sub]
+    change (BitVec.ofNat 64 (x.val - y.val)).toNat = _
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by scalar_tac)]
+  unfold HwCursor.pending CoreModels.core.num.U64.saturating_sub
+    CoreModels.rust_primitives.arithmetic.saturating_sub_u64
+  simp [sat]
+
+theorem cursor_reserve_spec (c : HwCursor) (h : c.head.val ≤ c.tail.val ∧ c.tail.val - c.head.val ≤ 65536) :
+    c.reserve ⦃ r =>
+      r.2.head.val ≤ r.2.tail.val ∧
+      r.2.tail.val - r.2.head.val ≤ 65536 ∧
+      match r.1 with
+      | .None => r.2.tail = c.tail ∧ r.2.head = c.head
+      | .Some s => s.val < 65536 ∧ r.2.tail.val = c.tail.val + 1 ∧ r.2.dropped = c.dropped ⦄ := by
+  unfold HwCursor.reserve HW_RING_CAP CoreModels.core.num.U64.saturating_add
+    CoreModels.rust_primitives.arithmetic.saturating_add_u64
+  step*
+  simp_all [global_simps, U64.rMax, U64.max_eq]
+  scalar_tac
+
+theorem cursor_retire_spec (c : HwCursor) (ready : Bool) (h : c.head.val ≤ c.tail.val ∧ c.tail.val - c.head.val ≤ 65536) :
+    c.retire ready ⦃ r =>
+      r.2.head.val ≤ r.2.tail.val ∧
+      r.2.tail.val - r.2.head.val ≤ 65536 ∧
+      match r.1 with
+      | .None => r.2 = c ∧ (ready = false ∨ c.head = c.tail)
+      | .Some s => ready = true ∧ s.val < 65536 ∧ r.2.head.val = c.head.val + 1 ∧ r.2.tail = c.tail ⦄ := by
+  unfold HwCursor.retire
+  step*
+
+theorem cursor_scan_limit_spec (c : HwCursor) (flush : Bool) :
+    c.scan_limit flush ⦃ n =>
+      n.val ≤ c.tail.val - c.head.val ∧
+      n.val ≤ (if flush then 65536 else 256) ⦄ := by
+  unfold HwCursor.scan_limit HW_RING_CAP
+  cases flush <;> simp only [↓reduceIte, Bool.false_eq_true] <;> step*
+  · rw [cast_usize_le p (by scalar_tac)]; scalar_tac
+  · rw [cast_usize_le 256#u64 (by decide)]; scalar_tac
+  · have hcap : (UScalar.cast UScalarTy.U64 65536#usize).val = 65536 := cast_u64_65536
+    rw [cast_usize_le p (by scalar_tac)]; scalar_tac
+  · have hcap : (UScalar.cast UScalarTy.U64 65536#usize).val = 65536 := cast_u64_65536
+    rw [cast_usize_le _ (by omega)]; scalar_tac
+
+theorem normalize_runtime_cbid_spec (cbid : U32) :
+    normalize_runtime_cbid cbid ⦃ r =>
+      (cbid = 505#u32 → r = 211#u32) ∧
+      (cbid = 506#u32 → r = 214#u32) ∧
+      (cbid ≠ 505#u32 ∧ cbid ≠ 506#u32 → r = cbid) ∧
+      r ≠ 505#u32 ∧ r ≠ 506#u32 ⦄ := by
+  unfold normalize_runtime_cbid
+  step*
+
+theorem pushbuf_engine_valid (kind hint : U32) :
+    pushbuf_engine kind hint ⦃ e =>
+      e = 0#u32 ∨ e = 2#u32 ∨ e = 3#u32 ∨ e = 6#u32 ⦄ := by
+  unfold pushbuf_engine
+  step*
+
+theorem map_driver_domain_spec (d : U32) :
+    map_driver_domain d ⦃ r => r.val ≤ 4 ∧ (d = 6#u32 → r = 1#u32) ∧ (d = 7#u32 → r = 2#u32) ⦄ := by
+  unfold map_driver_domain
+  step*
+
+private lemma or_cases_ite {α : Type} (p q : Prop) [Decidable p] [Decidable q] (x y : α) :
+    (if p ∨ q then x else y) = if p then x else if q then x else y := by
+  by_cases h : p <;> simp [h]
+
+-- The same numeric ID may describe different operations in the two domains.
+theorem sync_action_spec (d c : U32) :
+    sync_action d c = ok (
+      if d = 2#u32 then
+        if c = 135#u32 ∨ c = 242#u32 ∨ c = 370#u32 ∨ c = 371#u32 then 5#u32
+        else if c = 137#u32 then 1#u32
+        else if c = 147#u32 ∨ c = 247#u32 then 2#u32
+        else if c = 131#u32 ∨ c = 239#u32 then 3#u32
+        else if c = 165#u32 ∨ c = 126#u32 then 4#u32 else 0#u32
+      else if d = 1#u32 then
+        if c = 119#u32 ∨ c = 441#u32 ∨ c = 587#u32 ∨ c = 588#u32 then 5#u32
+        else if c = 121#u32 then 1#u32
+        else if c = 295#u32 ∨ c = 436#u32 then 2#u32
+        else if c = 126#u32 ∨ c = 440#u32 then 3#u32
+        else if c = 17#u32 ∨ c = 800#u32 then 4#u32 else 0#u32
+      else 0#u32) := by
+  simp only [sync_action, or_cases_ite, apply_ite ok]
+
+theorem sync_action_bounded (domain cbid : U32) :
+    sync_action domain cbid ⦃ a => a.val ≤ 5 ⦄ := by
+  unfold sync_action
+  step*
+
+theorem graph_stamp_offset_spec (bank slot row_slots : Usize) :
+    graph_stamp_offset bank slot row_slots ⦃ r =>
+      match r with
+      | .None => True
+      | .Some off =>
+          bank.val < 64 ∧ 0 < row_slots.val ∧ row_slots.val ≤ 4097 ∧
+          slot.val < row_slots.val ∧ off.val = bank.val * row_slots.val + slot.val ∧
+          off.val < 64 * row_slots.val ⦄ := by
+  unfold graph_stamp_offset
+  step*
+  have hb : bank.val < 64 := by scalar_tac
+  have hr : row_slots.val ≤ 4097 := by scalar_tac
+  have hs : slot.val < row_slots.val := by scalar_tac
+  have h1 : bank.val * row_slots.val + slot.val < (bank.val + 1) * row_slots.val := by
+    rw [Nat.add_mul, Nat.one_mul]; omega
+  have h2 : (bank.val + 1) * row_slots.val ≤ 64 * row_slots.val :=
+    Nat.mul_le_mul_right _ (by omega)
+  have hi : i1.val = bank.val * row_slots.val + slot.val := by scalar_tac
+  omega
+
+
+private lemma bv_mask_preserve {n : Nat} (a b m k : BitVec n) (hdisj : k &&& m = 0) :
+    ((a &&& m) ||| (b &&& k)) &&& m = a &&& m := by
+  apply BitVec.eq_of_getElem_eq
+  intro i hi
+  have h0 : (k &&& m)[i] = false := by rw [hdisj]; simp
+  simp only [BitVec.getElem_and, BitVec.getElem_or] at h0 ⊢
+  cases hmi : m[i] <;> simp_all
+
+private lemma bv_bit_set {n : Nat} (x c : BitVec n) :
+    (x ||| c) &&& c = c := by
+  apply BitVec.eq_of_getElem_eq
+  intro i hi
+  simp only [BitVec.getElem_and, BitVec.getElem_or]
+  cases c[i] <;> simp
+
+private lemma bv_mask_preserve3 {n : Nat} (a b m m0 k c : BitVec n)
+    (hmm : m0 &&& m = m) (hkm : k &&& m = 0) (hcm : c &&& m = 0) :
+    (((a &&& m0) ||| (b &&& k)) ||| c) &&& m = a &&& m := by
+  apply BitVec.eq_of_getElem_eq
+  intro i hi
+  have h1 : (m0 &&& m)[i] = m[i] := by rw [hmm]
+  have h2 : (k &&& m)[i] = false := by rw [hkm]; simp
+  have h3 : (c &&& m)[i] = false := by rw [hcm]; simp
+  simp only [BitVec.getElem_and, BitVec.getElem_or] at h1 h2 h3 ⊢
+  cases hmi : m[i] <;> simp_all
+
+private lemma uscalar_eq_of_bv {ty : UScalarTy} {x y : UScalar ty} (h : x.bv = y.bv) :
+    x = y := by
+  cases x; cases y; exact congrArg UScalar.mk h
+
+private lemma mask_eq_zero_of_not_bne (x : U64)
+    (h : ¬(x &&& 15#u64 != 0#u64) = true) : x &&& 15#u64 = 0#u64 := by
+  exact bne_eq_false_iff_eq.mp (Bool.eq_false_iff.mpr h)
+
+theorem qmd_trampoline_arch_spec (major minor : U32) :
+    qmd_trampoline_arch major minor = ok (
+      if major = 12#u32 then 1#u32 else if major = 10#u32 then 2#u32
+      else if major = 9#u32 then 3#u32 else if major = 8#u32 then
+        if minor = 9#u32 then 4#u32 else 5#u32
+      else 0#u32) := by
+  by_cases h : major = 8#u32 <;> simp only [qmd_trampoline_arch, h, ↓reduceIte, apply_ite ok]
+
+private lemma shl32 (x : U64) : x <<< 32#i32 = ok (⟨x.bv <<< 32⟩ : U64) := by rfl
+private lemma shl6 (x : U64) : x <<< 6#i32 = ok (⟨x.bv <<< 6⟩ : U64) := by rfl
+private lemma shr4 (x : U64) : x >>> 4#i32 = ok (⟨x.bv >>> 4⟩ : U64) := by rfl
+private lemma shr32 (x : U64) : x >>> 32#i32 = ok (⟨x.bv >>> 32⟩ : U64) := by rfl
+private lemma shr36 (x : U64) : x >>> 36#i32 = ok (⟨x.bv >>> 36⟩ : U64) := by rfl
+
+private def cb0 (lo hi mask : U32) (shift : Nat) : CoreModels.core.option.Option U64 :=
+  let raw := (((hi.bv &&& mask.bv).zeroExtend 64 <<< 32) ||| lo.bv.zeroExtend 64)
+  let va : U64 := ⟨raw <<< shift⟩
+  if va = 0#u64 then .None else .Some va
+
+theorem qmd_cb0_va_spec (v : U16) (lo hi : U32) :
+    qmd_cb0_va v lo hi = ok (
+      if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then cb0 lo hi 0x7ffff#u32 6
+      else if v = 3#u16 then cb0 lo hi 0x1ffff#u32 0 else .None) := by
+  simp only [qmd_cb0_va, or_cases_ite, cb0, apply_ite ok, BitVec.shiftLeft_zero,
+    lift, bind_ok, shl32, shl6]
+  rfl
+
+theorem qmd_cb0_ts_offset_spec (v : U16) :
+    qmd_cb0_ts_offset v = ok (
+      if v = 5#u16 ∨ v = 260#u16 then .Some 0x170#u64
+      else if v = 4#u16 then .Some 0x120#u64
+      else if v = 3#u16 then .Some 0x1880#u64 else .None) := by
+  simp only [qmd_cb0_ts_offset, or_cases_ite, apply_ite ok]
+
+private def wordAt (va : U64) (shift : Nat) : U32 := ⟨(va.bv >>> shift).zeroExtend 32⟩
+
+private def mergeHi (orig addr keep field : U32) := (orig &&& keep) ||| (addr &&& field)
+
+private lemma merge_preserves (orig addr keep field : U32)
+    (h : field.bv &&& keep.bv = 0) :
+    mergeHi orig addr keep field &&& keep = orig &&& keep := by
+  apply uscalar_eq_of_bv
+  exact bv_mask_preserve orig.bv addr.bv keep.bv field.bv h
+
+theorem qmd_patch_prog_spec (v : U16) (va : U64) (orig : U32) :
+    qmd_patch_prog v va orig = ok (
+      if va = 0#u64 then .None
+      else if v = 5#u16 then
+        if va &&& 15#u64 ≠ 0#u64 then .None else
+        .Some (wordAt va 4, mergeHi orig (wordAt va 36) 0xffe00000#u32 0x001fffff#u32)
+      else if v = 260#u16 ∨ v = 4#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfe000000#u32 0x01ffffff#u32)
+      else if v = 3#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfffe0000#u32 0x0001ffff#u32)
+      else .None) := by
+  simp only [qmd_patch_prog, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
+    BitVec.ushiftRight_zero, bne_iff_ne, shr32, shr4, shr36]
+  rfl
+
+theorem qmd_patch_rel_spec (v : U16) (va : U64) (orig ctrl : U32) :
+    qmd_patch_rel v va orig ctrl = ok (
+      if va = 0#u64 ∨ va &&& 15#u64 ≠ 0#u64 then .None
+      else if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfe000000#u32 0x01ffffff#u32,
+          (ctrl &&& 0xeff9ffff#u32) ||| 0x10000#u32)
+      else if v = 3#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32 |||
+          0x800000#u32, ctrl)
+      else .None) := by
+  simp only [qmd_patch_rel, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
+    BitVec.ushiftRight_zero, bne_iff_ne, shr32]
+  rfl
+
+theorem qmd_program_control (v : U16) (va : U64) (orig lo hi : U32)
+    (h : qmd_patch_prog v va orig = ok (.Some (lo, hi))) :
+    va ≠ 0#u64 ∧ (v = 5#u16 → va &&& 15#u64 = 0#u64) ∧
+    (let mask := if v = 5#u16 then 0xffe00000#u32
+                 else if v = 3#u16 then 0xfffe0000#u32 else 0xfe000000#u32
+     hi &&& mask = orig &&& mask) := by
+  rw [qmd_patch_prog_spec] at h
+  split_ifs at h <;> cases RustM.ok_injective h
+  all_goals refine ⟨by assumption, by intros; scalar_tac, ?_⟩
+  all_goals split_ifs <;> first | exact merge_preserves _ _ _ _ (by decide) | scalar_tac
+
+theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
+    (h : qmd_patch_rel v va orig ctrl = ok (.Some (lo, hi, out))) :
+    va ≠ 0#u64 ∧ va &&& 15#u64 = 0#u64 ∧
+    (if v = 3#u16 then
+       hi &&& 0x1f7fff00#u32 = orig &&& 0x1f7fff00#u32 ∧
+       hi &&& 0x800000#u32 = 0x800000#u32 ∧ out = ctrl
+     else
+       hi &&& 0xfe000000#u32 = orig &&& 0xfe000000#u32 ∧
+       out &&& 0x10000#u32 = 0x10000#u32) := by
+  rw [qmd_patch_rel_spec] at h
+  split_ifs at h <;> cases RustM.ok_injective h
+  all_goals refine ⟨by scalar_tac, mask_eq_zero_of_not_bne va ?_, ?_⟩
+  all_goals try (rw [bne_iff_ne]; tauto)
+  · rw [ite_eq_right (by scalar_tac)]
+    refine ⟨merge_preserves _ _ _ _ (by decide), ?_⟩
+    apply uscalar_eq_of_bv
+    exact bv_bit_set (ctrl &&& 0xeff9ffff#u32).bv (0x10000#u32).bv
+  · rw [ite_eq_left (by assumption)]
+    refine ⟨?_, ?_, rfl⟩
+    · apply uscalar_eq_of_bv
+      exact bv_mask_preserve3 orig.bv (wordAt va 32).bv (0x1f7fff00#u32).bv
+        (0x1fffff00#u32).bv (0xff#u32).bv (0x800000#u32).bv (by decide) (by decide) (by decide)
+    · apply uscalar_eq_of_bv
+      exact bv_bit_set (mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32).bv (0x800000#u32).bv
+
+theorem decode_qmd_pair_spec (bt et : U64) :
+    decode_qmd_pair bt et ⦃ r =>
+      match r with
+      | .None => bt = 0#u64 ∨ et = 0#u64
+      | .Some p => bt ≠ 0#u64 ∧ et ≠ 0#u64 ∧ p.1 = bt ∧ p.2.val = max bt.val et.val ⦄ := by
+  unfold decode_qmd_pair
+  step* <;> scalar_tac
+
+end HwStampProof

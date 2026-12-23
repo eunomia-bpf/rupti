@@ -5,7 +5,6 @@ edition = "2021"
 license.workspace = true
 repository.workspace = true
 description = "Linux CUDA profiling, graph timing and OpenRM sampling interfaces"
-homepage = "https://github.com/eunomia-bpf/rupti"
 readme = "README.md"
 keywords = ["cuda", "profiling", "gpu", "openrm"]
 categories = ["development-tools::profiling", "external-ffi-bindings"]

@@ -180,7 +180,8 @@ static bool splice_stamps(Graph *g) {
     return linear || add_stamp(g, &join, m->end, 64, ends, g->count);
 }
 
-static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log, size_t len) {
+static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log, size_t len, bool *ineligible) {
+    *ineligible = false;
     const char *mode = getenv("RUPTI_GRAPH_TIMING");
     if (!graph_budget || (mode && !strcmp(mode, "events")) || INVALID_POINTER(out))
         return false;
@@ -210,8 +211,11 @@ static bool try_stamps(Graph *g, void *source, void **out, void **err, char *log
     g->ts = s;
     s->device = alloc_device && free_device && copy_stamps && zero_device;
     size_t host_bytes = s->device ? 64 * sizeof(uint64_t) : sizeof *s->host;
-    bool ok = stamp_plan(&g->graph, (uintptr_t)g->clone, graph_budget) &&
-              !pin((void **)&s->host, host_bytes, 2);
+    bool planned = stamp_plan(&g->graph, (uintptr_t)g->clone, graph_budget) != 0;
+    if (!planned) {
+        *ineligible = true;
+    }
+    bool ok = planned && !pin((void **)&s->host, host_bytes, 2);
     if (ok) {
         memset(s->host, 0, host_bytes);
         if (s->device) {

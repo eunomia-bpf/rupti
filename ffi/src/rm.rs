@@ -98,8 +98,10 @@ pub unsafe extern "C" fn rupti_rm_sample(
         return rc;
     }
     if let Some((sample, span)) = rupti_core::rm_proto::bracket(before, after, gpu) {
-        out.write(sample);
-        width.write(span);
+        unsafe {
+            out.write(sample);
+            width.write(span);
+        }
         return 0;
     }
     -34
