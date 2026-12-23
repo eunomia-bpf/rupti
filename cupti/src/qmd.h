@@ -329,73 +329,114 @@ static inline size_t qmd_orig_hash(const uint8_t *qmd_cpu) {
     return (size_t)(h & (QMD_ORIG_CAP - 1));
 }
 
-static bool qmd_orig_record(HwCtxRing *r, const uint8_t *qmd_cpu, uint64_t qmd_va,
-                            uint32_t plo, uint32_t phi, uint32_t rlo, uint32_t rhi, uint32_t ctrl,
-                            uint16_t prog_off, uint16_t rel_off, uint16_t ctrl_off) {
-    while (atomic_exchange_explicit(&r->qmd_lock, true, memory_order_acquire)) {
-        sched_yield();
-    }
-    if (!r->qmd_orig) {
-        void *p = mmap(NULL, QMD_ORIG_CAP * sizeof(QmdOrig), PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED) {
-            atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
-            return false;
+static bool qmd_orig_begin_patch(HwCtxRing *r, const uint8_t *qmd_cpu, uint64_t qmd_va,
+                                 uint16_t ver, uint64_t tramp_va, uint32_t p_lo, uint32_t p_hi,
+                                 uint16_t prog_off, uint16_t rel_off, uint16_t ctrl_off,
+                                 uint32_t *plo_out, uint32_t *phi_out, uint32_t *rlo_out,
+                                 uint32_t *rhi_out, uint32_t *ctrl_out, bool *was_active_out) {
+    *was_active_out = false;
+    for (;;) {
+        while (atomic_exchange_explicit(&r->qmd_lock, true, memory_order_acquire)) {
+            sched_yield();
         }
-        r->qmd_orig = (QmdOrig *)p;
-    }
-    size_t start = qmd_orig_hash(qmd_cpu);
-    size_t free_idx = QMD_ORIG_CAP;
-    for (size_t step = 0; step < QMD_ORIG_CAP; ++step) {
-        size_t i = (start + step) & (QMD_ORIG_CAP - 1);
-        QmdOrig *e = &r->qmd_orig[i];
-        if (e->qmd_cpu == qmd_cpu) {
-            bool was_active = e->active;
-            *e = (QmdOrig){
-                .qmd_cpu = qmd_cpu, .qmd_va = qmd_va,
-                .orig_plo = plo, .orig_phi = phi,
-                .orig_rlo = rlo, .orig_rhi = rhi, .orig_ctrl = ctrl,
-                .prog_off = prog_off, .rel_off = rel_off, .ctrl_off = ctrl_off,
-                .active = true,
-            };
-            if (!was_active) {
-                atomic_fetch_add_explicit(&r->qmd_live, 1, memory_order_release);
-                atomic_fetch_add_explicit(&qmd_patched_live, 1, memory_order_release);
+        uint32_t plo = 0, phi = 0, rlo = 0, rhi = 0, ctrl = 0;
+        memcpy(&plo, qmd_cpu + prog_off, 4);
+        memcpy(&phi, qmd_cpu + prog_off + 4, 4);
+        memcpy(&rlo, qmd_cpu + rel_off, 4);
+        memcpy(&rhi, qmd_cpu + rel_off + 4, 4);
+        if (ctrl_off) memcpy(&ctrl, qmd_cpu + ctrl_off, 4);
+        bool prog_dirty = plo != p_lo || phi != p_hi;
+        uint64_t orig_pc = prog_dirty ? hw_qmd_decode_prog(ver, plo, phi) : 0;
+        bool record_orig = prog_dirty && orig_pc != tramp_va;
+        if (!r->qmd_orig) {
+            if (!record_orig) {
+                *plo_out = plo; *phi_out = phi; *rlo_out = rlo; *rhi_out = rhi; *ctrl_out = ctrl;
+                atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+                return true;
             }
+            void *p = mmap(NULL, QMD_ORIG_CAP * sizeof(QmdOrig), PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (p == MAP_FAILED) {
+                atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+                return false;
+            }
+            r->qmd_orig = (QmdOrig *)p;
+        }
+        size_t start = qmd_orig_hash(qmd_cpu);
+        size_t free_idx = QMD_ORIG_CAP;
+        bool retry = false;
+        for (size_t step = 0; step < QMD_ORIG_CAP; ++step) {
+            size_t i = (start + step) & (QMD_ORIG_CAP - 1);
+            QmdOrig *e = &r->qmd_orig[i];
+            if (e->qmd_cpu == qmd_cpu) {
+                if (e->busy) {
+                    retry = true;
+                    break;
+                }
+                bool was_active = e->active;
+                *was_active_out = was_active;
+                if (record_orig) {
+                    uint32_t next_seq = e->seq + 1;
+                    *e = (QmdOrig){
+                        .qmd_cpu = qmd_cpu, .qmd_va = qmd_va,
+                        .orig_plo = plo, .orig_phi = phi,
+                        .orig_rlo = rlo, .orig_rhi = rhi, .orig_ctrl = ctrl,
+                        .seq = next_seq,
+                        .prog_off = prog_off, .rel_off = rel_off, .ctrl_off = ctrl_off,
+                        .active = true, .busy = true,
+                    };
+                } else {
+                    e->seq += 1;
+                    e->active = true;
+                    e->busy = true;
+                }
+                if (!was_active) {
+                    atomic_fetch_add_explicit(&r->qmd_live, 1, memory_order_release);
+                    atomic_fetch_add_explicit(&qmd_patched_live, 1, memory_order_release);
+                }
+                *plo_out = plo; *phi_out = phi; *rlo_out = rlo; *rhi_out = rhi; *ctrl_out = ctrl;
+                atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+                return true;
+            }
+            if (!e->active && !e->busy && free_idx == QMD_ORIG_CAP) {
+                free_idx = i;
+            }
+            if (!e->qmd_cpu) {
+                break;
+            }
+        }
+        if (retry) {
+            atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+            sched_yield();
+            continue;
+        }
+        if (!record_orig) {
+            *plo_out = plo; *phi_out = phi; *rlo_out = rlo; *rhi_out = rhi; *ctrl_out = ctrl;
             atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
             return true;
         }
-        if (!e->active && free_idx == QMD_ORIG_CAP) {
-            free_idx = i;
+        if (free_idx == QMD_ORIG_CAP) {
+            atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+            return false;
         }
-        if (!e->qmd_cpu) {
-            break;
-        }
-    }
-    if (free_idx == QMD_ORIG_CAP) {
+        uint32_t prev_seq = r->qmd_orig[free_idx].seq;
+        r->qmd_orig[free_idx] = (QmdOrig){
+            .qmd_cpu = qmd_cpu, .qmd_va = qmd_va,
+            .orig_plo = plo, .orig_phi = phi,
+            .orig_rlo = rlo, .orig_rhi = rhi, .orig_ctrl = ctrl,
+            .seq = prev_seq + 1,
+            .prog_off = prog_off, .rel_off = rel_off, .ctrl_off = ctrl_off,
+            .active = true, .busy = true,
+        };
+        atomic_fetch_add_explicit(&r->qmd_live, 1, memory_order_release);
+        atomic_fetch_add_explicit(&qmd_patched_live, 1, memory_order_release);
+        *plo_out = plo; *phi_out = phi; *rlo_out = rlo; *rhi_out = rhi; *ctrl_out = ctrl;
         atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
-        return false;
+        return true;
     }
-    r->qmd_orig[free_idx] = (QmdOrig){
-        .qmd_cpu = qmd_cpu, .qmd_va = qmd_va,
-        .orig_plo = plo, .orig_phi = phi,
-        .orig_rlo = rlo, .orig_rhi = rhi, .orig_ctrl = ctrl,
-        .prog_off = prog_off, .rel_off = rel_off, .ctrl_off = ctrl_off,
-        .active = true,
-    };
-    atomic_fetch_add_explicit(&r->qmd_live, 1, memory_order_release);
-    atomic_fetch_add_explicit(&qmd_patched_live, 1, memory_order_release);
-    atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
-    return true;
 }
 
-static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *qmd_cpu,
-                                  uint64_t qmd_va, bool in_place_only, EtblTls *tls) {
-    if (!atomic_load_explicit(&r->qmd_live, memory_order_acquire)) {
-        return;
-    }
-    QmdOrig saved = {0};
-    bool found = false;
+static void qmd_orig_end_patch(HwCtxRing *r, const uint8_t *qmd_cpu, bool ok, bool was_active) {
     while (atomic_exchange_explicit(&r->qmd_lock, true, memory_order_acquire)) {
         sched_yield();
     }
@@ -405,9 +446,11 @@ static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *q
             size_t i = (start + step) & (QMD_ORIG_CAP - 1);
             QmdOrig *e = &r->qmd_orig[i];
             if (e->qmd_cpu == qmd_cpu) {
-                if (e->active) {
-                    saved = *e;
-                    found = true;
+                e->busy = false;
+                if (!ok && !was_active && e->active) {
+                    e->active = false;
+                    atomic_fetch_sub_explicit(&r->qmd_live, 1, memory_order_release);
+                    atomic_fetch_sub_explicit(&qmd_patched_live, 1, memory_order_release);
                 }
                 break;
             }
@@ -417,6 +460,47 @@ static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *q
         }
     }
     atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+}
+
+static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *qmd_cpu,
+                                  uint64_t qmd_va, bool in_place_only, EtblTls *tls) {
+    if (!atomic_load_explicit(&r->qmd_live, memory_order_acquire)) {
+        return;
+    }
+    QmdOrig saved = {0};
+    bool found = false;
+    for (;;) {
+        bool retry = false;
+        while (atomic_exchange_explicit(&r->qmd_lock, true, memory_order_acquire)) {
+            sched_yield();
+        }
+        if (r->qmd_orig) {
+            size_t start = qmd_orig_hash(qmd_cpu);
+            for (size_t step = 0; step < QMD_ORIG_CAP; ++step) {
+                size_t i = (start + step) & (QMD_ORIG_CAP - 1);
+                QmdOrig *e = &r->qmd_orig[i];
+                if (e->qmd_cpu == qmd_cpu) {
+                    if (e->busy) {
+                        retry = true;
+                    } else if (e->active) {
+                        e->busy = true;
+                        saved = *e;
+                        found = true;
+                    }
+                    break;
+                }
+                if (!e->qmd_cpu) {
+                    break;
+                }
+            }
+        }
+        atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
+        if (retry) {
+            sched_yield();
+            continue;
+        }
+        break;
+    }
     if (!found) {
         return;
     }
@@ -432,13 +516,12 @@ static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *q
             err = wr(ctx, pb, qmd_va + saved.ctrl_off, &saved.orig_ctrl, 4, 0);
         tls->in_alloc = false;
     }
-    if (err) {
-        return;
-    }
-    memcpy(qmd_cpu + saved.prog_off, orig_prog, 8);
-    memcpy(qmd_cpu + saved.rel_off, orig_rel, 8);
-    if (saved.ctrl_off) {
-        memcpy(qmd_cpu + saved.ctrl_off, &saved.orig_ctrl, 4);
+    if (!err) {
+        memcpy(qmd_cpu + saved.prog_off, orig_prog, 8);
+        memcpy(qmd_cpu + saved.rel_off, orig_rel, 8);
+        if (saved.ctrl_off) {
+            memcpy(qmd_cpu + saved.ctrl_off, &saved.orig_ctrl, 4);
+        }
     }
     while (atomic_exchange_explicit(&r->qmd_lock, true, memory_order_acquire)) {
         sched_yield();
@@ -449,7 +532,8 @@ static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *q
             size_t i = (start + step) & (QMD_ORIG_CAP - 1);
             QmdOrig *e = &r->qmd_orig[i];
             if (e->qmd_cpu == qmd_cpu) {
-                if (e->active) {
+                e->busy = false;
+                if (hw_qmd_disarm_can_clear(e->active, saved.seq, e->seq, err)) {
                     e->active = false;
                     atomic_fetch_sub_explicit(&r->qmd_live, 1, memory_order_release);
                     atomic_fetch_sub_explicit(&qmd_patched_live, 1, memory_order_release);
@@ -462,7 +546,9 @@ static void qmd_disarm_if_patched(HwCtxRing *r, void *ctx, void **pb, uint8_t *q
         }
     }
     atomic_store_explicit(&r->qmd_lock, false, memory_order_release);
-    atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+    if (!err) {
+        atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+    }
 }
 
 static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
@@ -569,23 +655,25 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         }
         nc->source_hi = phi;
     }
+    bool was_active = false;
+    if (!qmd_orig_begin_patch(r, qmd_cpu, qmd_va, ver, tramp_va, nc->p_lo, nc->p_hi,
+                              (uint16_t)prog_off, (uint16_t)rel_off, (uint16_t)ctrl_off,
+                              &plo, &phi, &rlo, &rhi, &ctrl, &was_active)) {
+        etbl_release_ring(ridx);
+        return;
+    }
     bool prog_dirty = plo != nc->p_lo || phi != nc->p_hi;
     uint64_t orig_pc = prog_dirty ? hw_qmd_decode_prog(ver, plo, phi) : 0;
-    if (prog_dirty && orig_pc != tramp_va) {
-        if (!qmd_orig_record(r, qmd_cpu, qmd_va, plo, phi, rlo, rhi, ctrl,
-                             (uint16_t)prog_off, (uint16_t)rel_off, (uint16_t)ctrl_off)) {
-            etbl_release_ring(ridx);
-            return;
-        }
-    }
     uint32_t slot;
     if (etbl_reserve_slot(r, (size_t)ridx, &slot)) {
+        qmd_orig_end_patch(r, qmd_cpu, false, was_active);
         etbl_release_ring(ridx);
         return;
     }
     QmdSlot patch;
     if (!hw_qmd_prepare_slot(ver, r->gpu_va, slot, rhi, ctrl, &patch)) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+        qmd_orig_end_patch(r, qmd_cpu, false, was_active);
         etbl_release_ring(ridx);
         return;
     }
@@ -604,12 +692,14 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     tls->in_alloc = false;
     if (e) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+        qmd_orig_end_patch(r, qmd_cpu, false, was_active);
         etbl_release_ring(ridx);
         return;
     }
     memcpy(qmd_cpu + rel_off, &patch.lo, 8);
     if (ctrl_dirty) memcpy(qmd_cpu + ctrl_off, &patch.ctrl, 4);
     if (prog_dirty) memcpy(qmd_cpu + prog_off, &nc->p_lo, 8);
+    qmd_orig_end_patch(r, qmd_cpu, true, was_active);
     uint32_t cid = tls->depth
                        ? tls->corr_id
                        : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);

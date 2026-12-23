@@ -59,7 +59,7 @@ structure activity.KernelResources where
   padding : Std.U32
 
 /-- [rupti_core::activity::Cursor]
-    Source: 'core/src/activity.rs', lines 271:0-275:1
+    Source: 'core/src/activity.rs', lines 303:0-307:1
     Visibility: public -/
 structure activity.Cursor where
   pos : Std.Usize
@@ -67,7 +67,7 @@ structure activity.Cursor where
   skip : Bool
 
 /-- [rupti_core::activity::Buffer]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 437:0-440:72
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 469:0-472:72
     Visibility: public -/
 structure activity.Buffer where
   capacity : Std.Usize

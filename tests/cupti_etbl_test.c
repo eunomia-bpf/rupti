@@ -9,7 +9,7 @@ typedef void (*Callback)(void *, U, U, const void *);
 #ifdef ETBL_DRIVER
 static Callback callback;
 static _Atomic unsigned char enabled[25][1024];
-static _Atomic U waits, queries, pins, ring_allocs, ring_frees, qmd_gpu_writes;
+static _Atomic U waits, queries, pins, ring_allocs, ring_frees, qmd_gpu_writes, all_disables, ts_releases;
 #define GPU_BASE UINT64_C(0x2150000000)
 static U sm(void) { return getenv("RUPTI_TEST_SM") ? atoi(getenv("RUPTI_TEST_SM")) : 120; }
 static _Alignas(32) unsigned char ring[65536 * 32];
@@ -63,6 +63,9 @@ U ring_alloc_count(void) { return atomic_load(&ring_allocs); }
 U ring_free_count(void) { return atomic_load(&ring_frees); }
 U qmd_write_count(void) { return atomic_load(&qmd_gpu_writes); }
 U cb_is_enabled(U dom, U id) { return atomic_load(&enabled[dom][id]); }
+U all_disable_count(void) { return atomic_load(&all_disables); }
+U ts_release_count(void) { return atomic_load(&ts_releases); }
+U wait_idle_count(void) { return atomic_load(&waits); }
 static int subscribe(U *h, Callback cb, void *data) {
   assert(!data);
   callback = cb;
@@ -81,6 +84,7 @@ static int domain(U on, U h, U dom) {
 }
 static int all(U on, U h) {
   assert(h == 1);
+  if (!on) atomic_fetch_add(&all_disables, 1);
   for (U d = 0; d < 25; ++d)
     for (U i = 0; i < 1024; ++i) atomic_store(&enabled[d][i], (unsigned char)on);
   return 0;
@@ -95,6 +99,7 @@ static int timer(int dev, Q *out) {
 static int wait_idle(Handle *pb, Handle ctx) { assert(pb && ctx); ++waits; return 0; }
 static int release(Handle ctx, U engine, Handle *pb, Q addr) {
   assert(ctx && pb && (engine == 0 || engine == 2 || engine == 6));
+  atomic_fetch_add(&ts_releases, 1);
   Q *words = (Q *)(ring + (addr - GPU_BASE));
   timer(0, &words[1]);
   words[0] = 1;
@@ -131,6 +136,65 @@ static int write_stamp(Handle ctx, Handle *pb, Q addr, const void *data, U size,
   atomic_fetch_add(&qmd_gpu_writes, 1);
   return 0;
 }
+static void drv_fire(U dom, U id, const void *data) {
+  if (callback && atomic_load(&enabled[dom][id])) callback(NULL, dom, id, data);
+}
+static void drv_api(U dom, U id, U site, const void *params) {
+  int rc = 0;
+  Q data[15] = {[0] = sizeof data, [5] = (Q)&rc, [7] = (Q)params,
+                [8] = 8, [10] = id | ((Q)site << 32)};
+  drv_fire(dom, id, data);
+}
+static void drv_call(U dom, U id, const void *params) {
+  drv_api(dom, id, 0, params);
+  drv_api(dom, id, 1, params);
+}
+int cudaMemcpyAsync(void *dst, const void *src, size_t bytes, uint32_t kind, void *stream) {
+  Handle pb = stream ? (Handle)stream : (Handle)9;
+  Q args[5] = {(Q)(uintptr_t)dst, (Q)(uintptr_t)src, (Q)bytes, (Q)kind, (Q)(uintptr_t)stream};
+  Q w[7] = {[1] = 8, [2] = (Q)(uintptr_t)stream, [3] = (Q)bytes, [4] = (Q)kind, [5] = (Q)&pb};
+  drv_api(7, 41, 0, args);
+  drv_fire(8, 1, w);
+  drv_fire(8, 2, w);
+  w[4] = (Q)&pb;
+  drv_fire(8, 3, w);
+  drv_api(7, 41, 1, args);
+  return 0;
+}
+int cudaMemsetAsync(void *dst, int val, size_t bytes, void *stream) {
+  Handle pb = stream ? (Handle)stream : (Handle)9;
+  Q args[4] = {(Q)(uintptr_t)dst, (Q)(uint32_t)val, (Q)bytes, (Q)(uintptr_t)stream};
+  Q w[10] = {[1] = 8, [2] = (Q)(uintptr_t)stream,
+             [5] = 1ULL | ((Q)(uint8_t)val << 32), [6] = (Q)bytes, [7] = 1, [9] = (Q)&pb};
+  drv_api(7, 51, 0, args);
+  drv_fire(9, 3, w);
+  w[5] = (Q)&pb;
+  drv_fire(9, 1, w);
+  drv_fire(9, 2, w);
+  drv_api(7, 51, 1, args);
+  return 0;
+}
+int cuMemCreate(uint64_t *out, size_t bytes, const void *props, uint64_t flags) {
+  if (out) *out = 0x71000ULL;
+  Q args[4] = {(Q)(uintptr_t)out, (Q)bytes, (Q)(uintptr_t)props, (Q)flags};
+  drv_call(6, 549, args);
+  return 0;
+}
+int cuMemRelease(uint64_t handle) {
+  Q args[1] = {handle};
+  drv_call(6, 550, args);
+  return 0;
+}
+int cuMemMap(uint64_t addr, size_t bytes, size_t offset, uint64_t handle, uint64_t flags) {
+  Q args[5] = {addr, (Q)bytes, (Q)offset, handle, flags};
+  drv_call(6, 551, args);
+  return 0;
+}
+int cuMemUnmap(uint64_t addr, size_t bytes) {
+  Q args[2] = {addr, (Q)bytes};
+  drv_call(6, 552, args);
+  return 0;
+}
 int cuGetExportTable(const void **out, const uint8_t *uuid) {
   static void *tc[] = {(Handle)80, [3] = subscribe, [6] = enable, domain, all, feature};
   static void *pb[] = {(Handle)240, [5] = wait_idle, [29] = release};
@@ -161,7 +225,17 @@ U ring_alloc_count(void);
 U ring_free_count(void);
 U qmd_write_count(void);
 U cb_is_enabled(U, U);
-static _Atomic U counts[40], sync_types[5], runtime[1024];
+U all_disable_count(void);
+U ts_release_count(void);
+U wait_idle_count(void);
+int cudaMemcpyAsync(void *, const void *, size_t, uint32_t, void *);
+int cudaMemsetAsync(void *, int, size_t, void *);
+int cuMemCreate(uint64_t *, size_t, const void *, uint64_t);
+int cuMemRelease(uint64_t);
+int cuMemMap(uint64_t, size_t, size_t, uint64_t, uint64_t);
+int cuMemUnmap(uint64_t, size_t);
+static _Atomic U counts[64], sync_types[5], runtime[1024], driver_cb[1024];
+static _Atomic U marker_flags[8], mem2_ops[4], stream_ev_count, last_stream_flag, last_stream_prio;
 static _Atomic Q last_memset_bytes;
 static _Atomic U last_memset_val;
 static _Atomic U last_k_gx, last_k_gy, last_k_gz, last_k_bx, last_k_by, last_k_bz, last_k_smem;
@@ -182,7 +256,7 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
     U kind = word(p, 0), stream, event;
     assert(!cuptiGetStreamId(NULL, STREAM, &stream));
     assert(!cuptiGetGraphId((Handle)77, &event));
-    assert(kind < 40);
+    assert(kind < 64);
     if (kind == 10) {
       const char *name;
       memcpy(&name, (char *)p + 104, sizeof name);
@@ -204,19 +278,37 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
       }
     } else if (kind == 38) {
       U type = word(p, 4);
+      U stream19 = 0;
+      assert(!cuptiGetStreamId(NULL, (Handle)19, &stream19));
       assert(type && type <= 4);
-      assert(word(p, 32) == (type == 1 || type == 4 ? UINT32_MAX : stream));
+      U s = word(p, 32);
+      assert(type == 1 || type == 4 ? s == UINT32_MAX : (s == stream || s == stream19));
       assert(word(p, 36) == (type <= 2 ? event : UINT32_MAX));
       ++sync_types[type];
+    } else if (kind == 4) {
+      assert(word(p, 4) < 1024);
+      ++driver_cb[word(p, 4)];
     } else if (kind == 5) {
       assert(word(p, 4) < 1024);
       ++runtime[word(p, 4)];
+    } else if (kind == 12) {
+      U fl = word(p, 4);
+      assert(fl < 8);
+      atomic_fetch_add(&marker_flags[fl], 1);
     } else if (kind == 36) {
       assert(word(p, 16) == event && word(p, 12) == stream);
+    } else if (kind == 37) {
+      atomic_fetch_add(&stream_ev_count, 1);
+      if (word(p, 16) != 0) {
+        atomic_store(&last_stream_flag, word(p, 16));
+        atomic_store(&last_stream_prio, word(p, 12));
+      }
+    } else if (kind == 49) {
+      U op = word(p, 4);
+      if (op < 4) atomic_fetch_add(&mem2_ops[op], 1);
     } else if (kind == 1) {
       assert(word(p, 8) == 4096);
-    } else {
-      assert(kind == 2);
+    } else if (kind == 2) {
       Q b = 0;
       memcpy(&b, (const char *)p + 8, 8);
       atomic_store(&last_memset_bytes, b);
@@ -484,17 +576,232 @@ int main(void) {
     assert(cuptiGetCallbackName(2, 0, &nm) != 0);
   }
 
-  // Issue #33.4: Context retire reclaims pinned host ring memory (zero leak).
+  // Issue #41.1: Live etbl_sync_domains transitions must NEVER call en_all(0).
+  assert(all_disable_count() == 0);
+
+  // Issue #41.3: CUDA 13 __cudaLaunchKernel (domain 7, cbid 505/506) captures dims & dynamic smem.
   {
+    Handle pb = STREAM;
+    Q rt505[8] = {
+      (Q)FUNC,
+      9ULL | (3ULL << 32),      // grid=(9, 3, 2)
+      2ULL | (128ULL << 32),    // gz=2, bx=128
+      4ULL | (2ULL << 32),      // by=4, bz=2
+      0,                        // args
+      4096ULL,                  // dynamicSharedMemory=4096
+      9ULL,                     // stream
+      0
+    };
+    Q k13_505[9] = {
+      [1] = 8, [2] = 9, [3] = 0xdeadbeefULL, [4] = (Q)FUNC,
+      [5] = 9ULL | (3ULL << 32), [6] = 128ULL | (4ULL << 32), [7] = 2ULL | (2ULL << 32),
+      [8] = 999999ULL
+    };
+    assert(cb_is_enabled(7, 505) && cb_is_enabled(7, 506));
+    api(7, 505, 0, rt505);
+    fire(3, 1, k13_505);
+    k13_505[6] = (Q)&pb;
+    fire(3, 4, k13_505);
+    fire(3, 5, k13_505);
+    api(7, 505, 1, rt505);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&last_k_gx) == 9 && atomic_load(&last_k_gy) == 3 && atomic_load(&last_k_gz) == 2);
+    assert(atomic_load(&last_k_bx) == 128 && atomic_load(&last_k_by) == 4 && atomic_load(&last_k_bz) == 2);
+    assert(atomic_load(&last_k_smem) == 4096);
+  }
+
+  // Issue #42: Enabling MEMORY2(49) + STREAM(37) + MEMCPY(1) + MEMSET(2) + DRIVER(4) + RUNTIME(5)
+  // simultaneously via ETBL emits async memcpy/memset GPU activities, cuMemCreate/Map/Unmap/Release,
+  // and stream create/destroy with exact flags & priority.
+  {
+    assert(!cuptiActivityEnable(4));
+    assert(!cuptiActivityEnable(37));
+    assert(!cuptiActivityEnable(49));
+    assert(all_disable_count() == 0);
+    Handle pb = STREAM;
+    U mc_before = atomic_load(&counts[1]);
+    U ms_before = atomic_load(&counts[2]);
+    U m2_alloc_before = atomic_load(&mem2_ops[1]);
+    U m2_free_before = atomic_load(&mem2_ops[2]);
+    U st_before = atomic_load(&stream_ev_count);
+    Q mc_args[5] = {0x1000, 0x2000, 4096, 1, 9};
+    Q mc_w[7] = {[1] = 8, [2] = 9, [3] = 4096, [4] = 1, [5] = (Q)&pb};
+    api(7, 41, 0, mc_args);
+    fire(8, 1, mc_w);
+    fire(8, 2, mc_w);
+    mc_w[4] = (Q)&pb;
+    fire(8, 3, mc_w);
+    api(7, 41, 1, mc_args);
+    Q ms_args[4] = {0x3000, 0x5a, 256, 9};
+    Q ms_w[10] = {[1] = 8, [2] = 9, [5] = 1ULL | (0x5aULL << 32), [6] = 256, [7] = 1, [9] = (Q)&pb};
+    api(7, 51, 0, ms_args);
+    fire(9, 3, ms_w);
+    ms_w[5] = (Q)&pb;
+    fire(9, 1, ms_w);
+    fire(9, 2, ms_w);
+    api(7, 51, 1, ms_args);
+    Q mem_handle = 0x70000;
+    Q create_a[4] = {(Q)&mem_handle, 65536, 0, 0};
+    call(6, 549, create_a);
+    Q map_a[5] = {0x80000000ULL, 65536, 0, mem_handle, 0};
+    call(6, 551, map_a);
+    Q unmap_a[2] = {0x80000000ULL, 65536};
+    call(6, 552, unmap_a);
+    Q rel_a[1] = {mem_handle};
+    call(6, 550, rel_a);
+    Handle new_s = (Handle)0x5555;
+    Q sc_a[2] = {(Q)&new_s, 1ULL | ((Q)(uint32_t)(-2) << 32)};
+    call(7, 202, sc_a);
+    Q sd_a[1] = {(Q)new_s};
+    call(7, 201, sd_a);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&counts[1]) == mc_before + 1);
+    assert(atomic_load(&counts[2]) == ms_before + 1);
+    assert(atomic_load(&runtime[41]) >= 1 && atomic_load(&runtime[51]) >= 1);
+    assert(atomic_load(&driver_cb[549]) >= 1 && atomic_load(&driver_cb[551]) >= 1);
+    assert(atomic_load(&mem2_ops[1]) >= m2_alloc_before + 2);
+    assert(atomic_load(&mem2_ops[2]) >= m2_free_before + 2);
+    assert(atomic_load(&stream_ev_count) >= st_before + 2);
+    assert(atomic_load(&last_stream_flag) == 2 && atomic_load(&last_stream_prio) == (uint32_t)(-2));
+    // Invoke real LD_PRELOAD-interposed symbols directly to verify zero re-entrancy suppression.
+    {
+      U mc2 = atomic_load(&counts[1]), ms2 = atomic_load(&counts[2]);
+      U rt41 = atomic_load(&runtime[41]), rt51 = atomic_load(&runtime[51]);
+      U dr549 = atomic_load(&driver_cb[549]), dr551 = atomic_load(&driver_cb[551]);
+      U m2a = atomic_load(&mem2_ops[1]), m2f = atomic_load(&mem2_ops[2]);
+      uint64_t h2 = 0;
+      assert(!cudaMemcpyAsync((void *)0x1000, (const void *)0x2000, 4096, 1, STREAM));
+      assert(!cudaMemsetAsync((void *)0x3000, 0x5a, 256, STREAM));
+      assert(!cuMemCreate(&h2, 65536, NULL, 0) && h2 == 0x71000ULL);
+      assert(!cuMemMap(0x81000000ULL, 65536, 0, h2, 0));
+      assert(!cuMemUnmap(0x81000000ULL, 65536));
+      assert(!cuMemRelease(h2));
+      assert(!cuptiActivityFlushAll(1));
+      assert(atomic_load(&counts[1]) == mc2 + 1);
+      assert(atomic_load(&counts[2]) == ms2 + 1);
+      assert(atomic_load(&runtime[41]) == rt41 + 1 && atomic_load(&runtime[51]) == rt51 + 1);
+      assert(atomic_load(&driver_cb[549]) == dr549 + 1 && atomic_load(&driver_cb[551]) == dr551 + 1);
+      assert(atomic_load(&mem2_ops[1]) >= m2a + 2 && atomic_load(&mem2_ops[2]) >= m2f + 2);
+    }
+    assert(!cuptiActivityDisable(49));
+    assert(!cuptiActivityDisable(37));
+    assert(!cuptiActivityDisable(4));
+  }
+
+  // Issue #41.2 & #44.2: Forked multi-stream capture (stream 19) suppresses pushbuffer writes,
+  // and failed cuStreamEndCapture (rc=1) keeps stream 18 in cap_streams until real end (rc=0).
+  {
+    Handle pb = STREAM;
+    Q beg18[2] = {18, 0};
+    call(6, 539, beg18);
+    Q wait19[3] = {19, 77, 0};
+    call(6, 295, wait19);
+    U rel_before = ts_release_count();
+    U wfi_before = wait_idle_count();
+    Q mc19[5] = {0x1000, 0x2000, 4096, 1, 19};
+    Q mcw19[7] = {[1] = 8, [2] = 19, [3] = 4096, [4] = 1, [5] = (Q)&pb};
+    api(7, 41, 0, mc19);
+    fire(8, 1, mcw19);
+    fire(8, 2, mcw19);
+    mcw19[4] = (Q)&pb;
+    fire(8, 3, mcw19);
+    api(7, 41, 1, mc19);
+    Q k19[9] = {[1] = 8, [2] = 19, [4] = (Q)FUNC, [6] = (Q)&pb};
+    fire(3, 4, k19);
+    fire(3, 5, k19);
+    assert(ts_release_count() == rel_before && wait_idle_count() == wfi_before);
+
+    Q g_out = 0;
+    Q end18[2] = {18, (Q)&g_out};
+    int fail_rc = 1;
+    Q fail_data[15] = {[0] = sizeof fail_data, [5] = (Q)&fail_rc, [7] = (Q)end18,
+                       [8] = 8, [10] = 497 | (1ULL << 32)};
+    api(6, 497, 0, end18);
+    fire(6, 497, fail_data);
+    Q k18[9] = {[1] = 8, [2] = 18, [4] = (Q)FUNC, [6] = (Q)&pb};
+    fire(3, 4, k18);
+    fire(3, 5, k18);
+    assert(ts_release_count() == rel_before && wait_idle_count() == wfi_before);
+    call(6, 497, end18);
+    assert(all_disable_count() == 0);
+  }
+
+  // Issue #43 & #41.4: NVTX NULL-text Push/Start emits START(2)+END(4), disable(12) clears
+  // open phase state (0 orphan ENDs), and 100,000 Start/End pairs stay O(1) with zero tombstones.
+  {
+    assert(!cuptiActivityEnable(12));
+    U st0 = atomic_load(&marker_flags[2]), en0 = atomic_load(&marker_flags[4]);
+    nvtxRangePushA(NULL);
+    nvtxRangePop();
+    uint64_t rid = nvtxRangeStartA(NULL);
+    nvtxRangeEnd(rid);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&marker_flags[2]) == st0 + 2);
+    assert(atomic_load(&marker_flags[4]) == en0 + 2);
+
+    nvtxRangePushA("phase1_push");
+    uint64_t leaked = nvtxRangeStartA("phase1_start");
+    assert(!cuptiActivityDisable(12));
+    assert(!cuptiActivityFlushAll(1));
+    U en_before_re = atomic_load(&marker_flags[4]);
+    assert(!cuptiActivityEnable(12));
+    nvtxRangePop();
+    nvtxRangeEnd(leaked);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&marker_flags[4]) == en_before_re);
+
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (uint64_t i = 0; i < 100000; ++i) {
+      uint64_t id = nvtxRangeStartA("stress");
+      nvtxRangeEnd(id);
+      if ((i & 4095) == 4095) assert(!cuptiActivityFlushAll(1));
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+    assert(ms < 5000.0);
+    assert(!cuptiActivityFlushAll(1));
+    U en_before_orphan = atomic_load(&marker_flags[4]);
+    nvtxRangeEnd(0xdeadbeefULL);
+    assert(!cuptiActivityFlushAll(1));
+    assert(atomic_load(&marker_flags[4]) == en_before_orphan);
+    assert(!cuptiActivityDisable(12));
+  }
+
+  // Issue #33.4: Clean context retire reclaims pinned host ring memory (zero leak, zero drops).
+  {
+    assert(all_disable_count() == 0);
     Q destroy_args[] = {8};
     U allocs_before = ring_alloc_count();
     U frees_before = ring_free_count();
     assert(allocs_before >= 1);
-    call(6, 11, destroy_args); // cuCtxDestroy_v2(ctx=8)
+    call(6, 11, destroy_args);
     assert(ring_free_count() == frees_before + 1);
   }
 
   assert(!cuptiFinalize());
+
+  // Issue #41.1: Missed cbid 5 on launch error aborts held ring at outer API exit so
+  // etbl_retire_ctx (cuCtxDestroy_v2) completes immediately without deadlock.
+  {
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(10));
+    U dis_before = all_disable_count();
+    Handle pb = STREAM;
+    Q lp[8] = {(Q)FUNC, 1ULL | (1ULL << 32), 1ULL | (32ULL << 32), 1ULL | (1ULL << 32), 0, 9ULL, 0, 0};
+    Q kw[9] = {[1] = 8, [2] = 9, [4] = (Q)FUNC, [6] = (Q)&pb};
+    api(6, 307, 0, lp);
+    fire(3, 1, kw);
+    fire(3, 4, kw);
+    // Deliberately skip cbid 5 (simulating driver launch failure) and exit outer API.
+    api(6, 307, 1, lp);
+    assert(all_disable_count() == dis_before);
+    Q destroy_args[] = {8};
+    U frees_before = ring_free_count();
+    call(6, 11, destroy_args);
+    assert(ring_free_count() == frees_before + 1);
+    assert(!cuptiFinalize());
+  }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");
 }
 #endif

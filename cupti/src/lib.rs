@@ -205,6 +205,27 @@ unsafe extern "C" fn depth_after(depth: u32, rc: i32, begin: bool) -> u32 {
     activity::capture(depth, rc, begin)
 }
 #[no_mangle]
+extern "C" fn capture_should_remove_stream(rc: i32) -> bool {
+    activity::capture_should_remove_stream(rc)
+}
+#[no_mangle]
+extern "C" fn marker_detail(id: u32) -> u32 {
+    activity::nvtx_marker_detail(id)
+}
+#[no_mangle]
+extern "C" fn start_should_shift(pos: u32, cur: u32, home: u32, cap: u32) -> bool {
+    activity::nvtx_should_shift(pos, cur, home, cap)
+}
+#[no_mangle]
+extern "C" fn hw_qmd_disarm_can_clear(
+    active: bool,
+    seq_before: u32,
+    seq_now: u32,
+    err: i32,
+) -> bool {
+    rupti_core::hw_stamp::qmd_disarm_can_clear(active, seq_before, seq_now, err)
+}
+#[no_mangle]
 unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
     let Some(s) = stack else {
         unsafe { append_record(api.as_ptr(), 40, 1) };
