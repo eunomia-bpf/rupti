@@ -672,7 +672,7 @@ static const void *test_get_export(uint32_t id) {
   return NULL;
 }
 
-static U nvtx3_markers, nvtx3_reg_seen, nvtx3_ascii_seen;
+static U nvtx3_markers, nvtx3_reg_seen, nvtx3_ascii_seen, nvtx3_starts, nvtx3_ends;
 static void nvtx3_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
   (void)ctx; (void)stream; (void)capacity;
   void *cursor = NULL;
@@ -680,6 +680,9 @@ static void nvtx3_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t
   while (!(rc = cuptiActivityGetNextRecord(p, n, &cursor))) {
     if (word(cursor, 0) == 12) {
       nvtx3_markers++;
+      U flags = word(cursor, 4);
+      if (flags == 2) nvtx3_starts++;
+      else if (flags == 4) nvtx3_ends++;
       const char *name = *(const char **)((uint8_t *)cursor + 40);
       if (name && !strcmp(name, "ncclAllReduce")) nvtx3_reg_seen++;
       if (name && !strcmp(name, "ncclSend")) nvtx3_ascii_seen++;
@@ -729,7 +732,7 @@ static void nvtx3_injection(void) {
   void *s_allreduce = reg_str(nccl, "ncclAllReduce");
   assert(s_allreduce);
 
-  nvtx3_markers = nvtx3_reg_seen = nvtx3_ascii_seen = 0;
+  nvtx3_markers = nvtx3_reg_seen = nvtx3_ascii_seen = nvtx3_starts = nvtx3_ends = 0;
   OK(cuptiActivityRegisterCallbacks(request, nvtx3_done));
   OK(cuptiActivityEnable(12));
 
@@ -751,6 +754,31 @@ static void nvtx3_injection(void) {
 
   OK(cuptiActivityFlushAll(1));
   assert(nvtx3_markers == 10 && nvtx3_reg_seen == 2 && nvtx3_ascii_seen == 4);
+  assert(nvtx3_starts == 4 && nvtx3_ends == 4);
+
+  // Issue #43: message_type 0 (text == NULL) PushEx/StartEx must emit START, not END.
+  nvtx3_markers = nvtx3_starts = nvtx3_ends = 0;
+  TestNvtxAttr null_attr = {.version = 3, .size = sizeof(TestNvtxAttr), .message_type = 0};
+  push_ex(&null_attr);
+  pop_core();
+  Q null_id = dom_start(nccl, &null_attr);
+  assert(null_id);
+  dom_end(nccl, null_id);
+  OK(cuptiActivityFlushAll(1));
+  assert(nvtx3_markers == 4 && nvtx3_starts == 2 && nvtx3_ends == 2);
+
+  // Issue #43: Disable/Enable(MARKER) must drop open Push/Start state so the
+  // later Pop/End emits zero orphan END records in the new phase.
+  nvtx3_markers = nvtx3_starts = nvtx3_ends = 0;
+  Q open_id = dom_start(nccl, &asc_attr);
+  assert(open_id);
+  push_ex(&asc_attr);
+  OK(cuptiActivityDisable(12));
+  OK(cuptiActivityEnable(12));
+  pop_core();
+  dom_end(nccl, open_id);
+  OK(cuptiActivityFlushAll(1));
+  assert(nvtx3_markers == 2 && nvtx3_starts == 2 && nvtx3_ends == 0);
 
   // Fork child must bypass NVTX3 emission cleanly without touching parent state.
   pid_t child = fork();
