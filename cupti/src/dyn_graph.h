@@ -1,5 +1,5 @@
 #include <sys/mman.h>
-// Dynamic 64-bank HBM shadow-marker PTX backend for general CUDA Graphs (1..=2048 nodes,
+// Dynamic 64-bank HBM shadow-marker PTX backend for general CUDA Graphs (1..=4096 nodes,
 // covering kernel, memcpy, and memset nodes). Coalesced fan-out and fan-in markers stay
 // strictly off the critical path; bank/slot bounds are verified in core/src/hw_stamp.rs.
 static const char dyn_stamp_ptx[] =
@@ -38,9 +38,8 @@ static const char dyn_stamp_ptx[] =
     "add.u64 q,q,1; membar.sys; st.global.u64 [d],q; ret; }\n";
 
 enum {
-    DYN_MAX_NODES = 2048,
-    DYN_MAX_EDGES = 8192,
-    DYN_MAX_INJECTED = 4098,
+    DYN_MAX_NODES = GRAPH_MAX_NODES,
+    DYN_MAX_INJECTED = 2 * DYN_MAX_NODES + 2,
     DYN_BANKS = 64,
     DYN_MAX_FANIN = 4,
 };
@@ -82,6 +81,7 @@ _Static_assert(sizeof(DynMemcpy3D) == 200 && offsetof(DynMemcpy3D, width_in_byte
 
 typedef struct {
     Work work;
+    uint64_t source;
     uint16_t start_slots[DYN_MAX_FANIN];
     uint16_t end_slot;
     uint8_t n_start;
@@ -105,8 +105,10 @@ struct DynStamps {
     uint32_t row_slots;
     uint32_t kcount;
     DynKernel *kernels;
+    uint64_t *raw;
     StampRing ring;
     Work work[DYN_BANKS];
+    Work *history[DYN_BANKS];
     uint64_t launch_mask[DYN_BANKS];
     int hw_ring_idx;
 };
@@ -116,9 +118,15 @@ static DynStamps dyn_stamps[256];
 
 // Static scratch arrays serialized by graph_busy (keeps stack frames < 1536 bytes).
 static uint64_t dyn_nodes[DYN_MAX_NODES];
-static uint64_t dyn_from[DYN_MAX_EDGES];
-static uint64_t dyn_to[DYN_MAX_EDGES];
-static uint8_t dyn_node_kind[DYN_MAX_NODES]; // 0=other, 1=kernel, 2=memcpy, 3=memset
+static uint64_t dyn_children[DYN_MAX_NODES][DYN_MAX_NODES / 64];
+static uint32_t dyn_pending[DYN_MAX_NODES];
+static uint16_t dyn_order[DYN_MAX_NODES], dyn_rank[DYN_MAX_NODES];
+static uint16_t dyn_index[2 * DYN_MAX_NODES];
+__asm__(".hidden graph_ready");
+__asm__(".hidden graph_forward");
+extern size_t graph_ready(const uint32_t *, size_t, size_t, size_t);
+extern bool graph_forward(size_t, size_t, size_t);
+static uint8_t dyn_node_kind[DYN_MAX_NODES]; // 0=other, 1=kernel, 2=memcpy, 3=memset, 4=child
 static uint16_t dyn_in_deg[DYN_MAX_NODES];
 static uint16_t dyn_par_idx[DYN_MAX_NODES][DYN_MAX_FANIN];
 static uint8_t dyn_par_cnt[DYN_MAX_NODES];
@@ -129,15 +137,65 @@ static uint16_t dyn_end_s[DYN_MAX_NODES];
 static uint64_t dyn_end_node[DYN_MAX_NODES];
 static uint64_t dyn_injected[DYN_MAX_INJECTED];
 static uint32_t dyn_n_injected;
-static uint64_t dyn_copy_buf[4097];
 
-static int dyn_find_node(uint64_t handle, size_t n) {
-    for (size_t i = 0; i < n; ++i) {
-        if (dyn_nodes[i] == handle) {
-            return (int)i;
+
+static uint16_t *dyn_bucket(uint64_t handle) {
+    size_t i = (handle ^ (handle >> 8) ^ (handle >> 17)) % (2 * DYN_MAX_NODES);
+    while (dyn_index[i] && dyn_nodes[dyn_index[i] - 1] != handle)
+        i = (i + 1) % (2 * DYN_MAX_NODES);
+    return &dyn_index[i];
+}
+
+// Keep one bit per distinct edge. Validate both enumeration snapshots before
+// inserting anything into the source. Duplicate edges consume one indegree.
+static bool dyn_edges(void *graph, size_t n) {
+    size_t e = 0;
+    if (edges((uintptr_t)graph, NULL, NULL, &e) || e > n * n)
+        return false;
+    if (!e)
+        return true;
+    uint64_t *from = graph_map(2 * e * sizeof(*from));
+    if (!from)
+        return false;
+    uint64_t *to = from + e;
+    size_t actual = e;
+    bool ok = !edges((uintptr_t)graph, from, to, &actual) && actual == e;
+    for (size_t j = 0; ok && j < e; ++j) {
+        int u = *dyn_bucket(from[j]) - 1, v = *dyn_bucket(to[j]) - 1;
+        if (u < 0 || v < 0 || u == v) {
+            ok = false;
+            break;
         }
+        uint64_t bit = UINT64_C(1) << (v % 64);
+        uint64_t *word = &dyn_children[u][v / 64];
+        if (*word & bit)
+            continue;
+        *word |= bit;
+        ++dyn_in_deg[v];
+        if (!dyn_node_kind[u] || dyn_par_cnt[v] == DYN_MAX_FANIN)
+            dyn_all_work_par[v] = 0;
+        else
+            dyn_par_idx[v][dyn_par_cnt[v]++] = (uint16_t)u;
     }
-    return -1;
+    munmap(from, 2 * e * sizeof *from);
+    return ok;
+}
+
+static bool dyn_sort(size_t n, size_t budget) {
+    for (size_t i = 0; i < n; ++i)
+        dyn_pending[i] = dyn_in_deg[i];
+    for (size_t rank = 0; rank < n; ++rank) {
+        size_t i = graph_ready(dyn_pending, n, rank, budget);
+        if (i >= n)
+            return false;
+        dyn_order[rank] = (uint16_t)i;
+        dyn_rank[i] = (uint16_t)rank;
+        dyn_pending[i] = UINT32_MAX;
+        for (size_t w = 0; w < (n + 63) / 64; ++w)
+            for (uint64_t bits = dyn_children[i][w]; bits; bits &= bits - 1)
+                --dyn_pending[64 * w + __builtin_ctzll(bits)];
+    }
+    return true;
 }
 
 static bool dyn_enter_ctx(DynModule *m, bool *pushed) {
@@ -290,19 +348,22 @@ static uint32_t dyn_memcpy_dir(unsigned int src_type, unsigned int dst_type) {
 }
 
 static bool dyn_collect_topology(void *target_graph, size_t budget, bool has_mc, bool has_ms,
-                                 size_t *out_n, size_t *out_e, uint32_t *out_wcount) {
+                                 size_t *out_n, uint32_t *out_wcount) {
     size_t n = 0;
     if (nodes((uintptr_t)target_graph, NULL, &n) != 0 || n == 0 || n > budget ||
-        n > DYN_MAX_NODES || nodes((uintptr_t)target_graph, dyn_nodes, &n) != 0) {
+        n > DYN_MAX_NODES)
         return false;
-    }
-    size_t e = 0;
-    if (edges((uintptr_t)target_graph, NULL, NULL, &e) != 0 || e > DYN_MAX_EDGES ||
-        (e > 0 && edges((uintptr_t)target_graph, dyn_from, dyn_to, &e) != 0)) {
+    size_t actual = n;
+    if (nodes((uintptr_t)target_graph, dyn_nodes, &actual) || actual != n)
         return false;
-    }
+    memset(dyn_index, 0, sizeof dyn_index);
     uint32_t wcount = 0;
     for (size_t i = 0; i < n; ++i) {
+        uint16_t *bucket = dyn_bucket(dyn_nodes[i]);
+        if (!dyn_nodes[i] || *bucket)
+            return false;
+        *bucket = i + 1;
+        memset(dyn_children[i], 0, ((n + 63) / 64) * sizeof(uint64_t));
         int ty = -1;
         if (node_type(dyn_nodes[i], &ty) != 0) {
             return false;
@@ -315,6 +376,8 @@ static bool dyn_collect_topology(void *target_graph, size_t budget, bool has_mc,
         } else if (ty == 2 && has_ms) {
             kind = 3;
         }
+        if (ty == 4)
+            kind = 4;
         dyn_node_kind[i] = kind;
         dyn_in_deg[i] = 0;
         dyn_par_cnt[i] = 0;
@@ -322,42 +385,14 @@ static bool dyn_collect_topology(void *target_graph, size_t budget, bool has_mc,
         dyn_end_node[i] = 0;
         wcount += (uint32_t)(kind != 0);
     }
-    if (wcount == 0) {
+    if (!dyn_edges(target_graph, n) || !dyn_sort(n, budget))
         return false;
-    }
-    for (size_t j = 0; j < e; ++j) {
-        int u = dyn_find_node(dyn_from[j], n);
-        int v = dyn_find_node(dyn_to[j], n);
-        if (u < 0 || v < 0) {
-            continue;
-        }
-        bool dup = false;
-        for (uint8_t k = 0; k < dyn_par_cnt[v]; ++k) {
-            if (dyn_par_idx[v][k] == (uint16_t)u) {
-                dup = true;
-                break;
-            }
-        }
-        if (dup) {
-            continue;
-        }
-        dyn_in_deg[v]++;
-        if (dyn_node_kind[u] == 0) {
-            dyn_all_work_par[v] = 0;
-        }
-        if (dyn_par_cnt[v] < DYN_MAX_FANIN) {
-            dyn_par_idx[v][dyn_par_cnt[v]++] = (uint16_t)u;
-        } else {
-            dyn_all_work_par[v] = 0;
-        }
-    }
     for (size_t i = 0; i < n; ++i) {
         if (!dyn_node_kind[i] || dyn_in_deg[i] == 0 || dyn_in_deg[i] > DYN_MAX_FANIN) {
             dyn_all_work_par[i] = 0;
         }
     }
     *out_n = n;
-    *out_e = e;
     *out_wcount = wcount;
     return true;
 }
@@ -387,7 +422,7 @@ static bool dyn_assign_slots(size_t n, uint32_t *out_first_fresh, uint32_t *out_
             dyn_start_s[i][0] = (uint16_t)(next_slot++);
         }
     }
-    if (next_slot > 4097) {
+    if (next_slot > 2 * DYN_MAX_NODES + 1) {
         return false;
     }
     *out_first_fresh = first_fresh;
@@ -403,14 +438,50 @@ static void dyn_free_partial(DynStamps *ds) {
         free_host((void *)ds->done);
     }
     if (ds->kernels) {
-        munmap(ds->kernels, (size_t)ds->kcount * sizeof(DynKernel));
+        munmap(ds->kernels, ds->kcount * sizeof(DynKernel) + ds->row_slots * sizeof(uint64_t));
     }
     memset(ds, 0, sizeof *ds);
+}
+
+// Child graph handles are read-only. Bracket the parent node. A single
+// kernel has an unambiguous identity. Report multi-node children as one span.
+static Work dyn_child_work(void *child, uint64_t parent) {
+    Work w = {.kind = 10, .name = "<child graph>", .node = parent, .graph = uid(child)};
+    for (unsigned depth = 0; child && depth < 64; ++depth) {
+        uint64_t leaf;
+        int type;
+        size_t n = 0;
+        if (nodes((uintptr_t)child, NULL, &n) || n != 1 ||
+            nodes((uintptr_t)child, &leaf, &n) || n != 1 || node_type(leaf, &type))
+            break;
+        if (type == 4) {
+            child = graph_child(leaf);
+            continue;
+        }
+        static _Atomic(void *) key;
+        int (*get)(void *, KernelParams *) =
+            load_symbol(&key, "cuGraphKernelNodeGetParams", DRIVER);
+        KernelParams kp = {0};
+        if (type == 0 && get && !get((void *)leaf, &kp)) {
+            w = kernel(kp.function, kp.grid, kp.block, kp.shared, NULL).work;
+            w.kind = 10;
+            w.name = kernel_name(kp.function, 1, NULL);
+            w.node = leaf;
+            w.graph = uid(child);
+            w.stream = capture_stream(child, leaf, NULL);
+        }
+        break;
+    }
+    return w;
 }
 
 static bool dyn_fill_work(size_t i, int (*get_kp)(void *, KernelParams *),
                           int (*get_mc)(void *, DynMemcpy3D *),
                           int (*get_ms)(void *, DynMemsetParams *), Work *out) {
+    if (dyn_node_kind[i] == 4) {
+        *out = dyn_child_work(graph_child(dyn_nodes[i]), dyn_nodes[i]);
+        return true;
+    }
     if (dyn_node_kind[i] == 1) {
         KernelParams kp = {0};
         if (get_kp((void *)dyn_nodes[i], &kp) != 0) {
@@ -452,7 +523,7 @@ static bool dyn_fill_work(size_t i, int (*get_kp)(void *, KernelParams *),
     return true;
 }
 
-static DynStamps *dyn_alloc_stamps(void *ctx, int hw_ring_idx, size_t n, uint32_t wcount,
+static DynStamps *dyn_alloc_stamps(void *graph, void *ctx, int hw_ring_idx, size_t n, uint32_t wcount,
                                    uint32_t row_slots,
                                    int (*pin)(void **, size_t, unsigned),
                                    int (*gpu_ptr)(uint64_t *, void *, unsigned),
@@ -473,15 +544,17 @@ static DynStamps *dyn_alloc_stamps(void *ctx, int hw_ring_idx, size_t n, uint32_
     ds->row_slots = row_slots;
     ds->kcount = wcount;
     ds->hw_ring_idx = hw_ring_idx;
-    void *km = mmap(NULL, (size_t)wcount * sizeof(DynKernel), PROT_READ | PROT_WRITE,
+    void *km = mmap(NULL, wcount * sizeof(DynKernel) + row_slots * sizeof(uint64_t), PROT_READ | PROT_WRITE,
                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (!km || km == MAP_FAILED) {
         memset(ds, 0, sizeof *ds);
         return NULL;
     }
     ds->kernels = (DynKernel *)km;
+    ds->raw = (uint64_t *)(ds->kernels + wcount);
     uint32_t ki = 0;
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t rank = 0; rank < n; ++rank) {
+        size_t i = dyn_order[rank];
         if (!dyn_node_kind[i]) {
             continue;
         }
@@ -490,7 +563,12 @@ static DynStamps *dyn_alloc_stamps(void *ctx, int hw_ring_idx, size_t n, uint32_
             dyn_free_partial(ds);
             return NULL;
         }
-        DynKernel dk = {.work = w, .end_slot = dyn_end_s[i], .n_start = dyn_start_n[i]};
+        if (!w.stream)
+            w.stream = capture_stream(graph, dyn_nodes[i], NULL);
+        if (!w.graph)
+            w.graph = uid(graph);
+        DynKernel dk = {.work = w, .source = dyn_nodes[i], .end_slot = dyn_end_s[i],
+                        .n_start = dyn_start_n[i]};
         for (uint8_t m = 0; m < dk.n_start; ++m) {
             dk.start_slots[m] = dyn_start_s[i][m];
         }
@@ -515,7 +593,7 @@ static DynStamps *dyn_alloc_stamps(void *ctx, int hw_ring_idx, size_t n, uint32_
     return ds;
 }
 
-static bool dyn_wire_markers(void *target_graph, DynStamps *ds, size_t n, size_t e,
+static bool dyn_wire_markers(void *target_graph, DynStamps *ds, size_t n,
                              uint32_t first_fresh_start) {
     uint64_t begin_node = 0;
     bool ok = dyn_add_node(target_graph, ds, &begin_node, ds->module->begin, 0, NULL, 0);
@@ -524,15 +602,15 @@ static bool dyn_wire_markers(void *target_graph, DynStamps *ds, size_t n, size_t
             ok = (link_nodes((uintptr_t)target_graph, &begin_node, &dyn_nodes[i], 1) == 0);
         }
     }
-    static uint64_t dep_buf[64];
+    static uint64_t dep_buf[DYN_MAX_NODES];
     for (size_t i = 0; ok && i < n; ++i) {
         if (!dyn_node_kind[i] || dyn_start_n[i] != 1 || dyn_start_s[i][0] < first_fresh_start) {
             continue;
         }
         size_t nd = 0;
-        for (size_t j = 0; j < e && nd < 64; ++j) {
-            if (dyn_to[j] == dyn_nodes[i]) {
-                dep_buf[nd++] = dyn_from[j];
+        for (size_t j = 0; j < n; ++j) {
+            if (dyn_children[j][i / 64] & (UINT64_C(1) << (i % 64))) {
+                dep_buf[nd++] = dyn_nodes[j];
             }
         }
         uint64_t mnode = 0;
@@ -582,8 +660,8 @@ static bool dyn_wire_markers(void *target_graph, DynStamps *ds, size_t n, size_t
         for (uint8_t k = 0; ok && k < dyn_par_cnt[i]; ++k) {
             uint16_t pidx = dyn_par_idx[i][k];
             uint64_t p_end = dyn_end_node[pidx];
-            if (!p_end) {
-                continue;
+            if (!p_end || !graph_forward(dyn_rank[pidx], dyn_rank[i], n)) {
+                return false;
             }
             if (dyn_node_kind[pidx] >= 2 && dyn_node_kind[i] == 1) {
                 ok = (link_nodes((uintptr_t)target_graph, &p_end, &dyn_nodes[i], 1) == 0);
@@ -604,7 +682,9 @@ static bool dyn_wire_markers(void *target_graph, DynStamps *ds, size_t n, size_t
 // Caller MUST invoke dyn_strip_injected() right after cuGraphInstantiate returns.
 static DynStamps *dyn_splice_graph(void *target_graph, void *ctx, int hw_ring_idx, size_t budget) {
     dyn_n_injected = 0;
-    if (!target_graph || !ctx || !budget || capturing(NULL) || !dyn_load_funcs()) {
+    static _Atomic(void *) remove;
+    if (!target_graph || !ctx || !budget || capturing(NULL) || !dyn_load_funcs() ||
+        !load_symbol(&remove, "cuGraphDestroyNode", DRIVER)) {
         return NULL;
     }
     static _Atomic(void *) fn_pin, fn_gpu, fn_kp, fn_mc, fn_ms;
@@ -620,19 +700,19 @@ static DynStamps *dyn_splice_graph(void *target_graph, void *ctx, int hw_ring_id
     if (!pin || !gpu_ptr || !get_kp) {
         return NULL;
     }
-    size_t n = 0, e = 0;
+    size_t n = 0;
     uint32_t wcount = 0, first_fresh = 0, row_slots = 0;
-    if (!dyn_collect_topology(target_graph, budget, get_mc != NULL, get_ms != NULL, &n, &e,
-                              &wcount) ||
+    if (!dyn_collect_topology(target_graph, budget, get_mc != NULL, get_ms != NULL, &n,
+                              &wcount) || !wcount ||
         !dyn_assign_slots(n, &first_fresh, &row_slots)) {
         return NULL;
     }
-    DynStamps *ds = dyn_alloc_stamps(ctx, hw_ring_idx, n, wcount, row_slots, pin, gpu_ptr, get_kp,
+    DynStamps *ds = dyn_alloc_stamps(target_graph, ctx, hw_ring_idx, n, wcount, row_slots, pin, gpu_ptr, get_kp,
                                      get_mc, get_ms);
     if (!ds) {
         return NULL;
     }
-    if (!dyn_wire_markers(target_graph, ds, n, e, first_fresh)) {
+    if (!dyn_wire_markers(target_graph, ds, n, first_fresh)) {
         dyn_strip_injected();
         dyn_free_partial(ds);
         return NULL;
@@ -649,6 +729,13 @@ static bool dyn_kind_enabled(uint32_t work_kind, uint32_t launch_kind, uint64_t 
         return (mask & ACTIVITY_BIT(2)) != 0;
     }
     return launch_kind != 0;
+}
+
+static void dyn_forget(DynStamps *ds, size_t bank) {
+    if (ds->history[bank]) {
+        munmap(ds->history[bank], ds->kcount * sizeof(Work));
+        ds->history[bank] = NULL;
+    }
 }
 
 static void dyn_drain(DynStamps *ds) {
@@ -676,27 +763,29 @@ static void dyn_drain(DynStamps *ds) {
         int rc = 201;
         if (entered && off0 != SIZE_MAX) {
             uint64_t src = ds->gpu + sizeof(uint64_t) + off0 * sizeof(uint64_t);
-            rc = copy_stamps(dyn_copy_buf, src, (size_t)ds->row_slots * sizeof(uint64_t));
+            rc = copy_stamps(ds->raw, src, (size_t)ds->row_slots * sizeof(uint64_t));
         }
         Work *launch = &ds->work[bank];
         uint64_t lmask = ds->launch_mask[bank];
         if (!rc && lmask) {
             for (uint32_t k = 0; k < ds->kcount; ++k) {
                 DynKernel *dk = &ds->kernels[k];
-                uint32_t orig_kind = dk->work.kind;
+                Work w = ds->history[bank] ? ds->history[bank][k] : dk->work;
+                uint32_t orig_kind = w.kind;
                 if (!dyn_kind_enabled(orig_kind, launch->kind, lmask)) {
                     continue;
                 }
                 uint64_t s_raw = 0;
                 for (uint8_t m = 0; m < dk->n_start; ++m) {
-                    uint64_t v = dyn_copy_buf[dk->start_slots[m]];
+                    uint64_t v = ds->raw[dk->start_slots[m]];
                     if (v > s_raw) {
                         s_raw = v;
                     }
                 }
-                uint64_t e_raw = dyn_copy_buf[dk->end_slot];
-                Work w = dk->work;
-                graph_work(&w, launch, launch->id, launch->stream);
+                uint64_t e_raw = ds->raw[dk->end_slot];
+                uint32_t graph = w.graph;
+                graph_work(&w, launch, launch->id, w.stream ? w.stream : launch->stream);
+                if (graph) w.graph = graph;
                 if (orig_kind == 1 || orig_kind == 2) {
                     w.kind = orig_kind;
                 }
@@ -718,6 +807,7 @@ static void dyn_drain(DynStamps *ds) {
         } else if (rc) {
             lost();
         }
+        dyn_forget(ds, bank);
         stamp_shift(q, false);
     }
     if (entered) {
@@ -737,6 +827,8 @@ static void dyn_release(DynStamps *ds, bool dead) {
         dyn_drain(ds);
     }
     count_drops(ds->ring.pending);
+    for (unsigned i = 0; i < DYN_BANKS; ++i)
+        dyn_forget(ds, i);
     if (current && ds->gpu) {
         free_device(ds->gpu);
     }
@@ -754,7 +846,7 @@ static void dyn_release(DynStamps *ds, bool dead) {
         dyn_leave_ctx(pushed);
     }
     if (ds->kernels) {
-        munmap(ds->kernels, (size_t)ds->kcount * sizeof(DynKernel));
+        munmap(ds->kernels, ds->kcount * sizeof(DynKernel) + ds->row_slots * sizeof(uint64_t));
     }
     memset(ds, 0, sizeof *ds);
 }
@@ -771,5 +863,51 @@ static void dyn_retire_modules(void) {
             *m = (DynModule){0};
             dyn_leave_ctx(pushed);
         }
+    }
+}
+
+
+// Freeze metadata for in-flight rows before a successful node setter takes
+// effect. Updating one executable never synchronizes unrelated streams.
+static void dyn_update_node(DynStamps *ds, uint32_t cbid, uint64_t node, const void *params) {
+    if (!params)
+        return;
+    for (size_t i = 0; i < ds->ring.pending; ++i) {
+        size_t b = (ds->ring.head + i) % DYN_BANKS;
+        if (ds->history[b] || !ds->launch_mask[b])
+            continue;
+        Work *old = graph_map(ds->kcount * sizeof *old);
+        if (!old) {
+            ds->launch_mask[b] = 0;
+            lost();
+            continue;
+        }
+        for (unsigned k = 0; k < ds->kcount; ++k)
+            old[k] = ds->kernels[k].work;
+        ds->history[b] = old;
+    }
+    for (unsigned k = 0; k < ds->kcount; ++k) {
+        Work *w = &ds->kernels[k].work;
+        if (w->node != node && ds->kernels[k].source != node)
+            continue;
+        if (cbid == 586) {
+            *w = dyn_child_work((void *)params, node);
+        } else if (cbid == 538 || cbid == 692) {
+            const KernelParams *kp = params;
+            w->grid = kp->grid;
+            w->block = kp->block;
+            w->dynamic = kp->shared;
+            w->name = kernel_name(kp->function, 1, NULL);
+        } else if (cbid == 562) {
+            const DynMemcpy3D *mc = params;
+            w->detail = copy_detail(dyn_memcpy_dir(mc->src_type, mc->dst_type));
+            w->bytes = mc->width_in_bytes * (mc->height ? mc->height : 1) *
+                       (mc->depth ? mc->depth : 1);
+        } else if (cbid == 563) {
+            const DynMemsetParams *ms = params;
+            w->detail = ms->value;
+            w->bytes = ms->element_size * ms->width * (ms->height ? ms->height : 1);
+        }
+        break;
     }
 }

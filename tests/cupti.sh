@@ -30,7 +30,7 @@ for p in sys.argv[1:]:
     assert sz <= 256, f"{p}: PT_TLS p_memsz {sz} > 256 (breaks late dlopen)"
     print(f"PT_TLS {p}: {sz} bytes (<= 256)")
 PY
-unset NVTX_INJECTION64_PATH RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
+unset NVTX_INJECTION64_PATH RUPTI_GRAPH_TIMING RUPTI_TEST_SM RUPTI_TEST_HIGH_VA RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
@@ -50,11 +50,18 @@ for major in 12 13; do
    run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
    run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public)
 done
-compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c tests/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
   run RUPTI_FORCE_EVENTS=0 "$dir/etbl"
+  compile tests/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
+    -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"
+  run RUPTI_GRAPH_TIMING=whole "$dir/scale" 120
+  run RUPTI_TEST_SM=75 "$dir/scale" 75 high
+  for sm in 61 70 72 75 80 86 87 89 90 100 103 120 121 130; do
+    run RUPTI_TEST_SM=$sm "$dir/scale" "$sm"
+  done
 done
 compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do

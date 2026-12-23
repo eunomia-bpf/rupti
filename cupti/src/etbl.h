@@ -62,7 +62,7 @@ enum {
 };
 
 // Verified Rust helpers backed by core/src/hw_stamp.rs & core/src/clock.rs.
-extern size_t hw_slot_index(uint64_t);
+_Static_assert((HW_RING_CAP & (HW_RING_CAP - 1)) == 0, "hardware ring mask");
 extern uint64_t hw_slot_va(uint64_t, size_t, bool);
 extern uint32_t hw_normalize_cbid(uint32_t);
 extern uint32_t hw_pushbuf_engine(uint32_t, uint32_t);
@@ -83,6 +83,7 @@ typedef struct {
     _Atomic uint8_t *state;
     atomic_uint_fast64_t head;
     atomic_uint_fast64_t tail;
+    atomic_uint_fast64_t cached_head;
     atomic_bool drain_busy;
     _Atomic(TimestampCallback) cal_clock;
     uint64_t last_cal_ns;
@@ -105,6 +106,7 @@ typedef int (*EtblPbRelTsFn)(void *, uint32_t, void **, uint64_t);
 typedef int (*EtblPtimerFn)(int, uint64_t *);
 
 static atomic_bool etbl_qmd_ready;
+static bool graph_whole;
 static atomic_int etbl_state; // 0=uninit, 1=initing, 2=active, -1=unavailable
 static const void **etbl_tc;
 static const void **etbl_pb;
@@ -212,6 +214,7 @@ typedef struct {
     uint32_t k_slot, mc_slot, ms_slot;
     bool in_alloc;
     bool in_graph_replay;
+    bool capture_driver;
     bool outer_reported;
     bool in_memcpy;
     uint64_t api_mc_bytes;
@@ -220,7 +223,10 @@ typedef struct {
     Graph *g_inst_slot;
     void **g_inst_out;
     DynStamps *g_inst_dyn;
-    Graph *g_launch_slot;
+    Graph *g_launch_slot, *updating;
+    DynStamps *replacement;
+    uint64_t matched[GRAPH_MAX_NODES / 64];
+    size_t whole_ticket;
     Work g_launch_work;
     uint64_t g_launch_mask;
     bool in_graph_qmd;
@@ -411,6 +417,7 @@ static int etbl_ensure_ring(void *ctx) {
     hw_rings[claimed].tramp_tried = false;
     qmd_init_ring(&hw_rings[claimed], ctx);
     atomic_store_explicit(&hw_rings[claimed].head, 0, memory_order_relaxed);
+    atomic_store_explicit(&hw_rings[claimed].cached_head, 0, memory_order_relaxed);
     atomic_store_explicit(&hw_rings[claimed].tail, 0, memory_order_relaxed);
     atomic_store_explicit(&hw_rings[claimed].ctx, (uintptr_t)ctx, memory_order_release);
     etbl_tls.last_ctx = ctx;
@@ -442,7 +449,7 @@ static void etbl_drain_ring(size_t idx, bool flush) {
     uint64_t new_head = head;
     for (size_t i = 0; i < limit; ++i) {
         uint64_t seq = head + i;
-        size_t slot = hw_slot_index(seq);
+        size_t slot = seq & (HW_RING_CAP - 1);
         uint8_t st = atomic_load_explicit(&r->state[slot], memory_order_acquire);
         if (st == HW_ST_FREE) {
             if (!flush) {
@@ -579,20 +586,36 @@ static inline bool etbl_valid_pb(void **pb) {
 
 static int etbl_reserve_slot(HwCtxRing *r, size_t ring_idx, uint32_t *out_slot) {
     uint64_t tail = atomic_load_explicit(&r->tail, memory_order_relaxed);
-    uint64_t head = atomic_load_explicit(&r->head, memory_order_acquire);
-    if (tail - head >= HW_RING_CAP - 64) {
-        etbl_drain_ring(ring_idx, false);
-        head = atomic_load_explicit(&r->head, memory_order_acquire);
-        if (tail - head >= HW_RING_CAP - 4) {
+    // A stale lower bound can only force a refresh. CAS also covers the case
+    // where many producers simultaneously observe the last free slot.
+    uint64_t head = atomic_load_explicit(&r->cached_head, memory_order_acquire);
+    for (;;) {
+        if (__builtin_expect(tail - head >= HW_RING_CAP - 64, 0)) {
+            head = atomic_load_explicit(&r->head, memory_order_acquire);
+            if (tail - head >= HW_RING_CAP - 64) {
+                etbl_drain_ring(ring_idx, false);
+                head = atomic_load_explicit(&r->head, memory_order_acquire);
+            }
+            atomic_store_explicit(&r->cached_head, head, memory_order_release);
+            if (head > tail) {
+                tail = atomic_load_explicit(&r->tail, memory_order_relaxed);
+                continue;
+            }
+            if (tail - head >= HW_RING_CAP) {
+                lost();
+                return -1;
+            }
+        }
+        if (tail == UINT64_MAX) {
             lost();
             return -1;
         }
+        if (atomic_compare_exchange_weak_explicit(&r->tail, &tail, tail + 1,
+                                                  memory_order_relaxed, memory_order_relaxed)) {
+            *out_slot = tail & (HW_RING_CAP - 1);
+            return 0;
+        }
     }
-    uint64_t seq = atomic_fetch_add_explicit(&r->tail, 1, memory_order_relaxed);
-    size_t slot = hw_slot_index(seq);
-    atomic_store_explicit(&r->state[slot], HW_ST_FREE, memory_order_relaxed);
-    *out_slot = (uint32_t)slot;
-    return 0;
 }
 
 static void etbl_extract_sync_args(uint32_t action, const void *params, void **out_stream,
@@ -659,17 +682,19 @@ static void etbl_graph_begin_inst(void *ctx, const void *params, uint64_t mask) 
         return;
     }
     int ridx = etbl_ensure_ring(ctx);
-    if (ridx >= 0 && hw_rings[ridx].tramp_va != 0) {
-        graph_busy = false;
-        return;
-    }
+    memset(slot, 0, offsetof(Graph, extra));
+    slot->context = ctx;
+    slot->source = h_graph;
+    slot->hardware = ridx >= 0 && hw_rings[ridx].tramp_va != 0;
     etbl_tls.in_alloc = true;
-    DynStamps *ds = dyn_splice_graph(h_graph, ctx, ridx, graph_budget);
+    DynStamps *ds = NULL;
+    if (slot->hardware)
+        graph_metadata(slot, h_graph);
+    else
+        ds = dyn_splice_graph(h_graph, ctx, ridx, graph_budget);
     etbl_tls.in_alloc = false;
-    if (!ds) {
-        graph_busy = false;
-        return;
-    }
+    if (!ds && !slot->hardware)
+        slot->whole = true;
     etbl_tls.g_inst_slot = slot;
     etbl_tls.g_inst_out = ph_exec;
     etbl_tls.g_inst_dyn = ds;
@@ -682,22 +707,18 @@ static void etbl_graph_end_inst(int rc) {
     etbl_tls.g_inst_slot = NULL;
     etbl_tls.g_inst_out = NULL;
     etbl_tls.g_inst_dyn = NULL;
-    if (!slot || !ds) {
+    if (!slot)
         return;
-    }
     etbl_tls.in_alloc = true;
-    dyn_strip_injected();
+    if (ds)
+        dyn_strip_injected();
     if (!rc && ph_exec && *ph_exec) {
-        memset(slot, 0, offsetof(Graph, extra));
-        slot->exec = *ph_exec;
         slot->dyn = ds;
-        uint32_t high = (uint32_t)(slot - graphs) + 1;
-        if (high > graph_high) {
-            graph_high = high;
-        }
+        graph_publish(slot, *ph_exec);
         live_graphs = true;
     } else {
         dyn_release(ds, false);
+        graph_free_storage(slot);
     }
     etbl_tls.in_alloc = false;
     graph_busy = false;
@@ -719,7 +740,25 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
     if (!exec) {
         return;
     }
-    if (ctx && LOAD(etbl_qmd_ready)) {
+    Graph *slot = graph_lock(exec);
+    if (graph_whole || (slot && slot->whole)) {
+        if (slot) graph_unlock(slot);
+        Work whole = graph_op(exec, strm).work;
+        whole.id = corr_id;
+        whole.name = "<graph>";
+        whole.context = uid(ctx);
+        whole.stream = uid(strm);
+        uint64_t mask = etbl_fast_mask(ctx);
+        whole.kind = (mask & ACTIVITY_BIT(10)) ? 10 : (mask & ACTIVITY_BIT(3)) ? 3 : 0;
+        if (whole.kind && !capturing(strm)) {
+            etbl_tls.in_alloc = true;
+            etbl_tls.whole_ticket = gpu_begin((uintptr_t)ctx, (uintptr_t)strm, &whole, &lane);
+            etbl_tls.in_alloc = false;
+        }
+        etbl_tls.in_graph_replay = true;
+        return;
+    }
+    if (ctx && LOAD(etbl_qmd_ready) && (!slot || slot->hardware)) {
         int qidx = etbl_find_ring(ctx);
         if (qidx < 0) {
             qidx = etbl_ensure_ring(ctx);
@@ -736,22 +775,16 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
             };
             etbl_tls.g_qmd_ring = qidx;
             etbl_tls.g_qmd_kind = (qmask & ACTIVITY_BIT(10)) ? 10 : ((qmask & ACTIVITY_BIT(3)) ? 3 : 0);
+            etbl_tls.g_launch_slot = slot;
+            if (slot)
+                memset(etbl_tls.matched, 0, ((slot->count + 63) / 64) * sizeof(uint64_t));
             etbl_tls.in_graph_qmd = true;
             return;
         }
     }
-    if (!LOAD(live_graphs) || atomic_exchange(&graph_busy, true)) {
-        return;
-    }
-    Graph *slot = NULL;
-    for (uint32_t i = 0; i < graph_high; ++i) {
-        if (graphs[i].exec == exec && graphs[i].dyn) {
-            slot = &graphs[i];
-            break;
-        }
-    }
-    if (!slot) {
-        graph_busy = false;
+    if (!slot || !slot->dyn) {
+        if (slot)
+            graph_unlock(slot);
         return;
     }
     DynStamps *ds = slot->dyn;
@@ -780,6 +813,12 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
 }
 
 static void etbl_graph_end_launch(int rc) {
+    if (etbl_tls.whole_ticket) {
+        etbl_tls.in_alloc = true;
+        gpu_end(etbl_tls.whole_ticket, !rc);
+        etbl_tls.whole_ticket = 0;
+        etbl_tls.in_alloc = false;
+    }
     Graph *slot = etbl_tls.g_launch_slot;
     etbl_tls.g_launch_slot = NULL;
     etbl_tls.in_graph_replay = false;
@@ -794,6 +833,7 @@ static void etbl_graph_end_launch(int rc) {
             lost();
         }
         size_t bidx = q->submitted & (DYN_BANKS - 1);
+        dyn_forget(ds, bidx);
         ds->work[bidx] = etbl_tls.g_launch_work;
         ds->launch_mask[bidx] = etbl_tls.g_launch_mask;
         if (ds->module->clock != LOAD(clock_fn)) {
@@ -803,37 +843,59 @@ static void etbl_graph_end_launch(int rc) {
         }
         stamp_shift(q, true);
     }
-    graph_busy = false;
+    graph_unlock(slot);
 }
 
 static void etbl_graph_destroy(const void *params) {
-    if (!params || !LOAD(live_graphs)) {
+    if (!params || !LOAD(live_graphs) || !graph_registered(*(void *const *)params))
         return;
-    }
-    const void *const *p = (const void *const *)params;
-    void *exec = (void *)p[0];
-    if (!exec || atomic_exchange(&graph_busy, true)) {
-        return;
-    }
-    for (uint32_t i = 0; i < graph_high; ++i) {
-        if (graphs[i].exec == exec && graphs[i].dyn) {
-            etbl_tls.in_alloc = true;
-            dyn_release(graphs[i].dyn, false);
-            etbl_tls.in_alloc = false;
-            graphs[i].dyn = NULL;
-            graphs[i].exec = NULL;
-            while (graph_high && !graphs[graph_high - 1].exec) {
-                --graph_high;
-            }
-            bool any = false;
-            for (uint32_t j = 0; j < graph_high; ++j) {
-                any |= (graphs[j].exec != NULL);
-            }
-            live_graphs = any;
-            break;
-        }
+    while (atomic_exchange(&graph_busy, true)) {}
+    Graph *slot = graph_lock(*(void *const *)params);
+    if (slot) {
+        etbl_tls.in_alloc = true;
+        dyn_release(slot->dyn, false);
+        slot->dyn = NULL;
+        graph_free_storage(slot);
+        graph_unlock(slot);
+        while (graph_high && !graphs[graph_high - 1].exec)
+            --graph_high;
+        live_graphs = graph_high != 0;
+        etbl_tls.in_alloc = false;
     }
     graph_busy = false;
+}
+
+// Match each captured work node once per submission. Graph enumeration order
+// is only a hint. Different streams may be scheduled in a different order.
+static const Work *etbl_graph_node(EtblTls *tls, const Work *work, uint64_t fn) {
+    Graph *slot = tls->g_launch_slot;
+    if (!slot || !slot->hardware || !slot->count)
+        return NULL;
+    size_t i = tls->g_node_seq - 1;
+    for (size_t j = 0; j < slot->count; ++j, ++i) {
+        if (i >= slot->count)
+            i = 0;
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        Work *node = &slot->nodes[i];
+        if ((tls->matched[i / 64] & bit) || (fn ? node->kind != 10 : node->kind != work->kind))
+            continue;
+        if (fn && (slot->copies[i] != fn || memcmp(&node->grid, &work->grid, sizeof(Dimensions)) ||
+                   memcmp(&node->block, &work->block, sizeof(Dimensions))))
+            continue;
+        tls->matched[i / 64] |= bit;
+        return node;
+    }
+    return NULL;
+}
+
+static void etbl_attribute_node(EtblTls *tls, Work *work, uint64_t fn) {
+    const Work *node = etbl_graph_node(tls, work, fn);
+    if (node) {
+        work->node = node->node;
+        if (node->stream) work->stream = node->stream;
+        if (node->graph) work->graph = node->graph;
+        work->dynamic = node->dynamic;
+    }
 }
 
 static inline uint64_t etbl_fast_mask(void *ctx) {
@@ -853,14 +915,149 @@ static inline uint32_t etbl_ctx_uid(EtblTls *tls, void *ctx) {
     return uid(ctx);
 }
 
+// CUDA 12 and 13 driver callback IDs. The old and v2 update result
+// arguments occupy different positions. Both report success as zero.
+static bool etbl_is_update(uint32_t id) {
+    return id == 561 || id == 696 || id == 538 || id == 692 || id == 562 || id == 563 ||
+           id == 586 || id == 714;
+}
+
+static void etbl_update_begin(uint32_t id, const void *params, EtblTls *tls) {
+    void *const *p = params;
+    if (!p || (id != 561 && id != 696) || !LOAD(live_graphs))
+        return;
+    // Mirror the PTX markers in the candidate graph for CUDA's topology
+    // comparison. Keep the current rows and metadata intact on failure.
+    while (atomic_exchange(&graph_busy, true)) {}
+    Graph *g = graph_lock(p[0]);
+    if (!g || !g->dyn) {
+        if (g) graph_unlock(g);
+        graph_busy = false;
+        return;
+    }
+    tls->in_alloc = true;
+    tls->updating = g;
+    tls->replacement = dyn_splice_graph(p[1], g->context, g->dyn->hw_ring_idx, graph_budget);
+    tls->in_alloc = false;
+}
+
+static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tls) {
+    void *const *p = params;
+    bool full = id == 561 || id == 696;
+    if (!rc && full && p) {
+        const int *result = p[id == 561 ? 3 : 2];
+        if (result) rc = *result;
+    }
+    tls->in_alloc = true;
+    if (full && tls->updating) {
+        Graph *g = tls->updating;
+        DynStamps *candidate = tls->replacement;
+        if (candidate)
+            dyn_strip_injected();
+        if (!rc) {
+            DynStamps *old = g->dyn;
+            g->dyn = candidate;
+            g->whole = !candidate;
+            g->source = p[1];
+            dyn_release(old, false);
+            atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+        } else {
+            dyn_release(candidate, false);
+        }
+        tls->updating = NULL;
+        tls->replacement = NULL;
+        graph_unlock(g);
+        graph_busy = false;
+    } else if (!rc && p) {
+        const void *value = p[2];
+        // CUgraphNodeParams starts with four words followed by the tagged
+        // union. CUDA_MEMCPY_NODE_PARAMS also has flags and a copy context.
+        if (id == 714 && value) {
+            int type;
+            memcpy(&type, value, sizeof type);
+            value = (const uint8_t *)value + 16;
+            if (type == 0) id = 692;
+            if (type == 1) {
+                id = 562;
+                value = (const uint8_t *)value + 16;
+            }
+            if (type == 2) id = 563;
+            if (type == 4) {
+                id = 586;
+                memcpy(&value, value, sizeof value);
+            }
+        }
+        bool plan = full || id == 586;
+        if (plan) while (atomic_exchange(&graph_busy, true)) {}
+        Graph *g = graph_lock(p[0]);
+        if (g) {
+            if (full && g->hardware) {
+                graph_metadata(g, p[1]);
+            } else if (g->dyn && !full && id != 714) {
+                dyn_update_node(g->dyn, id, (uintptr_t)p[1], value);
+            } else if (g->hardware && (id == 538 || id == 692) && value) {
+                const KernelParams *kp = value;
+                for (size_t i = 0; i < g->count; ++i) {
+                    if (g->nodes[i].node != (uintptr_t)p[1]) continue;
+                    g->copies[i] = (uintptr_t)kp->function;
+                    g->nodes[i].grid = kp->grid;
+                    g->nodes[i].block = kp->block;
+                    g->nodes[i].dynamic = kp->shared;
+                    break;
+                }
+            } else if (g->hardware && id == 586) {
+                graph_update_child(g, (uintptr_t)p[1], (void *)value);
+            }
+            atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+            graph_unlock(g);
+        } else {
+            atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+        }
+        if (plan) graph_busy = false;
+    }
+    tls->in_alloc = false;
+}
+
+static void etbl_capture_leaf(uint32_t id, const void *params) {
+    if (!params || !LOAD(capture_depth))
+        return;
+    void *const *args = params;
+    void *stream;
+    switch (id) {
+    case 211: case 214: stream = args[6]; break;
+    case 307: case 442: case 477: case 478: stream = args[5]; break;
+    case 652: case 653:
+        if (!args[0]) return;
+        stream = ((const DriverLaunchConfig *)args[0])->stream;
+        break;
+    case 216: case 218: case 220: case 277: case 279: case 281: case 306:
+    case 418: case 421: case 422: case 423: case 428: case 429: case 430:
+        stream = args[3]; break;
+    default: return;
+    }
+    static _Atomic(void *) key;
+    int (*info)(void *, int *, uint64_t *, void **, const uint64_t **, size_t *) =
+        load_symbol(&key, "cuStreamGetCaptureInfo_v2", DRIVER);
+    int status = 0;
+    void *graph = NULL;
+    uint64_t seq = 0;
+    const uint64_t *deps = NULL;
+    size_t n = 0;
+    etbl_tls.in_alloc = true;
+    if (info && !info(stream, &status, &seq, &graph, &deps, &n) &&
+        status == 1 && graph && n == 1 && deps)
+        capture_stream(graph, deps[0], stream);
+    etbl_tls.in_alloc = false;
+}
+
 static void etbl_driver_enter_hooks(uint32_t cbid, const EtblApiCbData *cb, EtblTls *tls,
                                     uint64_t mask) {
     if (etbl_is_graph_inst(cbid)) {
         etbl_graph_begin_inst(cb->context, cb->functionParams, mask);
     } else if (cbid == 514 || cbid == 515) {
         etbl_graph_begin_launch(cb->context, cb->functionParams, tls->corr_id);
-    } else if (cbid == 516) {
-        etbl_graph_destroy(cb->functionParams);
+    } else if (etbl_is_update(cbid)) {
+        etbl_update_begin(cbid, cb->functionParams, tls);
     } else if (cbid == 11 || cbid == 322) {
         const void *const *p = (const void *const *)cb->functionParams;
         if (p && p[0]) {
@@ -873,16 +1070,29 @@ static void etbl_driver_enter_hooks(uint32_t cbid, const EtblApiCbData *cb, Etbl
     }
 }
 
-static void etbl_driver_exit_hooks(uint32_t cbid, int rc) {
+static void etbl_driver_exit_hooks(uint32_t cbid, int rc, const void *params) {
+    if (!rc && cbid != 211 && cbid != 214 && LOAD(capture_depth))
+        etbl_capture_leaf(cbid, params);
     if (etbl_is_graph_inst(cbid)) {
         etbl_graph_end_inst(rc);
     } else if (cbid == 514 || cbid == 515) {
         etbl_graph_end_launch(rc);
+    } else if (etbl_is_update(cbid)) {
+        etbl_update_end(cbid, params, rc, etbl_tls_ptr());
+    } else if (!rc && cbid == 516) {
+        atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+        etbl_graph_destroy(params);
+    } else if (!rc && cbid == 517 && params) {
+        capture_forget(*(void *const *)params);
     } else if (cbid == 495 || cbid == 496 || cbid == 539 || cbid == 540 || cbid == 720 ||
                cbid == 721) {
+        etbl_tls.capture_driver = true;
         capture_change(rc, true);
+        etbl_sync_domains();
     } else if (cbid == 497 || cbid == 498) {
+        etbl_tls.capture_driver = true;
         capture_change(rc, false);
+        etbl_sync_domains();
     }
 }
 
@@ -963,9 +1173,9 @@ static bool etbl_on_nested_driver(uint32_t cbid, const EtblApiCbData *cb, uint32
         return true;
     }
     if (site != 0 && tls->depth > 1) {
-        if (cbid >= 495) {
+        if (cbid >= 495 || LOAD(capture_depth)) {
             int rc = cb->functionReturnValue ? *(const int *)cb->functionReturnValue : 0;
-            etbl_driver_exit_hooks(cbid, rc);
+            etbl_driver_exit_hooks(cbid, rc, cb->functionParams);
         }
         tls->depth -= 1;
         return true;
@@ -991,6 +1201,7 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
         bool api_on = etbl_api_enabled(pub_dom, norm_cbid, mask);
         if (d == 0) {
             tls->corr_id = atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1;
+            tls->capture_driver = false;
             tls->outer_reported = (domain == 7) && (cb_on || api_on);
             tls->in_memcpy = false;
             if (domain == 7 && etbl_is_runtime_memcpy(norm_cbid) && cb->functionParams) {
@@ -1034,8 +1245,17 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
     }
 
     int rc = cb->functionReturnValue ? *(const int *)cb->functionReturnValue : 0;
-    if (domain == 6 && cbid >= 495) {
-        etbl_driver_exit_hooks(cbid, rc);
+    if (domain == 6 && (cbid >= 495 || LOAD(capture_depth))) {
+        etbl_driver_exit_hooks(cbid, rc, cb->functionParams);
+    }
+    if (domain == 7 && tls->depth == 1 && !rc) {
+        bool begin = cbid == 315 || cbid == 316 || cbid == 452 || cbid == 453;
+        if (!tls->capture_driver && (begin || cbid == 319 || cbid == 320)) {
+            capture_change(0, begin);
+            etbl_sync_domains();
+        }
+        if (norm_cbid == 211 || norm_cbid == 214)
+            etbl_capture_leaf(norm_cbid, cb->functionParams);
     }
     uint32_t d = tls->depth ? tls->depth - 1 : 0;
     tls->depth = d;
@@ -1185,7 +1405,7 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
     }
     if (cbid == 2) {
         tls->mc_ring = -1;
-        if (tls->in_graph_replay || LOAD(capture_depth)) {
+        if (tls->in_graph_replay || (!tls->in_graph_qmd && LOAD(capture_depth))) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1221,6 +1441,8 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
         };
         stamp_metadata(&r->meta[slot]);
+        if (tls->in_graph_qmd)
+            etbl_attribute_node(tls, &r->meta[slot], 0);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_rel(ctx, hw_pushbuf_engine(1, 2), pb, va) == 0) {
             tls->mc_ring = ridx;
@@ -1261,7 +1483,7 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
     }
     if (cbid == 1) {
         tls->ms_ring = -1;
-        if (tls->in_graph_replay || LOAD(capture_depth)) {
+        if (tls->in_graph_replay || (!tls->in_graph_qmd && LOAD(capture_depth))) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1283,6 +1505,15 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
         void *strm = (void *)w[2] ? (void *)w[2] : tls->ms_stream;
+        uint64_t ms_bytes = tls->ms_bytes;
+        uint32_t ms_val = tls->ms_val;
+        if (tls->in_graph_qmd && !ms_bytes) {
+            uint64_t esz = (uint32_t)(w[5] >> 32);
+            uint64_t cnt = w[6] ? w[6] : 1;
+            uint64_t h = w[7] ? w[7] : 1;
+            ms_bytes = esz * cnt * h;
+            ms_val = (uint32_t)w[5];
+        }
         r->meta[slot] = (Work){
             .kind = 2,
             .id = cid,
@@ -1290,14 +1521,17 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             .context = r->ctx_uid,
             .stream = (tls->in_graph_qmd && tls->g_launch_work.stream) ? tls->g_launch_work.stream
                                                                        : uid(strm),
-            .detail = tls->ms_val,
-            .bytes = tls->ms_bytes,
+            .detail = ms_val,
+            .bytes = ms_bytes,
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
         };
         stamp_metadata(&r->meta[slot]);
+        if (tls->in_graph_qmd)
+            etbl_attribute_node(tls, &r->meta[slot], 0);
+        uint32_t ms_eng = hw_pushbuf_engine(2, tls->in_graph_qmd ? 0 : 6);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
-        if (fn_rel(ctx, hw_pushbuf_engine(2, 6), pb, va) == 0) {
+        if (fn_rel(ctx, ms_eng, pb, va) == 0) {
             tls->ms_ring = ridx;
             tls->ms_slot = slot;
         } else {
@@ -1316,7 +1550,8 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         void *ctx = (void *)w[1];
         void **pb = (void **)w[5];
         uint64_t va = hw_slot_va(r->gpu_va, slot, true);
-        if (ctx && etbl_valid_pb(pb) && fn_rel(ctx, hw_pushbuf_engine(2, 6), pb, va) == 0) {
+        uint32_t ms_eng = hw_pushbuf_engine(2, tls->in_graph_qmd ? 0 : 6);
+        if (ctx && etbl_valid_pb(pb) && fn_rel(ctx, ms_eng, pb, va) == 0) {
             atomic_store_explicit(&r->state[slot], HW_ST_LIVE, memory_order_release);
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
@@ -1326,8 +1561,10 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
 
 static void etbl_on_callback(void *ud, uint32_t domain, uint32_t cbid, const void *cbdata) {
     (void)ud;
+    if (in_fork_child() || (LOAD(users) & EXITING) || !cbdata)
+        return;
     EtblTls *tls = etbl_tls_ptr();
-    if (in_fork_child() || (LOAD(users) & EXITING) || tls->in_alloc || !cbdata) {
+    if (tls->in_alloc) {
         return;
     }
     if (!tid) {
@@ -1421,7 +1658,9 @@ static bool etbl_ensure_init(void) {
     etbl_pt = (const void **)pt;
     etbl_handle = h;
     const char *force_ptx = getenv("RUPTI_FORCE_PTX_GRAPH");
-    if (!force_ptx || force_ptx[0] != '1') {
+    graph_budget = graph_node_budget();
+    graph_whole = graph_budget == 0;
+    if (!graph_whole && (!force_ptx || force_ptx[0] != '1')) {
         static const EtblUuid uuid_cbl = {{0x21, 0x31, 0x8c, 0x60, 0x97, 0x14, 0x32, 0x48,
                                            0x8c, 0xa6, 0x41, 0xff, 0x73, 0x24, 0xc8, 0xf2}};
         static const EtblUuid uuid_mod = {{0x6e, 0x16, 0x3f, 0xbe, 0xb9, 0x58, 0x44, 0x4d,
@@ -1445,9 +1684,6 @@ static bool etbl_ensure_init(void) {
             }
             atomic_store_explicit(&etbl_qmd_ready, true, memory_order_release);
         }
-    }
-    if (!LOAD(graph_budget_explicit)) {
-        graph_budget = 2048;
     }
     atomic_store_explicit(&etbl_state, 2, memory_order_release);
     void *ctx = current_context();
@@ -1519,7 +1755,7 @@ static void etbl_sync_domains(void) {
     uint64_t k = LOAD(kinds);
     uint64_t sig_a = k | (LOAD(scoped) ? ACTIVITY_BIT(62) : 0) |
                      (LOAD(live_graphs) ? ACTIVITY_BIT(63) : 0);
-    uint64_t sig_b = (LOAD(etbl_bits_gen) << 8) | (LOAD(subscriber) ? 1ULL : 0) |
+    uint64_t sig_b = (LOAD(capture_depth) ? 16ULL : 0) | (LOAD(etbl_bits_gen) << 8) | (LOAD(subscriber) ? 1ULL : 0) |
                      (LOAD(domains[0]) ? 4ULL : 0) | (LOAD(domains[1]) ? 8ULL : 0);
     if (sig_a == LOAD(etbl_sig_a) && sig_b == LOAD(etbl_sig_b)) {
         return;
@@ -1561,6 +1797,17 @@ static void etbl_sync_domains(void) {
     }
 
     etbl_sync_api_domain(en_dom, en_cb, 7, 2, LOAD(scoped));
+    if (need_gpu) {
+        static const uint32_t rt_capture[] = {315,316,319,320,452,453};
+        for (size_t i = 0; i < sizeof rt_capture / sizeof *rt_capture; ++i)
+            en_cb(1, etbl_handle, 7, rt_capture[i]);
+        if (LOAD(capture_depth)) {
+            en_cb(1, etbl_handle, 7, 211);
+            en_cb(1, etbl_handle, 7, 214);
+            en_cb(1, etbl_handle, 7, 505);
+            en_cb(1, etbl_handle, 7, 506);
+        }
+    }
     if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
         static const uint32_t rt_sync[] = {126, 131, 135, 137, 147, 165, 239, 242, 247, 370, 371};
         for (size_t i = 0; i < sizeof(rt_sync) / sizeof(rt_sync[0]); ++i) {
@@ -1571,8 +1818,15 @@ static void etbl_sync_domains(void) {
     etbl_sync_api_domain(en_dom, en_cb, 6, 1, LOAD(scoped));
     enable_metadata(en_cb, etbl_handle, k);
     if (need_gpu || LOAD(live_graphs) || (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
+        if (LOAD(capture_depth)) {
+            static const uint32_t capture_ids[] = {216,218,220,277,279,281,306,307,418,
+                421,422,423,428,429,430,442,477,478,652,653,119,441,587,588,295,436};
+            for (size_t j = 0; j < sizeof capture_ids / sizeof *capture_ids; ++j)
+                en_cb(1, etbl_handle, 6, capture_ids[j]);
+        }
         static const uint32_t drv_min[] = {11,  322, 389, 495, 496, 497, 498, 513, 514, 515,
-                                           516, 539, 540, 545, 578, 643, 656, 657, 720, 721};
+                                           516, 517, 538, 539, 540, 545, 561, 562, 563, 578, 586,
+                                           643, 656, 657, 692, 696, 714, 720, 721};
         for (size_t i = 0; i < sizeof(drv_min) / sizeof(drv_min[0]); ++i) {
             en_cb(1, etbl_handle, 6, drv_min[i]);
         }
