@@ -193,3 +193,30 @@ extern "C" fn counter_delta(before: &[u32; 5], after: &[u32; 5], out: &mut [u32;
         out[4] = after[4].wrapping_sub(before[4]);
     }
 }
+
+#[no_mangle]
+extern "C" fn pm_metric(index: u32, delta: &[u32; 20], peak: u32) -> f64 {
+    let (num, den) = rupti_core::pma::eval_metric(index, delta, peak);
+    num as f64 / den as f64
+}
+
+#[no_mangle]
+extern "C" fn pm_interval(ns: u64) -> bool {
+    rupti_core::pma::pm_interval_valid(ns)
+}
+
+#[no_mangle]
+extern "C" fn pm_index(sequence: u64, capacity: u64) -> u64 {
+    rupti_core::pma::SampleRing::index(sequence, capacity)
+}
+
+#[no_mangle]
+extern "C" fn pm_catch_up(read: &mut u64, published: u64, capacity: u64, overflow: bool) -> bool {
+    let next = rupti_core::pma::SampleRing {
+        read: *read,
+        overflow,
+    }
+    .catch_up(published, capacity);
+    *read = next.read;
+    next.overflow
+}

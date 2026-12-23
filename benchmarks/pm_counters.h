@@ -101,9 +101,10 @@ static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile
     void *lib = dlopen("librupti_cupti.so", RTLD_NOW | RTLD_GLOBAL);
     void *host = dlopen("librupti.so", RTLD_NOW | RTLD_GLOBAL);
     int (*attach)(const rupti_counter_source *) = host ? dlsym(host, "rupti_pm_attach") : NULL;
+    int (*detach)(uint32_t) = host ? dlsym(host, "rupti_pm_detach") : NULL;
     int (*finish)(ProfilerDeInitialize *) = lib ? dlsym(lib, "cuptiProfilerDeInitialize") : NULL;
     int rc = -ENOSYS;
-    if (attach && finish) {
+    if (attach && detach && finish) {
         rupti_counter_source source = {.profiler = *rm, .subdevice = sub,
                                         .read_end = register_bounds.read_end};
         memcpy(source.registers, profile + 4, sizeof source.registers);
@@ -112,9 +113,9 @@ static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile
             rc = sample_counters(lib, rm, profile);
             ProfilerDeInitialize end = {sizeof end, NULL};
             int status = finish(&end);
-            int detach = attach(NULL);
+            int detached = detach(source.ordinal);
             if (!rc)
-                rc = status ? status : detach;
+                rc = status ? status : detached;
         }
     } else {
         fprintf(stderr, "[PM] missing librupti.so or librupti_cupti.so in loader path\n");
@@ -122,8 +123,10 @@ static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile
     const uint32_t gb202[] = {0x200800, 0x200a00, 0x180400, 0x200000};
     const uint32_t gb100[] = {0x180a00, 0x181e00, 0x201800, 0x24c000};
     const uint32_t gb20b[] = {0x180400, 0x181000, 0x200200, 0x240000};
+    const uint32_t hopper[] = {0x180400, 0x181000, 0x200800, 0x244000};
     const uint32_t *domains = top->architecture == 0x1a0 ? gb100 :
-        top->architecture == 0x1b0 ? (top->implementation == 0xb ? gb20b : gb202) : NULL;
+        top->architecture == 0x1b0 ? (top->implementation == 0xb ? gb20b : gb202) :
+        top->architecture == 0x180 ? hopper : gb20b;
     for (unsigned i = 0; domains && i < 4; ++i) {
         uint32_t pair[] = {domains[i] + 0x9c, 0};
         int status = pmm_command(rm, "STOP PMM", pair);
