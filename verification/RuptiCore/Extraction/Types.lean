@@ -310,7 +310,7 @@ structure pma.SampleRing where
   overflow : Bool
 
 /-- [rupti_core::pma::PmaRecord]
-    Source: 'core/src/pma.rs', lines 589:0-599:1
+    Source: 'core/src/pma.rs', lines 886:0-896:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
