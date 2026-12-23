@@ -165,14 +165,6 @@ fn hw_stamp_invariants() {
     assert_eq!(map_driver_domain(5), 4);
     assert_eq!(map_driver_domain(3), 0);
 
-    assert_eq!(sync_action(2, 147), 2);
-    assert_eq!(sync_action(2, 247), 2);
-    assert_eq!(sync_action(1, 295), 2);
-    assert_eq!(sync_action(1, 436), 2);
-    assert_eq!(sync_action(2, 135), 5);
-    assert_eq!(sync_action(1, 800), 4);
-    assert_eq!(sync_action(2, 211), 0);
-
     assert_eq!(graph_stamp_offset(0, 0, 144), Some(0));
     assert_eq!(graph_stamp_offset(7, 143, 144), Some(7 * 144 + 143));
     assert_eq!(graph_stamp_offset(64, 0, 144), None);
@@ -247,4 +239,31 @@ fn qmd_trampoline_arch_and_cb0_contract() {
     assert_eq!(decode_qmd_pair(100, 0), None);
     assert_eq!(decode_qmd_pair(100, 250), Some((100, 250)));
     assert_eq!(decode_qmd_pair(250, 100), Some((250, 250)));
+}
+
+#[test]
+fn sync_actions_by_domain() {
+    use rupti_core::hw_stamp::sync_action;
+
+    for id in 0..1024 {
+        let driver = match id {
+            121 => 1,
+            295 | 436 => 2,
+            126 | 440 => 3,
+            17 | 800 => 4,
+            119 | 441 | 587 | 588 => 5,
+            _ => 0,
+        };
+        let runtime = match id {
+            137 => 1,
+            147 | 247 => 2,
+            131 | 239 => 3,
+            126 | 165 => 4, // 166 is cudaDeviceGetLimit in both toolkits.
+            135 | 242 | 370 | 371 => 5,
+            _ => 0,
+        };
+        assert_eq!(sync_action(1, id), driver, "driver {id}");
+        assert_eq!(sync_action(2, id), runtime, "runtime {id}");
+        assert_eq!(sync_action(3, id), 0);
+    }
 }

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "rupti.h"
 #include <dlfcn.h>
+#include <link.h>
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -336,9 +337,10 @@ __attribute__((constructor)) static void init(void) {
             const char *chosen = info.dli_fname;
             void *h = dlopen(soname, RTLD_NOLOAD | RTLD_LAZY);
             if (h) {
-                void *sym = dlsym(h, "cuptiGetVersion");
-                Dl_info sinfo;
-                if (sym && dladdr(sym, &sinfo) && sinfo.dli_fbase == info.dli_fbase) {
+                // Compare the mapping itself, even if a dependency exports the same symbols.
+                struct link_map *map = NULL;
+                if (!dlinfo(h, RTLD_DI_LINKMAP, &map) && map &&
+                    (void *)map->l_addr == info.dli_fbase) {
                     chosen = soname;
                 }
                 dlclose(h);
@@ -935,21 +937,22 @@ int elapsed(float *ms, uint64_t start, uint64_t end) {
 // Names outlive asynchronous completion and CUDA module unloading.
 typedef struct {
     atomic_uintptr_t key;
+    atomic_uint static_bytes_plus_one;
     char name[1024];
 } Symbol;
 
 static Symbol names[8192];
 
-static const char *kernel_name(void *function, uint32_t domain, const char *given) {
+static Symbol *kernel_symbol(void *function, uint32_t domain, const char *given) {
     uintptr_t key = (uintptr_t)function;
     if (!key || key == UINTPTR_MAX) {
-        return "<unknown>";
+        return NULL;
     }
     for (uint32_t i = 0; i < 64; i++) {
         Symbol *entry = &names[((key >> 4) + i) % 8192];
         uintptr_t old = atomic_load_explicit(&entry->key, memory_order_acquire);
         if (old == key) {
-            return entry->name;
+            return entry;
         }
         if (old) {
             continue;
@@ -964,11 +967,11 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
                 int (*kernel)(const char **, void *) =
                     load_symbol(&kernel_name_fn, "cuKernelGetName", DRIVER);
                 if (!kernel || kernel(&given, function) || !given) {
-                    return "<unknown>";
+                    return NULL;
                 }
             }
             if (!given) {
-                return "<unknown>";
+                return NULL;
             }
         }
         if (!atomic_compare_exchange_strong(&entry->key, &old, UINTPTR_MAX)) {
@@ -978,9 +981,14 @@ static const char *kernel_name(void *function, uint32_t domain, const char *give
         memcpy(entry->name, given, length);
         entry->name[length] = 0;
         atomic_store_explicit(&entry->key, key, memory_order_release);
-        return entry->name;
+        return entry;
     }
-    return "<unknown>";
+    return NULL;
+}
+
+static const char *kernel_name(void *function, uint32_t domain, const char *given) {
+    Symbol *symbol = kernel_symbol(function, domain, given);
+    return symbol ? symbol->name : "<unknown>";
 }
 
 typedef struct {

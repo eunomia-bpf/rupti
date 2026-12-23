@@ -5,6 +5,7 @@
 41:225 cudaMemcpyAsync | void *dst, const void *src, size_t bytes, uint32_t direction_code, void *stream | copy_op(direction(direction_code), bytes, stream)
 51:235 cudaMemsetAsync | void *dst, int value, size_t bytes, void *stream | fill_op((uint8_t)value, bytes, stream)
 131:239 cudaStreamSynchronize | void *stream | sync_op(3, stream, NULL)
+126 cudaThreadSynchronize | void | sync_op(4, NULL, NULL)
 165 cudaDeviceSynchronize | void | sync_op(4, NULL, NULL)
 135:242 cudaEventRecord | void *event, void *stream | sync_op(0, stream, event)
 137 cudaEventSynchronize | void *event | sync_op(1, NULL, event)

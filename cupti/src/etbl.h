@@ -876,6 +876,10 @@ static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, uint32_t ctx_
     void *st = tls->api_stream[d];
     void *ev = tls->api_event[d];
     uint32_t ev_id = ev ? uid(ev) : UINT32_MAX;
+    uint32_t id = tls->api_cbid[d];
+    bool ptsz = tls->api_dom[d] == 2 ? (id == 239 || id == 242 || id == 247 || id == 371)
+                                     : (id == 436 || id == 440 || id == 441 || id == 588);
+    uint32_t stream_id = (!st && ptsz) || st == (void *)2 ? tid : uid(st);
     if (act == 5) {
         if (!rc && (mask & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
             sequences[ev_id % EVENT_SLOTS] = tls->corr_id;
@@ -885,7 +889,7 @@ static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, uint32_t ctx_
                 .kind = 36,
                 .id = tls->corr_id,
                 .context = ctx_uid,
-                .stream = uid(st),
+                .stream = stream_id,
                 .event = ev_id,
                 .sequence = tls->corr_id,
             };
@@ -897,7 +901,7 @@ static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, uint32_t ctx_
             .kind = 38,
             .id = tls->corr_id,
             .context = ctx_uid,
-            .stream = uid(st),
+            .stream = (act == 1 || act == 4) ? UINT32_MAX : stream_id,
             .detail = act,
             .event = ev_id,
             .sequence = seq,
@@ -1068,7 +1072,7 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
     }
     if (cbid == 4) {
         tls->k_ring = -1;
-        if (tls->in_graph_replay || LOAD(capture_depth)) {
+        if (tls->in_graph_replay || tls->in_graph_qmd || LOAD(capture_depth)) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1149,6 +1153,7 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
     }
 }
 
+// QMD owns kernel nodes only. Copy and fill nodes still need their engine timestamps.
 static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_rel, EtblTls *tls) {
     if (cbid == 1) {
         tls->mc_stream = (void *)w[2];
@@ -1531,7 +1536,7 @@ static void etbl_sync_domains(void) {
 
     etbl_sync_api_domain(en_dom, en_cb, 7, 2, LOAD(scoped));
     if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
-        static const uint32_t rt_sync[] = {131, 135, 137, 147, 165, 239, 242, 247, 370, 371};
+        static const uint32_t rt_sync[] = {126, 131, 135, 137, 147, 165, 239, 242, 247, 370, 371};
         for (size_t i = 0; i < sizeof(rt_sync) / sizeof(rt_sync[0]); ++i) {
             en_cb(1, etbl_handle, 7, rt_sync[i]);
         }

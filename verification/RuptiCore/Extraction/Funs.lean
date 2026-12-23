@@ -201,7 +201,7 @@ def activity.encode
       let i9 ← activity.pair i7 i8
       let r8 ← Array.update r7 8#usize i9
       let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← lift (UScalar.cast .U64 i10)
+      let i11 ← activity.pair i10 w.detail
       let r9 ← Array.update r8 9#usize i11
       let i12 ← lift (UScalar.cast .U64 w.dynamic)
       let r10 ← Array.update r9 10#usize i12
@@ -233,7 +233,7 @@ def activity.encode
       let i9 ← activity.pair i7 i8
       let r8 ← Array.update r7 8#usize i9
       let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← lift (UScalar.cast .U64 i10)
+      let i11 ← activity.pair i10 w.detail
       let r9 ← Array.update r8 9#usize i11
       let i12 ← lift (UScalar.cast .U64 w.dynamic)
       let r10 ← Array.update r9 10#usize i12
@@ -431,7 +431,7 @@ def activity.encode
       let i9 ← activity.pair i7 i8
       let r8 ← Array.update r7 8#usize i9
       let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← lift (UScalar.cast .U64 i10)
+      let i11 ← activity.pair i10 w.detail
       let r9 ← Array.update r8 9#usize i11
       let i12 ← lift (UScalar.cast .U64 w.dynamic)
       let r10 ← Array.update r9 10#usize i12
@@ -463,7 +463,7 @@ def activity.encode
       let i9 ← activity.pair i7 i8
       let r8 ← Array.update r7 8#usize i9
       let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← lift (UScalar.cast .U64 i10)
+      let i11 ← activity.pair i10 w.detail
       let r9 ← Array.update r8 9#usize i11
       let i12 ← lift (UScalar.cast .U64 w.dynamic)
       let r10 ← Array.update r9 10#usize i12
@@ -3013,23 +3013,32 @@ def hw_stamp.sync_action
       if cbid = 242#u32
       then ok 5#u32
       else
-        if cbid = 137#u32
-        then ok 1#u32
+        if cbid = 370#u32
+        then ok 5#u32
         else
-          if cbid = 147#u32
-          then ok 2#u32
+          if cbid = 371#u32
+          then ok 5#u32
           else
-            if cbid = 247#u32
-            then ok 2#u32
+            if cbid = 137#u32
+            then ok 1#u32
             else
-              if cbid = 131#u32
-              then ok 3#u32
+              if cbid = 147#u32
+              then ok 2#u32
               else
-                if cbid = 239#u32
-                then ok 3#u32
-                else if cbid = 165#u32
-                     then ok 4#u32
-                     else ok 0#u32
+                if cbid = 247#u32
+                then ok 2#u32
+                else
+                  if cbid = 131#u32
+                  then ok 3#u32
+                  else
+                    if cbid = 239#u32
+                    then ok 3#u32
+                    else
+                      if cbid = 165#u32
+                      then ok 4#u32
+                      else if cbid = 126#u32
+                           then ok 4#u32
+                           else ok 0#u32
   else
     if domain = 1#u32
     then
@@ -3039,26 +3048,32 @@ def hw_stamp.sync_action
         if cbid = 441#u32
         then ok 5#u32
         else
-          if cbid = 121#u32
-          then ok 1#u32
+          if cbid = 587#u32
+          then ok 5#u32
           else
-            if cbid = 295#u32
-            then ok 2#u32
+            if cbid = 588#u32
+            then ok 5#u32
             else
-              if cbid = 436#u32
-              then ok 2#u32
+              if cbid = 121#u32
+              then ok 1#u32
               else
-                if cbid = 126#u32
-                then ok 3#u32
+                if cbid = 295#u32
+                then ok 2#u32
                 else
-                  if cbid = 440#u32
-                  then ok 3#u32
+                  if cbid = 436#u32
+                  then ok 2#u32
                   else
-                    if cbid = 17#u32
-                    then ok 4#u32
-                    else if cbid = 800#u32
-                         then ok 4#u32
-                         else ok 0#u32
+                    if cbid = 126#u32
+                    then ok 3#u32
+                    else
+                      if cbid = 440#u32
+                      then ok 3#u32
+                      else
+                        if cbid = 17#u32
+                        then ok 4#u32
+                        else if cbid = 800#u32
+                             then ok 4#u32
+                             else ok 0#u32
     else ok 0#u32
 
 /-- [rupti_core::hw_stamp::graph_stamp_offset]:

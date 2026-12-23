@@ -677,7 +677,11 @@ static void nvtx3_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t
 
 static void nvtx3_injection(void) {
   const char *inj_path = getenv("NVTX_INJECTION64_PATH");
-  assert(inj_path && *inj_path);
+  assert(inj_path && !strcmp(inj_path, PROFILE == 12 ? "libcupti.so.12" : "libcupti.so.13"));
+  Handle injection = dlopen(inj_path, RTLD_NOW | RTLD_LOCAL);
+  assert(injection && dlsym(injection, "InitializeInjectionNvtx2") ==
+                          dlsym(RTLD_DEFAULT, "InitializeInjectionNvtx2"));
+  dlclose(injection);
   for (int i = 0; i < 16; i++) {
     core_fns[i] = NULL;
     core2_fns[i] = NULL;
@@ -838,8 +842,9 @@ static void runtime_cbid_and_coverage(void) {
   int (*occ)(int *, const void *, int, size_t, U) =
       dlsym(RTLD_DEFAULT, "cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags");
   int (*cap)(Handle, int *) = dlsym(RTLD_DEFAULT, "cudaStreamIsCapturing");
+  int (*cap_ptsz)(Handle, int *) = dlsym(RTLD_DEFAULT, "cudaStreamIsCapturing_ptsz");
   int (*gfs)(Handle *, const void *) = dlsym(RTLD_DEFAULT, "cudaGetFuncBySymbol");
-  assert(l505 && l506 && gle && ple && eq && dga && occ && cap && gfs);
+  assert(l505 && l506 && gle && ple && eq && dga && occ && cap && cap_ptsz && gfs);
   Handle sub = NULL;
   OK(cuptiSubscribe(&sub, rt_cb, NULL));
   OK(cuptiEnableDomain(1, sub, 2));
@@ -854,17 +859,18 @@ static void runtime_cbid_and_coverage(void) {
   OK(dga(&val, 1, 0));
   OK(occ(&val, FUNC, 128, 0, 0));
   OK(cap(STREAM, &st));
+  OK(cap_ptsz(STREAM, &st));
   Handle fn_out = NULL;
   OK(gfs(&fn_out, FUNC));
   OK(cuptiActivityFlushAll(1));
-  assert(rt_seen[211] == 1 && rt_seen[214] == 1);
-  assert(rt_cb_seen[211] == 1 && rt_cb_seen[214] == 1);
-  assert(rt_seen[10] == 1 && rt_seen[11] == 1 && rt_seen[138] == 1 &&
-         rt_seen[200] == 1 && rt_seen[251] == 1 && rt_seen[317] == 1 && rt_seen[336] == 1);
+  const U ids[] = {211, 214, 10, 11, 138, 200, 251, 317, 318, 336};
+  for (size_t i = 0; i < sizeof ids / sizeof *ids; ++i)
+    assert(rt_seen[ids[i]] == 1 && rt_cb_seen[ids[i]] == 1);
   OK(cuptiUnsubscribe(sub));
   OK(cuptiFinalize());
 }
 
+static U sync_types[5];
 static U sync_only_events, sync_only_syncs, sync_only_wait_ev;
 static Q sync_only_wait_seq;
 static void sync_only_done(Handle c, U s, uint8_t *b, size_t size, size_t valid) {
@@ -877,6 +883,9 @@ static void sync_only_done(Handle c, U s, uint8_t *b, size_t size, size_t valid)
       sync_only_events++;
     else if (kind == 38) {
       sync_only_syncs++;
+      U type = word(p, 4);
+      assert(type >= 1 && type <= 4);
+      sync_types[type]++;
       if (word(p, 4) == 2) {
         sync_only_wait_ev = word(p, 36);
         sync_only_wait_seq = PROFILE == 12 ? 0 : wide(p, 40);
@@ -909,6 +918,23 @@ static void sync_without_cuda_event_test(void) {
   OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
   OK(cuptiActivityFlushAll(1));
   assert(sync_only_events == 1 && sync_only_syncs == 1);
+  memset(sync_types, 0, sizeof sync_types);
+  int (*thread_sync)(void) = dlsym(RTLD_DEFAULT, "cudaThreadSynchronize");
+  int (*device_sync)(void) = dlsym(RTLD_DEFAULT, "cudaDeviceSynchronize");
+  int (*event_sync)(Handle) = dlsym(RTLD_DEFAULT, "cudaEventSynchronize");
+  int (*record)(Handle, Handle, U) = dlsym(RTLD_DEFAULT, "cudaEventRecordWithFlags");
+  int (*ptsz)(Handle, Handle, U) = dlsym(RTLD_DEFAULT, "cudaEventRecordWithFlags_ptsz");
+  assert(thread_sync && device_sync && event_sync && record && ptsz);
+  OK(record((Handle)77, STREAM, 1));
+  OK(ptsz((Handle)77, STREAM, 1));
+  OK(event_sync((Handle)77));
+  OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
+  OK(cudaStreamSynchronize(STREAM));
+  OK(thread_sync());
+  OK(device_sync());
+  OK(cuptiActivityFlushAll(1));
+  assert(sync_only_events == 3 && sync_types[1] == 1 && sync_types[2] == 1 &&
+         sync_types[3] == 1 && sync_types[4] == 2);
   OK(cuptiActivityDisable(36));
   OK(cuptiActivityDisable(38));
   OK(cuptiFinalize());

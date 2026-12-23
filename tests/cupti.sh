@@ -30,10 +30,16 @@ for p in sys.argv[1:]:
     assert sz <= 256, f"{p}: PT_TLS p_memsz {sz} > 256 (breaks late dlopen)"
     print(f"PT_TLS {p}: {sz} bytes (<= 256)")
 PY
-unset RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
+unset NVTX_INJECTION64_PATH RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
+compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+for major in 12 13; do
+  compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
+    -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
+  run RUPTI_FORCE_EVENTS=0 "$dir/etbl"
+done
 compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   lib=libcupti.so.$major
@@ -68,6 +74,7 @@ for major in 12 13; do
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 static _Thread_local __attribute__((tls_model("initial-exec"))) char hog[1000];
 int main(int argc, char **argv) {
     hog[0] = (char)argc;
@@ -76,11 +83,16 @@ int main(int argc, char **argv) {
     int (*ver)(uint32_t *) = dlsym(h, "cuptiGetVersion");
     uint32_t v = 0;
     if (!ver || ver(&v) != 0 || v == 0) { fprintf(stderr, "cuptiGetVersion failed\n"); return 2; }
+    const char *path = getenv("NVTX_INJECTION64_PATH");
+    void *inj = path ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+    if (!inj || dlsym(inj, "InitializeInjectionNvtx2") != dlsym(h, "InitializeInjectionNvtx2"))
+        return 4;
+    dlclose(inj);
     return (hog[0] == 2) ? 0 : 3;
 }
 EOF
   compile "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
-  run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$out/$lib"
+  run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$(readlink -f "$out/$lib")"
 done
 if [ "${1:-native}" = native ]; then
   compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \

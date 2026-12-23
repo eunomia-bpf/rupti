@@ -148,6 +148,28 @@ theorem map_driver_domain_spec (d : U32) :
   unfold map_driver_domain
   step*
 
+private lemma or_cases_ite {α : Type} (p q : Prop) [Decidable p] [Decidable q] (x y : α) :
+    (if p ∨ q then x else y) = if p then x else if q then x else y := by
+  by_cases h : p <;> simp [h]
+
+-- The same numeric ID may describe different operations in the two domains.
+theorem sync_action_spec (d c : U32) :
+    sync_action d c = ok (
+      if d = 2#u32 then
+        if c = 135#u32 ∨ c = 242#u32 ∨ c = 370#u32 ∨ c = 371#u32 then 5#u32
+        else if c = 137#u32 then 1#u32
+        else if c = 147#u32 ∨ c = 247#u32 then 2#u32
+        else if c = 131#u32 ∨ c = 239#u32 then 3#u32
+        else if c = 165#u32 ∨ c = 126#u32 then 4#u32 else 0#u32
+      else if d = 1#u32 then
+        if c = 119#u32 ∨ c = 441#u32 ∨ c = 587#u32 ∨ c = 588#u32 then 5#u32
+        else if c = 121#u32 then 1#u32
+        else if c = 295#u32 ∨ c = 436#u32 then 2#u32
+        else if c = 126#u32 ∨ c = 440#u32 then 3#u32
+        else if c = 17#u32 ∨ c = 800#u32 then 4#u32 else 0#u32
+      else 0#u32) := by
+  simp only [sync_action, or_cases_ite, apply_ite ok]
+
 theorem sync_action_bounded (domain cbid : U32) :
     sync_action domain cbid ⦃ a => a.val ≤ 5 ⦄ := by
   unfold sync_action
@@ -200,134 +222,129 @@ private lemma bv_mask_preserve3 {n : Nat} (a b m m0 k c : BitVec n)
   simp only [BitVec.getElem_and, BitVec.getElem_or] at h1 h2 h3 ⊢
   cases hmi : m[i] <;> simp_all
 
-private lemma mask_eq_zero_of_not_bne {x y : U64} (i : U64)
-    (hi : i.bv = x.bv &&& y.bv) (h : ¬(i != 0#u64) = true) : x &&& y = 0#u64 := by
-  have hieq : i = 0#u64 := by simpa [bne] using h
-  apply UScalar.eq_of_bv_eq
-  change x.bv &&& y.bv = (0#u64).bv
-  rw [← hi, hieq]
+private lemma uscalar_eq_of_bv {ty : UScalarTy} {x y : UScalar ty} (h : x.bv = y.bv) :
+    x = y := by
+  cases x; cases y; exact congrArg UScalar.mk h
+
+private lemma mask_eq_zero_of_not_bne (x : U64)
+    (h : ¬(x &&& 15#u64 != 0#u64) = true) : x &&& 15#u64 = 0#u64 := by
+  exact bne_eq_false_iff_eq.mp (Bool.eq_false_iff.mpr h)
 
 theorem qmd_trampoline_arch_spec (major minor : U32) :
-    qmd_trampoline_arch major minor ⦃ a =>
-      a.val ≤ 5 ∧
-      (major = 12#u32 → a = 1#u32) ∧
-      (major = 10#u32 → a = 2#u32) ∧
-      (major = 9#u32 → a = 3#u32) ∧
-      (major = 8#u32 ∧ minor = 9#u32 → a = 4#u32) ∧
-      (major = 8#u32 ∧ minor ≠ 9#u32 → a = 5#u32) ⦄ := by
-  unfold qmd_trampoline_arch
-  step*
+    qmd_trampoline_arch major minor = ok (
+      if major = 12#u32 then 1#u32 else if major = 10#u32 then 2#u32
+      else if major = 9#u32 then 3#u32 else if major = 8#u32 then
+        if minor = 9#u32 then 4#u32 else 5#u32
+      else 0#u32) := by
+  by_cases h : major = 8#u32 <;> simp only [qmd_trampoline_arch, h, ↓reduceIte, apply_ite ok]
 
-theorem qmd_cb0_va_spec (ver : U16) (w_lo w_hi : U32) :
-    qmd_cb0_va ver w_lo w_hi ⦃ r =>
-      match r with
-      | .None => True
-      | .Some va =>
-          va ≠ 0#u64 ∧
-          (ver = 5#u16 ∨ ver = 260#u16 ∨ ver = 4#u16 ∨ ver = 3#u16) ⦄ := by
-  unfold qmd_cb0_va
-  step*
+private lemma shl32 (x : U64) : x <<< 32#i32 = ok (⟨x.bv <<< 32⟩ : U64) := by rfl
+private lemma shl6 (x : U64) : x <<< 6#i32 = ok (⟨x.bv <<< 6⟩ : U64) := by rfl
+private lemma shr4 (x : U64) : x >>> 4#i32 = ok (⟨x.bv >>> 4⟩ : U64) := by rfl
+private lemma shr32 (x : U64) : x >>> 32#i32 = ok (⟨x.bv >>> 32⟩ : U64) := by rfl
+private lemma shr36 (x : U64) : x >>> 36#i32 = ok (⟨x.bv >>> 36⟩ : U64) := by rfl
 
-theorem qmd_cb0_ts_offset_spec (ver : U16) :
-    qmd_cb0_ts_offset ver ⦃ r =>
-      match r with
-      | .None => ver ≠ 5#u16 ∧ ver ≠ 260#u16 ∧ ver ≠ 4#u16 ∧ ver ≠ 3#u16
-      | .Some off =>
-          off.val % 8 = 0 ∧
-          ((ver = 5#u16 ∨ ver = 260#u16) → off = 0x170#u64) ∧
-          (ver = 4#u16 → off = 0x120#u64) ∧
-          (ver = 3#u16 → off = 0x1880#u64) ⦄ := by
-  unfold qmd_cb0_ts_offset
-  step*
+private def cb0 (lo hi mask : U32) (shift : Nat) : CoreModels.core.option.Option U64 :=
+  let raw := (((hi.bv &&& mask.bv).zeroExtend 64 <<< 32) ||| lo.bv.zeroExtend 64)
+  let va : U64 := ⟨raw <<< shift⟩
+  if va = 0#u64 then .None else .Some va
 
-theorem qmd_patch_prog_spec (ver : U16) (tramp_va : U64) (orig_hi : U32) :
-    qmd_patch_prog ver tramp_va orig_hi ⦃ r =>
-      match r with
-      | .None => True
-      | .Some p =>
-          tramp_va ≠ 0#u64 ∧
-          (ver = 5#u16 ∨ ver = 260#u16 ∨ ver = 4#u16 ∨ ver = 3#u16) ∧
-          (ver = 5#u16 → (tramp_va &&& 0xf#u64) = 0#u64 ∧
-            (p.2 &&& 0xffe00000#u32) = (orig_hi &&& 0xffe00000#u32)) ∧
-          ((ver = 260#u16 ∨ ver = 4#u16) →
-            (p.2 &&& 0xfe000000#u32) = (orig_hi &&& 0xfe000000#u32)) ∧
-          (ver = 3#u16 →
-            (p.2 &&& 0xfffe0000#u32) = (orig_hi &&& 0xfffe0000#u32)) ⦄ := by
-  unfold qmd_patch_prog
-  step*
-  · exact mask_eq_zero_of_not_bne i i_post1 ‹_›
-  · apply UScalar.eq_of_bv_eq
-    change hi.bv &&& _ = _
-    rw [hi_post1, i2_post1, i5_post1]
-    exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-  · apply UScalar.eq_of_bv_eq
-    change hi.bv &&& _ = _
-    rw [hi_post1, i_post1, i3_post1]
-    exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-  · apply UScalar.eq_of_bv_eq
-    change hi.bv &&& _ = _
-    rw [hi_post1, i_post1, i3_post1]
-    exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-  · apply UScalar.eq_of_bv_eq
-    change hi.bv &&& _ = _
-    rw [hi_post1, i_post1, i3_post1]
-    exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
+theorem qmd_cb0_va_spec (v : U16) (lo hi : U32) :
+    qmd_cb0_va v lo hi = ok (
+      if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then cb0 lo hi 0x7ffff#u32 6
+      else if v = 3#u16 then cb0 lo hi 0x1ffff#u32 0 else .None) := by
+  simp only [qmd_cb0_va, or_cases_ite, cb0, apply_ite ok, BitVec.shiftLeft_zero,
+    lift, bind_ok, shl32, shl6]
+  rfl
 
-theorem qmd_patch_rel_spec (ver : U16) (end_va : U64) (orig_hi orig_ctrl : U32) :
-    qmd_patch_rel ver end_va orig_hi orig_ctrl ⦃ r =>
-      match r with
-      | .None => True
-      | .Some p =>
-          end_va ≠ 0#u64 ∧ (end_va &&& 0xf#u64) = 0#u64 ∧
-          (ver = 5#u16 ∨ ver = 260#u16 ∨ ver = 4#u16 ∨ ver = 3#u16) ∧
-          ((ver = 5#u16 ∨ ver = 260#u16 ∨ ver = 4#u16) →
-            (p.2.1 &&& 0xfe000000#u32) = (orig_hi &&& 0xfe000000#u32) ∧
-            (p.2.2 &&& 0x00010000#u32) = 0x00010000#u32) ∧
-          (ver = 3#u16 →
-            (p.2.1 &&& 0x1f7fff00#u32) = (orig_hi &&& 0x1f7fff00#u32) ∧
-            (p.2.1 &&& 0x00800000#u32) = 0x00800000#u32 ∧
-            p.2.2 = orig_ctrl) ⦄ := by
-  unfold qmd_patch_rel
-  step*
-  all_goals refine ⟨by assumption, mask_eq_zero_of_not_bne i i_post1 ‹_›, ?_, ?_, ?_⟩
-  · exact Or.inl rfl
-  · intro _; constructor
-    · apply UScalar.eq_of_bv_eq; change hi.bv &&& _ = _; rw [hi_post1, i1_post1, i4_post1]
-      exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-    · apply UScalar.eq_of_bv_eq; change ctrl.bv &&& _ = _; rw [ctrl_post1]
-      exact bv_bit_set _ _
-  · intro h; cases h
-  · exact Or.inr (Or.inl rfl)
-  · intro _; constructor
-    · apply UScalar.eq_of_bv_eq; change hi.bv &&& _ = _; rw [hi_post1, i1_post1, i4_post1]
-      exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-    · apply UScalar.eq_of_bv_eq; change ctrl.bv &&& _ = _; rw [ctrl_post1]
-      exact bv_bit_set _ _
-  · intro h; cases h
-  · exact Or.inr (Or.inr (Or.inl rfl))
-  · intro _; constructor
-    · apply UScalar.eq_of_bv_eq; change hi.bv &&& _ = _; rw [hi_post1, i1_post1, i4_post1]
-      exact bv_mask_preserve orig_hi.bv _ _ _ (by decide)
-    · apply UScalar.eq_of_bv_eq; change ctrl.bv &&& _ = _; rw [ctrl_post1]
-      exact bv_bit_set _ _
-  · intro h; cases h
-  · exact Or.inr (Or.inr (Or.inr rfl))
-  · intro h; rcases h with h | h | h <;> cases h
-  · refine ⟨?_, ?_, rfl⟩
-    · apply UScalar.eq_of_bv_eq; change hi.bv &&& _ = _; rw [hi_post1, i5_post1, i1_post1, i4_post1]
-      exact bv_mask_preserve3 orig_hi.bv _ _ _ _ _ (by decide) (by decide) (by decide)
-    · apply UScalar.eq_of_bv_eq; change hi.bv &&& _ = _; rw [hi_post1]
-      exact bv_bit_set _ _
+theorem qmd_cb0_ts_offset_spec (v : U16) :
+    qmd_cb0_ts_offset v = ok (
+      if v = 5#u16 ∨ v = 260#u16 then .Some 0x170#u64
+      else if v = 4#u16 then .Some 0x120#u64
+      else if v = 3#u16 then .Some 0x1880#u64 else .None) := by
+  simp only [qmd_cb0_ts_offset, or_cases_ite, apply_ite ok]
+
+private def wordAt (va : U64) (shift : Nat) : U32 := ⟨(va.bv >>> shift).zeroExtend 32⟩
+
+private def mergeHi (orig addr keep field : U32) := (orig &&& keep) ||| (addr &&& field)
+
+private lemma merge_preserves (orig addr keep field : U32)
+    (h : field.bv &&& keep.bv = 0) :
+    mergeHi orig addr keep field &&& keep = orig &&& keep := by
+  apply uscalar_eq_of_bv
+  exact bv_mask_preserve orig.bv addr.bv keep.bv field.bv h
+
+theorem qmd_patch_prog_spec (v : U16) (va : U64) (orig : U32) :
+    qmd_patch_prog v va orig = ok (
+      if va = 0#u64 then .None
+      else if v = 5#u16 then
+        if va &&& 15#u64 ≠ 0#u64 then .None else
+        .Some (wordAt va 4, mergeHi orig (wordAt va 36) 0xffe00000#u32 0x001fffff#u32)
+      else if v = 260#u16 ∨ v = 4#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfe000000#u32 0x01ffffff#u32)
+      else if v = 3#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfffe0000#u32 0x0001ffff#u32)
+      else .None) := by
+  simp only [qmd_patch_prog, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
+    BitVec.ushiftRight_zero, bne_iff_ne, shr32, shr4, shr36]
+  rfl
+
+theorem qmd_patch_rel_spec (v : U16) (va : U64) (orig ctrl : U32) :
+    qmd_patch_rel v va orig ctrl = ok (
+      if va = 0#u64 ∨ va &&& 15#u64 ≠ 0#u64 then .None
+      else if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0xfe000000#u32 0x01ffffff#u32,
+          (ctrl &&& 0xeff9ffff#u32) ||| 0x10000#u32)
+      else if v = 3#u16 then
+        .Some (wordAt va 0, mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32 |||
+          0x800000#u32, ctrl)
+      else .None) := by
+  simp only [qmd_patch_rel, or_cases_ite, lift, bind_ok, apply_ite ok, wordAt,
+    BitVec.ushiftRight_zero, bne_iff_ne, shr32]
+  rfl
+
+theorem qmd_program_control (v : U16) (va : U64) (orig lo hi : U32)
+    (h : qmd_patch_prog v va orig = ok (.Some (lo, hi))) :
+    va ≠ 0#u64 ∧ (v = 5#u16 → va &&& 15#u64 = 0#u64) ∧
+    (let mask := if v = 5#u16 then 0xffe00000#u32
+                 else if v = 3#u16 then 0xfffe0000#u32 else 0xfe000000#u32
+     hi &&& mask = orig &&& mask) := by
+  rw [qmd_patch_prog_spec] at h
+  split_ifs at h <;> cases RustM.ok_injective h
+  all_goals refine ⟨by assumption, by intros; scalar_tac, ?_⟩
+  all_goals split_ifs <;> first | exact merge_preserves _ _ _ _ (by decide) | scalar_tac
+
+theorem qmd_release_control (v : U16) (va : U64) (orig ctrl lo hi out : U32)
+    (h : qmd_patch_rel v va orig ctrl = ok (.Some (lo, hi, out))) :
+    va ≠ 0#u64 ∧ va &&& 15#u64 = 0#u64 ∧
+    (if v = 3#u16 then
+       hi &&& 0x1f7fff00#u32 = orig &&& 0x1f7fff00#u32 ∧
+       hi &&& 0x800000#u32 = 0x800000#u32 ∧ out = ctrl
+     else
+       hi &&& 0xfe000000#u32 = orig &&& 0xfe000000#u32 ∧
+       out &&& 0x10000#u32 = 0x10000#u32) := by
+  rw [qmd_patch_rel_spec] at h
+  split_ifs at h <;> cases RustM.ok_injective h
+  all_goals refine ⟨by scalar_tac, mask_eq_zero_of_not_bne va ?_, ?_⟩
+  all_goals try (rw [bne_iff_ne]; tauto)
+  · rw [ite_eq_right (by scalar_tac)]
+    refine ⟨merge_preserves _ _ _ _ (by decide), ?_⟩
+    apply uscalar_eq_of_bv
+    exact bv_bit_set (ctrl &&& 0xeff9ffff#u32).bv (0x10000#u32).bv
+  · rw [ite_eq_left (by assumption)]
+    refine ⟨?_, ?_, rfl⟩
+    · apply uscalar_eq_of_bv
+      exact bv_mask_preserve3 orig.bv (wordAt va 32).bv (0x1f7fff00#u32).bv
+        (0x1fffff00#u32).bv (0xff#u32).bv (0x800000#u32).bv (by decide) (by decide) (by decide)
+    · apply uscalar_eq_of_bv
+      exact bv_bit_set (mergeHi orig (wordAt va 32) 0x1fffff00#u32 0xff#u32).bv (0x800000#u32).bv
 
 theorem decode_qmd_pair_spec (bt et : U64) :
     decode_qmd_pair bt et ⦃ r =>
       match r with
       | .None => bt = 0#u64 ∨ et = 0#u64
-      | .Some p => bt ≠ 0#u64 ∧ et ≠ 0#u64 ∧ p.1 = bt ∧ p.1.val ≤ p.2.val ∧
-          (bt.val ≤ et.val → p.2 = et) ⦄ := by
+      | .Some p => bt ≠ 0#u64 ∧ et ≠ 0#u64 ∧ p.1 = bt ∧ p.2.val = max bt.val et.val ⦄ := by
   unfold decode_qmd_pair
-  step*
-  · exact ⟨by assumption, by assumption, Nat.le_refl _, fun h => by scalar_tac⟩
-  · exact ⟨by assumption, by assumption, by scalar_tac, fun _ => trivial⟩
+  step* <;> scalar_tac
 
 end HwStampProof

@@ -108,6 +108,18 @@ int cudaStreamIsCapturing(Handle s, int *status) {
   if (status) *status = 0;
   return 0;
 }
+int cudaStreamIsCapturing_ptsz(Handle s, int *status) {
+  return cudaStreamIsCapturing(s, status);
+}
+int cudaThreadSynchronize(void) { return 0; }
+int cudaDeviceSynchronize(void) { return 0; }
+int cudaEventSynchronize(Handle e) { return !e; }
+int cudaEventRecordWithFlags(Handle e, Handle s, U flags) {
+  return !e || s != STREAM || flags != 1;
+}
+int cudaEventRecordWithFlags_ptsz(Handle e, Handle s, U flags) {
+  return !e || s != STREAM || flags != 1;
+}
 int cudaGetFuncBySymbol(Handle *out, const void *sym) {
   if (out) *out = (Handle)sym;
   return 0;

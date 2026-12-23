@@ -146,7 +146,7 @@ pub fn map_driver_domain(internal: u32) -> u32 {
 /// 0=none, 1=EventSync, 2=StreamWaitEvent, 3=StreamSync, 4=Context/DeviceSync, 5=EventRecord.
 pub fn sync_action(domain: u32, cbid: u32) -> u32 {
     if domain == 2 {
-        if cbid == 135 || cbid == 242 {
+        if cbid == 135 || cbid == 242 || cbid == 370 || cbid == 371 {
             5
         } else if cbid == 137 {
             1
@@ -154,13 +154,13 @@ pub fn sync_action(domain: u32, cbid: u32) -> u32 {
             2
         } else if cbid == 131 || cbid == 239 {
             3
-        } else if cbid == 165 {
+        } else if cbid == 165 || cbid == 126 {
             4
         } else {
             0
         }
     } else if domain == 1 {
-        if cbid == 119 || cbid == 441 {
+        if cbid == 119 || cbid == 441 || cbid == 587 || cbid == 588 {
             5
         } else if cbid == 121 {
             1

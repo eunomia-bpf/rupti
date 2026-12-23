@@ -218,7 +218,7 @@ def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
     [k,0,a.val,z,z,packed w.device w.context,packed w.stream (grid[0]'(by simp [grid])),
      packed (grid[1]'(by simp [grid])) (grid[2]'(by simp [grid])),
      packed (block[0]'(by simp [block])) (block[1]'(by simp [block])),
-     (block[2]'(by simp [block])).val,w.dynamic.val,packed 0#u32 w.id,w.id.val,w.name.val,
+     packed (block[2]'(by simp [block])) w.detail,w.dynamic.val,packed 0#u32 w.id,w.id.val,w.name.val,
      0,0,0,0,w.node.val,packed 0#u32 w.graph] ++ List.replicate 8 0
   else if k = 1 ∨ k = 2 then
     [packed w.kind w.detail,w.bytes.val,a.val,z,packed w.device w.context,packed w.stream w.id,

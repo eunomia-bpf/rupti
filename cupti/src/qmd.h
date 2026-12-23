@@ -222,27 +222,43 @@ static void qmd_init_ring(HwCtxRing *r, void *ctx) {
     atomic_store_explicit(&etbl_qmd_build_lock, false, memory_order_release);
 }
 
+static Dimensions qmd_dims(uint32_t x, uint32_t y, uint32_t z) {
+    return (Dimensions){x ? x : 1, y ? y : 1, z ? z : 1};
+}
+
 static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
-                             Dimensions *block, uint32_t *smem) {
-    uint32_t w[44];
-    if (ver == 0x0005) {
-        memcpy(w + 34, qmd + 0x88, 32);
-        *block = (Dimensions){w[34] & 0xffffu, w[34] >> 16, w[35] & 0xffu};
-        *smem = (w[36] & 0x7ffu) << 7;
-        *grid = (Dimensions){w[39], w[40] & 0xffffu, w[41] & 0xffffu};
-    } else if (ver == 0x0104 || ver == 0x0004) {
-        uint32_t sm_w = 0;
-        memcpy(&sm_w, qmd + 0x48, 4);
-        memcpy(w + 32, qmd + 0x80, 24);
-        *grid = (Dimensions){w[32], w[33] & 0xffffu, w[34] & 0xffffu};
-        *block = (Dimensions){w[36] & 0xffffu, w[36] >> 16, w[37] & 0xffu};
-        *smem = (sm_w >> 8) & 0x3ffffu;
-    } else if (ver == 0x0003) {
-        memcpy(w + 12, qmd + 0x30, 32);
-        *grid = (Dimensions){w[12], w[13] & 0xffffu, w[14] & 0xffffu};
-        *smem = w[17] & 0x3ffffu;
-        *block = (Dimensions){w[18] & 0xffffu, w[18] >> 16, w[19] & 0xffffu};
+                             Dimensions *block) {
+    // Grid Y and Z occupy the low halves of successive words on all three layouts.
+    uint32_t g[3], b[2];
+    size_t grid_off = ver == 5 ? 0x9c : ver == 3 ? 0x30 : 0x80;
+    size_t block_off = ver == 5 ? 0x88 : ver == 3 ? 0x48 : 0x90;
+    memcpy(g, qmd + grid_off, sizeof g);
+    memcpy(b, qmd + block_off, sizeof b);
+    *grid = qmd_dims(g[0], g[1] & 0xffffu, g[2] & 0xffffu);
+    // v3 starts at bit 592, halfway through word 18. v4/v5 have an 8-bit Z.
+    *block = ver == 3 ? qmd_dims(b[0] >> 16, b[1] & 0xffffu, b[1] >> 16)
+                      : qmd_dims(b[0] & 0xffffu, b[0] >> 16, b[1] & 0xffu);
+}
+
+// The QMD allocation includes reserved and dynamic bytes. Only the function
+// attribute describes static storage. Cache it alongside the persistent name.
+static uint32_t qmd_static_bytes(Symbol *symbol, void *function) {
+    if (!symbol) {
+        return 0;
     }
+    uint32_t cached = LOAD(symbol->static_bytes_plus_one);
+    if (cached) {
+        return cached - 1;
+    }
+    static _Atomic(void *) fn;
+    int (*query)(int *, int, void *) = load_symbol(&fn, "cuFuncGetAttribute", DRIVER);
+    int bytes = 0;
+    // CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES. Larger allocations require dynamic opt-in.
+    if (!query || query(&bytes, 1, function) || bytes < 0 || bytes > 48 * 1024) {
+        bytes = 0;
+    }
+    atomic_store_explicit(&symbol->static_bytes_plus_one, (unsigned)bytes + 1, memory_order_relaxed);
+    return (uint32_t)bytes;
 }
 
 static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
@@ -319,15 +335,15 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         if (!e) e = wr(ctx, pb, qmd_va + rel_off, qmd_cpu + rel_off, 8, 0);
         if (!e && ctrl_off) e = wr(ctx, pb, qmd_va + ctrl_off, qmd_cpu + ctrl_off, 4, 0);
     }
-    const char *kname = kernel_name((void *)w[3], 1, NULL);
+    Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
+    uint32_t static_bytes = qmd_static_bytes(symbol, (void *)w[3]);
     tls->in_alloc = false;
     if (e != 0) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         return;
     }
     Dimensions grid = {0}, block = {0};
-    uint32_t smem = 0;
-    qmd_extract_dims(ver, qmd_cpu, &grid, &block, &smem);
+    qmd_extract_dims(ver, qmd_cpu, &grid, &block);
     uint32_t cid = tls->depth
                        ? tls->corr_id
                        : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
@@ -337,10 +353,11 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         .device = (uint32_t)r->dev,
         .context = r->ctx_uid,
         .stream = tls->in_graph_qmd ? tls->g_launch_work.stream : uid((void *)w[8]),
-        .name = kname,
+        .name = symbol ? symbol->name : "<unknown>",
         .grid = grid,
         .block = block,
-        .dynamic = smem,
+        .detail = static_bytes,
+        .dynamic = 0,
         .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
         .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
     };
