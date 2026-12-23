@@ -30,7 +30,10 @@ rupti_pm_snapshot_full
 rupti_pm_span
 rupti_pm_start
 rupti_pm_stop
+rupti_pm_stream_drain
 rupti_pm_stream_enable
+rupti_pm_stream_start
+rupti_pm_stream_stop
 rupti_pm_topology_credits
 rupti_pm_update
 rupti_report_pop

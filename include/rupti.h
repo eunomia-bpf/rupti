@@ -125,6 +125,10 @@ int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
 int rupti_pm_auto_close(uint32_t ordinal);
 int rupti_pm_snapshot(uint32_t ordinal, uint64_t (*now)(void), rupti_counter_snapshot *);
+int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns);
+int rupti_pm_stream_stop(uint32_t ordinal);
+int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
+                          size_t *count_out, int *overflow_out);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
 int rupti_rm_free(const rupti_rm *);
