@@ -504,60 +504,100 @@ pub fn pmm_extra_registers(v: Variant) -> Option<[u32; 15]> {
     ])
 }
 
-/// Convert a validated GPU time-interval period (ns) to Blackwell 108 MHz
-/// PMASYS periodic trigger ticks (`interval_ns * 108 / 1000`).
+/// Convert a validated GPU time-interval period (ns) to 108 MHz PMASYS
+/// fixed-frequency periodic trigger ticks (`interval_ns * 108 / 1000`).
 pub fn pm_periodic_ticks(v: Variant, interval_ns: u64) -> Option<u64> {
     if !pm_interval_valid(interval_ns) {
         return None;
     }
     match v {
-        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some((interval_ns * 108) / 1000),
+        Variant::Hopper | Variant::Ada | Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => {
+            Some((interval_ns * 108) / 1000)
+        }
         _ => None,
     }
 }
 
-/// Indexed register-op writes `(offset, value, mask)` that arm Blackwell
-/// autonomous hardware periodic PMA DMA streaming and start PMM packet output.
+/// Indexed register-op writes `(offset, value, mask)` that arm Hopper, Ada,
+/// and Blackwell autonomous hardware periodic PMA DMA streaming.
 pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(u32, u32, u32)> {
     let ticks = pm_periodic_ticks(v, interval_ns)?;
     let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
     let all = u32::MAX;
-    match i {
-        0 => Some((0x2b111c, 0, 1)),
-        1 => Some((0x2b0a24, 0, all)),
-        2 => Some((0x2b0a10, 0x8000_0002, all)),
-        3 => Some((0x2b111c, 0x0010_0000, 0x0010_0000)),
-        4 => Some((0x2b1158, 0, all)),
-        5 => Some((0x2b115c, 0, all)),
-        6 => Some((0x2b1170, 0, all)),
-        7 => Some((0x2b1128, all, all)),
-        8 => Some((0x2b112c, all, all)),
-        9 => Some((0x2b1130, all, all)),
-        10 => Some((0x2b1134, all, all)),
-        11 => Some((0x2b1140, all, all)),
-        12 => Some((0x2b1144, all, all)),
-        13 => Some((0x2b1174, 0, all)),
-        14 => Some((0x2b1178, 0, all)),
-        15 => Some((0x2b117c, 0, all)),
-        16 => Some((0x2b1120, ticks as u32, all)),
-        17 => Some((0x2b1124, (ticks >> 32) as u32, all)),
-        18 => Some((0x2b111c, 0x0010_0106, all)),
-        19 => Some((0x2b0a24, 0x0400_0000, all)),
-        20 => Some((0x2b0a10, 0x8000_0002, all)),
-        21 => Some((sm0 + 0x108, 0x0400_0000, all)),
-        22 => Some((sm0 + 0x128, 0x0000_03f5, all)),
-        23 => Some((sm0 + 0x9c, 5, all)),
-        24 => Some((sm1 + 0x108, 0x0400_0000, all)),
-        25 => Some((sm1 + 0x128, 0x0000_03f6, all)),
-        26 => Some((sm1 + 0x9c, 5, all)),
-        27 => Some((fbp + 0x108, 0x0400_0000, all)),
-        28 => Some((fbp + 0x128, 0x0000_054f, all)),
-        29 => Some((fbp + 0x9c, 5, all)),
-        30 => Some((sys + 0x108, 0x0400_0000, all)),
-        31 => Some((sys + 0x128, 0x0000_03f4, all)),
-        32 => Some((sys + 0x9c, 5, all)),
-        33 => Some((0x2b0a24, 1, 1)),
-        34 => Some((0x2b111c, 1, 1)),
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 0, 1)),
+            1 => Some((0x2b0a24, 0, all)),
+            2 => Some((0x2b0a10, 0x8000_0002, all)),
+            3 => Some((0x2b111c, 0x0010_0000, 0x0010_0000)),
+            4 => Some((0x2b1158, 0, all)),
+            5 => Some((0x2b115c, 0, all)),
+            6 => Some((0x2b1170, 0, all)),
+            7 => Some((0x2b1128, all, all)),
+            8 => Some((0x2b112c, all, all)),
+            9 => Some((0x2b1130, all, all)),
+            10 => Some((0x2b1134, all, all)),
+            11 => Some((0x2b1140, all, all)),
+            12 => Some((0x2b1144, all, all)),
+            13 => Some((0x2b1174, 0, all)),
+            14 => Some((0x2b1178, 0, all)),
+            15 => Some((0x2b117c, 0, all)),
+            16 => Some((0x2b1120, ticks as u32, all)),
+            17 => Some((0x2b1124, (ticks >> 32) as u32, all)),
+            18 => Some((0x2b111c, 0x0010_0106, all)),
+            19 => Some((0x2b0a24, 0x0400_0000, all)),
+            20 => Some((0x2b0a10, 0x8000_0002, all)),
+            21 => Some((sm0 + 0x108, 0x0400_0000, all)),
+            22 => Some((sm0 + 0x128, 0x0000_03f5, all)),
+            23 => Some((sm0 + 0x9c, 5, all)),
+            24 => Some((sm1 + 0x108, 0x0400_0000, all)),
+            25 => Some((sm1 + 0x128, 0x0000_03f6, all)),
+            26 => Some((sm1 + 0x9c, 5, all)),
+            27 => Some((fbp + 0x108, 0x0400_0000, all)),
+            28 => Some((fbp + 0x128, 0x0000_054f, all)),
+            29 => Some((fbp + 0x9c, 5, all)),
+            30 => Some((sys + 0x108, 0x0400_0000, all)),
+            31 => Some((sys + 0x128, 0x0000_03f4, all)),
+            32 => Some((sys + 0x9c, 5, all)),
+            33 => Some((0x2b0a24, 1, 1)),
+            34 => Some((0x2b111c, 1, 1)),
+            _ => None,
+        },
+        Variant::Hopper | Variant::Ada => match i {
+            0 => Some((0x24a694, 0, 1)),
+            1 => Some((0x24a620, 0, 1)),
+            2 => Some((0x24a63c, 0x0000_1700, 0x0000_3f00)),
+            3..=14 => Some((0x24a65c + (i - 3) * 4, all, all)),
+            15..=20 => Some((0x24a6b8 + (i - 15) * 4, all, all)),
+            21 => Some((0x24a698, ticks as u32, all)),
+            22 => Some((0x24a69c, 0, all)),
+            23 => Some((0x24a72c, 0, all)),
+            24 => Some((0x24a694, 0x0000_0046, all)),
+            25 => Some((0x24a620, 0x0200_0007, all)),
+            26 => Some((sm0 + 0x108, 0x0400_0000, all)),
+            27 => Some((sm0 + 0x128, 0x0000_03f5, all)),
+            28 => Some((sm0 + 0x9c, 5, all)),
+            29 => Some((sm1 + 0x108, 0x0400_0000, all)),
+            30 => Some((sm1 + 0x128, 0x0000_03f6, all)),
+            31 => Some((sm1 + 0x9c, 5, all)),
+            32 => Some((fbp + 0x108, 0x0400_0000, all)),
+            33 => Some((fbp + 0x128, 0x0000_054f, all)),
+            34 => Some((fbp + 0x9c, 5, all)),
+            35 => Some((sys + 0x108, 0x0400_0000, all)),
+            36 => Some((sys + 0x128, 0x0000_03f4, all)),
+            37 => Some((sys + 0x9c, 5, all)),
+            38 => Some((0x24a694, 1, 1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// First `pm_periodic_setup_write` index that arms the periodic trigger pulse.
+pub fn pm_periodic_start_index(v: Variant) -> Option<u32> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some(33),
+        Variant::Hopper | Variant::Ada => Some(38),
         _ => None,
     }
 }
@@ -571,20 +611,277 @@ pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             1 => Some((0x2b0a24, 0, 1)),
             _ => None,
         },
+        Variant::Hopper | Variant::Ada => match i {
+            0 => Some((0x24a694, 0, 1)),
+            1 => Some((0x24a620, 0, 1)),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// Broadcast unit-level PM signal-generator enables `(offset, value, mask)`
+/// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
+pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
+    match v {
+        Variant::Gb202 => match i {
+            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
+            _ => None,
+        },
+        Variant::Gb100 | Variant::Gb20b => match i {
+            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+            _ => None,
+        },
+        Variant::Hopper | Variant::Ada | Variant::Ampere => match i {
+            0 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Per-TPC unicast `SM_PM_CTRL` writes so six TPCs simultaneously drive
+/// warps/instructions/L1, Tensor Core active cycles, and all five warp stall
+/// groups in a single autonomous PMA DMA pass.
+pub fn pmm_tpc_mux_write(v: Variant, phys_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
+    if phys_tpc >= 16 || slot >= 6 {
+        return None;
+    }
+    let val = match slot {
+        0 => 0x00b1_8281,
+        1 => 0x00b1_fe81,
+        2 => 0x00b1_8681,
+        3 => 0x00b1_8a81,
+        4 => 0x00b1_8581,
+        _ => 0x00b1_8981,
+    };
+    match v {
+        Variant::Gb202 | Variant::Gb100 | Variant::Gb20b => {
+            Some((0x0050_4304 + phys_tpc * 0x1000, val, 0x00ff_ffff))
+        }
+        Variant::Hopper | Variant::Ada => Some((0x0050_4304 + phys_tpc * 0x0800, val, 0x00ff_ffff)),
+        _ => None,
+    }
+}
+
+/// Stream PMM unit descriptors `(base, profile, perfmon_id)` for slots `0..14`,
+/// covering all 20 metric counter words (21 CUPTI PM Sampling metrics).
+pub fn pmm_stream_unit(v: Variant, slot: u32) -> Option<(u32, u32, u32)> {
+    let (sm0, sm1, dram, lts, sys) = match v {
+        Variant::Gb202 => (0x20_0800, 0x20_1800, 0x18_0400, 0x18_0800, 0x26_3000),
+        Variant::Gb100 => (0x18_0a00, 0x18_1e00, 0x20_1800, 0x20_1c00, 0x24_c000),
+        Variant::Hopper => (0x18_0400, 0x18_1000, 0x20_0800, 0x20_0c00, 0x24_4000),
+        Variant::Ada | Variant::Gb20b => (0x18_0400, 0x18_1000, 0x20_0200, 0x20_0600, 0x24_0000),
+        _ => return None,
+    };
+    match slot {
+        0 => Some((sm0, 0, 0x3f5)),
+        1 => Some((sm1, 1, 0x3f6)),
+        2 => Some((sm0 + 0x200, 2, 0x3f7)),
+        3 => Some((sm1 + 0x200, 3, 0x3f8)),
+        4 => Some((sm0 + 0x400, 4, 0x3f9)),
+        5 => Some((sm1 + 0x400, 5, 0x3fa)),
+        6 => Some((sm0 + 0x600, 6, 0x3fb)),
+        7 => Some((sm0 + 0x800, 7, 0x3fc)),
+        8 => Some((sm0 + 0xa00, 5, 0x3fd)),
+        9 => Some((sm1 + 0xa00, 7, 0x3fe)),
+        10 => Some((dram, 8, 0x54f)),
+        11 => Some((lts, 9, 0x551)),
+        12 => Some((lts + 0x200, 10, 0x552)),
+        13 => Some((sys, 11, 0x3f4)),
+        _ => None,
+    }
+}
+
+/// Logical TPC index required inside GPC 0 for stream slot `slot` (`0..10`),
+/// or `None` for non-SM (FBP/SYS) slots.
+pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {
+    match slot {
+        0 | 1 => Some(0),
+        2 | 3 => Some(1),
+        4 | 5 => Some(2),
+        6 => Some(3),
+        7 => Some(4),
+        8 | 9 => Some(5),
+        _ => None,
+    }
+}
+
+/// Per-metric Mode-E PMM register program `(offset, value)` for `profile`
+/// `0..12`, resetting stale mux state before arming `tag`.
+pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Option<(u32, u32)> {
+    if base & 3 != 0 || base > u32::MAX - 0x130 || profile >= 12 || tag > 0x0fff || i >= 29 {
+        return None;
+    }
+    let value = match i {
+        0 => 0,
+        1 => 1,
+        2 => 0,
+        3 => 0,
+        4 => 0,
+        5 => 0,
+        6 => 0x100,
+        7 => 0x0800_0000,
+        8 => 0x0a00_0000,
+        9 => match profile {
+            1 | 3 | 4 | 8 | 10 | 11 => 0x0200_0000,
+            9 => 0x0600_0000,
+            _ => 0,
+        },
+        10 => match profile {
+            1 | 3 | 8 | 11 => 0x0300_0000,
+            _ => 0,
+        },
+        11 => match profile {
+            1 | 3 => 0x0400_0000,
+            _ => 0,
+        },
+        12 => match profile {
+            1 | 3 => 0x0500_0000,
+            _ => 0,
+        },
+        13 => match profile {
+            0 => 0x0c10_003f,
+            1 | 3 | 4 | 8 | 10 | 11 => 0x0008_0001,
+            2 => 0x0c10_001f,
+            5..=7 => 0x0c10_000f,
+            _ => 0x0010_000f,
+        },
+        14 => match profile {
+            1 | 3 | 8 | 11 => 0x0208_0001,
+            2 => 0x0c38_001f,
+            5..=7 => 0x0c30_000f,
+            _ => 0,
+        },
+        15 => match profile {
+            1 | 3 => 0x0408_0001,
+            5..=7 => 0x0c50_000f,
+            _ => 0,
+        },
+        16 => match profile {
+            1 | 3 => 0x0608_0001,
+            5..=7 => 0x0c70_000f,
+            _ => 0,
+        },
+        17 => match profile {
+            0 => 0x0000_1d1c,
+            2 => 0x9291_908a,
+            5 => 0x5e5d_5c5b,
+            6 => 0x6362_6160,
+            7 => 0x5958_5756,
+            9 => 0x0000_001c,
+            _ => 0,
+        },
+        18 => match profile {
+            1 | 3 | 8 | 11 => 0x0000_ff00,
+            _ => 0,
+        },
+        19 => match profile {
+            2 => 0x0000_9493,
+            5 => 0x6e6d_6c6b,
+            6 => 0x7372_7170,
+            7 => 0x6968_6766,
+            _ => 0,
+        },
+        20 => match profile {
+            1 | 3 => 0x0000_ff00,
+            _ => 0,
+        },
+        21 => match profile {
+            0 => 0x1b1a_1918,
+            1 => 0x8474_6454,
+            2 => 0x8988_8786,
+            3 => 0x7f6f_5f4f,
+            4 => 0x0000_00ae,
+            5 => 0x4e4d_4c4b,
+            6 => 0x5352_5150,
+            7 => 0x4948_4746,
+            8 => 0x0000_1716,
+            9 => 0x1918_1716,
+            10 => 0x0000_001c,
+            _ => 0x0000_5958,
+        },
+        22 => match profile {
+            1 | 3 | 4 | 8 | 9 | 10 | 11 => 0x0000_ff00,
+            _ => 0,
+        },
+        23 => match profile {
+            5 => 0x7e7d_7c7b,
+            6 => 0x8382_8180,
+            7 => 0x7978_7776,
+            _ => 0,
+        },
+        24 => match profile {
+            1 | 3 => 0x0000_ff00,
+            _ => 0,
+        },
+        25 => 2,
+        26 => 0x0400_0000,
+        27 => tag,
+        _ => 5,
+    };
+    let offset = match i {
+        0 => 0x9c,
+        1 => 0xec,
+        2 => 0x108,
+        3 => 0x110,
+        4 => 0x100,
+        5 => 0x124,
+        6 => 0xc8,
+        7 => 0x30,
+        8 => 0x34,
+        9 => 0x00,
+        10 => 0x04,
+        11 => 0x08,
+        12 => 0x0c,
+        13 => 0x20,
+        14 => 0x24,
+        15 => 0x28,
+        16 => 0x2c,
+        17 => 0x40,
+        18 => 0x44,
+        19 => 0x48,
+        20 => 0x4c,
+        21 => 0x50,
+        22 => 0x54,
+        23 => 0x58,
+        24 => 0x5c,
+        25 => 0x6c,
+        26 => 0x108,
+        27 => 0x128,
+        _ => 0x9c,
+    };
+    Some((base + offset, value))
 }
 
 pub const PMA_TAG_SYS: u32 = 0x1f4;
 pub const PMA_TAG_SM0: u32 = 0x1f5;
 pub const PMA_TAG_SM1: u32 = 0x1f6;
+pub const PMA_TAG_SM_L1: u32 = 0x1f7;
+pub const PMA_TAG_SM_TENSOR: u32 = 0x1f8;
+pub const PMA_TAG_SM_ACTIVE: u32 = 0x1f9;
+pub const PMA_TAG_SM_STALL_LSB: u32 = 0x1fa;
+pub const PMA_TAG_SM_STALL_WAIT: u32 = 0x1fb;
+pub const PMA_TAG_SM_STALL_BAR: u32 = 0x1fc;
+pub const PMA_TAG_SM_STALL_SSB: u32 = 0x1fd;
+pub const PMA_TAG_SM_STALL_MATH: u32 = 0x1fe;
 pub const PMA_TAG_FBP: u32 = 0x14f;
+pub const PMA_TAG_FBP_LTS: u32 = 0x151;
+pub const PMA_TAG_FBP_LTS_HIT: u32 = 0x152;
 
 /// Decoded 32-byte hardware PMA DMA record.
 /// `kind == 1`: periodic trigger marker carrying sample `seq` and hardware
 /// PTIMER `timestamp_ns`.
-/// `kind == 2`: PMM counter record carrying `seq`, 12-bit stream `tag`,
-/// `elapsed` cycles and four event counter words.
+/// `kind == 2`: PMM counter record (GPC/SYS header `0x06` or FBP header
+/// `0x0a`) carrying `seq`, 12-bit stream `tag`, `elapsed` cycles and four
+/// event counter words.
 /// `kind == 0`: unrecognized or padding packet.
 pub struct PmaRecord {
     pub kind: u8,
@@ -613,7 +910,7 @@ pub fn decode_pma_packet(w: &[u32; 8]) -> PmaRecord {
             ev2: 0,
             ev3: 0,
         }
-    } else if hdr == 0x06 {
+    } else if hdr == 0x06 || hdr == 0x0a {
         PmaRecord {
             kind: 2,
             seq: w[6],
@@ -640,35 +937,66 @@ pub fn decode_pma_packet(w: &[u32; 8]) -> PmaRecord {
     }
 }
 
-/// Fold one decoded PMM counter packet into the 20-word metric accumulator.
+/// Fold one decoded PMM counter packet into the 20-word metric accumulator
+/// using wrapping addition so multi-partition packets aggregate cleanly across
+/// all 20 metric words (21 CUPTI PM Sampling metrics).
 pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
     if rec.kind != 2 {
         return false;
     }
+    let sum4 = rec
+        .ev0
+        .wrapping_add(rec.ev1)
+        .wrapping_add(rec.ev2)
+        .wrapping_add(rec.ev3);
     if rec.tag == PMA_TAG_SM0 {
-        acc[0] = rec.ev0;
-        acc[4] = rec.elapsed;
-        acc[5] = rec.ev1;
-        acc[15] = rec.ev2;
-        acc[16] = rec.ev3;
+        acc[4] = acc[4].wrapping_add(rec.elapsed);
+        acc[6] = acc[6].wrapping_add(rec.ev0);
         true
     } else if rec.tag == PMA_TAG_SM1 {
-        acc[1] = rec.ev0;
-        acc[6] = rec.ev1;
-        acc[18] = rec.ev2;
-        acc[19] = rec.ev3;
+        acc[5] = acc[5].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_L1 {
+        acc[7] = acc[7].wrapping_add(rec.ev0.wrapping_add(rec.ev1));
+        true
+    } else if rec.tag == PMA_TAG_SM_TENSOR {
+        acc[1] = acc[1].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_ACTIVE {
+        acc[0] = acc[0].wrapping_add(rec.ev0);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_LSB {
+        acc[15] = acc[15].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_WAIT {
+        acc[16] = acc[16].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_BAR {
+        acc[17] = acc[17].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_SSB {
+        acc[18] = acc[18].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_MATH {
+        acc[19] = acc[19].wrapping_add(sum4);
         true
     } else if rec.tag == PMA_TAG_FBP {
-        acc[2] = rec.ev0;
-        acc[8] = rec.ev1;
-        acc[9] = rec.ev2;
-        acc[10] = rec.ev3;
+        acc[9] = acc[9].wrapping_add(rec.ev0);
+        acc[10] = acc[10].wrapping_add(rec.ev1);
+        acc[3] = acc[3].wrapping_add(rec.ev0.wrapping_add(rec.ev1));
+        true
+    } else if rec.tag == PMA_TAG_FBP_LTS {
+        acc[2] = acc[2].wrapping_add(rec.ev0);
+        acc[8] = acc[8].wrapping_add(rec.ev1);
+        true
+    } else if rec.tag == PMA_TAG_FBP_LTS_HIT {
+        acc[8] = acc[8].wrapping_add(rec.ev0 << 2);
         true
     } else if rec.tag == PMA_TAG_SYS {
-        acc[3] = rec.ev0;
-        acc[11] = rec.ev1;
-        acc[12] = rec.ev2;
-        acc[13] = rec.ev3;
+        acc[13] = acc[13].wrapping_add(rec.ev0);
+        acc[14] = acc[14].wrapping_add(rec.ev1);
+        acc[11] = acc[11].wrapping_add(rec.ev2);
+        acc[12] = acc[12].wrapping_add(rec.ev3);
         true
     } else {
         false
