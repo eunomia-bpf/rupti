@@ -682,4 +682,14 @@ theorem qmd_rel0_guard_safe (v : U16) (base bytes : U64) (lo hi ctrl : U32) :
     obtain ⟨hb, hlen, hle, hlt⟩ := hring.mp htrue
     exact Or.inr ⟨hb, hlen, hva ▸ hle, hva ▸ hlt⟩
 
+theorem qmd_disarm_can_clear_spec (active : Bool) (seq_before seq_now : U32) (err : I32) :
+    qmd_disarm_can_clear active seq_before seq_now err ⦃ ok_clear =>
+      ok_clear = true ↔ (active = true ∧ err = 0#i32 ∧ seq_before = seq_now) ⦄ := by
+  unfold qmd_disarm_can_clear
+  cases active
+  · simp [spec_ok]
+  · by_cases he : err = 0#i32
+    · by_cases hs : seq_before = seq_now <;> simp [he, hs, spec_ok]
+    · simp [he, spec_ok]
+
 end HwStampProof

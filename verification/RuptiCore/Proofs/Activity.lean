@@ -310,4 +310,63 @@ theorem cc_total (a i : U32) :
   unfold activity.chip_id_from_cc
   split <;> (try split) <;> simp [global_simps]
 
+theorem capture_should_remove_stream_spec (d : U32) (rc : I32) (hd : 0 < d.val) :
+    (do let rm ← activity.capture_should_remove_stream rc
+        let n ← activity.capture d rc false
+        ok (rm, n)) ⦃ p =>
+      (p.1 = true ↔ rc = 0#i32 ∨ rc = 901#i32) ∧
+      (p.1 = true ↔ p.2.val < d.val) ⦄ := by
+  unfold activity.capture_should_remove_stream activity.capture
+  by_cases h0 : rc = 0#i32
+  · subst h0
+    have hgt : d > 0#u32 := by scalar_tac
+    simp only [Bool.false_eq_true, ↓reduceIte, hgt]
+    step*
+  · by_cases h901 : rc = 901#i32
+    · subst h901
+      have hgt : d > 0#u32 := by scalar_tac
+      simp only [h0, Bool.false_eq_true, ↓reduceIte, hgt]
+      step*
+    · simp only [h0, h901, Bool.false_eq_true, ↓reduceIte, decide_false]
+      step*
+
+theorem nvtx_marker_detail_spec (id : U32) :
+    activity.nvtx_marker_detail id ⦃ d =>
+      (id = 1#u32 → d = 1#u32) ∧
+      ((id = 4#u32 ∨ id = 8#u32) → d = 2#u32) ∧
+      (id ≠ 1#u32 → id ≠ 4#u32 → id ≠ 8#u32 → d = 4#u32) ∧
+      (d = 1#u32 ∨ d = 2#u32 ∨ d = 4#u32) ⦄ := by
+  unfold activity.nvtx_marker_detail
+  by_cases h1 : id = 1#u32
+  · simp [h1, spec_ok]
+  · by_cases h4 : id = 4#u32
+    · simp [h4, spec_ok]
+    · by_cases h8 : id = 8#u32
+      · simp [h8, spec_ok]
+      · simp [h1, h4, h8, spec_ok]
+
+theorem nvtx_should_shift_spec (pos cur home cap : U32) :
+    activity.nvtx_should_shift pos cur home cap ⦃ r =>
+      (cap = 0#u32 → r = false) ∧
+      (pos = cur → r = false) ∧
+      (cur = home → r = false) ⦄ := by
+  unfold activity.nvtx_should_shift
+  by_cases hc : cap = 0#u32
+  · simp [hc, spec_ok]
+  · simp only [hc, ↓reduceIte]
+    step*
+    unfold CoreModels.core.num.U32.wrapping_sub CoreModels.rust_primitives.arithmetic.wrapping_sub_u32
+    simp only [bind_ok, lift, spec_ok, decide_eq_false_iff_not, not_lt]
+    refine ⟨fun h => h.elim, ?_, ?_⟩
+    · intro h
+      subst h
+      exact le_rfl
+    · intro h
+      subst h
+      have hz : (cur.wrapping_sub cur &&& i).val = 0 := by
+        change ((cur.bv - cur.bv) &&& i.bv).toNat = 0
+        simp
+      change (cur.wrapping_sub cur &&& i).val ≤ (pos.wrapping_sub cur &&& i).val
+      omega
+
 end ActivityProof

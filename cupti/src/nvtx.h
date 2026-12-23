@@ -5,7 +5,9 @@ typedef struct {
     uint32_t key;
 } NvtxFrame;
 
-THREAD_LOCAL uint32_t depth, range_generation;
+extern uint32_t marker_detail(uint32_t);
+extern bool start_should_shift(uint32_t, uint32_t, uint32_t, uint32_t);
+THREAD_LOCAL uint32_t depth, range_generation, range_epoch;
 _Static_assert(sizeof(NvtxFrame[64]) <= TLS_OFF_ETBL - TLS_OFF_NVTX, "nvtx ranges fit");
 static inline NvtxFrame *nvtx_ranges(void) {
     return (NvtxFrame *)(tls_page() + TLS_OFF_NVTX);
@@ -58,7 +60,9 @@ static atomic_uint nvtx_dom_used;
 enum {
     NVTX_INTERN_CAP = 65536,
     NVTX_ARENA_BYTES = 32 * 1024 * 1024,
-    NVTX_START_CAP = 65536,
+    NVTX_START_SHARDS = 256,
+    NVTX_START_SHARD_CAP = 256,
+    NVTX_START_CAP = NVTX_START_SHARDS * NVTX_START_SHARD_CAP,
 };
 
 typedef struct {
@@ -68,14 +72,17 @@ typedef struct {
 } Marker;
 
 typedef struct {
-    atomic_uint state; // 0=empty, 1=publishing, (gen<<2)|1=live, (gen<<2)|2=tombstone
+    uint32_t gen;
+    uint32_t pad;
     uint64_t range;
 } NvtxStartSlot;
 
 static _Atomic(void *) markers_ptr;
 static _Atomic(void *) marker_text_ptr;
 static _Atomic(void *) nvtx_starts_ptr;
+static atomic_bool nvtx_shard_locks[NVTX_START_SHARDS];
 static atomic_uint nvtx_intern_gen = 1;
+static atomic_uint nvtx_start_epoch = 1;
 static atomic_size_t marker_used;
 
 static void *nvtx_ensure_mmap(_Atomic(void *) *slot, size_t bytes) {
@@ -105,13 +112,37 @@ static NvtxStartSlot *nvtx_starts_table(void) {
                                              NVTX_START_CAP * sizeof(NvtxStartSlot));
 }
 
+static void nvtx_advance_start_epoch(void) {
+    uint32_t next = atomic_fetch_add_explicit(&nvtx_start_epoch, 1, memory_order_acq_rel) + 1;
+    if (next == 0) {
+        atomic_store_explicit(&nvtx_start_epoch, 1, memory_order_release);
+    }
+}
+
 static void reset_markers(void) {
     uint32_t next = atomic_fetch_add_explicit(&nvtx_intern_gen, 1, memory_order_acq_rel) + 1;
     if ((next & 0x3fffffffu) == 0) {
         atomic_store_explicit(&nvtx_intern_gen, 1, memory_order_release);
     }
+    nvtx_advance_start_epoch();
     atomic_store_explicit(&marker_used, 0, memory_order_release);
     atomic_store_explicit(&marker_id, 0, memory_order_release);
+}
+
+static void nvtx_unmap_tables(void) {
+    void *m = atomic_exchange_explicit(&markers_ptr, NULL, memory_order_acq_rel);
+    if (m) munmap(m, NVTX_INTERN_CAP * sizeof(Marker));
+    void *a = atomic_exchange_explicit(&marker_text_ptr, NULL, memory_order_acq_rel);
+    if (a) munmap(a, NVTX_ARENA_BYTES);
+    void *s = atomic_exchange_explicit(&nvtx_starts_ptr, NULL, memory_order_acq_rel);
+    if (s) munmap(s, NVTX_START_CAP * sizeof(NvtxStartSlot));
+}
+
+__attribute__((destructor)) static void nvtx_destructor(void) {
+    atomic_fetch_or_explicit(&users, gate_operand(SHUTDOWN), memory_order_acq_rel);
+    if ((atomic_load_explicit(&users, memory_order_acquire) & 0x3fffffffu) == 0) {
+        nvtx_unmap_tables();
+    }
 }
 
 static uint32_t nvtx_live_tag(void) {
@@ -120,32 +151,36 @@ static uint32_t nvtx_live_tag(void) {
 }
 
 static uint32_t nvtx_start_gen(void) {
-    uint32_t g = atomic_load_explicit(&nvtx_intern_gen, memory_order_acquire) & 0x3fffffffu;
+    uint32_t g = atomic_load_explicit(&nvtx_start_epoch, memory_order_acquire);
     return g ? g : 1u;
+}
+
+static inline uint32_t nvtx_range_hash(uint64_t range_id) {
+    return (uint32_t)(range_id ^ (range_id >> 32)) * 2654435761u;
 }
 
 static void nvtx_start_record(uint64_t range_id) {
     if (!range_id) return;
     NvtxStartSlot *tbl = nvtx_starts_table();
     if (!tbl) return;
+    uint32_t h = nvtx_range_hash(range_id);
+    uint32_t shard = h & (NVTX_START_SHARDS - 1);
+    uint32_t home = (h >> 8) & (NVTX_START_SHARD_CAP - 1);
+    NvtxStartSlot *base = tbl + (size_t)shard * NVTX_START_SHARD_CAP;
+    while (atomic_exchange_explicit(&nvtx_shard_locks[shard], true, memory_order_acquire))
+        sched_yield();
     uint32_t gen = nvtx_start_gen();
-    uint32_t live = (gen << 2) | 1u;
-    uint32_t h = (uint32_t)(range_id ^ (range_id >> 32)) * 2654435761u;
-    for (unsigned step = 0; step < NVTX_START_CAP; ++step) {
-        NvtxStartSlot *s = &tbl[intern_slot(h, step)];
-        for (;;) {
-            uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
-            if (st == 1) continue;
-            if (st == live && s->range == range_id) return;
-            if (st == live) break;
-            if (!atomic_compare_exchange_strong_explicit(&s->state, &st, 1, memory_order_acq_rel,
-                                                         memory_order_acquire))
-                continue;
-            s->range = range_id;
-            atomic_store_explicit(&s->state, live, memory_order_release);
-            return;
+    for (uint32_t step = 0; step < NVTX_START_SHARD_CAP; ++step) {
+        NvtxStartSlot *s = &base[(home + step) & (NVTX_START_SHARD_CAP - 1)];
+        if (s->gen == gen) {
+            if (s->range == range_id) break;
+            continue;
         }
+        s->range = range_id;
+        s->gen = gen;
+        break;
     }
+    atomic_store_explicit(&nvtx_shard_locks[shard], false, memory_order_release);
 }
 
 static bool nvtx_start_consume(uint64_t range_id) {
@@ -153,30 +188,39 @@ static bool nvtx_start_consume(uint64_t range_id) {
     NvtxStartSlot *tbl = (NvtxStartSlot *)atomic_load_explicit(&nvtx_starts_ptr,
                                                                memory_order_acquire);
     if (!tbl) return false;
+    uint32_t h = nvtx_range_hash(range_id);
+    uint32_t shard = h & (NVTX_START_SHARDS - 1);
+    uint32_t home = (h >> 8) & (NVTX_START_SHARD_CAP - 1);
+    NvtxStartSlot *base = tbl + (size_t)shard * NVTX_START_SHARD_CAP;
+    while (atomic_exchange_explicit(&nvtx_shard_locks[shard], true, memory_order_acquire))
+        sched_yield();
     uint32_t gen = nvtx_start_gen();
-    uint32_t live = (gen << 2) | 1u;
-    uint32_t tomb = (gen << 2) | 2u;
-    uint32_t h = (uint32_t)(range_id ^ (range_id >> 32)) * 2654435761u;
-    for (unsigned step = 0; step < NVTX_START_CAP; ++step) {
-        NvtxStartSlot *s = &tbl[intern_slot(h, step)];
-        for (;;) {
-            uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
-            if (st == 1) continue;
-            if (st == live) {
-                if (s->range == range_id) {
-                    if (atomic_compare_exchange_strong_explicit(&s->state, &st, tomb,
-                                                                memory_order_acq_rel,
-                                                                memory_order_acquire))
-                        return true;
-                    continue;
+    bool found = false;
+    for (uint32_t step = 0; step < NVTX_START_SHARD_CAP; ++step) {
+        uint32_t pos = (home + step) & (NVTX_START_SHARD_CAP - 1);
+        NvtxStartSlot *s = &base[pos];
+        if (s->gen != gen) break;
+        if (s->range == range_id) {
+            found = true;
+            // Knuth Algorithm R backward-shift deletion: zero tombstones ever.
+            uint32_t cur = (pos + 1) & (NVTX_START_SHARD_CAP - 1);
+            for (uint32_t k = 1; k < NVTX_START_SHARD_CAP; ++k) {
+                NvtxStartSlot *c = &base[cur];
+                if (c->gen != gen) break;
+                uint32_t chome = (nvtx_range_hash(c->range) >> 8) & (NVTX_START_SHARD_CAP - 1);
+                if (start_should_shift(pos, cur, chome, NVTX_START_SHARD_CAP)) {
+                    base[pos] = *c;
+                    pos = cur;
                 }
-                break;
+                cur = (cur + 1) & (NVTX_START_SHARD_CAP - 1);
             }
-            if (st == tomb) break;
-            return false;
+            base[pos].gen = 0;
+            base[pos].range = 0;
+            break;
         }
     }
-    return false;
+    atomic_store_explicit(&nvtx_shard_locks[shard], false, memory_order_release);
+    return found;
 }
 
 static const char *marker_name(const char *text) {
@@ -249,8 +293,11 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
     const void *info[] = {name, id == 7 ? (const void *)&range : id == 11 ? NULL : &text, result};
     report_callback(5, id, info);
     if (current_mask() & ACTIVITY_BIT(12)) {
-        if (range_generation != LOAD(generation)) {
-            range_generation = LOAD(generation);
+        uint32_t cur_gen = LOAD(generation);
+        uint32_t cur_epoch = nvtx_start_gen();
+        if (range_generation != cur_gen || range_epoch != cur_epoch) {
+            range_generation = cur_gen;
+            range_epoch = cur_epoch;
             depth = 0;
         }
         uint32_t key = (uint32_t)range;
@@ -294,9 +341,7 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
         }
         if (key) {
             Work work = {.kind = 12,
-                         .detail = id == 1 ? 1u
-                                   : text  ? 2u
-                                           : 4u,
+                         .detail = marker_detail(id),
                          .id = key,
                          .dynamic = LOAD(owner),
                          .stream = gettid(),
