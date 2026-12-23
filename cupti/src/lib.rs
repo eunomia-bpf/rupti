@@ -1,4 +1,5 @@
 #![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
 #[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -7,6 +8,9 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     }
     unsafe { rupti_unreachable_panic() }
 }
+#[cfg(not(test))]
+#[no_mangle]
+extern "C" fn rust_eh_personality() {}
 use rupti_core::activity::{self, Work};
 use rupti_core::correlation::Stack;
 use rupti_core::ring::{Record, Ring};
@@ -112,9 +116,10 @@ unsafe extern "C" fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -
     if !common::valid(out, 1) || !activity::region(base as usize, len) {
         return 1;
     }
-    let skip = !(*out).is_null();
+    let cur = unsafe { *out };
+    let skip = !cur.is_null();
     let pos = if skip {
-        (*out as usize).wrapping_sub(base as usize)
+        (cur as usize).wrapping_sub(base as usize)
     } else {
         0
     };
@@ -124,9 +129,10 @@ unsafe extern "C" fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -
         if rc != 0 {
             return rc;
         }
-        let rc = c.consume(base.add(c.pos).cast::<u32>().read(), PROFILE);
+        let kind = unsafe { base.add(c.pos).cast::<u32>().read() };
+        let rc = c.consume(kind, PROFILE);
         if rc == 0 {
-            *out = base.add(c.pos)
+            unsafe { *out = base.add(c.pos) };
         }
         if rc >= 0 {
             return rc;
@@ -155,19 +161,28 @@ unsafe extern "C" fn depth_after(depth: u32, rc: i32, begin: bool) -> u32 {
 #[no_mangle]
 unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
     let Some(s) = stack else {
-        return append_record(api.as_ptr(), 40, 1);
+        unsafe { append_record(api.as_ptr(), 40, 1) };
+        return;
     };
     let mut buf = [0u64; 20];
     let mut used = 0; // Five three-word IDs and one five-word API.
     for k in 1..=5 {
         if let Some(v) = s.peek(k) {
             let record = activity::external(k as u32, v, api[4] as u32);
-            core::ptr::copy_nonoverlapping(record.as_ptr(), buf.as_mut_ptr().add(used), 3);
-            used += 3;
+            if let Some(dst) = buf.get_mut(used..used + 3) {
+                for (d, &val) in dst.iter_mut().zip(&record) {
+                    *d = val;
+                }
+                used += 3;
+            }
         }
     }
-    core::ptr::copy_nonoverlapping(api.as_ptr(), buf.as_mut_ptr().add(used), 5);
-    append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1);
+    if let Some(dst) = buf.get_mut(used..used + 5) {
+        for (d, &val) in dst.iter_mut().zip(api) {
+            *d = val;
+        }
+    }
+    unsafe { append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1) };
 }
 
 #[no_mangle]

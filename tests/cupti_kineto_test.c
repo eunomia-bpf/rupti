@@ -217,14 +217,14 @@ static void timeline(Handle driver) {
   for (U i = 0; i < 395; i++)
     OK(LAUNCH());
   stats(now);
-  // Anchor, first start and one end per kernel; 394 readiness checks gate chaining.
-  assert(now[0] == base[0] + 394 && now[1] == base[1] + 397);
+  // Anchor, first start and one end per kernel (zero per-launch cuEventQuery).
+  assert(now[0] == base[0] && now[1] == base[1] + 397);
   assert(now[2] == base[2] + 1 && now[3] == base[3]);
   assert(now[4] == base[4] + 1);
   for (U i = 395; i < capacity - 1; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] + (capacity - 2) + 3);
+  assert(now[0] == base[0] + 3);
   OK(LAUNCH()); // Full and still busy.
   size_t drops;
   OK(cuptiActivityGetNumDroppedRecords(NULL, 0, &drops));
@@ -263,23 +263,23 @@ static void timeline(Handle driver) {
   for (U i = 0; i < batch; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] + batch - 1 && now[5] == base[5]);
+  assert(now[0] == base[0] && now[5] == base[5]);
   ready(1);
   OK(cuptiActivityFlushAll(1));
   stats(now);
   assert(samples == capacity + 6 + batch && now[4] == base[4]);
-  assert(now[0] - base[0] == 2 * batch - 1 && now[5] - base[5] == batch + 1);
+  assert(now[0] - base[0] == batch && now[5] - base[5] == batch + 1);
 
   ready(0);
   stats(base);
   for (U i = 0; i < pressure; i++)
     OK(LAUNCH());
   stats(now);
-  assert(now[0] == base[0] + pressure - 1 && now[5] == base[5]);
+  assert(now[0] == base[0] && now[5] == base[5]);
   ready(1);
   OK(LAUNCH());
   stats(now);
-  assert(now[0] - base[0] == pressure + 64 && now[5] - base[5] == 65);
+  assert(now[0] - base[0] == 64 && now[5] - base[5] == 65);
   OK(cuptiActivityFlushAll(1));
   assert(samples == capacity + 6 + batch + pressure + 1);
   OK(context((Handle)8));
@@ -805,6 +805,66 @@ static void nested_capture_active_test(void) {
 // Issue #14 regression: enabling only SYNCHRONIZATION (38) must NOT implicitly
 // emit CUPTI_ACTIVITY_KIND_CUDA_EVENT (36) records (for both event_time=0 and 1),
 // while still updating event sequence correlation for STREAM_WAIT_EVENT.
+// Issues #18 & #19 regression: __cudaLaunchKernel CBID 505/506 normalized to 211/214,
+// and high-frequency runtime APIs emit expected CBIDs when RUNTIME is enabled.
+static U rt_seen[512], rt_cb_seen[512];
+static void rt_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t n) {
+  (void)ctx; (void)stream; (void)capacity;
+  for (void *cur = NULL; !cuptiActivityGetNextRecord(p, n, &cur);) {
+    if (word(cur, 0) == 5) {
+      U cbid = word(cur, 4);
+      assert(cbid != 505 && cbid != 506);
+      if (cbid < 512) rt_seen[cbid]++;
+    }
+  }
+  free(p);
+}
+static void rt_cb(Handle u, U dom, U cbid, const Info *info) {
+  (void)u;
+  if (dom == 2 && !info->site) {
+    assert(cbid != 505 && cbid != 506);
+    if (cbid < 512) rt_cb_seen[cbid]++;
+  }
+}
+static void runtime_cbid_and_coverage(void) {
+  memset(rt_seen, 0, sizeof rt_seen);
+  memset(rt_cb_seen, 0, sizeof rt_cb_seen);
+  int (*l505)(Handle, Dim, Dim, Handle *, size_t, Handle) = dlsym(RTLD_DEFAULT, "__cudaLaunchKernel");
+  int (*l506)(Handle, Dim, Dim, Handle *, size_t, Handle) = dlsym(RTLD_DEFAULT, "__cudaLaunchKernel_ptsz");
+  int (*gle)(void) = dlsym(RTLD_DEFAULT, "cudaGetLastError");
+  int (*ple)(void) = dlsym(RTLD_DEFAULT, "cudaPeekAtLastError");
+  int (*eq)(Handle) = dlsym(RTLD_DEFAULT, "cudaEventQuery");
+  int (*dga)(int *, int, int) = dlsym(RTLD_DEFAULT, "cudaDeviceGetAttribute");
+  int (*occ)(int *, const void *, int, size_t, U) =
+      dlsym(RTLD_DEFAULT, "cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags");
+  int (*cap)(Handle, int *) = dlsym(RTLD_DEFAULT, "cudaStreamIsCapturing");
+  int (*gfs)(Handle *, const void *) = dlsym(RTLD_DEFAULT, "cudaGetFuncBySymbol");
+  assert(l505 && l506 && gle && ple && eq && dga && occ && cap && gfs);
+  Handle sub = NULL;
+  OK(cuptiSubscribe(&sub, rt_cb, NULL));
+  OK(cuptiEnableDomain(1, sub, 2));
+  OK(cuptiActivityRegisterCallbacks(request, rt_done));
+  OK(cuptiActivityEnable(5));
+  OK(l505(FUNC, GRID, BLOCK, NULL, 16, STREAM));
+  OK(l506(FUNC, GRID, BLOCK, NULL, 16, STREAM));
+  OK(gle());
+  OK(ple());
+  OK(eq((Handle)77));
+  int val = 0, st = 0;
+  OK(dga(&val, 1, 0));
+  OK(occ(&val, FUNC, 128, 0, 0));
+  OK(cap(STREAM, &st));
+  Handle fn_out = NULL;
+  OK(gfs(&fn_out, FUNC));
+  OK(cuptiActivityFlushAll(1));
+  assert(rt_seen[211] == 1 && rt_seen[214] == 1);
+  assert(rt_cb_seen[211] == 1 && rt_cb_seen[214] == 1);
+  assert(rt_seen[10] == 1 && rt_seen[11] == 1 && rt_seen[138] == 1 &&
+         rt_seen[200] == 1 && rt_seen[251] == 1 && rt_seen[317] == 1 && rt_seen[336] == 1);
+  OK(cuptiUnsubscribe(sub));
+  OK(cuptiFinalize());
+}
+
 static U sync_only_events, sync_only_syncs, sync_only_wait_ev;
 static Q sync_only_wait_seq;
 static void sync_only_done(Handle c, U s, uint8_t *b, size_t size, size_t valid) {
@@ -1105,6 +1165,7 @@ int main(int argc, char **argv) {
   precision_and_reanchor(driver);
   nested_capture_active_test();
   sync_without_cuda_event_test();
+  runtime_cbid_and_coverage();
   nvtx3_injection();
   assert(!live());
   dlclose(driver);

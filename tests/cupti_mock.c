@@ -85,6 +85,33 @@ int __cudaLaunchKernel(Handle f, Dim grid, Dim block, Handle *args, size_t bytes
 int cudaLaunchKernelExC(const rupti_runtime_config *c, Handle f, Handle *args) {
   return cudaLaunchKernel(f, c->grid, c->block, args, c->smem, c->stream);
 }
+int __cudaLaunchKernel_ptsz(Handle f, Dim grid, Dim block, Handle *args, size_t bytes,
+                            Handle stream) {
+  return cudaLaunchKernel(f, grid, block, args, bytes, stream);
+}
+int cudaGetLastError(void) { return 0; }
+int cudaPeekAtLastError(void) { return 0; }
+int cudaEventQuery(Handle e) { return e ? 0 : 1; }
+int cudaDeviceGetAttribute(int *v, int attr, int dev) {
+  (void)attr; (void)dev;
+  if (v) *v = 1;
+  return 0;
+}
+int cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(int *n, const void *f, int bs,
+                                                           size_t smem, U flags) {
+  (void)f; (void)bs; (void)smem; (void)flags;
+  if (n) *n = 4;
+  return 0;
+}
+int cudaStreamIsCapturing(Handle s, int *status) {
+  (void)s;
+  if (status) *status = 0;
+  return 0;
+}
+int cudaGetFuncBySymbol(Handle *out, const void *sym) {
+  if (out) *out = (Handle)sym;
+  return 0;
+}
 int cudaFuncGetName(const char **out, Handle f) {
   assert(f == FUNC);
   *out = "runtime_kernel";

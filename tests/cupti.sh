@@ -19,6 +19,17 @@ aarch64)
 esac
 CC="$cc" python3 tests/check_cupti_layout.py
 python3 tests/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
+# Verify static PT_TLS stays <= 256 bytes so late dlopen("libcupti.so.13") never exhausts glibc static TLS surplus.
+python3 - "$out/librupti_cupti.so" "$out/librupti_cupti.so.12" <<'PY'
+import re, subprocess, sys
+for p in sys.argv[1:]:
+    txt = subprocess.check_output(["readelf", "-lW", p], text=True)
+    m = re.search(r"^\s*TLS\s+\S+\s+\S+\s+\S+\s+\S+\s+(0x[0-9a-fA-F]+)", txt, re.M)
+    assert m, f"missing PT_TLS in {p}"
+    sz = int(m.group(1), 16)
+    assert sz <= 256, f"{p}: PT_TLS p_memsz {sz} > 256 (breaks late dlopen)"
+    print(f"PT_TLS {p}: {sz} bytes (<= 256)")
+PY
 unset RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests
 mkdir -p "$dir"
@@ -52,6 +63,24 @@ for major in 12 13; do
   compile -DPROFILE=$major tests/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
     -l:"$lib" -l:"$runtime" -l:libcuda.so.1 -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/negative-$major"
   (export RUPTI_GRAPH_NODE_BUDGET=32; run LD_PRELOAD="$out/$lib" "$dir/negative-$major")
+  # Verify late dlopen after consuming 1,000 B of initial-exec TLS (PyTorch/libgomp drop-in scenario).
+  cat > "$dir/late_dlopen.c" <<'EOF'
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdint.h>
+static _Thread_local __attribute__((tls_model("initial-exec"))) char hog[1000];
+int main(int argc, char **argv) {
+    hog[0] = (char)argc;
+    void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "late dlopen failed: %s\n", dlerror()); return 1; }
+    int (*ver)(uint32_t *) = dlsym(h, "cuptiGetVersion");
+    uint32_t v = 0;
+    if (!ver || ver(&v) != 0 || v == 0) { fprintf(stderr, "cuptiGetVersion failed\n"); return 2; }
+    return (hog[0] == 2) ? 0 : 3;
+}
+EOF
+  compile "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
+  run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$out/$lib"
 done
 if [ "${1:-native}" = native ]; then
   compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
