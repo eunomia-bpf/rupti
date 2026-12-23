@@ -53,8 +53,83 @@ def activity.Work.Insts.CoreMarkerCopy : core.marker.Copy activity.Work := {
   cloneCloneInst := activity.Work.Insts.CoreCloneClone
 }
 
+/-- [rupti_core::activity::{impl core::clone::Clone for rupti_core::activity::KernelResources}::clone]:
+    Source: 'core/src/activity.rs', lines 9:15-9:20
+    Visibility: public -/
+def activity.KernelResources.Insts.CoreCloneClone.clone
+  (self : activity.KernelResources) : RustM activity.KernelResources := do
+  ok self
+
+/-- Trait implementation: [rupti_core::activity::{impl core::clone::Clone for rupti_core::activity::KernelResources}]
+    Source: 'core/src/activity.rs', lines 9:15-9:20 -/
+@[reducible]
+impl_def activity.KernelResources.Insts.CoreCloneClone : core.clone.Clone
+  activity.KernelResources := {
+  clone := activity.KernelResources.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    activity.KernelResources.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti_core::activity::{impl core::marker::Copy for rupti_core::activity::KernelResources}]
+    Source: 'core/src/activity.rs', lines 9:22-9:26 -/
+@[reducible]
+def activity.KernelResources.Insts.CoreMarkerCopy : core.marker.Copy
+  activity.KernelResources := {
+  cloneCloneInst := activity.KernelResources.Insts.CoreCloneClone
+}
+
+/-- [rupti_core::activity::pair]:
+    Source: 'core/src/activity.rs', lines 94:0-96:1 -/
+def activity.pair (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
+  let i ← lift (UScalar.cast .U64 lo)
+  let i1 ← lift (UScalar.cast .U64 hi)
+  let i2 ← i1 <<< 32#i32
+  ok (i ||| i2)
+
+/-- [rupti_core::activity::{rupti_core::activity::Work}::set_kernel]:
+    Source: 'core/src/activity.rs', lines 14:4-22:5
+    Visibility: public -/
+def activity.Work.set_kernel
+  (self : activity.Work) (k : activity.KernelResources) :
+  RustM activity.Work
+  := do
+  let i ← lift (UScalar.cast .U32 k.registers_per_thread)
+  let i1 ← i <<< 16#i32
+  let i2 ← lift (UScalar.cast .U32 k.shared_memory_config)
+  let i3 ← i2 <<< 8#i32
+  let header ← lift (i1 ||| i3)
+  let i4 ← activity.pair header k.shared_memory_executed
+  let i5 ← Array.index_usize k.cluster 0#usize
+  let i6 ← Array.index_usize k.cluster 1#usize
+  let i7 ← activity.pair i5 i6
+  let i8 ← Array.index_usize k.cluster 2#usize
+  ok
+    {
+      self
+        with
+        detail := k.static_shared_memory,
+        bytes := i4,
+        event := k.local_memory_per_thread,
+        runtime := i8,
+        sequence := i7
+    }
+
+/-- [rupti_core::activity::volume]:
+    Source: 'core/src/activity.rs', lines 24:0-28:1 -/
+def activity.volume
+  (d : Array Std.U32 3#usize) (n : Std.U64) : RustM Std.U64 := do
+  let i ← Array.index_usize d 0#usize
+  let i1 ← lift (UScalar.cast .U64 i)
+  let i2 ← core.num.U64.saturating_mul n i1
+  let i3 ← Array.index_usize d 1#usize
+  let i4 ← lift (UScalar.cast .U64 i3)
+  let i5 ← core.num.U64.saturating_mul i2 i4
+  let i6 ← Array.index_usize d 2#usize
+  let i7 ← lift (UScalar.cast .U64 i6)
+  core.num.U64.saturating_mul i5 i7
+
 /-- [rupti_core::activity::size]:
-    Source: 'core/src/activity.rs', lines 7:0-48:1
+    Source: 'core/src/activity.rs', lines 29:0-70:1
     Visibility: public -/
 def activity.size (kind : Std.U32) (profile : Std.U32) : RustM Std.Usize := do
   match kind with
@@ -92,7 +167,7 @@ def activity.size (kind : Std.U32) (profile : Std.U32) : RustM Std.Usize := do
   | _ => ok 0#usize
 
 /-- [rupti_core::activity::advance]:
-    Source: 'core/src/activity.rs', lines 51:0-57:1
+    Source: 'core/src/activity.rs', lines 73:0-79:1
     Visibility: public -/
 def activity.advance
   (pos : Std.Usize) (len : Std.Usize) (n : Std.Usize) : RustM Std.Usize := do
@@ -115,7 +190,7 @@ def activity.advance
              else pos + n
 
 /-- [rupti_core::activity::append]:
-    Source: 'core/src/activity.rs', lines 58:0-64:1
+    Source: 'core/src/activity.rs', lines 80:0-86:1
     Visibility: public -/
 def activity.append
   (pos : Std.Usize) (len : Std.Usize) (count : Std.Usize) (max : Std.Usize)
@@ -129,7 +204,7 @@ def activity.append
   else activity.advance pos len n
 
 /-- [rupti_core::activity::readable]:
-    Source: 'core/src/activity.rs', lines 66:0-68:1
+    Source: 'core/src/activity.rs', lines 88:0-90:1
     Visibility: public -/
 def activity.readable (pos : Std.Usize) (len : Std.Usize) : RustM Bool := do
   let i ← pos % 8#usize
@@ -141,7 +216,7 @@ def activity.readable (pos : Std.Usize) (len : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti_core::activity::cursor]:
-    Source: 'core/src/activity.rs', lines 69:0-71:1
+    Source: 'core/src/activity.rs', lines 91:0-93:1
     Visibility: public -/
 def activity.cursor
   (pos : Std.Usize) (len : Std.Usize) (kind : Std.U32) (profile : Std.U32) :
@@ -150,16 +225,8 @@ def activity.cursor
   let i ← activity.size kind profile
   activity.advance pos len i
 
-/-- [rupti_core::activity::pair]:
-    Source: 'core/src/activity.rs', lines 72:0-74:1 -/
-def activity.pair (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
-  let i ← lift (UScalar.cast .U64 lo)
-  let i1 ← lift (UScalar.cast .U64 hi)
-  let i2 ← i1 <<< 32#i32
-  ok (i ||| i2)
-
 /-- [rupti_core::activity::external]:
-    Source: 'core/src/activity.rs', lines 75:0-77:1
+    Source: 'core/src/activity.rs', lines 97:0-99:1
     Visibility: public -/
 def activity.external
   (domain : Std.U32) (value : Std.U64) (id : Std.U32) :
@@ -170,7 +237,7 @@ def activity.external
   ok (Array.make 3#usize [ i, value, i1 ])
 
 /-- [rupti_core::activity::encode]:
-    Source: 'core/src/activity.rs', lines 78:0-180:1
+    Source: 'core/src/activity.rs', lines 100:0-209:1
     Visibility: public -/
 def activity.encode
   (w : activity.Work) (start : Std.U64) (stop : Std.U64) (result : Std.I32) :
@@ -183,69 +250,95 @@ def activity.encode
     let i ← lift (UScalar.cast .U64 w.kind)
     match w.kind with
     | 3#uscalar =>
+      let i1 ← lift (UScalar.cast .U64 w.event)
+      let i2 ← activity.volume w.block i1
+      let total ← activity.volume w.grid i2
+      let i3 ← lift (UScalar.cast .U32 w.bytes)
+      let i4 ← activity.pair w.kind i3
       let r1 := index_mut_back i
-      let r2 ← Array.update r1 2#usize start
-      let r3 ← Array.update r2 3#usize start
-      let r4 ← Array.update r3 4#usize start
-      let i1 ← activity.pair w.device w.context
-      let r5 ← Array.update r4 5#usize i1
-      let i2 ← Array.index_usize w.grid 0#usize
-      let i3 ← activity.pair w.stream i2
-      let r6 ← Array.update r5 6#usize i3
-      let i4 ← Array.index_usize w.grid 1#usize
-      let i5 ← Array.index_usize w.grid 2#usize
-      let i6 ← activity.pair i4 i5
-      let r7 ← Array.update r6 7#usize i6
-      let i7 ← Array.index_usize w.block 0#usize
-      let i8 ← Array.index_usize w.block 1#usize
-      let i9 ← activity.pair i7 i8
-      let r8 ← Array.update r7 8#usize i9
-      let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← activity.pair i10 w.detail
-      let r9 ← Array.update r8 9#usize i11
-      let i12 ← lift (UScalar.cast .U64 w.dynamic)
-      let r10 ← Array.update r9 10#usize i12
-      let i13 ← activity.pair 0#u32 w.id
-      let r11 ← Array.update r10 11#usize i13
-      let i14 ← lift (UScalar.cast .U64 w.id)
-      let r12 ← Array.update r11 12#usize i14
-      let i15 ← lift (UScalar.cast .U64 w.name)
-      let r13 ← Array.update r12 13#usize i15
-      let r14 ← Array.update r13 18#usize w.node
-      let i16 ← activity.pair 0#u32 w.graph
-      Array.update r14 19#usize i16
+      let r2 ← Array.update r1 0#usize i4
+      let r3 ← Array.update r2 2#usize start
+      let r4 ← Array.update r3 3#usize start
+      let r5 ← Array.update r4 4#usize start
+      let i5 ← activity.pair w.device w.context
+      let r6 ← Array.update r5 5#usize i5
+      let i6 ← Array.index_usize w.grid 0#usize
+      let i7 ← activity.pair w.stream i6
+      let r7 ← Array.update r6 6#usize i7
+      let i8 ← Array.index_usize w.grid 1#usize
+      let i9 ← Array.index_usize w.grid 2#usize
+      let i10 ← activity.pair i8 i9
+      let r8 ← Array.update r7 7#usize i10
+      let i11 ← Array.index_usize w.block 0#usize
+      let i12 ← Array.index_usize w.block 1#usize
+      let i13 ← activity.pair i11 i12
+      let r9 ← Array.update r8 8#usize i13
+      let i14 ← Array.index_usize w.block 2#usize
+      let i15 ← activity.pair i14 w.detail
+      let r10 ← Array.update r9 9#usize i15
+      let i16 ← activity.pair w.dynamic w.event
+      let r11 ← Array.update r10 10#usize i16
+      let i17 ← lift (UScalar.cast .U32 total)
+      let i18 ← activity.pair i17 w.id
+      let r12 ← Array.update r11 11#usize i18
+      let i19 ← lift (UScalar.cast .U64 w.id)
+      let r13 ← Array.update r12 12#usize i19
+      let i20 ← lift (UScalar.cast .U64 w.name)
+      let r14 ← Array.update r13 13#usize i20
+      let i21 ← lift (w.bytes &&& 18446744069414584320#u64)
+      let r15 ← Array.update r14 17#usize i21
+      let r16 ← Array.update r15 18#usize w.node
+      let i22 ← activity.pair 0#u32 w.graph
+      let r17 ← Array.update r16 19#usize i22
+      let r18 ← Array.update r17 22#usize w.sequence
+      let i23 ← lift (UScalar.cast .U64 w.runtime)
+      let r19 ← Array.update r18 23#usize i23
+      Array.update r19 24#usize total
     | 10#uscalar =>
+      let i1 ← lift (UScalar.cast .U64 w.event)
+      let i2 ← activity.volume w.block i1
+      let total ← activity.volume w.grid i2
+      let i3 ← lift (UScalar.cast .U32 w.bytes)
+      let i4 ← activity.pair w.kind i3
       let r1 := index_mut_back i
-      let r2 ← Array.update r1 2#usize start
-      let r3 ← Array.update r2 3#usize start
-      let r4 ← Array.update r3 4#usize start
-      let i1 ← activity.pair w.device w.context
-      let r5 ← Array.update r4 5#usize i1
-      let i2 ← Array.index_usize w.grid 0#usize
-      let i3 ← activity.pair w.stream i2
-      let r6 ← Array.update r5 6#usize i3
-      let i4 ← Array.index_usize w.grid 1#usize
-      let i5 ← Array.index_usize w.grid 2#usize
-      let i6 ← activity.pair i4 i5
-      let r7 ← Array.update r6 7#usize i6
-      let i7 ← Array.index_usize w.block 0#usize
-      let i8 ← Array.index_usize w.block 1#usize
-      let i9 ← activity.pair i7 i8
-      let r8 ← Array.update r7 8#usize i9
-      let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← activity.pair i10 w.detail
-      let r9 ← Array.update r8 9#usize i11
-      let i12 ← lift (UScalar.cast .U64 w.dynamic)
-      let r10 ← Array.update r9 10#usize i12
-      let i13 ← activity.pair 0#u32 w.id
-      let r11 ← Array.update r10 11#usize i13
-      let i14 ← lift (UScalar.cast .U64 w.id)
-      let r12 ← Array.update r11 12#usize i14
-      let i15 ← lift (UScalar.cast .U64 w.name)
-      let r13 ← Array.update r12 13#usize i15
-      let r14 ← Array.update r13 18#usize w.node
-      let i16 ← activity.pair 0#u32 w.graph
-      Array.update r14 19#usize i16
+      let r2 ← Array.update r1 0#usize i4
+      let r3 ← Array.update r2 2#usize start
+      let r4 ← Array.update r3 3#usize start
+      let r5 ← Array.update r4 4#usize start
+      let i5 ← activity.pair w.device w.context
+      let r6 ← Array.update r5 5#usize i5
+      let i6 ← Array.index_usize w.grid 0#usize
+      let i7 ← activity.pair w.stream i6
+      let r7 ← Array.update r6 6#usize i7
+      let i8 ← Array.index_usize w.grid 1#usize
+      let i9 ← Array.index_usize w.grid 2#usize
+      let i10 ← activity.pair i8 i9
+      let r8 ← Array.update r7 7#usize i10
+      let i11 ← Array.index_usize w.block 0#usize
+      let i12 ← Array.index_usize w.block 1#usize
+      let i13 ← activity.pair i11 i12
+      let r9 ← Array.update r8 8#usize i13
+      let i14 ← Array.index_usize w.block 2#usize
+      let i15 ← activity.pair i14 w.detail
+      let r10 ← Array.update r9 9#usize i15
+      let i16 ← activity.pair w.dynamic w.event
+      let r11 ← Array.update r10 10#usize i16
+      let i17 ← lift (UScalar.cast .U32 total)
+      let i18 ← activity.pair i17 w.id
+      let r12 ← Array.update r11 11#usize i18
+      let i19 ← lift (UScalar.cast .U64 w.id)
+      let r13 ← Array.update r12 12#usize i19
+      let i20 ← lift (UScalar.cast .U64 w.name)
+      let r14 ← Array.update r13 13#usize i20
+      let i21 ← lift (w.bytes &&& 18446744069414584320#u64)
+      let r15 ← Array.update r14 17#usize i21
+      let r16 ← Array.update r15 18#usize w.node
+      let i22 ← activity.pair 0#u32 w.graph
+      let r17 ← Array.update r16 19#usize i22
+      let r18 ← Array.update r17 22#usize w.sequence
+      let i23 ← lift (UScalar.cast .U64 w.runtime)
+      let r19 ← Array.update r18 23#usize i23
+      Array.update r19 24#usize total
     | 1#uscalar =>
       let i1 ← activity.pair w.kind w.detail
       let r1 := index_mut_back i
@@ -261,10 +354,13 @@ def activity.encode
         if w.kind = 2#u32
         then
           do
-          let i4 ← 3#u64 <<< 16#i32
+          let i4 ← if w.event = 0#u32
+                     then ok 1#u64
+                     else ok 0#u64
+          let i5 ← 3#u64 <<< 16#i32
           let r8 := index_mut_back1 i3
-          let i5 ← lift (1#u64 ||| i4)
-          Array.update r8 6#usize i5
+          let i6 ← lift (i4 ||| i5)
+          Array.update r8 6#usize i6
         else
           if w.runtime != 0#u32
           then
@@ -292,10 +388,13 @@ def activity.encode
         if w.kind = 2#u32
         then
           do
-          let i4 ← 3#u64 <<< 16#i32
+          let i4 ← if w.event = 0#u32
+                     then ok 1#u64
+                     else ok 0#u64
+          let i5 ← 3#u64 <<< 16#i32
           let r8 := index_mut_back1 i3
-          let i5 ← lift (1#u64 ||| i4)
-          Array.update r8 6#usize i5
+          let i6 ← lift (i4 ||| i5)
+          Array.update r8 6#usize i6
         else
           if w.runtime != 0#u32
           then
@@ -380,7 +479,8 @@ def activity.encode
       let i3 ← activity.pair w.dynamic w.device
       let r7 ← Array.update r6 6#usize i3
       let i4 ← activity.pair w.context w.stream
-      Array.update r7 7#usize i4
+      let r8 ← Array.update r7 7#usize i4
+      Array.update r8 9#usize w.sequence
     | 36#uscalar =>
       let i1 ← activity.pair w.kind w.id
       let r1 := index_mut_back i
@@ -413,69 +513,95 @@ def activity.encode
     let i ← lift (UScalar.cast .U64 w.kind)
     match w.kind with
     | 3#uscalar =>
+      let i1 ← lift (UScalar.cast .U64 w.event)
+      let i2 ← activity.volume w.block i1
+      let total ← activity.volume w.grid i2
+      let i3 ← lift (UScalar.cast .U32 w.bytes)
+      let i4 ← activity.pair w.kind i3
       let r1 := index_mut_back i
-      let r2 ← Array.update r1 2#usize start
-      let r3 ← Array.update r2 3#usize stop
-      let r4 ← Array.update r3 4#usize stop
-      let i1 ← activity.pair w.device w.context
-      let r5 ← Array.update r4 5#usize i1
-      let i2 ← Array.index_usize w.grid 0#usize
-      let i3 ← activity.pair w.stream i2
-      let r6 ← Array.update r5 6#usize i3
-      let i4 ← Array.index_usize w.grid 1#usize
-      let i5 ← Array.index_usize w.grid 2#usize
-      let i6 ← activity.pair i4 i5
-      let r7 ← Array.update r6 7#usize i6
-      let i7 ← Array.index_usize w.block 0#usize
-      let i8 ← Array.index_usize w.block 1#usize
-      let i9 ← activity.pair i7 i8
-      let r8 ← Array.update r7 8#usize i9
-      let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← activity.pair i10 w.detail
-      let r9 ← Array.update r8 9#usize i11
-      let i12 ← lift (UScalar.cast .U64 w.dynamic)
-      let r10 ← Array.update r9 10#usize i12
-      let i13 ← activity.pair 0#u32 w.id
-      let r11 ← Array.update r10 11#usize i13
-      let i14 ← lift (UScalar.cast .U64 w.id)
-      let r12 ← Array.update r11 12#usize i14
-      let i15 ← lift (UScalar.cast .U64 w.name)
-      let r13 ← Array.update r12 13#usize i15
-      let r14 ← Array.update r13 18#usize w.node
-      let i16 ← activity.pair 0#u32 w.graph
-      Array.update r14 19#usize i16
+      let r2 ← Array.update r1 0#usize i4
+      let r3 ← Array.update r2 2#usize start
+      let r4 ← Array.update r3 3#usize stop
+      let r5 ← Array.update r4 4#usize stop
+      let i5 ← activity.pair w.device w.context
+      let r6 ← Array.update r5 5#usize i5
+      let i6 ← Array.index_usize w.grid 0#usize
+      let i7 ← activity.pair w.stream i6
+      let r7 ← Array.update r6 6#usize i7
+      let i8 ← Array.index_usize w.grid 1#usize
+      let i9 ← Array.index_usize w.grid 2#usize
+      let i10 ← activity.pair i8 i9
+      let r8 ← Array.update r7 7#usize i10
+      let i11 ← Array.index_usize w.block 0#usize
+      let i12 ← Array.index_usize w.block 1#usize
+      let i13 ← activity.pair i11 i12
+      let r9 ← Array.update r8 8#usize i13
+      let i14 ← Array.index_usize w.block 2#usize
+      let i15 ← activity.pair i14 w.detail
+      let r10 ← Array.update r9 9#usize i15
+      let i16 ← activity.pair w.dynamic w.event
+      let r11 ← Array.update r10 10#usize i16
+      let i17 ← lift (UScalar.cast .U32 total)
+      let i18 ← activity.pair i17 w.id
+      let r12 ← Array.update r11 11#usize i18
+      let i19 ← lift (UScalar.cast .U64 w.id)
+      let r13 ← Array.update r12 12#usize i19
+      let i20 ← lift (UScalar.cast .U64 w.name)
+      let r14 ← Array.update r13 13#usize i20
+      let i21 ← lift (w.bytes &&& 18446744069414584320#u64)
+      let r15 ← Array.update r14 17#usize i21
+      let r16 ← Array.update r15 18#usize w.node
+      let i22 ← activity.pair 0#u32 w.graph
+      let r17 ← Array.update r16 19#usize i22
+      let r18 ← Array.update r17 22#usize w.sequence
+      let i23 ← lift (UScalar.cast .U64 w.runtime)
+      let r19 ← Array.update r18 23#usize i23
+      Array.update r19 24#usize total
     | 10#uscalar =>
+      let i1 ← lift (UScalar.cast .U64 w.event)
+      let i2 ← activity.volume w.block i1
+      let total ← activity.volume w.grid i2
+      let i3 ← lift (UScalar.cast .U32 w.bytes)
+      let i4 ← activity.pair w.kind i3
       let r1 := index_mut_back i
-      let r2 ← Array.update r1 2#usize start
-      let r3 ← Array.update r2 3#usize stop
-      let r4 ← Array.update r3 4#usize stop
-      let i1 ← activity.pair w.device w.context
-      let r5 ← Array.update r4 5#usize i1
-      let i2 ← Array.index_usize w.grid 0#usize
-      let i3 ← activity.pair w.stream i2
-      let r6 ← Array.update r5 6#usize i3
-      let i4 ← Array.index_usize w.grid 1#usize
-      let i5 ← Array.index_usize w.grid 2#usize
-      let i6 ← activity.pair i4 i5
-      let r7 ← Array.update r6 7#usize i6
-      let i7 ← Array.index_usize w.block 0#usize
-      let i8 ← Array.index_usize w.block 1#usize
-      let i9 ← activity.pair i7 i8
-      let r8 ← Array.update r7 8#usize i9
-      let i10 ← Array.index_usize w.block 2#usize
-      let i11 ← activity.pair i10 w.detail
-      let r9 ← Array.update r8 9#usize i11
-      let i12 ← lift (UScalar.cast .U64 w.dynamic)
-      let r10 ← Array.update r9 10#usize i12
-      let i13 ← activity.pair 0#u32 w.id
-      let r11 ← Array.update r10 11#usize i13
-      let i14 ← lift (UScalar.cast .U64 w.id)
-      let r12 ← Array.update r11 12#usize i14
-      let i15 ← lift (UScalar.cast .U64 w.name)
-      let r13 ← Array.update r12 13#usize i15
-      let r14 ← Array.update r13 18#usize w.node
-      let i16 ← activity.pair 0#u32 w.graph
-      Array.update r14 19#usize i16
+      let r2 ← Array.update r1 0#usize i4
+      let r3 ← Array.update r2 2#usize start
+      let r4 ← Array.update r3 3#usize stop
+      let r5 ← Array.update r4 4#usize stop
+      let i5 ← activity.pair w.device w.context
+      let r6 ← Array.update r5 5#usize i5
+      let i6 ← Array.index_usize w.grid 0#usize
+      let i7 ← activity.pair w.stream i6
+      let r7 ← Array.update r6 6#usize i7
+      let i8 ← Array.index_usize w.grid 1#usize
+      let i9 ← Array.index_usize w.grid 2#usize
+      let i10 ← activity.pair i8 i9
+      let r8 ← Array.update r7 7#usize i10
+      let i11 ← Array.index_usize w.block 0#usize
+      let i12 ← Array.index_usize w.block 1#usize
+      let i13 ← activity.pair i11 i12
+      let r9 ← Array.update r8 8#usize i13
+      let i14 ← Array.index_usize w.block 2#usize
+      let i15 ← activity.pair i14 w.detail
+      let r10 ← Array.update r9 9#usize i15
+      let i16 ← activity.pair w.dynamic w.event
+      let r11 ← Array.update r10 10#usize i16
+      let i17 ← lift (UScalar.cast .U32 total)
+      let i18 ← activity.pair i17 w.id
+      let r12 ← Array.update r11 11#usize i18
+      let i19 ← lift (UScalar.cast .U64 w.id)
+      let r13 ← Array.update r12 12#usize i19
+      let i20 ← lift (UScalar.cast .U64 w.name)
+      let r14 ← Array.update r13 13#usize i20
+      let i21 ← lift (w.bytes &&& 18446744069414584320#u64)
+      let r15 ← Array.update r14 17#usize i21
+      let r16 ← Array.update r15 18#usize w.node
+      let i22 ← activity.pair 0#u32 w.graph
+      let r17 ← Array.update r16 19#usize i22
+      let r18 ← Array.update r17 22#usize w.sequence
+      let i23 ← lift (UScalar.cast .U64 w.runtime)
+      let r19 ← Array.update r18 23#usize i23
+      Array.update r19 24#usize total
     | 1#uscalar =>
       let i1 ← activity.pair w.kind w.detail
       let r1 := index_mut_back i
@@ -491,10 +617,13 @@ def activity.encode
         if w.kind = 2#u32
         then
           do
-          let i4 ← 3#u64 <<< 16#i32
+          let i4 ← if w.event = 0#u32
+                     then ok 1#u64
+                     else ok 0#u64
+          let i5 ← 3#u64 <<< 16#i32
           let r8 := index_mut_back1 i3
-          let i5 ← lift (1#u64 ||| i4)
-          Array.update r8 6#usize i5
+          let i6 ← lift (i4 ||| i5)
+          Array.update r8 6#usize i6
         else
           if w.runtime != 0#u32
           then
@@ -522,10 +651,13 @@ def activity.encode
         if w.kind = 2#u32
         then
           do
-          let i4 ← 3#u64 <<< 16#i32
+          let i4 ← if w.event = 0#u32
+                     then ok 1#u64
+                     else ok 0#u64
+          let i5 ← 3#u64 <<< 16#i32
           let r8 := index_mut_back1 i3
-          let i5 ← lift (1#u64 ||| i4)
-          Array.update r8 6#usize i5
+          let i6 ← lift (i4 ||| i5)
+          Array.update r8 6#usize i6
         else
           if w.runtime != 0#u32
           then
@@ -610,7 +742,8 @@ def activity.encode
       let i3 ← activity.pair w.dynamic w.device
       let r7 ← Array.update r6 6#usize i3
       let i4 ← activity.pair w.context w.stream
-      Array.update r7 7#usize i4
+      let r8 ← Array.update r7 7#usize i4
+      Array.update r8 9#usize w.sequence
     | 36#uscalar =>
       let i1 ← activity.pair w.kind w.id
       let r1 := index_mut_back i
@@ -640,7 +773,7 @@ def activity.encode
     | _ => ok (index_mut_back i)
 
 /-- [rupti_core::activity::site_mask]:
-    Source: 'core/src/activity.rs', lines 184:0-196:1
+    Source: 'core/src/activity.rs', lines 213:0-225:1
     Visibility: public -/
 def activity.site_mask
   (kinds : Std.U64) (driver : Bool) (api : Bool) (callback : Bool)
@@ -669,7 +802,7 @@ def activity.site_mask
   else ok mask2
 
 /-- [rupti_core::activity::capture]:
-    Source: 'core/src/activity.rs', lines 197:0-206:1
+    Source: 'core/src/activity.rs', lines 226:0-235:1
     Visibility: public -/
 def activity.capture
   (depth : Std.U32) (status : Std.I32) (begin : Bool) : RustM Std.U32 := do
@@ -691,7 +824,7 @@ def activity.capture
     else ok depth
 
 /-- [rupti_core::activity::select]:
-    Source: 'core/src/activity.rs', lines 207:0-232:1
+    Source: 'core/src/activity.rs', lines 236:0-261:1
     Visibility: public -/
 def activity.select
   (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
@@ -772,7 +905,7 @@ def activity.select
       })
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::check]:
-    Source: 'core/src/activity.rs', lines 241:4-249:5
+    Source: 'core/src/activity.rs', lines 270:4-278:5
     Visibility: public -/
 def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
   if self.skip
@@ -791,7 +924,7 @@ def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
       else ok 1#i32
 
 /-- [rupti_core::activity::{rupti_core::activity::Cursor}::consume]:
-    Source: 'core/src/activity.rs', lines 250:4-261:5
+    Source: 'core/src/activity.rs', lines 279:4-290:5
     Visibility: public -/
 def activity.Cursor.consume
   (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
@@ -806,7 +939,7 @@ def activity.Cursor.consume
     else ok (0#i32, self)
 
 /-- [rupti_core::activity::graph_work]:
-    Source: 'core/src/activity.rs', lines 266:0-273:1
+    Source: 'core/src/activity.rs', lines 295:0-302:1
     Visibility: public -/
 def activity.graph_work
   (node : activity.Work) (launch : activity.Work) (id : Std.U32)
@@ -825,16 +958,166 @@ def activity.graph_work
         graph := launch.graph
     }
 
-/-- [rupti_core::activity::uid]:
-    Source: 'core/src/activity.rs', lines 275:0-277:1
+/-- [rupti_core::activity::next_handle]:
+    Source: 'core/src/activity.rs', lines 305:0-311:1
     Visibility: public -/
-def activity.uid (value : Std.U64) : RustM Std.U32 := do
-  let i ← value >>> 32#i32
-  let i1 ← lift (value ^^^ i)
-  ok (UScalar.cast .U32 i1)
+def activity.next_handle (last : Std.U32) : RustM Std.U32 := do
+  if last >= 4294967294#u32
+  then ok 0#u32
+  else last + 1#u32
+
+/-- [rupti_core::activity::lookup_handle]:
+    Source: 'core/src/activity.rs', lines 313:0-319:1
+    Visibility: public -/
+def activity.lookup_handle
+  (key : Std.U64) (stored : Std.U64) (id : Std.U32) : RustM Std.U32 := do
+  if key != 0#u64
+  then if key = stored
+       then ok id
+       else ok 0#u32
+  else ok 0#u32
+
+/-- [rupti_core::activity::intern_slot]:
+    Source: 'core/src/activity.rs', lines 321:0-323:1
+    Visibility: public -/
+def activity.intern_slot
+  (hash : Std.U32) (step : Std.U32) : RustM Std.U32 := do
+  let i ← hash % 4096#u32
+  let i1 ← step % 4096#u32
+  let i2 ← i + i1
+  i2 % 4096#u32
+
+/-- [rupti_core::activity::intern_action]:
+    Source: 'core/src/activity.rs', lines 324:0-332:1
+    Visibility: public -/
+def activity.intern_action
+  (occupied : Bool) (same_hash : Bool) (equal : Bool) : RustM Std.U32 := do
+  if occupied
+  then if same_hash
+       then if equal
+            then ok 2#u32
+            else ok 0#u32
+       else ok 0#u32
+  else ok 1#u32
+
+/-- [rupti_core::activity::buffer_bound]:
+    Source: 'core/src/activity.rs', lines 334:0-346:1
+    Visibility: public -/
+def activity.buffer_bound
+  (pool : Bool) (value : Std.Usize) : RustM Std.Usize := do
+  if pool
+  then if value > 64#usize
+       then ok 64#usize
+       else ok value
+  else
+    if value < 8#usize
+    then ok 0#usize
+    else
+      let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
+      if value > i
+      then ok 0#usize
+      else ok value
+
+/-- [rupti_core::activity::chip_id_from_rm]:
+    Source: 'core/src/activity.rs', lines 349:0-394:1
+    Visibility: public -/
+def activity.chip_id_from_rm
+  (arch : Std.U32) (implementation : Std.U32) : RustM Std.U32 := do
+  if implementation > 15#u32
+  then ok 0#u32
+  else
+    let i ← lift (arch &&& 15#u32)
+    if i != 0#u32
+    then ok 0#u32
+    else
+      let i1 ← lift (arch ||| implementation)
+      match i1 with
+      | 304#uscalar => ok 1#u32
+      | 306#uscalar => ok 2#u32
+      | 308#uscalar => ok 3#u32
+      | 310#uscalar => ok 4#u32
+      | 311#uscalar => ok 5#u32
+      | 312#uscalar => ok 6#u32
+      | 320#uscalar => ok 7#u32
+      | 331#uscalar => ok 8#u32
+      | 354#uscalar => ok 9#u32
+      | 356#uscalar => ok 10#u32
+      | 358#uscalar => ok 11#u32
+      | 360#uscalar => ok 12#u32
+      | 359#uscalar => ok 13#u32
+      | 368#uscalar => ok 14#u32
+      | 370#uscalar => ok 15#u32
+      | 371#uscalar => ok 16#u32
+      | 372#uscalar => ok 17#u32
+      | 374#uscalar => ok 18#u32
+      | 375#uscalar => ok 19#u32
+      | 379#uscalar => ok 20#u32
+      | 384#uscalar => ok 21#u32
+      | 385#uscalar => ok 21#u32
+      | 402#uscalar => ok 22#u32
+      | 403#uscalar => ok 23#u32
+      | 404#uscalar => ok 24#u32
+      | 406#uscalar => ok 25#u32
+      | 407#uscalar => ok 26#u32
+      | 416#uscalar => ok 27#u32
+      | 418#uscalar => ok 28#u32
+      | 419#uscalar => ok 29#u32
+      | 420#uscalar => ok 30#u32
+      | 434#uscalar => ok 31#u32
+      | 435#uscalar => ok 32#u32
+      | 437#uscalar => ok 33#u32
+      | 438#uscalar => ok 34#u32
+      | 439#uscalar => ok 35#u32
+      | 443#uscalar => ok 36#u32
+      | 444#uscalar => ok 37#u32
+      | 428#uscalar => ok 38#u32
+      | _ => ok 0#u32
+
+/-- [rupti_core::activity::chip_id_from_cc]:
+    Source: 'core/src/activity.rs', lines 396:0-416:1
+    Visibility: public -/
+def activity.chip_id_from_cc
+  (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
+  match major with
+  | 6#uscalar =>
+    match minor with
+    | 0#uscalar => ok 1#u32
+    | 1#uscalar => ok 2#u32
+    | 2#uscalar => ok 39#u32
+    | _ => ok 0#u32
+  | 7#uscalar =>
+    match minor with
+    | 0#uscalar => ok 7#u32
+    | 2#uscalar => ok 8#u32
+    | 5#uscalar => ok 9#u32
+    | _ => ok 0#u32
+  | 8#uscalar =>
+    match minor with
+    | 0#uscalar => ok 14#u32
+    | 6#uscalar => ok 15#u32
+    | 7#uscalar => ok 20#u32
+    | 9#uscalar => ok 22#u32
+    | _ => ok 0#u32
+  | 9#uscalar => match minor with
+                 | 0#uscalar => ok 21#u32
+                 | _ => ok 0#u32
+  | 10#uscalar =>
+    match minor with
+    | 0#uscalar => ok 27#u32
+    | 3#uscalar => ok 29#u32
+    | _ => ok 0#u32
+  | 11#uscalar => match minor with
+                  | 0#uscalar => ok 38#u32
+                  | _ => ok 0#u32
+  | 12#uscalar =>
+    match minor with
+    | 0#uscalar => ok 31#u32
+    | 1#uscalar => ok 36#u32
+    | _ => ok 0#u32
+  | _ => ok 0#u32
 
 /-- [rupti_core::activity::copy_detail]:
-    Source: 'core/src/activity.rs', lines 278:0-290:1
+    Source: 'core/src/activity.rs', lines 417:0-429:1
     Visibility: public -/
 def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   let «from» ←
@@ -861,7 +1144,7 @@ def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   ok (i3 ||| i4)
 
 /-- [rupti_core::activity::{rupti_core::activity::Buffer}::reserve]:
-    Source: 'core/src/activity.rs', lines 296:4-304:5
+    Source: 'core/src/activity.rs', lines 435:4-443:5
     Visibility: public -/
 def activity.Buffer.reserve
   (self : activity.Buffer) (n : Std.Usize) :
@@ -879,7 +1162,7 @@ def activity.Buffer.reserve
       ok (true, { self with count := i, used := «end» })
 
 /-- [rupti_core::activity::region]:
-    Source: 'core/src/activity.rs', lines 308:0-310:1
+    Source: 'core/src/activity.rs', lines 447:0-449:1
     Visibility: public -/
 def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   if base != 0#usize

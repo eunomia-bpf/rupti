@@ -399,6 +399,7 @@ static int etbl_ensure_ring(void *ctx) {
         etbl_tls.in_alloc = false;
         return -1;
     }
+    remember_context(ctx, dev_ord);
     hw_rings[claimed].dev = dev_ord;
     hw_rings[claimed].ctx_uid = uid(ctx);
     hw_rings[claimed].host = (HwStampSlot *)hp;
@@ -938,7 +939,10 @@ static void etbl_invoke_sub(ApiCallback sub, uint32_t site, uint32_t pub_dom, ui
         .data = cb->correlationData,
         .id = corr_id,
     };
-    sub(user, pub_dom, norm_cbid, &info);
+    if (callback_enter()) {
+        if (subscriber == sub) sub(user, pub_dom, norm_cbid, &info);
+        callback_leave();
+    }
 }
 
 static bool etbl_on_nested_driver(uint32_t cbid, const EtblApiCbData *cb, uint32_t site,
@@ -1141,6 +1145,7 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
                 .dynamic = tls->k_smem,
             };
         }
+        stamp_metadata(&r->meta[slot]);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_wfi(pb, ctx) == 0 && fn_rel(ctx, hw_pushbuf_engine(10, 0), pb, va) == 0) {
             tls->k_ring = ridx;
@@ -1215,6 +1220,7 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
         };
+        stamp_metadata(&r->meta[slot]);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_rel(ctx, hw_pushbuf_engine(1, 2), pb, va) == 0) {
             tls->mc_ring = ridx;
@@ -1289,6 +1295,7 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
         };
+        stamp_metadata(&r->meta[slot]);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_rel(ctx, hw_pushbuf_engine(2, 6), pb, va) == 0) {
             tls->ms_ring = ridx;
@@ -1383,7 +1390,7 @@ static bool etbl_ensure_init(void) {
     int (*get_et)(const void **, const EtblUuid *) =
         load_symbol(&fn_et, "cuGetExportTable", DRIVER);
     if (!get_et) {
-        atomic_store_explicit(&etbl_state, -1, memory_order_release);
+        atomic_store_explicit(&etbl_state, 0, memory_order_release);
         return false;
     }
     static const EtblUuid uuid_tc = {{0x2c, 0x8e, 0x0a, 0xd8, 0x07, 0x10, 0xab, 0x4e,
@@ -1405,7 +1412,7 @@ static bool etbl_ensure_init(void) {
         return false;
     }
     uint32_t h = 0;
-    if (((EtblSubscribeFn)((const void **)tc)[3])(&h, etbl_on_callback, NULL) != 0 || !h) {
+    if (((EtblSubscribeFn)((const void **)tc)[3])(&h, etbl_dispatch, NULL) != 0 || !h) {
         atomic_store_explicit(&etbl_state, -1, memory_order_release);
         return false;
     }
@@ -1562,6 +1569,7 @@ static void etbl_sync_domains(void) {
     }
 
     etbl_sync_api_domain(en_dom, en_cb, 6, 1, LOAD(scoped));
+    enable_metadata(en_cb, etbl_handle, k);
     if (need_gpu || LOAD(live_graphs) || (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
         static const uint32_t drv_min[] = {11,  322, 389, 495, 496, 497, 498, 513, 514, 515,
                                            516, 539, 540, 545, 578, 643, 656, 657, 720, 721};
@@ -1603,4 +1611,5 @@ static void etbl_finalize(void) {
     etbl_drain(true);
     etbl_sig_a = 0;
     etbl_sig_b = 0;
+    detach_driver();
 }

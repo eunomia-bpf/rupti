@@ -27,7 +27,7 @@ fn main() {
         "GLIBC_2.2.5"
     };
     let exports = format!(
-        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; nvtx*; InitializeInjectionNvtx2; local: *; }};\n\
+        "libcupti.so.{major} {{ global: cupti*; cu[A-Z]*; nvtx*; InitializeInjection; InitializeInjectionNvtx2; local: *; }};\n\
          libcudart.so.{major} {{ global: cuda*; __cuda*; }};\n\
          {glibc_old} {{ global: dlsym; }};\n\
          GLIBC_2.34 {{ global: dlsym; }};\n"
@@ -67,7 +67,8 @@ fn generate(out: &std::path::Path) {
         rupti_graph_instantiate rupti_graph_destroy depth_after site_mask \
         select_work stack_reset stack_push stack_pop reserve next_record \
         stamp_plan stamp_shift stamp_decode \
-        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush gpu_break_chain emit_api emit_work uid \
+        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush gpu_break_chain emit_api emit_work next_handle lookup_handle buffer_bound \
+        intern_slot intern_action chip_id_from_rm chip_id_from_cc \
         graph_work route counter_delta copy_detail user_gate fork_gen gate_operand fork_event \
         callback_open hw_slot_index hw_slot_va hw_normalize_cbid hw_pushbuf_engine         hw_map_domain hw_sync_action hw_scan_limit hw_graph_offset hw_clock_calibrate         hw_emit_pair hw_emit_raw hw_qmd_arch hw_qmd_cb0_va hw_qmd_cb0_ts_offset hw_qmd_patch_prog hw_qmd_patch_rel hw_emit_qmd_pair rust_eh_personality"
         .split_whitespace()
@@ -86,7 +87,12 @@ fn generate(out: &std::path::Path) {
     {
         let (ids, rest) = line.split_once(' ').unwrap();
         let (base, fields) = rest.split_once(' ').unwrap();
-        for (id, suffix) in ids.split(':').zip(["", "_ptsz"]) {
+        let thread_suffix = if fields.contains("sync_transfer(") {
+            "_ptds"
+        } else {
+            "_ptsz"
+        };
+        for (id, suffix) in ids.split(':').zip(["", thread_suffix]) {
             let name = format!("{base}{suffix}");
             let mut cols = fields.split('|').skip(1).map(str::trim);
             let (domain, lib) = if base.trim_start_matches('_').starts_with("cuda") {

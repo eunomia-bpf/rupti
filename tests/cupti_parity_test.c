@@ -1,0 +1,483 @@
+// The application has no CUDA or CUPTI link dependency. Resolve both locally.
+#define _GNU_SOURCE
+#include "cupti_test.h"
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define OK(expr) assert((expr) == 0)
+typedef struct { U id, pad; Q value[8]; } Attr;
+static Attr attrs[2] = {{.id = 1}, {.id = 4, .value = {2ULL | (3ULL << 32), 4}}};
+#define CONFIG {{2,1,1},{8,2,1},128,STREAM,attrs,2}
+
+#if defined(PARITY_DRIVER)
+static _Thread_local Handle current = (Handle)8, previous;
+static U queries, detached, public_launches, revision;
+static int destroyed;
+int cuCtxGetCurrent(Handle *out) { *out = current; return 0; }
+int cuCtxGetDevice(int *out) { *out = current == (Handle)8 ? 0 : 1; return !current; }
+int cuCtxSetCurrent(Handle c) { current = c; return 0; }
+int cuCtxCreate_v2(Handle *out, U flags, int dev) {
+    assert(!flags && dev == 1);
+    destroyed = 0;
+    *out = current = (Handle)0x100000009ULL;
+    return 0;
+}
+int cuCtxDestroy_v2(Handle c) { assert(c != current); destroyed = 1; return 0; }
+int cuCtxPushCurrent_v2(Handle c) {
+    if (destroyed || c != (Handle)0x100000009ULL) return 1;
+    previous = current; current = c; return 0;
+}
+int cuCtxPopCurrent_v2(Handle *out) { *out = current; current = previous; return 0; }
+int cuDeviceGetAttribute(int *out, int attr, int dev) {
+    static const int cc[][2] = {{9,0},{12,0},{12,1},{6,1},{8,9},{7,5},{10,0}};
+    if (dev < 0 || dev >= 7 || (attr != 75 && attr != 76)) return 1;
+    *out = cc[dev][attr-75]; return 0;
+}
+int cuFuncGetAttribute(int *out, int a, Handle f) {
+    static const int values[10] = {[1]=4096,[3]=32,[4]=72,[8]=98304,[9]=50};
+    if (f == (Handle)88) return 1;
+    assert(a >= 0 && a < 10 && values[a]);
+    ++queries;
+    if (f == (Handle)44) return 1;
+    *out = values[a] + (a == 1 ? revision : 0);
+    return 0;
+}
+int cuKernelGetAttribute(int *out, int a, Handle f, int dev) {
+    assert(f == (Handle)88 && !dev);
+    return cuFuncGetAttribute(out, a, FUNC);
+}
+int cuFuncGetName(const char **out, Handle f) {
+    *out = "driver"; return f == (Handle)88;
+}
+int cuKernelGetName(const char **out, Handle f) {
+    *out = "library"; return f != (Handle)88;
+}
+int cuModuleGetFunction(Handle *out, Handle module, const char *name) {
+    assert(module && name); *out = FUNC; return 0;
+}
+int cuLibraryGetKernel(Handle *out, Handle library, const char *name) {
+    assert(library && name); *out = (Handle)88; return 0;
+}
+int cuModuleUnload(Handle module) { assert(module); ++revision; return 0; }
+int cuLibraryUnload(Handle library) { assert(library); ++revision; return 0; }
+int cuLaunchKernelEx(const rupti_launch_config *c, Handle f, Handle *a, Handle *e) {
+    assert(c && f && !a && !e); ++public_launches; return 0;
+}
+int cuEventCreate(Handle *out, U flags) { static uintptr_t next=1000; *out = (Handle)++next; return flags; }
+int cuEventRecord(Handle e, Handle s) { (void)s; return !e; }
+int cuEventDestroy_v2(Handle e) { return !e; }
+int cuEventQuery(Handle e) { return !e; }
+int cuEventElapsedTime(float *ms, Handle a, Handle b) { *ms = 0.01f; return !a || !b; }
+int cuStreamDestroy_v2(Handle s) { return !s; }
+int cuMemcpyHtoD_v2(Q dst, const void *src, size_t n) { return !dst || !src || !n; }
+int cuMemcpyDtoH_v2(Handle dst, Q src, size_t n) { return !dst || !src || !n; }
+int cuMemcpyDtoD_v2(Q dst, Q src, size_t n) { return !dst || !src || !n; }
+int cuMemsetD8_v2(Q dst, uint8_t value, size_t n) { return !dst || value != 7 || n != 64; }
+int cuMemsetD16_v2(Q dst, uint16_t value, size_t n) { return !dst || value != 7 || n != 32; }
+int cuMemsetD32_v2(Q dst, U value, size_t n) { return !dst || value != 7 || n != 16; }
+int cuMemAllocAsync(Q *out, size_t n, Handle s) {
+    static Q address = 0x10000; *out = (address += 4096); return n != 64 || s != STREAM;
+}
+int cuMemAllocFromPoolAsync(Q *out, size_t n, Handle pool, Handle s) {
+    return !pool || cuMemAllocAsync(out,n,s);
+}
+int cuMemFreeAsync(Q address, Handle s) { return !address || s != STREAM; }
+int cuGraphClone(Handle *out, Handle g) { *out = (Handle)55; return !g; }
+int cuGraphGetNodes(Handle g, Handle *nodes, size_t *n) {
+    assert(g);
+    if (nodes) for (size_t i = 0; i < *n; ++i) nodes[i] = (Handle)(1000+i);
+    *n = 257; return 0;
+}
+int cuGraphNodeFindInClone(Handle *node, Handle src, Handle g) {
+    *node = (Handle)((uintptr_t)src+500); return !g;
+}
+int cuGraphNodeGetType(Handle node, int *type) { *type = 0; return !node; }
+
+typedef void (*Callback)(Handle,U,U,const void *);
+static Callback installed;
+static uint8_t enabled[25][1024];
+static _Alignas(32) uint8_t ring[65536*32];
+int cuMemHostAlloc(Handle *out, size_t n, U flags) {
+    *out = ring; return n != sizeof ring || flags != 2;
+}
+int cuMemHostGetDevicePointer_v2(Q *out, Handle p, U flags) {
+    *out = (uintptr_t)p; return flags;
+}
+static int subscribe(U *out, Callback cb, Handle user) {
+    assert(!installed && !user); installed = cb; *out = 11; return 0;
+}
+static int unsubscribe(U h) {
+    assert(h == 11 && installed); ++detached; installed = NULL; return 0;
+}
+static int enable(U on, U h, U dom, U id) {
+    assert(h == 11 && dom < 25 && id < 1024); enabled[dom][id] = on; return 0;
+}
+static int domain(U on, U h, U dom) {
+    assert(h == 11); memset(enabled[dom], on, sizeof enabled[dom]); return 0;
+}
+static int all(U on, U h) { assert(h == 11); memset(enabled,on,sizeof enabled); return 0; }
+static int timer(int dev, Q *out) {
+    struct timespec ts;
+    assert(!dev); OK(clock_gettime(CLOCK_MONOTONIC_RAW, &ts));
+    *out = (Q)ts.tv_sec*1000000000+ts.tv_nsec; return 0;
+}
+static int idle(Handle *pb, Handle ctx) { return !pb || !ctx; }
+static int stamp(Handle ctx, U engine, Handle *pb, Q address) {
+    assert(ctx && pb && engine <= 6);
+    Q *words = (Q *)address;
+    timer(0, words+1); words[0] = 1; return 0;
+}
+static void fire(U domain, U id, const void *packet) {
+    if (installed && enabled[domain][id]) installed(NULL,domain,id,packet);
+}
+static void api(U dom, U id, U exit, const void *params) {
+    Q data[15] = {[0]=sizeof data,[7]=(Q)params,[8]=(Q)current,[10]=id|((Q)exit<<32)};
+    fire(dom,id,data);
+}
+// A library retains this private entry point before CUPTI is present.
+static void private_launch(void) {
+    if (installed) {
+        // The device-reset callback has only an int. Keep the next byte
+        // inaccessible so a speculative pointer-sized decode is observable.
+        size_t page = sysconf(_SC_PAGESIZE);
+        char *area = mmap(NULL, 2*page, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+        assert(area != MAP_FAILED);
+        OK(mprotect(area+page,page,PROT_NONE));
+        int *dev = (int *)(area+page-sizeof(int));
+        *dev = 1;
+        assert(enabled[6][545]);
+        api(6,545,0,dev);
+        api(6,545,1,dev);
+        OK(munmap(area,2*page));
+    }
+    rupti_launch_config c = CONFIG;
+    Handle pb = STREAM, params[] = {&c,FUNC,NULL,NULL};
+    Q kernel[] = {0,(Q)current,9,9,(Q)FUNC,2ULL|(1ULL<<32),1ULL|(8ULL<<32),2ULL|(1ULL<<32),128};
+    api(6,652,0,params);
+    fire(3,1,kernel); kernel[6]=(Q)&pb; fire(3,4,kernel); fire(3,5,kernel);
+    api(6,652,1,params);
+    Q address=0x12345, alloc[]={(Q)&address,64,9}, release[]={address,9}, copy[]={1,2,64,1};
+    api(7,373,0,alloc); api(6,598,0,alloc); api(6,598,1,alloc); api(7,373,1,alloc);
+    api(7,375,0,release); api(7,375,1,release);
+    api(7,31,0,copy); api(7,31,1,copy);
+}
+int cuGetExportTable(const void **out, const uint8_t *uuid) {
+    static Handle tc[] = {(Handle)80,[3]=subscribe,unsubscribe,[6]=enable,domain,all,NULL};
+    static Handle pb[] = {(Handle)240,[5]=idle,[29]=stamp};
+    static Handle pt[] = {(Handle)56,[6]=timer};
+    static Handle lt[] = {(Handle)16,private_launch};
+    switch (uuid[0]) {
+    case 0x2c: *out=tc; break;
+    case 0xa6: *out=pb; break;
+    case 0xb1: *out=pt; break;
+    case 0xcc: *out=lt; break;
+    default: return 1;
+    }
+    return 0;
+}
+U stats(U i) { return i == 0 ? queries : i == 1 ? detached : public_launches; }
+#elif defined(PARITY_RUNTIME)
+int cudaFuncGetName(const char **out, Handle f) { *out="runtime"; return f!=FUNC; }
+int cudaGetFuncBySymbol(Handle *out, Handle f) { *out=f; return 0; }
+int cudaLaunchKernelExC(const rupti_runtime_config *c, Handle f, Handle *a) {
+    return !c || !f || a || attrs[1].id!=4;
+}
+int cudaMemcpy(Handle dst, const void *src, size_t n, U dir) {
+    return !dst || !src || n!=64 || dir!=1;
+}
+int cudaMemset(Handle dst, int v, size_t n) { return !dst || v!=7 || n!=64; }
+int cudaMallocAsync(Handle *out, size_t n, Handle s) { *out=FUNC; return n!=64 || s!=STREAM; }
+int cudaMallocFromPoolAsync(Handle *out, size_t n, Handle pool, Handle s) {
+    return !pool || cudaMallocAsync(out,n,s);
+}
+int cudaFreeAsync(Handle address, Handle s) { return !address || s!=STREAM; }
+#else
+static Handle lib, driver, sub;
+static U (*stats)(U);
+static __typeof__(&cuptiActivityGetNextRecord) next_record;
+static __typeof__(&cuptiActivityFlushAll) flush;
+static __typeof__(&cuptiUnsubscribe) unsubscribe;
+static __typeof__(&nvtxMarkA) mark;
+static atomic_uint counts[64], notices[32], callbacks, busy, release, returned, hold;
+static U stream_id, expected_shared, kernel_index;
+static bool private_mode, reload, unavailable;
+static const char *first_marker;
+static Handle symbol(const char *name) {
+    Handle fn=dlsym(lib,name); assert(fn); return fn;
+}
+#define API(name) ((__typeof__(&name))symbol(#name))
+#define FN(name, ...) ((int (*)(__VA_ARGS__))symbol(#name))
+static U word(const void *p, size_t off) {
+    U n; memcpy(&n,(const char *)p+off,sizeof n); return n;
+}
+static Q wide(const void *p, size_t off) {
+    Q n; memcpy(&n,(const char *)p+off,sizeof n); return n;
+}
+static void pause_reader(void) {
+    atomic_store(&busy,1);
+    while (!atomic_load(&release)) sched_yield();
+}
+static void request(uint8_t **p, size_t *capacity, size_t *max) {
+    if (hold == 1) pause_reader();
+    *capacity=65536; *max=0; *p=malloc(*capacity); assert(*p);
+}
+static void check_kernel(void *p) {
+    if (unavailable) {
+        assert(!word(p,4) && !word(p,76) && word(p,80)==128 && !word(p,84));
+        assert(!word(p,88) && !word(p,140) && !wide(p,192));
+        assert(!word(p,176) && !word(p,180) && !word(p,184));
+        return;
+    }
+    assert(word(p,4)==(72u<<16 | 50u<<8));
+    assert(word(p,80)==128 && word(p,84)==32 && word(p,88)==1024 && wide(p,192)==1024);
+    assert(word(p,140)==98304 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
+    const char *name=(const char *)wide(p,104);
+    if (reload) {
+        char expected[48];
+        snprintf(expected,sizeof expected,"jit-%u",kernel_index);
+        assert(!strcmp(name,expected));
+        assert(word(p,76)==4097+kernel_index++);
+    } else {
+        assert(word(p,76)==expected_shared);
+        assert(!strcmp(name,private_mode || kernel_index<2 ? "driver":"runtime"));
+        ++kernel_index;
+    }
+}
+static void done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
+    assert(!ctx && !stream && used<=cap);
+    if (hold==1) assert(cap==112);
+    void *p=NULL;
+    int rc;
+    while (!(rc=next_record(buf,used,&p))) {
+        U k=word(p,0);
+        assert(k<64);
+        if (k==10) check_kernel(p);
+        else if (k==12) {
+            const char *name=(const char *)wide(p,40);
+            assert(name && strcmp(name,"<marker>"));
+            if (!strcmp(name,"repeat")) {
+                if (!first_marker) first_marker=name;
+                assert(name==first_marker);
+            }
+        } else if (k==1) {
+            assert(wide(p,8)==64 && !(word(p,4)>>24));
+        } else if (k==2) {
+            assert(wide(p,8)==64 && word(p,4)==7 && word(p,48)==0x30000);
+        } else if (k==49) {
+            assert(wide(p,24)==64 && word(p,60)==stream_id && word(p,72)==1);
+        } else if (k==45) {
+            assert(wide(p,16)==64 && wide(p,24) && wide(p,32)>=wide(p,24));
+        } else assert(0);
+        ++counts[k];
+    }
+    assert(rc==12);
+    free(buf);
+}
+static void callback(Handle data,U d,U id,const Info *info) {
+    assert(data==&sub && info);
+    if (d==3) { assert(id<32); ++notices[id]; }
+    else {
+        if (hold==2) pause_reader();
+        ++callbacks;
+    }
+}
+static void no_drops(void) {
+    size_t n=1;
+    OK(flush(1));
+    OK(API(cuptiActivityGetNumDroppedRecords)(NULL,0,&n));
+    if (n) fprintf(stderr, "drops %zu kernels %u markers %u allocs %u\n",n,counts[10],counts[12],counts[49]);
+    assert(!n);
+}
+static void attach(void) {
+    OK(API(cuptiSubscribe)(&sub,callback,&sub));
+    OK(API(cuptiActivityRegisterCallbacks)(request,done));
+    OK(API(cuptiGetStreamId)(NULL,STREAM,&stream_id));
+    U dev=9;
+    OK(API(cuptiGetDeviceId)((Handle)8,&dev)); assert(dev==0);
+}
+static void private_test(void (*launch)(void)) {
+    for (U i=0;i<2;++i) {
+        attach();
+        OK(API(cuptiEnableCallback)(1,sub,1,652));
+        U kinds[]={10,1,45,49};
+        for (U j=0;j<4;++j) OK(API(cuptiActivityEnable)(kinds[j]));
+        launch();
+        no_drops();
+        assert(counts[10]==i+1 && callbacks==2*(i+1) && !stats(2));
+        assert(counts[1]==i+1 && counts[45]==i+1 && counts[49]==2*(i+1));
+        // Unsubscribe alone must remove the private dispatch hook, even
+        // when a collection kind was left enabled. Reattach without finalize.
+        if (!i) OK(unsubscribe(sub));
+        else OK(API(cuptiFinalize)());
+        assert(stats(1)==i+1);
+        launch();
+        no_drops();
+        assert(counts[10]==i+1 && callbacks==2*(i+1));
+    }
+}
+static void contexts_test(void) {
+    Handle second;
+    U a,b,c,dev;
+    OK(API(cuptiGetDeviceId)((Handle)0x100000009ULL,&dev)); assert(dev==1);
+    OK(API(cuptiGetDeviceId)(NULL,&dev)); assert(dev==0);
+    OK(FN(cuCtxCreate_v2,Handle *,U,int)(&second,0,1));
+    OK(API(cuptiGetDeviceId)((Handle)8,&dev)); assert(!dev);
+    OK(FN(cuCtxSetCurrent,Handle)((Handle)8));
+    OK(API(cuptiGetDeviceId)(second,&dev)); assert(dev==1);
+    OK(API(cuptiGetGraphId)((Handle)8,&a));
+    OK(API(cuptiGetGraphId)(second,&b)); assert(b>a);
+    OK(FN(cuCtxDestroy_v2,Handle)(second));
+    assert(API(cuptiGetDeviceId)(second,&dev)==3);
+    OK(API(cuptiGetGraphId)(second,&c)); assert(c>b);
+    OK(API(cuptiGetStreamId)(NULL,NULL,&a)); assert(!a);
+    OK(API(cuptiGetStreamIdEx)(NULL,NULL,1,&a));
+    OK(API(cuptiGetStreamId)(NULL,(Handle)2,&b)); assert(a && a==b);
+    OK(FN(cuStreamDestroy_v2,Handle)(STREAM));
+    OK(API(cuptiGetStreamId)(NULL,STREAM,&a)); assert(a>stream_id);
+    stream_id=a;
+    const char *expected[]={"GH100","GB202","GB10","GP102","AD102","TU102","GB100"};
+    for (U i=0;i<7;++i) {
+        struct { size_t size; Handle reserved; size_t index; const char *name; } chip =
+            {sizeof chip,NULL,i,NULL};
+        OK(API(cuptiDeviceGetChipName)(&chip)); assert(!strcmp(chip.name,expected[i]));
+    }
+}
+static void kernels_test(void) {
+    OK(API(cuptiActivityEnable)(10));
+    rupti_launch_config cfg=CONFIG;
+    rupti_runtime_config rt={.grid={2,1,1},.block={8,2,1},.smem=128,.stream=STREAM,
+                              .attrs=attrs,.count=2};
+    rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
+    for (U i=0;i<2;++i) OK(launch(&cfg,FUNC,NULL,NULL));
+    assert(stats(0)==5);
+    for (U i=0;i<2;++i) OK(API(cudaLaunchKernelExC)(&rt,FUNC,NULL));
+    no_drops();
+    assert(counts[10]==4 && stats(0)==10);
+    unavailable=true;
+    rupti_launch_config plain=cfg;
+    plain.attrs=NULL; plain.count=0;
+    for (U i=0;i<2;++i) OK(launch(&plain,(Handle)44,NULL,NULL));
+    no_drops();
+    assert(counts[10]==6 && stats(0)==15);
+    unavailable=false;
+    OK(FN(cuModuleUnload,Handle)(FUNC));
+    reload=true; kernel_index=0;
+    for (U i=0;i<4200;++i) {
+        Handle f, owner=(Handle)0x500;
+        char name[48]; snprintf(name,sizeof name,"jit-%u",i);
+        if (i&1) OK(FN(cuLibraryGetKernel,Handle *,Handle,const char *)(&f,owner,name));
+        else OK(API(cuModuleGetFunction)(&f,owner,name));
+        OK(launch(&cfg,f,NULL,NULL));
+        if (i&1) OK(FN(cuLibraryUnload,Handle)(owner));
+        else OK(FN(cuModuleUnload,Handle)(owner));
+    }
+    no_drops();
+    assert(kernel_index==4200);
+    OK(API(cuptiActivityDisable)(10));
+}
+static void memory_test(void) {
+    U kinds[]={1,2,45,49};
+    for (U i=0;i<4;++i) OK(API(cuptiActivityEnable)(kinds[i]));
+    OK(FN(cudaMemcpy,Handle,const void *,size_t,U)(FUNC,FUNC,64,1));
+    OK(FN(cudaMemset,Handle,int,size_t)(FUNC,7,64));
+    OK(FN(cuMemcpyHtoD_v2,Q,const void *,size_t)(1,FUNC,64));
+    OK(FN(cuMemcpyDtoH_v2,Handle,Q,size_t)(FUNC,1,64));
+    OK(FN(cuMemcpyDtoD_v2,Q,Q,size_t)(1,2,64));
+    OK(FN(cuMemsetD8_v2,Q,uint8_t,size_t)(1,7,64));
+    OK(FN(cuMemsetD16_v2,Q,uint16_t,size_t)(1,7,32));
+    OK(FN(cuMemsetD32_v2,Q,U,size_t)(1,7,16));
+    Handle x;
+    OK(FN(cudaMallocAsync,Handle *,size_t,Handle)(&x,64,STREAM));
+    OK(FN(cudaFreeAsync,Handle,Handle)(x,STREAM));
+    OK(FN(cudaMallocFromPoolAsync,Handle *,size_t,Handle,Handle)(&x,64,FUNC,STREAM));
+    OK(FN(cudaFreeAsync,Handle,Handle)(x,STREAM));
+    static Q addresses[65536];
+    OK(FN(cuMemAllocFromPoolAsync,Q *,size_t,Handle,Handle)(addresses,64,FUNC,STREAM));
+    for (U i=1;i<65536;++i) OK(FN(cuMemAllocAsync,Q *,size_t,Handle)(addresses+i,64,STREAM));
+    for (U i=0;i<65536;++i) OK(FN(cuMemFreeAsync,Q,Handle)(addresses[i],STREAM));
+    no_drops();
+    assert(counts[1]==4 && counts[2]==4 && counts[45]==65538 && counts[49]==131076);
+}
+static void *producer(Handle ignored) { (void)ignored; mark("repeat"); return NULL; }
+static void *closer(Handle ignored) {
+    (void)ignored;
+    OK(hold==1 ? flush(1) : unsubscribe(sub));
+    returned=1;
+    return NULL;
+}
+static void concurrency_test(void) {
+    size_t n=sizeof n,cap=112,pool=1,zero=0;
+    OK(API(cuptiActivitySetAttribute)(0,&n,&cap));
+    OK(API(cuptiActivitySetAttribute)(2,&n,&pool));
+    assert(API(cuptiActivitySetAttribute)(2,&n,&zero)!=0);
+    for (U i=1;i<=2;++i) {
+        pthread_t a,b;
+        if (i==2) OK(API(cuptiEnableDomain)(1,sub,5));
+        hold=i; busy=release=returned=0;
+        OK(pthread_create(&a,NULL,producer,NULL));
+        while (!busy) sched_yield();
+        OK(pthread_create(&b,NULL,closer,NULL));
+        usleep(30000);
+        assert(!returned);
+        release=1;
+        OK(pthread_join(a,NULL)); OK(pthread_join(b,NULL));
+        if (i==1) assert(counts[12]==12001);
+    }
+    hold=0;
+    U old=callbacks;
+    mark("repeat"); no_drops();
+    assert(callbacks==old && counts[12]==12003);
+}
+int main(int argc,char **argv) {
+    assert(argc==5 && !getenv("LD_PRELOAD"));
+    alarm(45);
+    driver=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL); assert(driver);
+    Handle runtime=dlopen(argv[2],RTLD_NOW|RTLD_LOCAL); assert(runtime);
+    int (*get)(const void **,const uint8_t *)=dlsym(driver,"cuGetExportTable");
+    int (*context)(Handle *)=dlsym(driver,"cuCtxGetCurrent");
+    Handle ctx;
+    OK(context(&ctx)); assert(ctx==(Handle)8);
+    int (*create)(Handle *,U,int)=dlsym(driver,"cuCtxCreate_v2");
+    int (*bind)(Handle)=dlsym(driver,"cuCtxSetCurrent");
+    Handle preexisting;
+    OK(create(&preexisting,0,1)); OK(bind(ctx));
+    const void *table;
+    uint8_t uuid[16]={0xcc};
+    OK(get(&table,uuid));
+    void (*launch)(void)=((Handle *)table)[1];
+    stats=dlsym(driver,"stats");
+    launch();
+    lib=dlopen(argv[3],RTLD_NOW|RTLD_LOCAL); assert(lib);
+    next_record=symbol("cuptiActivityGetNextRecord");
+    flush=symbol("cuptiActivityFlushAll");
+    unsubscribe=symbol("cuptiUnsubscribe");
+    mark=symbol("nvtxMarkA");
+    expected_shared=4096;
+    private_mode=!strcmp(argv[4],"private");
+    if (private_mode) private_test(launch);
+    else {
+        attach(); contexts_test(); kernels_test(); memory_test();
+        Handle clone;
+        OK(API(cuptiEnableDomain)(1,sub,3));
+        OK(API(cuGraphClone)(&clone,FUNC));
+        assert(notices[11]==1 && notices[20]==257);
+        OK(API(cuptiActivityEnable)(12));
+        for (U i=0;i<12000;++i) mark("repeat");
+        no_drops(); assert(counts[12]==12000 && first_marker);
+        concurrency_test();
+        OK(API(cuptiFinalize)());
+        attach(); OK(API(cuptiActivityEnable)(12));
+        for (U i=0;i<4096;++i) {
+            char name[32]; snprintf(name,sizeof name,"fresh-%u",i); mark(name);
+        }
+        no_drops(); assert(counts[12]==12003+4096);
+        OK(unsubscribe(sub)); OK(API(cuptiFinalize)());
+    }
+    printf("CUPTI %s parity passed\n",argv[4]);
+}
+#endif

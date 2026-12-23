@@ -164,3 +164,71 @@ theorem Completeness.sampling_family (a : U32) :
     show (400#32#uscalar : U32).val = 400 by rfl,
     show (416#32#uscalar : U32).val = 416 by rfl,
     show (432#32#uscalar : U32).val = 432 by rfl]
+
+namespace Completeness
+
+theorem chip_classification (a i : U32) :
+    (∃! n, activity.chip_id_from_rm a i = ok n ∧ n.val ≤ 39) ∧
+    (∃! n, activity.chip_id_from_cc a i = ok n ∧ n.val ≤ 39) := by
+  obtain ⟨r,hr,br⟩ := spec_imp_exists (ActivityProof.rm_total a i)
+  obtain ⟨c,hc,bc⟩ := spec_imp_exists (ActivityProof.cc_total a i)
+  simp [hr,hc,br,bc,ExistsUnique]
+
+theorem recycled (last id : U32) (key : U64) (live : id.val ≤ last.val)
+    (room : last.val < 4294967294) (valid : key ≠ 0#u64) :
+    (do let retired ← activity.lookup_handle key key 0#u32
+        let fresh ← activity.next_handle last
+        let hit ← activity.lookup_handle key key fresh
+        ok (retired,hit)) ⦃ p => p.1.val = 0 ∧ id.val < p.2.val ⦄ := by
+  obtain ⟨n,hn,hz,hs⟩ := spec_imp_exists (ActivityProof.fresh last id.val)
+  have pos := hs (by omega)
+  simp [activity.lookup_handle,hn,valid,global_simps]
+  omega
+
+end Completeness
+
+namespace Completeness
+
+-- The adapter serializes changes to a key and publishes a successful counter
+-- update once. The relation permits arbitrary removals and pointer reuse.
+def distinctHandles (live : U64 → U32) (last : U32) : Prop :=
+  (∀ key, (live key).val ≤ last.val) ∧
+  ∀ a b, (live a).val ≠ 0 → live a = live b → a = b
+
+theorem insert_handle (live : U64 → U32) (key : U64) (last : U32)
+    (inv : distinctHandles live last) (valid : key ≠ 0#u64) (room : last.val < 4294967294) :
+    activity.next_handle last ⦃ n =>
+      distinctHandles (fun k => if k = key then n else live k) n ∧
+      activity.lookup_handle key key n = ok n ∧ n.val ≠ 0 ⦄ := by
+  refine spec_mono (ActivityProof.fresh last last.val) ?_
+  intro n h
+  have nz : n.val ≠ 0 := by omega
+  have gt := (h.2 nz).1
+  have diff (k : U64) : live k ≠ n := by
+    have le := inv.1 k
+    intro eq
+    rw [eq] at le
+    omega
+  refine ⟨⟨?_,?_⟩,by simp [activity.lookup_handle,valid],nz⟩
+  · intro k
+    have := inv.1 k
+    dsimp only
+    split <;> omega
+  · intro a b
+    dsimp only
+    split_ifs <;> grind [distinctHandles]
+
+theorem remove_handle (live : U64 → U32) (key : U64) (last : U32)
+    (inv : distinctHandles live last) :
+    distinctHandles (fun k => if k = key then 0#u32 else live k) last := by
+  constructor
+  · intro k
+    dsimp only
+    split
+    · exact Nat.zero_le _
+    · exact inv.1 k
+  · intro a b
+    dsimp only
+    split_ifs <;> simp_all [distinctHandles,global_simps]; grind
+
+end Completeness

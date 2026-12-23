@@ -31,10 +31,31 @@ const PROFILE: u32 = if cfg!(feature = "cuda12") {
 };
 const _: () = assert!(core::mem::size_of::<Stack>() == 600 && core::mem::size_of::<Work>() == 96);
 extern "C" {
+    fn graph_cluster(w: &mut Work);
+    fn kernel_resources(w: &Work, out: &mut activity::KernelResources);
     fn append_record(data: *const u64, n: usize, count: usize);
 }
 #[no_mangle]
 extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
+    let mut packet;
+    let w = if matches!(w.kind, 3 | 10) {
+        let mut k = activity::KernelResources {
+            registers_per_thread: 0,
+            shared_memory_config: 0,
+            reserved: 0,
+            static_shared_memory: w.detail,
+            local_memory_per_thread: 0,
+            shared_memory_executed: 0,
+            cluster: [0; 3],
+            padding: 0,
+        };
+        unsafe { kernel_resources(w, &mut k) }
+        packet = *w;
+        packet.set_kernel(&k);
+        &packet
+    } else {
+        w
+    };
     let words = activity::encode(w, start, end, result);
     unsafe { append_record(words.as_ptr(), activity::size(w.kind, PROFILE), 1) }
 }
@@ -93,8 +114,32 @@ unsafe extern "C" fn copy_detail(dir: u32) -> u32 {
     activity::copy_detail(dir)
 }
 #[no_mangle]
-unsafe extern "C" fn uid(value: usize) -> u32 {
-    activity::uid(value as u64)
+extern "C" fn next_handle(last: u32) -> u32 {
+    activity::next_handle(last)
+}
+#[no_mangle]
+extern "C" fn lookup_handle(key: u64, stored: u64, id: u32) -> u32 {
+    activity::lookup_handle(key, stored, id)
+}
+#[no_mangle]
+extern "C" fn buffer_bound(pool: bool, v: usize) -> usize {
+    activity::buffer_bound(pool, v)
+}
+#[no_mangle]
+extern "C" fn intern_slot(hash: u32, step: u32) -> u32 {
+    activity::intern_slot(hash, step)
+}
+#[no_mangle]
+extern "C" fn intern_action(occupied: bool, same: bool, equal: bool) -> u32 {
+    activity::intern_action(occupied, same, equal)
+}
+#[no_mangle]
+extern "C" fn chip_id_from_rm(arch: u32, imp: u32) -> u32 {
+    activity::chip_id_from_rm(arch, imp)
+}
+#[no_mangle]
+extern "C" fn chip_id_from_cc(major: u32, minor: u32) -> u32 {
+    activity::chip_id_from_cc(major, minor)
 }
 #[no_mangle]
 unsafe extern "C" fn route(
@@ -109,7 +154,8 @@ unsafe extern "C" fn route(
 }
 #[no_mangle]
 unsafe extern "C" fn graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) {
-    activity::graph_work(w, launch, id, stream)
+    activity::graph_work(w, launch, id, stream);
+    unsafe { graph_cluster(w) }
 }
 #[no_mangle]
 unsafe extern "C" fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {

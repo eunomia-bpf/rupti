@@ -55,19 +55,54 @@ static atomic_uint nvtx_reg_used;
 static char nvtx_domains[256][64];
 static atomic_uint nvtx_dom_used;
 
+typedef struct {
+    atomic_uint state; // empty, publishing, immutable
+    uint32_t hash;
+    const char *text;
+} Marker;
+static Marker markers[4096];
+static char marker_text[4 * 1024 * 1024];
+static atomic_size_t marker_used;
+
+static void reset_markers(void) {
+    for (size_t i = 0; i < 4096; ++i) markers[i].state = 0;
+    marker_used = 0;
+    marker_id = 0;
+}
+
 static const char *marker_name(const char *text) {
-    static char names[4096][128];
-    static atomic_uint used;
-    if (!text)
-        return NULL;
-    unsigned index = LOAD(used);
-    while (index < 4096) {
-        if (!atomic_compare_exchange_weak(&used, &index, index + 1))
-            continue;
-        size_t length = strnlen(text, sizeof names[index] - 1);
-        memcpy(names[index], text, length);
-        names[index][length] = '\0';
-        return names[index];
+    if (!text) return NULL;
+    size_t length = strnlen(text, sizeof marker_text);
+    if (length == sizeof marker_text) {
+        lost();
+        return "<marker>";
+    }
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < length; ++i)
+        hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+    for (unsigned step = 0; step < 4096; ++step) {
+        Marker *slot = &markers[intern_slot(hash, step)];
+        for (;;) {
+            unsigned state = atomic_load_explicit(&slot->state, memory_order_acquire);
+            if (state == 1) continue;
+            bool match = state && slot->hash == hash;
+            unsigned action = intern_action(state, match, match && !strcmp(text, slot->text));
+            if (!action) break;
+            if (action == 2) return slot->text;
+            if (!atomic_compare_exchange_strong(&slot->state, &state, 1)) continue;
+            size_t offset = LOAD(marker_used);
+            do {
+                if (length >= sizeof marker_text - offset) {
+                    slot->state = 0;
+                    lost();
+                    return "<marker>";
+                }
+            } while (!atomic_compare_exchange_weak(&marker_used, &offset, offset + length + 1));
+            slot->hash = hash;
+            slot->text = memcpy(marker_text + offset, text, length + 1);
+            atomic_store_explicit(&slot->state, 2, memory_order_release);
+            return slot->text;
+        }
     }
     lost();
     return "<marker>";

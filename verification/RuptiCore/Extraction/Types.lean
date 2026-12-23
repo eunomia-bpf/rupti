@@ -45,8 +45,21 @@ structure activity.Work where
   runtime : Std.U32
   sequence : Std.U64
 
+/-- [rupti_core::activity::KernelResources]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 9:0-12:40
+    Visibility: public -/
+structure activity.KernelResources where
+  registers_per_thread : Std.U16
+  shared_memory_config : Std.U8
+  reserved : Std.U8
+  static_shared_memory : Std.U32
+  local_memory_per_thread : Std.U32
+  shared_memory_executed : Std.U32
+  cluster : Array Std.U32 3#usize
+  padding : Std.U32
+
 /-- [rupti_core::activity::Cursor]
-    Source: 'core/src/activity.rs', lines 235:0-239:1
+    Source: 'core/src/activity.rs', lines 264:0-268:1
     Visibility: public -/
 structure activity.Cursor where
   pos : Std.Usize
@@ -54,7 +67,7 @@ structure activity.Cursor where
   skip : Bool
 
 /-- [rupti_core::activity::Buffer]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 291:0-294:72
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/activity.rs', lines 430:0-433:72
     Visibility: public -/
 structure activity.Buffer where
   capacity : Std.Usize
