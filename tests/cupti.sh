@@ -59,6 +59,9 @@ for major in 12 13; do
   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err"
   grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl.err"
   grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl.err"
+  (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err"
+  grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl_preload.err"
+  grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl_preload.err"
   compile tests/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"
   run RUPTI_GRAPH_TIMING=whole "$dir/scale" 120
@@ -102,9 +105,26 @@ for major in 12 13; do
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 static _Thread_local __attribute__((tls_model("initial-exec"))) char hog[1000];
+static int count_32m_anon(void) {
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return -1;
+    char line[512];
+    int n = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long lo = 0, hi = 0;
+        if (sscanf(line, "%llx-%llx", &lo, &hi) == 2 && (hi - lo) == (32ULL << 20) &&
+            !strchr(line, '/')) {
+            ++n;
+        }
+    }
+    fclose(f);
+    return n;
+}
 int main(int argc, char **argv) {
     hog[0] = (char)argc;
+    int before = count_32m_anon();
     void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!h) { fprintf(stderr, "late dlopen failed: %s\n", dlerror()); return 1; }
     int (*ver)(uint32_t *) = dlsym(h, "cuptiGetVersion");
@@ -115,10 +135,29 @@ int main(int argc, char **argv) {
     if (!inj || dlsym(inj, "InitializeInjectionNvtx2") != dlsym(h, "InitializeInjectionNvtx2"))
         return 4;
     dlclose(inj);
+    int (*en)(uint32_t) = dlsym(h, "cuptiActivityEnable");
+    int (*fin)(void) = dlsym(h, "cuptiFinalize");
+    int (*push)(const char *) = dlsym(h, "nvtxRangePushA");
+    int (*pop)(void) = dlsym(h, "nvtxRangePop");
+    if (!en || !fin || !push || !pop || en(12) != 0) return 5;
+    push("unload_check");
+    pop();
+    int mid = count_32m_anon();
+    if (fin() != 0 || dlclose(h) != 0) return 6;
+    int after = count_32m_anon();
+#ifdef CHECK_NVTX_UNMAP
+    if (before >= 0 && (mid < before + 1 || after != before)) {
+        fprintf(stderr, "NVTX mmap leak: before=%d mid=%d after=%d\n", before, mid, after);
+        return 7;
+    }
+#else
+    (void)before; (void)mid; (void)after;
+#endif
     return (hog[0] == 2) ? 0 : 3;
 }
 EOF
-  compile "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
+  unmap_flag=$([ "${1:-native}" = native ] && echo -DCHECK_NVTX_UNMAP || echo -UNO_CHECK)
+  compile "$unmap_flag" "$dir/late_dlopen.c" -ldl -o "$dir/late_dlopen-$major"
   run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$(readlink -f "$out/$lib")"
 done
 if [ "${1:-native}" = native ]; then

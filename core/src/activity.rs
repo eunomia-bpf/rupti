@@ -240,6 +240,38 @@ pub fn capture(depth: u32, status: i32, begin: bool) -> u32 {
     }
     depth
 }
+
+/// Remove a stream from the capturing-stream table on end-capture iff the
+/// driver status actually ended capture (matching `capture(_, status, false)`).
+pub fn capture_should_remove_stream(status: i32) -> bool {
+    status == 0 || status == 901
+}
+
+/// Compute NVTX marker activity detail strictly from callback ID:
+/// 1 = mark, 2 = range start/push, 4 = range end/pop.
+pub fn nvtx_marker_detail(id: u32) -> u32 {
+    if id == 1 {
+        1
+    } else if id == 4 || id == 8 {
+        2
+    } else {
+        4
+    }
+}
+
+/// Knuth Algorithm R backward-shift predicate for a power-of-two table of size
+/// `cap`: returns `true` iff element at `cur` (hashed to `home`) must shift
+/// into the vacated slot `pos` to preserve linear-probing chains without
+/// tombstones.
+pub fn nvtx_should_shift(pos: u32, cur: u32, home: u32, cap: u32) -> bool {
+    if cap == 0 || (cap & (cap - 1)) != 0 {
+        return false;
+    }
+    let mask = cap - 1;
+    let d_pos = pos.wrapping_sub(home) & mask;
+    let d_cur = cur.wrapping_sub(home) & mask;
+    d_pos < d_cur
+}
 pub fn select(
     w: &mut Work,
     mask: u64,

@@ -439,3 +439,91 @@ fn dom3_layout_calibration_and_decode() {
     assert_eq!(intern_slot(65535, 1), 0);
     assert!(intern_slot(0xdead_beef, 12345) < 65536);
 }
+
+#[test]
+fn nvtx_backward_shift_and_wave1_guards() {
+    use rupti_core::activity::{
+        capture, capture_should_remove_stream, nvtx_marker_detail, nvtx_should_shift,
+    };
+    use rupti_core::hw_stamp::qmd_disarm_can_clear;
+
+    // #43: NVTX detail depends strictly on callback ID, never on text pointer.
+    assert_eq!(nvtx_marker_detail(1), 1);
+    assert_eq!(nvtx_marker_detail(4), 2);
+    assert_eq!(nvtx_marker_detail(8), 2);
+    assert_eq!(nvtx_marker_detail(7), 4);
+    assert_eq!(nvtx_marker_detail(11), 4);
+
+    // #44.2: capture_should_remove_stream matches capture(d, rc, false) < d exactly.
+    for rc in [-1, 0, 1, 2, 900, 901, 902, 999] {
+        let rm = capture_should_remove_stream(rc);
+        assert_eq!(rm, capture(1, rc, false) < 1);
+        assert_eq!(rm, capture(3, rc, false) < 3);
+    }
+
+    // #44.1: qmd_disarm_can_clear rejects concurrent seq bump or restore error.
+    assert!(qmd_disarm_can_clear(true, 7, 7, 0));
+    assert!(!qmd_disarm_can_clear(false, 7, 7, 0));
+    assert!(!qmd_disarm_can_clear(true, 7, 8, 0));
+    assert!(!qmd_disarm_can_clear(true, 7, 7, 1));
+
+    // #41.4: Knuth Algorithm R backward-shift oracle (zero tombstones, exact membership).
+    assert!(!nvtx_should_shift(0, 1, 0, 0));
+    assert!(!nvtx_should_shift(0, 1, 0, 3));
+    assert!(!nvtx_should_shift(5, 5, 2, 256));
+    assert!(!nvtx_should_shift(255, 0, 0, 256));
+    assert!(nvtx_should_shift(255, 0, 254, 256));
+
+    const CAP: usize = 256;
+    let hash_slot = |k: u64| -> usize {
+        ((((k ^ (k >> 32)) as u32).wrapping_mul(2654435761)) >> 8) as usize & (CAP - 1)
+    };
+    let mut table = [0u64; CAP];
+    let mut live = std::collections::HashSet::new();
+    for round in 0..8u64 {
+        for i in 1..=180u64 {
+            let key = round * 1000 + i;
+            let home = hash_slot(key);
+            for step in 0..CAP {
+                let idx = (home + step) & (CAP - 1);
+                if table[idx] == 0 {
+                    table[idx] = key;
+                    live.insert(key);
+                    break;
+                }
+            }
+        }
+        let keys: Vec<u64> = live.iter().copied().collect();
+        for key in keys {
+            let home = hash_slot(key);
+            let mut pos = None;
+            for step in 0..CAP {
+                let idx = (home + step) & (CAP - 1);
+                assert_ne!(table[idx], 0, "lost live key {key}");
+                if table[idx] == key {
+                    pos = Some(idx);
+                    break;
+                }
+            }
+            let mut hole = pos.unwrap();
+            let mut cur = (hole + 1) & (CAP - 1);
+            for _ in 1..CAP {
+                if table[cur] == 0 {
+                    break;
+                }
+                let chome = hash_slot(table[cur]);
+                if nvtx_should_shift(hole as u32, cur as u32, chome as u32, CAP as u32) {
+                    table[hole] = table[cur];
+                    hole = cur;
+                }
+                cur = (cur + 1) & (CAP - 1);
+            }
+            table[hole] = 0;
+            live.remove(&key);
+        }
+        assert!(
+            table.iter().all(|&v| v == 0),
+            "table must be 100% empty (zero tombstones)"
+        );
+    }
+}

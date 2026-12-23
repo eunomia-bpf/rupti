@@ -528,3 +528,10 @@ pub fn dom3_decode_dims(layout: u8, w5: u64, w6: u64, w7: u64) -> [u32; 6] {
         ]
     }
 }
+
+/// Allow `qmd_disarm_if_patched` to clear `QmdOrig.active` and decrement live
+/// counters only when the entry is still active, hardware restoration succeeded
+/// (`err == 0`), and no concurrent patch bumped `seq` during the unlock window.
+pub fn qmd_disarm_can_clear(active: bool, seq_before: u32, seq_now: u32, err: i32) -> bool {
+    active && err == 0 && seq_before == seq_now
+}

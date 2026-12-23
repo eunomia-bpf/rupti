@@ -836,6 +836,23 @@ static void forget_primary(unsigned ordinal) {
     if (ordinal < 256) forget_context(atomic_exchange(&primary_context[ordinal], NULL));
 }
 
+static void nvtx_advance_start_epoch(void);
+
+static bool sync_memory_op(unsigned d, unsigned id) {
+    if (d == 1) {
+        return id == 38 || id == 243 || id == 245 || id == 294 || id == 371 ||
+               (id >= 549 && id <= 552);
+    }
+    return id == 20 || id == 22 || id == 25 || id == 26 || id == 206;
+}
+
+static bool stream_lifecycle_op(unsigned d, unsigned id) {
+    if (d == 1) {
+        return id == 124 || id == 127 || id == 326 || id == 367;
+    }
+    return id == 129 || id == 130 || id == 198 || id == 201 || id == 202;
+}
+
 static bool async_allocator(unsigned d, unsigned id) {
     return d == 1 ? (id >= 598 && id <= 601) || id == 611 || id == 612
                   : (id >= 373 && id <= 376) || id == 391 || id == 392;
@@ -854,19 +871,8 @@ static void refresh(void) {
     }
     if (etbl_active()) {
         etbl_sync_domains();
-        uint64_t aux = k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49) | ACTIVITY_BIT(37));
         for (Site *site = sites; site->name; ++site) {
-            uint64_t mask = 0;
-            if (aux && !async_allocator(site->domain, site->id) &&
-                !sync_transfer_id(site->domain, site->id) && (strstr(site->name, "Mem") || strstr(site->name, "Malloc") ||
-                        strstr(site->name, "Free") || strstr(site->name, "StreamCreate") ||
-                        strstr(site->name, "StreamDestroy"))) {
-                mask = aux | EXTRA_BIT;
-            }
-            site->mask = mask;
-            if (mask) {
-                site->bypass = NULL;
-            }
+            site->mask = 0;
         }
         return;
     }
@@ -880,8 +886,6 @@ static void refresh(void) {
         }
     }
 }
-
-static void nvtx_advance_phase(void);
 
 static int set_activity(uint32_t kind, bool on) {
     if (in_fork_child()) return 12;
@@ -900,7 +904,7 @@ static int set_activity(uint32_t kind, bool on) {
         atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
     }
     if (!on && kind == 12) {
-        nvtx_advance_phase();
+        nvtx_advance_start_epoch();
     }
     if (kind == 4 || kind == 5) {
         etbl_set_api_all(kind - 3, on);
@@ -1739,7 +1743,6 @@ static void exec_destroy_notice(void *);
 #include "graph.h"
 #include "activities.h"
 static void etbl_dispatch(void *, uint32_t, uint32_t, const void *);
-static void enable_metadata(int (*)(uint32_t,uint32_t,uint32_t,uint32_t),uint32_t,uint64_t);
 static void detach_driver(void);
 static void stamp_metadata(Work *);
 #include "etbl.h"
@@ -1775,32 +1778,39 @@ static bool dispatch_launch_dims(Dimensions *grid, Dimensions *block, uint32_t *
     return true;
 }
 
-static void enable_metadata(EtblEnableCbFn enable, uint32_t h, uint64_t k) {
+static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
     bool all = LOAD(scoped);
+    bool mem_on = all || (k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49)));
+    bool strm_on = all || (k & ACTIVITY_BIT(37)) || LOAD(domains[0]);
     for (Site *s = sites; s->name; ++s) {
         uint32_t d = s->domain, id = s->id;
-        if (async_allocator(d, id) && (all || (k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49)))))
-            enable(1, h, 5+d, id);
+        if ((async_allocator(d, id) || sync_memory_op(d, id)) && mem_on)
+            etbl_want_bit(want, d, id);
+        if (stream_lifecycle_op(d, id) && strm_on)
+            etbl_want_bit(want, d, id);
         if (sync_transfer_id(d, id) && (all || (k & 6)))
-            enable(1, h, 5+d, id);
+            etbl_want_bit(want, d, id);
         if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
             if ((d == 1 && (id == 22 || id == 680)) ||
-                (d == 2 && (id == 430 || id == 431))) enable(1, h, 5+d, id);
+                (d == 2 && (id == 430 || id == 431))) etbl_want_bit(want, d, id);
         }
+    }
+    if (strm_on) {
+        etbl_want_bit(want, 2, 130); // cudaStreamDestroy_v3020
     }
     if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
         static const uint32_t drv_launch[] = {307, 442, 477, 478, 652, 653};
-        static const uint32_t rt_launch[] = {211, 214, 269, 270, 430, 431};
+        static const uint32_t rt_launch[] = {211, 214, 269, 270, 430, 431, 505, 506};
         for (unsigned i = 0; i < sizeof drv_launch / sizeof *drv_launch; ++i)
-            enable(1, h, 6, drv_launch[i]);
+            etbl_want_bit(want, 1, drv_launch[i]);
         for (unsigned i = 0; i < sizeof rt_launch / sizeof *rt_launch; ++i)
-            enable(1, h, 7, rt_launch[i]);
+            etbl_want_bit(want, 2, rt_launch[i]);
     }
     static const uint32_t lifecycle[] = {10,11,14,15,122,127,235,303,322,323,324,325,326,
                                          386,389,517,545,645,757};
     if (k || all || subscribed)
         for (unsigned i = 0; i < sizeof lifecycle / sizeof *lifecycle; ++i)
-            enable(1, h, 6, lifecycle[i]);
+            etbl_want_bit(want, 1, lifecycle[i]);
 }
 
 static void driver_metadata(uint32_t id, const uintptr_t *p) {
@@ -1844,7 +1854,8 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
     const uintptr_t *p = cb->functionParams;
     bool ok = !cb->functionReturnValue || !*(const int *)cb->functionReturnValue;
     if ((d == 1 && (id == 307 || id == 442 || id == 477 || id == 478 || id == 652 || id == 653)) ||
-        (d == 2 && (id == 211 || id == 214 || id == 269 || id == 270 || id == 430 || id == 431))) {
+        (d == 2 && (id == 211 || id == 214 || id == 269 || id == 270 || id == 430 || id == 431 ||
+                    id == 505 || id == 506))) {
         s->launch_dims_valid = false;
         s->shared = 0;
     }
@@ -1860,17 +1871,54 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
         emit_work(&s->transfer, s->start, timestamp(), 0);
     }
     s->transfer.kind = 0;
-    if (!ok || !p || !async_allocator(d,id)) return;
-    bool alloc = id != 375 && id != 376 && id != 600 && id != 601;
-    bool pool = id == 391 || id == 392 || id == 611 || id == 612;
-    uintptr_t stream = p[alloc ? (pool ? 3 : 2) : 1];
-    if (!stream && (d == 1 ? (id == 599 || id == 601 || id == 612) : !(id & 1)))
-        stream = 2;
-    uintptr_t address = p[0];
-    if (alloc && address) memcpy(&address, (void *)address, sizeof address);
-    Call call = {.mask = mask, .api.id = etbl_tls.corr_id,
+    if (!ok || !p) return;
+    Call call = {.mask = mask, .context = cb->context, .api.id = etbl_tls.corr_id,
                  .work = {.context = uid(cb->context), .device = device}};
-    async_memory(&call, address, alloc ? p[1] : 0, alloc, (void *)stream);
+    if (async_allocator(d, id)) {
+        bool alloc = id != 375 && id != 376 && id != 600 && id != 601;
+        bool pool = id == 391 || id == 392 || id == 611 || id == 612;
+        uintptr_t stream = p[alloc ? (pool ? 3 : 2) : 1];
+        if (!stream && (d == 1 ? (id == 599 || id == 601 || id == 612) : !(id & 1)))
+            stream = 2;
+        uintptr_t address = p[0];
+        if (alloc && address) memcpy(&address, (void *)address, sizeof address);
+        async_memory(&call, address, alloc ? p[1] : 0, alloc, (void *)stream);
+        return;
+    }
+    if (sync_memory_op(d, id)) {
+        bool alloc = d == 1 ? (id == 243 || id == 294 || id == 371 || id == 549 || id == 551)
+                            : (id == 20 || id == 25 || id == 206);
+        bool indirect = alloc && !(d == 1 && id == 551);
+        uint32_t mkind = (d == 1 ? (id == 294 || id == 38) : (id == 25 || id == 26))   ? 2u
+                         : (d == 1 ? id == 371 : id == 206)                            ? 5u
+                                                                                       : 3u;
+        uintptr_t address = p[0];
+        if (indirect) {
+            if (!address) return;
+            memcpy(&address, (void *)address, sizeof address);
+        }
+        size_t bytes = (alloc || (d == 1 && id == 552)) ? (size_t)p[1] : 0;
+        memory_event(&call, address, bytes, mkind, alloc);
+        return;
+    }
+    if (stream_lifecycle_op(d, id)) {
+        bool create = d == 1 ? (id == 124 || id == 367) : (id == 129 || id == 198 || id == 202);
+        if (create) {
+            void *out = (void *)p[0];
+            if (!out) return;
+            void *strm = NULL;
+            memcpy(&strm, out, sizeof strm);
+            uint32_t flags = (d == 2 && id == 129) ? 0u : (uint32_t)p[1];
+            int prio = ((d == 1 && id == 367) || (d == 2 && id == 202))
+                           ? (int)(uint32_t)(p[1] >> 32)
+                           : 0;
+            stream_event(&call, strm, flags, prio, true);
+        } else {
+            void *strm = (void *)p[0];
+            stream_event(&call, strm, 0, 0, false);
+            if (d == 2) forget_id(strm);
+        }
+    }
 }
 
 static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData *cb) {
@@ -1893,6 +1941,8 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
         s->launch_dims_valid = false;
         s->transfer.kind = 0;
         if (p && sync_transfer_id(d,id)) transfer_enter(s,d,id,p);
+        if (p && ((d == 1 && (id == 127 || id == 326)) || (d == 2 && (id == 130 || id == 201))))
+            resource(4, cb->context, (void *)p[0]);
     }
     // Capture public-ABI launch geometry & sharedMemBytes across all driver/runtime branches.
     if (p && domain == 6 && (id == 652 || id == 653)) {
@@ -1917,7 +1967,8 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
         s->shared = (uint32_t)p[4];
         s->launch_dims_valid = true;
     }
-    if (p && domain == 7 && (id == 211 || id == 214 || id == 269 || id == 270)) {
+    if (p && domain == 7 &&
+        (id == 211 || id == 214 || id == 269 || id == 270 || id == 505 || id == 506)) {
         s->launch_grid = (Dimensions){(uint32_t)p[1], (uint32_t)(p[1] >> 32), (uint32_t)p[2]};
         s->launch_block = (Dimensions){(uint32_t)(p[2] >> 32), (uint32_t)p[3], (uint32_t)(p[3] >> 32)};
         s->shared = (uint32_t)p[5];
@@ -1931,6 +1982,7 @@ static void etbl_dispatch(void *ud, uint32_t domain, uint32_t id, const void *da
     if (!detaching && etbl_active() && !etbl_tls.in_alloc) {
         DispatchState *state = dispatch_state();
         if (state->epoch != LOAD(dispatch_epoch)) {
+            etbl_abort_held_rings(etbl_tls_ptr());
             etbl_tls.depth = 0;
             etbl_tls.outer_reported = false;
             *state = (DispatchState){.epoch = LOAD(dispatch_epoch)};
