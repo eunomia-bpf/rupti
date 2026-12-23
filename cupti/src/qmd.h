@@ -12,9 +12,11 @@ typedef int (*EtblModGetCodeVaFn)(void *, uint64_t *);
 extern uint32_t hw_qmd_arch(uint32_t, uint32_t);
 extern uint64_t hw_qmd_cb0_va(uint16_t, uint32_t, uint32_t);
 extern uint64_t hw_qmd_cb0_ts_offset(uint16_t);
+__asm__(".hidden hw_qmd_cb0_pc_offset");
+__asm__(".hidden hw_qmd_decode_prog");
+extern uint64_t hw_qmd_cb0_pc_offset(uint16_t);
+extern uint64_t hw_qmd_decode_prog(uint16_t, uint32_t, uint32_t);
 extern bool hw_qmd_patch_prog(uint16_t, uint64_t, uint32_t, uint32_t *, uint32_t *);
-extern bool hw_qmd_patch_rel(uint16_t, uint64_t, uint32_t, uint32_t, uint32_t *, uint32_t *,
-                             uint32_t *);
 
 static const void **etbl_cbl;
 static const void **etbl_mod;
@@ -22,37 +24,53 @@ static const void **etbl_304;
 static atomic_bool etbl_qmd_build_lock;
 static uint8_t etbl_qmd_cubin_buf[2048];
 
-#define QMD_NODE_CACHE_CAP 512u
 typedef struct {
-    const void *qmd_cpu;
-    const void *fn;
-    uint64_t cb0_va;
-    uint64_t cb0_ts_off;
-    uint64_t tramp_va;
-    const char *name;
-    Dimensions grid;
-    Dimensions block;
-    uint32_t static_bytes;
-    uint32_t cb0_lo, cb0_hi;
-    uint32_t g0, g1, g2, b0, b1;
-    uint32_t p_lo, p_hi;
-    uint16_t ver;
-    bool prog_cached;
+    uint64_t begin;
+    uint32_t lo, hi, ctrl;
+} QmdSlot;
+__asm__(".hidden hw_qmd_prepare_slot");
+__asm__(".hidden hw_qmd_extract_dims");
+extern bool hw_qmd_prepare_slot(uint16_t, uint64_t, size_t, uint32_t, uint32_t, QmdSlot *);
+
+#define QMD_NODE_CACHE_CAP 512u
+static atomic_uint_fast64_t qmd_cache_gen;
+typedef struct {
+    const void *qmd_cpu, *fn;
+    uint64_t generation, tramp_va, cb0, ts_ptr, pc_ptr;
+    uint32_t grid[3], block[2];
+    uint16_t ver, prog_off, rel_off, ctrl_off;
+    uint32_t p_lo, p_hi, source_hi;
+    const Graph *owner;
+    uint32_t ordinal, index;
+    Work tpl;
 } QmdNodeCache;
+
+static pthread_key_t qmd_key;
+static pthread_once_t qmd_key_once = PTHREAD_ONCE_INIT;
+static int qmd_key_error;
+static void qmd_free_cache(void *p) {
+    munmap(p, sizeof(QmdNodeCache) * QMD_NODE_CACHE_CAP);
+}
+static void qmd_make_key(void) {
+    qmd_key_error = pthread_key_create(&qmd_key, qmd_free_cache);
+}
 static QmdNodeCache *qmd_get_cache(EtblTls *tls) {
-    QmdNodeCache *c = (QmdNodeCache *)tls->qmd_cache;
-    if (c) {
-        return c;
-    }
+    if (__builtin_expect(tls->qmd_cache != NULL, 1))
+        return tls->qmd_cache;
+    pthread_once(&qmd_key_once, qmd_make_key);
+    if (qmd_key_error)
+        return NULL;
     void *p = mmap(NULL, sizeof(QmdNodeCache) * QMD_NODE_CACHE_CAP, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) {
+    if (p == MAP_FAILED)
+        return NULL;
+    if (pthread_setspecific(qmd_key, p)) {
+        qmd_free_cache(p);
         return NULL;
     }
     tls->qmd_cache = p;
-    return (QmdNodeCache *)p;
+    return p;
 }
-
 
 static const uint64_t qmd_code_sm100_120[24][2] = {
     {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
@@ -121,6 +139,30 @@ static const uint64_t qmd_code_sm80_89[24][2] = {
     {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
 };
 
+// SM 7.x needs the explicit SYS store scope. Checked as raw 128-bit
+// instructions on both sm_70 and sm_75. CB0 layout follows the v3 ABI.
+static const uint64_t qmd_code_sm70_75[24][2] = {
+    {0x0000000000007805ULL, 0x003fde0000015200ULL}, // CS2R R0, SR_GLOBALTIMERLO
+    {0x0000000000027919ULL, 0x0032240000002500ULL}, // S2R R2, SR_CTAID.X
+    {0x0000000000037919ULL, 0x0032240000002600ULL}, // S2R R3, SR_CTAID.Y
+    {0x0000000000047919ULL, 0x0032240000002700ULL}, // S2R R4, SR_CTAID.Z
+    {0x0000000302057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R2, R3, RZ, 0xfc
+    {0x0000000405057212ULL, 0x003fde00078efcffULL}, // LOP3.LUT R5, R5, R4, RZ, 0xfc
+    {0x000000000500780cULL, 0x003fde0003f04270ULL}, // ISETP.GT.AND P0, PT, R5, 0, PT
+    {0x0006180100000b4aULL, 0x003fe40003800000ULL}, // @P0 JMP.U c[0x0][0x1860]
+    {0x0000000000027919ULL, 0x0032240000002000ULL}, // S2R R2, SR_TID
+    {0x000000000200780cULL, 0x003fde0003f02270ULL}, // ISETP.EQ.AND P0, PT, R2, 0, PT
+    {0x00062000ff020b82ULL, 0x0032240000000a00ULL}, // @P0 LDC.64 R2, c[0x0][0x1880]
+    {0x0000000002000386ULL, 0x0033e4000010eb00ULL}, // @P0 STG.E.64.SYS [R2], R0
+    {0x0006180000007b4aULL, 0x003fe40003800000ULL}, // JMP c[0x0][0x1860]
+    {0xfffffff000007947ULL, 0x000fc0000383ffffULL}, // BRA self
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+    {0x0000000000007918ULL, 0x000fc00000000000ULL}, {0x0000000000007918ULL, 0x000fc00000000000ULL},
+};
+
 static size_t qmd_build_cubin(uint32_t arch, uint8_t *out, size_t cap) {
     uint16_t sm_code = 0;
     uint32_t e_flags = 0;
@@ -135,6 +177,8 @@ static size_t qmd_build_cubin(uint32_t arch, uint8_t *out, size_t cap) {
         sm_code = 0x59; e_flags = 0x05005904u; code = qmd_code_sm80_89;
     } else if (arch == 5) {
         sm_code = 0x50; e_flags = 0x05005004u; code = qmd_code_sm80_89;
+    } else if (arch == 6) {
+        sm_code = 0x46; e_flags = 0x05004604u; code = qmd_code_sm70_75;
     } else {
         return 0;
     }
@@ -229,7 +273,6 @@ static void qmd_init_ring(HwCtxRing *r, void *ctx) {
         return;
     }
     r->tramp_tried = true;
-    ((EtblCbl72Fn)etbl_cbl[72])(ctx, 1);
     static _Atomic(void *) fn_attr;
     int (*dev_attr)(int *, int, int) = load_symbol(&fn_attr, "cuDeviceGetAttribute", DRIVER);
     int major = 0, minor = 0;
@@ -237,7 +280,11 @@ static void qmd_init_ring(HwCtxRing *r, void *ctx) {
         return;
     }
     uint32_t arch = hw_qmd_arch((uint32_t)major, (uint32_t)minor);
-    if (!arch) {
+    // Release 1 in QMD 2/3 carries only forty address bits. Never truncate a
+    // host mapping. Leaving tramp_va clear selects the PTX path at instantiate.
+    if (!arch || !r->gpu_va || (r->gpu_va & 15) ||
+        (arch >= 4 && r->gpu_va > (UINT64_C(1) << 40) - HW_RING_CAP * sizeof(HwStampSlot)) ||
+        ((EtblCbl72Fn)etbl_cbl[72])(ctx, 1)) {
         return;
     }
     while (atomic_exchange_explicit(&etbl_qmd_build_lock, true, memory_order_acquire)) {
@@ -247,61 +294,37 @@ static void qmd_init_ring(HwCtxRing *r, void *ctx) {
     uint64_t va = 0;
     if (sz && ((EtblModLoadFn)etbl_mod[28])(ctx, &mod, etbl_qmd_cubin_buf, 0, 0, 0) == 0 &&
         ((EtblModGetFuncFn)etbl_mod[6])(ctx, mod, "rupti_start_stamp", &fn) == 0 &&
-        ((EtblModGetCodeVaFn)etbl_mod[39])(fn, &va) == 0 && va != 0) {
+        ((EtblModGetCodeVaFn)etbl_mod[39])(fn, &va) == 0 && va && !(va & 15) &&
+        va < (UINT64_C(1) << (arch >= 4 ? 49 : 57))) {
         r->tramp_mod = mod;
         r->tramp_va = va;
     }
     atomic_store_explicit(&etbl_qmd_build_lock, false, memory_order_release);
 }
 
+static bool qmd_legacy(uint16_t v) {
+    return v == 2 || v == 0x202 || v == 0x302 || v == 3;
+}
+
+extern void hw_qmd_extract_dims(bool, const uint32_t *, const uint32_t *, Dimensions *, Dimensions *);
+
 static uint32_t qmd_clamp(uint32_t v, uint32_t hi) {
     return v == 0 ? 1u : (v > hi ? hi : v);
 }
 
-static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
-                             Dimensions *block) {
-    // Grid Y and Z occupy the low halves of successive words on all three layouts.
-    uint32_t g[3], b[2];
-    size_t grid_off = ver == 5 ? 0x9c : ver == 3 ? 0x30 : 0x80;
-    size_t block_off = ver == 5 ? 0x88 : ver == 3 ? 0x48 : 0x90;
-    memcpy(g, qmd + grid_off, sizeof g);
-    memcpy(b, qmd + block_off, sizeof b);
-    *grid = (Dimensions){qmd_clamp(g[0], 0x7fffffffu), qmd_clamp(g[1] & 0xffffu, 65535u),
-                         qmd_clamp(g[2] & 0xffffu, 65535u)};
-    // v3 starts at bit 592, halfway through word 18. v4/v5 have an 8-bit Z.
-    uint32_t bx = ver == 3 ? (b[0] >> 16) : (b[0] & 0xffffu);
-    uint32_t by = ver == 3 ? (b[1] & 0xffffu) : (b[0] >> 16);
-    uint32_t bz = ver == 3 ? (b[1] >> 16) : (b[1] & 0xffu);
-    bx = qmd_clamp(bx, 1024u);
-    by = qmd_clamp(by, 1024u / bx);
+static void qmd_clamp_dims(Dimensions *grid, Dimensions *block) {
+    grid->x = qmd_clamp(grid->x, 0x7fffffffu);
+    grid->y = qmd_clamp(grid->y, 65535u);
+    grid->z = qmd_clamp(grid->z, 65535u);
+    uint32_t bx = qmd_clamp(block->x, 1024u);
+    uint32_t by = qmd_clamp(block->y, 1024u / bx);
     uint32_t max_z = 1024u / (bx * by);
-    bz = qmd_clamp(bz, max_z < 64u ? max_z : 64u);
+    uint32_t bz = qmd_clamp(block->z, max_z < 64u ? max_z : 64u);
     *block = (Dimensions){bx, by, bz};
 }
 
-// The QMD allocation includes reserved and dynamic bytes. Only the function
-// attribute describes static storage. Cache it alongside the persistent name.
-static uint32_t qmd_static_bytes(Symbol *symbol, void *function) {
-    if (!symbol) {
-        return 0;
-    }
-    uint32_t cached = LOAD(symbol->static_bytes_plus_one);
-    if (cached) {
-        return cached - 1;
-    }
-    static _Atomic(void *) fn;
-    int (*query)(int *, int, void *) = load_symbol(&fn, "cuFuncGetAttribute", DRIVER);
-    int bytes = 0;
-    // CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES. Larger allocations require dynamic opt-in.
-    if (!query || query(&bytes, 1, function) || bytes < 0 || bytes > 48 * 1024) {
-        bytes = 0;
-    }
-    atomic_store_explicit(&symbol->static_bytes_plus_one, (unsigned)bytes + 1, memory_order_relaxed);
-    return (uint32_t)bytes;
-}
-
 static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
-    if (!LOAD(etbl_qmd_ready) || LOAD(capture_depth)) {
+    if (!LOAD(etbl_qmd_ready) || tls->in_graph_replay || (!tls->in_graph_qmd && LOAD(capture_depth))) {
         return;
     }
     void *ctx = (void *)w[1];
@@ -338,134 +361,128 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     if (!tramp_va) {
         return;
     }
-    uint32_t cb0_off = (ver == 0x0005) ? 0xa8u : ((ver == 0x0104 || ver == 0x0004) ? 0xc0u : 0x80u);
-    uint32_t cb0_lo = 0, cb0_hi = 0;
-    memcpy(&cb0_lo, qmd_cpu + cb0_off, 4);
-    memcpy(&cb0_hi, qmd_cpu + cb0_off + 4, 4);
-    size_t grid_off = ver == 5 ? 0x9cu : ver == 3 ? 0x30u : 0x80u;
-    size_t block_off = ver == 5 ? 0x88u : ver == 3 ? 0x48u : 0x90u;
-    uint32_t graw[3], braw[2];
-    memcpy(graw, qmd_cpu + grid_off, sizeof graw);
-    memcpy(braw, qmd_cpu + block_off, sizeof braw);
-    QmdNodeCache *ctbl = qmd_get_cache(tls);
+    bool legacy = qmd_legacy(ver);
+    if (!legacy && ver != 4 && ver != 0x104 && ver != 5)
+        return;
+    uint64_t cb0;
+    memcpy(&cb0, qmd_cpu + (legacy ? 0x80 : ver == 5 ? 0xa8 : 0xc0), 8);
+    const uint8_t *grid = qmd_cpu + (legacy ? 0x30 : ver == 5 ? 0x9c : 0x80);
+    const uint8_t *block = qmd_cpu + (legacy ? 0x48 : ver == 5 ? 0x88 : 0x90);
+    QmdNodeCache *table = qmd_get_cache(tls);
     uintptr_t ck = ((uintptr_t)qmd_cpu >> 8) ^ ((uintptr_t)qmd_cpu >> 17);
-    QmdNodeCache *nc = ctbl ? &ctbl[ck & (QMD_NODE_CACHE_CAP - 1u)] : NULL;
-    bool hit = (nc && nc->qmd_cpu == qmd_cpu && nc->fn == (const void *)w[3] && nc->ver == ver &&
-                nc->tramp_va == tramp_va && nc->cb0_lo == cb0_lo && nc->cb0_hi == cb0_hi &&
-                nc->g0 == graw[0] && nc->g1 == graw[1] && nc->g2 == graw[2] &&
-                nc->b0 == braw[0] && nc->b1 == braw[1]);
-    uint64_t cb0_va, cb0_ts_off;
-    const char *kname;
-    Dimensions grid, block;
-    uint32_t static_bytes;
-    if (hit) {
-        cb0_va = nc->cb0_va;
-        cb0_ts_off = nc->cb0_ts_off;
-        kname = nc->name;
-        grid = nc->grid;
-        block = nc->block;
-        static_bytes = nc->static_bytes;
-    } else {
-        cb0_va = hw_qmd_cb0_va(ver, cb0_lo, cb0_hi);
-        cb0_ts_off = hw_qmd_cb0_ts_offset(ver);
-        if (!cb0_va || !cb0_ts_off) {
+    QmdNodeCache local;
+    QmdNodeCache *nc = table ? &table[ck & (QMD_NODE_CACHE_CAP - 1)] : &local;
+    uint64_t gen = atomic_load_explicit(&qmd_cache_gen, memory_order_acquire);
+    bool hit = table && nc->qmd_cpu == qmd_cpu && nc->generation == gen &&
+               nc->fn == (void *)w[3] && nc->ver == ver && nc->tramp_va == tramp_va &&
+               nc->cb0 == cb0 && nc->tpl.kind == kkind && nc->tpl.context == r->ctx_uid &&
+               nc->tpl.device == (uint32_t)r->dev &&
+               !memcmp(nc->grid, grid, 12) && !memcmp(nc->block, block, 8);
+    if (!__builtin_expect(hit, 1)) {
+        uint64_t va = hw_qmd_cb0_va(ver, (uint32_t)cb0, cb0 >> 32);
+        uint64_t off = hw_qmd_cb0_ts_offset(ver);
+        uint64_t pc_off = hw_qmd_cb0_pc_offset(ver);
+        if (!va || !off || !pc_off)
             return;
-        }
         tls->in_alloc = true;
         Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
-        static_bytes = qmd_static_bytes(symbol, (void *)w[3]);
         tls->in_alloc = false;
-        kname = symbol ? symbol->name : "<unknown>";
-        qmd_extract_dims(ver, qmd_cpu, &grid, &block);
-        if (nc) *nc = (QmdNodeCache){
-            .qmd_cpu = qmd_cpu, .fn = (const void *)w[3], .cb0_va = cb0_va,
-            .cb0_ts_off = cb0_ts_off, .tramp_va = tramp_va, .name = kname,
-            .grid = grid, .block = block, .static_bytes = static_bytes,
-            .cb0_lo = cb0_lo, .cb0_hi = cb0_hi,
-            .g0 = graw[0], .g1 = graw[1], .g2 = graw[2], .b0 = braw[0], .b1 = braw[1],
-            .ver = ver,
+        uint32_t bytes = symbol ? symbol->resources.shared : 0;
+        *nc = (QmdNodeCache){
+            .qmd_cpu = qmd_cpu, .fn = (void *)w[3], .generation = gen,
+            .tramp_va = tramp_va, .cb0 = cb0, .ts_ptr = va + off, .pc_ptr = va + pc_off, .ver = ver,
+            .prog_off = legacy ? 0xc0 : ver == 5 ? 0x80 : 0x98,
+            .rel_off = legacy ? (ver == 3 ? 0x70 : 0x68) : 0x60,
+            .ctrl_off = legacy ? (ver == 3 ? 0 : 0x10) : ver == 5 ? 0x24 : 0x28,
+            .tpl = {.kind = kkind, .device = (uint32_t)r->dev, .context = r->ctx_uid,
+                    .name = symbol ? symbol->name : "<unknown>", .detail = bytes},
         };
+        memcpy(nc->grid, grid, 12);
+        memcpy(nc->block, block, 8);
+        hw_qmd_extract_dims(legacy, nc->grid, nc->block, &nc->tpl.grid, &nc->tpl.block);
+        qmd_clamp_dims(&nc->tpl.grid, &nc->tpl.block);
     }
-    uint32_t slot = 0;
-    if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
-        return;
-    }
-    uint64_t beg_sem_va = hw_slot_va(r->gpu_va, slot, false);
-    uint64_t beg_ts_va = beg_sem_va + 8;
-    uint64_t end_sem_va = beg_sem_va + 16;
-    uint32_t prog_off = (ver == 0x0005) ? 0x80u : ((ver == 0x0104 || ver == 0x0004) ? 0x98u : 0xc0u);
-    uint32_t rel_off = (ver == 0x0003) ? 0x70u : 0x60u;
-    uint32_t ctrl_off = (ver == 0x0005) ? 0x24u : ((ver == 0x0104 || ver == 0x0004) ? 0x28u : 0u);
-    uint32_t orig_plo = 0, orig_phi = 0, orig_rhi = 0, orig_ctrl = 0;
-    memcpy(&orig_plo, qmd_cpu + prog_off, 4);
-    memcpy(&orig_phi, qmd_cpu + prog_off + 4, 4);
-    memcpy(&orig_rhi, qmd_cpu + rel_off + 4, 4);
-    if (ctrl_off) {
-        memcpy(&orig_ctrl, qmd_cpu + ctrl_off, 4);
-    }
-    uint32_t p_lo = 0, p_hi = 0, r_lo = 0, r_hi = 0, r_ctrl = 0;
-    bool prog_dirty;
-    if (hit && nc->prog_cached && orig_plo == nc->p_lo && orig_phi == nc->p_hi) {
-        p_lo = nc->p_lo;
-        p_hi = nc->p_hi;
-        prog_dirty = false;
-    } else {
-        if (!hw_qmd_patch_prog(ver, tramp_va, orig_phi, &p_lo, &p_hi)) {
-            atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+    unsigned prog_off = nc->prog_off, rel_off = nc->rel_off, ctrl_off = nc->ctrl_off;
+    uint32_t plo, phi, rhi, ctrl = 0;
+    memcpy(&plo, qmd_cpu + prog_off, 4);
+    memcpy(&phi, qmd_cpu + prog_off + 4, 4);
+    memcpy(&rhi, qmd_cpu + rel_off + 4, 4);
+    if (ctrl_off)
+        memcpy(&ctrl, qmd_cpu + ctrl_off, 4);
+    if (!hit || (phi != nc->p_hi && phi != nc->source_hi)) {
+        if (!hw_qmd_patch_prog(ver, tramp_va, phi, &nc->p_lo, &nc->p_hi)) {
+            nc->qmd_cpu = NULL;
             return;
         }
-        prog_dirty = (orig_plo != p_lo) || (orig_phi != p_hi);
-        if (nc) {
-            nc->p_lo = p_lo;
-            nc->p_hi = p_hi;
-            nc->prog_cached = true;
-        }
+        nc->source_hi = phi;
     }
-    if (!hw_qmd_patch_rel(ver, end_sem_va, orig_rhi, orig_ctrl, &r_lo, &r_hi, &r_ctrl)) {
+    uint32_t slot;
+    if (etbl_reserve_slot(r, (size_t)ridx, &slot))
+        return;
+    QmdSlot patch;
+    if (!hw_qmd_prepare_slot(ver, r->gpu_va, slot, rhi, ctrl, &patch)) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         return;
     }
-    bool ctrl_dirty = ctrl_off && (orig_ctrl != r_ctrl);
-    if (prog_dirty) {
-        memcpy(qmd_cpu + prog_off, &p_lo, 4);
-        memcpy(qmd_cpu + prog_off + 4, &p_hi, 4);
-    }
-    memcpy(qmd_cpu + rel_off, &r_lo, 4);
-    memcpy(qmd_cpu + rel_off + 4, &r_hi, 4);
-    if (ctrl_dirty) {
-        memcpy(qmd_cpu + ctrl_off, &r_ctrl, 4);
-    }
+    bool prog_dirty = plo != nc->p_lo || phi != nc->p_hi;
+    uint64_t orig_pc = prog_dirty ? hw_qmd_decode_prog(ver, plo, phi) : 0;
+    bool write_pc = prog_dirty && orig_pc && orig_pc != tramp_va;
+    bool ctrl_dirty = ctrl_off && ctrl != patch.ctrl;
     const uint8_t *raw = (const uint8_t *)w;
     bool in_place_only = (raw[0x32] != 0) && (raw[0x33] != 0);
     EtblT304WriteFn wr = (EtblT304WriteFn)etbl_304[3];
     tls->in_alloc = true;
-    int e = wr(ctx, pb, cb0_va + cb0_ts_off, &beg_ts_va, 8, 0);
+    int e = wr(ctx, pb, nc->ts_ptr, &patch.begin, 8, 0);
+    if (!e && write_pc) e = wr(ctx, pb, nc->pc_ptr, &orig_pc, 8, 0);
+    // Publish the new PC last. Failed writes must not poison the CPU image.
     if (!in_place_only) {
-        if (!e && prog_dirty) e = wr(ctx, pb, qmd_va + prog_off, qmd_cpu + prog_off, 8, 0);
-        if (!e) e = wr(ctx, pb, qmd_va + rel_off, qmd_cpu + rel_off, 8, 0);
-        if (!e && ctrl_dirty) e = wr(ctx, pb, qmd_va + ctrl_off, qmd_cpu + ctrl_off, 4, 0);
+        if (!e) e = wr(ctx, pb, qmd_va + rel_off, &patch.lo, 8, 0);
+        if (!e && ctrl_dirty) e = wr(ctx, pb, qmd_va + ctrl_off, &patch.ctrl, 4, 0);
+        if (!e && prog_dirty) e = wr(ctx, pb, qmd_va + prog_off, &nc->p_lo, 8, 0);
     }
     tls->in_alloc = false;
-    if (e != 0) {
+    if (e) {
         atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         return;
     }
+    memcpy(qmd_cpu + rel_off, &patch.lo, 8);
+    if (ctrl_dirty) memcpy(qmd_cpu + ctrl_off, &patch.ctrl, 4);
+    if (prog_dirty) memcpy(qmd_cpu + prog_off, &nc->p_lo, 8);
     uint32_t cid = tls->depth
                        ? tls->corr_id
                        : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
-    r->meta[slot] = (Work){
-        .kind = kkind,
-        .id = cid,
-        .device = (uint32_t)r->dev,
-        .context = r->ctx_uid,
-        .stream = tls->in_graph_qmd ? tls->g_launch_work.stream : uid((void *)w[8]),
-        .name = kname,
-        .grid = grid,
-        .block = block,
-        .detail = static_bytes,
-        .dynamic = 0,
-        .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
-        .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
-    };
+    uint32_t ordinal = tls->in_graph_qmd ? ++tls->g_node_seq : 0;
+    Graph *g = tls->g_launch_slot;
+    if (g && g->count) {
+        // A repeated descriptor can reuse its captured identity only at the
+        // same ordinal, and never if a reordered peer already claimed it.
+        uint32_t i = nc->index;
+        if (__builtin_expect(nc->owner == g && nc->ordinal == ordinal && i < g->count &&
+                !(tls->matched[i / 64] & (UINT64_C(1) << (i % 64))), 1)) {
+            tls->matched[i / 64] |= UINT64_C(1) << (i % 64);
+        } else {
+            const Work *node = etbl_graph_node(tls, &nc->tpl, w[3]);
+            nc->owner = node ? g : NULL;
+            nc->ordinal = ordinal;
+            nc->index = node ? (uint32_t)(node - g->nodes) : 0;
+            nc->tpl.dynamic = node ? node->dynamic : 0;
+            nc->tpl.stream = node ? node->stream : 0;
+            nc->tpl.graph = node ? node->graph : 0;
+            nc->tpl.node = node ? node->node : 0;
+        }
+    } else if (nc->owner) {
+        nc->owner = NULL;
+        nc->tpl.dynamic = nc->tpl.stream = nc->tpl.graph = 0;
+        nc->tpl.node = 0;
+    }
+    r->meta[slot] = nc->tpl;
+    Work *work = &r->meta[slot];
+    work->id = cid;
+    if (!work->stream)
+        work->stream = tls->in_graph_qmd ? tls->g_launch_work.stream : uid((void *)w[8]);
+    if (!work->graph && tls->in_graph_qmd)
+        work->graph = tls->g_launch_work.graph;
+    if (!work->node)
+        work->node = ordinal;
     atomic_store_explicit(&r->state[slot], HW_ST_QMD, memory_order_release);
 }

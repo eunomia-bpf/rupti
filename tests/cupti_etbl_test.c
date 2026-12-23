@@ -7,38 +7,48 @@ typedef void (*Callback)(void *, U, U, const void *);
 #ifdef ETBL_DRIVER
 static Callback callback;
 static unsigned char enabled[25][1024];
-static U waits, queries;
+static U waits, queries, pins;
+#define GPU_BASE UINT64_C(0x2150000000)
+static U sm(void) { return getenv("RUPTI_TEST_SM") ? atoi(getenv("RUPTI_TEST_SM")) : 120; }
 static _Alignas(32) unsigned char ring[65536 * 32];
 
 int cuCtxGetCurrent(Handle *out) { *out = (Handle)8; return 0; }
 int cuCtxGetDevice(int *out) { *out = 0; return 0; }
 int cuDeviceGetAttribute(int *out, int attr, int dev) {
   assert(!dev && (attr == 75 || attr == 76));
-  *out = attr == 75 ? 12 : 0;
+  *out = attr == 75 ? sm()/10 : sm()%10;
   return 0;
 }
 int cuFuncGetName(const char **out, Handle f) {
+  if (f == (Handle)44) { *out = "updated"; return 0; }
   if (f != FUNC) return 1;
   *out = "graph_kernel";
   return 0;
 }
 int cuFuncGetAttribute(int *out, int attr, Handle f) {
-  assert(f == FUNC);
+  assert(f == FUNC || f == (Handle)44);
   if (attr != 1) return 1;
   ++queries;
   *out = 2048;
   return 0;
 }
 int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
+  if (bytes == 512) { ++pins; *out = calloc(1, bytes); return !*out; }
   assert(bytes == sizeof ring && flags == 2);
   *out = ring;
   return 0;
 }
 int cuMemHostGetDevicePointer_v2(Q *out, Handle host, U flags) {
-  assert(host == ring && !flags);
-  *out = (uintptr_t)host;
+  assert(!flags);
+  *out = host == ring ? GPU_BASE : (uintptr_t)host;
+  if (host == ring && getenv("RUPTI_TEST_HIGH_VA")) *out |= UINT64_C(1) << 44;
   return 0;
 }
+int cuMemFreeHost(Handle host) {
+  if (host != ring) { assert(pins); --pins; free(host); }
+  return 0;
+}
+U pinned_rows(void) { return pins; }
 static int subscribe(U *h, Callback cb, void *data) {
   assert(!data);
   callback = cb;
@@ -70,7 +80,7 @@ static int timer(int dev, Q *out) {
 static int wait_idle(Handle *pb, Handle ctx) { assert(pb && ctx); ++waits; return 0; }
 static int release(Handle ctx, U engine, Handle *pb, Q addr) {
   assert(ctx && pb && (engine == 0 || engine == 2 || engine == 6));
-  Q *words = (Q *)(uintptr_t)addr;
+  Q *words = (Q *)(ring + (addr - GPU_BASE));
   timer(0, &words[1]);
   words[0] = 1;
   return 0;
@@ -78,6 +88,10 @@ static int release(Handle ctx, U engine, Handle *pb, Q addr) {
 static int setup(Handle ctx, U flag) { return !ctx || !flag; }
 static int load(Handle ctx, Handle *out, const void *data, U a, U b, U c) {
   assert(ctx && data && !a && !b && !c);
+  U elf;
+  memcpy(&elf, (const char *)data + 48, 4);
+  U base = sm() / 10;
+  assert(((elf >> 8) & 255) == (base == 7 ? 70 : sm() == 89 ? 89 : base * 10));
   *out = (Handle)42;
   return 0;
 }
@@ -91,8 +105,8 @@ static int write_stamp(Handle ctx, Handle *pb, Q addr, const void *data, U size,
   assert(ctx && pb && addr && size == 8 && !flags);
   Q dst;
   memcpy(&dst, data, sizeof dst);
-  assert(dst >= (Q)ring && dst + 24 <= (Q)ring + sizeof ring);
-  Q *stamp = (Q *)(uintptr_t)dst;
+  assert(dst >= GPU_BASE && dst + 24 <= GPU_BASE + sizeof ring);
+  Q *stamp = (Q *)(ring + (dst - GPU_BASE));
   timer(0, stamp);
   stamp[2] = *stamp + 100;
   return 0;

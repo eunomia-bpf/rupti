@@ -156,6 +156,21 @@ fn hw_stamp_invariants() {
 
     assert_eq!(pushbuf_engine(10, 99), 0);
     assert_eq!(pushbuf_engine(2, 99), 6);
+    assert_eq!(pushbuf_engine(2, 0), 0);
+    for &ver in &[2u16, 0x0202, 0x0302, 3, 4, 0x0104, 5] {
+        let ts = rupti_core::hw_stamp::qmd::qmd_cb0_ts_offset(ver).unwrap();
+        let pc = rupti_core::hw_stamp::qmd::qmd_cb0_pc_offset(ver).unwrap();
+        assert!(
+            pc + 8 <= ts || ts + 8 <= pc,
+            "CB0 pc/ts overlap for ver {ver:#x}"
+        );
+        let va = 0x1_2345_6780u64;
+        let (lo, hi) = rupti_core::hw_stamp::qmd_patch_prog(ver, va, 0xfe00_0000).unwrap();
+        assert_eq!(
+            rupti_core::hw_stamp::qmd::qmd_decode_prog(ver, lo, hi),
+            Some(va)
+        );
+    }
     assert_eq!(pushbuf_engine(1, 3), 3);
     assert_eq!(pushbuf_engine(1, 99), 2);
 

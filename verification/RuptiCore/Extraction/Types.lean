@@ -179,7 +179,7 @@ inductive fecs.Poll where
 | Acquire : Std.U32 → Std.U32 → fecs.Poll
 
 /-- [rupti_core::graph::Slot]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 34:0-35:60
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 76:0-77:60
     Visibility: public -/
 structure graph.Slot where
   node : Std.U64
@@ -188,7 +188,7 @@ structure graph.Slot where
   «end» : Std.U64
 
 /-- [rupti_core::graph::Replay]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 63:0-66:62
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 105:0-108:62
     Visibility: public -/
 structure graph.Replay where
   owner : Std.U64
@@ -210,7 +210,7 @@ structure ring.Record where
   d : Std.U64
 
 /-- [rupti_core::graph::StampRing]
-    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 312:0-313:84
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/graph.rs', lines 354:0-355:84
     Visibility: public -/
 structure graph.StampRing where
   head : Std.U64

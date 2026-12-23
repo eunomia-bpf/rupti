@@ -126,3 +126,66 @@ theorem monotone (raw : Array U64 64#usize) (a b : Usize) (offset : I64) :
   unfold graph.decode_slot
   step*
 end Shadow
+
+namespace GraphScale
+set_option maxHeartbeats 3000000
+
+theorem eligible (n budget : Usize) :
+    graph.scale.per_node n budget ⦃ b => b = true ↔
+      0 < n.val ∧ n.val ≤ budget.val ∧ n.val ≤ 4096 ⦄ := by
+  unfold graph.scale.per_node graph.MAX_GRAPH_NODES
+  step*
+
+theorem bracket (i n u b : Usize) :
+    graph.scale.bracket i n u b ⦃ r =>
+      (r ≠ .None ↔ i.val < n.val ∧ n.val ≤ 4096 ∧ u.val < b.val ∧ u.val < n.val) ∧
+      ∀ x y z, r = .Some (x,y,z) → x.val = 3*i.val ∧ y.val = x.val+1 ∧
+        z.val = x.val+2 ∧ z.val < 3*n.val ∧ z.val < 12288 ⦄ := by
+  unfold graph.scale.bracket graph.MAX_GRAPH_NODES
+  step*; simp_all [global_simps]; scalar_tac
+
+theorem disjoint (i j n u v b : Usize) (lt : i < j) :
+    (do let a ← graph.scale.bracket i n u b
+        let c ← graph.scale.bracket j n v b
+        ok (a,c)) ⦃ r => ∀ x y z p q t,
+          r = (.Some (x,y,z), .Some (p,q,t)) → z < p ⦄ := by
+  apply spec_bind (bracket i n u b)
+  intro a ha
+  apply spec_bind (bracket j n v b)
+  intro c hc
+  simp only [spec_ok]
+  rintro x y z p q t h
+  cases h
+  obtain ⟨_,_,_,_⟩ := ha.2 x y z rfl
+  obtain ⟨_,_,_,_⟩ := hc.2 p q t rfl
+  scalar_tac
+
+theorem forward (i j n : Usize) (l r : Bool) :
+    graph.bridge i j n l r ⦃ v => ∀ a b, v = .Some (a,b) →
+      i.val < j.val ∧ j.val < n.val ∧ 3*i.val+1 ≤ a.val ∧ a.val < b.val ∧
+      b.val ≤ 3*j.val+1 ∧ 3*j.val+1 < 3*n.val ∧ n.val ≤ 4096 ⦄ := by
+  unfold graph.bridge
+  cases l <;> cases r <;> step* <;> simp_all [global_simps] <;> scalar_tac
+
+theorem ready (s : Slice U32) :
+    graph.ready_words s ⦃ r => ∀ i, r = .Some i →
+      ∃ h : i.val < s.val.length, s.val.length ≤ 4096 ∧ s.val[i.val]'h = 0#u32 ⦄ := by
+  have scan : graph.ready_words_loop s 0#usize ⦃ i =>
+      ∀ h : i.val < s.val.length, s.val[i.val]'h = 0#u32 ⦄ := by
+    unfold graph.ready_words_loop
+    apply loop.spec_decr_nat (fun i => s.val.length - i.val) (fun _ => True)
+    · intro i _
+      unfold graph.ready_words_loop.body CoreModels.core.slice.Slice.len
+        CoreModels.rust_primitives.slice.slice_length
+      step*
+    · trivial
+  unfold graph.ready_words graph.MAX_GRAPH_NODES CoreModels.core.slice.Slice.len
+    CoreModels.rust_primitives.slice.slice_length
+  simp only [bind_ok]
+  split
+  · simp
+  · apply spec_bind scan
+    intro i hi
+    step*
+
+end GraphScale
