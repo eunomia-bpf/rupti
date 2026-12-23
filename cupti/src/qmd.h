@@ -254,8 +254,8 @@ static void qmd_init_ring(HwCtxRing *r, void *ctx) {
     atomic_store_explicit(&etbl_qmd_build_lock, false, memory_order_release);
 }
 
-static Dimensions qmd_dims(uint32_t x, uint32_t y, uint32_t z) {
-    return (Dimensions){x ? x : 1, y ? y : 1, z ? z : 1};
+static uint32_t qmd_clamp(uint32_t v, uint32_t hi) {
+    return v == 0 ? 1u : (v > hi ? hi : v);
 }
 
 static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
@@ -266,10 +266,17 @@ static void qmd_extract_dims(uint16_t ver, const uint8_t *qmd, Dimensions *grid,
     size_t block_off = ver == 5 ? 0x88 : ver == 3 ? 0x48 : 0x90;
     memcpy(g, qmd + grid_off, sizeof g);
     memcpy(b, qmd + block_off, sizeof b);
-    *grid = qmd_dims(g[0], g[1] & 0xffffu, g[2] & 0xffffu);
+    *grid = (Dimensions){qmd_clamp(g[0], 0x7fffffffu), qmd_clamp(g[1] & 0xffffu, 65535u),
+                         qmd_clamp(g[2] & 0xffffu, 65535u)};
     // v3 starts at bit 592, halfway through word 18. v4/v5 have an 8-bit Z.
-    *block = ver == 3 ? qmd_dims(b[0] >> 16, b[1] & 0xffffu, b[1] >> 16)
-                      : qmd_dims(b[0] & 0xffffu, b[0] >> 16, b[1] & 0xffu);
+    uint32_t bx = ver == 3 ? (b[0] >> 16) : (b[0] & 0xffffu);
+    uint32_t by = ver == 3 ? (b[1] & 0xffffu) : (b[0] >> 16);
+    uint32_t bz = ver == 3 ? (b[1] >> 16) : (b[1] & 0xffu);
+    bx = qmd_clamp(bx, 1024u);
+    by = qmd_clamp(by, 1024u / bx);
+    uint32_t max_z = 1024u / (bx * by);
+    bz = qmd_clamp(bz, max_z < 64u ? max_z : 64u);
+    *block = (Dimensions){bx, by, bz};
 }
 
 // The QMD allocation includes reserved and dynamic bytes. Only the function
