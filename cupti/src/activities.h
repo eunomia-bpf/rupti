@@ -43,10 +43,17 @@ static void cloned(void *graph, void *original) {
     graph_notice(11, info);
     static _Atomic(void *) cache;
     int (*find)(void **, void *, void *) = load_symbol(&cache, "cuGraphNodeFindInClone", DRIVER);
-    uint64_t source[64];
     size_t n = 0;
-    if (!find || nodes((uintptr_t)original, NULL, &n) || n > 64 ||
-        nodes((uintptr_t)original, source, &n) || n > 64) {
+    if (!find || nodes((uintptr_t)original, NULL, &n) || n > 65536) {
+        lost();
+        return;
+    }
+    if (!n) return;
+    size_t capacity = n;
+    size_t bytes = n * sizeof(uint64_t);
+    uint64_t *source = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (source == MAP_FAILED || nodes((uintptr_t)original, source, &n) || n > capacity) {
+        if (source != MAP_FAILED) munmap(source, bytes);
         lost();
         return;
     }
@@ -60,6 +67,7 @@ static void cloned(void *graph, void *original) {
         node_type(source[i], &info.type);
         graph_notice(20, info);
     }
+    munmap(source, bytes);
 }
 
 static void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
@@ -86,24 +94,27 @@ typedef struct {
     uint64_t address, bytes, start;
     uint32_t kind, context;
 } Allocation;
-static Allocation allocations[4096];
+enum { ALLOC_CAP = 65536 };
+static Allocation allocations[ALLOC_CAP];
 
 static void reset_allocations(void) {
-    for (size_t i = 0; i < 4096; ++i)
-        allocations[i].address = 0;
+    for (size_t i = 0; i < ALLOC_CAP; ++i)
+        allocations[i].address = allocations[i].kind = 0;
 }
 
-static void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t kind, bool alloc) {
+static void allocation_event(Call *call, uint64_t address, size_t bytes, uint32_t kind,
+                             bool alloc, bool async, void *stream) {
     if (!address || !(call->mask & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49))))
         return;
     uint64_t stamp = timestamp(), start = 0;
     uint32_t context = call->work.context;
-    size_t hash = (address ^ (address >> 12) ^ (address >> 25)) & 4095;
+    size_t hash = handle_hash(address);
     bool tracked = false;
-    for (size_t step = 0; step < 16; ++step) {
-        Allocation *entry = &allocations[(hash + step) & 4095];
-        if (atomic_exchange(&entry->busy, true))
-            continue;
+    for (size_t step = 0; step < ALLOC_CAP; ++step) {
+        Allocation *entry = &allocations[(hash + step) % ALLOC_CAP];
+        while (atomic_exchange_explicit(&entry->busy, true, memory_order_acquire))
+            sched_yield();
+        bool unused = !entry->address && !entry->kind;
         if (alloc && !entry->address) {
             entry->address = address;
             entry->bytes = bytes;
@@ -120,7 +131,7 @@ static void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t ki
             tracked = true;
         }
         entry->busy = false;
-        if (tracked)
+        if (tracked || unused)
             break;
     }
     if (!tracked && alloc)
@@ -134,13 +145,23 @@ static void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t ki
                  .detail = kind,
                  .node = address,
                  .bytes = bytes,
-                 .stream = UINT32_MAX};
+                 .stream = async ? uid(stream) : UINT32_MAX,
+                 .sequence = async};
     if (call->mask & ACTIVITY_BIT(49))
         emit_work(&work, stamp, stamp, 0);
     if ((call->mask & ACTIVITY_BIT(45)) && (!tracked || !alloc)) {
         work.kind = 45;
         emit_work(&work, alloc ? stamp : start, alloc ? 0 : stamp, 0);
     }
+}
+
+static void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t kind, bool alloc) {
+    allocation_event(call, address, bytes, kind, alloc, false, NULL);
+}
+
+static void async_memory(Call *call, uint64_t address, size_t bytes, bool alloc, void *stream) {
+    if (!stream && call->site && call->site->ptsz) stream = (void *)2;
+    allocation_event(call, address, bytes, 3, alloc, true, stream);
 }
 
 static Operation peer_copy(size_t bytes, void *stream, uint32_t src, uint32_t dst, void *source,

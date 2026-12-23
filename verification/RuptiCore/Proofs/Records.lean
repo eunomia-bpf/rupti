@@ -12,11 +12,6 @@ theorem region (base n : Usize) :
   simp_all [global_simps,show ∀ x : Nat, x &&& 7 = x % 8 from fun x => Nat.and_two_pow_sub_one_eq_mod x 3]
   scalar_tac
 
-theorem identifier (x : U64) :
-    activity.uid x ⦃ r => r.val = (x.val ^^^ x.val >>> 32) % 2^32 ⦄ := by
-  unfold activity.uid
-  step*
-
 theorem metadata (n w : activity.Work) (id stream : U32) :
     activity.graph_work n w id stream ⦃ r => r.id = id ∧ r.stream = stream ∧ r.graph = w.graph ∧
       r.node = n.node ∧ r.name = n.name ∧ r.grid = n.grid ∧ r.block = n.block ⦄ := by
@@ -42,14 +37,34 @@ theorem copy (x : U32) :
   intro hx; subst x; contradiction
 
 @[step] theorem pair (lo hi : U32) :
-    activity.pair lo hi ⦃ x => x.val % 4294967296 = lo.val ∧ (lo.val = 0 → x.val / 4294967296 = hi.val) ⦄ := by
+    activity.pair lo hi ⦃ x => x.val % 4294967296 = lo.val ∧ x.val / 4294967296 = hi.val ⦄ := by
   unfold activity.pair
   step*
   simp_all [global_simps,Nat.shiftLeft_eq]
   constructor
   · rw [show (4294967296 : Nat) = 2^32 from rfl,Nat.or_mod_two_pow]
     simp [Nat.mod_eq_of_lt (show hi.val * 4294967296 < U64.size by scalar_tac), Nat.mod_eq_of_lt (show lo.val < 4294967296 by scalar_tac)]
-  · intro h; simp [Nat.mod_eq_of_lt (show hi.val * 4294967296 < U64.size by scalar_tac)]
+  · rw [Nat.mod_eq_of_lt (show hi.val * 4294967296 < U64.size by scalar_tac)]
+    rw [show (4294967296 : Nat) = 2^32 from rfl, ← Nat.shiftRight_eq_div_pow,
+        Nat.shiftRight_or_distrib]
+    simp [Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt (show lo.val < 4294967296 by scalar_tac)]
+
+def scale (n d : Nat) := min 18446744073709551615 (n*d)
+
+def volume (d : Array U32 3#usize) (n : Nat) :=
+  scale (scale (scale n (d.val[0]'(by simp)).val) (d.val[1]'(by simp)).val) (d.val[2]'(by simp)).val
+
+@[step] theorem scaled (x y : U64) :
+    core.num.U64.saturating_mul x y ⦃ r => r.val = scale x.val y.val ⦄ := by
+  unfold core.num.U64.saturating_mul rust_primitives.arithmetic.saturating_mul_u64
+  simp only [spec_ok, usaturating_mul, UScalar.max_UScalarTy_U64_eq, U64.max_eq]
+  change (BitVec.ofNat 64 (scale x.val y.val)).toNat = _
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by unfold scale; omega)]
+
+@[step] theorem volume_exact (d : Array U32 3#usize) (n : U64) :
+    activity.volume d n ⦃ r => r.val = volume d n.val ⦄ := by
+  unfold activity.volume volume
+  step*
 
 theorem external (d id : U32) (v : U64) :
     activity.external d v id ⦃ r => r.val[1]? = some v ∧ (r.val[2]'(by simp)).val = id.val ⦄ := by
@@ -70,23 +85,6 @@ theorem first (r : Array U64 28#usize) :
   obtain ⟨t,e,rfl⟩ := spec_imp_exists hs
   exact e
 
-theorem encode (w : activity.Work) (a b : U64) (rc : I32) :
-    activity.encode w a b rc ⦃ r => (r.val[0]'(by simp)).val % 4294967296 = w.kind.val ∧
-      (w.kind.val = 3 ∨ w.kind.val = 10 → r.val[2]? = some a ∧
-       (r.val[3]'(by simp)).val ≥ a.val ∧ (r.val[11]'(by simp)).val / 4294967296 = w.id.val) ⦄ := by
-  unfold activity.encode
-  apply spec_bind (StorageProof.words _ _)
-  intro z _
-  split <;> simp only [first, lift, bind_ok]
-  all_goals split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step* <;> simp_all [global_simps]
-  all_goals try split_ifs <;> step* <;> simp_all [global_simps]
-  all_goals simp_all [show (1#32#uscalar : U32).val = 1 by rfl, show (2#32#uscalar : U32).val = 2 by rfl, show (3#32#uscalar : U32).val = 3 by rfl, show (10#32#uscalar : U32).val = 10 by rfl, show (12#32#uscalar : U32).val = 12 by rfl,
-    show (17#32#uscalar : U32).val = 17 by rfl,
-    show (22#32#uscalar : U32).val = 22 by rfl,
-    show (37#32#uscalar : U32).val = 37 by rfl,
-    show (45#32#uscalar : U32).val = 45 by rfl,
-    show (49#32#uscalar : U32).val = 49 by rfl,
-    show (36#32#uscalar : U32).val = 36 by rfl, show (38#32#uscalar : U32).val = 38 by rfl]
 end RecordProof
 
 namespace RecordProof
@@ -209,20 +207,57 @@ def packed (lo hi : U32) := lo.val ||| hi.val <<< 32 % U64.size
   unfold activity.pair packed
   step*
 
+theorem resources (w : activity.Work) (k : activity.KernelResources) :
+    w.set_kernel k ⦃ r => r.detail = k.static_shared_memory ∧
+      r.event = k.local_memory_per_thread ∧
+      r.bytes.val = ((((k.registers_per_thread.val <<< 16) % U32.size |||
+        (k.shared_memory_config.val <<< 8) % U32.size) ||| k.cache_config.val) |||
+        (max k.shared_memory_executed.val
+          (min (k.static_shared_memory.val + w.dynamic.val) U32.max) <<< 32) % U64.size) ∧
+      r.sequence.val = packed (k.cluster.val[0]'(by simp)) (k.cluster.val[1]'(by simp)) ∧
+      r.runtime = k.cluster.val[2]'(by simp) ∧ r.grid = w.grid ∧ r.block = w.block ⦄ := by
+  unfold activity.Work.set_kernel CoreModels.core.num.U32.saturating_add
+    rust_primitives.arithmetic.saturating_add_u32
+  step*
+  have hsat : (UScalar.saturating_add k.static_shared_memory w.dynamic).val =
+      min (k.static_shared_memory.val + w.dynamic.val) U32.max := by
+    simp only [UScalar.saturating_add, UScalar.max_UScalarTy_U32_eq, U32.max_eq]
+    change (BitVec.ofNat 32 (min 4294967295 (k.static_shared_memory.val + w.dynamic.val))).toNat = _
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    omega
+  split
+  · rename_i hge
+    step*
+    have hex : max k.shared_memory_executed.val
+        (min (k.static_shared_memory.val + w.dynamic.val) U32.max) =
+        k.shared_memory_executed.val := by scalar_tac
+    rw [hex]; clear hex hsat hge
+    simp_all [global_simps, packed]
+  · rename_i hge
+    step*
+    have hex : max k.shared_memory_executed.val
+        (min (k.static_shared_memory.val + w.dynamic.val) U32.max) =
+        (UScalar.saturating_add k.static_shared_memory w.dynamic).val := by scalar_tac
+    rw [hex]; clear hex hsat hge
+    simp_all [global_simps, packed]
+
 def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
   let z := if b < a then a.val else b.val
   let grid := w.grid.val
   let block := w.block.val
   let k := w.kind.val
   if k = 3 ∨ k = 10 then
-    [k,0,a.val,z,z,packed w.device w.context,packed w.stream (grid[0]'(by simp [grid])),
+    let total := volume w.grid (volume w.block w.event.val)
+    [packed w.kind (UScalar.cast .U32 w.bytes),0,a.val,z,z,packed w.device w.context,packed w.stream (grid[0]'(by simp [grid])),
      packed (grid[1]'(by simp [grid])) (grid[2]'(by simp [grid])),
      packed (block[0]'(by simp [block])) (block[1]'(by simp [block])),
-     packed (block[2]'(by simp [block])) w.detail,w.dynamic.val,packed 0#u32 w.id,w.id.val,w.name.val,
-     0,0,0,0,w.node.val,packed 0#u32 w.graph] ++ List.replicate 8 0
+     packed (block[2]'(by simp [block])) w.detail,packed w.dynamic w.event,
+     (total % 4294967296 ||| w.id.val <<< 32 % U64.size),w.id.val,w.name.val,
+     0,0,0,w.bytes.val &&& 18446744069414584320,w.node.val,packed 0#u32 w.graph,0,0,
+     w.sequence.val,w.runtime.val,total,0,0,0]
   else if k = 1 ∨ k = 2 then
     [packed w.kind w.detail,w.bytes.val,a.val,z,packed w.device w.context,packed w.stream w.id,
-     if k = 2 then 196609 else if w.runtime = 0#u32 then 0 else w.id.val,0,0,0,0,
+     if k = 2 then (if w.event = 0#u32 then 196609 else 196608) else if w.runtime = 0#u32 then 0 else w.id.val,0,0,0,0,
      if w.sequence = 0#u64 then 1 else w.sequence.val] ++ List.replicate 16 0
   else if k = 12 then
     [packed w.kind w.detail,a.val,packed w.id 2#u32,packed w.dynamic w.stream,0,w.name.val] ++
@@ -240,7 +275,7 @@ def layout (w : activity.Work) (a b : U64) (rc : I32) : List Nat :=
      packed w.dynamic w.device,w.context.val] ++ List.replicate 19 0
   else if k = 49 then
     [packed w.kind w.event,packed w.detail w.id,w.node.val,w.bytes.val,a.val,0,
-     packed w.dynamic w.device,packed w.context w.stream] ++ List.replicate 20 0
+     packed w.dynamic w.device,packed w.context w.stream,0,w.sequence.val] ++ List.replicate 18 0
   else if k = 36 then
     [packed w.kind w.id,packed w.context w.stream,w.event.val,w.device.val,0,z,w.sequence.val] ++
       List.replicate 21 0
@@ -259,7 +294,7 @@ theorem encode_exact (w : activity.Work) (a b : U64) (rc : I32) :
   all_goals split <;> (try simp (disch := simp) only [update, bind_ok]) <;> step*
   all_goals try split_ifs <;> step*
   all_goals subst z
-  all_goals simp_all [global_simps,layout,show U64.size = 18446744073709551616 by scalar_tac,Array.repeat,List.replicate_succ,
+  all_goals simp_all [global_simps,layout,packed,show U64.size = 18446744073709551616 by scalar_tac,Array.repeat,List.replicate_succ,
     show (1#32#uscalar : U32).val = 1 by rfl,
     show (2#32#uscalar : U32).val = 2 by rfl,
     show (3#32#uscalar : U32).val = 3 by rfl,
@@ -272,4 +307,46 @@ theorem encode_exact (w : activity.Work) (a b : U64) (rc : I32) :
     show (49#32#uscalar : U32).val = 49 by rfl,
     show (36#32#uscalar : U32).val = 36 by rfl,
     show (38#32#uscalar : U32).val = 38 by rfl]
+
+theorem packed_low (lo hi : U32) : packed lo hi % 4294967296 = lo.val := by
+  obtain ⟨v,h,hlo,_⟩ := spec_imp_exists (pair lo hi)
+  have exactPair := pair_exact lo hi
+  simp [h] at exactPair
+  rw [← exactPair,hlo]
+
+theorem total_high (n : Nat) (id : U32) :
+    (n % 4294967296 ||| id.val <<< 32 % U64.size) / 4294967296 = id.val := by
+  simp only [Nat.shiftLeft_eq]
+  rw [Nat.mod_eq_of_lt (show id.val * 2^32 < U64.size by scalar_tac)]
+  rw [show (4294967296 : Nat) = 2^32 from rfl, ← Nat.shiftRight_eq_div_pow,
+      Nat.shiftRight_or_distrib]
+  simp [Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt (Nat.mod_lt n (by decide : 0 < 4294967296))]
+
+theorem encode (w : activity.Work) (a b : U64) (rc : I32) :
+    activity.encode w a b rc ⦃ r => (r.val[0]'(by simp)).val % 4294967296 = w.kind.val ∧
+      (w.kind.val = 3 ∨ w.kind.val = 10 → r.val[2]? = some a ∧
+       (r.val[3]'(by simp)).val ≥ a.val ∧ (r.val[11]'(by simp)).val / 4294967296 = w.id.val) ⦄ := by
+  refine spec_mono (encode_exact w a b rc) ?_
+  intro r h
+  have at0 := congrArg (fun xs => xs[0]?) h
+  have at2 := congrArg (fun xs => xs[2]?) h
+  have at3 := congrArg (fun xs => xs[3]?) h
+  have at11 := congrArg (fun xs => xs[11]?) h
+  simp at at0 at2 at3 at11
+  constructor
+  · have first_word : ((layout w a b rc)[0]?).map (· % 4294967296) = some w.kind.val := by
+      simp only [layout, List.cons_append]
+      by_cases k : w.kind.val = 3 ∨ w.kind.val = 10
+      · simp [k, packed_low]
+      rw [ite_eq_right k]
+      repeat' split
+      all_goals first | exact congrArg some (packed_low _ _) | exact congrArg some (Nat.mod_eq_of_lt (by scalar_tac))
+    rw [← at0] at first_word
+    exact Option.some.inj first_word
+  · intro kernel
+    simp [layout,kernel] at at2 at3 at11
+    simp [at3, at11,total_high]
+    constructor
+    · scalar_tac
+    · split <;> scalar_tac
 end RecordProof

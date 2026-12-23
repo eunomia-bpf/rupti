@@ -41,6 +41,15 @@ for major in 12 13; do
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
 done
+compile -DPARITY_DRIVER -fPIC -shared tests/cupti_parity_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+compile tests/cupti_parity_test.c -ldl -pthread -o "$dir/parity"
+for major in 12 13; do
+  runtime=libcudart.so.$major
+  compile -DPARITY_RUNTIME -fPIC -shared tests/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
+  (unset LD_PRELOAD
+   run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
+   run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public)
+done
 compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
@@ -57,11 +66,11 @@ for major in 12 13; do
   diff -u "$dir/expected" "$dir/symbols"
   sed "s/MAJOR/$major/" tests/cupti.abi | diff -u - "$dir/symbols"
   test "$(wc -l < "$dir/symbols")" -eq 51
-  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjectionNvtx2)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
+  nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjection(Nvtx2)?)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
   echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {
-    compile -DPROFILE=$major tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
+    compile -DPROFILE=$major -Itests tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
   }
   caller
   run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
