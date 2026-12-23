@@ -23,7 +23,8 @@ int cuFuncGetName(const char **out, Handle f) {
   return 0;
 }
 int cuFuncGetAttribute(int *out, int attr, Handle f) {
-  assert(f == FUNC && attr == 1);
+  assert(f == FUNC);
+  if (attr != 1) return 1;
   ++queries;
   *out = 2048;
   return 0;
@@ -137,7 +138,9 @@ static U word(const void *p, size_t off) {
 static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
   assert(!ctx && !stream && used <= cap);
   for (void *p = NULL; !cuptiActivityGetNextRecord(buf, used, &p);) {
-    U kind = word(p, 0);
+    U kind = word(p, 0), stream, event;
+    assert(!cuptiGetStreamId(NULL, STREAM, &stream));
+    assert(!cuptiGetGraphId((Handle)77, &event));
     assert(kind < 40);
     if (kind == 10) {
       const char *name;
@@ -151,14 +154,14 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
     } else if (kind == 38) {
       U type = word(p, 4);
       assert(type && type <= 4);
-      assert(word(p, 32) == (type == 1 || type == 4 ? UINT32_MAX : 9));
-      assert(word(p, 36) == (type <= 2 ? 77 : UINT32_MAX));
+      assert(word(p, 32) == (type == 1 || type == 4 ? UINT32_MAX : stream));
+      assert(word(p, 36) == (type <= 2 ? event : UINT32_MAX));
       ++sync_types[type];
     } else if (kind == 5) {
       assert(word(p, 4) < 1024);
       ++runtime[word(p, 4)];
     } else if (kind == 36) {
-      assert(word(p, 16) == 77 && word(p, 12) == 9);
+      assert(word(p, 16) == event && word(p, 12) == stream);
     } else if (kind == 1) {
       assert(word(p, 8) == 4096);
     } else assert(kind == 2);

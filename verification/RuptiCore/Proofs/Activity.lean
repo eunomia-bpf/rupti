@@ -244,3 +244,70 @@ theorem cursor_progress (c : activity.Cursor) (k p : U32) :
   step*; scalar_tac
 
 end ActivityProof
+
+namespace ActivityProof
+
+theorem fresh (last : U32) (live : Nat) :
+    activity.next_handle last ⦃ n =>
+      (n.val = 0 ↔ last.val ≥ 4294967294) ∧
+      (n.val ≠ 0 → n.val = last.val + 1 ∧ n.val < 4294967295 ∧
+        (live ≤ last.val → live ≠ n.val)) ⦄ := by
+  unfold activity.next_handle
+  step*; scalar_tac
+
+theorem lookup (key stored : U64) (id : U32) :
+    activity.lookup_handle key stored id ⦃ n =>
+      n = (if key ≠ 0#u64 ∧ key = stored then id else 0#u32) ⦄ := by
+  unfold activity.lookup_handle
+  split_ifs <;> simp_all; grind
+
+theorem probe (hash i : U32) :
+    activity.intern_slot hash i ⦃ n =>
+      n.val = (hash.val % 4096 + i.val % 4096) % 4096 ∧ n.val < 4096 ⦄ := by
+  unfold activity.intern_slot
+  step*
+
+theorem probe_unique (hash i j : U32) (hi : i.val < 4096) (hj : j.val < 4096) :
+    (do let a ← activity.intern_slot hash i
+        let b ← activity.intern_slot hash j
+        ok (a,b)) ⦃ p => p.1 = p.2 → i.val = j.val ⦄ := by
+  apply spec_bind (probe hash i)
+  intro a ha
+  apply spec_bind (probe hash j)
+  intro b hb
+  simp only [spec_ok]
+  intro h
+  subst b
+  omega
+
+theorem intern (occupied same equal : Bool) :
+    activity.intern_action occupied same equal ⦃ n =>
+      (n.val = 1 ↔ ¬occupied) ∧ (n.val = 2 ↔ occupied ∧ same ∧ equal) ∧
+      (n.val = 0 ↔ occupied ∧ ¬(same ∧ equal)) ⦄ := by
+  cases occupied <;> cases same <;> cases equal <;> simp [activity.intern_action,global_simps]
+
+theorem pool_limit (v : Usize) :
+    activity.buffer_bound true v ⦃ n => n.val = min 64 v.val ∧
+      (v.val > 0 → 0 < n.val ∧ n.val ≤ 64) ⦄ := by
+  unfold activity.buffer_bound
+  step*
+
+theorem buffer_size (v : Usize) :
+    activity.buffer_bound false v ⦃ n =>
+      n.val = if 8 ≤ v.val ∧ v.val ≤ (IScalar.hcast .Usize CoreModels.core.num.Isize.MAX).val then v.val else 0 ⦄ := by
+  unfold activity.buffer_bound
+  step*
+
+theorem rm_total (a i : U32) :
+    activity.chip_id_from_rm a i ⦃ n => n.val ≤ 39 ⦄ := by
+  unfold activity.chip_id_from_rm
+  simp only [lift, bind_ok]
+  split_ifs <;> try simp [global_simps]
+  split <;> simp [global_simps]
+
+theorem cc_total (a i : U32) :
+    activity.chip_id_from_cc a i ⦃ n => n.val ≤ 39 ⦄ := by
+  unfold activity.chip_id_from_cc
+  split <;> (try split) <;> simp [global_simps]
+
+end ActivityProof

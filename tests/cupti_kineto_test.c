@@ -18,6 +18,13 @@ static U region = 41, kernels, graph_nodes, replays, requests, returns,
          limit = 3;
 static Q sequence;
 static Handle sub;
+static U stream_id, graph_raw[128], graph_id[128];
+static U handle_id(uintptr_t raw) {
+  U id;
+  OK(cuptiGetGraphId((Handle)raw, &id));
+  assert(id);
+  return id;
+}
 static volatile sig_atomic_t reentered;
 static void interrupt(int signo) {
   int saved = errno;
@@ -32,9 +39,14 @@ static void callback(Handle data, U domain, U id, const Info *info) {
   const char *name;
   OK(cuptiGetCallbackName(domain, id, &name));
   assert(!strcmp(name, info->name) && info->context == (Handle)8 &&
-         info->uid == 8);
+         info->uid == handle_id(8));
   if (!info->site) {
     assert(info->id == ++calls && !info->result && calls < 128);
+    if ((domain == 1 && id == 514) || (domain == 2 && id == 311)) {
+      Handle exec = *(Handle const *)info->params;
+      graph_raw[calls] = (uintptr_t)exec;
+      OK(cuptiGetGraphExecId(exec, &graph_id[calls]));
+    }
     expected[calls] = region;
     *info->data = 1234 + calls;
     if (domain == 2 && id == 211) {
@@ -87,9 +99,10 @@ static void check(uint8_t *p) {
     id = word(p, 92);
     assert(id && id <= calls && api[id]);
     assert(wide(p, 16) > BASE && wide(p, 24) - wide(p, 16) == 125000);
-    assert(word(p, 40) == 2 && word(p, 44) == 8 && word(p, 48) == 9);
+    assert(word(p, 40) == 2 && word(p, 44) == handle_id(8) && word(p, 48) == stream_id);
     const char *name = (const char *)wide(p, 104);
-    U graph = word(p, 156);
+    assert(word(p, 156) == graph_id[id]);
+    U graph = graph_raw[id];
     if (graph && !wide(p, 144)) {
       assert((api[id] == 311 || api[id] == 514) && external[id] == 41);
       assert(wide(p, 24) > wide(p, 16));
@@ -107,7 +120,7 @@ static void check(uint8_t *p) {
     assert(!memcmp(p + 52, &GRID, sizeof(Dim)) &&
            !memcmp(p + 64, &BLOCK, sizeof(Dim)) && word(p, 80) == 16);
     if (word(p, 156)) {
-      assert(word(p, 156) == 88 && wide(p, 144) == 55 && api[id] == 514);
+      assert(graph == 88 && wide(p, 144) == 55 && api[id] == 514);
       graph_nodes++;
     } else
       kernels++;
@@ -123,7 +136,7 @@ static void check(uint8_t *p) {
     assert(id <= calls && api[id] == (k == 1 ? 41 : 51));
     assert(wide(p, 8) == 32 && wide(p, 16) > BASE &&
            wide(p, 24) - wide(p, 16) == 125000);
-    assert(word(p, 32) == 2 && word(p, 36) == 8 && word(p, 40) == 9);
+    assert(word(p, 32) == 2 && word(p, 36) == handle_id(8) && word(p, 40) == stream_id);
     if (k == 1)
       assert(p[4] == 1 && p[6] == 3 && p[7] == 1 && word(p, 48) == id &&
              (PROFILE == 12 || wide(p, 88) == 1));
@@ -131,14 +144,14 @@ static void check(uint8_t *p) {
       assert(word(p, 4) == 42 && word(p, 48) == 0x30001);
     break;
   case 36:
-    assert(word(p, 16) == 77 && wide(p, 40) > BASE && wide(p, 48) == sequence);
+    assert(word(p, 16) == handle_id(77) && wide(p, 40) > BASE && wide(p, 48) == sequence);
     break;
   case 38:
     id = word(p, 24);
     assert(id && id <= calls && api[id] && wide(p, 8) > BASE &&
            wide(p, 16) >= wide(p, 8));
     if (word(p, 4) == 2)
-      assert(word(p, 36) == 77 && (PROFILE == 12 || wide(p, 40) == sequence));
+      assert(word(p, 36) == handle_id(77) && (PROFILE == 12 || wide(p, 40) == sequence));
     break;
   default:
     assert(0);
@@ -219,8 +232,9 @@ static void timeline(Handle driver) {
   stats(now);
   // Anchor, first start and one end per kernel (zero per-launch cuEventQuery).
   assert(now[0] == base[0] && now[1] == base[1] + 397);
-  assert(now[2] == base[2] + 1 && now[3] == base[3]);
-  assert(now[4] == base[4] + 1);
+  // Context metadata is now captured at bind time.
+  assert(now[2] == base[2] && now[3] == base[3]);
+  assert(now[4] == base[4]);
   for (U i = 395; i < capacity - 1; i++)
     OK(LAUNCH());
   stats(now);
@@ -375,8 +389,8 @@ static void extra_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t
             assert(wide(cursor, 24) > wide(cursor, 16));
         }
         if (kind == 45) assert(wide(cursor, 16) == 128);
-        if (kind == 49) assert(wide(cursor, 24) == 128 && word(cursor, 56) == 8);
-        if (kind == 37) assert(word(cursor, 8) == 9);
+        if (kind == 49) assert(wide(cursor, 24) == 128 && word(cursor, 56) == handle_id(8));
+        if (kind == 37) assert(word(cursor, 8) == stream_id);
         if (kind == 22) assert(wide(cursor, 8) == 256 && word(cursor, 44) == 1);
     }
     assert(rc == 12);
@@ -397,19 +411,19 @@ static void extensions(Handle driver) {
     OK(cuptiGetDeviceId((Handle)8, &id));
     assert(id == 2);
     OK(cuptiGetGraphId((Handle)8, &id));
-    assert(id == 8);
+    assert(id == handle_id(8));
     OK(cuptiGetGraphExecId((Handle)88, &id));
-    assert(id == 88);
+    assert(id == handle_id(88));
     OK(cuptiGetGraphNodeId((Handle)2000, &value));
     assert(value == 2000);
     OK(cuptiGetStreamId(NULL, STREAM, &id));
-    assert(id == 9);
+    assert(id == stream_id);
     OK(cuptiGetStreamIdEx(NULL, NULL, 1, &id));
     assert(id);
     OK(cuptiGetTimestamp(&value));
     assert(value);
     OK(cuptiDeviceGetChipName(&chip));
-    assert(!strcmp(chip.name, "sm_90"));
+    assert(!strcmp(chip.name, "GH100"));
     OK(cuptiSubscribe(&sub, notice, NULL));
     for (U d = 3; d <= 5; ++d) OK(cuptiEnableDomain(1, sub, d));
     OK(cuptiActivityRegisterCallbacks(request, extra_done));
@@ -906,7 +920,7 @@ static void sync_without_cuda_event_test(void) {
     OK(cudaStreamWaitEvent(STREAM, (Handle)77, 0));
     OK(cuptiActivityFlushAll(1));
     assert(sync_only_events == 0);
-    assert(sync_only_syncs == 1 && sync_only_wait_ev == 77);
+    assert(sync_only_syncs == 1 && sync_only_wait_ev == handle_id(77));
     if (PROFILE != 12)
       assert(sync_only_wait_seq != 0);
   }
@@ -1042,6 +1056,7 @@ int main(int argc, char **argv) {
   const char *str;
   OK(cuptiGetResultString(12, &str));
   assert(!strcmp(str, "CUPTI_ERROR_MAX_LIMIT_REACHED"));
+  OK(cuptiGetStreamId(NULL, STREAM, &stream_id));
   OK(cuptiSubscribe(&sub, callback, &sub));
   assert(cuptiSubscribe(&sub, callback, NULL) == 39);
   OK(cuptiEnableDomain(1, sub, 1));

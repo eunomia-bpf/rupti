@@ -20,6 +20,16 @@ _Static_assert(CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_EVENT_SYNCHRONIZE == 1 &&
   FIELD(t, deviceId, 40);                                                                          \
   FIELD(t, contextId, 44);                                                                         \
   FIELD(t, streamId, 48);                                                                          \
+  FIELD(t, cacheConfig, 4);                                                                        \
+  FIELD(t, sharedMemoryConfig, 5);                                                                 \
+  FIELD(t, registersPerThread, 6);                                                                 \
+  FIELD(t, localMemoryPerThread, 84);                                                              \
+  FIELD(t, localMemoryTotal, 88);                                                                  \
+  FIELD(t, sharedMemoryExecuted, 140);                                                             \
+  FIELD(t, clusterX, 176);                                                                         \
+  FIELD(t, clusterY, 180);                                                                         \
+  FIELD(t, clusterZ, 184);                                                                         \
+  FIELD(t, localMemoryTotal_v2, 192);                                                              \
   FIELD(t, gridX, 52);                                                                             \
   FIELD(t, gridY, 56);                                                                             \
   FIELD(t, gridZ, 60);                                                                             \
@@ -80,6 +90,10 @@ FIELD(Memset4, value, 4);
 FIELD(Memset4, flags, 48);
 FIELD(Memset4, memoryKind, 50);
 KERNEL(Kernel9, 208);
+_Static_assert(sizeof(CUlaunchAttribute) == 72 && offsetof(CUlaunchAttribute, value) == 8 &&
+               sizeof(cudaLaunchAttribute) == 72 && offsetof(cudaLaunchAttribute, val) == 8 &&
+               CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION == 4 && cudaLaunchAttributeClusterDimension == 4,
+               "cluster launch attributes");
 COPY(Memcpy5, 88);
 SYNC(Synchronization, 40);
 #if PROFILE == 13
@@ -125,6 +139,7 @@ FIELD(Memory, processId, 56);
 SIZE(Memory4, 128);
 FIELD(Memory4, address, 16);
 FIELD(Memory4, streamId, 60);
+FIELD(Memory4, isAsync, 72);
 #if PROFILE == 12
 SIZE(MemcpyPtoP4, 96);
 typedef CUpti_ActivityMemcpyPtoP4 Peer;
@@ -148,7 +163,11 @@ typedef CUpti_ActivityKernel9 Kernel;
 typedef CUpti_ActivitySynchronization Sync;
 #else
 typedef CUpti_ActivityMemcpy6 Copy;
+#ifdef KERNEL11
+typedef CUpti_ActivityKernel11 Kernel;
+#else
 typedef CUpti_ActivityKernel10 Kernel;
+#endif
 typedef CUpti_ActivitySynchronization2 Sync;
 #endif
 
@@ -182,6 +201,12 @@ int main(void) {
     assert(k.gridX == 21 && k.gridY == 22 && k.gridZ == 23);
     assert(k.blockX == 24 && k.blockY == 25 && k.blockZ == 26);
     assert(k.staticSharedMemory == 17 && k.dynamicSharedMemory == 27 && k.correlationId == 12 && k.gridId == 12);
+    assert(k.cacheConfig.config.requested == 1 && k.cacheConfig.config.executed == 2);
+    assert(k.sharedMemoryConfig == 75 && k.registersPerThread == 301);
+    assert(k.sharedMemoryExecuted == 98304 && k.localMemoryPerThread == 64);
+    uint64_t total = 64ULL * 21 * 22 * 23 * 24 * 25 * 26;
+    assert(k.localMemoryTotal == (uint32_t)total && k.localMemoryTotal_v2 == total);
+    assert(k.clusterX == 4 && k.clusterY == 2 && k.clusterZ == 1);
     assert((uintptr_t)k.name == 20 && k.graphId == 28 && k.graphNodeId == 29);
   }
   CUpti_ActivityCudaEvent2 e;
@@ -220,7 +245,7 @@ int main(void) {
   READ(memory);
   assert(memory.memoryOperationType == 30 && memory.memoryKind == 17);
   assert(memory.address == 29 && memory.timestamp == 100 && memory.bytes == 19);
-  assert(memory.processId == 27 && memory.deviceId == 13 && memory.correlationId == 12);
+  assert(memory.isAsync == 1 && memory.processId == 27 && memory.deviceId == 13 && memory.correlationId == 12);
   CUpti_ActivityExternalCorrelation x;
   READ(x);
   assert(x.kind == 39 && x.externalKind == 2 && x.externalId == 34 && x.correlationId == 12);
