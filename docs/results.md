@@ -328,7 +328,9 @@ Measured on **NVIDIA GeForce RTX 5090** (`sm_120`, OpenRM `610.57.04`, CUDA `13.
 | **2. PyTorch 1A (CPU+CUDA, 30 steps)** | 9.368 ms | 17.798 ms (+90.0%) | **15.330 ms** (+63.6%) | **12.378 ms** (+32.1%) | **1.41×–2.80× lower overhead**; exact 11,850 k / 540 mc / 930 ms / 13,921 rt (`INVALID=0`) |
 | **3. PyTorch 1B (CUDA-only, 30 steps)** | 4.720 ms | 5.967 ms (+26.4%) | **5.265 ms** (+11.5%) | **5.209 ms** (+10.4%) | **2.29×–2.55× lower overhead**; exact 8,310 k / 360 mc / 360 ms / 9,451 rt (`INVALID=0`) |
 | **4. S2 8-Node Small Graph (50 steps)** | 37.9 µs | 46.5 µs (+22.7%), 400 k, 1,610.8 µs GPU | **41.6 µs** (+9.8%), 400 k, 1,619.9 µs GPU | **41.7 µs** (+10.0%), 400 k, 1,608.6 µs GPU | **2.26×–2.32× lower overhead**; exact 400 k / 151 rt (`unk=0`, `<=0=0`) |
-| **5. S3 143-Node Large Graph (40 steps)** | 1.7471 ms | 1.7956 ms (+2.78%), 5,240 k, 480 ms, 68.71 ms GPU | **1.8058 ms** (+3.36%), 5,240 k, 480 ms, 69.09 ms GPU | **1.8081 ms** (+3.49%), 5,240 k, 480 ms, 68.35 ms GPU | Within **0.56%** (`10.2 µs`, 0 Kineto occupancy warnings); exact 5,240 k / 480 ms / 664 rt (`unk=0`, `<=0=0`, `INVALID=0`) |
+| **5. S3 143-Node Large Graph (40 steps)** | 1.7383 ms | 1.7924 ms (+3.11%), 5,240 k, 480 ms, 68.50 ms GPU | **1.7764 ms** (+2.19%), 5,240 k, 480 ms, 67.99 ms GPU | — | **1.42× lower overhead** (`16.0 µs` faster than CUPTI); exact 5,240 k / 480 ms / 664 rt + full `#22` kernel resource attributes (`unk=0`, `<=0=0`, `INVALID=0`) |
+| **6. Forward Graph (131 nodes, in-profile / pre-captured)** | 677.4 / 677.2 µs | 715.8 / 713.6 µs (launch 87.3 / 84.5 µs) | **700.9 / 701.0 µs** (launch **55.9 / 55.1 µs**) | — | **12.6–14.9 µs faster than CUPTI** on both in-profile and pre-captured graphs (3,560 k, 160 ms, `regs>0=3560`, `occ=100%`) |
+| **7. Multi-Stream Training Graph (395 nodes, in-profile / pre-captured)** | 3.1250 / 3.1250 ms | 3.2583 / 3.2546 ms (launch 383.0 / 375.1 µs) | **3.2193 / 3.2191 ms** (launch **298.6 / 240.0 µs**) | — | **1.38×–1.41× lower overhead** (`35.5–39.0 µs` faster than CUPTI); full forward+backward+AdamW multi-stream QMD + compute-channel memset timing |
 
 ## Host and QEMU validation
 

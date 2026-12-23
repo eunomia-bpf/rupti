@@ -8,9 +8,9 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **441
-theorems** across 7,258 audited declarations and checks **187/187 extracted production functions**.
-Including 20 generated loop definitions and bodies gives 207/207.
+All proof obligations use Lean 4. The package has **484
+theorems** across 7,984 audited declarations and checks **214/214 extracted production functions**.
+Including 22 generated loop definitions and bodies gives 236/236.
 
 ## Production source
 
@@ -20,17 +20,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe core modules | 2,445 |
+| Verified safe core modules | 2,858 |
 | Native atomic adapter | 88 |
-| C ABI layer and build script | 1,626 |
-| CUPTI layer, wrapper inputs and build script | 7,065 |
-| Public headers | 184 |
-| Total | 11,408 |
+| C ABI layer and build script | 2,091 |
+| CUPTI layer, wrapper inputs and build script | 8,764 |
+| Public headers | 195 |
+| Total | 13,996 |
 
-The verified core modules account for 21.43% of production SLOC (105 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 19, `PT_TLS` 104 bytes). Their
-ratio to the unverified FFI, CUPTI and header sources is 2,183 to 5,708.
+The verified core modules account for 20.42% of production SLOC (127 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 19, `PT_TLS` 104 bytes). Their
+ratio to the unverified FFI, CUPTI and header sources is 2,858 to 11,050.
 The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 5,796 SLOC (72.61%). The adapter is safe Rust
+`core/src/atomic.rs`, for 11,138 SLOC (79.58%). The adapter is safe Rust
 but is excluded from extraction.
 
 The counts group files by module. They include type declarations and
