@@ -21,11 +21,11 @@ pub struct Rm {
 }
 #[repr(C)]
 pub struct Mapping {
-    device: u32,
-    memory: u32,
-    size: usize,
-    linear: u64,
-    address: *mut u8,
+    pub(super) device: u32,
+    pub(super) memory: u32,
+    pub(super) size: usize,
+    pub(super) linear: u64,
+    pub(super) address: *mut u8,
 }
 const _: () = {
     assert!(

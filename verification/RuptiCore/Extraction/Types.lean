@@ -309,6 +309,20 @@ structure pma.SampleRing where
   read : Std.U64
   overflow : Bool
 
+/-- [rupti_core::pma::PmaRecord]
+    Source: 'core/src/pma.rs', lines 589:0-599:1
+    Visibility: public -/
+structure pma.PmaRecord where
+  kind : Std.U8
+  seq : Std.U32
+  tag : Std.U32
+  timestamp_ns : Std.U64
+  elapsed : Std.U32
+  ev0 : Std.U32
+  ev1 : Std.U32
+  ev2 : Std.U32
+  ev3 : Std.U32
+
 /-- [rupti_core::rm_proto::Read]
     Source: 'core/src/rm_proto.rs', lines 6:0-9:1
     Visibility: public -/

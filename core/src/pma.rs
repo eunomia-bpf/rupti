@@ -459,3 +459,218 @@ pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32) -> (u64, u64) {
         _ => (0, 1),
     }
 }
+
+/// Maximum resident warps per SM for each supported GPU family.
+pub fn max_warps_per_sm(v: Variant) -> u32 {
+    match v {
+        Variant::Legacy => 0,
+        Variant::Turing => 32,
+        Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
+        Variant::Volta | Variant::Ampere | Variant::Hopper | Variant::Gb100 => 64,
+    }
+}
+
+/// Device-wide peak warps for occupancy normalization, overflow-safe.
+pub fn peak_warps(v: Variant, sm_count: u32) -> u32 {
+    let total = (sm_count as u64) * (max_warps_per_sm(v) as u64);
+    if total > u32::MAX as u64 {
+        u32::MAX
+    } else {
+        total as u32
+    }
+}
+
+/// Fifteen additional aligned PMM counter registers extending the five basic
+/// counters across SM0, SM1, FBP and SYS domains so built-in auto-open covers
+/// all 21 CUPTI PM Sampling metrics on Volta through Blackwell.
+pub fn pmm_extra_registers(v: Variant) -> Option<[u32; 15]> {
+    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    Some([
+        sm0 + 0x70,
+        sm1 + 0x70,
+        sm0 + 0x74,
+        fbp + 0x70,
+        fbp + 0x74,
+        fbp + 0x7c,
+        sys + 0x70,
+        sys + 0x74,
+        sys + 0x7c,
+        sys + 0x80,
+        sm0 + 0x7c,
+        sm0 + 0x80,
+        sm0 + 0x84,
+        sm1 + 0x7c,
+        sm1 + 0x80,
+    ])
+}
+
+/// Convert a validated GPU time-interval period (ns) to Blackwell 108 MHz
+/// PMASYS periodic trigger ticks (`interval_ns * 108 / 1000`).
+pub fn pm_periodic_ticks(v: Variant, interval_ns: u64) -> Option<u64> {
+    if !pm_interval_valid(interval_ns) {
+        return None;
+    }
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some((interval_ns * 108) / 1000),
+        _ => None,
+    }
+}
+
+/// Indexed register-op writes `(offset, value, mask)` that arm Blackwell
+/// autonomous hardware periodic PMA DMA streaming and start PMM packet output.
+pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(u32, u32, u32)> {
+    let ticks = pm_periodic_ticks(v, interval_ns)?;
+    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    let all = u32::MAX;
+    match i {
+        0 => Some((0x2b111c, 0, 1)),
+        1 => Some((0x2b0a24, 0, all)),
+        2 => Some((0x2b0a10, 0x8000_0002, all)),
+        3 => Some((0x2b111c, 0x0010_0000, 0x0010_0000)),
+        4 => Some((0x2b1158, 0, all)),
+        5 => Some((0x2b115c, 0, all)),
+        6 => Some((0x2b1170, 0, all)),
+        7 => Some((0x2b1128, all, all)),
+        8 => Some((0x2b112c, all, all)),
+        9 => Some((0x2b1130, all, all)),
+        10 => Some((0x2b1134, all, all)),
+        11 => Some((0x2b1140, all, all)),
+        12 => Some((0x2b1144, all, all)),
+        13 => Some((0x2b1174, 0, all)),
+        14 => Some((0x2b1178, 0, all)),
+        15 => Some((0x2b117c, 0, all)),
+        16 => Some((0x2b1120, ticks as u32, all)),
+        17 => Some((0x2b1124, (ticks >> 32) as u32, all)),
+        18 => Some((0x2b111c, 0x0010_0106, all)),
+        19 => Some((0x2b0a24, 0x0400_0000, all)),
+        20 => Some((0x2b0a10, 0x8000_0002, all)),
+        21 => Some((sm0 + 0x108, 0x0400_0000, all)),
+        22 => Some((sm0 + 0x128, 0x0000_03f5, all)),
+        23 => Some((sm0 + 0x9c, 5, all)),
+        24 => Some((sm1 + 0x108, 0x0400_0000, all)),
+        25 => Some((sm1 + 0x128, 0x0000_03f6, all)),
+        26 => Some((sm1 + 0x9c, 5, all)),
+        27 => Some((fbp + 0x108, 0x0400_0000, all)),
+        28 => Some((fbp + 0x128, 0x0000_054f, all)),
+        29 => Some((fbp + 0x9c, 5, all)),
+        30 => Some((sys + 0x108, 0x0400_0000, all)),
+        31 => Some((sys + 0x128, 0x0000_03f4, all)),
+        32 => Some((sys + 0x9c, 5, all)),
+        33 => Some((0x2b0a24, 1, 1)),
+        34 => Some((0x2b111c, 1, 1)),
+        _ => None,
+    }
+}
+
+/// Indexed register-op writes `(offset, value, mask)` to disarm hardware
+/// periodic PMA triggering.
+pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 0, 1)),
+            1 => Some((0x2b0a24, 0, 1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub const PMA_TAG_SYS: u32 = 0x1f4;
+pub const PMA_TAG_SM0: u32 = 0x1f5;
+pub const PMA_TAG_SM1: u32 = 0x1f6;
+pub const PMA_TAG_FBP: u32 = 0x14f;
+
+/// Decoded 32-byte hardware PMA DMA record.
+/// `kind == 1`: periodic trigger marker carrying sample `seq` and hardware
+/// PTIMER `timestamp_ns`.
+/// `kind == 2`: PMM counter record carrying `seq`, 12-bit stream `tag`,
+/// `elapsed` cycles and four event counter words.
+/// `kind == 0`: unrecognized or padding packet.
+pub struct PmaRecord {
+    pub kind: u8,
+    pub seq: u32,
+    pub tag: u32,
+    pub timestamp_ns: u64,
+    pub elapsed: u32,
+    pub ev0: u32,
+    pub ev1: u32,
+    pub ev2: u32,
+    pub ev3: u32,
+}
+
+/// Decode one 32-byte little-endian hardware PMA DMA packet.
+pub fn decode_pma_packet(w: &[u32; 8]) -> PmaRecord {
+    let hdr = w[1] >> 24;
+    if hdr == 0x0e && ((w[1] >> 8) & 0xff) == 0xff {
+        PmaRecord {
+            kind: 1,
+            seq: w[4],
+            tag: 0xff,
+            timestamp_ns: (w[6] as u64) | ((w[7] as u64) << 32),
+            elapsed: w[0],
+            ev0: 0,
+            ev1: 0,
+            ev2: 0,
+            ev3: 0,
+        }
+    } else if hdr == 0x06 {
+        PmaRecord {
+            kind: 2,
+            seq: w[6],
+            tag: (w[1] >> 8) & 0x0fff,
+            timestamp_ns: 0,
+            elapsed: w[0],
+            ev0: w[2],
+            ev1: w[3],
+            ev2: w[4],
+            ev3: w[5],
+        }
+    } else {
+        PmaRecord {
+            kind: 0,
+            seq: 0,
+            tag: 0,
+            timestamp_ns: 0,
+            elapsed: 0,
+            ev0: 0,
+            ev1: 0,
+            ev2: 0,
+            ev3: 0,
+        }
+    }
+}
+
+/// Fold one decoded PMM counter packet into the 20-word metric accumulator.
+pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
+    if rec.kind != 2 {
+        return false;
+    }
+    if rec.tag == PMA_TAG_SM0 {
+        acc[0] = rec.ev0;
+        acc[4] = rec.elapsed;
+        acc[5] = rec.ev1;
+        acc[15] = rec.ev2;
+        acc[16] = rec.ev3;
+        true
+    } else if rec.tag == PMA_TAG_SM1 {
+        acc[1] = rec.ev0;
+        acc[6] = rec.ev1;
+        acc[18] = rec.ev2;
+        acc[19] = rec.ev3;
+        true
+    } else if rec.tag == PMA_TAG_FBP {
+        acc[2] = rec.ev0;
+        acc[8] = rec.ev1;
+        acc[9] = rec.ev2;
+        acc[10] = rec.ev3;
+        true
+    } else if rec.tag == PMA_TAG_SYS {
+        acc[3] = rec.ev0;
+        acc[11] = rec.ev1;
+        acc[12] = rec.ev2;
+        acc[13] = rec.ev3;
+        true
+    } else {
+        false
+    }
+}
