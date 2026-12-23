@@ -498,6 +498,16 @@ extern "C" fn hw_qmd_cb0_ts_offset(qmd_ver: u16) -> u64 {
 }
 
 #[no_mangle]
+extern "C" fn hw_qmd_cb0_pc_offset(qmd_ver: u16) -> u64 {
+    hw_stamp::qmd::qmd_cb0_pc_offset(qmd_ver).unwrap_or(0)
+}
+
+#[no_mangle]
+extern "C" fn hw_qmd_decode_prog(qmd_ver: u16, lo: u32, hi: u32) -> u64 {
+    hw_stamp::qmd::qmd_decode_prog(qmd_ver, lo, hi).unwrap_or(0)
+}
+
+#[no_mangle]
 extern "C" fn hw_qmd_patch_prog(
     qmd_ver: u16,
     tramp_va: u64,

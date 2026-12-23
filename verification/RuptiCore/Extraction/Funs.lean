@@ -3317,7 +3317,7 @@ def hw_stamp.normalize_runtime_cbid (cbid : Std.U32) : RustM Std.U32 := do
        else ok cbid
 
 /-- [rupti_core::hw_stamp::pushbuf_engine]:
-    Source: 'core/src/hw_stamp.rs', lines 114:0-128:1
+    Source: 'core/src/hw_stamp.rs', lines 114:0-132:1
     Visibility: public -/
 def hw_stamp.pushbuf_engine
   (kind : Std.U32) (hint : Std.U32) : RustM Std.U32 := do
@@ -3328,7 +3328,9 @@ def hw_stamp.pushbuf_engine
     then ok 0#u32
     else
       if kind = 2#u32
-      then ok 6#u32
+      then if hint = 0#u32
+           then ok 0#u32
+           else ok 6#u32
       else
         if kind = 1#u32
         then
@@ -3354,7 +3356,7 @@ def hw_stamp.pushbuf_engine
           else ok 0#u32
 
 /-- [rupti_core::hw_stamp::map_driver_domain]:
-    Source: 'core/src/hw_stamp.rs', lines 131:0-143:1
+    Source: 'core/src/hw_stamp.rs', lines 135:0-147:1
     Visibility: public -/
 def hw_stamp.map_driver_domain (internal : Std.U32) : RustM Std.U32 := do
   if internal = 6#u32
@@ -3370,7 +3372,7 @@ def hw_stamp.map_driver_domain (internal : Std.U32) : RustM Std.U32 := do
            else ok 0#u32
 
 /-- [rupti_core::hw_stamp::sync_action]:
-    Source: 'core/src/hw_stamp.rs', lines 147:0-179:1
+    Source: 'core/src/hw_stamp.rs', lines 151:0-183:1
     Visibility: public -/
 def hw_stamp.sync_action
   (domain : Std.U32) (cbid : Std.U32) : RustM Std.U32 := do
@@ -3446,7 +3448,7 @@ def hw_stamp.sync_action
     else ok 0#u32
 
 /-- [rupti_core::hw_stamp::graph_stamp_offset]:
-    Source: 'core/src/hw_stamp.rs', lines 182:0-187:1
+    Source: 'core/src/hw_stamp.rs', lines 186:0-191:1
     Visibility: public -/
 def hw_stamp.graph_stamp_offset
   (bank : Std.Usize) (slot : Std.Usize) (row_slots : Std.Usize) :
@@ -3469,7 +3471,7 @@ def hw_stamp.graph_stamp_offset
           ok (core.option.Option.Some i1)
 
 /-- [rupti_core::hw_stamp::qmd_trampoline_arch]:
-    Source: 'core/src/hw_stamp.rs', lines 191:0-205:1
+    Source: 'core/src/hw_stamp.rs', lines 195:0-209:1
     Visibility: public -/
 def hw_stamp.qmd_trampoline_arch
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -3494,7 +3496,7 @@ def hw_stamp.qmd_trampoline_arch
              else ok 0#u32
 
 /-- [rupti_core::hw_stamp::qmd::qmd_trampoline_arch]:
-    Source: 'core/src/hw_stamp.rs', lines 209:4-215:5
+    Source: 'core/src/hw_stamp.rs', lines 213:4-219:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_trampoline_arch
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -3512,7 +3514,7 @@ def hw_stamp.qmd.qmd_trampoline_arch
   else hw_stamp.qmd_trampoline_arch major minor
 
 /-- [rupti_core::hw_stamp::qmd_cb0_ts_offset]:
-    Source: 'core/src/hw_stamp.rs', lines 250:0-260:1
+    Source: 'core/src/hw_stamp.rs', lines 296:0-306:1
     Visibility: public -/
 def hw_stamp.qmd_cb0_ts_offset
   (qmd_ver : Std.U16) : RustM (core.option.Option Std.U64) := do
@@ -3530,7 +3532,7 @@ def hw_stamp.qmd_cb0_ts_offset
         else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd::qmd_cb0_ts_offset]:
-    Source: 'core/src/hw_stamp.rs', lines 217:4-223:5
+    Source: 'core/src/hw_stamp.rs', lines 221:4-227:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_cb0_ts_offset
   (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
@@ -3544,8 +3546,145 @@ def hw_stamp.qmd.qmd_cb0_ts_offset
       then ok (core.option.Option.Some 6272#u64)
       else hw_stamp.qmd_cb0_ts_offset ver
 
+/-- [rupti_core::hw_stamp::qmd::qmd_cb0_pc_offset]:
+    Source: 'core/src/hw_stamp.rs', lines 231:4-241:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_cb0_pc_offset
+  (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
+  if ver = 5#u16
+  then ok (core.option.Option.Some 664#u64)
+  else
+    if ver = 260#u16
+    then ok (core.option.Option.Some 664#u64)
+    else
+      if ver = 4#u16
+      then ok (core.option.Option.Some 280#u64)
+      else
+        if ver = 3#u16
+        then ok (core.option.Option.Some 6240#u64)
+        else
+          if ver = 2#u16
+          then ok (core.option.Option.Some 6240#u64)
+          else
+            if ver = 514#u16
+            then ok (core.option.Option.Some 6240#u64)
+            else
+              if ver = 770#u16
+              then ok (core.option.Option.Some 6240#u64)
+              else ok core.option.Option.None
+
+/-- [rupti_core::hw_stamp::qmd::qmd_decode_prog]:
+    Source: 'core/src/hw_stamp.rs', lines 244:4-269:5
+    Visibility: public -/
+def hw_stamp.qmd.qmd_decode_prog
+  (ver : Std.U16) (lo : Std.U32) (hi : Std.U32) :
+  RustM (core.option.Option Std.U64)
+  := do
+  if ver = 5#u16
+  then
+    let i ← lift (hi &&& 2097151#u32)
+    let i1 ← lift (UScalar.cast .U64 i)
+    let i2 ← i1 <<< 36#i32
+    let i3 ← lift (UScalar.cast .U64 lo)
+    let i4 ← i3 <<< 4#i32
+    let va ← lift (i2 ||| i4)
+    if va = 0#u64
+    then ok core.option.Option.None
+    else ok (core.option.Option.Some va)
+  else
+    if ver = 260#u16
+    then
+      let i ← lift (hi &&& 33554431#u32)
+      let i1 ← lift (UScalar.cast .U64 i)
+      let i2 ← i1 <<< 32#i32
+      let i3 ← lift (UScalar.cast .U64 lo)
+      let va ← lift (i2 ||| i3)
+      if va = 0#u64
+      then ok core.option.Option.None
+      else
+        let i4 ← lift (va &&& 15#u64)
+        if i4 != 0#u64
+        then ok core.option.Option.None
+        else ok (core.option.Option.Some va)
+    else
+      if ver = 4#u16
+      then
+        let i ← lift (hi &&& 33554431#u32)
+        let i1 ← lift (UScalar.cast .U64 i)
+        let i2 ← i1 <<< 32#i32
+        let i3 ← lift (UScalar.cast .U64 lo)
+        let va ← lift (i2 ||| i3)
+        if va = 0#u64
+        then ok core.option.Option.None
+        else
+          let i4 ← lift (va &&& 15#u64)
+          if i4 != 0#u64
+          then ok core.option.Option.None
+          else ok (core.option.Option.Some va)
+      else
+        if ver = 3#u16
+        then
+          let i ← lift (hi &&& 131071#u32)
+          let i1 ← lift (UScalar.cast .U64 i)
+          let i2 ← i1 <<< 32#i32
+          let i3 ← lift (UScalar.cast .U64 lo)
+          let va ← lift (i2 ||| i3)
+          if va = 0#u64
+          then ok core.option.Option.None
+          else
+            let i4 ← lift (va &&& 15#u64)
+            if i4 != 0#u64
+            then ok core.option.Option.None
+            else ok (core.option.Option.Some va)
+        else
+          if ver = 2#u16
+          then
+            let i ← lift (hi &&& 131071#u32)
+            let i1 ← lift (UScalar.cast .U64 i)
+            let i2 ← i1 <<< 32#i32
+            let i3 ← lift (UScalar.cast .U64 lo)
+            let va ← lift (i2 ||| i3)
+            if va = 0#u64
+            then ok core.option.Option.None
+            else
+              let i4 ← lift (va &&& 15#u64)
+              if i4 != 0#u64
+              then ok core.option.Option.None
+              else ok (core.option.Option.Some va)
+          else
+            if ver = 514#u16
+            then
+              let i ← lift (hi &&& 131071#u32)
+              let i1 ← lift (UScalar.cast .U64 i)
+              let i2 ← i1 <<< 32#i32
+              let i3 ← lift (UScalar.cast .U64 lo)
+              let va ← lift (i2 ||| i3)
+              if va = 0#u64
+              then ok core.option.Option.None
+              else
+                let i4 ← lift (va &&& 15#u64)
+                if i4 != 0#u64
+                then ok core.option.Option.None
+                else ok (core.option.Option.Some va)
+            else
+              if ver = 770#u16
+              then
+                let i ← lift (hi &&& 131071#u32)
+                let i1 ← lift (UScalar.cast .U64 i)
+                let i2 ← i1 <<< 32#i32
+                let i3 ← lift (UScalar.cast .U64 lo)
+                let va ← lift (i2 ||| i3)
+                if va = 0#u64
+                then ok core.option.Option.None
+                else
+                  let i4 ← lift (va &&& 15#u64)
+                  if i4 != 0#u64
+                  then ok core.option.Option.None
+                  else ok (core.option.Option.Some va)
+              else ok core.option.Option.None
+
 /-- [rupti_core::hw_stamp::qmd_cb0_va]:
-    Source: 'core/src/hw_stamp.rs', lines 227:0-247:1
+    Source: 'core/src/hw_stamp.rs', lines 273:0-293:1
     Visibility: public -/
 def hw_stamp.qmd_cb0_va
   (qmd_ver : Std.U16) (w_lo : Std.U32) (w_hi : Std.U32) :
@@ -3633,7 +3772,7 @@ def hw_stamp.qmd_cb0_va
               else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd_patch_prog]:
-    Source: 'core/src/hw_stamp.rs', lines 264:0-283:1
+    Source: 'core/src/hw_stamp.rs', lines 310:0-329:1
     Visibility: public -/
 def hw_stamp.qmd_patch_prog
   (qmd_ver : Std.U16) (tramp_va : Std.U64) (orig_hi : Std.U32) :
@@ -3719,7 +3858,7 @@ def hw_stamp.qmd_patch_prog
                   else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd_patch_rel]:
-    Source: 'core/src/hw_stamp.rs', lines 287:0-312:1
+    Source: 'core/src/hw_stamp.rs', lines 333:0-358:1
     Visibility: public -/
 def hw_stamp.qmd_patch_rel
   (qmd_ver : Std.U16) (end_va : Std.U64) (orig_hi : Std.U32)
@@ -3815,7 +3954,7 @@ def hw_stamp.qmd_patch_rel
                   else ok core.option.Option.None
 
 /-- [rupti_core::hw_stamp::qmd_prepare_slot]:
-    Source: 'core/src/hw_stamp.rs', lines 315:0-332:1
+    Source: 'core/src/hw_stamp.rs', lines 361:0-378:1
     Visibility: public -/
 def hw_stamp.qmd_prepare_slot
   (ver : Std.U16) (base : Std.U64) (slot : Std.Usize) (hi : Std.U32)
@@ -3914,7 +4053,7 @@ def hw_stamp.qmd_prepare_slot
                     (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
 
 /-- [rupti_core::hw_stamp::decode_qmd_pair]:
-    Source: 'core/src/hw_stamp.rs', lines 335:0-341:1
+    Source: 'core/src/hw_stamp.rs', lines 381:0-387:1
     Visibility: public -/
 def hw_stamp.decode_qmd_pair
   (begin_ts : Std.U64) (end_ts : Std.U64) :
@@ -3931,7 +4070,7 @@ def hw_stamp.decode_qmd_pair
       else ok (core.option.Option.Some (begin_ts, end_ts))
 
 /-- [rupti_core::hw_stamp::qmd_dim]:
-    Source: 'core/src/hw_stamp.rs', lines 344:0-350:1
+    Source: 'core/src/hw_stamp.rs', lines 390:0-396:1
     Visibility: public -/
 def hw_stamp.qmd_dim (x : Std.U32) : RustM Std.U32 := do
   if x = 0#u32
@@ -3939,7 +4078,7 @@ def hw_stamp.qmd_dim (x : Std.U32) : RustM Std.U32 := do
   else ok x
 
 /-- [rupti_core::hw_stamp::qmd_extract_dims]:
-    Source: 'core/src/hw_stamp.rs', lines 353:0-374:1
+    Source: 'core/src/hw_stamp.rs', lines 399:0-420:1
     Visibility: public -/
 def hw_stamp.qmd_extract_dims
   (legacy : Bool) (x : Std.U32) (y : Std.U32) (z : Std.U32) (a : Std.U32)

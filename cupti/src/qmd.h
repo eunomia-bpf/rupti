@@ -12,6 +12,10 @@ typedef int (*EtblModGetCodeVaFn)(void *, uint64_t *);
 extern uint32_t hw_qmd_arch(uint32_t, uint32_t);
 extern uint64_t hw_qmd_cb0_va(uint16_t, uint32_t, uint32_t);
 extern uint64_t hw_qmd_cb0_ts_offset(uint16_t);
+__asm__(".hidden hw_qmd_cb0_pc_offset");
+__asm__(".hidden hw_qmd_decode_prog");
+extern uint64_t hw_qmd_cb0_pc_offset(uint16_t);
+extern uint64_t hw_qmd_decode_prog(uint16_t, uint32_t, uint32_t);
 extern bool hw_qmd_patch_prog(uint16_t, uint64_t, uint32_t, uint32_t *, uint32_t *);
 
 static const void **etbl_cbl;
@@ -32,7 +36,7 @@ extern bool hw_qmd_prepare_slot(uint16_t, uint64_t, size_t, uint32_t, uint32_t, 
 static atomic_uint_fast64_t qmd_cache_gen;
 typedef struct {
     const void *qmd_cpu, *fn;
-    uint64_t generation, tramp_va, cb0, ts_ptr;
+    uint64_t generation, tramp_va, cb0, ts_ptr, pc_ptr;
     uint32_t grid[3], block[2];
     uint16_t ver, prog_off, rel_off, ctrl_off;
     uint32_t p_lo, p_hi, source_hi;
@@ -405,7 +409,8 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
     if (!__builtin_expect(hit, 1)) {
         uint64_t va = hw_qmd_cb0_va(ver, (uint32_t)cb0, cb0 >> 32);
         uint64_t off = hw_qmd_cb0_ts_offset(ver);
-        if (!va || !off)
+        uint64_t pc_off = hw_qmd_cb0_pc_offset(ver);
+        if (!va || !off || !pc_off)
             return;
         tls->in_alloc = true;
         Symbol *symbol = kernel_symbol((void *)w[3], 1, NULL);
@@ -413,7 +418,7 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         tls->in_alloc = false;
         *nc = (QmdNodeCache){
             .qmd_cpu = qmd_cpu, .fn = (void *)w[3], .generation = gen,
-            .tramp_va = tramp_va, .cb0 = cb0, .ts_ptr = va + off, .ver = ver,
+            .tramp_va = tramp_va, .cb0 = cb0, .ts_ptr = va + off, .pc_ptr = va + pc_off, .ver = ver,
             .prog_off = legacy ? 0xc0 : ver == 5 ? 0x80 : 0x98,
             .rel_off = legacy ? (ver == 3 ? 0x70 : 0x68) : 0x60,
             .ctrl_off = legacy ? (ver == 3 ? 0 : 0x10) : ver == 5 ? 0x24 : 0x28,
@@ -447,12 +452,15 @@ static void qmd_on_graph_kernel(const uint64_t *w, EtblTls *tls) {
         return;
     }
     bool prog_dirty = plo != nc->p_lo || phi != nc->p_hi;
+    uint64_t orig_pc = prog_dirty ? hw_qmd_decode_prog(ver, plo, phi) : 0;
+    bool write_pc = prog_dirty && orig_pc && orig_pc != tramp_va;
     bool ctrl_dirty = ctrl_off && ctrl != patch.ctrl;
     const uint8_t *raw = (const uint8_t *)w;
     bool in_place_only = (raw[0x32] != 0) && (raw[0x33] != 0);
     EtblT304WriteFn wr = (EtblT304WriteFn)etbl_304[3];
     tls->in_alloc = true;
     int e = wr(ctx, pb, nc->ts_ptr, &patch.begin, 8, 0);
+    if (!e && write_pc) e = wr(ctx, pb, nc->pc_ptr, &orig_pc, 8, 0);
     // Publish the new PC last. Failed writes must not poison the CPU image.
     if (!in_place_only) {
         if (!e) e = wr(ctx, pb, qmd_va + rel_off, &patch.lo, 8, 0);

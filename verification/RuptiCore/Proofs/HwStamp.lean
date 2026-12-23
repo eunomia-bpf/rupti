@@ -139,7 +139,8 @@ theorem normalize_runtime_cbid_spec (cbid : U32) :
 
 theorem pushbuf_engine_valid (kind hint : U32) :
     pushbuf_engine kind hint ⦃ e =>
-      e = 0#u32 ∨ e = 2#u32 ∨ e = 3#u32 ∨ e = 6#u32 ⦄ := by
+      (e = 0#u32 ∨ e = 2#u32 ∨ e = 3#u32 ∨ e = 6#u32) ∧
+      (kind = 2#u32 ∧ hint = 0#u32 → e = 0#u32) ⦄ := by
   unfold pushbuf_engine
   step*
 
@@ -358,6 +359,45 @@ theorem driver_offset (v : U16) :
       (if v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16
        then ok (.Some 0x1880#u64) else qmd_cb0_ts_offset v) := by
   simp only [qmd.qmd_cb0_ts_offset, or_cases_ite]
+
+private lemma bv_shl_low4 (a b : BitVec UScalarTy.U64.numBits) :
+    ((a <<< 36) ||| (b <<< 4)) &&& (15#u64).bv = (0#u64).bv := by
+  apply BitVec.eq_of_getElem_eq
+  intro i hi
+  have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ 4 ≤ i := by omega
+  rcases h with rfl | rfl | rfl | rfl | hge
+  · simp
+  · simp
+  · simp
+  · simp
+  · simp only [BitVec.getElem_and]
+    have h15 : (15#u64).bv[i] = false := by
+      change Nat.testBit 15 i = false
+      rw [Nat.testBit, Nat.shiftRight_eq_div_pow]
+      have hpow : 16 ≤ 2 ^ i := by
+        have := Nat.pow_le_pow_right (by omega : 0 < 2) hge
+        omega
+      rw [Nat.div_eq_of_lt (by omega)]; rfl
+    rw [h15]; simp
+
+theorem driver_pc_offset (v : U16) :
+    qmd.qmd_cb0_pc_offset v ⦃ r =>
+      (∀ p, r = .Some p →
+        ∃ t, qmd.qmd_cb0_ts_offset v = ok (.Some t) ∧
+          (p.val + 8 ≤ t.val ∨ t.val + 8 ≤ p.val)) ∧
+      (r = .None → qmd.qmd_cb0_ts_offset v = ok .None) ⦄ := by
+  unfold qmd.qmd_cb0_pc_offset qmd.qmd_cb0_ts_offset qmd_cb0_ts_offset
+  step*
+
+theorem driver_decode_prog (v : U16) (lo hi : U32) :
+    qmd.qmd_decode_prog v lo hi ⦃ r =>
+      ∀ va, r = .Some va → va ≠ 0#u64 ∧ va &&& 15#u64 = 0#u64 ⦄ := by
+  unfold qmd.qmd_decode_prog
+  step*
+  intro va hva; cases hva
+  refine ⟨by scalar_tac, ?_⟩
+  apply uscalar_eq_of_bv
+  simpa [va_post1, i2_post1, i4_post1] using bv_shl_low4 i1.bv i3.bv
 
 @[local step] theorem release_result (v : U16) (va : U64) (hi ctrl : U32) :
     qmd_patch_rel v va hi ctrl ⦃ r => qmd_patch_rel v va hi ctrl = ok r ⦄ := by

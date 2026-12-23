@@ -1505,6 +1505,15 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
         void *strm = (void *)w[2] ? (void *)w[2] : tls->ms_stream;
+        uint64_t ms_bytes = tls->ms_bytes;
+        uint32_t ms_val = tls->ms_val;
+        if (tls->in_graph_qmd && !ms_bytes) {
+            uint64_t esz = (uint32_t)(w[5] >> 32);
+            uint64_t cnt = w[6] ? w[6] : 1;
+            uint64_t h = w[7] ? w[7] : 1;
+            ms_bytes = esz * cnt * h;
+            ms_val = (uint32_t)w[5];
+        }
         r->meta[slot] = (Work){
             .kind = 2,
             .id = cid,
@@ -1512,16 +1521,17 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             .context = r->ctx_uid,
             .stream = (tls->in_graph_qmd && tls->g_launch_work.stream) ? tls->g_launch_work.stream
                                                                        : uid(strm),
-            .detail = tls->ms_val,
-            .bytes = tls->ms_bytes,
+            .detail = ms_val,
+            .bytes = ms_bytes,
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
         };
         stamp_metadata(&r->meta[slot]);
         if (tls->in_graph_qmd)
             etbl_attribute_node(tls, &r->meta[slot], 0);
+        uint32_t ms_eng = hw_pushbuf_engine(2, tls->in_graph_qmd ? 0 : 6);
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
-        if (fn_rel(ctx, hw_pushbuf_engine(2, 6), pb, va) == 0) {
+        if (fn_rel(ctx, ms_eng, pb, va) == 0) {
             tls->ms_ring = ridx;
             tls->ms_slot = slot;
         } else {
@@ -1540,7 +1550,8 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         void *ctx = (void *)w[1];
         void **pb = (void **)w[5];
         uint64_t va = hw_slot_va(r->gpu_va, slot, true);
-        if (ctx && etbl_valid_pb(pb) && fn_rel(ctx, hw_pushbuf_engine(2, 6), pb, va) == 0) {
+        uint32_t ms_eng = hw_pushbuf_engine(2, tls->in_graph_qmd ? 0 : 6);
+        if (ctx && etbl_valid_pb(pb) && fn_rel(ctx, ms_eng, pb, va) == 0) {
             atomic_store_explicit(&r->state[slot], HW_ST_LIVE, memory_order_release);
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);

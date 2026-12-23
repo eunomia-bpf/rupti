@@ -115,7 +115,11 @@ pub fn pushbuf_engine(kind: u32, hint: u32) -> u32 {
     if kind == 3 || kind == 10 {
         0
     } else if kind == 2 {
-        6
+        if hint == 0 {
+            0
+        } else {
+            6
+        }
     } else if kind == 1 || kind == 22 {
         if hint == 2 || hint == 3 || hint == 6 {
             hint
@@ -219,6 +223,48 @@ pub mod qmd {
             Some(0x1880)
         } else {
             super::qmd_cb0_ts_offset(ver)
+        }
+    }
+
+    /// Architectural constant-bank-0 byte offset holding the original kernel entry PC
+    /// jumped to by the clean-room start-timestamp trampoline.
+    pub fn qmd_cb0_pc_offset(ver: u16) -> Option<u64> {
+        if ver == 0x0005 || ver == 0x0104 {
+            Some(0x298)
+        } else if ver == 0x0004 {
+            Some(0x118)
+        } else if ver == 0x0003 || ver == 2 || ver == 0x0202 || ver == 0x0302 {
+            Some(0x1860)
+        } else {
+            None
+        }
+    }
+
+    /// Decode the original 16-byte-aligned kernel entry VA from raw QMD program words.
+    pub fn qmd_decode_prog(ver: u16, lo: u32, hi: u32) -> Option<u64> {
+        if ver == 0x0005 {
+            let va = (((hi & 0x001f_ffff) as u64) << 36) | ((lo as u64) << 4);
+            if va == 0 {
+                None
+            } else {
+                Some(va)
+            }
+        } else if ver == 0x0104 || ver == 0x0004 {
+            let va = (((hi & 0x01ff_ffff) as u64) << 32) | (lo as u64);
+            if va == 0 || (va & 0xf) != 0 {
+                None
+            } else {
+                Some(va)
+            }
+        } else if ver == 0x0003 || ver == 2 || ver == 0x0202 || ver == 0x0302 {
+            let va = (((hi & 0x0001_ffff) as u64) << 32) | (lo as u64);
+            if va == 0 || (va & 0xf) != 0 {
+                None
+            } else {
+                Some(va)
+            }
+        } else {
+            None
         }
     }
 }
