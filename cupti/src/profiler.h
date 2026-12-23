@@ -513,7 +513,6 @@ static int start_pm(Profiler *p, PmSamplingStart *params) {
     p->dma_stream = false;
     p->dma_primed = false;
     p->dma_overflow = false;
-    p->dma_overflow = false;
     if (p->continuous) {
         bool hw_ok = p->reader.stream_start && p->reader.stream_stop && p->reader.stream_drain &&
                      p->reader.stream_start(p->device, p->interval) == 0;
@@ -579,6 +578,7 @@ static int disable_pm(Profiler *p, PmSamplingDisable *params) {
         return rc;
     p->dma_stream = false;
     p->dma_primed = false;
+    p->dma_overflow = false;
     release_ring(p);
     rc = close_reader(&p->reader, p->device);
     p->object = NULL;
