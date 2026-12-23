@@ -435,6 +435,117 @@ theorem decode_qmd_pair_spec (bt et : U64) :
   unfold decode_qmd_pair
   step* <;> scalar_tac
 
+private theorem cast_u32_val (x : U64) :
+    (UScalar.cast UScalarTy.U32 x).val = x.val % 2 ^ 32 := by
+  simp [UScalar.cast_val_eq]
+
+private theorem hi32_lt (x : U64) : x.val >>> 32 < 2 ^ 32 := by
+  have hx : x.val < 2 ^ 64 := x.hBounds
+  rw [Nat.shiftRight_eq_div_pow]
+  omega
+
+private theorem cast_u32_hi_val (x y : U64) (h : y.val = x.val >>> 32) :
+    (UScalar.cast UScalarTy.U32 y).val = x.val >>> 32 := by
+  rw [cast_u32_val, h]
+  exact Nat.mod_eq_of_lt (hi32_lt x)
+
+private theorem u64_shr32 (w : U64) :
+    ∃ h : U64, (w >>> 32#i32) = ok h ∧ (UScalar.cast UScalarTy.U32 h).val = w.val >>> 32 := by
+  refine ⟨⟨w.bv.ushiftRight 32⟩, ?_, ?_⟩
+  · change UScalar.shiftRight_IScalar w 32#i32 = ok ⟨w.bv.ushiftRight 32⟩
+    unfold UScalar.shiftRight_IScalar UScalar.shiftRight
+    have h0 : (32#i32).val ≥ 0 := by decide
+    have h1 : 32 < UScalarTy.U64.numBits := by decide
+    have h2 : (32#i32).toNat = 32 := by decide
+    simp only [h0, h2, h1, ↓reduceIte]
+  · rw [cast_u32_val]
+    have hbv : (UScalar.mk (ty := UScalarTy.U64) (w.bv.ushiftRight 32)).val = w.val >>> 32 := by
+      change (w.bv.ushiftRight 32).toNat = w.bv.toNat >>> 32
+      exact BitVec.toNat_ushiftRight w.bv 32
+    rw [hbv]
+    exact Nat.mod_eq_of_lt (hi32_lt w)
+
+theorem dom3_decode_dims_spec (layout : U8) (w5 w6 w7 : U64) :
+    dom3_decode_dims layout w5 w6 w7 ⦃ d =>
+      (d.val[0]'(by simp [d.property])).val = w5.val % 2 ^ 32 ∧
+      (d.val[1]'(by simp [d.property])).val = w5.val >>> 32 ∧
+      (layout = 2#u8 →
+        (d.val[2]'(by simp [d.property])).val = w6.val % 2 ^ 32 ∧
+        (d.val[3]'(by simp [d.property])).val = w6.val >>> 32 ∧
+        (d.val[4]'(by simp [d.property])).val = w7.val % 2 ^ 32 ∧
+        (d.val[5]'(by simp [d.property])).val = w7.val >>> 32) ∧
+      (layout ≠ 2#u8 →
+        (d.val[2]'(by simp [d.property])).val = w7.val >>> 32 ∧
+        (d.val[3]'(by simp [d.property])).val = w6.val % 2 ^ 32 ∧
+        (d.val[4]'(by simp [d.property])).val = w6.val >>> 32 ∧
+        (d.val[5]'(by simp [d.property])).val = w7.val % 2 ^ 32) ⦄ := by
+  obtain ⟨h5, hh5, hc5⟩ := u64_shr32 w5
+  obtain ⟨h6, hh6, hc6⟩ := u64_shr32 w6
+  obtain ⟨h7, hh7, hc7⟩ := u64_shr32 w7
+  unfold dom3_decode_dims
+  simp only [hh5, hh6, hh7, lift, bind_ok]
+  split_ifs <;> simp [spec_ok, cast_u32_val, *]
+
+theorem dom3_calibrate_spec (w5 w6 w7 : U64) (grid block : Array U32 3#usize) :
+    dom3_calibrate w5 w6 w7 grid block ⦃ r =>
+      (r = 0#u8 ∨ r = 1#u8 ∨ r = 2#u8) ∧
+      (r = 1#u8 →
+        (grid.val[0]'(by simp [grid.property])).val = w5.val % 2 ^ 32 ∧
+        (grid.val[1]'(by simp [grid.property])).val = w5.val >>> 32 ∧
+        (grid.val[2]'(by simp [grid.property])).val = w7.val >>> 32 ∧
+        (block.val[0]'(by simp [block.property])).val = w6.val % 2 ^ 32 ∧
+        (block.val[1]'(by simp [block.property])).val = w6.val >>> 32 ∧
+        (block.val[2]'(by simp [block.property])).val = w7.val % 2 ^ 32) ∧
+      (r = 2#u8 →
+        (grid.val[0]'(by simp [grid.property])).val = w5.val % 2 ^ 32 ∧
+        (grid.val[1]'(by simp [grid.property])).val = w5.val >>> 32 ∧
+        (grid.val[2]'(by simp [grid.property])).val = w6.val % 2 ^ 32 ∧
+        (block.val[0]'(by simp [block.property])).val = w6.val >>> 32 ∧
+        (block.val[1]'(by simp [block.property])).val = w7.val % 2 ^ 32 ∧
+        (block.val[2]'(by simp [block.property])).val = w7.val >>> 32) ⦄ := by
+  obtain ⟨h5, hh5, hc5⟩ := u64_shr32 w5
+  obtain ⟨h6, hh6, hc6⟩ := u64_shr32 w6
+  obtain ⟨h7, hh7, hc7⟩ := u64_shr32 w7
+  unfold dom3_calibrate
+  step; step; step; step; step; step
+  simp only [hh5, hh6, hh7, lift, bind_ok]
+  split_ifs <;> simp_all [spec_ok, UScalar.eq_equiv, cast_u32_val]
+  all_goals split_ifs <;> simp_all [spec_ok]
+
+theorem dom3_calibrate_decode_roundtrip (w5 w6 w7 : U64) (grid block : Array U32 3#usize) :
+    (do
+      let r ← dom3_calibrate w5 w6 w7 grid block
+      let d ← dom3_decode_dims r w5 w6 w7
+      ok (r, d)) ⦃ p =>
+      p.1 ≠ 0#u8 →
+        (p.2.val[0]'(by simp [p.2.property])) = grid.val[0]'(by simp [grid.property]) ∧
+        (p.2.val[1]'(by simp [p.2.property])) = grid.val[1]'(by simp [grid.property]) ∧
+        (p.2.val[2]'(by simp [p.2.property])) = grid.val[2]'(by simp [grid.property]) ∧
+        (p.2.val[3]'(by simp [p.2.property])) = block.val[0]'(by simp [block.property]) ∧
+        (p.2.val[4]'(by simp [p.2.property])) = block.val[1]'(by simp [block.property]) ∧
+        (p.2.val[5]'(by simp [p.2.property])) = block.val[2]'(by simp [block.property]) ⦄ := by
+  step with dom3_calibrate_spec as ⟨r, hr_cases, hr1, hr2⟩
+  step with dom3_decode_dims_spec as ⟨d, hd0, hd1, hd_leg, hd_v13⟩
+  intro hne
+  rcases hr_cases with rfl | rfl | rfl
+  · exact absurd rfl hne
+  · have h1 := hr1 rfl
+    have hv := hd_v13 (by decide)
+    exact ⟨UScalar.eq_of_val_eq (hd0.trans h1.1.symm),
+           UScalar.eq_of_val_eq (hd1.trans h1.2.1.symm),
+           UScalar.eq_of_val_eq (hv.1.trans h1.2.2.1.symm),
+           UScalar.eq_of_val_eq (hv.2.1.trans h1.2.2.2.1.symm),
+           UScalar.eq_of_val_eq (hv.2.2.1.trans h1.2.2.2.2.1.symm),
+           UScalar.eq_of_val_eq (hv.2.2.2.trans h1.2.2.2.2.2.symm)⟩
+  · have h2 := hr2 rfl
+    have hl := hd_leg rfl
+    exact ⟨UScalar.eq_of_val_eq (hd0.trans h2.1.symm),
+           UScalar.eq_of_val_eq (hd1.trans h2.2.1.symm),
+           UScalar.eq_of_val_eq (hl.1.trans h2.2.2.1.symm),
+           UScalar.eq_of_val_eq (hl.2.1.trans h2.2.2.2.1.symm),
+           UScalar.eq_of_val_eq (hl.2.2.1.trans h2.2.2.2.2.1.symm),
+           UScalar.eq_of_val_eq (hl.2.2.2.trans h2.2.2.2.2.2.symm)⟩
+
 end HwStampProof
 
 namespace HwStampProof

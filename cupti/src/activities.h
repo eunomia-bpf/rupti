@@ -45,7 +45,7 @@ static void cloned(void *graph, void *original) {
     int (*find)(void **, void *, void *) = load_symbol(&cache, "cuGraphNodeFindInClone", DRIVER);
     size_t n = 0;
     if (!find || nodes((uintptr_t)original, NULL, &n) || n > 65536) {
-        lost();
+        lost_pool();
         return;
     }
     if (!n) return;
@@ -54,13 +54,13 @@ static void cloned(void *graph, void *original) {
     uint64_t *source = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (source == MAP_FAILED || nodes((uintptr_t)original, source, &n) || n > capacity) {
         if (source != MAP_FAILED) munmap(source, bytes);
-        lost();
+        lost_pool();
         return;
     }
     for (size_t i = 0; i < n; ++i) {
         info.source = (void *)source[i];
         if (find(&info.node, info.source, graph)) {
-            lost();
+            lost_pool();
             continue;
         }
         info.type = -1;
@@ -135,7 +135,7 @@ static void allocation_event(Call *call, uint64_t address, size_t bytes, uint32_
             break;
     }
     if (!tracked && alloc)
-        lost();
+        lost_pool();
     Work work = {.kind = 49,
                  .event = alloc ? 1u : 2u,
                  .id = call->api.id,

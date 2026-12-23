@@ -72,6 +72,9 @@ extern bool hw_clock_calibrate(size_t, uint64_t, uint64_t, uint64_t, uint64_t);
 extern bool hw_emit_pair(size_t, uint32_t, uint64_t, uint32_t, uint64_t, const Work *);
 extern bool hw_emit_qmd_pair(size_t, uint64_t, uint64_t, const Work *);
 extern size_t hw_scan_limit(uint64_t, uint64_t, bool);
+extern uint8_t hw_dom3_calibrate(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+extern void hw_dom3_decode_dims(uint8_t, uint64_t, uint64_t, uint64_t, uint32_t[6]);
+static atomic_uchar etbl_dom3_layout;
 
 enum { QMD_ORIG_CAP = 4096 };
 typedef struct {
@@ -598,7 +601,7 @@ static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
             continue;
         }
         if (st == HW_ST_ABORT) {
-            lost();
+            lost_etbl();
             atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].begin.timestamp, 0, memory_order_relaxed);
@@ -622,7 +625,7 @@ static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
                 continue;
             }
             if (!hw_emit_qmd_pair(idx, bt, et, &r->meta[slot])) {
-                lost();
+                lost_etbl();
             }
             atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
@@ -641,7 +644,7 @@ static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
             uint64_t bt = atomic_load_explicit(&r->host[slot].begin.timestamp, memory_order_relaxed);
             uint64_t et = atomic_load_explicit(&r->host[slot].end.timestamp, memory_order_relaxed);
             if (!hw_emit_pair(idx, bp, bt, ep, et, &r->meta[slot])) {
-                lost();
+                lost_etbl();
             }
             atomic_store_explicit(&r->host[slot].begin.payload, 0, memory_order_relaxed);
             atomic_store_explicit(&r->host[slot].end.payload, 0, memory_order_relaxed);
@@ -791,12 +794,12 @@ static int etbl_reserve_slot(HwCtxRing *r, size_t ring_idx, uint32_t *out_slot) 
                 continue;
             }
             if (tail - head >= HW_RING_CAP) {
-                lost();
+                lost_etbl();
                 return -1;
             }
         }
         if (tail == UINT64_MAX) {
-            lost();
+            lost_etbl();
             return -1;
         }
         if (atomic_compare_exchange_weak_explicit(&r->tail, &tail, tail + 1,
@@ -1019,7 +1022,7 @@ static void etbl_graph_end_launch(int rc) {
     if (!rc && ds) {
         StampRing *q = &ds->ring;
         if (q->pending == DYN_BANKS) {
-            lost();
+            lost_etbl();
         }
         size_t bidx = q->submitted & (DYN_BANKS - 1);
         dyn_forget(ds, bidx);
@@ -1028,7 +1031,7 @@ static void etbl_graph_end_launch(int rc) {
         if (ds->module->clock != LOAD(clock_fn)) {
             ds->work[bidx].kind = 0;
             ds->launch_mask[bidx] = 0;
-            lost();
+            lost_etbl();
         }
         stamp_shift(q, true);
     }
@@ -1542,6 +1545,7 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
 }
 
 static uint32_t dispatch_shared_bytes(void);
+static bool dispatch_launch_dims(Dimensions *, Dimensions *, uint32_t *);
 
 static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
                            EtblPbRelTsFn fn_rel, EtblTls *tls) {
@@ -1551,9 +1555,24 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
     if (cbid == 1) {
         tls->k_stream = (void *)w[2];
         tls->k_func = (void *)w[4];
-        tls->k_grid = (Dimensions){(uint32_t)w[5], (uint32_t)(w[5] >> 32), (uint32_t)(w[7] >> 32)};
-        tls->k_block = (Dimensions){(uint32_t)w[6], (uint32_t)(w[6] >> 32), (uint32_t)w[7]};
-        tls->k_smem = tls->depth ? dispatch_shared_bytes() : 0;
+        if (tls->depth && dispatch_launch_dims(&tls->k_grid, &tls->k_block, &tls->k_smem)) {
+            if (!atomic_load_explicit(&etbl_dom3_layout, memory_order_relaxed)) {
+                uint64_t g_xy = (uint64_t)tls->k_grid.x | ((uint64_t)tls->k_grid.y << 32);
+                uint64_t gz_bx = (uint64_t)tls->k_grid.z | ((uint64_t)tls->k_block.x << 32);
+                uint64_t b_yz = (uint64_t)tls->k_block.y | ((uint64_t)tls->k_block.z << 32);
+                uint8_t cal = hw_dom3_calibrate(w[5], w[6], w[7], g_xy, gz_bx, b_yz);
+                if (cal) {
+                    atomic_store_explicit(&etbl_dom3_layout, cal, memory_order_release);
+                }
+            }
+        } else {
+            uint32_t dims[6] = {0};
+            hw_dom3_decode_dims(atomic_load_explicit(&etbl_dom3_layout, memory_order_acquire),
+                                w[5], w[6], w[7], dims);
+            tls->k_grid = (Dimensions){dims[0], dims[1], dims[2]};
+            tls->k_block = (Dimensions){dims[3], dims[4], dims[5]};
+            tls->k_smem = tls->depth ? dispatch_shared_bytes() : 0;
+        }
         return;
     }
     if (cbid == 4) {
@@ -1886,6 +1905,7 @@ static bool etbl_ensure_init(void) {
     const char *force = getenv("RUPTI_FORCE_EVENTS");
     if (force && force[0] == '1') {
         atomic_store_explicit(&etbl_state, -1, memory_order_release);
+        rupti_debug_log_backend("events");
         return false;
     }
     int zero = 0;
@@ -1938,6 +1958,7 @@ static bool etbl_ensure_init(void) {
     uint32_t h = 0;
     if (((EtblSubscribeFn)((const void **)tc)[3])(&h, etbl_dispatch, NULL) != 0 || !h) {
         atomic_store_explicit(&etbl_state, -1, memory_order_release);
+        rupti_debug_log_backend("events");
         return false;
     }
     etbl_tc = (const void **)tc;
@@ -1973,6 +1994,7 @@ static bool etbl_ensure_init(void) {
         }
     }
     atomic_store_explicit(&etbl_state, 2, memory_order_release);
+    rupti_debug_log_backend("etbl");
     void *ctx = current_context();
     if (ctx) {
         etbl_ensure_ring(ctx);
@@ -2169,6 +2191,7 @@ static void etbl_sync_domains(void) {
 
 static void etbl_finalize(void) {
     etbl_cap_stream_clear();
+    atomic_store_explicit(&etbl_dom3_layout, 0, memory_order_release);
     if (!etbl_active() || in_fork_child()) {
         return;
     }

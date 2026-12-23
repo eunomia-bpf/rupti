@@ -791,7 +791,7 @@ static void dyn_drain(DynStamps *ds) {
                 }
                 if (ds->hw_ring_idx >= 0) {
                     if (!hw_emit_raw((size_t)ds->hw_ring_idx, s_raw, e_raw, &w)) {
-                        lost();
+                        lost_graph();
                     }
                 } else if (s_raw && e_raw) {
                     if (e_raw < s_raw) {
@@ -805,7 +805,7 @@ static void dyn_drain(DynStamps *ds) {
                 }
             }
         } else if (rc) {
-            lost();
+            lost_graph();
         }
         dyn_forget(ds, bank);
         stamp_shift(q, false);
@@ -879,7 +879,7 @@ static void dyn_update_node(DynStamps *ds, uint32_t cbid, uint64_t node, const v
         Work *old = graph_map(ds->kcount * sizeof *old);
         if (!old) {
             ds->launch_mask[b] = 0;
-            lost();
+            lost_graph();
             continue;
         }
         for (unsigned k = 0; k < ds->kcount; ++k)

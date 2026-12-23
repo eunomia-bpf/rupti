@@ -203,7 +203,7 @@ static __typeof__(&cuptiActivityGetNextRecord) next_record;
 static __typeof__(&cuptiActivityFlushAll) flush;
 static __typeof__(&cuptiUnsubscribe) unsubscribe;
 static __typeof__(&nvtxMarkA) mark;
-static atomic_uint counts[64], notices[32], callbacks, busy, release, returned, hold;
+static atomic_uint counts[64], notices[32], callbacks, busy, release, returned, hold, marker_starts, marker_ends;
 static U stream_id, expected_shared, kernel_index;
 static bool private_mode, reload, unavailable;
 static const char *first_marker;
@@ -258,11 +258,16 @@ static void done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
         assert(k<64);
         if (k==10) check_kernel(p);
         else if (k==12) {
+            U flags=word(p,4);
             const char *name=(const char *)wide(p,40);
-            assert(name && strcmp(name,"<marker>"));
-            if (!strcmp(name,"repeat")) {
-                if (!first_marker) first_marker=name;
-                assert(name==first_marker);
+            if (flags==2) ++marker_starts;
+            else if (flags==4) ++marker_ends;
+            if (flags!=4) {
+                assert(name && strcmp(name,"<marker>"));
+                if (!strcmp(name,"repeat")) {
+                    if (!first_marker) first_marker=name;
+                    assert(name==first_marker);
+                }
             }
         } else if (k==1) {
             assert(wide(p,8)==64 && !(word(p,4)>>24));
@@ -471,11 +476,35 @@ int main(int argc,char **argv) {
         no_drops(); assert(counts[12]==12000 && first_marker);
         concurrency_test();
         OK(API(cuptiFinalize)());
-        attach(); OK(API(cuptiActivityEnable)(12));
-        for (U i=0;i<4096;++i) {
-            char name[32]; snprintf(name,sizeof name,"fresh-%u",i); mark(name);
+        attach();
+        uint64_t (*range_start)(const char *)=(uint64_t (*)(const char *))symbol("nvtxRangeStartA");
+        void (*range_end)(uint64_t)=(void (*)(uint64_t))symbol("nvtxRangeEnd");
+        int (*range_pop)(void)=(int (*)(void))symbol("nvtxRangePop");
+        // Issue #36: range started before enabling marker activity must NOT emit orphan END.
+        uint64_t pre_range=range_start("pre_window_range");
+        OK(API(cuptiActivityEnable)(12));
+        (void)range_pop(); // cross-window pop at depth 0 must NOT inflate dropped records
+        range_end(pre_range); // orphan END must be suppressed
+        no_drops();
+        assert(marker_ends==0 && counts[12]==12003);
+        // Valid in-window START/END pair emits exactly 1 START + 1 END; duplicate END suppressed.
+        uint64_t live_range=range_start("in_window_range");
+        range_end(live_range);
+        range_end(live_range);
+        no_drops();
+        assert(marker_starts==1 && marker_ends==1 && counts[12]==12005);
+        // High-cardinality (>5,000 unique labels) must NOT degrade to "<marker>" or inflate drops.
+        for (U i=0;i<5000;++i) {
+            char name[48]; snprintf(name,sizeof name,"fresh-%u-layer-%u",i,i%17); mark(name);
         }
-        no_drops(); assert(counts[12]==12003+4096);
+        no_drops(); assert(counts[12]==12005+5000);
+        // Cross-session orphan END after cuptiFinalize() must also be suppressed.
+        uint64_t cross_range=range_start("cross_session_range");
+        no_drops(); assert(marker_starts==2 && counts[12]==12006+5000);
+        OK(unsubscribe(sub)); OK(API(cuptiFinalize)());
+        attach(); OK(API(cuptiActivityEnable)(12));
+        range_end(cross_range);
+        no_drops(); assert(marker_ends==1 && counts[12]==12006+5000);
         OK(unsubscribe(sub)); OK(API(cuptiFinalize)());
     }
     printf("CUPTI %s parity passed\n",argv[4]);

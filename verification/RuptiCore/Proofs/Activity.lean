@@ -263,11 +263,11 @@ theorem lookup (key stored : U64) (id : U32) :
 
 theorem probe (hash i : U32) :
     activity.intern_slot hash i ⦃ n =>
-      n.val = (hash.val % 4096 + i.val % 4096) % 4096 ∧ n.val < 4096 ⦄ := by
+      n.val = (hash.val % 65536 + i.val % 65536) % 65536 ∧ n.val < 65536 ⦄ := by
   unfold activity.intern_slot
   step*
 
-theorem probe_unique (hash i j : U32) (hi : i.val < 4096) (hj : j.val < 4096) :
+theorem probe_unique (hash i j : U32) (hi : i.val < 65536) (hj : j.val < 65536) :
     (do let a ← activity.intern_slot hash i
         let b ← activity.intern_slot hash j
         ok (a,b)) ⦃ p => p.1 = p.2 → i.val = j.val ⦄ := by
