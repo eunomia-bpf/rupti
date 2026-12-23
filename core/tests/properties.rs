@@ -584,6 +584,37 @@ fn nvtx_backward_shift_and_wave1_guards() {
     assert_eq!(nvtx_marker_detail(7), 4);
     assert_eq!(nvtx_marker_detail(11), 4);
 
+    // #47: etbl_stream_arg_slot matches LP64 CUDA 12/13 parameter structs with zero OOB slots.
+    {
+        use rupti_core::activity::etbl_stream_arg_slot;
+        assert_eq!(etbl_stream_arg_slot(6, 62), 2); // cuMemcpyDtoHAsync (24 B)
+        assert_eq!(etbl_stream_arg_slot(6, 64), 2); // cuMemcpyDtoDAsync (24 B)
+        assert_eq!(etbl_stream_arg_slot(6, 60), 3); // cuMemcpyHtoDAsync (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 67), 3); // cuMemcpyAtoHAsync (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 66), 4); // cuMemcpyHtoAAsync (40 B)
+        assert_eq!(etbl_stream_arg_slot(6, 776), 8); // cuMemcpyBatchAsync v1 (72 B)
+        assert_eq!(etbl_stream_arg_slot(6, 777), 8);
+        assert_eq!(etbl_stream_arg_slot(6, 796), 7); // cuMemcpyBatchAsync_v2 (64 B)
+        assert_eq!(etbl_stream_arg_slot(6, 797), 7);
+        assert_eq!(etbl_stream_arg_slot(6, 778), 4); // cuMemcpy3DBatchAsync v1 (40 B)
+        assert_eq!(etbl_stream_arg_slot(6, 779), 4);
+        assert_eq!(etbl_stream_arg_slot(6, 798), 3); // cuMemcpy3DBatchAsync_v2 (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 799), 3);
+        assert_eq!(etbl_stream_arg_slot(6, 652), -2);
+        assert_eq!(etbl_stream_arg_slot(7, 430), -2);
+        assert_eq!(etbl_stream_arg_slot(7, 505), 6);
+        assert_eq!(etbl_stream_arg_slot(0, 62), -1);
+        for d in [0u32, 6, 7, 9] {
+            for id in 0..1024u32 {
+                let s = etbl_stream_arg_slot(d, id);
+                assert!((-2..=8).contains(&s));
+                if d != 6 && d != 7 {
+                    assert_eq!(s, -1);
+                }
+            }
+        }
+    }
+
     // #44.2: capture_should_remove_stream matches capture(d, rc, false) < d exactly.
     for rc in [-1, 0, 1, 2, 900, 901, 902, 999] {
         let rm = capture_should_remove_stream(rc);

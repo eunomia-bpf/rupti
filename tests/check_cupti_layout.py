@@ -62,6 +62,70 @@ fn main() {
 """
 
 
+
+stream_dumper = (
+    "use rupti_core::activity::etbl_stream_arg_slot;\n"
+    "fn main() {\n"
+    "    for d in [6u32, 7u32] {\n"
+    "        for id in 0..1024u32 {\n"
+    "            let slot = etbl_stream_arg_slot(d, id);\n"
+    "            if slot >= 0 {\n"
+    '                println!("{d} {id} {slot}");\n'
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+def check_stream_offsets(major, includes, out, rlib, compiler):
+    import re
+    subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={rlib}",
+                    "-", "-o", out/"dump_streams"], input=stream_dumper.encode(), check=True)
+    rows = []
+    for line in subprocess.check_output([out/"dump_streams"], text=True).splitlines():
+        d, cid, slot = map(int, line.split())
+        rows.append((d, cid, slot))
+    assert len(rows) >= 60, f"expected >= 60 stream CBIDs, got {len(rows)}"
+
+    def find_hdr(name):
+        for inc in includes:
+            p = Path(inc) / name
+            if p.exists():
+                return p.read_text()
+        raise FileNotFoundError(name)
+
+    def parse_enums(txt, prefix):
+        return {int(m.group(2)): m.group(1)[len(prefix):]
+                for m in re.finditer(rf'({prefix}\w+)\s*=\s*(\d+)', txt)}
+
+    dr_names = parse_enums(find_hdr("cupti_driver_cbid.h"), "CUPTI_DRIVER_TRACE_CBID_")
+    rt_names = parse_enums(find_hdr("cupti_runtime_cbid.h"), "CUPTI_RUNTIME_TRACE_CBID_")
+    dr_meta = find_hdr("generated_cuda_meta.h")
+    rt_meta = find_hdr("generated_cuda_runtime_api_meta.h")
+
+    checks = ["#include <stddef.h>", "#include <cupti.h>"]
+    verified = 0
+    for d, cid, slot in rows:
+        name = (dr_names if d == 6 else rt_names).get(cid)
+        if not name:
+            continue
+        meta = dr_meta if d == 6 else rt_meta
+        m = re.search(rf'typedef\s+struct\s+\w+\s*\{{([^}}]*)\}}\s*({re.escape(name)}_params)\s*;', meta, re.S)
+        if not m:
+            continue
+        sm = re.search(r'\b(?:CUstream|cudaStream_t)\s+(\w+)\s*;', m.group(1))
+        assert sm, f"No stream field in {m.group(2)} for domain={d} cbid={cid}"
+        sname, field = m.group(2), sm.group(1)
+        checks.append(
+            f'_Static_assert(offsetof({sname}, {field}) == {slot * 8} && '
+            f'{slot * 8 + 8} <= sizeof({sname}), "stream offset mismatch for {sname}");'
+        )
+        verified += 1
+    assert verified >= 60, f"too few verified stream structs ({verified}) for CUDA {major}"
+    csrc = out / f"stream_offsets_{major}.c"
+    csrc.write_text("\n".join(checks) + "\n")
+    subprocess.run([compiler, "-std=c11", "-fsyntax-only", *["-I"+d for d in includes], str(csrc)], check=True)
+
 def records(major, includes):
     compiler = os.environ.get("CC", "cc")
     subprocess.run(["c++", "-std=c++17", "-fsyntax-only", *["-I"+d for d in includes],
@@ -72,6 +136,7 @@ def records(major, includes):
                         *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
         subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti_core", "--crate-type=rlib",
                         "core/src/lib.rs", "-o", out/"librupti_core.rlib"], check=True)
+        check_stream_offsets(major, includes, out, out/"librupti_core.rlib", compiler)
         subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={out/'librupti_core.rlib'}",
                         "-", "-o", out/"encode"], input=encoder.encode(), check=True)
         data = subprocess.check_output([out/"encode", str(major)])
