@@ -27,3 +27,13 @@ theorem regops_mode (m : U32) :
   step*
 
 end RmProof
+
+theorem RmProof.pool_budget (total members : U32) :
+    rm_proto.credit_share total members ⦃ r =>
+      r.val ≤ 40 ∧ r.val * members.val ≤ total.val ∧
+      r.val = min 40 (total.val / members.val) ⦄ := by
+  unfold rm_proto.credit_share
+  have h := Nat.div_mul_le_self total.val members.val
+  step* <;> simp_all [global_simps]
+  have h40 : 40 ≤ total.val / members.val := by omega
+  exact ⟨le_trans (Nat.mul_le_mul_right members.val h40) h, h40⟩

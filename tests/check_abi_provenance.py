@@ -129,6 +129,8 @@ def binary(path):
 # Field order here names corresponding Rust fields, including explicit padding.
 # The compiler computes each layout independently.
 layouts = {
+    "NVB0CC_CTRL_CREDIT_POOL_INFO": ("rm_proto::CreditPool", "total id kind"),
+    "NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL": ("rm_proto::CreditPools", "pools count"),
     "NVOS54_PARAMETERS": ("rm_proto::Control", "client object cmd flags params size status"),
     "NVOS21_PARAMETERS": ("rm_proto::Alloc", "client parent object class params len status"),
     "NVOS34_PARAMETERS": ("rm_proto::Unmap", "client device memory linear status flags"),
@@ -154,12 +156,14 @@ def layouts_check(headers, temp):
          "#define NV_ALIGN_BYTES(n) __attribute__((aligned(n)))",
          "#define NV_DECLARE_ALIGNED(t,n) t NV_ALIGN_BYTES(n)"]
     for name in ["NV2080_CTRL_TIMER_GPU_CPU_TIME_MAX_SAMPLES", "NVB0CC_REGOPS_MAX_COUNT",
-                 "NVB0CC_MAX_CREDIT_INFO_ENTRIES"]:
+                 "NVB0CC_MAX_CREDIT_INFO_ENTRIES", "NVB0CC_CREDIT_POOL_MAX_COUNT"]:
         c.append(f"#define {name} {number(text, name)}")
     for tag in ["NVOS64_PARAMETERS", "NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS",
                 "NV2080_CTRL_TIMER_GET_TIME_PARAMS", "NVOS00_PARAMETERS", "NVOS33_PARAMETERS",
                 "NVB0CC_CTRL_PMA_STREAM_HS_CREDITS_STATUS",
                 "NVB0CC_CTRL_PMA_STREAM_HS_CREDITS_INFO",
+                "NVB0CC_CTRL_PMA_STREAM_HS_CREDITS_MAPPING_INFO",
+                "NVB0CC_CTRL_GET_HS_CREDITS_POOL_MAPPING_PARAMS",
                 "NVB0CC_CTRL_HS_CREDITS_PARAMS", "NV_EVENT_BUFFER_RECORD_HEADER",
                 "NV_EVENT_BUFFER_FECS_RECORD_V2", *layouts]:
         c.append(f"typedef struct {{ {declarations[tag]} }} {tag};")
@@ -190,6 +194,8 @@ def layouts_check(headers, temp):
             "params.hClient params.hDevice params.hMemory params.offset params.length params.pLinearAddress params.status params.flags fd".split())
     compare("Event", "fecs::Record", "kind subtype var_data tag vm seq context pid_mig timestamp",
             "h.type h.subtype h.varData r.tag r.vmid r.seqno r.context_id r.pid r.timestamp".split())
+    compare("NVB0CC_CTRL_GET_HS_CREDITS_POOL_MAPPING_PARAMS", "rm_proto::CreditMapping",
+            "count status index queries", "numQueries statusInfo.status statusInfo.entryIndex queries".split())
     compare("NVB0CC_CTRL_HS_CREDITS_PARAMS", "rm_proto::Credits", "channel count status index entries",
             "pmaChannelIdx numEntries statusInfo.status statusInfo.entryIndex creditInfo".split())
     c.append("}")
@@ -224,6 +230,7 @@ def commands(headers):
         "RESERVE_HWPM_LEGACY RELEASE_HWPM_LEGACY RESERVE_PM_AREA_SMPC RELEASE_PM_AREA_SMPC "
         "ALLOC_PMA_STREAM FREE_PMA_STREAM BIND_PM_RESOURCES UNBIND_PM_RESOURCES "
         "PMA_STREAM_UPDATE_GET_PUT EXEC_REG_OPS RESERVE_PM_AREA_PC_SAMPLER RELEASE_PM_AREA_PC_SAMPLER "
+        "GET_TOTAL_HS_CREDITS GET_CHIPLET_HS_CREDIT_POOL GET_HS_CREDITS_MAPPING "
         "SET_HS_CREDITS PERMISSION_QUERY POWER_REQUEST_FEATURES POWER_RELEASE_FEATURES").split()]
     check(number(headers, "NV0080_CTRL_GR_INFO_INDEX_LITTER_NUM_TPC_PER_GPC"), 0x17, "TPC capacity")
     check(number(headers, "NV0080_CTRL_GR_INFO_INDEX_LITTER_NUM_SM_PER_TPC"), 0x20, "SM count")
@@ -351,4 +358,9 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as directory:
             layouts_check(headers, Path(directory))
             fields(headers, Path(directory))
+            temp = Path(directory)
+            subprocess.run(["rustc", "--edition=2021", "--test", "tests/profiler_rm.rs",
+                            "--extern", f"rupti_core={temp/'librupti_core.rlib'}",
+                            "-o", temp/"profiler_rm"], check=True)
+            subprocess.run([temp/"profiler_rm"], check=True)
         print("Pinned OpenRM commands, layouts and report bitfields passed")

@@ -275,14 +275,26 @@ structure pma.RegOp where
   mask : Std.U32
 
 /-- [rupti_core::pma::Variant]
-    Source: 'core/src/pma.rs', lines 137:0-142:1
+    Source: 'core/src/pma.rs', lines 158:0-169:1
     Visibility: public -/
 @[discriminant isize]
 inductive pma.Variant where
 | Legacy : pma.Variant
+| Volta : pma.Variant
+| Turing : pma.Variant
+| Ampere : pma.Variant
+| Hopper : pma.Variant
+| Ada : pma.Variant
 | Gb202 : pma.Variant
 | Gb100 : pma.Variant
 | Gb20b : pma.Variant
+
+/-- [rupti_core::pma::SampleRing]
+    Source: 'core/src/pma.rs', lines 406:0-409:1
+    Visibility: public -/
+structure pma.SampleRing where
+  read : Std.U64
+  overflow : Bool
 
 /-- [rupti_core::rm_proto::Read]
     Source: 'core/src/rm_proto.rs', lines 6:0-9:1
@@ -445,6 +457,31 @@ structure rm_proto.Topology where
   sms : Std.U32
   counts : Array Std.U16 32#usize
   masks : Array Std.U32 32#usize
+
+/-- [rupti_core::rm_proto::CreditPool]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 299:0-299:53
+    Visibility: public -/
+structure rm_proto.CreditPool where
+  total : Std.U16
+  id : Std.U8
+  kind : Std.U8
+
+/-- [rupti_core::rm_proto::CreditPools]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 300:0-300:63
+    Visibility: public -/
+structure rm_proto.CreditPools where
+  pools : Array rm_proto.CreditPool 30#usize
+  count : Std.U32
+
+/-- [rupti_core::rm_proto::CreditMapping]
+    Source: 'core/src/lib.rs', lines 6:32-6:68; this code is generated from a macro invocation at: 'core/src/rm_proto.rs', lines 301:0-301:94
+    Visibility: public -/
+structure rm_proto.CreditMapping where
+  count : Std.U16
+  status : Std.U8
+  index : Std.U8
+  queries : Array (Array Std.U8 3#usize) 63#usize
+  pad : Std.U8
 
 /-- [rupti_core::timeline::Fifo]
     Source: 'core/src/timeline.rs', lines 19:0-25:1

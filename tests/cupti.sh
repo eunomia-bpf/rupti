@@ -34,6 +34,13 @@ unset NVTX_INJECTION64_PATH RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
+mkdir -p "$dir/pm"
+compile -DPM_PROVIDER -shared -fPIC tests/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+for major in 12 13; do
+  compile tests/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
+    -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
+  run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
+done
 compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \

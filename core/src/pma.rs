@@ -123,19 +123,46 @@ pub fn valid_mode(mode: u32) -> bool {
     mode <= 1
 }
 
-/// Select only register families with a known PC packet format.
-pub fn register_family(architecture: u32) -> Option<bool> {
+// GraphBoundary.architecture uses the original symbol for the subset
+// supported by the graph path. Only its name changes during extraction.
+// The public sampling API extends this same predicate on both builds.
+macro_rules! graph_family {
+    ($name:ident) => {
+        fn $name(architecture: u32) -> Option<bool> {
+            match architecture {
+                0x170 | 0x180 | 0x190 => Some(false),
+                0x1a0 | 0x1b0 => Some(true),
+                _ => None,
+            }
+        }
+    };
+}
+#[cfg(charon)]
+graph_family!(register_family);
+#[cfg(charon)]
+use register_family as graph_register_family;
+#[cfg(not(charon))]
+graph_family!(graph_register_family);
+#[cfg(not(charon))]
+pub use sampling_register_family as register_family;
+
+pub fn sampling_register_family(architecture: u32) -> Option<bool> {
     match architecture {
-        0x170 | 0x180 | 0x190 => Some(false),
-        0x1a0 | 0x1b0 => Some(true),
-        _ => None,
+        0x140 | 0x160 => Some(false),
+        _ => graph_register_family(architecture),
     }
 }
 
 /// Register layouts selected by both architecture and implementation.
 #[derive(Clone, Copy)]
 pub enum Variant {
+    /// Unspecified pre-Blackwell chip, retained for callers without a chip ID.
     Legacy,
+    Volta,
+    Turing,
+    Ampere,
+    Hopper,
+    Ada,
     Gb202,
     Gb100,
     Gb20b,
@@ -143,7 +170,11 @@ pub enum Variant {
 
 pub fn variant(arch: u32, implementation: u32) -> Option<Variant> {
     match arch {
-        0x170 | 0x180 | 0x190 => Some(Variant::Legacy),
+        0x140 => Some(Variant::Volta),
+        0x160 => Some(Variant::Turing),
+        0x170 => Some(Variant::Ampere),
+        0x180 => Some(Variant::Hopper),
+        0x190 => Some(Variant::Ada),
         0x1a0 => Some(Variant::Gb100),
         0x1b0 if implementation == 0xb => Some(Variant::Gb20b),
         0x1b0 => Some(Variant::Gb202),
@@ -160,11 +191,24 @@ pub fn sm_base_for(
     count: u32,
     max: u32,
 ) -> Option<u32> {
-    if g >= 63 || sm >= 2 || phys_tpc >= 16 || count > max || max > 16 {
+    if g >= 63 || sm >= 2 || phys_tpc >= max || count > max || max > 16 {
+        return None;
+    }
+    let capacity = match v {
+        Variant::Gb202 => 16,
+        Variant::Gb100 => 10,
+        _ => 6,
+    };
+    if max > capacity {
         return None;
     }
     match v {
-        Variant::Legacy => sm_base(false, g, phys_tpc, sm, count, max),
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
         Variant::Gb202 => Some(0x200000 + g * 0x4000 + 0x800 + (phys_tpc * 2 + sm) * 0x200),
         Variant::Gb100 => {
             Some(0x180000 + g * 0x8000 + (if sm == 0 { 0xa00 } else { 0x1e00 }) + phys_tpc * 0x200)
@@ -180,7 +224,12 @@ pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
         return None;
     }
     let pair = match v {
-        Variant::Legacy => return global_write(false, i, n),
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => return global_write(false, i, n),
         Variant::Gb202 => return global_write(true, i, n),
         Variant::Gb100 => (0x1e000000, 0x800),
         Variant::Gb20b => (0x8, 0x400),
@@ -211,7 +260,12 @@ pub fn sm_write_for(v: Variant, g: u32, logical_tpc: u32, sm: u32, i: u32) -> Op
         return None;
     }
     let (control, mux) = match v {
-        Variant::Legacy => return sm_write(false, g, logical_tpc, sm, i),
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => return sm_write(false, g, logical_tpc, sm, i),
         Variant::Gb202 => return sm_write(true, g, logical_tpc, sm, i),
         Variant::Gb100 => (0x20, 0x1e001f),
         Variant::Gb20b => (0xa0, 0x1e201f),
@@ -280,7 +334,10 @@ pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
         Variant::Legacy => None,
         Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
-        Variant::Gb20b => Some([0x180400, 0x181000, 0x200200, 0x240000]),
+        Variant::Hopper => Some([0x180400, 0x181000, 0x200800, 0x244000]),
+        Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada | Variant::Gb20b => {
+            Some([0x180400, 0x181000, 0x200200, 0x240000])
+        }
     }
 }
 
@@ -316,4 +373,89 @@ pub fn pmm_counter_profile(v: Variant) -> Option<[u32; 9]> {
         sys + 0x78,
         sm0 + 0xbc,
     ])
+}
+
+pub fn pc_enable_value(v: Variant) -> u32 {
+    match v {
+        Variant::Gb100 => 0x0f,
+        Variant::Gb20b => 0x0b,
+        _ => 1,
+    }
+}
+
+pub fn pm_stream_enable_write(v: Variant, i: u32) -> Option<(u32, u32)> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 1)),
+            1 => Some((0x2b0a24, 0x04000001)),
+            2 => Some((0x2b0a10, 0x80000002)),
+            _ => None,
+        },
+        _ if i == 0 => Some((0x24a620, 0x02000007)),
+        _ => None,
+    }
+}
+
+#[allow(clippy::manual_range_contains)]
+pub fn pm_interval_valid(interval_ns: u64) -> bool {
+    interval_ns >= 50_000 && interval_ns <= 1_000_000
+}
+
+/// Monotone producer/consumer cursors. Advance a lagging reader to the
+/// oldest complete sample and retain the loss indication until reported.
+pub struct SampleRing {
+    pub read: u64,
+    pub overflow: bool,
+}
+impl SampleRing {
+    pub fn catch_up(self, published: u64, capacity: u64) -> Self {
+        if published > capacity && self.read < published - capacity {
+            Self {
+                read: published - capacity,
+                overflow: true,
+            }
+        } else {
+            self
+        }
+    }
+    pub fn index(sequence: u64, capacity: u64) -> u64 {
+        if capacity == 0 {
+            0
+        } else {
+            sequence % capacity
+        }
+    }
+}
+
+/// Exact rational percentage. Zero exposure yields zero. Clamp inconsistent
+/// hardware snapshots before scaling. The largest product fits in 40 bits.
+pub fn percentage(events: u32, exposure: u64) -> (u64, u64) {
+    if exposure == 0 {
+        (0, 1)
+    } else if events as u64 >= exposure {
+        (100, 1)
+    } else {
+        (events as u64 * 100, exposure)
+    }
+}
+
+/// Raw words 0..4 retain the original collector ABI. Additional signals are
+/// issued, active warps, L1 sectors, L2 hits, DRAM reads/writes, NVLink RX/TX,
+/// PCIe reads/writes and five warp stall reasons, in that order.
+pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32) -> (u64, u64) {
+    match metric {
+        0 => (d[0] as u64, 1),
+        1 => (d[4] as u64, 1),
+        2 => (d[5] as u64, 1),
+        3 => percentage(d[6], d[0] as u64 * peak_warps as u64),
+        4 => (d[1] as u64, 1),
+        5 => percentage(d[1], d[4] as u64),
+        6 => (d[7] as u64, 1),
+        7 => (d[2] as u64, 1),
+        8 => percentage(d[8], d[2] as u64),
+        9 => (d[3] as u64, 1),
+        10..=15 => (d[(metric - 1) as usize] as u64, 1),
+        16..=20 => percentage(d[(metric - 1) as usize], d[6] as u64),
+        _ => (0, 1),
+    }
 }

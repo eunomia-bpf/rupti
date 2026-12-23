@@ -4200,8 +4200,7 @@ def pma.valid_mode (mode : Std.U32) : RustM Bool := do
   ok (mode <= 1#u32)
 
 /-- [rupti_core::pma::register_family]:
-    Source: 'core/src/pma.rs', lines 127:0-133:1
-    Visibility: public -/
+    Source: 'core/src/pma.rs', lines 131:8-137:9; this code is generated from a macro invocation at: 'core/src/pma.rs', lines 141:0-141:30 -/
 def pma.register_family
   (architecture : Std.U32) : RustM (core.option.Option Bool) := do
   match architecture with
@@ -4212,15 +4211,25 @@ def pma.register_family
   | 432#uscalar => ok (core.option.Option.Some true)
   | _ => ok core.option.Option.None
 
+/-- [rupti_core::pma::sampling_register_family]:
+    Source: 'core/src/pma.rs', lines 149:0-154:1
+    Visibility: public -/
+def pma.sampling_register_family
+  (architecture : Std.U32) : RustM (core.option.Option Bool) := do
+  match architecture with
+  | 320#uscalar => ok (core.option.Option.Some false)
+  | 352#uscalar => ok (core.option.Option.Some false)
+  | _ => pma.register_family architecture
+
 /-- [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::Variant}::clone]:
-    Source: 'core/src/pma.rs', lines 136:9-136:14
+    Source: 'core/src/pma.rs', lines 157:9-157:14
     Visibility: public -/
 def pma.Variant.Insts.CoreCloneClone.clone
   (self : pma.Variant) : RustM pma.Variant := do
   ok self
 
 /-- Trait implementation: [rupti_core::pma::{impl core::clone::Clone for rupti_core::pma::Variant}]
-    Source: 'core/src/pma.rs', lines 136:9-136:14 -/
+    Source: 'core/src/pma.rs', lines 157:9-157:14 -/
 @[reducible]
 impl_def pma.Variant.Insts.CoreCloneClone : core.clone.Clone pma.Variant := {
   clone := pma.Variant.Insts.CoreCloneClone.clone
@@ -4229,23 +4238,25 @@ impl_def pma.Variant.Insts.CoreCloneClone : core.clone.Clone pma.Variant := {
 }
 
 /-- Trait implementation: [rupti_core::pma::{impl core::marker::Copy for rupti_core::pma::Variant}]
-    Source: 'core/src/pma.rs', lines 136:16-136:20 -/
+    Source: 'core/src/pma.rs', lines 157:16-157:20 -/
 @[reducible]
 def pma.Variant.Insts.CoreMarkerCopy : core.marker.Copy pma.Variant := {
   cloneCloneInst := pma.Variant.Insts.CoreCloneClone
 }
 
 /-- [rupti_core::pma::variant]:
-    Source: 'core/src/pma.rs', lines 144:0-152:1
+    Source: 'core/src/pma.rs', lines 171:0-183:1
     Visibility: public -/
 def pma.variant
   (arch : Std.U32) (implementation : Std.U32) :
   RustM (core.option.Option pma.Variant)
   := do
   match arch with
-  | 368#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
-  | 384#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
-  | 400#uscalar => ok (core.option.Option.Some pma.Variant.Legacy)
+  | 320#uscalar => ok (core.option.Option.Some pma.Variant.Volta)
+  | 352#uscalar => ok (core.option.Option.Some pma.Variant.Turing)
+  | 368#uscalar => ok (core.option.Option.Some pma.Variant.Ampere)
+  | 384#uscalar => ok (core.option.Option.Some pma.Variant.Hopper)
+  | 400#uscalar => ok (core.option.Option.Some pma.Variant.Ada)
   | 416#uscalar => ok (core.option.Option.Some pma.Variant.Gb100)
   | 432#uscalar =>
     if implementation = 11#u32
@@ -4254,7 +4265,7 @@ def pma.variant
   | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::sm_base_for]:
-    Source: 'core/src/pma.rs', lines 155:0-176:1
+    Source: 'core/src/pma.rs', lines 186:0-220:1
     Visibility: public -/
 def pma.sm_base_for
   (v : pma.Variant) (g : Std.U32) (phys_tpc : Std.U32) (sm : Std.U32)
@@ -4267,7 +4278,7 @@ def pma.sm_base_for
     if sm >= 2#u32
     then ok core.option.Option.None
     else
-      if phys_tpc >= 16#u32
+      if phys_tpc >= max
       then ok core.option.Option.None
       else
         if count > max
@@ -4276,40 +4287,59 @@ def pma.sm_base_for
           if max > 16#u32
           then ok core.option.Option.None
           else
-            match v with
-            | pma.Variant.Legacy => pma.sm_base false g phys_tpc sm count max
-            | pma.Variant.Gb202 =>
-              let i ← g * 16384#u32
-              let i1 ← 2097152#u32 + i
-              let i2 ← i1 + 2048#u32
-              let i3 ← phys_tpc * 2#u32
-              let i4 ← i3 + sm
-              let i5 ← i4 * 512#u32
-              let i6 ← i2 + i5
-              ok (core.option.Option.Some i6)
-            | pma.Variant.Gb100 =>
-              let i ← g * 32768#u32
-              let i1 ← 1572864#u32 + i
-              let i2 ← if sm = 0#u32
-                         then ok 2560#u32
-                         else ok 7680#u32
-              let i3 ← i1 + i2
-              let i4 ← phys_tpc * 512#u32
-              let i5 ← i3 + i4
-              ok (core.option.Option.Some i5)
-            | pma.Variant.Gb20b =>
-              let i ← g * 16384#u32
-              let i1 ← 1572864#u32 + i
-              let i2 ← if sm = 0#u32
-                         then ok 1024#u32
-                         else ok 4096#u32
-              let i3 ← i1 + i2
-              let i4 ← phys_tpc * 512#u32
-              let i5 ← i3 + i4
-              ok (core.option.Option.Some i5)
+            let capacity ←
+              match v with
+              | pma.Variant.Legacy => ok 6#u32
+              | pma.Variant.Volta => ok 6#u32
+              | pma.Variant.Turing => ok 6#u32
+              | pma.Variant.Ampere => ok 6#u32
+              | pma.Variant.Hopper => ok 6#u32
+              | pma.Variant.Ada => ok 6#u32
+              | pma.Variant.Gb202 => ok 16#u32
+              | pma.Variant.Gb100 => ok 10#u32
+              | pma.Variant.Gb20b => ok 6#u32
+            if max > capacity
+            then ok core.option.Option.None
+            else
+              match v with
+              | pma.Variant.Legacy => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Volta => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Turing => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Ampere => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Hopper => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Ada => pma.sm_base false g phys_tpc sm count max
+              | pma.Variant.Gb202 =>
+                let i ← g * 16384#u32
+                let i1 ← 2097152#u32 + i
+                let i2 ← i1 + 2048#u32
+                let i3 ← phys_tpc * 2#u32
+                let i4 ← i3 + sm
+                let i5 ← i4 * 512#u32
+                let i6 ← i2 + i5
+                ok (core.option.Option.Some i6)
+              | pma.Variant.Gb100 =>
+                let i ← g * 32768#u32
+                let i1 ← 1572864#u32 + i
+                let i2 ← if sm = 0#u32
+                           then ok 2560#u32
+                           else ok 7680#u32
+                let i3 ← i1 + i2
+                let i4 ← phys_tpc * 512#u32
+                let i5 ← i3 + i4
+                ok (core.option.Option.Some i5)
+              | pma.Variant.Gb20b =>
+                let i ← g * 16384#u32
+                let i1 ← 1572864#u32 + i
+                let i2 ← if sm = 0#u32
+                           then ok 1024#u32
+                           else ok 4096#u32
+                let i3 ← i1 + i2
+                let i4 ← phys_tpc * 512#u32
+                let i5 ← i3 + i4
+                ok (core.option.Option.Some i5)
 
 /-- [rupti_core::pma::global_write_for]:
-    Source: 'core/src/pma.rs', lines 178:0-207:1
+    Source: 'core/src/pma.rs', lines 222:0-256:1
     Visibility: public -/
 def pma.global_write_for
   (v : pma.Variant) (i : Std.U32) (n : Std.U32) :
@@ -4323,6 +4353,11 @@ def pma.global_write_for
     else
       match v with
       | pma.Variant.Legacy => pma.global_write false i n
+      | pma.Variant.Volta => pma.global_write false i n
+      | pma.Variant.Turing => pma.global_write false i n
+      | pma.Variant.Ampere => pma.global_write false i n
+      | pma.Variant.Hopper => pma.global_write false i n
+      | pma.Variant.Ada => pma.global_write false i n
       | pma.Variant.Gb202 => pma.global_write true i n
       | pma.Variant.Gb100 =>
         if i >= 15#u32
@@ -4388,7 +4423,7 @@ def pma.global_write_for
             else ok core.option.Option.None
 
 /-- [rupti_core::pma::sm_write_for]:
-    Source: 'core/src/pma.rs', lines 209:0-237:1
+    Source: 'core/src/pma.rs', lines 258:0-291:1
     Visibility: public -/
 def pma.sm_write_for
   (v : pma.Variant) (g : Std.U32) (logical_tpc : Std.U32) (sm : Std.U32)
@@ -4406,6 +4441,11 @@ def pma.sm_write_for
       else
         match v with
         | pma.Variant.Legacy => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Volta => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Turing => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Ampere => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Hopper => pma.sm_write false g logical_tpc sm i
+        | pma.Variant.Ada => pma.sm_write false g logical_tpc sm i
         | pma.Variant.Gb202 => pma.sm_write true g logical_tpc sm i
         | pma.Variant.Gb100 =>
           if i >= 21#u32
@@ -4515,7 +4555,7 @@ def pma.sm_write_for
                 else ok core.option.Option.None
 
 /-- [rupti_core::pma::gpc_router_reset]:
-    Source: 'core/src/pma.rs', lines 239:0-275:1
+    Source: 'core/src/pma.rs', lines 293:0-329:1
     Visibility: public -/
 def pma.gpc_router_reset
   (v : pma.Variant) (g : Std.U32) (i : Std.U32) :
@@ -4526,6 +4566,11 @@ def pma.gpc_router_reset
   else
     match v with
     | pma.Variant.Legacy => ok core.option.Option.None
+    | pma.Variant.Volta => ok core.option.Option.None
+    | pma.Variant.Turing => ok core.option.Option.None
+    | pma.Variant.Ampere => ok core.option.Option.None
+    | pma.Variant.Hopper => ok core.option.Option.None
+    | pma.Variant.Ada => ok core.option.Option.None
     | pma.Variant.Gb202 => ok core.option.Option.None
     | pma.Variant.Gb100 =>
       if i >= 5#u32
@@ -4582,12 +4627,37 @@ def pma.gpc_router_reset
         | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_domains]:
-    Source: 'core/src/pma.rs', lines 278:0-285:1
+    Source: 'core/src/pma.rs', lines 332:0-342:1
     Visibility: public -/
 def pma.pmm_domains
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 4#usize)) := do
   match v with
   | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Volta =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Turing =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Ampere =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Hopper =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2099200#u32, 2375680#u32
+        ]))
+  | pma.Variant.Ada =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
   | pma.Variant.Gb202 =>
     ok (core.option.Option.Some
       (Array.make 4#usize [
@@ -4605,7 +4675,7 @@ def pma.pmm_domains
         ]))
 
 /-- [rupti_core::pma::pmm_program_write]:
-    Source: 'core/src/pma.rs', lines 287:0-304:1
+    Source: 'core/src/pma.rs', lines 344:0-361:1
     Visibility: public -/
 def pma.pmm_program_write
   (base : Std.U32) (i : Std.U32) :
@@ -4653,7 +4723,7 @@ def pma.pmm_program_write
         | _ => ok core.option.Option.None
 
 /-- [rupti_core::pma::pmm_counter_profile]:
-    Source: 'core/src/pma.rs', lines 306:0-319:1
+    Source: 'core/src/pma.rs', lines 363:0-376:1
     Visibility: public -/
 def pma.pmm_counter_profile
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 9#usize)) := do
@@ -4676,6 +4746,210 @@ def pma.pmm_counter_profile
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
       (Array Std.U32 9#usize) residual
+
+/-- [rupti_core::pma::pc_enable_value]:
+    Source: 'core/src/pma.rs', lines 378:0-384:1
+    Visibility: public -/
+def pma.pc_enable_value (v : pma.Variant) : RustM Std.U32 := do
+  match v with
+  | pma.Variant.Legacy => ok 1#u32
+  | pma.Variant.Volta => ok 1#u32
+  | pma.Variant.Turing => ok 1#u32
+  | pma.Variant.Ampere => ok 1#u32
+  | pma.Variant.Hopper => ok 1#u32
+  | pma.Variant.Ada => ok 1#u32
+  | pma.Variant.Gb202 => ok 1#u32
+  | pma.Variant.Gb100 => ok 15#u32
+  | pma.Variant.Gb20b => ok 11#u32
+
+/-- [rupti_core::pma::pm_stream_enable_write]:
+    Source: 'core/src/pma.rs', lines 386:0-397:1
+    Visibility: public -/
+def pma.pm_stream_enable_write
+  (v : pma.Variant) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  match v with
+  | pma.Variant.Legacy =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Volta =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Turing =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Ampere =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Hopper =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Ada =>
+    if i = 0#u32
+    then ok (core.option.Option.Some (2401824#u32, 33554439#u32))
+    else ok core.option.Option.None
+  | pma.Variant.Gb202 =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+    | 2#uscalar => ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb100 =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+    | 2#uscalar => ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb20b =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 67108865#u32))
+    | 2#uscalar => ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
+    | _ => ok core.option.Option.None
+
+/-- [rupti_core::pma::pm_interval_valid]:
+    Source: 'core/src/pma.rs', lines 400:0-402:1
+    Visibility: public -/
+def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
+  if interval_ns >= 50000#u64
+  then ok (interval_ns <= 1000000#u64)
+  else ok false
+
+/-- [rupti_core::pma::{rupti_core::pma::SampleRing}::catch_up]:
+    Source: 'core/src/pma.rs', lines 411:4-420:5
+    Visibility: public -/
+def pma.SampleRing.catch_up
+  (self : pma.SampleRing) (published : Std.U64) (capacity : Std.U64) :
+  RustM pma.SampleRing
+  := do
+  if published > capacity
+  then
+    let i ← published - capacity
+    if self.read < i
+    then ok { read := i, overflow := true }
+    else ok self
+  else ok self
+
+/-- [rupti_core::pma::{rupti_core::pma::SampleRing}::index]:
+    Source: 'core/src/pma.rs', lines 421:4-427:5
+    Visibility: public -/
+def pma.SampleRing.index
+  (sequence : Std.U64) (capacity : Std.U64) : RustM Std.U64 := do
+  if capacity = 0#u64
+  then ok 0#u64
+  else sequence % capacity
+
+/-- [rupti_core::pma::percentage]:
+    Source: 'core/src/pma.rs', lines 432:0-440:1
+    Visibility: public -/
+def pma.percentage
+  (events : Std.U32) (exposure : Std.U64) : RustM (Std.U64 × Std.U64) := do
+  if exposure = 0#u64
+  then ok (0#u64, 1#u64)
+  else
+    let i ← lift (UScalar.cast .U64 events)
+    if i >= exposure
+    then ok (100#u64, 1#u64)
+    else
+      let i1 ← lift (UScalar.cast .U64 events)
+      let i2 ← i1 * 100#u64
+      ok (i2, exposure)
+
+/-- [rupti_core::pma::eval_metric]:
+    Source: 'core/src/pma.rs', lines 445:0-461:1
+    Visibility: public -/
+def pma.eval_metric
+  (metric : Std.U32) (d : Array Std.U32 20#usize) (peak_warps : Std.U32) :
+  RustM (Std.U64 × Std.U64)
+  := do
+  match metric with
+  | 0#uscalar =>
+    let i ← Array.index_usize d 0#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 1#uscalar =>
+    let i ← Array.index_usize d 4#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 2#uscalar =>
+    let i ← Array.index_usize d 5#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 3#uscalar =>
+    let i ← Array.index_usize d 6#usize
+    let i1 ← Array.index_usize d 0#usize
+    let i2 ← lift (UScalar.cast .U64 i1)
+    let i3 ← lift (UScalar.cast .U64 peak_warps)
+    let i4 ← i2 * i3
+    pma.percentage i i4
+  | 4#uscalar =>
+    let i ← Array.index_usize d 1#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 5#uscalar =>
+    let i ← Array.index_usize d 1#usize
+    let i1 ← Array.index_usize d 4#usize
+    let i2 ← lift (UScalar.cast .U64 i1)
+    pma.percentage i i2
+  | 6#uscalar =>
+    let i ← Array.index_usize d 7#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 7#uscalar =>
+    let i ← Array.index_usize d 2#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | 8#uscalar =>
+    let i ← Array.index_usize d 8#usize
+    let i1 ← Array.index_usize d 2#usize
+    let i2 ← lift (UScalar.cast .U64 i1)
+    pma.percentage i i2
+  | 9#uscalar =>
+    let i ← Array.index_usize d 3#usize
+    let i1 ← lift (UScalar.cast .U64 i)
+    ok (i1, 1#u64)
+  | _ =>
+    if 10#u32 <= metric
+    then
+      if metric <= 15#u32
+      then
+        let i ← metric - 1#u32
+        let i1 ← lift (UScalar.cast .Usize i)
+        let i2 ← Array.index_usize d i1
+        let i3 ← lift (UScalar.cast .U64 i2)
+        ok (i3, 1#u64)
+      else
+        if 16#u32 <= metric
+        then
+          if metric <= 20#u32
+          then
+            let i ← metric - 1#u32
+            let i1 ← lift (UScalar.cast .Usize i)
+            let i2 ← Array.index_usize d i1
+            let i3 ← Array.index_usize d 6#usize
+            let i4 ← lift (UScalar.cast .U64 i3)
+            pma.percentage i2 i4
+          else ok (0#u64, 1#u64)
+        else ok (0#u64, 1#u64)
+    else
+      if 16#u32 <= metric
+      then
+        if metric <= 20#u32
+        then
+          let i ← metric - 1#u32
+          let i1 ← lift (UScalar.cast .Usize i)
+          let i2 ← Array.index_usize d i1
+          let i3 ← Array.index_usize d 6#usize
+          let i4 ← lift (UScalar.cast .U64 i3)
+          pma.percentage i2 i4
+        else ok (0#u64, 1#u64)
+      else ok (0#u64, 1#u64)
 
 /-- [rupti_core::report::gpfifo]:
     Source: 'core/src/report.rs', lines 2:0-7:1
@@ -5512,6 +5786,19 @@ def rm_proto.Topology.Insts.CoreDefaultDefault : core.default.Default
   rm_proto.Topology := {
   default := rm_proto.Topology.Insts.CoreDefaultDefault.default
 }
+
+/-- [rupti_core::rm_proto::credit_share]:
+    Source: 'core/src/rm_proto.rs', lines 304:0-314:1
+    Visibility: public -/
+def rm_proto.credit_share
+  (total : Std.U32) (members : Std.U32) : RustM Std.U32 := do
+  if members = 0#u32
+  then ok 0#u32
+  else
+    let share ← total / members
+    if share > 40#u32
+    then ok 40#u32
+    else ok share
 
 /-- [rupti_core::timeline::N]
     Source: 'core/src/timeline.rs', lines 4:0-4:27
