@@ -76,6 +76,7 @@ static _Atomic(void *) markers_ptr;
 static _Atomic(void *) marker_text_ptr;
 static _Atomic(void *) nvtx_starts_ptr;
 static atomic_uint nvtx_intern_gen = 1;
+static atomic_uint nvtx_marker_epoch = 1;
 static atomic_size_t marker_used;
 
 static void *nvtx_ensure_mmap(_Atomic(void *) *slot, size_t bytes) {
@@ -105,11 +106,16 @@ static NvtxStartSlot *nvtx_starts_table(void) {
                                              NVTX_START_CAP * sizeof(NvtxStartSlot));
 }
 
-static void reset_markers(void) {
+static void nvtx_advance_phase(void) {
     uint32_t next = atomic_fetch_add_explicit(&nvtx_intern_gen, 1, memory_order_acq_rel) + 1;
     if ((next & 0x3fffffffu) == 0) {
         atomic_store_explicit(&nvtx_intern_gen, 1, memory_order_release);
     }
+    atomic_fetch_add_explicit(&nvtx_marker_epoch, 1, memory_order_acq_rel);
+}
+
+static void reset_markers(void) {
+    nvtx_advance_phase();
     atomic_store_explicit(&marker_used, 0, memory_order_release);
     atomic_store_explicit(&marker_id, 0, memory_order_release);
 }
@@ -249,8 +255,9 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
     const void *info[] = {name, id == 7 ? (const void *)&range : id == 11 ? NULL : &text, result};
     report_callback(5, id, info);
     if (current_mask() & ACTIVITY_BIT(12)) {
-        if (range_generation != LOAD(generation)) {
-            range_generation = LOAD(generation);
+        uint32_t marker_epoch = LOAD(nvtx_marker_epoch);
+        if (range_generation != marker_epoch) {
+            range_generation = marker_epoch;
             depth = 0;
         }
         uint32_t key = (uint32_t)range;
@@ -294,9 +301,7 @@ static void marker_in_domain(uint32_t id, const char *name, void *domain, const 
         }
         if (key) {
             Work work = {.kind = 12,
-                         .detail = id == 1 ? 1u
-                                   : text  ? 2u
-                                           : 4u,
+                         .detail = id == 1 ? 1u : (id == 4 || id == 8) ? 2u : 4u,
                          .id = key,
                          .dynamic = LOAD(owner),
                          .stream = gettid(),
