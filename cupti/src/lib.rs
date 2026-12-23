@@ -33,7 +33,7 @@ const _: () = assert!(core::mem::size_of::<Stack>() == 600 && core::mem::size_of
 extern "C" {
     fn graph_cluster(w: &mut Work);
     fn kernel_resources(w: &Work, out: &mut activity::KernelResources);
-    fn append_record(data: *const u64, n: usize, count: usize);
+    fn append_record(data: *const u64, n: usize, count: usize, ordered: bool);
 }
 #[no_mangle]
 extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
@@ -57,7 +57,14 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
         w
     };
     let words = activity::encode(w, start, end, result);
-    unsafe { append_record(words.as_ptr(), activity::size(w.kind, PROFILE), 1) }
+    unsafe {
+        append_record(
+            words.as_ptr(),
+            activity::size(w.kind, PROFILE),
+            1,
+            activity::buffer_is_ordered_kind(w.kind),
+        )
+    }
 }
 #[no_mangle]
 unsafe extern "C" fn callback_open(u: u32, e: u32) -> bool {
@@ -214,6 +221,37 @@ extern "C" fn etbl_stream_arg_slot(domain: u32, id: u32) -> i32 {
     activity::etbl_stream_arg_slot(domain, id)
 }
 #[no_mangle]
+extern "C" fn buffer_probe_count(pool: usize, ordered: bool, reserve_ordered: bool) -> usize {
+    activity::buffer_probe_count(pool, ordered, reserve_ordered)
+}
+#[no_mangle]
+extern "C" fn buffer_probe_slot(
+    pool: usize,
+    step: usize,
+    tid: usize,
+    per_thread: bool,
+    ordered: bool,
+    reserve_ordered: bool,
+) -> usize {
+    activity::buffer_probe_slot(pool, step, tid, per_thread, ordered, reserve_ordered)
+}
+#[no_mangle]
+extern "C" fn sync_mem_op_kind(domain: u32, id: u32) -> u32 {
+    activity::sync_mem_op_kind(domain, id)
+}
+#[no_mangle]
+extern "C" fn alloc_extent_bytes(row: u64, h: u64, d: u64, elem: u64) -> u64 {
+    activity::alloc_extent_bytes(row, h, d, elem)
+}
+#[no_mangle]
+extern "C" fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
+    activity::channel_elem_bytes(x, y, z, w)
+}
+#[no_mangle]
+extern "C" fn hw_retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
+    rupti_core::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
+}
+#[no_mangle]
 extern "C" fn marker_detail(id: u32) -> u32 {
     activity::nvtx_marker_detail(id)
 }
@@ -233,7 +271,7 @@ extern "C" fn hw_qmd_disarm_can_clear(
 #[no_mangle]
 unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
     let Some(s) = stack else {
-        unsafe { append_record(api.as_ptr(), 40, 1) };
+        unsafe { append_record(api.as_ptr(), 40, 1, false) };
         return;
     };
     let mut buf = [0u64; 20];
@@ -254,7 +292,7 @@ unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
             *d = val;
         }
     }
-    unsafe { append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1) };
+    unsafe { append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1, false) };
 }
 
 #[no_mangle]
