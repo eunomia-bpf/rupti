@@ -593,3 +593,17 @@ extern "C" fn hw_qmd_extract_dims(
     *out_grid = [x, y, z];
     *out_block = [a, b, c];
 }
+
+#[no_mangle]
+pub extern "C" fn hw_qmd_can_patch_rel0(
+    ver: u16,
+    ring_base: u64,
+    ring_bytes: u64,
+    orig_lo: u32,
+    orig_hi: u32,
+    orig_ctrl: u32,
+) -> bool {
+    rupti_core::hw_stamp::qmd_can_patch_rel0(
+        ver, ring_base, ring_bytes, orig_lo, orig_hi, orig_ctrl,
+    )
+}

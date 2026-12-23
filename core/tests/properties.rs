@@ -282,3 +282,31 @@ fn sync_actions_by_domain() {
         assert_eq!(sync_action(3, id), 0);
     }
 }
+
+#[test]
+fn qmd_rel0_external_guard() {
+    use rupti_core::hw_stamp;
+    let ring_base = 0x10_0000_0000u64;
+    let ring_bytes = (hw_stamp::HW_RING_CAP as u64) * hw_stamp::HW_SLOT_BYTES;
+    for ver in [2u16, 0x0202, 0x0302, 3, 4, 0x0104, 5] {
+        // Unarmed Release-0 is always patchable.
+        assert!(hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, 0, 0, 0
+        ));
+        // Externally armed Release-0 (target outside our ring) must NEVER be overwritten.
+        let ext_va = 0x20_0000_0100u64;
+        let (rlo, rhi, rctrl) = hw_stamp::qmd_patch_rel(ver, ext_va, 0, 0).unwrap();
+        assert!(!hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, rlo, rhi, rctrl
+        ));
+        // Previously patched Release-0 (target inside our ring) remains re-patchable.
+        let own_va = ring_base + 16;
+        let (olo, ohi, octrl) = hw_stamp::qmd_patch_rel(ver, own_va, 0, 0).unwrap();
+        assert!(hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, olo, ohi, octrl
+        ));
+    }
+    assert!(!hw_stamp::qmd_can_patch_rel0(
+        0x9999, ring_base, ring_bytes, 0, 0, 0
+    ));
+}

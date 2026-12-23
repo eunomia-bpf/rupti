@@ -4109,6 +4109,137 @@ def hw_stamp.qmd_extract_dims
   let i7 ← hw_stamp.qmd_dim bz
   ok (i, i2, i4, i5, i6, i7)
 
+/-- [rupti_core::hw_stamp::qmd_decode_rel_va]:
+    Source: 'core/src/hw_stamp.rs', lines 423:0-431:1
+    Visibility: public -/
+def hw_stamp.qmd_decode_rel_va
+  (qmd_ver : Std.U16) (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
+  if qmd_ver = 5#u16
+  then
+    let i ← lift (hi &&& 33554431#u32)
+    let i1 ← lift (UScalar.cast .U64 i)
+    let i2 ← i1 <<< 32#i32
+    let i3 ← lift (UScalar.cast .U64 lo)
+    ok (i2 ||| i3)
+  else
+    if qmd_ver = 260#u16
+    then
+      let i ← lift (hi &&& 33554431#u32)
+      let i1 ← lift (UScalar.cast .U64 i)
+      let i2 ← i1 <<< 32#i32
+      let i3 ← lift (UScalar.cast .U64 lo)
+      ok (i2 ||| i3)
+    else
+      if qmd_ver = 4#u16
+      then
+        let i ← lift (hi &&& 33554431#u32)
+        let i1 ← lift (UScalar.cast .U64 i)
+        let i2 ← i1 <<< 32#i32
+        let i3 ← lift (UScalar.cast .U64 lo)
+        ok (i2 ||| i3)
+      else
+        if qmd_ver = 3#u16
+        then
+          let i ← lift (hi &&& 255#u32)
+          let i1 ← lift (UScalar.cast .U64 i)
+          let i2 ← i1 <<< 32#i32
+          let i3 ← lift (UScalar.cast .U64 lo)
+          ok (i2 ||| i3)
+        else
+          if qmd_ver = 2#u16
+          then
+            let i ← lift (hi &&& 255#u32)
+            let i1 ← lift (UScalar.cast .U64 i)
+            let i2 ← i1 <<< 32#i32
+            let i3 ← lift (UScalar.cast .U64 lo)
+            ok (i2 ||| i3)
+          else
+            if qmd_ver = 514#u16
+            then
+              let i ← lift (hi &&& 255#u32)
+              let i1 ← lift (UScalar.cast .U64 i)
+              let i2 ← i1 <<< 32#i32
+              let i3 ← lift (UScalar.cast .U64 lo)
+              ok (i2 ||| i3)
+            else
+              if qmd_ver = 770#u16
+              then
+                let i ← lift (hi &&& 255#u32)
+                let i1 ← lift (UScalar.cast .U64 i)
+                let i2 ← i1 <<< 32#i32
+                let i3 ← lift (UScalar.cast .U64 lo)
+                ok (i2 ||| i3)
+              else ok 0#u64
+
+/-- [rupti_core::hw_stamp::qmd_rel0_armed]:
+    Source: 'core/src/hw_stamp.rs', lines 434:0-444:1
+    Visibility: public -/
+def hw_stamp.qmd_rel0_armed
+  (qmd_ver : Std.U16) (orig_hi : Std.U32) (orig_ctrl : Std.U32) :
+  RustM Bool
+  := do
+  if qmd_ver = 5#u16
+  then let i ← lift (orig_ctrl &&& 65536#u32)
+       ok (i != 0#u32)
+  else
+    if qmd_ver = 260#u16
+    then let i ← lift (orig_ctrl &&& 65536#u32)
+         ok (i != 0#u32)
+    else
+      if qmd_ver = 4#u16
+      then let i ← lift (orig_ctrl &&& 65536#u32)
+           ok (i != 0#u32)
+      else
+        if qmd_ver = 3#u16
+        then let i ← lift (orig_hi &&& 8388608#u32)
+             ok (i != 0#u32)
+        else
+          if qmd_ver = 2#u16
+          then let i ← lift (orig_ctrl &&& 2048#u32)
+               ok (i != 0#u32)
+          else
+            if qmd_ver = 514#u16
+            then let i ← lift (orig_ctrl &&& 2048#u32)
+                 ok (i != 0#u32)
+            else
+              if qmd_ver = 770#u16
+              then let i ← lift (orig_ctrl &&& 2048#u32)
+                   ok (i != 0#u32)
+              else ok true
+
+/-- [rupti_core::hw_stamp::qmd_va_in_ring]:
+    Source: 'core/src/hw_stamp.rs', lines 447:0-449:1
+    Visibility: public -/
+def hw_stamp.qmd_va_in_ring
+  (va : Std.U64) (ring_base : Std.U64) (ring_bytes : Std.U64) :
+  RustM Bool
+  := do
+  if ring_base != 0#u64
+  then
+    if ring_bytes != 0#u64
+    then
+      if va >= ring_base
+      then let i ← va - ring_base
+           ok (i < ring_bytes)
+      else ok false
+    else ok false
+  else ok false
+
+/-- [rupti_core::hw_stamp::qmd_can_patch_rel0]:
+    Source: 'core/src/hw_stamp.rs', lines 453:0-466:1
+    Visibility: public -/
+def hw_stamp.qmd_can_patch_rel0
+  (qmd_ver : Std.U16) (ring_base : Std.U64) (ring_bytes : Std.U64)
+  (orig_lo : Std.U32) (orig_hi : Std.U32) (orig_ctrl : Std.U32) :
+  RustM Bool
+  := do
+  let b ← hw_stamp.qmd_rel0_armed qmd_ver orig_hi orig_ctrl
+  if b
+  then
+    let i ← hw_stamp.qmd_decode_rel_va qmd_ver orig_lo orig_hi
+    hw_stamp.qmd_va_in_ring i ring_base ring_bytes
+  else ok true
+
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14
     Visibility: public -/

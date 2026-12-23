@@ -73,8 +73,18 @@ extern bool hw_emit_pair(size_t, uint32_t, uint64_t, uint32_t, uint64_t, const W
 extern bool hw_emit_qmd_pair(size_t, uint64_t, uint64_t, const Work *);
 extern size_t hw_scan_limit(uint64_t, uint64_t, bool);
 
+enum { QMD_ORIG_CAP = 4096 };
+typedef struct {
+    const uint8_t *qmd_cpu;
+    uint64_t qmd_va;
+    uint32_t orig_plo, orig_phi, orig_rlo, orig_rhi, orig_ctrl;
+    uint16_t prog_off, rel_off, ctrl_off;
+    bool active;
+} QmdOrig;
+
 typedef struct {
     atomic_uintptr_t ctx;
+    atomic_uint active;
     int dev;
     uint32_t ctx_uid;
     HwStampSlot *host;
@@ -90,7 +100,13 @@ typedef struct {
     uint64_t tramp_va;
     void *tramp_mod;
     bool tramp_tried;
+    QmdOrig *qmd_orig;
+    atomic_bool qmd_lock;
+    atomic_uint qmd_live;
 } HwCtxRing;
+
+static atomic_uint qmd_patched_live;
+static atomic_uint_fast64_t qmd_cache_gen;
 
 static HwCtxRing hw_rings[HW_MAX_CTXS];
 
@@ -211,8 +227,14 @@ typedef struct {
     uint64_t ms_bytes;
     uint32_t ms_val;
     int k_ring, mc_ring, ms_ring;
+    bool k_ring_held, mc_ring_held, ms_ring_held;
     uint32_t k_slot, mc_slot, ms_slot;
     bool in_alloc;
+    bool in_sync;
+    void *api_stream_handle;
+    bool api_stream_known;
+    bool api_capturing;
+    bool api_capturing_known;
     bool in_graph_replay;
     bool capture_driver;
     bool outer_reported;
@@ -296,6 +318,10 @@ static bool etbl_calibrate_ring(size_t idx, int dev) {
     return true;
 }
 
+static bool etbl_in_internal_cb(void) {
+    return etbl_tls.in_alloc;
+}
+
 static int etbl_find_ring(void *ctx) {
     if (!ctx) {
         return -1;
@@ -318,9 +344,97 @@ static int etbl_find_ring(void *ctx) {
     return -1;
 }
 
+enum { CAP_STREAM_SLOTS = 64 };
+static atomic_uintptr_t cap_streams[CAP_STREAM_SLOTS];
+
+static void etbl_cap_stream_add(void *stream) {
+    uintptr_t v = (uintptr_t)stream;
+    if (!v) {
+        v = 1;
+    }
+    for (size_t i = 0; i < CAP_STREAM_SLOTS; ++i) {
+        uintptr_t cur = atomic_load_explicit(&cap_streams[i], memory_order_acquire);
+        if (cur == v) {
+            return;
+        }
+        if (cur == 0 &&
+            atomic_compare_exchange_strong_explicit(&cap_streams[i], &cur, v, memory_order_acq_rel,
+                                                    memory_order_relaxed)) {
+            return;
+        }
+    }
+}
+
+static void etbl_cap_stream_del(void *stream) {
+    uintptr_t v = (uintptr_t)stream;
+    if (!v) {
+        v = 1;
+    }
+    for (size_t i = 0; i < CAP_STREAM_SLOTS; ++i) {
+        uintptr_t cur = atomic_load_explicit(&cap_streams[i], memory_order_acquire);
+        if (cur == v) {
+            atomic_compare_exchange_strong_explicit(&cap_streams[i], &cur, 0, memory_order_release,
+                                                    memory_order_relaxed);
+            return;
+        }
+    }
+}
+
+static void etbl_cap_stream_clear(void) {
+    for (size_t i = 0; i < CAP_STREAM_SLOTS; ++i) {
+        atomic_store_explicit(&cap_streams[i], 0, memory_order_release);
+    }
+}
+
+static bool etbl_cap_stream_has(void *stream) {
+    uintptr_t v = (uintptr_t)stream;
+    if (!v) {
+        v = 1;
+    }
+    for (size_t i = 0; i < CAP_STREAM_SLOTS; ++i) {
+        if (atomic_load_explicit(&cap_streams[i], memory_order_acquire) == v) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static inline bool etbl_stream_capturing(void *stream) {
+    if (!LOAD(capture_depth)) {
+        return false;
+    }
+    if (etbl_tls.api_capturing_known) {
+        return etbl_tls.api_capturing;
+    }
+    return etbl_cap_stream_has(stream);
+}
+
+static int etbl_acquire_ring(void *ctx) {
+    int idx = etbl_find_ring(ctx);
+    if (idx < 0) {
+        return -1;
+    }
+    atomic_fetch_add_explicit(&hw_rings[idx].active, 1, memory_order_acq_rel);
+    if (atomic_load_explicit(&hw_rings[idx].ctx, memory_order_acquire) != (uintptr_t)ctx) {
+        atomic_fetch_sub_explicit(&hw_rings[idx].active, 1, memory_order_release);
+        if (etbl_tls.last_ring == idx) {
+            etbl_tls.last_ctx = NULL;
+            etbl_tls.last_ring = -1;
+        }
+        return -1;
+    }
+    return idx;
+}
+
+static inline void etbl_release_ring(int idx) {
+    if (idx >= 0 && idx < HW_MAX_CTXS) {
+        atomic_fetch_sub_explicit(&hw_rings[idx].active, 1, memory_order_release);
+    }
+}
+
 static void qmd_init_ring(HwCtxRing *r, void *ctx);
 
-static int etbl_ensure_ring(void *ctx) {
+static int etbl_ensure_ring_stream(void *ctx, void *strm) {
     int idx = etbl_find_ring(ctx);
     if (idx >= 0) {
         if (LOAD(hw_rings[idx].cal_clock) != LOAD(clock_fn) && !etbl_tls.in_alloc) {
@@ -331,7 +445,7 @@ static int etbl_ensure_ring(void *ctx) {
         return idx;
     }
     if (!ctx || etbl_tls.in_alloc || in_fork_child() || (LOAD(users) & EXITING) ||
-        capturing(NULL)) {
+        etbl_stream_capturing(strm)) {
         return -1;
     }
     etbl_tls.in_alloc = true;
@@ -376,6 +490,7 @@ static int etbl_ensure_ring(void *ctx) {
     if (get_dev) {
         get_dev(&dev_ord);
     }
+    refresh_ctx_cache_cfg();
     if (alloc_host(&hp, HW_RING_CAP * sizeof(HwStampSlot), 2) != 0 ||
         get_devptr(&dp, hp, 0) != 0) {
         if (hp && free_h) {
@@ -415,6 +530,10 @@ static int etbl_ensure_ring(void *ctx) {
     hw_rings[claimed].tramp_va = 0;
     hw_rings[claimed].tramp_mod = NULL;
     hw_rings[claimed].tramp_tried = false;
+    hw_rings[claimed].qmd_orig = NULL;
+    atomic_store_explicit(&hw_rings[claimed].qmd_lock, false, memory_order_relaxed);
+    atomic_store_explicit(&hw_rings[claimed].qmd_live, 0, memory_order_relaxed);
+    atomic_store_explicit(&hw_rings[claimed].active, 0, memory_order_relaxed);
     qmd_init_ring(&hw_rings[claimed], ctx);
     atomic_store_explicit(&hw_rings[claimed].head, 0, memory_order_relaxed);
     atomic_store_explicit(&hw_rings[claimed].cached_head, 0, memory_order_relaxed);
@@ -427,13 +546,26 @@ static int etbl_ensure_ring(void *ctx) {
     return claimed;
 }
 
-static void etbl_drain_ring(size_t idx, bool flush) {
+static int etbl_ensure_ring(void *ctx) {
+    return etbl_ensure_ring_stream(ctx, NULL);
+}
+
+static void etbl_drain_ring_inner(size_t idx, bool flush, bool retiring) {
     HwCtxRing *r = &hw_rings[idx];
-    if (atomic_load_explicit(&r->ctx, memory_order_acquire) <= 1) {
+    if (!retiring && atomic_load_explicit(&r->ctx, memory_order_acquire) <= 1) {
         return;
     }
-    if (atomic_exchange_explicit(&r->drain_busy, true, memory_order_acquire)) {
+    if (!r->host || !r->meta || !r->state) {
         return;
+    }
+    if (!retiring) {
+        if (atomic_exchange_explicit(&r->drain_busy, true, memory_order_acquire)) {
+            return;
+        }
+    } else {
+        while (atomic_exchange_explicit(&r->drain_busy, true, memory_order_acquire)) {
+            sched_yield();
+        }
     }
     uint64_t head = atomic_load_explicit(&r->head, memory_order_relaxed);
     uint64_t tail = atomic_load_explicit(&r->tail, memory_order_acquire);
@@ -526,11 +658,20 @@ static void etbl_drain_ring(size_t idx, bool flush) {
     if (new_head != head) {
         atomic_store_explicit(&r->head, new_head, memory_order_release);
     }
-    if (flush && new_head == tail &&
+    if (!retiring && flush && new_head == tail &&
         clock_ns(CLOCK_MONOTONIC_RAW) - r->last_cal_ns >= 2000000000ULL) {
         etbl_calibrate_ring(idx, r->dev);
     }
     atomic_store_explicit(&r->drain_busy, false, memory_order_release);
+}
+
+static void etbl_drain_ring(size_t idx, bool flush) {
+    HwCtxRing *r = &hw_rings[idx];
+    atomic_fetch_add_explicit(&r->active, 1, memory_order_acq_rel);
+    if (atomic_load_explicit(&r->ctx, memory_order_acquire) > 1) {
+        etbl_drain_ring_inner(idx, flush, false);
+    }
+    atomic_fetch_sub_explicit(&r->active, 1, memory_order_release);
 }
 
 static void etbl_drain(bool flush) {
@@ -561,21 +702,69 @@ static void etbl_retire_ctx(void *ctx, int dev_ord) {
     if (!etbl_active() || in_fork_child()) {
         return;
     }
+    static _Atomic(void *) fn_free_host, fn_mod_unload;
+    int (*free_h)(void *) = load_symbol(&fn_free_host, "cuMemFreeHost", DRIVER);
+    int (*unload_mod)(void *) = load_symbol(&fn_mod_unload, "cuModuleUnload", DRIVER);
     for (size_t i = 0; i < HW_MAX_CTXS; ++i) {
-        uintptr_t c = atomic_load_explicit(&hw_rings[i].ctx, memory_order_acquire);
+        HwCtxRing *r = &hw_rings[i];
+        uintptr_t c = atomic_load_explicit(&r->ctx, memory_order_acquire);
         if (c <= 1) {
             continue;
         }
-        if ((ctx && c == (uintptr_t)ctx) || (!ctx && dev_ord >= 0 && hw_rings[i].dev == dev_ord)) {
-            etbl_drain_ring(i, true);
-            hw_rings[i].tramp_va = 0;
-            hw_rings[i].tramp_mod = NULL;
-            hw_rings[i].tramp_tried = false;
-            atomic_store_explicit(&hw_rings[i].ctx, 0, memory_order_release);
-            if (etbl_tls.last_ring == (int)i) {
-                etbl_tls.last_ctx = NULL;
-                etbl_tls.last_ring = -1;
-            }
+        if (!((ctx && c == (uintptr_t)ctx) || (!ctx && dev_ord >= 0 && r->dev == dev_ord))) {
+            continue;
+        }
+        if (!atomic_compare_exchange_strong_explicit(&r->ctx, &c, 1, memory_order_acq_rel,
+                                                     memory_order_acquire)) {
+            continue;
+        }
+        while (atomic_load_explicit(&r->active, memory_order_acquire) != 0) {
+            sched_yield();
+        }
+        etbl_drain_ring_inner(i, true, true);
+        uint32_t live = atomic_exchange_explicit(&r->qmd_live, 0, memory_order_acq_rel);
+        if (live) {
+            atomic_fetch_sub_explicit(&qmd_patched_live, live, memory_order_release);
+        }
+        atomic_fetch_add_explicit(&qmd_cache_gen, 1, memory_order_release);
+        HwStampSlot *hp = r->host;
+        Work *meta = r->meta;
+        _Atomic uint8_t *st = r->state;
+        QmdOrig *qo = r->qmd_orig;
+        void *tmod = r->tramp_mod;
+        r->host = NULL;
+        r->meta = NULL;
+        r->state = NULL;
+        r->qmd_orig = NULL;
+        r->gpu_va = 0;
+        r->tramp_va = 0;
+        r->tramp_mod = NULL;
+        r->tramp_tried = false;
+        atomic_store_explicit(&r->head, 0, memory_order_relaxed);
+        atomic_store_explicit(&r->cached_head, 0, memory_order_relaxed);
+        atomic_store_explicit(&r->tail, 0, memory_order_relaxed);
+        bool prev_alloc = etbl_tls.in_alloc;
+        etbl_tls.in_alloc = true;
+        if (tmod && unload_mod && current_context() == (void *)c) {
+            unload_mod(tmod);
+        }
+        if (hp && free_h) {
+            free_h(hp);
+        }
+        if (meta) {
+            munmap(meta, HW_RING_CAP * sizeof(Work));
+        }
+        if (st) {
+            munmap((void *)st, HW_RING_CAP);
+        }
+        if (qo) {
+            munmap(qo, QMD_ORIG_CAP * sizeof(QmdOrig));
+        }
+        etbl_tls.in_alloc = prev_alloc;
+        atomic_store_explicit(&r->ctx, 0, memory_order_release);
+        if (etbl_tls.last_ring == (int)i) {
+            etbl_tls.last_ctx = NULL;
+            etbl_tls.last_ring = -1;
         }
     }
 }
@@ -1018,23 +1207,35 @@ static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tl
     tls->in_alloc = false;
 }
 
-static void etbl_capture_leaf(uint32_t id, const void *params) {
-    if (!params || !LOAD(capture_depth))
-        return;
+static bool etbl_api_stream(uint32_t domain, uint32_t id, const void *params, void **out) {
+    if (!params) return false;
     void *const *args = params;
-    void *stream;
+    if (domain == 7) {
+        switch (id) {
+        case 211: case 214: *out = args[6]; return true;
+        case 505: case 506: *out = args[4]; return true;
+        default: return false;
+        }
+    }
     switch (id) {
-    case 211: case 214: stream = args[6]; break;
-    case 307: case 442: case 477: case 478: stream = args[5]; break;
+    case 307: case 442: case 477: case 478: *out = args[5]; return true;
     case 652: case 653:
-        if (!args[0]) return;
-        stream = ((const DriverLaunchConfig *)args[0])->stream;
-        break;
+        if (!args[0]) return false;
+        *out = ((const DriverLaunchConfig *)args[0])->stream;
+        return true;
     case 216: case 218: case 220: case 277: case 279: case 281: case 306:
     case 418: case 421: case 422: case 423: case 428: case 429: case 430:
-        stream = args[3]; break;
-    default: return;
+        *out = args[3]; return true;
+    default: return false;
     }
+}
+
+static void etbl_capture_leaf(uint32_t domain, uint32_t id, const void *params) {
+    if (!params || !LOAD(capture_depth))
+        return;
+    void *stream = NULL;
+    if (!etbl_api_stream(domain, id, params, &stream))
+        return;
     static _Atomic(void *) key;
     int (*info)(void *, int *, uint64_t *, void **, const uint64_t **, size_t *) =
         load_symbol(&key, "cuStreamGetCaptureInfo_v2", DRIVER);
@@ -1071,8 +1272,8 @@ static void etbl_driver_enter_hooks(uint32_t cbid, const EtblApiCbData *cb, Etbl
 }
 
 static void etbl_driver_exit_hooks(uint32_t cbid, int rc, const void *params) {
-    if (!rc && cbid != 211 && cbid != 214 && LOAD(capture_depth))
-        etbl_capture_leaf(cbid, params);
+    if (!rc && LOAD(capture_depth))
+        etbl_capture_leaf(6, cbid, params);
     if (etbl_is_graph_inst(cbid)) {
         etbl_graph_end_inst(rc);
     } else if (cbid == 514 || cbid == 515) {
@@ -1087,11 +1288,20 @@ static void etbl_driver_exit_hooks(uint32_t cbid, int rc, const void *params) {
     } else if (cbid == 495 || cbid == 496 || cbid == 539 || cbid == 540 || cbid == 720 ||
                cbid == 721) {
         etbl_tls.capture_driver = true;
+        if (!rc && params) {
+            etbl_cap_stream_add(*(void *const *)params);
+        }
         capture_change(rc, true);
         etbl_sync_domains();
     } else if (cbid == 497 || cbid == 498) {
         etbl_tls.capture_driver = true;
+        if (params) {
+            etbl_cap_stream_del(*(void *const *)params);
+        }
         capture_change(rc, false);
+        if (!LOAD(capture_depth)) {
+            etbl_cap_stream_clear();
+        }
         etbl_sync_domains();
     }
 }
@@ -1204,6 +1414,24 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
             tls->capture_driver = false;
             tls->outer_reported = (domain == 7) && (cb_on || api_on);
             tls->in_memcpy = false;
+            tls->api_stream_handle = NULL;
+            tls->api_stream_known = false;
+            tls->api_capturing = false;
+            tls->api_capturing_known = false;
+            {
+                void *api_s = NULL;
+                if (etbl_api_stream(domain, norm_cbid, cb->functionParams, &api_s)) {
+                    tls->api_stream_handle = api_s;
+                    tls->api_stream_known = true;
+                    if (LOAD(capture_depth)) {
+                        bool prev = tls->in_alloc;
+                        tls->in_alloc = true;
+                        tls->api_capturing = capturing(api_s);
+                        tls->in_alloc = prev;
+                        tls->api_capturing_known = true;
+                    }
+                }
+            }
             if (domain == 7 && etbl_is_runtime_memcpy(norm_cbid) && cb->functionParams) {
                 const uintptr_t *p = (const uintptr_t *)cb->functionParams;
                 tls->in_memcpy = true;
@@ -1251,17 +1479,32 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
     if (domain == 7 && tls->depth == 1 && !rc) {
         bool begin = cbid == 315 || cbid == 316 || cbid == 452 || cbid == 453;
         if (!tls->capture_driver && (begin || cbid == 319 || cbid == 320)) {
+            if (cb->functionParams) {
+                void *s = *(void *const *)cb->functionParams;
+                if (begin) {
+                    etbl_cap_stream_add(s);
+                } else {
+                    etbl_cap_stream_del(s);
+                }
+            }
             capture_change(0, begin);
+            if (!LOAD(capture_depth)) {
+                etbl_cap_stream_clear();
+            }
             etbl_sync_domains();
         }
         if (norm_cbid == 211 || norm_cbid == 214)
-            etbl_capture_leaf(norm_cbid, cb->functionParams);
+            etbl_capture_leaf(7, norm_cbid, cb->functionParams);
     }
     uint32_t d = tls->depth ? tls->depth - 1 : 0;
     tls->depth = d;
     if (d == 0) {
         tls->outer_reported = false;
         tls->in_memcpy = false;
+        tls->api_stream_handle = NULL;
+        tls->api_stream_known = false;
+        tls->api_capturing = false;
+        tls->api_capturing_known = false;
     }
     uint8_t flags = d < 4 ? tls->api_flags[d] : 0;
     bool api_on = (d < 4) ? ((flags & 1u) != 0) : etbl_api_enabled(pub_dom, norm_cbid, mask);
@@ -1298,22 +1541,29 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
     }
 }
 
+static uint32_t dispatch_shared_bytes(void);
+
 static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
                            EtblPbRelTsFn fn_rel, EtblTls *tls) {
     if (tls->in_graph_qmd) {
         return;
     }
     if (cbid == 1) {
-        tls->k_stream = (void *)w[3] ? (void *)w[3] : (void *)w[2];
+        tls->k_stream = (void *)w[2];
         tls->k_func = (void *)w[4];
-        tls->k_grid = (Dimensions){(uint32_t)w[5], (uint32_t)(w[5] >> 32), (uint32_t)w[6]};
-        tls->k_block = (Dimensions){(uint32_t)(w[6] >> 32), (uint32_t)w[7], (uint32_t)(w[7] >> 32)};
-        tls->k_smem = (uint32_t)w[8];
+        tls->k_grid = (Dimensions){(uint32_t)w[5], (uint32_t)(w[5] >> 32), (uint32_t)(w[7] >> 32)};
+        tls->k_block = (Dimensions){(uint32_t)w[6], (uint32_t)(w[6] >> 32), (uint32_t)w[7]};
+        tls->k_smem = tls->depth ? dispatch_shared_bytes() : 0;
         return;
     }
     if (cbid == 4) {
-        tls->k_ring = -1;
-        if (tls->in_graph_replay || tls->in_graph_qmd || LOAD(capture_depth)) {
+        if (tls->k_ring_held) {
+            etbl_release_ring(tls->k_ring);
+            tls->k_ring_held = false;
+            tls->k_ring = -1;
+        }
+        void *strm = tls->api_stream_known ? tls->api_stream_handle : ((void *)w[2] ? (void *)w[2] : tls->k_stream);
+        if (tls->in_graph_replay || tls->in_graph_qmd || etbl_stream_capturing(strm)) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1325,19 +1575,19 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
         if (!(mask & want) || !ctx || !etbl_valid_pb(pb)) {
             return;
         }
-        int ridx = etbl_find_ring(ctx);
+        int ridx = etbl_acquire_ring(ctx);
         if (ridx < 0) {
             return;
         }
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = 0;
         if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
+            etbl_release_ring(ridx);
             return;
         }
         uint32_t cid = tls->depth
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
-        void *strm = (void *)w[3] ? (void *)w[3] : (tls->k_stream ? tls->k_stream : (void *)w[2]);
         if (as_memcpy) {
             r->meta[slot] = (Work){
                 .kind = 1,
@@ -1369,18 +1619,21 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_wfi(pb, ctx) == 0 && fn_rel(ctx, hw_pushbuf_engine(10, 0), pb, va) == 0) {
             tls->k_ring = ridx;
+            tls->k_ring_held = true;
             tls->k_slot = slot;
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+            etbl_release_ring(ridx);
         }
         return;
     }
     if (cbid == 5) {
-        int ridx = tls->k_ring;
-        tls->k_ring = -1;
-        if (ridx < 0) {
+        if (!tls->k_ring_held) {
             return;
         }
+        int ridx = tls->k_ring;
+        tls->k_ring_held = false;
+        tls->k_ring = -1;
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = tls->k_slot;
         void *ctx = (void *)w[1];
@@ -1392,6 +1645,7 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         }
+        etbl_release_ring(ridx);
     }
 }
 
@@ -1404,8 +1658,13 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         return;
     }
     if (cbid == 2) {
-        tls->mc_ring = -1;
-        if (tls->in_graph_replay || (!tls->in_graph_qmd && LOAD(capture_depth))) {
+        if (tls->mc_ring_held) {
+            etbl_release_ring(tls->mc_ring);
+            tls->mc_ring_held = false;
+            tls->mc_ring = -1;
+        }
+        void *strm = (void *)w[2] ? (void *)w[2] : tls->mc_stream;
+        if (tls->in_graph_replay || (!tls->in_graph_qmd && etbl_stream_capturing(strm))) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1414,19 +1673,19 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         if (!(mask & (ACTIVITY_BIT(1) | ACTIVITY_BIT(22))) || !ctx || !etbl_valid_pb(pb)) {
             return;
         }
-        int ridx = etbl_find_ring(ctx);
+        int ridx = etbl_acquire_ring(ctx);
         if (ridx < 0) {
             return;
         }
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = 0;
         if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
+            etbl_release_ring(ridx);
             return;
         }
         uint32_t cid = tls->depth
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
-        void *strm = (void *)w[2] ? (void *)w[2] : tls->mc_stream;
         uint64_t bytes = w[3] ? w[3] : tls->mc_bytes;
         r->meta[slot] = (Work){
             .kind = 1,
@@ -1446,18 +1705,21 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_rel(ctx, hw_pushbuf_engine(1, 2), pb, va) == 0) {
             tls->mc_ring = ridx;
+            tls->mc_ring_held = true;
             tls->mc_slot = slot;
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+            etbl_release_ring(ridx);
         }
         return;
     }
     if (cbid == 3) {
-        int ridx = tls->mc_ring;
-        tls->mc_ring = -1;
-        if (ridx < 0) {
+        if (!tls->mc_ring_held) {
             return;
         }
+        int ridx = tls->mc_ring;
+        tls->mc_ring_held = false;
+        tls->mc_ring = -1;
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = tls->mc_slot;
         void *ctx = (void *)w[1];
@@ -1468,6 +1730,7 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         }
+        etbl_release_ring(ridx);
     }
 }
 
@@ -1482,8 +1745,13 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         return;
     }
     if (cbid == 1) {
-        tls->ms_ring = -1;
-        if (tls->in_graph_replay || (!tls->in_graph_qmd && LOAD(capture_depth))) {
+        if (tls->ms_ring_held) {
+            etbl_release_ring(tls->ms_ring);
+            tls->ms_ring_held = false;
+            tls->ms_ring = -1;
+        }
+        void *strm = (void *)w[2] ? (void *)w[2] : tls->ms_stream;
+        if (tls->in_graph_replay || (!tls->in_graph_qmd && etbl_stream_capturing(strm))) {
             return;
         }
         void *ctx = (void *)w[1];
@@ -1492,27 +1760,26 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         if (!(mask & ACTIVITY_BIT(2)) || !ctx || !etbl_valid_pb(pb)) {
             return;
         }
-        int ridx = etbl_find_ring(ctx);
+        int ridx = etbl_acquire_ring(ctx);
         if (ridx < 0) {
             return;
         }
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = 0;
         if (etbl_reserve_slot(r, (size_t)ridx, &slot) != 0) {
+            etbl_release_ring(ridx);
             return;
         }
         uint32_t cid = tls->depth
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
-        void *strm = (void *)w[2] ? (void *)w[2] : tls->ms_stream;
         uint64_t ms_bytes = tls->ms_bytes;
         uint32_t ms_val = tls->ms_val;
-        if (tls->in_graph_qmd && !ms_bytes) {
-            uint64_t esz = (uint32_t)(w[5] >> 32);
-            uint64_t cnt = w[6] ? w[6] : 1;
-            uint64_t h = w[7] ? w[7] : 1;
-            ms_bytes = esz * cnt * h;
-            ms_val = (uint32_t)w[5];
+        tls->ms_bytes = 0;
+        tls->ms_val = 0;
+        if (!ms_bytes) {
+            ms_bytes = w[6];
+            ms_val = (uint32_t)w[7];
         }
         r->meta[slot] = (Work){
             .kind = 2,
@@ -1533,18 +1800,21 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         uint64_t va = hw_slot_va(r->gpu_va, slot, false);
         if (fn_rel(ctx, ms_eng, pb, va) == 0) {
             tls->ms_ring = ridx;
+            tls->ms_ring_held = true;
             tls->ms_slot = slot;
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
+            etbl_release_ring(ridx);
         }
         return;
     }
     if (cbid == 2) {
-        int ridx = tls->ms_ring;
-        tls->ms_ring = -1;
-        if (ridx < 0) {
+        if (!tls->ms_ring_held) {
             return;
         }
+        int ridx = tls->ms_ring;
+        tls->ms_ring_held = false;
+        tls->ms_ring = -1;
         HwCtxRing *r = &hw_rings[ridx];
         uint32_t slot = tls->ms_slot;
         void *ctx = (void *)w[1];
@@ -1556,6 +1826,7 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
         } else {
             atomic_store_explicit(&r->state[slot], HW_ST_ABORT, memory_order_release);
         }
+        etbl_release_ring(ridx);
     }
 }
 
@@ -1643,8 +1914,24 @@ static bool etbl_ensure_init(void) {
         atomic_store_explicit(&etbl_state, 0, memory_order_release);
         return false;
     }
+    EtblPtimerFn read_pt = (EtblPtimerFn)((const void **)pt)[6];
+    static _Atomic(void *) fn_probe_dev;
+    int (*probe_dev_fn)(int *) = load_symbol(&fn_probe_dev, "cuCtxGetDevice", DRIVER);
     uint64_t pt_test = 0;
-    if (((EtblPtimerFn)((const void **)pt)[6])(0, &pt_test) != 0) {
+    int probe_dev = -1;
+    bool pt_ok = false;
+    if (probe_dev_fn && probe_dev_fn(&probe_dev) == 0 && probe_dev >= 0 &&
+        read_pt(probe_dev, &pt_test) == 0) {
+        pt_ok = true;
+    } else {
+        for (int d = 0; d < 8; ++d) {
+            if (d != probe_dev && read_pt(d, &pt_test) == 0) {
+                pt_ok = true;
+                break;
+            }
+        }
+    }
+    if (!pt_ok) {
         atomic_store_explicit(&etbl_state, 0, memory_order_release);
         return false;
     }
@@ -1748,115 +2035,140 @@ static void etbl_sync_api_domain(EtblEnableDomFn en_dom, EtblEnableCbFn en_cb, u
     }
 }
 
+static inline void etbl_compute_sigs(uint64_t *out_a, uint64_t *out_b, uint64_t *out_k) {
+    uint64_t k = LOAD(kinds);
+    *out_k = k;
+    *out_a = k | (LOAD(qmd_patched_live) ? ACTIVITY_BIT(61) : 0) |
+             (LOAD(scoped) ? ACTIVITY_BIT(62) : 0) |
+             (LOAD(live_graphs) ? ACTIVITY_BIT(63) : 0);
+    *out_b = (LOAD(capture_depth) ? 16ULL : 0) | (LOAD(etbl_bits_gen) << 8) |
+             (LOAD(subscriber) ? 1ULL : 0) | (LOAD(domains[0]) ? 4ULL : 0) |
+             (LOAD(domains[1]) ? 8ULL : 0);
+}
+
 static void etbl_sync_domains(void) {
-    if (!etbl_active() || in_fork_child() || (LOAD(users) & EXITING)) {
+    if (!etbl_active() || in_fork_child() || (LOAD(users) & EXITING) || etbl_tls.in_sync) {
         return;
     }
-    uint64_t k = LOAD(kinds);
-    uint64_t sig_a = k | (LOAD(scoped) ? ACTIVITY_BIT(62) : 0) |
-                     (LOAD(live_graphs) ? ACTIVITY_BIT(63) : 0);
-    uint64_t sig_b = (LOAD(capture_depth) ? 16ULL : 0) | (LOAD(etbl_bits_gen) << 8) | (LOAD(subscriber) ? 1ULL : 0) |
-                     (LOAD(domains[0]) ? 4ULL : 0) | (LOAD(domains[1]) ? 8ULL : 0);
+    uint64_t k = 0, sig_a = 0, sig_b = 0;
+    etbl_compute_sigs(&sig_a, &sig_b, &k);
     if (sig_a == LOAD(etbl_sig_a) && sig_b == LOAD(etbl_sig_b)) {
         return;
     }
-    if (atomic_exchange_explicit(&etbl_sync_lock, true, memory_order_acquire)) {
-        return;
+    etbl_tls.in_sync = true;
+    while (atomic_exchange_explicit(&etbl_sync_lock, true, memory_order_acquire)) {
+        sched_yield();
     }
     EtblEnableAllFn en_all = (EtblEnableAllFn)etbl_tc[8];
     EtblEnableDomFn en_dom = (EtblEnableDomFn)etbl_tc[7];
     EtblEnableCbFn en_cb = (EtblEnableCbFn)etbl_tc[6];
 
-    en_all(0, etbl_handle);
-    bool need_gpu = (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(2) | ACTIVITY_BIT(3) | ACTIVITY_BIT(10) |
-                          ACTIVITY_BIT(22))) ||
-                    LOAD(scoped);
+    for (;;) {
+        if (!etbl_active() || in_fork_child() || (LOAD(users) & EXITING)) {
+            break;
+        }
+        etbl_compute_sigs(&sig_a, &sig_b, &k);
+        if (sig_a == LOAD(etbl_sig_a) && sig_b == LOAD(etbl_sig_b)) {
+            break;
+        }
+        en_all(0, etbl_handle);
+        bool qmd_disarm = LOAD(qmd_patched_live) != 0;
+        bool need_gpu = (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(2) | ACTIVITY_BIT(3) |
+                              ACTIVITY_BIT(10) | ACTIVITY_BIT(22))) ||
+                        LOAD(scoped);
 
-    if (LOAD(etbl_qmd_ready) && need_gpu) {
-        en_cb(1, etbl_handle, 2, 1);
-        en_cb(1, etbl_handle, 24, 1);
-        en_cb(1, etbl_handle, 24, 8);
-    }
-    if (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)) || LOAD(scoped)) {
-        en_cb(1, etbl_handle, 3, 1);
-        en_cb(1, etbl_handle, 3, 4);
-        en_cb(1, etbl_handle, 3, 5);
-        if (LOAD(etbl_qmd_ready)) {
+        if (LOAD(etbl_qmd_ready) && (need_gpu || qmd_disarm)) {
+            en_cb(1, etbl_handle, 2, 1);
+            en_cb(1, etbl_handle, 24, 1);
+            en_cb(1, etbl_handle, 24, 8);
+        }
+        if (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)) || LOAD(scoped)) {
+            en_cb(1, etbl_handle, 3, 1);
+            en_cb(1, etbl_handle, 3, 4);
+            en_cb(1, etbl_handle, 3, 5);
+        }
+        if (LOAD(etbl_qmd_ready) &&
+            ((k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10))) || LOAD(scoped) || qmd_disarm)) {
             en_cb(1, etbl_handle, 11, 3);
         }
-    }
-    if (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(22)) || LOAD(scoped)) {
-        en_cb(1, etbl_handle, 8, 1);
-        en_cb(1, etbl_handle, 8, 2);
-        en_cb(1, etbl_handle, 8, 3);
-    }
-    if (k & ACTIVITY_BIT(2) || LOAD(scoped)) {
-        en_cb(1, etbl_handle, 9, 1);
-        en_cb(1, etbl_handle, 9, 2);
-        en_cb(1, etbl_handle, 9, 3);
-    }
+        if (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(22)) || LOAD(scoped)) {
+            en_cb(1, etbl_handle, 8, 1);
+            en_cb(1, etbl_handle, 8, 2);
+            en_cb(1, etbl_handle, 8, 3);
+        }
+        if (k & ACTIVITY_BIT(2) || LOAD(scoped)) {
+            en_cb(1, etbl_handle, 9, 1);
+            en_cb(1, etbl_handle, 9, 2);
+            en_cb(1, etbl_handle, 9, 3);
+        }
 
-    etbl_sync_api_domain(en_dom, en_cb, 7, 2, LOAD(scoped));
-    if (need_gpu) {
-        static const uint32_t rt_capture[] = {315,316,319,320,452,453};
-        for (size_t i = 0; i < sizeof rt_capture / sizeof *rt_capture; ++i)
-            en_cb(1, etbl_handle, 7, rt_capture[i]);
-        if (LOAD(capture_depth)) {
-            en_cb(1, etbl_handle, 7, 211);
-            en_cb(1, etbl_handle, 7, 214);
-            en_cb(1, etbl_handle, 7, 505);
-            en_cb(1, etbl_handle, 7, 506);
-        }
-    }
-    if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
-        static const uint32_t rt_sync[] = {126, 131, 135, 137, 147, 165, 239, 242, 247, 370, 371};
-        for (size_t i = 0; i < sizeof(rt_sync) / sizeof(rt_sync[0]); ++i) {
-            en_cb(1, etbl_handle, 7, rt_sync[i]);
-        }
-    }
-
-    etbl_sync_api_domain(en_dom, en_cb, 6, 1, LOAD(scoped));
-    enable_metadata(en_cb, etbl_handle, k);
-    if (need_gpu || LOAD(live_graphs) || (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
-        if (LOAD(capture_depth)) {
-            static const uint32_t capture_ids[] = {216,218,220,277,279,281,306,307,418,
-                421,422,423,428,429,430,442,477,478,652,653,119,441,587,588,295,436};
-            for (size_t j = 0; j < sizeof capture_ids / sizeof *capture_ids; ++j)
-                en_cb(1, etbl_handle, 6, capture_ids[j]);
-        }
-        static const uint32_t drv_min[] = {11,  322, 389, 495, 496, 497, 498, 513, 514, 515,
-                                           516, 517, 538, 539, 540, 545, 561, 562, 563, 578, 586,
-                                           643, 656, 657, 692, 696, 714, 720, 721};
-        for (size_t i = 0; i < sizeof(drv_min) / sizeof(drv_min[0]); ++i) {
-            en_cb(1, etbl_handle, 6, drv_min[i]);
-        }
-        if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
-            static const uint32_t drv_sync[] = {17, 119, 121, 126, 295, 436, 440, 441, 587, 588,
-                                                800};
-            for (size_t i = 0; i < sizeof(drv_sync) / sizeof(drv_sync[0]); ++i) {
-                en_cb(1, etbl_handle, 6, drv_sync[i]);
+        etbl_sync_api_domain(en_dom, en_cb, 7, 2, LOAD(scoped));
+        if (need_gpu) {
+            static const uint32_t rt_capture[] = {315, 316, 319, 320, 452, 453};
+            for (size_t i = 0; i < sizeof rt_capture / sizeof *rt_capture; ++i)
+                en_cb(1, etbl_handle, 7, rt_capture[i]);
+            if (LOAD(capture_depth)) {
+                en_cb(1, etbl_handle, 7, 211);
+                en_cb(1, etbl_handle, 7, 214);
+                en_cb(1, etbl_handle, 7, 505);
+                en_cb(1, etbl_handle, 7, 506);
             }
         }
-    }
-
-    if (LOAD(domains[0])) {
-        en_dom(1, etbl_handle, 2);
-    }
-    if (LOAD(domains[1])) {
-        en_dom(1, etbl_handle, 5);
-    }
-    if (need_gpu) {
-        void *ctx = current_context();
-        if (ctx) {
-            etbl_ensure_ring(ctx);
+        if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
+            static const uint32_t rt_sync[] = {126, 131, 135, 137, 147, 165,
+                                               239, 242, 247, 370, 371};
+            for (size_t i = 0; i < sizeof(rt_sync) / sizeof(rt_sync[0]); ++i) {
+                en_cb(1, etbl_handle, 7, rt_sync[i]);
+            }
         }
+
+        etbl_sync_api_domain(en_dom, en_cb, 6, 1, LOAD(scoped));
+        enable_metadata(en_cb, etbl_handle, k);
+        if (need_gpu || qmd_disarm || LOAD(live_graphs) ||
+            (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
+            if (LOAD(capture_depth)) {
+                static const uint32_t capture_ids[] = {
+                    216, 218, 220, 277, 279, 281, 306, 307, 418, 421, 422, 423, 428,
+                    429, 430, 442, 477, 478, 652, 653, 119, 441, 587, 588, 295, 436};
+                for (size_t j = 0; j < sizeof capture_ids / sizeof *capture_ids; ++j)
+                    en_cb(1, etbl_handle, 6, capture_ids[j]);
+            }
+            static const uint32_t drv_min[] = {11,  322, 389, 495, 496, 497, 498, 513, 514, 515,
+                                               516, 517, 538, 539, 540, 545, 561, 562, 563, 578,
+                                               586, 643, 656, 657, 692, 696, 714, 720, 721};
+            for (size_t i = 0; i < sizeof(drv_min) / sizeof(drv_min[0]); ++i) {
+                en_cb(1, etbl_handle, 6, drv_min[i]);
+            }
+            if (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38))) {
+                static const uint32_t drv_sync[] = {17,  119, 121, 126, 295, 436,
+                                                    440, 441, 587, 588, 800};
+                for (size_t i = 0; i < sizeof(drv_sync) / sizeof(drv_sync[0]); ++i) {
+                    en_cb(1, etbl_handle, 6, drv_sync[i]);
+                }
+            }
+        }
+
+        if (LOAD(domains[0])) {
+            en_dom(1, etbl_handle, 2);
+        }
+        if (LOAD(domains[1])) {
+            en_dom(1, etbl_handle, 5);
+        }
+        if (need_gpu) {
+            void *ctx = current_context();
+            if (ctx) {
+                etbl_ensure_ring(ctx);
+            }
+        }
+        atomic_store_explicit(&etbl_sig_a, sig_a, memory_order_release);
+        atomic_store_explicit(&etbl_sig_b, sig_b, memory_order_release);
     }
-    etbl_sig_a = sig_a;
-    etbl_sig_b = sig_b;
     atomic_store_explicit(&etbl_sync_lock, false, memory_order_release);
+    etbl_tls.in_sync = false;
 }
 
 static void etbl_finalize(void) {
+    etbl_cap_stream_clear();
     if (!etbl_active() || in_fork_child()) {
         return;
     }

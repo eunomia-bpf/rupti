@@ -466,3 +466,109 @@ theorem cb_nonzero (v : U16) (lo hi : U32) (va : U64)
   split_ifs at h <;> cases RustM.ok_injective h <;> assumption
 
 end HwStampProof
+
+namespace HwStampProof
+open hw_stamp
+
+private def rel0Armed (v : U16) (hi ctrl : U32) : Bool :=
+  if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then decide (ctrl.val &&& 65536 ≠ 0)
+  else if v = 3#u16 then decide (hi.val &&& 8388608 ≠ 0)
+  else if v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then decide (ctrl.val &&& 2048 ≠ 0)
+  else true
+
+private def decodeRelVaVal (v : U16) (lo hi : U32) : Nat :=
+  if v = 5#u16 ∨ v = 260#u16 ∨ v = 4#u16 then
+    ((((hi.val &&& 33554431) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+      (lo.val % 18446744073709551616))
+  else if v = 3#u16 ∨ v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16 then
+    ((((hi.val &&& 255) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+      (lo.val % 18446744073709551616))
+  else 0
+
+theorem qmd_rel0_armed_spec (v : U16) (hi ctrl : U32) :
+    qmd_rel0_armed v hi ctrl ⦃ armed =>
+      armed = rel0Armed v hi ctrl ∧
+      ((v ≠ 5#u16 ∧ v ≠ 260#u16 ∧ v ≠ 4#u16 ∧ v ≠ 3#u16 ∧
+        v ≠ 2#u16 ∧ v ≠ 514#u16 ∧ v ≠ 770#u16) → armed = true) ⦄ := by
+  unfold qmd_rel0_armed rel0Armed
+  step*
+
+private lemma va_bound_57 (lo hi : U32) :
+    ((((hi.val &&& 33554431) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+      (lo.val % 18446744073709551616)) < 2 ^ 57 := by
+  have h1 : hi.val &&& 33554431 ≤ 33554431 := Nat.and_le_right
+  have h2 : (hi.val &&& 33554431) % 18446744073709551616 = hi.val &&& 33554431 :=
+    Nat.mod_eq_of_lt (by omega)
+  have hsh : (hi.val &&& 33554431) <<< 32 = (hi.val &&& 33554431) * 2 ^ 32 := Nat.shiftLeft_eq _ 32
+  have h3 : ((hi.val &&& 33554431) * 2 ^ 32) % 18446744073709551616 = (hi.val &&& 33554431) * 2 ^ 32 :=
+    Nat.mod_eq_of_lt (by omega)
+  have hlo : lo.val % 18446744073709551616 = lo.val := Nat.mod_eq_of_lt (by scalar_tac)
+  rw [h2, hsh, h3, hlo]
+  exact Nat.or_lt_two_pow (by omega) (by scalar_tac)
+
+private lemma va_bound_40 (lo hi : U32) :
+    ((((hi.val &&& 255) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+      (lo.val % 18446744073709551616)) < 2 ^ 40 := by
+  have h1 : hi.val &&& 255 ≤ 255 := Nat.and_le_right
+  have h2 : (hi.val &&& 255) % 18446744073709551616 = hi.val &&& 255 :=
+    Nat.mod_eq_of_lt (by omega)
+  have hsh : (hi.val &&& 255) <<< 32 = (hi.val &&& 255) * 2 ^ 32 := Nat.shiftLeft_eq _ 32
+  have h3 : ((hi.val &&& 255) * 2 ^ 32) % 18446744073709551616 = (hi.val &&& 255) * 2 ^ 32 :=
+    Nat.mod_eq_of_lt (by omega)
+  have hlo : lo.val % 18446744073709551616 = lo.val := Nat.mod_eq_of_lt (by scalar_tac)
+  rw [h2, hsh, h3, hlo]
+  exact Nat.or_lt_two_pow (by omega) (by scalar_tac)
+
+theorem qmd_decode_rel_va_spec (v : U16) (lo hi : U32) :
+    qmd_decode_rel_va v lo hi ⦃ va =>
+      va.val = decodeRelVaVal v lo hi ∧
+      va.val < 2 ^ 57 ∧
+      ((v = 3#u16 ∨ v = 2#u16 ∨ v = 514#u16 ∨ v = 770#u16) → va.val < 2 ^ 40) ∧
+      ((v ≠ 5#u16 ∧ v ≠ 260#u16 ∧ v ≠ 4#u16 ∧ v ≠ 3#u16 ∧
+        v ≠ 2#u16 ∧ v ≠ 514#u16 ∧ v ≠ 770#u16) → va = 0#u64) ⦄ := by
+  unfold qmd_decode_rel_va decodeRelVaVal
+  step*
+  all_goals
+    first
+    | (have hval : (i2 ||| i3).val =
+          ((((hi.val &&& 33554431) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+            (lo.val % 18446744073709551616)) := by
+        simp_all [UScalar.cast_val_eq, U64.size_eq]
+       exact ⟨by simp_all, hval ▸ va_bound_57 lo hi, by scalar_tac, by scalar_tac⟩)
+    | (have hval : (i2 ||| i3).val =
+          ((((hi.val &&& 255) % 18446744073709551616) <<< 32) % 18446744073709551616 |||
+            (lo.val % 18446744073709551616)) := by
+        simp_all [UScalar.cast_val_eq, U64.size_eq]
+       have h40 := hval ▸ va_bound_40 lo hi
+       exact ⟨by simp_all, by omega, fun _ => h40, by scalar_tac⟩)
+
+theorem qmd_va_in_ring_spec (va base bytes : U64) :
+    qmd_va_in_ring va base bytes ⦃ ok_in =>
+      ok_in = true ↔ base.val ≠ 0 ∧ bytes.val ≠ 0 ∧ base.val ≤ va.val ∧ va.val - base.val < bytes.val ⦄ := by
+  unfold qmd_va_in_ring
+  step*
+  scalar_tac
+
+theorem qmd_rel0_guard_safe (v : U16) (base bytes : U64) (lo hi ctrl : U32) :
+    qmd_can_patch_rel0 v base bytes lo hi ctrl ⦃ ok_patch =>
+      ok_patch = true →
+        (rel0Armed v hi ctrl = false ∨
+         (base.val ≠ 0 ∧ bytes.val ≠ 0 ∧
+          base.val ≤ decodeRelVaVal v lo hi ∧
+          decodeRelVaVal v lo hi - base.val < bytes.val)) ⦄ := by
+  unfold qmd_can_patch_rel0
+  apply spec_bind (qmd_rel0_armed_spec v hi ctrl)
+  intro armed ⟨ha, _⟩
+  cases armed
+  · simp only [Bool.false_eq_true, ↓reduceIte, spec_ok]
+    intro _
+    exact Or.inl ha.symm
+  · simp only [↓reduceIte]
+    apply spec_bind (qmd_decode_rel_va_spec v lo hi)
+    intro va ⟨hva, _, _, _⟩
+    apply spec_mono (qmd_va_in_ring_spec va base bytes)
+    intro ok_in hring htrue
+    obtain ⟨hb, hlen, hle, hlt⟩ := hring.mp htrue
+    exact Or.inr ⟨hb, hlen, hva ▸ hle, hva ▸ hlt⟩
+
+end HwStampProof
