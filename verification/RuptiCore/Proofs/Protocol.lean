@@ -292,11 +292,11 @@ theorem interrupted (s : Slice fecs.Context) (r : fecs.Record) (p : U64) (m : U1
     intro z hz
     step*; split_ifs <;> step*
     all_goals simp_all [lookup,cold,global_simps,wipe]
-    all_goals grind
+    grind
   · simp only [key,bind_ok,ite_true]
     apply spec_bind (gap_reset s)
     intro z hz
     step*; split_ifs <;> step*
     all_goals simp_all [lookup,cold,global_simps,wipe]
-    all_goals grind
+    grind
 end ProtocolProof
