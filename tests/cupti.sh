@@ -48,13 +48,17 @@ for major in 12 13; do
   compile -DPARITY_RUNTIME -fPIC -shared tests/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
   (unset LD_PRELOAD
    run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
-   run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public)
+   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err"
+   grep -Fq "[rupti] backend=events" "$dir/debug_events.err"
+   grep -Fq "[rupti] finalize backend=events drops_total=0" "$dir/debug_events.err")
 done
 compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c tests/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
-  run RUPTI_FORCE_EVENTS=0 "$dir/etbl"
+  (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err"
+  grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl.err"
+  grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl.err"
   compile tests/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"
   run RUPTI_GRAPH_TIMING=whole "$dir/scale" 120

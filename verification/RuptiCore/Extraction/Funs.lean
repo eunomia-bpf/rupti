@@ -989,10 +989,10 @@ def activity.lookup_handle
     Visibility: public -/
 def activity.intern_slot
   (hash : Std.U32) (step : Std.U32) : RustM Std.U32 := do
-  let i ← hash % 4096#u32
-  let i1 ← step % 4096#u32
+  let i ← hash % 65536#u32
+  let i1 ← step % 65536#u32
   let i2 ← i + i1
-  i2 % 4096#u32
+  i2 % 65536#u32
 
 /-- [rupti_core::activity::intern_action]:
     Source: 'core/src/activity.rs', lines 331:0-339:1
@@ -4239,6 +4239,116 @@ def hw_stamp.qmd_can_patch_rel0
     let i ← hw_stamp.qmd_decode_rel_va qmd_ver orig_lo orig_hi
     hw_stamp.qmd_va_in_ring i ring_base ring_bytes
   else ok true
+
+/-- [rupti_core::hw_stamp::dom3_calibrate]:
+    Source: 'core/src/hw_stamp.rs', lines 477:0-503:1
+    Visibility: public -/
+def hw_stamp.dom3_calibrate
+  (w5 : Std.U64) (w6 : Std.U64) (w7 : Std.U64) (grid : Array Std.U32 3#usize)
+  (block : Array Std.U32 3#usize) :
+  RustM Std.U8
+  := do
+  let gx ← Array.index_usize grid 0#usize
+  let gy ← Array.index_usize grid 1#usize
+  let gz ← Array.index_usize grid 2#usize
+  let bx ← Array.index_usize block 0#usize
+  let «by» ← Array.index_usize block 1#usize
+  let bz ← Array.index_usize block 2#usize
+  let i ← lift (UScalar.cast .U32 w5)
+  let v13 ←
+    if i = gx
+    then
+      do
+      let i1 ← w5 >>> 32#i32
+      let i2 ← lift (UScalar.cast .U32 i1)
+      if i2 = gy
+      then
+        let i3 ← w7 >>> 32#i32
+        let i4 ← lift (UScalar.cast .U32 i3)
+        if i4 = gz
+        then
+          let i5 ← lift (UScalar.cast .U32 w6)
+          if i5 = bx
+          then
+            let i6 ← w6 >>> 32#i32
+            let i7 ← lift (UScalar.cast .U32 i6)
+            if i7 = «by»
+            then let i8 ← lift (UScalar.cast .U32 w7)
+                 ok (i8 = bz)
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  let i1 ← lift (UScalar.cast .U32 w5)
+  let leg ←
+    if i1 = gx
+    then
+      do
+      let i2 ← w5 >>> 32#i32
+      let i3 ← lift (UScalar.cast .U32 i2)
+      if i3 = gy
+      then
+        let i4 ← lift (UScalar.cast .U32 w6)
+        if i4 = gz
+        then
+          let i5 ← w6 >>> 32#i32
+          let i6 ← lift (UScalar.cast .U32 i5)
+          if i6 = bx
+          then
+            let i7 ← lift (UScalar.cast .U32 w7)
+            if i7 = «by»
+            then
+              let i8 ← w7 >>> 32#i32
+              let i9 ← lift (UScalar.cast .U32 i8)
+              ok (i9 = bz)
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  if v13
+  then
+    if leg
+    then if leg
+         then if v13
+              then ok 0#u8
+              else ok 2#u8
+         else ok 0#u8
+    else ok 1#u8
+  else if leg
+       then if v13
+            then ok 0#u8
+            else ok 2#u8
+       else ok 0#u8
+
+/-- [rupti_core::hw_stamp::dom3_decode_dims]:
+    Source: 'core/src/hw_stamp.rs', lines 508:0-530:1
+    Visibility: public -/
+def hw_stamp.dom3_decode_dims
+  (layout : Std.U8) (w5 : Std.U64) (w6 : Std.U64) (w7 : Std.U64) :
+  RustM (Array Std.U32 6#usize)
+  := do
+  let gx ← lift (UScalar.cast .U32 w5)
+  let i ← w5 >>> 32#i32
+  let gy ← lift (UScalar.cast .U32 i)
+  if layout = 2#u8
+  then
+    let i1 ← lift (UScalar.cast .U32 w6)
+    let i2 ← w6 >>> 32#i32
+    let i3 ← lift (UScalar.cast .U32 i2)
+    let i4 ← lift (UScalar.cast .U32 w7)
+    let i5 ← w7 >>> 32#i32
+    let i6 ← lift (UScalar.cast .U32 i5)
+    ok (Array.make 6#usize [ gx, gy, i1, i3, i4, i6 ])
+  else
+    let i1 ← w7 >>> 32#i32
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let i3 ← lift (UScalar.cast .U32 w6)
+    let i4 ← w6 >>> 32#i32
+    let i5 ← lift (UScalar.cast .U32 i4)
+    let i6 ← lift (UScalar.cast .U32 w7)
+    ok (Array.make 6#usize [ gx, gy, i2, i3, i5, i6 ])
 
 /-- [rupti_core::pc::{impl core::clone::Clone for rupti_core::pc::Header}::clone]:
     Source: 'core/src/pc.rs', lines 2:9-2:14

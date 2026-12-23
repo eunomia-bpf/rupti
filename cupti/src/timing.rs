@@ -607,3 +607,24 @@ pub extern "C" fn hw_qmd_can_patch_rel0(
         ver, ring_base, ring_bytes, orig_lo, orig_hi, orig_ctrl,
     )
 }
+
+#[no_mangle]
+extern "C" fn hw_dom3_calibrate(w5: u64, w6: u64, w7: u64, g_xy: u64, gz_bx: u64, b_yz: u64) -> u8 {
+    let grid = [g_xy as u32, (g_xy >> 32) as u32, gz_bx as u32];
+    let block = [(gz_bx >> 32) as u32, b_yz as u32, (b_yz >> 32) as u32];
+    hw_stamp::dom3_calibrate(w5, w6, w7, grid, block)
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_dom3_decode_dims(
+    layout: u8,
+    w5: u64,
+    w6: u64,
+    w7: u64,
+    out: *mut [u32; 6],
+) {
+    if !out.is_null() {
+        // SAFETY: caller passes a valid 6-u32 stack buffer.
+        unsafe { out.write(hw_stamp::dom3_decode_dims(layout, w5, w6, w7)) };
+    }
+}

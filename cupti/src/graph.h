@@ -422,7 +422,7 @@ static void poll_graphs(bool release) {
             }
             if (release) {
                 if (state->pending)
-                    lost();
+                    lost_graph();
                 state->pending = state->epoch = state->ptimer = 0;
             }
         }
@@ -513,7 +513,7 @@ static int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *
         }
     }
     if (!slot) {
-        lost();
+        lost_graph();
         graph_busy = false;
         return real(out, graph_handle, error, log, n);
     }
@@ -627,7 +627,7 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
         int rc = real(slot->exec, stream);
         if (!rc) {
             if (q->pending == DYN_BANKS)
-                lost();
+                lost_graph();
             size_t bank_idx = q->submitted & (DYN_BANKS - 1);
             dyn_forget(ds, bank_idx);
             ds->work[bank_idx] = call->work;
@@ -635,7 +635,7 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
             if (ds->module->clock != clock_fn) {
                 ds->work[bank_idx].kind = 0;
                 ds->launch_mask[bank_idx] = 0;
-                lost();
+                lost_graph();
             }
             stamp_shift(q, true);
         }
@@ -677,7 +677,7 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
     }
     call->ticket = gpu_begin((uintptr_t)call->context, (uint64_t)queue, &call->work, &lane);
     if (!call->ticket) {
-        lost();
+        lost_graph();
     }
     errno = saved;
     return real(exec, stream);
@@ -729,7 +729,7 @@ static int destroy_exec(int (*real)(void *), void *exec) {
                     for (size_t i = 1; i < slot->banks; ++i) {
                         rupti_graph *state = bank(slot, i);
                         if (state->pending)
-                            lost();
+                            lost_graph();
                         state->pending = state->exec = 0;
                         rupti_graph_release(state);
                     }
