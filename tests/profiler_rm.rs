@@ -67,6 +67,11 @@ struct Driver {
     credits: Vec<u16>,
     writes: Vec<(u32, u32)>,
     freed: usize,
+    mapped: usize,
+    unmapped: usize,
+    dma_avail: u64,
+    dma_consumed: u64,
+    dma_packets: Vec<[u32; 8]>,
 }
 thread_local! {static DRIVER:RefCell<Driver>=RefCell::new(Driver::default());}
 
@@ -79,7 +84,25 @@ mod rm {
         if n != IOCTL {
             let path = CStr::from_ptr(request as *const i8).to_str().unwrap();
             assert!(matches!(path, "/dev/nvidiactl" | "/dev/nvidia17"));
-            return File::open("/dev/null").unwrap().into_raw_fd() as isize;
+            // Use a sparse temp file so rupti_rm_map's mmap(MAP_SHARED, fd, 0) succeeds cleanly!
+            let tmp = std::env::temp_dir().join(format!(
+                "rupti_mock_dma_{}_{}.bin",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let f = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&tmp)
+                .unwrap();
+            let _ = std::fs::remove_file(&tmp);
+            f.set_len(64 << 20).unwrap();
+            return f.into_raw_fd() as isize;
         }
         DRIVER.with_borrow_mut(|d| match request {
             0xc020462b => {
@@ -102,8 +125,32 @@ mod rm {
                 (*(arg as *mut [u32; 4]))[3] = 0;
                 d.freed += 1;
             }
+            0xc038464e => {
+                let m = &mut *(arg as *mut Map);
+                m.linear = 0x5000_0000;
+                m.status = 0;
+                d.mapped += 1;
+                if !d.dma_packets.is_empty() {
+                    use std::io::{Seek, SeekFrom, Write};
+                    use std::os::fd::FromRawFd;
+                    let mut f = File::from_raw_fd(m.fd);
+                    let _ = f.seek(SeekFrom::Start(0));
+                    for pkt in &d.dma_packets {
+                        for &w in pkt {
+                            let _ = f.write_all(&w.to_le_bytes());
+                        }
+                    }
+                    let _ = f.flush();
+                    let _ = f.into_raw_fd();
+                }
+            }
+            0xc020464f => {
+                let u = &mut *(arg as *mut Unmap);
+                u.status = 0;
+                d.unmapped += 1;
+            }
             RM_CONTROL => control(&mut *(arg as *mut Control), d),
-            _ => panic!("unexpected request"),
+            _ => panic!("unexpected request 0x{request:x}"),
         });
         0
     }
@@ -172,6 +219,18 @@ mod rm {
                     }
                 }
             }
+            0xb0cc0109 => {
+                let cur = &mut *(p as *mut Cursor);
+                if cur.consumed > 0 {
+                    d.dma_consumed += cur.consumed;
+                    d.dma_avail = d.dma_avail.saturating_sub(cur.consumed);
+                }
+                if cur.update != 0 {
+                    cur.available = d.dma_avail;
+                    cur.put = d.dma_consumed + d.dma_avail;
+                    cur.overflow = 0;
+                }
+            }
             _ => {}
         }
     }
@@ -188,8 +247,98 @@ mod rm {
     }
 }
 
+static AUTO_ORD0_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn auto_open_full_21_metrics_and_pma_dma_stream() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let packets = vec![
+        // Sample 1 trigger (ts = 1_000_000 ns, seq = 1) + 4 PMM counter packets
+        [0, 0x0e00_ff00, 0, 0, 1, 0, 1_000_000, 0],
+        [18_000, 0x0601_f500, 100, 200, 10, 20, 1, 0],
+        [18_000, 0x0601_f600, 300, 400, 30, 40, 1, 0],
+        [18_000, 0x0601_4f00, 500, 600, 700, 800, 1, 0],
+        [18_000, 0x0601_f400, 900, 1000, 1100, 1200, 1, 0],
+        // Sample 2 trigger (ts = 1_100_000 ns, seq = 2) + 4 PMM counter packets
+        [0, 0x0e00_ff00, 0, 0, 2, 0, 1_100_000, 0],
+        [36_000, 0x0601_f500, 250, 500, 15, 25, 2, 0],
+        [36_000, 0x0601_f600, 650, 900, 35, 45, 2, 0],
+        [36_000, 0x0601_4f00, 1100, 1300, 1500, 1700, 2, 0],
+        [36_000, 0x0601_f400, 1900, 2100, 2300, 2500, 2, 0],
+    ];
+    let avail = (packets.len() * 32) as u64;
+    DRIVER.replace(Driver {
+        mode: 0,
+        dma_avail: avail,
+        dma_packets: packets,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+
+    // Built-in auto-open must expose all 20 counter registers & non-zero peak_warps (21 metrics!).
+    extern "C" fn now_fn() -> u64 {
+        1
+    }
+    let mut snap = counters::FullSnapshot::default();
+    assert_eq!(
+        unsafe { counters::rupti_pm_snapshot_full(0, Some(now_fn), &mut snap) },
+        0
+    );
+    assert!(snap.peak_warps > 0);
+    assert!(snap.words.iter().all(|&w| w != 0));
+
+    // Hardware periodic PMA DMA streaming: start -> drain -> stop -> final drain!
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let mut out = [
+        counters::FullSnapshot::default(),
+        counters::FullSnapshot::default(),
+        counters::FullSnapshot::default(),
+    ];
+    let mut count = 0usize;
+    let mut overflow = 0i32;
+    assert_eq!(
+        unsafe {
+            counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+        },
+        0
+    );
+    assert_eq!(overflow, 0);
+    assert_eq!(count, 1); // Sample 1 flushed when Sample 2 trigger arrived
+    assert_eq!(out[0].time, 1_000_000);
+    assert_eq!(out[0].words[0], 100);
+    assert_eq!(out[0].words[4], 18_000);
+    assert_eq!(out[0].words[1], 300);
+    assert_eq!(out[0].words[2], 500);
+    assert_eq!(out[0].words[3], 900);
+    assert!(out[0].peak_warps > 0);
+
+    // Stop flushes the final pending sample (Sample 2) on next drain!
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(
+        unsafe {
+            counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+        },
+        0
+    );
+    assert_eq!(count, 1);
+    assert_eq!(out[0].time, 1_100_000);
+    assert_eq!(out[0].words[0], 250);
+    assert_eq!(out[0].words[4], 36_000);
+
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.mapped, 1);
+    assert_eq!(d.unmapped, 1);
+    assert_eq!(d.freed, 1);
+    assert_eq!(d.dma_consumed, avail);
+    // Verify periodic period register (0x2b1120 = 10800 = 0x2a30 for 100us) & stop ops were emitted!
+    assert!(d.writes.contains(&(0x2b1120, 10_800)));
+    assert!(d.writes.contains(&(0x2b111c, 0x0010_0106)));
+}
+
 #[test]
 fn auto_setup_and_rollback() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     for mode in 0..=4 {
         DRIVER.replace(Driver {
             mode,

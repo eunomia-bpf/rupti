@@ -43,12 +43,15 @@ typedef struct {
     int (*full)(uint32_t, uint64_t (*)(void), rupti_full_snapshot *);
     int (*basic)(uint32_t, uint64_t (*)(void), rupti_counter_snapshot *);
     int (*close)(uint32_t);
+    int (*stream_start)(uint32_t, uint64_t);
+    int (*stream_stop)(uint32_t);
+    int (*stream_drain)(uint32_t, rupti_full_snapshot *, size_t, size_t *, int *);
 } Reader;
 typedef struct {
     atomic_bool busy;
     _Atomic(void *) object;
     MetricPlan plan, config;
-    bool running, stopped, continuous;
+    bool running, stopped, continuous, dma_stream, dma_primed;
     uint32_t device, available;
     uint64_t interval, capacity, consumed;
     Reader reader;
@@ -270,7 +273,7 @@ static int close_reader(Reader *r, uint32_t ordinal) {
 // Resolve only during Enable or an availability query. Pin the provider while
 // a worker can call it. An already attached provider has first refusal.
 static int open_reader(uint32_t ordinal, Reader *r, uint32_t *available) {
-    static _Atomic(void *) full, basic, auto_open, auto_close;
+    static _Atomic(void *) full, basic, auto_open, auto_close, s_start, s_stop, s_drain;
     void *lib = NULL;
     *r = (Reader){0};
     r->full = load_symbol(&full, "rupti_pm_snapshot_full", "librupti.so");
@@ -285,6 +288,9 @@ static int open_reader(uint32_t ordinal, Reader *r, uint32_t *available) {
         if (!r->full && !r->basic)
             return 27;
     }
+    r->stream_start = load_symbol(&s_start, "rupti_pm_stream_start", "librupti.so");
+    r->stream_stop = load_symbol(&s_stop, "rupti_pm_stream_stop", "librupti.so");
+    r->stream_drain = load_symbol(&s_drain, "rupti_pm_stream_drain", "librupti.so");
     rupti_full_snapshot reading = {0};
     int rc = snapshot(r, ordinal, &reading);
     if (rc == -ENODEV) {
@@ -438,6 +444,45 @@ static void release_ring(Profiler *p) {
     p->stopped = false;
 }
 
+static int drain_dma_samples(Profiler *p, bool *overflow_out) {
+    if (!p->dma_stream || !p->reader.stream_drain)
+        return 0;
+    rupti_full_snapshot batch[8];
+    for (unsigned round = 0; round < 256; ++round) {
+        size_t count = 0;
+        int ov = 0;
+        int rc = p->reader.stream_drain(p->device, batch, 8, &count, &ov);
+        if (rc)
+            return pm_status(rc);
+        if (ov) {
+            *overflow_out = true;
+            p->dma_primed = false;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (!p->dma_primed) {
+                p->previous = batch[i];
+                p->dma_primed = true;
+                continue;
+            }
+            if (batch[i].time <= p->previous.time)
+                continue;
+            CounterSample sample = {
+                .start = p->previous.time,
+                .end = batch[i].time,
+                .peak_warps = batch[i].peak_warps,
+            };
+            counter_delta(p->previous.words, batch[i].words, sample.delta);
+            for (unsigned w = 5; w < 20; ++w)
+                sample.delta[w] = batch[i].words[w] - p->previous.words[w];
+            publish_sample(p, &sample);
+            p->previous = batch[i];
+        }
+        if (count < 8)
+            break;
+    }
+    return 0;
+}
+
 static int start_pm(Profiler *p, PmSamplingStart *params) {
     (void)params;
     if (p->running || p->stopped || !valid_plan(p->config))
@@ -460,9 +505,17 @@ static int start_pm(Profiler *p, PmSamplingStart *params) {
     p->consumed = p->published = 0;
     p->quit = false;
     p->error = 0;
-    if (p->continuous && pthread_create(&p->worker, NULL, sample_worker, p)) {
-        release_ring(p);
-        return 2;
+    p->dma_stream = false;
+    p->dma_primed = false;
+    if (p->continuous) {
+        bool hw_ok = p->reader.stream_start && p->reader.stream_stop && p->reader.stream_drain &&
+                     p->reader.stream_start(p->device, p->interval) == 0;
+        if (hw_ok) {
+            p->dma_stream = true;
+        } else if (pthread_create(&p->worker, NULL, sample_worker, p)) {
+            release_ring(p);
+            return 2;
+        }
     }
     p->running = true;
     return 0;
@@ -470,9 +523,14 @@ static int start_pm(Profiler *p, PmSamplingStart *params) {
 
 static int stop_worker(Profiler *p) {
     if (p->running && p->continuous) {
-        p->quit = true;
-        if (pthread_join(p->worker, NULL))
-            return 12;
+        if (p->dma_stream) {
+            if (p->reader.stream_stop)
+                p->reader.stream_stop(p->device);
+        } else {
+            p->quit = true;
+            if (pthread_join(p->worker, NULL))
+                return 12;
+        }
     }
     p->running = false;
     return 0;
@@ -486,6 +544,12 @@ static int stop_pm(Profiler *p, PmSamplingStop *params) {
     if (rc)
         return rc;
     p->stopped = true;
+    if (p->dma_stream) {
+        bool dma_ov = false;
+        int drc = drain_dma_samples(p, &dma_ov);
+        if (drc && !p->error)
+            p->error = drc;
+    }
     if (p->error)
         return p->error;
     return !p->continuous || !p->published ? collect_sample(p, true) : 0;
@@ -496,6 +560,8 @@ static int disable_pm(Profiler *p, PmSamplingDisable *params) {
     int rc = stop_worker(p);
     if (rc)
         return rc;
+    p->dma_stream = false;
+    p->dma_primed = false;
     release_ring(p);
     rc = close_reader(&p->reader, p->device);
     p->object = NULL;
@@ -514,13 +580,18 @@ static int decode(Profiler *p, PmSamplingDecodeData *params) {
     params->decodeStopReason = header.count == capacity ? 1 : 2;
     if (!p->running && !p->stopped)
         return 0;
-    if (p->running && !p->continuous && header.count < capacity) {
+    bool dma_ov = false;
+    if (p->dma_stream) {
+        int drc = drain_dma_samples(p, &dma_ov);
+        if (drc)
+            return drc;
+    } else if (p->running && !p->continuous && header.count < capacity) {
         int rc = collect_sample(p, false);
         if (rc)
             return rc;
     }
     uint64_t end = p->published;
-    params->overflow = pm_catch_up(&p->consumed, end, p->capacity, false);
+    params->overflow = pm_catch_up(&p->consumed, end, p->capacity, false) || dma_ov;
     while (p->consumed < end && header.count < capacity) {
         if (!copy_sample(p, data + sizeof header + header.count * sizeof(CounterSample))) {
             params->overflow = 1;
