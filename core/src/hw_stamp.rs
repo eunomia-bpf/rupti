@@ -180,7 +180,7 @@ pub fn sync_action(domain: u32, cbid: u32) -> u32 {
 
 /// Compute a bounded stamp index inside a multi-bank device timestamp buffer for large graphs.
 pub fn graph_stamp_offset(bank: usize, slot: usize, row_slots: usize) -> Option<usize> {
-    if bank >= 64 || row_slots == 0 || row_slots > 4097 || slot >= row_slots {
+    if bank >= 64 || row_slots == 0 || row_slots > 8193 || slot >= row_slots {
         return None;
     }
     Some(bank * row_slots + slot)
@@ -204,6 +204,25 @@ pub fn qmd_trampoline_arch(major: u32, minor: u32) -> u32 {
     }
 }
 
+/// Driver layouts extend the original v3+ public classifiers with QMD v2.
+pub mod qmd {
+    pub fn qmd_trampoline_arch(major: u32, minor: u32) -> u32 {
+        if major == 7 && (minor == 0 || minor == 2 || minor == 5) {
+            6
+        } else {
+            super::qmd_trampoline_arch(major, minor)
+        }
+    }
+
+    pub fn qmd_cb0_ts_offset(ver: u16) -> Option<u64> {
+        if ver == 2 || ver == 0x0202 || ver == 0x0302 {
+            Some(0x1880)
+        } else {
+            super::qmd_cb0_ts_offset(ver)
+        }
+    }
+}
+
 /// Extract the non-zero constant-bank-0 base GPU virtual address from raw QMD words.
 pub fn qmd_cb0_va(qmd_ver: u16, w_lo: u32, w_hi: u32) -> Option<u64> {
     if qmd_ver == 0x0005 || qmd_ver == 0x0104 || qmd_ver == 0x0004 {
@@ -214,7 +233,7 @@ pub fn qmd_cb0_va(qmd_ver: u16, w_lo: u32, w_hi: u32) -> Option<u64> {
         } else {
             Some(va)
         }
-    } else if qmd_ver == 0x0003 {
+    } else if qmd_ver == 3 || qmd_ver == 2 || qmd_ver == 0x0202 || qmd_ver == 0x0302 {
         let hi = (w_hi & 0x0001_ffff) as u64;
         let va = (hi << 32) | (w_lo as u64);
         if va == 0 {
@@ -243,13 +262,10 @@ pub fn qmd_cb0_ts_offset(qmd_ver: u16) -> Option<u64> {
 /// Compute patched QMD `(prog_lo, prog_hi)` words to redirect execution to `tramp_va`
 /// while preserving all upper non-address control bits of `orig_hi`.
 pub fn qmd_patch_prog(qmd_ver: u16, tramp_va: u64, orig_hi: u32) -> Option<(u32, u32)> {
-    if tramp_va == 0 {
+    if tramp_va == 0 || (tramp_va & 0xf) != 0 {
         return None;
     }
     if qmd_ver == 0x0005 {
-        if (tramp_va & 0xf) != 0 {
-            return None;
-        }
         let lo = (tramp_va >> 4) as u32;
         let hi = (orig_hi & 0xffe0_0000) | (((tramp_va >> 36) as u32) & 0x001f_ffff);
         Some((lo, hi))
@@ -257,7 +273,7 @@ pub fn qmd_patch_prog(qmd_ver: u16, tramp_va: u64, orig_hi: u32) -> Option<(u32,
         let lo = tramp_va as u32;
         let hi = (orig_hi & 0xfe00_0000) | (((tramp_va >> 32) as u32) & 0x01ff_ffff);
         Some((lo, hi))
-    } else if qmd_ver == 0x0003 {
+    } else if qmd_ver == 3 || qmd_ver == 2 || qmd_ver == 0x0202 || qmd_ver == 0x0302 {
         let lo = tramp_va as u32;
         let hi = (orig_hi & 0xfffe_0000) | (((tramp_va >> 32) as u32) & 0x0001_ffff);
         Some((lo, hi))
@@ -286,9 +302,33 @@ pub fn qmd_patch_rel(
         let lo = end_va as u32;
         let hi = (orig_hi & 0x1fff_ff00) | (((end_va >> 32) as u32) & 0xff) | 0x0080_0000;
         Some((lo, hi, orig_ctrl))
+    } else if qmd_ver == 2 || qmd_ver == 0x0202 || qmd_ver == 0x0302 {
+        // QMD 02_02/03 release 1, four-word, no reduction. Enable at bit 139.
+        let hi = (orig_hi & 0x7bff_ff00) | (((end_va >> 32) as u32) & 0xff);
+        Some((end_va as u32, hi, orig_ctrl | 0x800))
     } else {
         None
     }
+}
+
+/// Prepare both halves in one call. Reject wrapping or unencodable reports.
+pub fn qmd_prepare_slot(
+    ver: u16,
+    base: u64,
+    slot: usize,
+    hi: u32,
+    ctrl: u32,
+) -> Option<(u64, u32, u32, u32)> {
+    if base == 0 || base > 0x01ff_ffff_ffe0_0000 || slot >= HW_RING_CAP {
+        return None;
+    }
+    let begin = base + (slot as u64) * HW_SLOT_BYTES;
+    let end = begin + HW_END_OFFSET;
+    if (ver == 2 || ver == 0x0202 || ver == 0x0302 || ver == 3) && end >= 0x100_0000_0000 {
+        return None;
+    }
+    let (lo, high, control) = qmd_patch_rel(ver, end, hi, ctrl)?;
+    Some((begin + 8, lo, high, control))
 }
 
 /// Decode a QMD trampoline + completion-semaphore timestamp pair (both non-zero means retired).
@@ -298,4 +338,37 @@ pub fn decode_qmd_pair(begin_ts: u64, end_ts: u64) -> Option<(u64, u64)> {
     }
     let stop = if end_ts < begin_ts { begin_ts } else { end_ts };
     Some((begin_ts, stop))
+}
+
+/// CUDA uses a unit dimension for an omitted axis.
+pub fn qmd_dim(x: u32) -> u32 {
+    if x == 0 {
+        1
+    } else {
+        x
+    }
+}
+
+/// Grid and block layouts for QMD 2/3 (legacy) and 4/5.
+pub fn qmd_extract_dims(
+    legacy: bool,
+    x: u32,
+    y: u32,
+    z: u32,
+    a: u32,
+    b: u32,
+) -> (u32, u32, u32, u32, u32, u32) {
+    let (bx, by, bz) = if legacy {
+        (a >> 16, b & 0xffff, b >> 16)
+    } else {
+        (a & 0xffff, a >> 16, b & 0xff)
+    };
+    (
+        qmd_dim(x),
+        qmd_dim(y & 0xffff),
+        qmd_dim(z & 0xffff),
+        qmd_dim(bx),
+        qmd_dim(by),
+        qmd_dim(bz),
+    )
 }
