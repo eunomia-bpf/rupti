@@ -310,3 +310,106 @@ fn qmd_rel0_external_guard() {
         0x9999, ring_base, ring_bytes, 0, 0, 0
     ));
 }
+
+#[test]
+fn pma_extra_and_periodic_stream_contract() {
+    use rupti_core::pma::{
+        decode_pma_packet, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
+        pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply, pmm_extra_registers, valid,
+        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SYS,
+    };
+    let bounds = ChipProfile {
+        first: 0,
+        read_end: 0x2000000,
+        write_end: 0x2000000,
+    };
+    for v in [
+        Variant::Volta,
+        Variant::Turing,
+        Variant::Ampere,
+        Variant::Ada,
+        Variant::Hopper,
+        Variant::Gb100,
+        Variant::Gb202,
+        Variant::Gb20b,
+    ] {
+        assert!(max_warps_per_sm(v) >= 32);
+        assert!(peak_warps(v, 170) > 0);
+        let extra = pmm_extra_registers(v).unwrap();
+        for r in extra {
+            assert_eq!(r & 3, 0);
+            assert!(r <= bounds.read_end - 4);
+        }
+    }
+    assert_eq!(max_warps_per_sm(Variant::Legacy), 0);
+    assert_eq!(peak_warps(Variant::Legacy, 100), 0);
+    assert!(pmm_extra_registers(Variant::Legacy).is_none());
+
+    assert_eq!(pm_periodic_ticks(Variant::Gb202, 100_000), Some(10_800));
+    assert!(pm_periodic_ticks(Variant::Gb202, 49_999).is_none());
+    assert!(pm_periodic_ticks(Variant::Hopper, 100_000).is_none());
+
+    for v in [Variant::Gb100, Variant::Gb202, Variant::Gb20b] {
+        for i in 0..35 {
+            let (off, val, mask) = pm_periodic_setup_write(v, 100_000, i).unwrap();
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op), "invalid setup op {i} off=0x{off:x}");
+        }
+        assert!(pm_periodic_setup_write(v, 100_000, 35).is_none());
+        for i in 0..2 {
+            let (off, val, mask) = pm_periodic_stop_write(v, i).unwrap();
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op));
+        }
+        assert!(pm_periodic_stop_write(v, 2).is_none());
+    }
+
+    // Real silicon packet shapes from Blackwell periodic PMA DMA stream:
+    let trig = decode_pma_packet(&[0x181cc21c, 0x0e00ff00, 0, 0, 1, 0, 0xb8ead440, 0x18f3de04]);
+    assert_eq!(trig.kind, 1);
+    assert_eq!(trig.seq, 1);
+    assert_eq!(trig.timestamp_ns, 0x18f3de04_b8ead440);
+
+    let sm0 = decode_pma_packet(&[0x000145cc, 0x0601f500, 11, 22, 33, 44, 1, 0]);
+    assert_eq!(sm0.kind, 2);
+    assert_eq!(sm0.tag, PMA_TAG_SM0);
+    assert_eq!(sm0.seq, 1);
+    let mut acc = [0u32; 20];
+    assert!(pma_record_apply(&mut acc, &sm0));
+    assert_eq!(acc[0], 11);
+    assert_eq!(acc[4], 0x000145cc);
+    assert_eq!(acc[5], 22);
+    assert_eq!(acc[15], 33);
+    assert_eq!(acc[16], 44);
+
+    let sm1 = decode_pma_packet(&[0x00013d2a, 0x0601f600, 51, 52, 53, 54, 1, 0]);
+    assert_eq!(sm1.tag, PMA_TAG_SM1);
+    assert!(pma_record_apply(&mut acc, &sm1));
+    assert_eq!((acc[1], acc[6], acc[18], acc[19]), (51, 52, 53, 54));
+
+    let fbp = decode_pma_packet(&[0, 0x06014f00, 61, 62, 63, 64, 1, 0]);
+    assert_eq!(fbp.tag, PMA_TAG_FBP);
+    assert!(pma_record_apply(&mut acc, &fbp));
+    assert_eq!((acc[2], acc[8], acc[9], acc[10]), (61, 62, 63, 64));
+
+    let sys = decode_pma_packet(&[0x000130ef, 0x0601f400, 71, 72, 73, 74, 1, 0]);
+    assert_eq!(sys.tag, PMA_TAG_SYS);
+    assert!(pma_record_apply(&mut acc, &sys));
+    assert_eq!((acc[3], acc[11], acc[12], acc[13]), (71, 72, 73, 74));
+
+    let unk = decode_pma_packet(&[0; 8]);
+    assert_eq!(unk.kind, 0);
+    assert!(!pma_record_apply(&mut acc, &unk));
+}

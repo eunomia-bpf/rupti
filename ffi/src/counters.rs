@@ -3,8 +3,8 @@ use super::{
     common::valid,
     profiler::{
         release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
-        rupti_pm_stop, rupti_pm_stream_enable, rupti_pm_topology_credits, rupti_rm_free,
-        rupti_rm_topology, Rm,
+        rupti_pm_stop, rupti_pm_stream_enable, rupti_pm_topology_credits, rupti_pm_update,
+        rupti_rm_free, rupti_rm_map, rupti_rm_topology, rupti_rm_unmap, Mapping, Rm,
     },
     rm::rupti_rm_sample,
     SavedErrno,
@@ -15,7 +15,7 @@ use core::{
 };
 use rupti_core::{
     pma::{self, ChipProfile},
-    rm_proto::{Alloc, Batch, Sample, Stream, Topology},
+    rm_proto::{Alloc, Batch, Cursor, Sample, Stream, Topology},
 };
 
 const MAX_GPUS: usize = 16;
@@ -48,9 +48,9 @@ pub struct Snapshot {
 #[repr(C)]
 #[derive(Default)]
 pub struct FullSnapshot {
-    time: u64,
-    words: [u32; 20],
-    peak_warps: u32,
+    pub(crate) time: u64,
+    pub(crate) words: [u32; 20],
+    pub(crate) peak_warps: u32,
     reserved: u32,
 }
 
@@ -297,13 +297,26 @@ fn open_node(path: &[u8]) -> Result<i32, i32> {
     Ok(fd)
 }
 
+#[derive(Default)]
+struct StreamAcc {
+    get: u64,
+    buf_size: u64,
+    streaming: bool,
+    has_pending: bool,
+    cur_ts: u64,
+    cur_words: [u32; 20],
+}
+
 // One root owns all child objects including the PMA allocations. Freeing it
 // also unwinds partial allocations on any error along the setup path.
 struct Client {
     root: Rm,
     gpu: i32,
+    map_fd: i32,
+    mapping: Mapping,
     channel: Option<u32>,
     programmed: Option<pma::Variant>,
+    stream: StreamAcc,
 }
 impl Client {
     fn profiler(&self) -> Rm {
@@ -323,8 +336,17 @@ impl Client {
                 object: 0,
             },
             gpu: -1,
+            map_fd: -1,
+            mapping: Mapping {
+                device: 0,
+                memory: 0,
+                size: 0,
+                linear: 0,
+                address: core::ptr::null_mut(),
+            },
             channel: None,
             programmed: None,
+            stream: StreamAcc::default(),
         };
         let mut arg = 0u32;
         let mut a = Alloc {
@@ -444,6 +466,37 @@ impl Client {
         checked(unsafe { rupti_pm_program(&profiler, &BOUNDS, &top, &mut profile) })?;
         self.programmed = Some(v);
         checked(unsafe { rupti_pm_stream_enable(&profiler, &BOUNDS, &top) })?;
+        let extra = pma::pmm_extra_registers(v).ok_or(-95)?;
+        let sms = if top.sms != 0 {
+            top.sms
+        } else {
+            top.counts
+                .iter()
+                .take(top.gpcs as usize)
+                .fold(0u32, |acc, &c| {
+                    acc.saturating_add(u32::from(c).saturating_mul(2))
+                })
+        };
+        let peak = pma::peak_warps(v, sms);
+        if peak == 0 {
+            return Err(-95);
+        }
+        let map_fd = open_node(b"/dev/nvidiactl\0")?;
+        let mut mapping = Mapping {
+            device: DEVICE,
+            memory: BUFFER,
+            size: stream.size as usize,
+            linear: 0,
+            address: core::ptr::null_mut(),
+        };
+        let map_rc = unsafe { rupti_rm_map(&self.root, map_fd, &mut mapping) };
+        if map_rc != 0 {
+            unsafe { close(map_fd) };
+            return Err(map_rc);
+        }
+        self.map_fd = map_fd;
+        self.mapping = mapping;
+        self.stream.buf_size = stream.size;
         let mut registers = [0; 5];
         registers.copy_from_slice(&profile[4..]);
         Ok(Active {
@@ -455,17 +508,54 @@ impl Client {
                 registers,
                 read_end: BOUNDS.read_end,
             },
-            extra: [0; 15],
-            peak: 0,
+            extra,
+            peak,
             owned: Some(self),
         })
     }
 
+    fn stop_periodic(&mut self) -> i32 {
+        if !self.stream.streaming {
+            return 0;
+        }
+        self.stream.streaming = false;
+        let Some(v) = self.programmed else {
+            return 0;
+        };
+        let profiler = self.profiler();
+        let mut batch: Batch = unsafe { core::mem::zeroed() };
+        batch.mode = 1;
+        for i in 0..2 {
+            if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
+                if let Some(op) = batch.ops.get_mut(batch.count as usize) {
+                    op.op = 1;
+                    op.offset = offset;
+                    op.value = value;
+                    op.mask = mask;
+                    batch.count = batch.count.saturating_add(1);
+                }
+            }
+        }
+        if batch.count == 0 {
+            return 0;
+        }
+        unsafe { rupti_pm_exec(&profiler, &BOUNDS, &mut batch) }
+    }
+
     fn release(&mut self) -> i32 {
         let profiler = self.profiler();
-        let mut rc = 0;
+        let mut rc = self.stop_periodic();
+        if !self.mapping.address.is_null() {
+            let unmap = unsafe { rupti_rm_unmap(&self.root, &mut self.mapping) };
+            if rc == 0 {
+                rc = unmap;
+            }
+        }
         if let Some(v) = self.programmed.take() {
-            rc = release_domains(&profiler, v, &BOUNDS);
+            let rel = release_domains(&profiler, v, &BOUNDS);
+            if rc == 0 {
+                rc = rel;
+            }
         }
         if let Some(channel) = self.channel.take() {
             let stop = unsafe { rupti_pm_stop(&profiler, channel, 0) };
@@ -487,6 +577,10 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.release();
         unsafe {
+            if self.map_fd >= 0 {
+                close(self.map_fd);
+                self.map_fd = -1;
+            }
             if self.gpu >= 0 {
                 close(self.gpu);
             }
@@ -520,5 +614,233 @@ pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
             return rc;
         }
         0
+    })
+}
+
+fn exec_periodic_setup(profiler: &Rm, v: pma::Variant, interval_ns: u64) -> i32 {
+    if pma::pm_periodic_ticks(v, interval_ns).is_none() {
+        return if pma::pm_interval_valid(interval_ns) {
+            -95
+        } else {
+            -22
+        };
+    }
+    let mut batch: Batch = unsafe { core::mem::zeroed() };
+    batch.mode = 1;
+    let mut idx = 0u32;
+    while let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
+        let Some(op) = batch.ops.get_mut(batch.count as usize) else {
+            return -28;
+        };
+        op.op = 1;
+        op.offset = offset;
+        op.value = value;
+        op.mask = mask;
+        batch.count = batch.count.saturating_add(1);
+        idx = idx.saturating_add(1);
+    }
+    let rc = unsafe { rupti_pm_exec(profiler, &BOUNDS, &mut batch) };
+    if rc != 0 {
+        return rc;
+    }
+    let ok = batch
+        .ops
+        .iter()
+        .take(batch.count as usize)
+        .all(|op| op.status == 0);
+    if ok {
+        0
+    } else {
+        -5
+    }
+}
+
+fn read_pma_packet(base: *const u8, offset: u64) -> [u32; 8] {
+    let mut words = [0u32; 8];
+    let src = unsafe { base.add(offset as usize) as *const u32 };
+    for (i, w) in words.iter_mut().enumerate() {
+        *w = unsafe { src.add(i).read_volatile() };
+    }
+    words
+}
+
+fn drain_span(
+    base: *const u8,
+    start: u64,
+    len: u64,
+    peak: u32,
+    acc: &mut StreamAcc,
+    out: &mut [FullSnapshot],
+    emitted: &mut usize,
+) -> u64 {
+    let mut off = 0u64;
+    while len.saturating_sub(off) >= 32 {
+        let words = read_pma_packet(base, start.wrapping_add(off));
+        let rec = pma::decode_pma_packet(&words);
+        if rec.kind == 1 {
+            if acc.has_pending {
+                let Some(slot) = out.get_mut(*emitted) else {
+                    return off;
+                };
+                *slot = FullSnapshot {
+                    time: acc.cur_ts,
+                    words: acc.cur_words,
+                    peak_warps: peak,
+                    reserved: 0,
+                };
+                *emitted = emitted.saturating_add(1);
+            }
+            acc.cur_ts = rec.timestamp_ns;
+            acc.has_pending = true;
+        } else if rec.kind == 2 {
+            pma::pma_record_apply(&mut acc.cur_words, &rec);
+        }
+        off = off.saturating_add(32);
+    }
+    off
+}
+
+fn drain_client(active: &mut Active, out: &mut [FullSnapshot]) -> Result<(usize, bool), i32> {
+    let peak = active.peak;
+    let Some(client) = active.owned.as_mut() else {
+        return Err(-19);
+    };
+    let Some(channel) = client.channel else {
+        return Err(-19);
+    };
+    if client.mapping.address.is_null() || client.stream.buf_size < 32 {
+        return Err(-19);
+    }
+    let profiler = client.profiler();
+    let mut cur: Cursor = unsafe { core::mem::zeroed() };
+    cur.channel = channel;
+    cur.update = 1;
+    cur.wait = 1;
+    cur.request = 1;
+    checked(unsafe { rupti_pm_update(&profiler, &mut cur) })?;
+    let size = client.stream.buf_size;
+    if cur.overflow != 0 {
+        client.stream.get = cur.put.checked_rem(size).unwrap_or(0) & !31;
+        client.stream.has_pending = false;
+        return Ok((0, true));
+    }
+    let avail = cur.available & !31;
+    let mut emitted = 0usize;
+    let mut consumed = 0u64;
+    if avail >= 32 {
+        let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
+            return Err(-71);
+        };
+        core::sync::atomic::fence(Ordering::Acquire);
+        let base = client.mapping.address as *const u8;
+        let c1 = drain_span(
+            base,
+            client.stream.get,
+            first,
+            peak,
+            &mut client.stream,
+            out,
+            &mut emitted,
+        );
+        consumed = c1;
+        if c1 == first && second >= 32 {
+            consumed += drain_span(base, 0, second, peak, &mut client.stream, out, &mut emitted);
+        }
+    }
+    if consumed > 0 {
+        let mut ack: Cursor = unsafe { core::mem::zeroed() };
+        ack.channel = channel;
+        ack.consumed = consumed;
+        checked(unsafe { rupti_pm_update(&profiler, &mut ack) })?;
+        client.stream.get = client
+            .stream
+            .get
+            .wrapping_add(consumed)
+            .checked_rem(size)
+            .unwrap_or(0);
+    }
+    if !client.stream.streaming && client.stream.has_pending {
+        if let Some(slot) = out.get_mut(emitted) {
+            *slot = FullSnapshot {
+                time: client.stream.cur_ts,
+                words: client.stream.cur_words,
+                peak_warps: peak,
+                reserved: 0,
+            };
+            emitted = emitted.saturating_add(1);
+            client.stream.has_pending = false;
+        }
+    }
+    Ok((emitted, false))
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
+    access(ordinal, |state| {
+        let Some(active) = state.as_mut() else {
+            return -19;
+        };
+        let Some(client) = active.owned.as_mut() else {
+            return -19;
+        };
+        let Some(v) = client.programmed else {
+            return -95;
+        };
+        let profiler = client.profiler();
+        let rc = exec_periodic_setup(&profiler, v, interval_ns);
+        if rc == 0 {
+            client.stream.get = 0;
+            client.stream.has_pending = false;
+            client.stream.cur_ts = 0;
+            client.stream.cur_words = [0; 20];
+            client.stream.streaming = true;
+        }
+        rc
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_stop(ordinal: u32) -> i32 {
+    access(ordinal, |state| {
+        let Some(active) = state.as_mut() else {
+            return -19;
+        };
+        let Some(client) = active.owned.as_mut() else {
+            return -19;
+        };
+        client.stop_periodic()
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_drain(
+    ordinal: u32,
+    out: *mut FullSnapshot,
+    max_out: usize,
+    count_out: *mut usize,
+    overflow_out: *mut i32,
+) -> i32 {
+    if !valid(count_out, 1) || !valid(overflow_out, 1) || (max_out > 0 && !valid(out, max_out)) {
+        return -22;
+    }
+    let slice = if max_out == 0 {
+        &mut [][..]
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(out, max_out) }
+    };
+    access(ordinal, |state| {
+        let Some(active) = state.as_mut() else {
+            return -19;
+        };
+        match drain_client(active, slice) {
+            Ok((count, overflow)) => {
+                unsafe {
+                    *count_out = count;
+                    *overflow_out = i32::from(overflow);
+                }
+                0
+            }
+            Err(rc) => rc,
+        }
     })
 }
