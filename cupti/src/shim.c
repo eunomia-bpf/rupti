@@ -881,6 +881,8 @@ static void refresh(void) {
     }
 }
 
+static void nvtx_advance_phase(void);
+
 static int set_activity(uint32_t kind, bool on) {
     if (in_fork_child()) return 12;
     if (kind >= 61 || !record_size(kind)) {
@@ -896,6 +898,9 @@ static int set_activity(uint32_t kind, bool on) {
     }
     if (!on && (kind == 3 || kind == 10)) {
         atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed);
+    }
+    if (!on && kind == 12) {
+        nvtx_advance_phase();
     }
     if (kind == 4 || kind == 5) {
         etbl_set_api_all(kind - 3, on);
