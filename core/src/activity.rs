@@ -486,3 +486,41 @@ impl Buffer {
 pub fn region(base: usize, len: usize) -> bool {
     base != 0 && base & 7 == 0 && len <= isize::MAX as usize && base <= usize::MAX - len
 }
+
+/// 64-bit word index of the `CUstream`/`cudaStream_t` field inside CUPTI
+/// `functionParams` for export-table callback `(domain, id)`.
+/// Returns `0..=8` for a direct `args[slot]` stream field, `-2` for
+/// `LaunchConfig` indirection (`args[0]->stream`), or `-1` if the API has
+/// no stream parameter.
+pub fn etbl_stream_arg_slot(domain: u32, id: u32) -> i32 {
+    if domain == 7 {
+        match id {
+            147 | 247 => 0,
+            145 | 163 | 246 | 250 => 1,
+            51 | 235 => 3,
+            41 | 225 => 4,
+            52 | 161 | 236 => 5,
+            211 | 214 | 269 | 270 | 505 | 506 => 6,
+            44 | 228 => 7,
+            143 | 244 => 8,
+            430 | 431 => -2,
+            _ => -1,
+        }
+    } else if domain == 6 {
+        match id {
+            295 | 436 => 0,
+            68 | 69 | 70 | 234 | 289 | 291 | 321 | 424 | 425 | 427 => 1,
+            62 | 64 => 2,
+            60 | 67 | 216 | 218 | 220 | 277 | 279 | 281 | 306 | 418 | 421 | 422 | 423 | 428
+            | 429 | 430 | 798 | 799 => 3,
+            66 | 283 | 293 | 419 | 420 | 778 | 779 => 4,
+            307 | 319 | 426 | 442 | 477 | 478 => 5,
+            796 | 797 => 7,
+            776 | 777 => 8,
+            652 | 653 => -2,
+            _ => -1,
+        }
+    } else {
+        -1
+    }
+}

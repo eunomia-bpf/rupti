@@ -1227,6 +1227,98 @@ def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
     else ok false
   else ok false
 
+/-- [rupti_core::activity::etbl_stream_arg_slot]:
+    Source: 'core/src/activity.rs', lines 495:0-526:1
+    Visibility: public -/
+def activity.etbl_stream_arg_slot
+  (domain : Std.U32) (id : Std.U32) : RustM Std.I32 := do
+  if domain = 7#u32
+  then
+    match id with
+    | 147#uscalar => ok 0#i32
+    | 247#uscalar => ok 0#i32
+    | 145#uscalar => ok 1#i32
+    | 163#uscalar => ok 1#i32
+    | 246#uscalar => ok 1#i32
+    | 250#uscalar => ok 1#i32
+    | 51#uscalar => ok 3#i32
+    | 235#uscalar => ok 3#i32
+    | 41#uscalar => ok 4#i32
+    | 225#uscalar => ok 4#i32
+    | 52#uscalar => ok 5#i32
+    | 161#uscalar => ok 5#i32
+    | 236#uscalar => ok 5#i32
+    | 211#uscalar => ok 6#i32
+    | 214#uscalar => ok 6#i32
+    | 269#uscalar => ok 6#i32
+    | 270#uscalar => ok 6#i32
+    | 505#uscalar => ok 6#i32
+    | 506#uscalar => ok 6#i32
+    | 44#uscalar => ok 7#i32
+    | 228#uscalar => ok 7#i32
+    | 143#uscalar => ok 8#i32
+    | 244#uscalar => ok 8#i32
+    | 430#uscalar => ok (-2)#i32
+    | 431#uscalar => ok (-2)#i32
+    | _ => ok (-1)#i32
+  else
+    if domain = 6#u32
+    then
+      match id with
+      | 295#uscalar => ok 0#i32
+      | 436#uscalar => ok 0#i32
+      | 68#uscalar => ok 1#i32
+      | 69#uscalar => ok 1#i32
+      | 70#uscalar => ok 1#i32
+      | 234#uscalar => ok 1#i32
+      | 289#uscalar => ok 1#i32
+      | 291#uscalar => ok 1#i32
+      | 321#uscalar => ok 1#i32
+      | 424#uscalar => ok 1#i32
+      | 425#uscalar => ok 1#i32
+      | 427#uscalar => ok 1#i32
+      | 62#uscalar => ok 2#i32
+      | 64#uscalar => ok 2#i32
+      | 60#uscalar => ok 3#i32
+      | 67#uscalar => ok 3#i32
+      | 216#uscalar => ok 3#i32
+      | 218#uscalar => ok 3#i32
+      | 220#uscalar => ok 3#i32
+      | 277#uscalar => ok 3#i32
+      | 279#uscalar => ok 3#i32
+      | 281#uscalar => ok 3#i32
+      | 306#uscalar => ok 3#i32
+      | 418#uscalar => ok 3#i32
+      | 421#uscalar => ok 3#i32
+      | 422#uscalar => ok 3#i32
+      | 423#uscalar => ok 3#i32
+      | 428#uscalar => ok 3#i32
+      | 429#uscalar => ok 3#i32
+      | 430#uscalar => ok 3#i32
+      | 798#uscalar => ok 3#i32
+      | 799#uscalar => ok 3#i32
+      | 66#uscalar => ok 4#i32
+      | 283#uscalar => ok 4#i32
+      | 293#uscalar => ok 4#i32
+      | 419#uscalar => ok 4#i32
+      | 420#uscalar => ok 4#i32
+      | 778#uscalar => ok 4#i32
+      | 779#uscalar => ok 4#i32
+      | 307#uscalar => ok 5#i32
+      | 319#uscalar => ok 5#i32
+      | 426#uscalar => ok 5#i32
+      | 442#uscalar => ok 5#i32
+      | 477#uscalar => ok 5#i32
+      | 478#uscalar => ok 5#i32
+      | 796#uscalar => ok 7#i32
+      | 797#uscalar => ok 7#i32
+      | 776#uscalar => ok 8#i32
+      | 777#uscalar => ok 8#i32
+      | 652#uscalar => ok (-2)#i32
+      | 653#uscalar => ok (-2)#i32
+      | _ => ok (-1)#i32
+    else ok (-1)#i32
+
 /-- [rupti_core::clock::{impl core::clone::Clone for rupti_core::clock::Clock}::clone]:
     Source: 'core/src/clock.rs', lines 2:9-2:14
     Visibility: public -/
