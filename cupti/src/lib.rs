@@ -11,13 +11,14 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[cfg(not(test))]
 #[no_mangle]
 extern "C" fn rust_eh_personality() {}
-use rupti_core::activity::{self, Work};
-use rupti_core::correlation::Stack;
-use rupti_core::ring::{Record, Ring};
-#[path = "../../ffi/src/common.rs"]
+use rupti::activity::{self, Work};
+use rupti::correlation::Stack;
+use rupti::graph;
+use rupti::ring::{self, Record, Ring};
+#[path = "../../src/common.rs"]
 mod common;
-#[path = "../../ffi/src/graph.rs"]
-mod graph;
+#[path = "../../src/graph_ffi.rs"]
+mod graph_ffi;
 use common::SavedErrno;
 mod timing;
 static NODES: Ring<64> = Ring::new();
@@ -68,23 +69,23 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
 }
 #[no_mangle]
 unsafe extern "C" fn callback_open(u: u32, e: u32) -> bool {
-    rupti_core::ring::callback_open(u, e)
+    rupti::ring::callback_open(u, e)
 }
 #[no_mangle]
 unsafe extern "C" fn gate_operand(op: u32) -> u32 {
-    rupti_core::ring::gate_operand(op)
+    rupti::ring::gate_operand(op)
 }
 #[no_mangle]
 unsafe extern "C" fn fork_event(e: u32, registered: bool, child: bool) -> u32 {
-    rupti_core::ring::fork_event(e, registered, child)
+    rupti::ring::fork_event(e, registered, child)
 }
 #[no_mangle]
 unsafe extern "C" fn user_gate(u: u32, close: bool, epoch: u32) -> u32 {
-    rupti_core::ring::gate(u, close, epoch)
+    rupti::ring::gate(u, close, epoch)
 }
 #[no_mangle]
 unsafe extern "C" fn fork_gen(epoch: u32, child: bool) -> u32 {
-    rupti_core::ring::fork_gen(epoch, child)
+    rupti::ring::fork_gen(epoch, child)
 }
 #[no_mangle]
 unsafe extern "C" fn rupti_ring_pop(out: &mut Record) -> i32 {
@@ -157,7 +158,7 @@ unsafe extern "C" fn route(
     enabled: bool,
     capture: bool,
 ) -> u32 {
-    rupti_core::graph::route(exec, owner, pid, instrumented, enabled, capture)
+    rupti::graph::route(exec, owner, pid, instrumented, enabled, capture)
 }
 #[no_mangle]
 unsafe extern "C" fn graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) {
@@ -249,7 +250,7 @@ extern "C" fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
 }
 #[no_mangle]
 extern "C" fn hw_retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
-    rupti_core::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
+    rupti::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
 }
 #[no_mangle]
 extern "C" fn marker_detail(id: u32) -> u32 {
@@ -266,7 +267,7 @@ extern "C" fn hw_qmd_disarm_can_clear(
     seq_now: u32,
     err: i32,
 ) -> bool {
-    rupti_core::hw_stamp::qmd_disarm_can_clear(active, seq_before, seq_now, err)
+    rupti::hw_stamp::qmd_disarm_can_clear(active, seq_before, seq_now, err)
 }
 #[no_mangle]
 unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
@@ -298,7 +299,7 @@ unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
 #[no_mangle]
 extern "C" fn counter_delta(before: &[u32; 5], after: &[u32; 5], out: &mut [u32; 5]) {
     let mut previous = [before[0], before[1], before[2], before[3]];
-    if let Some(words) = rupti_core::pma::deltas(after, &mut previous, [0, 4, 8, 12]) {
+    if let Some(words) = rupti::pma::deltas(after, &mut previous, [0, 4, 8, 12]) {
         out[..4].copy_from_slice(&words);
         out[4] = after[4].wrapping_sub(before[4]);
     }
@@ -306,23 +307,23 @@ extern "C" fn counter_delta(before: &[u32; 5], after: &[u32; 5], out: &mut [u32;
 
 #[no_mangle]
 extern "C" fn pm_metric(index: u32, delta: &[u32; 20], peak: u32) -> f64 {
-    let (num, den) = rupti_core::pma::eval_metric(index, delta, peak);
+    let (num, den) = rupti::pma::eval_metric(index, delta, peak);
     num as f64 / den as f64
 }
 
 #[no_mangle]
 extern "C" fn pm_interval(ns: u64) -> bool {
-    rupti_core::pma::pm_interval_valid(ns)
+    rupti::pma::pm_interval_valid(ns)
 }
 
 #[no_mangle]
 extern "C" fn pm_index(sequence: u64, capacity: u64) -> u64 {
-    rupti_core::pma::SampleRing::index(sequence, capacity)
+    rupti::pma::SampleRing::index(sequence, capacity)
 }
 
 #[no_mangle]
 extern "C" fn pm_catch_up(read: &mut u64, published: u64, capacity: u64, overflow: bool) -> bool {
-    let next = rupti_core::pma::SampleRing {
+    let next = rupti::pma::SampleRing {
         read: *read,
         overflow,
     }

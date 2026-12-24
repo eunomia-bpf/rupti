@@ -68,8 +68,8 @@ resolved Lake manifest. Skip dependency updates. From the source root run
 ```sh
 export RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_OFFLINE=true
 cargo build --release --locked --offline
-cargo test --release --locked --offline -p rupti-core
-cargo +nightly-2026-11-25 miri test --locked --offline -p rupti-core --tests
+cargo test --release --locked --offline -p rupti
+cargo +nightly-2026-11-25 miri test --locked --offline -p rupti --tests
 (cd verification && lake build)
 verification/check.sh
 tests/budget.sh

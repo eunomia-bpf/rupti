@@ -1,7 +1,7 @@
 #include <sys/mman.h>
 // Dynamic 64-bank HBM shadow-marker PTX backend for general CUDA Graphs (1..=4096 nodes,
 // covering kernel, memcpy, and memset nodes). Coalesced fan-out and fan-in markers stay
-// strictly off the critical path; bank/slot bounds are verified in core/src/hw_stamp.rs.
+// strictly off the critical path; bank/slot bounds are verified in src/hw_stamp.rs.
 static const char dyn_stamp_ptx[] =
     ".version 6.0\n.target sm_60\n.address_size 64\n"
     ".visible .entry rupti_dyn_probe(.param .u64 dst) {\n"
