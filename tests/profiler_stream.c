@@ -193,6 +193,9 @@ static void *stream(void *arg) {
     set.pPmSamplingObject = start.pPmSamplingObject = obj;
     assert(!cuptiPmSamplingSetConfig(&set));
     assert(!cuptiPmSamplingStart(&start));
+    // Reconfiguring or double-starting while sample_worker is live must return 1 without aliasing.
+    assert(cuptiPmSamplingSetConfig(&set) == 1);
+    assert(cuptiPmSamplingStart(&start) == 1);
     PmSamplingDisable disable = {sizeof disable, NULL, obj};
     assert(!cuptiPmSamplingDisable(&disable));
     assert(cuptiPmSamplingStart(&start) == 19);

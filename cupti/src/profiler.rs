@@ -430,7 +430,7 @@ unsafe fn select_metrics(
     let (mut selected, mut result, mut i) = (0u32, [0.0f64; PM_METRIC_COUNT], 0usize);
     while i < count {
         let ptr = unsafe { *names.add(i) };
-        if ptr.is_null() {
+        if !common::valid::<u8>(ptr.cast(), 1) {
             return 1;
         }
         let mut buf = [0u8; MAX_METRIC_NAME_LEN];
@@ -726,19 +726,14 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
 }
 
 unsafe fn drain_dma_samples(slot: &ProfilerSlot, overflow_out: &mut bool) -> c_int {
-    let (cfg, ctrl, prev) = unsafe {
-        (
-            &*slot.cfg.get(),
-            &mut *slot.ctrl.get(),
-            &mut *slot.previous.get(),
-        )
-    };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     let Some(drain) = cfg.reader.stream_drain else {
         return 0;
     };
     if !ctrl.dma_stream || ctrl.dma_batch.is_null() {
         return 0;
     }
+    let prev = unsafe { &mut *slot.previous.get() };
     let mut round = 0usize;
     while round < DMA_DRAIN_ROUNDS {
         let (mut count, mut ov) = (0usize, 0 as c_int);
@@ -815,8 +810,8 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     ctrl.dma_primed = false;
     ctrl.dma_overflow = false;
     let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
-    slot.object.store(null_mut(), Ordering::Release);
     ctrl.config = MetricPlan::default();
+    slot.object.store(null_mut(), Ordering::Release);
     close_rc
 }
 
@@ -1143,9 +1138,8 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
 
 unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let params = raw.cast::<PmSamplingSetConfig>();
-    let (cfg, ctrl, interval, hw_buf, cfg_sz, p_cfg, trigger) = unsafe {
+    let (ctrl, interval, hw_buf, cfg_sz, p_cfg, trigger) = unsafe {
         (
-            &mut *(*slot).cfg.get(),
             &mut *(*slot).ctrl.get(),
             addr_of!((*params).sampling_interval).read(),
             addr_of!((*params).hardware_buffer_size).read(),
@@ -1177,6 +1171,8 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     if rc != 0 {
         return rc;
     }
+    // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg`.
+    let cfg = unsafe { &mut *(*slot).cfg.get() };
     cfg.capacity = cap;
     cfg.interval = interval;
     ctrl.continuous = trigger == 0;
@@ -1185,84 +1181,87 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
 }
 
 unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    let hw_ok = match (
-        cfg.reader.stream_start,
-        cfg.reader.stream_stop,
-        cfg.reader.stream_drain,
-    ) {
-        (Some(start_fn), Some(_), Some(_)) => unsafe { start_fn(cfg.device, cfg.interval) == 0 },
+    let (reader, device, interval) = unsafe {
+        let cfg = &*slot.cfg.get();
+        (cfg.reader, cfg.device, cfg.interval)
+    };
+    let hw_ok = match (reader.stream_start, reader.stream_stop, reader.stream_drain) {
+        (Some(start_fn), Some(_), Some(_)) => unsafe { start_fn(device, interval) == 0 },
         _ => false,
     };
     if hw_ok {
         let batch =
             ffi::mmap_anon(DMA_DRAIN_BATCH * size_of::<FullSnapshot>()).cast::<FullSnapshot>();
         if batch.is_null() {
-            if let Some(stop_fn) = cfg.reader.stream_stop {
-                let _ = unsafe { stop_fn(cfg.device) };
+            if let Some(stop_fn) = reader.stream_stop {
+                let _ = unsafe { stop_fn(device) };
             }
             unsafe { release_ring(slot) };
             return 2;
         }
+        let ctrl = unsafe { &mut *slot.ctrl.get() };
         ctrl.dma_batch = batch;
         ctrl.dma_stream = true;
         return 0;
     }
     let arg = (slot as *const ProfilerSlot).cast_mut().cast::<c_void>();
-    if unsafe { ffi::thread_create(&mut ctrl.worker, sample_worker, arg) } != 0 {
+    let mut worker = 0usize;
+    if unsafe { ffi::thread_create(&mut worker, sample_worker, arg) } != 0 {
         unsafe { release_ring(slot) };
         return 2;
     }
+    unsafe { (*slot.ctrl.get()).worker = worker };
     0
 }
 
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    let (cfg, ctrl, prev) = unsafe {
-        (
-            &mut *slot.cfg.get(),
-            &mut *slot.ctrl.get(),
-            &mut *slot.previous.get(),
-        )
-    };
-    if ctrl.running || ctrl.stopped || !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)
-    {
-        return 1;
-    }
-    let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
-    if rc != 0 {
-        return profiler_pm_status(rc);
-    }
-    if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
-        return 27;
-    }
-    let cap = cfg.capacity as usize;
-    let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
-    if ring.is_null() {
-        return 2;
-    }
-    let mut i = 0usize;
-    while i < cap {
-        let cell = unsafe { &*ring.add(i) };
-        cell.sequence.store(0, Ordering::Relaxed);
-        let mut j = 0usize;
-        while j < SAMPLE_WORDS {
-            if let Some(w) = cell.words.get(j) {
-                w.store(0, Ordering::Relaxed);
-            }
-            j += 1;
+    let continuous = {
+        let ctrl = unsafe { &mut *slot.ctrl.get() };
+        if ctrl.running
+            || ctrl.stopped
+            || !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)
+        {
+            return 1;
         }
-        i += 1;
-    }
-    cfg.ring = ring;
-    ctrl.consumed = 0;
-    ctrl.dma_stream = false;
-    ctrl.dma_primed = false;
-    ctrl.dma_overflow = false;
-    slot.published.store(0, Ordering::SeqCst);
-    slot.quit.store(false, Ordering::SeqCst);
-    slot.error.store(0, Ordering::SeqCst);
-    if ctrl.continuous {
+        // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg` or `previous`.
+        let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
+        let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
+        if rc != 0 {
+            return profiler_pm_status(rc);
+        }
+        if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
+            return 27;
+        }
+        let cap = cfg.capacity as usize;
+        let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
+        if ring.is_null() {
+            return 2;
+        }
+        let mut i = 0usize;
+        while i < cap {
+            let cell = unsafe { &*ring.add(i) };
+            cell.sequence.store(0, Ordering::Relaxed);
+            let mut j = 0usize;
+            while j < SAMPLE_WORDS {
+                if let Some(w) = cell.words.get(j) {
+                    w.store(0, Ordering::Relaxed);
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        cfg.ring = ring;
+        ctrl.consumed = 0;
+        ctrl.dma_stream = false;
+        ctrl.dma_primed = false;
+        ctrl.dma_overflow = false;
+        slot.published.store(0, Ordering::SeqCst);
+        slot.quit.store(false, Ordering::SeqCst);
+        slot.error.store(0, Ordering::SeqCst);
+        ctrl.continuous
+    };
+    if continuous {
         let start_rc = unsafe { start_continuous_backend(slot) };
         if start_rc != 0 {
             return start_rc;

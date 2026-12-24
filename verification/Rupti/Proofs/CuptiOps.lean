@@ -624,14 +624,16 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       plan_sig plan_mask trigger_mode available ⦃ r =>
       (r.1 = 0#i32 ∨ r.1 = 1#i32 ∨ r.1 = 27#i32) ∧
       (r.1 ≠ 0#i32 → r.2 = 0#u64) ∧
-      (r.1 = 0#i32 →
+      (r.1 = 0#i32 ↔
         running = false ∧ stopped = false ∧ sampling_interval.val > 0 ∧ hw_buf_bytes.val > 0 ∧
         plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 ∧
         trigger_mode.val ≤ 1 ∧ (plan_mask &&& (~~~available)) = 0#u32 ∧
-        1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
         (trigger_mode = 0#u32 →
           50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 ∧
-          r.2.val = min (hw_buf_bytes.val / 104) 65536) ∧
+          hw_buf_bytes.val / 104 > 0)) ∧
+      (r.1 = 0#i32 →
+        1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
+        (trigger_mode = 0#u32 → r.2.val = min (hw_buf_bytes.val / 104) 65536) ∧
         (trigger_mode = 1#u32 → r.2.val = 1)) ⦄ := by
   unfold profiler_configure_check PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
@@ -647,9 +649,10 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
         b_post.mp ‹b = true›
       have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
         b1_post.mp ‹b1 = true›
-      refine ⟨Or.inl trivial, fun h => (h rfl).elim, fun _ =>
-        ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
-         by omega, by omega, hns.1, hns.2, by scalar_tac, fun h => by cases h⟩⟩
+      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
+          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
+        fun _ => ⟨by omega, by omega, by scalar_tac, fun h => by cases h⟩⟩
     · simp only [hgt, ite_false, bind_ok]
       step*
       have hlt : cap.val < 2 ^ UScalarTy.U64.numBits := by simp [UScalarTy.numBits]; scalar_tac
@@ -662,9 +665,10 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
         b_post.mp ‹b = true›
       have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
         b1_post.mp ‹b1 = true›
-      refine ⟨Or.inl trivial, fun h => (h rfl).elim, fun _ =>
-        ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
-         by scalar_tac, by scalar_tac, hns.1, hns.2, by scalar_tac, fun h => by cases h⟩⟩
+      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
+          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
+        fun _ => ⟨by scalar_tac, by scalar_tac, by scalar_tac, fun h => by cases h⟩⟩
   · simp only [show ¬(1#usize = 0#usize) by decide, show ¬(1#usize > 65536#usize) by decide,
       ite_false, bind_ok]
     step*
@@ -675,9 +679,10 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
     have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
       b_post.mp ‹b = true›
-    refine ⟨Or.inl trivial, fun h => (h rfl).elim, fun _ =>
-      ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by scalar_tac, hmask0,
-       by omega, by omega, fun h => h.elim, fun _ => hval⟩⟩
+    refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+      ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by scalar_tac, hmask0,
+        fun h => h.elim⟩, fun _ => trivial⟩,
+      fun _ => ⟨by omega, by omega, fun h => h.elim, fun _ => hval⟩⟩
 
 @[step] theorem profiler_decode_stop_reason_spec (count capacity : Usize) :
     profiler_decode_stop_reason count capacity ⦃ r =>
