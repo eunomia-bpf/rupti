@@ -439,4 +439,266 @@ theorem apply_mem_extra_exact (w : Array U64 28#usize) (gnode : U64) (gid cid ct
   apply (spec_ok _).mpr
   simp_all [global_simps]
 
+
+
+
+
+
+
+
+
+theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : activity.KernelExtra) :
+    activity.encode_work w a b rc ext ⦃ r =>
+      ((w.kind = 3#u32 ∨ w.kind = 10#u32) →
+        (r.val[21]'(by simp)).val % 4294967296 = ext.channel_id.val ∧
+        (r.val[21]'(by simp)).val / 4294967296 = ext.channel_type.val ∧
+        (r.val[25]'(by simp)).val % 4294967296 = ext.max_potential_cluster_size.val ∧
+        (r.val[25]'(by simp)).val / 4294967296 = ext.max_active_clusters.val ∧
+        (r.val[27]'(by simp)).val = (IScalar.hcast .U32 ext.priority).val ∧
+        (ext.local_memory_total ≠ 0#u64 → r.val[24]? = some ext.local_memory_total)) ∧
+      ((w.kind = 1#u32 ∨ w.kind = 2#u32) →
+        r.val[8]? = some w.node ∧
+        (r.val[9]'(by simp)).val % 4294967296 = w.graph.val ∧
+        (r.val[9]'(by simp)).val / 4294967296 = (w.stream &&& 63#u32).val ∧
+        (r.val[10]'(by simp)).val = if w.kind = 1#u32 ∧ w.event = 1#u32 then 1 else 2) ∧
+      (w.kind ≠ 3#u32 ∧ w.kind ≠ 10#u32 ∧ w.kind ≠ 1#u32 ∧ w.kind ≠ 2#u32 →
+        (r.val[0]'(by simp)).val % 4294967296 = w.kind.val) ⦄ := by
+  unfold activity.encode_work
+  apply spec_bind (encode w a b rc)
+  intro words hwords
+  by_cases h3 : w.kind = 3#u32
+  · simp only [h3, ite_true]
+    apply spec_mono (apply_kernel_extra_exact words ext)
+    intro r hr
+    refine ⟨fun _ => hr, fun hm => ?_, fun ho => (ho.1 rfl).elim⟩
+    rcases hm with h | h <;> cases h
+  · simp only [h3, ite_false]
+    by_cases h10 : w.kind = 10#u32
+    · simp only [h10, ite_true]
+      apply spec_mono (apply_kernel_extra_exact words ext)
+      intro r hr
+      refine ⟨fun _ => hr, fun hm => ?_, fun ho => (ho.2.1 rfl).elim⟩
+      rcases hm with h | h <;> cases h
+    · simp only [h10, ite_false]
+      by_cases h1 : w.kind = 1#u32
+      · simp only [h1, ite_true]
+        have hct : (if w.event = 1#u32 then ok 1#u32 else ok 2#u32) ⦃ c =>
+            c.val = if w.event = 1#u32 then 1 else 2 ⦄ := by
+          by_cases he : w.event = 1#u32 <;> simp [he]
+        apply spec_bind hct
+        intro c hc
+        simp only [lift, bind_ok]
+        apply spec_mono (apply_mem_extra_exact words w.node w.graph (w.stream &&& 63#u32) c)
+        intro r hr
+        refine ⟨fun hk => ?_, fun _ => ⟨hr.1, hr.2.1, hr.2.2.1, by simp [hr.2.2.2, hc]⟩, fun ho => (ho.2.2.1 rfl).elim⟩
+        rcases hk with h | h <;> cases h
+      · simp only [h1, ite_false]
+        by_cases h2 : w.kind = 2#u32
+        · simp only [h2, ite_true, lift, bind_ok]
+          apply spec_mono (apply_mem_extra_exact words w.node w.graph (w.stream &&& 63#u32) 2#u32)
+          intro r hr
+          refine ⟨fun hk => ?_, fun _ => ⟨hr.1, hr.2.1, hr.2.2.1, by simp [hr.2.2.2]⟩, fun ho => (ho.2.2.2 rfl).elim⟩
+          rcases hk with h | h <;> cases h
+        · simp only [h2, ite_false, spec_ok]
+          exact ⟨by simp, by simp, fun _ => hwords.1⟩
+
+private theorem stack_peek_total (s : correlation.Stack) (k : Usize) :
+    s.peek k ⦃ _ => True ⦄ := by
+  unfold correlation.Stack.peek correlation.valid
+  by_cases hgt : k > 0#usize
+  · simp only [hgt, ite_true, bind_ok]
+    by_cases hlt : k < 6#usize
+    · have hkl : k.val < 6 := by scalar_tac
+      simp only [hlt, decide_true, ite_true]
+      step as ⟨i, _⟩
+      simp only [lift, bind_ok]
+      by_cases h0 : (UScalar.cast .Usize i) = 0#usize
+      · simp [h0]
+      · simp only [h0, ite_false]
+        by_cases h64 : (UScalar.cast .Usize i) > 64#usize
+        · simp [h64]
+        · simp only [h64, ite_false]
+          have hil : (UScalar.cast .Usize i).val < 65 := by scalar_tac
+          step*
+    · simp [hlt]
+  · simp [hgt]
+
+private theorem external_total (d : U32) (v : U64) (id : U32) :
+    activity.external d v id ⦃ _ => True ⦄ := by
+  unfold activity.external
+  apply spec_bind (RecordProof.pair 39#u32 d)
+  intro _ _
+  step*
+
+theorem pack_api_records_loop_spec (api : Array U64 5#usize) (stack : correlation.Stack)
+    (buf : Array U64 20#usize) (used count k : Usize)
+    (hk1 : 1 ≤ k.val) (hk6 : k.val ≤ 6) (hc1 : 1 ≤ count.val) (hck : count.val ≤ k.val)
+    (hu : used.val = 3 * (count.val - 1)) :
+    activity.pack_api_records_loop api stack buf used count k ⦃ r =>
+      1 ≤ r.2.2.val ∧ r.2.2.val ≤ 6 ∧ r.2.1.val = 3 * (r.2.2.val - 1) ⦄ := by
+  unfold activity.pack_api_records_loop
+  apply loop.spec_decr_nat
+    (fun s => 6 - s.2.2.2.val)
+    (fun s => 1 ≤ s.2.2.2.val ∧ s.2.2.2.val ≤ 6 ∧
+      1 ≤ s.2.2.1.val ∧ s.2.2.1.val ≤ s.2.2.2.val ∧
+      s.2.1.val = 3 * (s.2.2.1.val - 1))
+  · rintro ⟨b, u, c, j⟩ ⟨hj1, hj6, hc1', hcj, hu'⟩
+    dsimp only at hj1 hj6 hc1' hcj hu' ⊢
+    unfold activity.pack_api_records_loop.body
+    by_cases hle : j ≤ 5#usize
+    · simp only [hle, ite_true]
+      have hjle5 : j.val ≤ 5 := by scalar_tac
+      apply spec_bind (stack_peek_total stack j)
+      intro o _
+      have hstep : (match o with
+          | none => ok (b, u, c)
+          | some v => do
+            let i ← lift (UScalar.cast .U32 j)
+            let i1 ← Array.index_usize api 4#usize
+            let i2 ← lift (UScalar.cast .U32 i1)
+            let rec ← activity.external i v i2
+            if u <= 12#usize then
+              let i3 ← Array.index_usize rec 0#usize
+              let buf2 ← Array.update b u i3
+              let i4 ← Array.index_usize rec 1#usize
+              let i5 ← u + 1#usize
+              let buf3 ← Array.update buf2 i5 i4
+              let i6 ← Array.index_usize rec 2#usize
+              let i7 ← u + 2#usize
+              let a ← Array.update buf3 i7 i6
+              let used2 ← u + 3#usize
+              let count2 ← c + 1#usize
+              ok (a, used2, count2)
+            else ok (b, u, c)) ⦃ p =>
+          1 ≤ p.2.2.val ∧ p.2.2.val ≤ j.val + 1 ∧ p.2.1.val = 3 * (p.2.2.val - 1) ⦄ := by
+        cases o with
+        | none =>
+          apply (spec_ok _).mpr; dsimp only; exact ⟨hc1', by omega, hu'⟩
+        | some v =>
+          simp only [lift, bind_ok]
+          step as ⟨i1, _⟩
+          apply spec_bind (external_total (UScalar.cast .U32 j) v (UScalar.cast .U32 i1))
+          intro rec _
+          have hule12 : u ≤ 12#usize := by scalar_tac
+          simp only [hule12, ite_true]
+          step as ⟨i3, _⟩
+          step as ⟨buf2, _⟩
+          step as ⟨i4, _⟩
+          step as ⟨i5, hi5⟩
+          step as ⟨buf3, _⟩
+          step as ⟨i6, _⟩
+          step as ⟨i7, hi7⟩
+          step as ⟨a, _⟩
+          step as ⟨used2, hused2⟩
+          step as ⟨count2, hcount2⟩
+          exact ⟨by omega, by omega, by omega⟩
+      apply spec_bind hstep
+      rintro ⟨b1, u1, c1⟩ ⟨hc1'', hcj'', hu''⟩
+      dsimp only at hc1'' hcj'' hu'' ⊢
+      step as ⟨j1, hj1'⟩
+      refine ⟨by omega, by omega, hc1'', by omega, hu'', by omega⟩
+    · simp only [hle, ite_false, spec_ok]
+      exact ⟨hc1', by omega, hu'⟩
+  · exact ⟨hk1, hk6, hc1, hck, hu⟩
+
+theorem pack_api_records_spec (api : Array U64 5#usize) (stack : correlation.Stack) :
+    activity.pack_api_records api stack ⦃ r =>
+      1 ≤ r.2.2.val ∧ r.2.2.val ≤ 6 ∧
+      r.2.1.val = (3 * (r.2.2.val - 1) + 5) * 8 ∧ r.2.1.val ≤ 160 ∧
+      r.1.val[3 * (r.2.2.val - 1)]? = api.val[0]? ∧
+      r.1.val[3 * (r.2.2.val - 1) + 1]? = api.val[1]? ∧
+      r.1.val[3 * (r.2.2.val - 1) + 2]? = api.val[2]? ∧
+      r.1.val[3 * (r.2.2.val - 1) + 3]? = api.val[3]? ∧
+      r.1.val[3 * (r.2.2.val - 1) + 4]? = api.val[4]? ⦄ := by
+  unfold activity.pack_api_records
+  have hrep : CoreModels.core.array.repeat 20#usize CoreModels.core.U64.Insts.CoreCloneClone 0#u64 ⦃ a =>
+      a = Array.repeat 20#usize 0#u64 ⦄ := by
+    apply StorageProof.triple
+    apply CoreModels.core.array.repeat_spec
+    intro y
+    simp [CoreModels.core.U64.Insts.CoreCloneClone.clone,
+      Std.Do.Triple, Std.Do.WP.wp, Std.Do.PredTrans.apply]
+  apply spec_bind hrep
+  intro buf _
+  apply spec_bind (pack_api_records_loop_spec api stack buf 0#usize 1#usize 1#usize
+    (by decide) (by decide) (by decide) (by decide) (by decide))
+  rintro ⟨buf1, used, count⟩ ⟨hc1, hc6, hu⟩
+  dsimp only at hc1 hc6 hu
+  have hbuf2 : (if used ≤ 15#usize then do
+      let i ← Array.index_usize api 0#usize
+      let buf3 ← Array.update buf1 used i
+      let i1 ← Array.index_usize api 1#usize
+      let i2 ← used + 1#usize
+      let buf4 ← Array.update buf3 i2 i1
+      let i3 ← Array.index_usize api 2#usize
+      let i4 ← used + 2#usize
+      let buf5 ← Array.update buf4 i4 i3
+      let i5 ← Array.index_usize api 3#usize
+      let i6 ← used + 3#usize
+      let buf6 ← Array.update buf5 i6 i5
+      let i7 ← Array.index_usize api 4#usize
+      let i8 ← used + 4#usize
+      Array.update buf6 i8 i7
+    else ok buf1) ⦃ buf2 =>
+      buf2.val[used.val]? = api.val[0]? ∧
+      buf2.val[used.val + 1]? = api.val[1]? ∧
+      buf2.val[used.val + 2]? = api.val[2]? ∧
+      buf2.val[used.val + 3]? = api.val[3]? ∧
+      buf2.val[used.val + 4]? = api.val[4]? ⦄ := by
+    split
+    · rename_i hule
+      step as ⟨i0, _, hi0⟩
+      step as ⟨buf3, hbuf3⟩
+      step as ⟨i1, _, hi1⟩
+      step as ⟨u1, hu1⟩
+      step as ⟨buf4, hbuf4⟩
+      step as ⟨i2, _, hi2⟩
+      step as ⟨u2, hu2⟩
+      step as ⟨buf5, hbuf5⟩
+      step as ⟨i3, _, hi3⟩
+      step as ⟨u3, hu3⟩
+      step as ⟨buf6, hbuf6⟩
+      step as ⟨i4, _, hi4⟩
+      step as ⟨u4, hu4⟩
+      step as ⟨buf7, hbuf7⟩
+      subst hbuf3 hbuf4 hbuf5 hbuf6 hbuf7
+      have hlen : buf1.val.length = 20 := by scalar_tac
+      have hal : api.val.length = 5 := by scalar_tac
+      have ha0 : api.val[0]? = some i0 := by rw [List.getElem?_eq_getElem (by omega), hi0]
+      have ha1 : api.val[1]? = some i1 := by rw [List.getElem?_eq_getElem (by omega), hi1]
+      have ha2 : api.val[2]? = some i2 := by rw [List.getElem?_eq_getElem (by omega), hi2]
+      have ha3 : api.val[3]? = some i3 := by rw [List.getElem?_eq_getElem (by omega), hi3]
+      have ha4 : api.val[4]? = some i4 := by rw [List.getElem?_eq_getElem (by omega), hi4]
+      have hset_ne : ∀ (xs : List U64) (p q : Nat) (v : U64), p ≠ q → (xs.set p v)[q]? = xs[q]? :=
+        fun xs p q v h => List.getElem?_set_ne h
+      have hset_eq : ∀ (xs : List U64) (p : Nat) (v : U64), p < xs.length → (xs.set p v)[p]? = some v :=
+        fun xs p v h => List.getElem?_set_self h
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
+      · simp only [Array.set_val_eq, hu, hu1, hu2, hu3, hu4, ha0]
+        rw [hset_ne _ _ _ _ (by omega), hset_ne _ _ _ _ (by omega),
+          hset_ne _ _ _ _ (by omega), hset_ne _ _ _ _ (by omega),
+          hset_eq _ _ _ (by omega)]
+      · simp only [Array.set_val_eq, hu, hu1, hu2, hu3, hu4, ha1]
+        rw [hset_ne _ _ _ _ (by omega), hset_ne _ _ _ _ (by omega),
+          hset_ne _ _ _ _ (by omega), hset_eq _ _ _ (by simp [hlen]; omega)]
+      · simp only [Array.set_val_eq, hu, hu1, hu2, hu3, hu4, ha2]
+        rw [hset_ne _ _ _ _ (by omega), hset_ne _ _ _ _ (by omega),
+          hset_eq _ _ _ (by simp [hlen]; omega)]
+      · simp only [Array.set_val_eq, hu, hu1, hu2, hu3, hu4, ha3]
+        rw [hset_ne _ _ _ _ (by omega), hset_eq _ _ _ (by simp [hlen]; omega)]
+      · simp only [Array.set_val_eq, hu, hu1, hu2, hu3, hu4, ha4]
+        rw [hset_eq _ _ _ (by simp [hlen]; omega)]
+    · rename_i hgt
+      exfalso; apply hgt; scalar_tac
+  apply spec_bind hbuf2
+  rintro buf2 ⟨hb0, hb1, hb2, hb3, hb4⟩
+  step as ⟨wcnt, hwcnt⟩
+  step as ⟨bytes, hbytes⟩
+  refine ⟨hc1, hc6, by omega, by omega, ?_, ?_, ?_, ?_, ?_⟩
+  · simpa [hu] using hb0
+  · simpa [hu] using hb1
+  · simpa [hu] using hb2
+  · simpa [hu] using hb3
+  · simpa [hu] using hb4
+
 end RecordProof

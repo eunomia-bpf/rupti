@@ -817,4 +817,523 @@ theorem graph_instantiate_ops_releases_on_splice_fail (self : graph.GraphCore) (
   cases hp
   exact (spec_ok _).mpr ⟨hirc2, hown2, hcomp2, by simp [hinst2], hevd2⟩
 
+
+
+
+
+
+
+
+
+
+
+-- 4. GraphCore.plan_stamp_step_ops & GraphCore.plan_stamps_ops (PTX timestamp graph planner)
+private theorem trailing_zeros_u32_total (x : U32) :
+    graph.trailing_zeros_u32 x ⦃ r => r.val ≤ 32 ⦄ := by
+  unfold graph.trailing_zeros_u32
+  split
+  · exact (spec_ok _).mpr (by decide)
+  · unfold graph.trailing_zeros_u32_loop
+    apply loop.spec_decr_nat
+      (fun (st : U32 × U32) => 32 - st.2.val)
+      (fun (st : U32 × U32) => st.2.val ≤ 32)
+    · rintro ⟨x1, n1⟩ hn1
+      dsimp only at hn1 ⊢
+      unfold graph.trailing_zeros_u32_loop.body
+      split
+      · rename_i hlt
+        have hnlt : n1.val < 32 := by scalar_tac
+        simp only [lift, bind_ok]
+        split
+        · step as ⟨x2, _⟩
+          step as ⟨n2, hn2⟩
+          exact ⟨by omega, by omega⟩
+        · exact (spec_ok _).mpr hn1
+      · exact (spec_ok _).mpr hn1
+    · show (0#u32).val ≤ 32
+      decide
+
+private theorem range_u32_next_spec (it : CoreModels.core.ops.range.Range U32)
+    (hend : it.end = 32#u32) (hst : it.start.val ≤ 32) :
+    CoreModels.core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator.next
+      CoreModels.core.U32.Insts.CoreIterRangeStep it ⦃ res =>
+      (res.1 = none → it.start.val = 32) ∧
+      (∀ i, res.1 = some i → i = it.start ∧ i.val < 32 ∧
+        res.2.end = 32#u32 ∧ res.2.start.val = it.start.val + 1) ⦄ := by
+  unfold CoreModels.core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator.next
+    CoreModels.core.IteratorRange.next
+    CoreModels.core.U32.Insts.CoreIterRangeStep
+    CoreModels.core.U32.Insts.CoreCmpPartialOrdU32
+    CoreModels.core.mkUPartialOrd
+    CoreModels.core.U32.Insts.CoreCloneClone
+    CoreModels.core.U32.Insts.CoreCloneClone.clone
+  dsimp only
+  simp only [bind_ok]
+  split
+  · rename_i hlt
+    have hlt' : it.start.val < 32 := by
+      have := (compare_lt_iff_lt (a := it.start.val) (b := it.end.val)).mp hlt
+      rw [hend] at this; scalar_tac
+    have hfwd : CoreModels.core.U32.Insts.CoreIterRangeStep.forward_checked it.start 1#usize ⦃ o =>
+        ∃ nxt, o = some nxt ∧ nxt.val = it.start.val + 1 ⦄ := by
+      unfold CoreModels.core.U32.Insts.CoreIterRangeStep.forward_checked
+      have htry : CoreModels.core.U32.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from 1#usize ⦃ r =>
+          r = CoreModels.core.result.Result.Ok 1#u32 ⦄ := by
+        unfold CoreModels.core.U32.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from
+        simp only [lift, bind_ok]
+        split
+        · rename_i hgt
+          exfalso
+          have h32 : (UScalar.cast .Usize CoreModels.core.num.U32.MAX).val = 4294967295 := by
+            unfold CoreModels.core.num.U32.MAX U32.rMax
+            have hle : 4294967295 ≤ Usize.max := by scalar_tac
+            scalar_tac
+          scalar_tac
+        · split
+          · rename_i hltm
+            exfalso; unfold CoreModels.core.num.U32.MIN at hltm; scalar_tac
+          · apply (spec_ok _).mpr
+            congr 1
+            apply UScalar.eq_of_val_eq
+            scalar_tac
+      apply spec_bind htry; intro r hr; subst hr
+      unfold CoreModels.core.num.U32.checked_add CoreModels.core.num.U32.overflowing_add
+        rust_primitives.arithmetic.overflowing_add_u32
+      simp only [UScalar.overflowing_add, bind_ok]
+      have hfb : it.start.bv.uaddOverflow 1#u32.bv = false := by
+        simp only [BitVec.uaddOverflow, decide_eq_false_iff_not]
+        change ¬(it.start.val + 1 ≥ 2 ^ 32)
+        omega
+      rw [hfb]
+      apply (spec_ok _).mpr
+      refine ⟨_, rfl, ?_⟩
+      change (it.start.val + 1) % 2 ^ 32 = it.start.val + 1
+      exact Nat.mod_eq_of_lt (by omega)
+    apply spec_bind hfwd; rintro o ⟨nxt, ho, hnxt⟩; subst ho
+    apply (spec_ok _).mpr
+    exact ⟨fun h => (by cases h), fun i hi => by cases hi; exact ⟨rfl, hlt', hend, hnxt⟩⟩
+  · rename_i heq0
+    have heq : it.start.val = 32 := by
+      have := (compare_eq_iff_eq (a := it.start.val) (b := it.end.val)).mp heq0
+      rw [hend] at this; scalar_tac
+    apply (spec_ok _).mpr
+    exact ⟨fun _ => heq, fun _ h => (by cases h)⟩
+  · rename_i hgt0
+    exfalso
+    have := (compare_gt_iff_gt (a := it.start.val) (b := it.end.val)).mp hgt0
+    rw [hend] at this; scalar_tac
+
+private theorem count_ones_u32_total (x : U32) :
+    CoreModels.core.num.U32.count_ones x ⦃ r => r.val ≤ 32 ⦄ := by
+  unfold CoreModels.core.num.U32.count_ones CoreModels.core.num.U32.count_ones_loop
+  apply loop.spec_decr_nat
+    (fun (st : CoreModels.core.ops.range.Range U32 × U32) => st.1.end.val - st.1.start.val)
+    (fun (st : CoreModels.core.ops.range.Range U32 × U32) =>
+      st.1.end = 32#u32 ∧ st.1.start.val ≤ 32 ∧ st.2.val ≤ st.1.start.val)
+  · rintro ⟨it, n⟩ ⟨hend, hst, hn⟩
+    dsimp only at hend hst hn ⊢
+    unfold CoreModels.core.num.U32.count_ones_loop.body
+    apply spec_bind (range_u32_next_spec it hend hst)
+    rintro ⟨o, it2⟩ ⟨hnone, hsome⟩
+    dsimp only at hnone hsome
+    cases o with
+    | none =>
+      have := hnone rfl
+      apply (spec_ok _).mpr; omega
+    | some i =>
+      obtain ⟨hieq, hilt, hend2, hst2⟩ := hsome i rfl
+      subst hieq
+      step as ⟨sh, _⟩
+      simp only [lift, bind_ok]
+      split
+      · step as ⟨n1, hn1⟩
+        exact ⟨hend2, by omega, by omega, by rw [hend, hend2]; scalar_tac⟩
+      · apply (spec_ok _).mpr
+        change it2.end = 32#u32 ∧ it2.start.val ≤ 32 ∧ n.val ≤ it2.start.val ∧
+          it2.end.val - it2.start.val < it.end.val - it.start.val
+        exact ⟨hend2, by omega, by omega, by rw [hend, hend2]; scalar_tac⟩
+  · exact ⟨rfl, by decide, by decide⟩
+
+private theorem shadow_total (ins outs : Usize) (parent next : U64) :
+    graph.shadow ins outs parent next ⦃ _ => True ⦄ := by
+  unfold graph.shadow
+  step*
+
+private theorem ready_loop_total (s : Slice U32) (done1 : U32) :
+    graph.ready_loop s done1 0#usize ⦃ _ => True ⦄ := by
+  unfold graph.ready_loop
+  apply loop.spec_decr_nat (fun (i : Usize) => s.val.length - i.val) (fun (i : Usize) => i.val ≤ s.val.length)
+  · intro i hi
+    unfold graph.ready_loop.body
+    simp only [CoreModels.core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
+    split
+    · rename_i hlt
+      have hlt' : i.val < s.val.length := by scalar_tac
+      split
+      · rename_i h32
+        have hi32 : i.val < 32 := by scalar_tac
+        step as ⟨i2, _⟩
+        simp only [lift, bind_ok]
+        split
+        · step as ⟨i1, hi1⟩
+          exact ⟨by omega, by omega⟩
+        · step as ⟨w, _⟩
+          split
+          · step as ⟨i1, hi1⟩
+            exact ⟨by omega, by omega⟩
+          · exact (spec_ok _).mpr trivial
+      · exact (spec_ok _).mpr trivial
+    · exact (spec_ok _).mpr trivial
+  · exact Nat.zero_le _
+
+private theorem ready_total (s : Slice U32) (done1 : U32) :
+    graph.ready s done1 ⦃ _ => True ⦄ := by
+  unfold graph.ready
+  apply spec_bind (ready_loop_total s done1)
+  intro i _
+  simp only [CoreModels.core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
+  split
+  · split <;> exact (spec_ok _).mpr trivial
+  · exact (spec_ok _).mpr trivial
+
+private theorem advance_total (s : Slice U32) (done1 : U32) :
+    graph.advance s done1 ⦃ _ => True ⦄ := by
+  unfold graph.advance
+  apply spec_bind (ready_total s done1)
+  intro o _
+  cases o with
+  | none =>
+    simp [core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+  | some i =>
+    have hbr : core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch (some i) ⦃ c =>
+        c = CoreModels.core.ops.control_flow.ControlFlow.Continue i ⦄ := by
+      simp [core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+    apply spec_bind hbr; intro c hc; subst hc
+    dsimp only
+    split
+    · exact (spec_ok _).mpr trivial
+    · rename_i h32
+      have hi32 : i.val < 32 := by scalar_tac
+      step*
+
+theorem graph_plan_stamp_step_ops_bounds {O : Type} (inst : graph.GraphOs O)
+    (self : graph.GraphCore) (os : O) (rank i : Usize)
+    (outgoing : Array Usize 32#usize) (ends : Array U64 32#usize) (next : U64)
+    (hbad : rank ≥ 32#usize ∨ i ≥ 32#usize) :
+    self.plan_stamp_step_ops inst os rank i outgoing ends next ⦃ res =>
+      res = (none, self, os, ends) ⦄ := by
+  unfold graph.GraphCore.plan_stamp_step_ops
+  split
+  · exact (spec_ok _).mpr rfl
+  · rename_i hnr
+    split
+    · exact (spec_ok _).mpr rfl
+    · rename_i hni
+      exfalso; rcases hbad with h | h
+      · exact hnr h
+      · exact hni h
+
+theorem graph_plan_stamp_step_ops_spec (self : graph.GraphCore) (s : GraphLog)
+    (rank i : Usize) (outgoing : Array Usize 32#usize) (ends : Array U64 32#usize) (next : U64) :
+    self.plan_stamp_step_ops graphLogInst s rank i outgoing ends next ⦃ res =>
+      res.2.1.state = self.state ∧ res.2.1.incoming = self.incoming ∧
+      res.2.1.nodes = self.nodes ∧ res.2.2.1 = s ∧
+      (s.nodeParamsRes = none → res.1 = none) ⦄ := by
+  unfold graph.GraphCore.plan_stamp_step_ops
+  split
+  · apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+  · rename_i hnr
+    split
+    · apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+    · rename_i hni
+      have hrlt : rank.val < 32 := by scalar_tac
+      have hilt : i.val < 32 := by scalar_tac
+      step as ⟨deps, _⟩
+      apply spec_bind (trailing_zeros_u32_total deps)
+      intro tz _
+      simp only [lift, bind_ok]
+      have hout : (if (UScalar.cast .Usize tz) < 32#usize then Array.index_usize outgoing (UScalar.cast .Usize tz) else ok 0#usize) ⦃ _ => True ⦄ := by
+        split
+        · rename_i hp
+          have hlt : (UScalar.cast .Usize tz).val < 32 := by scalar_tac
+          step*
+        · exact (spec_ok _).mpr trivial
+      apply spec_bind hout; intro out_deg _
+      have hend : (if (UScalar.cast .Usize tz) < 32#usize then Array.index_usize ends (UScalar.cast .Usize tz) else ok 0#u64) ⦃ _ => True ⦄ := by
+        split
+        · rename_i hp
+          have hlt : (UScalar.cast .Usize tz).val < 32 := by scalar_tac
+          step*
+        · exact (spec_ok _).mpr trivial
+      apply spec_bind hend; intro parent_end _
+      apply spec_bind (count_ones_u32_total deps)
+      intro ones _
+      apply spec_bind (shadow_total (UScalar.cast .Usize ones) out_deg parent_end next)
+      intro o _
+      cases o with
+      | none =>
+        simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+          core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual, bind_ok]
+        apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+      | some tup =>
+        rcases tup with ⟨st, en, tot, gate⟩
+        have hbr1 : core.option.Option.Insts.CoreOpsTry_traitTry.branch (some (st, en, tot, gate)) ⦃ c =>
+            c = CoreModels.core.ops.control_flow.ControlFlow.Continue (st, en, tot, gate) ⦄ := by
+          simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+            core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+        apply spec_bind hbr1; intro c1 hc1; subst hc1
+        have hsub : CoreModels.core.num.Usize.checked_sub (UScalar.cast .Usize en) 1#usize ⦃ _ => True ⦄ := by
+          unfold CoreModels.core.num.Usize.checked_sub CoreModels.core.num.Usize.overflowing_sub
+            rust_primitives.arithmetic.overflowing_sub_usize
+          simp only [bind_ok]
+          cases uoverflowing_sub (UScalar.cast .Usize en) 1#usize with
+          | mk _ ov => cases ov <;> exact (spec_ok _).mpr trivial
+        apply spec_bind hsub; intro o1 _
+        cases o1 with
+        | none =>
+          simp only [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+            core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual, bind_ok]
+          apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+        | some pidx =>
+          have hbr2 : core.option.Option.Insts.CoreOpsTry_traitTry.branch (some pidx) ⦃ c =>
+              c = CoreModels.core.ops.control_flow.ControlFlow.Continue pidx ⦄ := by
+            simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+              core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+          apply spec_bind hbr2; intro c2 hc2; subst hc2
+          dsimp only
+          split
+          · apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+          · rename_i hlt96
+            have hp96 : pidx.val < 96 := by scalar_tac
+            step as ⟨node, _⟩
+            have hnp : graphLogInst.node_params s node ⦃ p => p = (s.nodeParamsRes, s) ⦄ := by
+              simp [graphLogInst]
+            apply spec_bind hnp; rintro ⟨onp, s1⟩ h1; cases h1
+            cases hnp' : s.nodeParamsRes with
+            | none =>
+              have hbrn : core.option.Option.Insts.CoreOpsTry_traitTry.branch (none : Option U64) ⦃ c =>
+                  c = CoreModels.core.ops.control_flow.ControlFlow.Break none ⦄ := by
+                simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+                  core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+              apply spec_bind hbrn; intro c3 hc3; subst hc3
+              have hfr : core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual U64 none ⦃ o =>
+                  o = none ⦄ := by
+                simp [core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+              apply spec_bind hfr; intro o3 ho3; subst ho3
+              apply (spec_ok _).mpr; exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+            | some fn_val =>
+              have hbr3 : core.option.Option.Insts.CoreOpsTry_traitTry.branch (some fn_val) ⦃ c =>
+                  c = CoreModels.core.ops.control_flow.ControlFlow.Continue fn_val ⦄ := by
+                simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+                  core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+              apply spec_bind hbr3; intro c3 hc3; subst hc3
+              step as ⟨a_slots, _⟩
+              step as ⟨ends1, _⟩
+              have hgv : (if gate = true then ok (UScalar.cast .U64 deps) else ok 0#u64) ⦃ _ => True ⦄ := by
+                cases gate <;> exact (spec_ok _).mpr trivial
+              apply spec_bind hgv; intro gv _
+              step as ⟨a_plan, _⟩
+              intro h; cases h
+
+theorem graph_plan_stamps_ops_loop0_spec (kinds : Array I32 32#usize) (n k : Usize)
+    (all_k : Bool) (hn : n.val ≤ 32) (hk : k.val ≤ n.val) :
+    graph.GraphCore.plan_stamps_ops_loop0 kinds n all_k k ⦃ b =>
+      b = true ↔ all_k = true ∧ ∀ j (hj : j < 32), k.val ≤ j → j < n.val → kinds.val[j]'(by simp; omega) = 0#i32 ⦄ := by
+  unfold graph.GraphCore.plan_stamps_ops_loop0
+  apply loop.spec_decr_nat
+    (fun (st : Bool × Usize) => n.val - st.2.val)
+    (fun (st : Bool × Usize) => st.2.val ≤ n.val ∧
+      ((st.1 = true ∧ ∀ j (hj : j < 32), st.2.val ≤ j → j < n.val → kinds.val[j]'(by simp; omega) = 0#i32) ↔
+       (all_k = true ∧ ∀ j (hj : j < 32), k.val ≤ j → j < n.val → kinds.val[j]'(by simp; omega) = 0#i32)))
+  · rintro ⟨ak, j⟩ ⟨hjle, hiff⟩
+    dsimp only at hjle hiff ⊢
+    unfold graph.GraphCore.plan_stamps_ops_loop0.body
+    cases ak with
+    | false =>
+      apply (spec_ok _).mpr
+      constructor
+      · intro h; cases h
+      · intro h; exact (Bool.false_ne_true (hiff.mpr h).1).elim
+    | true =>
+      simp only [↓reduceIte]
+      split
+      · rename_i hlt
+        have hjn : j.val < n.val := by scalar_tac
+        have hjlt : j.val < 32 := by omega
+        split
+        · step as ⟨v, _, hv⟩
+          have hnext : (if (v != 0#i32) = true then ok false else ok true) ⦃ b => b = decide (v = 0#i32) ⦄ := by
+            by_cases hv0 : v = 0#i32 <;> simp [hv0]
+          apply spec_bind hnext; intro ak1 hak1
+          step as ⟨j1, hj1⟩
+          refine ⟨by omega, ?_, by omega⟩
+          rw [← hiff]
+          constructor
+          · rintro ⟨hak1t, htail⟩
+            have hv0 : v = 0#i32 := by rw [hak1] at hak1t; exact of_decide_eq_true hak1t
+            refine ⟨rfl, fun m hm hjm hmn => ?_⟩
+            by_cases hmeq : m = j.val
+            · subst hmeq; rw [← hv]; exact hv0
+            · exact htail m hm (by omega) hmn
+          · rintro ⟨_, hall⟩
+            have hv0 : v = 0#i32 := by
+              rw [hv]; exact hall j.val hjlt (Nat.le_refl _) hjn
+            exact ⟨by simp [hak1, hv0], fun m hm hjm hmn => hall m hm (by omega) hmn⟩
+        · rename_i hge32
+          exfalso; apply hge32; scalar_tac
+      · rename_i hge
+        have hjn : j.val = n.val := by scalar_tac
+        apply (spec_ok _).mpr
+        rw [← hiff]
+        exact ⟨fun _ => ⟨rfl, fun _ _ hjm hmn => by omega⟩, fun _ => rfl⟩
+  · exact ⟨hk, Iff.rfl⟩
+
+theorem graph_plan_stamps_ops_loop1_spec (self : graph.GraphCore) (s : GraphLog)
+    (out : Array Usize 32#usize) (n : Usize) (ends : Array U64 32#usize)
+    (next : U64) (done1 : U32) (rank : Usize) (ok1 : Bool)
+    (hn : n.val ≤ 32) (hr : rank.val ≤ n.val) :
+    graph.GraphCore.plan_stamps_ops_loop1 graphLogInst self s out n ends next done1 rank ok1 ⦃ res =>
+      res.1.state = self.state ∧ res.2.1 = s ∧ (ok1 = false → res.2.2.2 = false) ⦄ := by
+  unfold graph.GraphCore.plan_stamps_ops_loop1
+  apply loop.spec_decr_nat
+    (fun (st : graph.GraphCore × GraphLog × Array U64 32#usize × U64 × U32 × Usize × Bool) => n.val - st.2.2.2.2.2.1.val)
+    (fun (st : graph.GraphCore × GraphLog × Array U64 32#usize × U64 × U32 × Usize × Bool) =>
+      st.2.2.2.2.2.1.val ≤ n.val ∧ st.1.state = self.state ∧ st.2.1 = s ∧
+      (ok1 = false → st.2.2.2.2.2.2 = false))
+  · rintro ⟨self1, os1, ends1, next1, done2, r1, ok2⟩ ⟨hr1, hst1, hos1, hokf⟩
+    dsimp only at hr1 hst1 hos1 hokf ⊢
+    unfold graph.GraphCore.plan_stamps_ops_loop1.body
+    cases ok2 with
+    | false =>
+      apply (spec_ok _).mpr; exact ⟨hst1, hos1, fun _ => rfl⟩
+    | true =>
+      simp only [↓reduceIte]
+      split
+      · rename_i hlt
+        have hrlt : r1.val < n.val := by scalar_tac
+        split
+        · have hslice : CoreModels.core.Array.Insts.CoreOpsIndexIndex.index
+              (CoreModels.core.Slice.Insts.CoreOpsIndexIndex
+                (CoreModels.core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice U32))
+              self1.incoming { «end» := n } ⦃ _ => True ⦄ := by
+            simp only [CoreModels.core.Array.Insts.CoreOpsIndexIndex.index,
+              CoreModels.core.array.Array.as_slice,
+              CoreModels.core.Slice.Insts.CoreOpsIndexIndex.index]
+            unfold CoreModels.core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice.get
+            simp only [rust_primitives.slice.array_as_slice, rust_primitives.slice.slice_length, bind_ok]
+            split
+            · unfold rust_primitives.slice.slice_slice
+              have hlen32 : self1.incoming.to_slice.val.length = 32 := by simp
+              step*
+            · rename_i hgt
+              exfalso; apply hgt; scalar_tac
+          apply spec_bind hslice; intro sl _
+          apply spec_bind (advance_total sl done2)
+          intro o _
+          have hstep : (match o with
+              | none => ok (self1, os1, ends1, next1, done2, false)
+              | some p => do
+                let (i, mask) := p
+                let (o1, self2, os2, ends2) ←
+                  self1.plan_stamp_step_ops graphLogInst os1 r1 i out ends1 next1
+                let (i1, b) ← match o1 with
+                  | none => ok (next1, false)
+                  | some total => ok (total, true)
+                ok (self2, os2, ends2, i1, mask, b)) ⦃ q =>
+              q.1.state = self.state ∧ q.2.1 = s ∧ (ok1 = false → q.2.2.2.2.2 = false) ⦄ := by
+            cases o with
+            | none =>
+              apply (spec_ok _).mpr; exact ⟨hst1, hos1, fun _ => rfl⟩
+            | some p =>
+              rcases p with ⟨idx, mask⟩
+              apply spec_bind (graph_plan_stamp_step_ops_spec self1 os1 r1 idx out ends1 next1)
+              rintro ⟨o1, self2, os2, ends2⟩ ⟨hst2, _, _, hos2, _⟩
+              dsimp only at hst2 hos2
+              cases o1 with
+              | none =>
+                have hmb : (ok (next1, false) : RustM (U64 × Bool)) ⦃ p => p = (next1, false) ⦄ :=
+                  (spec_ok _).mpr rfl
+                apply spec_bind hmb; rintro ⟨_, _⟩ h; cases h
+                apply (spec_ok _).mpr; exact ⟨hst2.trans hst1, hos2.trans hos1, fun _ => rfl⟩
+              | some tot =>
+                have hmb : (ok (tot, true) : RustM (U64 × Bool)) ⦃ p => p = (tot, true) ⦄ :=
+                  (spec_ok _).mpr rfl
+                apply spec_bind hmb; rintro ⟨_, _⟩ h; cases h
+                apply (spec_ok _).mpr
+                exact ⟨hst2.trans hst1, hos2.trans hos1, fun h => by have := hokf h; cases this⟩
+          apply spec_bind hstep
+          rintro ⟨self2, os2, ends2, next2, done3, ok3⟩ ⟨hst2, hos2, hok3⟩
+          dsimp only at hst2 hos2 hok3
+          have hr1_lt_max : r1.val + 1 ≤ Usize.max := by scalar_tac
+          step as ⟨r2, hr2⟩
+          exact ⟨by omega, hst2, hos2, hok3, by omega⟩
+        · rename_i hge32
+          exfalso; apply hge32; scalar_tac
+      · apply (spec_ok _).mpr; exact ⟨hst1, hos1, hokf⟩
+  · exact ⟨hr, rfl, rfl, id⟩
+
+theorem graph_plan_stamps_ops_propagates_inspect_none (self : graph.GraphCore) (s : GraphLog)
+    (source : U64) (budget : Usize) (hnone : s.nodeCount = none) :
+    self.plan_stamps_ops graphLogInst s source budget ⦃ res =>
+      res = (none, self, s) ⦄ := by
+  unfold graph.GraphCore.plan_stamps_ops
+  apply spec_bind (graph_inspect_ops_rejects_none self s source hnone)
+  rintro ⟨o, self1, s1⟩ ⟨ho, hself, hs⟩
+  dsimp only at ho hself hs
+  subst ho; subst hself; subst hs
+  simp [core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+
+theorem graph_plan_stamps_ops_spec (self : graph.GraphCore) (s : GraphLog)
+    (source : U64) (budget : Usize)
+    (hinsp : self.inspect_ops graphLogInst s source ⦃ r => r.2.1.state = self.state ∧ r.2.2 = s ⦄) :
+    self.plan_stamps_ops graphLogInst s source budget ⦃ res =>
+      res.2.1.state = self.state ∧ res.2.2 = s ⦄ := by
+  unfold graph.GraphCore.plan_stamps_ops
+  apply spec_bind hinsp
+  rintro ⟨o, self1, os1⟩ ⟨hst1, hos1⟩
+  dsimp only at hst1 hos1; subst hos1
+  cases o with
+  | none =>
+    simp [core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual, hst1]
+  | some top =>
+    have hbr : core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch (some top) ⦃ c =>
+        c = CoreModels.core.ops.control_flow.ControlFlow.Continue top ⦄ := by
+      simp [core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch]
+    apply spec_bind hbr; intro c hc; subst hc
+    dsimp only
+    split
+    · apply (spec_ok _).mpr; exact ⟨hst1, rfl⟩
+    · split
+      · apply (spec_ok _).mpr; exact ⟨hst1, rfl⟩
+      · rename_i hle32
+        split
+        · apply (spec_ok _).mpr; exact ⟨hst1, rfl⟩
+        · have hn32 : top.n.val ≤ 32 := by scalar_tac
+          apply spec_bind (graph_plan_stamps_ops_loop0_spec top.kinds top.n 0#usize true hn32 (Nat.zero_le _))
+          intro ak _
+          cases ak with
+          | false =>
+            apply (spec_ok _).mpr; exact ⟨hst1, rfl⟩
+          | true =>
+            apply spec_bind (repeat_ok 32#usize CoreModels.core.U64.Insts.CoreCloneClone 0#u64
+              (fun y => by simp [CoreModels.core.U64.Insts.CoreCloneClone.clone]))
+            intro ends _
+            apply spec_bind (graph_plan_stamps_ops_loop1_spec self1 os1 top.outgoing top.n ends 1#u64 0#u32 0#usize true hn32 (Nat.zero_le _))
+            rintro ⟨self2, os2, next2, ok2⟩ ⟨hst2, hos2, _⟩
+            dsimp only at hst2 hos2
+            cases ok2 with
+            | false =>
+              apply (spec_ok _).mpr; exact ⟨hst2.trans hst1, hos2⟩
+            | true =>
+              simp only [lift, bind_ok]
+              apply (spec_ok _).mpr; exact ⟨hst2.trans hst1, hos2⟩
+
 end RmGraphFfiProof

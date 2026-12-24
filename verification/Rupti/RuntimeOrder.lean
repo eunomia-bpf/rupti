@@ -1,6 +1,6 @@
 -- Machine-checked MIR call-ordering proofs on every unsafe OS/FFI/ioctl/atomic/DMA boundary.
 -- Complements the Aeneas value-semantics proofs with full-crate Charon ULLBC CFG
--- coverage across all 22 production Rust files under src/ (zero unmodeled files).
+-- coverage across all 24 production Rust files under src/ and cupti/src/ (zero unmodeled files).
 import Rupti.Runtime
 
 namespace Flow.RuntimeOrder
@@ -303,5 +303,150 @@ theorem rm_sample_validates_before_ops :
 theorem rm_sample_ops_before_write_out :
     Requires «rm_rupti_rm_sample» 6 "core::ptr::mut_ptr::write" "rupti::rm_proto::rm_sample_ops" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 11, 12, 13] (by decide +kernel) (by decide +kernel)
+
+
+theorem cupti_emit_work_encodes_before_size :
+    Requires «cupti_emit_work» 11 "rupti::activity::size" "rupti::activity::encode_work" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_emit_work_sizes_before_ordered :
+    Requires «cupti_emit_work» 12 "rupti::activity::buffer_is_ordered_kind" "rupti::activity::size" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_emit_work_ordered_before_append :
+    Requires «cupti_emit_work» 13 "rupti_cupti::append_record" "rupti::activity::buffer_is_ordered_kind" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_graph_work_before_cluster :
+    Requires «cupti_graph_work» 1 "rupti_cupti::graph_cluster" "rupti::activity::graph_work" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_next_record_validates_out_before_region :
+    Requires «cupti_next_record» 2 "rupti::activity::region" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_next_record_checks_region_before_cursor :
+    Requires «cupti_next_record» 10 "rupti::activity::check" "rupti::activity::region" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_next_record_cursor_check_before_read :
+    Requires «cupti_next_record» 15 "core::ptr::mut_ptr::read" "rupti::activity::check" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 25, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_next_record_reads_before_consume :
+    Requires «cupti_next_record» 16 "rupti::activity::consume" "core::ptr::mut_ptr::read" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 23, 25, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_next_record_consumes_before_write_ptr :
+    Requires «cupti_next_record» 18 "core::ptr::mut_ptr::add" "rupti::activity::consume" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 25, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_emit_api_packs_before_append :
+    Requires «cupti_emit_api» 3 "rupti_cupti::append_record" "rupti::activity::pack_api_records" :=
+  requires_of_cut _ _ _ _ [0, 1, 5, 6, 7, 8, 9] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_anchor_cas_before_cell :
+    Requires «cupti_timing_gpu_anchor» 12 "core::cell::get" "core::sync::atomic::compare_exchange" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 24, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_anchor_accepts_before_calibrate :
+    Requires «cupti_timing_gpu_anchor» 15 "rupti::timeline::calibrate_ops" "rupti::timeline::accepts" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 24, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_anchor_cell_before_release :
+    Requires «cupti_timing_gpu_anchor» 21 "core::sync::atomic::store" "core::cell::get" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 24, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_begin_bounds_before_cas :
+    Requires «cupti_timing_gpu_begin» 11 "core::sync::atomic::compare_exchange" "core::slice::get" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_begin_cas_before_cell :
+    Requires «cupti_timing_gpu_begin» 15 "core::cell::get" "core::sync::atomic::compare_exchange" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 27, 28, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_begin_accepts_before_begin_ops :
+    Requires «cupti_timing_gpu_begin» 18 "rupti::timeline::begin_ops" "rupti::timeline::accepts" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 26, 27, 28, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_end_bounds_before_cell :
+    Requires «cupti_timing_gpu_end» 3 "core::cell::get" "core::slice::get" :=
+  requires_of_cut _ _ _ _ [0, 1, 9] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_end_finish_before_release :
+    Requires «cupti_timing_gpu_end» 5 "core::sync::atomic::store" "rupti::timeline::finish_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 7, 8, 9] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_flush_cas_before_cell :
+    Requires «cupti_timing_gpu_flush» 8 "core::cell::get" "core::sync::atomic::compare_exchange" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 17, 18] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_flush_poll_before_release_ops :
+    Requires «cupti_timing_gpu_flush» 11 "rupti::timeline::release_ops" "rupti::timeline::poll_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_gpu_flush_poll_before_unlock :
+    Requires «cupti_timing_gpu_flush» 13 "core::sync::atomic::store" "rupti::timeline::poll_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_stamp_decode_decodes_before_emit :
+    Requires «cupti_timing_stamp_decode» 4 "rupti_cupti::emit_work" "rupti::graph::decode_slot" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_cal_bounds_before_lock :
+    Requires «cupti_timing_hw_clock_calibrate» 2 "rupti_cupti::timing::acquire_hw_clock" "core::slice::get" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_cal_locks_before_cell :
+    Requires «cupti_timing_hw_clock_calibrate» 3 "core::cell::get" "rupti_cupti::timing::acquire_hw_clock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 7, 8, 9] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_cal_calibrates_before_unlock :
+    Requires «cupti_timing_hw_clock_calibrate» 5 "core::sync::atomic::store" "rupti::clock::calibrate" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 7, 8, 9] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_raw_bounds_before_lock :
+    Requires «cupti_timing_hw_emit_raw» 2 "rupti_cupti::timing::acquire_hw_clock" "core::slice::get" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_raw_locks_before_cell :
+    Requires «cupti_timing_hw_emit_raw» 3 "core::cell::get" "rupti_cupti::timing::acquire_hw_clock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 10, 11, 12] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_raw_unlocks_before_calibrate :
+    Requires «cupti_timing_hw_emit_raw» 5 "rupti::hw_stamp::calibrate_pair" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 10, 11, 12] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_raw_calibrates_before_emit :
+    Requires «cupti_timing_hw_emit_raw» 7 "rupti_cupti::emit_work" "rupti::hw_stamp::calibrate_pair" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 10, 11, 12] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_pair_decodes_before_raw :
+    Requires «cupti_timing_hw_emit_pair» 2 "rupti_cupti::timing::hw_emit_raw" "rupti::hw_stamp::decode_pair" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_hw_emit_qmd_pair_decodes_before_raw :
+    Requires «cupti_timing_hw_emit_qmd_pair» 2 "rupti_cupti::timing::hw_emit_raw" "rupti::hw_stamp::decode_qmd_pair" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_graph_ready_per_node_before_bracket :
+    Requires «cupti_timing_graph_ready» 2 "rupti::graph::scale::bracket" "rupti::graph::scale::per_node" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_graph_ready_bracket_before_slice :
+    Requires «cupti_timing_graph_ready» 6 "core::slice::raw::from_raw_parts" "rupti::graph::scale::bracket" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 10, 11, 12, 13] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_graph_ready_slice_before_words :
+    Requires «cupti_timing_graph_ready» 7 "rupti::graph::ready_words" "core::slice::raw::from_raw_parts" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_dom3_decode_null_checks_before_decode :
+    Requires «cupti_timing_hw_dom3_decode_dims» 3 "rupti::hw_stamp::dom3_decode_dims" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem cupti_dom3_decode_decodes_before_write :
+    Requires «cupti_timing_hw_dom3_decode_dims» 4 "core::ptr::mut_ptr::write" "rupti::hw_stamp::dom3_decode_dims" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 6, 7] (by decide +kernel) (by decide +kernel)
 
 end Flow.RuntimeOrder
