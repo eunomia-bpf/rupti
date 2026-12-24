@@ -59,7 +59,7 @@ structure activity.KernelResources where
   padding : Std.U32
 
 /-- [rupti::activity::KernelExtra]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/activity.rs', lines 14:0-17:69
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/activity.rs', lines 14:0-17:93
     Visibility: public -/
 structure activity.KernelExtra where
   channel_id : Std.U32
@@ -70,7 +70,8 @@ structure activity.KernelExtra where
   priority : Std.I32
   is_carveout_requested : Std.U8
   carveout_requested : Std.U8
-  pad : Std.U16
+  shmem_limit_config : Std.U8
+  pad : Std.U8
 
 /-- [rupti::activity::Cursor]
     Source: 'src/activity.rs', lines 308:0-312:1

@@ -140,6 +140,7 @@ extern uint32_t runtime_memcpy_dir(uint32_t, uint32_t, uint32_t);
 extern uint32_t sm_shared_memory_executed(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 extern uint8_t sanitize_shared_memory_config(int32_t);
 extern uint32_t resolve_stream_id(bool, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t);
+extern uint8_t kernel_shmem_limit_config(uint32_t, uint32_t, uint32_t, uint32_t);
 extern uint64_t kernel_local_memory_total(uint32_t, const uint32_t[3], const uint32_t[3], uint64_t, uint64_t);
 static bool etbl_set_in_alloc(bool);
 static bool etbl_in_hw_cb(void);
@@ -1367,18 +1368,18 @@ typedef struct {
     uint32_t max_potential_cluster_size, max_active_clusters;
     uint64_t local_memory_total;
     int32_t priority;
-    uint8_t is_carveout_requested, carveout_requested;
-    uint16_t pad;
+    uint8_t is_carveout_requested, carveout_requested, shmem_limit_config, pad;
 } KernelExtra;
 _Static_assert(sizeof(KernelExtra) == 32 && offsetof(KernelExtra, local_memory_total) == 16 &&
                    offsetof(KernelExtra, priority) == 24 &&
                    offsetof(KernelExtra, is_carveout_requested) == 28 &&
-                   offsetof(KernelExtra, carveout_requested) == 29,
+                   offsetof(KernelExtra, carveout_requested) == 29 &&
+                   offsetof(KernelExtra, shmem_limit_config) == 30,
                "kernel extra");
 
 typedef struct {
     void *cu_func;
-    uint32_t dev;
+    uint32_t dev, max_dyn_smem;
     uint8_t carveout_req, is_carveout_req, has_attrs, pad;
 } SymbolExtra;
 
@@ -1410,7 +1411,7 @@ static atomic_uint symbol_epoch;
 
 typedef struct {
     atomic_uchar state;
-    uint32_t cc_major, cc_minor, mp_count, max_threads_per_mp, max_smem_optin;
+    uint32_t cc_major, cc_minor, mp_count, max_threads_per_mp, max_smem_optin, max_smem_per_block;
     atomic_uint_fast64_t stack_limit;
 } DevProps;
 static DevProps dev_props[256];
@@ -1454,6 +1455,7 @@ static DevProps *get_dev_props(uint32_t dev) {
         if (!get_attr(&v, 16, (int)dev) && v > 0) d->mp_count = (uint32_t)v;
         if (!get_attr(&v, 39, (int)dev) && v > 0) d->max_threads_per_mp = (uint32_t)v;
         if (!get_attr(&v, 97, (int)dev) && v > 0) d->max_smem_optin = (uint32_t)v;
+        if (!get_attr(&v, 8, (int)dev) && v > 0) d->max_smem_per_block = (uint32_t)v;
     }
     etbl_set_in_alloc(prev);
     query_stack_limit(d);
@@ -1562,6 +1564,7 @@ static KernelResources query_resources(void *fn, bool library, uint32_t domain, 
     if (values[2] <= UINT16_MAX) r.registers = (uint16_t)values[2];
     int scfg = atomic_load_explicit(&ctx_shmem_cfg, memory_order_relaxed);
     r.config = sanitize_shared_memory_config(scfg);
+    ex.max_dyn_smem = (uint32_t)values[4];
     if (values[5] >= 0 && values[5] <= 100) {
         ex.is_carveout_req = 1;
         ex.carveout_req = (uint8_t)values[5];
@@ -1779,10 +1782,13 @@ void kernel_extra(const Work *w, KernelResources *k, KernelExtra *ext) {
     ext->channel_type = 1;
     int prio = 0;
     if (lookup_stream_prio(w->stream, &prio)) ext->priority = prio;
+    DevProps *dp = get_dev_props(w->device);
+    uint32_t max_dyn = (sym && sym->extra.has_attrs) ? sym->extra.max_dyn_smem : 0;
+    uint32_t def_smem = dp ? dp->max_smem_per_block : 0;
+    ext->shmem_limit_config = kernel_shmem_limit_config(k->shared, w->dynamic, max_dyn, def_smem);
     if (!sym || !sym->extra.has_attrs) return;
     ext->is_carveout_requested = sym->extra.is_carveout_req;
     ext->carveout_requested = sym->extra.carveout_req;
-    DevProps *dp = get_dev_props(w->device);
     if (dp && dp->cc_major > 0) {
         k->executed = sm_shared_memory_executed(
             dp->cc_major, dp->cc_minor, dp->max_smem_optin, k->shared, w->dynamic,

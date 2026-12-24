@@ -300,7 +300,7 @@ static _Atomic Q last_memset_bytes;
 static _Atomic U last_memset_val;
 static _Atomic U last_k_gx, last_k_gy, last_k_gz, last_k_bx, last_k_by, last_k_bz, last_k_smem;
 typedef struct {
-  U kind, stream, a, b, c, d, e, f, g;
+  U kind, stream, a, b, c, d, e, f, g, h;
   int prio;
   Q lmem;
 } I55Rec;
@@ -332,6 +332,7 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
           r.c = (word(p, 136) >> 8) & 0xffu;       // isSharedMemoryCarveoutRequested
           r.d = (word(p, 136) >> 16) & 0xffu;      // sharedMemoryCarveoutRequested
           r.e = word(p, 172);                      // channelType
+          r.h = word(p, 152);                      // shmemLimitConfig
           r.f = word(p, 200);                      // maxPotentialClusterSize
           r.g = word(p, 204);                      // maxActiveClusters
           memcpy(&r.lmem, (const char *)p + 192, sizeof r.lmem);
@@ -1273,6 +1274,7 @@ int main(void) {
         assert(r->b == 102400);  // sm_120 snapped carveout for 90000 B + 100% carveout
         assert(r->c == 1 && r->d == 100);
         assert(r->e == 1);       // CUPTI_CHANNEL_TYPE_COMPUTE
+        assert(r->h == 1);       // CUPTI_FUNC_SHMEM_LIMIT_OPTIN (90000 B > 48 KiB)
         assert(r->f == 8 && r->g == 4);
         assert(r->lmem == 132ULL * 2048ULL * 1024ULL);
         if (ver >= 130000) assert(r->prio == 0);
@@ -1291,7 +1293,7 @@ int main(void) {
         assert(r->stream == def_sid && r->b == 3 && r->c == 1 && r->e == 2);
         ++saw_d2h_page;
       } else if (r->kind == 2) {
-        assert(r->stream == def_sid && r->e == 2);
+        assert(r->stream == def_sid && r->e == 1);
         ++saw_ms;
       } else if (r->kind == 38 && r->a == 3) {
         assert(r->stream == def_sid);
