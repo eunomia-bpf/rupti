@@ -1,5 +1,5 @@
 #![cfg_attr(feature = "libfuzzer-sys", no_main)]
-use rupti_core::{activity, correlation, graph, rm_proto as rm, timeline};
+use rupti::{activity, correlation, graph, rm_proto as rm, timeline};
 use std::hint::black_box;
 
 #[cfg(feature = "libfuzzer-sys")]

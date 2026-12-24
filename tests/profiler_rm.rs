@@ -1,9 +1,9 @@
 // Drive the production setup, programming and rollback paths through RM frames.
 #![allow(dead_code)]
-#[path = "../ffi/src/common.rs"]
+#[path = "../src/common.rs"]
 mod common;
 mod counters {
-    include!("../ffi/src/counters.rs");
+    include!("../src/counters.rs");
 
     extern "C" fn now() -> u64 {
         1
@@ -18,7 +18,7 @@ mod counters {
                 let gate = &barrier;
                 scope.spawn(move || {
                     let source = Source {
-                        profiler: Rm {
+                        profiler: RmIds {
                             fd: 4,
                             client: 10,
                             parent: 11,
@@ -54,10 +54,11 @@ mod counters {
         assert_eq!(rupti_pm_auto_open(16), -22);
     }
 }
-#[path = "../ffi/src/profiler.rs"]
+#[path = "../src/profiler.rs"]
 mod profiler;
 use common::{__errno_location, SavedErrno};
-use rupti_core::{pma::*, ring::Record, rm_proto::*};
+use rupti::ring;
+use rupti::{counter_ops, profiler_ops, fecs, pc, pma::{self, *}, report, ring::Record, rm_proto::{self, *}};
 use std::cell::RefCell;
 
 #[derive(Default)]

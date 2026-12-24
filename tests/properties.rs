@@ -1,0 +1,835 @@
+use rupti::{
+    clock::Clock,
+    event::{Pool, State},
+    ring::{Record, Ring},
+};
+#[test]
+fn millions_of_transitions() {
+    let ring = Ring::<8>::new();
+    let mut reference = std::collections::VecDeque::new();
+    let mut rng = 17u64;
+    let mut clock = Clock::new();
+    assert!(clock.calibrate(0, 0, 1000, 1001));
+    let mut last = 0;
+    let mut pool = Pool::<4>::new();
+    for (i, s) in pool.slots.iter_mut().enumerate() {
+        s.start = i as u64 * 2 + 1;
+        s.end = s.start + 1;
+    }
+    let steps = if cfg!(miri) { 128 } else { 2_000_000u64 };
+    for step in 0..steps {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        if rng & 1 == 0 {
+            let r = Record {
+                a: step,
+                b: !step,
+                ..Record::default()
+            };
+            if ring.push(r) {
+                reference.push_back(r);
+            } else {
+                assert_eq!(reference.len(), 8);
+            }
+        } else {
+            assert!(ring.pop() == reference.pop_front());
+        }
+        let c = clock.convert(rng >> 1).unwrap();
+        assert!(c >= last);
+        last = c;
+        if let Some(i) = pool.reserve(rng % 8, 1, true) {
+            assert!(pool.slots[i].state == State::Recording);
+            assert!(pool.recorded(i, true));
+            assert!(!pool.recorded(i, true));
+            assert!(!pool.query(i, false, false));
+            assert!(pool.query(i, true, false));
+            assert!(!pool.query(i, true, false));
+        }
+    }
+}
+#[test]
+fn boundary_cases() {
+    let r = Ring::<0>::new();
+    assert!(!r.push(Record::default()));
+    assert!(r.pop().is_none());
+    let r = Ring::<1>::new();
+    assert!(!r.push(Record::default()));
+    assert!(r.pop().is_none());
+    let mut c = Clock::new();
+    assert!(c.convert(0).is_none());
+    assert!(!c.calibrate(1, 1, 1, 2));
+    assert!(c.calibrate(0, u64::MAX - 1, 1, u64::MAX));
+    assert!(c.convert(u64::MAX).is_none());
+    let mut p = Pool::<1>::new();
+    p.slots[0].start = 1;
+    p.slots[0].end = 2;
+    assert!(p.reserve(0, 0, true).is_none());
+    assert!(p.reserve(0, 1, false).is_none());
+    let i = p.reserve(0, 1, true).unwrap();
+    assert!(p.recorded(i, false));
+    assert!(p.slots[i].state == State::Retired);
+    assert!(p.reserve(0, 1, true).is_none());
+}
+
+#[test]
+fn select_cuda_event_requires_explicit_kind_36() {
+    use rupti::activity::{select, Work};
+
+    let mk = || Work {
+        kind: 36,
+        id: 0,
+        device: 0,
+        context: 0,
+        stream: 0,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [0; 3],
+        block: [0; 3],
+        dynamic: 0,
+        graph: 0,
+        node: 0,
+        event: 77,
+        runtime: 0,
+        sequence: 0,
+    };
+    for timestamps in [false, true] {
+        let mut w = mk();
+        let should_time = select(&mut w, 1u64 << 38, 123, true, 9, timestamps);
+        assert_eq!(w.kind, 0);
+        assert_eq!(w.sequence, 123);
+        assert!(!should_time);
+    }
+
+    for timestamps in [false, true] {
+        let mut w = mk();
+        let should_time = select(
+            &mut w,
+            (1u64 << 36) | (1u64 << 38),
+            456,
+            true,
+            9,
+            timestamps,
+        );
+        assert_eq!(w.kind, 36);
+        assert_eq!(w.sequence, 456);
+        assert_eq!(should_time, timestamps);
+    }
+}
+
+#[test]
+fn hw_stamp_invariants() {
+    use rupti::{clock::Clock, hw_stamp::*};
+
+    assert_eq!(slot_index(0), 0);
+    assert_eq!(slot_index(65535), 65535);
+    assert_eq!(slot_index(65536), 0);
+    assert_eq!(slot_va(0x1000, 3, false), 0x1000 + 96);
+    assert_eq!(slot_va(0x1000, 3, true), 0x1000 + 112);
+
+    assert_eq!(decode_pair(0, 10, 1, 20), None);
+    assert_eq!(decode_pair(1, 10, 0, 20), None);
+    assert_eq!(decode_pair(1, 50, 1, 40), Some((50, 50)));
+    assert_eq!(decode_pair(1, 50, 1, 80), Some((50, 80)));
+
+    let mut clk = Clock::new();
+    assert!(clk.calibrate(1000, 5000, 2000, 6000));
+    assert_eq!(calibrate_pair(&clk, 1200, 1500), Some((5200, 5500)));
+    assert_eq!(calibrate_pair(&clk, 1500, 1200), Some((5500, 5500)));
+
+    let mut cur = HwCursor::new();
+    assert_eq!(cur.reserve(), Some(0));
+    assert_eq!(cur.pending(), 1);
+    assert_eq!(cur.scan_limit(false), 1);
+    assert_eq!(cur.retire(false), None);
+    assert_eq!(cur.retire(true), Some(0));
+    assert_eq!(cur.pending(), 0);
+    cur.tail = cur.head + HW_RING_CAP as u64;
+    assert_eq!(cur.reserve(), None);
+    assert_eq!(cur.dropped, 1);
+
+    assert_eq!(normalize_runtime_cbid(505), 211);
+    assert_eq!(normalize_runtime_cbid(506), 214);
+    assert_eq!(normalize_runtime_cbid(211), 211);
+    assert_eq!(normalize_runtime_cbid(41), 41);
+
+    assert_eq!(pushbuf_engine(10, 99), 0);
+    assert_eq!(pushbuf_engine(2, 99), 6);
+    assert_eq!(pushbuf_engine(2, 0), 0);
+    for &ver in &[2u16, 0x0202, 0x0302, 3, 4, 0x0104, 5] {
+        let ts = rupti::hw_stamp::qmd::qmd_cb0_ts_offset(ver).unwrap();
+        let pc = rupti::hw_stamp::qmd::qmd_cb0_pc_offset(ver).unwrap();
+        assert!(
+            pc + 8 <= ts || ts + 8 <= pc,
+            "CB0 pc/ts overlap for ver {ver:#x}"
+        );
+        let va = 0x1_2345_6780u64;
+        let (lo, hi) = rupti::hw_stamp::qmd_patch_prog(ver, va, 0xfe00_0000).unwrap();
+        assert_eq!(rupti::hw_stamp::qmd::qmd_decode_prog(ver, lo, hi), Some(va));
+    }
+    assert_eq!(pushbuf_engine(1, 3), 3);
+    assert_eq!(pushbuf_engine(1, 99), 2);
+
+    assert_eq!(map_driver_domain(6), 1);
+    assert_eq!(map_driver_domain(7), 2);
+    assert_eq!(map_driver_domain(2), 3);
+    assert_eq!(map_driver_domain(5), 4);
+    assert_eq!(map_driver_domain(3), 0);
+
+    assert_eq!(graph_stamp_offset(0, 0, 144), Some(0));
+    assert_eq!(graph_stamp_offset(7, 143, 144), Some(7 * 144 + 143));
+    assert_eq!(graph_stamp_offset(64, 0, 144), None);
+    assert_eq!(graph_stamp_offset(0, 144, 144), None);
+}
+
+#[test]
+fn qmd_trampoline_arch_and_cb0_contract() {
+    use rupti::hw_stamp::{
+        decode_qmd_pair, qmd_cb0_ts_offset, qmd_cb0_va, qmd_patch_prog, qmd_patch_rel,
+        qmd_trampoline_arch,
+    };
+    assert_eq!(qmd_trampoline_arch(12, 0), 1);
+    assert_eq!(qmd_trampoline_arch(10, 0), 2);
+    assert_eq!(qmd_trampoline_arch(9, 0), 3);
+    assert_eq!(qmd_trampoline_arch(8, 9), 4);
+    assert_eq!(qmd_trampoline_arch(8, 0), 5);
+    assert_eq!(qmd_trampoline_arch(8, 6), 5);
+    assert_eq!(qmd_trampoline_arch(7, 5), 0);
+
+    // Null CB0 and unknown QMD versions must be rejected cleanly.
+    assert_eq!(qmd_cb0_va(0x0005, 0, 0), None);
+    assert_eq!(qmd_cb0_va(0x0005, 0, 0xfff8_0000), None);
+    assert_eq!(qmd_cb0_va(0x9999, 0x1000, 1), None);
+    assert_eq!(
+        qmd_cb0_va(0x0005, 0x0400_0421, 0x0000_0004),
+        Some(0x0000_0101_0001_0840)
+    );
+    assert_eq!(
+        qmd_cb0_va(0x0003, 0x1234_5678, 0xfff0_0005),
+        Some(0x0000_0005_1234_5678)
+    );
+
+    assert_eq!(qmd_cb0_ts_offset(0x0005), Some(0x170));
+    assert_eq!(qmd_cb0_ts_offset(0x0104), Some(0x170));
+    assert_eq!(qmd_cb0_ts_offset(0x0004), Some(0x120));
+    assert_eq!(qmd_cb0_ts_offset(0x0003), Some(0x1880));
+    assert_eq!(qmd_cb0_ts_offset(0x0002), None);
+
+    // Program address patching preserves unrelated upper control bits and checks alignment.
+    assert_eq!(qmd_patch_prog(0x0005, 0, 0), None);
+    assert_eq!(qmd_patch_prog(0x0005, 0x1000_0004, 0), None);
+    let (plo, phi) = qmd_patch_prog(0x0005, 0x0000_0100_0571_b700, 0xabc0_0000).unwrap();
+    assert_eq!(plo, 0x0057_1b70);
+    assert_eq!(phi & 0xffe0_0000, 0xabc0_0000 & 0xffe0_0000);
+    assert_eq!(phi & 0x001f_ffff, 0x10);
+    let (plo4, phi4) = qmd_patch_prog(0x0104, 0x0000_007f_1234_5600, 0xfe00_0000).unwrap();
+    assert_eq!(plo4, 0x1234_5600);
+    assert_eq!(phi4, 0xfe00_007f);
+    let (plo3, phi3) = qmd_patch_prog(0x0003, 0x0000_0015_8765_4320, 0xdead_0000).unwrap();
+    assert_eq!(plo3, 0x8765_4320);
+    assert_eq!(phi3, 0xdeac_0015);
+
+    // Release semaphore patching enforces 16-byte alignment and arms release enable bit.
+    assert_eq!(qmd_patch_rel(0x0005, 0, 0, 0), None);
+    assert_eq!(qmd_patch_rel(0x0005, 0x1008, 0, 0), None);
+    let (rlo, rhi, rctrl) =
+        qmd_patch_rel(0x0005, 0x0000_712d_7900_0010, 0xaa00_0000, 0x1006_0001).unwrap();
+    assert_eq!(rlo, 0x7900_0010);
+    assert_eq!(rhi & 0xfe00_0000, 0xaa00_0000 & 0xfe00_0000);
+    assert_eq!(rhi & 0x01ff_ffff, 0x712d);
+    assert_eq!(rctrl, 0x0001_0001);
+    let (rlo3, rhi3, rctrl3) =
+        qmd_patch_rel(0x0003, 0x0000_0055_2200_0030, 0x1234_5600, 0x77).unwrap();
+    assert_eq!(rlo3, 0x2200_0030);
+    assert_eq!(rhi3 & 0x0080_0000, 0x0080_0000);
+    assert_eq!(rhi3 & 0xff, 0x55);
+    assert_eq!(rctrl3, 0x77);
+
+    // Monotonic QMD timestamp pair decoding.
+    assert_eq!(decode_qmd_pair(0, 100), None);
+    assert_eq!(decode_qmd_pair(100, 0), None);
+    assert_eq!(decode_qmd_pair(100, 250), Some((100, 250)));
+    assert_eq!(decode_qmd_pair(250, 100), Some((250, 250)));
+}
+
+#[test]
+fn sync_actions_by_domain() {
+    use rupti::hw_stamp::sync_action;
+
+    for id in 0..1024 {
+        let driver = match id {
+            121 => 1,
+            295 | 436 => 2,
+            126 | 440 => 3,
+            17 | 800 => 4,
+            119 | 441 | 587 | 588 => 5,
+            _ => 0,
+        };
+        let runtime = match id {
+            137 => 1,
+            147 | 247 => 2,
+            131 | 239 => 3,
+            126 | 165 => 4, // 166 is cudaDeviceGetLimit in both toolkits.
+            135 | 242 | 370 | 371 => 5,
+            _ => 0,
+        };
+        assert_eq!(sync_action(1, id), driver, "driver {id}");
+        assert_eq!(sync_action(2, id), runtime, "runtime {id}");
+        assert_eq!(sync_action(3, id), 0);
+    }
+}
+
+#[test]
+fn qmd_rel0_external_guard() {
+    use rupti::hw_stamp;
+    let ring_base = 0x10_0000_0000u64;
+    let ring_bytes = (hw_stamp::HW_RING_CAP as u64) * hw_stamp::HW_SLOT_BYTES;
+    for ver in [2u16, 0x0202, 0x0302, 3, 4, 0x0104, 5] {
+        // Unarmed Release-0 is always patchable.
+        assert!(hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, 0, 0, 0
+        ));
+        // Externally armed Release-0 (target outside our ring) must NEVER be overwritten.
+        let ext_va = 0x20_0000_0100u64;
+        let (rlo, rhi, rctrl) = hw_stamp::qmd_patch_rel(ver, ext_va, 0, 0).unwrap();
+        assert!(!hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, rlo, rhi, rctrl
+        ));
+        // Previously patched Release-0 (target inside our ring) remains re-patchable.
+        let own_va = ring_base + 16;
+        let (olo, ohi, octrl) = hw_stamp::qmd_patch_rel(ver, own_va, 0, 0).unwrap();
+        assert!(hw_stamp::qmd_can_patch_rel0(
+            ver, ring_base, ring_bytes, olo, ohi, octrl
+        ));
+    }
+    assert!(!hw_stamp::qmd_can_patch_rel0(
+        0x9999, ring_base, ring_bytes, 0, 0, 0
+    ));
+}
+
+#[test]
+fn pma_extra_and_periodic_stream_contract() {
+    use rupti::pma::{
+        decode_pma_packet, eval_metric, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
+        pm_periodic_start_index, pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply,
+        pmm_domains, pmm_extra_registers, pmm_metric_program_write, pmm_stream_slot_tpc,
+        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, valid,
+        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT,
+        PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE, PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR,
+        PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT,
+        PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
+    };
+    let bounds = ChipProfile {
+        first: 0,
+        read_end: 0x2000000,
+        write_end: 0x2000000,
+    };
+    for v in [
+        Variant::Volta,
+        Variant::Turing,
+        Variant::Ampere,
+        Variant::Ada,
+        Variant::Hopper,
+        Variant::Gb100,
+        Variant::Gb202,
+        Variant::Gb20b,
+    ] {
+        assert!(max_warps_per_sm(v) >= 32);
+        assert!(peak_warps(v, 170) > 0);
+        let extra = pmm_extra_registers(v).unwrap();
+        for r in extra {
+            assert_eq!(r & 3, 0);
+            assert!(r <= bounds.read_end - 4);
+        }
+    }
+    assert_eq!(max_warps_per_sm(Variant::Legacy), 0);
+    assert_eq!(peak_warps(Variant::Legacy, 100), 0);
+    assert!(pmm_extra_registers(Variant::Legacy).is_none());
+
+    // Hopper, Ada and Blackwell all support 108 MHz hardware periodic PMA triggers.
+    for v in [
+        Variant::Hopper,
+        Variant::Ada,
+        Variant::Gb100,
+        Variant::Gb202,
+        Variant::Gb20b,
+    ] {
+        assert_eq!(pm_periodic_ticks(v, 100_000), Some(10_800));
+        assert!(pm_periodic_ticks(v, 49_999).is_none());
+        assert!(pm_periodic_ticks(v, 1_000_001).is_none());
+        let expected_len = match v {
+            Variant::Hopper | Variant::Ada => 27,
+            _ => 23,
+        };
+        let expected_start = match v {
+            Variant::Hopper | Variant::Ada => 26,
+            _ => 21,
+        };
+        assert_eq!(pm_periodic_start_index(v), Some(expected_start));
+        let doms = pmm_domains(v).unwrap();
+        for i in 0..expected_len {
+            let (off, val, mask) = pm_periodic_setup_write(v, 100_000, i).unwrap();
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op), "invalid setup op {i} off=0x{off:x}");
+            // PMASYS-only setup must never arm legacy PMM domain bases (no GB202 0x200000 collision).
+            for base in doms {
+                assert!(
+                    off < base || off >= base + 0x200,
+                    "setup op {i} off=0x{off:x} collides with domain base 0x{base:x}"
+                );
+            }
+        }
+        assert!(pm_periodic_setup_write(v, 100_000, expected_len).is_none());
+        for i in 0..2 {
+            let (off, val, mask) = pm_periodic_stop_write(v, i).unwrap();
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op));
+        }
+        assert!(pm_periodic_stop_write(v, 2).is_none());
+
+        // Unit muxes, per-GPC/TPC unicast muxes, and all 13 metric stream PMM units must validate.
+        let mut ui = 0;
+        while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
+            let op = RegOp {
+                op: 1,
+                offset: off,
+                value: val,
+                mask,
+                ..Default::default()
+            };
+            assert!(valid(&bounds, &op));
+            ui += 1;
+        }
+        let expected_mux = if matches!(v, Variant::Gb20b) { 4 } else { 7 };
+        assert_eq!(ui, expected_mux);
+        for gpc in [0u32, 1u32] {
+            for slot in 0..6 {
+                let (off, val, mask) = pmm_tpc_mux_write(v, gpc, slot + 1, slot).unwrap();
+                let op = RegOp {
+                    op: 1,
+                    offset: off,
+                    value: val,
+                    mask,
+                    ..Default::default()
+                };
+                assert!(valid(&bounds, &op));
+            }
+        }
+        let (off_g0, _, _) = pmm_tpc_mux_write(v, 0, 0, 0).unwrap();
+        let (off_g1, _, _) = pmm_tpc_mux_write(v, 1, 0, 0).unwrap();
+        let (expected_base, expected_gpc_stride) = match v {
+            Variant::Hopper | Variant::Ada => (0x0050_4304, 0x8000),
+            _ => (0x0050_5304, 0x10000),
+        };
+        assert_eq!(off_g0, expected_base);
+        assert_eq!(off_g1 - off_g0, expected_gpc_stride);
+        if matches!(v, Variant::Gb100 | Variant::Gb202 | Variant::Gb20b) {
+            assert_ne!(off_g0, 0x0050_4304);
+            assert_ne!(off_g1, 0x0051_4304);
+        }
+        assert!(pmm_tpc_mux_write(v, 63, 0, 0).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 16, 0).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 0, 6).is_none());
+
+        let mut seen_tags = std::collections::BTreeSet::new();
+        let mut seen_bases = std::collections::BTreeSet::new();
+        for slot in 0..13 {
+            let (gpc, local_tpc) = match pmm_stream_slot_tpc(slot) {
+                Some(group) if group >= 4 => (1, group - 4),
+                Some(group) => (0, group),
+                None => (0, 0),
+            };
+            let (base, profile, tag) = pmm_stream_unit(v, gpc, local_tpc, slot).unwrap();
+            assert!(seen_tags.insert(tag), "duplicate tag 0x{tag:x}");
+            assert!(seen_bases.insert(base), "duplicate base 0x{base:x}");
+            for step in 0..29 {
+                let (off, val) = pmm_metric_program_write(base, profile, tag, step).unwrap();
+                let op = RegOp {
+                    op: 1,
+                    offset: off,
+                    value: val,
+                    mask: u32::MAX,
+                    ..Default::default()
+                };
+                assert!(valid(&bounds, &op));
+            }
+            assert!(pmm_metric_program_write(base, profile, tag, 29).is_none());
+        }
+        assert!(pmm_stream_unit(v, 0, 0, 13).is_none());
+        assert!(pmm_stream_unit(v, 63, 0, 0).is_none());
+        assert!(pmm_stream_unit(v, 0, 16, 0).is_none());
+    }
+    assert!(pm_periodic_ticks(Variant::Volta, 100_000).is_none());
+    assert!(pm_periodic_start_index(Variant::Legacy).is_none());
+    assert_eq!(pmm_stream_slot_tpc(0), Some(0));
+    assert_eq!(pmm_stream_slot_tpc(4), Some(2));
+    assert_eq!(pmm_stream_slot_tpc(8), Some(5));
+    assert_eq!(pmm_stream_slot_tpc(9), None);
+
+    // Multi-GPC TPC slot spill when GPC 0 has fewer than 6 active TPCs (2 GPCs x 4 TPCs/GPC).
+    let mut masks4 = [0u32; 32];
+    masks4[0] = 0b1111;
+    masks4[1] = 0b10110; // phys TPCs 1, 2, 4 active -> local 0, 1, 2
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 0), Some((0, 0, 0)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 3), Some((0, 3, 3)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 4), Some((1, 1, 0)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 5), Some((1, 2, 1)));
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 6), None);
+    let mut masks_small = [0u32; 32];
+    masks_small[0] = 0b0111;
+    assert_eq!(pmm_stream_tpc_slot(1, 4, &masks_small, 2), Some((0, 2, 2)));
+    assert_eq!(pmm_stream_tpc_slot(1, 4, &masks_small, 3), None);
+    assert_eq!(pmm_stream_tpc_slot(0, 4, &masks4, 0), None);
+    assert_eq!(pmm_stream_tpc_slot(33, 4, &masks4, 0), None);
+
+    // Profile 0 co-locates sm__cycles_active (0xae) in ev1 (0x24 = 0x0c40_0001, 0x40 = 0x00ae_1d1c).
+    assert_eq!(
+        pmm_metric_program_write(0x20_0800, 0, 0x3f5, 14),
+        Some((0x20_0824, 0x0c40_0001))
+    );
+    assert_eq!(
+        pmm_metric_program_write(0x20_0800, 0, 0x3f5, 17),
+        Some((0x20_0840, 0x00ae_1d1c))
+    );
+
+    // Real silicon packet shapes: trigger (0x0e), GPC/SYS (0x06), and FBP (0x0a).
+    let trig = decode_pma_packet(&[0x181cc21c, 0x0e00ff00, 0, 0, 1, 0, 0xb8ead440, 0x18f3de04]);
+    assert_eq!(trig.kind, 1);
+    assert_eq!(trig.seq, 1);
+    assert_eq!(trig.timestamp_ns, 0x18f3de04_b8ead440);
+
+    let mut acc = [0u32; 20];
+    let mk_pkt = |hdr: u32, tag: u32, el: u32, e0: u32, e1: u32, e2: u32, e3: u32| {
+        decode_pma_packet(&[el, (hdr << 24) | (tag << 8), e0, e1, e2, e3, 1, 0])
+    };
+
+    // Co-located SM0 carries elapsed, warps_active (ev0), and sm__cycles_active (ev1) atomically.
+    let mut partial = [0u32; 20];
+    let sm0_partial = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 240, 10, 0, 0);
+    assert!(pma_record_apply(&mut partial, &sm0_partial));
+    assert_eq!(partial[0], 10);
+    assert_eq!(partial[4], 18_000);
+    assert_eq!(partial[6], 240);
+    assert_eq!(eval_metric(3, &partial, 48), (24_000, 480)); // exact 50% occupancy on 1 active TPC!
+
+    // Feed all metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
+    let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 200, 0, 0);
+    let sm0_b = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 250, 300, 0, 0); // second partition sums!
+    assert!(pma_record_apply(&mut acc, &sm0_a));
+    assert!(pma_record_apply(&mut acc, &sm0_b));
+    assert_eq!(acc[0], 500);
+    assert_eq!(acc[4], 36_000);
+    assert_eq!(acc[6], 350);
+
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM1, 0, 10, 20, 30, 40)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_L1, 0, 70, 7, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_TENSOR, 0, 1, 2, 3, 4)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_ACTIVE, 0, 0, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_LSB, 0, 5, 5, 5, 5)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_WAIT, 0, 6, 6, 6, 6)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_BAR, 0, 7, 7, 7, 7)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_SSB, 0, 8, 8, 8, 8)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SM_STALL_MATH, 0, 9, 9, 9, 9)
+    ));
+    // FBP packets arrive with header 0x0a on hardware!
+    let fbp_dram = mk_pkt(0x0a, PMA_TAG_FBP, 0, 300, 400, 0, 0);
+    assert_eq!(fbp_dram.kind, 2);
+    assert_eq!(fbp_dram.tag, PMA_TAG_FBP);
+    assert!(pma_record_apply(&mut acc, &fbp_dram));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x0a, PMA_TAG_FBP_LTS, 0, 800, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x0a, PMA_TAG_FBP_LTS_HIT, 0, 150, 0, 0, 0)
+    ));
+    assert!(pma_record_apply(
+        &mut acc,
+        &mk_pkt(0x06, PMA_TAG_SYS, 0, 130, 140, 110, 120)
+    ));
+
+    assert_eq!(acc[0], 500); // sm__cycles_active
+    assert_eq!(acc[1], 10); // sm__pipe_tensor_cycles_active
+    assert_eq!(acc[2], 800); // lts__t_sectors
+    assert_eq!(acc[3], 700); // dram__bytes == read + write
+    assert_eq!(acc[4], 36_000); // sm__cycles_elapsed
+    assert_eq!(acc[5], 100); // sm__inst_issued
+    assert_eq!(acc[6], 350); // sm__warps_active (multi-partition sum!)
+    assert_eq!(acc[7], 77); // l1tex__t_sectors (previously zero!)
+    assert_eq!(acc[8], 600); // lts__t_sectors_lookup_hit (150 * 4)
+    assert_eq!(acc[9], 300); // dram__bytes_read
+    assert_eq!(acc[10], 400); // dram__bytes_write
+    assert_eq!(acc[11], 110); // nvlrx__bytes
+    assert_eq!(acc[12], 120); // nvltx__bytes
+    assert_eq!(acc[13], 130); // pcie__read_bytes
+    assert_eq!(acc[14], 140); // pcie__write_bytes (previously zero!)
+    assert_eq!(acc[15], 20); // stalled_long_scoreboard
+    assert_eq!(acc[16], 24); // stalled_wait
+    assert_eq!(acc[17], 28); // stalled_barrier (previously zero!)
+    assert_eq!(acc[18], 32); // stalled_short_scoreboard
+    assert_eq!(acc[19], 36); // stalled_math_pipe_throttle
+    assert!(acc.iter().all(|&w| w > 0));
+
+    let unk = decode_pma_packet(&[0; 8]);
+    assert_eq!(unk.kind, 0);
+    assert!(!pma_record_apply(&mut acc, &unk));
+}
+
+#[test]
+fn dom3_layout_calibration_and_decode() {
+    use rupti::activity::intern_slot;
+    use rupti::hw_stamp::{dom3_calibrate, dom3_decode_dims};
+    // CUDA 13 / Hopper H20 layout: w5=(4,1), w6=(64,8), w7=(1,1) -> grid=(4,1,1), block=(64,8,1)
+    let w5 = 4u64 | (1u64 << 32);
+    let w6 = 64u64 | (8u64 << 32);
+    let w7 = 1u64 | (1u64 << 32);
+    assert_eq!(dom3_calibrate(w5, w6, w7, [4, 1, 1], [64, 8, 1]), 1);
+    assert_eq!(dom3_decode_dims(1, w5, w6, w7), [4, 1, 1, 64, 8, 1]);
+    assert_eq!(dom3_decode_dims(0, w5, w6, w7), [4, 1, 1, 64, 8, 1]);
+    // Legacy layout: w5=(4,1), w6=(2,64), w7=(8,3) -> grid=(4,1,2), block=(64,8,3)
+    let lw5 = 4u64 | (1u64 << 32);
+    let lw6 = 2u64 | (64u64 << 32);
+    let lw7 = 8u64 | (3u64 << 32);
+    assert_eq!(dom3_calibrate(lw5, lw6, lw7, [4, 1, 2], [64, 8, 3]), 2);
+    assert_eq!(dom3_decode_dims(2, lw5, lw6, lw7), [4, 1, 2, 64, 8, 3]);
+    // Ambiguous symmetric launch (gz == bx == by == bz == 1) must return 0 (uncalibrated)
+    let sw6 = 1u64 | (1u64 << 32);
+    let sw7 = 1u64 | (1u64 << 32);
+    assert_eq!(dom3_calibrate(w5, sw6, sw7, [4, 1, 1], [1, 1, 1]), 0);
+    // 65536-slot NVTX intern probe stays in bounds with wraparound
+    assert_eq!(intern_slot(65535, 1), 0);
+    assert!(intern_slot(0xdead_beef, 12345) < 65536);
+}
+
+#[test]
+fn nvtx_backward_shift_and_wave1_guards() {
+    use rupti::activity::{
+        capture, capture_should_remove_stream, nvtx_marker_detail, nvtx_should_shift,
+    };
+    use rupti::hw_stamp::qmd_disarm_can_clear;
+
+    // #43: NVTX detail depends strictly on callback ID, never on text pointer.
+    assert_eq!(nvtx_marker_detail(1), 1);
+    assert_eq!(nvtx_marker_detail(4), 2);
+    assert_eq!(nvtx_marker_detail(8), 2);
+    assert_eq!(nvtx_marker_detail(7), 4);
+    assert_eq!(nvtx_marker_detail(11), 4);
+
+    // #47: etbl_stream_arg_slot matches LP64 CUDA 12/13 parameter structs with zero OOB slots.
+    {
+        use rupti::activity::etbl_stream_arg_slot;
+        assert_eq!(etbl_stream_arg_slot(6, 62), 2); // cuMemcpyDtoHAsync (24 B)
+        assert_eq!(etbl_stream_arg_slot(6, 64), 2); // cuMemcpyDtoDAsync (24 B)
+        assert_eq!(etbl_stream_arg_slot(6, 60), 3); // cuMemcpyHtoDAsync (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 67), 3); // cuMemcpyAtoHAsync (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 66), 4); // cuMemcpyHtoAAsync (40 B)
+        assert_eq!(etbl_stream_arg_slot(6, 776), 8); // cuMemcpyBatchAsync v1 (72 B)
+        assert_eq!(etbl_stream_arg_slot(6, 777), 8);
+        assert_eq!(etbl_stream_arg_slot(6, 796), 7); // cuMemcpyBatchAsync_v2 (64 B)
+        assert_eq!(etbl_stream_arg_slot(6, 797), 7);
+        assert_eq!(etbl_stream_arg_slot(6, 778), 4); // cuMemcpy3DBatchAsync v1 (40 B)
+        assert_eq!(etbl_stream_arg_slot(6, 779), 4);
+        assert_eq!(etbl_stream_arg_slot(6, 798), 3); // cuMemcpy3DBatchAsync_v2 (32 B)
+        assert_eq!(etbl_stream_arg_slot(6, 799), 3);
+        assert_eq!(etbl_stream_arg_slot(6, 652), -2);
+        assert_eq!(etbl_stream_arg_slot(7, 430), -2);
+        assert_eq!(etbl_stream_arg_slot(7, 505), 6);
+        assert_eq!(etbl_stream_arg_slot(0, 62), -1);
+        for d in [0u32, 6, 7, 9] {
+            for id in 0..1024u32 {
+                let s = etbl_stream_arg_slot(d, id);
+                assert!((-2..=8).contains(&s));
+                if d != 6 && d != 7 {
+                    assert_eq!(s, -1);
+                }
+            }
+        }
+    }
+
+    // #44.2: capture_should_remove_stream matches capture(d, rc, false) < d exactly.
+    for rc in [-1, 0, 1, 2, 900, 901, 902, 999] {
+        let rm = capture_should_remove_stream(rc);
+        assert_eq!(rm, capture(1, rc, false) < 1);
+        assert_eq!(rm, capture(3, rc, false) < 3);
+    }
+
+    // #44.1: qmd_disarm_can_clear rejects concurrent seq bump or restore error.
+    assert!(qmd_disarm_can_clear(true, 7, 7, 0));
+    assert!(!qmd_disarm_can_clear(false, 7, 7, 0));
+    assert!(!qmd_disarm_can_clear(true, 7, 8, 0));
+    assert!(!qmd_disarm_can_clear(true, 7, 7, 1));
+
+    // #41.4: Knuth Algorithm R backward-shift oracle (zero tombstones, exact membership).
+    assert!(!nvtx_should_shift(0, 1, 0, 0));
+    assert!(!nvtx_should_shift(0, 1, 0, 3));
+    assert!(!nvtx_should_shift(5, 5, 2, 256));
+    assert!(!nvtx_should_shift(255, 0, 0, 256));
+    assert!(nvtx_should_shift(255, 0, 254, 256));
+
+    const CAP: usize = 256;
+    let hash_slot = |k: u64| -> usize {
+        ((((k ^ (k >> 32)) as u32).wrapping_mul(2654435761)) >> 8) as usize & (CAP - 1)
+    };
+    let mut table = [0u64; CAP];
+    let mut live = std::collections::HashSet::new();
+    for round in 0..8u64 {
+        for i in 1..=180u64 {
+            let key = round * 1000 + i;
+            let home = hash_slot(key);
+            for step in 0..CAP {
+                let idx = (home + step) & (CAP - 1);
+                if table[idx] == 0 {
+                    table[idx] = key;
+                    live.insert(key);
+                    break;
+                }
+            }
+        }
+        let keys: Vec<u64> = live.iter().copied().collect();
+        for key in keys {
+            let home = hash_slot(key);
+            let mut pos = None;
+            for step in 0..CAP {
+                let idx = (home + step) & (CAP - 1);
+                assert_ne!(table[idx], 0, "lost live key {key}");
+                if table[idx] == key {
+                    pos = Some(idx);
+                    break;
+                }
+            }
+            let mut hole = pos.unwrap();
+            let mut cur = (hole + 1) & (CAP - 1);
+            for _ in 1..CAP {
+                if table[cur] == 0 {
+                    break;
+                }
+                let chome = hash_slot(table[cur]);
+                if nvtx_should_shift(hole as u32, cur as u32, chome as u32, CAP as u32) {
+                    table[hole] = table[cur];
+                    hole = cur;
+                }
+                cur = (cur + 1) & (CAP - 1);
+            }
+            table[hole] = 0;
+            live.remove(&key);
+        }
+        assert!(
+            table.iter().all(|&v| v == 0),
+            "table must be 100% empty (zero tombstones)"
+        );
+    }
+}
+
+#[test]
+fn buffer_ordering_sync_mem_and_retire_wait() {
+    assert!(rupti::activity::buffer_is_ordered_kind(12));
+    assert!(rupti::activity::buffer_is_ordered_kind(13));
+    assert!(!rupti::activity::buffer_is_ordered_kind(10));
+    assert!(!rupti::activity::buffer_is_ordered_kind(49));
+
+    for pool in 0..=80usize {
+        let p = pool.min(64);
+        for &reserve_ordered in &[false, true] {
+            for &ordered in &[false, true] {
+                let cnt = rupti::activity::buffer_probe_count(pool, ordered, reserve_ordered);
+                if p == 0 {
+                    assert_eq!(cnt, 0);
+                } else if ordered {
+                    assert_eq!(cnt, 1);
+                } else if reserve_ordered && p > 1 {
+                    assert_eq!(cnt, p - 1);
+                } else {
+                    assert_eq!(cnt, p);
+                }
+                for step in 0..cnt {
+                    for tid in [0usize, 1, 7, 63, 64, 9999] {
+                        for &pt in &[false, true] {
+                            let slot = rupti::activity::buffer_probe_slot(
+                                pool,
+                                step,
+                                tid,
+                                pt,
+                                ordered,
+                                reserve_ordered,
+                            );
+                            assert!(slot < p);
+                            if ordered {
+                                assert_eq!(slot, 0);
+                            } else if reserve_ordered && p > 1 {
+                                assert!(slot >= 1 && slot < p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(rupti::activity::sync_mem_op_kind(1, 29), 0x3b);
+    assert_eq!(rupti::activity::sync_mem_op_kind(1, 31), 0x4b);
+    assert_eq!(rupti::activity::sync_mem_op_kind(1, 33), 0x33);
+    assert_eq!(rupti::activity::sync_mem_op_kind(1, 244), 0x5b);
+    assert_eq!(rupti::activity::sync_mem_op_kind(2, 21), 0x5b);
+    assert_eq!(rupti::activity::sync_mem_op_kind(2, 23), 0x6c);
+    assert_eq!(rupti::activity::sync_mem_op_kind(2, 24), 0x14);
+    assert_eq!(rupti::activity::sync_mem_op_kind(2, 140), 0x7b);
+    assert_eq!(rupti::activity::sync_mem_op_kind(3, 29), 0);
+    assert_eq!(rupti::activity::sync_mem_op_kind(1, 9999), 0);
+
+    assert_eq!(rupti::activity::alloc_extent_bytes(256, 16, 1, 1), 4096);
+    assert_eq!(
+        rupti::activity::alloc_extent_bytes(u64::MAX, 2, 1, 1),
+        u64::MAX
+    );
+    assert_eq!(rupti::activity::alloc_extent_bytes(0, 16, 4, 4), 0);
+    assert_eq!(rupti::activity::channel_elem_bytes(32, 32, 0, 0), 8);
+    assert_eq!(rupti::activity::channel_elem_bytes(8, 8, 8, 8), 4);
+    assert_eq!(rupti::activity::channel_elem_bytes(-5, 0, 0, 0), 0);
+    assert_eq!(rupti::activity::channel_elem_bytes(1, 0, 0, 0), 1);
+
+    assert_eq!(rupti::hw_stamp::retire_wait_action(0, 0, 100), 0);
+    assert_eq!(rupti::hw_stamp::retire_wait_action(0, 200, 100), 0);
+    assert_eq!(rupti::hw_stamp::retire_wait_action(1, 50, 100), 1);
+    assert_eq!(rupti::hw_stamp::retire_wait_action(1, 100, 100), 2);
+    assert_eq!(rupti::hw_stamp::retire_wait_action(3, 999, 100), 2);
+}

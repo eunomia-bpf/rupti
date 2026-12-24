@@ -1,5 +1,5 @@
-extern crate rupti_core;
-use rupti_core::ring::{Record, Ring};
+extern crate rupti;
+use rupti::ring::{Record, Ring};
 fn main() {
     let r = Ring::<1024>::new();
     let t = std::time::Instant::now();

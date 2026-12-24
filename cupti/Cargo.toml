@@ -16,4 +16,4 @@ cuda12 = []
 kernel11 = []
 
 [dependencies]
-rupti-core = { path = "../core" }
+rupti = { path = "..", default-features = false }

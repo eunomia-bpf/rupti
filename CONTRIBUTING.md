@@ -26,7 +26,7 @@ Run from the repository root with Rust 1.98.1 and a GNU C compiler.
 ```sh
 tests/run.sh fmt
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --release -p rupti-core
+cargo test --release -p rupti
 tests/budget.sh
 tests/run.sh
 tests/cupti.sh

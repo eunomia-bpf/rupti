@@ -1,5 +1,5 @@
 #![cfg_attr(feature = "libfuzzer-sys", no_main)]
-use rupti_core::{fecs, pc, pma, report};
+use rupti::{fecs, pc, pma, report};
 use std::hint::black_box;
 
 #[cfg(feature = "libfuzzer-sys")]
