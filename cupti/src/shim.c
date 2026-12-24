@@ -132,24 +132,27 @@ extern size_t buffer_probe_slot(size_t, size_t, size_t, bool, bool, bool);
 extern uint32_t sync_mem_op_kind(uint32_t, uint32_t);
 extern uint64_t alloc_extent_bytes(uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t channel_elem_bytes(int32_t, int32_t, int32_t, int32_t);
-extern uint32_t hw_retire_wait_action(uint32_t, uint64_t, uint64_t);
 extern uint32_t copy_detail(uint32_t);
 extern uint32_t copy_detail_mem(uint32_t, uint32_t, uint32_t);
 extern uint32_t runtime_memcpy_dir(uint32_t, uint32_t, uint32_t);
 extern uint32_t sm_shared_memory_executed(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 extern uint8_t sanitize_shared_memory_config(int32_t);
-extern uint32_t resolve_stream_id(bool, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t);
 extern uint8_t kernel_shmem_limit_config(uint32_t, uint32_t, uint32_t, uint32_t);
 extern uint64_t kernel_local_memory_total(uint32_t, const uint32_t[3], const uint32_t[3], uint64_t, uint64_t);
-static bool etbl_set_in_alloc(bool);
-static bool etbl_in_hw_cb(void);
-static bool etbl_is_default_stream(void *ctx, void *stream);
+extern bool etbl_set_in_alloc(bool);
+extern bool etbl_in_hw_cb(void);
+extern bool etbl_is_default_stream(void *ctx, void *stream);
+extern bool etbl_in_internal_cb(void);
+extern bool etbl_stream_capturing(void *);
+extern uint64_t etbl_fast_mask(void *);
+extern uint32_t etbl_tls_depth(void);
+extern uint32_t etbl_tls_corr_id(void);
+extern void etbl_tls_reset_epoch(void);
+extern void etbl_tls_reset_qmd_cache(void);
+extern void etbl_on_callback(void *, uint32_t, uint32_t, const void *);
+extern void etbl_unsubscribe_driver(void);
 extern void graph_configure(size_t, size_t, uint32_t);
-extern void graph_set_budget(uint32_t);
 extern bool graph_has_live(void);
-extern uint32_t graph_node_budget(void);
-extern uint32_t capture_stream(void *, uint64_t, void *);
-extern void capture_forget(void *);
 extern void poll_graphs(bool);
 extern void retire_modules(void);
 extern void context_gone(void *, int);
@@ -174,20 +177,19 @@ extern void gpu_end(size_t, bool);
 extern void gpu_flush(bool);
 extern void gpu_break_chain(uintptr_t);
 extern uint32_t hw_normalize_cbid(uint32_t);
-static atomic_bool graph_budget_explicit;
-static bool etbl_active(void);
-static bool etbl_ensure_init(void);
-static void etbl_sync_domains(void);
-static void etbl_drain(bool);
-static void etbl_finalize(void);
-static void etbl_recalibrate_all(void);
-static void etbl_retire_ctx(void *, int);
-static void etbl_set_api_bit(uint32_t, uint32_t, bool);
-static void etbl_set_api_all(uint32_t, bool);
-static void etbl_set_cb_bit(uint32_t, uint32_t, bool);
-static void etbl_set_cb_all(uint32_t, bool);
-static void etbl_reset_bits(void);
-static const char *etbl_cached_cb_name(uint32_t, uint32_t);
+extern bool etbl_active(void);
+extern bool etbl_ensure_init(void);
+extern void etbl_sync_domains(void);
+extern void etbl_drain(bool);
+extern void etbl_finalize(void);
+extern void etbl_recalibrate_all(void);
+extern void etbl_retire_ctx(void *, int);
+extern void etbl_set_api_bit(uint32_t, uint32_t, bool);
+extern void etbl_set_api_all(uint32_t, bool);
+extern void etbl_set_cb_bit(uint32_t, uint32_t, bool);
+extern void etbl_set_cb_all(uint32_t, bool);
+extern void etbl_reset_bits(void);
+extern const char *etbl_cached_cb_name(uint32_t, uint32_t);
 
 // Calibrate the callback against the midpoint of each pair of host timestamps.
 static _Atomic(TimestampCallback) clock_fn;
@@ -258,7 +260,8 @@ THREAD_LOCAL atomic_bool inside, in_resolve;
 #define TLS_POOL_SLOTS 256u
 #define TLS_OFF_STACK  0u
 #define TLS_OFF_NVTX   640u
-#define TLS_OFF_ETBL   1664u
+#define TLS_OFF_ETBL     1664u
+#define TLS_OFF_DISPATCH 3584u
 
 static _Alignas(64) uint8_t tls_pool[TLS_POOL_SLOTS][TLS_PAGE_BYTES];
 static atomic_uint tls_pool_used[TLS_POOL_SLOTS];
@@ -408,7 +411,6 @@ __attribute__((constructor)) static void init(void) {
         }
         if (!*value) {
             graph_budget = budget;
-            graph_budget_explicit = true;
         }
     }
     graph_configure(graph_limit, graph_banks, graph_budget);
@@ -1509,7 +1511,6 @@ static Symbol *kernel_snapshot(const char *name, KernelResources resources, Symb
 
 static atomic_int ctx_cache_cfg = -1;
 static atomic_int ctx_shmem_cfg = -1;
-static bool etbl_in_internal_cb(void);
 static int refresh_ctx_cache_cfg(void) {
     static _Atomic(void *) ctx_cache_fn, ctx_shmem_fn;
     int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
@@ -2090,26 +2091,23 @@ static void leave(Call *call, int rc) {
     if (call->callback) callback_leave();
 }
 
-enum { GRAPH_MAX_NODES = 4096 };
-typedef struct GraphEntry Graph;
-typedef struct DynStamps DynStamps;
 typedef struct {
-    bool whole;
-    bool hardware;
-    bool has_dyn;
-    uint32_t count;
-} EtblGraphLaunchInfo;
-extern Graph *etbl_graph_inst_begin(void *, void *, uint64_t, int, bool, DynStamps **);
-extern void etbl_graph_inst_end(Graph *, void **, DynStamps *, int);
-extern Graph *etbl_graph_launch_lock(void *, EtblGraphLaunchInfo *);
-extern void etbl_graph_launch_begin_dyn(Graph *);
-extern void etbl_graph_launch_end(Graph *, const Work *, uint64_t, int);
-extern void etbl_graph_unlock(Graph *);
-extern void etbl_graph_destroy_exec(void *);
-extern void etbl_graph_attribute_node(Graph *, uint64_t *, uint32_t, Work *, uint64_t);
-extern DynStamps *etbl_graph_update_begin(void *, void *, Graph **);
-extern void etbl_graph_update_commit(Graph *, void *, DynStamps *, int);
-extern void etbl_graph_update_node(void *, void *, const void *, uint32_t, bool);
+    uint32_t size;
+    uint32_t _pad0;
+    uint64_t contextUid;
+    uint64_t _res0;
+    uint64_t _res1;
+    uint64_t *correlationData;
+    void *functionReturnValue;
+    const char *functionName;
+    const void *functionParams;
+    void *context;
+    uint64_t _res2;
+    uint32_t cbid;
+    uint32_t callbackSite;
+    const char *symbolName;
+    uint64_t _res3;
+} EtblApiCbData;
 
 static inline Operation graph_op(void *exec, void *stream) {
     Operation op = kernel(NULL, (Dimensions){1, 1, 1}, (Dimensions){1, 1, 1}, 0, stream);
@@ -2165,7 +2163,6 @@ static inline Operation peer_copy(size_t bytes, void *stream, uint32_t src, uint
 static void etbl_dispatch(void *, uint32_t, uint32_t, const void *);
 static void detach_driver(void);
 static void stamp_metadata(Work *);
-#include "etbl.h"
 // Driver ToolsCallback registration also covers callers that retained private
 // entry points before CUPTI was loaded. Pair entry/exit with the existing
 // correlation stack. Only the outermost allocator owns the lifetime event.
@@ -2176,13 +2173,19 @@ typedef struct {
     uint64_t start;
     bool stamped, launch_dims_valid;
 } DispatchState;
-_Static_assert(sizeof(EtblTls) + sizeof(DispatchState) <= TLS_PAGE_BYTES - TLS_OFF_ETBL,
+_Static_assert(sizeof(DispatchState) <= TLS_PAGE_BYTES - TLS_OFF_DISPATCH,
                "dispatch state fits");
 static atomic_uint dispatch_epoch, dispatch_readers;
 static atomic_bool detaching;
 
 static DispatchState *dispatch_state(void) {
-    return (DispatchState *)(etbl_tls_ptr()+1);
+    return (DispatchState *)(tls_page() + TLS_OFF_DISPATCH);
+}
+
+static inline void etbl_want_bit(uint64_t bits[2][16], uint32_t pub_dom, uint32_t id) {
+    if (pub_dom >= 1 && pub_dom <= 2 && id > 0 && id < 1024) {
+        bits[pub_dom - 1][id >> 6] |= UINT64_C(1) << (id & 63);
+    }
 }
 
 static uint32_t dispatch_shared_bytes(void) {
@@ -2374,12 +2377,12 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
         s->shared = 0;
     }
     if (ok && d == 1) driver_metadata(id, p);
-    if (etbl_tls.depth != 1) return;
+    if (etbl_tls_depth() != 1) return;
     uint64_t mask = etbl_fast_mask(cb->context);
     if (ok && s->transfer.kind && !s->stamped &&
         !etbl_stream_capturing(s->transfer.stream ? (void *)2 : NULL) &&
         (mask & ACTIVITY_BIT(s->transfer.kind))) {
-        s->transfer.id = etbl_tls.corr_id;
+        s->transfer.id = etbl_tls_corr_id();
         s->transfer.context = uid(cb->context);
         if (!s->transfer.stream && cb->context)
             s->transfer.stream = ctx_default_stream_id(cb->context);
@@ -2388,7 +2391,7 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
     }
     s->transfer.kind = 0;
     if (!ok || !p) return;
-    Call call = {.mask = mask, .context = cb->context, .api.id = etbl_tls.corr_id,
+    Call call = {.mask = mask, .context = cb->context, .api.id = etbl_tls_corr_id(),
                  .work = {.context = uid(cb->context), .device = device}};
     if (async_allocator(d, id)) {
         bool alloc = id != 375 && id != 376 && id != 600 && id != 601;
@@ -2438,7 +2441,7 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
         dispatch_exit(s, cb, d, id);
         return;
     }
-    if (!etbl_tls.depth) {
+    if (!etbl_tls_depth()) {
         s->cluster = (Dimensions){0};
         s->launch_grid = (Dimensions){0};
         s->launch_block = (Dimensions){0};
@@ -2488,16 +2491,14 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
 static void etbl_dispatch(void *ud, uint32_t domain, uint32_t id, const void *data) {
     if (!data || in_fork_child() || !begin()) return;
     atomic_fetch_add(&dispatch_readers, 1);
-    if (!detaching && etbl_active() && !etbl_tls.in_alloc) {
+    if (!detaching && etbl_active() && !etbl_in_internal_cb()) {
         DispatchState *state = dispatch_state();
         if (state->epoch != LOAD(dispatch_epoch)) {
-            etbl_abort_held_rings(etbl_tls_ptr());
-            etbl_tls.depth = 0;
-            etbl_tls.outer_reported = false;
+            etbl_tls_reset_epoch();
             *state = (DispatchState){.epoch = LOAD(dispatch_epoch)};
         }
         if (state->symbols != LOAD(symbol_epoch)) {
-            qmd_reset_cache(etbl_tls.qmd_cache);
+            etbl_tls_reset_qmd_cache();
             state->symbols = LOAD(symbol_epoch);
         }
         if (!tid) { tid = gettid(); pid = LOAD(owner); }
@@ -2512,11 +2513,7 @@ static void detach_driver(void) {
     detaching = true;
     while (atomic_load(&dispatch_readers)) sched_yield();
     atomic_fetch_add(&dispatch_epoch, 1);
-    EtblUnsubscribeFn drop = (EtblUnsubscribeFn)etbl_tc[4];
-    if (drop && !drop(etbl_handle)) {
-        etbl_state = 0;
-        qmd_set_ready(false);
-    }
+    etbl_unsubscribe_driver();
     detaching = false;
 }
 
@@ -2527,7 +2524,7 @@ int InitializeInjection(void) {
 static void stamp_metadata(Work *w) {
     DispatchState *s = dispatch_state();
     if (w->kind == 10 || w->kind == 3) {
-        if (etbl_tls.depth) set_cluster(w, s->cluster);
+        if (etbl_tls_depth()) set_cluster(w, s->cluster);
     } else if (s->transfer.kind == w->kind) {
         s->stamped = true;
         if (w->kind != 1) w->event = s->transfer.event;
@@ -2553,7 +2550,6 @@ void shim_dispatch_cb(uint32_t d, uint32_t id, const void *data) {
     if (cb && can_call()) cb(user, d, id, data);
 }
 uint32_t shim_ctx_default_stream_id(void *ctx) { return ctx_default_stream_id(ctx); }
-bool shim_etbl_is_default_stream(void *ctx, void *s) { return etbl_is_default_stream(ctx, s); }
 bool shim_context_device(void *ctx, uint32_t *out) { return context_device(ctx, out, false); }
 bool shim_query_current_device(void *ctx, uint32_t *out) {
     cached_ctx = NULL;
@@ -2569,7 +2565,6 @@ void shim_finish(void) { finish(); }
 void *shim_load_driver_sym(_Atomic(void *) *cache, const char *name) { return load_symbol(cache, name, DRIVER); }
 void shim_lost(void) { lost(); }
 void shim_lost_pool(void) { lost_pool(); }
-bool shim_etbl_set_in_alloc(bool v) { return etbl_set_in_alloc(v); }
 void shim_remember_stream_prio(uint32_t sid, int prio) { remember_stream_prio(sid, prio); }
 uint64_t shim_current_mask(void) { return current_mask(); }
 uint32_t shim_generation(void) { return LOAD(generation); }
@@ -2583,6 +2578,56 @@ void *shim_load_rupti_sym(_Atomic(void *) *cache, const char *name) {
     return load_symbol(cache, name, "librupti.so");
 }
 uintptr_t shim_next_serial(void) { return atomic_fetch_add(&serial, 1) + 1; }
+const char *shim_qmd_kernel_info(void *fn, uint32_t *out_shared) {
+    Symbol *symbol = kernel_symbol(fn, 1, NULL);
+    *out_shared = symbol ? symbol->resources.shared : 0;
+    return symbol ? symbol->name : "<unknown>";
+}
+uint32_t shim_qmd_next_corr_id(void) {
+    return atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1;
+}
+uint8_t *shim_etbl_tls_page(void) { return tls_page(); }
+bool shim_users_exiting(void) { return (LOAD(users) & EXITING) != 0; }
+uint64_t shim_kinds(void) { return LOAD(kinds); }
+uint32_t shim_capture_depth(void) { return LOAD(capture_depth); }
+void shim_capture_change(int rc, bool begin) { capture_change(rc, begin); }
+const void *shim_subscriber_ptr(void) { return (const void *)LOAD(subscriber); }
+void shim_invoke_subscriber(const void *sub, uint32_t domain, uint32_t id, const CallbackInfo *info) {
+    ApiCallback cb = (ApiCallback)sub;
+    if (subscriber == cb) cb(user, domain, id, info);
+}
+bool shim_can_call(void) { return can_call(); }
+void shim_ensure_tid_pid(uint32_t *out_pid, uint32_t *out_tid) {
+    if (!tid) {
+        tid = gettid();
+        pid = LOAD(owner);
+    }
+    *out_pid = pid;
+    *out_tid = tid;
+}
+bool shim_lookup_stream_prio(uint32_t sid, int *out) { return lookup_stream_prio(sid, out); }
+void shim_refresh_ctx_cache_cfg(void) { (void)refresh_ctx_cache_cfg(); }
+void shim_get_dev_props(uint32_t dev) { (void)get_dev_props(dev); }
+size_t *shim_lane_ptr(void) { return &lane; }
+void shim_event_seq_store(uint32_t ev_id, uint64_t val) { sequences[ev_id % EVENT_SLOTS] = val; }
+uint64_t shim_event_seq_load(uint32_t ev_id) { return LOAD(sequences[ev_id % EVENT_SLOTS]); }
+const void *shim_ext_stack_reset_and_get(bool want_stack) {
+    reset_stack();
+    return want_stack ? ext_stack() : NULL;
+}
+uint32_t shim_dispatch_transfer_detail(void) { return dispatch_transfer_detail(); }
+uint32_t shim_dispatch_shared_bytes(void) { return dispatch_shared_bytes(); }
+bool shim_dispatch_launch_dims(Dimensions *grid, Dimensions *block, uint32_t *shared) {
+    return dispatch_launch_dims(grid, block, shared);
+}
+uint32_t shim_resolve_rt_memcpy_detail(const void *dst, const void *src, uint32_t rt_kind) {
+    return resolve_rt_memcpy_detail(dst, src, rt_kind);
+}
+void shim_stamp_metadata(Work *w) { stamp_metadata(w); }
+void shim_collect_metadata_bits(uint64_t want[2][16], uint64_t k) { collect_metadata_bits(want, k); }
+const void *shim_etbl_dispatch_fn(void) { return (const void *)etbl_dispatch; }
+void shim_detach_driver(void) { detach_driver(); }
+void shim_debug_log_backend(const char *backend) { rupti_debug_log_backend(backend); }
 extern int profiler_cleanup(void);
 __attribute__((destructor)) static void pm_unload(void) {
     if (!in_fork_child()) profiler_cleanup();

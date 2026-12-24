@@ -13074,6 +13074,333 @@ def hw_stamp.qmd_orig_need_record
   then ok (orig_pc != tramp_va)
   else ok false
 
+/-- [rupti::hw_stamp::etbl_bit_pos]:
+    Source: 'src/hw_stamp.rs', lines 652:0-660:1
+    Visibility: public -/
+def hw_stamp.etbl_bit_pos
+  (pub_dom : Std.U32) (id : Std.U32) :
+  RustM (core.option.Option (Std.Usize × Std.Usize × Std.U64))
+  := do
+  if pub_dom < 1#u32
+  then ok core.option.Option.None
+  else
+    if pub_dom > 2#u32
+    then ok core.option.Option.None
+    else
+      if id >= 1024#u32
+      then ok core.option.Option.None
+      else
+        let i ← pub_dom - 1#u32
+        let dom_idx ← lift (UScalar.cast .Usize i)
+        let i1 ← id >>> 6#i32
+        let word_idx ← lift (UScalar.cast .Usize i1)
+        let i2 ← lift (id &&& 63#u32)
+        let mask ← 1#u64 <<< i2
+        ok (core.option.Option.Some (dom_idx, word_idx, mask))
+
+/-- [rupti::hw_stamp::etbl_cbid_alias]:
+    Source: 'src/hw_stamp.rs', lines 663:0-671:1
+    Visibility: public -/
+def hw_stamp.etbl_cbid_alias
+  (pub_dom : Std.U32) (id : Std.U32) : RustM (core.option.Option Std.U32) := do
+  if pub_dom = 2#u32
+  then
+    if id = 211#u32
+    then ok (core.option.Option.Some 505#u32)
+    else
+      if pub_dom = 2#u32
+      then
+        if id = 214#u32
+        then ok (core.option.Option.Some 506#u32)
+        else ok core.option.Option.None
+      else ok core.option.Option.None
+  else
+    if pub_dom = 2#u32
+    then
+      if id = 214#u32
+      then ok (core.option.Option.Some 506#u32)
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+
+/-- [rupti::hw_stamp::etbl_is_runtime_memcpy]:
+    Source: 'src/hw_stamp.rs', lines 674:0-676:1
+    Visibility: public -/
+def hw_stamp.etbl_is_runtime_memcpy (cbid : Std.U32) : RustM Bool := do
+  if cbid = 31#u32
+  then ok true
+  else
+    if cbid = 41#u32
+    then ok true
+    else if cbid = 215#u32
+         then ok true
+         else ok (cbid = 225#u32)
+
+/-- [rupti::hw_stamp::etbl_is_graph_inst]:
+    Source: 'src/hw_stamp.rs', lines 679:0-681:1
+    Visibility: public -/
+def hw_stamp.etbl_is_graph_inst (cbid : Std.U32) : RustM Bool := do
+  if cbid = 513#u32
+  then ok true
+  else
+    if cbid = 578#u32
+    then ok true
+    else
+      if cbid = 643#u32
+      then ok true
+      else if cbid = 656#u32
+           then ok true
+           else ok (cbid = 657#u32)
+
+/-- [rupti::hw_stamp::etbl_is_graph_update]:
+    Source: 'src/hw_stamp.rs', lines 684:0-693:1
+    Visibility: public -/
+def hw_stamp.etbl_is_graph_update (id : Std.U32) : RustM Bool := do
+  if id = 561#u32
+  then ok true
+  else
+    if id = 696#u32
+    then ok true
+    else
+      if id = 538#u32
+      then ok true
+      else
+        if id = 692#u32
+        then ok true
+        else
+          if id = 562#u32
+          then ok true
+          else
+            if id = 563#u32
+            then ok true
+            else if id = 586#u32
+                 then ok true
+                 else ok (id = 714#u32)
+
+/-- [rupti::hw_stamp::etbl_is_ptsz_api]:
+    Source: 'src/hw_stamp.rs', lines 697:0-725:1
+    Visibility: public -/
+def hw_stamp.etbl_is_ptsz_api
+  (domain : Std.U32) (id : Std.U32) : RustM Bool := do
+  if domain = 7#u32
+  then
+    if id = 214#u32
+    then ok true
+    else
+      if id = 225#u32
+      then ok true
+      else
+        if id = 228#u32
+        then ok true
+        else
+          if id = 235#u32
+          then ok true
+          else
+            if id = 236#u32
+            then ok true
+            else
+              if id = 239#u32
+              then ok true
+              else
+                if id = 242#u32
+                then ok true
+                else
+                  if id = 244#u32
+                  then ok true
+                  else
+                    if id = 246#u32
+                    then ok true
+                    else
+                      if id = 247#u32
+                      then ok true
+                      else
+                        if id = 250#u32
+                        then ok true
+                        else
+                          if id = 270#u32
+                          then ok true
+                          else
+                            if id = 371#u32
+                            then ok true
+                            else
+                              if id = 431#u32
+                              then ok true
+                              else
+                                if id = 442#u32
+                                then ok true
+                                else ok (id = 506#u32)
+  else
+    if id >= 418#u32
+    then
+      if id <= 442#u32
+      then ok true
+      else
+        if id = 478#u32
+        then ok true
+        else
+          if id = 588#u32
+          then ok true
+          else
+            if id = 653#u32
+            then ok true
+            else
+              if id = 777#u32
+              then ok true
+              else
+                if id = 779#u32
+                then ok true
+                else if id = 797#u32
+                     then ok true
+                     else ok (id = 799#u32)
+    else
+      if id = 478#u32
+      then ok true
+      else
+        if id = 588#u32
+        then ok true
+        else
+          if id = 653#u32
+          then ok true
+          else
+            if id = 777#u32
+            then ok true
+            else
+              if id = 779#u32
+              then ok true
+              else if id = 797#u32
+                   then ok true
+                   else ok (id = 799#u32)
+
+/-- [rupti::hw_stamp::etbl_want_fixed_mask]:
+    Source: 'src/hw_stamp.rs', lines 728:0-763:1
+    Visibility: public -/
+def hw_stamp.etbl_want_fixed_mask
+  (kinds : Std.U64) (qmd_ready : Bool) (qmd_disarm : Bool) (force_all : Bool)
+  (scope_res : Bool) (scope_sync : Bool) :
+  RustM Std.U32
+  := do
+  let i ← 1#u64 <<< 1#i32
+  let i1 ← 1#u64 <<< 22#i32
+  let i2 ← lift (i ||| i1)
+  let i3 ← lift (kinds &&& i2)
+  let i4 ← 1#u64 <<< 2#i32
+  let i5 ← lift (kinds &&& i4)
+  let i6 ← 1#u64 <<< 3#i32
+  let i7 ← 1#u64 <<< 10#i32
+  let i8 ← lift (i6 ||| i7)
+  let i9 ← lift (kinds &&& i8)
+  let need_gpu ←
+    if i3 != 0#u64
+    then ok true
+    else
+      if i5 != 0#u64
+      then ok true
+      else if i9 != 0#u64
+           then ok true
+           else ok force_all
+  let mask ←
+    if qmd_ready
+    then
+      if need_gpu
+      then do
+           let i10 ← 1#u32 <<< 0#i32
+           ok (0#u32 ||| i10)
+      else
+        if qmd_disarm
+        then do
+             let i10 ← 1#u32 <<< 0#i32
+             ok (0#u32 ||| i10)
+        else ok 0#u32
+    else ok 0#u32
+  let mask1 ←
+    if i3 != 0#u64
+    then do
+         let i10 ← 1#u32 <<< 1#i32
+         ok (mask ||| i10)
+    else
+      if i9 != 0#u64
+      then do
+           let i10 ← 1#u32 <<< 1#i32
+           ok (mask ||| i10)
+      else
+        if force_all
+        then do
+             let i10 ← 1#u32 <<< 1#i32
+             ok (mask ||| i10)
+        else ok mask
+  let mask2 ←
+    if qmd_ready
+    then
+      if i9 != 0#u64
+      then do
+           let i10 ← 1#u32 <<< 2#i32
+           ok (mask1 ||| i10)
+      else
+        if force_all
+        then do
+             let i10 ← 1#u32 <<< 2#i32
+             ok (mask1 ||| i10)
+        else
+          if qmd_disarm
+          then do
+               let i10 ← 1#u32 <<< 2#i32
+               ok (mask1 ||| i10)
+          else ok mask1
+    else ok mask1
+  let mask3 ←
+    if i3 != 0#u64
+    then do
+         let i10 ← 1#u32 <<< 3#i32
+         ok (mask2 ||| i10)
+    else
+      if force_all
+      then do
+           let i10 ← 1#u32 <<< 3#i32
+           ok (mask2 ||| i10)
+      else ok mask2
+  let mask4 ←
+    if i5 != 0#u64
+    then do
+         let i10 ← 1#u32 <<< 4#i32
+         ok (mask3 ||| i10)
+    else
+      if force_all
+      then do
+           let i10 ← 1#u32 <<< 4#i32
+           ok (mask3 ||| i10)
+      else ok mask3
+  let mask5 ←
+    if scope_res
+    then do
+         let i10 ← 1#u32 <<< 5#i32
+         ok (mask4 ||| i10)
+    else ok mask4
+  if scope_sync
+  then let i10 ← 1#u32 <<< 6#i32
+       ok (mask5 ||| i10)
+  else ok mask5
+
+/-- [rupti::hw_stamp::etbl_update_v2_dispatch]:
+    Source: 'src/hw_stamp.rs', lines 767:0-775:1
+    Visibility: public -/
+def hw_stamp.etbl_update_v2_dispatch
+  (node_type : Std.I32) :
+  RustM (core.option.Option (Std.U32 × Std.Usize × Bool))
+  := do
+  match node_type with
+  | 0#iscalar => ok (core.option.Option.Some (692#u32, 16#usize, false))
+  | 1#iscalar => ok (core.option.Option.Some (562#u32, 32#usize, false))
+  | 2#iscalar => ok (core.option.Option.Some (563#u32, 16#usize, false))
+  | 4#iscalar => ok (core.option.Option.Some (586#u32, 16#usize, true))
+  | _ => ok core.option.Option.None
+
+/-- [rupti::hw_stamp::etbl_ring_next_state]:
+    Source: 'src/hw_stamp.rs', lines 778:0-784:1
+    Visibility: public -/
+def hw_stamp.etbl_ring_next_state (advancing : Bool) : RustM Std.U8 := do
+  if advancing
+  then ok 0#u8
+  else ok 3#u8
+
 /-- [rupti::pc::{impl core::clone::Clone for rupti::pc::Header}::clone]:
     Source: 'src/pc.rs', lines 3:9-3:14
     Visibility: public -/

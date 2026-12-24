@@ -36,16 +36,16 @@ type EtblModGetCodeVaFn = unsafe extern "C" fn(*mut c_void, *mut u64) -> c_int;
 
 #[repr(C)]
 pub(crate) struct QmdTlsArgs {
-    in_graph_replay: bool,
-    in_graph_qmd: bool,
-    g_qmd_ring: c_int,
-    g_qmd_kind: u32,
-    depth: u32,
-    corr_id: u32,
-    g_launch_stream: u32,
-    g_launch_graph: u32,
-    g_node_seq: *mut u32,
-    qmd_cache: *mut *mut c_void,
+    pub(crate) in_graph_replay: bool,
+    pub(crate) in_graph_qmd: bool,
+    pub(crate) g_qmd_ring: c_int,
+    pub(crate) g_qmd_kind: u32,
+    pub(crate) depth: u32,
+    pub(crate) corr_id: u32,
+    pub(crate) g_launch_stream: u32,
+    pub(crate) g_launch_graph: u32,
+    pub(crate) g_node_seq: *mut u32,
+    pub(crate) qmd_cache: *mut *mut c_void,
 }
 
 #[repr(C)]
@@ -1100,8 +1100,7 @@ unsafe fn finish_work(ev: &KernelEvent, slot: u32, args: &QmdTlsArgs, nc: &mut Q
     unsafe { ffi::qmd_commit_slot(ev.ridx, slot, &work, HW_ST_QMD) };
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_configure_tables(
+pub(crate) fn qmd_configure_tables(
     cbl: *const *const c_void,
     mod_tbl: *const *const c_void,
     t304: *const *const c_void,
@@ -1112,44 +1111,37 @@ pub extern "C" fn qmd_configure_tables(
     QMD_READY.store(true, Ordering::Release);
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_set_ready(ready: bool) {
+pub(crate) fn qmd_set_ready(ready: bool) {
     QMD_READY.store(ready, Ordering::Release);
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_is_ready() -> bool {
+pub(crate) fn qmd_is_ready() -> bool {
     QMD_READY.load(Ordering::Acquire)
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_patched_live_count() -> u32 {
+pub(crate) fn qmd_patched_live_count() -> u32 {
     QMD_PATCHED_LIVE.load(Ordering::Acquire)
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_bump_cache_gen() {
+pub(crate) fn qmd_bump_cache_gen() {
     QMD_CACHE_GEN.fetch_add(1, Ordering::Release);
 }
 
-#[no_mangle]
-pub extern "C" fn qmd_has_tramp(ridx: c_int) -> bool {
+pub(crate) fn qmd_has_tramp(ridx: c_int) -> bool {
     let Some(ring) = ring_slot(ridx) else {
         return false;
     };
     ring.tramp_va.load(Ordering::Acquire) != 0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn qmd_reset_cache(cache: *mut c_void) {
+pub(crate) unsafe fn qmd_reset_cache(cache: *mut c_void) {
     if !cache.is_null() {
         let bytes = QMD_NODE_CACHE_CAP * size_of::<QmdNodeCache>();
         unsafe { core::ptr::write_bytes(cache.cast::<u8>(), 0, bytes) };
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn qmd_init_ring(ridx: c_int, ctx: *mut c_void, dev: c_int, gpu_va: u64) {
+pub(crate) unsafe fn qmd_init_ring(ridx: c_int, ctx: *mut c_void, dev: c_int, gpu_va: u64) {
     let Some(ring) = ring_slot(ridx) else { return };
     ring.tramp_va.store(0, Ordering::Release);
     ring.tramp_mod.store(null_mut(), Ordering::Release);
@@ -1209,8 +1201,7 @@ pub unsafe extern "C" fn qmd_init_ring(ridx: c_int, ctx: *mut c_void, dev: c_int
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn qmd_teardown_ring(ridx: c_int) -> *mut c_void {
+pub(crate) unsafe fn qmd_teardown_ring(ridx: c_int) -> *mut c_void {
     let Some(ring) = ring_slot(ridx) else {
         return null_mut();
     };
@@ -1246,8 +1237,7 @@ fn resolve_kernel_kind(args: &QmdTlsArgs, ridx: c_int, ctx: *mut c_void) -> u32 
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn qmd_on_graph_kernel(w: *const u64, args_ptr: *mut QmdTlsArgs) {
+pub(crate) unsafe fn qmd_on_graph_kernel(w: *const u64, args_ptr: *mut QmdTlsArgs) {
     if w.is_null() || args_ptr.is_null() || !QMD_READY.load(Ordering::Acquire) {
         return;
     }
@@ -1262,7 +1252,11 @@ pub unsafe extern "C" fn qmd_on_graph_kernel(w: *const u64, args_ptr: *mut QmdTl
     let qmd_va = unsafe { *w.add(5) };
     let ver = unsafe { (*w.add(6) & 0xffff) as u16 };
     let pb = unsafe { *w.add(7) as *mut *mut c_void };
-    if ctx.is_null() || qmd_cpu.is_null() || qmd_va == 0 || !ffi::qmd_valid_pb(pb) || strm.is_null()
+    if ctx.is_null()
+        || qmd_cpu.is_null()
+        || qmd_va == 0
+        || !unsafe { ffi::qmd_valid_pb(pb) }
+        || strm.is_null()
     {
         return;
     }

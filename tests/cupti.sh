@@ -29,6 +29,12 @@ for p in sys.argv[1:]:
     sz = int(m.group(1), 16)
     assert sz <= 256, f"{p}: PT_TLS p_memsz {sz} > 256 (breaks late dlopen)"
     print(f"PT_TLS {p}: {sz} bytes (<= 256)")
+    sec = subprocess.check_output(["readelf", "-SW", p], text=True)
+    dm = re.search(r"\s\.data\s+PROGBITS\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)", sec)
+    assert dm, f"missing .data in {p}"
+    dsz = int(dm.group(1), 16)
+    assert dsz <= 65536, f"{p}: .data {dsz} > 65536 (large static table moved out of .bss)"
+    print(f".data {p}: {dsz} bytes (<= 65536)")
 PY
 unset NVTX_INJECTION64_PATH RUPTI_GRAPH_TIMING RUPTI_TEST_SM RUPTI_TEST_HIGH_VA RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests

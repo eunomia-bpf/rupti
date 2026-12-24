@@ -29,7 +29,7 @@ use crate::{ffi, graph_work_rs, timing};
 
 const STAMP_MODULE_CAP: usize = 16;
 const STAMP_SLOTS: usize = 64;
-const NO_MODULE: u8 = u8::MAX;
+const NO_MODULE: u8 = 0;
 
 const STAMP_PTX: &CStr = c".version 6.0\n.target sm_60\n.address_size 64\n\
 .visible .entry rupti_ts_probe(.param .u64 dst) {\n\
@@ -152,7 +152,7 @@ impl StampModuleData {
             end: null_mut(),
             offset: 0,
             anchor: 0,
-            rate: 1.0,
+            rate: 0.0,
             clock: null(),
             ordinal: 0,
             device: false,
@@ -219,6 +219,12 @@ unsafe impl Sync for SyncStamps {}
 
 static STAMP_MODULES: [StampModuleSlot; STAMP_MODULE_CAP] =
     [const { StampModuleSlot::new() }; STAMP_MODULE_CAP];
+
+#[inline]
+fn stamp_module_slot(encoded: u8) -> Option<&'static StampModuleSlot> {
+    let idx = encoded.checked_sub(1)?;
+    STAMP_MODULES.get(idx as usize)
+}
 static STAMP_MOD_LOCK: AtomicBool = AtomicBool::new(false);
 static STAMPS: [SyncStamps; GRAPH_CAP] =
     [const { SyncStamps(UnsafeCell::new(Stamps::empty())) }; GRAPH_CAP];
@@ -351,7 +357,7 @@ unsafe fn acquire_stamp_module(
         {
             slot.refs.fetch_add(1, Ordering::AcqRel);
             unlock_stamp_modules();
-            return Some((i as u8, md));
+            return Some(((i + 1) as u8, md));
         }
         if md.ctx.is_null() {
             free_idx = Some(i);
@@ -372,7 +378,7 @@ unsafe fn acquire_stamp_module(
             slot.refs.fetch_add(1, Ordering::AcqRel);
             unlock_stamp_modules();
             let _ = unsafe { (base.unload_module)(loaded.module) };
-            return Some((i as u8, md));
+            return Some(((i + 1) as u8, md));
         }
         if md.ctx.is_null() {
             chosen = Some(i);
@@ -384,7 +390,7 @@ unsafe fn acquire_stamp_module(
             slot.retired.store(false, Ordering::Release);
             slot.refs.store(1, Ordering::Release);
             unlock_stamp_modules();
-            return Some((i as u8, loaded));
+            return Some(((i + 1) as u8, loaded));
         }
     }
     unlock_stamp_modules();
@@ -393,7 +399,7 @@ unsafe fn acquire_stamp_module(
 }
 
 unsafe fn release_stamp_module_ref(mod_idx: u8, base: &PtxBaseFns, current: bool) {
-    let Some(slot) = STAMP_MODULES.get(mod_idx as usize) else {
+    let Some(slot) = stamp_module_slot(mod_idx) else {
         return;
     };
     lock_stamp_modules();
@@ -748,7 +754,7 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
 }
 
 unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
-    let Some(mslot) = STAMP_MODULES.get(ts.module_idx as usize) else {
+    let Some(mslot) = stamp_module_slot(ts.module_idx) else {
         return;
     };
     let md = unsafe { *mslot.data.get() };
@@ -777,7 +783,8 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
                 let mut w = unsafe { *g.nodes.add(i) };
                 graph_work_rs(&mut w, &launch, launch.id, launch.stream);
                 if let Some(slot) = g.core.slots.get(i) {
-                    timing::stamp_decode_rs(row, slot, md.offset, md.anchor, md.rate, &w);
+                    let rate = if md.rate > 0.0 { md.rate } else { 1.0 };
+                    timing::stamp_decode_rs(row, slot, md.offset, md.anchor, rate, &w);
                 }
             }
         }
@@ -832,9 +839,8 @@ pub(crate) unsafe fn launch_stamps(
         }
         let slot_pos = (ts.ring.submitted as usize) & (STAMP_SLOTS - 1);
         ts.work[slot_pos] = *work;
-        let mod_clock = STAMP_MODULES
-            .get(ts.module_idx as usize)
-            .map_or(null(), |ms| unsafe { (*ms.data.get()).clock });
+        let mod_clock =
+            stamp_module_slot(ts.module_idx).map_or(null(), |ms| unsafe { (*ms.data.get()).clock });
         if mod_clock != ffi::dyn_clock_fn() {
             ts.work[slot_pos].kind = 0;
             ffi::dyn_lost_graph();
@@ -851,9 +857,7 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
     };
     let ts = unsafe { &mut *ts_cell.0.get() };
     let mod_idx = ts.module_idx;
-    let m_ctx = STAMP_MODULES
-        .get(mod_idx as usize)
-        .map_or(null_mut(), |ms| unsafe { (*ms.data.get()).ctx });
+    let m_ctx = stamp_module_slot(mod_idx).map_or(null_mut(), |ms| unsafe { (*ms.data.get()).ctx });
     let base = unsafe { load_base_fns() };
     let dev_mem = unsafe { load_dev_mem_fns() };
     let mut pushed = false;
@@ -966,7 +970,7 @@ pub(crate) unsafe fn context_gone_stamps(
             if let Some(g) = lock_graph(gi) {
                 let has_match = g.has_ts
                     && STAMPS.get(gi).is_some_and(
-                        |cell| unsafe { (*cell.0.get()).module_idx as usize } == mod_idx,
+                        |cell| unsafe { (*cell.0.get()).module_idx } == (mod_idx + 1) as u8,
                     );
                 if has_match {
                     unsafe { release_stamps(gi, g, true) };
