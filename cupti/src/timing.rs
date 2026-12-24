@@ -3,7 +3,7 @@ use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, Ordering::*},
 };
-use rupti_core::timeline::{self, Fifo, Slot, N};
+use rupti::timeline::{self, Fifo, Slot, N};
 extern "C" {
     fn make_event(out: &mut u64) -> i32;
     fn drop_event(handle: u64) -> i32;
@@ -202,7 +202,7 @@ static LIMIT: core::sync::atomic::AtomicUsize =
 #[no_mangle]
 extern "C" fn configure_limits(graphs: usize, lanes: usize) -> usize {
     LIMIT.store(timeline::lane_limit(lanes), Relaxed);
-    rupti_core::graph::capacity(graphs)
+    rupti::graph::capacity(graphs)
 }
 
 // Borrow a context's calibration for graph replay. Finalization drains
@@ -299,11 +299,11 @@ unsafe extern "C" fn gpu_flush(release: bool) {
     }
 }
 
-use rupti_core::graph::{self, StampRing};
+use rupti::graph::{self, StampRing};
 
 // This adapter runs only under the graph registry lock. Only fresh starts
 // need an incoming mask. The original node handles remain in enumeration order.
-fn plan_stamps(g: &mut super::graph::Graph, source: u64, budget: usize) -> Option<usize> {
+fn plan_stamps(g: &mut super::graph_ffi::Graph, source: u64, budget: usize) -> Option<usize> {
     let topology = g.inspect(source)?;
     let n = topology.n;
     if n > budget || topology.kinds.get(..n)?.iter().any(|&kind| kind != 0) {
@@ -343,7 +343,11 @@ fn plan_stamps(g: &mut super::graph::Graph, source: u64, budget: usize) -> Optio
 }
 
 #[no_mangle]
-unsafe extern "C" fn stamp_plan(g: &mut super::graph::Graph, source: u64, budget: usize) -> usize {
+unsafe extern "C" fn stamp_plan(
+    g: &mut super::graph_ffi::Graph,
+    source: u64,
+    budget: usize,
+) -> usize {
     plan_stamps(g, source, budget).unwrap_or(0)
 }
 
@@ -381,8 +385,8 @@ extern "C" fn stamp_decode(
     }
 }
 
-use rupti_core::clock::Clock;
-use rupti_core::hw_stamp::{self, HwCursor};
+use rupti::clock::Clock;
+use rupti::hw_stamp::{self, HwCursor};
 
 struct HwClock(AtomicBool, UnsafeCell<Clock>);
 unsafe impl Sync for HwClock {}
@@ -603,9 +607,7 @@ pub extern "C" fn hw_qmd_can_patch_rel0(
     orig_hi: u32,
     orig_ctrl: u32,
 ) -> bool {
-    rupti_core::hw_stamp::qmd_can_patch_rel0(
-        ver, ring_base, ring_bytes, orig_lo, orig_hi, orig_ctrl,
-    )
+    rupti::hw_stamp::qmd_can_patch_rel0(ver, ring_base, ring_bytes, orig_lo, orig_hi, orig_ctrl)
 }
 
 #[no_mangle]

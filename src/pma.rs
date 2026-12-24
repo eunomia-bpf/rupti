@@ -1,0 +1,1056 @@
+//! OpenRM ctrlb0ccprofiler.h and ctrl2080gpu.h. All limits are exclusive.
+#![forbid(unsafe_code)]
+wire!(ChipProfile 12 {first:u32=0,read_end:u32=4,write_end:u32=8});
+wire!(#[derive(Default, Clone, Copy)]
+RegOp 32 {op:u8=0,kind:u8=1,status:u8=2,quad:u8=3,group:u32=4,
+    subgroup:u32=8,offset:u32=12,hi:u32=16,value:u32=20,mask_hi:u32=24,mask:u32=28});
+pub fn valid(p: &ChipProfile, r: &RegOp) -> bool {
+    let end = if r.op == 0 { p.read_end } else { p.write_end };
+    r.op <= 1
+        && r.kind <= 1
+        && r.offset & 3 == 0
+        && r.offset >= p.first
+        && end >= 4
+        && r.offset <= end - 4
+        && r.mask != 0
+        && r.hi == 0
+        && r.mask_hi == 0
+        && (r.op == 0 || r.value & !r.mask == 0)
+}
+pub fn validate(p: &ChipProfile, ops: &[RegOp]) -> bool {
+    if ops.is_empty() || ops.len() > 124 {
+        return false;
+    }
+    let mut ok = true;
+    let mut i = 0;
+    while ok && i < ops.len() {
+        ok = valid(p, &ops[i]);
+        i += 1;
+    }
+    ok
+}
+/// Split one DMA read at the physical end. A full PMA stream is legal.
+pub fn span(get: u64, available: u64, size: u64, overflow: bool) -> Option<(u64, u64, u64)> {
+    if overflow || get >= size || available > size {
+        return None;
+    }
+    let tail = size - get;
+    if available < tail {
+        Some((available, 0, get + available))
+    } else {
+        let rest = available - tail;
+        Some((tail, rest, rest))
+    }
+}
+/// Profile supplies byte offsets for SM, tensor, L2 and HBM in a counter image.
+pub fn deltas(words: &[u32], previous: &mut [u32; 4], offsets: [u32; 4]) -> Option<[u32; 4]> {
+    let mut i = 0;
+    let mut next = [0; 4];
+    let mut out = [0; 4];
+    let mut ok = true;
+    while i < 4 {
+        let j = (offsets[i] >> 2) as usize;
+        if offsets[i] & 3 != 0 || j >= words.len() {
+            ok = false;
+        } else {
+            next[i] = words[j];
+            out[i] = words[j].wrapping_sub(previous[i]);
+        }
+        i += 1;
+    }
+    if ok {
+        *previous = next;
+        Some(out)
+    } else {
+        None
+    }
+}
+/// tinygrad runtime/ops_nv.py (MIT), logical GPC order and two SMs per TPC.
+pub fn sm_base(bw: bool, g: u32, t: u32, sm: u32, count: u32, max: u32) -> Option<u32> {
+    if g >= 63 || sm >= 2 || t >= count || count > max || max > 16 {
+        return None;
+    }
+    if bw {
+        Some(0x200000 + g * 0x4000 + 0x800 + (t * 2 + sm) * 0x200)
+    } else {
+        Some(
+            0x180000
+                + g * 0x4000
+                + (max - count + t) * 0x200
+                + if sm == 0 { 0x400 } else { 0x1000 },
+        )
+    }
+}
+
+/// Indexed PC sampler register programs. The caller owns submission and
+/// separates global, per-TPC and per-SM phases at RM batch boundaries.
+pub fn global_write(bw: bool, i: u32, n: u32) -> Option<(u32, u32)> {
+    if n == 0 || n > 63 {
+        return None;
+    }
+    if bw {
+        match i {
+            0..=9 => Some((0x2b1128 + i * 4, if i & 1 == 0 { 480 } else { 0x80000000 })),
+            10 => Some((0x2b0a24, 0x04000001)),
+            11 => Some((0x2b0a10, 0x80000002)),
+            _ => None,
+        }
+    } else if i < n * 2 {
+        Some((0x24a65c + i * 4, u32::MAX))
+    } else if i == n * 2 {
+        Some((0x24a620, 0x2000007))
+    } else {
+        None
+    }
+}
+pub fn sm_write(bw: bool, g: u32, t: u32, sm: u32, i: u32) -> Option<(u32, u32)> {
+    if g >= 63 || t >= 16 || sm >= 2 {
+        return None;
+    }
+    match i {
+        0 => Some((0x128, (g << 5) | (t << 1) | sm)),
+        1 => Some((0x40, 0x19181716)),
+        2 => Some((0x48, 0x1d1c1b1a)),
+        3 => Some((0x50, 0x1e201f)),
+        4 => Some((0xec, 1)),
+        5 => Some((0x6c, 2)),
+        6 => Some((0x9c, 5)),
+        7 => Some((0x108, if bw { 0xa0 } else { 0x20 })),
+        8 if bw => Some((0x120, 0x100000)),
+        _ => None,
+    }
+}
+pub fn valid_mode(mode: u32) -> bool {
+    mode <= 1
+}
+
+// GraphBoundary.architecture uses the original symbol for the subset
+// supported by the graph path. Only its name changes during extraction.
+// The public sampling API extends this same predicate on both builds.
+macro_rules! graph_family {
+    ($name:ident) => {
+        fn $name(architecture: u32) -> Option<bool> {
+            match architecture {
+                0x170 | 0x180 | 0x190 => Some(false),
+                0x1a0 | 0x1b0 => Some(true),
+                _ => None,
+            }
+        }
+    };
+}
+#[cfg(charon)]
+graph_family!(register_family);
+#[cfg(charon)]
+use register_family as graph_register_family;
+#[cfg(not(charon))]
+graph_family!(graph_register_family);
+#[cfg(not(charon))]
+pub use sampling_register_family as register_family;
+
+pub fn sampling_register_family(architecture: u32) -> Option<bool> {
+    match architecture {
+        0x140 | 0x160 => Some(false),
+        _ => graph_register_family(architecture),
+    }
+}
+
+/// Register layouts selected by both architecture and implementation.
+#[derive(Clone, Copy)]
+pub enum Variant {
+    /// Unspecified pre-Blackwell chip, retained for callers without a chip ID.
+    Legacy,
+    Volta,
+    Turing,
+    Ampere,
+    Hopper,
+    Ada,
+    Gb202,
+    Gb100,
+    Gb20b,
+}
+
+pub fn variant(arch: u32, implementation: u32) -> Option<Variant> {
+    match arch {
+        0x140 => Some(Variant::Volta),
+        0x160 => Some(Variant::Turing),
+        0x170 => Some(Variant::Ampere),
+        0x180 => Some(Variant::Hopper),
+        0x190 => Some(Variant::Ada),
+        0x1a0 => Some(Variant::Gb100),
+        0x1b0 if implementation == 0xb => Some(Variant::Gb20b),
+        0x1b0 => Some(Variant::Gb202),
+        _ => None,
+    }
+}
+
+/// Physical selectors may contain holes even when logical counts are dense.
+pub fn sm_base_for(
+    v: Variant,
+    g: u32,
+    phys_tpc: u32,
+    sm: u32,
+    count: u32,
+    max: u32,
+) -> Option<u32> {
+    if g >= 63 || sm >= 2 || phys_tpc >= max || count > max || max > 16 {
+        return None;
+    }
+    let capacity = match v {
+        Variant::Gb202 => 16,
+        Variant::Gb100 => 10,
+        _ => 6,
+    };
+    if max > capacity {
+        return None;
+    }
+    match v {
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
+        Variant::Gb202 => Some(0x200000 + g * 0x4000 + 0x800 + (phys_tpc * 2 + sm) * 0x200),
+        Variant::Gb100 => {
+            Some(0x180000 + g * 0x8000 + (if sm == 0 { 0xa00 } else { 0x1e00 }) + phys_tpc * 0x200)
+        }
+        Variant::Gb20b => {
+            Some(0x180000 + g * 0x4000 + (if sm == 0 { 0x400 } else { 0x1000 }) + phys_tpc * 0x200)
+        }
+    }
+}
+
+pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
+    if n == 0 || n > 63 {
+        return None;
+    }
+    let pair = match v {
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => return global_write(false, i, n),
+        Variant::Gb202 => return global_write(true, i, n),
+        Variant::Gb100 => (0x1e000000, 0x800),
+        Variant::Gb20b => (0x8, 0x400),
+    };
+    if i >= 15 {
+        return None;
+    }
+    match i {
+        0 => Some((0x2b1158, 0)),
+        1 => Some((0x2b115c, 0)),
+        2 => Some((0x2b1170, 0)),
+        3..=8 => Some((
+            0x2b1128 + (i - 3) * 4,
+            if i & 1 == 1 { pair.0 } else { pair.1 },
+        )),
+        9 => Some((0x2b1140, 0)),
+        10 => Some((0x2b1144, 0)),
+        11 => Some((0x424304, 0)),
+        12 => Some((0x424304, 0x80808a)),
+        13 => Some((0x2b0a24, 0x04000001)),
+        14 => Some((0x2b0a10, 0x80000002)),
+        _ => None,
+    }
+}
+
+pub fn sm_write_for(v: Variant, g: u32, logical_tpc: u32, sm: u32, i: u32) -> Option<(u32, u32)> {
+    if g >= 63 || logical_tpc >= 16 || sm >= 2 {
+        return None;
+    }
+    let (control, mux) = match v {
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Hopper
+        | Variant::Ada => return sm_write(false, g, logical_tpc, sm, i),
+        Variant::Gb202 => return sm_write(true, g, logical_tpc, sm, i),
+        Variant::Gb100 => (0x20, 0x1e001f),
+        Variant::Gb20b => (0xa0, 0x1e201f),
+    };
+    if i >= 21 {
+        return None;
+    }
+    match i {
+        0 => Some((0xec, 1)),
+        1 => Some((0x6c, 2)),
+        2 => Some((0x108, control)),
+        3 => Some((0x120, 0x100000)),
+        4 => Some((0x100, 0)),
+        5..=9 => Some((0xcc + (i - 5) * 4, 0)),
+        10..=15 => Some((0x40 + (i - 10) * 4, 0)),
+        16 => Some((0x40, 0x19181716)),
+        17 => Some((0x48, 0x1d1c1b1a)),
+        18 => Some((0x50, mux)),
+        19 => Some((0x128, (g << 5) | (logical_tpc << 1) | sm)),
+        20 => Some((0x9c, 5)),
+        _ => None,
+    }
+}
+
+pub fn gpc_router_reset(v: Variant, g: u32, i: u32) -> Option<(u32, u32)> {
+    if g >= 63 {
+        return None;
+    }
+    match v {
+        Variant::Gb100 => {
+            if i >= 5 {
+                return None;
+            }
+            let base = 0x180600 + g * 0x8000;
+            match i {
+                0 => Some((base + 0x108, 0)),
+                1 => Some((base + 0x110, 0)),
+                2 => Some((base + 0x120, 0)),
+                3 => Some((base + 0x100, 0)),
+                4 => Some((base + 0xec, 1)),
+                _ => None,
+            }
+        }
+        Variant::Gb20b => {
+            if i >= 10 {
+                return None;
+            }
+            let base = 0x180000 + g * 0x4000 + if i < 5 { 0 } else { 0x200 };
+            let step = if i < 5 { i } else { i - 5 };
+            match step {
+                0 => Some((base + 0x108, 0)),
+                1 => Some((base + 0x110, 0)),
+                2 => Some((base + 0x120, 0)),
+                3 => Some((base + 0x100, 0)),
+                4 => Some((base + 0xec, 1)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// SM0, SM1, FBP and SYS (GPC on GB202) PMM units.
+pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
+    match v {
+        Variant::Legacy => None,
+        Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
+        Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
+        Variant::Hopper => Some([0x180400, 0x181000, 0x200800, 0x244000]),
+        Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada | Variant::Gb20b => {
+            Some([0x180400, 0x181000, 0x200200, 0x240000])
+        }
+    }
+}
+
+pub fn pmm_program_write(base: u32, i: u32) -> Option<(u32, u32)> {
+    if base & 3 != 0 || base > u32::MAX - 0xec || i >= 9 {
+        return None;
+    }
+    let (offset, value) = match i {
+        0 => (0x9c, 0),
+        1 => (0xec, 1),
+        2 => (0x50, 0x1b1a1918),
+        3 => (0x40, 0x00001d1c),
+        4 => (0x20, 0x0c10003f),
+        5 => (0x30, 0x08000000),
+        6 => (0x34, 0x0a000000),
+        7 => (0x6c, 2),
+        8 => (0x9c, 5),
+        _ => return None,
+    };
+    Some((base + offset, value))
+}
+
+pub fn pmm_counter_profile(v: Variant) -> Option<[u32; 9]> {
+    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    Some([
+        sm0 + 0x9c,
+        5,
+        sm0 + 0x9c,
+        0,
+        sm0 + 0x78,
+        sm1 + 0x78,
+        fbp + 0x78,
+        sys + 0x78,
+        sm0 + 0xbc,
+    ])
+}
+
+pub fn pc_enable_value(v: Variant) -> u32 {
+    match v {
+        Variant::Gb100 => 0x0f,
+        Variant::Gb20b => 0x0b,
+        _ => 1,
+    }
+}
+
+pub fn pm_stream_enable_write(v: Variant, i: u32) -> Option<(u32, u32)> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 1)),
+            1 => Some((0x2b0a24, 0x04000001)),
+            2 => Some((0x2b0a10, 0x80000002)),
+            _ => None,
+        },
+        _ if i == 0 => Some((0x24a620, 0x02000007)),
+        _ => None,
+    }
+}
+
+#[allow(clippy::manual_range_contains)]
+pub fn pm_interval_valid(interval_ns: u64) -> bool {
+    interval_ns >= 50_000 && interval_ns <= 1_000_000
+}
+
+/// Monotone producer/consumer cursors. Advance a lagging reader to the
+/// oldest complete sample and retain the loss indication until reported.
+pub struct SampleRing {
+    pub read: u64,
+    pub overflow: bool,
+}
+impl SampleRing {
+    pub fn catch_up(self, published: u64, capacity: u64) -> Self {
+        if published > capacity && self.read < published - capacity {
+            Self {
+                read: published - capacity,
+                overflow: true,
+            }
+        } else {
+            self
+        }
+    }
+    pub fn index(sequence: u64, capacity: u64) -> u64 {
+        if capacity == 0 {
+            0
+        } else {
+            sequence % capacity
+        }
+    }
+}
+
+/// Exact rational percentage. Zero exposure yields zero. Clamp inconsistent
+/// hardware snapshots before scaling. The largest product fits in 40 bits.
+pub fn percentage(events: u32, exposure: u64) -> (u64, u64) {
+    if exposure == 0 {
+        (0, 1)
+    } else if events as u64 >= exposure {
+        (100, 1)
+    } else {
+        (events as u64 * 100, exposure)
+    }
+}
+
+/// Raw words 0..4 retain the original collector ABI. Additional signals are
+/// issued, active warps, L1 sectors, L2 hits, DRAM reads/writes, NVLink RX/TX,
+/// PCIe reads/writes and five warp stall reasons, in that order.
+pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32) -> (u64, u64) {
+    match metric {
+        0 => (d[0] as u64, 1),
+        1 => (d[4] as u64, 1),
+        2 => (d[5] as u64, 1),
+        3 => percentage(d[6], d[0] as u64 * peak_warps as u64),
+        4 => (d[1] as u64, 1),
+        5 => percentage(d[1], d[4] as u64),
+        6 => (d[7] as u64, 1),
+        7 => (d[2] as u64, 1),
+        8 => percentage(d[8], d[2] as u64),
+        9 => (d[3] as u64, 1),
+        10..=15 => (d[(metric - 1) as usize] as u64, 1),
+        16..=20 => percentage(d[(metric - 1) as usize], d[6] as u64),
+        _ => (0, 1),
+    }
+}
+
+/// Maximum resident warps per SM for each supported GPU family.
+pub fn max_warps_per_sm(v: Variant) -> u32 {
+    match v {
+        Variant::Legacy => 0,
+        Variant::Turing => 32,
+        Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
+        Variant::Volta | Variant::Ampere | Variant::Hopper | Variant::Gb100 => 64,
+    }
+}
+
+/// Device-wide peak warps for occupancy normalization, overflow-safe.
+pub fn peak_warps(v: Variant, sm_count: u32) -> u32 {
+    let total = (sm_count as u64) * (max_warps_per_sm(v) as u64);
+    if total > u32::MAX as u64 {
+        u32::MAX
+    } else {
+        total as u32
+    }
+}
+
+/// Fifteen additional aligned PMM counter registers extending the five basic
+/// counters across SM0, SM1, FBP and SYS domains so built-in auto-open covers
+/// all 21 CUPTI PM Sampling metrics on Volta through Blackwell.
+pub fn pmm_extra_registers(v: Variant) -> Option<[u32; 15]> {
+    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    Some([
+        sm0 + 0x70,
+        sm1 + 0x70,
+        sm0 + 0x74,
+        fbp + 0x70,
+        fbp + 0x74,
+        fbp + 0x7c,
+        sys + 0x70,
+        sys + 0x74,
+        sys + 0x7c,
+        sys + 0x80,
+        sm0 + 0x7c,
+        sm0 + 0x80,
+        sm0 + 0x84,
+        sm1 + 0x7c,
+        sm1 + 0x80,
+    ])
+}
+
+/// Convert a validated GPU time-interval period (ns) to 108 MHz PMASYS
+/// fixed-frequency periodic trigger ticks (`interval_ns * 108 / 1000`).
+pub fn pm_periodic_ticks(v: Variant, interval_ns: u64) -> Option<u64> {
+    if !pm_interval_valid(interval_ns) {
+        return None;
+    }
+    match v {
+        Variant::Hopper | Variant::Ada | Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => {
+            Some((interval_ns * 108) / 1000)
+        }
+        _ => None,
+    }
+}
+
+/// Indexed PMASYS-only register-op writes `(offset, value, mask)` that arm
+/// Hopper, Ada, and Blackwell autonomous hardware periodic PMA DMA streaming.
+/// Individual PMM stream units are programmed exclusively by `pmm_stream_unit`
+/// so no legacy domain base can collide on stream tags (e.g. `GB202`
+/// `0x20_0000` vs `0x26_3000`).
+pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(u32, u32, u32)> {
+    let ticks = pm_periodic_ticks(v, interval_ns)?;
+    let all = u32::MAX;
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 0, 1)),
+            1 => Some((0x2b0a24, 0, all)),
+            2 => Some((0x2b0a10, 0x8000_0002, all)),
+            3 => Some((0x2b111c, 0x0010_0000, 0x0010_0000)),
+            4 => Some((0x2b1158, 0, all)),
+            5 => Some((0x2b115c, 0, all)),
+            6 => Some((0x2b1170, 0, all)),
+            7 => Some((0x2b1128, all, all)),
+            8 => Some((0x2b112c, all, all)),
+            9 => Some((0x2b1130, all, all)),
+            10 => Some((0x2b1134, all, all)),
+            11 => Some((0x2b1140, all, all)),
+            12 => Some((0x2b1144, all, all)),
+            13 => Some((0x2b1174, 0, all)),
+            14 => Some((0x2b1178, 0, all)),
+            15 => Some((0x2b117c, 0, all)),
+            16 => Some((0x2b1120, ticks as u32, all)),
+            17 => Some((0x2b1124, (ticks >> 32) as u32, all)),
+            18 => Some((0x2b111c, 0x0010_0106, all)),
+            19 => Some((0x2b0a24, 0x0400_0000, all)),
+            20 => Some((0x2b0a10, 0x8000_0002, all)),
+            21 => Some((0x2b0a24, 1, 1)),
+            22 => Some((0x2b111c, 1, 1)),
+            _ => None,
+        },
+        Variant::Hopper | Variant::Ada => match i {
+            0 => Some((0x24a694, 0, 1)),
+            1 => Some((0x24a620, 0, 1)),
+            2 => Some((0x24a63c, 0x0000_1700, 0x0000_3f00)),
+            3..=14 => Some((0x24a65c + (i - 3) * 4, all, all)),
+            15..=20 => Some((0x24a6b8 + (i - 15) * 4, all, all)),
+            21 => Some((0x24a698, ticks as u32, all)),
+            22 => Some((0x24a69c, 0, all)),
+            23 => Some((0x24a72c, 0, all)),
+            24 => Some((0x24a694, 0x0000_0046, all)),
+            25 => Some((0x24a620, 0x0200_0007, all)),
+            26 => Some((0x24a694, 1, 1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// First `pm_periodic_setup_write` index that arms the periodic trigger pulse.
+pub fn pm_periodic_start_index(v: Variant) -> Option<u32> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some(21),
+        Variant::Hopper | Variant::Ada => Some(26),
+        _ => None,
+    }
+}
+
+/// Indexed register-op writes `(offset, value, mask)` to disarm hardware
+/// periodic PMA triggering.
+pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
+    match v {
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => match i {
+            0 => Some((0x2b111c, 0, 1)),
+            1 => Some((0x2b0a24, 0, 1)),
+            _ => None,
+        },
+        Variant::Hopper | Variant::Ada => match i {
+            0 => Some((0x24a694, 0, 1)),
+            1 => Some((0x24a620, 0, 1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Broadcast unit-level PM signal-generator enables `(offset, value, mask)`
+/// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
+pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
+    match v {
+        Variant::Gb202 | Variant::Gb100 => match i {
+            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
+            _ => None,
+        },
+        Variant::Gb20b => match i {
+            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0014_0350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+            _ => None,
+        },
+        Variant::Hopper | Variant::Ada | Variant::Ampere => match i {
+            0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Per-TPC unicast `SM_PM_CTRL` writes across any GPC so six active logical
+/// TPCs (spilling onto GPC 1+ on SKUs with fewer than 6 TPCs per GPC)
+/// simultaneously drive warps/instructions/L1, Tensor Core active cycles, and
+/// all five warp stall groups in a single autonomous PMA DMA pass.
+/// On Blackwell (`GB100`/`GB202`/`GB20b`), `0x0050_4304 + gpc * 0x10000` is
+/// the GPC-wide TPC broadcast register; unicast logical TPC `t` is addressed
+/// at `0x0050_5304 + gpc * 0x10000 + t * 0x1000`.
+pub fn pmm_tpc_mux_write(
+    v: Variant,
+    gpc: u32,
+    local_tpc: u32,
+    slot: u32,
+) -> Option<(u32, u32, u32)> {
+    if gpc >= 63 || local_tpc >= 16 || slot >= 6 {
+        return None;
+    }
+    let val = match slot {
+        0 => 0x00b1_8281,
+        1 => 0x00b1_fe81,
+        2 => 0x00b1_8681,
+        3 => 0x00b1_8a81,
+        4 => 0x00b1_8581,
+        _ => 0x00b1_8981,
+    };
+    match v {
+        Variant::Gb202 | Variant::Gb100 | Variant::Gb20b => Some((
+            0x0050_5304 + gpc * 0x10000 + local_tpc * 0x1000,
+            val,
+            0x00ff_ffff,
+        )),
+        Variant::Hopper | Variant::Ada => Some((
+            0x0050_4304 + gpc * 0x8000 + local_tpc * 0x0800,
+            val,
+            0x00ff_ffff,
+        )),
+        _ => None,
+    }
+}
+
+/// Resolve logical stream TPC group `target` (`0..6`) to `(gpc, phys_tpc,
+/// local_tpc)` by scanning active TPC bits across `masks[0..gpcs]`, spilling
+/// cleanly onto GPC 1+ whenever earlier GPCs have fewer than 6 active TPCs.
+pub fn pmm_stream_tpc_slot(
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+    target: u32,
+) -> Option<(u32, u32, u32)> {
+    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 6 {
+        return None;
+    }
+    let mut g = 0u32;
+    let mut phys = 0u32;
+    let mut local = 0u32;
+    let mut seen = 0u32;
+    while g < gpcs && g < 32 {
+        if phys >= max_tpc || phys >= 16 {
+            g += 1;
+            phys = 0;
+            local = 0;
+        } else {
+            if (masks[g as usize] & (1u32 << phys)) != 0 {
+                if seen == target {
+                    return Some((g, phys, local));
+                }
+                seen += 1;
+                local += 1;
+            }
+            phys += 1;
+        }
+    }
+    None
+}
+
+/// Stream PMM unit descriptors `(base, profile, perfmon_id)` for slots `0..13`
+/// at `(gpc, local_tpc)`, covering all 20 metric counter words (21 CUPTI PM
+/// Sampling metrics) with `sm__cycles_active` co-located in slot `0` (`SM0`).
+pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
+    if gpc >= 63 || local_tpc >= 16 {
+        return None;
+    }
+    let (sm0_base, sm1_base, gpc_stride, dram, lts, sys) = match v {
+        Variant::Gb202 => (
+            0x20_0800, 0x20_1800, 0x4000, 0x18_0400, 0x18_0800, 0x26_3000,
+        ),
+        Variant::Gb100 => (
+            0x18_0a00, 0x18_1e00, 0x8000, 0x20_1800, 0x20_1c00, 0x24_c000,
+        ),
+        Variant::Hopper => (
+            0x18_0400, 0x18_1000, 0x4000, 0x20_0800, 0x20_0c00, 0x24_4000,
+        ),
+        Variant::Ada | Variant::Gb20b => (
+            0x18_0400, 0x18_1000, 0x4000, 0x20_0200, 0x20_0600, 0x24_0000,
+        ),
+        _ => return None,
+    };
+    let sm0 = sm0_base + gpc * gpc_stride + local_tpc * 0x200;
+    let sm1 = sm1_base + gpc * gpc_stride + local_tpc * 0x200;
+    match slot {
+        0 => Some((sm0, 0, 0x3f5)),
+        1 => Some((sm1, 1, 0x3f6)),
+        2 => Some((sm0, 2, 0x3f7)),
+        3 => Some((sm1, 3, 0x3f8)),
+        4 => Some((sm1, 5, 0x3fa)),
+        5 => Some((sm0, 6, 0x3fb)),
+        6 => Some((sm0, 7, 0x3fc)),
+        7 => Some((sm0, 5, 0x3fd)),
+        8 => Some((sm1, 7, 0x3fe)),
+        9 => Some((dram, 8, 0x54f)),
+        10 => Some((lts, 9, 0x551)),
+        11 => Some((lts + 0x200, 10, 0x552)),
+        12 => Some((sys, 11, 0x3f4)),
+        _ => None,
+    }
+}
+
+/// Logical TPC group (`0..6`) required for SM stream slot `slot` (`0..9`),
+/// or `None` for non-SM (FBP/SYS) slots `9..13`.
+pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {
+    match slot {
+        0 | 1 => Some(0),
+        2 | 3 => Some(1),
+        4 => Some(2),
+        5 => Some(3),
+        6 => Some(4),
+        7 | 8 => Some(5),
+        _ => None,
+    }
+}
+
+/// Per-metric Mode-E PMM register program `(offset, value)` for `profile`
+/// `0..12`, resetting stale mux state before arming `tag`.
+pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Option<(u32, u32)> {
+    if base & 3 != 0 || base > u32::MAX - 0x130 || profile >= 12 || tag > 0x0fff || i >= 29 {
+        return None;
+    }
+    let value = match i {
+        0 => 0,
+        1 => 1,
+        2 => 0,
+        3 => 0,
+        4 => 0,
+        5 => 0,
+        6 => 0x100,
+        7 => 0x0800_0000,
+        8 => 0x0a00_0000,
+        9 => match profile {
+            1 | 3 | 4 | 8 | 10 | 11 => 0x0200_0000,
+            9 => 0x0600_0000,
+            _ => 0,
+        },
+        10 => match profile {
+            1 | 3 | 8 | 11 => 0x0300_0000,
+            _ => 0,
+        },
+        11 => match profile {
+            1 | 3 => 0x0400_0000,
+            _ => 0,
+        },
+        12 => match profile {
+            1 | 3 => 0x0500_0000,
+            _ => 0,
+        },
+        13 => match profile {
+            0 => 0x0c10_003f,
+            1 | 3 | 4 | 8 | 10 | 11 => 0x0008_0001,
+            2 => 0x0c10_001f,
+            5..=7 => 0x0c10_000f,
+            _ => 0x0010_000f,
+        },
+        14 => match profile {
+            0 => 0x0c40_0001,
+            1 | 3 | 8 | 11 => 0x0208_0001,
+            2 => 0x0c38_001f,
+            5..=7 => 0x0c30_000f,
+            _ => 0,
+        },
+        15 => match profile {
+            1 | 3 => 0x0408_0001,
+            5..=7 => 0x0c50_000f,
+            _ => 0,
+        },
+        16 => match profile {
+            1 | 3 => 0x0608_0001,
+            5..=7 => 0x0c70_000f,
+            _ => 0,
+        },
+        17 => match profile {
+            0 => 0x00ae_1d1c,
+            2 => 0x9291_908a,
+            5 => 0x5e5d_5c5b,
+            6 => 0x6362_6160,
+            7 => 0x5958_5756,
+            9 => 0x0000_001c,
+            _ => 0,
+        },
+        18 => match profile {
+            1 | 3 | 8 | 11 => 0x0000_ff00,
+            _ => 0,
+        },
+        19 => match profile {
+            2 => 0x0000_9493,
+            5 => 0x6e6d_6c6b,
+            6 => 0x7372_7170,
+            7 => 0x6968_6766,
+            _ => 0,
+        },
+        20 => match profile {
+            1 | 3 => 0x0000_ff00,
+            _ => 0,
+        },
+        21 => match profile {
+            0 => 0x1b1a_1918,
+            1 => 0x8474_6454,
+            2 => 0x8988_8786,
+            3 => 0x7f6f_5f4f,
+            4 => 0x0000_00ae,
+            5 => 0x4e4d_4c4b,
+            6 => 0x5352_5150,
+            7 => 0x4948_4746,
+            8 => 0x0000_1716,
+            9 => 0x1918_1716,
+            10 => 0x0000_001c,
+            _ => 0x0000_5958,
+        },
+        22 => match profile {
+            1 | 3 | 4 | 8 | 9 | 10 | 11 => 0x0000_ff00,
+            _ => 0,
+        },
+        23 => match profile {
+            5 => 0x7e7d_7c7b,
+            6 => 0x8382_8180,
+            7 => 0x7978_7776,
+            _ => 0,
+        },
+        24 => match profile {
+            1 | 3 => 0x0000_ff00,
+            _ => 0,
+        },
+        25 => 2,
+        26 => 0x0400_0000,
+        27 => tag,
+        _ => 5,
+    };
+    let offset = match i {
+        0 => 0x9c,
+        1 => 0xec,
+        2 => 0x108,
+        3 => 0x110,
+        4 => 0x100,
+        5 => 0x124,
+        6 => 0xc8,
+        7 => 0x30,
+        8 => 0x34,
+        9 => 0x00,
+        10 => 0x04,
+        11 => 0x08,
+        12 => 0x0c,
+        13 => 0x20,
+        14 => 0x24,
+        15 => 0x28,
+        16 => 0x2c,
+        17 => 0x40,
+        18 => 0x44,
+        19 => 0x48,
+        20 => 0x4c,
+        21 => 0x50,
+        22 => 0x54,
+        23 => 0x58,
+        24 => 0x5c,
+        25 => 0x6c,
+        26 => 0x108,
+        27 => 0x128,
+        _ => 0x9c,
+    };
+    Some((base + offset, value))
+}
+
+pub const PMA_TAG_SYS: u32 = 0x1f4;
+pub const PMA_TAG_SM0: u32 = 0x1f5;
+pub const PMA_TAG_SM1: u32 = 0x1f6;
+pub const PMA_TAG_SM_L1: u32 = 0x1f7;
+pub const PMA_TAG_SM_TENSOR: u32 = 0x1f8;
+pub const PMA_TAG_SM_ACTIVE: u32 = 0x1f9;
+pub const PMA_TAG_SM_STALL_LSB: u32 = 0x1fa;
+pub const PMA_TAG_SM_STALL_WAIT: u32 = 0x1fb;
+pub const PMA_TAG_SM_STALL_BAR: u32 = 0x1fc;
+pub const PMA_TAG_SM_STALL_SSB: u32 = 0x1fd;
+pub const PMA_TAG_SM_STALL_MATH: u32 = 0x1fe;
+pub const PMA_TAG_FBP: u32 = 0x14f;
+pub const PMA_TAG_FBP_LTS: u32 = 0x151;
+pub const PMA_TAG_FBP_LTS_HIT: u32 = 0x152;
+
+/// Decoded 32-byte hardware PMA DMA record.
+/// `kind == 1`: periodic trigger marker carrying sample `seq` and hardware
+/// PTIMER `timestamp_ns`.
+/// `kind == 2`: PMM counter record (GPC/SYS header `0x06` or FBP header
+/// `0x0a`) carrying `seq`, 12-bit stream `tag`, `elapsed` cycles and four
+/// event counter words.
+/// `kind == 0`: unrecognized or padding packet.
+pub struct PmaRecord {
+    pub kind: u8,
+    pub seq: u32,
+    pub tag: u32,
+    pub timestamp_ns: u64,
+    pub elapsed: u32,
+    pub ev0: u32,
+    pub ev1: u32,
+    pub ev2: u32,
+    pub ev3: u32,
+}
+
+/// Decode one 32-byte little-endian hardware PMA DMA packet.
+pub fn decode_pma_packet(w: &[u32; 8]) -> PmaRecord {
+    let hdr = w[1] >> 24;
+    if hdr == 0x0e && ((w[1] >> 8) & 0xff) == 0xff {
+        PmaRecord {
+            kind: 1,
+            seq: w[4],
+            tag: 0xff,
+            timestamp_ns: (w[6] as u64) | ((w[7] as u64) << 32),
+            elapsed: w[0],
+            ev0: 0,
+            ev1: 0,
+            ev2: 0,
+            ev3: 0,
+        }
+    } else if hdr == 0x06 || hdr == 0x0a {
+        PmaRecord {
+            kind: 2,
+            seq: w[6],
+            tag: (w[1] >> 8) & 0x0fff,
+            timestamp_ns: 0,
+            elapsed: w[0],
+            ev0: w[2],
+            ev1: w[3],
+            ev2: w[4],
+            ev3: w[5],
+        }
+    } else {
+        PmaRecord {
+            kind: 0,
+            seq: 0,
+            tag: 0,
+            timestamp_ns: 0,
+            elapsed: 0,
+            ev0: 0,
+            ev1: 0,
+            ev2: 0,
+            ev3: 0,
+        }
+    }
+}
+
+/// Fold one decoded PMM counter packet into the 20-word metric accumulator
+/// using wrapping addition so multi-partition packets aggregate cleanly across
+/// all 20 metric words (21 CUPTI PM Sampling metrics).
+pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
+    if rec.kind != 2 {
+        return false;
+    }
+    let sum4 = rec
+        .ev0
+        .wrapping_add(rec.ev1)
+        .wrapping_add(rec.ev2)
+        .wrapping_add(rec.ev3);
+    if rec.tag == PMA_TAG_SM0 {
+        acc[4] = acc[4].wrapping_add(rec.elapsed);
+        acc[6] = acc[6].wrapping_add(rec.ev0);
+        acc[0] = acc[0].wrapping_add(rec.ev1);
+        true
+    } else if rec.tag == PMA_TAG_SM1 {
+        acc[5] = acc[5].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_L1 {
+        acc[7] = acc[7].wrapping_add(rec.ev0.wrapping_add(rec.ev1));
+        true
+    } else if rec.tag == PMA_TAG_SM_TENSOR {
+        acc[1] = acc[1].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_ACTIVE {
+        acc[0] = acc[0].wrapping_add(rec.ev0);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_LSB {
+        acc[15] = acc[15].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_WAIT {
+        acc[16] = acc[16].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_BAR {
+        acc[17] = acc[17].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_SSB {
+        acc[18] = acc[18].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_SM_STALL_MATH {
+        acc[19] = acc[19].wrapping_add(sum4);
+        true
+    } else if rec.tag == PMA_TAG_FBP {
+        acc[9] = acc[9].wrapping_add(rec.ev0);
+        acc[10] = acc[10].wrapping_add(rec.ev1);
+        acc[3] = acc[3].wrapping_add(rec.ev0.wrapping_add(rec.ev1));
+        true
+    } else if rec.tag == PMA_TAG_FBP_LTS {
+        acc[2] = acc[2].wrapping_add(rec.ev0);
+        acc[8] = acc[8].wrapping_add(rec.ev1);
+        true
+    } else if rec.tag == PMA_TAG_FBP_LTS_HIT {
+        acc[8] = acc[8].wrapping_add(rec.ev0 << 2);
+        true
+    } else if rec.tag == PMA_TAG_SYS {
+        acc[13] = acc[13].wrapping_add(rec.ev0);
+        acc[14] = acc[14].wrapping_add(rec.ev1);
+        acc[11] = acc[11].wrapping_add(rec.ev2);
+        acc[12] = acc[12].wrapping_add(rec.ev3);
+        true
+    } else {
+        false
+    }
+}

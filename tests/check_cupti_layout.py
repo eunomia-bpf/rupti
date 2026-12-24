@@ -23,8 +23,8 @@ wheels = {
 }
 
 encoder = """
-use rupti_core::activity::{copy_detail, encode, external, size, Work, KernelResources};
-use rupti_core::activity::{chip_id_from_rm, chip_id_from_cc, next_handle, lookup_handle};
+use rupti::activity::{copy_detail, encode, external, size, Work, KernelResources};
+use rupti::activity::{chip_id_from_rm, chip_id_from_cc, next_handle, lookup_handle};
 use std::io::{self,Write};
 fn main() {
     let profile = std::env::args().nth(1).unwrap().parse().unwrap();
@@ -64,7 +64,7 @@ fn main() {
 
 
 stream_dumper = (
-    "use rupti_core::activity::etbl_stream_arg_slot;\n"
+    "use rupti::activity::etbl_stream_arg_slot;\n"
     "fn main() {\n"
     "    for d in [6u32, 7u32] {\n"
     "        for id in 0..1024u32 {\n"
@@ -79,7 +79,7 @@ stream_dumper = (
 
 def check_stream_offsets(major, includes, out, rlib, compiler):
     import re
-    subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={rlib}",
+    subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti={rlib}",
                     "-", "-o", out/"dump_streams"], input=stream_dumper.encode(), check=True)
     rows = []
     for line in subprocess.check_output([out/"dump_streams"], text=True).splitlines():
@@ -186,11 +186,11 @@ def records(major, includes):
         out = Path(directory)
         subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", f"-DPROFILE={major}",
                         *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
-        subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti_core", "--crate-type=rlib",
-                        "core/src/lib.rs", "-o", out/"librupti_core.rlib"], check=True)
-        check_stream_offsets(major, includes, out, out/"librupti_core.rlib", compiler)
+        subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti", "--crate-type=rlib",
+                        "src/lib.rs", "-o", out/"librupti.rlib"], check=True)
+        check_stream_offsets(major, includes, out, out/"librupti.rlib", compiler)
         check_sync_mem_layouts(major, includes, out, compiler)
-        subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={out/'librupti_core.rlib'}",
+        subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti={out/'librupti.rlib'}",
                         "-", "-o", out/"encode"], input=encoder.encode(), check=True)
         data = subprocess.check_output([out/"encode", str(major)])
         run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"] if compiler.startswith("aarch64-") else []

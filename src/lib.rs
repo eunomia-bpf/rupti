@@ -1,0 +1,153 @@
+#![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
+#[cfg(all(feature = "std", not(charon)))]
+extern crate std;
+
+/// Keep the C layout checks next to the fields they constrain.
+macro_rules! wire {
+    ($(#[$attr:meta])* $name:ident $size:literal {$($f:ident:$ty:ty=$off:literal),+}) => {
+        $(#[$attr])* #[repr(C)] pub struct $name { $(pub $f:$ty),+ }
+        #[cfg(not(charon))] const _: () = {
+            assert!(core::mem::size_of::<$name>() == $size);
+            $(assert!(core::mem::offset_of!($name,$f) == $off);)+
+        };
+    };
+}
+
+pub mod activity;
+pub mod clock;
+pub mod correlation;
+pub mod event;
+pub mod fecs;
+pub mod graph;
+pub mod hw_stamp;
+pub mod pc;
+pub mod pma;
+pub mod report;
+pub mod ring;
+pub mod rm_proto;
+pub mod timeline;
+
+#[cfg(not(charon))]
+mod atomic;
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+mod common;
+#[cfg(all(feature = "c-abi", not(charon)))]
+mod counters;
+#[cfg(all(feature = "c-abi", not(charon)))]
+mod graph_ffi;
+#[cfg(all(feature = "c-abi", not(charon)))]
+mod profiler;
+#[cfg(all(feature = "c-abi", not(charon)))]
+mod rm;
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+use common::{__errno_location, valid, SavedErrno};
+#[cfg(all(feature = "c-abi", not(charon)))]
+use ring::Record;
+
+#[cfg(all(feature = "c-abi", not(charon), not(any(test, feature = "std"))))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    extern "C" {
+        fn rupti_unreachable_panic() -> !;
+    }
+    unsafe { rupti_unreachable_panic() }
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+static LOCAL: ring::Ring<1024> = ring::Ring::new();
+#[cfg(all(feature = "c-abi", not(charon)))]
+static RING: core::sync::atomic::AtomicPtr<ring::Ring<1024>> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+fn ring_ref() -> &'static ring::Ring<1024> {
+    unsafe {
+        RING.load(core::sync::atomic::Ordering::Acquire)
+            .as_ref()
+            .unwrap_or(&LOCAL)
+    }
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+struct Shared(core::cell::UnsafeCell<clock::Clock>);
+#[cfg(all(feature = "c-abi", not(charon)))]
+unsafe impl Sync for Shared {}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+fn access(f: impl FnOnce(&mut clock::Clock) -> bool) -> i32 {
+    static CLOCK: Shared = Shared(core::cell::UnsafeCell::new(clock::Clock::new()));
+    static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, core::sync::atomic::Ordering::Acquire) {
+        return 0;
+    }
+    let ok = f(unsafe { &mut *CLOCK.0.get() });
+    BUSY.store(false, core::sync::atomic::Ordering::Release);
+    ok as i32
+}
+
+// Static compiler-builtins objects reference the personality even with abort.
+#[cfg(all(feature = "c-abi", not(charon), not(feature = "std")))]
+core::arch::global_asm!(".hidden rust_eh_personality");
+#[cfg(all(feature = "c-abi", not(charon), not(feature = "std")))]
+#[no_mangle]
+extern "C" fn rust_eh_personality() {}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+pub extern "C" fn rupti_ring_bytes() -> usize {
+    core::mem::size_of::<ring::Ring<1024>>()
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i32) -> i32 {
+    let r = p.cast::<ring::Ring<1024>>();
+    if !valid(p, len) || !r.is_aligned() || len < rupti_ring_bytes() {
+        return -1;
+    }
+    if initialize != 0 {
+        unsafe { r.write(ring::Ring::new()) };
+    }
+    RING.store(r, core::sync::atomic::Ordering::Release);
+    0
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+extern "C" fn rupti_observe(r: ring::Record) -> i32 {
+    ring_ref().push(r) as i32
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+unsafe extern "C" fn rupti_ring_pop(out: *mut ring::Record) -> i32 {
+    if !valid(out, 1) {
+        return -1;
+    }
+    let Some(r) = ring_ref().pop() else { return 0 };
+    unsafe { out.write(r) };
+    1
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+unsafe extern "C" fn rupti_calibrate(g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
+    access(|c| c.calibrate(g0, c0, g1, c1))
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[no_mangle]
+unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
+    if !valid(out, 1) {
+        return 0;
+    }
+    access(|c| {
+        c.convert(g).is_some_and(|t| {
+            unsafe { out.write(t) };
+            true
+        })
+    })
+}

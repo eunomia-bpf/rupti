@@ -33,7 +33,7 @@ case ${1:-native} in
 native)
   cc -std=c11 -Wall -Wextra -Werror -pedantic -x c -fsyntax-only include/rupti.h
   cargo test --release -p rupti --test pm
-  cargo rustc --release -p rupti --no-default-features --crate-type staticlib,cdylib
+  cargo rustc --release -p rupti --no-default-features --features c-abi --crate-type staticlib,cdylib
   ;;
 aarch64)
   prefix=aarch64-linux-gnu-
@@ -42,7 +42,7 @@ aarch64)
   out=target/$triple/release
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
     cargo test --release -p rupti --test pm --target "$triple"
-  cargo rustc --release -p rupti --no-default-features --crate-type staticlib,cdylib --target "$triple"
+  cargo rustc --release -p rupti --no-default-features --features c-abi --crate-type staticlib,cdylib --target "$triple"
   run() { qemu-aarch64 -L /usr/aarch64-linux-gnu "$@"; }
   ;;
 *) exit 2 ;;

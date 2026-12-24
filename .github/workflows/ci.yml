@@ -12,7 +12,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly-2026-11-25 --profile minimal --component miri,rust-src
-      - run: cargo +nightly-2026-11-25 miri test -p rupti-core --tests
+      - run: cargo +nightly-2026-11-25 miri test -p rupti --tests
 
   linux:
     strategy:
@@ -41,18 +41,19 @@ jobs:
       - if: matrix.arch == 'native'
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p rupti --features std,c-abi --all-targets -- -D warnings
           tests/budget.sh
           tests/package.sh
           python3 tests/check_abi_provenance.py
           python3 tests/check_cupti_layout.py
           cargo clippy --manifest-path fuzz/Cargo.toml --locked --no-default-features --features smoke --bin smoke -- -D warnings
           cargo run --manifest-path fuzz/Cargo.toml --release --locked --no-default-features --features smoke --bin smoke
-          cargo test --release -p rupti-core
+          cargo test --release -p rupti
       - if: matrix.arch == 'aarch64'
         run: |
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu"
-          cargo test --release --target aarch64-unknown-linux-gnu -p rupti-core
+          cargo test --release --target aarch64-unknown-linux-gnu -p rupti
       - name: Check headers, exports, panic rejection and C callers
         run: tests/run.sh ${{ matrix.arch }}
       - name: Check CUDA 12 and 13 activity libraries

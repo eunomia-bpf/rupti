@@ -9,11 +9,11 @@ case "$target" in
 esac
 actual=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
 import json,sys
-versions={p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] in ("rupti-core","rupti")}
+versions={p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "rupti"}
 assert len(versions)==1
 print(versions.pop())')
 test "$version" = "$actual"
-cargo rustc --locked --release -p rupti --no-default-features --crate-type staticlib,cdylib --target "$target"
+cargo rustc --locked --release -p rupti --no-default-features --features c-abi --crate-type staticlib,cdylib --target "$target"
 cupti/build.sh "$target"
 sdk="dist/rupti-$version-$target"
 mkdir -p "$sdk/lib/pkgconfig" "$sdk/include"

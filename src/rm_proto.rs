@@ -1,0 +1,315 @@
+//! OpenRM allocation, control and response frames. Addresses are opaque wire values.
+
+#![forbid(unsafe_code)]
+pub const RM_CONTROL: usize = 0xc020462a;
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Read {
+    Time = 0x20800403,
+    Correlation = 0x20800406,
+}
+impl Read {
+    #[allow(clippy::manual_is_multiple_of)]
+    pub fn frame(self, client: u32, object: u32, params: u64, len: usize) -> Option<Control> {
+        let (size, cmd, align, limit) = match self {
+            Self::Time => (8, 0x20800403, 8, u64::MAX - 7),
+            Self::Correlation => (264, 0x20800406, 8, u64::MAX - 263),
+        };
+        if len != size || params == 0 || params > limit || params % align != 0 {
+            return None;
+        }
+        Some(Control {
+            client,
+            object,
+            cmd,
+            flags: 0,
+            params,
+            size: size as u32,
+            status: u32::MAX,
+        })
+    }
+}
+wire!(#[derive(Clone, Copy, Default)]
+Sample 16 {cpu:u64=0,gpu:u64=8});
+#[repr(C)]
+#[derive(Default)]
+pub struct Correlation {
+    pub clock: u8,
+    pub count: u8,
+    pad: [u8; 6],
+    pub samples: [Sample; 16],
+}
+impl Correlation {
+    pub fn request() -> Self {
+        Self {
+            clock: 3,
+            count: 2,
+            ..Self::default()
+        }
+    }
+    pub fn valid(&self) -> bool {
+        self.clock == 3 && self.count == 2
+    }
+}
+
+pub fn command(client: u32, object: u32, cmd: u32, params: u64, size: u32) -> Control {
+    Control {
+        client,
+        object,
+        cmd,
+        flags: 0,
+        params: if size == 0 { 0 } else { params },
+        size,
+        status: u32::MAX,
+    }
+}
+pub fn status(rc: i64, nv: u32) -> i32 {
+    if rc < 0 {
+        rc as i32
+    } else {
+        nv as i32
+    }
+}
+pub fn permission(rc: i32, context: bool, device: u8, local: u8) -> i32 {
+    if rc == 0x56 {
+        0
+    } else if rc == 0 && (if context { local } else { device }) == 0 {
+        -13
+    } else {
+        rc
+    }
+}
+pub fn bracket(before: u64, after: u64, gpu: u64) -> Option<(Sample, u64)> {
+    if after < before {
+        return None;
+    }
+    let width = after - before;
+    Some((
+        Sample {
+            cpu: before + width / 2,
+            gpu,
+        },
+        width,
+    ))
+}
+use crate::pma::RegOp;
+wire!(Control 32 {
+    client: u32 = 0,
+    object: u32 = 4,
+    cmd: u32 = 8,
+    flags: u32 = 12,
+    params: u64 = 16,
+    size: u32 = 24,
+    status: u32 = 28
+});
+wire!(Alloc 32 {
+    client: u32 = 0,
+    parent: u32 = 4,
+    object: u32 = 8,
+    class: u32 = 12,
+    params: u64 = 16,
+    len: u32 = 24,
+    status: u32 = 28
+});
+wire!(Stream 56 {
+    mem: u32 = 0,
+    off: u64 = 8,
+    size: u64 = 16,
+    available: u32 = 24,
+    base: u64 = 32,
+    ctx: u8 = 40,
+    channel: u32 = 44,
+    va: u64 = 48
+});
+wire!(Cursor 48 {
+    consumed: u64 = 0,
+    update: u8 = 8,
+    wait: u8 = 9,
+    available: u64 = 16,
+    request: u8 = 24,
+    put: u64 = 32,
+    channel: u32 = 40,
+    overflow: u8 = 44
+});
+wire!(Batch 3980 {
+    count: u32 = 0,
+    mode: u32 = 4,
+    passed: u8 = 8,
+    direct: u8 = 9,
+    ops: [RegOp;124] = 12
+});
+wire!(Credits 256 {
+    channel: u8 = 0,
+    count: u8 = 1,
+    status: u8 = 2,
+    index: u8 = 3,
+    entries: [[u16;2];63] = 4
+});
+wire!(Buffer 72 {
+    header: u64 = 0,
+    data: u64 = 8,
+    size: u32 = 16,
+    count: u32 = 20,
+    var: u64 = 24,
+    bytes: u32 = 32,
+    threshold: u32 = 36,
+    notify: u64 = 40,
+    free: u32 = 48,
+    sub: u32 = 52,
+    flags: u32 = 56,
+    hdr: u32 = 60,
+    records: u32 = 64,
+    extra: u32 = 68
+});
+wire!(Binding 24 {
+    buffer: u32 = 0,
+    size: u32 = 4,
+    lod: u32 = 8,
+    filter: u32 = 12,
+    all: u8 = 16,
+    reason: u32 = 20
+});
+wire!(Map 56 {
+    client: u32 = 0,
+    device: u32 = 4,
+    memory: u32 = 8,
+    offset: u64 = 16,
+    len: u64 = 24,
+    linear: u64 = 32,
+    status: u32 = 40,
+    flags: u32 = 44,
+    fd: i32 = 48
+});
+wire!(Unmap 32 {
+    client: u32 = 0,
+    device: u32 = 4,
+    memory: u32 = 8,
+    linear: u64 = 16,
+    status: u32 = 24,
+    flags: u32 = 28
+});
+impl Batch {
+    pub fn write(&mut self, offset: u32, value: u32, mask: u32, kind: u8) -> bool {
+        if self.count >= 124 {
+            return false;
+        }
+        self.ops[self.count as usize] = RegOp {
+            op: 1,
+            kind,
+            offset,
+            value,
+            mask,
+            ..Default::default()
+        };
+        self.count += 1;
+        true
+    }
+}
+impl Buffer {
+    #[allow(clippy::manual_range_contains)]
+    pub fn request(sub: u32, hdr: u32, records: u32, count: u32) -> Option<Self> {
+        if count < 2 || count > u32::MAX / 32 {
+            return None;
+        }
+        Some(Self {
+            header: 0,
+            data: 0,
+            size: 32,
+            count,
+            var: 0,
+            bytes: 0,
+            threshold: 0,
+            notify: 0,
+            free: 0,
+            sub,
+            flags: 0,
+            hdr,
+            records,
+            extra: 0,
+        })
+    }
+}
+impl Binding {
+    pub fn request(buffer: u32) -> Self {
+        Self {
+            buffer,
+            size: 24,
+            lod: 0,
+            filter: 0,
+            all: 0,
+            reason: 0,
+        }
+    }
+}
+impl Map {
+    pub fn request(client: u32, device: u32, memory: u32, len: u64, fd: i32) -> Self {
+        Self {
+            client,
+            device,
+            memory,
+            offset: 0,
+            len,
+            linear: 0,
+            status: u32::MAX,
+            flags: 1,
+            fd,
+        }
+    }
+}
+impl Unmap {
+    pub fn request(client: u32, device: u32, memory: u32, linear: u64) -> Self {
+        Self {
+            client,
+            device,
+            memory,
+            linear,
+            status: u32::MAX,
+            flags: 0,
+        }
+    }
+}
+impl Stream {
+    pub fn valid(&self, pc: i32) -> bool {
+        self.ctx <= 1 && (pc == 0 || pc == 1) && self.size != 0 && self.size <= 0xffe00000
+    }
+}
+#[cfg(not(charon))]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(
+        size_of::<Correlation>() == 264
+            && offset_of!(Correlation, count) == 1
+            && offset_of!(Correlation, samples) == 8
+    );
+};
+
+wire!(#[derive(Default)]
+Topology 216 {
+    architecture: u32 = 0,
+    implementation: u32 = 4,
+    blackwell: u32 = 8,
+    gpcs: u32 = 12,
+    max_tpc: u32 = 16,
+    sms: u32 = 20,
+    counts: [u16; 32] = 24,
+    masks: [u32; 32] = 88
+});
+
+// NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL and GET_HS_CREDITS_MAPPING.
+// Pool IDs are opaque and need not equal the array indices.
+wire!(CreditPool 4 {total:u16=0, id:u8=2, kind:u8=3});
+wire!(CreditPools 124 {pools:[CreditPool;30]=0, count:u32=120});
+wire!(CreditMapping 194 {count:u16=0,status:u8=2,index:u8=3,queries:[[u8;3];63]=4,pad:u8=193});
+
+/// Equal share of a single GPC pool, subject to the per-router limit.
+pub fn credit_share(total: u32, members: u32) -> u32 {
+    if members == 0 {
+        return 0;
+    }
+    let share = total / members;
+    if share > 40 {
+        40
+    } else {
+        share
+    }
+}
