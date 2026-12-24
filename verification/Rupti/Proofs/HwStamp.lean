@@ -546,7 +546,184 @@ theorem dom3_calibrate_decode_roundtrip (w5 w6 w7 : U64) (grid block : Array U32
            UScalar.eq_of_val_eq (hl.2.2.1.trans h2.2.2.2.2.1.symm),
            UScalar.eq_of_val_eq (hl.2.2.2.trans h2.2.2.2.2.2.symm)⟩
 
+
+@[step] theorem qmd_is_legacy_spec (ver : U16) :
+    qmd_is_legacy ver ⦃ b =>
+      b = true ↔ ver = 2#u16 ∨ ver = 514#u16 ∨ ver = 770#u16 ∨ ver = 3#u16 ⦄ := by
+  unfold qmd_is_legacy
+  step*
+
+@[step] theorem qmd_ver_supported_spec (ver : U16) :
+    qmd_ver_supported ver ⦃ b =>
+      b = true ↔
+        ver = 2#u16 ∨ ver = 514#u16 ∨ ver = 770#u16 ∨ ver = 3#u16 ∨
+        ver = 4#u16 ∨ ver = 260#u16 ∨ ver = 5#u16 ⦄ := by
+  unfold qmd_ver_supported
+  step*
+
+@[step] theorem qmd_layout_offsets_spec (ver : U16) :
+    qmd_layout_offsets ver ⦃ r =>
+      (r ≠ .None ↔
+        ver = 2#u16 ∨ ver = 514#u16 ∨ ver = 770#u16 ∨ ver = 3#u16 ∨
+        ver = 4#u16 ∨ ver = 260#u16 ∨ ver = 5#u16) ∧
+      (∀ arr, r = .Some arr →
+        (arr.val[0]'(by simp)).val ≤ 192 ∧
+        (arr.val[1]'(by simp)).val ≤ 156 ∧
+        (arr.val[2]'(by simp)).val ≤ 144 ∧
+        (arr.val[3]'(by simp)).val ≤ 192 ∧
+        (arr.val[4]'(by simp)).val ≤ 112 ∧
+        (arr.val[5]'(by simp)).val ≤ 40) ⦄ := by
+  unfold qmd_layout_offsets
+  step*
+  all_goals exact ⟨by simp_all, fun arr h => by cases h; decide⟩
+
+@[step] theorem qmd_clamp_spec (v hi : U32) (hhi : 1 ≤ hi.val) :
+    qmd_clamp v hi ⦃ r =>
+      1 ≤ r.val ∧ r.val ≤ hi.val ∧
+      (v = 0#u32 → r = 1#u32) ∧
+      (v ≠ 0#u32 ∧ v.val ≤ hi.val → r = v) ∧
+      (v.val > hi.val → r = hi) ⦄ := by
+  unfold qmd_clamp
+  step*
+
+@[step] theorem qmd_clamp_dims_spec (grid block : Array U32 3#usize) :
+    qmd_clamp_dims grid block ⦃ r =>
+      let gx := (r.1.val[0]'(by simp)).val
+      let gy := (r.1.val[1]'(by simp)).val
+      let gz := (r.1.val[2]'(by simp)).val
+      let bx := (r.2.val[0]'(by simp)).val
+      let by_ := (r.2.val[1]'(by simp)).val
+      let bz := (r.2.val[2]'(by simp)).val
+      1 ≤ gx ∧ gx ≤ 2147483647 ∧
+      1 ≤ gy ∧ gy ≤ 65535 ∧
+      1 ≤ gz ∧ gz ≤ 65535 ∧
+      1 ≤ bx ∧ bx ≤ 1024 ∧
+      1 ≤ by_ ∧ bx * by_ ≤ 1024 ∧
+      1 ≤ bz ∧ bz ≤ 64 ∧ bx * by_ * bz ≤ 1024 ⦄ := by
+  unfold qmd_clamp_dims
+  step*
+  · rw [i5_post]
+    exact Nat.div_pos (by omega) (by omega)
+  · have h1 : «by».val ≤ 1024 / bx.val := by omega
+    have h2 := Nat.mul_le_mul_left bx.val h1
+    have h3 := Nat.mul_div_le 1024 bx.val
+    scalar_tac
+  · have hpos : 0 < bx.val * «by».val := Nat.mul_pos (by omega) (by omega)
+    scalar_tac
+  · have h1 : «by».val ≤ 1024 / bx.val := by omega
+    have hprod : bx.val * «by».val ≤ 1024 := by
+      have h2 := Nat.mul_le_mul_left bx.val h1
+      have h3 := Nat.mul_div_le 1024 bx.val
+      omega
+    have hmz : 1 ≤ max_z.val := by
+      rw [max_z_post, i6_post]
+      exact Nat.div_pos (by omega) (Nat.mul_pos (by omega) (by omega))
+    by_cases hlt : max_z < 64#u32
+    · simp only [hlt, ↓reduceIte, bind_ok]
+      step*
+      have hbz_le_mz : bz.val ≤ 1024 / (bx.val * «by».val) := by
+        rw [← i6_post, ← max_z_post]; omega
+      have hvol : bx.val * «by».val * bz.val ≤ 1024 := by
+        have h2 := Nat.mul_le_mul_left (bx.val * «by».val) hbz_le_mz
+        have h3 := Nat.mul_div_le 1024 (bx.val * «by».val)
+        omega
+      simp [Array.make]
+      refine ⟨by omega, by omega, by omega, by omega, by omega, by omega,
+        by omega, by omega, by omega, hprod, by omega, by scalar_tac, hvol⟩
+    · simp only [hlt, ↓reduceIte, bind_ok]
+      step*
+      have hbz_le_mz : bz.val ≤ 1024 / (bx.val * «by».val) := by
+        rw [← i6_post, ← max_z_post]; scalar_tac
+      have hvol : bx.val * «by».val * bz.val ≤ 1024 := by
+        have h2 := Nat.mul_le_mul_left (bx.val * «by».val) hbz_le_mz
+        have h3 := Nat.mul_div_le 1024 (bx.val * «by».val)
+        omega
+      simp [Array.make]
+      refine ⟨by omega, by omega, by omega, by omega, by omega, by omega,
+        by omega, by omega, by omega, hprod, by omega, by omega, hvol⟩
+
+@[step] theorem qmd_ring_va_valid_spec (arch : U32) (gpu_va ring_bytes : U64) :
+    qmd_ring_va_valid arch gpu_va ring_bytes ⦃ b =>
+      b = true ↔
+        arch.val ≠ 0 ∧ gpu_va.val ≠ 0 ∧ (gpu_va &&& 15#u64) = 0#u64 ∧
+        (arch.val < 4 ∨ (ring_bytes.val ≤ 1099511627776 ∧ gpu_va.val + ring_bytes.val ≤ 1099511627776)) ⦄ := by
+  unfold qmd_ring_va_valid
+  step*
+  · have hmask : (gpu_va &&& 15#u64) = 0#u64 := by
+      apply UScalar.eq_of_val_eq; scalar_tac
+    exact ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hmask, Or.inl (by scalar_tac)⟩, fun _ => trivial⟩
+  · have hlim : limit.val = 1099511627776 := by rw [limit_post, U64.size_eq]; decide
+    have hmask : (gpu_va &&& 15#u64) = 0#u64 := by
+      apply UScalar.eq_of_val_eq; scalar_tac
+    constructor
+    · intro h
+      exact ⟨by scalar_tac, by scalar_tac, hmask, Or.inr ⟨by scalar_tac, by scalar_tac⟩⟩
+    · intro h
+      rcases h with ⟨_, _, _, hlt | ⟨_, hsum⟩⟩
+      · exfalso; scalar_tac
+      · scalar_tac
+
+@[step] theorem qmd_tramp_va_valid_spec (arch : U32) (va : U64) :
+    qmd_tramp_va_valid arch va ⦃ b =>
+      b = true ↔
+        va.val ≠ 0 ∧ (va &&& 15#u64) = 0#u64 ∧
+        va.val < (if arch.val ≥ 4 then 562949953421312 else 144115188075855872) ⦄ := by
+  unfold qmd_tramp_va_valid
+  by_cases ha : arch ≥ 4#u32
+  · simp only [ha, ↓reduceIte]
+    have hge : arch.val ≥ 4 := by scalar_tac
+    simp only [hge, ↓reduceIte]
+    step*
+  · simp only [ha, ↓reduceIte]
+    have hlt : ¬(arch.val ≥ 4) := by scalar_tac
+    simp only [hlt, ↓reduceIte]
+    step*
+
+@[step] theorem qmd_cubin_params_spec (arch : U32) :
+    qmd_cubin_params arch ⦃ r =>
+      (r ≠ .None ↔ 1 ≤ arch.val ∧ arch.val ≤ 6) ∧
+      (∀ sm flags var, r = .Some (sm, flags, var) →
+        sm.val > 0 ∧ flags.val > 0 ∧ var.val ≤ 3) ⦄ := by
+  unfold qmd_cubin_params
+  split
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]; exact ⟨by decide, fun _ _ _ h => by cases h; decide⟩
+  · simp only [spec_ok]
+    refine ⟨⟨fun h => (h rfl).elim, fun ⟨h1, h6⟩ => ?_⟩, fun _ _ _ h => by cases h⟩
+    exfalso
+    have hval : arch.val = 1 ∨ arch.val = 2 ∨ arch.val = 3 ∨ arch.val = 4 ∨ arch.val = 5 ∨ arch.val = 6 := by omega
+    rcases hval with h | h | h | h | h | h
+    · exact ‹arch ≠ 1#u32› (UScalar.eq_of_val_eq h)
+    · exact ‹arch ≠ 2#u32› (UScalar.eq_of_val_eq h)
+    · exact ‹arch ≠ 3#u32› (UScalar.eq_of_val_eq h)
+    · exact ‹arch ≠ 4#u32› (UScalar.eq_of_val_eq h)
+    · exact ‹arch ≠ 5#u32› (UScalar.eq_of_val_eq h)
+    · exact ‹arch ≠ 6#u32› (UScalar.eq_of_val_eq h)
+
+@[step] theorem qmd_hash_slot_spec (addr : Usize) (shift_hi : U32) (mask : Usize) :
+    qmd_hash_slot addr shift_hi mask ⦃ slot =>
+      slot.val ≤ mask.val ∧ (shift_hi.val ≥ 32 → slot = 0#usize) ⦄ := by
+  unfold qmd_hash_slot
+  step*
+  · rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+  · have hnb := System.Platform.numBits_eq
+    scalar_tac
+  · refine ⟨?_, fun h => by exfalso; scalar_tac⟩
+    have hle : (i2.val &&& mask.val) ≤ mask.val := Nat.and_le_right
+    simpa [UScalar.val_and] using hle
+
+@[step] theorem qmd_orig_need_record_spec (prog_dirty : Bool) (orig_pc tramp_va : U64) :
+    qmd_orig_need_record prog_dirty orig_pc tramp_va ⦃ b =>
+      b = true ↔ prog_dirty = true ∧ orig_pc ≠ tramp_va ⦄ := by
+  unfold qmd_orig_need_record
+  step*
+
 end HwStampProof
+
 
 namespace HwStampProof
 open hw_stamp

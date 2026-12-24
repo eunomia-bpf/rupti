@@ -869,4 +869,255 @@ theorem profiler_stop_worker_quit_before_join :
     Requires «cupti_profiler_stop_worker» 9 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16] (by decide +kernel) (by decide +kernel)
 
+
+-- Batch 3 (PR E1): Verified QMD Hardware Graph-Kernel Timestamping (`cupti/src/qmd.rs`, 62 theorems)
+
+theorem qmd_build_cubin_params_before_put_bytes :
+    Requires «cupti_qmd_build_cubin» 7 "rupti_cupti::qmd::put_bytes" "rupti::hw_stamp::qmd_cubin_params" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_table_fn_null_check_before_add :
+    Requires «cupti_qmd_table_fn» 4 "core::ptr::mut_ptr::add" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 9] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_table_fn_null_check_before_fn_from_ptr :
+    Requires «cupti_qmd_table_fn» 6 "rupti_cupti::fn_from_ptr" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 9] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_free_cache_null_check_before_munmap :
+    Requires «cupti_qmd_qmd_free_cache» 4 "rupti_cupti::ffi::munmap_anon" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_reset_cache_null_check_before_write_bytes :
+    Requires «cupti_qmd_qmd_reset_cache» 5 "core::ptr::write_bytes" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_get_cache_once_before_mmap :
+    Requires «cupti_qmd_get_cache» 9 "rupti_cupti::ffi::mmap_anon" "rupti_cupti::ffi::call_once" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 23, 24, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_get_cache_mmap_before_set_specific :
+    Requires «cupti_qmd_get_cache» 15 "rupti_cupti::ffi::tls_set_specific" "rupti_cupti::ffi::mmap_anon" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 24, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_get_cache_set_specific_before_munmap_on_fail :
+    Requires «cupti_qmd_get_cache» 17 "rupti_cupti::ffi::munmap_anon" "rupti_cupti::ffi::tls_set_specific" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 23, 24, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_find_orig_hash_before_add :
+    Requires «cupti_qmd_find_orig_slot» 3 "core::ptr::mut_ptr::add" "rupti::hw_stamp::qmd_hash_slot" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_lock_before_read :
+    Requires «cupti_qmd_orig_begin_patch» 3 "rupti_cupti::qmd::read_qmd_words" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_lock_before_cell_get :
+    Requires «cupti_qmd_orig_begin_patch» 13 "core::cell::get" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_need_record_before_mmap :
+    Requires «cupti_qmd_orig_begin_patch» 18 "rupti_cupti::ffi::mmap_anon" "rupti::hw_stamp::qmd_orig_need_record" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_lock_before_find :
+    Requires «cupti_qmd_orig_begin_patch» 30 "rupti_cupti::qmd::find_orig_slot" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_unlock_before_yield :
+    Requires «cupti_qmd_orig_begin_patch» 35 "rupti_cupti::ffi::yield_now" "rupti_cupti::qmd::unlock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52, 53, 54, 56, 58, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_lock_before_live_add_existing :
+    Requires «cupti_qmd_orig_begin_patch» 43 "core::sync::atomic::fetch_add" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_begin_lock_before_live_add_new :
+    Requires «cupti_qmd_orig_begin_patch» 52 "core::sync::atomic::fetch_add" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 62] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_end_lock_before_cell_get :
+    Requires «cupti_qmd_orig_end_patch» 1 "core::cell::get" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_end_null_check_before_find :
+    Requires «cupti_qmd_orig_end_patch» 5 "rupti_cupti::qmd::find_orig_slot" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 18] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_end_lock_before_live_sub :
+    Requires «cupti_qmd_orig_end_patch» 11 "core::sync::atomic::fetch_sub" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_end_lock_before_unlock :
+    Requires «cupti_qmd_orig_end_patch» 16 "rupti_cupti::qmd::unlock_orig" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_claim_lock_before_cell_get :
+    Requires «cupti_qmd_orig_claim_disarm» 2 "core::cell::get" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_claim_null_check_before_find :
+    Requires «cupti_qmd_orig_claim_disarm» 6 "rupti_cupti::qmd::find_orig_slot" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 21] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_orig_claim_unlock_before_yield :
+    Requires «cupti_qmd_orig_claim_disarm» 18 "rupti_cupti::ffi::yield_now" "rupti_cupti::qmd::unlock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_disarm_table_before_in_alloc :
+    Requires «cupti_qmd_t304_write_disarm» 2 "rupti_cupti::ffi::etbl_set_in_alloc" "rupti_cupti::qmd::table_fn" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_disarm_in_alloc_before_prog_write :
+    Requires «cupti_qmd_t304_write_disarm» 6 "Indirect" "rupti_cupti::ffi::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 24, 25, 26] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_disarm_in_alloc_before_rel_write :
+    Requires «cupti_qmd_t304_write_disarm» 11 "Indirect" "rupti_cupti::ffi::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 24, 25, 26] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_disarm_write_before_restore_in_alloc :
+    Requires «cupti_qmd_t304_write_disarm» 22 "rupti_cupti::ffi::etbl_set_in_alloc" "Indirect" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 24, 25, 26] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_claim_before_t304 :
+    Requires «cupti_qmd_disarm_if_patched» 8 "rupti_cupti::qmd::t304_write_disarm" "rupti_cupti::qmd::orig_claim_disarm" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_claim_before_cpu_write :
+    Requires «cupti_qmd_disarm_if_patched» 13 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::qmd::orig_claim_disarm" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_claim_before_relock :
+    Requires «cupti_qmd_disarm_if_patched» 25 "rupti_cupti::qmd::lock_orig" "rupti_cupti::qmd::orig_claim_disarm" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_lock_before_cell_get :
+    Requires «cupti_qmd_disarm_if_patched» 26 "core::cell::get" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 48, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_can_clear_before_live_sub :
+    Requires «cupti_qmd_disarm_if_patched» 36 "core::sync::atomic::fetch_sub" "rupti::hw_stamp::qmd_disarm_can_clear" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_disarm_unlock_before_gen_bump :
+    Requires «cupti_qmd_disarm_if_patched» 44 "core::sync::atomic::fetch_add" "rupti_cupti::qmd::unlock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 48, 49, 50] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_lookup_cb0_va_before_ts_off :
+    Requires «cupti_qmd_lookup_or_fill_cache» 44 "rupti::hw_stamp::qmd::qmd_cb0_ts_offset" "rupti::hw_stamp::qmd_cb0_va" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 87, 88, 90] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_lookup_in_alloc_before_kernel_info :
+    Requires «cupti_qmd_lookup_or_fill_cache» 59 "rupti_cupti::ffi::qmd_kernel_info" "rupti_cupti::ffi::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_lookup_extract_before_clamp_dims :
+    Requires «cupti_qmd_lookup_or_fill_cache» 68 "rupti::hw_stamp::qmd_clamp_dims" "rupti::hw_stamp::qmd_extract_dims" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_patch_table_before_in_alloc :
+    Requires «cupti_qmd_t304_write_patch» 2 "rupti_cupti::ffi::etbl_set_in_alloc" "rupti_cupti::qmd::table_fn" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_patch_in_alloc_before_ts_write :
+    Requires «cupti_qmd_t304_write_patch» 4 "Indirect" "rupti_cupti::ffi::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 37, 38, 39] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_t304_patch_write_before_restore_in_alloc :
+    Requires «cupti_qmd_t304_write_patch» 35 "rupti_cupti::ffi::etbl_set_in_alloc" "Indirect" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 37, 38, 39] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_abort_commit_before_orig_end :
+    Requires «cupti_qmd_abort_slot» 3 "rupti_cupti::qmd::orig_end_patch" "rupti_cupti::ffi::qmd_commit_slot" :=
+  requires_of_cut _ _ _ _ [0, 1, 5] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_read_before_can_patch_rel0 :
+    Requires «cupti_qmd_patch_and_write» 2 "rupti::hw_stamp::qmd_can_patch_rel0" "rupti_cupti::qmd::read_qmd_words" :=
+  requires_of_cut _ _ _ _ [0, 1, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_can_patch_before_begin_patch :
+    Requires «cupti_qmd_patch_and_write» 13 "rupti_cupti::qmd::orig_begin_patch" "rupti::hw_stamp::qmd_can_patch_rel0" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_begin_before_reserve_slot :
+    Requires «cupti_qmd_patch_and_write» 24 "rupti_cupti::ffi::qmd_reserve_slot" "rupti_cupti::qmd::orig_begin_patch" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_reserve_before_prepare_slot :
+    Requires «cupti_qmd_patch_and_write» 29 "rupti::hw_stamp::qmd_prepare_slot" "rupti_cupti::ffi::qmd_reserve_slot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_prepare_before_t304_write :
+    Requires «cupti_qmd_patch_and_write» 39 "rupti_cupti::qmd::t304_write_patch" "rupti::hw_stamp::qmd_prepare_slot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_t304_before_abort_on_err :
+    Requires «cupti_qmd_patch_and_write» 41 "rupti_cupti::qmd::abort_slot" "rupti_cupti::qmd::t304_write_patch" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_t304_before_cpu_rel_write :
+    Requires «cupti_qmd_patch_and_write» 45 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::qmd::t304_write_patch" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_patch_t304_before_orig_end :
+    Requires «cupti_qmd_patch_and_write» 57 "rupti_cupti::qmd::orig_end_patch" "rupti_cupti::qmd::t304_write_patch" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_finish_match_before_commit :
+    Requires «cupti_qmd_finish_work» 22 "rupti_cupti::ffi::qmd_commit_slot" "rupti_cupti::ffi::qmd_match_graph_node" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 24] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_init_ring_slot_before_dev_attr :
+    Requires «cupti_qmd_qmd_init_ring» 15 "rupti_cupti::ffi::load_driver_sym" "rupti_cupti::qmd::ring_slot" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_init_arch_before_ring_va_valid :
+    Requires «cupti_qmd_qmd_init_ring» 26 "rupti::hw_stamp::qmd_ring_va_valid" "rupti::hw_stamp::qmd::qmd_trampoline_arch" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 70, 71, 72, 73, 74, 75, 76, 77] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_init_ring_va_valid_before_build_cubin :
+    Requires «cupti_qmd_qmd_init_ring» 33 "rupti_cupti::qmd::build_cubin" "rupti::hw_stamp::qmd_ring_va_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 70, 71, 72, 73, 74, 75, 76, 77] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_init_tramp_va_valid_before_publish :
+    Requires «cupti_qmd_qmd_init_ring» 59 "core::sync::atomic::store" "rupti::hw_stamp::qmd_tramp_va_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_teardown_lock_before_cell_get :
+    Requires «cupti_qmd_qmd_teardown_ring» 13 "core::cell::get" "rupti_cupti::qmd::lock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_teardown_unlock_before_munmap :
+    Requires «cupti_qmd_qmd_teardown_ring» 22 "rupti_cupti::ffi::munmap_anon" "rupti_cupti::qmd::unlock_orig" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_valid_pb_before_acquire_ring :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 41 "rupti_cupti::ffi::qmd_acquire_ring" "rupti_cupti::ffi::qmd_valid_pb" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_acquire_before_disarm :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 46 "rupti_cupti::qmd::disarm_if_patched" "rupti_cupti::ffi::qmd_acquire_ring" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_disarm_before_release :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 47 "rupti_cupti::ffi::qmd_release_ring" "rupti_cupti::qmd::disarm_if_patched" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_offsets_before_lookup :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 64 "rupti_cupti::qmd::lookup_or_fill_cache" "rupti::hw_stamp::qmd_layout_offsets" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_lookup_before_patch :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 66 "rupti_cupti::qmd::patch_and_write" "rupti_cupti::qmd::lookup_or_fill_cache" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_patch_before_finish :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 68 "rupti_cupti::qmd::finish_work" "rupti_cupti::qmd::patch_and_write" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
+theorem qmd_entry_acquire_before_release_main :
+    Requires «cupti_qmd_qmd_on_graph_kernel» 70 "rupti_cupti::ffi::qmd_release_ring" "rupti_cupti::ffi::qmd_acquire_ring" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 81, 82, 83, 84, 85, 86, 87, 88] (by decide +kernel) (by decide +kernel)
+
 end Flow.RuntimeOrder

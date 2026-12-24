@@ -1593,3 +1593,79 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_deadline_catchup(1000, 1250, 100), 1200);
     assert_eq!(profiler_deadline_catchup(1000, 1250, 0), 1000);
 }
+
+#[test]
+fn pr_e1_verified_qmd_ops() {
+    use rupti::hw_stamp::*;
+    for v in [2u16, 0x202, 0x302, 3] {
+        assert!(qmd_is_legacy(v));
+        assert!(qmd_ver_supported(v));
+        assert!(qmd_layout_offsets(v).is_some());
+    }
+    for v in [4u16, 0x104, 5] {
+        assert!(!qmd_is_legacy(v));
+        assert!(qmd_ver_supported(v));
+        assert!(qmd_layout_offsets(v).is_some());
+    }
+    for v in [0u16, 1, 6, 0xffff] {
+        assert!(!qmd_ver_supported(v));
+        assert_eq!(qmd_layout_offsets(v), None);
+    }
+    assert_eq!(
+        qmd_layout_offsets(3),
+        Some([0x80, 0x30, 0x48, 0xc0, 0x70, 0])
+    );
+    assert_eq!(
+        qmd_layout_offsets(2),
+        Some([0x80, 0x30, 0x48, 0xc0, 0x68, 0x10])
+    );
+    assert_eq!(
+        qmd_layout_offsets(4),
+        Some([0xc0, 0x80, 0x90, 0x98, 0x60, 0x28])
+    );
+    assert_eq!(
+        qmd_layout_offsets(5),
+        Some([0xa8, 0x9c, 0x88, 0x80, 0x60, 0x24])
+    );
+
+    let (g, b) = qmd_clamp_dims([0, 70000, 0xffff_ffff], [0, 500, 100]);
+    assert_eq!(g, [1, 65535, 65535]);
+    assert_eq!(b, [1, 500, 2]);
+    assert!(b[0] * b[1] * b[2] <= 1024 && b[2] <= 64);
+    let (g2, b2) = qmd_clamp_dims([0xffff_ffff, 3, 4], [2048, 99, 99]);
+    assert_eq!(g2, [0x7fff_ffff, 3, 4]);
+    assert_eq!(b2, [1024, 1, 1]);
+
+    let ring_bytes = 65536u64 * 16;
+    assert!(!qmd_ring_va_valid(0, 0x1000, ring_bytes));
+    assert!(!qmd_ring_va_valid(1, 0, ring_bytes));
+    assert!(!qmd_ring_va_valid(1, 0x1008, ring_bytes));
+    assert!(qmd_ring_va_valid(1, 1u64 << 45, ring_bytes));
+    assert!(!qmd_ring_va_valid(4, 1u64 << 40, ring_bytes));
+    assert!(qmd_ring_va_valid(4, (1u64 << 40) - ring_bytes, ring_bytes));
+    assert!(!qmd_ring_va_valid(
+        4,
+        (1u64 << 40) - ring_bytes + 16,
+        ring_bytes
+    ));
+
+    assert!(!qmd_tramp_va_valid(1, 0));
+    assert!(!qmd_tramp_va_valid(1, 0x1008));
+    assert!(qmd_tramp_va_valid(1, (1u64 << 57) - 16));
+    assert!(!qmd_tramp_va_valid(1, 1u64 << 57));
+    assert!(qmd_tramp_va_valid(4, (1u64 << 49) - 16));
+    assert!(!qmd_tramp_va_valid(4, 1u64 << 49));
+
+    for arch in 1..=6 {
+        let (sm, flags, variant) = qmd_cubin_params(arch).unwrap();
+        assert!(sm > 0 && flags > 0 && variant <= 3);
+    }
+    assert_eq!(qmd_cubin_params(0), None);
+    assert_eq!(qmd_cubin_params(7), None);
+
+    assert!(qmd_hash_slot(0x1234_5678_9000, 19, 4095) < 4096);
+    assert_eq!(qmd_hash_slot(0x1234_5678_9000, 32, 4095), 0);
+    assert!(qmd_orig_need_record(true, 0x1000, 0x2000));
+    assert!(!qmd_orig_need_record(true, 0x2000, 0x2000));
+    assert!(!qmd_orig_need_record(false, 0x1000, 0x2000));
+}
