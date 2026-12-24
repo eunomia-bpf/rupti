@@ -861,3 +861,51 @@ pub fn apply_mem_extra(
     r[10] = channel_type as u64;
     r
 }
+
+/// Encode a completed activity `Work` item and apply its kernel or memory
+/// extension fields in one verified step.
+pub fn encode_work(w: &Work, start: u64, end: u64, result: i32, kext: &KernelExtra) -> [u64; 28] {
+    let words = encode(w, start, end, result);
+    if w.kind == 3 || w.kind == 10 {
+        apply_kernel_extra(words, kext)
+    } else if w.kind == 1 || w.kind == 2 {
+        let ctype = if w.kind == 1 && w.event == 1 { 1 } else { 2 };
+        apply_mem_extra(words, w.node, w.graph, w.stream & 0x3f, ctype)
+    } else {
+        words
+    }
+}
+
+/// Pack up to five external-correlation records (three words each) followed by
+/// the five-word API record into a contiguous 20-word buffer.
+/// Returns `(words, byte_len, record_count)`.
+pub fn pack_api_records(
+    api: &[u64; 5],
+    stack: &crate::correlation::Stack,
+) -> ([u64; 20], usize, usize) {
+    let mut buf = [0u64; 20];
+    let mut used = 0usize;
+    let mut count = 1usize;
+    let mut k = 1usize;
+    while k <= 5 {
+        if let Some(v) = stack.peek(k) {
+            let rec = external(k as u32, v, api[4] as u32);
+            if used <= 12 {
+                buf[used] = rec[0];
+                buf[used + 1] = rec[1];
+                buf[used + 2] = rec[2];
+                used += 3;
+                count += 1;
+            }
+        }
+        k += 1;
+    }
+    if used <= 15 {
+        buf[used] = api[0];
+        buf[used + 1] = api[1];
+        buf[used + 2] = api[2];
+        buf[used + 3] = api[3];
+        buf[used + 4] = api[4];
+    }
+    (buf, (used + 5) * 8, count)
+}

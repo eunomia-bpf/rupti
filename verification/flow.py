@@ -1,9 +1,9 @@
-"""Lower every local Charon ULLBC body in the root rupti crate (including all
-unsafe OS/FFI/ioctl adapters) to a Lean control-flow graph.
+"""Lower every local Charon ULLBC body across BOTH workspace crates
+(`rupti` and `rupti-cupti`, including all unsafe OS/FFI/ioctl/timeline/HW-stamp
+adapters) to a Lean control-flow graph.
 
-Covers 100% of production Rust files under `src/` (all 22/22 files, including
-`src/lib.rs`, `src/atomic.rs`, `src/graph_ffi.rs`, `src/profiler.rs`, and
-`src/counters.rs`).
+Covers 100% of production Rust files under `src/` and `cupti/src/` (zero
+unmodeled Rust files in the workspace).
 """
 from collections import defaultdict
 import json
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import sys
+
 
 def find_charon():
     candidates = []
@@ -32,6 +33,7 @@ def find_charon():
     if found := shutil.which("charon"):
         return found
     raise FileNotFoundError(f"charon binary not found in {roots}")
+
 
 output = Path(sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == "--output" else Path("verification/Rupti/Runtime.lean")
 
@@ -86,40 +88,37 @@ def has_fn_items(path: Path) -> bool:
     return bool(re.search(r"\bfn\s+[a-zA-Z_]", txt))
 
 
-def generate():
-    charon = find_charon()
-    with tempfile.TemporaryDirectory(prefix="rupti-ullbc-") as tmp:
-        work = Path(tmp)
-        path = work / "rupti_full.ullbc"
-        subprocess.run(
-            [charon, "cargo", "--ullbc", "--sysroot", "default",
-             "--dest-file", str(path), "--", "--locked", "-p", "rupti", "--lib", "--features", "std,c-abi"],
-            check=True,
-        )
-        raw = json.loads(path.read_text())
-        if raw["has_errors"]:
-            raise ValueError("charon reported errors for rupti")
-        crate = raw["translated"]
-        functions = []
-        names = {}
-        for f in crate["fun_decls"]:
-            if not f:
-                continue
-            meta = f["item_meta"]
-            names[f["def_id"]] = symbol(meta)
-            if not meta["is_local"]:
-                continue
-            body = f["body"]
-            if isinstance(body, str) or "Extern" in body or "Opaque" in body:
-                continue
-            if "Unstructured" not in body or meta["has_errors"]:
-                raise ValueError(meta)
-            functions.append(f)
+def extract_crate(charon: str, work: Path, tag: str, cargo_args: list[str], prefix_strip: str, prefix_add: str):
+    path = work / f"{tag}.ullbc"
+    subprocess.run(
+        [charon, "cargo", "--ullbc", "--sysroot", "default",
+         "--dest-file", str(path), "--", *cargo_args],
+        check=True,
+    )
+    raw = json.loads(path.read_text())
+    if raw["has_errors"]:
+        raise ValueError(f"charon reported errors for {tag}")
+    crate = raw["translated"]
+    functions = []
+    names = {}
+    for f in crate["fun_decls"]:
+        if not f:
+            continue
+        meta = f["item_meta"]
+        names[f["def_id"]] = symbol(meta)
+        if not meta["is_local"]:
+            continue
+        body = f["body"]
+        if isinstance(body, str) or "Extern" in body or "Opaque" in body:
+            continue
+        if "Unstructured" not in body or meta["has_errors"]:
+            raise ValueError(meta)
+        functions.append(f)
 
-        crate["ordered_decls"] = [{"Fun": {"NonRec": f["def_id"]}} for f in functions]
-        ordered = work / "rupti_full.ordered.ullbc"
-        ordered.write_text(json.dumps(raw))
-        text = subprocess.check_output([charon, "pretty-print", str(ordered)], text=True)
+    crate["ordered_decls"] = [{"Fun": {"NonRec": f["def_id"]}} for f in functions]
+    ordered = work / f"{tag}.ordered.ullbc"
+    ordered.write_text(json.dumps(raw))
+    text = subprocess.check_output([charon, "pretty-print", str(ordered)], text=True)
     printed = iter(re.findall(
         r"^    bb(\d+)(?: \((?:cleanup|terminate)\))?: \{\n(.*?)^    \}$",
         text, re.MULTILINE | re.DOTALL,
@@ -130,6 +129,7 @@ def generate():
         span = meta["span"]["Untagged"]["data"]
         file_name = crate["files"][span["file_id"]]["name"]
         source = file_name.get("Local", str(file_name)) if isinstance(file_name, dict) else str(file_name)
+        source = os.path.normpath(source)
         blocks = []
         for i, b in enumerate(f["body"]["Unstructured"]["body"]):
             index, ops = next(printed)
@@ -137,22 +137,47 @@ def generate():
                 raise ValueError((meta["name"], index, i))
             event, edges = exit_edges(b["terminator"]["kind"], names)
             blocks.append((event, tuple(edges), " ".join(l.strip() for l in ops.splitlines())))
-        graphs.append((names[f["def_id"]], source, span["beg"]["line"], tuple(blocks)))
+        sym = names[f["def_id"]]
+        base = prefix_add + sym.removeprefix(prefix_strip).replace("::", "_")
+        graphs.append((base, sym, source, span["beg"]["line"], tuple(blocks)))
     if next(printed, None) is not None:
-        raise ValueError("extra printed blocks")
+        raise ValueError(f"extra printed blocks in {tag}")
+    return graphs
 
-    sources = {source for _, source, _, _ in graphs}
-    expected = {str(p) for p in Path("src").rglob("*.rs") if has_fn_items(p)}
+
+def generate():
+    charon = find_charon()
+    with tempfile.TemporaryDirectory(prefix="rupti-ullbc-") as tmp:
+        work = Path(tmp)
+        graphs = []
+        graphs.extend(extract_crate(
+            charon, work, "rupti_full",
+            ["--locked", "-p", "rupti", "--lib", "--features", "std,c-abi"],
+            "rupti::", "",
+        ))
+        graphs.extend(extract_crate(
+            charon, work, "rupti_cupti",
+            ["--locked", "--release", "-p", "rupti-cupti", "--lib"],
+            "rupti_cupti::", "cupti_",
+        ))
+
+    sources = {source for _, _, source, _, _ in graphs}
+    expected = {
+        os.path.normpath(str(p))
+        for root in ("src", "cupti/src")
+        for p in Path(root).rglob("*.rs")
+        if has_fn_items(p)
+    }
     if missing := expected - sources:
-        raise ValueError(f"Unmodeled production Rust files under src/: {sorted(missing)}")
+        raise ValueError(f"Unmodeled production Rust files: {sorted(missing)}")
 
     serial = defaultdict(int)
+    unique_graphs = sorted(set(graphs))
     with output.open("w") as out:
         print("-- Generated by verification/flow.py from Charon ULLBC.",
               "import Rupti.Flow", "", "namespace Flow.Runtime",
               "set_option maxRecDepth 8192", "set_option maxHeartbeats 4000000", sep="\n", file=out)
-        for name, source, line, blocks in sorted(set(graphs)):
-            base = name.removeprefix("rupti::").replace("::", "_")
+        for base, name, source, line, blocks in unique_graphs:
             serial[base] += 1
             suffix = "" if serial[base] == 1 else f"_{serial[base]}"
             print(f"\n-- {source}:{line} {name}", file=out)
@@ -161,7 +186,7 @@ def generate():
                     for event, edges, ops in blocks]
             print(",\n".join(rows) + "], by decide +kernel⟩", file=out)
         print("\nend Flow.Runtime", file=out)
-    print(f"{len(set(graphs))} distinct bodies from {len(sources)} Rust sources (expected {len(expected)})")
+    print(f"{len(unique_graphs)} distinct bodies from {len(sources)} Rust sources (expected {len(expected)})")
 
 
 if __name__ == "__main__":

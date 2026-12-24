@@ -89,6 +89,16 @@ structure activity.Buffer where
   count : Std.Usize
   used : Std.Usize
 
+/-- [rupti::correlation::Stack]
+    Source: 'src/correlation.rs', lines 5:0-11:1
+    Visibility: public -/
+structure correlation.Stack where
+  ids : Array Std.U64 65#usize
+  links : Array Std.U8 65#usize
+  heads : Array Std.U8 6#usize
+  free : Std.U8
+  used : Std.U8
+
 /-- [rupti::clock::Clock]
     Source: 'src/clock.rs', lines 4:0-10:1
     Visibility: public -/
@@ -105,16 +115,6 @@ structure clock.Clock where
 structure clock.ClockLockOs (Self : Type _) where
   try_lock : Self → RustM ((core.option.Option clock.Clock) × Self)
   unlock : Self → clock.Clock → RustM Self
-
-/-- [rupti::correlation::Stack]
-    Source: 'src/correlation.rs', lines 5:0-11:1
-    Visibility: public -/
-structure correlation.Stack where
-  ids : Array Std.U64 65#usize
-  links : Array Std.U8 65#usize
-  heads : Array Std.U8 6#usize
-  free : Std.U8
-  used : Std.U8
 
 /-- [rupti::pma::ChipProfile]
     Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/pma.rs', lines 3:0-3:66
@@ -842,5 +842,32 @@ structure timeline.Slot where
   «end» : Std.U64
   chained : Bool
   work : core.option.Option activity.Work
+
+/-- Trait declaration: [rupti::timeline::TimelineOs]
+    Source: 'src/timeline.rs', lines 233:0-243:1
+    Visibility: public -/
+structure timeline.TimelineOs (Self : Type _) where
+  make_event : Self → RustM ((core.option.Option Std.U64) × Self)
+  drop_event : Self → Std.U64 → RustM Self
+  put_event : Self → Std.U64 → Std.U64 → RustM (Bool × Self)
+  ready_event : Self → Std.U64 → RustM (Std.I32 × Self)
+  elapsed_ns : Self → Std.U64 → Std.U64 → RustM ((core.option.Option
+    Std.U64) × Self)
+  timestamp : Self → RustM (Std.U64 × Self)
+  lost : Self → RustM Self
+  emit_work : Self → activity.Work → Std.U64 → Std.U64 → RustM Self
+  chain_epoch : Self → RustM Std.U64
+
+/-- [rupti::timeline::TimelineCore]
+    Source: 'src/timeline.rs', lines 245:0-253:1
+    Visibility: public -/
+structure timeline.TimelineCore where
+  context : Std.Usize
+  chain_epoch : Std.U64
+  anchor : Std.U64
+  epoch : Std.U64
+  max_end_ns : Std.U64
+  last_end_ns : core.option.Option Std.U64
+  q : timeline.Fifo
 
 end rupti

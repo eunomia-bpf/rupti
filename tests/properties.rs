@@ -985,3 +985,273 @@ fn issue_55_hopper_cupti_parity() {
     assert_eq!(mwords[9] >> 32, 5);
     assert_eq!(mwords[10], 2);
 }
+
+#[test]
+fn pr_b_verified_cupti_core() {
+    use rupti::activity::{encode_work, pack_api_records, KernelExtra, Work};
+    use rupti::correlation::Stack;
+    use rupti::graph::{GraphCore, GraphOs, Replay, Slot as GraphSlot};
+    use rupti::ring::Record;
+    use rupti::timeline::{Slot, TimelineCore, TimelineOs, N, REANCHOR_NS};
+
+    // 1. encode_work dispatches kernel extra vs memcpy/memset extra cleanly.
+    let mut kw = Work {
+        kind: 10,
+        id: 7,
+        device: 0,
+        context: 1,
+        stream: 5,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [1, 1, 1],
+        block: [32, 1, 1],
+        dynamic: 0,
+        graph: 11,
+        node: 22,
+        event: 1,
+        runtime: 1,
+        sequence: 0,
+    };
+    let kext = KernelExtra {
+        channel_id: 9,
+        channel_type: 1,
+        max_potential_cluster_size: 4,
+        max_active_clusters: 2,
+        local_memory_total: 4096,
+        priority: -2,
+        is_carveout_requested: 1,
+        carveout_requested: 50,
+        pad: 0,
+    };
+    let kwords = encode_work(&kw, 100, 200, 0, &kext);
+    assert_eq!(kwords[21] & 0xffff_ffff, 9);
+    assert_eq!(kwords[21] >> 32, 1);
+    assert_eq!(kwords[24], 4096);
+    assert_eq!(kwords[27] as u32 as i32, -2);
+
+    kw.kind = 1;
+    let mwords = encode_work(&kw, 100, 200, 0, &kext);
+    assert_eq!(mwords[8], 22);
+    assert_eq!(mwords[9] & 0xffff_ffff, 11);
+    assert_eq!(mwords[9] >> 32, 5);
+    assert_eq!(mwords[10], 1); // kind==1 && event==1 => COMPUTE
+
+    kw.kind = 2;
+    let mswords = encode_work(&kw, 100, 200, 0, &kext);
+    assert_eq!(mswords[10], 2); // kind==2 => ASYNC_MEMCPY
+
+    // 2. pack_api_records packs external correlation IDs + 5-word API payload.
+    let api = [10u64, 20, 30, 40, 0x1234_5678];
+    let mut stack = Stack::empty();
+    let (buf0, bytes0, cnt0) = pack_api_records(&api, &stack);
+    assert_eq!((bytes0, cnt0), (40, 1));
+    assert_eq!(&buf0[..5], &api);
+
+    assert_eq!(stack.push(1, 0xaa), 0);
+    assert_eq!(stack.push(5, 0xbb), 0);
+    let (buf2, bytes2, cnt2) = pack_api_records(&api, &stack);
+    assert_eq!((bytes2, cnt2), ((6 + 5) * 8, 3));
+    assert_eq!(buf2[0], 39u64 | (1u64 << 32));
+    assert_eq!(buf2[1], 0xaa);
+    assert_eq!(buf2[2], 0x1234_5678);
+    assert_eq!(buf2[3], 39u64 | (5u64 << 32));
+    assert_eq!(buf2[4], 0xbb);
+    assert_eq!(&buf2[6..11], &api);
+
+    // 3. TimelineCore state machine via mock TimelineOs.
+    struct MockTl {
+        next_ev: u64,
+        now: u64,
+        epoch_gen: u64,
+        put_ok: bool,
+        ready_rc: i32,
+        dropped: Vec<u64>,
+        emitted: Vec<(u64, u64)>,
+        lost: usize,
+    }
+    impl TimelineOs for MockTl {
+        fn make_event(&mut self) -> Option<u64> {
+            self.next_ev += 1;
+            Some(self.next_ev)
+        }
+        fn drop_event(&mut self, handle: u64) {
+            self.dropped.push(handle);
+        }
+        fn put_event(&mut self, _handle: u64, _stream: u64) -> bool {
+            self.put_ok
+        }
+        fn ready_event(&mut self, _handle: u64) -> i32 {
+            self.ready_rc
+        }
+        fn elapsed_ns(&mut self, a: u64, b: u64) -> Option<u64> {
+            (a != 0 && b != 0).then_some(500)
+        }
+        fn timestamp(&mut self) -> u64 {
+            self.now
+        }
+        fn lost(&mut self) {
+            self.lost += 1;
+        }
+        fn emit_work(&mut self, _w: &Work, start: u64, end: u64) {
+            self.emitted.push((start, end));
+        }
+        fn chain_epoch(&self) -> u64 {
+            self.epoch_gen
+        }
+    }
+
+    let mut slots: Vec<Slot> = (0..N).map(|_| Slot::empty()).collect();
+    let mut tl = TimelineCore::new();
+    let mut os = MockTl {
+        next_ev: 0,
+        now: 10_000,
+        epoch_gen: 0,
+        put_ok: false,
+        ready_rc: 0,
+        dropped: Vec::new(),
+        emitted: Vec::new(),
+        lost: 0,
+    };
+    // Calibration rollback drops freshly created anchor on put_event failure.
+    assert!(!tl.calibrate_ops(&mut os, 42, 7));
+    assert_eq!(tl.anchor, 0);
+    assert_eq!(os.dropped, vec![1]);
+
+    os.put_ok = true;
+    kw.kind = 10;
+    assert!(tl.begin_ops(&mut os, &mut slots, 42, 7, kw));
+    tl.finish_ops(&mut os, &mut slots, true);
+    assert_eq!(tl.q.len, 1);
+    tl.poll_ops(&mut os, &mut slots, true, false);
+    assert_eq!(tl.q.len, 0);
+    assert_eq!(os.emitted.len(), 1);
+    assert!(os.emitted[0].0 <= os.emitted[0].1);
+
+    // Stale reanchor advances epoch and clears chain when idle.
+    os.now += REANCHOR_NS + 100;
+    assert!(tl.calibrate_ops(&mut os, 42, 7));
+    assert!(tl.epoch >= os.emitted[0].1);
+
+    // Release drops anchor and all nonzero slot handles cleanly.
+    tl.release_ops(&mut os, &mut slots);
+    assert_eq!(tl.anchor, 0);
+    assert_eq!(tl.context, 0);
+    assert!(os.dropped.len() >= 4);
+
+    // 4. GraphCore::plan_stamps_ops via mock GraphOs.
+    struct MockGraph {
+        kinds: [i32; 2],
+        param_ok: bool,
+    }
+    impl GraphOs for MockGraph {
+        fn pid(&self) -> u64 {
+            1
+        }
+        fn now(&mut self) -> u64 {
+            1
+        }
+        fn query_node_count(&mut self, _g: u64) -> Option<usize> {
+            Some(2)
+        }
+        fn query_edge_count(&mut self, _g: u64) -> Option<usize> {
+            Some(1)
+        }
+        fn fill_nodes(&mut self, _g: u64, nodes: &mut [u64; 32], n: usize) -> Option<usize> {
+            nodes[0] = 100;
+            nodes[1] = 200;
+            Some(n)
+        }
+        fn fill_edges(
+            &mut self,
+            _g: u64,
+            from: &mut [u64; 128],
+            to: &mut [u64; 128],
+            m: usize,
+        ) -> Option<usize> {
+            from[0] = 100;
+            to[0] = 200;
+            Some(m)
+        }
+        fn node_kind(&mut self, node: u64) -> Option<i32> {
+            Some(if node == 100 {
+                self.kinds[0]
+            } else {
+                self.kinds[1]
+            })
+        }
+        fn node_params(&mut self, node: u64) -> Option<u64> {
+            self.param_ok.then_some(node + 1)
+        }
+        fn event_create(&mut self) -> Option<u64> {
+            None
+        }
+        fn event_destroy(&mut self, _ev: u64) -> i32 {
+            0
+        }
+        fn event_record(&mut self, _ev: u64, _stream: u64) -> i32 {
+            0
+        }
+        fn event_query(&mut self, _ev: u64) -> i32 {
+            0
+        }
+        fn event_elapsed_ns(&mut self, _a: u64, _b: u64) -> Option<u64> {
+            None
+        }
+        fn add_event_node(&mut self, _g: u64, _h: bool, _d: u64, _e: u64) -> Option<u64> {
+            None
+        }
+        fn add_dep(&mut self, _g: u64, _f: u64, _t: u64) -> i32 {
+            0
+        }
+        fn remove_node(&mut self, _node: u64) -> i32 {
+            0
+        }
+        fn observe(&mut self, _r: Record) {}
+        fn call_instantiate(&mut self) -> (i32, u64) {
+            (0, 0)
+        }
+        fn call_launch(&mut self) -> i32 {
+            0
+        }
+        fn call_destroy(&mut self) -> i32 {
+            0
+        }
+    }
+    let mut gc = GraphCore {
+        state: Replay {
+            owner: 0,
+            exec: 0,
+            pending: 0,
+            lost: 0,
+        },
+        completion: 0,
+        stream: 0,
+        id: 0,
+        epoch: 0,
+        ptimer: 0,
+        pending_time: 0,
+        reference: 0,
+        slots: [GraphSlot::default(); 32],
+        nodes: [0; 32],
+        from: [0; 128],
+        to: [0; 128],
+        plan: [0; 96],
+        incoming: [0; 32],
+    };
+    let mut mg = MockGraph {
+        kinds: [0, 0],
+        param_ok: true,
+    };
+    assert_eq!(gc.plan_stamps_ops(&mut mg, 1, 1), None); // exceeds budget
+    let total = gc
+        .plan_stamps_ops(&mut mg, 1, 8)
+        .expect("valid 2-kernel chain");
+    assert_eq!(total, 3); // 1 root + 2 chained kernel ends
+    assert_eq!(gc.slots[0].node, 100);
+    assert_eq!(gc.slots[0].function, 101);
+    assert_eq!(gc.slots[1].node, 200);
+    assert_eq!(gc.slots[1].function, 201);
+    mg.kinds[1] = 1;
+    assert_eq!(gc.plan_stamps_ops(&mut mg, 1, 8), None); // non-kernel rejected
+}
