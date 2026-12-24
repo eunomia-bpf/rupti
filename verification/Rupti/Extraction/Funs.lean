@@ -1731,8 +1731,30 @@ def activity.kernel_local_memory_total
   then ok per_grid
   else ok dev_total
 
+/-- [rupti::activity::kernel_shmem_limit_config]:
+    Source: 'src/activity.rs', lines 836:0-853:1
+    Visibility: public -/
+def activity.kernel_shmem_limit_config
+  (static_smem : Std.U32) (dynamic_smem : Std.U32)
+  (max_dynamic_optin : Std.U32) (default_max_per_block : Std.U32) :
+  RustM Std.U8
+  := do
+  let limit ←
+    if default_max_per_block > 0#u32
+    then ok (UScalar.cast .U64 default_max_per_block)
+    else ok 49152#u64
+  let i ← lift (UScalar.cast .U64 static_smem)
+  let i1 ← lift (UScalar.cast .U64 dynamic_smem)
+  let total ← i + i1
+  let i2 ← lift (UScalar.cast .U64 max_dynamic_optin)
+  if i2 > limit
+  then ok 1#u8
+  else if total > limit
+       then ok 1#u8
+       else ok 0#u8
+
 /-- [rupti::activity::apply_kernel_extra]:
-    Source: 'src/activity.rs', lines 836:0-848:1
+    Source: 'src/activity.rs', lines 857:0-870:1
     Visibility: public -/
 def activity.apply_kernel_extra
   (r : Array Std.U64 28#usize) (ext : activity.KernelExtra) :
@@ -1748,30 +1770,37 @@ def activity.apply_kernel_extra
   let i5 ← lift (i4 ||| carve_req)
   let i6 ← lift (i5 ||| carve_pct)
   let r1 ← Array.update r 17#usize i6
-  let i7 ← activity.pair ext.channel_id ext.channel_type
-  let (_, index_mut_back) ← Array.index_mut_usize r1 21#usize
-  let r2 ←
+  let i7 ← lift (ext.shmem_limit_config &&& 1#u8)
+  let i8 ← lift (UScalar.cast .U32 i7)
+  let i9 ← Array.index_usize r1 19#usize
+  let i10 ← i9 >>> 32#i32
+  let i11 ← lift (UScalar.cast .U32 i10)
+  let i12 ← activity.pair i8 i11
+  let r2 ← Array.update r1 19#usize i12
+  let i13 ← activity.pair ext.channel_id ext.channel_type
+  let (_, index_mut_back) ← Array.index_mut_usize r2 21#usize
+  let r3 ←
     if ext.local_memory_total != 0#u64
     then
       do
-      let r3 := index_mut_back i7
-      let i8 ← Array.index_usize r3 11#usize
-      let i9 ← lift (i8 &&& 18446744069414584320#u64)
-      let i10 ← lift (UScalar.cast .U32 ext.local_memory_total)
-      let i11 ← lift (UScalar.cast .U64 i10)
-      let i12 ← lift (i9 ||| i11)
-      let r4 ← Array.update r3 11#usize i12
-      Array.update r4 24#usize ext.local_memory_total
-    else ok (index_mut_back i7)
-  let i8 ←
+      let r4 := index_mut_back i13
+      let i14 ← Array.index_usize r4 11#usize
+      let i15 ← lift (i14 &&& 18446744069414584320#u64)
+      let i16 ← lift (UScalar.cast .U32 ext.local_memory_total)
+      let i17 ← lift (UScalar.cast .U64 i16)
+      let i18 ← lift (i15 ||| i17)
+      let r5 ← Array.update r4 11#usize i18
+      Array.update r5 24#usize ext.local_memory_total
+    else ok (index_mut_back i13)
+  let i14 ←
     activity.pair ext.max_potential_cluster_size ext.max_active_clusters
-  let r3 ← Array.update r2 25#usize i8
-  let i9 ← lift (IScalar.hcast .U32 ext.priority)
-  let i10 ← lift (UScalar.cast .U64 i9)
-  Array.update r3 27#usize i10
+  let r4 ← Array.update r3 25#usize i14
+  let i15 ← lift (IScalar.hcast .U32 ext.priority)
+  let i16 ← lift (UScalar.cast .U64 i15)
+  Array.update r4 27#usize i16
 
 /-- [rupti::activity::apply_mem_extra]:
-    Source: 'src/activity.rs', lines 852:0-863:1
+    Source: 'src/activity.rs', lines 874:0-885:1
     Visibility: public -/
 def activity.apply_mem_extra
   (r : Array Std.U64 28#usize) (graph_node : Std.U64) (graph_id : Std.U32)
@@ -1785,7 +1814,7 @@ def activity.apply_mem_extra
   Array.update r2 10#usize i1
 
 /-- [rupti::activity::encode_work]:
-    Source: 'src/activity.rs', lines 867:0-877:1
+    Source: 'src/activity.rs', lines 889:0-903:1
     Visibility: public -/
 def activity.encode_work
   (w : activity.Work) (start : Std.U64) («end» : Std.U64) (result : Std.I32)
@@ -1803,10 +1832,15 @@ def activity.encode_work
       then
         let ctype ←
           if w.kind = 1#u32
-          then if w.event = 1#u32
+          then
+            if w.event = 1#u32
+            then ok 1#u32
+            else if w.kind = 2#u32
+                 then ok 1#u32
+                 else ok 2#u32
+          else if w.kind = 2#u32
                then ok 1#u32
                else ok 2#u32
-          else ok 2#u32
         let i ← lift (w.stream &&& 63#u32)
         activity.apply_mem_extra words w.node w.graph i ctype
       else
@@ -1814,10 +1848,15 @@ def activity.encode_work
         then
           let ctype ←
             if w.kind = 1#u32
-            then if w.event = 1#u32
+            then
+              if w.event = 1#u32
+              then ok 1#u32
+              else if w.kind = 2#u32
+                   then ok 1#u32
+                   else ok 2#u32
+            else if w.kind = 2#u32
                  then ok 1#u32
                  else ok 2#u32
-            else ok 2#u32
           let i ← lift (w.stream &&& 63#u32)
           activity.apply_mem_extra words w.node w.graph i ctype
         else ok words
@@ -1853,7 +1892,7 @@ def correlation.Stack.peek
   else ok core.option.Option.None
 
 /-- [rupti::activity::pack_api_records]: loop body 0:
-    Source: 'src/activity.rs', lines 890:4-902:5
+    Source: 'src/activity.rs', lines 916:4-928:5
     Visibility: public -/
 @[rust_loop_body]
 def activity.pack_api_records_loop.body
@@ -1894,7 +1933,7 @@ def activity.pack_api_records_loop.body
   else ok (done (buf, used, count))
 
 /-- [rupti::activity::pack_api_records]: loop 0:
-    Source: 'src/activity.rs', lines 890:4-902:5
+    Source: 'src/activity.rs', lines 916:4-928:5
     Visibility: public -/
 @[rust_loop]
 def activity.pack_api_records_loop
@@ -1909,7 +1948,7 @@ def activity.pack_api_records_loop
     (buf, used, count, k)
 
 /-- [rupti::activity::pack_api_records]:
-    Source: 'src/activity.rs', lines 882:0-911:1
+    Source: 'src/activity.rs', lines 908:0-937:1
     Visibility: public -/
 def activity.pack_api_records
   (api : Array Std.U64 5#usize) (stack : correlation.Stack) :

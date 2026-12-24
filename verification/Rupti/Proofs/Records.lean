@@ -365,8 +365,20 @@ theorem kernel_local_memory_total_spec (lpt : U32) (grid block : Array U32 3#usi
   split <;> simp_all
   omega
 
+@[step] theorem kernel_shmem_limit_config_spec
+    (static_smem dynamic_smem max_dynamic_optin default_max_per_block : U32) :
+    activity.kernel_shmem_limit_config static_smem dynamic_smem max_dynamic_optin
+      default_max_per_block ⦃ r =>
+      let limit := if default_max_per_block.val > 0 then default_max_per_block.val else 49152
+      (r = 1#u8 ↔ max_dynamic_optin.val > limit ∨ static_smem.val + dynamic_smem.val > limit) ∧
+      (r = 0#u8 ∨ r = 1#u8) ⦄ := by
+  unfold activity.kernel_shmem_limit_config
+  split <;> step*
+
 theorem apply_kernel_extra_exact (w : Array U64 28#usize) (ext : activity.KernelExtra) :
     activity.apply_kernel_extra w ext ⦃ r =>
+      (r.val[19]'(by simp)).val % 4294967296 = (ext.shmem_limit_config &&& 1#u8).val ∧
+      (r.val[19]'(by simp)).val / 4294967296 = (w.val[19]'(by simp)).val / 4294967296 ∧
       (r.val[21]'(by simp)).val % 4294967296 = ext.channel_id.val ∧
       (r.val[21]'(by simp)).val / 4294967296 = ext.channel_type.val ∧
       (r.val[25]'(by simp)).val % 4294967296 = ext.max_potential_cluster_size.val ∧
@@ -384,28 +396,53 @@ theorem apply_kernel_extra_exact (w : Array U64 28#usize) (ext : activity.Kernel
   step as ⟨i5, _⟩
   step as ⟨i6, _⟩
   rw [update w 17#usize i6 (by decide), bind_ok]
+  step as ⟨i7, hi7, _⟩
+  step as ⟨i8, hi8⟩
+  step as ⟨i9, _, hi9⟩
+  step as ⟨i10, hi10, _⟩
+  step as ⟨i11, hi11⟩
+  have hi8_val : i8.val = (ext.shmem_limit_config &&& 1#u8).val := by
+    rw [hi8, UScalar.cast_val_eq]
+    have hlt : i7.val < 2 ^ 32 := by have := i7.hBounds; simp [UScalarTy.numBits] at this; omega
+    simpa [UScalarTy.numBits, hi7] using Nat.mod_eq_of_lt hlt
+  have hi9_val : i9 = w.val[19]'(by simp) := by
+    simpa [Array.set] using hi9
+  have hi11_val : i11.val = (w.val[19]'(by simp)).val / 4294967296 := by
+    rw [hi11, UScalar.cast_val_eq, hi10, hi9_val, Nat.shiftRight_eq_div_pow]
+    have hlt : (w.val[19]'(by simp)).val / 2 ^ 32 < 2 ^ 32 := by
+      have := (w.val[19]'(by simp)).hBounds
+      simp [UScalarTy.numBits] at this
+      omega
+    simpa [UScalarTy.numBits] using Nat.mod_eq_of_lt hlt
+  apply spec_bind (RecordProof.pair i8 i11)
+  intro i12 ⟨hi12_lo, hi12_hi⟩
+  rw [update _ 19#usize i12 (by decide), bind_ok]
   apply spec_bind (RecordProof.pair ext.channel_id ext.channel_type)
-  intro i7 ⟨hi7_lo, hi7_hi⟩
-  have h21 : (w.set 17#usize i6).index_mut_usize 21#usize = ok ((w.set 17#usize i6).val[21]'(by simp), (w.set 17#usize i6).set 21#usize) := by
-    have hs : (w.set 17#usize i6).index_mut_usize 21#usize ⦃ t => t = ((w.set 17#usize i6).val[21]'(by simp), (w.set 17#usize i6).set 21#usize) ⦄ := by
+  intro i13 ⟨hi13_lo, hi13_hi⟩
+  have h21 : ((w.set 17#usize i6).set 19#usize i12).index_mut_usize 21#usize =
+      ok (((w.set 17#usize i6).set 19#usize i12).val[21]'(by simp),
+          ((w.set 17#usize i6).set 19#usize i12).set 21#usize) := by
+    have hs : ((w.set 17#usize i6).set 19#usize i12).index_mut_usize 21#usize ⦃ t =>
+        t = (((w.set 17#usize i6).set 19#usize i12).val[21]'(by simp),
+             ((w.set 17#usize i6).set 19#usize i12).set 21#usize) ⦄ := by
       unfold Array.index_mut_usize; step*
     obtain ⟨t, e, rfl⟩ := spec_imp_exists hs; exact e
   rw [h21, bind_ok]
   split
   · rename_i hne
-    step as ⟨i8, _, _⟩
-    step as ⟨i9, _⟩
-    step as ⟨i10, _⟩
-    step as ⟨i11, _⟩
-    step as ⟨i12, _⟩
-    rw [update _ 11#usize i12 (by decide), bind_ok]
+    step as ⟨i14, _, _⟩
+    step as ⟨i15, _⟩
+    step as ⟨i16, _⟩
+    step as ⟨i17, _⟩
+    step as ⟨i18, _⟩
+    rw [update _ 11#usize i18 (by decide), bind_ok]
     rw [update _ 24#usize ext.local_memory_total (by decide), bind_ok]
     apply spec_bind (RecordProof.pair ext.max_potential_cluster_size ext.max_active_clusters)
-    intro i13 ⟨hi13_lo, hi13_hi⟩
-    rw [update _ 25#usize i13 (by decide), bind_ok]
-    step as ⟨i14, hi14⟩
-    step as ⟨i15, hi15⟩
-    rw [update _ 27#usize i15 (by decide)]
+    intro i19 ⟨hi19_lo, hi19_hi⟩
+    rw [update _ 25#usize i19 (by decide), bind_ok]
+    step as ⟨i20, hi20⟩
+    step as ⟨i21, hi21⟩
+    rw [update _ 27#usize i21 (by decide)]
     apply (spec_ok _).mpr
     simp_all [global_simps]
   · rename_i heq
@@ -415,11 +452,11 @@ theorem apply_kernel_extra_exact (w : Array U64 28#usize) (ext : activity.Kernel
       simp [bne, hne]
     simp only [bind_ok]
     apply spec_bind (RecordProof.pair ext.max_potential_cluster_size ext.max_active_clusters)
-    intro i13 ⟨hi13_lo, hi13_hi⟩
-    rw [update _ 25#usize i13 (by decide), bind_ok]
-    step as ⟨i14, hi14⟩
-    step as ⟨i15, hi15⟩
-    rw [update _ 27#usize i15 (by decide)]
+    intro i19 ⟨hi19_lo, hi19_hi⟩
+    rw [update _ 25#usize i19 (by decide), bind_ok]
+    step as ⟨i20, hi20⟩
+    step as ⟨i21, hi21⟩
+    rw [update _ 27#usize i21 (by decide)]
     apply (spec_ok _).mpr
     simp_all [global_simps]
 
@@ -450,6 +487,8 @@ theorem apply_mem_extra_exact (w : Array U64 28#usize) (gnode : U64) (gid cid ct
 theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : activity.KernelExtra) :
     activity.encode_work w a b rc ext ⦃ r =>
       ((w.kind = 3#u32 ∨ w.kind = 10#u32) →
+        (r.val[19]'(by simp)).val % 4294967296 = (ext.shmem_limit_config &&& 1#u8).val ∧
+        (r.val[19]'(by simp)).val / 4294967296 = w.graph.val ∧
         (r.val[21]'(by simp)).val % 4294967296 = ext.channel_id.val ∧
         (r.val[21]'(by simp)).val / 4294967296 = ext.channel_type.val ∧
         (r.val[25]'(by simp)).val % 4294967296 = ext.max_potential_cluster_size.val ∧
@@ -460,29 +499,49 @@ theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : acti
         r.val[8]? = some w.node ∧
         (r.val[9]'(by simp)).val % 4294967296 = w.graph.val ∧
         (r.val[9]'(by simp)).val / 4294967296 = (w.stream &&& 63#u32).val ∧
-        (r.val[10]'(by simp)).val = if w.kind = 1#u32 ∧ w.event = 1#u32 then 1 else 2) ∧
+        (r.val[10]'(by simp)).val =
+          if (w.kind = 1#u32 ∧ w.event = 1#u32) ∨ w.kind = 2#u32 then 1 else 2) ∧
       (w.kind ≠ 3#u32 ∧ w.kind ≠ 10#u32 ∧ w.kind ≠ 1#u32 ∧ w.kind ≠ 2#u32 →
         (r.val[0]'(by simp)).val % 4294967296 = w.kind.val) ⦄ := by
   unfold activity.encode_work
-  apply spec_bind (encode w a b rc)
+  apply spec_bind (encode_exact w a b rc)
   intro words hwords
+  have h19_graph : (w.kind = 3#u32 ∨ w.kind = 10#u32) → (words.val[19]'(by simp)).val / 4294967296 = w.graph.val := by
+    intro hk
+    have hk' : w.kind.val = 3 ∨ w.kind.val = 10 := hk.imp (congrArg UScalar.val) (congrArg UScalar.val)
+    have at19 := congrArg (fun xs => xs[19]?) hwords
+    simp [layout, hk'] at at19
+    rw [at19]
+    have hg := w.graph.hBounds; simp [packed, Nat.shiftLeft_eq, U64.size_eq]; simp [UScalarTy.numBits] at hg; omega
+  have h0_kind : (words.val[0]'(by simp)).val % 4294967296 = w.kind.val := by
+    have at0 := congrArg (fun xs => xs[0]?) hwords
+    simp at at0
+    have first_word : ((layout w a b rc)[0]?).map (· % 4294967296) = some w.kind.val := by
+      simp only [layout, List.cons_append]
+      by_cases k : w.kind.val = 3 ∨ w.kind.val = 10
+      · simp [k, packed_low]
+      rw [ite_eq_right k]
+      repeat' split
+      all_goals first | exact congrArg some (packed_low _ _) | exact congrArg some (Nat.mod_eq_of_lt (by scalar_tac))
+    rw [← at0] at first_word
+    exact Option.some.inj first_word
   by_cases h3 : w.kind = 3#u32
   · simp only [h3, ite_true]
     apply spec_mono (apply_kernel_extra_exact words ext)
     intro r hr
-    refine ⟨fun _ => hr, fun hm => ?_, fun ho => (ho.1 rfl).elim⟩
+    refine ⟨fun _ => ⟨hr.1, hr.2.1.trans (h19_graph (Or.inl h3)), hr.2.2⟩, fun hm => ?_, fun ho => (ho.1 rfl).elim⟩
     rcases hm with h | h <;> cases h
   · simp only [h3, ite_false]
     by_cases h10 : w.kind = 10#u32
     · simp only [h10, ite_true]
       apply spec_mono (apply_kernel_extra_exact words ext)
       intro r hr
-      refine ⟨fun _ => hr, fun hm => ?_, fun ho => (ho.2.1 rfl).elim⟩
+      refine ⟨fun _ => ⟨hr.1, hr.2.1.trans (h19_graph (Or.inr h10)), hr.2.2⟩, fun hm => ?_, fun ho => (ho.2.1 rfl).elim⟩
       rcases hm with h | h <;> cases h
     · simp only [h10, ite_false]
       by_cases h1 : w.kind = 1#u32
       · simp only [h1, ite_true]
-        have hct : (if w.event = 1#u32 then ok 1#u32 else ok 2#u32) ⦃ c =>
+        have hct : (if w.event = 1#u32 then ok 1#u32 else if (1#u32 : U32) = 2#u32 then ok 1#u32 else ok 2#u32) ⦃ c =>
             c.val = if w.event = 1#u32 then 1 else 2 ⦄ := by
           by_cases he : w.event = 1#u32 <;> simp [he]
         apply spec_bind hct
@@ -495,12 +554,12 @@ theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : acti
       · simp only [h1, ite_false]
         by_cases h2 : w.kind = 2#u32
         · simp only [h2, ite_true, lift, bind_ok]
-          apply spec_mono (apply_mem_extra_exact words w.node w.graph (w.stream &&& 63#u32) 2#u32)
+          apply spec_mono (apply_mem_extra_exact words w.node w.graph (w.stream &&& 63#u32) 1#u32)
           intro r hr
           refine ⟨fun hk => ?_, fun _ => ⟨hr.1, hr.2.1, hr.2.2.1, by simp [hr.2.2.2]⟩, fun ho => (ho.2.2.2 rfl).elim⟩
           rcases hk with h | h <;> cases h
         · simp only [h2, ite_false, spec_ok]
-          exact ⟨by simp, by simp, fun _ => hwords.1⟩
+          exact ⟨by simp, by simp, fun _ => h0_kind⟩
 
 private theorem stack_peek_total (s : correlation.Stack) (k : Usize) :
     s.peek k ⦃ _ => True ⦄ := by

@@ -970,6 +970,7 @@ fn issue_55_hopper_cupti_parity() {
         priority: -3,
         is_carveout_requested: 1,
         carveout_requested: 100,
+        shmem_limit_config: 1,
         pad: 0,
     };
     let words = apply_kernel_extra(encode(&w, 10, 20, 0), &ext);
@@ -1022,6 +1023,7 @@ fn pr_b_verified_cupti_core() {
         priority: -2,
         is_carveout_requested: 1,
         carveout_requested: 50,
+        shmem_limit_config: 1,
         pad: 0,
     };
     let kwords = encode_work(&kw, 100, 200, 0, &kext);
@@ -1039,7 +1041,7 @@ fn pr_b_verified_cupti_core() {
 
     kw.kind = 2;
     let mswords = encode_work(&kw, 100, 200, 0, &kext);
-    assert_eq!(mswords[10], 2); // kind==2 => ASYNC_MEMCPY
+    assert_eq!(mswords[10], 1); // kind==2 => COMPUTE (matches official CUPTI Memset4)
 
     // 2. pack_api_records packs external correlation IDs + 5-word API payload.
     let api = [10u64, 20, 30, 40, 0x1234_5678];
@@ -1363,4 +1365,69 @@ fn pr_c_verified_cupti_ops() {
     assert_eq!(nvtx_narrow_ascii(0x1f), b'?');
     assert_eq!(nvtx_narrow_ascii(0x2603), b'?');
     assert_eq!(fnv1a_bytes(b"hello"), 0x4f9f_2cab);
+}
+
+#[test]
+fn issue_59_shmem_limit_config_and_memset_channel() {
+    use rupti::activity::{
+        apply_kernel_extra, encode, encode_work, kernel_shmem_limit_config, KernelExtra, Work,
+    };
+
+    // <= 48 KiB default limit -> DEFAULT (0)
+    assert_eq!(kernel_shmem_limit_config(0, 0, 49_152, 49_152), 0);
+    assert_eq!(kernel_shmem_limit_config(1024, 48_128, 49_152, 0), 0);
+    // > 48 KiB opt-in max dynamic -> OPTIN (1)
+    assert_eq!(kernel_shmem_limit_config(0, 0, 65_536, 49_152), 1);
+    assert_eq!(kernel_shmem_limit_config(0, 0, 197_632, 0), 1);
+    // > 48 KiB static + dynamic total (even if max_dyn unknown/0) -> OPTIN (1)
+    assert_eq!(kernel_shmem_limit_config(1024, 65_536, 0, 49_152), 1);
+    assert_eq!(kernel_shmem_limit_config(u32::MAX, u32::MAX, 0, 49_152), 1);
+
+    // apply_kernel_extra writes shmemLimitConfig at r[19] low 32 bits (offset 152)
+    // without disturbing graphId in r[19] high 32 bits (offset 156).
+    let w = Work {
+        kind: 10,
+        id: 1,
+        device: 0,
+        context: 1,
+        stream: 2,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [1, 1, 1],
+        block: [32, 1, 1],
+        dynamic: 98_304,
+        graph: 0xdead_beef,
+        node: 42,
+        event: 0,
+        runtime: 1,
+        sequence: 0,
+    };
+    let mut ext = KernelExtra {
+        channel_id: 2,
+        channel_type: 1,
+        max_potential_cluster_size: 0,
+        max_active_clusters: 0,
+        local_memory_total: 0,
+        priority: 0,
+        is_carveout_requested: 0,
+        carveout_requested: 0,
+        shmem_limit_config: 1,
+        pad: 0,
+    };
+    let words = apply_kernel_extra(encode(&w, 10, 20, 0), &ext);
+    assert_eq!(words[19] & 0xffff_ffff, 1);
+    assert_eq!(words[19] >> 32, 0xdead_beef);
+
+    ext.shmem_limit_config = 0;
+    let words0 = apply_kernel_extra(encode(&w, 10, 20, 0), &ext);
+    assert_eq!(words0[19] & 0xffff_ffff, 0);
+    assert_eq!(words0[19] >> 32, 0xdead_beef);
+
+    // Memset4 (kind == 2) emits channelType == 1 (COMPUTE).
+    let mut wm = w;
+    wm.kind = 2;
+    wm.event = 0;
+    let ms = encode_work(&wm, 10, 20, 0, &ext);
+    assert_eq!(ms[10], 1);
 }
