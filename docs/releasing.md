@@ -29,5 +29,5 @@ attestations. Verify downloads with `sha256sum -c SHA256SUMS` and
 For local SDK builds use `packaging/sdk.sh X.Y.Z <target>`. Cross builds require
 the matching Cargo linker, `CC`, and `SDK_RUNNER` (for example
 `qemu-aarch64 -L /usr/aarch64-linux-gnu`). The SDK's C libraries use
-`--no-default-features`; the published Rust crate enables `std` by default so it
-can be linked into ordinary Rust applications.
+`--no-default-features --features c-abi`; the published Rust crate has empty
+default features (`no_std`), with `std` enabling hosted builds.
