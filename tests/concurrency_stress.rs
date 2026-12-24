@@ -96,3 +96,68 @@ fn concurrent_queue_integrity() {
     assert!(ring.pop().is_none());
     assert_eq!(ring.dropped.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn concurrent_clock_lock_ops() {
+    use core::cell::UnsafeCell;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use rupti::clock::{clock_calibrate_ops, clock_convert_ops, Clock, ClockLockOs};
+
+    struct SyncCell(UnsafeCell<Clock>);
+    unsafe impl Sync for SyncCell {}
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    static CLK: SyncCell = SyncCell(UnsafeCell::new(Clock::new()));
+
+    struct TestLock;
+    impl ClockLockOs for TestLock {
+        fn try_lock(&mut self) -> Option<Clock> {
+            if BUSY.swap(true, Ordering::Acquire) {
+                return None;
+            }
+            Some(unsafe { *CLK.0.get() })
+        }
+        fn unlock(&mut self, value: Clock) {
+            unsafe { *CLK.0.get() = value };
+            BUSY.store(false, Ordering::Release);
+        }
+    }
+
+    let threads: Vec<_> = (0..4u64)
+        .map(|tid| {
+            std::thread::spawn(move || {
+                let mut lock = TestLock;
+                for step in 0..16u64 {
+                    let g0 = 1_000 + tid * 10 + step;
+                    let c0 = 2_000 + tid * 10 + step;
+                    let _ = clock_calibrate_ops(&mut lock, g0, c0, g0 + 100, c0 + 100);
+                    let _ = clock_convert_ops(&mut lock, true, g0 + 50);
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
+#[cfg(feature = "c-abi")]
+#[test]
+fn concurrent_c_abi_clock_calibrate_and_convert() {
+    let threads: Vec<_> = (0..4u64)
+        .map(|tid| {
+            std::thread::spawn(move || {
+                for step in 0..16u64 {
+                    let g0 = 1_000 + tid * 10 + step;
+                    let c0 = 2_000 + tid * 10 + step;
+                    let _ = unsafe { rupti::rupti_calibrate(g0, c0, g0 + 100, c0 + 100) };
+                    let mut out = 0u64;
+                    let _ = unsafe { rupti::rupti_gpu_to_cpu(g0 + 50, &mut out) };
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}

@@ -89,8 +89,8 @@ structure clock.Clock where
     Source: 'src/clock.rs', lines 53:0-56:1
     Visibility: public -/
 structure clock.ClockLockOs (Self : Type _) where
-  try_lock : Self → RustM (Bool × Self)
-  unlock : Self → RustM Self
+  try_lock : Self → RustM ((core.option.Option clock.Clock) × Self)
+  unlock : Self → clock.Clock → RustM Self
 
 /-- [rupti::correlation::Stack]
     Source: 'src/correlation.rs', lines 5:0-11:1

@@ -196,8 +196,7 @@ pub fn truncate_snapshot(full: &FullSnapshot) -> Snapshot {
 pub fn read_snapshot_ops<O: CounterOs>(
     os: &mut O,
     active: &ActiveState,
-    out: &mut FullSnapshot,
-) -> i32 {
+) -> (i32, Option<FullSnapshot>) {
     let src = &active.source;
     let bounds = ChipProfile {
         first: 0,
@@ -223,10 +222,10 @@ pub fn read_snapshot_ops<O: CounterOs>(
     }
     let rc = os.pm_exec(src.profiler, &bounds, &mut batch);
     if rc != 0 {
-        return rc;
+        return (rc, None);
     }
     if batch.count != count {
-        return -5;
+        return (-5, None);
     }
     let mut k = 0usize;
     let lim = count as usize;
@@ -238,24 +237,27 @@ pub fn read_snapshot_ops<O: CounterOs>(
         k += 1;
     }
     if bad {
-        return -5;
+        return (-5, None);
     }
     let (s_rc, gpu_time) = os.rm_sample_gpu(src.profiler.fd, src.profiler.client, src.subdevice);
-    if s_rc == 0 {
-        let mut words = [0u32; 20];
-        let mut w = 0usize;
-        while w < 20 {
-            words[w] = batch.ops[w].value;
-            w += 1;
-        }
-        *out = FullSnapshot {
+    if s_rc != 0 {
+        return (s_rc, None);
+    }
+    let mut words = [0u32; 20];
+    let mut w = 0usize;
+    while w < 20 {
+        words[w] = batch.ops[w].value;
+        w += 1;
+    }
+    (
+        0,
+        Some(FullSnapshot {
             time: gpu_time,
             words,
             peak_warps: active.peak,
             reserved: 0,
-        };
-    }
-    s_rc
+        }),
+    )
 }
 
 pub fn validate_opened_fd<O: CounterOs>(os: &mut O, fd: i32) -> i32 {
@@ -1069,6 +1071,9 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     let Some(v) = client.programmed else {
         return -95;
     };
+    if pma::pm_periodic_ticks(v, interval_ns).is_none() {
+        return -22;
+    }
     let profiler = client_profiler(client.root);
     if client.armed_count > 0 {
         disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);

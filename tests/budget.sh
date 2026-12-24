@@ -61,7 +61,10 @@ print(f"Verified core : FFI/C = {core}:{boundary} ({core / boundary:.3f})")
 print(f"Native TCB: {tcb} ({tcb / total:.2%}, including {atomic} atomic adapter SLOC)")
 
 # Unsafe surface and cyclomatic-complexity guardrails for Rust FFI/CUPTI crates.
-assert "#![forbid(unsafe_code)]" in Path("src/pma.rs").read_text(), "verified modules must forbid unsafe_code"
+unsafe_boundary = {"src/common.rs", "src/counters.rs", "src/graph_ffi.rs", "src/lib.rs", "src/profiler.rs", "src/rm.rs"}
+for rs in sorted(Path("src").glob("*.rs")):
+    if str(rs) not in unsafe_boundary:
+        assert "#![forbid(unsafe_code)]" in rs.read_text(), f"{rs} must forbid unsafe_code" 
 for crate_lib in ("src/lib.rs", "cupti/src/lib.rs"):
     assert "#![deny(unsafe_op_in_unsafe_fn)]" in Path(crate_lib).read_text(), f"{crate_lib} must deny unsafe_op_in_unsafe_fn"
 

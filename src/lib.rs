@@ -87,10 +87,14 @@ static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::ne
 struct AtomicClockLock;
 #[cfg(all(feature = "c-abi", not(charon)))]
 impl clock::ClockLockOs for AtomicClockLock {
-    fn try_lock(&mut self) -> bool {
-        !BUSY.swap(true, core::sync::atomic::Ordering::Acquire)
+    fn try_lock(&mut self) -> Option<clock::Clock> {
+        if BUSY.swap(true, core::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        Some(unsafe { *CLOCK.0.get() })
     }
-    fn unlock(&mut self) {
+    fn unlock(&mut self, value: clock::Clock) {
+        unsafe { *CLOCK.0.get() = value };
         BUSY.store(false, core::sync::atomic::Ordering::Release);
     }
 }
@@ -153,17 +157,21 @@ unsafe extern "C" fn rupti_ring_pop(out: *mut ring::Record) -> i32 {
 }
 
 #[cfg(all(feature = "c-abi", not(charon)))]
+/// # Safety
+/// Must be called according to the `rupti.h` C ABI contract.
 #[no_mangle]
-unsafe extern "C" fn rupti_calibrate(g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
+pub unsafe extern "C" fn rupti_calibrate(g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
     let mut lock = AtomicClockLock;
-    clock::clock_calibrate_ops(&mut lock, unsafe { &mut *CLOCK.0.get() }, g0, c0, g1, c1)
+    clock::clock_calibrate_ops(&mut lock, g0, c0, g1, c1)
 }
 
 #[cfg(all(feature = "c-abi", not(charon)))]
+/// # Safety
+/// `out` must be a valid, aligned, writable pointer to a `u64` when non-null.
 #[no_mangle]
-unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
+pub unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
     let mut lock = AtomicClockLock;
-    match clock::clock_convert_ops(&mut lock, unsafe { &mut *CLOCK.0.get() }, valid(out, 1), g) {
+    match clock::clock_convert_ops(&mut lock, valid(out, 1), g) {
         Some(t) => {
             unsafe { out.write(t) };
             1

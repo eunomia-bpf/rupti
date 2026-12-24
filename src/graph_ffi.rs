@@ -227,6 +227,7 @@ pub unsafe extern "C" fn rupti_graph_launch(
 
 #[no_mangle]
 pub unsafe extern "C" fn rupti_graph_destroy(s: *mut Graph, f: Option<Destroy>, x: H) -> i32 {
+    let _errno = SavedErrno::new();
     state!(s, f);
     let mut os = GraphAdapter {
         api: s.api,

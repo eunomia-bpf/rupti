@@ -1241,7 +1241,7 @@ pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> Option<u16> 
     }
     let mut found = false;
     let mut sys = 16u16;
-    let limit = (pools.count & 0xff) as usize;
+    let limit = pools.count as usize;
     let mut i = 0usize;
     while i < limit && i < 30 {
         let pool = &pools.pools[i];

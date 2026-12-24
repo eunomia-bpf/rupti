@@ -3,7 +3,7 @@ import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.Storage
 
 open CoreModels Aeneas Aeneas.Std RustM WP rupti
-set_option maxHeartbeats 2000000
+set_option maxHeartbeats 3000000
 namespace CountersFfiProof
 
 private theorem i32_val_ne_zero {x : I32} (h : x ≠ 0#i32) : x.val ≠ 0 :=
@@ -34,6 +34,7 @@ structure CntLog where
   pmStreamEnRc : I32
   pmExecRc : I32
   pmUpdateRc : I32
+  pmUpdateCur : rm_proto.Cursor
   rmMapRc : I32
   rmUnmapRc : I32
   relDomRc : I32
@@ -45,6 +46,8 @@ structure CntLog where
   unmaps : Nat
   frees : Nat
   stops : Nat
+  relDoms : Nat
+  execs : Nat
 
 def cntLogInst : counter_ops.CounterOs CntLog where
   getpid s := ok s.curPid
@@ -65,11 +68,11 @@ def cntLogInst : counter_ops.CounterOs CntLog where
   set_stream_credits s _ _ _ := ok (s.setCredRc, s)
   pm_program s _ _ _ := ok ((s.pmProgRc, s.pmProgRegs), s)
   pm_stream_enable s _ _ _ := ok (s.pmStreamEnRc, s)
-  pm_exec s _ _ b := ok (s.pmExecRc, s, b)
-  pm_update s _ c := ok (s.pmUpdateRc, s, c)
+  pm_exec s _ _ b := ok (s.pmExecRc, { s with execs := s.execs + 1 }, b)
+  pm_update s _ _ := ok (s.pmUpdateRc, s, s.pmUpdateCur)
   rm_map s _ _ m := ok (s.rmMapRc, s, m)
   rm_unmap s _ m := ok (s.rmUnmapRc, { s with unmaps := s.unmaps + 1 }, { m with address := 0#usize })
-  release_domains s _ _ _ := ok (s.relDomRc, s)
+  release_domains s _ _ _ := ok (s.relDomRc, { s with relDoms := s.relDoms + 1 })
   rm_free s _ := ok (s.rmFreeRc, { s with frees := s.frees + 1 })
   rm_sample_gpu s _ _ _ := ok ((s.sampleGpuRc, s.sampleGpuVal), s)
   acquire_fence s := ok s
@@ -80,6 +83,160 @@ theorem slot_pid_matches_sound (st : core.option.Option counter_ops.ActiveState)
       b = true ↔ ∀ s, st = .Some s → s.pid = pid ⦄ := by
   cases st <;> simp [counter_ops.slot_pid_matches]
 
+-- 1. REAL full inductive soundness proof for validate_source (4-byte alignment + bounds for ALL 5 + 15 regs)!
+private theorem validate_source_loop0_iff (a : Array U32 5#usize) (limit : U32) :
+    ∀ k (ok1 : Bool) (i : Usize), i.val ≤ 5 → 5 - i.val = k →
+      counter_ops.validate_source_loop0 a limit ok1 i ⦃ b =>
+        b = true ↔ ok1 = true ∧ ∀ j (hj : i.val ≤ j ∧ j < 5),
+          let r := a.val[j]'(by scalar_tac)
+          (r &&& 3#u32) = 0#u32 ∧ r ≤ limit ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro ok1 i hle hk
+    unfold counter_ops.validate_source_loop0; rw [loop.eq_def]
+    cases ok1
+    · simp [counter_ops.validate_source_loop0.body]
+    · have hge : ¬ (i < 5#usize) := by scalar_tac
+      simp [counter_ops.validate_source_loop0.body, hge]
+      intro j h1 h2; omega
+  | succ k ih =>
+    intro ok1 i hle hk
+    unfold counter_ops.validate_source_loop0; rw [loop.eq_def]
+    cases ok1
+    · simp [counter_ops.validate_source_loop0.body]
+    · have hlt : i < 5#usize := by scalar_tac
+      have hbody : counter_ops.validate_source_loop0.body a limit true i ⦃ cf =>
+          ∃ ok2 i2, cf = .cont (ok2, i2) ∧ i2.val = i.val + 1 ∧
+            (ok2 = true ↔ ((a.val[i.val]'(by scalar_tac)) &&& 3#u32) = 0#u32 ∧
+              (a.val[i.val]'(by scalar_tac)) ≤ limit) ⦄ := by
+        simp only [counter_ops.validate_source_loop0.body, ite_true, hlt]
+        step as ⟨r, _, hr⟩
+        simp only [lift, bind_ok]
+        by_cases ha : (r &&& 3#u32) = 0#u32
+        · simp only [ha, bne_self_eq_false, Bool.false_eq_true, ite_false]
+          by_cases hgt : r > limit
+          · simp only [hgt, ite_true, bind_ok]
+            step as ⟨i2, hi2⟩
+            exact ⟨false, i2, rfl, by omega, by
+              constructor
+              · intro hc; cases hc
+              · rintro ⟨_, hle'⟩; rw [← hr] at hle'; scalar_tac⟩
+          · simp only [hgt, ite_false, bind_ok]
+            step as ⟨i2, hi2⟩
+            exact ⟨true, i2, rfl, by omega, by
+              rw [← hr]; exact ⟨fun _ => ⟨ha, by scalar_tac⟩, fun _ => rfl⟩⟩
+        · have hne : ((r &&& 3#u32) != 0#u32) = true := bne_iff_ne.mpr ha
+          simp only [hne, ite_true, bind_ok]
+          step as ⟨i2, hi2⟩
+          exact ⟨false, i2, rfl, by omega, by
+            rw [← hr]; constructor
+            · intro hc; cases hc
+            · rintro ⟨h0, _⟩; exact absurd h0 ha⟩
+      apply spec_bind hbody
+      rintro _ ⟨ok2, i2, rfl, hi2, hok2⟩
+      apply spec_mono (ih ok2 i2 (by omega) (by omega))
+      intro b hb; rw [hb]
+      constructor
+      · rintro ⟨h2t, hall⟩
+        refine ⟨rfl, fun j ⟨hj1, hj2⟩ => ?_⟩
+        by_cases hji : j = i.val
+        · subst hji; exact hok2.mp h2t
+        · exact hall j ⟨by omega, hj2⟩
+      · rintro ⟨_, hall⟩
+        refine ⟨hok2.mpr (hall i.val ⟨Nat.le_refl _, by omega⟩), fun j ⟨hj1, hj2⟩ => hall j ⟨by omega, hj2⟩⟩
+
+private theorem validate_source_loop1_iff (extra : Array U32 15#usize) (limit : U32) :
+    ∀ k (ok1 : Bool) (j : Usize), j.val ≤ 15 → 15 - j.val = k →
+      counter_ops.validate_source_loop1 extra limit ok1 j ⦃ b =>
+        b = true ↔ ok1 = true ∧ ∀ idx (hidx : j.val ≤ idx ∧ idx < 15),
+          let r := extra.val[idx]'(by scalar_tac)
+          (r &&& 3#u32) = 0#u32 ∧ r ≤ limit ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro ok1 j hle hk
+    unfold counter_ops.validate_source_loop1; rw [loop.eq_def]
+    cases ok1
+    · simp [counter_ops.validate_source_loop1.body]
+    · have hge : ¬ (j < 15#usize) := by scalar_tac
+      simp [counter_ops.validate_source_loop1.body, hge]
+      intro idx h1 h2; omega
+  | succ k ih =>
+    intro ok1 j hle hk
+    unfold counter_ops.validate_source_loop1; rw [loop.eq_def]
+    cases ok1
+    · simp [counter_ops.validate_source_loop1.body]
+    · have hlt : j < 15#usize := by scalar_tac
+      have hbody : counter_ops.validate_source_loop1.body extra limit true j ⦃ cf =>
+          ∃ ok2 j1, cf = .cont (ok2, j1) ∧ j1.val = j.val + 1 ∧
+            (ok2 = true ↔ ((extra.val[j.val]'(by scalar_tac)) &&& 3#u32) = 0#u32 ∧
+              (extra.val[j.val]'(by scalar_tac)) ≤ limit) ⦄ := by
+        simp only [counter_ops.validate_source_loop1.body, ite_true, hlt]
+        step as ⟨r, _, hr⟩
+        simp only [lift, bind_ok]
+        by_cases ha : (r &&& 3#u32) = 0#u32
+        · simp only [ha, bne_self_eq_false, Bool.false_eq_true, ite_false]
+          by_cases hgt : r > limit
+          · simp only [hgt, ite_true, bind_ok]
+            step as ⟨j1, hj1⟩
+            exact ⟨false, j1, rfl, by omega, by
+              constructor
+              · intro hc; cases hc
+              · rintro ⟨_, hle'⟩; rw [← hr] at hle'; scalar_tac⟩
+          · simp only [hgt, ite_false, bind_ok]
+            step as ⟨j1, hj1⟩
+            exact ⟨true, j1, rfl, by omega, by
+              rw [← hr]; exact ⟨fun _ => ⟨ha, by scalar_tac⟩, fun _ => rfl⟩⟩
+        · have hne : ((r &&& 3#u32) != 0#u32) = true := bne_iff_ne.mpr ha
+          simp only [hne, ite_true, bind_ok]
+          step as ⟨j1, hj1⟩
+          exact ⟨false, j1, rfl, by omega, by
+            rw [← hr]; constructor
+            · intro hc; cases hc
+            · rintro ⟨h0, _⟩; exact absurd h0 ha⟩
+      apply spec_bind hbody
+      rintro _ ⟨ok2, j1, rfl, hj1, hok2⟩
+      apply spec_mono (ih ok2 j1 (by omega) (by omega))
+      intro b hb; rw [hb]
+      constructor
+      · rintro ⟨h2t, hall⟩
+        refine ⟨rfl, fun idx ⟨h1, h2⟩ => ?_⟩
+        by_cases heq : idx = j.val
+        · subst heq; exact hok2.mp h2t
+        · exact hall idx ⟨by omega, h2⟩
+      · rintro ⟨_, hall⟩
+        refine ⟨hok2.mpr (hall j.val ⟨Nat.le_refl _, by omega⟩), fun idx ⟨h1, h2⟩ => hall idx ⟨by omega, h2⟩⟩
+
+theorem validate_source_sound (src : counter_ops.Source) (extra : Array U32 15#usize) :
+    counter_ops.validate_source src extra ⦃ b =>
+      b = true →
+      3 ≤ src.profiler.fd.val ∧ src.subdevice ≠ 0#u32 ∧ 4 ≤ src.read_end.val ∧
+      (∀ i (hi : i < 5), let r := src.registers.val[i]'(by scalar_tac); (r &&& 3#u32) = 0#u32 ∧ r.val + 4 ≤ src.read_end.val) ∧
+      (∀ j (hj : j < 15), let r := extra.val[j]'(by scalar_tac); (r &&& 3#u32) = 0#u32 ∧ r.val + 4 ≤ src.read_end.val) ⦄ := by
+  unfold counter_ops.validate_source
+  by_cases h1 : src.profiler.fd < 3#i32
+  · simp [h1]
+  · by_cases h2 : src.subdevice = 0#u32
+    · simp [h1, h2]
+    · by_cases h3 : src.read_end < 4#u32
+      · simp [h1, h2, h3]
+      · simp only [h1, h2, h3, ite_false]
+        have hre : 4 ≤ src.read_end.val := by scalar_tac
+        have hlim : (src.read_end - 4#u32 : RustM U32) ⦃ lim => lim.val = src.read_end.val - 4 ⦄ := by step; scalar_tac
+        apply spec_bind hlim; intro lim hlimv
+        apply spec_bind (validate_source_loop0_iff src.registers lim 5 true 0#usize (by decide) (by decide))
+        intro ok1 hok1
+        apply spec_mono (validate_source_loop1_iff extra lim 15 ok1 0#usize (by decide) (by decide))
+        intro b hb hbt
+        have ⟨hok1t, hex⟩ := hb.mp hbt
+        have ⟨_, hreg⟩ := hok1.mp hok1t
+        refine ⟨by scalar_tac, h2, hre, fun i hi => ?_, fun j hj => ?_⟩
+        · have ⟨ha, hle⟩ := hreg i ⟨Nat.zero_le _, hi⟩
+          exact ⟨ha, by scalar_tac⟩
+        · have ⟨ha, hle⟩ := hex j ⟨Nat.zero_le _, hj⟩
+          exact ⟨ha, by scalar_tac⟩
+
 theorem validate_source_rejects_bad_header (src : counter_ops.Source) (extra : Array U32 15#usize)
     (hbad : src.profiler.fd < 3#i32 ∨ src.subdevice = 0#u32 ∨ src.read_end < 4#u32) :
     counter_ops.validate_source src extra ⦃ b => b = false ⦄ := by
@@ -88,6 +245,108 @@ theorem validate_source_rejects_bad_header (src : counter_ops.Source) (extra : A
   · simp [h1]
   · by_cases h1 : src.profiler.fd < 3#i32 <;> simp [h1, h2]
   · by_cases h1 : src.profiler.fd < 3#i32 <;> by_cases h2 : src.subdevice = 0#u32 <;> simp [h1, h2, h3]
+
+-- 2. REAL format_nvidia_path proof for ALL minor <= 255: returns Some path with NUL terminator!
+private theorem format_nvidia_path_loop_bounds (minor : U32)
+    (divs : Array U32 3#usize) (hpos : ∀ idx (hidx : idx < 3), 0 < (divs.val[idx]'(by scalar_tac)).val) :
+    ∀ k (path : Array U8 15#usize) (pos di : Usize),
+      di.val ≤ 3 → 3 - di.val = k → pos.val + k ≤ 14 →
+      counter_ops.format_nvidia_path_loop minor path pos divs di ⦃ res =>
+        res.2.val ≤ pos.val + k ∧ res.2.val ≤ 14 ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro path pos di hle hk hpos14
+    unfold counter_ops.format_nvidia_path_loop; rw [loop.eq_def]
+    have hge : ¬ (di < 3#usize) := by scalar_tac
+    simp [counter_ops.format_nvidia_path_loop.body, hge]; omega
+  | succ k ih =>
+    intro path pos di hle hk hpos14
+    unfold counter_ops.format_nvidia_path_loop; rw [loop.eq_def]
+    have hlt : di < 3#usize := by scalar_tac
+    have hbody : counter_ops.format_nvidia_path_loop.body minor divs path pos di ⦃ cf =>
+        ∃ path1 pos1 di1, cf = .cont (path1, pos1, di1) ∧
+          pos1.val ≤ pos.val + 1 ∧ di1.val = di.val + 1 ⦄ := by
+      simp only [counter_ops.format_nvidia_path_loop.body, hlt, ite_true]
+      step as ⟨div, _, hdiv⟩
+      have hdpos : 0 < div.val := by rw [hdiv]; exact hpos di.val (by scalar_tac)
+      have hstep : (if pos < 14#usize then do
+             let i ← minor / div
+             let i1 ← i % 10#u32
+             let i2 ← lift (UScalar.cast .U8 i1)
+             let i3 ← 48#u8 + i2
+             let a ← Array.update path pos i3
+             let pos2 ← pos + 1#usize
+             ok (a, pos2)
+           else ok (path, pos)) ⦃ p => p.2.val ≤ pos.val + 1 ⦄ := by
+        by_cases hp14 : pos < 14#usize
+        · simp only [hp14, ite_true]
+          have hdivnz : div ≠ 0#u32 := by intro h0; rw [h0] at hdpos; exact absurd hdpos (by decide)
+          step as ⟨q, _⟩
+          step as ⟨r, hr⟩
+          simp only [lift, bind_ok]
+          have hr8 : (UScalar.cast .U8 r : U8).val < 10 := by
+            rw [UScalar.cast_val_eq]; have : r.val < 10 := by omega
+            have : r.val % 2 ^ UScalarTy.U8.numBits = r.val := Nat.mod_eq_of_lt (by scalar_tac)
+            omega
+          step as ⟨ch, _⟩
+          step as ⟨a, _⟩
+          step as ⟨pos2, hpos2⟩
+          omega
+        · simp [hp14]
+      have hdi : (di + 1#usize : RustM Usize) ⦃ di1 => di1.val = di.val + 1 ⦄ := by step; scalar_tac
+      by_cases hge : minor ≥ div
+      · simp only [hge, ite_true]
+        apply spec_bind hstep
+        rintro ⟨path1, pos1⟩ hle1
+        change ((di + 1#usize) >>= _) ⦃ _ ⦄
+        apply spec_bind hdi; intro di1 hdi1
+        apply (spec_ok _).mpr; exact ⟨path1, pos1, di1, rfl, hle1, hdi1⟩
+      · simp only [hge, ite_false]
+        by_cases hd1 : div = 1#u32
+        · rw [ite_eq_left_of_eq_true _ _ (eq_true hd1)]
+          apply spec_bind hstep
+          rintro ⟨path1, pos1⟩ hle1
+          change ((di + 1#usize) >>= _) ⦃ _ ⦄
+          apply spec_bind hdi; intro di1 hdi1
+          apply (spec_ok _).mpr; exact ⟨path1, pos1, di1, rfl, hle1, hdi1⟩
+        · simp only [hd1, ite_false, bind_ok]
+          change ((di + 1#usize) >>= _) ⦃ _ ⦄
+          apply spec_bind hdi; intro di1 hdi1
+          apply (spec_ok _).mpr; exact ⟨path, pos, di1, rfl, by omega, hdi1⟩
+    apply spec_bind hbody
+    rintro _ ⟨path1, pos1, di1, rfl, hpos1, hdi1⟩
+    apply spec_mono (ih path1 pos1 di1 (by omega) (by omega) (by omega))
+    intro res ⟨h1, h2⟩
+    exact ⟨by omega, h2⟩
+
+theorem format_nvidia_path_valid (minor : U32) (hminor : minor.val ≤ 255) :
+    counter_ops.format_nvidia_path minor ⦃ res =>
+      ∃ path, ∃ (pos : Nat) (hpos : pos < 15), res = .Some path ∧ path.val[pos]'(by scalar_tac) = 0#u8 ⦄ := by
+  unfold counter_ops.format_nvidia_path
+  have hng : ¬ (minor > 255#u32) := by scalar_tac
+  simp only [hng, ite_false]
+  have hdpos : ∀ idx (hidx : idx < 3),
+      0 < ((Array.make 3#usize [100#u32, 10#u32, 1#u32]).val[idx]'(by scalar_tac)).val := by
+    intro idx hidx
+    match idx with
+    | 0 => simp [Array.make]
+    | 1 => simp [Array.make]
+    | 2 => simp [Array.make]
+  apply spec_bind (format_nvidia_path_loop_bounds minor _ hdpos 3 _ 11#usize 0#usize (by decide) (by decide) (by decide))
+  rintro ⟨path, pos⟩ ⟨_, hpos14⟩
+  dsimp only at hpos14
+  change (if pos < 15#usize then _ else _) ⦃ _ ⦄
+  split
+  · step as ⟨path1, hpath1⟩
+    refine ⟨path1, pos.val, by omega, rfl, ?_⟩
+    simp [hpath1]
+  · rename_i hlt; exfalso; exact hlt (by scalar_tac)
+
+theorem format_nvidia_path_rejects_overflow (minor : U32) (hbig : minor > 255#u32) :
+    counter_ops.format_nvidia_path minor ⦃ res => res = .None ⦄ := by
+  unfold counter_ops.format_nvidia_path
+  simp [hbig]
 
 theorem attach_slot_ops_sound (slot : core.option.Option counter_ops.ActiveState)
     (pid : I32) (src : counter_ops.Source) (extra : Array U32 15#usize) (peak : U32) :
@@ -123,10 +382,11 @@ private theorem array_index_mut_ok {T : Type} {n : Usize} (a : Array T n) (i : U
   unfold Array.index_mut_usize
   step*
 
+-- Updated for safe Option<FullSnapshot> return signature (no uninitialized &mut FullSnapshot UB!)
 theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_ops.ActiveState)
-    (out : counter_ops.FullSnapshot) (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
-    counter_ops.read_snapshot_ops cntLogInst s active out ⦃ res =>
-      res.1 = s.pmExecRc ∧ res.2.2 = out ⦄ := by
+    (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
+    counter_ops.read_snapshot_ops cntLogInst s active ⦃ res =>
+      res.1 = (s.pmExecRc, .None) ∧ res.2.execs = s.execs + 1 ⦄ := by
   have hloop : ∀ (ops : Array pma.RegOp 124#usize) (i : Usize), i.val ≤ 5 →
       counter_ops.read_snapshot_ops_loop0 active.source.registers ops i ⦃ _ => True ⦄ := by
     intro ops i hi
@@ -136,14 +396,12 @@ theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_
       induction k with
       | zero =>
         intro ops i hki
-        unfold counter_ops.read_snapshot_ops_loop0
-        rw [loop.eq_def]
+        unfold counter_ops.read_snapshot_ops_loop0; rw [loop.eq_def]
         have hge : ¬ (i < 5#usize) := by scalar_tac
         simp [counter_ops.read_snapshot_ops_loop0.body, hge]
       | succ k ih =>
         intro ops i hki
-        unfold counter_ops.read_snapshot_ops_loop0
-        rw [loop.eq_def]
+        unfold counter_ops.read_snapshot_ops_loop0; rw [loop.eq_def]
         have hlt : i < 5#usize := by scalar_tac
         have hbody : counter_ops.read_snapshot_ops_loop0.body active.source.registers ops i ⦃ cf =>
             ∃ ops' i2, cf = .cont (ops', i2) ∧ i2.val = i.val + 1 ⦄ := by
@@ -182,18 +440,12 @@ theorem validate_opened_fd_closes_stdio (s : CntLog) (fd : I32) :
     · simp [h0, h3, cntLogInst]
     · simp [h0, h3]
 
-theorem format_nvidia_path_rejects_overflow (minor : U32) (hbig : minor > 255#u32) :
-    counter_ops.format_nvidia_path minor ⦃ res => res = .None ⦄ := by
-  unfold counter_ops.format_nvidia_path
-  simp [hbig]
-
 theorem client_profiler_ids (root : profiler_ops.RmIds) :
     counter_ops.client_profiler root ⦃ p =>
       p.fd = root.fd ∧ p.client = root.client ∧ p.parent = counter_ops.SUB ∧ p.object = counter_ops.PROFILER_OBJ ⦄ := by
   unfold counter_ops.client_profiler
   simp
 
--- Zero FD leak: client_create_ops closes opened nvidiactl fd whenever rm_alloc_root fails!
 theorem client_create_ops_closes_fd_on_alloc_fail (s : CntLog)
     (hfd : 3 ≤ s.ctlFd.val) (hrc : s.allocRootRc ≠ 0#i32) :
     counter_ops.client_create_ops cntLogInst s ⦃ res =>
@@ -244,6 +496,115 @@ theorem client_stop_periodic_ops_idle_noop {O : Type} (inst : counter_ops.Counte
   unfold counter_ops.client_stop_periodic_ops
   simp [hidle]
 
+-- 3. REAL FULL ACTIVE TEARDOWN proof for client_release_ops:
+--    When mapping, programmed domain, channel, and root client are ALL live,
+--    client_release_ops executes rm_unmap -> release_domains -> pm_stop -> rm_free,
+--    clears every resource handle, AND preserves the first non-zero error code!
+theorem client_release_ops_full_active_teardown (s : CntLog) (client : counter_ops.ClientState)
+    (v : pma.Variant) (ch : U32)
+    (hidle : client.stream.streaming = false)
+    (haddr : client.mapping.address ≠ 0#usize)
+    (hprog : client.programmed = .Some v)
+    (harmed0 : client.armed_count = 0#usize)
+    (hchan : client.channel = .Some ch)
+    (hroot : client.root.client ≠ 0#u32) :
+    counter_ops.client_release_ops cntLogInst s client ⦃ res =>
+      res.2.1.unmaps = s.unmaps + 1 ∧
+      res.2.1.relDoms = s.relDoms + 1 ∧
+      res.2.1.stops = s.stops + 1 ∧
+      res.2.1.frees = s.frees + 1 ∧
+      res.2.2.mapping.address = 0#usize ∧
+      res.2.2.programmed = .None ∧
+      res.2.2.channel = .None ∧
+      res.2.2.root.client = 0#u32 ∧
+      (s.rmUnmapRc ≠ 0#i32 → res.1 = s.rmUnmapRc) ⦄ := by
+  unfold counter_ops.client_release_ops
+  apply spec_bind (client_profiler_ids client.root); intro prof _
+  apply spec_bind (client_stop_periodic_ops_idle_noop cntLogInst s client hidle)
+  rintro ⟨rc0, os1, c1⟩ heq0; rcases heq0 with ⟨rfl, rfl, rfl⟩
+  have ha : (client.mapping.address != 0#usize) = true := bne_iff_ne.mpr haddr
+  have hstep1 : (if (client.mapping.address != 0#usize) = true then do
+        let (unmap, os3, ms1) ← cntLogInst.rm_unmap s client.root client.mapping
+        let i ← if 0#i32 = 0#i32 then ok unmap else ok 0#i32
+        ok (os3, ms1, i)
+      else ok (s, client.mapping, 0#i32)) ⦃ p =>
+      p = ({ s with unmaps := s.unmaps + 1 }, { client.mapping with address := 0#usize }, s.rmUnmapRc) ⦄ := by
+    simp only [ha, ite_true, cntLogInst, bind_ok]
+    exact (spec_ok _).mpr rfl
+  change ((if (client.mapping.address != 0#usize) = true then _ else _) >>= _) ⦃ _ ⦄
+  apply spec_bind hstep1; rintro ⟨os2, ms, rc1⟩ hp1; cases hp1
+  change ((CoreModels.core.option.Option.take client.programmed) >>= _) ⦃ _ ⦄
+  have htk1 : CoreModels.core.option.Option.take client.programmed ⦃ p => p = (core.option.Option.Some v, core.option.Option.None) ⦄ := by
+    unfold CoreModels.core.option.Option.take; simp [hprog]
+  apply spec_bind htk1; rintro ⟨o, o1⟩ hp; cases hp
+  have hstep2 : (do
+        let (os4, i1) ← if client.armed_count > 0#usize then do
+            let os5 ← counter_ops.disarm_stream_units_ops cntLogInst { s with unmaps := s.unmaps + 1 } prof client.armed_bases client.armed_count
+            ok (os5, 0#usize)
+          else ok ({ s with unmaps := s.unmaps + 1 }, client.armed_count)
+        let (rel, os5) ← cntLogInst.release_domains os4 prof v counter_ops.BOUNDS
+        let i2 ← if s.rmUnmapRc = 0#i32 then ok rel else ok s.rmUnmapRc
+        ok (os5, (core.option.Option.None : core.option.Option pma.Variant), i1, i2)) ⦃ p =>
+      p.1 = { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } ∧
+      p.2.1 = .None ∧
+      (s.rmUnmapRc ≠ 0#i32 → p.2.2.2 = s.rmUnmapRc) ⦄ := by
+    simp only [harmed0, lt_self_iff_false, ite_false, bind_ok, cntLogInst]
+    by_cases hu : s.rmUnmapRc = 0#i32
+    · simp only [hu, ite_true, bind_ok]
+      apply (spec_ok _).mpr; exact ⟨rfl, rfl, fun h => absurd rfl h⟩
+    · simp only [hu, ite_false, bind_ok]
+      apply (spec_ok _).mpr; exact ⟨rfl, rfl, fun _ => rfl⟩
+  change ((do
+        let (os4, i1) ← if client.armed_count > 0#usize then do
+            let os5 ← counter_ops.disarm_stream_units_ops cntLogInst { s with unmaps := s.unmaps + 1 } prof client.armed_bases client.armed_count
+            ok (os5, 0#usize)
+          else ok ({ s with unmaps := s.unmaps + 1 }, client.armed_count)
+        let (rel, os5) ← cntLogInst.release_domains os4 prof v counter_ops.BOUNDS
+        let i2 ← if s.rmUnmapRc = 0#i32 then ok rel else ok s.rmUnmapRc
+        ok (os5, (core.option.Option.None : core.option.Option pma.Variant), i1, i2)) >>= _) ⦃ _ ⦄
+  apply spec_bind hstep2; rintro ⟨os3, o2, i_arm, rc2⟩ ⟨hos3, ho2, hrc2⟩
+  dsimp only at hos3 ho2 hrc2; subst hos3; subst ho2
+  change ((CoreModels.core.option.Option.take client.channel) >>= _) ⦃ _ ⦄
+  have htk2 : CoreModels.core.option.Option.take client.channel ⦃ p => p = (core.option.Option.Some ch, core.option.Option.None) ⦄ := by
+    unfold CoreModels.core.option.Option.take; simp [hchan]
+  apply spec_bind htk2; rintro ⟨o3, o4⟩ hp; cases hp
+  have hstep3 : (do
+        let (stop, os5) ← cntLogInst.pm_stop { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } prof ch
+        let i1 ← if rc2 = 0#i32 then ok stop else ok rc2
+        ok (os5, (core.option.Option.None : core.option.Option U32), i1)) ⦃ p =>
+      p.1 = { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1 } ∧
+      p.2.1 = .None ∧ (s.rmUnmapRc ≠ 0#i32 → p.2.2 = s.rmUnmapRc) ⦄ := by
+    simp only [cntLogInst, bind_ok]
+    by_cases hr2 : rc2 = 0#i32
+    · simp only [hr2, ite_true, bind_ok]
+      apply (spec_ok _).mpr; exact ⟨rfl, rfl, fun hu => absurd (hr2.symm.trans (hrc2 hu)).symm hu⟩
+    · simp only [hr2, ite_false, bind_ok]
+      apply (spec_ok _).mpr; exact ⟨rfl, rfl, hrc2⟩
+  change (((do
+        let (stop, os5) ← cntLogInst.pm_stop { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } prof ch
+        let i1 ← if rc2 = 0#i32 then ok stop else ok rc2
+        ok (os5, (core.option.Option.None : core.option.Option U32), i1))) >>= _) ⦃ _ ⦄
+  apply spec_bind hstep3; rintro ⟨os4, o5, rc3⟩ ⟨hos4, ho5, hrc3⟩
+  dsimp only at hos4 ho5 hrc3; subst hos4; subst ho5
+  have hr : (client.root.client != 0#u32) = true := bne_iff_ne.mpr hroot
+  change (if (client.root.client != 0#u32) = true then _ else _) ⦃ _ ⦄
+  split
+  · have hfr : cntLogInst.rm_free { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1 } client.root ⦃ p =>
+        p = (s.rmFreeRc, { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1, frees := s.frees + 1 }) ⦄ :=
+      (spec_ok _).mpr rfl
+    apply spec_bind hfr; rintro ⟨fr, os5⟩ hp; cases hp
+    change (if rc3 = 0#i32 then _ else _) ⦃ _ ⦄
+    by_cases hr3 : rc3 = 0#i32
+    · split
+      · apply (spec_ok _).mpr
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun hu => absurd (hr3.symm.trans (hrc3 hu)).symm hu⟩
+      · rename_i hne; exact absurd hr3 hne
+    · split
+      · rename_i heq; exact absurd heq hr3
+      · apply (spec_ok _).mpr
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hrc3⟩
+  · rename_i hif; exfalso; exact hif hr
+
 theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.ClientState)
     (hidle : client.stream.streaming = false) (haddr : client.mapping.address = 0#usize)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
@@ -279,8 +640,6 @@ private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client :
   intro _ _
   simp
 
--- Single-point rollback proof: whenever client_setup_inner_ops fails, client_setup_ops
--- invokes client_drop_ops and returns None!
 theorem client_setup_ops_drops_on_ids_fail (s : CntLog) (client : counter_ops.ClientState)
     (ord : U32) (herr : s.gpuIdsRc ≠ 0#i32)
     (hidle : client.stream.streaming = false) (haddr : client.mapping.address = 0#usize)
@@ -318,6 +677,35 @@ theorem auto_open_slot_ops_idempotent {O : Type} (inst : counter_ops.CounterOs O
   unfold counter_ops.auto_open_slot_ops
   simp [CoreModels.core.option.Option.is_some]
 
+-- 4. REAL auto_close_slot_ops proof: drops owned client & clears slot, preserves borrowed slot untouched!
+theorem auto_close_slot_ops_borrowed_preserves (s : CntLog) (active : counter_ops.ActiveState)
+    (hborr : active.owned = .None) :
+    counter_ops.auto_close_slot_ops cntLogInst s (.Some active) ⦃ res =>
+      res = (0#i32, s, .Some active) ∧ res.2.1.closes = s.closes ⦄ := by
+  unfold counter_ops.auto_close_slot_ops
+  simp [hborr, CoreModels.core.option.Option.is_some]
+
+theorem auto_close_slot_ops_owned_drops (s : CntLog) (active : counter_ops.ActiveState)
+    (client : counter_ops.ClientState)
+    (hown : active.owned = .Some client)
+    (hidle : client.stream.streaming = false) (haddr : client.mapping.address = 0#usize)
+    (hprog : client.programmed = .None) (hchan : client.channel = .None)
+    (hroot : client.root.client = 0#u32)
+    (hmapfd : 0 ≤ client.map_fd.val) (hgpu : 0 ≤ client.gpu.val) (hrfd : 0 ≤ client.root.fd.val) :
+    counter_ops.auto_close_slot_ops cntLogInst s (.Some active) ⦃ res =>
+      res.2.2 = .None ∧ res.2.1.closes = s.closes + 3 ⦄ := by
+  cases active with
+  | mk pid src ext pk own =>
+    dsimp only at hown; subst hown
+    unfold counter_ops.auto_close_slot_ops
+    simp only [CoreModels.core.option.Option.is_some, CoreModels.core.option.Option.take, bind_ok]
+    change ((counter_ops.client_drop_ops cntLogInst s client) >>= _) ⦃ _ ⦄
+    apply spec_bind (client_drop_ops_closes_all_fds s client hidle haddr hprog hchan hroot hmapfd hgpu hrfd)
+    rintro ⟨_, os1, _⟩ ⟨hcl, _, _, _⟩
+    dsimp only at hcl
+    apply (spec_ok _).mpr
+    exact ⟨rfl, hcl⟩
+
 theorem auto_close_slot_ops_empty_noop {O : Type} (inst : counter_ops.CounterOs O) (os : O) :
     counter_ops.auto_close_slot_ops inst os .None ⦃ res => res = (0#i32, os, .None) ⦄ := by
   unfold counter_ops.auto_close_slot_ops
@@ -330,6 +718,38 @@ theorem exec_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_
       res.1 = ((-22)#i32, 0#usize) ∧ res.2.1 = os ∧ res.2.2 = armed ⦄ := by
   unfold counter_ops.exec_periodic_setup_ops pma.pm_periodic_ticks pma.pm_interval_valid
   simp [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
+
+-- 5. REAL proof of Medium-4 fix: bad interval_ns rejects with -22 BEFORE disarming active stream units!
+theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
+    (active : counter_ops.ActiveState) (client : counter_ops.ClientState) (v : pma.Variant)
+    (hown : active.owned = .Some client) (hprog : client.programmed = .Some v) :
+    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) 0#u64 ⦃ res =>
+      res.1 = (-22)#i32 ∧ res.2.1 = s ∧ res.2.2 = .Some active ∧ res.2.1.execs = s.execs ⦄ := by
+  cases active with
+  | mk pid src ext pk own =>
+    dsimp only at hown; subst hown
+    unfold counter_ops.stream_start_slot_ops
+    let act : counter_ops.ActiveState := { pid, source := src, extra := ext, peak := pk, owned := .Some client }
+    have ham1 : CoreModels.core.option.Option.as_mut (core.option.Option.Some act) ⦃ p =>
+        p.1 = .Some act ∧ ∀ t, p.2 (.Some t) = .Some t ⦄ := by
+      simp [CoreModels.core.option.Option.as_mut]
+    apply spec_bind ham1; rintro ⟨o1, back1⟩ ⟨ho1, hback1⟩; dsimp only at ho1 hback1; subst ho1
+    change ((CoreModels.core.option.Option.as_mut (core.option.Option.Some client)) >>= _) ⦃ _ ⦄
+    have ham2 : CoreModels.core.option.Option.as_mut (core.option.Option.Some client) ⦃ p =>
+        p.1 = .Some client ∧ ∀ t, p.2 (.Some t) = .Some t ⦄ := by
+      simp [CoreModels.core.option.Option.as_mut]
+    apply spec_bind ham2; rintro ⟨o2, back2⟩ ⟨ho2, hback2⟩; dsimp only at ho2 hback2; subst ho2
+    change ((match client.programmed with | .None => _ | .Some v => _) ) ⦃ _ ⦄
+    rw [hprog]
+    change ((pma.pm_periodic_ticks v 0#u64) >>= _) ⦃ _ ⦄
+    have hpt : pma.pm_periodic_ticks v 0#u64 ⦃ o => o = .None ⦄ := by
+      unfold pma.pm_periodic_ticks pma.pm_interval_valid; simp
+    apply spec_bind hpt; intro o3 ho3; subst ho3
+    have hisn : CoreModels.core.option.Option.is_none (core.option.Option.None : core.option.Option U32) ⦃ b => b = true ⦄ := by
+      simp [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
+    apply spec_bind hisn; intro b hb; subst hb
+    apply (spec_ok _).mpr
+    exact ⟨rfl, rfl, by simp [hback1, hback2, act], rfl⟩
 
 theorem stream_start_slot_ops_requires_slot {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (interval_ns : U64) :

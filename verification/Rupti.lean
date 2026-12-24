@@ -13,6 +13,7 @@ import Rupti.Proofs.RingAtomicFfi
 import Rupti.Proofs.RmGraphFfi
 import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.CountersFfi
+import Rupti.RuntimeOrder
 
 open Lean
 
@@ -43,8 +44,9 @@ run_cmd do
   let mut functions : Array Name := #[]
   for (n, info) in env.constants do
     let m := sourceModule env n
-    let proof := (`Rupti.Proofs).isPrefixOf m || (`Rupti.Verification).isPrefixOf m
-    if proof || (`Rupti.Assumptions).isPrefixOf m || (`Rupti.Extraction).isPrefixOf m then
+    let proof := (`Rupti.Proofs).isPrefixOf m || (`Rupti.Verification).isPrefixOf m ||
+      m == `Rupti.Flow || m == `Rupti.RuntimeOrder
+    if proof || m == `Rupti.Runtime || (`Rupti.Assumptions).isPrefixOf m || (`Rupti.Extraction).isPrefixOf m then
       audited := audited + 1
       for ax in ← Lean.collectAxioms n do
         unless #[`propext, `Classical.choice, `Quot.sound].contains ax do

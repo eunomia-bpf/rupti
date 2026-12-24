@@ -319,7 +319,15 @@ pub unsafe extern "C" fn rupti_pm_snapshot_full(
     }
     let mut os = SysCounterOs { now };
     access(ordinal, |state| match state {
-        Some(active) => read_snapshot_ops(&mut os, active, unsafe { &mut *out }),
+        Some(active) => {
+            let (rc, snap) = read_snapshot_ops(&mut os, active);
+            if rc == 0 {
+                if let Some(full) = snap {
+                    unsafe { out.write(full) };
+                }
+            }
+            rc
+        }
         None => -19,
     })
 }

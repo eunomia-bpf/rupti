@@ -51,23 +51,16 @@ impl Clock {
 }
 
 pub trait ClockLockOs {
-    fn try_lock(&mut self) -> bool;
-    fn unlock(&mut self);
+    fn try_lock(&mut self) -> Option<Clock>;
+    fn unlock(&mut self, clock: Clock);
 }
 
-pub fn clock_calibrate_ops<O: ClockLockOs>(
-    os: &mut O,
-    clock: &mut Clock,
-    g0: u64,
-    c0: u64,
-    g1: u64,
-    c1: u64,
-) -> i32 {
-    if !os.try_lock() {
+pub fn clock_calibrate_ops<O: ClockLockOs>(os: &mut O, g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
+    let Some(mut clock) = os.try_lock() else {
         return 0;
-    }
+    };
     let ok = clock.calibrate(g0, c0, g1, c1);
-    os.unlock();
+    os.unlock(clock);
     if ok {
         1
     } else {
@@ -75,16 +68,12 @@ pub fn clock_calibrate_ops<O: ClockLockOs>(
     }
 }
 
-pub fn clock_convert_ops<O: ClockLockOs>(
-    os: &mut O,
-    clock: &mut Clock,
-    out_valid: bool,
-    g: u64,
-) -> Option<u64> {
-    if !out_valid || !os.try_lock() {
+pub fn clock_convert_ops<O: ClockLockOs>(os: &mut O, out_valid: bool, g: u64) -> Option<u64> {
+    if !out_valid {
         return None;
     }
+    let mut clock = os.try_lock()?;
     let res = clock.convert(g);
-    os.unlock();
+    os.unlock(clock);
     res
 }
