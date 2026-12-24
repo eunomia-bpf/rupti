@@ -838,36 +838,37 @@ static uint32_t ctx_default_stream_id(void *ctx) {
 }
 
 enum { STREAM_PRIO_CAP = 4096 };
-typedef struct {
-    atomic_uint id;
-    atomic_int prio;
-} StreamPrioSlot;
-static StreamPrioSlot stream_prios[STREAM_PRIO_CAP];
+static atomic_uint_fast64_t stream_prios[STREAM_PRIO_CAP];
 
 static void remember_stream_prio(uint32_t sid, int prio) {
     if (!sid) return;
+    uint64_t packed = ((uint64_t)sid << 32) | (uint32_t)prio;
     uint32_t base = handle_hash(sid) & (STREAM_PRIO_CAP - 1);
     for (uint32_t i = 0; i < 8; ++i) {
-        StreamPrioSlot *s = &stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)];
-        uint32_t cur = atomic_load_explicit(&s->id, memory_order_acquire);
-        if (cur == sid || cur == 0) {
-            atomic_store_explicit(&s->prio, prio, memory_order_relaxed);
-            atomic_store_explicit(&s->id, sid, memory_order_release);
-            return;
+        atomic_uint_fast64_t *s = &stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)];
+        uint64_t cur = atomic_load_explicit(s, memory_order_acquire);
+        if (cur == 0 || (uint32_t)(cur >> 32) == sid) {
+            if (atomic_compare_exchange_strong_explicit(s, &cur, packed, memory_order_acq_rel,
+                                                        memory_order_relaxed)) {
+                return;
+            }
+            if ((uint32_t)(cur >> 32) == sid) {
+                atomic_store_explicit(s, packed, memory_order_release);
+                return;
+            }
         }
     }
-    StreamPrioSlot *s = &stream_prios[base];
-    atomic_store_explicit(&s->prio, prio, memory_order_relaxed);
-    atomic_store_explicit(&s->id, sid, memory_order_release);
+    atomic_store_explicit(&stream_prios[base], packed, memory_order_release);
 }
 
 static bool lookup_stream_prio(uint32_t sid, int *out) {
     if (!sid) return false;
     uint32_t base = handle_hash(sid) & (STREAM_PRIO_CAP - 1);
     for (uint32_t i = 0; i < 8; ++i) {
-        StreamPrioSlot *s = &stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)];
-        if (atomic_load_explicit(&s->id, memory_order_acquire) == sid) {
-            *out = atomic_load_explicit(&s->prio, memory_order_relaxed);
+        uint64_t v = atomic_load_explicit(&stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)],
+                                          memory_order_acquire);
+        if ((uint32_t)(v >> 32) == sid) {
+            *out = (int)(uint32_t)v;
             return true;
         }
     }
@@ -1402,23 +1403,41 @@ static atomic_uint symbol_epoch;
 typedef struct {
     atomic_uchar state;
     uint32_t cc_major, cc_minor, mp_count, max_threads_per_mp, max_smem_optin;
-    uint64_t stack_limit;
+    atomic_uint_fast64_t stack_limit;
 } DevProps;
 static DevProps dev_props[256];
 
-static const DevProps *get_dev_props(uint32_t dev) {
+static uint64_t query_stack_limit(DevProps *d) {
+    uint64_t cur = atomic_load_explicit(&d->stack_limit, memory_order_relaxed);
+    if (cur || in_fork_child() || etbl_in_hw_cb()) return cur;
+    static _Atomic(void *) limit_fn;
+    int (*get_lim)(size_t *, int) = load_symbol(&limit_fn, "cuCtxGetLimit", DRIVER);
+    if (!get_lim) return 0;
+    bool prev = etbl_set_in_alloc(true);
+    size_t slim = 0;
+    if (!get_lim(&slim, 0) && slim > 0) {
+        cur = (uint64_t)slim;
+        atomic_store_explicit(&d->stack_limit, cur, memory_order_relaxed);
+    }
+    etbl_set_in_alloc(prev);
+    return cur;
+}
+
+static DevProps *get_dev_props(uint32_t dev) {
     if (dev >= 256) return NULL;
     DevProps *d = &dev_props[dev];
-    if (atomic_load_explicit(&d->state, memory_order_acquire) == 2) return d;
+    if (atomic_load_explicit(&d->state, memory_order_acquire) == 2) {
+        if (!atomic_load_explicit(&d->stack_limit, memory_order_relaxed)) query_stack_limit(d);
+        return d;
+    }
     if (in_fork_child() || etbl_in_hw_cb()) return NULL;
     uint8_t expected = 0;
     if (!atomic_compare_exchange_strong_explicit(&d->state, &expected, 1,
                                                  memory_order_acq_rel, memory_order_acquire)) {
         return atomic_load_explicit(&d->state, memory_order_acquire) == 2 ? d : NULL;
     }
-    static _Atomic(void *) attr_fn, limit_fn;
+    static _Atomic(void *) attr_fn;
     int (*get_attr)(int *, int, int) = load_symbol(&attr_fn, "cuDeviceGetAttribute", DRIVER);
-    int (*get_lim)(size_t *, int) = load_symbol(&limit_fn, "cuCtxGetLimit", DRIVER);
     bool prev = etbl_set_in_alloc(true);
     int v = 0;
     if (get_attr) {
@@ -1428,9 +1447,8 @@ static const DevProps *get_dev_props(uint32_t dev) {
         if (!get_attr(&v, 39, (int)dev) && v > 0) d->max_threads_per_mp = (uint32_t)v;
         if (!get_attr(&v, 97, (int)dev) && v > 0) d->max_smem_optin = (uint32_t)v;
     }
-    size_t slim = 0;
-    if (get_lim && !get_lim(&slim, 0)) d->stack_limit = (uint64_t)slim;
     etbl_set_in_alloc(prev);
+    query_stack_limit(d);
     atomic_store_explicit(&d->state, 2, memory_order_release);
     return d;
 }
@@ -1469,16 +1487,19 @@ static int refresh_ctx_cache_cfg(void) {
     static _Atomic(void *) ctx_cache_fn, ctx_shmem_fn;
     int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
     int (*get_shmem)(int *) = load_symbol(&ctx_shmem_fn, "cuCtxGetSharedMemConfig", DRIVER);
+    bool prev = etbl_set_in_alloc(true);
     int sc = -1;
     if (get_shmem && !get_shmem(&sc)) {
         atomic_store_explicit(&ctx_shmem_cfg, sanitize_shared_memory_config(sc), memory_order_relaxed);
     }
     int cc = -1;
+    int out = -1;
     if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
         atomic_store_explicit(&ctx_cache_cfg, cc, memory_order_relaxed);
-        return cc;
+        out = cc;
     }
-    return -1;
+    etbl_set_in_alloc(prev);
+    return out;
 }
 
 static KernelResources query_resources(void *fn, bool library, uint32_t domain, uint32_t dev,
@@ -1519,7 +1540,7 @@ static KernelResources query_resources(void *fn, bool library, uint32_t domain, 
     }
     ex.has_attrs = got > 0;
     int cc = atomic_load_explicit(&ctx_cache_cfg, memory_order_relaxed);
-    if (!etbl_in_internal_cb()) {
+    if (!etbl_in_internal_cb() && !etbl_in_hw_cb()) {
         int live = refresh_ctx_cache_cfg();
         if (live >= 0) cc = live;
     }
@@ -1688,25 +1709,32 @@ void kernel_resources(const Work *w, KernelResources *out) {
 
 enum { CGA_CACHE_CAP = 1024 };
 typedef struct {
-    atomic_uint_fast64_t key;
-    atomic_uint max_potential;
-    atomic_uint max_active;
+    atomic_bool busy;
+    uint64_t key;
+    uint64_t packed;
 } CgaSlot;
 static CgaSlot cga_cache[CGA_CACHE_CAP];
 
-static void query_cga_occupancy(const Work *w, void *cu_func, Dimensions cl,
-                                uint32_t *pot_out, uint32_t *act_out) {
+static void query_cga_occupancy(uint32_t dev, Dimensions grid, Dimensions block, uint32_t dyn,
+                                void *cu_func, Dimensions cl, uint32_t *pot_out,
+                                uint32_t *act_out) {
     uint64_t csz = (uint64_t)cl.x * (uint64_t)cl.y * (uint64_t)cl.z;
-    if (!cu_func || csz <= 1 || in_fork_child() || etbl_in_hw_cb()) return;
-    uint64_t bsz = (uint64_t)w->block.x * (uint64_t)w->block.y * (uint64_t)w->block.z;
-    uint64_t key = (uintptr_t)cu_func ^ (bsz << 17) ^ ((uint64_t)w->dynamic << 33) ^ (csz << 50);
+    if (!cu_func || csz <= 1) return;
+    uint64_t bsz = (uint64_t)block.x * (uint64_t)block.y * (uint64_t)block.z;
+    uint64_t key = (uintptr_t)cu_func ^ ((uint64_t)dev * UINT64_C(0x9e3779b97f4a7c15)) ^
+                   (bsz << 17) ^ ((uint64_t)dyn << 33) ^ (csz << 50);
     if (!key) key = 1;
     CgaSlot *slot = &cga_cache[handle_hash(key) & (CGA_CACHE_CAP - 1)];
-    if (atomic_load_explicit(&slot->key, memory_order_acquire) == key) {
-        *pot_out = atomic_load_explicit(&slot->max_potential, memory_order_relaxed);
-        *act_out = atomic_load_explicit(&slot->max_active, memory_order_relaxed);
+    while (atomic_exchange_explicit(&slot->busy, true, memory_order_acquire)) sched_yield();
+    bool hit = slot->key == key;
+    uint64_t cached = slot->packed;
+    atomic_store_explicit(&slot->busy, false, memory_order_release);
+    if (hit) {
+        if (pot_out) *pot_out = (uint32_t)cached;
+        if (act_out) *act_out = (uint32_t)(cached >> 32);
         return;
     }
+    if (in_fork_child() || etbl_in_hw_cb()) return;
     static _Atomic(void *) pot_fn, act_fn;
     int (*get_pot)(int *, void *, const DriverLaunchConfig *) =
         load_symbol(&pot_fn, "cuOccupancyMaxPotentialClusterSize", DRIVER);
@@ -1716,21 +1744,24 @@ static void query_cga_occupancy(const Work *w, void *cu_func, Dimensions cl,
     LaunchAttribute attr = {.id = 4};
     memcpy(attr.value, &cl, sizeof cl);
     DriverLaunchConfig cfg = {
-        .grid = w->grid, .block = w->block, .shared_bytes = w->dynamic,
+        .grid = grid, .block = block, .shared_bytes = dyn,
         .stream = NULL, .attributes = &attr, .count = 1,
     };
-    int pot = 0, act = 0;
+    int pot = 0, act = 0, rc_pot = 1, rc_act = 1;
     bool prev = etbl_set_in_alloc(true);
-    if (get_pot && get_pot(&pot, cu_func, &cfg)) pot = 0;
-    if (get_act && get_act(&act, cu_func, &cfg)) act = 0;
+    if (get_pot) rc_pot = get_pot(&pot, cu_func, &cfg);
+    if (get_act) rc_act = get_act(&act, cu_func, &cfg);
     etbl_set_in_alloc(prev);
-    uint32_t upot = pot > 0 ? (uint32_t)pot : 0;
-    uint32_t uact = act > 0 ? (uint32_t)act : 0;
-    atomic_store_explicit(&slot->max_potential, upot, memory_order_relaxed);
-    atomic_store_explicit(&slot->max_active, uact, memory_order_relaxed);
-    atomic_store_explicit(&slot->key, key, memory_order_release);
-    *pot_out = upot;
-    *act_out = uact;
+    if (rc_pot && rc_act) return;
+    uint32_t upot = (!rc_pot && pot > 0) ? (uint32_t)pot : 0;
+    uint32_t uact = (!rc_act && act > 0) ? (uint32_t)act : 0;
+    uint64_t packed = (uint64_t)upot | ((uint64_t)uact << 32);
+    while (atomic_exchange_explicit(&slot->busy, true, memory_order_acquire)) sched_yield();
+    slot->key = key;
+    slot->packed = packed;
+    atomic_store_explicit(&slot->busy, false, memory_order_release);
+    if (pot_out) *pot_out = upot;
+    if (act_out) *act_out = uact;
 }
 
 void kernel_extra(const Work *w, KernelResources *k, KernelExtra *ext) {
@@ -1743,20 +1774,21 @@ void kernel_extra(const Work *w, KernelResources *k, KernelExtra *ext) {
     if (!sym || !sym->extra.has_attrs) return;
     ext->is_carveout_requested = sym->extra.is_carveout_req;
     ext->carveout_requested = sym->extra.carveout_req;
-    const DevProps *dp = get_dev_props(w->device);
+    DevProps *dp = get_dev_props(w->device);
     if (dp && dp->cc_major > 0) {
         k->executed = sm_shared_memory_executed(
             dp->cc_major, dp->cc_minor, dp->max_smem_optin, k->shared, w->dynamic,
             sym->extra.is_carveout_req ? sym->extra.carveout_req : 0);
-        if (dp->mp_count > 0 && dp->max_threads_per_mp > 0 && dp->stack_limit > 0) {
+        uint64_t slim = atomic_load_explicit(&dp->stack_limit, memory_order_relaxed);
+        if (dp->mp_count > 0 && dp->max_threads_per_mp > 0 && slim > 0) {
             uint32_t g[3] = {w->grid.x, w->grid.y, w->grid.z};
             uint32_t b[3] = {w->block.x, w->block.y, w->block.z};
             ext->local_memory_total = kernel_local_memory_total(
-                k->local, g, b, dp->stack_limit,
+                k->local, g, b, slim,
                 (uint64_t)dp->mp_count * (uint64_t)dp->max_threads_per_mp);
         }
     }
-    query_cga_occupancy(w, sym->extra.cu_func, k->cluster,
+    query_cga_occupancy(w->device, w->grid, w->block, w->dynamic, sym->extra.cu_func, k->cluster,
                         &ext->max_potential_cluster_size, &ext->max_active_clusters);
 }
 
@@ -1859,7 +1891,8 @@ static uint32_t etbl_ptr_mem_kind(const void *ptr) {
     int rc_t = get_attr(&mtype, 2, (uintptr_t)ptr);      // CU_POINTER_ATTRIBUTE_MEMORY_TYPE = 2
     etbl_set_in_alloc(prev);
     if (!rc_m && is_managed) return 5;
-    if (rc_t) return 1; // unregistered pageable host pointer
+    if (rc_t == 1) return 1; // CUDA_ERROR_INVALID_VALUE => unregistered pageable host pointer
+    if (rc_t) return 0;      // transient context/init error => unknown (do not misclassify!)
     if (mtype == 1) return 2; // CU_MEMORYTYPE_HOST -> PINNED
     if (mtype == 2) return 3; // CU_MEMORYTYPE_DEVICE -> DEVICE
     if (mtype == 3) return 4; // CU_MEMORYTYPE_ARRAY -> ARRAY
@@ -2056,6 +2089,11 @@ static uint32_t dispatch_shared_bytes(void) {
     return dispatch_state()->shared;
 }
 
+static uint32_t dispatch_transfer_detail(void) {
+    DispatchState *s = dispatch_state();
+    return s->transfer.kind == 1 ? s->transfer.detail : 0;
+}
+
 static bool dispatch_launch_dims(Dimensions *grid, Dimensions *block, uint32_t *shared) {
     DispatchState *s = dispatch_state();
     if (!s->launch_dims_valid) return false;
@@ -2121,7 +2159,7 @@ static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
 static void driver_metadata(uint32_t id, const uintptr_t *p) {
     if (!p) return;
     switch (id) {
-    case 11: case 322: forget_context((void *)p[0]); break;
+    case 11: case 322: forget_context((void *)p[0]); forget_id((void *)((uintptr_t)p[0] | 1u)); break;
     case 22: case 680: invalidate_symbols((void *)p[0]); break;
     case 122: case 127: case 325: case 326: case 516: case 517:
         forget_id((void *)p[0]); break;
@@ -2319,6 +2357,10 @@ static void dispatch_metadata(unsigned domain, unsigned id, const EtblApiCbData 
         s->launch_block = op.work.block;
         s->shared = op.work.dynamic;
         s->launch_dims_valid = true;
+        if (p[1] && (uint64_t)op.cluster.x * op.cluster.y * op.cluster.z > 1) {
+            query_cga_occupancy(device, op.work.grid, op.work.block, op.work.dynamic,
+                                (void *)p[1], op.cluster, NULL, NULL);
+        }
     }
     if (p && domain == 7 && (id == 430 || id == 431)) {
         Operation op = runtime_launch((void *)p[0], NULL);

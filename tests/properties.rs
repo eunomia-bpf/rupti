@@ -900,6 +900,10 @@ fn issue_55_hopper_cupti_parity() {
     let tid = 12345;
     let custom = 0x8000_0099;
     assert_eq!(
+        resolve_stream_id(true, 0xdead, 0xdead, 0xdead, def_id, tid, custom),
+        def_id
+    );
+    assert_eq!(
         resolve_stream_id(true, 0, 0xdead, 0xdead, def_id, tid, custom),
         def_id
     );

@@ -1691,7 +1691,7 @@ def activity.sm_shared_memory_executed
          else ok 49152#u32
 
 /-- [rupti::activity::resolve_stream_id]:
-    Source: 'src/activity.rs', lines 798:0-822:1
+    Source: 'src/activity.rs', lines 798:0-815:1
     Visibility: public -/
 def activity.resolve_stream_id
   (api_known : Bool) (api_handle : Std.U64) (drv_handle : Std.U64)
@@ -1699,29 +1699,23 @@ def activity.resolve_stream_id
   (mapped_id : Std.U32) :
   RustM Std.U32
   := do
-  if api_known
-  then
-    if api_handle = 2#u64
-    then ok tid
-    else if api_handle <= 1#u64
-         then ok default_id
-         else ok mapped_id
+  let h ← if api_known
+            then ok api_handle
+            else ok drv_handle
+  if h = 2#u64
+  then ok tid
   else
-    if drv_handle = 2#u64
-    then ok tid
+    if h <= 1#u64
+    then ok default_id
     else
-      if drv_handle <= 1#u64
-      then ok default_id
-      else
-        if default_drv_handle > 2#u64
-        then
-          if drv_handle = default_drv_handle
-          then ok default_id
-          else ok mapped_id
-        else ok mapped_id
+      if default_drv_handle > 2#u64
+      then if h = default_drv_handle
+           then ok default_id
+           else ok mapped_id
+      else ok mapped_id
 
 /-- [rupti::activity::kernel_local_memory_total]:
-    Source: 'src/activity.rs', lines 825:0-839:1
+    Source: 'src/activity.rs', lines 818:0-832:1
     Visibility: public -/
 def activity.kernel_local_memory_total
   (local_per_thread : Std.U32) (grid : Array Std.U32 3#usize)
@@ -1738,7 +1732,7 @@ def activity.kernel_local_memory_total
   else ok dev_total
 
 /-- [rupti::activity::apply_kernel_extra]:
-    Source: 'src/activity.rs', lines 843:0-855:1
+    Source: 'src/activity.rs', lines 836:0-848:1
     Visibility: public -/
 def activity.apply_kernel_extra
   (r : Array Std.U64 28#usize) (ext : activity.KernelExtra) :
@@ -1777,7 +1771,7 @@ def activity.apply_kernel_extra
   Array.update r3 27#usize i10
 
 /-- [rupti::activity::apply_mem_extra]:
-    Source: 'src/activity.rs', lines 859:0-870:1
+    Source: 'src/activity.rs', lines 852:0-863:1
     Visibility: public -/
 def activity.apply_mem_extra
   (r : Array Std.U64 28#usize) (graph_node : Std.U64) (graph_id : Std.U32)

@@ -223,7 +223,7 @@ def «activity_append» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_8); storage_dead(_6); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/activity.rs:843 rupti::activity::apply_kernel_extra
+-- src/activity.rs:836 rupti::activity::apply_kernel_extra
 def «activity_apply_kernel_extra» : Body := ⟨[
   ⟨"Assert", [1, 16], "storage_live(_0); storage_live(_7); storage_live(_8); storage_live(_12); storage_live(_13); storage_live(_18); storage_live(_22); storage_live(_27); storage_live(_33); storage_live(_38); storage_live(_41); storage_live(_46); storage_live(_50); storage_live(carve_req); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy (*ext).is_carveout_requested; _5 = move _6 & const 1u8; storage_dead(_6); _4 = cast<u64>(move _5); storage_dead(_5); _7 = cast<u32>(const 8i32); _8 = move _7 < const 64u32; assert assert(move _8 == true) (overflow) -> bb1 (unwind: bb16);"⟩,
   ⟨"Assert", [2, 16], "carve_req = move _4 wrap.<< const 8i32; storage_dead(_4); fake_read(carve_req); storage_live(carve_pct); storage_live(_10); storage_live(_11); _11 = copy (*ext).carveout_requested; _10 = cast<u64>(move _11); storage_dead(_11); _12 = cast<u32>(const 16i32); _13 = move _12 < const 64u32; assert assert(move _13 == true) (overflow) -> bb2 (unwind: bb16);"⟩,
@@ -243,7 +243,7 @@ def «activity_apply_kernel_extra» : Body := ⟨[
   ⟨"Return", [], "r[copy _49] = cast<u64>(move _47); storage_dead(_47); storage_dead(_49); _0 = copy r; storage_dead(carve_pct); storage_dead(carve_req); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/activity.rs:859 rupti::activity::apply_mem_extra
+-- src/activity.rs:852 rupti::activity::apply_mem_extra
 def «activity_apply_mem_extra» : Body := ⟨[
   ⟨"Assert", [1, 5], "storage_live(_0); storage_live(_8); storage_live(_13); storage_live(_16); storage_live(_6); _6 = copy graph_node; storage_live(_7); _7 = const 8usize; fake_read(r); _8 = copy _7 < const 28usize; assert assert(move _8 == true) (bounds_check) -> bb1 (unwind: bb5);"⟩,
   ⟨"rupti::activity::pair", [2, 5], "r[copy _7] = move _6; storage_dead(_6); storage_dead(_7); storage_live(_9); storage_live(_10); _10 = copy graph_id; storage_live(_11); _11 = copy channel_id; _9 = pair(move _10, move _11) -> bb2 (unwind: bb5);"⟩,
@@ -773,7 +773,7 @@ def «activity_intern_slot» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/activity.rs:825 rupti::activity::kernel_local_memory_total
+-- src/activity.rs:818 rupti::activity::kernel_local_memory_total
 def «activity_kernel_local_memory_total» : Body := ⟨[
   ⟨"rupti::activity::volume", [1, 7], "storage_live(_0); storage_live(per_grid); storage_live(_7); _7 = copy grid; storage_live(_8); storage_live(_9); _9 = copy block; storage_live(_10); storage_live(_11); _11 = copy local_per_thread; _10 = cast<u64>(move _11); storage_dead(_11); _8 = volume(move _9, move _10) -> bb1 (unwind: bb7);"⟩,
   ⟨"rupti::activity::volume", [2, 7], "storage_dead(_10); storage_dead(_9); per_grid = volume(move _7, move _8) -> bb2 (unwind: bb7);"⟩,
@@ -900,28 +900,22 @@ def «activity_reserve» : Body := ⟨[
 
 -- src/activity.rs:798 rupti::activity::resolve_stream_id
 def «activity_resolve_stream_id» : Body := ⟨[
-  ⟨"Switch", [1, 8], "storage_live(_0); storage_live(_8); _8 = copy api_known; if move _8 -> bb1 else -> bb8;"⟩,
-  ⟨"Switch", [2, 3], "storage_live(_9); storage_live(_10); _10 = copy api_handle; _9 = move _10 == const 2u64; if move _9 -> bb2 else -> bb3;"⟩,
-  ⟨"Goto", [7], "storage_dead(_10); _0 = copy tid; goto bb7;"⟩,
-  ⟨"Switch", [4, 5], "storage_dead(_10); storage_live(_11); storage_live(_12); _12 = copy api_handle; _11 = move _12 <= const 1u64; if move _11 -> bb4 else -> bb5;"⟩,
-  ⟨"Goto", [6], "storage_dead(_12); _0 = copy default_id; goto bb6;"⟩,
-  ⟨"Goto", [6], "storage_dead(_12); _0 = copy mapped_id; goto bb6;"⟩,
-  ⟨"Goto", [7], "storage_dead(_11); goto bb7;"⟩,
-  ⟨"Goto", [21], "storage_dead(_9); goto bb21;"⟩,
-  ⟨"Switch", [9, 10], "storage_live(_13); storage_live(_14); _14 = copy drv_handle; _13 = move _14 == const 2u64; if move _13 -> bb9 else -> bb10;"⟩,
-  ⟨"Goto", [20], "storage_dead(_14); _0 = copy tid; goto bb20;"⟩,
-  ⟨"Switch", [11, 12], "storage_dead(_14); storage_live(_15); storage_live(_16); _16 = copy drv_handle; _15 = move _16 <= const 1u64; if move _15 -> bb11 else -> bb12;"⟩,
-  ⟨"Goto", [15], "storage_dead(_16); goto bb15;"⟩,
-  ⟨"Switch", [13, 17], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy default_drv_handle; _17 = move _18 > const 2u64; if move _17 -> bb13 else -> bb17;"⟩,
-  ⟨"Switch", [14, 16], "storage_dead(_18); storage_live(_19); storage_live(_20); _20 = copy drv_handle; storage_live(_21); _21 = copy default_drv_handle; _19 = move _20 == move _21; if move _19 -> bb14 else -> bb16;"⟩,
-  ⟨"Goto", [15], "storage_dead(_21); storage_dead(_20); goto bb15;"⟩,
-  ⟨"Goto", [19], "_0 = copy default_id; goto bb19;"⟩,
-  ⟨"Goto", [18], "storage_dead(_21); storage_dead(_20); goto bb18;"⟩,
-  ⟨"Goto", [18], "storage_dead(_18); goto bb18;"⟩,
-  ⟨"Goto", [19], "_0 = copy mapped_id; goto bb19;"⟩,
-  ⟨"Goto", [20], "storage_dead(_19); storage_dead(_17); storage_dead(_15); goto bb20;"⟩,
-  ⟨"Goto", [21], "storage_dead(_13); goto bb21;"⟩,
-  ⟨"Return", [], "storage_dead(_8); return;"⟩], by decide +kernel⟩
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(h); storage_live(_9); _9 = copy api_known; if move _9 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [3], "h = copy api_handle; goto bb3;"⟩,
+  ⟨"Goto", [3], "h = copy drv_handle; goto bb3;"⟩,
+  ⟨"Switch", [4, 5], "storage_dead(_9); fake_read(h); storage_live(_10); storage_live(_11); _11 = copy h; _10 = move _11 == const 2u64; if move _10 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [15], "storage_dead(_11); _0 = copy tid; goto bb15;"⟩,
+  ⟨"Switch", [6, 7], "storage_dead(_11); storage_live(_12); storage_live(_13); _13 = copy h; _12 = move _13 <= const 1u64; if move _12 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [10], "storage_dead(_13); goto bb10;"⟩,
+  ⟨"Switch", [8, 12], "storage_dead(_13); storage_live(_14); storage_live(_15); _15 = copy default_drv_handle; _14 = move _15 > const 2u64; if move _14 -> bb8 else -> bb12;"⟩,
+  ⟨"Switch", [9, 11], "storage_dead(_15); storage_live(_16); storage_live(_17); _17 = copy h; storage_live(_18); _18 = copy default_drv_handle; _16 = move _17 == move _18; if move _16 -> bb9 else -> bb11;"⟩,
+  ⟨"Goto", [10], "storage_dead(_18); storage_dead(_17); goto bb10;"⟩,
+  ⟨"Goto", [14], "_0 = copy default_id; goto bb14;"⟩,
+  ⟨"Goto", [13], "storage_dead(_18); storage_dead(_17); goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_15); goto bb13;"⟩,
+  ⟨"Goto", [14], "_0 = copy mapped_id; goto bb14;"⟩,
+  ⟨"Goto", [15], "storage_dead(_16); storage_dead(_14); storage_dead(_12); goto bb15;"⟩,
+  ⟨"Return", [], "storage_dead(_10); storage_dead(h); return;"⟩], by decide +kernel⟩
 
 -- src/activity.rs:678 rupti::activity::runtime_memcpy_dir
 def «activity_runtime_memcpy_dir» : Body := ⟨[

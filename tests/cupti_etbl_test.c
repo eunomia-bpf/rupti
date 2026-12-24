@@ -1248,6 +1248,9 @@ int main(void) {
     Q sync_null[1] = {0};
     api(7, 131, 0, sync_null);
     api(7, 131, 1, sync_null);
+    // Blocking #2 check: cudaDeviceSynchronize (act=4) emits UINT32_MAX streamId, not def_sid
+    api(7, 165, 0, sync_null);
+    api(7, 165, 1, sync_null);
 
     assert(!cuptiActivityFlushAll(1));
     atomic_store(&i55_log_on, 0);
@@ -1260,9 +1263,9 @@ int main(void) {
     assert(def_sid > 0 && def_sid == drv_sid && prio_sid != def_sid);
 
     U n = atomic_load(&i55_log_n);
-    assert(n == 7);
+    assert(n == 8);
     // Find each record type (sync may be emitted inline before flush of HW ring)
-    U saw_k_def = 0, saw_k_prio = 0, saw_d2d = 0, saw_h2d_pin = 0, saw_d2h_page = 0, saw_ms = 0, saw_sync = 0;
+    U saw_k_def = 0, saw_k_prio = 0, saw_d2d = 0, saw_h2d_pin = 0, saw_d2h_page = 0, saw_ms = 0, saw_sync = 0, saw_ctx_sync = 0;
     for (U i = 0; i < n; ++i) {
       I55Rec *r = &i55_log[i];
       if (r->kind == 10 && r->stream == def_sid) {
@@ -1290,15 +1293,18 @@ int main(void) {
       } else if (r->kind == 2) {
         assert(r->stream == def_sid && r->e == 2);
         ++saw_ms;
-      } else if (r->kind == 38) {
-        assert(r->a == 3 && r->stream == def_sid);
+      } else if (r->kind == 38 && r->a == 3) {
+        assert(r->stream == def_sid);
         ++saw_sync;
+      } else if (r->kind == 38 && r->a == 4) {
+        assert(r->stream == UINT32_MAX);
+        ++saw_ctx_sync;
       } else {
         assert(0);
       }
     }
     assert(saw_k_def == 1 && saw_k_prio == 1 && saw_d2d == 1 && saw_h2d_pin == 1 &&
-           saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1);
+           saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1 && saw_ctx_sync == 1);
     assert(!cuptiFinalize());
   }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");

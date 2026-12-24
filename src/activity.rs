@@ -804,17 +804,10 @@ pub fn resolve_stream_id(
     tid: u32,
     mapped_id: u32,
 ) -> u32 {
-    if api_known {
-        if api_handle == 2 {
-            tid
-        } else if api_handle <= 1 {
-            default_id
-        } else {
-            mapped_id
-        }
-    } else if drv_handle == 2 {
+    let h = if api_known { api_handle } else { drv_handle };
+    if h == 2 {
         tid
-    } else if drv_handle <= 1 || (default_drv_handle > 2 && drv_handle == default_drv_handle) {
+    } else if h <= 1 || (default_drv_handle > 2 && h == default_drv_handle) {
         default_id
     } else {
         mapped_id

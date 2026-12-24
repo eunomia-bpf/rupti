@@ -479,21 +479,39 @@ theorem resolve_stream_id_unifies_default
     (api_known : Bool) (api_h drv_h def_drv : U64) (def_id tid mapped : U32) :
     activity.resolve_stream_id api_known api_h drv_h def_drv def_id tid mapped ⦃ r =>
       (api_known = true → api_h.val ≤ 1 → r = def_id) ∧
+      (api_known = true → def_drv.val > 2 → api_h = def_drv → r = def_id) ∧
       (api_known = false → drv_h.val ≤ 1 → r = def_id) ∧
       (api_known = false → def_drv.val > 2 → drv_h = def_drv → r = def_id) ∧
       ((api_known = true ∧ api_h = 2#u64) ∨ (api_known = false ∧ drv_h = 2#u64) → r = tid) ⦄ := by
   unfold activity.resolve_stream_id
+  have hspec (h : U64) :
+      (if h = 2#u64 then ok tid
+       else if h ≤ 1#u64 then ok def_id
+       else if def_drv > 2#u64 then
+         if h = def_drv then ok def_id else ok mapped
+       else ok mapped) ⦃ r =>
+          (h.val ≤ 1 → r = def_id) ∧
+          (def_drv.val > 2 → h = def_drv → r = def_id) ∧
+          (h = 2#u64 → r = tid) ⦄ := by
+    repeat' split
+    all_goals simp only [spec_ok]
+    all_goals refine ⟨?_, ?_, ?_⟩
+    all_goals intro h1; scalar_tac
   cases api_known
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    repeat' split
-    all_goals
-      simp only [spec_ok, false_implies, true_implies, false_and, true_and, false_or]
-      refine ⟨fun _ => by scalar_tac, fun _ h2 => by subst h2; scalar_tac, fun _ => by scalar_tac⟩
-  · simp only [↓reduceIte]
-    repeat' split
-    all_goals
-      simp only [spec_ok, Bool.true_eq_false, false_implies, true_implies, false_and, true_and]
-      refine ⟨fun _ => by scalar_tac, fun _ => by scalar_tac⟩
+  · simp only [Bool.false_eq_true, ↓reduceIte, bind_ok]
+    apply spec_mono (hspec drv_h)
+    intro r ⟨h1, h2, h3⟩
+    refine ⟨(by intro h; cases h), (by intro h; cases h), (fun _ => h1), (fun _ => h2), ?_⟩
+    rintro (⟨h, _⟩ | ⟨_, h⟩)
+    · cases h
+    · exact h3 h
+  · simp only [↓reduceIte, bind_ok]
+    apply spec_mono (hspec api_h)
+    intro r ⟨h1, h2, h3⟩
+    refine ⟨(fun _ => h1), (fun _ => h2), (by intro h; cases h), (by intro h; cases h), ?_⟩
+    rintro (⟨_, h⟩ | ⟨h, _⟩)
+    · exact h3 h
+    · cases h
 
 end ActivityProof
 
