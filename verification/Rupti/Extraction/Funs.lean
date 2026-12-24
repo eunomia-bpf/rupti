@@ -7331,6 +7331,290 @@ def cupti_ops.fnv1a_bytes_loop
 def cupti_ops.fnv1a_bytes (bytes : Slice Std.U8) : RustM Std.U32 := do
   cupti_ops.fnv1a_bytes_loop bytes 2166136261#u32 0#usize
 
+/-- [rupti::cupti_ops::PLAN_SIGNATURE]
+    Source: 'src/cupti_ops.rs', lines 420:0-420:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PLAN_SIGNATURE : Std.U32 := 1381322802#u32
+
+/-- [rupti::cupti_ops::PM_MAX_SAMPLES]
+    Source: 'src/cupti_ops.rs', lines 421:0-421:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_MAX_SAMPLES : Std.Usize := 65536#usize
+
+/-- [rupti::cupti_ops::PM_MAX_GPUS]
+    Source: 'src/cupti_ops.rs', lines 422:0-422:34
+    Visibility: public -/
+@[global_simps, irreducible] def cupti_ops.PM_MAX_GPUS : Std.Usize := 16#usize
+
+/-- [rupti::cupti_ops::PM_METRIC_COUNT]
+    Source: 'src/cupti_ops.rs', lines 423:0-423:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_METRIC_COUNT : Std.Usize := 21#usize
+
+/-- [rupti::cupti_ops::PM_ALL_METRICS]
+    Source: 'src/cupti_ops.rs', lines 424:0-424:62
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_ALL_METRICS : RustM Std.U32 := do
+  let i ← 1#u32 <<< cupti_ops.PM_METRIC_COUNT
+  i - 1#u32
+
+/-- [rupti::cupti_ops::PM_BASIC_METRICS]
+    Source: 'src/cupti_ops.rs', lines 425:0-425:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_BASIC_METRICS : Std.U32 := 691#u32
+
+/-- [rupti::cupti_ops::PM_HEADER_SIZE]
+    Source: 'src/cupti_ops.rs', lines 426:0-426:37
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_HEADER_SIZE : Std.Usize := 16#usize
+
+/-- [rupti::cupti_ops::PM_SAMPLE_SIZE]
+    Source: 'src/cupti_ops.rs', lines 427:0-427:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_SAMPLE_SIZE : Std.Usize := 104#usize
+
+/-- [rupti::cupti_ops::profiler_valid_plan]:
+    Source: 'src/cupti_ops.rs', lines 429:0-431:1
+    Visibility: public -/
+def cupti_ops.profiler_valid_plan
+  (signature : Std.U32) (mask : Std.U32) : RustM Bool := do
+  if signature = cupti_ops.PLAN_SIGNATURE
+  then
+    if mask > 0#u32
+    then let i ← cupti_ops.PM_ALL_METRICS
+         ok (mask <= i)
+    else ok false
+  else ok false
+
+/-- [rupti::cupti_ops::profiler_image_capacity]:
+    Source: 'src/cupti_ops.rs', lines 434:0-444:1
+    Visibility: public -/
+def cupti_ops.profiler_image_capacity
+  (bytes : Std.Usize) : RustM (core.option.Option Std.Usize) := do
+  if bytes < cupti_ops.PM_HEADER_SIZE
+  then ok core.option.Option.None
+  else
+    let payload ← bytes - cupti_ops.PM_HEADER_SIZE
+    let cap ← payload / cupti_ops.PM_SAMPLE_SIZE
+    if cap = 0#usize
+    then ok core.option.Option.None
+    else
+      if cap > cupti_ops.PM_MAX_SAMPLES
+      then ok core.option.Option.None
+      else
+        let i ← payload % cupti_ops.PM_SAMPLE_SIZE
+        if i != 0#usize
+        then ok core.option.Option.None
+        else ok (core.option.Option.Some cap)
+
+/-- [rupti::cupti_ops::profiler_image_header_valid]:
+    Source: 'src/cupti_ops.rs', lines 446:0-453:1
+    Visibility: public -/
+def cupti_ops.profiler_image_header_valid
+  (signature : Std.U32) (mask : Std.U32) (count : Std.Usize)
+  (capacity : Std.Usize) :
+  RustM Bool
+  := do
+  let b ← cupti_ops.profiler_valid_plan signature mask
+  if b
+  then ok (count <= capacity)
+  else ok false
+
+/-- [rupti::cupti_ops::profiler_data_size]:
+    Source: 'src/cupti_ops.rs', lines 455:0-462:1
+    Visibility: public -/
+def cupti_ops.profiler_data_size
+  (max_samples : Std.U32) : RustM (core.option.Option Std.Usize) := do
+  let n ← lift (UScalar.cast .Usize max_samples)
+  if n = 0#usize
+  then ok core.option.Option.None
+  else
+    if n > cupti_ops.PM_MAX_SAMPLES
+    then ok core.option.Option.None
+    else
+      let i ← n * cupti_ops.PM_SAMPLE_SIZE
+      let i1 ← cupti_ops.PM_HEADER_SIZE + i
+      ok (core.option.Option.Some i1)
+
+/-- [rupti::cupti_ops::profiler_sample_offset]:
+    Source: 'src/cupti_ops.rs', lines 464:0-470:1
+    Visibility: public -/
+def cupti_ops.profiler_sample_offset
+  (index : Std.Usize) : RustM (core.option.Option Std.Usize) := do
+  if index < cupti_ops.PM_MAX_SAMPLES
+  then
+    let i ← index * cupti_ops.PM_SAMPLE_SIZE
+    let i1 ← cupti_ops.PM_HEADER_SIZE + i
+    ok (core.option.Option.Some i1)
+  else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::profiler_pm_status]:
+    Source: 'src/cupti_ops.rs', lines 472:0-482:1
+    Visibility: public -/
+def cupti_ops.profiler_pm_status (rc : Std.I32) : RustM Std.I32 := do
+  if rc = (-13)#i32
+  then ok 35#i32
+  else
+    if rc = (-1)#i32
+    then ok 35#i32
+    else
+      if rc = 27#i32
+      then ok 35#i32
+      else
+        if rc = 107#i32
+        then ok 35#i32
+        else
+          if rc = 0#i32
+          then ok 0#i32
+          else if rc = (-16)#i32
+               then ok 12#i32
+               else ok 27#i32
+
+/-- [rupti::cupti_ops::profiler_configure_check]:
+    Source: 'src/cupti_ops.rs', lines 485:0-522:1
+    Visibility: public -/
+def cupti_ops.profiler_configure_check
+  (running : Bool) (stopped : Bool) (sampling_interval : Std.U64)
+  (hw_buf_bytes : Std.Usize) (plan_sig : Std.U32) (plan_mask : Std.U32)
+  (trigger_mode : Std.U32) (available : Std.U32) :
+  RustM (Std.I32 × Std.U64)
+  := do
+  if running
+  then ok (1#i32, 0#u64)
+  else
+    if stopped
+    then ok (1#i32, 0#u64)
+    else
+      if sampling_interval = 0#u64
+      then ok (1#i32, 0#u64)
+      else
+        if hw_buf_bytes = 0#usize
+        then ok (1#i32, 0#u64)
+        else
+          let b ← cupti_ops.profiler_valid_plan plan_sig plan_mask
+          if b
+          then
+            if trigger_mode > 1#u32
+            then ok (27#i32, 0#u64)
+            else
+              let i ← lift (~~~ available)
+              let i1 ← lift (plan_mask &&& i)
+              if i1 != 0#u32
+              then ok (27#i32, 0#u64)
+              else
+                if trigger_mode = 0#u32
+                then
+                  let b1 ← pma.pm_interval_valid sampling_interval
+                  if b1
+                  then
+                    let cap ←
+                      if trigger_mode = 0#u32
+                      then hw_buf_bytes / cupti_ops.PM_SAMPLE_SIZE
+                      else ok 1#usize
+                    if cap = 0#usize
+                    then ok (1#i32, 0#u64)
+                    else
+                      let clamped ←
+                        if cap > cupti_ops.PM_MAX_SAMPLES
+                        then ok cupti_ops.PM_MAX_SAMPLES
+                        else ok cap
+                      let i2 ← lift (UScalar.cast .U64 clamped)
+                      ok (0#i32, i2)
+                  else ok (1#i32, 0#u64)
+                else
+                  let cap ←
+                    if trigger_mode = 0#u32
+                    then hw_buf_bytes / cupti_ops.PM_SAMPLE_SIZE
+                    else ok 1#usize
+                  if cap = 0#usize
+                  then ok (1#i32, 0#u64)
+                  else
+                    let clamped ←
+                      if cap > cupti_ops.PM_MAX_SAMPLES
+                      then ok cupti_ops.PM_MAX_SAMPLES
+                      else ok cap
+                    let i2 ← lift (UScalar.cast .U64 clamped)
+                    ok (0#i32, i2)
+          else ok (27#i32, 0#u64)
+
+/-- [rupti::cupti_ops::profiler_decode_stop_reason]:
+    Source: 'src/cupti_ops.rs', lines 524:0-530:1
+    Visibility: public -/
+def cupti_ops.profiler_decode_stop_reason
+  (count : Std.Usize) (capacity : Std.Usize) : RustM Std.U32 := do
+  if count = capacity
+  then ok 1#u32
+  else ok 2#u32
+
+/-- [rupti::cupti_ops::profiler_sample_deltas]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 535:4-538:5
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.profiler_sample_deltas_loop.body
+  (prev : Array Std.U32 20#usize) (cur : Array Std.U32 20#usize)
+  (out : Array Std.U32 20#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U32 20#usize) × Std.Usize) (Array Std.U32
+    20#usize))
+  := do
+  if i < 20#usize
+  then
+    let i1 ← Array.index_usize cur i
+    let i2 ← Array.index_usize prev i
+    let i3 ← core.num.U32.wrapping_sub i1 i2
+    let a ← Array.update out i i3
+    let i4 ← i + 1#usize
+    ok (cont (a, i4))
+  else ok (done out)
+
+/-- [rupti::cupti_ops::profiler_sample_deltas]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 535:4-538:5
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.profiler_sample_deltas_loop
+  (prev : Array Std.U32 20#usize) (cur : Array Std.U32 20#usize)
+  (out : Array Std.U32 20#usize) (i : Std.Usize) :
+  RustM (Array Std.U32 20#usize)
+  := do
+  loop
+    (fun (out1, i1) => cupti_ops.profiler_sample_deltas_loop.body prev cur out1
+      i1)
+    (out, i)
+
+/-- [rupti::cupti_ops::profiler_sample_deltas]:
+    Source: 'src/cupti_ops.rs', lines 532:0-540:1
+    Visibility: public -/
+def cupti_ops.profiler_sample_deltas
+  (prev : Array Std.U32 20#usize) (cur : Array Std.U32 20#usize) :
+  RustM (Array Std.U32 20#usize)
+  := do
+  let out ← core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+  cupti_ops.profiler_sample_deltas_loop prev cur out 0#usize
+
+/-- [rupti::cupti_ops::profiler_deadline_catchup]:
+    Source: 'src/cupti_ops.rs', lines 542:0-548:1
+    Visibility: public -/
+def cupti_ops.profiler_deadline_catchup
+  (deadline : Std.U64) (now : Std.U64) (interval : Std.U64) :
+  RustM Std.U64
+  := do
+  if interval != 0#u64
+  then
+    if now > deadline
+    then
+      let i ← now - deadline
+      let i1 ← i / interval
+      let i2 ← core.num.U64.wrapping_mul i1 interval
+      core.num.U64.wrapping_add deadline i2
+    else ok deadline
+  else ok deadline
+
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/event.rs', lines 2:9-2:14
     Visibility: public -/

@@ -1,7 +1,7 @@
 #include <cupti_profiler_target.h>
 #include <cupti_profiler_host.h>
 #include <cupti_pmsampling.h>
-#include "../cupti/src/profiler_params.h"
+#include "profiler_params.h"
 static_assert(offsetof(CUpti_Profiler_Initialize_Params, structSize) ==
               offsetof(ProfilerInitialize, structSize));
 static_assert(offsetof(CUpti_Profiler_Initialize_Params, pPriv) ==
