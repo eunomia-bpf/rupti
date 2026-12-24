@@ -346,20 +346,37 @@ static void graph_update_child(Graph *g, uint64_t container, void *child) {
 
 #include "banks.h"
 #include "ptx_graph.h"
-#include "dyn_graph.h"
+extern void dyn_strip_injected(void);
+extern bool dyn_order_nodes(void *, uint64_t *, size_t);
+extern DynStamps *dyn_splice_graph(void *, void *, int, size_t);
+extern void dyn_drain(DynStamps *);
+extern void dyn_begin_launch(DynStamps *, bool);
+extern uint32_t dyn_end_launch(DynStamps *, const Work *, uint64_t);
+extern void dyn_poll(DynStamps *, bool);
+extern int dyn_hw_ring_idx(const DynStamps *);
+extern void dyn_release(DynStamps *, bool);
+extern void dyn_retire_modules(void);
+extern void dyn_update_node(DynStamps *, uint32_t, uint64_t, const void *);
+
+int shim_dyn_edges(uint64_t g, uint64_t *a, uint64_t *b, size_t *n) { return edges(g, a, b, n); }
+int shim_dyn_link_nodes(uint64_t g, const uint64_t *a, const uint64_t *b, size_t n) {
+    return link_nodes(g, a, b, n);
+}
+void *shim_dyn_current_context(void) { return current_context(); }
+bool shim_dyn_capturing(void *s) { return capturing(s); }
+const void *shim_dyn_clock_fn(void) { return (const void *)LOAD(clock_fn); }
+void shim_dyn_count_drops(size_t n) { count_drops(n); }
+void shim_dyn_lost_graph(void) { lost_graph(); }
+const char *shim_dyn_kernel_name(void *fn) { return kernel_name(fn, 1, NULL); }
+void *shim_dyn_graph_child(uint64_t node) { return graph_child(node); }
+uint32_t shim_dyn_capture_stream(void *g, uint64_t node) { return capture_stream(g, node, NULL); }
 
 static bool graph_order_nodes(void *graph, uint64_t *list, size_t n) {
     if (n == 1) {
         size_t actual = n;
         return !nodes((uintptr_t)graph, list, &actual) && actual == n;
     }
-    size_t count;
-    uint32_t work;
-    if (!dyn_collect_topology(graph, n, true, true, &count, &work) || count != n)
-        return false;
-    for (size_t i = 0; i < n; ++i)
-        list[i] = dyn_nodes[dyn_order[i]];
-    return true;
+    return dyn_order_nodes(graph, list, n);
 }
 
 static void drain(Graph *slot, size_t index) {
@@ -403,13 +420,7 @@ static void poll_graphs(bool release) {
             continue;
         }
         if (slot->dyn) {
-            dyn_drain(slot->dyn);
-            if (release) {
-                StampRing *q = &slot->dyn->ring;
-                count_drops(q->pending);
-                while (q->pending)
-                    stamp_shift(q, false);
-            }
+            dyn_poll(slot->dyn, release);
             graph_unlock(slot);
             continue;
         }
@@ -620,24 +631,13 @@ static int replay(Call *call, int (*real)(void *, void *), void *exec, void *str
     }
     if (slot && slot->dyn) {
         DynStamps *ds = slot->dyn;
-        StampRing *q = &ds->ring;
-        if (q->pending == DYN_BANKS)
-            dyn_drain(ds);
+        dyn_begin_launch(ds, false);
         errno = saved;
         int rc = real(slot->exec, stream);
         if (!rc) {
-            if (q->pending == DYN_BANKS)
+            uint32_t drops = dyn_end_launch(ds, &call->work, call->mask);
+            for (uint32_t d = 0; d < drops; ++d)
                 lost_graph();
-            size_t bank_idx = q->submitted & (DYN_BANKS - 1);
-            dyn_forget(ds, bank_idx);
-            ds->work[bank_idx] = call->work;
-            ds->launch_mask[bank_idx] = call->mask;
-            if (ds->module->clock != clock_fn) {
-                ds->work[bank_idx].kind = 0;
-                ds->launch_mask[bank_idx] = 0;
-                lost_graph();
-            }
-            stamp_shift(q, true);
         }
         graph_unlock(slot);
         return rc;
