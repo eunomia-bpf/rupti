@@ -1111,11 +1111,7 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
         return;
     }
     DynStamps *ds = slot->dyn;
-    if (ds->ring.pending == DYN_BANKS) {
-        etbl_tls.in_alloc = true;
-        dyn_drain(ds);
-        etbl_tls.in_alloc = false;
-    }
+    dyn_begin_launch(ds, true);
     uint32_t g_id = uid(exec);
     if (!g_id) {
         g_id = 1;
@@ -1151,20 +1147,10 @@ static void etbl_graph_end_launch(int rc) {
     }
     DynStamps *ds = slot->dyn;
     if (!rc && ds) {
-        StampRing *q = &ds->ring;
-        if (q->pending == DYN_BANKS) {
+        uint32_t drops = dyn_end_launch(ds, &etbl_tls.g_launch_work, etbl_tls.g_launch_mask);
+        for (uint32_t d = 0; d < drops; ++d) {
             lost_etbl();
         }
-        size_t bidx = q->submitted & (DYN_BANKS - 1);
-        dyn_forget(ds, bidx);
-        ds->work[bidx] = etbl_tls.g_launch_work;
-        ds->launch_mask[bidx] = etbl_tls.g_launch_mask;
-        if (ds->module->clock != LOAD(clock_fn)) {
-            ds->work[bidx].kind = 0;
-            ds->launch_mask[bidx] = 0;
-            lost_etbl();
-        }
-        stamp_shift(q, true);
     }
     graph_unlock(slot);
 }
@@ -1320,7 +1306,7 @@ static void etbl_update_begin(uint32_t id, const void *params, EtblTls *tls) {
     }
     tls->in_alloc = true;
     tls->updating = g;
-    tls->replacement = dyn_splice_graph(p[1], g->context, g->dyn->hw_ring_idx, graph_budget);
+    tls->replacement = dyn_splice_graph(p[1], g->context, dyn_hw_ring_idx(g->dyn), graph_budget);
     tls->in_alloc = false;
 }
 

@@ -201,13 +201,17 @@ unsafe extern "C" fn stamp_plan(
     g.plan_stamps(source, budget).unwrap_or(0)
 }
 
-#[no_mangle]
-extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
+pub(crate) fn stamp_shift_rs(q: &mut StampRing, submit: bool) {
     if submit {
         // Timestamp graphs likewise insert GPU work outside the event FIFO.
         CHAIN_EPOCH.fetch_add(1, Release);
     }
     *q = graph::transition(*q, submit);
+}
+
+#[no_mangle]
+extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
+    stamp_shift_rs(q, submit);
 }
 
 #[no_mangle]
@@ -286,11 +290,6 @@ extern "C" fn hw_scan_limit(head: u64, tail: u64, flush: bool) -> usize {
 }
 
 #[no_mangle]
-extern "C" fn hw_graph_offset(bank: usize, slot: usize, row_slots: usize) -> usize {
-    hw_stamp::graph_stamp_offset(bank, slot, row_slots).unwrap_or(usize::MAX)
-}
-
-#[no_mangle]
 unsafe extern "C" fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
     let Some(slot) = HW_CLOCKS.get(idx) else {
         return false;
@@ -301,8 +300,7 @@ unsafe extern "C" fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c
     ok
 }
 
-#[no_mangle]
-unsafe extern "C" fn hw_emit_raw(idx: usize, raw_s: u64, raw_e: u64, work: &Work) -> bool {
+pub(crate) unsafe fn hw_emit_raw_rs(idx: usize, raw_s: u64, raw_e: u64, work: &Work) -> bool {
     let Some(slot) = HW_CLOCKS.get(idx) else {
         return false;
     };
@@ -314,6 +312,11 @@ unsafe extern "C" fn hw_emit_raw(idx: usize, raw_s: u64, raw_e: u64, work: &Work
     };
     emit_work(work, s, e, 0);
     true
+}
+
+#[no_mangle]
+unsafe extern "C" fn hw_emit_raw(idx: usize, raw_s: u64, raw_e: u64, work: &Work) -> bool {
+    unsafe { hw_emit_raw_rs(idx, raw_s, raw_e, work) }
 }
 
 #[no_mangle]
@@ -337,26 +340,6 @@ unsafe extern "C" fn hw_emit_qmd_pair(idx: usize, beg_ts: u64, end_ts: u64, work
         return false;
     };
     unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
-}
-
-#[no_mangle]
-unsafe extern "C" fn graph_ready(
-    pending: *const u32,
-    n: usize,
-    rank: usize,
-    budget: usize,
-) -> usize {
-    if !graph::scale::per_node(n, budget) || graph::scale::bracket(rank, n, rank, budget).is_none()
-    {
-        return usize::MAX;
-    }
-    // The planner owns n initialized residual indegrees for the duration of the call.
-    graph::ready_words(unsafe { core::slice::from_raw_parts(pending, n) }).unwrap_or(usize::MAX)
-}
-
-#[no_mangle]
-extern "C" fn graph_forward(i: usize, j: usize, n: usize) -> bool {
-    graph::bridge(i, j, n, true, true).is_some()
 }
 
 #[no_mangle]
