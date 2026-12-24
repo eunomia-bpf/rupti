@@ -990,34 +990,16 @@ static void etbl_graph_begin_inst(void *ctx, const void *params, uint64_t mask) 
     const void *const *p = (const void *const *)params;
     void **ph_exec = (void **)p[0];
     void *h_graph = (void *)p[1];
-    if (!ph_exec || !h_graph || atomic_exchange(&graph_busy, true)) {
-        return;
-    }
-    Graph *slot = NULL;
-    for (uint32_t i = 0; i < graph_limit; ++i) {
-        if (!graphs[i].exec && !graphs[i].graph.owner && !graphs[i].dyn) {
-            slot = &graphs[i];
-            break;
-        }
-    }
-    if (!slot) {
-        graph_busy = false;
+    if (!ph_exec || !h_graph) {
         return;
     }
     int ridx = etbl_ensure_ring(ctx);
-    memset(slot, 0, offsetof(Graph, extra));
-    slot->context = ctx;
-    slot->source = h_graph;
-    slot->hardware = ridx >= 0 && qmd_has_tramp(ridx);
-    etbl_tls.in_alloc = true;
+    bool has_tramp = ridx >= 0 && qmd_has_tramp(ridx);
     DynStamps *ds = NULL;
-    if (slot->hardware)
-        graph_metadata(slot, h_graph);
-    else
-        ds = dyn_splice_graph(h_graph, ctx, ridx, graph_budget);
-    etbl_tls.in_alloc = false;
-    if (!ds && !slot->hardware)
-        slot->whole = true;
+    Graph *slot = etbl_graph_inst_begin(ctx, h_graph, mask, ridx, has_tramp, &ds);
+    if (!slot) {
+        return;
+    }
     etbl_tls.g_inst_slot = slot;
     etbl_tls.g_inst_out = ph_exec;
     etbl_tls.g_inst_dyn = ds;
@@ -1030,21 +1012,9 @@ static void etbl_graph_end_inst(int rc) {
     etbl_tls.g_inst_slot = NULL;
     etbl_tls.g_inst_out = NULL;
     etbl_tls.g_inst_dyn = NULL;
-    if (!slot)
-        return;
-    etbl_tls.in_alloc = true;
-    if (ds)
-        dyn_strip_injected();
-    if (!rc && ph_exec && *ph_exec) {
-        slot->dyn = ds;
-        graph_publish(slot, *ph_exec);
-        live_graphs = true;
-    } else {
-        dyn_release(ds, false);
-        graph_free_storage(slot);
+    if (slot) {
+        etbl_graph_inst_end(slot, ph_exec, ds, rc);
     }
-    etbl_tls.in_alloc = false;
-    graph_busy = false;
 }
 
 static inline uint64_t etbl_fast_mask(void *ctx);
@@ -1063,9 +1033,10 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
     if (!exec) {
         return;
     }
-    Graph *slot = graph_lock(exec);
-    if (graph_whole || (slot && slot->whole)) {
-        if (slot) graph_unlock(slot);
+    EtblGraphLaunchInfo info = {0};
+    Graph *slot = etbl_graph_launch_lock(exec, &info);
+    if (graph_whole || (slot && info.whole)) {
+        if (slot) etbl_graph_unlock(slot);
         Work whole = graph_op(exec, strm).work;
         whole.id = corr_id;
         whole.name = "<graph>";
@@ -1081,7 +1052,7 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
         etbl_tls.in_graph_replay = true;
         return;
     }
-    if (ctx && qmd_is_ready() && (!slot || slot->hardware)) {
+    if (ctx && qmd_is_ready() && (!slot || info.hardware)) {
         int qidx = etbl_find_ring(ctx);
         if (qidx < 0) {
             qidx = etbl_ensure_ring(ctx);
@@ -1100,18 +1071,17 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
             etbl_tls.g_qmd_kind = (qmask & ACTIVITY_BIT(10)) ? 10 : ((qmask & ACTIVITY_BIT(3)) ? 3 : 0);
             etbl_tls.g_launch_slot = slot;
             if (slot)
-                memset(etbl_tls.matched, 0, ((slot->count + 63) / 64) * sizeof(uint64_t));
+                memset(etbl_tls.matched, 0, ((info.count + 63) / 64) * sizeof(uint64_t));
             etbl_tls.in_graph_qmd = true;
             return;
         }
     }
-    if (!slot || !slot->dyn) {
+    if (!slot || !info.has_dyn) {
         if (slot)
-            graph_unlock(slot);
+            etbl_graph_unlock(slot);
         return;
     }
-    DynStamps *ds = slot->dyn;
-    dyn_begin_launch(ds, true);
+    etbl_graph_launch_begin_dyn(slot);
     uint32_t g_id = uid(exec);
     if (!g_id) {
         g_id = 1;
@@ -1142,69 +1112,19 @@ static void etbl_graph_end_launch(int rc) {
     etbl_tls.g_launch_slot = NULL;
     etbl_tls.in_graph_replay = false;
     etbl_tls.in_graph_qmd = false;
-    if (!slot) {
-        return;
+    if (slot) {
+        etbl_graph_launch_end(slot, &etbl_tls.g_launch_work, etbl_tls.g_launch_mask, rc);
     }
-    DynStamps *ds = slot->dyn;
-    if (!rc && ds) {
-        uint32_t drops = dyn_end_launch(ds, &etbl_tls.g_launch_work, etbl_tls.g_launch_mask);
-        for (uint32_t d = 0; d < drops; ++d) {
-            lost_etbl();
-        }
-    }
-    graph_unlock(slot);
 }
 
 static void etbl_graph_destroy(const void *params) {
-    if (!params || !LOAD(live_graphs) || !graph_registered(*(void *const *)params))
-        return;
-    while (atomic_exchange(&graph_busy, true)) {}
-    Graph *slot = graph_lock(*(void *const *)params);
-    if (slot) {
-        etbl_tls.in_alloc = true;
-        dyn_release(slot->dyn, false);
-        slot->dyn = NULL;
-        graph_free_storage(slot);
-        graph_unlock(slot);
-        while (graph_high && !graphs[graph_high - 1].exec)
-            --graph_high;
-        live_graphs = graph_high != 0;
-        etbl_tls.in_alloc = false;
+    if (params) {
+        etbl_graph_destroy_exec(*(void *const *)params);
     }
-    graph_busy = false;
-}
-
-// Match each captured work node once per submission. Graph enumeration order
-// is only a hint. Different streams may be scheduled in a different order.
-static const Work *etbl_graph_node(EtblTls *tls, const Work *work, uint64_t fn) {
-    Graph *slot = tls->g_launch_slot;
-    if (!slot || !slot->hardware || !slot->count)
-        return NULL;
-    size_t i = tls->g_node_seq - 1;
-    for (size_t j = 0; j < slot->count; ++j, ++i) {
-        if (i >= slot->count)
-            i = 0;
-        uint64_t bit = UINT64_C(1) << (i % 64);
-        Work *node = &slot->nodes[i];
-        if ((tls->matched[i / 64] & bit) || (fn ? node->kind != 10 : node->kind != work->kind))
-            continue;
-        if (fn && (slot->copies[i] != fn || memcmp(&node->grid, &work->grid, sizeof(Dimensions)) ||
-                   memcmp(&node->block, &work->block, sizeof(Dimensions))))
-            continue;
-        tls->matched[i / 64] |= bit;
-        return node;
-    }
-    return NULL;
 }
 
 static void etbl_attribute_node(EtblTls *tls, Work *work, uint64_t fn) {
-    const Work *node = etbl_graph_node(tls, work, fn);
-    if (node) {
-        work->node = node->node;
-        if (node->stream) work->stream = node->stream;
-        if (node->graph) work->graph = node->graph;
-        work->dynamic = node->dynamic;
-    }
+    etbl_graph_attribute_node(tls->g_launch_slot, tls->matched, tls->g_node_seq, work, fn);
 }
 
 static inline uint64_t etbl_fast_mask(void *ctx) {
@@ -1247,31 +1167,13 @@ typedef struct {
     uint32_t index;
 } QmdNodeMatch;
 
+extern bool etbl_graph_qmd_match(Graph *, uint64_t *, uint32_t, Work *, uint64_t, uint32_t,
+                                 QmdNodeMatch *);
+
 bool shim_qmd_match_graph_node(Work *tpl, uint64_t fn, uint32_t ordinal, QmdNodeMatch *m) {
     EtblTls *tls = etbl_tls_ptr();
-    Graph *g = tls->g_launch_slot;
-    if (g && g->count) {
-        uint32_t i = m->index;
-        if (__builtin_expect(m->owner == g && m->ordinal == ordinal && i < g->count &&
-                !(tls->matched[i / 64] & (UINT64_C(1) << (i % 64))), 1)) {
-            tls->matched[i / 64] |= UINT64_C(1) << (i % 64);
-            return true;
-        }
-        const Work *node = etbl_graph_node(tls, tpl, fn);
-        m->owner = node ? g : NULL;
-        m->ordinal = ordinal;
-        m->index = node ? (uint32_t)(node - g->nodes) : 0;
-        tpl->dynamic = node ? node->dynamic : 0;
-        tpl->stream = node ? node->stream : 0;
-        tpl->graph = node ? node->graph : 0;
-        tpl->node = node ? node->node : 0;
-        return node != NULL;
-    } else if (m->owner) {
-        m->owner = NULL;
-        tpl->dynamic = tpl->stream = tpl->graph = 0;
-        tpl->node = 0;
-    }
-    return false;
+    return etbl_graph_qmd_match(tls->g_launch_slot, tls->matched, tls->g_node_seq, tpl, fn,
+                                ordinal, m);
 }
 
 static inline uint32_t etbl_ctx_uid(EtblTls *tls, void *ctx) {
@@ -1293,21 +1195,14 @@ static bool etbl_is_update(uint32_t id) {
 
 static void etbl_update_begin(uint32_t id, const void *params, EtblTls *tls) {
     void *const *p = params;
-    if (!p || (id != 561 && id != 696) || !LOAD(live_graphs))
+    if (!p || (id != 561 && id != 696))
         return;
-    // Mirror the PTX markers in the candidate graph for CUDA's topology
-    // comparison. Keep the current rows and metadata intact on failure.
-    while (atomic_exchange(&graph_busy, true)) {}
-    Graph *g = graph_lock(p[0]);
-    if (!g || !g->dyn) {
-        if (g) graph_unlock(g);
-        graph_busy = false;
-        return;
+    Graph *g = NULL;
+    DynStamps *rep = etbl_graph_update_begin(p[0], p[1], &g);
+    if (g) {
+        tls->updating = g;
+        tls->replacement = rep;
     }
-    tls->in_alloc = true;
-    tls->updating = g;
-    tls->replacement = dyn_splice_graph(p[1], g->context, dyn_hw_ring_idx(g->dyn), graph_budget);
-    tls->in_alloc = false;
 }
 
 static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tls) {
@@ -1317,26 +1212,12 @@ static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tl
         const int *result = p[id == 561 ? 3 : 2];
         if (result) rc = *result;
     }
-    tls->in_alloc = true;
     if (full && tls->updating) {
         Graph *g = tls->updating;
         DynStamps *candidate = tls->replacement;
-        if (candidate)
-            dyn_strip_injected();
-        if (!rc) {
-            DynStamps *old = g->dyn;
-            g->dyn = candidate;
-            g->whole = !candidate;
-            g->source = p[1];
-            dyn_release(old, false);
-            qmd_bump_cache_gen();
-        } else {
-            dyn_release(candidate, false);
-        }
         tls->updating = NULL;
         tls->replacement = NULL;
-        graph_unlock(g);
-        graph_busy = false;
+        etbl_graph_update_commit(g, p ? p[1] : NULL, candidate, rc);
     } else if (!rc && p) {
         const void *value = p[2];
         // CUgraphNodeParams starts with four words followed by the tagged
@@ -1356,35 +1237,8 @@ static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tl
                 memcpy(&value, value, sizeof value);
             }
         }
-        bool plan = full || id == 586;
-        if (plan) while (atomic_exchange(&graph_busy, true)) {}
-        Graph *g = graph_lock(p[0]);
-        if (g) {
-            if (full && g->hardware) {
-                graph_metadata(g, p[1]);
-            } else if (g->dyn && !full && id != 714) {
-                dyn_update_node(g->dyn, id, (uintptr_t)p[1], value);
-            } else if (g->hardware && (id == 538 || id == 692) && value) {
-                const KernelParams *kp = value;
-                for (size_t i = 0; i < g->count; ++i) {
-                    if (g->nodes[i].node != (uintptr_t)p[1]) continue;
-                    g->copies[i] = (uintptr_t)kp->function;
-                    g->nodes[i].grid = kp->grid;
-                    g->nodes[i].block = kp->block;
-                    g->nodes[i].dynamic = kp->shared;
-                    break;
-                }
-            } else if (g->hardware && id == 586) {
-                graph_update_child(g, (uintptr_t)p[1], (void *)value);
-            }
-            qmd_bump_cache_gen();
-            graph_unlock(g);
-        } else {
-            qmd_bump_cache_gen();
-        }
-        if (plan) graph_busy = false;
+        etbl_graph_update_node(p[0], p[1], value, id, full);
     }
-    tls->in_alloc = false;
 }
 
 static uint32_t dispatch_transfer_detail(void);
@@ -2229,6 +2083,7 @@ static bool etbl_ensure_init(void) {
     etbl_applied_fixed = 0;
     const char *force_ptx = getenv("RUPTI_FORCE_PTX_GRAPH");
     graph_budget = graph_node_budget();
+    graph_set_budget(graph_budget);
     graph_whole = graph_budget == 0;
     if (!graph_whole && (!force_ptx || force_ptx[0] != '1')) {
         static const EtblUuid uuid_cbl = {{0x21, 0x31, 0x8c, 0x60, 0x97, 0x14, 0x32, 0x48,
@@ -2359,7 +2214,7 @@ static inline void etbl_compute_sigs(uint64_t *out_a, uint64_t *out_b, uint64_t 
     *out_k = k;
     *out_a = k | (qmd_patched_live_count() ? ACTIVITY_BIT(61) : 0) |
              (scope_is_scoped() ? ACTIVITY_BIT(62) : 0) |
-             (LOAD(live_graphs) ? ACTIVITY_BIT(63) : 0);
+             (graph_has_live() ? ACTIVITY_BIT(63) : 0);
     *out_b = (LOAD(capture_depth) ? 16ULL : 0) | (LOAD(etbl_bits_gen) << 8) |
              (LOAD(subscriber) ? 1ULL : 0) | (scope_domain_bits(3) ? 4ULL : 0) |
              (scope_domain_bits(4) ? 8ULL : 0);
@@ -2444,7 +2299,7 @@ static void etbl_sync_domains(void) {
 
         collect_metadata_bits(want_api, k);
 
-        if (need_gpu || qmd_disarm || LOAD(live_graphs) ||
+        if (need_gpu || qmd_disarm || graph_has_live() ||
             (k & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
             if (cap_active) {
                 static const uint32_t capture_ids[] = {

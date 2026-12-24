@@ -11232,6 +11232,375 @@ def graph.dyn_row_slots_valid (next_slot : Std.U32) : RustM Bool := do
     ok (next_slot <= i2)
   else ok false
 
+/-- [rupti::graph::CAPTURE_CAP]
+    Source: 'src/graph.rs', lines 1086:0-1086:51
+    Visibility: public -/
+@[global_simps, irreducible]
+def graph.CAPTURE_CAP : RustM Std.Usize := 4#usize * graph.MAX_GRAPH_NODES
+
+/-- [rupti::graph::parse_budget_step]:
+    Source: 'src/graph.rs', lines 1091:0-1107:1
+    Visibility: public -/
+def graph.parse_budget_step
+  (acc : Std.U32) (byte : Std.U8) : RustM (core.option.Option Std.U32) := do
+  if byte < 48#u8
+  then ok core.option.Option.None
+  else
+    if byte > 57#u8
+    then ok core.option.Option.None
+    else
+      let i ← byte - 48#u8
+      let digit ← lift (UScalar.cast .U32 i)
+      let cap ← lift (UScalar.cast .U32 graph.MAX_GRAPH_NODES)
+      if acc >= cap
+      then ok (core.option.Option.Some cap)
+      else
+        let i1 ← acc * 10#u32
+        let next ← i1 + digit
+        if next > cap
+        then ok (core.option.Option.Some cap)
+        else ok (core.option.Option.Some next)
+
+/-- [rupti::graph::graph_storage_bytes]:
+    Source: 'src/graph.rs', lines 1111:0-1116:1
+    Visibility: public -/
+def graph.graph_storage_bytes
+  (count : Std.Usize) (work_size : Std.Usize) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  if count = 0#usize
+  then ok core.option.Option.None
+  else
+    if count > graph.MAX_GRAPH_NODES
+    then ok core.option.Option.None
+    else
+      if work_size = 0#usize
+      then ok core.option.Option.None
+      else
+        if work_size > 4096#usize
+        then ok core.option.Option.None
+        else
+          let i ← work_size + 16#usize
+          let i1 ← count * i
+          ok (core.option.Option.Some i1)
+
+/-- [rupti::graph::capture_bucket_start]:
+    Source: 'src/graph.rs', lines 1119:0-1122:1
+    Visibility: public -/
+def graph.capture_bucket_start (node : Std.U64) : RustM Std.Usize := do
+  let i ← node >>> 9#i32
+  let h ← lift (node ^^^ i)
+  let i1 ← lift (UScalar.cast .Usize h)
+  let i2 ← graph.CAPTURE_CAP
+  let i3 ← i2 - 1#usize
+  ok (i1 &&& i3)
+
+/-- [rupti::graph::ptx_drain_split]:
+    Source: 'src/graph.rs', lines 1126:0-1134:1
+    Visibility: public -/
+def graph.ptx_drain_split
+  (head : Std.Usize) (count : Std.Usize) :
+  RustM (core.option.Option (Std.Usize × Std.Usize))
+  := do
+  if head >= 64#usize
+  then ok core.option.Option.None
+  else
+    if count = 0#usize
+    then ok core.option.Option.None
+    else
+      if count > 64#usize
+      then ok core.option.Option.None
+      else
+        let tail ← 64#usize - head
+        let first ← if count < tail
+                      then ok count
+                      else ok tail
+        let second ← count - first
+        ok (core.option.Option.Some (first, second))
+
+/-- [rupti::graph::bank_next]:
+    Source: 'src/graph.rs', lines 1138:0-1148:1
+    Visibility: public -/
+def graph.bank_next
+  (active : Std.Usize) (banks : Std.Usize) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  if banks < 2#usize
+  then ok core.option.Option.None
+  else
+    if banks > 8#usize
+    then ok core.option.Option.None
+    else
+      if active >= banks
+      then ok core.option.Option.None
+      else
+        let next ← active + 1#usize
+        if next = banks
+        then ok (core.option.Option.Some 0#usize)
+        else ok (core.option.Option.Some next)
+
+/-- [rupti::graph::ptx_is_linear_step]:
+    Source: 'src/graph.rs', lines 1151:0-1154:1
+    Visibility: public -/
+def graph.ptx_is_linear_step
+  (linear : Bool) (start : Std.U64) («end» : Std.U64) (index : Std.U32) :
+  RustM Bool
+  := do
+  let idx ← lift (UScalar.cast .U64 index)
+  if linear
+  then if start = idx
+       then let i ← idx + 1#u64
+            ok («end» = i)
+       else ok false
+  else ok false
+
+/-- [rupti::graph::graph_describe_kind]:
+    Source: 'src/graph.rs', lines 1158:0-1168:1
+    Visibility: public -/
+def graph.graph_describe_kind (ty : Std.I32) : RustM Std.U32 := do
+  if ty = 0#i32
+  then ok 10#u32
+  else
+    if ty = 1#i32
+    then ok 1#u32
+    else if ty = 2#i32
+         then ok 2#u32
+         else ok 0#u32
+
+/-- [rupti::graph::graph_child_range]: loop body 0:
+    Source: 'src/graph.rs', lines 1181:4-1183:5
+    Visibility: public -/
+@[rust_loop_body]
+def graph.graph_child_range_loop0.body
+  (originals : Slice Std.U64) (count : Std.Usize) (container : Std.U64)
+  (first : Std.Usize) :
+  RustM (ControlFlow Std.Usize Std.Usize)
+  := do
+  if first < count
+  then
+    let i ← Slice.index_usize originals first
+    if i != container
+    then let first1 ← first + 1#usize
+         ok (cont first1)
+    else ok (done first)
+  else ok (done first)
+
+/-- [rupti::graph::graph_child_range]: loop 0:
+    Source: 'src/graph.rs', lines 1181:4-1183:5
+    Visibility: public -/
+@[rust_loop]
+def graph.graph_child_range_loop0
+  (originals : Slice Std.U64) (count : Std.Usize) (container : Std.U64)
+  (first : Std.Usize) :
+  RustM Std.Usize
+  := do
+  loop
+    (fun first1 => graph.graph_child_range_loop0.body originals count container
+      first1)
+    first
+
+/-- [rupti::graph::graph_child_range]: loop body 1:
+    Source: 'src/graph.rs', lines 1188:4-1190:5
+    Visibility: public -/
+@[rust_loop_body]
+def graph.graph_child_range_loop1.body
+  (originals : Slice Std.U64) (count : Std.Usize) (container : Std.U64)
+  («end» : Std.Usize) :
+  RustM (ControlFlow Std.Usize Std.Usize)
+  := do
+  if «end» < count
+  then
+    let i ← Slice.index_usize originals «end»
+    if i = container
+    then let end1 ← «end» + 1#usize
+         ok (cont end1)
+    else ok (done «end»)
+  else ok (done «end»)
+
+/-- [rupti::graph::graph_child_range]: loop 1:
+    Source: 'src/graph.rs', lines 1188:4-1190:5
+    Visibility: public -/
+@[rust_loop]
+def graph.graph_child_range_loop1
+  (originals : Slice Std.U64) (count : Std.Usize) (container : Std.U64)
+  («end» : Std.Usize) :
+  RustM Std.Usize
+  := do
+  loop
+    (fun end1 => graph.graph_child_range_loop1.body originals count container
+      end1)
+    «end»
+
+/-- [rupti::graph::graph_child_range]:
+    Source: 'src/graph.rs', lines 1172:0-1192:1
+    Visibility: public -/
+def graph.graph_child_range
+  (originals : Slice Std.U64) (count : Std.Usize) (container : Std.U64) :
+  RustM (core.option.Option (Std.Usize × Std.Usize))
+  := do
+  let i ← core.slice.Slice.len originals
+  if count > i
+  then ok core.option.Option.None
+  else
+    if count > graph.MAX_GRAPH_NODES
+    then ok core.option.Option.None
+    else
+      let first ←
+        graph.graph_child_range_loop0 originals count container 0#usize
+      if first = count
+      then ok core.option.Option.None
+      else
+        let «end» ←
+          graph.graph_child_range_loop1 originals count container first
+        ok (core.option.Option.Some (first, «end»))
+
+/-- [rupti::graph::write_small_dec]:
+    Source: 'src/graph.rs', lines 1196:0-1214:1
+    Visibility: public -/
+def graph.write_small_dec
+  (val : Std.Usize) (out : Array Std.U8 80#usize) (pos : Std.Usize) :
+  RustM (Std.Usize × (Array Std.U8 80#usize))
+  := do
+  if val > graph.MAX_GRAPH_NODES
+  then ok (pos, out)
+  else
+    if pos > 70#usize
+    then ok (pos, out)
+    else
+      let (out1, pos1) ←
+        if val >= 1000#usize
+        then
+          do
+          let i ← val / 1000#usize
+          let i1 ← lift (UScalar.cast .U8 i)
+          let i2 ← 48#u8 + i1
+          let a ← Array.update out pos i2
+          let pos2 ← pos + 1#usize
+          ok (a, pos2)
+        else ok (out, pos)
+      let (out2, pos2) ←
+        if val >= 100#usize
+        then
+          do
+          let i ← val / 100#usize
+          let i1 ← i % 10#usize
+          let i2 ← lift (UScalar.cast .U8 i1)
+          let i3 ← 48#u8 + i2
+          let a ← Array.update out1 pos1 i3
+          let pos3 ← pos1 + 1#usize
+          ok (a, pos3)
+        else ok (out1, pos1)
+      let (out3, pos3) ←
+        if val >= 10#usize
+        then
+          do
+          let i ← val / 10#usize
+          let i1 ← i % 10#usize
+          let i2 ← lift (UScalar.cast .U8 i1)
+          let i3 ← 48#u8 + i2
+          let a ← Array.update out2 pos2 i3
+          let pos4 ← pos2 + 1#usize
+          ok (a, pos4)
+        else ok (out2, pos2)
+      let i ← val % 10#usize
+      let i1 ← lift (UScalar.cast .U8 i)
+      let i2 ← 48#u8 + i1
+      let out4 ← Array.update out3 pos3 i2
+      let pos4 ← pos3 + 1#usize
+      ok (pos4, out4)
+
+/-- [rupti::graph::copy_label_bytes]: loop body 0:
+    Source: 'src/graph.rs', lines 1222:4-1225:5
+    Visibility: public -/
+@[rust_loop_body]
+def graph.copy_label_bytes_loop.body
+  (src : Slice Std.U8) (pos : Std.Usize) (out : Array Std.U8 80#usize)
+  (i : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U8 80#usize) × Std.Usize) (Array Std.U8
+    80#usize))
+  := do
+  let i1 ← core.slice.Slice.len src
+  if i < i1
+  then
+    let i2 ← Slice.index_usize src i
+    let i3 ← pos + i
+    let a ← Array.update out i3 i2
+    let i4 ← i + 1#usize
+    ok (cont (a, i4))
+  else ok (done out)
+
+/-- [rupti::graph::copy_label_bytes]: loop 0:
+    Source: 'src/graph.rs', lines 1222:4-1225:5
+    Visibility: public -/
+@[rust_loop]
+def graph.copy_label_bytes_loop
+  (src : Slice Std.U8) (out : Array Std.U8 80#usize) (pos : Std.Usize)
+  (i : Std.Usize) :
+  RustM (Array Std.U8 80#usize)
+  := do
+  loop
+    (fun (out1, i1) => graph.copy_label_bytes_loop.body src pos out1 i1)
+    (out, i)
+
+/-- [rupti::graph::copy_label_bytes]:
+    Source: 'src/graph.rs', lines 1217:0-1227:1
+    Visibility: public -/
+def graph.copy_label_bytes
+  (src : Slice Std.U8) (out : Array Std.U8 80#usize) (pos : Std.Usize) :
+  RustM (Std.Usize × (Array Std.U8 80#usize))
+  := do
+  if pos >= 80#usize
+  then ok (pos, out)
+  else
+    let i ← core.slice.Slice.len src
+    let i1 ← 80#usize - pos
+    if i >= i1
+    then ok (pos, out)
+    else
+      let out1 ← graph.copy_label_bytes_loop src out pos 0#usize
+      let i2 ← core.slice.Slice.len src
+      let pos1 ← pos + i2
+      ok (pos1, out1)
+
+/-- [rupti::graph::format_graph_label]:
+    Source: 'src/graph.rs', lines 1231:0-1243:1
+    Visibility: public -/
+def graph.format_graph_label
+  (sources : Std.Usize) (kernels : Std.Usize) (out : Array Std.U8 80#usize) :
+  RustM (Std.Usize × (Array Std.U8 80#usize))
+  := do
+  if sources > graph.MAX_GRAPH_NODES
+  then let out1 ← Array.update out 0#usize 0#u8
+       ok (0#usize, out1)
+  else
+    if kernels > graph.MAX_GRAPH_NODES
+    then let out1 ← Array.update out 0#usize 0#u8
+         ok (0#usize, out1)
+    else
+      let s ←
+        core.array.Array.as_slice
+          (Array.make 7#usize [
+            60#u8, 103#u8, 114#u8, 97#u8, 112#u8, 104#u8, 58#u8
+            ])
+      let (pos, out1) ← graph.copy_label_bytes s out 0#usize
+      let (pos1, out2) ← graph.write_small_dec sources out1 pos
+      let s1 ←
+        core.array.Array.as_slice
+          (Array.make 7#usize [
+            95#u8, 110#u8, 111#u8, 100#u8, 101#u8, 115#u8, 44#u8
+            ])
+      let (pos2, out3) ← graph.copy_label_bytes s1 out2 pos1
+      let (pos3, out4) ← graph.write_small_dec kernels out3 pos2
+      let s2 ←
+        core.array.Array.as_slice
+          (Array.make 9#usize [
+            95#u8, 107#u8, 101#u8, 114#u8, 110#u8, 101#u8, 108#u8, 115#u8,
+            62#u8
+            ])
+      let (pos4, out5) ← graph.copy_label_bytes s2 out4 pos3
+      let out6 ← Array.update out5 pos4 0#u8
+      ok (pos4, out6)
+
 /-- [rupti::hw_stamp::HW_RING_CAP]
     Source: 'src/hw_stamp.rs', lines 5:0-5:37
     Visibility: public -/
