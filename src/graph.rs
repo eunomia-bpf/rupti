@@ -884,6 +884,90 @@ impl GraphCore {
         }
         rc
     }
+
+    pub fn plan_stamp_step_ops<O: GraphOs>(
+        &mut self,
+        os: &mut O,
+        rank: usize,
+        i: usize,
+        outgoing: &[usize; 32],
+        ends: &mut [u64; 32],
+        next: u64,
+    ) -> Option<u64> {
+        if rank >= 32 || i >= 32 {
+            return None;
+        }
+        let deps = self.incoming[i];
+        let parent = trailing_zeros_u32(deps) as usize;
+        let out_deg = if parent < 32 { outgoing[parent] } else { 0 };
+        let parent_end = if parent < 32 { ends[parent] } else { 0 };
+        let (start, end, total, gate) =
+            shadow(deps.count_ones() as usize, out_deg, parent_end, next)?;
+        let plan_idx = (end as usize).checked_sub(1)?;
+        if plan_idx >= 96 {
+            return None;
+        }
+        let node = self.nodes[i];
+        let function = os.node_params(node)?;
+        self.slots[rank] = Slot {
+            node,
+            function,
+            start,
+            end,
+        };
+        ends[i] = end;
+        self.plan[plan_idx] = if gate { deps as u64 } else { 0 };
+        Some(total)
+    }
+
+    pub fn plan_stamps_ops<O: GraphOs>(
+        &mut self,
+        os: &mut O,
+        source: u64,
+        budget: usize,
+    ) -> Option<usize> {
+        let topology = self.inspect_ops(os, source)?;
+        let n = topology.n;
+        if n == 0 || n > 32 || n > budget {
+            return None;
+        }
+        let mut all_kernels = true;
+        let mut k = 0usize;
+        while all_kernels && k < n && k < 32 {
+            if topology.kinds[k] != 0 {
+                all_kernels = false;
+            }
+            k += 1;
+        }
+        if !all_kernels {
+            return None;
+        }
+        let mut ends = [0u64; 32];
+        let mut next = 1u64;
+        let mut done = 0u32;
+        let mut rank = 0usize;
+        let mut ok = true;
+        while ok && rank < n && rank < 32 {
+            if let Some((i, mask)) = advance(&self.incoming[..n], done) {
+                done = mask;
+                if let Some(total) =
+                    self.plan_stamp_step_ops(os, rank, i, &topology.outgoing, &mut ends, next)
+                {
+                    next = total;
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+            rank += 1;
+        }
+        if ok {
+            Some(next as usize)
+        } else {
+            None
+        }
+    }
 }
 
 fn trailing_zeros_u32(mut x: u32) -> u32 {

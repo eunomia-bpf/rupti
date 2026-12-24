@@ -1784,6 +1784,163 @@ def activity.apply_mem_extra
   let i1 ← lift (UScalar.cast .U64 channel_type)
   Array.update r2 10#usize i1
 
+/-- [rupti::activity::encode_work]:
+    Source: 'src/activity.rs', lines 867:0-877:1
+    Visibility: public -/
+def activity.encode_work
+  (w : activity.Work) (start : Std.U64) («end» : Std.U64) (result : Std.I32)
+  (kext : activity.KernelExtra) :
+  RustM (Array Std.U64 28#usize)
+  := do
+  let words ← activity.encode w start «end» result
+  if w.kind = 3#u32
+  then activity.apply_kernel_extra words kext
+  else
+    if w.kind = 10#u32
+    then activity.apply_kernel_extra words kext
+    else
+      if w.kind = 1#u32
+      then
+        let ctype ←
+          if w.kind = 1#u32
+          then if w.event = 1#u32
+               then ok 1#u32
+               else ok 2#u32
+          else ok 2#u32
+        let i ← lift (w.stream &&& 63#u32)
+        activity.apply_mem_extra words w.node w.graph i ctype
+      else
+        if w.kind = 2#u32
+        then
+          let ctype ←
+            if w.kind = 1#u32
+            then if w.event = 1#u32
+                 then ok 1#u32
+                 else ok 2#u32
+            else ok 2#u32
+          let i ← lift (w.stream &&& 63#u32)
+          activity.apply_mem_extra words w.node w.graph i ctype
+        else ok words
+
+/-- [rupti::correlation::valid]:
+    Source: 'src/correlation.rs', lines 21:0-23:1
+    Visibility: public -/
+def correlation.valid (kind : Std.Usize) : RustM Bool := do
+  if kind > 0#usize
+  then ok (kind < 6#usize)
+  else ok false
+
+/-- [rupti::correlation::{rupti::correlation::Stack}::peek]:
+    Source: 'src/correlation.rs', lines 61:4-71:5
+    Visibility: public -/
+def correlation.Stack.peek
+  (self : correlation.Stack) (kind : Std.Usize) :
+  RustM (core.option.Option Std.U64)
+  := do
+  let b ← correlation.valid kind
+  if b
+  then
+    let i ← Array.index_usize self.heads kind
+    let i1 ← lift (UScalar.cast .Usize i)
+    if i1 = 0#usize
+    then ok core.option.Option.None
+    else
+      if i1 > 64#usize
+      then ok core.option.Option.None
+      else
+        let i2 ← Array.index_usize self.ids i1
+        ok (core.option.Option.Some i2)
+  else ok core.option.Option.None
+
+/-- [rupti::activity::pack_api_records]: loop body 0:
+    Source: 'src/activity.rs', lines 890:4-902:5
+    Visibility: public -/
+@[rust_loop_body]
+def activity.pack_api_records_loop.body
+  (api : Array Std.U64 5#usize) (stack : correlation.Stack)
+  (buf : Array Std.U64 20#usize) (used : Std.Usize) (count : Std.Usize)
+  (k : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U64 20#usize) × Std.Usize × Std.Usize ×
+    Std.Usize) ((Array Std.U64 20#usize) × Std.Usize × Std.Usize))
+  := do
+  if k <= 5#usize
+  then
+    let o ← correlation.Stack.peek stack k
+    let (buf1, used1, count1) ←
+      match o with
+      | core.option.Option.None => ok (buf, used, count)
+      | core.option.Option.Some v =>
+        do
+        let i ← lift (UScalar.cast .U32 k)
+        let i1 ← Array.index_usize api 4#usize
+        let i2 ← lift (UScalar.cast .U32 i1)
+        let rec ← activity.external i v i2
+        if used <= 12#usize
+        then
+          let i3 ← Array.index_usize rec 0#usize
+          let buf2 ← Array.update buf used i3
+          let i4 ← Array.index_usize rec 1#usize
+          let i5 ← used + 1#usize
+          let buf3 ← Array.update buf2 i5 i4
+          let i6 ← Array.index_usize rec 2#usize
+          let i7 ← used + 2#usize
+          let a ← Array.update buf3 i7 i6
+          let used2 ← used + 3#usize
+          let count2 ← count + 1#usize
+          ok (a, used2, count2)
+        else ok (buf, used, count)
+    let k1 ← k + 1#usize
+    ok (cont (buf1, used1, count1, k1))
+  else ok (done (buf, used, count))
+
+/-- [rupti::activity::pack_api_records]: loop 0:
+    Source: 'src/activity.rs', lines 890:4-902:5
+    Visibility: public -/
+@[rust_loop]
+def activity.pack_api_records_loop
+  (api : Array Std.U64 5#usize) (stack : correlation.Stack)
+  (buf : Array Std.U64 20#usize) (used : Std.Usize) (count : Std.Usize)
+  (k : Std.Usize) :
+  RustM ((Array Std.U64 20#usize) × Std.Usize × Std.Usize)
+  := do
+  loop
+    (fun (buf1, used1, count1, k1) => activity.pack_api_records_loop.body api
+      stack buf1 used1 count1 k1)
+    (buf, used, count, k)
+
+/-- [rupti::activity::pack_api_records]:
+    Source: 'src/activity.rs', lines 882:0-911:1
+    Visibility: public -/
+def activity.pack_api_records
+  (api : Array Std.U64 5#usize) (stack : correlation.Stack) :
+  RustM ((Array Std.U64 20#usize) × Std.Usize × Std.Usize)
+  := do
+  let buf ← core.array.repeat 20#usize core.U64.Insts.CoreCloneClone 0#u64
+  let (buf1, used, count) ←
+    activity.pack_api_records_loop api stack buf 0#usize 1#usize 1#usize
+  let buf2 ←
+    if used <= 15#usize
+    then
+      do
+      let i ← Array.index_usize api 0#usize
+      let buf3 ← Array.update buf1 used i
+      let i1 ← Array.index_usize api 1#usize
+      let i2 ← used + 1#usize
+      let buf4 ← Array.update buf3 i2 i1
+      let i3 ← Array.index_usize api 2#usize
+      let i4 ← used + 2#usize
+      let buf5 ← Array.update buf4 i4 i3
+      let i5 ← Array.index_usize api 3#usize
+      let i6 ← used + 3#usize
+      let buf6 ← Array.update buf5 i6 i5
+      let i7 ← Array.index_usize api 4#usize
+      let i8 ← used + 4#usize
+      Array.update buf6 i8 i7
+    else ok buf1
+  let i ← used + 5#usize
+  let i1 ← i * 8#usize
+  ok (buf2, i1, count)
+
 /-- [rupti::clock::{impl core::clone::Clone for rupti::clock::Clock}::clone]:
     Source: 'src/clock.rs', lines 3:9-3:14
     Visibility: public -/
@@ -1952,14 +2109,6 @@ def correlation.allocate
          ok (i, i)
     else ok (0#u8, used)
 
-/-- [rupti::correlation::valid]:
-    Source: 'src/correlation.rs', lines 21:0-23:1
-    Visibility: public -/
-def correlation.valid (kind : Std.Usize) : RustM Bool := do
-  if kind > 0#usize
-  then ok (kind < 6#usize)
-  else ok false
-
 /-- [rupti::correlation::{rupti::correlation::Stack}::empty]:
     Source: 'src/correlation.rs', lines 25:4-33:5
     Visibility: public -/
@@ -2010,28 +2159,6 @@ def correlation.Stack.push
         ok (0#i32,
           { ids := a, links := a1, heads := a2, free := i1, used := high })
   else ok (1#i32, self)
-
-/-- [rupti::correlation::{rupti::correlation::Stack}::peek]:
-    Source: 'src/correlation.rs', lines 61:4-71:5
-    Visibility: public -/
-def correlation.Stack.peek
-  (self : correlation.Stack) (kind : Std.Usize) :
-  RustM (core.option.Option Std.U64)
-  := do
-  let b ← correlation.valid kind
-  if b
-  then
-    let i ← Array.index_usize self.heads kind
-    let i1 ← lift (UScalar.cast .Usize i)
-    if i1 = 0#usize
-    then ok core.option.Option.None
-    else
-      if i1 > 64#usize
-      then ok core.option.Option.None
-      else
-        let i2 ← Array.index_usize self.ids i1
-        ok (core.option.Option.Some i2)
-  else ok core.option.Option.None
 
 /-- [rupti::correlation::{rupti::correlation::Stack}::pop]:
     Source: 'src/correlation.rs', lines 72:4-84:5
@@ -8280,7 +8407,7 @@ def graph.GraphCore.inspect_ops
     ok (o1, self, os1)
 
 /-- [rupti::graph::trailing_zeros_u32]: loop body 0:
-    Source: 'src/graph.rs', lines 894:4-897:5 -/
+    Source: 'src/graph.rs', lines 978:4-981:5 -/
 @[rust_loop_body]
 def graph.trailing_zeros_u32_loop.body
   (x : Std.U32) (n : Std.U32) :
@@ -8297,7 +8424,7 @@ def graph.trailing_zeros_u32_loop.body
   else ok (done n)
 
 /-- [rupti::graph::trailing_zeros_u32]: loop 0:
-    Source: 'src/graph.rs', lines 894:4-897:5 -/
+    Source: 'src/graph.rs', lines 978:4-981:5 -/
 @[rust_loop]
 def graph.trailing_zeros_u32_loop
   (x : Std.U32) (n : Std.U32) : RustM Std.U32 := do
@@ -8306,7 +8433,7 @@ def graph.trailing_zeros_u32_loop
     (x, n)
 
 /-- [rupti::graph::trailing_zeros_u32]:
-    Source: 'src/graph.rs', lines 889:0-899:1 -/
+    Source: 'src/graph.rs', lines 973:0-983:1 -/
 def graph.trailing_zeros_u32 (x : Std.U32) : RustM Std.U32 := do
   if x = 0#u32
   then ok 32#u32
@@ -9436,6 +9563,224 @@ def graph.GraphCore.destroy_ops
       ok (rc, self2, os3)
     else ok (rc, self1, os2)
   else ok (rc, self1, os2)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamp_step_ops]:
+    Source: 'src/graph.rs', lines 888:4-921:5
+    Visibility: public -/
+def graph.GraphCore.plan_stamp_step_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (rank : Std.Usize) (i : Std.Usize)
+  (outgoing : Array Std.Usize 32#usize) (ends : Array Std.U64 32#usize)
+  (next : Std.U64) :
+  RustM ((core.option.Option Std.U64) × graph.GraphCore × O × (Array Std.U64
+    32#usize))
+  := do
+  if rank >= 32#usize
+  then ok (core.option.Option.None, self, os, ends)
+  else
+    if i >= 32#usize
+    then ok (core.option.Option.None, self, os, ends)
+    else
+      let deps ← Array.index_usize self.incoming i
+      let i1 ← graph.trailing_zeros_u32 deps
+      let parent ← lift (UScalar.cast .Usize i1)
+      let out_deg ←
+        if parent < 32#usize
+        then Array.index_usize outgoing parent
+        else ok 0#usize
+      let parent_end ←
+        if parent < 32#usize
+        then Array.index_usize ends parent
+        else ok 0#u64
+      let i2 ← core.num.U32.count_ones deps
+      let i3 ← lift (UScalar.cast .Usize i2)
+      let o ← graph.shadow i3 out_deg parent_end next
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let (start, «end», total, gate) := val
+        let i4 ← lift (UScalar.cast .Usize «end»)
+        let o1 ← core.num.Usize.checked_sub i4 1#usize
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          if val1 >= 96#usize
+          then ok (core.option.Option.None, self, os, ends)
+          else
+            let node ← Array.index_usize self.nodes i
+            let (o2, os1) ← GraphOsInst.node_params os node
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let a ←
+                Array.update self.slots rank
+                  ({ node, function := val2, start, «end» } : graph.Slot)
+              let ends1 ← Array.update ends i «end»
+              let i5 ← if gate
+                         then ok (UScalar.cast .U64 deps)
+                         else ok 0#u64
+              let a1 ← Array.update self.plan val1 i5
+              ok (core.option.Option.Some total,
+                { self with slots := a, plan := a1 }, os1, ends1)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o3 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Std.U64 residual
+              ok (o3, self, os1, ends)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Std.U64 residual
+          ok (o2, self, os, ends)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            Std.U64 residual
+        ok (o1, self, os, ends)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamps_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 936:8-941:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.plan_stamps_ops_loop0.body
+  (a : Array Std.I32 32#usize) (n : Std.Usize) (all_kernels : Bool)
+  (k : Std.Usize) :
+  RustM (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if all_kernels
+  then
+    if k < n
+    then
+      if k < 32#usize
+      then
+        let i ← Array.index_usize a k
+        let all_kernels1 ← if i != 0#i32
+                             then ok false
+                             else ok all_kernels
+        let k1 ← k + 1#usize
+        ok (cont (all_kernels1, k1))
+      else ok (done all_kernels)
+    else ok (done all_kernels)
+  else ok (done all_kernels)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamps_ops]: loop 0:
+    Source: 'src/graph.rs', lines 936:8-941:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.plan_stamps_ops_loop0
+  (a : Array Std.I32 32#usize) (n : Std.Usize) (all_kernels : Bool)
+  (k : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (all_kernels1, k1) => graph.GraphCore.plan_stamps_ops_loop0.body a n
+      all_kernels1 k1)
+    (all_kernels, k)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamps_ops]: loop body 1:
+    Source: 'src/graph.rs', lines 950:8-964:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.plan_stamps_ops_loop1.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (a : Array Std.Usize 32#usize)
+  (n : Std.Usize) (self : graph.GraphCore) (os : O)
+  (ends : Array Std.U64 32#usize) (next : Std.U64) (done1 : Std.U32)
+  (rank : Std.Usize) (ok1 : Bool) :
+  RustM (ControlFlow (graph.GraphCore × O × (Array Std.U64 32#usize) ×
+    Std.U64 × Std.U32 × Std.Usize × Bool) (graph.GraphCore × O × Std.U64
+    × Bool))
+  := do
+  if ok1
+  then
+    if rank < n
+    then
+      if rank < 32#usize
+      then
+        let s ←
+          core.Array.Insts.CoreOpsIndexIndex.index
+            (core.Slice.Insts.CoreOpsIndexIndex
+            (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+            Std.U32)) self.incoming { «end» := n }
+        let o ← graph.advance s done1
+        let (self1, os1, ends1, next1, done2, ok2) ←
+          match o with
+          | core.option.Option.None => ok (self, os, ends, next, done1, false)
+          | core.option.Option.Some p =>
+            do
+            let (i, mask) := p
+            let (o1, self2, os2, ends2) ←
+              graph.GraphCore.plan_stamp_step_ops GraphOsInst self os rank i a
+                ends next
+            let (i1, b) ←
+              match o1 with
+              | core.option.Option.None => ok (next, false)
+              | core.option.Option.Some total => ok (total, ok1)
+            ok (self2, os2, ends2, i1, mask, b)
+        let rank1 ← rank + 1#usize
+        ok (cont (self1, os1, ends1, next1, done2, rank1, ok2))
+      else ok (done (self, os, next, ok1))
+    else ok (done (self, os, next, ok1))
+  else ok (done (self, os, next, ok1))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamps_ops]: loop 1:
+    Source: 'src/graph.rs', lines 950:8-964:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.plan_stamps_ops_loop1
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (a : Array Std.Usize 32#usize) (n : Std.Usize)
+  (ends : Array Std.U64 32#usize) (next : Std.U64) (done1 : Std.U32)
+  (rank : Std.Usize) (ok1 : Bool) :
+  RustM (graph.GraphCore × O × Std.U64 × Bool)
+  := do
+  loop
+    (fun (self1, os1, ends1, next1, done2, rank1, ok2) =>
+      graph.GraphCore.plan_stamps_ops_loop1.body GraphOsInst a n self1 os1
+      ends1 next1 done2 rank1 ok2)
+    (self, os, ends, next, done1, rank, ok1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::plan_stamps_ops]:
+    Source: 'src/graph.rs', lines 923:4-970:5
+    Visibility: public -/
+def graph.GraphCore.plan_stamps_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (source : Std.U64) (budget : Std.Usize) :
+  RustM ((core.option.Option Std.Usize) × graph.GraphCore × O)
+  := do
+  let (o, self1, os1) ←
+    graph.GraphCore.inspect_ops GraphOsInst self os source
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    if val.n = 0#usize
+    then ok (core.option.Option.None, self1, os1)
+    else
+      if val.n > 32#usize
+      then ok (core.option.Option.None, self1, os1)
+      else
+        if val.n > budget
+        then ok (core.option.Option.None, self1, os1)
+        else
+          let all_kernels ←
+            graph.GraphCore.plan_stamps_ops_loop0 val.kinds val.n true 0#usize
+          if all_kernels
+          then
+            let ends ←
+              core.array.repeat 32#usize core.U64.Insts.CoreCloneClone 0#u64
+            let (self2, os2, next, ok1) ←
+              graph.GraphCore.plan_stamps_ops_loop1 GraphOsInst self1 os1
+                val.outgoing val.n ends 1#u64 0#u32 0#usize true
+            if ok1
+            then
+              let i ← lift (UScalar.cast .Usize next)
+              ok (core.option.Option.Some i, self2, os2)
+            else ok (core.option.Option.None, self2, os2)
+          else ok (core.option.Option.None, self1, os1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let o1 ←
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        Std.Usize residual
+    ok (o1, self1, os1)
 
 /-- [rupti::hw_stamp::HW_RING_CAP]
     Source: 'src/hw_stamp.rs', lines 5:0-5:37
@@ -17462,5 +17807,493 @@ def timeline.lane_limit (requested : Std.Usize) : RustM Std.Usize := do
   else if requested > 64#usize
        then ok 64#usize
        else ok requested
+
+/-- [rupti::timeline::REANCHOR_NS]
+    Source: 'src/timeline.rs', lines 231:0-231:43
+    Visibility: public -/
+@[global_simps, irreducible]
+def timeline.REANCHOR_NS : Std.U64 := 2000000000#u64
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::new]:
+    Source: 'src/timeline.rs', lines 256:4-266:5
+    Visibility: public -/
+def timeline.TimelineCore.new : RustM timeline.TimelineCore := do
+  let f ← timeline.Fifo.empty
+  ok
+    {
+      context := 0#usize,
+      chain_epoch := 0#u64,
+      anchor := 0#u64,
+      epoch := 0#u64,
+      max_end_ns := 0#u64,
+      last_end_ns := core.option.Option.None,
+      q := f
+    }
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::emit_resolved_ops]:
+    Source: 'src/timeline.rs', lines 269:4-305:5
+    Visibility: public -/
+def timeline.TimelineCore.emit_resolved_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (w : activity.Work) (q : Std.I32)
+  (chained : Bool) (own_start : Std.U64) (prev : Std.U64) («end» : Std.U64)
+  (cached : core.option.Option Std.U64) :
+  RustM (timeline.TimelineCore × O)
+  := do
+  let s_ev ← timeline.start chained own_start prev
+  if q != 0#i32
+  then
+    let os1 ← TimelineOsInst.lost os
+    let os2 ← TimelineOsInst.drop_event os1 «end»
+    ok (self, os2)
+  else
+    let (self1, os1, offset) ←
+      if chained
+      then
+        match cached with
+        | core.option.Option.None =>
+          do
+          let (offset1, os2) ← TimelineOsInst.elapsed_ns os self.anchor s_ev
+          ok (self, os2, offset1)
+        | core.option.Option.Some _ => ok (self, os, cached)
+      else
+        do
+        let (offset1, os2) ← TimelineOsInst.elapsed_ns os self.anchor s_ev
+        ok (self, os2, offset1)
+    match offset with
+    | core.option.Option.None =>
+      let os2 ← TimelineOsInst.lost os1
+      ok (self1, os2)
+    | core.option.Option.Some a =>
+      let (o, os2) ← TimelineOsInst.elapsed_ns os1 s_ev «end»
+      match o with
+      | core.option.Option.None =>
+        let os3 ← TimelineOsInst.lost os2
+        ok (self1, os3)
+      | core.option.Option.Some dur =>
+        let (carry, t, u) ← timeline.span self1.epoch a dur
+        let i ← timeline.advance_floor self1.max_end_ns u
+        let os3 ← TimelineOsInst.emit_work os2 w t u
+        ok
+          ({
+             self1
+               with
+               max_end_ns := i, last_end_ns := (core.option.Option.Some carry)
+           }, os3)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::poll_one_ops]:
+    Source: 'src/timeline.rs', lines 307:4-328:5
+    Visibility: public -/
+def timeline.TimelineCore.poll_one_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slot : timeline.Slot)
+  (i : Std.Usize) (prev : Std.U64) (release : Bool) :
+  RustM (Bool × timeline.TimelineCore × O × timeline.Slot)
+  := do
+  let has_work ← core.option.Option.is_some slot.work
+  let (os1, q) ←
+    if has_work
+    then
+      do
+      let (q1, os2) ← TimelineOsInst.ready_event os slot.end
+      ok (os2, q1)
+    else ok (os, 0#i32)
+  let (resolved, f, slot1) ← timeline.Fifo.poll_step self.q i slot q release
+  let busy ← core.option.Option.is_some slot1.work
+  match resolved with
+  | core.option.Option.None =>
+    ok (busy, { self with last_end_ns := core.option.Option.None, q := f },
+      os1, slot1)
+  | core.option.Option.Some w =>
+    let (self1, os2) ←
+      timeline.TimelineCore.emit_resolved_ops TimelineOsInst
+        { self with last_end_ns := core.option.Option.None, q := f } os1 w q
+        slot1.chained slot1.start prev slot.end self.last_end_ns
+    ok (busy, self1, os2, slot1)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::poll_ops]: loop body 0:
+    Source: 'src/timeline.rs', lines 345:8-351:9
+    Visibility: public -/
+@[rust_loop_body]
+def timeline.TimelineCore.poll_ops_loop.body
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O) (flush : Bool)
+  (release : Bool) (self : timeline.TimelineCore) (os : O)
+  (slots : Slice timeline.Slot) (i : Std.Usize) (left : Std.Usize) :
+  RustM (ControlFlow (timeline.TimelineCore × O × (Slice timeline.Slot) ×
+    Std.Usize × Std.Usize) (timeline.TimelineCore × O × (Slice
+    timeline.Slot)))
+  := do
+  if left != 0#usize
+  then
+    let i1 ← timeline.previous i
+    let i2 ← timeline.N - 1#usize
+    let i3 ← lift (i1 &&& i2)
+    let s ← Slice.index_usize slots i3
+    let cur_idx ← lift (i &&& i2)
+    let (s1, index_mut_back) ← Slice.index_mut_usize slots cur_idx
+    let (busy, self1, os1, s2) ←
+      timeline.TimelineCore.poll_one_ops TimelineOsInst self os s1 i 
+        s.end release
+    let left1 ← timeline.poll busy flush release left
+    let i4 ← timeline.next i
+    let s3 := index_mut_back s2
+    ok (cont (self1, os1, s3, i4, left1))
+  else ok (done (self, os, slots))
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::poll_ops]: loop 0:
+    Source: 'src/timeline.rs', lines 345:8-351:9
+    Visibility: public -/
+@[rust_loop]
+def timeline.TimelineCore.poll_ops_loop
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slots : Slice timeline.Slot)
+  (flush : Bool) (release : Bool) (i : Std.Usize) (left : Std.Usize) :
+  RustM (timeline.TimelineCore × O × (Slice timeline.Slot))
+  := do
+  loop
+    (fun (self1, os1, slots1, i1, left1) =>
+      timeline.TimelineCore.poll_ops_loop.body TimelineOsInst flush release
+      self1 os1 slots1 i1 left1)
+    (self, os, slots, i, left)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::poll_ops]:
+    Source: 'src/timeline.rs', lines 330:4-355:5
+    Visibility: public -/
+def timeline.TimelineCore.poll_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slots : Slice timeline.Slot)
+  (flush : Bool) (release : Bool) :
+  RustM (timeline.TimelineCore × O × (Slice timeline.Slot))
+  := do
+  let i ← core.slice.Slice.len slots
+  if i < timeline.N
+  then ok (self, os, slots)
+  else
+    let (left, f) ← timeline.Fifo.scan self.q flush
+    let (f1, left1) ←
+      if flush
+      then ok (f, left)
+      else
+        do
+        let i1 ← if left > 64#usize
+                   then ok 64#usize
+                   else ok left
+        ok (f, i1)
+    let (self1, os1, slots1) ←
+      timeline.TimelineCore.poll_ops_loop TimelineOsInst { self with q := f1 }
+        os slots flush release self.q.head left1
+    if flush
+    then
+      ok ({ self1 with last_end_ns := core.option.Option.None }, os1, slots1)
+    else
+      if self1.q.len = 0#usize
+      then
+        ok ({ self1 with last_end_ns := core.option.Option.None }, os1, slots1)
+      else ok (self1, os1, slots1)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::calibrate_ops]:
+    Source: 'src/timeline.rs', lines 357:4-386:5
+    Visibility: public -/
+def timeline.TimelineCore.calibrate_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (context : Std.Usize)
+  (stream : Std.U64) :
+  RustM (Bool × timeline.TimelineCore × O)
+  := do
+  if self.anchor = 0#u64
+  then
+    let (o, os1) ← TimelineOsInst.make_event os
+    match o with
+    | core.option.Option.None => ok (false, self, os1)
+    | core.option.Option.Some event1 =>
+      let (t, os2) ← TimelineOsInst.timestamp os1
+      let (b, os3) ← TimelineOsInst.put_event os2 event1 stream
+      if b
+      then
+        let (t2, os4) ← TimelineOsInst.timestamp os3
+        let i ← timeline.reanchor self.max_end_ns t t2
+        ok (true, { self with context, anchor := event1, epoch := i }, os4)
+      else
+        let os4 ← TimelineOsInst.drop_event os3 event1
+        ok (false, self, os4)
+  else
+    if self.q.len = 0#usize
+    then
+      let (i, os1) ← TimelineOsInst.timestamp os
+      let b ← timeline.stale_anchor self.epoch i timeline.REANCHOR_NS
+      if b
+      then
+        let (t, os2) ← TimelineOsInst.timestamp os1
+        let (b1, os3) ← TimelineOsInst.put_event os2 self.anchor stream
+        if b1
+        then
+          let (t2, os4) ← TimelineOsInst.timestamp os3
+          let i1 ← timeline.reanchor self.max_end_ns t t2
+          let f ← timeline.Fifo.break_chain self.q
+          ok (true,
+            {
+              self
+                with
+                epoch := i1, last_end_ns := core.option.Option.None, q := f
+            }, os4)
+        else ok (true, self, os3)
+      else ok (true, self, os1)
+    else ok (true, self, os)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::stage_slot_ops]:
+    Source: 'src/timeline.rs', lines 388:4-417:5
+    Visibility: public -/
+def timeline.TimelineCore.stage_slot_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O) (os : O)
+  (slot : timeline.Slot) (stream : Std.U64) (w : activity.Work)
+  (chained : Bool) (prev : Std.U64) :
+  RustM (Bool × O × timeline.Slot)
+  := do
+  if slot.end = 0#u64
+  then
+    let (o, os1) ← TimelineOsInst.make_event os
+    match o with
+    | core.option.Option.None => ok (false, os1, slot)
+    | core.option.Option.Some ev =>
+      if chained
+      then
+        let (b, slot1) ←
+          timeline.Slot.insert { slot with «end» := ev } w chained prev
+        ok (b, os1, slot1)
+      else
+        if slot.start = 0#u64
+        then
+          let (o1, os2) ← TimelineOsInst.make_event os1
+          match o1 with
+          | core.option.Option.None =>
+            ok (false, os2, { slot with «end» := ev })
+          | core.option.Option.Some ev1 =>
+            let (b, os3) ← TimelineOsInst.put_event os2 ev1 stream
+            if b
+            then
+              let (b1, slot1) ←
+                timeline.Slot.insert { slot with start := ev1, «end» := ev }
+                  w chained prev
+              ok (b1, os3, slot1)
+            else
+              let os4 ← TimelineOsInst.drop_event os3 ev1
+              ok (false, os4, { slot with start := 0#u64, «end» := ev })
+        else
+          let (b, os2) ← TimelineOsInst.put_event os1 slot.start stream
+          if b
+          then
+            let (b1, slot1) ←
+              timeline.Slot.insert { slot with «end» := ev } w chained prev
+            ok (b1, os2, slot1)
+          else
+            let os3 ← TimelineOsInst.drop_event os2 slot.start
+            ok (false, os3, { slot with start := 0#u64, «end» := ev })
+  else
+    if chained
+    then
+      let (b, slot1) ← timeline.Slot.insert slot w chained prev
+      ok (b, os, slot1)
+    else
+      if slot.start = 0#u64
+      then
+        let (o, os1) ← TimelineOsInst.make_event os
+        match o with
+        | core.option.Option.None => ok (false, os1, slot)
+        | core.option.Option.Some ev =>
+          let (b, os2) ← TimelineOsInst.put_event os1 ev stream
+          if b
+          then
+            let (b1, slot1) ←
+              timeline.Slot.insert { slot with start := ev } w chained prev
+            ok (b1, os2, slot1)
+          else
+            let os3 ← TimelineOsInst.drop_event os2 ev
+            ok (false, os3, { slot with start := 0#u64 })
+      else
+        let (b, os1) ← TimelineOsInst.put_event os slot.start stream
+        if b
+        then
+          let (b1, slot1) ← timeline.Slot.insert slot w chained prev
+          ok (b1, os1, slot1)
+        else
+          let os2 ← TimelineOsInst.drop_event os1 slot.start
+          ok (false, os2, { slot with start := 0#u64 })
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::begin_ops]:
+    Source: 'src/timeline.rs', lines 419:4-449:5
+    Visibility: public -/
+def timeline.TimelineCore.begin_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slots : Slice timeline.Slot)
+  (context : Std.Usize) (stream : Std.U64) (w : activity.Work) :
+  RustM (Bool × timeline.TimelineCore × O × (Slice timeline.Slot))
+  := do
+  let i ← core.slice.Slice.len slots
+  if i < timeline.N
+  then ok (false, self, os, slots)
+  else
+    let (b, self1, os1) ←
+      timeline.TimelineCore.calibrate_ops TimelineOsInst self os context stream
+    if b
+    then
+      let i1 ← timeline.N - 4#usize
+      let (self2, os2, slots1) ←
+        if self1.q.len >= i1
+        then
+          timeline.TimelineCore.poll_ops TimelineOsInst self1 os1 slots false
+            false
+        else ok (self1, os1, slots)
+      let epoch ← TimelineOsInst.chain_epoch os2
+      let (i2, f) ←
+        if self2.chain_epoch != epoch
+        then do
+             let f1 ← timeline.Fifo.break_chain self2.q
+             ok (epoch, f1)
+        else ok (self2.chain_epoch, self2.q)
+      let i3 ← timeline.previous f.tail
+      let i4 ← timeline.N - 1#usize
+      let last_idx ← lift (i3 &&& i4)
+      let s ← Slice.index_usize slots1 last_idx
+      let f1 ←
+        if f.chain
+        then if s.end = 0#u64
+             then timeline.Fifo.break_chain f
+             else ok f
+        else ok f
+      let (o, f2) ← timeline.Fifo.prepare f1 stream w s.work
+      match o with
+      | core.option.Option.None =>
+        ok (false, { self2 with chain_epoch := i2, q := f2 }, os2, slots1)
+      | core.option.Option.Some chained =>
+        let cur_idx ← lift (f2.tail &&& i4)
+        let (s1, index_mut_back) ← Slice.index_mut_usize slots1 cur_idx
+        let (b1, os3, s2) ←
+          timeline.TimelineCore.stage_slot_ops TimelineOsInst os2 s1 stream w
+            chained s.end
+        let slots2 := index_mut_back s2
+        ok (b1, { self2 with chain_epoch := i2, q := f2 }, os3, slots2)
+    else ok (false, self1, os1, slots)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::finish_ops]:
+    Source: 'src/timeline.rs', lines 451:4-463:5
+    Visibility: public -/
+def timeline.TimelineCore.finish_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slots : Slice timeline.Slot)
+  (success : Bool) :
+  RustM (timeline.TimelineCore × O × (Slice timeline.Slot))
+  := do
+  let i ← core.slice.Slice.len slots
+  if i < timeline.N
+  then ok (self, os, slots)
+  else
+    let i1 ← timeline.N - 1#usize
+    let cur_idx ← lift (self.q.tail &&& i1)
+    let s ← Slice.index_usize slots cur_idx
+    let (os1, recorded) ←
+      if success
+      then
+        do
+        let (recorded1, os2) ←
+          TimelineOsInst.put_event os s.end self.q.stream
+        ok (os2, recorded1)
+      else ok (os, false)
+    let (s1, index_mut_back) ← Slice.index_mut_usize slots cur_idx
+    let (f, s2) ← timeline.Fifo.commit self.q s1 success recorded
+    if success
+    then
+      if recorded
+      then
+        let slots1 := index_mut_back s2
+        ok ({ self with q := f }, os1, slots1)
+      else
+        let os2 ← TimelineOsInst.drop_event os1 s.end
+        let os3 ← TimelineOsInst.lost os2
+        let slots1 := index_mut_back s2
+        ok ({ self with q := f }, os3, slots1)
+    else let slots1 := index_mut_back s2
+         ok ({ self with q := f }, os1, slots1)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::release_ops]: loop body 0:
+    Source: 'src/timeline.rs', lines 471:8-480:9
+    Visibility: public -/
+@[rust_loop_body]
+def timeline.TimelineCore.release_ops_loop.body
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O) (os : O)
+  (slots : Slice timeline.Slot) (i : Std.Usize) :
+  RustM (ControlFlow (O × (Slice timeline.Slot) × Std.Usize) (O × (Slice
+    timeline.Slot)))
+  := do
+  let i1 ← core.slice.Slice.len slots
+  if i < i1
+  then
+    let (s, index_mut_back) ← Slice.index_mut_usize slots i
+    let ((a, b), s1) ← timeline.Slot.release s
+    let os1 ← if a != 0#u64
+                then TimelineOsInst.drop_event os a
+                else ok os
+    let os2 ← if b != 0#u64
+                then TimelineOsInst.drop_event os1 b
+                else ok os1
+    let i2 ← i + 1#usize
+    let s2 := index_mut_back s1
+    ok (cont (os2, s2, i2))
+  else ok (done (os, slots))
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::release_ops]: loop 0:
+    Source: 'src/timeline.rs', lines 471:8-480:9
+    Visibility: public -/
+@[rust_loop]
+def timeline.TimelineCore.release_ops_loop
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O) (os : O)
+  (slots : Slice timeline.Slot) (i : Std.Usize) :
+  RustM (O × (Slice timeline.Slot))
+  := do
+  loop
+    (fun (os1, slots1, i1) => timeline.TimelineCore.release_ops_loop.body
+      TimelineOsInst os1 slots1 i1)
+    (os, slots, i)
+
+/-- [rupti::timeline::{rupti::timeline::TimelineCore}::release_ops]:
+    Source: 'src/timeline.rs', lines 465:4-487:5
+    Visibility: public -/
+def timeline.TimelineCore.release_ops
+  {O : Type _} (TimelineOsInst : timeline.TimelineOs O)
+  (self : timeline.TimelineCore) (os : O) (slots : Slice timeline.Slot) :
+  RustM (timeline.TimelineCore × O × (Slice timeline.Slot))
+  := do
+  if self.anchor = 0#u64
+  then ok (self, os, slots)
+  else
+    let os1 ← TimelineOsInst.drop_event os self.anchor
+    let (os2, slots1) ←
+      timeline.TimelineCore.release_ops_loop TimelineOsInst os1 slots 0#usize
+    let f ← timeline.Fifo.empty
+    ok
+      ({
+         self
+           with
+           context := 0#usize,
+           anchor := 0#u64,
+           epoch := 0#u64,
+           max_end_ns := 0#u64,
+           last_end_ns := core.option.Option.None,
+           q := f
+       }, os2, slots1)
+
+/-- [rupti::timeline::{impl core::default::Default for rupti::timeline::TimelineCore}::default]:
+    Source: 'src/timeline.rs', lines 491:4-493:5
+    Visibility: public -/
+def timeline.TimelineCore.Insts.CoreDefaultDefault.default
+  : RustM timeline.TimelineCore := do
+  timeline.TimelineCore.new
+
+/-- Trait implementation: [rupti::timeline::{impl core::default::Default for rupti::timeline::TimelineCore}]
+    Source: 'src/timeline.rs', lines 490:0-494:1 -/
+@[reducible]
+def timeline.TimelineCore.Insts.CoreDefaultDefault : core.default.Default
+  timeline.TimelineCore := {
+  default := timeline.TimelineCore.Insts.CoreDefaultDefault.default
+}
 
 end rupti
