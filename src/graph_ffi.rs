@@ -7,14 +7,14 @@ use super::{
     rupti_observe, SavedErrno,
 };
 use crate::graph::{GraphCore, GraphOs};
-type H = *mut u8;
-type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
-type Launch = unsafe extern "C" fn(H, H) -> i32;
-type Destroy = unsafe extern "C" fn(H) -> i32;
+pub(crate) type H = *mut u8;
+pub(crate) type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
+pub(crate) type Launch = unsafe extern "C" fn(H, H) -> i32;
+pub(crate) type Destroy = unsafe extern "C" fn(H) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct GraphApi {
+pub(crate) struct GraphApi {
     cb: Callbacks,
     nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
     kind: extern "C" fn(u64, *mut i32) -> i32,
@@ -50,12 +50,126 @@ struct GraphAdapter {
     destroy: Option<(Destroy, H)>,
 }
 
-impl Graph {
-    #[allow(dead_code)]
-    pub(crate) fn plan_stamps(&mut self, source: u64, budget: usize) -> Option<usize> {
-        let mut os = GraphAdapter::new(self.api);
-        self.core.plan_stamps_ops(&mut os, source, budget)
+impl GraphApi {
+    #[allow(dead_code, clippy::too_many_arguments)]
+    pub(crate) const fn new(
+        now: extern "C" fn() -> u64,
+        create: extern "C" fn(*mut u64) -> i32,
+        destroy: extern "C" fn(u64) -> i32,
+        record: extern "C" fn(u64, u64) -> i32,
+        query: extern "C" fn(u64) -> i32,
+        elapsed: extern "C" fn(*mut f32, u64, u64) -> i32,
+        nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
+        kind: extern "C" fn(u64, *mut i32) -> i32,
+        params: extern "C" fn(u64, *mut u64) -> i32,
+        edges: extern "C" fn(u64, *mut u64, *mut u64, *mut usize) -> i32,
+        event: extern "C" fn(*mut u64, u64, *const u64, usize, u64) -> i32,
+        depend: extern "C" fn(u64, *const u64, *const u64, usize) -> i32,
+        remove: extern "C" fn(u64) -> i32,
+    ) -> Self {
+        Self {
+            cb: Callbacks {
+                now,
+                create,
+                destroy,
+                record,
+                query,
+                elapsed,
+            },
+            nodes_fn,
+            kind,
+            params,
+            edges,
+            event,
+            depend,
+            remove,
+        }
     }
+}
+
+#[allow(dead_code)]
+pub(crate) fn core_plan_stamps(
+    api: GraphApi,
+    core: &mut GraphCore,
+    source: u64,
+    budget: usize,
+) -> Option<usize> {
+    let mut os = GraphAdapter::new(api);
+    core.plan_stamps_ops(&mut os, source, budget)
+}
+
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn core_instantiate(
+    api: GraphApi,
+    core: &mut GraphCore,
+    budget: usize,
+    f: Instantiate,
+    out: *mut H,
+    g: H,
+    err: *mut H,
+    log: H,
+    len: usize,
+) -> i32 {
+    let mut os = GraphAdapter {
+        api,
+        inst: Some((f, out, g, err, log, len)),
+        launch: None,
+        destroy: None,
+    };
+    let _e = SavedErrno::new();
+    core.instantiate_ops(
+        &mut os,
+        budget,
+        g as u64,
+        valid(out, 1),
+        err.is_null() || valid(err, 1),
+        len == 0 || valid(log, len),
+    )
+}
+
+#[allow(dead_code)]
+pub(crate) fn core_launch(
+    api: GraphApi,
+    core: &mut GraphCore,
+    id: u64,
+    f: Launch,
+    x: H,
+    stream: H,
+) -> i32 {
+    let mut os = GraphAdapter {
+        api,
+        inst: None,
+        launch: Some((f, x, stream)),
+        destroy: None,
+    };
+    let _e = SavedErrno::new();
+    core.launch_ops(&mut os, id, x as u64, stream as u64)
+}
+
+#[allow(dead_code)]
+pub(crate) fn core_poll(api: GraphApi, core: &mut GraphCore) -> i32 {
+    let _e = SavedErrno::new();
+    let mut os = GraphAdapter::new(api);
+    core.poll_ops(&mut os)
+}
+
+#[allow(dead_code)]
+pub(crate) fn core_destroy(api: GraphApi, core: &mut GraphCore, f: Destroy, x: H) -> i32 {
+    let _e = SavedErrno::new();
+    let mut os = GraphAdapter {
+        api,
+        inst: None,
+        launch: None,
+        destroy: Some((f, x)),
+    };
+    core.destroy_ops(&mut os, x as u64)
+}
+
+#[allow(dead_code)]
+pub(crate) fn core_release(api: GraphApi, core: &mut GraphCore) -> i32 {
+    let _e = SavedErrno::new();
+    let mut os = GraphAdapter::new(api);
+    core.release_ops(&mut os)
 }
 
 impl GraphAdapter {

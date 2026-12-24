@@ -51,9 +51,9 @@ pub(crate) struct QmdTlsArgs {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct QmdNodeMatch {
-    owner: *const c_void,
-    ordinal: u32,
-    index: u32,
+    pub(crate) owner: *const c_void,
+    pub(crate) ordinal: u32,
+    pub(crate) index: u32,
 }
 
 #[derive(Clone, Copy)]
