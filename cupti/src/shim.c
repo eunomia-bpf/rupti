@@ -100,7 +100,6 @@ extern void report_callback(uint32_t, uint32_t, const void *);
 extern void reset_scopes(void);
 extern void resource(uint32_t, void *, void *);
 extern void graph_notice(uint32_t, GraphInfo);
-extern void exec_destroy_notice(void *);
 extern void dependencies(void *, void *const *, void *const *, size_t);
 extern void created_node(void *, void *, void *const *, size_t);
 extern void cloned(void *, void *);
@@ -145,8 +144,21 @@ extern uint64_t kernel_local_memory_total(uint32_t, const uint32_t[3], const uin
 static bool etbl_set_in_alloc(bool);
 static bool etbl_in_hw_cb(void);
 static bool etbl_is_default_stream(void *ctx, void *stream);
-extern uint32_t route(uint64_t, uint64_t, uint64_t, uint64_t, bool, bool);
-extern void graph_work(Work *, const Work *, uint32_t, uint32_t);
+extern void graph_configure(size_t, size_t, uint32_t);
+extern void graph_set_budget(uint32_t);
+extern bool graph_has_live(void);
+extern uint32_t graph_node_budget(void);
+extern uint32_t capture_stream(void *, uint64_t, void *);
+extern void capture_forget(void *);
+extern void poll_graphs(bool);
+extern void retire_modules(void);
+extern void context_gone(void *, int);
+extern int graph_instantiate(uint64_t, rupti_instantiate_fn, void **, void *, void **, char *, size_t);
+extern int graph_instantiate_flags(uint64_t, int (*)(void **, void *, uint64_t), void **, void *, uint64_t);
+extern int graph_instantiate_params(uint64_t, int (*)(void **, void *, void *), void **, void *, void *);
+extern int graph_replay(void *, const char *, bool, uint32_t, uint64_t, Work *, size_t *, size_t *,
+                        int (*)(void *, void *), void *, void *);
+extern int graph_destroy_exec(int (*)(void *), void *);
 extern void emit_api(const ApiRecord *, const void *);
 extern void emit_work(const Work *, uint64_t, uint64_t, int);
 extern int next_record(uint8_t *, size_t, void **);
@@ -399,6 +411,7 @@ __attribute__((constructor)) static void init(void) {
             graph_budget_explicit = true;
         }
     }
+    graph_configure(graph_limit, graph_banks, graph_budget);
     if (!getenv("NVTX_INJECTION64_PATH")) {
         Dl_info info;
         if (dladdr((void *)init, &info) && info.dli_fname && *info.dli_fname) {
@@ -477,7 +490,6 @@ uint64_t timestamp(void) {
 }
 
 static bool flush_buffers(void);
-static void poll_graphs(bool);
 static uint64_t current_mask(void);
 
 int cuptiActivityFlushAll(uint32_t flags) {
@@ -791,7 +803,6 @@ typedef struct {
 } Site;
 
 #include "sites.h"
-static atomic_bool live_graphs;
 
 
 // A shard serializes insertion and removal of a key. Each shard has 256
@@ -995,7 +1006,7 @@ static void refresh(void) {
     }
     for (Site *site = sites; site->name; ++site) {
         uint64_t mask = site_mask(k, site->domain == 1, site->activity_enabled, site->callback,
-                                  site->cleanup && live_graphs);
+                                  site->cleanup && graph_has_live());
         if (scope_is_scoped() || scope_domain_bits(3) || scope_domain_bits(4)) mask |= EXTRA_BIT;
         site->mask = mask;
         if (mask) {
@@ -2079,7 +2090,63 @@ static void leave(Call *call, int rc) {
     if (call->callback) callback_leave();
 }
 
-#include "graph.h"
+enum { GRAPH_MAX_NODES = 4096 };
+typedef struct GraphEntry Graph;
+typedef struct DynStamps DynStamps;
+typedef struct {
+    bool whole;
+    bool hardware;
+    bool has_dyn;
+    uint32_t count;
+} EtblGraphLaunchInfo;
+extern Graph *etbl_graph_inst_begin(void *, void *, uint64_t, int, bool, DynStamps **);
+extern void etbl_graph_inst_end(Graph *, void **, DynStamps *, int);
+extern Graph *etbl_graph_launch_lock(void *, EtblGraphLaunchInfo *);
+extern void etbl_graph_launch_begin_dyn(Graph *);
+extern void etbl_graph_launch_end(Graph *, const Work *, uint64_t, int);
+extern void etbl_graph_unlock(Graph *);
+extern void etbl_graph_destroy_exec(void *);
+extern void etbl_graph_attribute_node(Graph *, uint64_t *, uint32_t, Work *, uint64_t);
+extern DynStamps *etbl_graph_update_begin(void *, void *, Graph **);
+extern void etbl_graph_update_commit(Graph *, void *, DynStamps *, int);
+extern void etbl_graph_update_node(void *, void *, const void *, uint32_t, bool);
+
+static inline Operation graph_op(void *exec, void *stream) {
+    Operation op = kernel(NULL, (Dimensions){1, 1, 1}, (Dimensions){1, 1, 1}, 0, stream);
+    op.work.graph = uid(exec);
+    if (!op.work.graph) {
+        op.work.graph = 1;
+    }
+    return op;
+}
+static inline int instantiate(Call *call, rupti_instantiate_fn real, void **out, void *graph_handle,
+                              void **error, char *log, size_t n) {
+    return graph_instantiate(call->mask, real, out, graph_handle, error, log, n);
+}
+static inline int with_flags(Call *call, int (*real)(void **, void *, uint64_t), void **out,
+                             void *graph_handle, uint64_t flags) {
+    return graph_instantiate_flags(call->mask, real, out, graph_handle, flags);
+}
+static inline int with_params(Call *call, int (*real)(void **, void *, void *), void **out,
+                              void *graph_handle, void *params) {
+    return graph_instantiate_params(call->mask, real, out, graph_handle, params);
+}
+static inline int replay(Call *call, int (*real)(void *, void *), void *exec, void *stream) {
+    return graph_replay(call->context, call->site->name, call->site->ptsz, call->api.id,
+                        call->mask, &call->work, &call->ticket, &lane, real, exec, stream);
+}
+static inline int destroy_exec(int (*real)(void *), void *exec) {
+    return graph_destroy_exec(real, exec);
+}
+void *shim_dyn_current_context(void) { return current_context(); }
+bool shim_dyn_capturing(void *s) { return capturing(s); }
+const void *shim_dyn_clock_fn(void) { return (const void *)LOAD(clock_fn); }
+void shim_dyn_count_drops(size_t n) { count_drops(n); }
+void shim_dyn_lost_graph(void) { lost_graph(); }
+const char *shim_dyn_kernel_name(void *fn) { return kernel_name(fn, 1, NULL); }
+double shim_ticks_per_ns(void) { return LOAD(ticks_per_ns); }
+int shim_tls_device(void) { return (int)device; }
+void shim_lost_etbl(void) { lost_etbl(); }
 static inline void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
     stream_event_rs(call->mask, call->api.id, call->work.context, call->context, stream, flags, priority, create);
 }
@@ -2502,8 +2569,6 @@ void shim_finish(void) { finish(); }
 void *shim_load_driver_sym(_Atomic(void *) *cache, const char *name) { return load_symbol(cache, name, DRIVER); }
 void shim_lost(void) { lost(); }
 void shim_lost_pool(void) { lost_pool(); }
-int shim_node_type(uint64_t n, int *t) { return node_type(n, t); }
-int shim_nodes(uint64_t g, uint64_t *out, size_t *n) { return nodes(g, out, n); }
 bool shim_etbl_set_in_alloc(bool v) { return etbl_set_in_alloc(v); }
 void shim_remember_stream_prio(uint32_t sid, int prio) { remember_stream_prio(sid, prio); }
 uint64_t shim_current_mask(void) { return current_mask(); }
@@ -2655,7 +2720,6 @@ int cuptiFinalize(void) {
     etbl_finalize();
     poll_graphs(true);
     retire_modules();
-    dyn_retire_modules();
     gpu_flush(true);
     rupti_debug_log_finalize(etbl_was);
     flush_buffers();
@@ -2669,7 +2733,7 @@ int cuptiFinalize(void) {
     buffer_size = SIZE_MAX;
     reset_markers();
     invalidate_symbols(NULL);
-    if (!LOAD(live_graphs)) {
+    if (!graph_has_live()) {
         memset(snapshot_index, 0, sizeof snapshot_index);
         snapshot_count = 0;
     }

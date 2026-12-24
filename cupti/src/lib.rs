@@ -44,9 +44,11 @@ macro_rules! export_cupti {
 mod activities;
 mod cbid_names;
 mod dyn_graph;
+mod graphs;
 mod metadata;
 mod nvtx;
 mod profiler;
+mod ptx_graph;
 mod qmd;
 mod scopes;
 mod timing;
@@ -88,6 +90,7 @@ pub(crate) mod ffi {
         fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
         fn dlclose(handle: *mut c_void) -> c_int;
         fn access(pathname: *const c_char, mode: c_int) -> c_int;
+        fn getenv(name: *const c_char) -> *const c_char;
         fn pthread_create(
             thread: *mut usize,
             attr: *const c_void,
@@ -134,8 +137,6 @@ pub(crate) mod ffi {
         fn shim_dispatch_cb(domain: u32, id: u32, data: *const c_void);
         fn shim_context_device(ctx: *mut c_void, out: *mut u32) -> bool;
         fn shim_query_current_device(ctx: *mut c_void, out: *mut u32) -> bool;
-        fn shim_node_type(node: u64, out: *mut c_int) -> c_int;
-        fn shim_nodes(graph: u64, out: *mut u64, count: *mut usize) -> c_int;
         fn shim_nvtx_tls(
             depth: *mut *mut u32,
             rgen: *mut *mut u32,
@@ -162,16 +163,15 @@ pub(crate) mod ffi {
             ordinal: u32,
             m: *mut crate::qmd::QmdNodeMatch,
         ) -> bool;
-        fn shim_dyn_edges(graph: u64, a: *mut u64, b: *mut u64, n: *mut usize) -> c_int;
-        fn shim_dyn_link_nodes(graph: u64, a: *const u64, b: *const u64, n: usize) -> c_int;
         fn shim_dyn_current_context() -> *mut c_void;
         fn shim_dyn_capturing(stream: *mut c_void) -> bool;
         fn shim_dyn_clock_fn() -> *const c_void;
         fn shim_dyn_count_drops(n: usize);
         fn shim_dyn_lost_graph();
         fn shim_dyn_kernel_name(func: *mut c_void) -> *const c_char;
-        fn shim_dyn_graph_child(node: u64) -> *mut c_void;
-        fn shim_dyn_capture_stream(graph: *mut c_void, node: u64) -> u32;
+        fn shim_ticks_per_ns() -> f64;
+        fn shim_tls_device() -> c_int;
+        fn shim_lost_etbl();
     }
 
     macro_rules! safe_shims {
@@ -218,8 +218,28 @@ pub(crate) mod ffi {
         pub fn dyn_count_drops(n: usize) => shim_dyn_count_drops;
         pub fn dyn_lost_graph() => shim_dyn_lost_graph;
         pub fn dyn_kernel_name(func: *mut c_void) -> *const c_char => shim_dyn_kernel_name;
-        pub fn dyn_graph_child(node: u64) -> *mut c_void => shim_dyn_graph_child;
-        pub fn dyn_capture_stream(graph: *mut c_void, node: u64) -> u32 => shim_dyn_capture_stream;
+        pub fn ticks_per_ns() -> f64 => shim_ticks_per_ns;
+        pub fn tls_device() -> c_int => shim_tls_device;
+        pub fn lost_etbl() => shim_lost_etbl;
+    }
+
+    #[inline]
+    pub(crate) fn getenv_raw(name: &'static CStr) -> *const c_char {
+        unsafe { getenv(name.as_ptr()) }
+    }
+
+    #[inline]
+    pub(crate) fn env_eq(name: &'static CStr, expected: &[u8]) -> bool {
+        let p = getenv_raw(name);
+        if p.is_null() {
+            return false;
+        }
+        for (i, &b) in expected.iter().enumerate() {
+            if unsafe { *p.add(i) as u8 } != b {
+                return false;
+            }
+        }
+        unsafe { *p.add(expected.len()) == 0 }
     }
 
     #[inline]
@@ -354,12 +374,22 @@ pub(crate) mod ffi {
 
     #[inline]
     pub(crate) unsafe fn node_type(node: u64, out: *mut c_int) -> c_int {
-        unsafe { shim_node_type(node, out) }
+        unsafe { crate::graphs::node_type_raw(node, out) }
     }
 
     #[inline]
     pub(crate) unsafe fn nodes(graph: u64, out: *mut u64, count: *mut usize) -> c_int {
-        unsafe { shim_nodes(graph, out, count) }
+        unsafe { crate::graphs::nodes_raw(graph, out, count) }
+    }
+
+    #[inline]
+    pub(crate) fn dyn_graph_child(node: u64) -> *mut c_void {
+        crate::graphs::graph_child(node)
+    }
+
+    #[inline]
+    pub(crate) fn dyn_capture_stream(graph: *mut c_void, node: u64) -> u32 {
+        crate::graphs::capture_stream_lookup(graph, node)
     }
 
     #[inline]
@@ -431,7 +461,7 @@ pub(crate) mod ffi {
 
     #[inline]
     pub(crate) unsafe fn dyn_edges(graph: u64, a: *mut u64, b: *mut u64, n: *mut usize) -> c_int {
-        unsafe { shim_dyn_edges(graph, a, b, n) }
+        unsafe { crate::graphs::edges_raw(graph, a, b, n) }
     }
 
     #[inline]
@@ -441,7 +471,7 @@ pub(crate) mod ffi {
         b: *const u64,
         n: usize,
     ) -> c_int {
-        unsafe { shim_dyn_link_nodes(graph, a, b, n) }
+        unsafe { crate::graphs::link_nodes_raw(graph, a, b, n) }
     }
 }
 #[inline]
@@ -458,7 +488,7 @@ pub(crate) unsafe fn fn_from_ptr<F: Copy>(p: *mut core::ffi::c_void) -> Option<F
         Some(unsafe { core::ptr::read((&raw const p).cast::<F>()) })
     }
 }
-static NODES: Ring<64> = Ring::new();
+pub(crate) static NODES: Ring<64> = Ring::new();
 fn rupti_observe(r: Record) {
     NODES.push(r);
 }
@@ -568,12 +598,6 @@ unsafe extern "C" fn user_gate(u: u32, close: bool, epoch: u32) -> u32 {
 #[no_mangle]
 unsafe extern "C" fn fork_gen(epoch: u32, child: bool) -> u32 {
     rupti::ring::fork_gen(epoch, child)
-}
-#[no_mangle]
-unsafe extern "C" fn rupti_ring_pop(out: &mut Record) -> i32 {
-    let Some(r) = NODES.pop() else { return 0 };
-    *out = r;
-    1
 }
 #[no_mangle]
 unsafe extern "C" fn stack_reset(s: &mut Stack) {
@@ -689,24 +713,9 @@ extern "C" fn lookup_handle(key: u64, stored: u64, id: u32) -> u32 {
 extern "C" fn buffer_bound(pool: bool, v: usize) -> usize {
     activity::buffer_bound(pool, v)
 }
-#[no_mangle]
-unsafe extern "C" fn route(
-    exec: u64,
-    owner: u64,
-    pid: u64,
-    instrumented: u64,
-    enabled: bool,
-    capture: bool,
-) -> u32 {
-    rupti::graph::route(exec, owner, pid, instrumented, enabled, capture)
-}
 pub(crate) fn graph_work_rs(w: &mut Work, launch: &Work, id: u32, stream: u32) {
     activity::graph_work(w, launch, id, stream);
     unsafe { graph_cluster(w) }
-}
-#[no_mangle]
-unsafe extern "C" fn graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) {
-    graph_work_rs(w, launch, id, stream);
 }
 #[no_mangle]
 unsafe extern "C" fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {

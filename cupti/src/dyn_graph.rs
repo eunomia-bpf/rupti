@@ -60,13 +60,13 @@ add.u64 q,q,1; membar.sys; st.global.u64 [d],q; ret; }\n";
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct KernelParams {
-    function: *mut c_void,
-    grid: [u32; 3],
-    block: [u32; 3],
-    shared: u32,
-    args: *mut *mut c_void,
-    extra: *mut *mut c_void,
+pub(crate) struct KernelParams {
+    pub(crate) function: *mut c_void,
+    pub(crate) grid: [u32; 3],
+    pub(crate) block: [u32; 3],
+    pub(crate) shared: u32,
+    pub(crate) args: *mut *mut c_void,
+    pub(crate) extra: *mut *mut c_void,
 }
 
 #[repr(C)]
@@ -123,18 +123,19 @@ const _: () = assert!(
     "CUDA_MEMCPY3D layout"
 );
 
-type FreeHostFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type AllocDevFn = unsafe extern "C" fn(*mut u64, usize) -> c_int;
-type FreeDevFn = unsafe extern "C" fn(u64) -> c_int;
-type CopyDtoHFn = unsafe extern "C" fn(*mut c_void, u64, usize) -> c_int;
-type ZeroDevFn = unsafe extern "C" fn(u64, u8, usize) -> c_int;
-type UnloadModFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type SyncCtxFn = unsafe extern "C" fn() -> c_int;
-type PushCtxFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type PopCtxFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
-type ModLoadFn = unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> c_int;
-type ModGetFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *const c_char) -> c_int;
-type LaunchFn = unsafe extern "C" fn(
+pub(crate) type FreeHostFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type AllocDevFn = unsafe extern "C" fn(*mut u64, usize) -> c_int;
+pub(crate) type FreeDevFn = unsafe extern "C" fn(u64) -> c_int;
+pub(crate) type CopyDtoHFn = unsafe extern "C" fn(*mut c_void, u64, usize) -> c_int;
+pub(crate) type ZeroDevFn = unsafe extern "C" fn(u64, u8, usize) -> c_int;
+pub(crate) type UnloadModFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type SyncCtxFn = unsafe extern "C" fn() -> c_int;
+pub(crate) type PushCtxFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type PopCtxFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
+pub(crate) type ModLoadFn = unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> c_int;
+pub(crate) type ModGetFn =
+    unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *const c_char) -> c_int;
+pub(crate) type LaunchFn = unsafe extern "C" fn(
     *mut c_void,
     c_uint,
     c_uint,
@@ -147,20 +148,37 @@ type LaunchFn = unsafe extern "C" fn(
     *mut *mut c_void,
     *mut *mut c_void,
 ) -> c_int;
-type StreamSyncFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type AddKernelNodeFn = unsafe extern "C" fn(
+pub(crate) type StreamSyncFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type AddKernelNodeFn = unsafe extern "C" fn(
     *mut *mut c_void,
     *mut c_void,
     *const *mut c_void,
     usize,
     *const KernelParams,
 ) -> c_int;
-type DestroyNodeFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type PinHostFn = unsafe extern "C" fn(*mut *mut c_void, usize, c_uint) -> c_int;
-type HostDevPtrFn = unsafe extern "C" fn(*mut u64, *mut c_void, c_uint) -> c_int;
-type GetKernelParamsFn = unsafe extern "C" fn(*mut c_void, *mut KernelParams) -> c_int;
+pub(crate) type DestroyNodeFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type PinHostFn = unsafe extern "C" fn(*mut *mut c_void, usize, c_uint) -> c_int;
+pub(crate) type HostDevPtrFn = unsafe extern "C" fn(*mut u64, *mut c_void, c_uint) -> c_int;
+pub(crate) type GetKernelParamsFn = unsafe extern "C" fn(*mut c_void, *mut KernelParams) -> c_int;
 type GetMemcpyParamsFn = unsafe extern "C" fn(*mut c_void, *mut DynMemcpy3D) -> c_int;
 type GetMemsetParamsFn = unsafe extern "C" fn(*mut c_void, *mut DynMemsetParams) -> c_int;
+
+#[derive(Clone, Copy)]
+pub(crate) struct PtxBaseFns {
+    pub(crate) free_host: FreeHostFn,
+    pub(crate) unload_module: UnloadModFn,
+    pub(crate) sync_context: SyncCtxFn,
+    pub(crate) push_context: Option<PushCtxFn>,
+    pub(crate) pop_context: Option<PopCtxFn>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeviceMemFns {
+    pub(crate) alloc_device: AllocDevFn,
+    pub(crate) free_device: FreeDevFn,
+    pub(crate) copy_stamps: CopyDtoHFn,
+    pub(crate) zero_device: ZeroDevFn,
+}
 
 #[derive(Clone, Copy)]
 struct DynDriverFns {
@@ -385,15 +403,15 @@ static SYM_ALLOC_DEV: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_FREE_DEV: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_COPY_DTOH: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_ZERO_DEV: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_MOD_LOAD: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_MOD_GET: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_LAUNCH: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_STREAM_SYNC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_ADD_KNODE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_DESTROY_NODE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_PIN_HOST: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_HOST_DEV_PTR: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static SYM_GET_KP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_MOD_LOAD: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_MOD_GET: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_LAUNCH: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_STREAM_SYNC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_ADD_KNODE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_DESTROY_NODE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_PIN_HOST: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_HOST_DEV_PTR: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+pub(crate) static SYM_GET_KP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_GET_MC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_GET_MS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
@@ -407,22 +425,50 @@ fn unlock_modules() {
     DYN_MOD_LOCK.store(false, Ordering::Release);
 }
 
-unsafe fn load_fn<F: Copy>(cache: &'static AtomicPtr<c_void>, name: &'static CStr) -> Option<F> {
+pub(crate) unsafe fn load_fn<F: Copy>(
+    cache: &'static AtomicPtr<c_void>,
+    name: &'static CStr,
+) -> Option<F> {
     unsafe { fn_from_ptr::<F>(ffi::load_driver_sym(cache, name)) }
 }
 
-unsafe fn load_driver_fns() -> Option<DynDriverFns> {
+pub(crate) unsafe fn load_base_fns() -> Option<PtxBaseFns> {
     unsafe {
-        Some(DynDriverFns {
+        Some(PtxBaseFns {
             free_host: load_fn(&SYM_FREE_HOST, c"cuMemFreeHost")?,
             unload_module: load_fn(&SYM_UNLOAD_MOD, c"cuModuleUnload")?,
             sync_context: load_fn(&SYM_SYNC_CTX, c"cuCtxSynchronize")?,
             push_context: load_fn(&SYM_PUSH_CTX, c"cuCtxPushCurrent_v2"),
             pop_context: load_fn(&SYM_POP_CTX, c"cuCtxPopCurrent_v2"),
+        })
+    }
+}
+
+pub(crate) unsafe fn load_dev_mem_fns() -> Option<DeviceMemFns> {
+    unsafe {
+        Some(DeviceMemFns {
             alloc_device: load_fn(&SYM_ALLOC_DEV, c"cuMemAlloc_v2")?,
             free_device: load_fn(&SYM_FREE_DEV, c"cuMemFree_v2")?,
             copy_stamps: load_fn(&SYM_COPY_DTOH, c"cuMemcpyDtoH_v2")?,
             zero_device: load_fn(&SYM_ZERO_DEV, c"cuMemsetD8_v2")?,
+        })
+    }
+}
+
+unsafe fn load_driver_fns() -> Option<DynDriverFns> {
+    unsafe {
+        let base = load_base_fns()?;
+        let dev = load_dev_mem_fns()?;
+        Some(DynDriverFns {
+            free_host: base.free_host,
+            unload_module: base.unload_module,
+            sync_context: base.sync_context,
+            push_context: base.push_context,
+            pop_context: base.pop_context,
+            alloc_device: dev.alloc_device,
+            free_device: dev.free_device,
+            copy_stamps: dev.copy_stamps,
+            zero_device: dev.zero_device,
         })
     }
 }
@@ -670,25 +716,38 @@ fn assign_slots(sc: &mut DynScratch, n: usize) -> Option<(u32, u32)> {
     Some((first_fresh, next_slot))
 }
 
-unsafe fn enter_ctx(fns: &DynDriverFns, ctx: *mut c_void, pushed: &mut bool) -> bool {
+pub(crate) unsafe fn enter_ctx_raw(
+    ctx: *mut c_void,
+    push: Option<PushCtxFn>,
+    pop: Option<PopCtxFn>,
+    pushed: &mut bool,
+) -> bool {
     if ffi::dyn_current_context() == ctx {
         return true;
     }
-    let ok = match (fns.push_context, fns.pop_context) {
-        (Some(push), Some(_)) => unsafe { push(ctx) == 0 },
+    let ok = match (push, pop) {
+        (Some(p), Some(_)) => unsafe { p(ctx) == 0 },
         _ => false,
     };
     *pushed = ok;
     ok
 }
 
-unsafe fn leave_ctx(fns: &DynDriverFns, pushed: bool) {
+pub(crate) unsafe fn leave_ctx_raw(pop: Option<PopCtxFn>, pushed: bool) {
     if pushed {
-        if let Some(pop) = fns.pop_context {
+        if let Some(p) = pop {
             let mut old: *mut c_void = null_mut();
-            let _ = unsafe { pop(&mut old) };
+            let _ = unsafe { p(&mut old) };
         }
     }
+}
+
+unsafe fn enter_ctx(fns: &DynDriverFns, ctx: *mut c_void, pushed: &mut bool) -> bool {
+    unsafe { enter_ctx_raw(ctx, fns.push_context, fns.pop_context, pushed) }
+}
+
+unsafe fn leave_ctx(fns: &DynDriverFns, pushed: bool) {
+    unsafe { leave_ctx_raw(fns.pop_context, pushed) }
 }
 
 unsafe fn probe_module(
@@ -1445,14 +1504,12 @@ unsafe fn strip_injected_sc(sc: &mut DynScratch) {
     sc.n_injected = 0;
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_strip_injected() {
+pub(crate) unsafe fn dyn_strip_injected() {
     let sc = unsafe { &mut *DYN_SCRATCH.0.get() };
     unsafe { strip_injected_sc(sc) };
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_order_nodes(graph_h: *mut c_void, list: *mut u64, n: usize) -> bool {
+pub(crate) unsafe fn dyn_order_nodes(graph_h: *mut c_void, list: *mut u64, n: usize) -> bool {
     if graph_h.is_null() || list.is_null() {
         return false;
     }
@@ -1475,8 +1532,7 @@ pub unsafe extern "C" fn dyn_order_nodes(graph_h: *mut c_void, list: *mut u64, n
     true
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_splice_graph(
+pub(crate) unsafe fn dyn_splice_graph(
     target_graph: *mut c_void,
     ctx: *mut c_void,
     hw_ring_idx: c_int,
@@ -1535,8 +1591,7 @@ pub unsafe extern "C" fn dyn_splice_graph(
     ds_ptr
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_drain(ds_ptr: *mut DynStamps) {
+pub(crate) unsafe fn dyn_drain(ds_ptr: *mut DynStamps) {
     if ds_ptr.is_null() {
         return;
     }
@@ -1597,8 +1652,7 @@ pub unsafe extern "C" fn dyn_drain(ds_ptr: *mut DynStamps) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_begin_launch(ds_ptr: *mut DynStamps, wrap_in_alloc: bool) {
+pub(crate) unsafe fn dyn_begin_launch(ds_ptr: *mut DynStamps, wrap_in_alloc: bool) {
     if ds_ptr.is_null() {
         return;
     }
@@ -1614,8 +1668,7 @@ pub unsafe extern "C" fn dyn_begin_launch(ds_ptr: *mut DynStamps, wrap_in_alloc:
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_end_launch(
+pub(crate) unsafe fn dyn_end_launch(
     ds_ptr: *mut DynStamps,
     launch_work: *const Work,
     mask: u64,
@@ -1642,8 +1695,7 @@ pub unsafe extern "C" fn dyn_end_launch(
     drops
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_poll(ds_ptr: *mut DynStamps, release: bool) {
+pub(crate) unsafe fn dyn_poll(ds_ptr: *mut DynStamps, release: bool) {
     if ds_ptr.is_null() {
         return;
     }
@@ -1659,8 +1711,7 @@ pub unsafe extern "C" fn dyn_poll(ds_ptr: *mut DynStamps, release: bool) {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_hw_ring_idx(ds_ptr: *const DynStamps) -> c_int {
+pub(crate) unsafe fn dyn_hw_ring_idx(ds_ptr: *const DynStamps) -> c_int {
     if ds_ptr.is_null() {
         -1
     } else {
@@ -1679,8 +1730,7 @@ unsafe fn clear_stamps_banks(ds_ptr: *mut DynStamps) -> (u64, *mut AtomicU64) {
     (ds.gpu, ds.done)
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_release(ds_ptr: *mut DynStamps, dead: bool) {
+pub(crate) unsafe fn dyn_release(ds_ptr: *mut DynStamps, dead: bool) {
     if ds_ptr.is_null() {
         return;
     }
@@ -1723,8 +1773,7 @@ pub unsafe extern "C" fn dyn_release(ds_ptr: *mut DynStamps, dead: bool) {
     unsafe { release_stamps_slot(ds_ptr) };
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_retire_modules() {
+pub(crate) unsafe fn dyn_retire_modules() {
     let Some(fns) = (unsafe { load_driver_fns() }) else {
         return;
     };
@@ -1759,8 +1808,7 @@ pub unsafe extern "C" fn dyn_retire_modules() {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn dyn_update_node(
+pub(crate) unsafe fn dyn_update_node(
     ds_ptr: *mut DynStamps,
     cbid: u32,
     node: u64,

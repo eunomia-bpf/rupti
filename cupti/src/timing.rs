@@ -9,12 +9,12 @@ use rupti::hw_stamp::{self, HwCursor};
 use rupti::timeline::{self, Slot, TimelineCore, TimelineOs, N};
 
 extern "C" {
-    fn make_event(out: &mut u64) -> i32;
-    fn drop_event(handle: u64) -> i32;
-    fn put_event(handle: u64, stream: u64) -> i32;
-    fn ready_event(handle: u64) -> i32;
-    fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32;
-    fn timestamp() -> u64;
+    pub(crate) fn make_event(out: &mut u64) -> i32;
+    pub(crate) fn drop_event(handle: u64) -> i32;
+    pub(crate) fn put_event(handle: u64, stream: u64) -> i32;
+    pub(crate) fn ready_event(handle: u64) -> i32;
+    pub(crate) fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32;
+    pub(crate) fn timestamp() -> u64;
     fn lost();
 }
 
@@ -95,7 +95,7 @@ extern "C" fn configure_limits(graphs: usize, lanes: usize) -> usize {
 // Borrow a context's calibration for graph replay. Finalization drains
 // graph records before retiring the timelines that own their anchors.
 #[no_mangle]
-unsafe extern "C" fn gpu_anchor(
+pub(crate) unsafe extern "C" fn gpu_anchor(
     context: usize,
     stream: u64,
     anchor: &mut u64,
@@ -128,7 +128,12 @@ unsafe extern "C" fn gpu_anchor(
 }
 
 #[no_mangle]
-unsafe extern "C" fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
+pub(crate) unsafe extern "C" fn gpu_begin(
+    context: usize,
+    stream: u64,
+    w: &Work,
+    hint: &mut usize,
+) -> usize {
     let limit = LIMIT.load(Relaxed);
     let mut os = CuptiTimelineOs;
     for step in 0..limit {
@@ -192,15 +197,6 @@ unsafe extern "C" fn gpu_flush(release: bool) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn stamp_plan(
-    g: &mut super::graph_ffi::Graph,
-    source: u64,
-    budget: usize,
-) -> usize {
-    g.plan_stamps(source, budget).unwrap_or(0)
-}
-
 pub(crate) fn stamp_shift_rs(q: &mut StampRing, submit: bool) {
     if submit {
         // Timestamp graphs likewise insert GPU work outside the event FIFO.
@@ -209,13 +205,7 @@ pub(crate) fn stamp_shift_rs(q: &mut StampRing, submit: bool) {
     *q = graph::transition(*q, submit);
 }
 
-#[no_mangle]
-extern "C" fn stamp_shift(q: &mut StampRing, submit: bool) {
-    stamp_shift_rs(q, submit);
-}
-
-#[no_mangle]
-extern "C" fn stamp_decode(
+pub(crate) fn stamp_decode_rs(
     raw: &[u64; 64],
     slot: &graph::Slot,
     offset: i64,
