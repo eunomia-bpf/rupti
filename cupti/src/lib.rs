@@ -299,6 +299,7 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
         priority: 0,
         is_carveout_requested: 0,
         carveout_requested: 0,
+        shmem_limit_config: 0,
         pad: 0,
     };
     let w = if matches!(w.kind, 3 | 10) {
@@ -434,6 +435,20 @@ extern "C" fn resolve_stream_id(
         default_stream_id,
         thread_id,
         mapped_id,
+    )
+}
+#[no_mangle]
+extern "C" fn kernel_shmem_limit_config(
+    static_smem: u32,
+    dynamic_smem: u32,
+    max_dynamic_optin: u32,
+    default_max_per_block: u32,
+) -> u8 {
+    activity::kernel_shmem_limit_config(
+        static_smem,
+        dynamic_smem,
+        max_dynamic_optin,
+        default_max_per_block,
     )
 }
 #[no_mangle]

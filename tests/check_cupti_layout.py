@@ -56,7 +56,7 @@ fn main() {
             cluster:[4,1,1], cache_config:0, padding:0});
         let ext = KernelExtra {channel_id:7, channel_type:1, max_potential_cluster_size:8,
             max_active_clusters:4, local_memory_total:270_336_000, priority:-3,
-            is_carveout_requested:1, carveout_requested:100, pad:0};
+            is_carveout_requested:1, carveout_requested:100, shmem_limit_config:1, pad:0};
         let words = apply_kernel_extra(encode(&wk, 100, 200, 0), &ext);
         for word in &words[..size(10, 14)/8] {
             out.write_all(&word.to_le_bytes()).unwrap();
