@@ -1577,6 +1577,44 @@ def clock.Clock.convert
           ok (core.option.Option.Some i2, { self with last := i2 })
         else ok (core.option.Option.Some self.last, self)
 
+/-- [rupti::clock::clock_calibrate_ops]:
+    Source: 'src/clock.rs', lines 58:0-76:1
+    Visibility: public -/
+def clock.clock_calibrate_ops
+  {O : Type _} (ClockLockOsInst : clock.ClockLockOs O) (os : O)
+  (clock1 : clock.Clock) (g0 : Std.U64) (c0 : Std.U64) (g1 : Std.U64)
+  (c1 : Std.U64) :
+  RustM (Std.I32 × O × clock.Clock)
+  := do
+  let (b, os1) ← ClockLockOsInst.try_lock os
+  if b
+  then
+    let (ok1, clock2) ← clock.Clock.calibrate clock1 g0 c0 g1 c1
+    let os2 ← ClockLockOsInst.unlock os1
+    if ok1
+    then ok (1#i32, os2, clock2)
+    else ok (0#i32, os2, clock2)
+  else ok (0#i32, os1, clock1)
+
+/-- [rupti::clock::clock_convert_ops]:
+    Source: 'src/clock.rs', lines 78:0-90:1
+    Visibility: public -/
+def clock.clock_convert_ops
+  {O : Type _} (ClockLockOsInst : clock.ClockLockOs O) (os : O)
+  (clock1 : clock.Clock) (out_valid : Bool) (g : Std.U64) :
+  RustM ((core.option.Option Std.U64) × O × clock.Clock)
+  := do
+  if out_valid
+  then
+    let (b, os1) ← ClockLockOsInst.try_lock os
+    if b
+    then
+      let (res, clock2) ← clock.Clock.convert clock1 g
+      let os2 ← ClockLockOsInst.unlock os1
+      ok (res, os2, clock2)
+    else ok (core.option.Option.None, os1, clock1)
+  else ok (core.option.Option.None, os, clock1)
+
 /-- [rupti::correlation::allocate]:
     Source: 'src/correlation.rs', lines 12:0-20:1
     Visibility: public -/
@@ -1703,6 +1741,4209 @@ def correlation.Stack.pop
         let i4 ← Array.index_usize self.ids i1
         ok ((0#i32, i4), { self with links := a1, heads := a, free := i3 })
   else ok ((1#i32, 0#u64), self)
+
+/-- [rupti::counter_ops::MAX_GPUS]
+    Source: 'src/counter_ops.rs', lines 9:0-9:31
+    Visibility: public -/
+@[global_simps, irreducible] def counter_ops.MAX_GPUS : Std.Usize := 16#usize
+
+/-- [rupti::counter_ops::BOUNDS]
+    Source: 'src/counter_ops.rs', lines 10:0-14:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def counter_ops.BOUNDS : pma.ChipProfile :=
+  { first := 0#u32, read_end := 33554432#u32, write_end := 33554432#u32 }
+
+/-- [rupti::counter_ops::DEVICE]
+    Source: 'src/counter_ops.rs', lines 15:0-15:35
+    Visibility: public -/
+@[global_simps, irreducible] def counter_ops.DEVICE : Std.U32 := 268435457#u32
+
+/-- [rupti::counter_ops::SUB]
+    Source: 'src/counter_ops.rs', lines 16:0-16:32
+    Visibility: public -/
+@[global_simps, irreducible] def counter_ops.SUB : Std.U32 := 268435458#u32
+
+/-- [rupti::counter_ops::PROFILER_OBJ]
+    Source: 'src/counter_ops.rs', lines 17:0-17:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def counter_ops.PROFILER_OBJ : Std.U32 := 805306369#u32
+
+/-- [rupti::counter_ops::BUFFER]
+    Source: 'src/counter_ops.rs', lines 18:0-18:35
+    Visibility: public -/
+@[global_simps, irreducible] def counter_ops.BUFFER : Std.U32 := 805306370#u32
+
+/-- [rupti::counter_ops::AVAILABLE]
+    Source: 'src/counter_ops.rs', lines 19:0-19:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def counter_ops.AVAILABLE : Std.U32 := 805306371#u32
+
+/-- [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::Source}::clone]:
+    Source: 'src/counter_ops.rs', lines 22:9-22:14
+    Visibility: public -/
+def counter_ops.Source.Insts.CoreCloneClone.clone
+  (self : counter_ops.Source) : RustM counter_ops.Source := do
+  ok self
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::Source}]
+    Source: 'src/counter_ops.rs', lines 22:9-22:14 -/
+@[reducible]
+impl_def counter_ops.Source.Insts.CoreCloneClone : core.clone.Clone
+  counter_ops.Source := {
+  clone := counter_ops.Source.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    counter_ops.Source.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::marker::Copy for rupti::counter_ops::Source}]
+    Source: 'src/counter_ops.rs', lines 22:16-22:20 -/
+@[reducible]
+def counter_ops.Source.Insts.CoreMarkerCopy : core.marker.Copy
+  counter_ops.Source := {
+  cloneCloneInst := counter_ops.Source.Insts.CoreCloneClone
+}
+
+/-- [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::Snapshot}::clone]:
+    Source: 'src/counter_ops.rs', lines 32:9-32:14
+    Visibility: public -/
+def counter_ops.Snapshot.Insts.CoreCloneClone.clone
+  (self : counter_ops.Snapshot) : RustM counter_ops.Snapshot := do
+  ok self
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::Snapshot}]
+    Source: 'src/counter_ops.rs', lines 32:9-32:14 -/
+@[reducible]
+impl_def counter_ops.Snapshot.Insts.CoreCloneClone : core.clone.Clone
+  counter_ops.Snapshot := {
+  clone := counter_ops.Snapshot.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    counter_ops.Snapshot.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::marker::Copy for rupti::counter_ops::Snapshot}]
+    Source: 'src/counter_ops.rs', lines 32:16-32:20 -/
+@[reducible]
+def counter_ops.Snapshot.Insts.CoreMarkerCopy : core.marker.Copy
+  counter_ops.Snapshot := {
+  cloneCloneInst := counter_ops.Snapshot.Insts.CoreCloneClone
+}
+
+/-- [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::Snapshot}::default]:
+    Source: 'src/counter_ops.rs', lines 32:22-32:29
+    Visibility: public -/
+def counter_ops.Snapshot.Insts.CoreDefaultDefault.default
+  : RustM counter_ops.Snapshot := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let a ←
+    core.Array.Insts.CoreDefaultDefault.default 5#usize
+      core.U32.Insts.CoreDefaultDefault
+  let i1 ← core.U32.Insts.CoreDefaultDefault.default
+  ok { time := i, words := a, reserved := i1 }
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::Snapshot}]
+    Source: 'src/counter_ops.rs', lines 32:22-32:29 -/
+@[reducible]
+def counter_ops.Snapshot.Insts.CoreDefaultDefault : core.default.Default
+  counter_ops.Snapshot := {
+  default := counter_ops.Snapshot.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::FullSnapshot}::clone]:
+    Source: 'src/counter_ops.rs', lines 40:9-40:14
+    Visibility: public -/
+def counter_ops.FullSnapshot.Insts.CoreCloneClone.clone
+  (self : counter_ops.FullSnapshot) : RustM counter_ops.FullSnapshot := do
+  ok self
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::FullSnapshot}]
+    Source: 'src/counter_ops.rs', lines 40:9-40:14 -/
+@[reducible]
+impl_def counter_ops.FullSnapshot.Insts.CoreCloneClone : core.clone.Clone
+  counter_ops.FullSnapshot := {
+  clone := counter_ops.FullSnapshot.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    counter_ops.FullSnapshot.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::marker::Copy for rupti::counter_ops::FullSnapshot}]
+    Source: 'src/counter_ops.rs', lines 40:16-40:20 -/
+@[reducible]
+def counter_ops.FullSnapshot.Insts.CoreMarkerCopy : core.marker.Copy
+  counter_ops.FullSnapshot := {
+  cloneCloneInst := counter_ops.FullSnapshot.Insts.CoreCloneClone
+}
+
+/-- [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::FullSnapshot}::default]:
+    Source: 'src/counter_ops.rs', lines 40:22-40:29
+    Visibility: public -/
+def counter_ops.FullSnapshot.Insts.CoreDefaultDefault.default
+  : RustM counter_ops.FullSnapshot := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let a ←
+    core.Array.Insts.CoreDefaultDefault.default 20#usize
+      core.U32.Insts.CoreDefaultDefault
+  let i1 ← core.U32.Insts.CoreDefaultDefault.default
+  ok { time := i, words := a, peak_warps := i1, reserved := i1 }
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::FullSnapshot}]
+    Source: 'src/counter_ops.rs', lines 40:22-40:29 -/
+@[reducible]
+def counter_ops.FullSnapshot.Insts.CoreDefaultDefault : core.default.Default
+  counter_ops.FullSnapshot := {
+  default := counter_ops.FullSnapshot.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::StreamAcc}::default]:
+    Source: 'src/counter_ops.rs', lines 48:9-48:16
+    Visibility: public -/
+def counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
+  : RustM counter_ops.StreamAcc := do
+  let i ← core.U64.Insts.CoreDefaultDefault.default
+  let b ← core.Bool.Insts.CoreDefaultDefault.default
+  let a ←
+    core.Array.Insts.CoreDefaultDefault.default 20#usize
+      core.U32.Insts.CoreDefaultDefault
+  ok
+    {
+      get := i,
+      buf_size := i,
+      streaming := b,
+      has_pending := b,
+      cur_ts := i,
+      cur_words := a
+    }
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::StreamAcc}]
+    Source: 'src/counter_ops.rs', lines 48:9-48:16 -/
+@[reducible]
+def counter_ops.StreamAcc.Insts.CoreDefaultDefault : core.default.Default
+  counter_ops.StreamAcc := {
+  default := counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
+}
+
+/-- [rupti::counter_ops::slot_pid_matches]:
+    Source: 'src/counter_ops.rs', lines 119:0-124:1
+    Visibility: public -/
+def counter_ops.slot_pid_matches
+  (state : core.option.Option counter_ops.ActiveState) (cur_pid : Std.I32) :
+  RustM Bool
+  := do
+  match state with
+  | core.option.Option.None => ok true
+  | core.option.Option.Some s => ok (s.pid = cur_pid)
+
+/-- [rupti::counter_ops::validate_source]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 133:4-139:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.validate_source_loop0.body
+  (a : Array Std.U32 5#usize) (limit : Std.U32) (ok1 : Bool) (i : Std.Usize) :
+  RustM (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    if i < 5#usize
+    then
+      let r ← Array.index_usize a i
+      let i1 ← lift (r &&& 3#u32)
+      let ok2 ←
+        if i1 != 0#u32
+        then ok false
+        else if r > limit
+             then ok false
+             else ok ok1
+      let i2 ← i + 1#usize
+      ok (cont (ok2, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [rupti::counter_ops::validate_source]: loop 0:
+    Source: 'src/counter_ops.rs', lines 133:4-139:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.validate_source_loop0
+  (a : Array Std.U32 5#usize) (limit : Std.U32) (ok1 : Bool) (i : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (ok2, i1) => counter_ops.validate_source_loop0.body a limit ok2 i1)
+    (ok1, i)
+
+/-- [rupti::counter_ops::validate_source]: loop body 1:
+    Source: 'src/counter_ops.rs', lines 141:4-147:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.validate_source_loop1.body
+  (extra : Array Std.U32 15#usize) (limit : Std.U32) (ok1 : Bool)
+  (j : Std.Usize) :
+  RustM (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    if j < 15#usize
+    then
+      let r ← Array.index_usize extra j
+      let i ← lift (r &&& 3#u32)
+      let ok2 ←
+        if i != 0#u32
+        then ok false
+        else if r > limit
+             then ok false
+             else ok ok1
+      let j1 ← j + 1#usize
+      ok (cont (ok2, j1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [rupti::counter_ops::validate_source]: loop 1:
+    Source: 'src/counter_ops.rs', lines 141:4-147:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.validate_source_loop1
+  (extra : Array Std.U32 15#usize) (limit : Std.U32) (ok1 : Bool)
+  (j : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (ok2, j1) => counter_ops.validate_source_loop1.body extra limit ok2
+      j1)
+    (ok1, j)
+
+/-- [rupti::counter_ops::validate_source]:
+    Source: 'src/counter_ops.rs', lines 126:0-149:1
+    Visibility: public -/
+def counter_ops.validate_source
+  (source : counter_ops.Source) (extra : Array Std.U32 15#usize) :
+  RustM Bool
+  := do
+  if source.profiler.fd < 3#i32
+  then ok false
+  else
+    if source.subdevice = 0#u32
+    then ok false
+    else
+      if source.read_end < 4#u32
+      then ok false
+      else
+        let limit ← source.read_end - 4#u32
+        let ok1 ←
+          counter_ops.validate_source_loop0 source.registers limit true 0#usize
+        counter_ops.validate_source_loop1 extra limit ok1 0#usize
+
+/-- [rupti::counter_ops::attach_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 151:0-169:1
+    Visibility: public -/
+def counter_ops.attach_slot_ops
+  (slot : core.option.Option counter_ops.ActiveState) (pid : Std.I32)
+  (source : counter_ops.Source) (extra : Array Std.U32 15#usize)
+  (peak : Std.U32) :
+  RustM (Std.I32 × (core.option.Option counter_ops.ActiveState))
+  := do
+  let b ← core.option.Option.is_some slot
+  if b
+  then ok ((-16)#i32, slot)
+  else
+    ok (0#i32, core.option.Option.Some
+      { pid, source, extra, peak, owned := core.option.Option.None })
+
+/-- [rupti::counter_ops::detach_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 171:0-180:1
+    Visibility: public -/
+def counter_ops.detach_slot_ops
+  (slot : core.option.Option counter_ops.ActiveState) :
+  RustM (Std.I32 × (core.option.Option counter_ops.ActiveState))
+  := do
+  let (slot1, should_clear) ←
+    match slot with
+    | core.option.Option.None => ok (core.option.Option.None, false)
+    | core.option.Option.Some s =>
+      do
+      let should_clear1 ← core.option.Option.is_none s.owned
+      ok (slot, should_clear1)
+  if should_clear
+  then ok (0#i32, core.option.Option.None)
+  else ok (0#i32, slot1)
+
+/-- [rupti::counter_ops::truncate_snapshot]:
+    Source: 'src/counter_ops.rs', lines 182:0-194:1
+    Visibility: public -/
+def counter_ops.truncate_snapshot
+  (full : counter_ops.FullSnapshot) : RustM counter_ops.Snapshot := do
+  let i ← Array.index_usize full.words 0#usize
+  let i1 ← Array.index_usize full.words 1#usize
+  let i2 ← Array.index_usize full.words 2#usize
+  let i3 ← Array.index_usize full.words 3#usize
+  let i4 ← Array.index_usize full.words 4#usize
+  ok
+    {
+      time := full.time,
+      words := (Array.make 5#usize [ i, i1, i2, i3, i4 ]),
+      reserved := 0#u32
+    }
+
+/-- [rupti::pma::{impl core::clone::Clone for rupti::pma::RegOp}::clone]:
+    Source: 'src/pma.rs', lines 4:24-4:29
+    Visibility: public -/
+def pma.RegOp.Insts.CoreCloneClone.clone
+  (self : pma.RegOp) : RustM pma.RegOp := do
+  ok self
+
+/-- Trait implementation: [rupti::pma::{impl core::clone::Clone for rupti::pma::RegOp}]
+    Source: 'src/pma.rs', lines 4:24-4:29 -/
+@[reducible]
+impl_def pma.RegOp.Insts.CoreCloneClone : core.clone.Clone pma.RegOp := {
+  clone := pma.RegOp.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    pma.RegOp.Insts.CoreCloneClone
+}
+
+/-- [rupti::pma::{impl core::default::Default for rupti::pma::RegOp}::default]:
+    Source: 'src/pma.rs', lines 4:15-4:22
+    Visibility: public -/
+def pma.RegOp.Insts.CoreDefaultDefault.default : RustM pma.RegOp := do
+  let i ← core.U8.Insts.CoreDefaultDefault.default
+  let i1 ← core.U32.Insts.CoreDefaultDefault.default
+  ok
+    {
+      op := i,
+      kind := i,
+      status := i,
+      quad := i,
+      group := i1,
+      subgroup := i1,
+      offset := i1,
+      hi := i1,
+      value := i1,
+      mask_hi := i1,
+      mask := i1
+    }
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Batch}::empty]:
+    Source: 'src/rm_proto.rs', lines 427:4-435:5
+    Visibility: public -/
+def rm_proto.Batch.empty (mode : Std.U32) : RustM rm_proto.Batch := do
+  let ro ← pma.RegOp.Insts.CoreDefaultDefault.default
+  let a ← core.array.repeat 124#usize pma.RegOp.Insts.CoreCloneClone ro
+  ok { count := 0#u32, mode, passed := 0#u8, direct := 0#u8, ops := a }
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 211:4-215:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop0.body
+  (a : Array Std.U32 5#usize) (a1 : Array pma.RegOp 124#usize) (i : Std.Usize)
+  :
+  RustM (ControlFlow ((Array pma.RegOp 124#usize) × Std.Usize) (Array
+    pma.RegOp 124#usize))
+  := do
+  if i < 5#usize
+  then
+    let i1 ← Array.index_usize a i
+    let (ro, index_mut_back) ← Array.index_mut_usize a1 i
+    let a2 := index_mut_back { ro with offset := i1 }
+    let (ro1, index_mut_back1) ← Array.index_mut_usize a2 i
+    let i2 ← i + 1#usize
+    let a3 := index_mut_back1 { ro1 with mask := core.num.U32.MAX }
+    ok (cont (a3, i2))
+  else ok (done a1)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 211:4-215:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop0
+  (a : Array Std.U32 5#usize) (a1 : Array pma.RegOp 124#usize) (i : Std.Usize)
+  :
+  RustM (Array pma.RegOp 124#usize)
+  := do
+  loop
+    (fun (a2, i1) => counter_ops.read_snapshot_ops_loop0.body a a2 i1)
+    (a1, i)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 1:
+    Source: 'src/counter_ops.rs', lines 218:8-222:9
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop1.body
+  (a : Array Std.U32 15#usize) (a1 : Array pma.RegOp 124#usize) (j : Std.Usize)
+  :
+  RustM (ControlFlow ((Array pma.RegOp 124#usize) × Std.Usize) (Array
+    pma.RegOp 124#usize))
+  := do
+  if j < 15#usize
+  then
+    let i ← Array.index_usize a j
+    let i1 ← 5#usize + j
+    let (ro, index_mut_back) ← Array.index_mut_usize a1 i1
+    let a2 := index_mut_back { ro with offset := i }
+    let (ro1, index_mut_back1) ← Array.index_mut_usize a2 i1
+    let j1 ← j + 1#usize
+    let a3 := index_mut_back1 { ro1 with mask := core.num.U32.MAX }
+    ok (cont (a3, j1))
+  else ok (done a1)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 1:
+    Source: 'src/counter_ops.rs', lines 218:8-222:9
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop1
+  (a : Array Std.U32 15#usize) (a1 : Array pma.RegOp 124#usize) (j : Std.Usize)
+  :
+  RustM (Array pma.RegOp 124#usize)
+  := do
+  loop
+    (fun (a2, j1) => counter_ops.read_snapshot_ops_loop1.body a a2 j1)
+    (a1, j)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 2:
+    Source: 'src/counter_ops.rs', lines 234:4-239:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop2.body
+  (a : Array pma.RegOp 124#usize) (lim : Std.Usize) (k : Std.Usize)
+  (bad : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if bad
+  then ok (done bad)
+  else
+    if k < lim
+    then
+      if k < 124#usize
+      then
+        let ro ← Array.index_usize a k
+        let bad1 ← if ro.status != 0#u8
+                     then ok true
+                     else ok bad
+        let k1 ← k + 1#usize
+        ok (cont (k1, bad1))
+      else ok (done bad)
+    else ok (done bad)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 2:
+    Source: 'src/counter_ops.rs', lines 234:4-239:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop2
+  (a : Array pma.RegOp 124#usize) (k : Std.Usize) (lim : Std.Usize)
+  (bad : Bool) :
+  RustM Bool
+  := do
+  loop
+    (fun (k1, bad1) => counter_ops.read_snapshot_ops_loop2.body a lim k1 bad1)
+    (k, bad)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 3:
+    Source: 'src/counter_ops.rs', lines 247:8-250:9
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop3.body
+  (a : Array pma.RegOp 124#usize) (words : Array Std.U32 20#usize)
+  (w : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U32 20#usize) × Std.Usize) (Array Std.U32
+    20#usize))
+  := do
+  if w < 20#usize
+  then
+    let ro ← Array.index_usize a w
+    let a1 ← Array.update words w ro.value
+    let w1 ← w + 1#usize
+    ok (cont (a1, w1))
+  else ok (done words)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 3:
+    Source: 'src/counter_ops.rs', lines 247:8-250:9
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop3
+  (a : Array pma.RegOp 124#usize) (words : Array Std.U32 20#usize)
+  (w : Std.Usize) :
+  RustM (Array Std.U32 20#usize)
+  := do
+  loop
+    (fun (words1, w1) => counter_ops.read_snapshot_ops_loop3.body a words1 w1)
+    (words, w)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 4:
+    Source: 'src/counter_ops.rs', lines 234:4-239:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop4.body
+  (a : Array pma.RegOp 124#usize) (lim : Std.Usize) (k : Std.Usize)
+  (bad : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if bad
+  then ok (done bad)
+  else
+    if k < lim
+    then
+      if k < 124#usize
+      then
+        let ro ← Array.index_usize a k
+        let bad1 ← if ro.status != 0#u8
+                     then ok true
+                     else ok bad
+        let k1 ← k + 1#usize
+        ok (cont (k1, bad1))
+      else ok (done bad)
+    else ok (done bad)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 4:
+    Source: 'src/counter_ops.rs', lines 234:4-239:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop4
+  (a : Array pma.RegOp 124#usize) (k : Std.Usize) (lim : Std.Usize)
+  (bad : Bool) :
+  RustM Bool
+  := do
+  loop
+    (fun (k1, bad1) => counter_ops.read_snapshot_ops_loop4.body a lim k1 bad1)
+    (k, bad)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop body 5:
+    Source: 'src/counter_ops.rs', lines 247:8-250:9
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.read_snapshot_ops_loop5.body
+  (a : Array pma.RegOp 124#usize) (words : Array Std.U32 20#usize)
+  (w : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U32 20#usize) × Std.Usize) (Array Std.U32
+    20#usize))
+  := do
+  if w < 20#usize
+  then
+    let ro ← Array.index_usize a w
+    let a1 ← Array.update words w ro.value
+    let w1 ← w + 1#usize
+    ok (cont (a1, w1))
+  else ok (done words)
+
+/-- [rupti::counter_ops::read_snapshot_ops]: loop 5:
+    Source: 'src/counter_ops.rs', lines 247:8-250:9
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.read_snapshot_ops_loop5
+  (a : Array pma.RegOp 124#usize) (words : Array Std.U32 20#usize)
+  (w : Std.Usize) :
+  RustM (Array Std.U32 20#usize)
+  := do
+  loop
+    (fun (words1, w1) => counter_ops.read_snapshot_ops_loop5.body a words1 w1)
+    (words, w)
+
+/-- [rupti::counter_ops::read_snapshot_ops]:
+    Source: 'src/counter_ops.rs', lines 196:0-259:1
+    Visibility: public -/
+def counter_ops.read_snapshot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (active : counter_ops.ActiveState) (out : counter_ops.FullSnapshot) :
+  RustM (Std.I32 × O × counter_ops.FullSnapshot)
+  := do
+  let batch ← rm_proto.Batch.empty 1#u32
+  let count ← if active.peak = 0#u32
+                then ok 5#u32
+                else ok 20#u32
+  let a ←
+    counter_ops.read_snapshot_ops_loop0 active.source.registers batch.ops
+      0#usize
+  if active.peak != 0#u32
+  then
+    let a1 ← counter_ops.read_snapshot_ops_loop1 active.extra a 0#usize
+    let (rc, os1, batch1) ←
+      CounterOsInst.pm_exec os active.source.profiler
+        {
+          first := 0#u32,
+          read_end := active.source.read_end,
+          write_end := 0#u32
+        } { batch with count, ops := a1 }
+    if rc != 0#i32
+    then ok (rc, os1, out)
+    else
+      if batch1.count != count
+      then ok ((-5)#i32, os1, out)
+      else
+        let lim ← lift (UScalar.cast .Usize count)
+        let bad ←
+          counter_ops.read_snapshot_ops_loop2 batch1.ops 0#usize lim false
+        if bad
+        then ok ((-5)#i32, os1, out)
+        else
+          let ((s_rc, gpu_time), os2) ←
+            CounterOsInst.rm_sample_gpu os1 active.source.profiler.fd
+              active.source.profiler.client active.source.subdevice
+          if s_rc = 0#i32
+          then
+            let words ←
+              core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+            let words1 ←
+              counter_ops.read_snapshot_ops_loop3 batch1.ops words 0#usize
+            ok (s_rc, os2,
+              {
+                time := gpu_time,
+                words := words1,
+                peak_warps := active.peak,
+                reserved := 0#u32
+              })
+          else ok (s_rc, os2, out)
+  else
+    let (rc, os1, batch1) ←
+      CounterOsInst.pm_exec os active.source.profiler
+        {
+          first := 0#u32,
+          read_end := active.source.read_end,
+          write_end := 0#u32
+        } { batch with count, ops := a }
+    if rc != 0#i32
+    then ok (rc, os1, out)
+    else
+      if batch1.count != count
+      then ok ((-5)#i32, os1, out)
+      else
+        let lim ← lift (UScalar.cast .Usize count)
+        let bad ←
+          counter_ops.read_snapshot_ops_loop4 batch1.ops 0#usize lim false
+        if bad
+        then ok ((-5)#i32, os1, out)
+        else
+          let ((s_rc, gpu_time), os2) ←
+            CounterOsInst.rm_sample_gpu os1 active.source.profiler.fd
+              active.source.profiler.client active.source.subdevice
+          if s_rc = 0#i32
+          then
+            let words ←
+              core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+            let words1 ←
+              counter_ops.read_snapshot_ops_loop5 batch1.ops words 0#usize
+            ok (s_rc, os2,
+              {
+                time := gpu_time,
+                words := words1,
+                peak_warps := active.peak,
+                reserved := 0#u32
+              })
+          else ok (s_rc, os2, out)
+
+/-- [rupti::counter_ops::validate_opened_fd]:
+    Source: 'src/counter_ops.rs', lines 261:0-270:1
+    Visibility: public -/
+def counter_ops.validate_opened_fd
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (fd : Std.I32) :
+  RustM (Std.I32 × O)
+  := do
+  if fd < 0#i32
+  then ok (fd, os)
+  else
+    if fd < 3#i32
+    then let os1 ← CounterOsInst.close_fd os fd
+         ok ((-9)#i32, os1)
+    else ok (fd, os)
+
+/-- [rupti::counter_ops::format_nvidia_path]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 280:4-287:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.format_nvidia_path_loop.body
+  (minor : Std.U32) (divs : Array Std.U32 3#usize)
+  (path : Array Std.U8 15#usize) (pos : Std.Usize) (di : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U8 15#usize) × Std.Usize × Std.Usize)
+    ((Array Std.U8 15#usize) × Std.Usize))
+  := do
+  if di < 3#usize
+  then
+    let div ← Array.index_usize divs di
+    let (path1, pos1) ←
+      if minor >= div
+      then
+        if pos < 14#usize
+        then
+          do
+          let i ← minor / div
+          let i1 ← i % 10#u32
+          let i2 ← lift (UScalar.cast .U8 i1)
+          let i3 ← 48#u8 + i2
+          let a ← Array.update path pos i3
+          let pos2 ← pos + 1#usize
+          ok (a, pos2)
+        else ok (path, pos)
+      else
+        if div = 1#u32
+        then
+          if pos < 14#usize
+          then
+            do
+            let i ← minor / div
+            let i1 ← i % 10#u32
+            let i2 ← lift (UScalar.cast .U8 i1)
+            let i3 ← 48#u8 + i2
+            let a ← Array.update path pos i3
+            let pos2 ← pos + 1#usize
+            ok (a, pos2)
+          else ok (path, pos)
+        else ok (path, pos)
+    let di1 ← di + 1#usize
+    ok (cont (path1, pos1, di1))
+  else ok (done (path, pos))
+
+/-- [rupti::counter_ops::format_nvidia_path]: loop 0:
+    Source: 'src/counter_ops.rs', lines 280:4-287:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.format_nvidia_path_loop
+  (minor : Std.U32) (path : Array Std.U8 15#usize) (pos : Std.Usize)
+  (divs : Array Std.U32 3#usize) (di : Std.Usize) :
+  RustM ((Array Std.U8 15#usize) × Std.Usize)
+  := do
+  loop
+    (fun (path1, pos1, di1) => counter_ops.format_nvidia_path_loop.body minor
+      divs path1 pos1 di1)
+    (path, pos, di)
+
+/-- [rupti::counter_ops::format_nvidia_path]:
+    Source: 'src/counter_ops.rs', lines 272:0-294:1
+    Visibility: public -/
+def counter_ops.format_nvidia_path
+  (minor : Std.U32) : RustM (core.option.Option (Array Std.U8 15#usize)) := do
+  if minor > 255#u32
+  then ok core.option.Option.None
+  else
+    let (path, pos) ←
+      counter_ops.format_nvidia_path_loop minor
+        (Array.make 15#usize [
+          47#u8, 100#u8, 101#u8, 118#u8, 47#u8, 110#u8, 118#u8, 105#u8, 100#u8,
+          105#u8, 97#u8, 48#u8, 48#u8, 48#u8, 0#u8
+          ]) 11#usize (Array.make 3#usize [ 100#u32, 10#u32, 1#u32 ]) 0#usize
+    if pos < 15#usize
+    then
+      let path1 ← Array.update path pos 0#u8
+      ok (core.option.Option.Some path1)
+    else ok core.option.Option.None
+
+/-- [rupti::counter_ops::client_profiler]:
+    Source: 'src/counter_ops.rs', lines 296:0-303:1
+    Visibility: public -/
+def counter_ops.client_profiler
+  (root : profiler_ops.RmIds) : RustM profiler_ops.RmIds := do
+  ok
+    { root with parent := counter_ops.SUB, object := counter_ops.PROFILER_OBJ }
+
+/-- [rupti::counter_ops::client_create_ops]:
+    Source: 'src/counter_ops.rs', lines 305:0-353:1
+    Visibility: public -/
+def counter_ops.client_create_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O) :
+  RustM ((Std.I32 × (core.option.Option counter_ops.ClientState)) × O)
+  := do
+  let (raw_fd, os1) ← CounterOsInst.open_nvidiactl os
+  let (fd, os2) ← counter_ops.validate_opened_fd CounterOsInst os1 raw_fd
+  if fd < 0#i32
+  then ok ((fd, core.option.Option.None), os2)
+  else
+    let ((rc1, obj1), os3) ← CounterOsInst.rm_alloc_root os2 fd true
+    let (os4, (rc, obj)) ←
+      if rc1 = 0#i32
+      then ok (os3, (0#i32, obj1))
+      else
+        do
+        let (p, os5) ← CounterOsInst.rm_alloc_root os3 fd false
+        ok (os5, p)
+    if rc != 0#i32
+    then
+      let os5 ← CounterOsInst.close_fd os4 fd
+      ok ((rc, core.option.Option.None), os5)
+    else
+      if obj = 0#u32
+      then
+        let os5 ← CounterOsInst.close_fd os4 fd
+        ok (((-71)#i32, core.option.Option.None), os5)
+      else
+        let a ←
+          core.array.repeat 32#usize core.U32.Insts.CoreCloneClone 0#u32
+        let a1 ←
+          core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32
+        let sa ← counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
+        ok ((0#i32, core.option.Option.Some
+          {
+            root := { fd, client := obj, parent := 0#u32, object := obj },
+            gpu := (-1)#i32,
+            map_fd := (-1)#i32,
+            mapping :=
+              {
+                device := 0#u32,
+                memory := 0#u32,
+                size := 0#usize,
+                linear := 0#u64,
+                address := 0#usize
+              },
+            channel := core.option.Option.None,
+            programmed := core.option.Option.None,
+            gpcs := 0#u32,
+            gpc_masks := a,
+            max_tpc := 0#u32,
+            armed_bases := a1,
+            armed_count := 0#usize,
+            stream := sa
+          }), os4)
+
+/-- [rupti::counter_ops::client_device_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 367:4-377:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.client_device_ops_loop.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
+  (ri : profiler_ops.RmIds) (ordinal : Std.U32) (ids : Array Std.U32 32#usize)
+  (os : O) (info : Array Std.U32 8#usize) (found : Bool) (i : Std.Usize) :
+  RustM (ControlFlow (O × (Array Std.U32 8#usize) × Bool × Std.Usize) (O ×
+    (Array Std.U32 8#usize) × Bool))
+  := do
+  if found
+  then ok (done (os, info, found))
+  else
+    if i < 32#usize
+    then
+      let id ← Array.index_usize ids i
+      let (os1, info1, found1) ←
+        if id != core.num.U32.MAX
+        then
+          do
+          let ((irc, cur), os2) ← CounterOsInst.rm_gpu_info os ri id
+          if irc = 0#i32
+          then
+            let i1 ← Array.index_usize cur 2#usize
+            let (a, b) ←
+              if i1 = ordinal
+              then ok (cur, true)
+              else ok (info, found)
+            ok (os2, a, b)
+          else ok (os2, info, found)
+        else ok (os, info, found)
+      let i1 ← i + 1#usize
+      ok (cont (os1, info1, found1, i1))
+    else ok (done (os, info, found))
+
+/-- [rupti::counter_ops::client_device_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 367:4-377:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.client_device_ops_loop
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (ri : profiler_ops.RmIds) (ordinal : Std.U32) (ids : Array Std.U32 32#usize)
+  (info : Array Std.U32 8#usize) (found : Bool) (i : Std.Usize) :
+  RustM (O × (Array Std.U32 8#usize) × Bool)
+  := do
+  loop
+    (fun (os1, info1, found1, i1) => counter_ops.client_device_ops_loop.body
+      CounterOsInst ri ordinal ids os1 info1 found1 i1)
+    (os, info, found, i)
+
+/-- [rupti::counter_ops::client_device_ops]:
+    Source: 'src/counter_ops.rs', lines 355:0-409:1
+    Visibility: public -/
+def counter_ops.client_device_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (ordinal : Std.U32) :
+  RustM ((Std.I32 × (core.option.Option rm_proto.Topology)) × O ×
+    counter_ops.ClientState)
+  := do
+  let ((rc, ids), os1) ← CounterOsInst.rm_gpu_ids os client.root
+  if rc != 0#i32
+  then ok ((rc, core.option.Option.None), os1, client)
+  else
+    let info ← core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
+    let (os2, info1, found) ←
+      counter_ops.client_device_ops_loop CounterOsInst os1 client.root ordinal
+        ids info false 0#usize
+    if found
+    then
+      let i ← Array.index_usize info1 6#usize
+      if i > 255#u32
+      then ok (((-19)#i32, core.option.Option.None), os2, client)
+      else
+        let o ← counter_ops.format_nvidia_path i
+        match o with
+        | core.option.Option.None =>
+          ok (((-22)#i32, core.option.Option.None), os2, client)
+        | core.option.Option.Some path =>
+          let (raw_gpu, os3) ← CounterOsInst.open_nvidia_minor os2 path
+          let (gpu_fd, os4) ←
+            counter_ops.validate_opened_fd CounterOsInst os3 raw_gpu
+          if gpu_fd < 0#i32
+          then ok ((gpu_fd, core.option.Option.None), os4, client)
+          else
+            let i1 ← Array.index_usize info1 2#usize
+            let i2 ← lift (UScalar.cast .U64 i1)
+            let (drc, os5) ←
+              CounterOsInst.rm_alloc_dev os4 client.root counter_ops.DEVICE i2
+            if drc != 0#i32
+            then
+              ok ((drc, core.option.Option.None), os5,
+                { client with gpu := gpu_fd })
+            else
+              let i3 ← Array.index_usize info1 3#usize
+              let (src, os6) ←
+                CounterOsInst.rm_alloc_sub os5 client.root counter_ops.DEVICE
+                  counter_ops.SUB i3
+              if src != 0#i32
+              then
+                ok ((src, core.option.Option.None), os6,
+                  { client with gpu := gpu_fd })
+              else
+                let ((trc, top), os7) ←
+                  CounterOsInst.rm_topology os6
+                    {
+                      client.root
+                        with
+                        parent := counter_ops.DEVICE, object := counter_ops.SUB
+                    }
+                if trc != 0#i32
+                then
+                  ok ((trc, core.option.Option.None), os7,
+                    { client with gpu := gpu_fd })
+                else
+                  ok ((0#i32, core.option.Option.Some top), os7,
+                    { client with gpu := gpu_fd })
+    else ok (((-19)#i32, core.option.Option.None), os2, client)
+
+/-- [rupti::counter_ops::push_write_ops]:
+    Source: 'src/counter_ops.rs', lines 411:0-425:1
+    Visibility: public -/
+def counter_ops.push_write_ops
+  (batch : rm_proto.Batch) (offset : Std.U32) (value : Std.U32)
+  (mask : Std.U32) :
+  RustM (Bool × rm_proto.Batch)
+  := do
+  let idx ← lift (UScalar.cast .Usize batch.count)
+  if idx >= 124#usize
+  then ok (false, batch)
+  else
+    let ro ← pma.RegOp.Insts.CoreDefaultDefault.default
+    let a ←
+      Array.update batch.ops idx { ro with op := 1#u8, offset, value, mask }
+    let i ← core.num.U32.saturating_add batch.count 1#u32
+    ok (true, { batch with count := i, ops := a })
+
+/-- [rupti::counter_ops::exec_batch_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 440:4-445:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.exec_batch_ops_loop.body
+  (a : Array pma.RegOp 124#usize) (lim : Std.Usize) (i : Std.Usize)
+  (ok1 : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if ok1
+  then
+    if i < lim
+    then
+      if i < 124#usize
+      then
+        let ro ← Array.index_usize a i
+        let ok2 ← if ro.status != 0#u8
+                    then ok false
+                    else ok ok1
+        let i1 ← i + 1#usize
+        ok (cont (i1, ok2))
+      else ok (done ok1)
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [rupti::counter_ops::exec_batch_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 440:4-445:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.exec_batch_ops_loop
+  (a : Array pma.RegOp 124#usize) (lim : Std.Usize) (i : Std.Usize)
+  (ok1 : Bool) :
+  RustM Bool
+  := do
+  loop
+    (fun (i1, ok2) => counter_ops.exec_batch_ops_loop.body a lim i1 ok2)
+    (i, ok1)
+
+/-- [rupti::counter_ops::exec_batch_ops]:
+    Source: 'src/counter_ops.rs', lines 427:0-454:1
+    Visibility: public -/
+def counter_ops.exec_batch_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (batch : rm_proto.Batch) (strict : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  if batch.count = 0#u32
+  then ok (0#i32, os, batch)
+  else
+    let (rc, os1, batch1) ←
+      CounterOsInst.pm_exec os profiler counter_ops.BOUNDS batch
+    let lim ← lift (UScalar.cast .Usize batch1.count)
+    let ok1 ← counter_ops.exec_batch_ops_loop batch1.ops lim 0#usize true
+    if rc != 0#i32
+    then ok (rc, os1, { batch1 with count := 0#u32 })
+    else
+      if strict
+      then
+        if ok1
+        then ok (0#i32, os1, { batch1 with count := 0#u32 })
+        else ok ((-5)#i32, os1, { batch1 with count := 0#u32 })
+      else ok (0#i32, os1, { batch1 with count := 0#u32 })
+
+/-- [rupti::counter_ops::disarm_stream_units_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 464:4-469:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.disarm_stream_units_ops_loop.body
+  (armed : Array Std.U32 13#usize) (count : Std.Usize) (batch : rm_proto.Batch)
+  (i : Std.Usize) :
+  RustM (ControlFlow (rm_proto.Batch × Std.Usize) rm_proto.Batch)
+  := do
+  if i < count
+  then
+    if i < 13#usize
+    then
+      let base ← Array.index_usize armed i
+      let i1 ← base + 156#u32
+      let (_, batch1) ←
+        counter_ops.push_write_ops batch i1 0#u32 core.num.U32.MAX
+      let i2 ← base + 264#u32
+      let (_, batch2) ←
+        counter_ops.push_write_ops batch1 i2 0#u32 core.num.U32.MAX
+      let i3 ← i + 1#usize
+      ok (cont (batch2, i3))
+    else ok (done batch)
+  else ok (done batch)
+
+/-- [rupti::counter_ops::disarm_stream_units_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 464:4-469:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.disarm_stream_units_ops_loop
+  (armed : Array Std.U32 13#usize) (count : Std.Usize) (batch : rm_proto.Batch)
+  (i : Std.Usize) :
+  RustM rm_proto.Batch
+  := do
+  loop
+    (fun (batch1, i1) => counter_ops.disarm_stream_units_ops_loop.body armed
+      count batch1 i1)
+    (batch, i)
+
+/-- [rupti::counter_ops::disarm_stream_units_ops]:
+    Source: 'src/counter_ops.rs', lines 456:0-471:1
+    Visibility: public -/
+def counter_ops.disarm_stream_units_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (armed : Array Std.U32 13#usize)
+  (count : Std.Usize) :
+  RustM O
+  := do
+  let batch ← rm_proto.Batch.empty 1#u32
+  let batch1 ←
+    counter_ops.disarm_stream_units_ops_loop armed count batch 0#usize
+  let (_, os1, _) ←
+    counter_ops.exec_batch_ops CounterOsInst os profiler batch1 false
+  ok os1
+
+/-- [rupti::pma::pm_periodic_stop_write]:
+    Source: 'src/pma.rs', lines 586:0-600:1
+    Visibility: public -/
+def pma.pm_periodic_stop_write
+  (v : pma.Variant) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  match v with
+  | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Volta => ok core.option.Option.None
+  | pma.Variant.Turing => ok core.option.Option.None
+  | pma.Variant.Ampere => ok core.option.Option.None
+  | pma.Variant.Hopper =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Ada =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb202 =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb100 =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb20b =>
+    match i with
+    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
+    | _ => ok core.option.Option.None
+
+/-- [rupti::counter_ops::client_stop_periodic_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 484:4-489:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.client_stop_periodic_ops_loop.body
+  (v : pma.Variant) (batch : rm_proto.Batch) (i : Std.U32) :
+  RustM (ControlFlow (rm_proto.Batch × Std.U32) rm_proto.Batch)
+  := do
+  if i < 2#u32
+  then
+    let o ← pma.pm_periodic_stop_write v i
+    let batch1 ←
+      match o with
+      | core.option.Option.None => ok batch
+      | core.option.Option.Some t =>
+        do
+        let (offset, value, mask) := t
+        let (_, batch2) ← counter_ops.push_write_ops batch offset value mask
+        ok batch2
+    let i1 ← i + 1#u32
+    ok (cont (batch1, i1))
+  else ok (done batch)
+
+/-- [rupti::counter_ops::client_stop_periodic_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 484:4-489:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.client_stop_periodic_ops_loop
+  (v : pma.Variant) (batch : rm_proto.Batch) (i : Std.U32) :
+  RustM rm_proto.Batch
+  := do
+  loop
+    (fun (batch1, i1) => counter_ops.client_stop_periodic_ops_loop.body v
+      batch1 i1)
+    (batch, i)
+
+/-- [rupti::counter_ops::client_stop_periodic_ops]:
+    Source: 'src/counter_ops.rs', lines 473:0-494:1
+    Visibility: public -/
+def counter_ops.client_stop_periodic_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) :
+  RustM (Std.I32 × O × counter_ops.ClientState)
+  := do
+  if client.stream.streaming
+  then
+    match client.programmed with
+    | core.option.Option.None =>
+      ok (0#i32, os,
+        { client with stream := { client.stream with streaming := false } })
+    | core.option.Option.Some v =>
+      let profiler ← counter_ops.client_profiler client.root
+      let batch ← rm_proto.Batch.empty 1#u32
+      let batch1 ← counter_ops.client_stop_periodic_ops_loop v batch 0#u32
+      if batch1.count = 0#u32
+      then
+        ok (0#i32, os,
+          { client with stream := { client.stream with streaming := false } })
+      else
+        let (i, os1, _) ←
+          CounterOsInst.pm_exec os profiler counter_ops.BOUNDS batch1
+        ok (i, os1,
+          { client with stream := { client.stream with streaming := false } })
+  else ok (0#i32, os, client)
+
+/-- [rupti::counter_ops::client_release_ops]:
+    Source: 'src/counter_ops.rs', lines 496:0-529:1
+    Visibility: public -/
+def counter_ops.client_release_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) :
+  RustM (Std.I32 × O × counter_ops.ClientState)
+  := do
+  let profiler ← counter_ops.client_profiler client.root
+  let (rc, os1, client1) ←
+    counter_ops.client_stop_periodic_ops CounterOsInst os client
+  let (os2, ms, rc1) ←
+    if client1.mapping.address != 0#usize
+    then
+      do
+      let (unmap, os3, ms1) ←
+        CounterOsInst.rm_unmap os1 client1.root client1.mapping
+      let i ← if rc = 0#i32
+                then ok unmap
+                else ok rc
+      ok (os3, ms1, i)
+    else ok (os1, client1.mapping, rc)
+  let (o, o1) ← core.option.Option.take client1.programmed
+  let (os3, o2, i, rc2) ←
+    match o with
+    | core.option.Option.None => ok (os2, o1, client1.armed_count, rc1)
+    | core.option.Option.Some v =>
+      do
+      let (os4, i1) ←
+        if client1.armed_count > 0#usize
+        then
+          do
+          let os5 ←
+            counter_ops.disarm_stream_units_ops CounterOsInst os2 profiler
+              client1.armed_bases client1.armed_count
+          ok (os5, 0#usize)
+        else ok (os2, client1.armed_count)
+      let (rel, os5) ←
+        CounterOsInst.release_domains os4 profiler v counter_ops.BOUNDS
+      let i2 ← if rc1 = 0#i32
+                 then ok rel
+                 else ok rc1
+      ok (os5, o1, i1, i2)
+  let (o3, o4) ← core.option.Option.take client1.channel
+  let (os4, o5, rc3) ←
+    match o3 with
+    | core.option.Option.None => ok (os3, o4, rc2)
+    | core.option.Option.Some channel =>
+      do
+      let (stop, os5) ← CounterOsInst.pm_stop os3 profiler channel
+      let i1 ← if rc2 = 0#i32
+                 then ok stop
+                 else ok rc2
+      ok (os5, o4, i1)
+  if client1.root.client != 0#u32
+  then
+    let (free, os5) ← CounterOsInst.rm_free os4 client1.root
+    if rc3 = 0#i32
+    then
+      ok (free, os5,
+        {
+          client1
+            with
+            root := { client1.root with client := 0#u32 },
+            mapping := ms,
+            channel := o5,
+            programmed := o2,
+            armed_count := i
+        })
+    else
+      ok (rc3, os5,
+        {
+          client1
+            with
+            root := { client1.root with client := 0#u32 },
+            mapping := ms,
+            channel := o5,
+            programmed := o2,
+            armed_count := i
+        })
+  else
+    ok (rc3, os4,
+      {
+        client1
+          with
+          mapping := ms, channel := o5, programmed := o2, armed_count := i
+      })
+
+/-- [rupti::counter_ops::client_drop_ops]:
+    Source: 'src/counter_ops.rs', lines 531:0-546:1
+    Visibility: public -/
+def counter_ops.client_drop_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) :
+  RustM (Std.I32 × O × counter_ops.ClientState)
+  := do
+  let (rc, os1, client1) ←
+    counter_ops.client_release_ops CounterOsInst os client
+  let (os2, i) ←
+    if client1.map_fd >= 0#i32
+    then
+      do
+      let os3 ← CounterOsInst.close_fd os1 client1.map_fd
+      ok (os3, (-1)#i32)
+    else ok (os1, client1.map_fd)
+  let (os3, i1) ←
+    if client1.gpu >= 0#i32
+    then
+      do
+      let os4 ← CounterOsInst.close_fd os2 client1.gpu
+      ok (os4, (-1)#i32)
+    else ok (os2, client1.gpu)
+  if client1.root.fd >= 0#i32
+  then
+    let os4 ← CounterOsInst.close_fd os3 client1.root.fd
+    ok (rc, os4,
+      {
+        client1
+          with
+          root := { client1.root with fd := (-1)#i32 }, gpu := i1, map_fd := i
+      })
+  else ok (rc, os3, { client1 with gpu := i1, map_fd := i })
+
+/-- [rupti::counter_ops::count_topology_sms]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 555:4-558:5 -/
+@[rust_loop_body]
+def counter_ops.count_topology_sms_loop.body
+  (a : Array Std.U16 32#usize) (gpcs : Std.Usize) (acc : Std.U32)
+  (i : Std.Usize) :
+  RustM (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  if i < gpcs
+  then
+    if i < 32#usize
+    then
+      let i1 ← Array.index_usize a i
+      let i2 ← core.U32.Insts.CoreConvertFromU16.from i1
+      let i3 ← core.num.U32.saturating_mul i2 2#u32
+      let acc1 ← core.num.U32.saturating_add acc i3
+      let i4 ← i + 1#usize
+      ok (cont (acc1, i4))
+    else ok (done acc)
+  else ok (done acc)
+
+/-- [rupti::counter_ops::count_topology_sms]: loop 0:
+    Source: 'src/counter_ops.rs', lines 555:4-558:5 -/
+@[rust_loop]
+def counter_ops.count_topology_sms_loop
+  (a : Array Std.U16 32#usize) (acc : Std.U32) (i : Std.Usize)
+  (gpcs : Std.Usize) :
+  RustM Std.U32
+  := do
+  loop
+    (fun (acc1, i1) => counter_ops.count_topology_sms_loop.body a gpcs acc1 i1)
+    (acc, i)
+
+/-- [rupti::counter_ops::count_topology_sms]:
+    Source: 'src/counter_ops.rs', lines 548:0-560:1 -/
+def counter_ops.count_topology_sms
+  (top : rm_proto.Topology) : RustM Std.U32 := do
+  if top.sms != 0#u32
+  then ok top.sms
+  else
+    let gpcs ← lift (UScalar.cast .Usize top.gpcs)
+    counter_ops.count_topology_sms_loop top.counts 0#u32 0#usize gpcs
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Stream}::empty]:
+    Source: 'src/rm_proto.rs', lines 399:4-410:5
+    Visibility: public -/
+def rm_proto.Stream.empty : RustM rm_proto.Stream := do
+  ok
+    {
+      mem := 0#u32,
+      off := 0#u64,
+      size := 0#u64,
+      available := 0#u32,
+      base := 0#u64,
+      ctx := 0#u8,
+      channel := 0#u32,
+      va := 0#u64
+    }
+
+/-- [rupti::counter_ops::client_setup_stream_ops]:
+    Source: 'src/counter_ops.rs', lines 562:0-613:1 -/
+def counter_ops.client_setup_stream_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (top : rm_proto.Topology)
+  (v : pma.Variant) :
+  RustM ((Std.I32 × Std.U64) × O × counter_ops.ClientState)
+  := do
+  let profiler ← counter_ops.client_profiler client.root
+  let (orc, os1) ← CounterOsInst.pm_open os profiler
+  if orc != 0#i32
+  then ok ((orc, 0#u64), os1, client)
+  else
+    let page ← CounterOsInst.getpagesize os1
+    if page <= 0#i32
+    then ok (((-22)#i32, 0#u64), os1, client)
+    else
+      let stream ← rm_proto.Stream.empty
+      let b ←
+        match v with
+        | pma.Variant.Legacy => ok false
+        | pma.Variant.Volta => ok false
+        | pma.Variant.Turing => ok false
+        | pma.Variant.Ampere => ok false
+        | pma.Variant.Hopper => ok false
+        | pma.Variant.Ada => ok false
+        | pma.Variant.Gb202 => ok false
+        | pma.Variant.Gb100 => ok true
+        | pma.Variant.Gb20b => ok false
+      let i ← if b
+                then 64#u64 <<< 20#i32
+                else 32#u64 <<< 20#i32
+      let i1 ← lift (IScalar.hcast .U64 page)
+      let (a1, os2) ←
+        CounterOsInst.rm_alloc_mem os1 client.root counter_ops.DEVICE
+          counter_ops.BUFFER i i1 9#u64
+      if a1 != 0#i32
+      then ok ((a1, 0#u64), os2, client)
+      else
+        let i2 ← lift (IScalar.hcast .U64 page)
+        let i3 ← lift (IScalar.hcast .U64 page)
+        let (a2, os3) ←
+          CounterOsInst.rm_alloc_mem os2 client.root counter_ops.DEVICE
+            counter_ops.AVAILABLE i2 i3 4194313#u64
+        if a2 != 0#i32
+        then ok ((a2, 0#u64), os3, client)
+        else
+          let (st_rc, os4, stream1) ←
+            CounterOsInst.pm_start os3 profiler
+              {
+                stream
+                  with
+                  mem := counter_ops.BUFFER,
+                  size := i,
+                  available := counter_ops.AVAILABLE
+              }
+          if st_rc != 0#i32
+          then ok ((st_rc, 0#u64), os4, client)
+          else
+            let (cr_rc, os5) ←
+              CounterOsInst.set_stream_credits os4 profiler stream1.channel top
+            if cr_rc != 0#i32
+            then
+              ok ((cr_rc, 0#u64), os5,
+                {
+                  client
+                    with
+                    channel := (core.option.Option.Some stream1.channel),
+                    gpcs := top.gpcs,
+                    gpc_masks := top.masks,
+                    max_tpc := top.max_tpc
+                })
+            else
+              ok ((0#i32, stream1.size), os5,
+                {
+                  client
+                    with
+                    channel := (core.option.Option.Some stream1.channel),
+                    gpcs := top.gpcs,
+                    gpc_masks := top.masks,
+                    max_tpc := top.max_tpc
+                })
+
+/-- [rupti::pma::pmm_domains]:
+    Source: 'src/pma.rs', lines 333:0-343:1
+    Visibility: public -/
+def pma.pmm_domains
+  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 4#usize)) := do
+  match v with
+  | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Volta =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Turing =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Ampere =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Hopper =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2099200#u32, 2375680#u32
+        ]))
+  | pma.Variant.Ada =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+  | pma.Variant.Gb202 =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        2099200#u32, 2099712#u32, 1573888#u32, 2097152#u32
+        ]))
+  | pma.Variant.Gb100 =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1575424#u32, 1580544#u32, 2103296#u32, 2408448#u32
+        ]))
+  | pma.Variant.Gb20b =>
+    ok (core.option.Option.Some
+      (Array.make 4#usize [
+        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
+        ]))
+
+/-- [rupti::pma::pmm_extra_registers]:
+    Source: 'src/pma.rs', lines 487:0-506:1
+    Visibility: public -/
+def pma.pmm_extra_registers
+  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 15#usize)) := do
+  let o ← pma.pmm_domains v
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let sm0 ← Array.index_usize val 0#usize
+    let sm1 ← Array.index_usize val 1#usize
+    let fbp ← Array.index_usize val 2#usize
+    let sys ← Array.index_usize val 3#usize
+    let i ← sm0 + 112#u32
+    let i1 ← sm1 + 112#u32
+    let i2 ← sm0 + 116#u32
+    let i3 ← fbp + 112#u32
+    let i4 ← fbp + 116#u32
+    let i5 ← fbp + 124#u32
+    let i6 ← sys + 112#u32
+    let i7 ← sys + 116#u32
+    let i8 ← sys + 124#u32
+    let i9 ← sys + 128#u32
+    let i10 ← sm0 + 124#u32
+    let i11 ← sm0 + 128#u32
+    let i12 ← sm0 + 132#u32
+    let i13 ← sm1 + 124#u32
+    let i14 ← sm1 + 128#u32
+    ok (core.option.Option.Some
+      (Array.make 15#usize [
+        i, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14
+        ]))
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Array Std.U32 15#usize) residual
+
+/-- [rupti::pma::max_warps_per_sm]:
+    Source: 'src/pma.rs', lines 465:0-472:1
+    Visibility: public -/
+def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
+  match v with
+  | pma.Variant.Legacy => ok 0#u32
+  | pma.Variant.Volta => ok 64#u32
+  | pma.Variant.Turing => ok 32#u32
+  | pma.Variant.Ampere => ok 64#u32
+  | pma.Variant.Hopper => ok 64#u32
+  | pma.Variant.Ada => ok 48#u32
+  | pma.Variant.Gb202 => ok 48#u32
+  | pma.Variant.Gb100 => ok 64#u32
+  | pma.Variant.Gb20b => ok 48#u32
+
+/-- [rupti::pma::peak_warps]:
+    Source: 'src/pma.rs', lines 475:0-482:1
+    Visibility: public -/
+def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
+  let i ← lift (UScalar.cast .U64 sm_count)
+  let i1 ← pma.max_warps_per_sm v
+  let i2 ← lift (UScalar.cast .U64 i1)
+  let total ← i * i2
+  let i3 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+  if total > i3
+  then ok core.num.U32.MAX
+  else ok (UScalar.cast .U32 total)
+
+/-- [rupti::counter_ops::client_setup_program_map_ops]:
+    Source: 'src/counter_ops.rs', lines 615:0-664:1 -/
+def counter_ops.client_setup_program_map_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (top : rm_proto.Topology)
+  (v : pma.Variant) (buf_size : Std.U64) :
+  RustM ((Std.I32 × (Array Std.U32 5#usize) × (Array Std.U32 15#usize) ×
+    Std.U32) × O × counter_ops.ClientState)
+  := do
+  let profiler ← counter_ops.client_profiler client.root
+  let ((pr_rc, profile), os1) ←
+    CounterOsInst.pm_program os profiler counter_ops.BOUNDS top
+  if pr_rc != 0#i32
+  then
+    let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+    let a1 ← core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+    ok ((pr_rc, a, a1, 0#u32), os1, client)
+  else
+    let (en_rc, os2) ←
+      CounterOsInst.pm_stream_enable os1 profiler counter_ops.BOUNDS top
+    if en_rc != 0#i32
+    then
+      let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+      let a1 ← core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+      ok ((en_rc, a, a1, 0#u32), os2,
+        { client with programmed := (core.option.Option.Some v) })
+    else
+      let o ← pma.pmm_extra_registers v
+      match o with
+      | core.option.Option.None =>
+        let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+        let a1 ←
+          core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+        ok (((-95)#i32, a, a1, 0#u32), os2,
+          { client with programmed := (core.option.Option.Some v) })
+      | core.option.Option.Some extra =>
+        let i ← counter_ops.count_topology_sms top
+        if i = 0#u32
+        then
+          let a ←
+            core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+          let a1 ←
+            core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+          ok (((-95)#i32, a, a1, 0#u32), os2,
+            { client with programmed := (core.option.Option.Some v) })
+        else
+          let peak ← pma.peak_warps v 1#u32
+          if peak = 0#u32
+          then
+            let a ←
+              core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+            let a1 ←
+              core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+            ok (((-95)#i32, a, a1, 0#u32), os2,
+              { client with programmed := (core.option.Option.Some v) })
+          else
+            let (raw_mfd, os3) ← CounterOsInst.open_nvidiactl os2
+            let (map_fd, os4) ←
+              counter_ops.validate_opened_fd CounterOsInst os3 raw_mfd
+            if map_fd < 0#i32
+            then
+              let a ←
+                core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+              let a1 ←
+                core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+              ok ((map_fd, a, a1, 0#u32), os4,
+                { client with programmed := (core.option.Option.Some v) })
+            else
+              let i1 ← lift (UScalar.cast .Usize buf_size)
+              let (map_rc, os5, mapping) ←
+                CounterOsInst.rm_map os4 client.root map_fd
+                  {
+                    device := counter_ops.DEVICE,
+                    memory := counter_ops.BUFFER,
+                    size := i1,
+                    linear := 0#u64,
+                    address := 0#usize
+                  }
+              if map_rc != 0#i32
+              then
+                let os6 ← CounterOsInst.close_fd os5 map_fd
+                let a ←
+                  core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+                let a1 ←
+                  core.array.repeat 15#usize core.U32.Insts.CoreCloneClone
+                    0#u32
+                ok ((map_rc, a, a1, 0#u32), os6,
+                  { client with programmed := (core.option.Option.Some v) })
+              else
+                let i2 ← Array.index_usize profile 4#usize
+                let i3 ← Array.index_usize profile 5#usize
+                let i4 ← Array.index_usize profile 6#usize
+                let i5 ← Array.index_usize profile 7#usize
+                let i6 ← Array.index_usize profile 8#usize
+                ok ((0#i32, Array.make 5#usize [ i2, i3, i4, i5, i6 ], extra,
+                  peak), os5,
+                  {
+                    client
+                      with
+                      map_fd,
+                      mapping,
+                      programmed := (core.option.Option.Some v),
+                      stream := { client.stream with buf_size }
+                  })
+
+/-- [rupti::pma::variant]:
+    Source: 'src/pma.rs', lines 172:0-184:1
+    Visibility: public -/
+def pma.variant
+  (arch : Std.U32) (implementation : Std.U32) :
+  RustM (core.option.Option pma.Variant)
+  := do
+  match arch with
+  | 320#uscalar => ok (core.option.Option.Some pma.Variant.Volta)
+  | 352#uscalar => ok (core.option.Option.Some pma.Variant.Turing)
+  | 368#uscalar => ok (core.option.Option.Some pma.Variant.Ampere)
+  | 384#uscalar => ok (core.option.Option.Some pma.Variant.Hopper)
+  | 400#uscalar => ok (core.option.Option.Some pma.Variant.Ada)
+  | 416#uscalar => ok (core.option.Option.Some pma.Variant.Gb100)
+  | 432#uscalar =>
+    if implementation = 11#u32
+    then ok (core.option.Option.Some pma.Variant.Gb20b)
+    else ok (core.option.Option.Some pma.Variant.Gb202)
+  | _ => ok core.option.Option.None
+
+/-- [rupti::counter_ops::client_setup_inner_ops]:
+    Source: 'src/counter_ops.rs', lines 666:0-683:1 -/
+def counter_ops.client_setup_inner_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (ordinal : Std.U32) :
+  RustM ((Std.I32 × (Array Std.U32 5#usize) × (Array Std.U32 15#usize) ×
+    Std.U32) × O × counter_ops.ClientState)
+  := do
+  let ((drc, top_opt), os1, client1) ←
+    counter_ops.client_device_ops CounterOsInst os client ordinal
+  match top_opt with
+  | core.option.Option.None =>
+    let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+    let a1 ← core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+    ok ((drc, a, a1, 0#u32), os1, client1)
+  | core.option.Option.Some top =>
+    let o ← pma.variant top.architecture top.implementation
+    match o with
+    | core.option.Option.None =>
+      let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+      let a1 ← core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+      ok (((-95)#i32, a, a1, 0#u32), os1, client1)
+    | core.option.Option.Some v =>
+      let ((src, buf_size), os2, client2) ←
+        counter_ops.client_setup_stream_ops CounterOsInst os1 client1 top v
+      if src != 0#i32
+      then
+        let a ← core.array.repeat 5#usize core.U32.Insts.CoreCloneClone 0#u32
+        let a1 ←
+          core.array.repeat 15#usize core.U32.Insts.CoreCloneClone 0#u32
+        ok ((src, a, a1, 0#u32), os2, client2)
+      else
+        counter_ops.client_setup_program_map_ops CounterOsInst os2 client2 top
+          v buf_size
+
+/-- [rupti::counter_ops::client_setup_ops]:
+    Source: 'src/counter_ops.rs', lines 685:0-712:1
+    Visibility: public -/
+def counter_ops.client_setup_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (ordinal : Std.U32) :
+  RustM ((Std.I32 × (core.option.Option counter_ops.ActiveState)) × O)
+  := do
+  let ((rc, registers, extra, peak), os1, client1) ←
+    counter_ops.client_setup_inner_ops CounterOsInst os client ordinal
+  if rc != 0#i32
+  then
+    let (_, os2, _) ← counter_ops.client_drop_ops CounterOsInst os1 client1
+    ok ((rc, core.option.Option.None), os2)
+  else
+    let profiler ← counter_ops.client_profiler client1.root
+    let i ← CounterOsInst.getpid os1
+    ok ((0#i32, core.option.Option.Some
+      {
+        pid := i,
+        source :=
+          {
+            profiler,
+            subdevice := counter_ops.SUB,
+            ordinal,
+            registers,
+            read_end := counter_ops.BOUNDS.read_end
+          },
+        extra,
+        peak,
+        owned := (core.option.Option.Some client1)
+      }), os1)
+
+/-- [rupti::counter_ops::auto_open_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 714:0-733:1
+    Visibility: public -/
+def counter_ops.auto_open_slot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (slot : core.option.Option counter_ops.ActiveState) (ordinal : Std.U32) :
+  RustM (Std.I32 × O × (core.option.Option counter_ops.ActiveState))
+  := do
+  let b ← core.option.Option.is_some slot
+  if b
+  then ok (0#i32, os, slot)
+  else
+    let ((crc, client_opt), os1) ←
+      counter_ops.client_create_ops CounterOsInst os
+    match client_opt with
+    | core.option.Option.None => ok (crc, os1, slot)
+    | core.option.Option.Some client =>
+      let ((src, active_opt), os2) ←
+        counter_ops.client_setup_ops CounterOsInst os1 client ordinal
+      match active_opt with
+      | core.option.Option.None => ok (src, os2, slot)
+      | core.option.Option.Some _ => ok (0#i32, os2, active_opt)
+
+/-- [rupti::counter_ops::auto_close_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 735:0-750:1
+    Visibility: public -/
+def counter_ops.auto_close_slot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (slot : core.option.Option counter_ops.ActiveState) :
+  RustM (Std.I32 × O × (core.option.Option counter_ops.ActiveState))
+  := do
+  let (slot1, has_owned) ←
+    match slot with
+    | core.option.Option.None => ok (core.option.Option.None, false)
+    | core.option.Option.Some s =>
+      do
+      let has_owned1 ← core.option.Option.is_some s.owned
+      ok (slot, has_owned1)
+  if has_owned
+  then
+    let (o, slot2) ← core.option.Option.take slot1
+    match o with
+    | core.option.Option.None => ok (0#i32, os, slot2)
+    | core.option.Option.Some active =>
+      match active.owned with
+      | core.option.Option.None => ok (0#i32, os, slot2)
+      | core.option.Option.Some client =>
+        let (rc, os1, _) ←
+          counter_ops.client_drop_ops CounterOsInst os client
+        ok (rc, os1, slot2)
+  else ok (0#i32, os, slot1)
+
+/-- [rupti::pma::pmm_stream_tpc_slot]: loop body 0:
+    Source: 'src/pma.rs', lines 692:4-709:1
+    Visibility: public -/
+@[rust_loop_body]
+def pma.pmm_stream_tpc_slot_loop.body
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
+  (seen : Std.U32) :
+  RustM (ControlFlow (Std.U32 × Std.U32 × Std.U32 × Std.U32)
+    (core.option.Option (Std.U32 × Std.U32 × Std.U32)))
+  := do
+  if g < gpcs
+  then
+    if g < 32#u32
+    then
+      if phys >= max_tpc
+      then let g1 ← g + 1#u32
+           ok (cont (g1, 0#u32, 0#u32, seen))
+      else
+        if phys >= 16#u32
+        then let g1 ← g + 1#u32
+             ok (cont (g1, 0#u32, 0#u32, seen))
+        else
+          let i ← lift (UScalar.cast .Usize g)
+          let i1 ← Array.index_usize masks i
+          let i2 ← 1#u32 <<< phys
+          let i3 ← lift (i1 &&& i2)
+          if i3 != 0#u32
+          then
+            if seen = target
+            then ok (done (core.option.Option.Some (g, phys, «local»)))
+            else
+              let seen1 ← seen + 1#u32
+              let local1 ← «local» + 1#u32
+              let phys1 ← phys + 1#u32
+              ok (cont (g, phys1, local1, seen1))
+          else let phys1 ← phys + 1#u32
+               ok (cont (g, phys1, «local», seen))
+    else ok (done core.option.Option.None)
+  else ok (done core.option.Option.None)
+
+/-- [rupti::pma::pmm_stream_tpc_slot]: loop 0:
+    Source: 'src/pma.rs', lines 692:4-709:1
+    Visibility: public -/
+@[rust_loop]
+def pma.pmm_stream_tpc_slot_loop
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
+  (seen : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (g1, phys1, local1, seen1) => pma.pmm_stream_tpc_slot_loop.body gpcs
+      max_tpc masks target g1 phys1 local1 seen1)
+    (g, phys, «local», seen)
+
+/-- [rupti::pma::pmm_stream_tpc_slot]:
+    Source: 'src/pma.rs', lines 679:0-709:1
+    Visibility: public -/
+def pma.pmm_stream_tpc_slot
+  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (target : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if gpcs = 0#u32
+  then ok core.option.Option.None
+  else
+    if gpcs > 32#u32
+    then ok core.option.Option.None
+    else
+      if max_tpc = 0#u32
+      then ok core.option.Option.None
+      else
+        if max_tpc > 16#u32
+        then ok core.option.Option.None
+        else
+          if target >= 6#u32
+          then ok core.option.Option.None
+          else
+            pma.pmm_stream_tpc_slot_loop gpcs max_tpc masks target 0#u32 0#u32
+              0#u32 0#u32
+
+/-- [rupti::pma::pmm_tpc_mux_write]:
+    Source: 'src/pma.rs', lines 644:0-674:1
+    Visibility: public -/
+def pma.pmm_tpc_mux_write
+  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if gpc >= 63#u32
+  then ok core.option.Option.None
+  else
+    if local_tpc >= 16#u32
+    then ok core.option.Option.None
+    else
+      if slot >= 6#u32
+      then ok core.option.Option.None
+      else
+        let val ←
+          match slot with
+          | 0#uscalar => ok 11633281#u32
+          | 1#uscalar => ok 11665025#u32
+          | 2#uscalar => ok 11634305#u32
+          | 3#uscalar => ok 11635329#u32
+          | 4#uscalar => ok 11634049#u32
+          | _ => ok 11635073#u32
+        match v with
+        | pma.Variant.Legacy => ok core.option.Option.None
+        | pma.Variant.Volta => ok core.option.Option.None
+        | pma.Variant.Turing => ok core.option.Option.None
+        | pma.Variant.Ampere => ok core.option.Option.None
+        | pma.Variant.Hopper =>
+          let i ← gpc * 32768#u32
+          let i1 ← 5260036#u32 + i
+          let i2 ← local_tpc * 2048#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Ada =>
+          let i ← gpc * 32768#u32
+          let i1 ← 5260036#u32 + i
+          let i2 ← local_tpc * 2048#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb202 =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb100 =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+        | pma.Variant.Gb20b =>
+          let i ← gpc * 65536#u32
+          let i1 ← 5264132#u32 + i
+          let i2 ← local_tpc * 4096#u32
+          let i3 ← i1 + i2
+          ok (core.option.Option.Some (i3, val, 16777215#u32))
+
+/-- [rupti::pma::pmm_unit_mux_write]:
+    Source: 'src/pma.rs', lines 604:0-635:1
+    Visibility: public -/
+def pma.pmm_unit_mux_write
+  (v : pma.Variant) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  match v with
+  | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Volta => ok core.option.Option.None
+  | pma.Variant.Turing => ok core.option.Option.None
+  | pma.Variant.Ampere =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Hopper =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Ada =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb202 =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb100 =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | 4#uscalar =>
+      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
+    | 5#uscalar =>
+      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
+    | 6#uscalar =>
+      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
+    | _ => ok core.option.Option.None
+  | pma.Variant.Gb20b =>
+    match i with
+    | 0#uscalar =>
+      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
+    | 1#uscalar =>
+      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
+    | 2#uscalar => ok (core.option.Option.Some (1311568#u32, 33#u32, 8191#u32))
+    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
+    | _ => ok core.option.Option.None
+
+/-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 763:4-773:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.program_stream_muxes_ops_loop0.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (os : O)
+  (batch : rm_proto.Batch) (i : Std.U32) (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.U32 × Bool) (O ×
+    rm_proto.Batch))
+  := do
+  if more
+  then
+    let o ← pma.pmm_unit_mux_write v i
+    match o with
+    | core.option.Option.None => ok (cont (os, batch, i, false))
+    | core.option.Option.Some t =>
+      let (off, val, mask) := t
+      let (b, batch1) ← counter_ops.push_write_ops batch off val mask
+      let (os1, batch2) ←
+        if b
+        then ok (os, batch1)
+        else
+          do
+          let (_, os2, batch3) ←
+            counter_ops.exec_batch_ops CounterOsInst os profiler batch1 false
+          let (_, batch4) ← counter_ops.push_write_ops batch3 off val mask
+          ok (os2, batch4)
+      let i1 ← core.num.U32.saturating_add i 1#u32
+      ok (cont (os1, batch2, i1, more))
+  else ok (done (os, batch))
+
+/-- [rupti::counter_ops::program_stream_muxes_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 763:4-773:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.program_stream_muxes_ops_loop0
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (batch : rm_proto.Batch)
+  (i : Std.U32) (more : Bool) :
+  RustM (O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, batch1, i1, more1) =>
+      counter_ops.program_stream_muxes_ops_loop0.body CounterOsInst profiler v
+      os1 batch1 i1 more1)
+    (os, batch, i, more)
+
+/-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 1:
+    Source: 'src/counter_ops.rs', lines 776:4-790:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.program_stream_muxes_ops_loop1.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (os : O)
+  (batch : rm_proto.Batch) (group : Std.U32) (ok1 : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.U32 × Bool) (O ×
+    rm_proto.Batch))
+  := do
+  if ok1
+  then
+    if group < 6#u32
+    then
+      let o ← pma.pmm_stream_tpc_slot gpcs max_tpc masks group
+      let (os1, batch1, ok2) ←
+        match o with
+        | core.option.Option.None => ok (os, batch, false)
+        | core.option.Option.Some t =>
+          do
+          let (gpc, _, «local») := t
+          let o1 ← pma.pmm_tpc_mux_write v gpc «local» group
+          match o1 with
+          | core.option.Option.None => ok (os, batch, false)
+          | core.option.Option.Some t1 =>
+            let (off, val, mask) := t1
+            let (b, batch2) ← counter_ops.push_write_ops batch off val mask
+            let (t2, b1) ←
+              if b
+              then ok (os, batch2)
+              else
+                do
+                let (_, os2, batch3) ←
+                  counter_ops.exec_batch_ops CounterOsInst os profiler batch2
+                    false
+                let (_, batch4) ←
+                  counter_ops.push_write_ops batch3 off val mask
+                ok (os2, batch4)
+            ok (t2, b1, ok1)
+      let group1 ← group + 1#u32
+      ok (cont (os1, batch1, group1, ok2))
+    else ok (done (os, batch))
+  else ok (done (os, batch))
+
+/-- [rupti::counter_ops::program_stream_muxes_ops]: loop 1:
+    Source: 'src/counter_ops.rs', lines 776:4-790:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.program_stream_muxes_ops_loop1
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (batch : rm_proto.Batch)
+  (group : Std.U32) (ok1 : Bool) :
+  RustM (O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, batch1, group1, ok2) =>
+      counter_ops.program_stream_muxes_ops_loop1.body CounterOsInst profiler v
+      gpcs max_tpc masks os1 batch1 group1 ok2)
+    (os, batch, group, ok1)
+
+/-- [rupti::counter_ops::program_stream_muxes_ops]:
+    Source: 'src/counter_ops.rs', lines 752:0-792:1
+    Visibility: public -/
+def counter_ops.program_stream_muxes_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) :
+  RustM O
+  := do
+  let batch ← rm_proto.Batch.empty 1#u32
+  let (os1, batch1) ←
+    counter_ops.program_stream_muxes_ops_loop0 CounterOsInst os profiler v
+      batch 0#u32 true
+  let (os2, batch2) ←
+    counter_ops.program_stream_muxes_ops_loop1 CounterOsInst os1 profiler v
+      gpcs max_tpc masks batch1 0#u32 true
+  let (_, os3, _) ←
+    counter_ops.exec_batch_ops CounterOsInst os2 profiler batch2 false
+  ok os3
+
+/-- [rupti::pma::pmm_metric_program_write]:
+    Source: 'src/pma.rs', lines 769:0-913:1
+    Visibility: public -/
+def pma.pmm_metric_program_write
+  (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32))
+  := do
+  let i1 ← lift (base &&& 3#u32)
+  if i1 != 0#u32
+  then ok core.option.Option.None
+  else
+    let i2 ← core.num.U32.MAX - 304#u32
+    if base > i2
+    then ok core.option.Option.None
+    else
+      if profile >= 12#u32
+      then ok core.option.Option.None
+      else
+        if tag > 4095#u32
+        then ok core.option.Option.None
+        else
+          if i >= 29#u32
+          then ok core.option.Option.None
+          else
+            let value ←
+              match i with
+              | 0#uscalar => ok 0#u32
+              | 1#uscalar => ok 1#u32
+              | 2#uscalar => ok 0#u32
+              | 3#uscalar => ok 0#u32
+              | 4#uscalar => ok 0#u32
+              | 5#uscalar => ok 0#u32
+              | 6#uscalar => ok 256#u32
+              | 7#uscalar => ok 134217728#u32
+              | 8#uscalar => ok 167772160#u32
+              | 9#uscalar =>
+                match profile with
+                | 1#uscalar => ok 33554432#u32
+                | 3#uscalar => ok 33554432#u32
+                | 4#uscalar => ok 33554432#u32
+                | 8#uscalar => ok 33554432#u32
+                | 10#uscalar => ok 33554432#u32
+                | 11#uscalar => ok 33554432#u32
+                | 9#uscalar => ok 100663296#u32
+                | _ => ok 0#u32
+              | 10#uscalar =>
+                match profile with
+                | 1#uscalar => ok 50331648#u32
+                | 3#uscalar => ok 50331648#u32
+                | 8#uscalar => ok 50331648#u32
+                | 11#uscalar => ok 50331648#u32
+                | _ => ok 0#u32
+              | 11#uscalar =>
+                match profile with
+                | 1#uscalar => ok 67108864#u32
+                | 3#uscalar => ok 67108864#u32
+                | _ => ok 0#u32
+              | 12#uscalar =>
+                match profile with
+                | 1#uscalar => ok 83886080#u32
+                | 3#uscalar => ok 83886080#u32
+                | _ => ok 0#u32
+              | 13#uscalar =>
+                match profile with
+                | 0#uscalar => ok 202375231#u32
+                | 1#uscalar => ok 524289#u32
+                | 3#uscalar => ok 524289#u32
+                | 4#uscalar => ok 524289#u32
+                | 8#uscalar => ok 524289#u32
+                | 10#uscalar => ok 524289#u32
+                | 11#uscalar => ok 524289#u32
+                | 2#uscalar => ok 202375199#u32
+                | _ =>
+                  if 5#u32 <= profile
+                  then
+                    if profile <= 7#u32
+                    then ok 202375183#u32
+                    else ok 1048591#u32
+                  else ok 1048591#u32
+              | 14#uscalar =>
+                match profile with
+                | 0#uscalar => ok 205520897#u32
+                | 1#uscalar => ok 34078721#u32
+                | 3#uscalar => ok 34078721#u32
+                | 8#uscalar => ok 34078721#u32
+                | 11#uscalar => ok 34078721#u32
+                | 2#uscalar => ok 204996639#u32
+                | _ =>
+                  if 5#u32 <= profile
+                  then if profile <= 7#u32
+                       then ok 204472335#u32
+                       else ok 0#u32
+                  else ok 0#u32
+              | 15#uscalar =>
+                match profile with
+                | 1#uscalar => ok 67633153#u32
+                | 3#uscalar => ok 67633153#u32
+                | _ =>
+                  if 5#u32 <= profile
+                  then if profile <= 7#u32
+                       then ok 206569487#u32
+                       else ok 0#u32
+                  else ok 0#u32
+              | 16#uscalar =>
+                match profile with
+                | 1#uscalar => ok 101187585#u32
+                | 3#uscalar => ok 101187585#u32
+                | _ =>
+                  if 5#u32 <= profile
+                  then if profile <= 7#u32
+                       then ok 208666639#u32
+                       else ok 0#u32
+                  else ok 0#u32
+              | 17#uscalar =>
+                match profile with
+                | 0#uscalar => ok 11410716#u32
+                | 2#uscalar => ok 2459013258#u32
+                | 5#uscalar => ok 1583176795#u32
+                | 6#uscalar => ok 1667391840#u32
+                | 7#uscalar => ok 1498961750#u32
+                | 9#uscalar => ok 28#u32
+                | _ => ok 0#u32
+              | 18#uscalar =>
+                match profile with
+                | 1#uscalar => ok 65280#u32
+                | 3#uscalar => ok 65280#u32
+                | 8#uscalar => ok 65280#u32
+                | 11#uscalar => ok 65280#u32
+                | _ => ok 0#u32
+              | 19#uscalar =>
+                match profile with
+                | 2#uscalar => ok 38035#u32
+                | 5#uscalar => ok 1852664939#u32
+                | 6#uscalar => ok 1936879984#u32
+                | 7#uscalar => ok 1768449894#u32
+                | _ => ok 0#u32
+              | 20#uscalar =>
+                match profile with
+                | 1#uscalar => ok 65280#u32
+                | 3#uscalar => ok 65280#u32
+                | _ => ok 0#u32
+              | 21#uscalar =>
+                match profile with
+                | 0#uscalar => ok 454695192#u32
+                | 1#uscalar => ok 2222220372#u32
+                | 2#uscalar => ok 2307426182#u32
+                | 3#uscalar => ok 2138005327#u32
+                | 4#uscalar => ok 174#u32
+                | 5#uscalar => ok 1313688651#u32
+                | 6#uscalar => ok 1397903696#u32
+                | 7#uscalar => ok 1229473606#u32
+                | 8#uscalar => ok 5910#u32
+                | 9#uscalar => ok 421009174#u32
+                | 10#uscalar => ok 28#u32
+                | _ => ok 22872#u32
+              | 22#uscalar =>
+                match profile with
+                | 1#uscalar => ok 65280#u32
+                | 3#uscalar => ok 65280#u32
+                | 4#uscalar => ok 65280#u32
+                | 8#uscalar => ok 65280#u32
+                | 9#uscalar => ok 65280#u32
+                | 10#uscalar => ok 65280#u32
+                | 11#uscalar => ok 65280#u32
+                | _ => ok 0#u32
+              | 23#uscalar =>
+                match profile with
+                | 5#uscalar => ok 2122153083#u32
+                | 6#uscalar => ok 2206368128#u32
+                | 7#uscalar => ok 2037938038#u32
+                | _ => ok 0#u32
+              | 24#uscalar =>
+                match profile with
+                | 1#uscalar => ok 65280#u32
+                | 3#uscalar => ok 65280#u32
+                | _ => ok 0#u32
+              | 25#uscalar => ok 2#u32
+              | 26#uscalar => ok 67108864#u32
+              | 27#uscalar => ok tag
+              | _ => ok 5#u32
+            let offset ←
+              match i with
+              | 0#uscalar => ok 156#u32
+              | 1#uscalar => ok 236#u32
+              | 2#uscalar => ok 264#u32
+              | 3#uscalar => ok 272#u32
+              | 4#uscalar => ok 256#u32
+              | 5#uscalar => ok 292#u32
+              | 6#uscalar => ok 200#u32
+              | 7#uscalar => ok 48#u32
+              | 8#uscalar => ok 52#u32
+              | 9#uscalar => ok 0#u32
+              | 10#uscalar => ok 4#u32
+              | 11#uscalar => ok 8#u32
+              | 12#uscalar => ok 12#u32
+              | 13#uscalar => ok 32#u32
+              | 14#uscalar => ok 36#u32
+              | 15#uscalar => ok 40#u32
+              | 16#uscalar => ok 44#u32
+              | 17#uscalar => ok 64#u32
+              | 18#uscalar => ok 68#u32
+              | 19#uscalar => ok 72#u32
+              | 20#uscalar => ok 76#u32
+              | 21#uscalar => ok 80#u32
+              | 22#uscalar => ok 84#u32
+              | 23#uscalar => ok 88#u32
+              | 24#uscalar => ok 92#u32
+              | 25#uscalar => ok 108#u32
+              | 26#uscalar => ok 264#u32
+              | 27#uscalar => ok 296#u32
+              | _ => ok 156#u32
+            let i3 ← base + offset
+            ok (core.option.Option.Some (i3, value))
+
+/-- [rupti::pma::pmm_stream_slot_tpc]:
+    Source: 'src/pma.rs', lines 755:0-765:1
+    Visibility: public -/
+def pma.pmm_stream_slot_tpc
+  (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
+  match slot with
+  | 0#uscalar => ok (core.option.Option.Some 0#u32)
+  | 1#uscalar => ok (core.option.Option.Some 0#u32)
+  | 2#uscalar => ok (core.option.Option.Some 1#u32)
+  | 3#uscalar => ok (core.option.Option.Some 1#u32)
+  | 4#uscalar => ok (core.option.Option.Some 2#u32)
+  | 5#uscalar => ok (core.option.Option.Some 3#u32)
+  | 6#uscalar => ok (core.option.Option.Some 4#u32)
+  | 7#uscalar => ok (core.option.Option.Some 5#u32)
+  | 8#uscalar => ok (core.option.Option.Some 5#u32)
+  | _ => ok core.option.Option.None
+
+/-- [rupti::pma::pmm_stream_unit]:
+    Source: 'src/pma.rs', lines 714:0-751:1
+    Visibility: public -/
+def pma.pmm_stream_unit
+  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if gpc >= 63#u32
+  then ok core.option.Option.None
+  else
+    if local_tpc >= 16#u32
+    then ok core.option.Option.None
+    else
+      match v with
+      | pma.Variant.Legacy => ok core.option.Option.None
+      | pma.Variant.Volta => ok core.option.Option.None
+      | pma.Variant.Turing => ok core.option.Option.None
+      | pma.Variant.Ampere => ok core.option.Option.None
+      | pma.Variant.Hopper =>
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2099200#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2100224#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2100224#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2375680#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
+      | pma.Variant.Ada =>
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2098688#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
+      | pma.Variant.Gb202 =>
+        let i ← gpc * 16384#u32
+        let i1 ← 2099200#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 2103296#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (1573888#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (1574912#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 1574912#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2502656#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
+      | pma.Variant.Gb100 =>
+        let i ← gpc * 32768#u32
+        let i1 ← 1575424#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1580544#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2103296#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2104320#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2104320#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2408448#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
+      | pma.Variant.Gb20b =>
+        let i ← gpc * 16384#u32
+        let i1 ← 1573888#u32 + i
+        let i2 ← local_tpc * 512#u32
+        let sm0 ← i1 + i2
+        let i3 ← 1576960#u32 + i
+        let sm1 ← i3 + i2
+        match slot with
+        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
+        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
+        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
+        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
+        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
+        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
+        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
+        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
+        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
+        | 9#uscalar =>
+          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
+        | 10#uscalar =>
+          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
+        | 11#uscalar =>
+          let i4 ← 2098688#u32 + 512#u32
+          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
+        | 12#uscalar =>
+          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
+        | _ => ok core.option.Option.None
+
+/-- [rupti::counter_ops::program_stream_units_ops]: loop body 1:
+    Source: 'src/counter_ops.rs', lines 822:16-831:17
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.program_stream_units_ops_loop0_loop0.body
+  (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (batch : rm_proto.Batch)
+  (step : Std.U32) (more : Bool) :
+  RustM (ControlFlow (rm_proto.Batch × Std.U32 × Bool) rm_proto.Batch)
+  := do
+  if more
+  then
+    let o ← pma.pmm_metric_program_write base profile tag step
+    match o with
+    | core.option.Option.None => ok (cont (batch, step, false))
+    | core.option.Option.Some p =>
+      let (off, val) := p
+      let (_, batch1) ←
+        counter_ops.push_write_ops batch off val core.num.U32.MAX
+      let step1 ← core.num.U32.saturating_add step 1#u32
+      ok (cont (batch1, step1, more))
+  else ok (done batch)
+
+/-- [rupti::counter_ops::program_stream_units_ops]: loop 1:
+    Source: 'src/counter_ops.rs', lines 822:16-831:17
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.program_stream_units_ops_loop0_loop0
+  (batch : rm_proto.Batch) (base : Std.U32) (profile : Std.U32) (tag : Std.U32)
+  (step : Std.U32) (more : Bool) :
+  RustM rm_proto.Batch
+  := do
+  loop
+    (fun (batch1, step1, more1) =>
+      counter_ops.program_stream_units_ops_loop0_loop0.body base profile tag
+      batch1 step1 more1)
+    (batch, step, more)
+
+/-- [rupti::counter_ops::program_stream_units_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 806:4-840:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.program_stream_units_ops_loop0.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (os : O)
+  (armed : Array Std.U32 13#usize) (batch : rm_proto.Batch)
+  (armed_count : Std.Usize) (slot : Std.U32) :
+  RustM (ControlFlow (O × (Array Std.U32 13#usize) × rm_proto.Batch ×
+    Std.Usize × Std.U32) (Std.Usize × O × (Array Std.U32 13#usize)))
+  := do
+  if slot < 13#u32
+  then
+    let o ← pma.pmm_stream_slot_tpc slot
+    let (have_tpc, gpc, local_tpc) ←
+      match o with
+      | core.option.Option.None => ok (true, 0#u32, 0#u32)
+      | core.option.Option.Some group =>
+        do
+        let o1 ← pma.pmm_stream_tpc_slot gpcs max_tpc masks group
+        match o1 with
+        | core.option.Option.None => ok (false, 0#u32, 0#u32)
+        | core.option.Option.Some t =>
+          let (g, _, «local») := t
+          ok (true, g, «local»)
+    if have_tpc
+    then
+      let o1 ← pma.pmm_stream_unit v gpc local_tpc slot
+      match o1 with
+      | core.option.Option.None =>
+        let slot1 ← slot + 1#u32
+        ok (cont (os, armed, batch, armed_count, slot1))
+      | core.option.Option.Some t =>
+        let (base, profile, tag) := t
+        let batch1 ←
+          counter_ops.program_stream_units_ops_loop0_loop0 batch base profile
+            tag 0#u32 true
+        let (_, os1, batch2) ←
+          counter_ops.exec_batch_ops CounterOsInst os profiler batch1 false
+        let (armed1, armed_count1) ←
+          if armed_count < 13#usize
+          then
+            do
+            let a ← Array.update armed armed_count base
+            let armed_count2 ← armed_count + 1#usize
+            ok (a, armed_count2)
+          else ok (armed, armed_count)
+        let slot1 ← slot + 1#u32
+        ok (cont (os1, armed1, batch2, armed_count1, slot1))
+    else
+      let slot1 ← slot + 1#u32
+      ok (cont (os, armed, batch, armed_count, slot1))
+  else ok (done (armed_count, os, armed))
+
+/-- [rupti::counter_ops::program_stream_units_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 806:4-840:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.program_stream_units_ops_loop0
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (armed : Array Std.U32 13#usize) (batch : rm_proto.Batch)
+  (armed_count : Std.Usize) (slot : Std.U32) :
+  RustM (Std.Usize × O × (Array Std.U32 13#usize))
+  := do
+  loop
+    (fun (os1, armed1, batch1, armed_count1, slot1) =>
+      counter_ops.program_stream_units_ops_loop0.body CounterOsInst profiler v
+      gpcs max_tpc masks os1 armed1 batch1 armed_count1 slot1)
+    (os, armed, batch, armed_count, slot)
+
+/-- [rupti::counter_ops::program_stream_units_ops]:
+    Source: 'src/counter_ops.rs', lines 794:0-842:1
+    Visibility: public -/
+def counter_ops.program_stream_units_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (armed : Array Std.U32 13#usize) :
+  RustM (Std.Usize × O × (Array Std.U32 13#usize))
+  := do
+  let batch ← rm_proto.Batch.empty 1#u32
+  counter_ops.program_stream_units_ops_loop0 CounterOsInst os profiler v gpcs
+    max_tpc masks armed batch 0#usize 0#u32
+
+/-- [rupti::pma::pm_periodic_start_index]:
+    Source: 'src/pma.rs', lines 576:0-582:1
+    Visibility: public -/
+def pma.pm_periodic_start_index
+  (v : pma.Variant) : RustM (core.option.Option Std.U32) := do
+  match v with
+  | pma.Variant.Legacy => ok core.option.Option.None
+  | pma.Variant.Volta => ok core.option.Option.None
+  | pma.Variant.Turing => ok core.option.Option.None
+  | pma.Variant.Ampere => ok core.option.Option.None
+  | pma.Variant.Hopper => ok (core.option.Option.Some 26#u32)
+  | pma.Variant.Ada => ok (core.option.Option.Some 26#u32)
+  | pma.Variant.Gb202 => ok (core.option.Option.Some 21#u32)
+  | pma.Variant.Gb100 => ok (core.option.Option.Some 21#u32)
+  | pma.Variant.Gb20b => ok (core.option.Option.Some 21#u32)
+
+/-- [rupti::pma::pm_interval_valid]:
+    Source: 'src/pma.rs', lines 401:0-403:1
+    Visibility: public -/
+def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
+  if interval_ns >= 50000#u64
+  then ok (interval_ns <= 1000000#u64)
+  else ok false
+
+/-- [rupti::pma::pm_periodic_ticks]:
+    Source: 'src/pma.rs', lines 510:0-520:1
+    Visibility: public -/
+def pma.pm_periodic_ticks
+  (v : pma.Variant) (interval_ns : Std.U64) :
+  RustM (core.option.Option Std.U64)
+  := do
+  let b ← pma.pm_interval_valid interval_ns
+  if b
+  then
+    match v with
+    | pma.Variant.Legacy => ok core.option.Option.None
+    | pma.Variant.Volta => ok core.option.Option.None
+    | pma.Variant.Turing => ok core.option.Option.None
+    | pma.Variant.Ampere => ok core.option.Option.None
+    | pma.Variant.Hopper =>
+      let i ← interval_ns * 108#u64
+      let i1 ← i / 1000#u64
+      ok (core.option.Option.Some i1)
+    | pma.Variant.Ada =>
+      let i ← interval_ns * 108#u64
+      let i1 ← i / 1000#u64
+      ok (core.option.Option.Some i1)
+    | pma.Variant.Gb202 =>
+      let i ← interval_ns * 108#u64
+      let i1 ← i / 1000#u64
+      ok (core.option.Option.Some i1)
+    | pma.Variant.Gb100 =>
+      let i ← interval_ns * 108#u64
+      let i1 ← i / 1000#u64
+      ok (core.option.Option.Some i1)
+    | pma.Variant.Gb20b =>
+      let i ← interval_ns * 108#u64
+      let i1 ← i / 1000#u64
+      ok (core.option.Option.Some i1)
+  else ok core.option.Option.None
+
+/-- [rupti::pma::pm_periodic_setup_write]:
+    Source: 'src/pma.rs', lines 527:0-573:1
+    Visibility: public -/
+def pma.pm_periodic_setup_write
+  (v : pma.Variant) (interval_ns : Std.U64) (i : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  let o ← pma.pm_periodic_ticks v interval_ns
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    match v with
+    | pma.Variant.Legacy => ok core.option.Option.None
+    | pma.Variant.Volta => ok core.option.Option.None
+    | pma.Variant.Turing => ok core.option.Option.None
+    | pma.Variant.Ampere => ok core.option.Option.None
+    | pma.Variant.Hopper =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
+      | 21#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
+      | 22#uscalar =>
+        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
+      | 23#uscalar =>
+        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
+      | 24#uscalar =>
+        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
+      | 25#uscalar =>
+        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
+          core.num.U32.MAX))
+      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
+      | _ =>
+        if 3#u32 <= i
+        then
+          if i <= 14#u32
+          then
+            let i1 ← i - 3#u32
+            let i2 ← i1 * 4#u32
+            let i3 ← 2401884#u32 + i2
+            ok (core.option.Option.Some (i3, core.num.U32.MAX,
+              core.num.U32.MAX))
+          else
+            if 15#u32 <= i
+            then
+              if i <= 20#u32
+              then
+                let i1 ← i - 15#u32
+                let i2 ← i1 * 4#u32
+                let i3 ← 2401976#u32 + i2
+                ok (core.option.Option.Some (i3, core.num.U32.MAX,
+                  core.num.U32.MAX))
+              else ok core.option.Option.None
+            else ok core.option.Option.None
+        else
+          if 15#u32 <= i
+          then
+            if i <= 20#u32
+            then
+              let i1 ← i - 15#u32
+              let i2 ← i1 * 4#u32
+              let i3 ← 2401976#u32 + i2
+              ok (core.option.Option.Some (i3, core.num.U32.MAX,
+                core.num.U32.MAX))
+            else ok core.option.Option.None
+          else ok core.option.Option.None
+    | pma.Variant.Ada =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
+      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
+      | 21#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
+      | 22#uscalar =>
+        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
+      | 23#uscalar =>
+        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
+      | 24#uscalar =>
+        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
+      | 25#uscalar =>
+        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
+          core.num.U32.MAX))
+      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
+      | _ =>
+        if 3#u32 <= i
+        then
+          if i <= 14#u32
+          then
+            let i1 ← i - 3#u32
+            let i2 ← i1 * 4#u32
+            let i3 ← 2401884#u32 + i2
+            ok (core.option.Option.Some (i3, core.num.U32.MAX,
+              core.num.U32.MAX))
+          else
+            if 15#u32 <= i
+            then
+              if i <= 20#u32
+              then
+                let i1 ← i - 15#u32
+                let i2 ← i1 * 4#u32
+                let i3 ← 2401976#u32 + i2
+                ok (core.option.Option.Some (i3, core.num.U32.MAX,
+                  core.num.U32.MAX))
+              else ok core.option.Option.None
+            else ok core.option.Option.None
+        else
+          if 15#u32 <= i
+          then
+            if i <= 20#u32
+            then
+              let i1 ← i - 15#u32
+              let i2 ← i1 * 4#u32
+              let i3 ← 2401976#u32 + i2
+              ok (core.option.Option.Some (i3, core.num.U32.MAX,
+                core.num.U32.MAX))
+            else ok core.option.Option.None
+          else ok core.option.Option.None
+    | pma.Variant.Gb202 =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
+    | pma.Variant.Gb100 =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
+    | pma.Variant.Gb20b =>
+      match i with
+      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
+      | 1#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
+      | 2#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 3#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar =>
+        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
+      | 5#uscalar =>
+        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
+      | 6#uscalar =>
+        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
+      | 7#uscalar =>
+        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 8#uscalar =>
+        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 9#uscalar =>
+        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 10#uscalar =>
+        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 11#uscalar =>
+        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 12#uscalar =>
+        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
+          core.num.U32.MAX))
+      | 13#uscalar =>
+        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
+      | 14#uscalar =>
+        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
+      | 15#uscalar =>
+        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
+      | 16#uscalar =>
+        let i1 ← lift (UScalar.cast .U32 val)
+        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
+      | 17#uscalar =>
+        let i1 ← val >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
+      | 18#uscalar =>
+        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
+          core.num.U32.MAX))
+      | 19#uscalar =>
+        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
+          core.num.U32.MAX))
+      | 20#uscalar =>
+        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
+          core.num.U32.MAX))
+      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
+      | _ => ok core.option.Option.None
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Std.U32 × Std.U32 × Std.U32) residual
+
+/-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 870:4-880:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.exec_periodic_setup_ops_loop0.body
+  (v : pma.Variant) (interval_ns : Std.U64) (start_idx : Std.U32)
+  (batch : rm_proto.Batch) (idx : Std.U32) (err : Std.I32) (more : Bool) :
+  RustM (ControlFlow (rm_proto.Batch × Std.U32 × Std.I32 × Bool)
+    (rm_proto.Batch × Std.U32 × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      if idx < start_idx
+      then
+        let o ← pma.pm_periodic_setup_write v interval_ns idx
+        match o with
+        | core.option.Option.None => ok (cont (batch, idx, err, false))
+        | core.option.Option.Some t =>
+          let (offset, value, mask) := t
+          let (b, batch1) ←
+            counter_ops.push_write_ops batch offset value mask
+          if b
+          then
+            let idx1 ← core.num.U32.saturating_add idx 1#u32
+            ok (cont (batch1, idx1, err, more))
+          else ok (cont (batch1, idx, (-28)#i32, more))
+      else ok (done (batch, idx, err))
+    else ok (done (batch, idx, err))
+  else ok (done (batch, idx, err))
+
+/-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 870:4-880:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.exec_periodic_setup_ops_loop0
+  (v : pma.Variant) (interval_ns : Std.U64) (start_idx : Std.U32)
+  (batch : rm_proto.Batch) (idx : Std.U32) (err : Std.I32) (more : Bool) :
+  RustM (rm_proto.Batch × Std.U32 × Std.I32)
+  := do
+  loop
+    (fun (batch1, idx1, err1, more1) =>
+      counter_ops.exec_periodic_setup_ops_loop0.body v interval_ns start_idx
+      batch1 idx1 err1 more1)
+    (batch, idx, err, more)
+
+/-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 1:
+    Source: 'src/counter_ops.rs', lines 891:4-901:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.exec_periodic_setup_ops_loop1.body
+  (v : pma.Variant) (interval_ns : Std.U64) (batch : rm_proto.Batch)
+  (idx : Std.U32) (err : Std.I32) (more2 : Bool) :
+  RustM (ControlFlow (rm_proto.Batch × Std.U32 × Std.I32 × Bool)
+    (rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if more2
+    then
+      let o ← pma.pm_periodic_setup_write v interval_ns idx
+      match o with
+      | core.option.Option.None => ok (cont (batch, idx, err, false))
+      | core.option.Option.Some t =>
+        let (offset, value, mask) := t
+        let (b, batch1) ← counter_ops.push_write_ops batch offset value mask
+        if b
+        then
+          let idx1 ← core.num.U32.saturating_add idx 1#u32
+          ok (cont (batch1, idx1, err, more2))
+        else ok (cont (batch1, idx, (-28)#i32, more2))
+    else ok (done (batch, err))
+  else ok (done (batch, err))
+
+/-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 1:
+    Source: 'src/counter_ops.rs', lines 891:4-901:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.exec_periodic_setup_ops_loop1
+  (v : pma.Variant) (interval_ns : Std.U64) (batch : rm_proto.Batch)
+  (idx : Std.U32) (err : Std.I32) (more2 : Bool) :
+  RustM (rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (batch1, idx1, err1, more21) =>
+      counter_ops.exec_periodic_setup_ops_loop1.body v interval_ns batch1 idx1
+      err1 more21)
+    (batch, idx, err, more2)
+
+/-- [rupti::counter_ops::exec_periodic_setup_ops]:
+    Source: 'src/counter_ops.rs', lines 844:0-912:1
+    Visibility: public -/
+def counter_ops.exec_periodic_setup_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant)
+  (topo : (Std.U32 × Std.U32 × (Array Std.U32 32#usize)))
+  (interval_ns : Std.U64) (armed : Array Std.U32 13#usize) :
+  RustM ((Std.I32 × Std.Usize) × O × (Array Std.U32 13#usize))
+  := do
+  let (gpcs, max_tpc, masks) := topo
+  let o ← pma.pm_periodic_ticks v interval_ns
+  let b ← core.option.Option.is_none o
+  if b
+  then
+    let b1 ← pma.pm_interval_valid interval_ns
+    if b1
+    then ok (((-95)#i32, 0#usize), os, armed)
+    else ok (((-22)#i32, 0#usize), os, armed)
+  else
+    let o1 ← pma.pm_periodic_start_index v
+    match o1 with
+    | core.option.Option.None => ok (((-95)#i32, 0#usize), os, armed)
+    | core.option.Option.Some start_idx =>
+      let batch ← rm_proto.Batch.empty 1#u32
+      let (batch1, idx, err) ←
+        counter_ops.exec_periodic_setup_ops_loop0 v interval_ns start_idx batch
+          0#u32 0#i32 true
+      if err != 0#i32
+      then ok ((err, 0#usize), os, armed)
+      else
+        let (rc1, os1, batch2) ←
+          counter_ops.exec_batch_ops CounterOsInst os profiler batch1 true
+        if rc1 != 0#i32
+        then ok ((rc1, 0#usize), os1, armed)
+        else
+          let os2 ←
+            counter_ops.program_stream_muxes_ops CounterOsInst os1 profiler v
+              gpcs max_tpc masks
+          let (armed_count, os3, armed1) ←
+            counter_ops.program_stream_units_ops CounterOsInst os2 profiler v
+              gpcs max_tpc masks armed
+          let (batch3, err1) ←
+            counter_ops.exec_periodic_setup_ops_loop1 v interval_ns batch2 idx
+              err true
+          if err1 != 0#i32
+          then
+            let os4 ←
+              counter_ops.disarm_stream_units_ops CounterOsInst os3 profiler
+                armed1 armed_count
+            ok ((err1, 0#usize), os4, armed1)
+          else
+            let (rc2, os4, _) ←
+              counter_ops.exec_batch_ops CounterOsInst os3 profiler batch3 true
+            if rc2 != 0#i32
+            then
+              let os5 ←
+                counter_ops.disarm_stream_units_ops CounterOsInst os4 profiler
+                  armed1 armed_count
+              ok ((rc2, 0#usize), os5, armed1)
+            else ok ((0#i32, armed_count), os4, armed1)
+
+/-- [rupti::pma::PMA_TAG_FBP_LTS_HIT]
+    Source: 'src/pma.rs', lines 928:0-928:43
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
+
+/-- [rupti::pma::PMA_TAG_FBP_LTS]
+    Source: 'src/pma.rs', lines 927:0-927:39
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
+
+/-- [rupti::pma::PMA_TAG_FBP]
+    Source: 'src/pma.rs', lines 926:0-926:35
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
+
+/-- [rupti::pma::PMA_TAG_SM_STALL_MATH]
+    Source: 'src/pma.rs', lines 925:0-925:45
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
+
+/-- [rupti::pma::PMA_TAG_SM_STALL_SSB]
+    Source: 'src/pma.rs', lines 924:0-924:44
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
+
+/-- [rupti::pma::PMA_TAG_SM_STALL_BAR]
+    Source: 'src/pma.rs', lines 923:0-923:44
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
+
+/-- [rupti::pma::PMA_TAG_SM_STALL_WAIT]
+    Source: 'src/pma.rs', lines 922:0-922:45
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
+
+/-- [rupti::pma::PMA_TAG_SM_STALL_LSB]
+    Source: 'src/pma.rs', lines 921:0-921:44
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
+
+/-- [rupti::pma::PMA_TAG_SM_ACTIVE]
+    Source: 'src/pma.rs', lines 920:0-920:41
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
+
+/-- [rupti::pma::PMA_TAG_SM_TENSOR]
+    Source: 'src/pma.rs', lines 919:0-919:41
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
+
+/-- [rupti::pma::PMA_TAG_SM_L1]
+    Source: 'src/pma.rs', lines 918:0-918:37
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
+
+/-- [rupti::pma::PMA_TAG_SM1]
+    Source: 'src/pma.rs', lines 917:0-917:35
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
+
+/-- [rupti::pma::PMA_TAG_SM0]
+    Source: 'src/pma.rs', lines 916:0-916:35
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
+
+/-- [rupti::pma::PMA_TAG_SYS]
+    Source: 'src/pma.rs', lines 915:0-915:35
+    Visibility: public -/
+@[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
+
+/-- [rupti::pma::pma_record_apply]:
+    Source: 'src/pma.rs', lines 994:0-1056:1
+    Visibility: public -/
+def pma.pma_record_apply
+  (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
+  RustM (Bool × (Array Std.U32 20#usize))
+  := do
+  if rec.kind != 2#u8
+  then ok (false, acc)
+  else
+    let i ← core.num.U32.wrapping_add rec.ev0 rec.ev1
+    let i1 ← core.num.U32.wrapping_add i rec.ev2
+    let sum4 ← core.num.U32.wrapping_add i1 rec.ev3
+    if rec.tag = pma.PMA_TAG_SM0
+    then
+      let i2 ← Array.index_usize acc 4#usize
+      let i3 ← core.num.U32.wrapping_add i2 rec.elapsed
+      let acc1 ← Array.update acc 4#usize i3
+      let i4 ← Array.index_usize acc1 6#usize
+      let i5 ← core.num.U32.wrapping_add i4 rec.ev0
+      let acc2 ← Array.update acc1 6#usize i5
+      let i6 ← Array.index_usize acc2 0#usize
+      let i7 ← core.num.U32.wrapping_add i6 rec.ev1
+      let acc3 ← Array.update acc2 0#usize i7
+      ok (true, acc3)
+    else
+      if rec.tag = pma.PMA_TAG_SM1
+      then
+        let i2 ← Array.index_usize acc 5#usize
+        let i3 ← core.num.U32.wrapping_add i2 sum4
+        let acc1 ← Array.update acc 5#usize i3
+        ok (true, acc1)
+      else
+        if rec.tag = pma.PMA_TAG_SM_L1
+        then
+          let i2 ← Array.index_usize acc 7#usize
+          let i3 ← core.num.U32.wrapping_add i2 i
+          let acc1 ← Array.update acc 7#usize i3
+          ok (true, acc1)
+        else
+          if rec.tag = pma.PMA_TAG_SM_TENSOR
+          then
+            let i2 ← Array.index_usize acc 1#usize
+            let i3 ← core.num.U32.wrapping_add i2 sum4
+            let acc1 ← Array.update acc 1#usize i3
+            ok (true, acc1)
+          else
+            if rec.tag = pma.PMA_TAG_SM_ACTIVE
+            then
+              let i2 ← Array.index_usize acc 0#usize
+              let i3 ← core.num.U32.wrapping_add i2 rec.ev0
+              let acc1 ← Array.update acc 0#usize i3
+              ok (true, acc1)
+            else
+              if rec.tag = pma.PMA_TAG_SM_STALL_LSB
+              then
+                let i2 ← Array.index_usize acc 15#usize
+                let i3 ← core.num.U32.wrapping_add i2 sum4
+                let acc1 ← Array.update acc 15#usize i3
+                ok (true, acc1)
+              else
+                if rec.tag = pma.PMA_TAG_SM_STALL_WAIT
+                then
+                  let i2 ← Array.index_usize acc 16#usize
+                  let i3 ← core.num.U32.wrapping_add i2 sum4
+                  let acc1 ← Array.update acc 16#usize i3
+                  ok (true, acc1)
+                else
+                  if rec.tag = pma.PMA_TAG_SM_STALL_BAR
+                  then
+                    let i2 ← Array.index_usize acc 17#usize
+                    let i3 ← core.num.U32.wrapping_add i2 sum4
+                    let acc1 ← Array.update acc 17#usize i3
+                    ok (true, acc1)
+                  else
+                    if rec.tag = pma.PMA_TAG_SM_STALL_SSB
+                    then
+                      let i2 ← Array.index_usize acc 18#usize
+                      let i3 ← core.num.U32.wrapping_add i2 sum4
+                      let acc1 ← Array.update acc 18#usize i3
+                      ok (true, acc1)
+                    else
+                      if rec.tag = pma.PMA_TAG_SM_STALL_MATH
+                      then
+                        let i2 ← Array.index_usize acc 19#usize
+                        let i3 ← core.num.U32.wrapping_add i2 sum4
+                        let acc1 ← Array.update acc 19#usize i3
+                        ok (true, acc1)
+                      else
+                        if rec.tag = pma.PMA_TAG_FBP
+                        then
+                          let i2 ← Array.index_usize acc 9#usize
+                          let i3 ← core.num.U32.wrapping_add i2 rec.ev0
+                          let acc1 ← Array.update acc 9#usize i3
+                          let i4 ← Array.index_usize acc1 10#usize
+                          let i5 ← core.num.U32.wrapping_add i4 rec.ev1
+                          let acc2 ← Array.update acc1 10#usize i5
+                          let i6 ← Array.index_usize acc2 3#usize
+                          let i7 ← core.num.U32.wrapping_add i6 i
+                          let acc3 ← Array.update acc2 3#usize i7
+                          ok (true, acc3)
+                        else
+                          if rec.tag = pma.PMA_TAG_FBP_LTS
+                          then
+                            let i2 ← Array.index_usize acc 2#usize
+                            let i3 ← core.num.U32.wrapping_add i2 rec.ev0
+                            let acc1 ← Array.update acc 2#usize i3
+                            let i4 ← Array.index_usize acc1 8#usize
+                            let i5 ← core.num.U32.wrapping_add i4 rec.ev1
+                            let acc2 ← Array.update acc1 8#usize i5
+                            ok (true, acc2)
+                          else
+                            if rec.tag = pma.PMA_TAG_FBP_LTS_HIT
+                            then
+                              let i2 ← Array.index_usize acc 8#usize
+                              let i3 ← rec.ev0 <<< 2#i32
+                              let i4 ← core.num.U32.wrapping_add i2 i3
+                              let acc1 ← Array.update acc 8#usize i4
+                              ok (true, acc1)
+                            else
+                              if rec.tag = pma.PMA_TAG_SYS
+                              then
+                                let i2 ← Array.index_usize acc 13#usize
+                                let i3 ← core.num.U32.wrapping_add i2 rec.ev0
+                                let acc1 ← Array.update acc 13#usize i3
+                                let i4 ← Array.index_usize acc1 14#usize
+                                let i5 ← core.num.U32.wrapping_add i4 rec.ev1
+                                let acc2 ← Array.update acc1 14#usize i5
+                                let i6 ← Array.index_usize acc2 11#usize
+                                let i7 ← core.num.U32.wrapping_add i6 rec.ev2
+                                let acc3 ← Array.update acc2 11#usize i7
+                                let i8 ← Array.index_usize acc3 12#usize
+                                let i9 ← core.num.U32.wrapping_add i8 rec.ev3
+                                let acc4 ← Array.update acc3 12#usize i9
+                                ok (true, acc4)
+                              else ok (false, acc)
+
+/-- [rupti::pma::decode_pma_packet]:
+    Source: 'src/pma.rs', lines 950:0-989:1
+    Visibility: public -/
+def pma.decode_pma_packet
+  (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
+  let i ← Array.index_usize w 1#usize
+  let hdr ← i >>> 24#i32
+  if hdr = 14#u32
+  then
+    let i1 ← i >>> 8#i32
+    let i2 ← lift (i1 &&& 255#u32)
+    if i2 = 255#u32
+    then
+      let i3 ← Array.index_usize w 4#usize
+      let i4 ← Array.index_usize w 6#usize
+      let i5 ← lift (UScalar.cast .U64 i4)
+      let i6 ← Array.index_usize w 7#usize
+      let i7 ← lift (UScalar.cast .U64 i6)
+      let i8 ← i7 <<< 32#i32
+      let i9 ← lift (i5 ||| i8)
+      let i10 ← Array.index_usize w 0#usize
+      ok
+        {
+          kind := 1#u8,
+          seq := i3,
+          tag := 255#u32,
+          timestamp_ns := i9,
+          elapsed := i10,
+          ev0 := 0#u32,
+          ev1 := 0#u32,
+          ev2 := 0#u32,
+          ev3 := 0#u32
+        }
+    else
+      if hdr = 6#u32
+      then
+        let i3 ← Array.index_usize w 6#usize
+        let i4 ← i >>> 8#i32
+        let i5 ← lift (i4 &&& 4095#u32)
+        let i6 ← Array.index_usize w 0#usize
+        let i7 ← Array.index_usize w 2#usize
+        let i8 ← Array.index_usize w 3#usize
+        let i9 ← Array.index_usize w 4#usize
+        let i10 ← Array.index_usize w 5#usize
+        ok
+          {
+            kind := 2#u8,
+            seq := i3,
+            tag := i5,
+            timestamp_ns := 0#u64,
+            elapsed := i6,
+            ev0 := i7,
+            ev1 := i8,
+            ev2 := i9,
+            ev3 := i10
+          }
+      else
+        if hdr = 10#u32
+        then
+          let i3 ← Array.index_usize w 6#usize
+          let i4 ← i >>> 8#i32
+          let i5 ← lift (i4 &&& 4095#u32)
+          let i6 ← Array.index_usize w 0#usize
+          let i7 ← Array.index_usize w 2#usize
+          let i8 ← Array.index_usize w 3#usize
+          let i9 ← Array.index_usize w 4#usize
+          let i10 ← Array.index_usize w 5#usize
+          ok
+            {
+              kind := 2#u8,
+              seq := i3,
+              tag := i5,
+              timestamp_ns := 0#u64,
+              elapsed := i6,
+              ev0 := i7,
+              ev1 := i8,
+              ev2 := i9,
+              ev3 := i10
+            }
+        else
+          ok
+            {
+              kind := 0#u8,
+              seq := 0#u32,
+              tag := 0#u32,
+              timestamp_ns := 0#u64,
+              elapsed := 0#u32,
+              ev0 := 0#u32,
+              ev1 := 0#u32,
+              ev2 := 0#u32,
+              ev3 := 0#u32
+            }
+  else
+    if hdr = 6#u32
+    then
+      let i1 ← Array.index_usize w 6#usize
+      let i2 ← i >>> 8#i32
+      let i3 ← lift (i2 &&& 4095#u32)
+      let i4 ← Array.index_usize w 0#usize
+      let i5 ← Array.index_usize w 2#usize
+      let i6 ← Array.index_usize w 3#usize
+      let i7 ← Array.index_usize w 4#usize
+      let i8 ← Array.index_usize w 5#usize
+      ok
+        {
+          kind := 2#u8,
+          seq := i1,
+          tag := i3,
+          timestamp_ns := 0#u64,
+          elapsed := i4,
+          ev0 := i5,
+          ev1 := i6,
+          ev2 := i7,
+          ev3 := i8
+        }
+    else
+      if hdr = 10#u32
+      then
+        let i1 ← Array.index_usize w 6#usize
+        let i2 ← i >>> 8#i32
+        let i3 ← lift (i2 &&& 4095#u32)
+        let i4 ← Array.index_usize w 0#usize
+        let i5 ← Array.index_usize w 2#usize
+        let i6 ← Array.index_usize w 3#usize
+        let i7 ← Array.index_usize w 4#usize
+        let i8 ← Array.index_usize w 5#usize
+        ok
+          {
+            kind := 2#u8,
+            seq := i1,
+            tag := i3,
+            timestamp_ns := 0#u64,
+            elapsed := i4,
+            ev0 := i5,
+            ev1 := i6,
+            ev2 := i7,
+            ev3 := i8
+          }
+      else
+        ok
+          {
+            kind := 0#u8,
+            seq := 0#u32,
+            tag := 0#u32,
+            timestamp_ns := 0#u64,
+            elapsed := 0#u32,
+            ev0 := 0#u32,
+            ev1 := 0#u32,
+            ev2 := 0#u32,
+            ev3 := 0#u32
+          }
+
+/-- [rupti::counter_ops::drain_span_ops]: loop body 0:
+    Source: 'src/counter_ops.rs', lines 926:4-958:5
+    Visibility: public -/
+@[rust_loop_body]
+def counter_ops.drain_span_ops_loop.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (base : Std.Usize) (peak : Std.U32) (start : Std.U64) (len : Std.U64)
+  (acc : counter_ops.StreamAcc) (out : Slice counter_ops.FullSnapshot)
+  (emitted : Std.Usize) (off : Std.U64) (full : Bool) :
+  RustM (ControlFlow (counter_ops.StreamAcc × (Slice counter_ops.FullSnapshot)
+    × Std.Usize × Std.U64 × Bool) (Std.U64 × counter_ops.StreamAcc ×
+    (Slice counter_ops.FullSnapshot) × Std.Usize))
+  := do
+  if full
+  then ok (done (off, acc, out, emitted))
+  else
+    let i ← core.num.U64.saturating_sub len off
+    if i >= 32#u64
+    then
+      let i1 ← core.num.U64.wrapping_add start off
+      let words ← CounterOsInst.read_pma_packet os base i1
+      let rec ← pma.decode_pma_packet words
+      if rec.kind = 1#u8
+      then
+        if acc.has_pending
+        then
+          let (o, get_mut_back) ←
+            core.slice.Slice.get_mut
+              (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+              counter_ops.FullSnapshot) out emitted
+          match o with
+          | core.option.Option.None =>
+            let out1 := get_mut_back core.option.Option.None
+            ok (cont (acc, out1, emitted, off, true))
+          | core.option.Option.Some _ =>
+            let emitted1 ← core.num.Usize.saturating_add emitted 1#usize
+            let a ← Array.update acc.cur_words 4#usize 0#u32
+            let off1 ← core.num.U64.saturating_add off 32#u64
+            let out1 :=
+              get_mut_back (core.option.Option.Some
+                {
+                  time := acc.cur_ts,
+                  words := acc.cur_words,
+                  peak_warps := peak,
+                  reserved := 0#u32
+                })
+            ok (cont ({ acc with cur_ts := rec.timestamp_ns, cur_words := a },
+              out1, emitted1, off1, full))
+        else
+          let a ← Array.update acc.cur_words 4#usize 0#u32
+          let off1 ← core.num.U64.saturating_add off 32#u64
+          ok (cont
+            ({
+               acc
+                 with
+                 has_pending := true,
+                 cur_ts := rec.timestamp_ns,
+                 cur_words := a
+             }, out, emitted, off1, full))
+      else
+        let acc1 ←
+          if rec.kind = 2#u8
+          then
+            do
+            let (_, a) ← pma.pma_record_apply acc.cur_words rec
+            ok { acc with cur_words := a }
+          else ok acc
+        let off1 ← core.num.U64.saturating_add off 32#u64
+        ok (cont (acc1, out, emitted, off1, full))
+    else ok (done (off, acc, out, emitted))
+
+/-- [rupti::counter_ops::drain_span_ops]: loop 0:
+    Source: 'src/counter_ops.rs', lines 926:4-958:5
+    Visibility: public -/
+@[rust_loop]
+def counter_ops.drain_span_ops_loop
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (base : Std.Usize) (peak : Std.U32) (acc : counter_ops.StreamAcc)
+  (out : Slice counter_ops.FullSnapshot) (emitted : Std.Usize)
+  (start : Std.U64) (len : Std.U64) (off : Std.U64) (full : Bool) :
+  RustM (Std.U64 × counter_ops.StreamAcc × (Slice counter_ops.FullSnapshot)
+    × Std.Usize)
+  := do
+  loop
+    (fun (acc1, out1, emitted1, off1, full1) =>
+      counter_ops.drain_span_ops_loop.body CounterOsInst os base peak start len
+      acc1 out1 emitted1 off1 full1)
+    (acc, out, emitted, off, full)
+
+/-- [rupti::counter_ops::drain_span_ops]:
+    Source: 'src/counter_ops.rs', lines 914:0-960:1
+    Visibility: public -/
+def counter_ops.drain_span_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (base : Std.Usize) (span : (Std.U64 × Std.U64)) (peak : Std.U32)
+  (acc : counter_ops.StreamAcc) (out : Slice counter_ops.FullSnapshot)
+  (emitted : Std.Usize) :
+  RustM (Std.U64 × counter_ops.StreamAcc × (Slice counter_ops.FullSnapshot)
+    × Std.Usize)
+  := do
+  let (start, len) := span
+  counter_ops.drain_span_ops_loop CounterOsInst os base peak acc out emitted
+    start len 0#u64 false
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Cursor}::empty]:
+    Source: 'src/rm_proto.rs', lines 413:4-424:5
+    Visibility: public -/
+def rm_proto.Cursor.empty : RustM rm_proto.Cursor := do
+  ok
+    {
+      consumed := 0#u64,
+      update := 0#u8,
+      wait := 0#u8,
+      available := 0#u64,
+      request := 0#u8,
+      put := 0#u64,
+      channel := 0#u32,
+      overflow := 0#u8
+    }
+
+/-- [rupti::pma::span]:
+    Source: 'src/pma.rs', lines 33:0-44:1
+    Visibility: public -/
+def pma.span
+  (get : Std.U64) (available : Std.U64) (size : Std.U64) (overflow : Bool) :
+  RustM (core.option.Option (Std.U64 × Std.U64 × Std.U64))
+  := do
+  if overflow
+  then ok core.option.Option.None
+  else
+    if get >= size
+    then ok core.option.Option.None
+    else
+      if available > size
+      then ok core.option.Option.None
+      else
+        let tail ← size - get
+        if available < tail
+        then
+          let i ← get + available
+          ok (core.option.Option.Some (available, 0#u64, i))
+        else
+          let rest ← available - tail
+          ok (core.option.Option.Some (tail, rest, rest))
+
+/-- [rupti::counter_ops::drain_client_ops]:
+    Source: 'src/counter_ops.rs', lines 962:0-1056:1
+    Visibility: public -/
+def counter_ops.drain_client_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (active : counter_ops.ActiveState) (out : Slice counter_ops.FullSnapshot) :
+  RustM ((Std.I32 × Std.Usize × Bool) × O × counter_ops.ActiveState ×
+    (Slice counter_ops.FullSnapshot))
+  := do
+  let (o, as_mut_back) ← core.option.Option.as_mut active.owned
+  match o with
+  | core.option.Option.None =>
+    let o1 := as_mut_back core.option.Option.None
+    ok (((-19)#i32, 0#usize, false), os, { active with owned := o1 }, out)
+  | core.option.Option.Some client =>
+    match client.channel with
+    | core.option.Option.None =>
+      let o1 := as_mut_back o
+      ok (((-19)#i32, 0#usize, false), os, { active with owned := o1 }, out)
+    | core.option.Option.Some channel =>
+      if client.mapping.address = 0#usize
+      then
+        let o1 := as_mut_back o
+        ok (((-19)#i32, 0#usize, false), os, { active with owned := o1 }, out)
+      else
+        if client.stream.buf_size < 32#u64
+        then
+          let o1 := as_mut_back o
+          ok (((-19)#i32, 0#usize, false), os, { active with owned := o1 },
+            out)
+        else
+          let profiler ← counter_ops.client_profiler client.root
+          let cur ← rm_proto.Cursor.empty
+          let (urc, os1, cur1) ←
+            CounterOsInst.pm_update os profiler
+              { cur with update := 1#u8, wait := 1#u8, request := 1#u8, channel
+              }
+          if urc != 0#i32
+          then
+            let o1 := as_mut_back o
+            ok ((urc, 0#usize, false), os1, { active with owned := o1 }, out)
+          else
+            if cur1.overflow != 0#u8
+            then
+              let o1 ←
+                core.num.U64.checked_rem cur1.put client.stream.buf_size
+              let i ←
+                match o1 with
+                | core.option.Option.None => ok 0#u64
+                | core.option.Option.Some r =>
+                  do
+                  let i1 ← lift (~~~ 31#u64)
+                  ok (r &&& i1)
+              let a ←
+                core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+              let o2 :=
+                as_mut_back (core.option.Option.Some
+                  {
+                    client
+                      with
+                      stream :=
+                        {
+                          client.stream
+                            with
+                            get := i, has_pending := false, cur_words := a
+                        }
+                  })
+              ok ((0#i32, 0#usize, true), os1, { active with owned := o2 },
+                out)
+            else
+              let i ← lift (~~~ 31#u64)
+              let avail ← lift (cur1.available &&& i)
+              if avail >= 32#u64
+              then
+                let o1 ←
+                  pma.span client.stream.get avail client.stream.buf_size false
+                match o1 with
+                | core.option.Option.None =>
+                  let o2 := as_mut_back o
+                  ok (((-71)#i32, 0#usize, false), os1,
+                    { active with owned := o2 }, out)
+                | core.option.Option.Some t =>
+                  let (first, second, _) := t
+                  let os2 ← CounterOsInst.acquire_fence os1
+                  let (c1, sa, out1, emitted) ←
+                    counter_ops.drain_span_ops CounterOsInst os2
+                      client.mapping.address (client.stream.get, first)
+                      active.peak client.stream out 0#usize
+                  let (out2, sa1, emitted1, consumed) ←
+                    if c1 = first
+                    then
+                      if second >= 32#u64
+                      then
+                        do
+                        let (i1, sa2, out3, emitted2) ←
+                          counter_ops.drain_span_ops CounterOsInst os2
+                            client.mapping.address (0#u64, second) active.peak
+                            sa out1 emitted
+                        let consumed1 ← core.num.U64.saturating_add c1 i1
+                        ok (out3, sa2, emitted2, consumed1)
+                      else ok (out1, sa, emitted, c1)
+                    else ok (out1, sa, emitted, c1)
+                  if consumed > 0#u64
+                  then
+                    let (arc, os3, _) ←
+                      CounterOsInst.pm_update os2 profiler
+                        { cur with consumed, channel }
+                    if arc != 0#i32
+                    then
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          { client with stream := sa1 })
+                      ok ((arc, 0#usize, false), os3,
+                        { active with owned := o2 }, out2)
+                    else
+                      let i1 ← core.num.U64.wrapping_add sa1.get consumed
+                      let o2 ←
+                        core.num.U64.checked_rem i1 client.stream.buf_size
+                      let i2 ← core.option.Option.unwrap_or o2 0#u64
+                      if sa1.streaming
+                      then
+                        let o3 :=
+                          as_mut_back (core.option.Option.Some
+                            { client with stream := { sa1 with get := i2 } })
+                        ok ((0#i32, emitted1, false), os3,
+                          { active with owned := o3 }, out2)
+                      else
+                        if sa1.has_pending
+                        then
+                          let (o3, get_mut_back) ←
+                            core.slice.Slice.get_mut
+                              (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                              counter_ops.FullSnapshot) out2 emitted1
+                          match o3 with
+                          | core.option.Option.None =>
+                            let o4 :=
+                              as_mut_back (core.option.Option.Some
+                                { client with stream := { sa1 with get := i2 }
+                                })
+                            let out3 := get_mut_back core.option.Option.None
+                            ok ((0#i32, emitted1, false), os3,
+                              { active with owned := o4 }, out3)
+                          | core.option.Option.Some _ =>
+                            let emitted2 ←
+                              core.num.Usize.saturating_add emitted1 1#usize
+                            let o4 :=
+                              as_mut_back (core.option.Option.Some
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        sa1
+                                          with
+                                          get := i2, has_pending := false
+                                      }
+                                })
+                            let out3 :=
+                              get_mut_back (core.option.Option.Some
+                                {
+                                  time := sa1.cur_ts,
+                                  words := sa1.cur_words,
+                                  peak_warps := active.peak,
+                                  reserved := 0#u32
+                                })
+                            ok ((0#i32, emitted2, false), os3,
+                              { active with owned := o4 }, out3)
+                        else
+                          let o3 :=
+                            as_mut_back (core.option.Option.Some
+                              { client with stream := { sa1 with get := i2 } })
+                          ok ((0#i32, emitted1, false), os3,
+                            { active with owned := o3 }, out2)
+                  else
+                    if sa1.streaming
+                    then
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          { client with stream := sa1 })
+                      ok ((0#i32, emitted1, false), os2,
+                        { active with owned := o2 }, out2)
+                    else
+                      if sa1.has_pending
+                      then
+                        let (o2, get_mut_back) ←
+                          core.slice.Slice.get_mut
+                            (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                            counter_ops.FullSnapshot) out2 emitted1
+                        match o2 with
+                        | core.option.Option.None =>
+                          let o3 :=
+                            as_mut_back (core.option.Option.Some
+                              { client with stream := sa1 })
+                          let out3 := get_mut_back core.option.Option.None
+                          ok ((0#i32, emitted1, false), os2,
+                            { active with owned := o3 }, out3)
+                        | core.option.Option.Some _ =>
+                          let emitted2 ←
+                            core.num.Usize.saturating_add emitted1 1#usize
+                          let o3 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream := { sa1 with has_pending := false }
+                              })
+                          let out3 :=
+                            get_mut_back (core.option.Option.Some
+                              {
+                                time := sa1.cur_ts,
+                                words := sa1.cur_words,
+                                peak_warps := active.peak,
+                                reserved := 0#u32
+                              })
+                          ok ((0#i32, emitted2, false), os2,
+                            { active with owned := o3 }, out3)
+                      else
+                        let o2 :=
+                          as_mut_back (core.option.Option.Some
+                            { client with stream := sa1 })
+                        ok ((0#i32, emitted1, false), os2,
+                          { active with owned := o2 }, out2)
+              else
+                if 0#u64 > 0#u64
+                then
+                  let (arc, os2, _) ←
+                    CounterOsInst.pm_update os1 profiler
+                      { cur with consumed := 0#u64, channel }
+                  if arc != 0#i32
+                  then
+                    let o1 := as_mut_back o
+                    ok ((arc, 0#usize, false), os2,
+                      { active with owned := o1 }, out)
+                  else
+                    let i1 ←
+                      core.num.U64.wrapping_add client.stream.get 0#u64
+                    let o1 ←
+                      core.num.U64.checked_rem i1 client.stream.buf_size
+                    let i2 ← core.option.Option.unwrap_or o1 0#u64
+                    if client.stream.streaming
+                    then
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          {
+                            client
+                              with
+                              stream := { client.stream with get := i2 }
+                          })
+                      ok ((0#i32, 0#usize, false), os2,
+                        { active with owned := o2 }, out)
+                    else
+                      if client.stream.has_pending
+                      then
+                        let (o2, get_mut_back) ←
+                          core.slice.Slice.get_mut
+                            (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                            counter_ops.FullSnapshot) out 0#usize
+                        match o2 with
+                        | core.option.Option.None =>
+                          let o3 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream := { client.stream with get := i2 }
+                              })
+                          let out1 := get_mut_back core.option.Option.None
+                          ok ((0#i32, 0#usize, false), os2,
+                            { active with owned := o3 }, out1)
+                        | core.option.Option.Some _ =>
+                          let emitted ←
+                            core.num.Usize.saturating_add 0#usize 1#usize
+                          let o3 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream :=
+                                    {
+                                      client.stream
+                                        with
+                                        get := i2, has_pending := false
+                                    }
+                              })
+                          let out1 :=
+                            get_mut_back (core.option.Option.Some
+                              {
+                                time := client.stream.cur_ts,
+                                words := client.stream.cur_words,
+                                peak_warps := active.peak,
+                                reserved := 0#u32
+                              })
+                          ok ((0#i32, emitted, false), os2,
+                            { active with owned := o3 }, out1)
+                      else
+                        let o2 :=
+                          as_mut_back (core.option.Option.Some
+                            {
+                              client
+                                with
+                                stream := { client.stream with get := i2 }
+                            })
+                        ok ((0#i32, 0#usize, false), os2,
+                          { active with owned := o2 }, out)
+                else
+                  if client.stream.streaming
+                  then
+                    let o1 := as_mut_back o
+                    ok ((0#i32, 0#usize, false), os1,
+                      { active with owned := o1 }, out)
+                  else
+                    if client.stream.has_pending
+                    then
+                      let (o1, get_mut_back) ←
+                        core.slice.Slice.get_mut
+                          (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                          counter_ops.FullSnapshot) out 0#usize
+                      match o1 with
+                      | core.option.Option.None =>
+                        let o2 := as_mut_back o
+                        let out1 := get_mut_back core.option.Option.None
+                        ok ((0#i32, 0#usize, false), os1,
+                          { active with owned := o2 }, out1)
+                      | core.option.Option.Some _ =>
+                        let emitted ←
+                          core.num.Usize.saturating_add 0#usize 1#usize
+                        let o2 :=
+                          as_mut_back (core.option.Option.Some
+                            {
+                              client
+                                with
+                                stream :=
+                                  { client.stream with has_pending := false }
+                            })
+                        let out1 :=
+                          get_mut_back (core.option.Option.Some
+                            {
+                              time := client.stream.cur_ts,
+                              words := client.stream.cur_words,
+                              peak_warps := active.peak,
+                              reserved := 0#u32
+                            })
+                        ok ((0#i32, emitted, false), os1,
+                          { active with owned := o2 }, out1)
+                    else
+                      let o1 := as_mut_back o
+                      ok ((0#i32, 0#usize, false), os1,
+                        { active with owned := o1 }, out)
+
+/-- [rupti::counter_ops::stream_start_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 1058:0-1096:1
+    Visibility: public -/
+def counter_ops.stream_start_slot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (slot : core.option.Option counter_ops.ActiveState) (interval_ns : Std.U64) :
+  RustM (Std.I32 × O × (core.option.Option counter_ops.ActiveState))
+  := do
+  let (o, as_mut_back) ← core.option.Option.as_mut slot
+  match o with
+  | core.option.Option.None =>
+    let slot1 := as_mut_back core.option.Option.None
+    ok ((-19)#i32, os, slot1)
+  | core.option.Option.Some active =>
+    let (o1, as_mut_back1) ← core.option.Option.as_mut active.owned
+    match o1 with
+    | core.option.Option.None =>
+      let o2 := as_mut_back1 core.option.Option.None
+      let slot1 :=
+        as_mut_back (core.option.Option.Some { active with owned := o2 })
+      ok ((-19)#i32, os, slot1)
+    | core.option.Option.Some client =>
+      match client.programmed with
+      | core.option.Option.None =>
+        let o2 := as_mut_back1 o1
+        let slot1 :=
+          as_mut_back (core.option.Option.Some { active with owned := o2 })
+        ok ((-95)#i32, os, slot1)
+      | core.option.Option.Some v =>
+        let profiler ← counter_ops.client_profiler client.root
+        let (os1, i) ←
+          if client.armed_count > 0#usize
+          then
+            do
+            let os2 ←
+              counter_ops.disarm_stream_units_ops CounterOsInst os profiler
+                client.armed_bases client.armed_count
+            ok (os2, 0#usize)
+          else ok (os, client.armed_count)
+        let armed ←
+          core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32
+        let ((rc, armed_count), os2, armed1) ←
+          counter_ops.exec_periodic_setup_ops CounterOsInst os1 profiler v
+            (client.gpcs, client.max_tpc, client.gpc_masks) interval_ns armed
+        if rc = 0#i32
+        then
+          let a ←
+            core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+          let o2 :=
+            as_mut_back1 (core.option.Option.Some
+              {
+                client
+                  with
+                  armed_bases := armed1,
+                  armed_count,
+                  stream :=
+                    {
+                      client.stream
+                        with
+                        get := 0#u64,
+                        streaming := true,
+                        has_pending := false,
+                        cur_ts := 0#u64,
+                        cur_words := a
+                    }
+              })
+          let slot1 :=
+            as_mut_back (core.option.Option.Some { active with owned := o2 })
+          ok (rc, os2, slot1)
+        else
+          let o2 :=
+            as_mut_back1 (core.option.Option.Some
+              { client with armed_count := i })
+          let slot1 :=
+            as_mut_back (core.option.Option.Some { active with owned := o2 })
+          ok (rc, os2, slot1)
+
+/-- [rupti::counter_ops::stream_stop_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 1098:0-1106:1
+    Visibility: public -/
+def counter_ops.stream_stop_slot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (slot : core.option.Option counter_ops.ActiveState) :
+  RustM (Std.I32 × O × (core.option.Option counter_ops.ActiveState))
+  := do
+  let (o, as_mut_back) ← core.option.Option.as_mut slot
+  match o with
+  | core.option.Option.None =>
+    let slot1 := as_mut_back core.option.Option.None
+    ok ((-19)#i32, os, slot1)
+  | core.option.Option.Some active =>
+    let (o1, as_mut_back1) ← core.option.Option.as_mut active.owned
+    match o1 with
+    | core.option.Option.None =>
+      let o2 := as_mut_back1 core.option.Option.None
+      let slot1 :=
+        as_mut_back (core.option.Option.Some { active with owned := o2 })
+      ok ((-19)#i32, os, slot1)
+    | core.option.Option.Some client =>
+      let (i, os1, client1) ←
+        counter_ops.client_stop_periodic_ops CounterOsInst os client
+      let o2 := as_mut_back1 (core.option.Option.Some client1)
+      let slot1 :=
+        as_mut_back (core.option.Option.Some { active with owned := o2 })
+      ok (i, os1, slot1)
+
+/-- [rupti::counter_ops::stream_drain_slot_ops]:
+    Source: 'src/counter_ops.rs', lines 1108:0-1117:1
+    Visibility: public -/
+def counter_ops.stream_drain_slot_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (slot : core.option.Option counter_ops.ActiveState)
+  (out : Slice counter_ops.FullSnapshot) :
+  RustM ((Std.I32 × Std.Usize × Bool) × O × (core.option.Option
+    counter_ops.ActiveState) × (Slice counter_ops.FullSnapshot))
+  := do
+  let (o, as_mut_back) ← core.option.Option.as_mut slot
+  match o with
+  | core.option.Option.None =>
+    let slot1 := as_mut_back core.option.Option.None
+    ok (((-19)#i32, 0#usize, false), os, slot1, out)
+  | core.option.Option.Some active =>
+    let (t, os1, active1, out1) ←
+      counter_ops.drain_client_ops CounterOsInst os active out
+    let slot1 := as_mut_back (core.option.Option.Some active1)
+    ok (t, os1, slot1, out1)
 
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/event.rs', lines 2:9-2:14
@@ -3389,6 +7630,1486 @@ def graph.decode_slot
       if b < a
       then ok (core.option.Option.Some (a, a))
       else ok (core.option.Option.Some (a, b))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 471:8-474:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.inspect_ops_loop0.body
+  (a : Array Std.U32 32#usize) (idx : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U32 32#usize) × Std.Usize) (Array Std.U32
+    32#usize))
+  := do
+  if idx < 32#usize
+  then
+    let a1 ← Array.update a idx 0#u32
+    let idx1 ← idx + 1#usize
+    ok (cont (a1, idx1))
+  else ok (done a)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop 0:
+    Source: 'src/graph.rs', lines 471:8-474:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.inspect_ops_loop0
+  (a : Array Std.U32 32#usize) (idx : Std.Usize) :
+  RustM (Array Std.U32 32#usize)
+  := do
+  loop
+    (fun (a1, idx1) => graph.GraphCore.inspect_ops_loop0.body a1 idx1)
+    (a, idx)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop body 1:
+    Source: 'src/graph.rs', lines 477:8-482:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.inspect_ops_loop1.body
+  (a : Array Std.U64 32#usize) (a1 : Array Std.U64 128#usize)
+  (a2 : Array Std.U64 128#usize) (n : Std.Usize) (m : Std.Usize)
+  (a3 : Array Std.U32 32#usize) (e : Std.Usize) (ok1 : Bool) :
+  RustM (ControlFlow ((Array Std.U32 32#usize) × Std.Usize × Bool) ((Array
+    Std.U32 32#usize) × Bool))
+  := do
+  if ok1
+  then
+    if e < m
+    then
+      if e < 128#usize
+      then
+        let i ← Array.index_usize a1 e
+        let i1 ← Array.index_usize a2 e
+        let (b, a4) ← graph.connect a n a3 i i1
+        let ok2 ← if b
+                    then ok ok1
+                    else ok false
+        let e1 ← e + 1#usize
+        ok (cont (a4, e1, ok2))
+      else ok (done (a3, ok1))
+    else ok (done (a3, ok1))
+  else ok (done (a3, ok1))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop 1:
+    Source: 'src/graph.rs', lines 477:8-482:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.inspect_ops_loop1
+  (a : Array Std.U64 32#usize) (a1 : Array Std.U64 128#usize)
+  (a2 : Array Std.U64 128#usize) (a3 : Array Std.U32 32#usize) (n : Std.Usize)
+  (m : Std.Usize) (e : Std.Usize) (ok1 : Bool) :
+  RustM ((Array Std.U32 32#usize) × Bool)
+  := do
+  loop
+    (fun (a4, e1, ok2) => graph.GraphCore.inspect_ops_loop1.body a a1 a2 n m a4
+      e1 ok2)
+    (a3, e, ok1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop body 3:
+    Source: 'src/graph.rs', lines 491:12-496:13
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.inspect_ops_loop2_loop0.body
+  (mask : Std.U32) (outgoing : Array Std.Usize 32#usize) (bit : Std.Usize) :
+  RustM (ControlFlow ((Array Std.Usize 32#usize) × Std.Usize) (Array Std.Usize
+    32#usize))
+  := do
+  if bit < 32#usize
+  then
+    let i ← 1#u32 <<< bit
+    let i1 ← lift (mask &&& i)
+    let outgoing1 ←
+      if i1 != 0#u32
+      then
+        do
+        let i2 ← Array.index_usize outgoing bit
+        let i3 ← i2 + 1#usize
+        Array.update outgoing bit i3
+      else ok outgoing
+    let bit1 ← bit + 1#usize
+    ok (cont (outgoing1, bit1))
+  else ok (done outgoing)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop 3:
+    Source: 'src/graph.rs', lines 491:12-496:13
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.inspect_ops_loop2_loop0
+  (outgoing : Array Std.Usize 32#usize) (mask : Std.U32) (bit : Std.Usize) :
+  RustM (Array Std.Usize 32#usize)
+  := do
+  loop
+    (fun (outgoing1, bit1) => graph.GraphCore.inspect_ops_loop2_loop0.body mask
+      outgoing1 bit1)
+    (outgoing, bit)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop body 2:
+    Source: 'src/graph.rs', lines 488:8-498:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.inspect_ops_loop2.body
+  (a : Array Std.U32 32#usize) (n : Std.Usize)
+  (outgoing : Array Std.Usize 32#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array Std.Usize 32#usize) × Std.Usize) (Array Std.Usize
+    32#usize))
+  := do
+  if i < n
+  then
+    if i < 32#usize
+    then
+      let mask ← Array.index_usize a i
+      let outgoing1 ←
+        graph.GraphCore.inspect_ops_loop2_loop0 outgoing mask 0#usize
+      let i1 ← i + 1#usize
+      ok (cont (outgoing1, i1))
+    else ok (done outgoing)
+  else ok (done outgoing)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop 2:
+    Source: 'src/graph.rs', lines 488:8-498:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.inspect_ops_loop2
+  (a : Array Std.U32 32#usize) (n : Std.Usize)
+  (outgoing : Array Std.Usize 32#usize) (i : Std.Usize) :
+  RustM (Array Std.Usize 32#usize)
+  := do
+  loop
+    (fun (outgoing1, i1) => graph.GraphCore.inspect_ops_loop2.body a n
+      outgoing1 i1)
+    (outgoing, i)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop body 4:
+    Source: 'src/graph.rs', lines 502:8-509:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.inspect_ops_loop3.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (a : Array Std.U64 32#usize)
+  (n : Std.Usize) (os : O) (kinds : Array Std.I32 32#usize) (k : Std.Usize)
+  (kinds_ok : Bool) :
+  RustM (ControlFlow (O × (Array Std.I32 32#usize) × Std.Usize × Bool) (O ×
+    (Array Std.I32 32#usize) × Bool))
+  := do
+  if kinds_ok
+  then
+    if k < n
+    then
+      if k < 32#usize
+      then
+        let i ← Array.index_usize a k
+        let (o, os1) ← GraphOsInst.node_kind os i
+        let (kinds1, kinds_ok1) ←
+          match o with
+          | core.option.Option.None => ok (kinds, false)
+          | core.option.Option.Some kind =>
+            do
+            let a1 ← Array.update kinds k kind
+            ok (a1, kinds_ok)
+        let k1 ← k + 1#usize
+        ok (cont (os1, kinds1, k1, kinds_ok1))
+      else ok (done (os, kinds, kinds_ok))
+    else ok (done (os, kinds, kinds_ok))
+  else ok (done (os, kinds, kinds_ok))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]: loop 4:
+    Source: 'src/graph.rs', lines 502:8-509:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.inspect_ops_loop3
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (a : Array Std.U64 32#usize)
+  (os : O) (n : Std.Usize) (kinds : Array Std.I32 32#usize) (k : Std.Usize)
+  (kinds_ok : Bool) :
+  RustM (O × (Array Std.I32 32#usize) × Bool)
+  := do
+  loop
+    (fun (os1, kinds1, k1, kinds_ok1) => graph.GraphCore.inspect_ops_loop3.body
+      GraphOsInst a n os1 kinds1 k1 kinds_ok1)
+    (os, kinds, k, kinds_ok)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::inspect_ops]:
+    Source: 'src/graph.rs', lines 453:4-519:5
+    Visibility: public -/
+def graph.GraphCore.inspect_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) :
+  RustM ((core.option.Option graph.GraphTopology) × graph.GraphCore × O)
+  := do
+  let (o, os1) ← GraphOsInst.query_node_count os g
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let b ← graph.per_node val
+    if b
+    then
+      if val > 32#usize
+      then ok (core.option.Option.None, self, os1)
+      else
+        let (o1, os2) ← GraphOsInst.query_edge_count os1 g
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          if val1 > 128#usize
+          then ok (core.option.Option.None, self, os2)
+          else
+            let (o2, os3, a) ← GraphOsInst.fill_nodes os2 g self.nodes val
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let b1 ← graph.per_node val2
+              if b1
+              then
+                if val2 > 32#usize
+                then
+                  ok (core.option.Option.None, { self with nodes := a }, os3)
+                else
+                  let (o3, os4, a1, a2) ←
+                    GraphOsInst.fill_edges os3 g self.from self.to val1
+                  let cf3 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                    if val3 > 128#usize
+                    then
+                      ok (core.option.Option.None,
+                        { self with nodes := a, «from» := a1, «to» := a2 },
+                        os4)
+                    else
+                      let a3 ←
+                        graph.GraphCore.inspect_ops_loop0 self.incoming 0#usize
+                      let (a4, ok1) ←
+                        graph.GraphCore.inspect_ops_loop1 a a1 a2 a3 val2 val3
+                          0#usize true
+                      if ok1
+                      then
+                        let outgoing ←
+                          core.array.repeat 32#usize
+                            core.Usize.Insts.CoreCloneClone 0#usize
+                        let outgoing1 ←
+                          graph.GraphCore.inspect_ops_loop2 a4 val2 outgoing
+                            0#usize
+                        let kinds ←
+                          core.array.repeat 32#usize
+                            core.I32.Insts.CoreCloneClone 0#i32
+                        let (os5, kinds1, kinds_ok) ←
+                          graph.GraphCore.inspect_ops_loop3 GraphOsInst a os4
+                            val2 kinds 0#usize true
+                        if kinds_ok
+                        then
+                          ok (core.option.Option.Some
+                            {
+                              n := val2,
+                              m := val3,
+                              outgoing := outgoing1,
+                              kinds := kinds1
+                            },
+                            {
+                              self
+                                with
+                                nodes := a,
+                                «from» := a1,
+                                «to» := a2,
+                                incoming := a4
+                            }, os5)
+                        else
+                          ok (core.option.Option.None,
+                            {
+                              self
+                                with
+                                nodes := a,
+                                «from» := a1,
+                                «to» := a2,
+                                incoming := a4
+                            }, os5)
+                      else
+                        ok (core.option.Option.None,
+                          {
+                            self
+                              with
+                              nodes := a,
+                              «from» := a1,
+                              «to» := a2,
+                              incoming := a4
+                          }, os4)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let o4 ←
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        graph.GraphTopology residual
+                    ok (o4,
+                      { self with nodes := a, «from» := a1, «to» := a2 },
+                      os4)
+              else ok (core.option.Option.None, { self with nodes := a }, os3)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o3 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  graph.GraphTopology residual
+              ok (o3, { self with nodes := a }, os3)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              graph.GraphTopology residual
+          ok (o2, self, os2)
+    else ok (core.option.Option.None, self, os1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let o1 ←
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        graph.GraphTopology residual
+    ok (o1, self, os1)
+
+/-- [rupti::graph::trailing_zeros_u32]: loop body 0:
+    Source: 'src/graph.rs', lines 894:4-897:5 -/
+@[rust_loop_body]
+def graph.trailing_zeros_u32_loop.body
+  (x : Std.U32) (n : Std.U32) :
+  RustM (ControlFlow (Std.U32 × Std.U32) Std.U32)
+  := do
+  if n < 32#u32
+  then
+    let i ← lift (x &&& 1#u32)
+    if i = 0#u32
+    then let x1 ← x >>> 1#i32
+         let n1 ← n + 1#u32
+         ok (cont (x1, n1))
+    else ok (done n)
+  else ok (done n)
+
+/-- [rupti::graph::trailing_zeros_u32]: loop 0:
+    Source: 'src/graph.rs', lines 894:4-897:5 -/
+@[rust_loop]
+def graph.trailing_zeros_u32_loop
+  (x : Std.U32) (n : Std.U32) : RustM Std.U32 := do
+  loop
+    (fun (x1, n1) => graph.trailing_zeros_u32_loop.body x1 n1)
+    (x, n)
+
+/-- [rupti::graph::trailing_zeros_u32]:
+    Source: 'src/graph.rs', lines 889:0-899:1 -/
+def graph.trailing_zeros_u32 (x : Std.U32) : RustM Std.U32 := do
+  if x = 0#u32
+  then ok 32#u32
+  else graph.trailing_zeros_u32_loop x 0#u32
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_node_ops]:
+    Source: 'src/graph.rs', lines 521:4-572:5
+    Visibility: public -/
+def graph.GraphCore.splice_node_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) (pos : (Std.Usize × Std.Usize))
+  (pair : (Std.Usize × Std.Usize × Std.Usize))
+  (outgoing : Array Std.Usize 32#usize) (ends : Array Std.U64 32#usize) :
+  RustM ((core.option.Option Unit) × graph.GraphCore × O × (Array Std.U64
+    32#usize))
+  := do
+  let (rank, i) := pos
+  let (a, _, z) := pair
+  if i >= 32#usize
+  then ok (core.option.Option.None, self, os, ends)
+  else
+    if rank >= 32#usize
+    then ok (core.option.Option.None, self, os, ends)
+    else
+      if a >= 96#usize
+      then ok (core.option.Option.None, self, os, ends)
+      else
+        if z >= 96#usize
+        then ok (core.option.Option.None, self, os, ends)
+        else
+          let node ← Array.index_usize self.nodes i
+          let incoming ← Array.index_usize self.incoming i
+          let i1 ← graph.trailing_zeros_u32 incoming
+          let parent ← lift (UScalar.cast .Usize i1)
+          let out_deg ←
+            if parent < 32#usize
+            then Array.index_usize outgoing parent
+            else ok 0#usize
+          let parent_end ←
+            if parent < 32#usize
+            then Array.index_usize ends parent
+            else ok 0#u64
+          let i2 ← core.num.U32.count_ones incoming
+          let i3 ← lift (UScalar.cast .Usize i2)
+          let shared ← graph.boundary i3 out_deg parent_end
+          let (o, os1) ← GraphOsInst.node_params os node
+          let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            if shared = 0#u64
+            then
+              let (o1, os2) ← GraphOsInst.event_create os1
+              let cf1 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let (o2, os3) ← GraphOsInst.event_create os2
+                match o2 with
+                | core.option.Option.None =>
+                  let (s, index_mut_back) ←
+                    Array.index_mut_usize self.slots rank
+                  let a1 := index_mut_back { s with start := val1 }
+                  ok (core.option.Option.None, { self with slots := a1 }, os3,
+                    ends)
+                | core.option.Option.Some ev =>
+                  let (s, index_mut_back) ←
+                    Array.index_mut_usize self.slots rank
+                  let (b, s1) ← graph.register s node val val1 ev
+                  if b
+                  then
+                    let (_, index_mut_back1) ← Array.index_mut_usize ends i
+                    if shared = 0#u64
+                    then
+                      let (o3, os4) ←
+                        GraphOsInst.add_event_node os3 g false 0#u64 val1
+                      let cf2 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let (_, index_mut_back2) ←
+                          Array.index_mut_usize self.plan a
+                        let (i4, os5) ← GraphOsInst.add_dep os4 g val2 node
+                        if i4 != 0#i32
+                        then
+                          let a1 := index_mut_back s1
+                          let a2 := index_mut_back2 val2
+                          let ends1 := index_mut_back1 ev
+                          ok (core.option.Option.None,
+                            { self with slots := a1, plan := a2 }, os5, ends1)
+                        else
+                          let (o4, os6) ←
+                            GraphOsInst.add_event_node os5 g true node ev
+                          let cf3 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o4
+                          match cf3 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            let a1 := index_mut_back2 val2
+                            let a2 ← Array.update a1 z val3
+                            let a3 := index_mut_back s1
+                            let ends1 := index_mut_back1 ev
+                            ok (core.option.Option.Some (),
+                              { self with slots := a3, plan := a2 }, os6,
+                              ends1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let o5 ←
+                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                Unit residual
+                            let a1 := index_mut_back s1
+                            let a2 := index_mut_back2 val2
+                            let ends1 := index_mut_back1 ev
+                            ok (o5, { self with slots := a1, plan := a2 }, os6,
+                              ends1)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let o4 ←
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            Unit residual
+                        let a1 := index_mut_back s1
+                        let ends1 := index_mut_back1 ev
+                        ok (o4, { self with slots := a1 }, os4, ends1)
+                    else
+                      let (o3, os4) ←
+                        GraphOsInst.add_event_node os3 g true node ev
+                      let cf2 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let a1 ← Array.update self.plan z val2
+                        let a2 := index_mut_back s1
+                        let ends1 := index_mut_back1 ev
+                        ok (core.option.Option.Some (),
+                          { self with slots := a2, plan := a1 }, os4, ends1)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let o4 ←
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            Unit residual
+                        let a1 := index_mut_back s1
+                        let ends1 := index_mut_back1 ev
+                        ok (o4, { self with slots := a1 }, os4, ends1)
+                  else
+                    let a1 := index_mut_back s1
+                    let (s2, index_mut_back1) ← Array.index_mut_usize a1 rank
+                    if val1 != ev
+                    then
+                      let a2 := index_mut_back1 { s2 with start := val1 }
+                      let (s3, index_mut_back2) ←
+                        Array.index_mut_usize a2 rank
+                      let a3 := index_mut_back2 { s3 with «end» := ev }
+                      ok (core.option.Option.None, { self with slots := a3 },
+                        os3, ends)
+                    else
+                      let a2 := index_mut_back1 { s2 with start := val1 }
+                      ok (core.option.Option.None, { self with slots := a2 },
+                        os3, ends)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let o2 ←
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    Unit residual
+                ok (o2, self, os2, ends)
+            else
+              let (o1, os2) ← GraphOsInst.event_create os1
+              match o1 with
+              | core.option.Option.None =>
+                let (s, index_mut_back) ←
+                  Array.index_mut_usize self.slots rank
+                let a1 := index_mut_back { s with start := shared }
+                ok (core.option.Option.None, { self with slots := a1 }, os2,
+                  ends)
+              | core.option.Option.Some ev =>
+                let (s, index_mut_back) ←
+                  Array.index_mut_usize self.slots rank
+                let (b, s1) ← graph.register s node val shared ev
+                if b
+                then
+                  let (_, index_mut_back1) ← Array.index_mut_usize ends i
+                  if shared = 0#u64
+                  then
+                    let (o2, os3) ←
+                      GraphOsInst.add_event_node os2 g false 0#u64 shared
+                    let cf1 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+                    match cf1 with
+                    | core.ops.control_flow.ControlFlow.Continue val1 =>
+                      let (_, index_mut_back2) ←
+                        Array.index_mut_usize self.plan a
+                      let (i4, os4) ← GraphOsInst.add_dep os3 g val1 node
+                      if i4 != 0#i32
+                      then
+                        let a1 := index_mut_back s1
+                        let a2 := index_mut_back2 val1
+                        let ends1 := index_mut_back1 ev
+                        ok (core.option.Option.None,
+                          { self with slots := a1, plan := a2 }, os4, ends1)
+                      else
+                        let (o3, os5) ←
+                          GraphOsInst.add_event_node os4 g true node ev
+                        let cf2 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o3
+                        match cf2 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let a1 := index_mut_back2 val1
+                          let a2 ← Array.update a1 z val2
+                          let a3 := index_mut_back s1
+                          let ends1 := index_mut_back1 ev
+                          ok (core.option.Option.Some (),
+                            { self with slots := a3, plan := a2 }, os5, ends1)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let o4 ←
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              Unit residual
+                          let a1 := index_mut_back s1
+                          let a2 := index_mut_back2 val1
+                          let ends1 := index_mut_back1 ev
+                          ok (o4, { self with slots := a1, plan := a2 }, os5,
+                            ends1)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let o3 ←
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          Unit residual
+                      let a1 := index_mut_back s1
+                      let ends1 := index_mut_back1 ev
+                      ok (o3, { self with slots := a1 }, os3, ends1)
+                  else
+                    let (o2, os3) ←
+                      GraphOsInst.add_event_node os2 g true node ev
+                    let cf1 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+                    match cf1 with
+                    | core.ops.control_flow.ControlFlow.Continue val1 =>
+                      let a1 ← Array.update self.plan z val1
+                      let a2 := index_mut_back s1
+                      let ends1 := index_mut_back1 ev
+                      ok (core.option.Option.Some (),
+                        { self with slots := a2, plan := a1 }, os3, ends1)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let o3 ←
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          Unit residual
+                      let a1 := index_mut_back s1
+                      let ends1 := index_mut_back1 ev
+                      ok (o3, { self with slots := a1 }, os3, ends1)
+                else
+                  let a1 := index_mut_back s1
+                  let (s2, index_mut_back1) ← Array.index_mut_usize a1 rank
+                  if shared != ev
+                  then
+                    let a2 := index_mut_back1 { s2 with start := shared }
+                    let (s3, index_mut_back2) ← Array.index_mut_usize a2 rank
+                    let a3 := index_mut_back2 { s3 with «end» := ev }
+                    ok (core.option.Option.None, { self with slots := a3 },
+                      os2, ends)
+                  else
+                    let a2 := index_mut_back1 { s2 with start := shared }
+                    ok (core.option.Option.None, { self with slots := a2 },
+                      os2, ends)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let o1 ←
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                Unit residual
+            ok (o1, self, os1, ends)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_edges_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 586:8-602:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.splice_edges_ops_loop.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (g : Std.U64) (n : Std.Usize) (m : Std.Usize) (os : O) (e : Std.Usize)
+  (ok1 : Bool) :
+  RustM (ControlFlow (O × Std.Usize × Bool) (graph.GraphCore × O × Bool))
+  := do
+  if ok1
+  then
+    if e < m
+    then
+      if e < 128#usize
+      then
+        let a ← Array.index_usize self.from e
+        let b ← Array.index_usize self.to e
+        let o ← graph.splice_edge self.plan self.slots n a b
+        let (os1, ok2) ←
+          match o with
+          | core.option.Option.None => ok (os, false)
+          | core.option.Option.Some t =>
+            let (x, y, link) := t
+            if x >= 96#usize
+            then ok (os, false)
+            else
+              if y >= 96#usize
+              then ok (os, false)
+              else
+                do
+                let i ← Array.index_usize self.plan y
+                let target ← if i = 0#u64
+                               then ok b
+                               else ok i
+                if link
+                then
+                  let i1 ← Array.index_usize self.plan x
+                  let (i2, os2) ← GraphOsInst.add_dep os g i1 target
+                  let b1 ← if i2 != 0#i32
+                             then ok false
+                             else ok ok1
+                  ok (os2, b1)
+                else ok (os, ok1)
+        let e1 ← e + 1#usize
+        ok (cont (os1, e1, ok2))
+      else ok (done (self, os, ok1))
+    else ok (done (self, os, ok1))
+  else ok (done (self, os, ok1))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_edges_ops]: loop 0:
+    Source: 'src/graph.rs', lines 586:8-602:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.splice_edges_ops_loop
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) (n : Std.Usize) (m : Std.Usize) (e : Std.Usize)
+  (ok1 : Bool) :
+  RustM (graph.GraphCore × O × Bool)
+  := do
+  loop
+    (fun (os1, e1, ok2) => graph.GraphCore.splice_edges_ops_loop.body
+      GraphOsInst self g n m os1 e1 ok2)
+    (os, e, ok1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_edges_ops]:
+    Source: 'src/graph.rs', lines 574:4-608:5
+    Visibility: public -/
+def graph.GraphCore.splice_edges_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) (n : Std.Usize) (m : Std.Usize) :
+  RustM ((core.option.Option Unit) × graph.GraphCore × O)
+  := do
+  if m > 128#usize
+  then ok (core.option.Option.None, self, os)
+  else
+    let (self1, os1, ok1) ←
+      graph.GraphCore.splice_edges_ops_loop GraphOsInst self os g n m 0#usize
+        true
+    if ok1
+    then ok (core.option.Option.Some (), self1, os1)
+    else ok (core.option.Option.None, self1, os1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 620:8-649:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.splice_ops_loop0.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (g : Std.U64)
+  (budget : Std.Usize) (i : Std.Usize) (a : Array Std.Usize 32#usize)
+  (a1 : Array Std.I32 32#usize) (self : graph.GraphCore) (os : O)
+  (ends : Array Std.U64 32#usize) (done1 : Std.U32) (used : Std.Usize)
+  (rank : Std.Usize) (ok1 : Bool) :
+  RustM (ControlFlow (graph.GraphCore × O × (Array Std.U64 32#usize) ×
+    Std.U32 × Std.Usize × Std.Usize × Bool) (graph.GraphCore × O ×
+    Std.Usize × Bool))
+  := do
+  if ok1
+  then
+    if rank < i
+    then
+      if rank < 32#usize
+      then
+        let s ←
+          core.Array.Insts.CoreOpsIndexIndex.index
+            (core.Slice.Insts.CoreOpsIndexIndex
+            (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+            Std.U32)) self.incoming { «end» := i }
+        let o ← graph.splice_step s a1 done1 rank used budget
+        let (self1, os1, ends1, done2, used1, ok2) ←
+          match o with
+          | core.option.Option.None => ok (self, os, ends, done1, used, false)
+          | core.option.Option.Some t =>
+            do
+            let (i1, next, count, pair) := t
+            let i2 ← core.num.Usize.saturating_mul rank 3#usize
+            let mid ← core.num.Usize.saturating_add i2 1#usize
+            let (gc, t1, a2, b) ←
+              if mid >= 96#usize
+              then ok (self, os, ends, false)
+              else
+                if i1 >= 32#usize
+                then ok (self, os, ends, false)
+                else
+                  do
+                  let i3 ← Array.index_usize self.nodes i1
+                  let (_, index_mut_back) ←
+                    Array.index_mut_usize self.plan mid
+                  match pair with
+                  | core.option.Option.None =>
+                    let a3 := index_mut_back i3
+                    ok ({ self with plan := a3 }, os, ends, ok1)
+                  | core.option.Option.Some p =>
+                    let a3 := index_mut_back i3
+                    let (o1, self2, os2, ends2) ←
+                      graph.GraphCore.splice_node_ops GraphOsInst
+                        { self with plan := a3 } os g (rank, i1) p a ends
+                    let b1 ← core.option.Option.is_none o1
+                    let b2 ← if b1
+                               then ok false
+                               else ok ok1
+                    ok (self2, os2, ends2, b2)
+            ok (gc, t1, a2, next, count, b)
+        let rank1 ← rank + 1#usize
+        ok (cont (self1, os1, ends1, done2, used1, rank1, ok2))
+      else ok (done (self, os, used, ok1))
+    else ok (done (self, os, used, ok1))
+  else ok (done (self, os, used, ok1))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_ops]: loop 0:
+    Source: 'src/graph.rs', lines 620:8-649:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.splice_ops_loop0
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) (budget : Std.Usize) (i : Std.Usize)
+  (a : Array Std.Usize 32#usize) (a1 : Array Std.I32 32#usize)
+  (ends : Array Std.U64 32#usize) (done1 : Std.U32) (used : Std.Usize)
+  (rank : Std.Usize) (ok1 : Bool) :
+  RustM (graph.GraphCore × O × Std.Usize × Bool)
+  := do
+  loop
+    (fun (self1, os1, ends1, done2, used1, rank1, ok2) =>
+      graph.GraphCore.splice_ops_loop0.body GraphOsInst g budget i a a1 self1
+      os1 ends1 done2 used1 rank1 ok2)
+    (self, os, ends, done1, used, rank, ok1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_ops]: loop body 1:
+    Source: 'src/graph.rs', lines 656:8-661:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.splice_ops_loop1.body
+  (i : Std.Usize) (a : Array Std.Usize 32#usize) (sinks : Std.Usize)
+  (i1 : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if i1 < i
+  then
+    if i1 < 32#usize
+    then
+      let i2 ← Array.index_usize a i1
+      let sinks1 ← if i2 = 0#usize
+                     then sinks + 1#usize
+                     else ok sinks
+      let i3 ← i1 + 1#usize
+      ok (cont (sinks1, i3))
+    else ok (done sinks)
+  else ok (done sinks)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_ops]: loop 1:
+    Source: 'src/graph.rs', lines 656:8-661:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.splice_ops_loop1
+  (i : Std.Usize) (a : Array Std.Usize 32#usize) (sinks : Std.Usize)
+  (i1 : Std.Usize) :
+  RustM Std.Usize
+  := do
+  loop
+    (fun (sinks1, i2) => graph.GraphCore.splice_ops_loop1.body i a sinks1 i2)
+    (sinks, i1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::splice_ops]:
+    Source: 'src/graph.rs', lines 610:4-674:5
+    Visibility: public -/
+def graph.GraphCore.splice_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (g : Std.U64) (budget : Std.Usize) :
+  RustM ((core.option.Option Unit) × graph.GraphCore × O)
+  := do
+  let (o, self1, os1) ← graph.GraphCore.inspect_ops GraphOsInst self os g
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    if val.n = 0#usize
+    then ok (core.option.Option.None, self1, os1)
+    else
+      if val.n > 32#usize
+      then ok (core.option.Option.None, self1, os1)
+      else
+        if val.m > 128#usize
+        then ok (core.option.Option.None, self1, os1)
+        else
+          let ends ←
+            core.array.repeat 32#usize core.U64.Insts.CoreCloneClone 0#u64
+          let (self2, os2, used, ok1) ←
+            graph.GraphCore.splice_ops_loop0 GraphOsInst self1 os1 g budget
+              val.n val.outgoing val.kinds ends 0#u32 0#usize 0#usize true
+          if ok1
+          then
+            let (o1, self3, os3) ←
+              graph.GraphCore.splice_edges_ops GraphOsInst self2 os2 g 
+                val.n val.m
+            let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+            match cf1 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let sinks ←
+                graph.GraphCore.splice_ops_loop1 val.n val.outgoing 0#usize
+                  0#usize
+              let o2 ← core.num.Usize.checked_sub val.n 1#usize
+              let cf2 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                if val1 >= 32#usize
+                then ok (core.option.Option.None, self3, os3)
+                else
+                  let s ← Array.index_usize self3.slots val1
+                  let term ← graph.terminal sinks s.end
+                  if used = 0#usize
+                  then ok (core.option.Option.None, self3, os3)
+                  else
+                    if term = 0#u64
+                    then
+                      let (o3, os4) ← GraphOsInst.event_create os3
+                      let cf3 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+                      match cf3 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        ok (core.option.Option.Some (),
+                          { self3 with completion := val2 }, os4)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let o4 ←
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            Unit residual
+                        ok (o4, self3, os4)
+                    else ok (core.option.Option.Some (), self3, os3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let o3 ←
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    Unit residual
+                ok (o3, self3, os3)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let o2 ←
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  Unit residual
+              ok (o2, self3, os3)
+          else ok (core.option.Option.None, self2, os2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let o1 ←
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        Unit residual
+    ok (o1, self1, os1)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::completion_event_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 682:8-687:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.completion_event_ops_loop.body
+  (a : Array graph.Slot 32#usize) (i : Std.Usize) (found : Std.U64) :
+  RustM (ControlFlow (Std.Usize × Std.U64) Std.U64)
+  := do
+  if found = 0#u64
+  then
+    if i > 0#usize
+    then
+      let i1 ← i - 1#usize
+      let s ← Array.index_usize a i1
+      if s.end != 0#u64
+      then ok (cont (i1, s.end))
+      else ok (cont (i1, found))
+    else ok (done found)
+  else ok (done found)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::completion_event_ops]: loop 0:
+    Source: 'src/graph.rs', lines 682:8-687:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.completion_event_ops_loop
+  (a : Array graph.Slot 32#usize) (i : Std.Usize) (found : Std.U64) :
+  RustM Std.U64
+  := do
+  loop
+    (fun (i1, found1) => graph.GraphCore.completion_event_ops_loop.body a i1
+      found1)
+    (i, found)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::completion_event_ops]:
+    Source: 'src/graph.rs', lines 676:4-689:5
+    Visibility: public -/
+def graph.GraphCore.completion_event_ops
+  (self : graph.GraphCore) : RustM Std.U64 := do
+  if self.completion != 0#u64
+  then ok self.completion
+  else graph.GraphCore.completion_event_ops_loop self.slots 32#usize 0#u64
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::restore_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 694:8-702:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.restore_ops_loop.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (ok1 : Bool) (i : Std.Usize) :
+  RustM (ControlFlow (graph.GraphCore × O × Bool × Std.Usize) (Bool ×
+    graph.GraphCore × O))
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let v ← Array.index_usize self.plan i1
+    let i2 ← i1 % 3#usize
+    if i2 != 1#usize
+    then
+      if v != 0#u64
+      then
+        let (i3, os1) ← GraphOsInst.remove_node os v
+        if i3 != 0#i32
+        then ok (cont (self, os1, false, i1))
+        else
+          let a ← Array.update self.plan i1 0#u64
+          ok (cont ({ self with plan := a }, os1, ok1, i1))
+      else
+        let a ← Array.update self.plan i1 0#u64
+        ok (cont ({ self with plan := a }, os, ok1, i1))
+    else
+      let a ← Array.update self.plan i1 0#u64
+      ok (cont ({ self with plan := a }, os, ok1, i1))
+  else ok (done (ok1, self, os))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::restore_ops]: loop 0:
+    Source: 'src/graph.rs', lines 694:8-702:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.restore_ops_loop
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (ok1 : Bool) (i : Std.Usize) :
+  RustM (Bool × graph.GraphCore × O)
+  := do
+  loop
+    (fun (self1, os1, ok2, i1) => graph.GraphCore.restore_ops_loop.body
+      GraphOsInst self1 os1 ok2 i1)
+    (self, os, ok1, i)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::restore_ops]:
+    Source: 'src/graph.rs', lines 691:4-704:5
+    Visibility: public -/
+@[reducible]
+def graph.GraphCore.restore_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) :
+  RustM (Bool × graph.GraphCore × O)
+  := do
+  graph.GraphCore.restore_ops_loop GraphOsInst self os true 96#usize
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::owns_ops]:
+    Source: 'src/graph.rs', lines 706:4-708:5
+    Visibility: public -/
+def graph.GraphCore.owns_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (x : Std.U64) :
+  RustM Bool
+  := do
+  let i ← GraphOsInst.pid os
+  graph.owned i self.state.owner self.state.exec x
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop body 1:
+    Source: 'src/graph.rs', lines 719:12-723:13
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.release_ops_loop0_loop0.body
+  (i : Std.Usize) (self : graph.GraphCore) (j : Std.Usize) :
+  RustM (ControlFlow (graph.GraphCore × Std.Usize) graph.GraphCore)
+  := do
+  if j < i
+  then
+    if j < 32#usize
+    then
+      let s ← Array.index_usize self.slots j
+      let s1 ← Array.index_usize self.slots i
+      let i1 ← graph.owned_start s1.start s.end
+      let (s2, index_mut_back) ← Array.index_mut_usize self.slots i
+      let j1 ← j + 1#usize
+      let a := index_mut_back { s2 with start := i1 }
+      ok (cont ({ self with slots := a }, j1))
+    else ok (done self)
+  else ok (done self)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop 1:
+    Source: 'src/graph.rs', lines 719:12-723:13
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.release_ops_loop0_loop0
+  (self : graph.GraphCore) (i : Std.Usize) (j : Std.Usize) :
+  RustM graph.GraphCore
+  := do
+  loop
+    (fun (self1, j1) => graph.GraphCore.release_ops_loop0_loop0.body i self1
+      j1)
+    (self, j)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 716:8-724:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.release_ops_loop0.body
+  (self : graph.GraphCore) (i : Std.Usize) :
+  RustM (ControlFlow (graph.GraphCore × Std.Usize) graph.GraphCore)
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let self1 ← graph.GraphCore.release_ops_loop0_loop0 self i1 0#usize
+    ok (cont (self1, i1))
+  else ok (done self)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop 0:
+    Source: 'src/graph.rs', lines 716:8-724:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.release_ops_loop0
+  (self : graph.GraphCore) (i : Std.Usize) : RustM graph.GraphCore := do
+  loop
+    (fun (self1, i1) => graph.GraphCore.release_ops_loop0.body self1 i1)
+    (self, i)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop body 2:
+    Source: 'src/graph.rs', lines 726:8-737:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.release_ops_loop1.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (rc : Std.I32) (k : Std.Usize) :
+  RustM (ControlFlow (graph.GraphCore × O × Std.I32 × Std.Usize)
+    (graph.GraphCore × O × Std.I32))
+  := do
+  if k < 32#usize
+  then
+    let (s, index_mut_back) ← Array.index_mut_usize self.slots k
+    let ((a, b), s1) ← graph.take s
+    let (a1, os1, rc1) ←
+      if a != 0#u64
+      then
+        do
+        let (i, os2) ← GraphOsInst.event_destroy os a
+        let (a2, i1) ←
+          if i != 0#i32
+          then
+            do
+            let a3 := index_mut_back s1
+            let (s2, index_mut_back1) ← Array.index_mut_usize a3 k
+            let a4 := index_mut_back1 { s2 with start := a }
+            ok (a4, (-1)#i32)
+          else let a3 := index_mut_back s1
+               ok (a3, rc)
+        ok (a2, os2, i1)
+      else let a2 := index_mut_back s1
+           ok (a2, os, rc)
+    let (a2, os2, rc2) ←
+      if b != 0#u64
+      then
+        do
+        let (i, os3) ← GraphOsInst.event_destroy os1 b
+        let (a3, i1) ←
+          if i != 0#i32
+          then
+            do
+            let (s2, index_mut_back1) ← Array.index_mut_usize a1 k
+            let a4 := index_mut_back1 { s2 with «end» := b }
+            ok (a4, (-1)#i32)
+          else ok (a1, rc1)
+        ok (a3, os3, i1)
+      else ok (a1, os1, rc1)
+    let k1 ← k + 1#usize
+    ok (cont ({ self with slots := a2 }, os2, rc2, k1))
+  else ok (done (self, os, rc))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]: loop 2:
+    Source: 'src/graph.rs', lines 726:8-737:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.release_ops_loop1
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (rc : Std.I32) (k : Std.Usize) :
+  RustM (graph.GraphCore × O × Std.I32)
+  := do
+  loop
+    (fun (self1, os1, rc1, k1) => graph.GraphCore.release_ops_loop1.body
+      GraphOsInst self1 os1 rc1 k1)
+    (self, os, rc, k)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::release_ops]:
+    Source: 'src/graph.rs', lines 710:4-750:5
+    Visibility: public -/
+def graph.GraphCore.release_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) :
+  RustM (Std.I32 × graph.GraphCore × O)
+  := do
+  let i ← GraphOsInst.pid os
+  let b ← graph.Replay.reclaim self.state i
+  if b
+  then
+    let (b1, self1, os1) ← graph.GraphCore.restore_ops GraphOsInst self os
+    if b1
+    then
+      let self2 ← graph.GraphCore.release_ops_loop0 self1 32#usize
+      let (self3, os2, rc) ←
+        graph.GraphCore.release_ops_loop1 GraphOsInst self2 os1 0#i32 0#usize
+      let (i1, os3, rc1) ←
+        if self3.completion != 0#u64
+        then
+          do
+          let (i2, os4) ← GraphOsInst.event_destroy os2 self3.completion
+          let (i3, i4) ←
+            if i2 != 0#i32
+            then ok (self3.completion, (-1)#i32)
+            else ok (0#u64, rc)
+          ok (i3, os4, i4)
+        else ok (0#u64, os2, rc)
+      let (i2, os4, rc2) ←
+        if self3.reference != 0#u64
+        then
+          do
+          let (i3, os5) ← GraphOsInst.event_destroy os3 self3.reference
+          let (i4, i5) ←
+            if i3 != 0#i32
+            then ok (self3.reference, (-1)#i32)
+            else ok (0#u64, rc1)
+          ok (i4, os5, i5)
+        else ok (0#u64, os3, rc1)
+      let r ← graph.Replay.release self3.state (rc2 = 0#i32)
+      ok (rc2, { self3 with state := r, completion := i1, reference := i2 },
+        os4)
+    else ok ((-1)#i32, self1, os1)
+  else ok ((-1)#i32, self, os)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::instantiate_ops]:
+    Source: 'src/graph.rs', lines 752:4-781:5
+    Visibility: public -/
+def graph.GraphCore.instantiate_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (budget : Std.Usize) (g : Std.U64) (out_valid : Bool)
+  (err_ok : Bool) (log_ok : Bool) :
+  RustM (Std.I32 × graph.GraphCore × O)
+  := do
+  if out_valid
+  then
+    if err_ok
+    then
+      if log_ok
+      then
+        let pid ← GraphOsInst.pid os
+        if budget = 0#usize
+        then
+          let ((rc, _), os1) ← GraphOsInst.call_instantiate os
+          ok (rc, self, os1)
+        else
+          let (b, r) ← graph.Replay.claim self.state pid
+          if b
+          then
+            let (o, self1, os1) ←
+              graph.GraphCore.splice_ops GraphOsInst { self with state := r }
+                os g budget
+            let ok1 ← core.option.Option.is_some o
+            let (self2, os2) ←
+              if ok1
+              then ok (self1, os1)
+              else
+                do
+                let (_, self3, os3) ←
+                  graph.GraphCore.release_ops GraphOsInst self1 os1
+                ok (self3, os3)
+            let ((rc, exec), os3) ← GraphOsInst.call_instantiate os2
+            if ok1
+            then
+              let (_, self3, os4) ←
+                graph.GraphCore.restore_ops GraphOsInst self2 os3
+              if rc != 0#i32
+              then
+                let (_, self4, os5) ←
+                  graph.GraphCore.release_ops GraphOsInst self3 os4
+                ok (rc, self4, os5)
+              else
+                let (b1, r1) ← graph.Replay.instantiate self3.state exec
+                if b1
+                then ok (rc, { self3 with state := r1 }, os4)
+                else
+                  let (_, self4, os5) ←
+                    graph.GraphCore.release_ops GraphOsInst
+                      { self3 with state := r1 } os4
+                  ok (rc, self4, os5)
+            else ok (rc, self2, os3)
+          else
+            let ((rc, _), os1) ← GraphOsInst.call_instantiate os
+            ok (rc, { self with state := r }, os1)
+      else ok ((-1)#i32, self, os)
+    else ok ((-1)#i32, self, os)
+  else ok ((-1)#i32, self, os)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::poll_ops]: loop body 0:
+    Source: 'src/graph.rs', lines 794:8-832:9
+    Visibility: public -/
+@[rust_loop_body]
+def graph.GraphCore.poll_ops_loop.body
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (i : Std.U64) (i1 : Std.U64)
+  (i2 : Std.U64) (i3 : Std.U64) (i4 : Std.U64) (i5 : Std.U64)
+  (a : Array graph.Slot 32#usize) (r : graph.Replay) (os : O)
+  (last : core.option.Option (Std.U64 × Std.U64)) (i6 : Std.Usize) :
+  RustM (ControlFlow (graph.Replay × O × (core.option.Option (Std.U64 ×
+    Std.U64)) × Std.Usize) (graph.Replay × O))
+  := do
+  if i6 < 32#usize
+  then
+    let x ← Array.index_usize a i6
+    let (r1, os1, last1) ←
+      if x.start != 0#u64
+      then
+        do
+        let prev_time ←
+          match last with
+          | core.option.Option.None => ok core.option.Option.None
+          | core.option.Option.Some p =>
+            let (ev_id, t) := p
+            if ev_id = x.start
+            then ok (core.option.Option.Some t)
+            else ok core.option.Option.None
+        let (os2, time) ←
+          match prev_time with
+          | core.option.Option.None =>
+            if i2 = 0#u64
+            then
+              do
+              let (o, os3) ← GraphOsInst.event_elapsed_ns os i5 x.start
+              let o1 ←
+                match o with
+                | core.option.Option.None => ok core.option.Option.None
+                | core.option.Option.Some v => core.num.U64.checked_add i4 v
+              ok (os3, o1)
+            else
+              do
+              let (o, os3) ← GraphOsInst.event_elapsed_ns os i2 x.start
+              let o1 ←
+                match o with
+                | core.option.Option.None => ok core.option.Option.None
+                | core.option.Option.Some v => core.num.U64.checked_add i3 v
+              ok (os3, o1)
+          | core.option.Option.Some _ => ok (os, prev_time)
+        let (dur, os3) ← GraphOsInst.event_elapsed_ns os2 x.start x.end
+        match time with
+        | core.option.Option.None =>
+          let i7 ← core.num.U64.saturating_add r.lost 1#u64
+          ok ({ r with lost := i7 }, os3, core.option.Option.None)
+        | core.option.Option.Some t =>
+          match dur with
+          | core.option.Option.None =>
+            let i7 ← core.num.U64.saturating_add r.lost 1#u64
+            ok ({ r with lost := i7 }, os3, core.option.Option.None)
+          | core.option.Option.Some a1 =>
+            let o ← core.num.U64.checked_add t a1
+            let last2 ←
+              match o with
+              | core.option.Option.None => ok core.option.Option.None
+              | core.option.Option.Some end_t =>
+                ok (core.option.Option.Some (x.end, end_t))
+            let r2 ← graph.Slot.record x t a1 i i1 i2
+            let os4 ← GraphOsInst.observe os3 r2
+            ok (r, os4, last2)
+      else ok (r, os, last)
+    let i7 ← i6 + 1#usize
+    ok (cont (r1, os1, last1, i7))
+  else ok (done (r, os))
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::poll_ops]: loop 0:
+    Source: 'src/graph.rs', lines 794:8-832:9
+    Visibility: public -/
+@[rust_loop]
+def graph.GraphCore.poll_ops_loop
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (r : graph.Replay) (i : Std.U64)
+  (i1 : Std.U64) (i2 : Std.U64) (i3 : Std.U64) (i4 : Std.U64) (i5 : Std.U64)
+  (a : Array graph.Slot 32#usize) (os : O)
+  (last : core.option.Option (Std.U64 × Std.U64)) (i6 : Std.Usize) :
+  RustM (graph.Replay × O)
+  := do
+  loop
+    (fun (r1, os1, last1, i7) => graph.GraphCore.poll_ops_loop.body GraphOsInst
+      i i1 i2 i3 i4 i5 a r1 os1 last1 i7)
+    (r, os, last, i6)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::poll_ops]:
+    Source: 'src/graph.rs', lines 783:4-834:5
+    Visibility: public -/
+def graph.GraphCore.poll_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) :
+  RustM (Std.I32 × graph.GraphCore × O)
+  := do
+  let b ← graph.GraphCore.owns_ops GraphOsInst self os self.state.exec
+  if b
+  then
+    if self.state.pending = 0#u64
+    then ok (0#i32, self, os)
+    else
+      let ev ← graph.GraphCore.completion_event_ops self
+      let (i, os1) ← GraphOsInst.event_query os ev
+      let (rc, r) ← graph.Replay.complete self.state i
+      if rc != 1#i32
+      then ok (rc, { self with state := r }, os1)
+      else
+        let (r1, os2) ←
+          graph.GraphCore.poll_ops_loop GraphOsInst r self.stream self.id
+            self.epoch self.ptimer self.pending_time self.reference self.slots
+            os1 core.option.Option.None 0#usize
+        ok (1#i32, { self with state := r1 }, os2)
+  else ok (0#i32, self, os)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::launch_ops]:
+    Source: 'src/graph.rs', lines 836:4-873:5
+    Visibility: public -/
+def graph.GraphCore.launch_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (id : Std.U64) (x : Std.U64) (stream : Std.U64) :
+  RustM (Std.I32 × graph.GraphCore × O)
+  := do
+  let tracked ← graph.GraphCore.owns_ops GraphOsInst self os x
+  let (self1, os1, armed) ←
+    if tracked
+    then
+      do
+      let (r, i, i1, i2, i3, i4, i5, i6, a, a1, a2, a3, a4, a5, os2) ←
+        if self.state.pending != 0#u64
+        then
+          do
+          let (_, self2, os3) ← graph.GraphCore.poll_ops GraphOsInst self os
+          let r1 ← graph.Replay.discard self2.state
+          ok (r1, self2.completion, self2.stream, self2.id, self2.epoch,
+            self2.ptimer, self2.pending_time, self2.reference, self2.slots,
+            self2.nodes, self2.from, self2.to, self2.plan, self2.incoming, os3)
+        else
+          ok (self.state, self.completion, self.stream, self.id, self.epoch,
+            self.ptimer, self.pending_time, self.reference, self.slots,
+            self.nodes, self.from, self.to, self.plan, self.incoming, os)
+      let (i7, i8, t, b) ←
+        if i3 != 0#u64
+        then ok (i5, i6, os2, i3 != 0#u64)
+        else
+          do
+          let (i9, os3, has_ref) ←
+            if i6 != 0#u64
+            then ok (i6, os2, true)
+            else
+              do
+              let (o, os4) ← GraphOsInst.event_create os2
+              let (i10, b1) ←
+                match o with
+                | core.option.Option.None => ok (i6, false)
+                | core.option.Option.Some ev => ok (ev, true)
+              ok (i10, os4, b1)
+          let (i10, t1, b1) ←
+            if has_ref
+            then
+              do
+              let (i11, os4) ← GraphOsInst.now os3
+              let (i12, os5) ← GraphOsInst.event_record os4 i9 stream
+              ok (i11, os5, i12 = 0#i32)
+            else ok (i5, os3, i3 != 0#u64)
+          ok (i10, i9, t1, b1)
+      ok
+        (({
+            state := r,
+            completion := i,
+            stream := i1,
+            id := i2,
+            epoch := i3,
+            ptimer := i4,
+            pending_time := i7,
+            reference := i8,
+            slots := a,
+            nodes := a1,
+            «from» := a2,
+            «to» := a3,
+            plan := a4,
+            incoming := a5
+          } : graph.GraphCore), t, b)
+    else ok (self, os, false)
+  let (rc, os2) ← GraphOsInst.call_launch os1
+  if tracked
+  then
+    if rc = 0#i32
+    then
+      if armed
+      then
+        if self1.completion = 0#u64
+        then
+          let r ← graph.Replay.launch self1.state true
+          ok (rc, { self1 with state := r, stream, id }, os2)
+        else
+          let (i, os3) ← GraphOsInst.event_record os2 self1.completion stream
+          if i = 0#i32
+          then
+            let r ← graph.Replay.launch self1.state true
+            ok (rc, { self1 with state := r, stream, id }, os3)
+          else
+            let r ← graph.Replay.launch self1.state false
+            ok (rc, { self1 with state := r, stream, id }, os3)
+      else
+        let r ← graph.Replay.launch self1.state false
+        ok (rc, { self1 with state := r, stream, id }, os2)
+    else ok (rc, self1, os2)
+  else ok (rc, self1, os2)
+
+/-- [rupti::graph::{rupti::graph::GraphCore}::destroy_ops]:
+    Source: 'src/graph.rs', lines 875:4-886:5
+    Visibility: public -/
+def graph.GraphCore.destroy_ops
+  {O : Type _} (GraphOsInst : graph.GraphOs O) (self : graph.GraphCore)
+  (os : O) (x : Std.U64) :
+  RustM (Std.I32 × graph.GraphCore × O)
+  := do
+  let tracked ← graph.GraphCore.owns_ops GraphOsInst self os x
+  let (self1, os1) ←
+    if tracked
+    then
+      do
+      let (_, self2, os2) ← graph.GraphCore.poll_ops GraphOsInst self os
+      ok (self2, os2)
+    else ok (self, os)
+  let (rc, os2) ← GraphOsInst.call_destroy os1
+  if tracked
+  then
+    if rc = 0#i32
+    then
+      let r ← graph.Replay.destroy self1.state true
+      let (_, self2, os3) ←
+        graph.GraphCore.release_ops GraphOsInst { self1 with state := r } os2
+      ok (rc, self2, os3)
+    else ok (rc, self1, os2)
+  else ok (rc, self1, os2)
 
 /-- [rupti::hw_stamp::HW_RING_CAP]
     Source: 'src/hw_stamp.rs', lines 5:0-5:37
@@ -5153,48 +10874,11 @@ def pc.add
         ok (index_mut_back h1)
       else ok table1
 
-/-- [rupti::pma::{impl core::default::Default for rupti::pma::RegOp}::default]:
-    Source: 'src/pma.rs', lines 4:15-4:22
-    Visibility: public -/
-def pma.RegOp.Insts.CoreDefaultDefault.default : RustM pma.RegOp := do
-  let i ← core.U8.Insts.CoreDefaultDefault.default
-  let i1 ← core.U32.Insts.CoreDefaultDefault.default
-  ok
-    {
-      op := i,
-      kind := i,
-      status := i,
-      quad := i,
-      group := i1,
-      subgroup := i1,
-      offset := i1,
-      hi := i1,
-      value := i1,
-      mask_hi := i1,
-      mask := i1
-    }
-
 /-- Trait implementation: [rupti::pma::{impl core::default::Default for rupti::pma::RegOp}]
     Source: 'src/pma.rs', lines 4:15-4:22 -/
 @[reducible]
 def pma.RegOp.Insts.CoreDefaultDefault : core.default.Default pma.RegOp := {
   default := pma.RegOp.Insts.CoreDefaultDefault.default
-}
-
-/-- [rupti::pma::{impl core::clone::Clone for rupti::pma::RegOp}::clone]:
-    Source: 'src/pma.rs', lines 4:24-4:29
-    Visibility: public -/
-def pma.RegOp.Insts.CoreCloneClone.clone
-  (self : pma.RegOp) : RustM pma.RegOp := do
-  ok self
-
-/-- Trait implementation: [rupti::pma::{impl core::clone::Clone for rupti::pma::RegOp}]
-    Source: 'src/pma.rs', lines 4:24-4:29 -/
-@[reducible]
-impl_def pma.RegOp.Insts.CoreCloneClone : core.clone.Clone pma.RegOp := {
-  clone := pma.RegOp.Insts.CoreCloneClone.clone
-  clone_from := core.clone.Clone.clone_from.default
-    pma.RegOp.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [rupti::pma::{impl core::marker::Copy for rupti::pma::RegOp}]
@@ -5292,31 +10976,6 @@ def pma.validate
     if i > 124#usize
     then ok false
     else pma.validate_loop p ops true 0#usize
-
-/-- [rupti::pma::span]:
-    Source: 'src/pma.rs', lines 33:0-44:1
-    Visibility: public -/
-def pma.span
-  (get : Std.U64) (available : Std.U64) (size : Std.U64) (overflow : Bool) :
-  RustM (core.option.Option (Std.U64 × Std.U64 × Std.U64))
-  := do
-  if overflow
-  then ok core.option.Option.None
-  else
-    if get >= size
-    then ok core.option.Option.None
-    else
-      if available > size
-      then ok core.option.Option.None
-      else
-        let tail ← size - get
-        if available < tail
-        then
-          let i ← get + available
-          ok (core.option.Option.Some (available, 0#u64, i))
-        else
-          let rest ← available - tail
-          ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::pma::deltas]: loop body 0:
     Source: 'src/pma.rs', lines 51:4-60:5
@@ -5529,7 +11188,8 @@ def pma.valid_mode (mode : Std.U32) : RustM Bool := do
   ok (mode <= 1#u32)
 
 /-- [rupti::pma::register_family]:
-    Source: 'src/pma.rs', lines 132:8-138:9; this code is generated from a macro invocation at: 'src/pma.rs', lines 142:0-142:30 -/
+    Source: 'src/pma.rs', lines 132:8-138:9; this code is generated from a macro invocation at: 'src/pma.rs', lines 142:0-142:30
+    Visibility: public -/
 def pma.register_family
   (architecture : Std.U32) : RustM (core.option.Option Bool) := do
   match architecture with
@@ -5572,26 +11232,6 @@ impl_def pma.Variant.Insts.CoreCloneClone : core.clone.Clone pma.Variant := {
 def pma.Variant.Insts.CoreMarkerCopy : core.marker.Copy pma.Variant := {
   cloneCloneInst := pma.Variant.Insts.CoreCloneClone
 }
-
-/-- [rupti::pma::variant]:
-    Source: 'src/pma.rs', lines 172:0-184:1
-    Visibility: public -/
-def pma.variant
-  (arch : Std.U32) (implementation : Std.U32) :
-  RustM (core.option.Option pma.Variant)
-  := do
-  match arch with
-  | 320#uscalar => ok (core.option.Option.Some pma.Variant.Volta)
-  | 352#uscalar => ok (core.option.Option.Some pma.Variant.Turing)
-  | 368#uscalar => ok (core.option.Option.Some pma.Variant.Ampere)
-  | 384#uscalar => ok (core.option.Option.Some pma.Variant.Hopper)
-  | 400#uscalar => ok (core.option.Option.Some pma.Variant.Ada)
-  | 416#uscalar => ok (core.option.Option.Some pma.Variant.Gb100)
-  | 432#uscalar =>
-    if implementation = 11#u32
-    then ok (core.option.Option.Some pma.Variant.Gb20b)
-    else ok (core.option.Option.Some pma.Variant.Gb202)
-  | _ => ok core.option.Option.None
 
 /-- [rupti::pma::sm_base_for]:
     Source: 'src/pma.rs', lines 187:0-221:1
@@ -5955,54 +11595,6 @@ def pma.gpc_router_reset
           ok (core.option.Option.Some (i4, 1#u32))
         | _ => ok core.option.Option.None
 
-/-- [rupti::pma::pmm_domains]:
-    Source: 'src/pma.rs', lines 333:0-343:1
-    Visibility: public -/
-def pma.pmm_domains
-  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 4#usize)) := do
-  match v with
-  | pma.Variant.Legacy => ok core.option.Option.None
-  | pma.Variant.Volta =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
-        ]))
-  | pma.Variant.Turing =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
-        ]))
-  | pma.Variant.Ampere =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
-        ]))
-  | pma.Variant.Hopper =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2099200#u32, 2375680#u32
-        ]))
-  | pma.Variant.Ada =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
-        ]))
-  | pma.Variant.Gb202 =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        2099200#u32, 2099712#u32, 1573888#u32, 2097152#u32
-        ]))
-  | pma.Variant.Gb100 =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1575424#u32, 1580544#u32, 2103296#u32, 2408448#u32
-        ]))
-  | pma.Variant.Gb20b =>
-    ok (core.option.Option.Some
-      (Array.make 4#usize [
-        1573888#u32, 1576960#u32, 2097664#u32, 2359296#u32
-        ]))
-
 /-- [rupti::pma::pmm_program_write]:
     Source: 'src/pma.rs', lines 345:0-362:1
     Visibility: public -/
@@ -6142,14 +11734,6 @@ def pma.pm_stream_enable_write
     | 2#uscalar => ok (core.option.Option.Some (2820624#u32, 2147483650#u32))
     | _ => ok core.option.Option.None
 
-/-- [rupti::pma::pm_interval_valid]:
-    Source: 'src/pma.rs', lines 401:0-403:1
-    Visibility: public -/
-def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
-  if interval_ns >= 50000#u64
-  then ok (interval_ns <= 1000000#u64)
-  else ok false
-
 /-- [rupti::pma::{rupti::pma::SampleRing}::catch_up]:
     Source: 'src/pma.rs', lines 412:4-421:5
     Visibility: public -/
@@ -6280,1445 +11864,3793 @@ def pma.eval_metric
         else ok (0#u64, 1#u64)
       else ok (0#u64, 1#u64)
 
-/-- [rupti::pma::max_warps_per_sm]:
-    Source: 'src/pma.rs', lines 465:0-472:1
+/-- [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::RmIds}::clone]:
+    Source: 'src/profiler_ops.rs', lines 10:9-10:14
     Visibility: public -/
-def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
-  match v with
-  | pma.Variant.Legacy => ok 0#u32
-  | pma.Variant.Volta => ok 64#u32
-  | pma.Variant.Turing => ok 32#u32
-  | pma.Variant.Ampere => ok 64#u32
-  | pma.Variant.Hopper => ok 64#u32
-  | pma.Variant.Ada => ok 48#u32
-  | pma.Variant.Gb202 => ok 48#u32
-  | pma.Variant.Gb100 => ok 64#u32
-  | pma.Variant.Gb20b => ok 48#u32
+def profiler_ops.RmIds.Insts.CoreCloneClone.clone
+  (self : profiler_ops.RmIds) : RustM profiler_ops.RmIds := do
+  ok self
 
-/-- [rupti::pma::peak_warps]:
-    Source: 'src/pma.rs', lines 475:0-482:1
+/-- Trait implementation: [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::RmIds}]
+    Source: 'src/profiler_ops.rs', lines 10:9-10:14 -/
+@[reducible]
+impl_def profiler_ops.RmIds.Insts.CoreCloneClone : core.clone.Clone
+  profiler_ops.RmIds := {
+  clone := profiler_ops.RmIds.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    profiler_ops.RmIds.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::profiler_ops::{impl core::marker::Copy for rupti::profiler_ops::RmIds}]
+    Source: 'src/profiler_ops.rs', lines 10:16-10:20 -/
+@[reducible]
+def profiler_ops.RmIds.Insts.CoreMarkerCopy : core.marker.Copy
+  profiler_ops.RmIds := {
+  cloneCloneInst := profiler_ops.RmIds.Insts.CoreCloneClone
+}
+
+/-- [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::MapState}::clone]:
+    Source: 'src/profiler_ops.rs', lines 18:9-18:14
     Visibility: public -/
-def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
-  let i ← lift (UScalar.cast .U64 sm_count)
-  let i1 ← pma.max_warps_per_sm v
-  let i2 ← lift (UScalar.cast .U64 i1)
-  let total ← i * i2
-  let i3 ← lift (UScalar.cast .U64 core.num.U32.MAX)
-  if total > i3
-  then ok core.num.U32.MAX
-  else ok (UScalar.cast .U32 total)
+def profiler_ops.MapState.Insts.CoreCloneClone.clone
+  (self : profiler_ops.MapState) : RustM profiler_ops.MapState := do
+  ok self
 
-/-- [rupti::pma::pmm_extra_registers]:
-    Source: 'src/pma.rs', lines 487:0-506:1
-    Visibility: public -/
-def pma.pmm_extra_registers
-  (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 15#usize)) := do
-  let o ← pma.pmm_domains v
-  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let sm0 ← Array.index_usize val 0#usize
-    let sm1 ← Array.index_usize val 1#usize
-    let fbp ← Array.index_usize val 2#usize
-    let sys ← Array.index_usize val 3#usize
-    let i ← sm0 + 112#u32
-    let i1 ← sm1 + 112#u32
-    let i2 ← sm0 + 116#u32
-    let i3 ← fbp + 112#u32
-    let i4 ← fbp + 116#u32
-    let i5 ← fbp + 124#u32
-    let i6 ← sys + 112#u32
-    let i7 ← sys + 116#u32
-    let i8 ← sys + 124#u32
-    let i9 ← sys + 128#u32
-    let i10 ← sm0 + 124#u32
-    let i11 ← sm0 + 128#u32
-    let i12 ← sm0 + 132#u32
-    let i13 ← sm1 + 124#u32
-    let i14 ← sm1 + 128#u32
-    ok (core.option.Option.Some
-      (Array.make 15#usize [
-        i, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14
-        ]))
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-      (Array Std.U32 15#usize) residual
+/-- Trait implementation: [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::MapState}]
+    Source: 'src/profiler_ops.rs', lines 18:9-18:14 -/
+@[reducible]
+impl_def profiler_ops.MapState.Insts.CoreCloneClone : core.clone.Clone
+  profiler_ops.MapState := {
+  clone := profiler_ops.MapState.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    profiler_ops.MapState.Insts.CoreCloneClone
+}
 
-/-- [rupti::pma::pm_periodic_ticks]:
-    Source: 'src/pma.rs', lines 510:0-520:1
-    Visibility: public -/
-def pma.pm_periodic_ticks
-  (v : pma.Variant) (interval_ns : Std.U64) :
-  RustM (core.option.Option Std.U64)
-  := do
-  let b ← pma.pm_interval_valid interval_ns
-  if b
-  then
-    match v with
-    | pma.Variant.Legacy => ok core.option.Option.None
-    | pma.Variant.Volta => ok core.option.Option.None
-    | pma.Variant.Turing => ok core.option.Option.None
-    | pma.Variant.Ampere => ok core.option.Option.None
-    | pma.Variant.Hopper =>
-      let i ← interval_ns * 108#u64
-      let i1 ← i / 1000#u64
-      ok (core.option.Option.Some i1)
-    | pma.Variant.Ada =>
-      let i ← interval_ns * 108#u64
-      let i1 ← i / 1000#u64
-      ok (core.option.Option.Some i1)
-    | pma.Variant.Gb202 =>
-      let i ← interval_ns * 108#u64
-      let i1 ← i / 1000#u64
-      ok (core.option.Option.Some i1)
-    | pma.Variant.Gb100 =>
-      let i ← interval_ns * 108#u64
-      let i1 ← i / 1000#u64
-      ok (core.option.Option.Some i1)
-    | pma.Variant.Gb20b =>
-      let i ← interval_ns * 108#u64
-      let i1 ← i / 1000#u64
-      ok (core.option.Option.Some i1)
-  else ok core.option.Option.None
+/-- Trait implementation: [rupti::profiler_ops::{impl core::marker::Copy for rupti::profiler_ops::MapState}]
+    Source: 'src/profiler_ops.rs', lines 18:16-18:20 -/
+@[reducible]
+def profiler_ops.MapState.Insts.CoreMarkerCopy : core.marker.Copy
+  profiler_ops.MapState := {
+  cloneCloneInst := profiler_ops.MapState.Insts.CoreCloneClone
+}
 
-/-- [rupti::pma::pm_periodic_setup_write]:
-    Source: 'src/pma.rs', lines 527:0-573:1
-    Visibility: public -/
-def pma.pm_periodic_setup_write
-  (v : pma.Variant) (interval_ns : Std.U64) (i : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
-  := do
-  let o ← pma.pm_periodic_ticks v interval_ns
-  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    match v with
-    | pma.Variant.Legacy => ok core.option.Option.None
-    | pma.Variant.Volta => ok core.option.Option.None
-    | pma.Variant.Turing => ok core.option.Option.None
-    | pma.Variant.Ampere => ok core.option.Option.None
-    | pma.Variant.Hopper =>
-      match i with
-      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-      | 2#uscalar =>
-        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
-      | 21#uscalar =>
-        let i1 ← lift (UScalar.cast .U32 val)
-        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
-      | 22#uscalar =>
-        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
-      | 23#uscalar =>
-        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
-      | 24#uscalar =>
-        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
-      | 25#uscalar =>
-        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
-          core.num.U32.MAX))
-      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
-      | _ =>
-        if 3#u32 <= i
-        then
-          if i <= 14#u32
-          then
-            let i1 ← i - 3#u32
-            let i2 ← i1 * 4#u32
-            let i3 ← 2401884#u32 + i2
-            ok (core.option.Option.Some (i3, core.num.U32.MAX,
-              core.num.U32.MAX))
-          else
-            if 15#u32 <= i
-            then
-              if i <= 20#u32
-              then
-                let i1 ← i - 15#u32
-                let i2 ← i1 * 4#u32
-                let i3 ← 2401976#u32 + i2
-                ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                  core.num.U32.MAX))
-              else ok core.option.Option.None
-            else ok core.option.Option.None
-        else
-          if 15#u32 <= i
-          then
-            if i <= 20#u32
-            then
-              let i1 ← i - 15#u32
-              let i2 ← i1 * 4#u32
-              let i3 ← 2401976#u32 + i2
-              ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                core.num.U32.MAX))
-            else ok core.option.Option.None
-          else ok core.option.Option.None
-    | pma.Variant.Ada =>
-      match i with
-      | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-      | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-      | 2#uscalar =>
-        ok (core.option.Option.Some (2401852#u32, 5888#u32, 16128#u32))
-      | 21#uscalar =>
-        let i1 ← lift (UScalar.cast .U32 val)
-        ok (core.option.Option.Some (2401944#u32, i1, core.num.U32.MAX))
-      | 22#uscalar =>
-        ok (core.option.Option.Some (2401948#u32, 0#u32, core.num.U32.MAX))
-      | 23#uscalar =>
-        ok (core.option.Option.Some (2402092#u32, 0#u32, core.num.U32.MAX))
-      | 24#uscalar =>
-        ok (core.option.Option.Some (2401940#u32, 70#u32, core.num.U32.MAX))
-      | 25#uscalar =>
-        ok (core.option.Option.Some (2401824#u32, 33554439#u32,
-          core.num.U32.MAX))
-      | 26#uscalar => ok (core.option.Option.Some (2401940#u32, 1#u32, 1#u32))
-      | _ =>
-        if 3#u32 <= i
-        then
-          if i <= 14#u32
-          then
-            let i1 ← i - 3#u32
-            let i2 ← i1 * 4#u32
-            let i3 ← 2401884#u32 + i2
-            ok (core.option.Option.Some (i3, core.num.U32.MAX,
-              core.num.U32.MAX))
-          else
-            if 15#u32 <= i
-            then
-              if i <= 20#u32
-              then
-                let i1 ← i - 15#u32
-                let i2 ← i1 * 4#u32
-                let i3 ← 2401976#u32 + i2
-                ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                  core.num.U32.MAX))
-              else ok core.option.Option.None
-            else ok core.option.Option.None
-        else
-          if 15#u32 <= i
-          then
-            if i <= 20#u32
-            then
-              let i1 ← i - 15#u32
-              let i2 ← i1 * 4#u32
-              let i3 ← 2401976#u32 + i2
-              ok (core.option.Option.Some (i3, core.num.U32.MAX,
-                core.num.U32.MAX))
-            else ok core.option.Option.None
-          else ok core.option.Option.None
-    | pma.Variant.Gb202 =>
-      match i with
-      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-      | 1#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-      | 2#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 3#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-      | 4#uscalar =>
-        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-      | 5#uscalar =>
-        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-      | 6#uscalar =>
-        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-      | 7#uscalar =>
-        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 8#uscalar =>
-        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 9#uscalar =>
-        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 10#uscalar =>
-        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 11#uscalar =>
-        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 12#uscalar =>
-        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 13#uscalar =>
-        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-      | 14#uscalar =>
-        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-      | 15#uscalar =>
-        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-      | 16#uscalar =>
-        let i1 ← lift (UScalar.cast .U32 val)
-        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-      | 17#uscalar =>
-        let i1 ← val >>> 32#i32
-        let i2 ← lift (UScalar.cast .U32 i1)
-        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-      | 18#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-          core.num.U32.MAX))
-      | 19#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-          core.num.U32.MAX))
-      | 20#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-      | _ => ok core.option.Option.None
-    | pma.Variant.Gb100 =>
-      match i with
-      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-      | 1#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-      | 2#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 3#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-      | 4#uscalar =>
-        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-      | 5#uscalar =>
-        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-      | 6#uscalar =>
-        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-      | 7#uscalar =>
-        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 8#uscalar =>
-        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 9#uscalar =>
-        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 10#uscalar =>
-        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 11#uscalar =>
-        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 12#uscalar =>
-        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 13#uscalar =>
-        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-      | 14#uscalar =>
-        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-      | 15#uscalar =>
-        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-      | 16#uscalar =>
-        let i1 ← lift (UScalar.cast .U32 val)
-        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-      | 17#uscalar =>
-        let i1 ← val >>> 32#i32
-        let i2 ← lift (UScalar.cast .U32 i1)
-        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-      | 18#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-          core.num.U32.MAX))
-      | 19#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-          core.num.U32.MAX))
-      | 20#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-      | _ => ok core.option.Option.None
-    | pma.Variant.Gb20b =>
-      match i with
-      | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-      | 1#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 0#u32, core.num.U32.MAX))
-      | 2#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 3#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048576#u32, 1048576#u32))
-      | 4#uscalar =>
-        ok (core.option.Option.Some (2822488#u32, 0#u32, core.num.U32.MAX))
-      | 5#uscalar =>
-        ok (core.option.Option.Some (2822492#u32, 0#u32, core.num.U32.MAX))
-      | 6#uscalar =>
-        ok (core.option.Option.Some (2822512#u32, 0#u32, core.num.U32.MAX))
-      | 7#uscalar =>
-        ok (core.option.Option.Some (2822440#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 8#uscalar =>
-        ok (core.option.Option.Some (2822444#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 9#uscalar =>
-        ok (core.option.Option.Some (2822448#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 10#uscalar =>
-        ok (core.option.Option.Some (2822452#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 11#uscalar =>
-        ok (core.option.Option.Some (2822464#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 12#uscalar =>
-        ok (core.option.Option.Some (2822468#u32, core.num.U32.MAX,
-          core.num.U32.MAX))
-      | 13#uscalar =>
-        ok (core.option.Option.Some (2822516#u32, 0#u32, core.num.U32.MAX))
-      | 14#uscalar =>
-        ok (core.option.Option.Some (2822520#u32, 0#u32, core.num.U32.MAX))
-      | 15#uscalar =>
-        ok (core.option.Option.Some (2822524#u32, 0#u32, core.num.U32.MAX))
-      | 16#uscalar =>
-        let i1 ← lift (UScalar.cast .U32 val)
-        ok (core.option.Option.Some (2822432#u32, i1, core.num.U32.MAX))
-      | 17#uscalar =>
-        let i1 ← val >>> 32#i32
-        let i2 ← lift (UScalar.cast .U32 i1)
-        ok (core.option.Option.Some (2822436#u32, i2, core.num.U32.MAX))
-      | 18#uscalar =>
-        ok (core.option.Option.Some (2822428#u32, 1048838#u32,
-          core.num.U32.MAX))
-      | 19#uscalar =>
-        ok (core.option.Option.Some (2820644#u32, 67108864#u32,
-          core.num.U32.MAX))
-      | 20#uscalar =>
-        ok (core.option.Option.Some (2820624#u32, 2147483650#u32,
-          core.num.U32.MAX))
-      | 21#uscalar => ok (core.option.Option.Some (2820644#u32, 1#u32, 1#u32))
-      | 22#uscalar => ok (core.option.Option.Some (2822428#u32, 1#u32, 1#u32))
-      | _ => ok core.option.Option.None
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-      (Std.U32 × Std.U32 × Std.U32) residual
-
-/-- [rupti::pma::pm_periodic_start_index]:
-    Source: 'src/pma.rs', lines 576:0-582:1
-    Visibility: public -/
-def pma.pm_periodic_start_index
-  (v : pma.Variant) : RustM (core.option.Option Std.U32) := do
-  match v with
-  | pma.Variant.Legacy => ok core.option.Option.None
-  | pma.Variant.Volta => ok core.option.Option.None
-  | pma.Variant.Turing => ok core.option.Option.None
-  | pma.Variant.Ampere => ok core.option.Option.None
-  | pma.Variant.Hopper => ok (core.option.Option.Some 26#u32)
-  | pma.Variant.Ada => ok (core.option.Option.Some 26#u32)
-  | pma.Variant.Gb202 => ok (core.option.Option.Some 21#u32)
-  | pma.Variant.Gb100 => ok (core.option.Option.Some 21#u32)
-  | pma.Variant.Gb20b => ok (core.option.Option.Some 21#u32)
-
-/-- [rupti::pma::pm_periodic_stop_write]:
-    Source: 'src/pma.rs', lines 586:0-600:1
-    Visibility: public -/
-def pma.pm_periodic_stop_write
-  (v : pma.Variant) (i : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
-  := do
-  match v with
-  | pma.Variant.Legacy => ok core.option.Option.None
-  | pma.Variant.Volta => ok core.option.Option.None
-  | pma.Variant.Turing => ok core.option.Option.None
-  | pma.Variant.Ampere => ok core.option.Option.None
-  | pma.Variant.Hopper =>
-    match i with
-    | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Ada =>
-    match i with
-    | 0#uscalar => ok (core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb202 =>
-    match i with
-    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb100 =>
-    match i with
-    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb20b =>
-    match i with
-    | 0#uscalar => ok (core.option.Option.Some (2822428#u32, 0#u32, 1#u32))
-    | 1#uscalar => ok (core.option.Option.Some (2820644#u32, 0#u32, 1#u32))
-    | _ => ok core.option.Option.None
-
-/-- [rupti::pma::pmm_unit_mux_write]:
-    Source: 'src/pma.rs', lines 604:0-635:1
-    Visibility: public -/
-def pma.pmm_unit_mux_write
-  (v : pma.Variant) (i : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
-  := do
-  match v with
-  | pma.Variant.Legacy => ok core.option.Option.None
-  | pma.Variant.Volta => ok core.option.Option.None
-  | pma.Variant.Turing => ok core.option.Option.None
-  | pma.Variant.Ampere =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | 4#uscalar =>
-      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
-    | 5#uscalar =>
-      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
-    | 6#uscalar =>
-      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Hopper =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | 4#uscalar =>
-      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
-    | 5#uscalar =>
-      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
-    | 6#uscalar =>
-      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Ada =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4299788#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4299524#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | 4#uscalar =>
-      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
-    | 5#uscalar =>
-      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
-    | 6#uscalar =>
-      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb202 =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | 4#uscalar =>
-      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
-    | 5#uscalar =>
-      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
-    | 6#uscalar =>
-      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb100 =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1565520#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | 4#uscalar =>
-      ok (core.option.Option.Some (10093024#u32, 1729#u32, 8177#u32))
-    | 5#uscalar =>
-      ok (core.option.Option.Some (10093028#u32, 1729#u32, 8177#u32))
-    | 6#uscalar =>
-      ok (core.option.Option.Some (555488#u32, 2147483648#u32, 2147500031#u32))
-    | _ => ok core.option.Option.None
-  | pma.Variant.Gb20b =>
-    match i with
-    | 0#uscalar =>
-      ok (core.option.Option.Some (4342796#u32, 805334895#u32, 805371903#u32))
-    | 1#uscalar =>
-      ok (core.option.Option.Some (4342532#u32, 11633281#u32, 16777215#u32))
-    | 2#uscalar => ok (core.option.Option.Some (1311568#u32, 33#u32, 8191#u32))
-    | 3#uscalar => ok (core.option.Option.Some (1312080#u32, 1#u32, 8191#u32))
-    | _ => ok core.option.Option.None
-
-/-- [rupti::pma::pmm_tpc_mux_write]:
-    Source: 'src/pma.rs', lines 644:0-674:1
-    Visibility: public -/
-def pma.pmm_tpc_mux_write
-  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
-  := do
-  if gpc >= 63#u32
-  then ok core.option.Option.None
-  else
-    if local_tpc >= 16#u32
-    then ok core.option.Option.None
-    else
-      if slot >= 6#u32
-      then ok core.option.Option.None
-      else
-        let val ←
-          match slot with
-          | 0#uscalar => ok 11633281#u32
-          | 1#uscalar => ok 11665025#u32
-          | 2#uscalar => ok 11634305#u32
-          | 3#uscalar => ok 11635329#u32
-          | 4#uscalar => ok 11634049#u32
-          | _ => ok 11635073#u32
-        match v with
-        | pma.Variant.Legacy => ok core.option.Option.None
-        | pma.Variant.Volta => ok core.option.Option.None
-        | pma.Variant.Turing => ok core.option.Option.None
-        | pma.Variant.Ampere => ok core.option.Option.None
-        | pma.Variant.Hopper =>
-          let i ← gpc * 32768#u32
-          let i1 ← 5260036#u32 + i
-          let i2 ← local_tpc * 2048#u32
-          let i3 ← i1 + i2
-          ok (core.option.Option.Some (i3, val, 16777215#u32))
-        | pma.Variant.Ada =>
-          let i ← gpc * 32768#u32
-          let i1 ← 5260036#u32 + i
-          let i2 ← local_tpc * 2048#u32
-          let i3 ← i1 + i2
-          ok (core.option.Option.Some (i3, val, 16777215#u32))
-        | pma.Variant.Gb202 =>
-          let i ← gpc * 65536#u32
-          let i1 ← 5264132#u32 + i
-          let i2 ← local_tpc * 4096#u32
-          let i3 ← i1 + i2
-          ok (core.option.Option.Some (i3, val, 16777215#u32))
-        | pma.Variant.Gb100 =>
-          let i ← gpc * 65536#u32
-          let i1 ← 5264132#u32 + i
-          let i2 ← local_tpc * 4096#u32
-          let i3 ← i1 + i2
-          ok (core.option.Option.Some (i3, val, 16777215#u32))
-        | pma.Variant.Gb20b =>
-          let i ← gpc * 65536#u32
-          let i1 ← 5264132#u32 + i
-          let i2 ← local_tpc * 4096#u32
-          let i3 ← i1 + i2
-          ok (core.option.Option.Some (i3, val, 16777215#u32))
-
-/-- [rupti::pma::pmm_stream_tpc_slot]: loop body 0:
-    Source: 'src/pma.rs', lines 692:4-709:1
+/-- [rupti::profiler_ops::pm_stop_stage_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 70:4-76:5
     Visibility: public -/
 @[rust_loop_body]
-def pma.pmm_stream_tpc_slot_loop.body
-  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
-  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
-  (seen : Std.U32) :
-  RustM (ControlFlow (Std.U32 × Std.U32 × Std.U32 × Std.U32)
-    (core.option.Option (Std.U32 × Std.U32 × Std.U32)))
+def profiler_ops.pm_stop_stage_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (channel : Std.U32) (pc_mode : Bool) (os : O)
+  (rc : Std.I32) (i : Std.U8) :
+  RustM (ControlFlow (O × Std.I32 × Std.U8) (Std.I32 × O))
   := do
-  if g < gpcs
+  if i >= 1#u8
   then
-    if g < 32#u32
-    then
-      if phys >= max_tpc
-      then let g1 ← g + 1#u32
-           ok (cont (g1, 0#u32, 0#u32, seen))
-      else
-        if phys >= 16#u32
-        then let g1 ← g + 1#u32
-             ok (cont (g1, 0#u32, 0#u32, seen))
-        else
-          let i ← lift (UScalar.cast .Usize g)
-          let i1 ← Array.index_usize masks i
-          let i2 ← 1#u32 <<< phys
-          let i3 ← lift (i1 &&& i2)
-          if i3 != 0#u32
-          then
-            if seen = target
-            then ok (done (core.option.Option.Some (g, phys, «local»)))
-            else
-              let seen1 ← seen + 1#u32
-              let local1 ← «local» + 1#u32
-              let phys1 ← phys + 1#u32
-              ok (cont (g, phys1, local1, seen1))
-          else let phys1 ← phys + 1#u32
-               ok (cont (g, phys1, «local», seen))
-    else ok (done core.option.Option.None)
-  else ok (done core.option.Option.None)
+    let (code, os1) ← ProfilerOsInst.rm_cmd_stop_step os r channel pc_mode i
+    let rc1 ← if rc = 0#i32
+                then ok code
+                else ok rc
+    let i1 ← i - 1#u8
+    ok (cont (os1, rc1, i1))
+  else ok (done (rc, os))
 
-/-- [rupti::pma::pmm_stream_tpc_slot]: loop 0:
-    Source: 'src/pma.rs', lines 692:4-709:1
+/-- [rupti::profiler_ops::pm_stop_stage_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 70:4-76:5
     Visibility: public -/
 @[rust_loop]
-def pma.pmm_stream_tpc_slot_loop
-  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
-  (target : Std.U32) (g : Std.U32) (phys : Std.U32) («local» : Std.U32)
-  (seen : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+def profiler_ops.pm_stop_stage_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (channel : Std.U32) (pc_mode : Bool) (rc : Std.I32)
+  (i : Std.U8) :
+  RustM (Std.I32 × O)
   := do
   loop
-    (fun (g1, phys1, local1, seen1) => pma.pmm_stream_tpc_slot_loop.body gpcs
-      max_tpc masks target g1 phys1 local1 seen1)
-    (g, phys, «local», seen)
+    (fun (os1, rc1, i1) => profiler_ops.pm_stop_stage_ops_loop.body
+      ProfilerOsInst r channel pc_mode os1 rc1 i1)
+    (os, rc, i)
 
-/-- [rupti::pma::pmm_stream_tpc_slot]:
-    Source: 'src/pma.rs', lines 679:0-709:1
+/-- [rupti::profiler_ops::pm_stop_stage_ops]:
+    Source: 'src/profiler_ops.rs', lines 61:0-78:1
     Visibility: public -/
-def pma.pmm_stream_tpc_slot
-  (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
-  (target : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+@[reducible]
+def profiler_ops.pm_stop_stage_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (channel : Std.U32) (pc_mode : Bool)
+  (stage : Std.U8) :
+  RustM (Std.I32 × O)
   := do
-  if gpcs = 0#u32
+  profiler_ops.pm_stop_stage_ops_loop ProfilerOsInst os r channel pc_mode 0#i32
+    stage
+
+/-- [rupti::profiler_ops::pm_stop_ops]:
+    Source: 'src/profiler_ops.rs', lines 80:0-85:1
+    Visibility: public -/
+def profiler_ops.pm_stop_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (channel : Std.U32) (pc_flag : Std.I32) :
+  RustM (Std.I32 × O)
+  := do
+  if pc_flag < 0#i32
+  then ok ((-22)#i32, os)
+  else
+    if pc_flag > 1#i32
+    then ok ((-22)#i32, os)
+    else
+      profiler_ops.pm_stop_stage_ops ProfilerOsInst os r channel (pc_flag =
+        1#i32) 5#u8
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Stream}::valid]:
+    Source: 'src/rm_proto.rs', lines 272:4-274:5
+    Visibility: public -/
+def rm_proto.Stream.valid
+  (self : rm_proto.Stream) (pc1 : Std.I32) : RustM Bool := do
+  if self.ctx <= 1#u8
+  then
+    if pc1 = 0#i32
+    then
+      if self.size != 0#u64
+      then ok (self.size <= 4292870144#u64)
+      else ok false
+    else
+      if pc1 = 1#i32
+      then
+        if self.size != 0#u64
+        then ok (self.size <= 4292870144#u64)
+        else ok false
+      else ok false
+  else ok false
+
+/-- [rupti::rm_proto::permission]:
+    Source: 'src/rm_proto.rs', lines 73:0-81:1
+    Visibility: public -/
+def rm_proto.permission
+  (rc : Std.I32) (context : Bool) (device : Std.U8) («local» : Std.U8) :
+  RustM Std.I32
+  := do
+  if rc = 86#i32
+  then ok 0#i32
+  else
+    if rc = 0#i32
+    then
+      let local1 ← if context
+                     then ok «local»
+                     else ok device
+      if local1 = 0#u8
+      then ok (-13)#i32
+      else ok rc
+    else ok rc
+
+/-- [rupti::profiler_ops::pm_start_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 101:4-113:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_start_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (ctx : Std.U8) (pc_mode : Bool) (os : O)
+  (s : rm_proto.Stream) (i : Std.U8) (result : Std.I32) (done1 : Bool) :
+  RustM (ControlFlow (O × rm_proto.Stream × Std.U8 × Std.I32 × Bool)
+    (Std.I32 × O × rm_proto.Stream))
+  := do
+  if done1
+  then ok (done (result, os, s))
+  else
+    if i < 5#u8
+    then
+      let ((step_rc, power0), os1, s1) ←
+        ProfilerOsInst.rm_cmd_start_step os r i pc_mode s ctx
+      if step_rc != 0#i32
+      then
+        let (_, os2) ←
+          profiler_ops.pm_stop_stage_ops ProfilerOsInst os1 r s1.channel
+            pc_mode i
+        ok (cont (os2, s1, i, step_rc, true))
+      else
+        if i = 0#u8
+        then
+          if power0 != 0#u32
+          then
+            let result1 ← lift (UScalar.hcast .I32 power0)
+            ok (cont (os1, s1, i, result1, true))
+          else let i1 ← i + 1#u8
+               ok (cont (os1, s1, i1, result, done1))
+        else let i1 ← i + 1#u8
+             ok (cont (os1, s1, i1, result, done1))
+    else ok (done (result, os, s))
+
+/-- [rupti::profiler_ops::pm_start_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 101:4-113:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_start_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (s : rm_proto.Stream) (ctx : Std.U8)
+  (pc_mode : Bool) (i : Std.U8) (result : Std.I32) (done1 : Bool) :
+  RustM (Std.I32 × O × rm_proto.Stream)
+  := do
+  loop
+    (fun (os1, s1, i1, result1, done2) => profiler_ops.pm_start_ops_loop.body
+      ProfilerOsInst r ctx pc_mode os1 s1 i1 result1 done2)
+    (os, s, i, result, done1)
+
+/-- [rupti::profiler_ops::pm_start_ops]:
+    Source: 'src/profiler_ops.rs', lines 87:0-115:1
+    Visibility: public -/
+def profiler_ops.pm_start_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (s : rm_proto.Stream) (pc_flag : Std.I32) :
+  RustM (Std.I32 × O × rm_proto.Stream)
+  := do
+  let b ← rm_proto.Stream.valid s pc_flag
+  if b
+  then
+    let ((perm_rc, permit), os1) ← ProfilerOsInst.rm_cmd_perm os r
+    let i ← Array.index_usize permit 0#usize
+    let i1 ← Array.index_usize permit 1#usize
+    let rc ← rm_proto.permission perm_rc (s.ctx = 1#u8) i i1
+    if rc != 0#i32
+    then ok (rc, os1, s)
+    else
+      profiler_ops.pm_start_ops_loop ProfilerOsInst os1 r s s.ctx (pc_flag =
+        1#i32) 0#u8 0#i32 false
+  else ok ((-22)#i32, os, s)
+
+/-- [rupti::profiler_ops::pm_credits_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 130:4-133:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_credits_ops_loop.body
+  (counts : Slice Std.U16) (n : Std.Usize)
+  (a : Array (Array Std.U16 2#usize) 63#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array (Array Std.U16 2#usize) 63#usize) × Std.Usize)
+    (Array (Array Std.U16 2#usize) 63#usize))
+  := do
+  if i < n
+  then
+    if i < 63#usize
+    then
+      let i1 ← lift (UScalar.cast .U16 i)
+      let i2 ← i1 <<< 8#i32
+      let i3 ← lift (2#u16 ||| i2)
+      let i4 ← Slice.index_usize counts i
+      let a1 ←
+        Array.update a i (Array.make 2#usize [ i3, i4 ] : Array Std.U16
+          2#usize)
+      let i5 ← i + 1#usize
+      ok (cont (a1, i5))
+    else ok (done a)
+  else ok (done a)
+
+/-- [rupti::profiler_ops::pm_credits_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 130:4-133:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_credits_ops_loop
+  (counts : Slice Std.U16) (n : Std.Usize)
+  (a : Array (Array Std.U16 2#usize) 63#usize) (i : Std.Usize) :
+  RustM (Array (Array Std.U16 2#usize) 63#usize)
+  := do
+  loop
+    (fun (a1, i1) => profiler_ops.pm_credits_ops_loop.body counts n a1 i1)
+    (a, i)
+
+/-- [rupti::profiler_ops::pm_credits_ops]:
+    Source: 'src/profiler_ops.rs', lines 117:0-140:1
+    Visibility: public -/
+def profiler_ops.pm_credits_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (channel : Std.U32) (counts : Slice Std.U16) :
+  RustM (Std.I32 × O)
+  := do
+  let n ← core.slice.Slice.len counts
+  if n = 0#usize
+  then ok ((-22)#i32, os)
+  else
+    if n > 63#usize
+    then ok ((-22)#i32, os)
+    else
+      if channel > 255#u32
+      then ok ((-22)#i32, os)
+      else
+        let i ← lift (UScalar.cast .U8 channel)
+        let i1 ← lift (UScalar.cast .U8 n)
+        let a ← core.array.repeat 2#usize core.U16.Insts.CoreCloneClone 0#u16
+        let a1 ←
+          core.array.repeat 63#usize (core.Array.Insts.CoreCloneClone 2#usize
+            core.U16.Insts.CoreCloneClone) a
+        let a2 ← profiler_ops.pm_credits_ops_loop counts n a1 0#usize
+        let (rc, os1, p) ←
+          ProfilerOsInst.rm_cmd_credits os r
+            {
+              channel := i,
+              count := i1,
+              status := 0#u8,
+              index := 0#u8,
+              entries := a2
+            }
+        if rc = 0#i32
+        then if p.status != 0#u8
+             then ok ((-5)#i32, os1)
+             else ok (rc, os1)
+        else ok (rc, os1)
+
+/-- [rupti::profiler_ops::pm_exec_ops]:
+    Source: 'src/profiler_ops.rs', lines 142:0-159:1
+    Visibility: public -/
+def profiler_ops.pm_exec_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let b1 ← pma.valid_mode b.mode
+  if b1
+  then
+    let count ← lift (UScalar.cast .Usize b.count)
+    let s ← core.array.Array.as_slice b.ops
+    let o ←
+      core.slice.Slice.get
+        (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+        pma.RegOp) s { «end» := count }
+    match o with
+    | core.option.Option.None => ok ((-22)#i32, os, b)
+    | core.option.Option.Some ops =>
+      let b2 ← pma.validate profile ops
+      if b2
+      then ProfilerOsInst.rm_cmd_batch os r b
+      else ok ((-22)#i32, os, b)
+  else ok ((-22)#i32, os, b)
+
+/-- [rupti::profiler_ops::pm_span_ops]:
+    Source: 'src/profiler_ops.rs', lines 161:0-168:1
+    Visibility: public -/
+def profiler_ops.pm_span_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (c : rm_proto.Cursor) (g : Std.U64) (n : Std.U64) :
+  RustM ((core.option.Option (Array Std.U64 3#usize)) × O)
+  := do
+  if n > 4292870144#u64
+  then ok (core.option.Option.None, os)
+  else
+    let o ← pma.span g c.available n (c.overflow != 0#u8)
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let (a, b, t) := val
+      let os1 ← ProfilerOsInst.acquire_fence os
+      ok (core.option.Option.Some (Array.make 3#usize [ a, b, t ]), os1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o1 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (Array Std.U64 3#usize) residual
+      ok (o1, os)
+
+/-- [rupti::profiler_ops::counter_deltas_ops]:
+    Source: 'src/profiler_ops.rs', lines 170:0-179:1
+    Visibility: public -/
+def profiler_ops.counter_deltas_ops
+  (words : Slice Std.U32) (previous : Array Std.U32 4#usize)
+  (offsets : Array Std.U32 4#usize) :
+  RustM ((core.option.Option (Array Std.U32 4#usize)) × (Array Std.U32
+    4#usize))
+  := do
+  let i ← core.slice.Slice.len words
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
+  then ok (core.option.Option.None, previous)
+  else pma.deltas words previous offsets
+
+/-- [rupti::profiler_ops::pc_packet_ops]:
+    Source: 'src/profiler_ops.rs', lines 181:0-192:1
+    Visibility: public -/
+def profiler_ops.pc_packet_ops
+  (d : Array Std.U8 32#usize) (s : Array pc.Partial 2048#usize) (bw : Std.I32)
+  :
+  RustM ((core.option.Option ((Array pc.Sample 4#usize) × Std.U32 × Std.U32
+    × Std.I32)) × (Array pc.Partial 2048#usize))
+  := do
+  if bw < 0#i32
+  then ok (core.option.Option.None, s)
+  else
+    if bw > 1#i32
+    then ok (core.option.Option.None, s)
+    else
+      let s1 ← pc.Sample.Insts.CoreDefaultDefault.default
+      let out ← core.array.repeat 4#usize pc.Sample.Insts.CoreCloneClone s1
+      let (s2, as_mut_slice_back) ← core.array.Array.as_mut_slice s
+      let (o, s3, out1) ← pc.packet d s2 (bw != 0#i32) out
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let (h, n) := val
+        let i ← lift (UScalar.cast_fromBool .U32 h.dropped)
+        let i1 ← lift (UScalar.hcast .I32 n)
+        let s4 := as_mut_slice_back s3
+        ok (core.option.Option.Some (out1, h.tpc, i, i1), s4)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            ((Array pc.Sample 4#usize) × Std.U32 × Std.U32 × Std.I32)
+            residual
+        let s4 := as_mut_slice_back s3
+        ok (o1, s4)
+
+/-- [rupti::profiler_ops::pc_add_ops]:
+    Source: 'src/profiler_ops.rs', lines 194:0-200:1
+    Visibility: public -/
+def profiler_ops.pc_add_ops
+  (slice : Slice pc.Hot) (pc_val : Std.U64) (k : Std.U64) (n : Std.U64)
+  (a : Std.U64) (i : Std.U64) :
+  RustM (Std.I32 × (Slice pc.Hot))
+  := do
+  let i1 ← core.slice.Slice.len slice
+  if i1 > 65536#usize
+  then ok ((-22)#i32, slice)
+  else let slice1 ← pc.add slice pc_val k n a i
+       ok (0#i32, slice1)
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Binding}::request]:
+    Source: 'src/rm_proto.rs', lines 233:4-242:5
+    Visibility: public -/
+def rm_proto.Binding.request (buffer : Std.U32) : RustM rm_proto.Binding := do
+  ok
+    {
+      buffer,
+      size := 24#u32,
+      lod := 0#u32,
+      filter := 0#u32,
+      all := 0#u8,
+      reason := 0#u32
+    }
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Buffer}::request]:
+    Source: 'src/rm_proto.rs', lines 210:4-230:5
+    Visibility: public -/
+def rm_proto.Buffer.request
+  (sub : Std.U32) (hdr : Std.U32) (records : Std.U32) (count : Std.U32) :
+  RustM (core.option.Option rm_proto.Buffer)
+  := do
+  if count < 2#u32
   then ok core.option.Option.None
   else
-    if gpcs > 32#u32
+    let i ← core.num.U32.MAX / 32#u32
+    if count > i
     then ok core.option.Option.None
     else
-      if max_tpc = 0#u32
-      then ok core.option.Option.None
-      else
-        if max_tpc > 16#u32
-        then ok core.option.Option.None
-        else
-          if target >= 6#u32
-          then ok core.option.Option.None
-          else
-            pma.pmm_stream_tpc_slot_loop gpcs max_tpc masks target 0#u32 0#u32
-              0#u32 0#u32
+      ok (core.option.Option.Some
+        {
+          header := 0#u64,
+          data := 0#u64,
+          size := 32#u32,
+          count,
+          var := 0#u64,
+          bytes := 0#u32,
+          threshold := 0#u32,
+          notify := 0#u64,
+          free := 0#u32,
+          sub,
+          flags := 0#u32,
+          hdr,
+          records,
+          extra := 0#u32
+        })
 
-/-- [rupti::pma::pmm_stream_unit]:
-    Source: 'src/pma.rs', lines 714:0-751:1
+/-- [rupti::profiler_ops::fecs_open_ops]:
+    Source: 'src/profiler_ops.rs', lines 202:0-226:1
     Visibility: public -/
-def pma.pmm_stream_unit
-  (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32 × Std.U32))
+def profiler_ops.fecs_open_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (sub : Std.U32) (hdr : Std.U32) (records : Std.U32)
+  (count : Std.U32) :
+  RustM (Std.I32 × O)
   := do
-  if gpc >= 63#u32
-  then ok core.option.Option.None
+  let o ← rm_proto.Buffer.request sub hdr records count
+  match o with
+  | core.option.Option.None => ok ((-22)#i32, os)
+  | core.option.Option.Some b =>
+    let (rc, os1, _) ← ProfilerOsInst.rm_alloc_fecs os r b
+    if rc != 0#i32
+    then ok (rc, os1)
+    else
+      let bind ← rm_proto.Binding.request r.object
+      let (rc1, os2, _) ← ProfilerOsInst.rm_bind_fecs os1 r sub bind
+      let (os3, rc2) ←
+        if rc1 = 0#i32
+        then
+          do
+          let (rc3, os4) ← ProfilerOsInst.rm_cmd_fecs_enable os2 r true
+          ok (os4, rc3)
+        else ok (os2, rc1)
+      if rc2 != 0#i32
+      then let (_, os4) ← ProfilerOsInst.rm_free os3 r
+           ok (rc2, os4)
+      else ok (rc2, os3)
+
+/-- [rupti::profiler_ops::fecs_pop_precheck]:
+    Source: 'src/profiler_ops.rs', lines 228:0-234:1
+    Visibility: public -/
+def profiler_ops.fecs_pop_precheck
+  (n : Std.U32) (h_valid : Bool) (data_valid : Bool) : RustM Std.I32 := do
+  let o ← rm_proto.Buffer.request 0#u32 0#u32 0#u32 n
+  let b ← core.option.Option.is_none o
+  if b
+  then ok (-22)#i32
   else
-    if local_tpc >= 16#u32
-    then ok core.option.Option.None
+    if h_valid
+    then if data_valid
+         then ok 0#i32
+         else ok (-22)#i32
+    else ok (-22)#i32
+
+/-- [rupti::profiler_ops::fecs_pop_bounds_check]:
+    Source: 'src/profiler_ops.rs', lines 236:0-244:1
+    Visibility: public -/
+def profiler_ops.fecs_pop_bounds_check
+  (get : Std.U32) (put : Std.U32) (n : Std.U32) (fd : Std.I32) :
+  RustM Std.I32
+  := do
+  if get >= n
+  then ok (-71)#i32
+  else
+    if put >= n
+    then ok (-71)#i32
+    else if fd < 3#i32
+         then ok (-9)#i32
+         else ok 0#i32
+
+/-- [rupti::profiler_ops::report_pop_precheck]:
+    Source: 'src/profiler_ops.rs', lines 246:0-252:1
+    Visibility: public -/
+def profiler_ops.report_pop_precheck
+  (data_valid : Bool) (n : Std.U32) (get : Std.U32) (put : Std.U32) :
+  RustM Std.I32
+  := do
+  if data_valid
+  then
+    if n < 2#u32
+    then ok (-22)#i32
+    else
+      let i ← core.num.U32.MAX / 16#u32
+      if n > i
+      then ok (-22)#i32
+      else
+        if get >= n
+        then ok (-22)#i32
+        else if put >= n
+             then ok (-22)#i32
+             else ok 0#i32
+  else ok (-22)#i32
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Map}::request]:
+    Source: 'src/rm_proto.rs', lines 245:4-257:5
+    Visibility: public -/
+def rm_proto.Map.request
+  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (len : Std.U64)
+  (fd : Std.I32) :
+  RustM rm_proto.Map
+  := do
+  ok
+    {
+      client,
+      device,
+      memory,
+      offset := 0#u64,
+      len,
+      linear := 0#u64,
+      status := core.num.U32.MAX,
+      flags := 1#u32,
+      fd
+    }
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Unmap}::request]:
+    Source: 'src/rm_proto.rs', lines 260:4-269:5
+    Visibility: public -/
+def rm_proto.Unmap.request
+  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (linear : Std.U64) :
+  RustM rm_proto.Unmap
+  := do
+  ok
+    {
+      client,
+      device,
+      memory,
+      linear,
+      status := core.num.U32.MAX,
+      flags := 0#u32
+    }
+
+/-- [rupti::ring::valid_span]:
+    Source: 'src/ring.rs', lines 118:0-132:1
+    Visibility: public -/
+def ring.valid_span
+  (addr : Std.Usize) (align : Std.Usize) (elem_size : Std.Usize)
+  (count : Std.Usize) :
+  RustM Bool
+  := do
+  if addr = 0#usize
+  then ok false
+  else
+    if align = 0#usize
+    then ok false
+    else
+      let i ← align - 1#usize
+      let i1 ← lift (align &&& i)
+      if i1 != 0#usize
+      then ok false
+      else
+        let i2 ← lift (addr &&& i)
+        if i2 != 0#usize
+        then ok false
+        else
+          let o ← core.num.Usize.checked_mul count elem_size
+          match o with
+          | core.option.Option.None => ok false
+          | core.option.Option.Some bytes =>
+            if bytes = 0#usize
+            then ok false
+            else
+              let i3 ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
+              if bytes > i3
+              then ok false
+              else
+                let o1 ← core.num.Usize.checked_add addr bytes
+                core.option.Option.is_some o1
+
+/-- [rupti::profiler_ops::rm_unmap_ops]:
+    Source: 'src/profiler_ops.rs', lines 276:0-295:1
+    Visibility: public -/
+def profiler_ops.rm_unmap_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (m : profiler_ops.MapState) :
+  RustM (Std.I32 × O × profiler_ops.MapState)
+  := do
+  if r.fd < 3#i32
+  then ok ((-9)#i32, os, m)
+  else
+    if m.size = 0#usize
+    then ok ((-22)#i32, os, m)
+    else
+      let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
+      if m.size > i
+      then ok ((-22)#i32, os, m)
+      else
+        if m.address != 0#usize
+        then
+          let b ← ring.valid_span m.address 1#usize 1#usize m.size
+          if b
+          then
+            if m.address != 0#usize
+            then
+              let (u_rc, os1) ← ProfilerOsInst.munmap os m.address m.size
+              if u_rc != 0#i32
+              then ok (u_rc, os1, m)
+              else
+                let u ←
+                  rm_proto.Unmap.request r.client m.device m.memory m.linear
+                let (u_rc1, os2, _) ← ProfilerOsInst.rm_unmap_ioctl os1 r u
+                ok (u_rc1, os2, { m with address := 0#usize })
+            else
+              let u ←
+                rm_proto.Unmap.request r.client m.device m.memory m.linear
+              let (u_rc, os1, _) ← ProfilerOsInst.rm_unmap_ioctl os r u
+              ok (u_rc, os1, { m with address := 0#usize })
+          else ok ((-22)#i32, os, m)
+        else
+          if m.address != 0#usize
+          then
+            let (u_rc, os1) ← ProfilerOsInst.munmap os m.address m.size
+            if u_rc != 0#i32
+            then ok (u_rc, os1, m)
+            else
+              let u ←
+                rm_proto.Unmap.request r.client m.device m.memory m.linear
+              let (u_rc1, os2, _) ← ProfilerOsInst.rm_unmap_ioctl os1 r u
+              ok (u_rc1, os2, { m with address := 0#usize })
+          else
+            let u ←
+              rm_proto.Unmap.request r.client m.device m.memory m.linear
+            let (u_rc, os1, _) ← ProfilerOsInst.rm_unmap_ioctl os r u
+            ok (u_rc, os1, { m with address := 0#usize })
+
+/-- [rupti::profiler_ops::rm_map_ops]:
+    Source: 'src/profiler_ops.rs', lines 254:0-274:1
+    Visibility: public -/
+def profiler_ops.rm_map_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (fd : Std.I32) (m : profiler_ops.MapState) :
+  RustM (Std.I32 × O × profiler_ops.MapState)
+  := do
+  if fd < 3#i32
+  then ok ((-9)#i32, os, m)
+  else
+    if m.size = 0#usize
+    then ok ((-22)#i32, os, m)
+    else
+      let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
+      if m.size > i
+      then ok ((-22)#i32, os, m)
+      else
+        if m.address != 0#usize
+        then ok ((-22)#i32, os, m)
+        else
+          let i1 ← lift (UScalar.cast .U64 m.size)
+          let p ← rm_proto.Map.request r.client m.device m.memory i1 fd
+          let (rc, os1, p1) ← ProfilerOsInst.rm_map_ioctl os r p
+          if rc != 0#i32
+          then ok (rc, os1, m)
+          else
+            let ((map_rc, addr), os2) ← ProfilerOsInst.mmap_ro os1 m.size fd
+            if map_rc != 0#i32
+            then
+              let (_, os3, m1) ←
+                profiler_ops.rm_unmap_ops ProfilerOsInst os2 r
+                  { m with linear := p1.linear }
+              ok (map_rc, os3, m1)
+            else
+              ok (0#i32, os2, { m with linear := p1.linear, address := addr })
+
+/-- [rupti::rm_proto::{impl core::default::Default for rupti::rm_proto::Topology}::default]:
+    Source: 'src/rm_proto.rs', lines 286:15-286:22
+    Visibility: public -/
+def rm_proto.Topology.Insts.CoreDefaultDefault.default
+  : RustM rm_proto.Topology := do
+  let i ← core.U32.Insts.CoreDefaultDefault.default
+  let a ←
+    core.Array.Insts.CoreDefaultDefault.default 32#usize
+      core.U16.Insts.CoreDefaultDefault
+  let a1 ←
+    core.Array.Insts.CoreDefaultDefault.default 32#usize
+      core.U32.Insts.CoreDefaultDefault
+  ok
+    {
+      architecture := i,
+      implementation := i,
+      blackwell := i,
+      gpcs := i,
+      max_tpc := i,
+      sms := i,
+      counts := a,
+      masks := a1
+    }
+
+/-- [rupti::profiler_ops::trailing_zeros_u32]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1349:4-1352:5 -/
+@[rust_loop_body]
+def profiler_ops.trailing_zeros_u32_loop.body
+  (x : Std.U32) (n : Std.U32) :
+  RustM (ControlFlow (Std.U32 × Std.U32) Std.U32)
+  := do
+  if n < 32#u32
+  then
+    let i ← lift (x &&& 1#u32)
+    if i = 0#u32
+    then let x1 ← x >>> 1#i32
+         let n1 ← n + 1#u32
+         ok (cont (x1, n1))
+    else ok (done n)
+  else ok (done n)
+
+/-- [rupti::profiler_ops::trailing_zeros_u32]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1349:4-1352:5 -/
+@[rust_loop]
+def profiler_ops.trailing_zeros_u32_loop
+  (x : Std.U32) (n : Std.U32) : RustM Std.U32 := do
+  loop
+    (fun (x1, n1) => profiler_ops.trailing_zeros_u32_loop.body x1 n1)
+    (x, n)
+
+/-- [rupti::profiler_ops::trailing_zeros_u32]:
+    Source: 'src/profiler_ops.rs', lines 1344:0-1354:1 -/
+def profiler_ops.trailing_zeros_u32 (x : Std.U32) : RustM Std.U32 := do
+  if x = 0#u32
+  then ok 32#u32
+  else profiler_ops.trailing_zeros_u32_loop x 0#u32
+
+/-- [rupti::profiler_ops::rm_topology_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 328:4-345:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.rm_topology_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (max_tpc : Std.U32) (sm_per_tpc : Std.U32) 
+  (os : O) (i : Std.U32) (i1 : Std.U32) (a : Array Std.U16 32#usize)
+  (a1 : Array Std.U32 32#usize) (gpcs : Std.U32) (i2 : Std.Usize)
+  (err : Std.I32) :
+  RustM (ControlFlow (O × Std.U32 × Std.U32 × (Array Std.U16 32#usize) ×
+    (Array Std.U32 32#usize) × Std.U32 × Std.Usize × Std.I32) (O × Std.U32
+    × Std.U32 × (Array Std.U16 32#usize) × (Array Std.U32 32#usize) ×
+    Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if i2 < 32#usize
+    then
+      if gpcs != 0#u32
+      then
+        let i3 ← profiler_ops.trailing_zeros_u32 gpcs
+        let ((trc, tpc_mask), os1) ← ProfilerOsInst.rm_tpc_mask os r i3
+        if trc != 0#i32
+        then ok (cont (os1, i, i1, a, a1, gpcs, i2, trc))
+        else
+          let count ← core.num.U32.count_ones tpc_mask
+          if count < 1#u32
+          then ok (cont (os1, i, i1, a, a1, gpcs, i2, (-71)#i32))
+          else
+            if count > max_tpc
+            then ok (cont (os1, i, i1, a, a1, gpcs, i2, (-71)#i32))
+            else
+              let i4 ← tpc_mask >>> max_tpc
+              if i4 != 0#u32
+              then ok (cont (os1, i, i1, a, a1, gpcs, i2, (-71)#i32))
+              else
+                let a2 ← Array.update a1 i2 tpc_mask
+                let i5 ← lift (UScalar.cast .U16 count)
+                let a3 ← Array.update a i2 i5
+                let i6 ← i + 1#u32
+                let i7 ← count * sm_per_tpc
+                let i8 ← i1 + i7
+                let i9 ← gpcs - 1#u32
+                let gpcs1 ← lift (gpcs &&& i9)
+                let i10 ← i2 + 1#usize
+                ok (cont (os1, i6, i8, a3, a2, gpcs1, i10, err))
+      else ok (done (os, i, i1, a, a1, err))
+    else ok (done (os, i, i1, a, a1, err))
+  else ok (done (os, i, i1, a, a1, err))
+
+/-- [rupti::profiler_ops::rm_topology_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 328:4-345:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.rm_topology_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (i : Std.U32) (i1 : Std.U32)
+  (a : Array Std.U16 32#usize) (a1 : Array Std.U32 32#usize)
+  (max_tpc : Std.U32) (sm_per_tpc : Std.U32) (gpcs : Std.U32) (i2 : Std.Usize)
+  (err : Std.I32) :
+  RustM (O × Std.U32 × Std.U32 × (Array Std.U16 32#usize) × (Array Std.U32
+    32#usize) × Std.I32)
+  := do
+  loop
+    (fun (os1, i3, i4, a2, a3, gpcs1, i5, err1) =>
+      profiler_ops.rm_topology_ops_loop.body ProfilerOsInst r max_tpc
+      sm_per_tpc os1 i3 i4 a2 a3 gpcs1 i5 err1)
+    (os, i, i1, a, a1, gpcs, i2, err)
+
+/-- [rupti::profiler_ops::rm_topology_ops]:
+    Source: 'src/profiler_ops.rs', lines 297:0-351:1
+    Visibility: public -/
+def profiler_ops.rm_topology_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) :
+  RustM ((Std.I32 × (core.option.Option rm_proto.Topology)) × O)
+  := do
+  let ((rc, arch), os1) ← ProfilerOsInst.rm_arch_info os r
+  if rc != 0#i32
+  then ok ((rc, core.option.Option.None), os1)
+  else
+    let i ← Array.index_usize arch 0#usize
+    let o ← pma.register_family i
+    match o with
+    | core.option.Option.None => ok (((-95)#i32, core.option.Option.None), os1)
+    | core.option.Option.Some blackwell =>
+      let i1 ← Array.index_usize arch 1#usize
+      let i2 ← core.U32.Insts.CoreConvertFromBool.from blackwell
+      let t ← rm_proto.Topology.Insts.CoreDefaultDefault.default
+      let ((rc1, max_tpc, sm_per_tpc), os2) ← ProfilerOsInst.rm_gr_info os1 r
+      if rc1 != 0#i32
+      then ok ((rc1, core.option.Option.None), os2)
+      else
+        if max_tpc < 1#u32
+        then ok (((-95)#i32, core.option.Option.None), os2)
+        else
+          if max_tpc > 16#u32
+          then ok (((-95)#i32, core.option.Option.None), os2)
+          else
+            if sm_per_tpc != 2#u32
+            then ok (((-95)#i32, core.option.Option.None), os2)
+            else
+              let ((rc2, gpcs), os3) ← ProfilerOsInst.rm_gpc_mask os2 r
+              if rc2 != 0#i32
+              then ok ((rc2, core.option.Option.None), os3)
+              else
+                if gpcs = 0#u32
+                then ok (((-71)#i32, core.option.Option.None), os3)
+                else
+                  let (os4, i3, i4, a, a1, err) ←
+                    profiler_ops.rm_topology_ops_loop ProfilerOsInst os3 r
+                      t.gpcs t.sms t.counts t.masks max_tpc sm_per_tpc gpcs
+                      0#usize 0#i32
+                  if err != 0#i32
+                  then ok ((err, core.option.Option.None), os4)
+                  else
+                    ok ((0#i32, core.option.Option.Some
+                      {
+                        architecture := i,
+                        implementation := i1,
+                        blackwell := i2,
+                        gpcs := i3,
+                        max_tpc,
+                        sms := i4,
+                        counts := a,
+                        masks := a1
+                      }), os4)
+
+/-- [rupti::profiler_ops::topology_variant]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 364:4-377:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.topology_variant_loop.body
+  (i : Std.U32) (a : Array Std.U16 32#usize) (a1 : Array Std.U32 32#usize)
+  (gpcs : Std.Usize) (sms : Std.U32) (i1 : Std.Usize) (ok1 : Bool) :
+  RustM (ControlFlow (Std.U32 × Std.Usize × Bool) (Std.U32 × Bool))
+  := do
+  if ok1
+  then
+    if i1 < gpcs
+    then
+      if i1 < 32#usize
+      then
+        let i2 ← Array.index_usize a i1
+        let count ← lift (UScalar.cast .U32 i2)
+        let mask ← Array.index_usize a1 i1
+        if count = 0#u32
+        then ok (cont (sms, i1, false))
+        else
+          if count > i
+          then ok (cont (sms, i1, false))
+          else
+            let i3 ← core.num.U32.count_ones mask
+            if i3 != count
+            then ok (cont (sms, i1, false))
+            else
+              let i4 ← mask >>> i
+              if i4 != 0#u32
+              then ok (cont (sms, i1, false))
+              else
+                let i5 ← core.num.U32.saturating_mul count 2#u32
+                let sms1 ← core.num.U32.saturating_add sms i5
+                let i6 ← i1 + 1#usize
+                ok (cont (sms1, i6, ok1))
+      else ok (done (sms, ok1))
+    else ok (done (sms, ok1))
+  else ok (done (sms, ok1))
+
+/-- [rupti::profiler_ops::topology_variant]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 364:4-377:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.topology_variant_loop
+  (i : Std.U32) (a : Array Std.U16 32#usize) (a1 : Array Std.U32 32#usize)
+  (sms : Std.U32) (i1 : Std.Usize) (gpcs : Std.Usize) (ok1 : Bool) :
+  RustM (Std.U32 × Bool)
+  := do
+  loop
+    (fun (sms1, i2, ok2) => profiler_ops.topology_variant_loop.body i a a1 gpcs
+      sms1 i2 ok2)
+    (sms, i1, ok1)
+
+/-- [rupti::profiler_ops::topology_variant]:
+    Source: 'src/profiler_ops.rs', lines 353:0-383:1
+    Visibility: public -/
+def profiler_ops.topology_variant
+  (top : rm_proto.Topology) :
+  RustM (Std.I32 × (core.option.Option pma.Variant))
+  := do
+  let o ← pma.variant top.architecture top.implementation
+  match o with
+  | core.option.Option.None => ok ((-95)#i32, core.option.Option.None)
+  | core.option.Option.Some _ =>
+    if top.gpcs < 1#u32
+    then ok ((-22)#i32, core.option.Option.None)
+    else
+      if top.gpcs > 32#u32
+      then ok ((-22)#i32, core.option.Option.None)
+      else
+        if top.max_tpc < 1#u32
+        then ok ((-22)#i32, core.option.Option.None)
+        else
+          if top.max_tpc > 16#u32
+          then ok ((-22)#i32, core.option.Option.None)
+          else
+            let gpcs ← lift (UScalar.cast .Usize top.gpcs)
+            let (sms, ok1) ←
+              profiler_ops.topology_variant_loop top.max_tpc top.counts
+                top.masks 0#u32 0#usize gpcs true
+            if ok1
+            then
+              if sms != top.sms
+              then ok ((-22)#i32, core.option.Option.None)
+              else ok (0#i32, o)
+            else ok ((-22)#i32, core.option.Option.None)
+
+/-- [rupti::profiler_ops::pre_blackwell]:
+    Source: 'src/profiler_ops.rs', lines 385:0-390:1
+    Visibility: public -/
+def profiler_ops.pre_blackwell (v : pma.Variant) : RustM Bool := do
+  let b ←
+    match v with
+    | pma.Variant.Legacy => ok false
+    | pma.Variant.Volta => ok false
+    | pma.Variant.Turing => ok false
+    | pma.Variant.Ampere => ok false
+    | pma.Variant.Hopper => ok false
+    | pma.Variant.Ada => ok false
+    | pma.Variant.Gb202 => ok true
+    | pma.Variant.Gb100 => ok true
+    | pma.Variant.Gb20b => ok true
+  ok (¬ b)
+
+/-- [rupti::profiler_ops::batch_flush_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 413:4-419:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.batch_flush_ops_loop.body
+  (a : Array pma.RegOp 124#usize) (optional : Bool) (lim : Std.Usize)
+  (i : Std.Usize) (failed : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if failed
+  then ok (done failed)
+  else
+    if i < lim
+    then
+      if i < 124#usize
+      then
+        let ro ← Array.index_usize a i
+        let failed1 ←
+          if ro.status != 0#u8
+          then
+            if optional
+            then if ro.status = 4#u8
+                 then ok failed
+                 else ok true
+            else ok true
+          else ok failed
+        let i1 ← i + 1#usize
+        ok (cont (i1, failed1))
+      else ok (done failed)
+    else ok (done failed)
+
+/-- [rupti::profiler_ops::batch_flush_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 413:4-419:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.batch_flush_ops_loop
+  (a : Array pma.RegOp 124#usize) (optional : Bool) (i : Std.Usize)
+  (failed : Bool) (lim : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (i1, failed1) => profiler_ops.batch_flush_ops_loop.body a optional lim
+      i1 failed1)
+    (i, failed)
+
+/-- [rupti::profiler_ops::batch_flush_ops]:
+    Source: 'src/profiler_ops.rs', lines 392:0-428:1
+    Visibility: public -/
+def profiler_ops.batch_flush_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (optional : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  if b.count = 0#u32
+  then ok (0#i32, os, b)
+  else
+    let (rc, os1, b1) ←
+      profiler_ops.pm_exec_ops ProfilerOsInst os r profile b
+    if rc != 0#i32
+    then ok (rc, os1, b1)
+    else
+      if b1.count != b.count
+      then ok ((-5)#i32, os1, b1)
+      else
+        let lim ← lift (UScalar.cast .Usize b.count)
+        let failed ←
+          profiler_ops.batch_flush_ops_loop b1.ops optional 0#usize false lim
+        if failed
+        then ok ((-5)#i32, os1, b1)
+        else
+          let os2 ← ProfilerOsInst.probe_batch os1 b1
+          ok (0#i32, os2,
+            { b1 with count := 0#u32, passed := 0#u8, direct := 0#u8 })
+
+/-- [rupti::rm_proto::{rupti::rm_proto::Batch}::write]:
+    Source: 'src/rm_proto.rs', lines 192:4-206:5
+    Visibility: public -/
+def rm_proto.Batch.write
+  (self : rm_proto.Batch) (offset : Std.U32) (value : Std.U32) (mask : Std.U32)
+  (kind : Std.U8) :
+  RustM (Bool × rm_proto.Batch)
+  := do
+  if self.count >= 124#u32
+  then ok (false, self)
+  else
+    let ro ← pma.RegOp.Insts.CoreDefaultDefault.default
+    let i ← lift (UScalar.cast .Usize self.count)
+    let a ←
+      Array.update self.ops i { ro with op := 1#u8, kind, offset, value, mask }
+    let i1 ← self.count + 1#u32
+    ok (true, { self with count := i1, ops := a })
+
+/-- [rupti::profiler_ops::batch_write_ops]:
+    Source: 'src/profiler_ops.rs', lines 430:0-450:1
+    Visibility: public -/
+def profiler_ops.batch_write_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (offset : Std.U32) (value : Std.U32) (kind : Std.U8) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  if b.count = 124#u32
+  then
+    let (rc, os1, b1) ←
+      profiler_ops.batch_flush_ops ProfilerOsInst os r profile b false
+    if rc != 0#i32
+    then ok (rc, os1, b1)
+    else
+      let (b2, b3) ←
+        rm_proto.Batch.write b1 offset value core.num.U32.MAX kind
+      if b2
+      then ok (0#i32, os1, b3)
+      else ok ((-22)#i32, os1, b3)
+  else
+    let (b1, b2) ← rm_proto.Batch.write b offset value core.num.U32.MAX kind
+    if b1
+    then ok (0#i32, os, b2)
+    else ok ((-22)#i32, os, b2)
+
+/-- [rupti::profiler_ops::legacy_flush_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 476:4-483:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.legacy_flush_ops_loop.body
+  (a : Array pma.RegOp 124#usize) (bw : Bool) (resetting : Bool)
+  (lim : Std.Usize) (i : Std.Usize) (failed : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if failed
+  then ok (done failed)
+  else
+    if i < lim
+    then
+      if i < 124#usize
+      then
+        let op ← Array.index_usize a i
+        let (op1, optional) ←
+          if resetting
+          then ok (op, true)
+          else
+            if bw
+            then
+              do
+              let b ←
+                if op.offset >= 2822456#u32
+                then ok (op.offset <= 2822476#u32)
+                else ok false
+              ok (op, b)
+            else ok (op, false)
+        let failed1 ←
+          if op1.status != 0#u8
+          then
+            if optional
+            then if op1.status = 4#u8
+                 then ok failed
+                 else ok true
+            else ok true
+          else ok failed
+        let i1 ← i + 1#usize
+        ok (cont (i1, failed1))
+      else ok (done failed)
+    else ok (done failed)
+
+/-- [rupti::profiler_ops::legacy_flush_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 476:4-483:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.legacy_flush_ops_loop
+  (a : Array pma.RegOp 124#usize) (bw : Bool) (resetting : Bool)
+  (i : Std.Usize) (failed : Bool) (lim : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun (i1, failed1) => profiler_ops.legacy_flush_ops_loop.body a bw
+      resetting lim i1 failed1)
+    (i, failed)
+
+/-- [rupti::profiler_ops::legacy_flush_ops]:
+    Source: 'src/profiler_ops.rs', lines 452:0-492:1
+    Visibility: public -/
+def profiler_ops.legacy_flush_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (resetting : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  if b.count = 0#u32
+  then ok (0#i32, os, b)
+  else
+    let (rc, os1, b1) ←
+      profiler_ops.pm_exec_ops ProfilerOsInst os r profile
+        { b with passed := 0#u8, direct := 0#u8 }
+    if rc != 0#i32
+    then ok (rc, os1, b1)
+    else
+      if b1.count != b.count
+      then ok ((-5)#i32, os1, b1)
+      else
+        let lim ← lift (UScalar.cast .Usize b.count)
+        let failed ←
+          profiler_ops.legacy_flush_ops_loop b1.ops bw resetting 0#usize false
+            lim
+        if failed
+        then ok ((-5)#i32, os1, b1)
+        else
+          if b1.mode = 1#u32
+          then
+            let os2 ← ProfilerOsInst.probe_batch os1 b1
+            ok (0#i32, os2, { b1 with count := 0#u32 })
+          else ok (0#i32, os1, { b1 with count := 0#u32 })
+
+/-- [rupti::profiler_ops::legacy_emit_ops]:
+    Source: 'src/profiler_ops.rs', lines 494:0-515:1
+    Visibility: public -/
+def profiler_ops.legacy_emit_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (flags : (Bool × Bool)) (reg : (Std.U32 × Std.U32 × Std.U32 × Std.U8)) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (bw, resetting) := flags
+  let (off, val, mask, kind) := reg
+  if b.count >= 124#u32
+  then
+    let (rc, os1, b1) ←
+      profiler_ops.legacy_flush_ops ProfilerOsInst os r profile b bw resetting
+    if rc != 0#i32
+    then ok (rc, os1, b1)
+    else
+      let (b2, b3) ← rm_proto.Batch.write b1 off val mask kind
+      if b2
+      then ok (0#i32, os1, b3)
+      else ok ((-22)#i32, os1, b3)
+  else
+    let (b1, b2) ← rm_proto.Batch.write b off val mask kind
+    if b1
+    then ok (0#i32, os, b2)
+    else ok ((-22)#i32, os, b2)
+
+/-- [rupti::profiler_ops::pc_legacy_pmm_enable_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 526:4-536:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_pmm_enable_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (n : Std.U32) 
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (g : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if g < n
+    then
+      let i ← g * 512#u32
+      let i1 ← 2375680#u32 + i
+      let (err1, os1, b1) ←
+        profiler_ops.legacy_emit_ops ProfilerOsInst os r profile b (false,
+          false) (i1, 256#u32, 256#u32, 0#u8)
+      let g1 ← g + 1#u32
+      ok (cont (os1, b1, err1, g1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pc_legacy_pmm_enable_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 526:4-536:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_pmm_enable_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (n : Std.U32) (err : Std.I32) (g : Std.U32) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, g1) => profiler_ops.pc_legacy_pmm_enable_ops_loop.body
+      ProfilerOsInst r profile n os1 b1 err1 g1)
+    (os, b, err, g)
+
+/-- [rupti::profiler_ops::pc_legacy_pmm_enable_ops]:
+    Source: 'src/profiler_ops.rs', lines 517:0-541:1 -/
+def profiler_ops.pc_legacy_pmm_enable_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (n : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (os1, b1, err) ←
+    profiler_ops.pc_legacy_pmm_enable_ops_loop ProfilerOsInst os r profile b n
+      0#i32 0#u32
+  if err != 0#i32
+  then ok (err, os1, b1)
+  else
+    profiler_ops.legacy_flush_ops ProfilerOsInst os1 r profile b1 false false
+
+/-- [rupti::profiler_ops::pc_legacy_globals_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 554:4-561:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_globals_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (bw : Bool)
+  (n : Std.U32) (os : O) (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32)
+  (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32 × Bool) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      let o ← pma.global_write bw i n
+      match o with
+      | core.option.Option.None => ok (cont (os, b, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, v) := p
+        let (err1, os1, b1) ←
+          profiler_ops.legacy_emit_ops ProfilerOsInst os r profile b (bw,
+            false) (reg, v, core.num.U32.MAX, 0#u8)
+        let i1 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os1, b1, err1, i1, more))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pc_legacy_globals_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 554:4-561:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_globals_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (n : Std.U32) (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, i1, more1) =>
+      profiler_ops.pc_legacy_globals_ops_loop.body ProfilerOsInst r profile bw
+      n os1 b1 err1 i1 more1)
+    (os, b, err, i, more)
+
+/-- [rupti::profiler_ops::pc_legacy_globals_ops]:
+    Source: 'src/profiler_ops.rs', lines 543:0-566:1 -/
+def profiler_ops.pc_legacy_globals_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (n : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (os1, b1, err) ←
+    profiler_ops.pc_legacy_globals_ops_loop ProfilerOsInst os r profile b bw n
+      0#i32 0#u32 true
+  if err != 0#i32
+  then ok (err, os1, b1)
+  else profiler_ops.legacy_flush_ops ProfilerOsInst os1 r profile b1 bw false
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_gpc_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 581:8-585:9 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (g : Std.U32)
+  (regs : Array Std.U32 4#usize) (t : Std.U32) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (ri : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if ri < 4#usize
+    then
+      let i ← g * 16384#u32
+      let i1 ← 2097152#u32 + i
+      let i2 ← i1 + 512#u32
+      let i3 ← t * 512#u32
+      let i4 ← i2 + i3
+      let i5 ← Array.index_usize regs ri
+      let off ← i4 + i5
+      let (err1, os1, b1) ←
+        profiler_ops.legacy_emit_ops ProfilerOsInst os r profile b (true, true)
+          (off, 0#u32, core.num.U32.MAX, 0#u8)
+      let ri1 ← ri + 1#usize
+      ok (cont (os1, b1, err1, ri1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_gpc_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 581:8-585:9 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g : Std.U32) (regs : Array Std.U32 4#usize) (err : Std.I32) (t : Std.U32)
+  (ri : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, ri1) =>
+      profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0_loop0.body ProfilerOsInst r
+      profile g regs t os1 b1 err1 ri1)
+    (os, b, err, ri)
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_gpc_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 579:4-587:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (g : Std.U32)
+  (count : Std.U32) (regs : Array Std.U32 4#usize) (os : O)
+  (b : rm_proto.Batch) (err : Std.I32) (t : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (Std.I32 × O
+    × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if t < count
+    then
+      let (os1, b1, err1) ←
+        profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0_loop0 ProfilerOsInst os r
+          profile b g regs err t 0#usize
+      let t1 ← t + 1#u32
+      ok (cont (os1, b1, err1, t1))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_gpc_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 579:4-587:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g : Std.U32) (count : Std.U32) (regs : Array Std.U32 4#usize)
+  (err : Std.I32) (t : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, t1) =>
+      profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0.body ProfilerOsInst r
+      profile g count regs os1 b1 err1 t1)
+    (os, b, err, t)
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_gpc_ops]:
+    Source: 'src/profiler_ops.rs', lines 568:0-589:1 -/
+@[reducible]
+def profiler_ops.pc_legacy_bw_clear_gpc_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g : Std.U32) (count : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  profiler_ops.pc_legacy_bw_clear_gpc_ops_loop0 ProfilerOsInst os r profile b g
+    count (Array.make 4#usize [ 256#u32, 264#u32, 272#u32, 288#u32 ]) 0#i32
+    0#u32
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 600:4-603:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_bw_clear_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (tpcs : Slice Std.U16)
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (g : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    let i ← core.slice.Slice.len tpcs
+    if g < i
+    then
+      let i1 ← lift (UScalar.cast .U32 g)
+      let i2 ← Slice.index_usize tpcs g
+      let i3 ← lift (UScalar.cast .U32 i2)
+      let (err1, os1, b1) ←
+        profiler_ops.pc_legacy_bw_clear_gpc_ops ProfilerOsInst os r profile b
+          i1 i3
+      let g1 ← g + 1#usize
+      ok (cont (os1, b1, err1, g1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 600:4-603:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_bw_clear_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (tpcs : Slice Std.U16) (err : Std.I32) (g : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, g1) => profiler_ops.pc_legacy_bw_clear_ops_loop.body
+      ProfilerOsInst r profile tpcs os1 b1 err1 g1)
+    (os, b, err, g)
+
+/-- [rupti::profiler_ops::pc_legacy_bw_clear_ops]:
+    Source: 'src/profiler_ops.rs', lines 591:0-608:1 -/
+def profiler_ops.pc_legacy_bw_clear_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (tpcs : Slice Std.U16) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (os1, b1, err) ←
+    profiler_ops.pc_legacy_bw_clear_ops_loop ProfilerOsInst os r profile b tpcs
+      0#i32 0#usize
+  if err != 0#i32
+  then ok (err, os1, b1)
+  else profiler_ops.legacy_flush_ops ProfilerOsInst os1 r profile b1 true true
+
+/-- [rupti::profiler_ops::pc_legacy_sm_single_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 625:4-632:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_sm_single_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (bw : Bool)
+  (g : Std.U32) (t : Std.U32) (sm : Std.U32) (base : Std.U32) (os : O)
+  (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32 × Bool)
+    (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      let o ← pma.sm_write bw g t sm i
+      match o with
+      | core.option.Option.None => ok (cont (os, b, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, v) := p
+        let i1 ← base + reg
+        let (err1, os1, b1) ←
+          profiler_ops.legacy_emit_ops ProfilerOsInst os r profile b (bw,
+            false) (i1, v, core.num.U32.MAX, 0#u8)
+        let i2 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os1, b1, err1, i2, more))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::pc_legacy_sm_single_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 625:4-632:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_sm_single_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (g : Std.U32) (t : Std.U32) (sm : Std.U32) (base : Std.U32)
+  (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, i1, more1) =>
+      profiler_ops.pc_legacy_sm_single_ops_loop.body ProfilerOsInst r profile
+      bw g t sm base os1 b1 err1 i1 more1)
+    (os, b, err, i, more)
+
+/-- [rupti::profiler_ops::pc_legacy_sm_single_ops]:
+    Source: 'src/profiler_ops.rs', lines 610:0-634:1 -/
+def profiler_ops.pc_legacy_sm_single_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (coords : (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32))
+  :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (g, t, sm, count, max) := coords
+  let o ← pma.sm_base bw g t sm count max
+  match o with
+  | core.option.Option.None => ok ((-22)#i32, os, b)
+  | core.option.Option.Some base =>
+    profiler_ops.pc_legacy_sm_single_ops_loop ProfilerOsInst os r profile b bw
+      g t sm base 0#i32 0#u32 true
+
+/-- [rupti::profiler_ops::pc_legacy_sm_gpc_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 647:4-653:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_sm_gpc_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (bw : Bool)
+  (g : Std.U32) (count : Std.U32) (max : Std.U32) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (t : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (Std.I32 × O
+    × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if t < count
+    then
+      let (err1, os1, b1) ←
+        profiler_ops.pc_legacy_sm_single_ops ProfilerOsInst os r profile b bw
+          (g, t, 0#u32, count, max)
+      let (os2, b2, err2) ←
+        if err1 = 0#i32
+        then
+          do
+          let (err3, os3, b3) ←
+            profiler_ops.pc_legacy_sm_single_ops ProfilerOsInst os1 r profile
+              b1 bw (g, t, 1#u32, count, max)
+          ok (os3, b3, err3)
+        else ok (os1, b1, err1)
+      let t1 ← t + 1#u32
+      ok (cont (os2, b2, err2, t1))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::pc_legacy_sm_gpc_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 647:4-653:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_sm_gpc_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (g : Std.U32) (count : Std.U32) (max : Std.U32) (err : Std.I32)
+  (t : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, t1) => profiler_ops.pc_legacy_sm_gpc_ops_loop.body
+      ProfilerOsInst r profile bw g count max os1 b1 err1 t1)
+    (os, b, err, t)
+
+/-- [rupti::profiler_ops::pc_legacy_sm_gpc_ops]:
+    Source: 'src/profiler_ops.rs', lines 636:0-655:1 -/
+def profiler_ops.pc_legacy_sm_gpc_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (dims : (Std.U32 × Std.U32 × Std.U32)) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (g, count, max) := dims
+  profiler_ops.pc_legacy_sm_gpc_ops_loop ProfilerOsInst os r profile b bw g
+    count max 0#i32 0#u32
+
+/-- [rupti::profiler_ops::pc_legacy_sms_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 668:4-671:5 -/
+@[rust_loop_body]
+def profiler_ops.pc_legacy_sms_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (bw : Bool)
+  (max : Std.U32) (tpcs : Slice Std.U16) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (g : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    let i ← core.slice.Slice.len tpcs
+    if g < i
+    then
+      let i1 ← lift (UScalar.cast .U32 g)
+      let i2 ← Slice.index_usize tpcs g
+      let i3 ← lift (UScalar.cast .U32 i2)
+      let (err1, os1, b1) ←
+        profiler_ops.pc_legacy_sm_gpc_ops ProfilerOsInst os r profile b bw (i1,
+          i3, max)
+      let g1 ← g + 1#usize
+      ok (cont (os1, b1, err1, g1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pc_legacy_sms_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 668:4-671:5 -/
+@[rust_loop]
+def profiler_ops.pc_legacy_sms_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (max : Std.U32) (tpcs : Slice Std.U16) (err : Std.I32)
+  (g : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, g1) => profiler_ops.pc_legacy_sms_ops_loop.body
+      ProfilerOsInst r profile bw max tpcs os1 b1 err1 g1)
+    (os, b, err, g)
+
+/-- [rupti::profiler_ops::pc_legacy_sms_ops]:
+    Source: 'src/profiler_ops.rs', lines 657:0-676:1 -/
+def profiler_ops.pc_legacy_sms_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (bw : Bool) (max : Std.U32) (tpcs : Slice Std.U16) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (os1, b1, err) ←
+    profiler_ops.pc_legacy_sms_ops_loop ProfilerOsInst os r profile b bw max
+      tpcs 0#i32 0#usize
+  if err != 0#i32
+  then ok (err, os1, b1)
+  else profiler_ops.legacy_flush_ops ProfilerOsInst os1 r profile b1 bw false
+
+/-- [rupti::profiler_ops::pc_program_legacy_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 701:4-707:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pc_program_legacy_ops_loop.body
+  (tpcs : Slice Std.U16) (max : Std.U32) (n : Std.Usize) (idx : Std.Usize)
+  (bad_tpc : Bool) :
+  RustM (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if bad_tpc
+  then ok (done bad_tpc)
+  else
+    if idx < n
+    then
+      let x ← Slice.index_usize tpcs idx
+      let bad_tpc1 ←
+        if x = 0#u16
+        then ok true
+        else
+          do
+          let i ← lift (UScalar.cast .U32 x)
+          if i > max
+          then ok true
+          else ok bad_tpc
+      let idx1 ← idx + 1#usize
+      ok (cont (idx1, bad_tpc1))
+    else ok (done bad_tpc)
+
+/-- [rupti::profiler_ops::pc_program_legacy_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 701:4-707:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pc_program_legacy_ops_loop
+  (tpcs : Slice Std.U16) (max : Std.U32) (n : Std.Usize) (idx : Std.Usize)
+  (bad_tpc : Bool) :
+  RustM Bool
+  := do
+  loop
+    (fun (idx1, bad_tpc1) => profiler_ops.pc_program_legacy_ops_loop.body tpcs
+      max n idx1 bad_tpc1)
+    (idx, bad_tpc)
+
+/-- [rupti::profiler_ops::pc_program_legacy_ops]:
+    Source: 'src/profiler_ops.rs', lines 678:0-758:1
+    Visibility: public -/
+def profiler_ops.pc_program_legacy_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (params : (Std.U32 × Std.I32 × Std.U32)) (tpcs : Slice Std.U16) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (c, bw_flag, max) := params
+  let n ← core.slice.Slice.len tpcs
+  let b1 ← pma.valid_mode b.mode
+  if b1
+  then
+    if n < 1#usize
+    then ok ((-22)#i32, os, b)
+    else
+      if n > 63#usize
+      then ok ((-22)#i32, os, b)
+      else
+        if max < 1#u32
+        then ok ((-22)#i32, os, b)
+        else
+          if max > 16#u32
+          then ok ((-22)#i32, os, b)
+          else
+            if c > 255#u32
+            then ok ((-22)#i32, os, b)
+            else
+              if bw_flag < 0#i32
+              then ok ((-22)#i32, os, b)
+              else
+                if bw_flag > 1#i32
+                then ok ((-22)#i32, os, b)
+                else
+                  let bad_tpc ←
+                    profiler_ops.pc_program_legacy_ops_loop tpcs max n 0#usize
+                      false
+                  if bad_tpc
+                  then ok ((-22)#i32, os, b)
+                  else
+                    let gr ←
+                      if bw_flag = 1#i32
+                      then ok 4341760#u32
+                      else ok 4298752#u32
+                    if bw_flag = 1#i32
+                    then
+                      let (rc, os1) ←
+                        profiler_ops.pm_credits_ops ProfilerOsInst os r c tpcs
+                      if rc != 0#i32
+                      then ok (rc, os1, { b with count := 0#u32 })
+                      else
+                        let i ← lift (UScalar.cast .U32 n)
+                        let (rc1, os2, b2) ←
+                          profiler_ops.pc_legacy_globals_ops ProfilerOsInst os1
+                            r profile { b with count := 0#u32 } (bw_flag =
+                            1#i32) i
+                        if rc1 != 0#i32
+                        then ok (rc1, os2, b2)
+                        else
+                          if bw_flag = 1#i32
+                          then
+                            let (rc2, os3, b3) ←
+                              profiler_ops.pc_legacy_bw_clear_ops
+                                ProfilerOsInst os2 r profile b2 tpcs
+                            if rc2 != 0#i32
+                            then ok (rc2, os3, b3)
+                            else
+                              let i1 ← gr + 772#u32
+                              let (rc3, os4, b4) ←
+                                profiler_ops.legacy_emit_ops ProfilerOsInst os3
+                                  r profile b3 (bw_flag = 1#i32, false) (i1,
+                                  8421514#u32, core.num.U32.MAX, 0#u8)
+                              if rc3 != 0#i32
+                              then ok (rc3, os4, b4)
+                              else
+                                let (rc4, os5, b5) ←
+                                  profiler_ops.legacy_flush_ops ProfilerOsInst
+                                    os4 r profile b4 (bw_flag = 1#i32) false
+                                if rc4 != 0#i32
+                                then ok (rc4, os5, b5)
+                                else
+                                  let (rc5, os6, b6) ←
+                                    profiler_ops.pc_legacy_sms_ops
+                                      ProfilerOsInst os5 r profile b5 (bw_flag
+                                      = 1#i32) max tpcs
+                                  if rc5 != 0#i32
+                                  then ok (rc5, os6, b6)
+                                  else
+                                    let i2 ← gr + 988#u32
+                                    let (rc6, os7, b7) ←
+                                      profiler_ops.legacy_emit_ops
+                                        ProfilerOsInst os6 r profile b6
+                                        (bw_flag = 1#i32, false) (i2, 1#u32,
+                                        core.num.U32.MAX, 1#u8)
+                                    if rc6 != 0#i32
+                                    then ok (rc6, os7, b7)
+                                    else
+                                      profiler_ops.legacy_flush_ops
+                                        ProfilerOsInst os7 r profile b7
+                                        (bw_flag = 1#i32) false
+                          else
+                            let i1 ← gr + 772#u32
+                            let (rc2, os3, b3) ←
+                              profiler_ops.legacy_emit_ops ProfilerOsInst os2 r
+                                profile b2 (bw_flag = 1#i32, false) (i1,
+                                8421514#u32, core.num.U32.MAX, 0#u8)
+                            if rc2 != 0#i32
+                            then ok (rc2, os3, b3)
+                            else
+                              let (rc3, os4, b4) ←
+                                profiler_ops.legacy_flush_ops ProfilerOsInst
+                                  os3 r profile b3 (bw_flag = 1#i32) false
+                              if rc3 != 0#i32
+                              then ok (rc3, os4, b4)
+                              else
+                                let (rc4, os5, b5) ←
+                                  profiler_ops.pc_legacy_sms_ops ProfilerOsInst
+                                    os4 r profile b4 (bw_flag = 1#i32) max tpcs
+                                if rc4 != 0#i32
+                                then ok (rc4, os5, b5)
+                                else
+                                  let i2 ← gr + 988#u32
+                                  let (rc5, os6, b6) ←
+                                    profiler_ops.legacy_emit_ops ProfilerOsInst
+                                      os5 r profile b5 (bw_flag = 1#i32, false)
+                                      (i2, 1#u32, core.num.U32.MAX, 1#u8)
+                                  if rc5 != 0#i32
+                                  then ok (rc5, os6, b6)
+                                  else
+                                    profiler_ops.legacy_flush_ops
+                                      ProfilerOsInst os6 r profile b6 (bw_flag
+                                      = 1#i32) false
+                    else
+                      let i ← lift (UScalar.cast .U32 n)
+                      let (rc, os1, b2) ←
+                        profiler_ops.pc_legacy_pmm_enable_ops ProfilerOsInst os
+                          r profile { b with count := 0#u32 } i
+                      if rc != 0#i32
+                      then ok (rc, os1, b2)
+                      else
+                        let (rc1, os2) ←
+                          profiler_ops.pm_credits_ops ProfilerOsInst os1 r c
+                            tpcs
+                        if rc1 != 0#i32
+                        then ok (rc1, os2, b2)
+                        else
+                          let i1 ← lift (UScalar.cast .U32 n)
+                          let (rc2, os3, b3) ←
+                            profiler_ops.pc_legacy_globals_ops ProfilerOsInst
+                              os2 r profile b2 (bw_flag = 1#i32) i1
+                          if rc2 != 0#i32
+                          then ok (rc2, os3, b3)
+                          else
+                            if bw_flag = 1#i32
+                            then
+                              let (rc3, os4, b4) ←
+                                profiler_ops.pc_legacy_bw_clear_ops
+                                  ProfilerOsInst os3 r profile b3 tpcs
+                              if rc3 != 0#i32
+                              then ok (rc3, os4, b4)
+                              else
+                                let i2 ← gr + 772#u32
+                                let (rc4, os5, b5) ←
+                                  profiler_ops.legacy_emit_ops ProfilerOsInst
+                                    os4 r profile b4 (bw_flag = 1#i32, false)
+                                    (i2, 8421514#u32, core.num.U32.MAX, 0#u8)
+                                if rc4 != 0#i32
+                                then ok (rc4, os5, b5)
+                                else
+                                  let (rc5, os6, b6) ←
+                                    profiler_ops.legacy_flush_ops
+                                      ProfilerOsInst os5 r profile b5 (bw_flag
+                                      = 1#i32) false
+                                  if rc5 != 0#i32
+                                  then ok (rc5, os6, b6)
+                                  else
+                                    let (rc6, os7, b7) ←
+                                      profiler_ops.pc_legacy_sms_ops
+                                        ProfilerOsInst os6 r profile b6
+                                        (bw_flag = 1#i32) max tpcs
+                                    if rc6 != 0#i32
+                                    then ok (rc6, os7, b7)
+                                    else
+                                      let i3 ← gr + 988#u32
+                                      let (rc7, os8, b8) ←
+                                        profiler_ops.legacy_emit_ops
+                                          ProfilerOsInst os7 r profile b7
+                                          (bw_flag = 1#i32, false) (i3, 1#u32,
+                                          core.num.U32.MAX, 1#u8)
+                                      if rc7 != 0#i32
+                                      then ok (rc7, os8, b8)
+                                      else
+                                        profiler_ops.legacy_flush_ops
+                                          ProfilerOsInst os8 r profile b8
+                                          (bw_flag = 1#i32) false
+                            else
+                              let i2 ← gr + 772#u32
+                              let (rc3, os4, b4) ←
+                                profiler_ops.legacy_emit_ops ProfilerOsInst os3
+                                  r profile b3 (bw_flag = 1#i32, false) (i2,
+                                  8421514#u32, core.num.U32.MAX, 0#u8)
+                              if rc3 != 0#i32
+                              then ok (rc3, os4, b4)
+                              else
+                                let (rc4, os5, b5) ←
+                                  profiler_ops.legacy_flush_ops ProfilerOsInst
+                                    os4 r profile b4 (bw_flag = 1#i32) false
+                                if rc4 != 0#i32
+                                then ok (rc4, os5, b5)
+                                else
+                                  let (rc5, os6, b6) ←
+                                    profiler_ops.pc_legacy_sms_ops
+                                      ProfilerOsInst os5 r profile b5 (bw_flag
+                                      = 1#i32) max tpcs
+                                  if rc5 != 0#i32
+                                  then ok (rc5, os6, b6)
+                                  else
+                                    let i3 ← gr + 988#u32
+                                    let (rc6, os7, b7) ←
+                                      profiler_ops.legacy_emit_ops
+                                        ProfilerOsInst os6 r profile b6
+                                        (bw_flag = 1#i32, false) (i3, 1#u32,
+                                        core.num.U32.MAX, 1#u8)
+                                    if rc6 != 0#i32
+                                    then ok (rc6, os7, b7)
+                                    else
+                                      profiler_ops.legacy_flush_ops
+                                        ProfilerOsInst os7 r profile b7
+                                        (bw_flag = 1#i32) false
+  else ok ((-22)#i32, os, b)
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 771:8-776:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.program_pc_globals_ops_loop0.body
+  (top : rm_proto.Topology) (b : rm_proto.Batch) (err : Std.I32) (g : Std.U32)
+  :
+  RustM (ControlFlow (rm_proto.Batch × Std.I32 × Std.U32) (rm_proto.Batch ×
+    rm_proto.Topology × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if g < top.gpcs
+    then
+      let i ← g * 512#u32
+      let i1 ← 2375680#u32 + i
+      let (b1, b2) ← rm_proto.Batch.write b i1 256#u32 256#u32 0#u8
+      let err1 ← if b1
+                   then ok err
+                   else ok (-22)#i32
+      let g1 ← g + 1#u32
+      ok (cont (b2, err1, g1))
+    else ok (done (b, top, err))
+  else ok (done (b, top, err))
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 771:8-776:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.program_pc_globals_ops_loop0
+  (b : rm_proto.Batch) (top : rm_proto.Topology) (err : Std.I32) (g : Std.U32)
+  :
+  RustM (rm_proto.Batch × rm_proto.Topology × Std.I32)
+  := do
+  loop
+    (fun (b1, err1, g1) => profiler_ops.program_pc_globals_ops_loop0.body top
+      b1 err1 g1)
+    (b, err, g)
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 783:4-795:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.program_pc_globals_ops_loop1.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (top : rm_proto.Topology) (os : O) (b : rm_proto.Batch) (v : pma.Variant)
+  (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × pma.Variant × Std.I32 × Std.U32
+    × Bool) (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      let o ← pma.global_write_for v i top.gpcs
+      match o with
+      | core.option.Option.None => ok (cont (os, b, v, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, value) := p
+        let (err1, os1, b1) ←
+          profiler_ops.batch_write_ops ProfilerOsInst os r profile b reg value
+            0#u8
+        let (os2, b2, v1, err2) ←
+          if err1 = 0#i32
+          then
+            do
+            let b3 ←
+              match v with
+              | pma.Variant.Legacy => ok false
+              | pma.Variant.Volta => ok false
+              | pma.Variant.Turing => ok false
+              | pma.Variant.Ampere => ok false
+              | pma.Variant.Hopper => ok false
+              | pma.Variant.Ada => ok false
+              | pma.Variant.Gb202 => ok true
+              | pma.Variant.Gb100 => ok false
+              | pma.Variant.Gb20b => ok false
+            let optional ←
+              if b3
+              then
+                if reg >= 2822456#u32
+                then ok (reg <= 2822476#u32)
+                else ok false
+              else ok false
+            let (err3, os3, b4) ←
+              profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1
+                optional
+            ok (os3, b4, v, err3)
+          else ok (os1, b1, v, err1)
+        let i1 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os2, b2, v1, err2, i1, more))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 783:4-795:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.program_pc_globals_ops_loop1
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (top : rm_proto.Topology) (err : Std.I32) (i : Std.U32)
+  (more : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, v1, err1, i1, more1) =>
+      profiler_ops.program_pc_globals_ops_loop1.body ProfilerOsInst r profile
+      top os1 b1 v1 err1 i1 more1)
+    (os, b, v, err, i, more)
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop body 2:
+    Source: 'src/profiler_ops.rs', lines 783:4-795:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.program_pc_globals_ops_loop2.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (top : rm_proto.Topology) (os : O) (b : rm_proto.Batch) (v : pma.Variant)
+  (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × pma.Variant × Std.I32 × Std.U32
+    × Bool) (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      let o ← pma.global_write_for v i top.gpcs
+      match o with
+      | core.option.Option.None => ok (cont (os, b, v, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, value) := p
+        let (err1, os1, b1) ←
+          profiler_ops.batch_write_ops ProfilerOsInst os r profile b reg value
+            0#u8
+        let (os2, b2, v1, err2) ←
+          if err1 = 0#i32
+          then
+            do
+            let b3 ←
+              match v with
+              | pma.Variant.Legacy => ok false
+              | pma.Variant.Volta => ok false
+              | pma.Variant.Turing => ok false
+              | pma.Variant.Ampere => ok false
+              | pma.Variant.Hopper => ok false
+              | pma.Variant.Ada => ok false
+              | pma.Variant.Gb202 => ok true
+              | pma.Variant.Gb100 => ok false
+              | pma.Variant.Gb20b => ok false
+            let optional ←
+              if b3
+              then
+                if reg >= 2822456#u32
+                then ok (reg <= 2822476#u32)
+                else ok false
+              else ok false
+            let (err3, os3, b4) ←
+              profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1
+                optional
+            ok (os3, b4, v, err3)
+          else ok (os1, b1, v, err1)
+        let i1 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os2, b2, v1, err2, i1, more))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]: loop 2:
+    Source: 'src/profiler_ops.rs', lines 783:4-795:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.program_pc_globals_ops_loop2
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (top : rm_proto.Topology) (err : Std.I32) (i : Std.U32)
+  (more : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, v1, err1, i1, more1) =>
+      profiler_ops.program_pc_globals_ops_loop2.body ProfilerOsInst r profile
+      top os1 b1 v1 err1 i1 more1)
+    (os, b, v, err, i, more)
+
+/-- [rupti::profiler_ops::program_pc_globals_ops]:
+    Source: 'src/profiler_ops.rs', lines 760:0-797:1
+    Visibility: public -/
+def profiler_ops.program_pc_globals_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (top : rm_proto.Topology) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let b1 ← profiler_ops.pre_blackwell v
+  if b1
+  then
+    let (b2, top1, err) ←
+      profiler_ops.program_pc_globals_ops_loop0 b top 0#i32 0#u32
+    let (os1, b3, err1) ←
+      if err = 0#i32
+      then
+        do
+        let (err2, os2, b4) ←
+          profiler_ops.batch_flush_ops ProfilerOsInst os r profile b2 false
+        ok (os2, b4, err2)
+      else ok (os, b2, err)
+    profiler_ops.program_pc_globals_ops_loop1 ProfilerOsInst os1 r profile b3 v
+      top1 err1 0#u32 true
+  else
+    profiler_ops.program_pc_globals_ops_loop2 ProfilerOsInst os r profile b v
+      top 0#i32 0#u32 true
+
+/-- [rupti::profiler_ops::program_pc_router_reset_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 810:4-817:5 -/
+@[rust_loop_body]
+def profiler_ops.program_pc_router_reset_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (g32 : Std.U32) (os : O) (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32)
+  (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32 × Bool)
+    (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if more
+    then
+      let o ← pma.gpc_router_reset v g32 i
+      match o with
+      | core.option.Option.None => ok (cont (os, b, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, value) := p
+        let (err1, os1, b1) ←
+          profiler_ops.batch_write_ops ProfilerOsInst os r profile b reg value
+            0#u8
+        let i1 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os1, b1, err1, i1, more))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_router_reset_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 810:4-817:5 -/
+@[rust_loop]
+def profiler_ops.program_pc_router_reset_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (g32 : Std.U32) (err : Std.I32) (i : Std.U32) (more : Bool)
+  :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, i1, more1) =>
+      profiler_ops.program_pc_router_reset_ops_loop.body ProfilerOsInst r
+      profile v g32 os1 b1 err1 i1 more1)
+    (os, b, err, i, more)
+
+/-- [rupti::profiler_ops::program_pc_router_reset_ops]:
+    Source: 'src/profiler_ops.rs', lines 799:0-819:1 -/
+@[reducible]
+def profiler_ops.program_pc_router_reset_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (g32 : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  profiler_ops.program_pc_router_reset_ops_loop ProfilerOsInst os r profile b v
+    g32 0#i32 0#u32 true
+
+/-- [rupti::profiler_ops::program_pc_router_gb202_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 836:12-847:13 -/
+@[rust_loop_body]
+def profiler_ops.program_pc_router_gb202_ops_loop0_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (g32 : Std.U32)
+  (regs : Array Std.U32 4#usize) (t : Std.U32) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (ri : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if ri < 4#usize
+    then
+      let i ← g32 * 16384#u32
+      let i1 ← 2097664#u32 + i
+      let i2 ← t * 512#u32
+      let i3 ← i1 + i2
+      let i4 ← Array.index_usize regs ri
+      let i5 ← i3 + i4
+      let (err1, os1, b1) ←
+        profiler_ops.batch_write_ops ProfilerOsInst os r profile b i5 0#u32
+          0#u8
+      let ri1 ← ri + 1#usize
+      ok (cont (os1, b1, err1, ri1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::program_pc_router_gb202_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 836:12-847:13 -/
+@[rust_loop]
+def profiler_ops.program_pc_router_gb202_ops_loop0_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g32 : Std.U32) (regs : Array Std.U32 4#usize) (err : Std.I32) (t : Std.U32)
+  (ri : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, ri1) =>
+      profiler_ops.program_pc_router_gb202_ops_loop0_loop0.body ProfilerOsInst
+      r profile g32 regs t os1 b1 err1 ri1)
+    (os, b, err, ri)
+
+/-- [rupti::profiler_ops::program_pc_router_gb202_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 833:4-850:5 -/
+@[rust_loop_body]
+def profiler_ops.program_pc_router_gb202_ops_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (g32 : Std.U32)
+  (mask : Std.U32) (max_tpc : Std.U32) (regs : Array Std.U32 4#usize) 
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (t : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (Std.I32 × O
+    × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if t < max_tpc
+    then
+      let i ← 1#u32 <<< t
+      let i1 ← lift (mask &&& i)
+      if i1 != 0#u32
+      then
+        let (os1, b1, err1) ←
+          profiler_ops.program_pc_router_gb202_ops_loop0_loop0 ProfilerOsInst
+            os r profile b g32 regs err t 0#usize
+        let t1 ← t + 1#u32
+        ok (cont (os1, b1, err1, t1))
+      else let t1 ← t + 1#u32
+           ok (cont (os, b, err, t1))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_router_gb202_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 833:4-850:5 -/
+@[rust_loop]
+def profiler_ops.program_pc_router_gb202_ops_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g32 : Std.U32) (mask : Std.U32) (max_tpc : Std.U32)
+  (regs : Array Std.U32 4#usize) (err : Std.I32) (t : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, t1) =>
+      profiler_ops.program_pc_router_gb202_ops_loop0.body ProfilerOsInst r
+      profile g32 mask max_tpc regs os1 b1 err1 t1)
+    (os, b, err, t)
+
+/-- [rupti::profiler_ops::program_pc_router_gb202_ops]:
+    Source: 'src/profiler_ops.rs', lines 821:0-852:1 -/
+@[reducible]
+def profiler_ops.program_pc_router_gb202_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (g32 : Std.U32) (mask : Std.U32) (max_tpc : Std.U32) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  profiler_ops.program_pc_router_gb202_ops_loop0 ProfilerOsInst os r profile b
+    g32 mask max_tpc
+    (Array.make 4#usize [ 256#u32, 264#u32, 272#u32, 288#u32 ]) 0#i32 0#u32
+
+/-- [rupti::profiler_ops::program_pc_router_gpc_ops]:
+    Source: 'src/profiler_ops.rs', lines 854:0-874:1 -/
+def profiler_ops.program_pc_router_gpc_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (dims : (Std.U32 × Std.U32 × Std.U32)) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (g32, mask, max_tpc) := dims
+  let (rc, os1, b1) ←
+    profiler_ops.program_pc_router_reset_ops ProfilerOsInst os r profile b v
+      g32
+  if rc != 0#i32
+  then ok (rc, os1, b1)
+  else
+    let b2 ←
+      match v with
+      | pma.Variant.Legacy => ok false
+      | pma.Variant.Volta => ok false
+      | pma.Variant.Turing => ok false
+      | pma.Variant.Ampere => ok false
+      | pma.Variant.Hopper => ok false
+      | pma.Variant.Ada => ok false
+      | pma.Variant.Gb202 => ok true
+      | pma.Variant.Gb100 => ok false
+      | pma.Variant.Gb20b => ok false
+    if b2
+    then
+      let (rc2, os2, b3) ←
+        profiler_ops.program_pc_router_gb202_ops ProfilerOsInst os1 r profile
+          b1 g32 mask max_tpc
+      if rc2 != 0#i32
+      then ok (rc2, os2, b3)
+      else
+        match v with
+        | pma.Variant.Legacy =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Volta =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Turing =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Ampere =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Hopper =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Ada =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Gb202 =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 true
+        | pma.Variant.Gb100 =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
+        | pma.Variant.Gb20b =>
+          profiler_ops.batch_flush_ops ProfilerOsInst os2 r profile b3 false
     else
       match v with
-      | pma.Variant.Legacy => ok core.option.Option.None
-      | pma.Variant.Volta => ok core.option.Option.None
-      | pma.Variant.Turing => ok core.option.Option.None
-      | pma.Variant.Ampere => ok core.option.Option.None
+      | pma.Variant.Legacy =>
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+      | pma.Variant.Volta =>
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+      | pma.Variant.Turing =>
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+      | pma.Variant.Ampere =>
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
       | pma.Variant.Hopper =>
-        let i ← gpc * 16384#u32
-        let i1 ← 1573888#u32 + i
-        let i2 ← local_tpc * 512#u32
-        let sm0 ← i1 + i2
-        let i3 ← 1576960#u32 + i
-        let sm1 ← i3 + i2
-        match slot with
-        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
-        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
-        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
-        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
-        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
-        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
-        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
-        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
-        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2099200#u32, 8#u32, 1359#u32))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2100224#u32, 9#u32, 1361#u32))
-        | 11#uscalar =>
-          let i4 ← 2100224#u32 + 512#u32
-          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2375680#u32, 11#u32, 1012#u32))
-        | _ => ok core.option.Option.None
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
       | pma.Variant.Ada =>
-        let i ← gpc * 16384#u32
-        let i1 ← 1573888#u32 + i
-        let i2 ← local_tpc * 512#u32
-        let sm0 ← i1 + i2
-        let i3 ← 1576960#u32 + i
-        let sm1 ← i3 + i2
-        match slot with
-        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
-        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
-        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
-        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
-        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
-        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
-        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
-        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
-        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
-        | 11#uscalar =>
-          let i4 ← 2098688#u32 + 512#u32
-          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
-        | _ => ok core.option.Option.None
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
       | pma.Variant.Gb202 =>
-        let i ← gpc * 16384#u32
-        let i1 ← 2099200#u32 + i
-        let i2 ← local_tpc * 512#u32
-        let sm0 ← i1 + i2
-        let i3 ← 2103296#u32 + i
-        let sm1 ← i3 + i2
-        match slot with
-        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
-        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
-        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
-        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
-        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
-        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
-        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
-        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
-        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (1573888#u32, 8#u32, 1359#u32))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (1574912#u32, 9#u32, 1361#u32))
-        | 11#uscalar =>
-          let i4 ← 1574912#u32 + 512#u32
-          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2502656#u32, 11#u32, 1012#u32))
-        | _ => ok core.option.Option.None
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 true
       | pma.Variant.Gb100 =>
-        let i ← gpc * 32768#u32
-        let i1 ← 1575424#u32 + i
-        let i2 ← local_tpc * 512#u32
-        let sm0 ← i1 + i2
-        let i3 ← 1580544#u32 + i
-        let sm1 ← i3 + i2
-        match slot with
-        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
-        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
-        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
-        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
-        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
-        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
-        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
-        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
-        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2103296#u32, 8#u32, 1359#u32))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2104320#u32, 9#u32, 1361#u32))
-        | 11#uscalar =>
-          let i4 ← 2104320#u32 + 512#u32
-          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2408448#u32, 11#u32, 1012#u32))
-        | _ => ok core.option.Option.None
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
       | pma.Variant.Gb20b =>
-        let i ← gpc * 16384#u32
-        let i1 ← 1573888#u32 + i
-        let i2 ← local_tpc * 512#u32
-        let sm0 ← i1 + i2
-        let i3 ← 1576960#u32 + i
-        let sm1 ← i3 + i2
-        match slot with
-        | 0#uscalar => ok (core.option.Option.Some (sm0, 0#u32, 1013#u32))
-        | 1#uscalar => ok (core.option.Option.Some (sm1, 1#u32, 1014#u32))
-        | 2#uscalar => ok (core.option.Option.Some (sm0, 2#u32, 1015#u32))
-        | 3#uscalar => ok (core.option.Option.Some (sm1, 3#u32, 1016#u32))
-        | 4#uscalar => ok (core.option.Option.Some (sm1, 5#u32, 1018#u32))
-        | 5#uscalar => ok (core.option.Option.Some (sm0, 6#u32, 1019#u32))
-        | 6#uscalar => ok (core.option.Option.Some (sm0, 7#u32, 1020#u32))
-        | 7#uscalar => ok (core.option.Option.Some (sm0, 5#u32, 1021#u32))
-        | 8#uscalar => ok (core.option.Option.Some (sm1, 7#u32, 1022#u32))
-        | 9#uscalar =>
-          ok (core.option.Option.Some (2097664#u32, 8#u32, 1359#u32))
-        | 10#uscalar =>
-          ok (core.option.Option.Some (2098688#u32, 9#u32, 1361#u32))
-        | 11#uscalar =>
-          let i4 ← 2098688#u32 + 512#u32
-          ok (core.option.Option.Some (i4, 10#u32, 1362#u32))
-        | 12#uscalar =>
-          ok (core.option.Option.Some (2359296#u32, 11#u32, 1012#u32))
-        | _ => ok core.option.Option.None
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
 
-/-- [rupti::pma::pmm_stream_slot_tpc]:
-    Source: 'src/pma.rs', lines 755:0-765:1
+/-- [rupti::profiler_ops::program_pc_routers_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 887:4-891:5
     Visibility: public -/
-def pma.pmm_stream_slot_tpc
-  (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
-  match slot with
-  | 0#uscalar => ok (core.option.Option.Some 0#u32)
-  | 1#uscalar => ok (core.option.Option.Some 0#u32)
-  | 2#uscalar => ok (core.option.Option.Some 1#u32)
-  | 3#uscalar => ok (core.option.Option.Some 1#u32)
-  | 4#uscalar => ok (core.option.Option.Some 2#u32)
-  | 5#uscalar => ok (core.option.Option.Some 3#u32)
-  | 6#uscalar => ok (core.option.Option.Some 4#u32)
-  | 7#uscalar => ok (core.option.Option.Some 5#u32)
-  | 8#uscalar => ok (core.option.Option.Some 5#u32)
-  | _ => ok core.option.Option.None
-
-/-- [rupti::pma::pmm_metric_program_write]:
-    Source: 'src/pma.rs', lines 769:0-913:1
-    Visibility: public -/
-def pma.pmm_metric_program_write
-  (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
-  RustM (core.option.Option (Std.U32 × Std.U32))
+@[rust_loop_body]
+def profiler_ops.program_pc_routers_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (i : Std.U32) (a : Array Std.U32 32#usize) (gpcs : Std.Usize) (os : O)
+  (b : rm_proto.Batch) (err : Std.I32) (g : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (Std.I32 ×
+    O × rm_proto.Batch))
   := do
-  let i1 ← lift (base &&& 3#u32)
-  if i1 != 0#u32
-  then ok core.option.Option.None
-  else
-    let i2 ← core.num.U32.MAX - 304#u32
-    if base > i2
-    then ok core.option.Option.None
-    else
-      if profile >= 12#u32
-      then ok core.option.Option.None
-      else
-        if tag > 4095#u32
-        then ok core.option.Option.None
-        else
-          if i >= 29#u32
-          then ok core.option.Option.None
-          else
-            let value ←
-              match i with
-              | 0#uscalar => ok 0#u32
-              | 1#uscalar => ok 1#u32
-              | 2#uscalar => ok 0#u32
-              | 3#uscalar => ok 0#u32
-              | 4#uscalar => ok 0#u32
-              | 5#uscalar => ok 0#u32
-              | 6#uscalar => ok 256#u32
-              | 7#uscalar => ok 134217728#u32
-              | 8#uscalar => ok 167772160#u32
-              | 9#uscalar =>
-                match profile with
-                | 1#uscalar => ok 33554432#u32
-                | 3#uscalar => ok 33554432#u32
-                | 4#uscalar => ok 33554432#u32
-                | 8#uscalar => ok 33554432#u32
-                | 10#uscalar => ok 33554432#u32
-                | 11#uscalar => ok 33554432#u32
-                | 9#uscalar => ok 100663296#u32
-                | _ => ok 0#u32
-              | 10#uscalar =>
-                match profile with
-                | 1#uscalar => ok 50331648#u32
-                | 3#uscalar => ok 50331648#u32
-                | 8#uscalar => ok 50331648#u32
-                | 11#uscalar => ok 50331648#u32
-                | _ => ok 0#u32
-              | 11#uscalar =>
-                match profile with
-                | 1#uscalar => ok 67108864#u32
-                | 3#uscalar => ok 67108864#u32
-                | _ => ok 0#u32
-              | 12#uscalar =>
-                match profile with
-                | 1#uscalar => ok 83886080#u32
-                | 3#uscalar => ok 83886080#u32
-                | _ => ok 0#u32
-              | 13#uscalar =>
-                match profile with
-                | 0#uscalar => ok 202375231#u32
-                | 1#uscalar => ok 524289#u32
-                | 3#uscalar => ok 524289#u32
-                | 4#uscalar => ok 524289#u32
-                | 8#uscalar => ok 524289#u32
-                | 10#uscalar => ok 524289#u32
-                | 11#uscalar => ok 524289#u32
-                | 2#uscalar => ok 202375199#u32
-                | _ =>
-                  if 5#u32 <= profile
-                  then
-                    if profile <= 7#u32
-                    then ok 202375183#u32
-                    else ok 1048591#u32
-                  else ok 1048591#u32
-              | 14#uscalar =>
-                match profile with
-                | 0#uscalar => ok 205520897#u32
-                | 1#uscalar => ok 34078721#u32
-                | 3#uscalar => ok 34078721#u32
-                | 8#uscalar => ok 34078721#u32
-                | 11#uscalar => ok 34078721#u32
-                | 2#uscalar => ok 204996639#u32
-                | _ =>
-                  if 5#u32 <= profile
-                  then if profile <= 7#u32
-                       then ok 204472335#u32
-                       else ok 0#u32
-                  else ok 0#u32
-              | 15#uscalar =>
-                match profile with
-                | 1#uscalar => ok 67633153#u32
-                | 3#uscalar => ok 67633153#u32
-                | _ =>
-                  if 5#u32 <= profile
-                  then if profile <= 7#u32
-                       then ok 206569487#u32
-                       else ok 0#u32
-                  else ok 0#u32
-              | 16#uscalar =>
-                match profile with
-                | 1#uscalar => ok 101187585#u32
-                | 3#uscalar => ok 101187585#u32
-                | _ =>
-                  if 5#u32 <= profile
-                  then if profile <= 7#u32
-                       then ok 208666639#u32
-                       else ok 0#u32
-                  else ok 0#u32
-              | 17#uscalar =>
-                match profile with
-                | 0#uscalar => ok 11410716#u32
-                | 2#uscalar => ok 2459013258#u32
-                | 5#uscalar => ok 1583176795#u32
-                | 6#uscalar => ok 1667391840#u32
-                | 7#uscalar => ok 1498961750#u32
-                | 9#uscalar => ok 28#u32
-                | _ => ok 0#u32
-              | 18#uscalar =>
-                match profile with
-                | 1#uscalar => ok 65280#u32
-                | 3#uscalar => ok 65280#u32
-                | 8#uscalar => ok 65280#u32
-                | 11#uscalar => ok 65280#u32
-                | _ => ok 0#u32
-              | 19#uscalar =>
-                match profile with
-                | 2#uscalar => ok 38035#u32
-                | 5#uscalar => ok 1852664939#u32
-                | 6#uscalar => ok 1936879984#u32
-                | 7#uscalar => ok 1768449894#u32
-                | _ => ok 0#u32
-              | 20#uscalar =>
-                match profile with
-                | 1#uscalar => ok 65280#u32
-                | 3#uscalar => ok 65280#u32
-                | _ => ok 0#u32
-              | 21#uscalar =>
-                match profile with
-                | 0#uscalar => ok 454695192#u32
-                | 1#uscalar => ok 2222220372#u32
-                | 2#uscalar => ok 2307426182#u32
-                | 3#uscalar => ok 2138005327#u32
-                | 4#uscalar => ok 174#u32
-                | 5#uscalar => ok 1313688651#u32
-                | 6#uscalar => ok 1397903696#u32
-                | 7#uscalar => ok 1229473606#u32
-                | 8#uscalar => ok 5910#u32
-                | 9#uscalar => ok 421009174#u32
-                | 10#uscalar => ok 28#u32
-                | _ => ok 22872#u32
-              | 22#uscalar =>
-                match profile with
-                | 1#uscalar => ok 65280#u32
-                | 3#uscalar => ok 65280#u32
-                | 4#uscalar => ok 65280#u32
-                | 8#uscalar => ok 65280#u32
-                | 9#uscalar => ok 65280#u32
-                | 10#uscalar => ok 65280#u32
-                | 11#uscalar => ok 65280#u32
-                | _ => ok 0#u32
-              | 23#uscalar =>
-                match profile with
-                | 5#uscalar => ok 2122153083#u32
-                | 6#uscalar => ok 2206368128#u32
-                | 7#uscalar => ok 2037938038#u32
-                | _ => ok 0#u32
-              | 24#uscalar =>
-                match profile with
-                | 1#uscalar => ok 65280#u32
-                | 3#uscalar => ok 65280#u32
-                | _ => ok 0#u32
-              | 25#uscalar => ok 2#u32
-              | 26#uscalar => ok 67108864#u32
-              | 27#uscalar => ok tag
-              | _ => ok 5#u32
-            let offset ←
-              match i with
-              | 0#uscalar => ok 156#u32
-              | 1#uscalar => ok 236#u32
-              | 2#uscalar => ok 264#u32
-              | 3#uscalar => ok 272#u32
-              | 4#uscalar => ok 256#u32
-              | 5#uscalar => ok 292#u32
-              | 6#uscalar => ok 200#u32
-              | 7#uscalar => ok 48#u32
-              | 8#uscalar => ok 52#u32
-              | 9#uscalar => ok 0#u32
-              | 10#uscalar => ok 4#u32
-              | 11#uscalar => ok 8#u32
-              | 12#uscalar => ok 12#u32
-              | 13#uscalar => ok 32#u32
-              | 14#uscalar => ok 36#u32
-              | 15#uscalar => ok 40#u32
-              | 16#uscalar => ok 44#u32
-              | 17#uscalar => ok 64#u32
-              | 18#uscalar => ok 68#u32
-              | 19#uscalar => ok 72#u32
-              | 20#uscalar => ok 76#u32
-              | 21#uscalar => ok 80#u32
-              | 22#uscalar => ok 84#u32
-              | 23#uscalar => ok 88#u32
-              | 24#uscalar => ok 92#u32
-              | 25#uscalar => ok 108#u32
-              | 26#uscalar => ok 264#u32
-              | 27#uscalar => ok 296#u32
-              | _ => ok 156#u32
-            let i3 ← base + offset
-            ok (core.option.Option.Some (i3, value))
-
-/-- [rupti::pma::PMA_TAG_SYS]
-    Source: 'src/pma.rs', lines 915:0-915:35
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
-
-/-- [rupti::pma::PMA_TAG_SM0]
-    Source: 'src/pma.rs', lines 916:0-916:35
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
-
-/-- [rupti::pma::PMA_TAG_SM1]
-    Source: 'src/pma.rs', lines 917:0-917:35
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
-
-/-- [rupti::pma::PMA_TAG_SM_L1]
-    Source: 'src/pma.rs', lines 918:0-918:37
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
-
-/-- [rupti::pma::PMA_TAG_SM_TENSOR]
-    Source: 'src/pma.rs', lines 919:0-919:41
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
-
-/-- [rupti::pma::PMA_TAG_SM_ACTIVE]
-    Source: 'src/pma.rs', lines 920:0-920:41
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
-
-/-- [rupti::pma::PMA_TAG_SM_STALL_LSB]
-    Source: 'src/pma.rs', lines 921:0-921:44
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
-
-/-- [rupti::pma::PMA_TAG_SM_STALL_WAIT]
-    Source: 'src/pma.rs', lines 922:0-922:45
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
-
-/-- [rupti::pma::PMA_TAG_SM_STALL_BAR]
-    Source: 'src/pma.rs', lines 923:0-923:44
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
-
-/-- [rupti::pma::PMA_TAG_SM_STALL_SSB]
-    Source: 'src/pma.rs', lines 924:0-924:44
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
-
-/-- [rupti::pma::PMA_TAG_SM_STALL_MATH]
-    Source: 'src/pma.rs', lines 925:0-925:45
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
-
-/-- [rupti::pma::PMA_TAG_FBP]
-    Source: 'src/pma.rs', lines 926:0-926:35
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
-
-/-- [rupti::pma::PMA_TAG_FBP_LTS]
-    Source: 'src/pma.rs', lines 927:0-927:39
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
-
-/-- [rupti::pma::PMA_TAG_FBP_LTS_HIT]
-    Source: 'src/pma.rs', lines 928:0-928:43
-    Visibility: public -/
-@[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
-
-/-- [rupti::pma::decode_pma_packet]:
-    Source: 'src/pma.rs', lines 950:0-989:1
-    Visibility: public -/
-def pma.decode_pma_packet
-  (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
-  let i ← Array.index_usize w 1#usize
-  let hdr ← i >>> 24#i32
-  if hdr = 14#u32
+  if err = 0#i32
   then
-    let i1 ← i >>> 8#i32
-    let i2 ← lift (i1 &&& 255#u32)
-    if i2 = 255#u32
+    if g < gpcs
     then
-      let i3 ← Array.index_usize w 4#usize
-      let i4 ← Array.index_usize w 6#usize
-      let i5 ← lift (UScalar.cast .U64 i4)
-      let i6 ← Array.index_usize w 7#usize
-      let i7 ← lift (UScalar.cast .U64 i6)
-      let i8 ← i7 <<< 32#i32
-      let i9 ← lift (i5 ||| i8)
-      let i10 ← Array.index_usize w 0#usize
-      ok
-        {
-          kind := 1#u8,
-          seq := i3,
-          tag := 255#u32,
-          timestamp_ns := i9,
-          elapsed := i10,
-          ev0 := 0#u32,
-          ev1 := 0#u32,
-          ev2 := 0#u32,
-          ev3 := 0#u32
-        }
-    else
-      if hdr = 6#u32
+      if g < 32#usize
       then
-        let i3 ← Array.index_usize w 6#usize
-        let i4 ← i >>> 8#i32
-        let i5 ← lift (i4 &&& 4095#u32)
-        let i6 ← Array.index_usize w 0#usize
-        let i7 ← Array.index_usize w 2#usize
-        let i8 ← Array.index_usize w 3#usize
-        let i9 ← Array.index_usize w 4#usize
-        let i10 ← Array.index_usize w 5#usize
-        ok
-          {
-            kind := 2#u8,
-            seq := i3,
-            tag := i5,
-            timestamp_ns := 0#u64,
-            elapsed := i6,
-            ev0 := i7,
-            ev1 := i8,
-            ev2 := i9,
-            ev3 := i10
-          }
-      else
-        if hdr = 10#u32
-        then
-          let i3 ← Array.index_usize w 6#usize
-          let i4 ← i >>> 8#i32
-          let i5 ← lift (i4 &&& 4095#u32)
-          let i6 ← Array.index_usize w 0#usize
-          let i7 ← Array.index_usize w 2#usize
-          let i8 ← Array.index_usize w 3#usize
-          let i9 ← Array.index_usize w 4#usize
-          let i10 ← Array.index_usize w 5#usize
-          ok
-            {
-              kind := 2#u8,
-              seq := i3,
-              tag := i5,
-              timestamp_ns := 0#u64,
-              elapsed := i6,
-              ev0 := i7,
-              ev1 := i8,
-              ev2 := i9,
-              ev3 := i10
-            }
-        else
-          ok
-            {
-              kind := 0#u8,
-              seq := 0#u32,
-              tag := 0#u32,
-              timestamp_ns := 0#u64,
-              elapsed := 0#u32,
-              ev0 := 0#u32,
-              ev1 := 0#u32,
-              ev2 := 0#u32,
-              ev3 := 0#u32
-            }
-  else
-    if hdr = 6#u32
-    then
-      let i1 ← Array.index_usize w 6#usize
-      let i2 ← i >>> 8#i32
-      let i3 ← lift (i2 &&& 4095#u32)
-      let i4 ← Array.index_usize w 0#usize
-      let i5 ← Array.index_usize w 2#usize
-      let i6 ← Array.index_usize w 3#usize
-      let i7 ← Array.index_usize w 4#usize
-      let i8 ← Array.index_usize w 5#usize
-      ok
-        {
-          kind := 2#u8,
-          seq := i1,
-          tag := i3,
-          timestamp_ns := 0#u64,
-          elapsed := i4,
-          ev0 := i5,
-          ev1 := i6,
-          ev2 := i7,
-          ev3 := i8
-        }
-    else
-      if hdr = 10#u32
-      then
-        let i1 ← Array.index_usize w 6#usize
-        let i2 ← i >>> 8#i32
-        let i3 ← lift (i2 &&& 4095#u32)
-        let i4 ← Array.index_usize w 0#usize
-        let i5 ← Array.index_usize w 2#usize
-        let i6 ← Array.index_usize w 3#usize
-        let i7 ← Array.index_usize w 4#usize
-        let i8 ← Array.index_usize w 5#usize
-        ok
-          {
-            kind := 2#u8,
-            seq := i1,
-            tag := i3,
-            timestamp_ns := 0#u64,
-            elapsed := i4,
-            ev0 := i5,
-            ev1 := i6,
-            ev2 := i7,
-            ev3 := i8
-          }
-      else
-        ok
-          {
-            kind := 0#u8,
-            seq := 0#u32,
-            tag := 0#u32,
-            timestamp_ns := 0#u64,
-            elapsed := 0#u32,
-            ev0 := 0#u32,
-            ev1 := 0#u32,
-            ev2 := 0#u32,
-            ev3 := 0#u32
-          }
+        let i1 ← lift (UScalar.cast .U32 g)
+        let i2 ← Array.index_usize a g
+        let (err1, os1, b1) ←
+          profiler_ops.program_pc_router_gpc_ops ProfilerOsInst os r profile b
+            v (i1, i2, i)
+        let g1 ← g + 1#usize
+        ok (cont (os1, b1, err1, g1))
+      else ok (done (err, os, b))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
 
-/-- [rupti::pma::pma_record_apply]:
-    Source: 'src/pma.rs', lines 994:0-1056:1
+/-- [rupti::profiler_ops::program_pc_routers_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 887:4-891:5
     Visibility: public -/
-def pma.pma_record_apply
-  (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
-  RustM (Bool × (Array Std.U32 20#usize))
+@[rust_loop]
+def profiler_ops.program_pc_routers_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (i : Std.U32) (a : Array Std.U32 32#usize) (err : Std.I32)
+  (gpcs : Std.Usize) (g : Std.Usize) :
+  RustM (Std.I32 × O × rm_proto.Batch)
   := do
-  if rec.kind != 2#u8
-  then ok (false, acc)
-  else
-    let i ← core.num.U32.wrapping_add rec.ev0 rec.ev1
-    let i1 ← core.num.U32.wrapping_add i rec.ev2
-    let sum4 ← core.num.U32.wrapping_add i1 rec.ev3
-    if rec.tag = pma.PMA_TAG_SM0
+  loop
+    (fun (os1, b1, err1, g1) => profiler_ops.program_pc_routers_ops_loop.body
+      ProfilerOsInst r profile v i a gpcs os1 b1 err1 g1)
+    (os, b, err, g)
+
+/-- [rupti::profiler_ops::program_pc_routers_ops]:
+    Source: 'src/profiler_ops.rs', lines 876:0-893:1
+    Visibility: public -/
+def profiler_ops.program_pc_routers_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (top : rm_proto.Topology) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let gpcs ← lift (UScalar.cast .Usize top.gpcs)
+  profiler_ops.program_pc_routers_ops_loop ProfilerOsInst os r profile b v
+    top.max_tpc top.masks 0#i32 gpcs 0#usize
+
+/-- [rupti::profiler_ops::program_pc_sm_single_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 910:4-917:5 -/
+@[rust_loop_body]
+def profiler_ops.program_pc_sm_single_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (g32 : Std.U32) (logical : Std.U32) (sm : Std.U32) (base : Std.U32) 
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32 × Bool)
+    (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if more
     then
-      let i2 ← Array.index_usize acc 4#usize
-      let i3 ← core.num.U32.wrapping_add i2 rec.elapsed
-      let acc1 ← Array.update acc 4#usize i3
-      let i4 ← Array.index_usize acc1 6#usize
-      let i5 ← core.num.U32.wrapping_add i4 rec.ev0
-      let acc2 ← Array.update acc1 6#usize i5
-      let i6 ← Array.index_usize acc2 0#usize
-      let i7 ← core.num.U32.wrapping_add i6 rec.ev1
-      let acc3 ← Array.update acc2 0#usize i7
-      ok (true, acc3)
-    else
-      if rec.tag = pma.PMA_TAG_SM1
-      then
-        let i2 ← Array.index_usize acc 5#usize
-        let i3 ← core.num.U32.wrapping_add i2 sum4
-        let acc1 ← Array.update acc 5#usize i3
-        ok (true, acc1)
-      else
-        if rec.tag = pma.PMA_TAG_SM_L1
+      let o ← pma.sm_write_for v g32 logical sm i
+      match o with
+      | core.option.Option.None => ok (cont (os, b, err, i, false))
+      | core.option.Option.Some p =>
+        let (reg, value) := p
+        let i1 ← base + reg
+        let (err1, os1, b1) ←
+          profiler_ops.batch_write_ops ProfilerOsInst os r profile b i1 value
+            0#u8
+        let i2 ← core.num.U32.saturating_add i 1#u32
+        ok (cont (os1, b1, err1, i2, more))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_sm_single_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 910:4-917:5 -/
+@[rust_loop]
+def profiler_ops.program_pc_sm_single_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (g32 : Std.U32) (logical : Std.U32) (sm : Std.U32)
+  (base : Std.U32) (err : Std.I32) (i : Std.U32) (more : Bool) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, i1, more1) =>
+      profiler_ops.program_pc_sm_single_ops_loop.body ProfilerOsInst r profile
+      v g32 logical sm base os1 b1 err1 i1 more1)
+    (os, b, err, i, more)
+
+/-- [rupti::profiler_ops::program_pc_sm_single_ops]:
+    Source: 'src/profiler_ops.rs', lines 895:0-919:1 -/
+def profiler_ops.program_pc_sm_single_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant)
+  (coords : (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32)) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (g32, t, logical, sm, count, max_tpc) := coords
+  let o ← pma.sm_base_for v g32 t sm count max_tpc
+  match o with
+  | core.option.Option.None => ok ((-22)#i32, os, b)
+  | core.option.Option.Some base =>
+    profiler_ops.program_pc_sm_single_ops_loop ProfilerOsInst os r profile b v
+      g32 logical sm base 0#i32 0#u32 true
+
+/-- [rupti::profiler_ops::program_pc_sm_gpc_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 933:4-957:5 -/
+@[rust_loop_body]
+def profiler_ops.program_pc_sm_gpc_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (g32 : Std.U32) (count : Std.U32) (mask : Std.U32) (max_tpc : Std.U32)
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (logical : Std.U32)
+  (physical : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32 × Std.U32)
+    (Std.I32 × O × rm_proto.Batch))
+  := do
+  if err = 0#i32
+  then
+    if physical < max_tpc
+    then
+      let i ← 1#u32 <<< physical
+      let i1 ← lift (mask &&& i)
+      let (os1, b1, err1, logical1) ←
+        if i1 != 0#u32
         then
-          let i2 ← Array.index_usize acc 7#usize
-          let i3 ← core.num.U32.wrapping_add i2 i
-          let acc1 ← Array.update acc 7#usize i3
-          ok (true, acc1)
-        else
-          if rec.tag = pma.PMA_TAG_SM_TENSOR
-          then
-            let i2 ← Array.index_usize acc 1#usize
-            let i3 ← core.num.U32.wrapping_add i2 sum4
-            let acc1 ← Array.update acc 1#usize i3
-            ok (true, acc1)
-          else
-            if rec.tag = pma.PMA_TAG_SM_ACTIVE
+          do
+          let b2 ← profiler_ops.pre_blackwell v
+          let t ← if b2
+                    then ok logical
+                    else ok physical
+          let (err2, os2, b3) ←
+            profiler_ops.program_pc_sm_single_ops ProfilerOsInst os r profile b
+              v (g32, t, logical, 0#u32, count, max_tpc)
+          let (os3, b4, err3) ←
+            if err2 = 0#i32
             then
-              let i2 ← Array.index_usize acc 0#usize
-              let i3 ← core.num.U32.wrapping_add i2 rec.ev0
-              let acc1 ← Array.update acc 0#usize i3
-              ok (true, acc1)
+              do
+              let (err4, os4, b5) ←
+                profiler_ops.program_pc_sm_single_ops ProfilerOsInst os2 r
+                  profile b3 v (g32, t, logical, 1#u32, count, max_tpc)
+              ok (os4, b5, err4)
+            else ok (os2, b3, err2)
+          let logical2 ← logical + 1#u32
+          ok (os3, b4, err3, logical2)
+        else ok (os, b, err, logical)
+      let physical1 ← physical + 1#u32
+      ok (cont (os1, b1, err1, logical1, physical1))
+    else ok (done (err, os, b))
+  else ok (done (err, os, b))
+
+/-- [rupti::profiler_ops::program_pc_sm_gpc_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 933:4-957:5 -/
+@[rust_loop]
+def profiler_ops.program_pc_sm_gpc_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (g32 : Std.U32) (count : Std.U32) (mask : Std.U32)
+  (max_tpc : Std.U32) (err : Std.I32) (logical : Std.U32) (physical : Std.U32)
+  :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  loop
+    (fun (os1, b1, err1, logical1, physical1) =>
+      profiler_ops.program_pc_sm_gpc_ops_loop.body ProfilerOsInst r profile v
+      g32 count mask max_tpc os1 b1 err1 logical1 physical1)
+    (os, b, err, logical, physical)
+
+/-- [rupti::profiler_ops::program_pc_sm_gpc_ops]:
+    Source: 'src/profiler_ops.rs', lines 921:0-959:1 -/
+def profiler_ops.program_pc_sm_gpc_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (dims : (Std.U32 × Std.U32 × Std.U32 × Std.U32)) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let (g32, count, mask, max_tpc) := dims
+  profiler_ops.program_pc_sm_gpc_ops_loop ProfilerOsInst os r profile b v g32
+    count mask max_tpc 0#i32 0#u32 0#u32
+
+/-- [rupti::profiler_ops::program_pc_sms_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 972:4-982:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.program_pc_sms_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (i : Std.U32) (a : Array Std.U16 32#usize) (a1 : Array Std.U32 32#usize)
+  (gpcs : Std.Usize) (os : O) (b : rm_proto.Batch) (err : Std.I32)
+  (g : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if g < gpcs
+    then
+      if g < 32#usize
+      then
+        let i1 ← lift (UScalar.cast .U32 g)
+        let i2 ← Array.index_usize a g
+        let i3 ← lift (UScalar.cast .U32 i2)
+        let i4 ← Array.index_usize a1 g
+        let (err1, os1, b1) ←
+          profiler_ops.program_pc_sm_gpc_ops ProfilerOsInst os r profile b v
+            (i1, i3, i4, i)
+        let g1 ← g + 1#usize
+        ok (cont (os1, b1, err1, g1))
+      else ok (done (os, b, err))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::program_pc_sms_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 972:4-982:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.program_pc_sms_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (i : Std.U32) (a : Array Std.U16 32#usize)
+  (a1 : Array Std.U32 32#usize) (err : Std.I32) (gpcs : Std.Usize)
+  (g : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, g1) => profiler_ops.program_pc_sms_ops_loop.body
+      ProfilerOsInst r profile v i a a1 gpcs os1 b1 err1 g1)
+    (os, b, err, g)
+
+/-- [rupti::profiler_ops::program_pc_sms_ops]:
+    Source: 'src/profiler_ops.rs', lines 961:0-987:1
+    Visibility: public -/
+def profiler_ops.program_pc_sms_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (v : pma.Variant) (top : rm_proto.Topology) :
+  RustM (Std.I32 × O × rm_proto.Batch)
+  := do
+  let gpcs ← lift (UScalar.cast .Usize top.gpcs)
+  let (os1, b1, err) ←
+    profiler_ops.program_pc_sms_ops_loop ProfilerOsInst os r profile b v
+      top.max_tpc top.counts top.masks 0#i32 gpcs 0#usize
+  if err != 0#i32
+  then ok (err, os1, b1)
+  else profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+
+/-- [rupti::profiler_ops::pc_program_topology_ops]:
+    Source: 'src/profiler_ops.rs', lines 989:0-1044:1
+    Visibility: public -/
+def profiler_ops.pc_program_topology_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (top : rm_proto.Topology) :
+  RustM (Std.I32 × O)
+  := do
+  let (vrc, vo) ← profiler_ops.topology_variant top
+  match vo with
+  | core.option.Option.None => ok (vrc, os)
+  | core.option.Option.Some v =>
+    let o ← pma.sm_base_for v 0#u32 0#u32 0#u32 1#u32 top.max_tpc
+    let b ← core.option.Option.is_none o
+    if b
+    then ok ((-95)#i32, os)
+    else
+      let b1 ← profiler_ops.pre_blackwell v
+      let gr ← if b1
+                 then ok 4298752#u32
+                 else ok 4341760#u32
+      let b2 ← rm_proto.Batch.empty 1#u32
+      let i ← gr + 988#u32
+      let (rc, os1, b3) ←
+        profiler_ops.batch_write_ops ProfilerOsInst os r profile b2 i 0#u32
+          1#u8
+      if rc != 0#i32
+      then ok (rc, os1)
+      else
+        let (rc1, os2, b4) ←
+          profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b3 false
+        if rc1 != 0#i32
+        then ok (rc1, os2)
+        else
+          let (rc2, os3, b5) ←
+            profiler_ops.program_pc_globals_ops ProfilerOsInst os2 r profile b4
+              v top
+          if rc2 != 0#i32
+          then ok (rc2, os3)
+          else
+            let (rc3, os4, b6) ←
+              profiler_ops.program_pc_routers_ops ProfilerOsInst os3 r profile
+                b5 v top
+            if rc3 != 0#i32
+            then ok (rc3, os4)
             else
-              if rec.tag = pma.PMA_TAG_SM_STALL_LSB
+              if b1
               then
-                let i2 ← Array.index_usize acc 15#usize
-                let i3 ← core.num.U32.wrapping_add i2 sum4
-                let acc1 ← Array.update acc 15#usize i3
-                ok (true, acc1)
-              else
-                if rec.tag = pma.PMA_TAG_SM_STALL_WAIT
-                then
-                  let i2 ← Array.index_usize acc 16#usize
-                  let i3 ← core.num.U32.wrapping_add i2 sum4
-                  let acc1 ← Array.update acc 16#usize i3
-                  ok (true, acc1)
+                let i1 ← gr + 772#u32
+                let (rc4, os5, b7) ←
+                  profiler_ops.batch_write_ops ProfilerOsInst os4 r profile b6
+                    i1 8421514#u32 0#u8
+                if rc4 != 0#i32
+                then ok (rc4, os5)
                 else
-                  if rec.tag = pma.PMA_TAG_SM_STALL_BAR
-                  then
-                    let i2 ← Array.index_usize acc 17#usize
-                    let i3 ← core.num.U32.wrapping_add i2 sum4
-                    let acc1 ← Array.update acc 17#usize i3
-                    ok (true, acc1)
+                  let (rc5, os6, b8) ←
+                    profiler_ops.batch_flush_ops ProfilerOsInst os5 r profile
+                      b7 false
+                  if rc5 != 0#i32
+                  then ok (rc5, os6)
                   else
-                    if rec.tag = pma.PMA_TAG_SM_STALL_SSB
-                    then
-                      let i2 ← Array.index_usize acc 18#usize
-                      let i3 ← core.num.U32.wrapping_add i2 sum4
-                      let acc1 ← Array.update acc 18#usize i3
-                      ok (true, acc1)
+                    let (rc6, os7, b9) ←
+                      profiler_ops.program_pc_sms_ops ProfilerOsInst os6 r
+                        profile b8 v top
+                    if rc6 != 0#i32
+                    then ok (rc6, os7)
                     else
-                      if rec.tag = pma.PMA_TAG_SM_STALL_MATH
-                      then
-                        let i2 ← Array.index_usize acc 19#usize
-                        let i3 ← core.num.U32.wrapping_add i2 sum4
-                        let acc1 ← Array.update acc 19#usize i3
-                        ok (true, acc1)
+                      let enable ← pma.pc_enable_value v
+                      let (rc7, os8, b10) ←
+                        profiler_ops.batch_write_ops ProfilerOsInst os7 r
+                          profile b9 i enable 1#u8
+                      if rc7 != 0#i32
+                      then ok (rc7, os8)
                       else
-                        if rec.tag = pma.PMA_TAG_FBP
-                        then
-                          let i2 ← Array.index_usize acc 9#usize
-                          let i3 ← core.num.U32.wrapping_add i2 rec.ev0
-                          let acc1 ← Array.update acc 9#usize i3
-                          let i4 ← Array.index_usize acc1 10#usize
-                          let i5 ← core.num.U32.wrapping_add i4 rec.ev1
-                          let acc2 ← Array.update acc1 10#usize i5
-                          let i6 ← Array.index_usize acc2 3#usize
-                          let i7 ← core.num.U32.wrapping_add i6 i
-                          let acc3 ← Array.update acc2 3#usize i7
-                          ok (true, acc3)
+                        let (vrc1, os9, _) ←
+                          profiler_ops.batch_flush_ops ProfilerOsInst os8 r
+                            profile b10 false
+                        ok (vrc1, os9)
+              else
+                let b7 ←
+                  match v with
+                  | pma.Variant.Legacy => ok false
+                  | pma.Variant.Volta => ok false
+                  | pma.Variant.Turing => ok false
+                  | pma.Variant.Ampere => ok false
+                  | pma.Variant.Hopper => ok false
+                  | pma.Variant.Ada => ok false
+                  | pma.Variant.Gb202 => ok true
+                  | pma.Variant.Gb100 => ok false
+                  | pma.Variant.Gb20b => ok false
+                if b7
+                then
+                  let i1 ← gr + 772#u32
+                  let (rc4, os5, b8) ←
+                    profiler_ops.batch_write_ops ProfilerOsInst os4 r profile
+                      b6 i1 8421514#u32 0#u8
+                  if rc4 != 0#i32
+                  then ok (rc4, os5)
+                  else
+                    let (rc5, os6, b9) ←
+                      profiler_ops.batch_flush_ops ProfilerOsInst os5 r profile
+                        b8 false
+                    if rc5 != 0#i32
+                    then ok (rc5, os6)
+                    else
+                      let (rc6, os7, b10) ←
+                        profiler_ops.program_pc_sms_ops ProfilerOsInst os6 r
+                          profile b9 v top
+                      if rc6 != 0#i32
+                      then ok (rc6, os7)
+                      else
+                        let enable ← pma.pc_enable_value v
+                        let (rc7, os8, b11) ←
+                          profiler_ops.batch_write_ops ProfilerOsInst os7 r
+                            profile b10 i enable 1#u8
+                        if rc7 != 0#i32
+                        then ok (rc7, os8)
                         else
-                          if rec.tag = pma.PMA_TAG_FBP_LTS
-                          then
-                            let i2 ← Array.index_usize acc 2#usize
-                            let i3 ← core.num.U32.wrapping_add i2 rec.ev0
-                            let acc1 ← Array.update acc 2#usize i3
-                            let i4 ← Array.index_usize acc1 8#usize
-                            let i5 ← core.num.U32.wrapping_add i4 rec.ev1
-                            let acc2 ← Array.update acc1 8#usize i5
-                            ok (true, acc2)
-                          else
-                            if rec.tag = pma.PMA_TAG_FBP_LTS_HIT
-                            then
-                              let i2 ← Array.index_usize acc 8#usize
-                              let i3 ← rec.ev0 <<< 2#i32
-                              let i4 ← core.num.U32.wrapping_add i2 i3
-                              let acc1 ← Array.update acc 8#usize i4
-                              ok (true, acc1)
-                            else
-                              if rec.tag = pma.PMA_TAG_SYS
-                              then
-                                let i2 ← Array.index_usize acc 13#usize
-                                let i3 ← core.num.U32.wrapping_add i2 rec.ev0
-                                let acc1 ← Array.update acc 13#usize i3
-                                let i4 ← Array.index_usize acc1 14#usize
-                                let i5 ← core.num.U32.wrapping_add i4 rec.ev1
-                                let acc2 ← Array.update acc1 14#usize i5
-                                let i6 ← Array.index_usize acc2 11#usize
-                                let i7 ← core.num.U32.wrapping_add i6 rec.ev2
-                                let acc3 ← Array.update acc2 11#usize i7
-                                let i8 ← Array.index_usize acc3 12#usize
-                                let i9 ← core.num.U32.wrapping_add i8 rec.ev3
-                                let acc4 ← Array.update acc3 12#usize i9
-                                ok (true, acc4)
-                              else ok (false, acc)
+                          let (vrc1, os9, _) ←
+                            profiler_ops.batch_flush_ops ProfilerOsInst os8 r
+                              profile b11 false
+                          ok (vrc1, os9)
+                else
+                  let (rc4, os5, b8) ←
+                    profiler_ops.program_pc_sms_ops ProfilerOsInst os4 r
+                      profile b6 v top
+                  if rc4 != 0#i32
+                  then ok (rc4, os5)
+                  else
+                    let enable ← pma.pc_enable_value v
+                    let (rc5, os6, b9) ←
+                      profiler_ops.batch_write_ops ProfilerOsInst os5 r profile
+                        b8 i enable 1#u8
+                    if rc5 != 0#i32
+                    then ok (rc5, os6)
+                    else
+                      let (vrc1, os7, _) ←
+                        profiler_ops.batch_flush_ops ProfilerOsInst os6 r
+                          profile b9 false
+                      ok (vrc1, os7)
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 1068:8-1075:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_program_ops_loop0_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (base : Std.U32)
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if i < 9#u32
+    then
+      let o ← pma.pmm_program_write base i
+      let (os1, b1, err1) ←
+        match o with
+        | core.option.Option.None => ok (os, b, (-22)#i32)
+        | core.option.Option.Some p =>
+          do
+          let (reg, value) := p
+          let (err2, os2, b2) ←
+            profiler_ops.batch_write_ops ProfilerOsInst os r profile b reg
+              value 0#u8
+          ok (os2, b2, err2)
+      let i1 ← i + 1#u32
+      ok (cont (os1, b1, err1, i1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 1068:8-1075:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_program_ops_loop0_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (b : rm_proto.Batch)
+  (err : Std.I32) (base : Std.U32) (i : Std.U32) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, i1) => profiler_ops.pm_program_ops_loop0_loop0.body
+      ProfilerOsInst r profile base os1 b1 err1 i1)
+    (os, b, err, i)
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1065:4-1077:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_program_ops_loop0.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (d : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if d < 4#usize
+    then
+      let base ← Array.index_usize domains d
+      let (os1, b1, err1) ←
+        profiler_ops.pm_program_ops_loop0_loop0 ProfilerOsInst os r profile b
+          err base 0#u32
+      let d1 ← d + 1#usize
+      ok (cont (os1, b1, err1, d1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1065:4-1077:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_program_ops_loop0
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (b : rm_proto.Batch) (err : Std.I32)
+  (d : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, d1) => profiler_ops.pm_program_ops_loop0.body
+      ProfilerOsInst r profile domains os1 b1 err1 d1)
+    (os, b, err, d)
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop body 2:
+    Source: 'src/profiler_ops.rs', lines 1086:8-1089:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_program_ops_loop1.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (os : O) (b : rm_proto.Batch)
+  (rd : Std.Usize) (rb_err : Std.I32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.Usize × Std.I32) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if rb_err = 0#i32
+  then
+    if rd < 4#usize
+    then
+      let i ← Array.index_usize domains rd
+      let i1 ← i + 156#u32
+      let (rb_err1, os1, b1) ←
+        profiler_ops.batch_write_ops ProfilerOsInst os r profile b i1 0#u32
+          0#u8
+      let rd1 ← rd + 1#usize
+      ok (cont (os1, b1, rd1, rb_err1))
+    else ok (done (os, b, rb_err))
+  else ok (done (os, b, rb_err))
+
+/-- [rupti::profiler_ops::pm_program_ops]: loop 2:
+    Source: 'src/profiler_ops.rs', lines 1086:8-1089:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_program_ops_loop1
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (b : rm_proto.Batch) (rd : Std.Usize)
+  (rb_err : Std.I32) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, rd1, rb_err1) => profiler_ops.pm_program_ops_loop1.body
+      ProfilerOsInst r profile domains os1 b1 rd1 rb_err1)
+    (os, b, rd, rb_err)
+
+/-- [rupti::profiler_ops::pm_program_ops]:
+    Source: 'src/profiler_ops.rs', lines 1046:0-1096:1
+    Visibility: public -/
+def profiler_ops.pm_program_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (top : rm_proto.Topology) :
+  RustM ((Std.I32 × (core.option.Option (Array Std.U32 9#usize))) × O)
+  := do
+  let (vrc, vo) ← profiler_ops.topology_variant top
+  match vo with
+  | core.option.Option.None => ok ((vrc, core.option.Option.None), os)
+  | core.option.Option.Some v =>
+    let o ← pma.pmm_domains v
+    match o with
+    | core.option.Option.None => ok (((-95)#i32, core.option.Option.None), os)
+    | core.option.Option.Some domains =>
+      let o1 ← pma.pmm_counter_profile v
+      match o1 with
+      | core.option.Option.None =>
+        ok (((-95)#i32, core.option.Option.None), os)
+      | core.option.Option.Some _ =>
+        let b ← rm_proto.Batch.empty 1#u32
+        let (os1, b1, err) ←
+          profiler_ops.pm_program_ops_loop0 ProfilerOsInst os r profile domains
+            b 0#i32 0#usize
+        if err != 0#i32
+        then ok ((err, core.option.Option.None), os1)
+        else
+          let (flush_rc, os2, b2) ←
+            profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+          if flush_rc != 0#i32
+          then
+            let (os3, b3, rb_err) ←
+              profiler_ops.pm_program_ops_loop1 ProfilerOsInst os2 r profile
+                domains { b2 with count := 0#u32 } 0#usize 0#i32
+            if rb_err = 0#i32
+            then
+              let (_, os4, _) ←
+                profiler_ops.batch_flush_ops ProfilerOsInst os3 r profile b3
+                  false
+              ok ((flush_rc, core.option.Option.None), os4)
+            else ok ((flush_rc, core.option.Option.None), os3)
+          else ok ((0#i32, o1), os2)
+
+/-- [rupti::profiler_ops::pm_stream_enable_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1111:4-1116:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pm_stream_enable_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (os : O) (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.U32) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if i < 3#u32
+    then
+      let o ← pma.pm_stream_enable_write v i
+      let (os1, b1, err1) ←
+        match o with
+        | core.option.Option.None => ok (os, b, err)
+        | core.option.Option.Some p =>
+          do
+          let (reg, value) := p
+          let (err2, os2, b2) ←
+            profiler_ops.batch_write_ops ProfilerOsInst os r profile b reg
+              value 0#u8
+          ok (os2, b2, err2)
+      let i1 ← i + 1#u32
+      ok (cont (os1, b1, err1, i1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::pm_stream_enable_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1111:4-1116:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pm_stream_enable_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (v : pma.Variant)
+  (b : rm_proto.Batch) (err : Std.I32) (i : Std.U32) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, i1) => profiler_ops.pm_stream_enable_ops_loop.body
+      ProfilerOsInst r profile v os1 b1 err1 i1)
+    (os, b, err, i)
+
+/-- [rupti::profiler_ops::pm_stream_enable_ops]:
+    Source: 'src/profiler_ops.rs', lines 1098:0-1121:1
+    Visibility: public -/
+def profiler_ops.pm_stream_enable_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (top : rm_proto.Topology) :
+  RustM (Std.I32 × O)
+  := do
+  let (vrc, vo) ← profiler_ops.topology_variant top
+  match vo with
+  | core.option.Option.None => ok (vrc, os)
+  | core.option.Option.Some v =>
+    let b ← rm_proto.Batch.empty 1#u32
+    let (os1, b1, err) ←
+      profiler_ops.pm_stream_enable_ops_loop ProfilerOsInst os r profile v b
+        0#i32 0#u32
+    if err = 0#i32
+    then
+      let (err1, os2, _) ←
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+      ok (err1, os2)
+    else ok (err, os1)
+
+/-- [rupti::profiler_ops::unsupported_rc]:
+    Source: 'src/profiler_ops.rs', lines 1123:0-1125:1
+    Visibility: public -/
+def profiler_ops.unsupported_rc (rc : Std.I32) : RustM Bool := do
+  if rc = (-95)#i32
+  then ok true
+  else
+    if rc = (-25)#i32
+    then ok true
+    else if rc = 86#i32
+         then ok true
+         else ok (rc = 36#i32)
+
+/-- [rupti::rm_proto::credit_share]:
+    Source: 'src/rm_proto.rs', lines 305:0-315:1
+    Visibility: public -/
+def rm_proto.credit_share
+  (total : Std.U32) (members : Std.U32) : RustM Std.U32 := do
+  if members = 0#u32
+  then ok 0#u32
+  else
+    let share ← total / members
+    if share > 40#u32
+    then ok 40#u32
+    else ok share
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 1149:12-1156:13
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pool_shares_ops_loop0_loop0.body
+  (a : Array rm_proto.CreditPool 30#usize) (pool_count : Std.Usize)
+  (id : Std.U8) (match_count : Std.U32) (total : Std.U16) (pi : Std.Usize) :
+  RustM (ControlFlow (Std.U32 × Std.U16 × Std.Usize) (Std.U32 × Std.U16))
+  := do
+  if pi < pool_count
+  then
+    if pi < 30#usize
+    then
+      let p ← Array.index_usize a pi
+      let (match_count1, total1) ←
+        if p.kind = 2#u8
+        then
+          if p.id = id
+          then
+            do
+            let match_count2 ← match_count + 1#u32
+            ok (match_count2, p.total)
+          else ok (match_count, total)
+        else ok (match_count, total)
+      let pi1 ← pi + 1#usize
+      ok (cont (match_count1, total1, pi1))
+    else ok (done (match_count, total))
+  else ok (done (match_count, total))
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 1149:12-1156:13
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pool_shares_ops_loop0_loop0
+  (a : Array rm_proto.CreditPool 30#usize) (pool_count : Std.Usize)
+  (id : Std.U8) (match_count : Std.U32) (total : Std.U16) (pi : Std.Usize) :
+  RustM (Std.U32 × Std.U16)
+  := do
+  loop
+    (fun (match_count1, total1, pi1) =>
+      profiler_ops.pool_shares_ops_loop0_loop0.body a pool_count id
+      match_count1 total1 pi1)
+    (match_count, total, pi)
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop body 2:
+    Source: 'src/profiler_ops.rs', lines 1162:16-1167:17
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pool_shares_ops_loop0_loop1.body
+  (a : Array (Array Std.U8 3#usize) 63#usize) (n : Std.Usize) (id : Std.U8)
+  (members : Std.U32) (qi : Std.Usize) :
+  RustM (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  if qi < n
+  then
+    if qi < 63#usize
+    then
+      let a1 ← Array.index_usize a qi
+      let i ← Array.index_usize a1 2#usize
+      let members1 ← if i = id
+                       then members + 1#u32
+                       else ok members
+      let qi1 ← qi + 1#usize
+      ok (cont (members1, qi1))
+    else ok (done members)
+  else ok (done members)
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop 2:
+    Source: 'src/profiler_ops.rs', lines 1162:16-1167:17
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pool_shares_ops_loop0_loop1
+  (a : Array (Array Std.U8 3#usize) 63#usize) (n : Std.Usize) (id : Std.U8)
+  (members : Std.U32) (qi : Std.Usize) :
+  RustM Std.U32
+  := do
+  loop
+    (fun (members1, qi1) => profiler_ops.pool_shares_ops_loop0_loop1.body a n
+      id members1 qi1)
+    (members, qi)
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1138:4-1177:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.pool_shares_ops_loop0.body
+  (a : Array rm_proto.CreditPool 30#usize)
+  (a1 : Array (Array Std.U8 3#usize) 63#usize) (pool_count : Std.Usize)
+  (n : Std.Usize) (out : Slice Std.U16) (g : Std.Usize) (err : Std.I32) :
+  RustM (ControlFlow ((Slice Std.U16) × Std.Usize × Std.I32) (Std.I32 ×
+    (Slice Std.U16)))
+  := do
+  if err = 0#i32
+  then
+    if g < n
+    then
+      if g < 63#usize
+      then
+        let q ← Array.index_usize a1 g
+        let kind ← Array.index_usize q 0#usize
+        let index ← Array.index_usize q 1#usize
+        let id ← Array.index_usize q 2#usize
+        if kind != 2#u8
+        then let g1 ← g + 1#usize
+             ok (cont (out, g1, (-71)#i32))
+        else
+          let i ← lift (UScalar.cast .Usize index)
+          if i != g
+          then let g1 ← g + 1#usize
+               ok (cont (out, g1, (-71)#i32))
+          else
+            let (match_count, total) ←
+              profiler_ops.pool_shares_ops_loop0_loop0 a pool_count id 0#u32
+                0#u16 0#usize
+            if match_count != 1#u32
+            then let g1 ← g + 1#usize
+                 ok (cont (out, g1, (-71)#i32))
+            else
+              let members ←
+                profiler_ops.pool_shares_ops_loop0_loop1 a1 n id 0#u32 0#usize
+              let i1 ← lift (UScalar.cast .U32 total)
+              let i2 ← rm_proto.credit_share i1 members
+              let share ← lift (UScalar.cast .U16 i2)
+              let (out1, err1) ←
+                if share = 0#u16
+                then ok (out, (-28)#i32)
+                else do
+                     let s ← Slice.update out g share
+                     ok (s, err)
+              let g1 ← g + 1#usize
+              ok (cont (out1, g1, err1))
+      else ok (done (err, out))
+    else ok (done (err, out))
+  else ok (done (err, out))
+
+/-- [rupti::profiler_ops::pool_shares_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1138:4-1177:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.pool_shares_ops_loop0
+  (a : Array rm_proto.CreditPool 30#usize)
+  (a1 : Array (Array Std.U8 3#usize) 63#usize) (out : Slice Std.U16)
+  (pool_count : Std.Usize) (n : Std.Usize) (g : Std.Usize) (err : Std.I32) :
+  RustM (Std.I32 × (Slice Std.U16))
+  := do
+  loop
+    (fun (out1, g1, err1) => profiler_ops.pool_shares_ops_loop0.body a a1
+      pool_count n out1 g1 err1)
+    (out, g, err)
+
+/-- [rupti::profiler_ops::pool_shares_ops]:
+    Source: 'src/profiler_ops.rs', lines 1127:0-1179:1
+    Visibility: public -/
+def profiler_ops.pool_shares_ops
+  (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+  (out : Slice Std.U16) :
+  RustM (Std.I32 × (Slice Std.U16))
+  := do
+  if map.status != 0#u8
+  then ok ((-71)#i32, out)
+  else
+    let i ← lift (UScalar.cast .Usize map.count)
+    let i1 ← core.slice.Slice.len out
+    if i != i1
+    then ok ((-71)#i32, out)
+    else
+      let pool_count ← lift (UScalar.cast .Usize pools.count)
+      if pool_count > 30#usize
+      then ok ((-71)#i32, out)
+      else
+        if i1 > 63#usize
+        then ok ((-71)#i32, out)
+        else
+          profiler_ops.pool_shares_ops_loop0 pools.pools map.queries out
+            pool_count i1 0#usize 0#i32
+
+/-- [rupti::rm_proto::{rupti::rm_proto::CreditMapping}::empty]:
+    Source: 'src/rm_proto.rs', lines 455:4-463:5
+    Visibility: public -/
+def rm_proto.CreditMapping.empty : RustM rm_proto.CreditMapping := do
+  let a ← core.array.repeat 3#usize core.U8.Insts.CoreCloneClone 0#u8
+  let a1 ←
+    core.array.repeat 63#usize (core.Array.Insts.CoreCloneClone 3#usize
+      core.U8.Insts.CoreCloneClone) a
+  ok
+    { count := 0#u16, status := 0#u8, index := 0#u8, queries := a1, pad := 0#u8
+    }
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1187:8-1190:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.query_credits_ops_loop0.body
+  (out : Slice Std.U16) (a : Array (Array Std.U8 3#usize) 63#usize)
+  (g : Std.Usize) :
+  RustM (ControlFlow ((Array (Array Std.U8 3#usize) 63#usize) × Std.Usize)
+    (Array (Array Std.U8 3#usize) 63#usize))
+  := do
+  let i ← core.slice.Slice.len out
+  if g < i
+  then
+    if g < 63#usize
+    then
+      let i1 ← lift (UScalar.cast .U8 g)
+      let a1 ←
+        Array.update a g (Array.make 3#usize [ 2#u8, i1, 255#u8 ] : Array
+          Std.U8 3#usize)
+      let g1 ← g + 1#usize
+      ok (cont (a1, g1))
+    else ok (done a)
+  else ok (done a)
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1187:8-1190:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.query_credits_ops_loop0
+  (out : Slice Std.U16) (a : Array (Array Std.U8 3#usize) 63#usize)
+  (g : Std.Usize) :
+  RustM (Array (Array Std.U8 3#usize) 63#usize)
+  := do
+  loop
+    (fun (a1, g1) => profiler_ops.query_credits_ops_loop0.body out a1 g1)
+    (a, g)
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop body 1:
+    Source: 'src/profiler_ops.rs', lines 1206:8-1209:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.query_credits_ops_loop1.body
+  (share : Std.U32) (out : Slice Std.U16) (i : Std.Usize) :
+  RustM (ControlFlow ((Slice Std.U16) × Std.Usize) (Slice Std.U16))
+  := do
+  let i1 ← core.slice.Slice.len out
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .U16 share)
+    let s ← Slice.update out i i2
+    let i3 ← i + 1#usize
+    ok (cont (s, i3))
+  else ok (done out)
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop 1:
+    Source: 'src/profiler_ops.rs', lines 1206:8-1209:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.query_credits_ops_loop1
+  (out : Slice Std.U16) (share : Std.U32) (i : Std.Usize) :
+  RustM (Slice Std.U16)
+  := do
+  loop
+    (fun (out1, i1) => profiler_ops.query_credits_ops_loop1.body share out1 i1)
+    (out, i)
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop body 2:
+    Source: 'src/profiler_ops.rs', lines 1206:8-1209:9
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.query_credits_ops_loop2.body
+  (share : Std.U32) (out : Slice Std.U16) (i : Std.Usize) :
+  RustM (ControlFlow ((Slice Std.U16) × Std.Usize) (Slice Std.U16))
+  := do
+  let i1 ← core.slice.Slice.len out
+  if i < i1
+  then
+    let i2 ← lift (UScalar.cast .U16 share)
+    let s ← Slice.update out i i2
+    let i3 ← i + 1#usize
+    ok (cont (s, i3))
+  else ok (done out)
+
+/-- [rupti::profiler_ops::query_credits_ops]: loop 2:
+    Source: 'src/profiler_ops.rs', lines 1206:8-1209:9
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.query_credits_ops_loop2
+  (out : Slice Std.U16) (share : Std.U32) (i : Std.Usize) :
+  RustM (Slice Std.U16)
+  := do
+  loop
+    (fun (out1, i1) => profiler_ops.query_credits_ops_loop2.body share out1 i1)
+    (out, i)
+
+/-- [rupti::profiler_ops::query_credits_ops]:
+    Source: 'src/profiler_ops.rs', lines 1181:0-1216:1
+    Visibility: public -/
+def profiler_ops.query_credits_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (out : Slice Std.U16) :
+  RustM (Std.I32 × O × (Slice Std.U16))
+  := do
+  let ((rc, pools), os1) ← ProfilerOsInst.rm_credit_pools os r
+  if rc = 0#i32
+  then
+    let map ← rm_proto.CreditMapping.empty
+    let i ← core.slice.Slice.len out
+    let i1 ← lift (UScalar.cast .U16 i)
+    let a ← profiler_ops.query_credits_ops_loop0 out map.queries 0#usize
+    let (rc1, os2, map1) ←
+      ProfilerOsInst.rm_credit_mapping os1 r
+        { map with count := i1, queries := a }
+    if rc1 = 0#i32
+    then
+      let (trc, out1) ← profiler_ops.pool_shares_ops pools map1 out
+      ok (trc, os2, out1)
+    else
+      let b ← profiler_ops.unsupported_rc rc1
+      if b
+      then
+        let ((trc, total), os3) ← ProfilerOsInst.rm_total_credits os2 r
+        if trc = 0#i32
+        then
+          let i2 ← core.slice.Slice.len out
+          let i3 ← lift (UScalar.cast .U32 i2)
+          let share ← rm_proto.credit_share total i3
+          if share = 0#u32
+          then ok ((-28)#i32, os3, out)
+          else
+            let out1 ← profiler_ops.query_credits_ops_loop1 out share 0#usize
+            ok (0#i32, os3, out1)
+        else
+          let b1 ← profiler_ops.unsupported_rc trc
+          if b1
+          then ok (0#i32, os3, out)
+          else ok (trc, os3, out)
+      else ok (rc1, os2, out)
+  else
+    let b ← profiler_ops.unsupported_rc rc
+    if b
+    then
+      let ((trc, total), os2) ← ProfilerOsInst.rm_total_credits os1 r
+      if trc = 0#i32
+      then
+        let i ← core.slice.Slice.len out
+        let i1 ← lift (UScalar.cast .U32 i)
+        let share ← rm_proto.credit_share total i1
+        if share = 0#u32
+        then ok ((-28)#i32, os2, out)
+        else
+          let out1 ← profiler_ops.query_credits_ops_loop2 out share 0#usize
+          ok (0#i32, os2, out1)
+      else
+        let b1 ← profiler_ops.unsupported_rc trc
+        if b1
+        then ok (0#i32, os2, out)
+        else ok (trc, os2, out)
+    else ok (rc, os1, out)
+
+/-- [rupti::profiler_ops::pm_topology_credits_ops]:
+    Source: 'src/profiler_ops.rs', lines 1218:0-1235:1
+    Visibility: public -/
+def profiler_ops.pm_topology_credits_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (c : Std.U32) (top : rm_proto.Topology) :
+  RustM (Std.I32 × O)
+  := do
+  if c > 255#u32
+  then ok ((-22)#i32, os)
+  else
+    let (_, o) ← profiler_ops.topology_variant top
+    let b ← core.option.Option.is_none o
+    if b
+    then ok ((-22)#i32, os)
+    else
+      let n ← lift (UScalar.cast .Usize top.gpcs)
+      let (s, as_mut_slice_back) ← core.array.Array.as_mut_slice top.counts
+      let (o1, get_mut_back) ←
+        core.slice.Slice.get_mut
+          (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+          Std.U16) s { «end» := n }
+      match o1 with
+      | core.option.Option.None => ok ((-22)#i32, os)
+      | core.option.Option.Some entries =>
+        let (qrc, os1, entries1) ←
+          profiler_ops.query_credits_ops ProfilerOsInst os r entries
+        if qrc != 0#i32
+        then ok (qrc, os1)
+        else
+          let s1 := get_mut_back (core.option.Option.Some entries1)
+          let counts := as_mut_slice_back s1
+          let s2 ← core.array.Array.as_slice counts
+          let o2 ←
+            core.slice.Slice.get
+              (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+              Std.U16) s2 { «end» := n }
+          match o2 with
+          | core.option.Option.None => ok ((-22)#i32, os1)
+          | core.option.Option.Some slice =>
+            profiler_ops.pm_credits_ops ProfilerOsInst os1 r c slice
+
+/-- [rupti::profiler_ops::extra_credit_sys_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1246:4-1255:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.extra_credit_sys_ops_loop.body
+  (a : Array rm_proto.CreditPool 30#usize) (limit : Std.Usize) (found : Bool)
+  (sys : Std.U16) (i : Std.Usize) :
+  RustM (ControlFlow (Bool × Std.U16 × Std.Usize) (Bool × Std.U16))
+  := do
+  if i < limit
+  then
+    if i < 30#usize
+    then
+      let pool ← Array.index_usize a i
+      let (found1, sys1) ←
+        if pool.kind = 3#u8
+        then
+          if pool.total > 0#u16
+          then
+            do
+            let i1 ← if pool.total < 16#u16
+                       then ok pool.total
+                       else ok 16#u16
+            ok (true, i1)
+          else
+            do
+            let b ←
+              if pool.kind = 1#u8
+              then if pool.total > 0#u16
+                   then ok true
+                   else ok found
+              else ok found
+            ok (b, sys)
+        else
+          do
+          let b ←
+            if pool.kind = 1#u8
+            then if pool.total > 0#u16
+                 then ok true
+                 else ok found
+            else ok found
+          ok (b, sys)
+      let i1 ← i + 1#usize
+      ok (cont (found1, sys1, i1))
+    else ok (done (found, sys))
+  else ok (done (found, sys))
+
+/-- [rupti::profiler_ops::extra_credit_sys_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1246:4-1255:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.extra_credit_sys_ops_loop
+  (a : Array rm_proto.CreditPool 30#usize) (found : Bool) (sys : Std.U16)
+  (limit : Std.Usize) (i : Std.Usize) :
+  RustM (Bool × Std.U16)
+  := do
+  loop
+    (fun (found1, sys1, i1) => profiler_ops.extra_credit_sys_ops_loop.body a
+      limit found1 sys1 i1)
+    (found, sys, i)
+
+/-- [rupti::profiler_ops::extra_credit_sys_ops]:
+    Source: 'src/profiler_ops.rs', lines 1237:0-1261:1
+    Visibility: public -/
+def profiler_ops.extra_credit_sys_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) :
+  RustM ((core.option.Option Std.U16) × O)
+  := do
+  let ((rc, pools), os1) ← ProfilerOsInst.rm_credit_pools os r
+  if rc != 0#i32
+  then ok (core.option.Option.None, os1)
+  else
+    let i ← lift (pools.count &&& 255#u32)
+    let limit ← lift (UScalar.cast .Usize i)
+    let (found, sys) ←
+      profiler_ops.extra_credit_sys_ops_loop pools.pools false 16#u16 limit
+        0#usize
+    if found
+    then ok (core.option.Option.Some sys, os1)
+    else ok (core.option.Option.None, os1)
+
+/-- [rupti::profiler_ops::query_stream_counts_ops]:
+    Source: 'src/profiler_ops.rs', lines 1263:0-1274:1 -/
+def profiler_ops.query_stream_counts_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (n : Std.Usize) (counts : Array Std.U16 32#usize) :
+  RustM ((Std.I32 × (Array Std.U16 32#usize)) × O)
+  := do
+  let (s, as_mut_slice_back) ← core.array.Array.as_mut_slice counts
+  let (o, get_mut_back) ←
+    core.slice.Slice.get_mut
+      (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+      Std.U16) s { «end» := n }
+  match o with
+  | core.option.Option.None =>
+    let s1 := get_mut_back core.option.Option.None
+    let counts1 := as_mut_slice_back s1
+    ok (((-22)#i32, counts1), os)
+  | core.option.Option.Some entries =>
+    let (qrc, os1, entries1) ←
+      profiler_ops.query_credits_ops ProfilerOsInst os r entries
+    let s1 := get_mut_back (core.option.Option.Some entries1)
+    let counts1 := as_mut_slice_back s1
+    ok ((qrc, counts1), os1)
+
+/-- [rupti::profiler_ops::set_stream_credits_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1302:4-1305:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.set_stream_credits_ops_loop.body
+  (n : Std.Usize) (counts : Array Std.U16 32#usize)
+  (a : Array (Array Std.U16 2#usize) 63#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array (Array Std.U16 2#usize) 63#usize) × Std.Usize)
+    (Array (Array Std.U16 2#usize) 63#usize))
+  := do
+  if i < n
+  then
+    if i < 32#usize
+    then
+      if i < 61#usize
+      then
+        let i1 ← lift (UScalar.cast .U16 i)
+        let i2 ← i1 <<< 8#i32
+        let i3 ← lift (2#u16 ||| i2)
+        let i4 ← Array.index_usize counts i
+        let a1 ←
+          Array.update a i (Array.make 2#usize [ i3, i4 ] : Array Std.U16
+            2#usize)
+        let i5 ← i + 1#usize
+        ok (cont (a1, i5))
+      else ok (done a)
+    else ok (done a)
+  else ok (done a)
+
+/-- [rupti::profiler_ops::set_stream_credits_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1302:4-1305:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.set_stream_credits_ops_loop
+  (n : Std.Usize) (counts : Array Std.U16 32#usize)
+  (a : Array (Array Std.U16 2#usize) 63#usize) (i : Std.Usize) :
+  RustM (Array (Array Std.U16 2#usize) 63#usize)
+  := do
+  loop
+    (fun (a1, i1) => profiler_ops.set_stream_credits_ops_loop.body n counts a1
+      i1)
+    (a, i)
+
+/-- [rupti::profiler_ops::set_stream_credits_ops]:
+    Source: 'src/profiler_ops.rs', lines 1276:0-1320:1
+    Visibility: public -/
+def profiler_ops.set_stream_credits_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (c : Std.U32) (top : rm_proto.Topology) :
+  RustM (Std.I32 × O)
+  := do
+  if c > 255#u32
+  then ok ((-22)#i32, os)
+  else
+    let (_, o) ← profiler_ops.topology_variant top
+    let b ← core.option.Option.is_none o
+    if b
+    then ok ((-22)#i32, os)
+    else
+      let (o1, os1) ← profiler_ops.extra_credit_sys_ops ProfilerOsInst os r
+      match o1 with
+      | core.option.Option.None =>
+        profiler_ops.pm_topology_credits_ops ProfilerOsInst os1 r c top
+      | core.option.Option.Some sys_credits =>
+        let n ← lift (UScalar.cast .Usize top.gpcs)
+        let ((qrc, counts), os2) ←
+          profiler_ops.query_stream_counts_ops ProfilerOsInst os1 r n
+            top.counts
+        if qrc != 0#i32
+        then ok (qrc, os2)
+        else
+          let i ← n + 2#usize
+          if i > 63#usize
+          then
+            let s ← core.array.Array.as_slice counts
+            let o2 ←
+              core.slice.Slice.get
+                (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+                Std.U16) s { «end» := n }
+            match o2 with
+            | core.option.Option.None => ok ((-22)#i32, os2)
+            | core.option.Option.Some slice =>
+              profiler_ops.pm_credits_ops ProfilerOsInst os2 r c slice
+          else
+            let i1 ← lift (UScalar.cast .U8 c)
+            let i2 ← lift (UScalar.cast .U8 i)
+            let a ←
+              core.array.repeat 2#usize core.U16.Insts.CoreCloneClone 0#u16
+            let a1 ←
+              core.array.repeat 63#usize (core.Array.Insts.CoreCloneClone
+                2#usize core.U16.Insts.CoreCloneClone) a
+            let a2 ←
+              profiler_ops.set_stream_credits_ops_loop n counts a1 0#usize
+            let i3 ← n + 1#usize
+            if i3 >= 63#usize
+            then ok ((-22)#i32, os2)
+            else
+              let a3 ←
+                Array.update a2 n (Array.make 2#usize [ 1#u16, 16#u16 ] : Array
+                  Std.U16 2#usize)
+              let a4 ←
+                Array.update a3 i3 (Array.make 2#usize [ 3#u16, sys_credits ] :
+                  Array Std.U16 2#usize)
+              let (rc, os3, p) ←
+                ProfilerOsInst.rm_cmd_credits os2 r
+                  {
+                    channel := i1,
+                    count := i2,
+                    status := 0#u8,
+                    index := 0#u8,
+                    entries := a4
+                  }
+              if rc = 0#i32
+              then
+                if p.status = 0#u8
+                then ok (0#i32, os3)
+                else
+                  let s ← core.array.Array.as_slice counts
+                  let o2 ←
+                    core.slice.Slice.get
+                      (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+                      Std.U16) s { «end» := n }
+                  match o2 with
+                  | core.option.Option.None => ok ((-22)#i32, os3)
+                  | core.option.Option.Some slice =>
+                    profiler_ops.pm_credits_ops ProfilerOsInst os3 r c slice
+              else
+                let s ← core.array.Array.as_slice counts
+                let o2 ←
+                  core.slice.Slice.get
+                    (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+                    Std.U16) s { «end» := n }
+                match o2 with
+                | core.option.Option.None => ok ((-22)#i32, os3)
+                | core.option.Option.Some slice =>
+                  profiler_ops.pm_credits_ops ProfilerOsInst os3 r c slice
+
+/-- [rupti::profiler_ops::release_domains_ops]: loop body 0:
+    Source: 'src/profiler_ops.rs', lines 1334:4-1337:5
+    Visibility: public -/
+@[rust_loop_body]
+def profiler_ops.release_domains_ops_loop.body
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (os : O) (b : rm_proto.Batch)
+  (err : Std.I32) (d : Std.Usize) :
+  RustM (ControlFlow (O × rm_proto.Batch × Std.I32 × Std.Usize) (O ×
+    rm_proto.Batch × Std.I32))
+  := do
+  if err = 0#i32
+  then
+    if d < 4#usize
+    then
+      let i ← Array.index_usize domains d
+      let i1 ← i + 156#u32
+      let (err1, os1, b1) ←
+        profiler_ops.batch_write_ops ProfilerOsInst os r profile b i1 0#u32
+          0#u8
+      let d1 ← d + 1#usize
+      ok (cont (os1, b1, err1, d1))
+    else ok (done (os, b, err))
+  else ok (done (os, b, err))
+
+/-- [rupti::profiler_ops::release_domains_ops]: loop 0:
+    Source: 'src/profiler_ops.rs', lines 1334:4-1337:5
+    Visibility: public -/
+@[rust_loop]
+def profiler_ops.release_domains_ops_loop
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+  (domains : Array Std.U32 4#usize) (b : rm_proto.Batch) (err : Std.I32)
+  (d : Std.Usize) :
+  RustM (O × rm_proto.Batch × Std.I32)
+  := do
+  loop
+    (fun (os1, b1, err1, d1) => profiler_ops.release_domains_ops_loop.body
+      ProfilerOsInst r profile domains os1 b1 err1 d1)
+    (os, b, err, d)
+
+/-- [rupti::profiler_ops::release_domains_ops]:
+    Source: 'src/profiler_ops.rs', lines 1322:0-1342:1
+    Visibility: public -/
+def profiler_ops.release_domains_ops
+  {O : Type _} (ProfilerOsInst : profiler_ops.ProfilerOs O) (os : O)
+  (r : profiler_ops.RmIds) (v : pma.Variant) (profile : pma.ChipProfile) :
+  RustM (Std.I32 × O)
+  := do
+  let o ← pma.pmm_domains v
+  match o with
+  | core.option.Option.None => ok ((-95)#i32, os)
+  | core.option.Option.Some domains =>
+    let b ← rm_proto.Batch.empty 1#u32
+    let (os1, b1, err) ←
+      profiler_ops.release_domains_ops_loop ProfilerOsInst os r profile domains
+        b 0#i32 0#usize
+    if err = 0#i32
+    then
+      let (err1, os2, _) ←
+        profiler_ops.batch_flush_ops ProfilerOsInst os1 r profile b1 false
+      ok (err1, os2)
+    else ok (err, os1)
 
 /-- [rupti::report::gpfifo]:
     Source: 'src/report.rs', lines 3:0-8:1
@@ -8175,6 +16107,223 @@ def ring.callback_open (users : Std.U32) (epoch : Std.U32) : RustM Bool := do
   then ok (epoch != core.num.U32.MAX)
   else ok false
 
+/-- [rupti::ring::ring_reset_ops]: loop body 0:
+    Source: 'src/ring.rs', lines 152:4-155:5
+    Visibility: public -/
+@[rust_loop_body]
+def ring.ring_reset_ops_loop.body
+  {R : Type _} (RingOpsInst : ring.RingOps R) (cap : Std.Usize) (r : R)
+  (i : Std.Usize) :
+  RustM (ControlFlow (R × Std.Usize) R)
+  := do
+  if i < cap
+  then
+    let r1 ← RingOpsInst.store_seq r i core.num.U64.MAX 0#u8
+    let i1 ← i + 1#usize
+    ok (cont (r1, i1))
+  else ok (done r)
+
+/-- [rupti::ring::ring_reset_ops]: loop 0:
+    Source: 'src/ring.rs', lines 152:4-155:5
+    Visibility: public -/
+@[rust_loop]
+def ring.ring_reset_ops_loop
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (cap : Std.Usize)
+  (i : Std.Usize) :
+  RustM R
+  := do
+  loop
+    (fun (r1, i1) => ring.ring_reset_ops_loop.body RingOpsInst cap r1 i1)
+    (r, i)
+
+/-- [rupti::ring::ring_reset_ops]:
+    Source: 'src/ring.rs', lines 148:0-156:1
+    Visibility: public -/
+def ring.ring_reset_ops
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) : RustM R := do
+  let r1 ← RingOpsInst.reset_meta r
+  let i ← RingOpsInst.capacity r1
+  let cap ← lift (UScalar.cast .Usize i)
+  ring.ring_reset_ops_loop RingOpsInst r1 cap 0#usize
+
+/-- [rupti::ring::ring_reserve_ops]:
+    Source: 'src/ring.rs', lines 158:0-180:1
+    Visibility: public -/
+def ring.ring_reserve_ops
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (push : Bool) :
+  RustM ((core.option.Option (Std.Usize × Std.U64)) × R)
+  := do
+  let (read, cas, _, _) ← ring.orders push
+  let h ← RingOpsInst.load_head r 0#u8
+  let i ← if push
+            then ok 1#u8
+            else ok 0#u8
+  let t ← RingOpsInst.load_tail r i
+  let cap ← RingOpsInst.capacity r
+  let p ← if push
+            then ok h
+            else ok t
+  let i1 ← ring.index p cap
+  let idx ← lift (UScalar.cast .Usize i1)
+  let i2 ← lift (UScalar.cast .U64 idx)
+  if i2 >= cap
+  then ok (core.option.Option.None, r)
+  else
+    let seq ← RingOpsInst.load_seq r idx read
+    let o ← ring.claim push h t cap seq
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let (next, stamp) := val
+      let (r1, ok1) ←
+        if push
+        then
+          do
+          let (ok2, r2) ← RingOpsInst.cas_head r p next cas
+          ok (r2, ok2)
+        else
+          do
+          let (ok2, r2) ← RingOpsInst.cas_tail r p next cas
+          ok (r2, ok2)
+      if ok1
+      then ok (core.option.Option.Some (idx, stamp), r1)
+      else ok (core.option.Option.None, r1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let o1 ←
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (Std.Usize × Std.U64) residual
+      ok (o1, r)
+
+/-- [rupti::ring::ring_push_ops]: loop body 0:
+    Source: 'src/ring.rs', lines 190:4-193:5
+    Visibility: public -/
+@[rust_loop_body]
+def ring.ring_push_ops_loop.body
+  {R : Type _} (RingOpsInst : ring.RingOps R) (idx : Std.Usize) (word : Std.U8)
+  (packed : Array Std.U64 8#usize) (r : R) (i : Std.Usize) :
+  RustM (ControlFlow (R × Std.Usize) R)
+  := do
+  if i < 8#usize
+  then
+    let i1 ← Array.index_usize packed i
+    let r1 ← RingOpsInst.store_word r idx i i1 word
+    let i2 ← i + 1#usize
+    ok (cont (r1, i2))
+  else ok (done r)
+
+/-- [rupti::ring::ring_push_ops]: loop 0:
+    Source: 'src/ring.rs', lines 190:4-193:5
+    Visibility: public -/
+@[rust_loop]
+def ring.ring_push_ops_loop
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (idx : Std.Usize)
+  (word : Std.U8) (packed : Array Std.U64 8#usize) (i : Std.Usize) :
+  RustM R
+  := do
+  loop
+    (fun (r1, i1) => ring.ring_push_ops_loop.body RingOpsInst idx word packed
+      r1 i1)
+    (r, i)
+
+/-- [rupti::ring::ring_push_ops]:
+    Source: 'src/ring.rs', lines 182:0-196:1
+    Visibility: public -/
+def ring.ring_push_ops
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (rec : ring.Record) :
+  RustM (Bool × R)
+  := do
+  let (o, r1) ← ring.ring_reserve_ops RingOpsInst r true
+  match o with
+  | core.option.Option.None =>
+    let r2 ← RingOpsInst.inc_dropped r1
+    ok (false, r2)
+  | core.option.Option.Some p =>
+    let (idx, stamp) := p
+    let (_, _, word, publish) ← ring.orders true
+    let packed ← ring.Record.pack rec
+    let r2 ← ring.ring_push_ops_loop RingOpsInst r1 idx word packed 0#usize
+    let r3 ← RingOpsInst.store_seq r2 idx stamp publish
+    ok (true, r3)
+
+/-- [rupti::ring::ring_pop_ops]: loop body 0:
+    Source: 'src/ring.rs', lines 203:4-206:5
+    Visibility: public -/
+@[rust_loop_body]
+def ring.ring_pop_ops_loop.body
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (idx : Std.Usize)
+  (word : Std.U8) (words : Array Std.U64 8#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array Std.U64 8#usize) × Std.Usize) (Array Std.U64
+    8#usize))
+  := do
+  if i < 8#usize
+  then
+    let i1 ← RingOpsInst.load_word r idx i word
+    let a ← Array.update words i i1
+    let i2 ← i + 1#usize
+    ok (cont (a, i2))
+  else ok (done words)
+
+/-- [rupti::ring::ring_pop_ops]: loop 0:
+    Source: 'src/ring.rs', lines 203:4-206:5
+    Visibility: public -/
+@[rust_loop]
+def ring.ring_pop_ops_loop
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) (idx : Std.Usize)
+  (word : Std.U8) (words : Array Std.U64 8#usize) (i : Std.Usize) :
+  RustM (Array Std.U64 8#usize)
+  := do
+  loop
+    (fun (words1, i1) => ring.ring_pop_ops_loop.body RingOpsInst r idx word
+      words1 i1)
+    (words, i)
+
+/-- [rupti::ring::ring_pop_ops]:
+    Source: 'src/ring.rs', lines 198:0-209:1
+    Visibility: public -/
+def ring.ring_pop_ops
+  {R : Type _} (RingOpsInst : ring.RingOps R) (r : R) :
+  RustM ((core.option.Option ring.Record) × R)
+  := do
+  let (o, r1) ← ring.ring_reserve_ops RingOpsInst r false
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (idx, stamp) := val
+    let (_, _, word, publish) ← ring.orders false
+    let words ← core.array.repeat 8#usize core.U64.Insts.CoreCloneClone 0#u64
+    let words1 ← ring.ring_pop_ops_loop RingOpsInst r1 idx word words 0#usize
+    let r2 ← RingOpsInst.store_seq r1 idx stamp publish
+    let r3 ← ring.Record.unpack words1
+    ok (core.option.Option.Some r3, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let o1 ←
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        ring.Record residual
+    ok (o1, r1)
+
+/-- [rupti::ring::ring_attach_ops]:
+    Source: 'src/ring.rs', lines 216:0-232:1
+    Visibility: public -/
+def ring.ring_attach_ops
+  {O : Type _} (RingAttachOsInst : ring.RingAttachOs O) (os : O)
+  (addr : Std.Usize) (align : Std.Usize) (len : Std.Usize)
+  (required : Std.Usize) («initialize» : Std.I32) :
+  RustM (Std.I32 × O)
+  := do
+  let b ← ring.valid_span addr align 1#usize len
+  if b
+  then
+    if len < required
+    then ok ((-1)#i32, os)
+    else
+      let os1 ←
+        if «initialize» != 0#i32
+        then RingAttachOsInst.init_ring os
+        else ok os
+      let os2 ← RingAttachOsInst.publish_ring os1
+      ok (0#i32, os2)
+  else ok ((-1)#i32, os)
+
 /-- [rupti::rm_proto::RM_CONTROL]
     Source: 'src/rm_proto.rs', lines 4:0-4:41
     Visibility: public -/
@@ -8366,26 +16515,6 @@ def rm_proto.status (rc : Std.I64) (nv : Std.U32) : RustM Std.I32 := do
   then ok (IScalar.cast .I32 rc)
   else ok (UScalar.hcast .I32 nv)
 
-/-- [rupti::rm_proto::permission]:
-    Source: 'src/rm_proto.rs', lines 73:0-81:1
-    Visibility: public -/
-def rm_proto.permission
-  (rc : Std.I32) (context : Bool) (device : Std.U8) («local» : Std.U8) :
-  RustM Std.I32
-  := do
-  if rc = 86#i32
-  then ok 0#i32
-  else
-    if rc = 0#i32
-    then
-      let local1 ← if context
-                     then ok «local»
-                     else ok device
-      if local1 = 0#u8
-      then ok (-13)#i32
-      else ok rc
-    else ok rc
-
 /-- [rupti::rm_proto::bracket]:
     Source: 'src/rm_proto.rs', lines 82:0-94:1
     Visibility: public -/
@@ -8401,153 +16530,6 @@ def rm_proto.bracket
     let i1 ← before + i
     ok (core.option.Option.Some ({ cpu := i1, gpu }, width))
 
-/-- [rupti::rm_proto::{rupti::rm_proto::Batch}::write]:
-    Source: 'src/rm_proto.rs', lines 192:4-206:5
-    Visibility: public -/
-def rm_proto.Batch.write
-  (self : rm_proto.Batch) (offset : Std.U32) (value : Std.U32) (mask : Std.U32)
-  (kind : Std.U8) :
-  RustM (Bool × rm_proto.Batch)
-  := do
-  if self.count >= 124#u32
-  then ok (false, self)
-  else
-    let ro ← pma.RegOp.Insts.CoreDefaultDefault.default
-    let i ← lift (UScalar.cast .Usize self.count)
-    let a ←
-      Array.update self.ops i { ro with op := 1#u8, kind, offset, value, mask }
-    let i1 ← self.count + 1#u32
-    ok (true, { self with count := i1, ops := a })
-
-/-- [rupti::rm_proto::{rupti::rm_proto::Buffer}::request]:
-    Source: 'src/rm_proto.rs', lines 210:4-230:5
-    Visibility: public -/
-def rm_proto.Buffer.request
-  (sub : Std.U32) (hdr : Std.U32) (records : Std.U32) (count : Std.U32) :
-  RustM (core.option.Option rm_proto.Buffer)
-  := do
-  if count < 2#u32
-  then ok core.option.Option.None
-  else
-    let i ← core.num.U32.MAX / 32#u32
-    if count > i
-    then ok core.option.Option.None
-    else
-      ok (core.option.Option.Some
-        {
-          header := 0#u64,
-          data := 0#u64,
-          size := 32#u32,
-          count,
-          var := 0#u64,
-          bytes := 0#u32,
-          threshold := 0#u32,
-          notify := 0#u64,
-          free := 0#u32,
-          sub,
-          flags := 0#u32,
-          hdr,
-          records,
-          extra := 0#u32
-        })
-
-/-- [rupti::rm_proto::{rupti::rm_proto::Binding}::request]:
-    Source: 'src/rm_proto.rs', lines 233:4-242:5
-    Visibility: public -/
-def rm_proto.Binding.request (buffer : Std.U32) : RustM rm_proto.Binding := do
-  ok
-    {
-      buffer,
-      size := 24#u32,
-      lod := 0#u32,
-      filter := 0#u32,
-      all := 0#u8,
-      reason := 0#u32
-    }
-
-/-- [rupti::rm_proto::{rupti::rm_proto::Map}::request]:
-    Source: 'src/rm_proto.rs', lines 245:4-257:5
-    Visibility: public -/
-def rm_proto.Map.request
-  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (len : Std.U64)
-  (fd : Std.I32) :
-  RustM rm_proto.Map
-  := do
-  ok
-    {
-      client,
-      device,
-      memory,
-      offset := 0#u64,
-      len,
-      linear := 0#u64,
-      status := core.num.U32.MAX,
-      flags := 1#u32,
-      fd
-    }
-
-/-- [rupti::rm_proto::{rupti::rm_proto::Unmap}::request]:
-    Source: 'src/rm_proto.rs', lines 260:4-269:5
-    Visibility: public -/
-def rm_proto.Unmap.request
-  (client : Std.U32) (device : Std.U32) (memory : Std.U32) (linear : Std.U64) :
-  RustM rm_proto.Unmap
-  := do
-  ok
-    {
-      client,
-      device,
-      memory,
-      linear,
-      status := core.num.U32.MAX,
-      flags := 0#u32
-    }
-
-/-- [rupti::rm_proto::{rupti::rm_proto::Stream}::valid]:
-    Source: 'src/rm_proto.rs', lines 272:4-274:5
-    Visibility: public -/
-def rm_proto.Stream.valid
-  (self : rm_proto.Stream) (pc1 : Std.I32) : RustM Bool := do
-  if self.ctx <= 1#u8
-  then
-    if pc1 = 0#i32
-    then
-      if self.size != 0#u64
-      then ok (self.size <= 4292870144#u64)
-      else ok false
-    else
-      if pc1 = 1#i32
-      then
-        if self.size != 0#u64
-        then ok (self.size <= 4292870144#u64)
-        else ok false
-      else ok false
-  else ok false
-
-/-- [rupti::rm_proto::{impl core::default::Default for rupti::rm_proto::Topology}::default]:
-    Source: 'src/rm_proto.rs', lines 286:15-286:22
-    Visibility: public -/
-def rm_proto.Topology.Insts.CoreDefaultDefault.default
-  : RustM rm_proto.Topology := do
-  let i ← core.U32.Insts.CoreDefaultDefault.default
-  let a ←
-    core.Array.Insts.CoreDefaultDefault.default 32#usize
-      core.U16.Insts.CoreDefaultDefault
-  let a1 ←
-    core.Array.Insts.CoreDefaultDefault.default 32#usize
-      core.U32.Insts.CoreDefaultDefault
-  ok
-    {
-      architecture := i,
-      implementation := i,
-      blackwell := i,
-      gpcs := i,
-      max_tpc := i,
-      sms := i,
-      counts := a,
-      masks := a1
-    }
-
 /-- Trait implementation: [rupti::rm_proto::{impl core::default::Default for rupti::rm_proto::Topology}]
     Source: 'src/rm_proto.rs', lines 286:15-286:22 -/
 @[reducible]
@@ -8556,18 +16538,126 @@ def rm_proto.Topology.Insts.CoreDefaultDefault : core.default.Default
   default := rm_proto.Topology.Insts.CoreDefaultDefault.default
 }
 
-/-- [rupti::rm_proto::credit_share]:
-    Source: 'src/rm_proto.rs', lines 305:0-315:1
+/-- [rupti::rm_proto::{impl core::clone::Clone for rupti::rm_proto::CreditPool}::clone]:
+    Source: 'src/rm_proto.rs', lines 300:15-300:20
     Visibility: public -/
-def rm_proto.credit_share
-  (total : Std.U32) (members : Std.U32) : RustM Std.U32 := do
-  if members = 0#u32
-  then ok 0#u32
+def rm_proto.CreditPool.Insts.CoreCloneClone.clone
+  (self : rm_proto.CreditPool) : RustM rm_proto.CreditPool := do
+  ok self
+
+/-- Trait implementation: [rupti::rm_proto::{impl core::clone::Clone for rupti::rm_proto::CreditPool}]
+    Source: 'src/rm_proto.rs', lines 300:15-300:20 -/
+@[reducible]
+impl_def rm_proto.CreditPool.Insts.CoreCloneClone : core.clone.Clone
+  rm_proto.CreditPool := {
+  clone := rm_proto.CreditPool.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    rm_proto.CreditPool.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::rm_proto::{impl core::marker::Copy for rupti::rm_proto::CreditPool}]
+    Source: 'src/rm_proto.rs', lines 300:22-300:26 -/
+@[reducible]
+def rm_proto.CreditPool.Insts.CoreMarkerCopy : core.marker.Copy
+  rm_proto.CreditPool := {
+  cloneCloneInst := rm_proto.CreditPool.Insts.CoreCloneClone
+}
+
+/-- [rupti::rm_proto::rm_control_ops]:
+    Source: 'src/rm_proto.rs', lines 321:0-338:1
+    Visibility: public -/
+def rm_proto.rm_control_ops
+  {O : Type _} (RmControlOsInst : rm_proto.RmControlOs O) (os : O)
+  (fd : Std.I32) (client : Std.U32) (object : Std.U32) (read : rm_proto.Read)
+  (payload_ptr : Std.U64) (payload_size : Std.Usize) :
+  RustM (Std.I32 × O)
+  := do
+  if fd < 3#i32
+  then ok ((-9)#i32, os)
   else
-    let share ← total / members
-    if share > 40#u32
-    then ok 40#u32
-    else ok share
+    let o ← rm_proto.Read.frame read client object payload_ptr payload_size
+    match o with
+    | core.option.Option.None => ok ((-22)#i32, os)
+    | core.option.Option.Some c =>
+      let (r, os1, c1) ← RmControlOsInst.ioctl_control os fd c
+      let i ← rm_proto.status r c1.status
+      ok (i, os1)
+
+/-- [rupti::rm_proto::rm_correlation_ops]:
+    Source: 'src/rm_proto.rs', lines 344:0-364:1
+    Visibility: public -/
+def rm_proto.rm_correlation_ops
+  {O : Type _} (RmCorrOsInst : rm_proto.RmCorrOs O) (os : O) (out_valid : Bool)
+  (fd : Std.I32) (client : Std.U32) (object : Std.U32) :
+  RustM ((Std.I32 × (core.option.Option rm_proto.Correlation)) × O)
+  := do
+  if out_valid
+  then
+    let p ← rm_proto.Correlation.request
+    let (rc, os1, p1) ← RmCorrOsInst.ioctl_corr os fd client object p
+    if rc = 0#i32
+    then
+      let b ← rm_proto.Correlation.valid p1
+      if b
+      then
+        if rc = 0#i32
+        then ok ((0#i32, core.option.Option.Some p1), os1)
+        else ok ((rc, core.option.Option.None), os1)
+      else ok (((-71)#i32, core.option.Option.None), os1)
+    else
+      if rc = 0#i32
+      then ok ((0#i32, core.option.Option.Some p1), os1)
+      else ok ((rc, core.option.Option.None), os1)
+  else ok (((-22)#i32, core.option.Option.None), os)
+
+/-- [rupti::rm_proto::rm_sample_ops]:
+    Source: 'src/rm_proto.rs', lines 371:0-396:1
+    Visibility: public -/
+def rm_proto.rm_sample_ops
+  {O : Type _} (RmSampleOsInst : rm_proto.RmSampleOs O) (os : O)
+  (out_valid : Bool) (width_valid : Bool) (has_now : Bool) (fd : Std.I32)
+  (client : Std.U32) (object : Std.U32) :
+  RustM ((Std.I32 × (core.option.Option (rm_proto.Sample × Std.U64))) × O)
+  := do
+  if out_valid
+  then
+    if width_valid
+    then
+      if has_now
+      then
+        if fd < 3#i32
+        then ok (((-9)#i32, core.option.Option.None), os)
+        else
+          let (before, os1) ← RmSampleOsInst.now os
+          let ((rc, gpu), os2) ←
+            RmSampleOsInst.ioctl_time os1 fd client object
+          let (after, os3) ← RmSampleOsInst.now os2
+          if rc != 0#i32
+          then ok ((rc, core.option.Option.None), os3)
+          else
+            let o ← rm_proto.bracket before after gpu
+            match o with
+            | core.option.Option.None =>
+              ok (((-34)#i32, core.option.Option.None), os3)
+            | core.option.Option.Some _ => ok ((0#i32, o), os3)
+      else ok (((-22)#i32, core.option.Option.None), os)
+    else ok (((-22)#i32, core.option.Option.None), os)
+  else ok (((-22)#i32, core.option.Option.None), os)
+
+/-- [rupti::rm_proto::{rupti::rm_proto::CreditPool}::empty]:
+    Source: 'src/rm_proto.rs', lines 438:4-444:5
+    Visibility: public -/
+def rm_proto.CreditPool.empty : RustM rm_proto.CreditPool := do
+  ok { total := 0#u16, id := 0#u8, kind := 0#u8 }
+
+/-- [rupti::rm_proto::{rupti::rm_proto::CreditPools}::empty]:
+    Source: 'src/rm_proto.rs', lines 447:4-452:5
+    Visibility: public -/
+def rm_proto.CreditPools.empty : RustM rm_proto.CreditPools := do
+  let cp ← rm_proto.CreditPool.empty
+  let a ←
+    core.array.repeat 30#usize rm_proto.CreditPool.Insts.CoreCloneClone cp
+  ok { pools := a, count := 0#u32 }
 
 /-- [rupti::timeline::N]
     Source: 'src/timeline.rs', lines 5:0-5:27

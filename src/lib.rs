@@ -17,12 +17,14 @@ macro_rules! wire {
 pub mod activity;
 pub mod clock;
 pub mod correlation;
+pub mod counter_ops;
 pub mod event;
 pub mod fecs;
 pub mod graph;
 pub mod hw_stamp;
 pub mod pc;
 pub mod pma;
+pub mod profiler_ops;
 pub mod report;
 pub mod ring;
 pub mod rm_proto;
@@ -77,15 +79,32 @@ struct Shared(core::cell::UnsafeCell<clock::Clock>);
 unsafe impl Sync for Shared {}
 
 #[cfg(all(feature = "c-abi", not(charon)))]
-fn access(f: impl FnOnce(&mut clock::Clock) -> bool) -> i32 {
-    static CLOCK: Shared = Shared(core::cell::UnsafeCell::new(clock::Clock::new()));
-    static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if BUSY.swap(true, core::sync::atomic::Ordering::Acquire) {
-        return 0;
+static CLOCK: Shared = Shared(core::cell::UnsafeCell::new(clock::Clock::new()));
+#[cfg(all(feature = "c-abi", not(charon)))]
+static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+struct AtomicClockLock;
+#[cfg(all(feature = "c-abi", not(charon)))]
+impl clock::ClockLockOs for AtomicClockLock {
+    fn try_lock(&mut self) -> bool {
+        !BUSY.swap(true, core::sync::atomic::Ordering::Acquire)
     }
-    let ok = f(unsafe { &mut *CLOCK.0.get() });
-    BUSY.store(false, core::sync::atomic::Ordering::Release);
-    ok as i32
+    fn unlock(&mut self) {
+        BUSY.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(all(feature = "c-abi", not(charon)))]
+struct SysRingAttach(*mut ring::Ring<1024>);
+#[cfg(all(feature = "c-abi", not(charon)))]
+impl ring::RingAttachOs for SysRingAttach {
+    fn init_ring(&mut self) {
+        unsafe { self.0.write(ring::Ring::new()) };
+    }
+    fn publish_ring(&mut self) {
+        RING.store(self.0, core::sync::atomic::Ordering::Release);
+    }
 }
 
 // Static compiler-builtins objects reference the personality even with abort.
@@ -105,14 +124,15 @@ pub extern "C" fn rupti_ring_bytes() -> usize {
 #[no_mangle]
 unsafe extern "C" fn rupti_ring_attach(p: *mut u8, len: usize, initialize: i32) -> i32 {
     let r = p.cast::<ring::Ring<1024>>();
-    if !valid(p, len) || !r.is_aligned() || len < rupti_ring_bytes() {
-        return -1;
-    }
-    if initialize != 0 {
-        unsafe { r.write(ring::Ring::new()) };
-    }
-    RING.store(r, core::sync::atomic::Ordering::Release);
-    0
+    let mut os = SysRingAttach(r);
+    ring::ring_attach_ops(
+        &mut os,
+        p as usize,
+        core::mem::align_of::<ring::Ring<1024>>(),
+        len,
+        rupti_ring_bytes(),
+        initialize,
+    )
 }
 
 #[cfg(all(feature = "c-abi", not(charon)))]
@@ -135,19 +155,19 @@ unsafe extern "C" fn rupti_ring_pop(out: *mut ring::Record) -> i32 {
 #[cfg(all(feature = "c-abi", not(charon)))]
 #[no_mangle]
 unsafe extern "C" fn rupti_calibrate(g0: u64, c0: u64, g1: u64, c1: u64) -> i32 {
-    access(|c| c.calibrate(g0, c0, g1, c1))
+    let mut lock = AtomicClockLock;
+    clock::clock_calibrate_ops(&mut lock, unsafe { &mut *CLOCK.0.get() }, g0, c0, g1, c1)
 }
 
 #[cfg(all(feature = "c-abi", not(charon)))]
 #[no_mangle]
 unsafe extern "C" fn rupti_gpu_to_cpu(g: u64, out: *mut u64) -> i32 {
-    if !valid(out, 1) {
-        return 0;
-    }
-    access(|c| {
-        c.convert(g).is_some_and(|t| {
+    let mut lock = AtomicClockLock;
+    match clock::clock_convert_ops(&mut lock, unsafe { &mut *CLOCK.0.get() }, valid(out, 1), g) {
+        Some(t) => {
             unsafe { out.write(t) };
-            true
-        })
-    })
+            1
+        }
+        None => 0,
+    }
 }

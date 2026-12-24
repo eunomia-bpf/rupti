@@ -49,3 +49,42 @@ impl Clock {
         Some(self.last)
     }
 }
+
+pub trait ClockLockOs {
+    fn try_lock(&mut self) -> bool;
+    fn unlock(&mut self);
+}
+
+pub fn clock_calibrate_ops<O: ClockLockOs>(
+    os: &mut O,
+    clock: &mut Clock,
+    g0: u64,
+    c0: u64,
+    g1: u64,
+    c1: u64,
+) -> i32 {
+    if !os.try_lock() {
+        return 0;
+    }
+    let ok = clock.calibrate(g0, c0, g1, c1);
+    os.unlock();
+    if ok {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn clock_convert_ops<O: ClockLockOs>(
+    os: &mut O,
+    clock: &mut Clock,
+    out_valid: bool,
+    g: u64,
+) -> Option<u64> {
+    if !out_valid || !os.try_lock() {
+        return None;
+    }
+    let res = clock.convert(g);
+    os.unlock();
+    res
+}

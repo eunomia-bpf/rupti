@@ -297,7 +297,7 @@ Topology 216 {
 
 // NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL and GET_HS_CREDITS_MAPPING.
 // Pool IDs are opaque and need not equal the array indices.
-wire!(CreditPool 4 {total:u16=0, id:u8=2, kind:u8=3});
+wire!(#[derive(Clone, Copy)] CreditPool 4 {total:u16=0, id:u8=2, kind:u8=3});
 wire!(CreditPools 124 {pools:[CreditPool;30]=0, count:u32=120});
 wire!(CreditMapping 194 {count:u16=0,status:u8=2,index:u8=3,queries:[[u8;3];63]=4,pad:u8=193});
 
@@ -311,5 +311,154 @@ pub fn credit_share(total: u32, members: u32) -> u32 {
         40
     } else {
         share
+    }
+}
+
+pub trait RmControlOs {
+    fn ioctl_control(&mut self, fd: i32, c: &mut Control) -> i64;
+}
+
+pub fn rm_control_ops<O: RmControlOs>(
+    os: &mut O,
+    fd: i32,
+    client: u32,
+    object: u32,
+    read: Read,
+    payload_ptr: u64,
+    payload_size: usize,
+) -> i32 {
+    if fd < 3 {
+        return -9;
+    }
+    let Some(mut c) = read.frame(client, object, payload_ptr, payload_size) else {
+        return -22;
+    };
+    let r = os.ioctl_control(fd, &mut c);
+    status(r, c.status)
+}
+
+pub trait RmCorrOs {
+    fn ioctl_corr(&mut self, fd: i32, client: u32, object: u32, p: &mut Correlation) -> i32;
+}
+
+pub fn rm_correlation_ops<O: RmCorrOs>(
+    os: &mut O,
+    out_valid: bool,
+    fd: i32,
+    client: u32,
+    object: u32,
+) -> (i32, Option<Correlation>) {
+    if !out_valid {
+        return (-22, None);
+    }
+    let mut p = Correlation::request();
+    let rc = os.ioctl_corr(fd, client, object, &mut p);
+    if rc == 0 && !p.valid() {
+        return (-71, None);
+    }
+    if rc == 0 {
+        (0, Some(p))
+    } else {
+        (rc, None)
+    }
+}
+
+pub trait RmSampleOs {
+    fn now(&mut self) -> u64;
+    fn ioctl_time(&mut self, fd: i32, client: u32, object: u32) -> (i32, u64);
+}
+
+pub fn rm_sample_ops<O: RmSampleOs>(
+    os: &mut O,
+    out_valid: bool,
+    width_valid: bool,
+    has_now: bool,
+    fd: i32,
+    client: u32,
+    object: u32,
+) -> (i32, Option<(Sample, u64)>) {
+    if !out_valid || !width_valid || !has_now {
+        return (-22, None);
+    }
+    if fd < 3 {
+        return (-9, None);
+    }
+    let before = os.now();
+    let (rc, gpu) = os.ioctl_time(fd, client, object);
+    let after = os.now();
+    if rc != 0 {
+        return (rc, None);
+    }
+    match bracket(before, after, gpu) {
+        Some(pair) => (0, Some(pair)),
+        None => (-34, None),
+    }
+}
+
+impl Stream {
+    pub fn empty() -> Self {
+        Self {
+            mem: 0,
+            off: 0,
+            size: 0,
+            available: 0,
+            base: 0,
+            ctx: 0,
+            channel: 0,
+            va: 0,
+        }
+    }
+}
+impl Cursor {
+    pub fn empty() -> Self {
+        Self {
+            consumed: 0,
+            update: 0,
+            wait: 0,
+            available: 0,
+            request: 0,
+            put: 0,
+            channel: 0,
+            overflow: 0,
+        }
+    }
+}
+impl Batch {
+    pub fn empty(mode: u32) -> Self {
+        Self {
+            count: 0,
+            mode,
+            passed: 0,
+            direct: 0,
+            ops: [RegOp::default(); 124],
+        }
+    }
+}
+impl CreditPool {
+    pub fn empty() -> Self {
+        Self {
+            total: 0,
+            id: 0,
+            kind: 0,
+        }
+    }
+}
+impl CreditPools {
+    pub fn empty() -> Self {
+        Self {
+            pools: [CreditPool::empty(); 30],
+            count: 0,
+        }
+    }
+}
+impl CreditMapping {
+    pub fn empty() -> Self {
+        Self {
+            count: 0,
+            status: 0,
+            index: 0,
+            queries: [[0; 3]; 63],
+            pad: 0,
+        }
     }
 }

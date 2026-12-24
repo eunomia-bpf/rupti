@@ -9,6 +9,10 @@ import Rupti.Proofs.Redlines
 import Rupti.Proofs.Blackwell
 import Rupti.Proofs.PmStream
 import Rupti.Proofs.HwStamp
+import Rupti.Proofs.RingAtomicFfi
+import Rupti.Proofs.RmGraphFfi
+import Rupti.Proofs.ProfilerFfi
+import Rupti.Proofs.CountersFfi
 
 open Lean
 

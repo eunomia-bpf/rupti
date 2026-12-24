@@ -1,4 +1,7 @@
-use crate::rm_proto::{Correlation, Read, Sample, RM_CONTROL};
+use crate::rm_proto::{
+    rm_control_ops, rm_correlation_ops, rm_sample_ops, Control, Correlation, Read, RmControlOs,
+    RmCorrOs, RmSampleOs, Sample, RM_CONTROL,
+};
 use core::arch::asm;
 #[cfg(target_arch = "x86_64")]
 pub(super) const IOCTL: usize = 16;
@@ -30,20 +33,28 @@ pub(super) unsafe fn syscall(n: usize, a: usize, b: usize, c: usize) -> isize {
     }
     r
 }
-fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
-    if fd < 3 {
-        return -9;
+struct SysRmControl;
+impl RmControlOs for SysRmControl {
+    fn ioctl_control(&mut self, fd: i32, c: &mut Control) -> i64 {
+        unsafe { syscall(IOCTL, fd as usize, RM_CONTROL, c as *mut Control as usize) as i64 }
     }
-    let Some(mut c) = read.frame(
+}
+fn control<T>(fd: i32, client: u32, object: u32, read: Read, p: &mut T) -> i32 {
+    rm_control_ops(
+        &mut SysRmControl,
+        fd,
         client,
         object,
+        read,
         p as *mut T as u64,
         core::mem::size_of::<T>(),
-    ) else {
-        return -22;
-    };
-    let r = unsafe { syscall(IOCTL, fd as usize, RM_CONTROL, &mut c as *mut _ as usize) };
-    crate::rm_proto::status(r as i64, c.status)
+    )
+}
+struct SysRmCorr;
+impl RmCorrOs for SysRmCorr {
+    fn ioctl_corr(&mut self, fd: i32, client: u32, object: u32, p: &mut Correlation) -> i32 {
+        control(fd, client, object, Read::Correlation, p)
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn rupti_rm_correlation(
@@ -52,22 +63,22 @@ pub unsafe extern "C" fn rupti_rm_correlation(
     object: u32,
     out: *mut Correlation,
 ) -> i32 {
-    if !super::valid(out, 1) {
-        return -22;
-    }
-    // PLATFORM_API is not assumed to equal CLOCK_MONOTONIC_RAW. Caller must
-    // establish that domain before feeding samples to the affine correlator.
-    let mut p = Correlation::request();
-    let rc = control(fd, client, object, Read::Correlation, &mut p);
-    if rc == 0 && !p.valid() {
-        return -71;
-    }
-    if rc == 0 {
-        unsafe {
-            out.write(p);
-        }
+    let (rc, value) = rm_correlation_ops(&mut SysRmCorr, super::valid(out, 1), fd, client, object);
+    if let Some(p) = value {
+        unsafe { out.write(p) };
     }
     rc
+}
+struct SysRmSample(Option<extern "C" fn() -> u64>);
+impl RmSampleOs for SysRmSample {
+    fn now(&mut self) -> u64 {
+        self.0.map_or(0, |f| f())
+    }
+    fn ioctl_time(&mut self, fd: i32, client: u32, object: u32) -> (i32, u64) {
+        let mut gpu = 0u64;
+        let rc = control(fd, client, object, Read::Time, &mut gpu);
+        (rc, gpu)
+    }
 }
 /// Cold bracketing sample in the caller's CLOCK_MONOTONIC_RAW nanosecond domain.
 /// Returns -34 on clock regression. Width is the measurement uncertainty bound.
@@ -80,29 +91,22 @@ pub unsafe extern "C" fn rupti_rm_sample(
     out: *mut Sample,
     width: *mut u64,
 ) -> i32 {
-    if !super::valid(out, 1) || !super::valid(width, 1) {
-        return -22;
-    }
-    let Some(now) = now else {
-        return -22;
-    };
-    if fd < 3 {
-        return -9;
-    }
     let _saved = super::SavedErrno::new();
-    let before = now();
-    let mut gpu = 0u64;
-    let rc = control(fd, client, object, Read::Time, &mut gpu);
-    let after = now();
-    if rc != 0 {
-        return rc;
-    }
-    if let Some((sample, span)) = crate::rm_proto::bracket(before, after, gpu) {
+    let mut os = SysRmSample(now);
+    let (rc, pair) = rm_sample_ops(
+        &mut os,
+        super::valid(out, 1),
+        super::valid(width, 1),
+        now.is_some(),
+        fd,
+        client,
+        object,
+    );
+    if let Some((sample, span)) = pair {
         unsafe {
             out.write(sample);
             width.write(span);
         }
-        return 0;
     }
-    -34
+    rc
 }

@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use crate::ring::{claim, index, orders, Record};
+use crate::ring::{ring_pop_ops, ring_push_ops, ring_reset_ops, Record, RingOps};
 use core::sync::atomic::{AtomicU64, Ordering, Ordering::*};
 #[repr(C)]
 struct Slot {
@@ -22,6 +22,61 @@ pub struct Ring<const N: usize> {
     pub dropped: AtomicU64,
     slots: [Slot; N],
 }
+struct Adapter<'a, const N: usize>(&'a Ring<N>);
+impl<const N: usize> RingOps for Adapter<'_, N> {
+    fn capacity(&self) -> u64 {
+        N as u64
+    }
+    fn load_head(&self, ord: u8) -> u64 {
+        self.0.head.load(order(ord))
+    }
+    fn load_tail(&self, ord: u8) -> u64 {
+        self.0.tail.load(order(ord))
+    }
+    fn cas_head(&mut self, current: u64, next: u64, ord: u8) -> bool {
+        self.0
+            .head
+            .compare_exchange(current, next, order(ord), Relaxed)
+            .is_ok()
+    }
+    fn cas_tail(&mut self, current: u64, next: u64, ord: u8) -> bool {
+        self.0
+            .tail
+            .compare_exchange(current, next, order(ord), Relaxed)
+            .is_ok()
+    }
+    fn load_seq(&self, idx: usize, ord: u8) -> u64 {
+        self.0.slots.get(idx).map_or(0, |s| s.seq.load(order(ord)))
+    }
+    fn store_seq(&mut self, idx: usize, val: u64, ord: u8) {
+        if let Some(s) = self.0.slots.get(idx) {
+            s.seq.store(val, order(ord));
+        }
+    }
+    fn load_word(&self, idx: usize, lane: usize, ord: u8) -> u64 {
+        self.0
+            .slots
+            .get(idx)
+            .and_then(|s| s.words.get(lane))
+            .map_or(0, |w| w.load(order(ord)))
+    }
+    fn store_word(&mut self, idx: usize, lane: usize, val: u64, ord: u8) {
+        if let Some(w) = self.0.slots.get(idx).and_then(|s| s.words.get(lane)) {
+            w.store(val, order(ord));
+        }
+    }
+    fn inc_dropped(&mut self) {
+        let _ = self
+            .0
+            .dropped
+            .try_update(Relaxed, Relaxed, |d| d.checked_add(1));
+    }
+    fn reset_meta(&mut self) {
+        self.0.head.store(0, Relaxed);
+        self.0.tail.store(0, Relaxed);
+        self.0.dropped.store(0, Relaxed);
+    }
+}
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
         let slots = [const {
@@ -39,50 +94,13 @@ impl<const N: usize> Ring<N> {
     }
     /// Requires exclusive cold access, including after fork.
     pub fn reset(&mut self) {
-        self.head.store(0, Relaxed);
-        self.tail.store(0, Relaxed);
-        self.dropped.store(0, Relaxed);
-        for s in self.slots.iter_mut() {
-            s.seq.store(u64::MAX, Relaxed);
-        }
-    }
-    fn reserve(&self, push: bool) -> Option<(&Slot, u64)> {
-        let (read, cas, _, _) = orders(push);
-        let h = self.head.load(Relaxed);
-        let t = self.tail.load(if push { Acquire } else { Relaxed });
-        let (cursor, p) = if push {
-            (&self.head, h)
-        } else {
-            (&self.tail, t)
-        };
-        let s = self.slots.get(index(p, N as u64) as usize)?;
-        let (next, stamp) = claim(push, h, t, N as u64, s.seq.load(order(read)))?;
-        cursor.compare_exchange(p, next, order(cas), Relaxed).ok()?;
-        Some((s, stamp))
+        ring_reset_ops(&mut Adapter(self));
     }
     pub fn push(&self, r: Record) -> bool {
-        let Some((s, stamp)) = self.reserve(true) else {
-            let _ = self
-                .dropped
-                .try_update(Relaxed, Relaxed, |d| d.checked_add(1));
-            return false;
-        };
-        let (_, _, word, publish) = orders(true);
-        for (a, b) in s.words.iter().zip(Record::pack(r)) {
-            a.store(b, order(word));
-        }
-        s.seq.store(stamp, order(publish));
-        true
+        ring_push_ops(&mut Adapter(self), r)
     }
     pub fn pop(&self) -> Option<Record> {
-        let (s, stamp) = self.reserve(false)?;
-        let (_, _, word, publish) = orders(false);
-        let mut words = [0; 8];
-        for (a, b) in words.iter_mut().zip(s.words.iter()) {
-            *a = b.load(order(word));
-        }
-        s.seq.store(stamp, order(publish));
-        Some(Record::unpack(words))
+        ring_pop_ops(&mut Adapter(self))
     }
 }
 impl<const N: usize> Default for Ring<N> {

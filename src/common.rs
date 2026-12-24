@@ -1,10 +1,10 @@
 pub(super) fn valid<T>(p: *const T, n: usize) -> bool {
-    let bytes = n.saturating_mul(core::mem::size_of::<T>());
-    !p.is_null()
-        && p.is_aligned()
-        && bytes != 0
-        && bytes <= isize::MAX as usize
-        && (p as usize).checked_add(bytes).is_some()
+    super::ring::valid_span(
+        p as usize,
+        core::mem::align_of::<T>(),
+        core::mem::size_of::<T>(),
+        n,
+    )
 }
 #[repr(C)]
 #[derive(Clone, Copy)]

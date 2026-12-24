@@ -2,7 +2,11 @@
 #[path = "../src/common.rs"]
 mod common;
 use common::{__errno_location, SavedErrno};
-use rupti::{fecs, pc, pma, report, ring::Record, rm_proto};
+use rupti::{
+    fecs, pc, pma, profiler_ops, report,
+    ring::{self, Record},
+    rm_proto,
+};
 
 mod rm {
     use rupti::rm_proto::{Control, RM_CONTROL};

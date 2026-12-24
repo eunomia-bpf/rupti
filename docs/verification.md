@@ -1,6 +1,6 @@
 # Verification scope
 
-The proofs import [generated Rust definitions](../verification/RuptiCore/Extraction/Funs.lean).
+The proofs import [generated Rust definitions](../verification/Rupti/Extraction/Funs.lean).
 The Rust functions execute in the Aeneas result and effect semantics. A total
 postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
@@ -8,9 +8,9 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **484
-theorems** across 7,984 audited declarations and checks **214/214 extracted production functions**.
-Including 22 generated loop definitions and bodies gives 236/236.
+All proof obligations use Lean 4. The package has **608
+theorems** across 11,004 audited declarations and checks **376/376 extracted production functions**.
+Including generated loop definitions and bodies gives 542/542.
 
 ## Production source
 
@@ -20,18 +20,14 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe core modules | 2,858 |
-| Native atomic adapter | 88 |
-| C ABI layer and build script | 2,091 |
-| CUPTI layer, wrapper inputs and build script | 8,764 |
-| Public headers | 195 |
-| Total | 13,996 |
+| Verified safe Rust modules (`src/`) | 6,924 |
+| Native atomic adapter (`src/atomic.rs`) | 107 |
+| Thin C ABI/OS/ioctl boundary & build script | 1,338 |
+| CUPTI layer, wrapper inputs and build script | 10,348 |
+| Public headers | 199 |
+| Total | 18,916 |
 
-The verified core modules account for 20.42% of production SLOC (127 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 19, `PT_TLS` 104 bytes). Their
-ratio to the unverified FFI, CUPTI and header sources is 2,858 to 11,050.
-The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 11,138 SLOC (79.58%). The adapter is safe Rust
-but is excluded from extraction.
+The verified Rust modules account for 36.60% of production SLOC (115 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 17, `PT_TLS` 104 bytes). Every Rust orchestration path in the unified root `rupti` crate—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/lifecycle, and OpenRM profiler/counter setup/rollback/teardown—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by
@@ -39,7 +35,7 @@ extracted function. The count includes the wrapper generator and its
 `cupti/src/apis` input once each. Generated output, tests, benchmarks,
 external libraries and the toolchain are outside this source metric.
 
-[Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
+[Validator completeness](../verification/Rupti/Proofs/Completeness.lean)
 gives acceptance and rejection conditions for RM requests, register
 operations and batches, PMA spans, FECS acknowledgement, correlation
 pushes, activity regions and cursors, and ring admission and recycling.
@@ -48,7 +44,7 @@ and span availability.
 
 ## Interpreter and concurrency checks
 
-`cargo +nightly-2026-11-25 miri test -p rupti-core --tests` executes the
+`cargo +nightly-2026-11-25 miri test -p rupti --tests` executes the
 integration tests, including the atomic adapter. The release stress test
 runs four producers through a seven-slot queue with one consumer, verifies
 all eight words in per-writer order and drains a known live suffix. Every
@@ -223,7 +219,7 @@ device cache maintenance are outside the proof.
 * `Issued` records an actual successful `ring.claim` return. The proof
   derives the cursor increment, stamp and wrap guard from that call.
   `Tagged` connects the extracted order numbers to native event labels.
-  The excluded `core/src/atomic.rs` adapter must issue the CAS, word
+  The excluded `src/atomic.rs` adapter must issue the CAS, word
   transfers and sequence operations at the indicated addresses. It maps
   0, 1 and 2 to relaxed, acquire and release. Rust and C compiler lowering
   and the CPU implementation of each ordering remain trusted. A successful cursor CAS reads its immediate predecessor. Induction on

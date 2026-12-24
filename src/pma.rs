@@ -129,7 +129,7 @@ pub fn valid_mode(mode: u32) -> bool {
 // The public sampling API extends this same predicate on both builds.
 macro_rules! graph_family {
     ($name:ident) => {
-        fn $name(architecture: u32) -> Option<bool> {
+        pub fn $name(architecture: u32) -> Option<bool> {
             match architecture {
                 0x170 | 0x180 | 0x190 => Some(false),
                 0x1a0 | 0x1b0 => Some(true),

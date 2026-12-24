@@ -18,7 +18,7 @@ mod counters {
                 let gate = &barrier;
                 scope.spawn(move || {
                     let source = Source {
-                        profiler: Rm {
+                        profiler: RmIds {
                             fd: 4,
                             client: 10,
                             parent: 11,
@@ -57,7 +57,8 @@ mod counters {
 #[path = "../src/profiler.rs"]
 mod profiler;
 use common::{__errno_location, SavedErrno};
-use rupti::{fecs, pc, pma::{self, *}, report, ring::Record, rm_proto::{self, *}};
+use rupti::ring;
+use rupti::{counter_ops, profiler_ops, fecs, pc, pma::{self, *}, report, ring::Record, rm_proto::{self, *}};
 use std::cell::RefCell;
 
 #[derive(Default)]

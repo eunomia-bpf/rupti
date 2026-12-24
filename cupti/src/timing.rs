@@ -309,11 +309,11 @@ fn plan_stamps(g: &mut super::graph_ffi::Graph, source: u64, budget: usize) -> O
     if n > budget || topology.kinds.get(..n)?.iter().any(|&kind| kind != 0) {
         return None;
     }
-    let incoming = g.incoming.get(..n)?;
+    let incoming = g.core.incoming.get(..n)?;
     let mut ends = [0u64; 32];
     let mut next = 1;
     let mut done = 0;
-    for slot in g.slots.get_mut(..n)? {
+    for slot in g.core.slots.get_mut(..n)? {
         let (i, mask) = graph::advance(incoming, done)?;
         done = mask;
         let deps = *incoming.get(i)?;
@@ -324,9 +324,9 @@ fn plan_stamps(g: &mut super::graph_ffi::Graph, source: u64, budget: usize) -> O
             ends.get(parent).copied().unwrap_or(0),
             next,
         )?;
-        let node = *g.nodes.get(i)?;
+        let node = *g.core.nodes.get(i)?;
         let mut function = 0;
-        if (g.params)(node, &mut function) != 0 {
+        if (g.api.params)(node, &mut function) != 0 {
             return None;
         }
         *slot = graph::Slot {
@@ -336,7 +336,8 @@ fn plan_stamps(g: &mut super::graph_ffi::Graph, source: u64, budget: usize) -> O
             end,
         };
         *ends.get_mut(i)? = end;
-        *g.plan.get_mut((end as usize).checked_sub(1)?)? = if gate { u64::from(deps) } else { 0 };
+        *g.core.plan.get_mut((end as usize).checked_sub(1)?)? =
+            if gate { u64::from(deps) } else { 0 };
         next = total;
     }
     Some(next as usize)

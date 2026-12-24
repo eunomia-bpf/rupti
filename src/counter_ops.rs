@@ -1,0 +1,1117 @@
+#![forbid(unsafe_code)]
+#![allow(clippy::manual_range_contains)]
+use crate::{
+    pma::{self, ChipProfile},
+    profiler_ops::{MapState, RmIds},
+    rm_proto::{Batch, Cursor, Stream, Topology},
+};
+
+pub const MAX_GPUS: usize = 16;
+pub const BOUNDS: ChipProfile = ChipProfile {
+    first: 0,
+    read_end: 0x2000000,
+    write_end: 0x2000000,
+};
+pub const DEVICE: u32 = 0x10000001;
+pub const SUB: u32 = 0x10000002;
+pub const PROFILER_OBJ: u32 = 0x30000001;
+pub const BUFFER: u32 = 0x30000002;
+pub const AVAILABLE: u32 = 0x30000003;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Source {
+    pub profiler: RmIds,
+    pub subdevice: u32,
+    pub ordinal: u32,
+    pub registers: [u32; 5],
+    pub read_end: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Snapshot {
+    pub time: u64,
+    pub words: [u32; 5],
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FullSnapshot {
+    pub time: u64,
+    pub words: [u32; 20],
+    pub peak_warps: u32,
+    pub reserved: u32,
+}
+
+#[derive(Default)]
+pub struct StreamAcc {
+    pub get: u64,
+    pub buf_size: u64,
+    pub streaming: bool,
+    pub has_pending: bool,
+    pub cur_ts: u64,
+    pub cur_words: [u32; 20],
+}
+
+pub struct ClientState {
+    pub root: RmIds,
+    pub gpu: i32,
+    pub map_fd: i32,
+    pub mapping: MapState,
+    pub channel: Option<u32>,
+    pub programmed: Option<pma::Variant>,
+    pub gpcs: u32,
+    pub gpc_masks: [u32; 32],
+    pub max_tpc: u32,
+    pub armed_bases: [u32; 13],
+    pub armed_count: usize,
+    pub stream: StreamAcc,
+}
+
+pub struct ActiveState {
+    pub pid: i32,
+    pub source: Source,
+    pub extra: [u32; 15],
+    pub peak: u32,
+    pub owned: Option<ClientState>,
+}
+
+pub trait CounterOs {
+    fn getpid(&self) -> i32;
+    fn getpagesize(&self) -> i32;
+    fn open_nvidiactl(&mut self) -> i32;
+    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
+    fn close_fd(&mut self, fd: i32);
+    fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32);
+    fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]);
+    fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]);
+    fn rm_alloc_dev(&mut self, root: RmIds, dev_obj: u32, instance: u64) -> i32;
+    fn rm_alloc_sub(&mut self, root: RmIds, dev_obj: u32, sub_obj: u32, sub_idx: u32) -> i32;
+    fn rm_alloc_mem(
+        &mut self,
+        root: RmIds,
+        dev_obj: u32,
+        obj: u32,
+        size: u64,
+        page: u64,
+        attr2: u64,
+    ) -> i32;
+    fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology);
+    fn pm_open(&mut self, prof: RmIds) -> i32;
+    fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32;
+    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32;
+    fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32;
+    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]);
+    fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32;
+    fn pm_exec(&mut self, prof: RmIds, bounds: &ChipProfile, batch: &mut Batch) -> i32;
+    fn pm_update(&mut self, prof: RmIds, cur: &mut Cursor) -> i32;
+    fn rm_map(&mut self, root: RmIds, fd: i32, map: &mut MapState) -> i32;
+    fn rm_unmap(&mut self, root: RmIds, map: &mut MapState) -> i32;
+    fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32;
+    fn rm_free(&mut self, root: RmIds) -> i32;
+    fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64);
+    fn acquire_fence(&mut self);
+    fn read_pma_packet(&self, base: usize, offset: u64) -> [u32; 8];
+}
+
+pub fn slot_pid_matches(state: &Option<ActiveState>, cur_pid: i32) -> bool {
+    match state {
+        Some(s) => s.pid == cur_pid,
+        None => true,
+    }
+}
+
+pub fn validate_source(source: &Source, extra: &[u32; 15]) -> bool {
+    if source.profiler.fd < 3 || source.subdevice == 0 || source.read_end < 4 {
+        return false;
+    }
+    let limit = source.read_end - 4;
+    let mut ok = true;
+    let mut i = 0usize;
+    while ok && i < 5 {
+        let r = source.registers[i];
+        if (r & 3) != 0 || r > limit {
+            ok = false;
+        }
+        i += 1;
+    }
+    let mut j = 0usize;
+    while ok && j < 15 {
+        let r = extra[j];
+        if (r & 3) != 0 || r > limit {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+pub fn attach_slot_ops(
+    slot: &mut Option<ActiveState>,
+    pid: i32,
+    source: Source,
+    extra: [u32; 15],
+    peak: u32,
+) -> i32 {
+    if slot.is_some() {
+        return -16;
+    }
+    *slot = Some(ActiveState {
+        pid,
+        source,
+        extra,
+        peak,
+        owned: None,
+    });
+    0
+}
+
+pub fn detach_slot_ops(slot: &mut Option<ActiveState>) -> i32 {
+    let should_clear = match slot {
+        Some(s) => s.owned.is_none(),
+        None => false,
+    };
+    if should_clear {
+        *slot = None;
+    }
+    0
+}
+
+pub fn truncate_snapshot(full: &FullSnapshot) -> Snapshot {
+    Snapshot {
+        time: full.time,
+        words: [
+            full.words[0],
+            full.words[1],
+            full.words[2],
+            full.words[3],
+            full.words[4],
+        ],
+        reserved: 0,
+    }
+}
+
+pub fn read_snapshot_ops<O: CounterOs>(
+    os: &mut O,
+    active: &ActiveState,
+    out: &mut FullSnapshot,
+) -> i32 {
+    let src = &active.source;
+    let bounds = ChipProfile {
+        first: 0,
+        read_end: src.read_end,
+        write_end: 0,
+    };
+    let mut batch = Batch::empty(1);
+    let count = if active.peak == 0 { 5u32 } else { 20u32 };
+    batch.count = count;
+    let mut i = 0usize;
+    while i < 5 {
+        batch.ops[i].offset = src.registers[i];
+        batch.ops[i].mask = u32::MAX;
+        i += 1;
+    }
+    if active.peak != 0 {
+        let mut j = 0usize;
+        while j < 15 {
+            batch.ops[5 + j].offset = active.extra[j];
+            batch.ops[5 + j].mask = u32::MAX;
+            j += 1;
+        }
+    }
+    let rc = os.pm_exec(src.profiler, &bounds, &mut batch);
+    if rc != 0 {
+        return rc;
+    }
+    if batch.count != count {
+        return -5;
+    }
+    let mut k = 0usize;
+    let lim = count as usize;
+    let mut bad = false;
+    while !bad && k < lim && k < 124 {
+        if batch.ops[k].status != 0 {
+            bad = true;
+        }
+        k += 1;
+    }
+    if bad {
+        return -5;
+    }
+    let (s_rc, gpu_time) = os.rm_sample_gpu(src.profiler.fd, src.profiler.client, src.subdevice);
+    if s_rc == 0 {
+        let mut words = [0u32; 20];
+        let mut w = 0usize;
+        while w < 20 {
+            words[w] = batch.ops[w].value;
+            w += 1;
+        }
+        *out = FullSnapshot {
+            time: gpu_time,
+            words,
+            peak_warps: active.peak,
+            reserved: 0,
+        };
+    }
+    s_rc
+}
+
+pub fn validate_opened_fd<O: CounterOs>(os: &mut O, fd: i32) -> i32 {
+    if fd < 0 {
+        fd
+    } else if fd < 3 {
+        os.close_fd(fd);
+        -9
+    } else {
+        fd
+    }
+}
+
+pub fn format_nvidia_path(minor: u32) -> Option<[u8; 15]> {
+    if minor > 255 {
+        return None;
+    }
+    let mut path = *b"/dev/nvidia000\0";
+    let mut pos = 11usize;
+    let divs = [100u32, 10, 1];
+    let mut di = 0usize;
+    while di < 3 {
+        let div = divs[di];
+        if (minor >= div || div == 1) && pos < 14 {
+            path[pos] = b'0' + ((minor / div) % 10) as u8;
+            pos += 1;
+        }
+        di += 1;
+    }
+    if pos < 15 {
+        path[pos] = 0;
+        Some(path)
+    } else {
+        None
+    }
+}
+
+pub fn client_profiler(root: RmIds) -> RmIds {
+    RmIds {
+        fd: root.fd,
+        client: root.client,
+        parent: SUB,
+        object: PROFILER_OBJ,
+    }
+}
+
+pub fn client_create_ops<O: CounterOs>(os: &mut O) -> (i32, Option<ClientState>) {
+    let raw_fd = os.open_nvidiactl();
+    let fd = validate_opened_fd(os, raw_fd);
+    if fd < 0 {
+        return (fd, None);
+    }
+    let (rc1, obj1) = os.rm_alloc_root(fd, true);
+    let (rc, obj) = if rc1 == 0 {
+        (0, obj1)
+    } else {
+        os.rm_alloc_root(fd, false)
+    };
+    if rc != 0 {
+        os.close_fd(fd);
+        return (rc, None);
+    }
+    if obj == 0 {
+        os.close_fd(fd);
+        return (-71, None);
+    }
+    (
+        0,
+        Some(ClientState {
+            root: RmIds {
+                fd,
+                client: obj,
+                parent: 0,
+                object: obj,
+            },
+            gpu: -1,
+            map_fd: -1,
+            mapping: MapState {
+                device: 0,
+                memory: 0,
+                size: 0,
+                linear: 0,
+                address: 0,
+            },
+            channel: None,
+            programmed: None,
+            gpcs: 0,
+            gpc_masks: [0; 32],
+            max_tpc: 0,
+            armed_bases: [0; 13],
+            armed_count: 0,
+            stream: StreamAcc::default(),
+        }),
+    )
+}
+
+pub fn client_device_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    ordinal: u32,
+) -> (i32, Option<Topology>) {
+    let (rc, ids) = os.rm_gpu_ids(client.root);
+    if rc != 0 {
+        return (rc, None);
+    }
+    let mut info = [0u32; 8];
+    let mut found = false;
+    let mut i = 0usize;
+    while !found && i < 32 {
+        let id = ids[i];
+        if id != u32::MAX {
+            let (irc, cur) = os.rm_gpu_info(client.root, id);
+            if irc == 0 && cur[2] == ordinal {
+                info = cur;
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    if !found || info[6] > 255 {
+        return (-19, None);
+    }
+    let Some(path) = format_nvidia_path(info[6]) else {
+        return (-22, None);
+    };
+    let raw_gpu = os.open_nvidia_minor(&path);
+    let gpu_fd = validate_opened_fd(os, raw_gpu);
+    if gpu_fd < 0 {
+        return (gpu_fd, None);
+    }
+    client.gpu = gpu_fd;
+    let drc = os.rm_alloc_dev(client.root, DEVICE, info[2] as u64);
+    if drc != 0 {
+        return (drc, None);
+    }
+    let src = os.rm_alloc_sub(client.root, DEVICE, SUB, info[3]);
+    if src != 0 {
+        return (src, None);
+    }
+    let sub = RmIds {
+        fd: client.root.fd,
+        client: client.root.client,
+        parent: DEVICE,
+        object: SUB,
+    };
+    let (trc, top) = os.rm_topology(sub);
+    if trc != 0 {
+        return (trc, None);
+    }
+    (0, Some(top))
+}
+
+pub fn push_write_ops(batch: &mut Batch, offset: u32, value: u32, mask: u32) -> bool {
+    let idx = batch.count as usize;
+    if idx >= 124 {
+        return false;
+    }
+    batch.ops[idx] = pma::RegOp {
+        op: 1,
+        offset,
+        value,
+        mask,
+        ..Default::default()
+    };
+    batch.count = batch.count.saturating_add(1);
+    true
+}
+
+pub fn exec_batch_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    batch: &mut Batch,
+    strict: bool,
+) -> i32 {
+    if batch.count == 0 {
+        return 0;
+    }
+    let rc = os.pm_exec(profiler, &BOUNDS, batch);
+    let lim = batch.count as usize;
+    let mut i = 0usize;
+    let mut ok = true;
+    while ok && i < lim && i < 124 {
+        if batch.ops[i].status != 0 {
+            ok = false;
+        }
+        i += 1;
+    }
+    batch.count = 0;
+    if rc != 0 {
+        rc
+    } else if strict && !ok {
+        -5
+    } else {
+        0
+    }
+}
+
+pub fn disarm_stream_units_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    armed: &[u32; 13],
+    count: usize,
+) {
+    let mut batch = Batch::empty(1);
+    let mut i = 0usize;
+    while i < count && i < 13 {
+        let base = armed[i];
+        let _ = push_write_ops(&mut batch, base + 0x9c, 0, u32::MAX);
+        let _ = push_write_ops(&mut batch, base + 0x108, 0, u32::MAX);
+        i += 1;
+    }
+    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+}
+
+pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    if !client.stream.streaming {
+        return 0;
+    }
+    client.stream.streaming = false;
+    let Some(v) = client.programmed else {
+        return 0;
+    };
+    let profiler = client_profiler(client.root);
+    let mut batch = Batch::empty(1);
+    let mut i = 0u32;
+    while i < 2 {
+        if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
+            let _ = push_write_ops(&mut batch, offset, value, mask);
+        }
+        i += 1;
+    }
+    if batch.count == 0 {
+        return 0;
+    }
+    os.pm_exec(profiler, &BOUNDS, &mut batch)
+}
+
+pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    let profiler = client_profiler(client.root);
+    let mut rc = client_stop_periodic_ops(os, client);
+    if client.mapping.address != 0 {
+        let unmap = os.rm_unmap(client.root, &mut client.mapping);
+        if rc == 0 {
+            rc = unmap;
+        }
+    }
+    if let Some(v) = client.programmed.take() {
+        if client.armed_count > 0 {
+            disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+            client.armed_count = 0;
+        }
+        let rel = os.release_domains(profiler, v, &BOUNDS);
+        if rc == 0 {
+            rc = rel;
+        }
+    }
+    if let Some(channel) = client.channel.take() {
+        let stop = os.pm_stop(profiler, channel);
+        if rc == 0 {
+            rc = stop;
+        }
+    }
+    if client.root.client != 0 {
+        let free = os.rm_free(client.root);
+        client.root.client = 0;
+        if rc == 0 {
+            rc = free;
+        }
+    }
+    rc
+}
+
+pub fn client_drop_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    let rc = client_release_ops(os, client);
+    if client.map_fd >= 0 {
+        os.close_fd(client.map_fd);
+        client.map_fd = -1;
+    }
+    if client.gpu >= 0 {
+        os.close_fd(client.gpu);
+        client.gpu = -1;
+    }
+    if client.root.fd >= 0 {
+        os.close_fd(client.root.fd);
+        client.root.fd = -1;
+    }
+    rc
+}
+
+fn count_topology_sms(top: &Topology) -> u32 {
+    if top.sms != 0 {
+        return top.sms;
+    }
+    let mut acc = 0u32;
+    let mut i = 0usize;
+    let gpcs = top.gpcs as usize;
+    while i < gpcs && i < 32 {
+        acc = acc.saturating_add(u32::from(top.counts[i]).saturating_mul(2));
+        i += 1;
+    }
+    acc
+}
+
+fn client_setup_stream_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    top: &Topology,
+    v: pma::Variant,
+) -> (i32, u64) {
+    let profiler = client_profiler(client.root);
+    let orc = os.pm_open(profiler);
+    if orc != 0 {
+        return (orc, 0);
+    }
+    let page = os.getpagesize();
+    if page <= 0 {
+        return (-22, 0);
+    }
+    let mut stream = Stream::empty();
+    stream.size = if matches!(v, pma::Variant::Gb100) {
+        64 << 20
+    } else {
+        32 << 20
+    };
+    stream.mem = BUFFER;
+    stream.available = AVAILABLE;
+    let a1 = os.rm_alloc_mem(client.root, DEVICE, BUFFER, stream.size, page as u64, 9);
+    if a1 != 0 {
+        return (a1, 0);
+    }
+    let a2 = os.rm_alloc_mem(
+        client.root,
+        DEVICE,
+        AVAILABLE,
+        page as u64,
+        page as u64,
+        0x400009,
+    );
+    if a2 != 0 {
+        return (a2, 0);
+    }
+    let st_rc = os.pm_start(profiler, &mut stream);
+    if st_rc != 0 {
+        return (st_rc, 0);
+    }
+    client.channel = Some(stream.channel);
+    client.gpcs = top.gpcs;
+    client.gpc_masks = top.masks;
+    client.max_tpc = top.max_tpc;
+    let cr_rc = os.set_stream_credits(profiler, stream.channel, top);
+    if cr_rc != 0 {
+        return (cr_rc, 0);
+    }
+    (0, stream.size)
+}
+
+fn client_setup_program_map_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    top: &Topology,
+    v: pma::Variant,
+    buf_size: u64,
+) -> (i32, [u32; 5], [u32; 15], u32) {
+    let profiler = client_profiler(client.root);
+    let (pr_rc, profile) = os.pm_program(profiler, &BOUNDS, top);
+    if pr_rc != 0 {
+        return (pr_rc, [0; 5], [0; 15], 0);
+    }
+    client.programmed = Some(v);
+    let en_rc = os.pm_stream_enable(profiler, &BOUNDS, top);
+    if en_rc != 0 {
+        return (en_rc, [0; 5], [0; 15], 0);
+    }
+    let Some(extra) = pma::pmm_extra_registers(v) else {
+        return (-95, [0; 5], [0; 15], 0);
+    };
+    if count_topology_sms(top) == 0 {
+        return (-95, [0; 5], [0; 15], 0);
+    }
+    let peak = pma::peak_warps(v, 1);
+    if peak == 0 {
+        return (-95, [0; 5], [0; 15], 0);
+    }
+    let raw_mfd = os.open_nvidiactl();
+    let map_fd = validate_opened_fd(os, raw_mfd);
+    if map_fd < 0 {
+        return (map_fd, [0; 5], [0; 15], 0);
+    }
+    let mut mapping = MapState {
+        device: DEVICE,
+        memory: BUFFER,
+        size: buf_size as usize,
+        linear: 0,
+        address: 0,
+    };
+    let map_rc = os.rm_map(client.root, map_fd, &mut mapping);
+    if map_rc != 0 {
+        os.close_fd(map_fd);
+        return (map_rc, [0; 5], [0; 15], 0);
+    }
+    client.map_fd = map_fd;
+    client.mapping = mapping;
+    client.stream.buf_size = buf_size;
+    let registers = [profile[4], profile[5], profile[6], profile[7], profile[8]];
+    (0, registers, extra, peak)
+}
+
+fn client_setup_inner_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    ordinal: u32,
+) -> (i32, [u32; 5], [u32; 15], u32) {
+    let (drc, top_opt) = client_device_ops(os, client, ordinal);
+    let Some(top) = top_opt else {
+        return (drc, [0; 5], [0; 15], 0);
+    };
+    let Some(v) = pma::variant(top.architecture, top.implementation) else {
+        return (-95, [0; 5], [0; 15], 0);
+    };
+    let (src, buf_size) = client_setup_stream_ops(os, client, &top, v);
+    if src != 0 {
+        return (src, [0; 5], [0; 15], 0);
+    }
+    client_setup_program_map_ops(os, client, &top, v, buf_size)
+}
+
+pub fn client_setup_ops<O: CounterOs>(
+    os: &mut O,
+    mut client: ClientState,
+    ordinal: u32,
+) -> (i32, Option<ActiveState>) {
+    let (rc, registers, extra, peak) = client_setup_inner_ops(os, &mut client, ordinal);
+    if rc != 0 {
+        let _ = client_drop_ops(os, &mut client);
+        return (rc, None);
+    }
+    let profiler = client_profiler(client.root);
+    (
+        0,
+        Some(ActiveState {
+            pid: os.getpid(),
+            source: Source {
+                profiler,
+                subdevice: SUB,
+                ordinal,
+                registers,
+                read_end: BOUNDS.read_end,
+            },
+            extra,
+            peak,
+            owned: Some(client),
+        }),
+    )
+}
+
+pub fn auto_open_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    ordinal: u32,
+) -> i32 {
+    if slot.is_some() {
+        return 0;
+    }
+    let (crc, client_opt) = client_create_ops(os);
+    let Some(client) = client_opt else {
+        return crc;
+    };
+    let (src, active_opt) = client_setup_ops(os, client, ordinal);
+    if let Some(active) = active_opt {
+        *slot = Some(active);
+        0
+    } else {
+        src
+    }
+}
+
+pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
+    let has_owned = match slot {
+        Some(s) => s.owned.is_some(),
+        None => false,
+    };
+    if !has_owned {
+        return 0;
+    }
+    let mut rc = 0i32;
+    if let Some(active) = slot.take() {
+        if let Some(mut client) = active.owned {
+            rc = client_drop_ops(os, &mut client);
+        }
+    }
+    rc
+}
+
+pub fn program_stream_muxes_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+) {
+    let mut batch = Batch::empty(1);
+    let mut i = 0u32;
+    let mut more = true;
+    while more {
+        if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
+            if !push_write_ops(&mut batch, off, val, mask) {
+                let _ = exec_batch_ops(os, profiler, &mut batch, false);
+                let _ = push_write_ops(&mut batch, off, val, mask);
+            }
+            i = i.saturating_add(1);
+        } else {
+            more = false;
+        }
+    }
+    let mut group = 0u32;
+    let mut ok = true;
+    while ok && group < 6 {
+        if let Some((gpc, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
+            if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
+                if !push_write_ops(&mut batch, off, val, mask) {
+                    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+                    let _ = push_write_ops(&mut batch, off, val, mask);
+                }
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        group += 1;
+    }
+    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+}
+
+pub fn program_stream_units_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    gpcs: u32,
+    max_tpc: u32,
+    masks: &[u32; 32],
+    armed: &mut [u32; 13],
+) -> usize {
+    let mut batch = Batch::empty(1);
+    let mut armed_count = 0usize;
+    let mut slot = 0u32;
+    while slot < 13 {
+        let mut have_tpc = true;
+        let mut gpc = 0u32;
+        let mut local_tpc = 0u32;
+        if let Some(group) = pma::pmm_stream_slot_tpc(slot) {
+            if let Some((g, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
+                gpc = g;
+                local_tpc = local;
+            } else {
+                have_tpc = false;
+            }
+        }
+        if have_tpc {
+            if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) {
+                let mut step = 0u32;
+                let mut more = true;
+                while more {
+                    if let Some((off, val)) =
+                        pma::pmm_metric_program_write(base, profile, tag, step)
+                    {
+                        let _ = push_write_ops(&mut batch, off, val, u32::MAX);
+                        step = step.saturating_add(1);
+                    } else {
+                        more = false;
+                    }
+                }
+                let _ = exec_batch_ops(os, profiler, &mut batch, false);
+                if armed_count < 13 {
+                    armed[armed_count] = base;
+                    armed_count += 1;
+                }
+            }
+        }
+        slot += 1;
+    }
+    armed_count
+}
+
+pub fn exec_periodic_setup_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    topo: (u32, u32, &[u32; 32]),
+    interval_ns: u64,
+    armed: &mut [u32; 13],
+) -> (i32, usize) {
+    let (gpcs, max_tpc, masks) = topo;
+    if pma::pm_periodic_ticks(v, interval_ns).is_none() {
+        return (
+            if pma::pm_interval_valid(interval_ns) {
+                -95
+            } else {
+                -22
+            },
+            0,
+        );
+    }
+    let Some(start_idx) = pma::pm_periodic_start_index(v) else {
+        return (-95, 0);
+    };
+    let mut batch = Batch::empty(1);
+    let mut idx = 0u32;
+    let mut err = 0i32;
+    let mut more = true;
+    while err == 0 && more && idx < start_idx {
+        if let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
+            if !push_write_ops(&mut batch, offset, value, mask) {
+                err = -28;
+            } else {
+                idx = idx.saturating_add(1);
+            }
+        } else {
+            more = false;
+        }
+    }
+    if err != 0 {
+        return (err, 0);
+    }
+    let rc1 = exec_batch_ops(os, profiler, &mut batch, true);
+    if rc1 != 0 {
+        return (rc1, 0);
+    }
+    program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
+    let armed_count = program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
+    let mut more2 = true;
+    while err == 0 && more2 {
+        if let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
+            if !push_write_ops(&mut batch, offset, value, mask) {
+                err = -28;
+            } else {
+                idx = idx.saturating_add(1);
+            }
+        } else {
+            more2 = false;
+        }
+    }
+    if err != 0 {
+        disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (err, 0);
+    }
+    let rc2 = exec_batch_ops(os, profiler, &mut batch, true);
+    if rc2 != 0 {
+        disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (rc2, 0);
+    }
+    (0, armed_count)
+}
+
+pub fn drain_span_ops<O: CounterOs>(
+    os: &O,
+    base: usize,
+    span: (u64, u64),
+    peak: u32,
+    acc: &mut StreamAcc,
+    out: &mut [FullSnapshot],
+    emitted: &mut usize,
+) -> u64 {
+    let (start, len) = span;
+    let mut off = 0u64;
+    let mut full = false;
+    while !full && len.saturating_sub(off) >= 32 {
+        let words = os.read_pma_packet(base, start.wrapping_add(off));
+        let rec = pma::decode_pma_packet(&words);
+        if rec.kind == 1 {
+            if acc.has_pending {
+                if let Some(slot) = out.get_mut(*emitted) {
+                    *slot = FullSnapshot {
+                        time: acc.cur_ts,
+                        words: acc.cur_words,
+                        peak_warps: peak,
+                        reserved: 0,
+                    };
+                    *emitted = emitted.saturating_add(1);
+                    acc.cur_words[4] = 0;
+                    acc.cur_ts = rec.timestamp_ns;
+                    acc.has_pending = true;
+                    off = off.saturating_add(32);
+                } else {
+                    full = true;
+                }
+            } else {
+                acc.cur_words[4] = 0;
+                acc.cur_ts = rec.timestamp_ns;
+                acc.has_pending = true;
+                off = off.saturating_add(32);
+            }
+        } else {
+            if rec.kind == 2 {
+                pma::pma_record_apply(&mut acc.cur_words, &rec);
+            }
+            off = off.saturating_add(32);
+        }
+    }
+    off
+}
+
+pub fn drain_client_ops<O: CounterOs>(
+    os: &mut O,
+    active: &mut ActiveState,
+    out: &mut [FullSnapshot],
+) -> (i32, usize, bool) {
+    let peak = active.peak;
+    let Some(client) = active.owned.as_mut() else {
+        return (-19, 0, false);
+    };
+    let Some(channel) = client.channel else {
+        return (-19, 0, false);
+    };
+    if client.mapping.address == 0 || client.stream.buf_size < 32 {
+        return (-19, 0, false);
+    }
+    let profiler = client_profiler(client.root);
+    let mut cur = Cursor::empty();
+    cur.channel = channel;
+    cur.update = 1;
+    cur.wait = 1;
+    cur.request = 1;
+    let urc = os.pm_update(profiler, &mut cur);
+    if urc != 0 {
+        return (urc, 0, false);
+    }
+    let size = client.stream.buf_size;
+    if cur.overflow != 0 {
+        client.stream.get = match cur.put.checked_rem(size) {
+            Some(r) => r & !31,
+            None => 0,
+        };
+        client.stream.has_pending = false;
+        client.stream.cur_words = [0; 20];
+        return (0, 0, true);
+    }
+    let avail = cur.available & !31;
+    let mut emitted = 0usize;
+    let mut consumed = 0u64;
+    if avail >= 32 {
+        let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
+            return (-71, 0, false);
+        };
+        os.acquire_fence();
+        let base = client.mapping.address;
+        let c1 = drain_span_ops(
+            os,
+            base,
+            (client.stream.get, first),
+            peak,
+            &mut client.stream,
+            out,
+            &mut emitted,
+        );
+        consumed = c1;
+        if c1 == first && second >= 32 {
+            consumed = consumed.saturating_add(drain_span_ops(
+                os,
+                base,
+                (0, second),
+                peak,
+                &mut client.stream,
+                out,
+                &mut emitted,
+            ));
+        }
+    }
+    if consumed > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = consumed;
+        let arc = os.pm_update(profiler, &mut ack);
+        if arc != 0 {
+            return (arc, 0, false);
+        }
+        client.stream.get = client
+            .stream
+            .get
+            .wrapping_add(consumed)
+            .checked_rem(size)
+            .unwrap_or(0);
+    }
+    if !client.stream.streaming && client.stream.has_pending {
+        if let Some(slot) = out.get_mut(emitted) {
+            *slot = FullSnapshot {
+                time: client.stream.cur_ts,
+                words: client.stream.cur_words,
+                peak_warps: peak,
+                reserved: 0,
+            };
+            emitted = emitted.saturating_add(1);
+            client.stream.has_pending = false;
+        }
+    }
+    (0, emitted, false)
+}
+
+pub fn stream_start_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    interval_ns: u64,
+) -> i32 {
+    let Some(active) = slot.as_mut() else {
+        return -19;
+    };
+    let Some(client) = active.owned.as_mut() else {
+        return -19;
+    };
+    let Some(v) = client.programmed else {
+        return -95;
+    };
+    let profiler = client_profiler(client.root);
+    if client.armed_count > 0 {
+        disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+        client.armed_count = 0;
+    }
+    let mut armed = [0u32; 13];
+    let (rc, armed_count) = exec_periodic_setup_ops(
+        os,
+        profiler,
+        v,
+        (client.gpcs, client.max_tpc, &client.gpc_masks),
+        interval_ns,
+        &mut armed,
+    );
+    if rc == 0 {
+        client.armed_bases = armed;
+        client.armed_count = armed_count;
+        client.stream.get = 0;
+        client.stream.has_pending = false;
+        client.stream.cur_ts = 0;
+        client.stream.cur_words = [0; 20];
+        client.stream.streaming = true;
+    }
+    rc
+}
+
+pub fn stream_stop_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
+    let Some(active) = slot.as_mut() else {
+        return -19;
+    };
+    let Some(client) = active.owned.as_mut() else {
+        return -19;
+    };
+    client_stop_periodic_ops(os, client)
+}
+
+pub fn stream_drain_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    out: &mut [FullSnapshot],
+) -> (i32, usize, bool) {
+    let Some(active) = slot.as_mut() else {
+        return (-19, 0, false);
+    };
+    drain_client_ops(os, active, out)
+}

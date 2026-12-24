@@ -14,7 +14,7 @@ extern "C" fn rust_eh_personality() {}
 use rupti::activity::{self, Work};
 use rupti::correlation::Stack;
 use rupti::graph;
-use rupti::ring::{Record, Ring};
+use rupti::ring::{self, Record, Ring};
 #[path = "../../src/common.rs"]
 mod common;
 #[path = "../../src/graph_ffi.rs"]

@@ -113,3 +113,120 @@ pub fn fork_event(epoch: u32, registered: bool, child: bool) -> u32 {
 pub fn callback_open(users: u32, epoch: u32) -> bool {
     users < 0x80000000 && epoch != u32::MAX
 }
+
+/// Validate a raw pointer span `(addr, align, elem_size, count)`.
+pub fn valid_span(addr: usize, align: usize, elem_size: usize, count: usize) -> bool {
+    if addr == 0 || align == 0 || (align & (align - 1)) != 0 {
+        return false;
+    }
+    if (addr & (align - 1)) != 0 {
+        return false;
+    }
+    let Some(bytes) = count.checked_mul(elem_size) else {
+        return false;
+    };
+    if bytes == 0 || bytes > isize::MAX as usize {
+        return false;
+    }
+    addr.checked_add(bytes).is_some()
+}
+
+pub trait RingOps {
+    fn capacity(&self) -> u64;
+    fn load_head(&self, ord: u8) -> u64;
+    fn load_tail(&self, ord: u8) -> u64;
+    fn cas_head(&mut self, current: u64, next: u64, ord: u8) -> bool;
+    fn cas_tail(&mut self, current: u64, next: u64, ord: u8) -> bool;
+    fn load_seq(&self, idx: usize, ord: u8) -> u64;
+    fn store_seq(&mut self, idx: usize, val: u64, ord: u8);
+    fn load_word(&self, idx: usize, lane: usize, ord: u8) -> u64;
+    fn store_word(&mut self, idx: usize, lane: usize, val: u64, ord: u8);
+    fn inc_dropped(&mut self);
+    fn reset_meta(&mut self);
+}
+
+pub fn ring_reset_ops<R: RingOps>(r: &mut R) {
+    r.reset_meta();
+    let cap = r.capacity() as usize;
+    let mut i = 0usize;
+    while i < cap {
+        r.store_seq(i, u64::MAX, 0);
+        i += 1;
+    }
+}
+
+pub fn ring_reserve_ops<R: RingOps>(r: &mut R, push: bool) -> Option<(usize, u64)> {
+    let (read, cas, _, _) = orders(push);
+    let h = r.load_head(0);
+    let t = r.load_tail(if push { 1 } else { 0 });
+    let cap = r.capacity();
+    let p = if push { h } else { t };
+    let idx = index(p, cap) as usize;
+    if idx as u64 >= cap {
+        return None;
+    }
+    let seq = r.load_seq(idx, read);
+    let (next, stamp) = claim(push, h, t, cap, seq)?;
+    let ok = if push {
+        r.cas_head(p, next, cas)
+    } else {
+        r.cas_tail(p, next, cas)
+    };
+    if ok {
+        Some((idx, stamp))
+    } else {
+        None
+    }
+}
+
+pub fn ring_push_ops<R: RingOps>(r: &mut R, rec: Record) -> bool {
+    let Some((idx, stamp)) = ring_reserve_ops(r, true) else {
+        r.inc_dropped();
+        return false;
+    };
+    let (_, _, word, publish) = orders(true);
+    let packed = Record::pack(rec);
+    let mut i = 0usize;
+    while i < 8 {
+        r.store_word(idx, i, packed[i], word);
+        i += 1;
+    }
+    r.store_seq(idx, stamp, publish);
+    true
+}
+
+pub fn ring_pop_ops<R: RingOps>(r: &mut R) -> Option<Record> {
+    let (idx, stamp) = ring_reserve_ops(r, false)?;
+    let (_, _, word, publish) = orders(false);
+    let mut words = [0u64; 8];
+    let mut i = 0usize;
+    while i < 8 {
+        words[i] = r.load_word(idx, i, word);
+        i += 1;
+    }
+    r.store_seq(idx, stamp, publish);
+    Some(Record::unpack(words))
+}
+
+pub trait RingAttachOs {
+    fn init_ring(&mut self);
+    fn publish_ring(&mut self);
+}
+
+pub fn ring_attach_ops<O: RingAttachOs>(
+    os: &mut O,
+    addr: usize,
+    align: usize,
+    len: usize,
+    required: usize,
+    initialize: i32,
+) -> i32 {
+    if !valid_span(addr, align, 1, len) || len < required {
+        return -1;
+    }
+    if initialize != 0 {
+        os.init_ring();
+    }
+    os.publish_ring();
+    0
+}

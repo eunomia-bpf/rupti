@@ -49,7 +49,7 @@ and outputs above 64 bits. A clamp preserves the last successful value across
 recalibration. Drift and reset detection belong to the calibration caller.
 
 Cold RM reads use raw Linux syscalls on x86-64 and AArch64. The fixed
-[RM definitions](../core/src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
+[RM definitions](../src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
 correlation response contains two byte fields, six padding bytes and 16
 samples. Verify the platform clock domain before using its timestamps.
 `rupti_rm_sample` brackets a timer read with a caller clock and returns the
