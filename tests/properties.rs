@@ -1722,3 +1722,71 @@ fn pr_e2a_verified_dyn_graph_ops() {
     assert!(dyn_row_slots_valid(8193));
     assert!(!dyn_row_slots_valid(8194));
 }
+
+#[test]
+fn pr_e2b_verified_graph_ops() {
+    use rupti::graph::{
+        bank_next, capture_bucket_start, format_graph_label, graph_child_range,
+        graph_describe_kind, graph_storage_bytes, parse_budget_step, ptx_drain_split,
+        ptx_is_linear_step, write_small_dec, CAPTURE_CAP, MAX_GRAPH_NODES,
+    };
+
+    assert_eq!(parse_budget_step(0, b'3'), Some(3));
+    assert_eq!(parse_budget_step(3, b'2'), Some(32));
+    assert_eq!(parse_budget_step(32, b'x'), None);
+    assert_eq!(parse_budget_step(32, b'/'), None);
+    assert_eq!(parse_budget_step(409, b'7'), Some(MAX_GRAPH_NODES as u32));
+    assert_eq!(parse_budget_step(4096, b'9'), Some(MAX_GRAPH_NODES as u32));
+
+    assert_eq!(graph_storage_bytes(0, 96), None);
+    assert_eq!(graph_storage_bytes(MAX_GRAPH_NODES + 1, 96), None);
+    assert_eq!(graph_storage_bytes(32, 0), None);
+    assert_eq!(graph_storage_bytes(32, 96), Some(32 * 112));
+    assert_eq!(graph_storage_bytes(4096, 96), Some(4096 * 112));
+
+    for h in [0u64, 1, 0xdeadbeef, u64::MAX, 0x123456789abcdef0] {
+        assert!(capture_bucket_start(h) < CAPTURE_CAP);
+    }
+
+    assert_eq!(ptx_drain_split(64, 1), None);
+    assert_eq!(ptx_drain_split(0, 0), None);
+    assert_eq!(ptx_drain_split(0, 65), None);
+    assert_eq!(ptx_drain_split(10, 5), Some((5, 0)));
+    assert_eq!(ptx_drain_split(60, 10), Some((4, 6)));
+    assert_eq!(ptx_drain_split(63, 64), Some((1, 63)));
+
+    assert_eq!(bank_next(0, 1), None);
+    assert_eq!(bank_next(0, 9), None);
+    assert_eq!(bank_next(4, 4), None);
+    assert_eq!(bank_next(0, 8), Some(1));
+    assert_eq!(bank_next(7, 8), Some(0));
+
+    assert!(ptx_is_linear_step(true, 0, 1, 0));
+    assert!(ptx_is_linear_step(true, 5, 6, 5));
+    assert!(!ptx_is_linear_step(false, 0, 1, 0));
+    assert!(!ptx_is_linear_step(true, 0, 2, 0));
+
+    assert_eq!(graph_describe_kind(0), 10);
+    assert_eq!(graph_describe_kind(1), 1);
+    assert_eq!(graph_describe_kind(2), 2);
+    assert_eq!(graph_describe_kind(4), 0);
+    assert_eq!(graph_describe_kind(-1), 0);
+
+    let orig = [10u64, 20, 20, 20, 30];
+    assert_eq!(graph_child_range(&orig, 5, 20), Some((1, 4)));
+    assert_eq!(graph_child_range(&orig, 5, 99), None);
+    assert_eq!(graph_child_range(&orig, 6, 20), None);
+
+    let mut buf = [0u8; 80];
+    assert_eq!(write_small_dec(0, &mut buf, 0), 1);
+    assert_eq!(&buf[..1], b"0");
+    assert_eq!(write_small_dec(4096, &mut buf, 0), 4);
+    assert_eq!(&buf[..4], b"4096");
+    let len = format_graph_label(120, 48, &mut buf);
+    assert_eq!(&buf[..len], b"<graph:120_nodes,48_kernels>");
+    assert_eq!(buf[len], 0);
+    let len0 = format_graph_label(0, 0, &mut buf);
+    assert_eq!(&buf[..len0], b"<graph:0_nodes,0_kernels>");
+    assert_eq!(format_graph_label(4097, 0, &mut buf), 0);
+    assert_eq!(buf[0], 0);
+}

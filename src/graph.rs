@@ -1082,3 +1082,162 @@ pub fn dyn_resolve_timestamps(s_raw: u64, e_raw: u64, offset: i64) -> Option<(u6
 pub fn dyn_row_slots_valid(next_slot: u32) -> bool {
     next_slot > 0 && next_slot <= (2 * MAX_GRAPH_NODES + 1) as u32
 }
+
+pub const CAPTURE_CAP: usize = 4 * MAX_GRAPH_NODES;
+
+/// Advance an ASCII decimal parse for `RUPTI_GRAPH_NODE_BUDGET`, clamping at
+/// `MAX_GRAPH_NODES` and rejecting any non-ASCII-digit byte.
+#[allow(clippy::manual_range_contains)]
+pub fn parse_budget_step(acc: u32, byte: u8) -> Option<u32> {
+    if byte < b'0' || byte > b'9' {
+        return None;
+    }
+    let digit = (byte - b'0') as u32;
+    let cap = MAX_GRAPH_NODES as u32;
+    if acc >= cap {
+        Some(cap)
+    } else {
+        let next = acc * 10 + digit;
+        if next > cap {
+            Some(cap)
+        } else {
+            Some(next)
+        }
+    }
+}
+
+/// Checked byte size for a graph's dynamic metadata allocation (`count` `Work` entries
+/// plus two parallel `u64` handle arrays), rejecting zero or over-budget counts.
+pub fn graph_storage_bytes(count: usize, work_size: usize) -> Option<usize> {
+    if count == 0 || count > MAX_GRAPH_NODES || work_size == 0 || work_size > 4096 {
+        return None;
+    }
+    Some(count * (work_size + 16))
+}
+
+/// Open-addressing hash bucket start for a captured graph node (`< CAPTURE_CAP = 16384`).
+pub fn capture_bucket_start(node: u64) -> usize {
+    let h = node ^ (node >> 9);
+    (h as usize) & (CAPTURE_CAP - 1)
+}
+
+/// Split a contiguous 64-entry circular stamp-buffer DtoH copy starting at `head`
+/// into `(first, second)` contiguous wrap segments.
+pub fn ptx_drain_split(head: usize, count: usize) -> Option<(usize, usize)> {
+    if head >= 64 || count == 0 || count > 64 {
+        return None;
+    }
+    let tail = 64 - head;
+    let first = if count < tail { count } else { tail };
+    let second = count - first;
+    Some((first, second))
+}
+
+/// Next active event bank index in `0..banks`, rejecting invalid bank state.
+#[allow(clippy::manual_range_contains)]
+pub fn bank_next(active: usize, banks: usize) -> Option<usize> {
+    if banks < 2 || banks > 8 || active >= banks {
+        return None;
+    }
+    let next = active + 1;
+    if next == banks {
+        Some(0)
+    } else {
+        Some(next)
+    }
+}
+
+/// Track whether fixed-stamp slots still form a strict `0 -> 1 -> ... -> count` chain.
+pub fn ptx_is_linear_step(linear: bool, start: u64, end: u64, index: u32) -> bool {
+    let idx = index as u64;
+    linear && start == idx && end == idx + 1
+}
+
+/// Map a CUDA graph node type for QMD metadata enumeration (`0` -> kernel `10`,
+/// `1` -> memcpy `1`, `2` -> memset `2`, otherwise `0` = non-leaf / skipped).
+pub fn graph_describe_kind(ty: i32) -> u32 {
+    if ty == 0 {
+        10
+    } else if ty == 1 {
+        1
+    } else if ty == 2 {
+        2
+    } else {
+        0
+    }
+}
+
+/// Locate the contiguous `[first, end)` slice of leaf entries belonging to child-graph
+/// `container` within `originals[..count]`.
+pub fn graph_child_range(
+    originals: &[u64],
+    count: usize,
+    container: u64,
+) -> Option<(usize, usize)> {
+    if count > originals.len() || count > MAX_GRAPH_NODES {
+        return None;
+    }
+    let mut first = 0usize;
+    while first < count && originals[first] != container {
+        first += 1;
+    }
+    if first == count {
+        return None;
+    }
+    let mut end = first;
+    while end < count && originals[end] == container {
+        end += 1;
+    }
+    Some((first, end))
+}
+
+/// Write a bounded non-negative decimal integer (`0..=MAX_GRAPH_NODES`) into `out`
+/// starting at `pos` (`pos <= 70`), returning the updated cursor position.
+pub fn write_small_dec(val: usize, out: &mut [u8; 80], mut pos: usize) -> usize {
+    if val > MAX_GRAPH_NODES || pos > 70 {
+        return pos;
+    }
+    if val >= 1000 {
+        out[pos] = b'0' + (val / 1000) as u8;
+        pos += 1;
+    }
+    if val >= 100 {
+        out[pos] = b'0' + ((val / 100) % 10) as u8;
+        pos += 1;
+    }
+    if val >= 10 {
+        out[pos] = b'0' + ((val / 10) % 10) as u8;
+        pos += 1;
+    }
+    out[pos] = b'0' + (val % 10) as u8;
+    pos + 1
+}
+
+/// Copy `src` into `out[pos..pos + src.len()]` when it fits with room for a trailing NUL.
+pub fn copy_label_bytes(src: &[u8], out: &mut [u8; 80], pos: usize) -> usize {
+    if pos >= 80 || src.len() >= 80 - pos {
+        return pos;
+    }
+    let mut i = 0usize;
+    while i < src.len() {
+        out[pos + i] = src[i];
+        i += 1;
+    }
+    pos + src.len()
+}
+
+/// Format a NUL-terminated `<graph:{sources}_nodes,{kernels}_kernels>` label into `out`,
+/// returning the string length (excluding the trailing NUL) or `0` if out of bounds.
+pub fn format_graph_label(sources: usize, kernels: usize, out: &mut [u8; 80]) -> usize {
+    if sources > MAX_GRAPH_NODES || kernels > MAX_GRAPH_NODES {
+        out[0] = 0;
+        return 0;
+    }
+    let pos = copy_label_bytes(b"<graph:", out, 0);
+    let pos = write_small_dec(sources, out, pos);
+    let pos = copy_label_bytes(b"_nodes,", out, pos);
+    let pos = write_small_dec(kernels, out, pos);
+    let pos = copy_label_bytes(b"_kernels>", out, pos);
+    out[pos] = 0;
+    pos
+}

@@ -99,8 +99,7 @@ extern "C" fn graph_notice(id: u32, info: GraphInfo) {
     unsafe { emit_callback(3, id, (&raw const info).cast()) };
 }
 
-#[no_mangle]
-extern "C" fn exec_destroy_notice(exec: *mut c_void) {
+pub(crate) fn exec_destroy_notice(exec: *mut c_void) {
     let mut info = GraphInfo::zero();
     info.exec = exec;
     graph_notice(19, info);
