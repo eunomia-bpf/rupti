@@ -1521,18 +1521,16 @@ extern "C" fn graph_configure(limit: usize, banks: usize, budget: u32) {
     GRAPH_BUDGET.store(budget, Ordering::Relaxed);
 }
 
-#[no_mangle]
-extern "C" fn graph_set_budget(budget: u32) {
+pub(crate) fn graph_set_budget(budget: u32) {
     GRAPH_BUDGET.store(budget, Ordering::Relaxed);
 }
 
 #[no_mangle]
-extern "C" fn graph_has_live() -> bool {
+pub(crate) extern "C" fn graph_has_live() -> bool {
     LIVE_GRAPHS.load(Ordering::Relaxed)
 }
 
-#[no_mangle]
-extern "C" fn graph_node_budget() -> u32 {
+pub(crate) fn graph_node_budget() -> u32 {
     if ffi::env_eq(c"RUPTI_GRAPH_TIMING", b"whole") {
         return 0;
     }
@@ -1555,13 +1553,11 @@ extern "C" fn graph_node_budget() -> u32 {
     }
 }
 
-#[no_mangle]
-extern "C" fn capture_stream(graph_h: *mut c_void, node: u64, stream: *mut c_void) -> u32 {
+pub(crate) fn capture_stream(graph_h: *mut c_void, node: u64, stream: *mut c_void) -> u32 {
     capture_stream_inner(graph_h, node, stream)
 }
 
-#[no_mangle]
-extern "C" fn capture_forget(graph_h: *mut c_void) {
+pub(crate) fn capture_forget(graph_h: *mut c_void) {
     lock_capture();
     let table = unsafe { &mut *CAPTURE_NODES.0.get() };
     for entry in table.iter_mut() {
@@ -1929,8 +1925,18 @@ pub struct EtblGraphLaunchInfo {
     pub count: u32,
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_inst_begin(
+impl EtblGraphLaunchInfo {
+    pub(crate) const fn zeroed() -> Self {
+        Self {
+            whole: false,
+            hardware: false,
+            has_dyn: false,
+            count: 0,
+        }
+    }
+}
+
+pub(crate) unsafe fn etbl_graph_inst_begin(
     ctx: *mut c_void,
     h_graph: *mut c_void,
     mask: u64,
@@ -1982,8 +1988,7 @@ unsafe extern "C" fn etbl_graph_inst_begin(
     slot as *mut GraphEntry
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_inst_end(
+pub(crate) unsafe fn etbl_graph_inst_end(
     slot_ptr: *mut GraphEntry,
     ph_exec: *mut *mut c_void,
     ds: *mut DynStamps,
@@ -2009,8 +2014,7 @@ unsafe extern "C" fn etbl_graph_inst_end(
     unlock_graph_busy();
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_launch_lock(
+pub(crate) unsafe fn etbl_graph_launch_lock(
     exec: *mut c_void,
     out_info: *mut EtblGraphLaunchInfo,
 ) -> *mut GraphEntry {
@@ -2030,8 +2034,7 @@ unsafe extern "C" fn etbl_graph_launch_lock(
     slot as *mut GraphEntry
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_launch_begin_dyn(slot_ptr: *mut GraphEntry) {
+pub(crate) unsafe fn etbl_graph_launch_begin_dyn(slot_ptr: *mut GraphEntry) {
     if slot_index(slot_ptr).is_none() {
         return;
     }
@@ -2041,8 +2044,7 @@ unsafe extern "C" fn etbl_graph_launch_begin_dyn(slot_ptr: *mut GraphEntry) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_launch_end(
+pub(crate) unsafe fn etbl_graph_launch_end(
     slot_ptr: *mut GraphEntry,
     work: *const Work,
     mask: u64,
@@ -2061,15 +2063,13 @@ unsafe extern "C" fn etbl_graph_launch_end(
     graph_unlock_idx(idx);
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_unlock(slot_ptr: *mut GraphEntry) {
+pub(crate) unsafe fn etbl_graph_unlock(slot_ptr: *mut GraphEntry) {
     if let Some(idx) = slot_index(slot_ptr) {
         graph_unlock_idx(idx);
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_destroy_exec(exec: *mut c_void) {
+pub(crate) unsafe fn etbl_graph_destroy_exec(exec: *mut c_void) {
     if exec.is_null() || !LIVE_GRAPHS.load(Ordering::Relaxed) || !graph_registered(exec) {
         return;
     }
@@ -2128,8 +2128,7 @@ unsafe fn match_hardware_node(
     None
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_attribute_node(
+pub(crate) unsafe fn etbl_graph_attribute_node(
     slot_ptr: *mut GraphEntry,
     matched: *mut u64,
     seq: u32,
@@ -2153,8 +2152,7 @@ unsafe extern "C" fn etbl_graph_attribute_node(
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_qmd_match(
+pub(crate) unsafe fn etbl_graph_qmd_match(
     slot_ptr: *mut GraphEntry,
     matched: *mut u64,
     seq: u32,
@@ -2213,8 +2211,7 @@ unsafe extern "C" fn etbl_graph_qmd_match(
     false
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_update_begin(
+pub(crate) unsafe fn etbl_graph_update_begin(
     exec: *mut c_void,
     new_graph: *mut c_void,
     out_slot: *mut *mut GraphEntry,
@@ -2247,8 +2244,7 @@ unsafe extern "C" fn etbl_graph_update_begin(
     replacement
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_update_commit(
+pub(crate) unsafe fn etbl_graph_update_commit(
     slot_ptr: *mut GraphEntry,
     new_graph: *mut c_void,
     candidate: *mut DynStamps,
@@ -2277,8 +2273,7 @@ unsafe extern "C" fn etbl_graph_update_commit(
     unlock_graph_busy();
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_graph_update_node(
+pub(crate) unsafe fn etbl_graph_update_node(
     exec: *mut c_void,
     node_or_graph: *mut c_void,
     value: *const c_void,

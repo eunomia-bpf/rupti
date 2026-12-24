@@ -722,6 +722,371 @@ theorem dom3_calibrate_decode_roundtrip (w5 w6 w7 : U64) (grid block : Array U32
   unfold qmd_orig_need_record
   step*
 
+
+private theorem ok_eq_spec {α : Type} (v : α) : (ok v : RustM α) ⦃ r => r = v ⦄ := by
+  simp only [spec_ok]
+
+private theorem etbl_ite_spec {α : Type} (c : Bool) (a b : RustM α) (va vb : α)
+    (ha : a ⦃ r => r = va ⦄) (hb : b ⦃ r => r = vb ⦄) :
+    (if c then a else b) ⦃ r => r = if c then va else vb ⦄ := by
+  cases c
+  · exact hb
+  · exact ha
+
+theorem etbl_bit_pos_spec (pub_dom id : U32) :
+    etbl_bit_pos pub_dom id ⦃ res =>
+      match res with
+      | .None => pub_dom.val < 1 ∨ pub_dom.val > 2 ∨ id.val ≥ 1024
+      | .Some (d, w, m) =>
+          (pub_dom = 1#u32 ∨ pub_dom = 2#u32) ∧
+          id.val < 1024 ∧
+          d.val = pub_dom.val - 1 ∧
+          d.val < 2 ∧
+          w.val = id.val / 64 ∧
+          w.val < 16 ∧
+          m.val = 2 ^ (id.val % 64) ∧
+          m ≠ 0#u64 ⦄ := by
+  unfold etbl_bit_pos
+  by_cases h1 : pub_dom < 1#u32
+  · simp only [h1, ↓reduceIte, spec_ok]; left; scalar_tac
+  · by_cases h2 : pub_dom > 2#u32
+    · simp only [h1, h2, ↓reduceIte, spec_ok]; right; left; scalar_tac
+    · by_cases h3 : id >= 1024#u32
+      · simp only [h1, h2, h3, ↓reduceIte, spec_ok]; right; right; scalar_tac
+      · simp only [h1, h2, h3, ↓reduceIte]
+        have hdom_lo : 1 ≤ pub_dom.val := by scalar_tac
+        have hdom_hi : pub_dom.val ≤ 2 := by scalar_tac
+        have hid_lt : id.val < 1024 := by scalar_tac
+        step as ⟨i, hi⟩
+        step as ⟨dom_idx, hdom⟩
+        step as ⟨i1, hi1⟩
+        step as ⟨word_idx, hword⟩
+        step as ⟨i2, hi2⟩
+        have hi2_val : i2.val = id.val % 64 := by
+          have hand : (id &&& 63#u32).val = id.val &&& 63 :=
+            BitVec.toNat_and (UScalar.bv id) (UScalar.bv 63#u32)
+          rw [hi2, hand]
+          exact Nat.and_two_pow_sub_one_eq_mod id.val 6
+        have hi2_lt : i2.val < 64 := by omega
+        step as ⟨mask, hmask⟩
+        have hmask_val : mask.val = 2 ^ (id.val % 64) := by
+          have hsh : mask.val = 2 ^ i2.val % U64.size := by
+            simpa [Nat.shiftLeft_eq] using hmask
+          have hpow_lt : 2 ^ i2.val < U64.size := by
+            have hlt : 2 ^ i2.val < 2 ^ 64 := Nat.pow_lt_pow_right (by decide) hi2_lt
+            scalar_tac
+          rw [hsh, Nat.mod_eq_of_lt hpow_lt, hi2_val]
+        refine ⟨?_, hid_lt, ?_, ?_, ?_, ?_, hmask_val, ?_⟩
+        · have : pub_dom.val = 1 ∨ pub_dom.val = 2 := by omega
+          rcases this with hv | hv
+          · left; scalar_tac
+          · right; scalar_tac
+        · scalar_tac
+        · scalar_tac
+        · have : i1.val = id.val / 64 := by simpa [Nat.shiftRight_eq_div_pow] using hi1
+          scalar_tac
+        · have : i1.val = id.val / 64 := by simpa [Nat.shiftRight_eq_div_pow] using hi1
+          scalar_tac
+        · intro hm
+          have hmv : mask.val = 0 := by rw [hm]; rfl
+          have hpos : 0 < 2 ^ (id.val % 64) := Nat.pow_pos (by decide)
+          omega
+
+theorem etbl_cbid_alias_spec (pub_dom id : U32) :
+    etbl_cbid_alias pub_dom id ⦃ res =>
+      (res = .Some 505#u32 ↔ pub_dom = 2#u32 ∧ id = 211#u32) ∧
+      (res = .Some 506#u32 ↔ pub_dom = 2#u32 ∧ id = 214#u32) ∧
+      (res = .None ↔ ¬(pub_dom = 2#u32 ∧ (id = 211#u32 ∨ id = 214#u32))) ⦄ := by
+  unfold etbl_cbid_alias
+  by_cases hd : pub_dom = 2#u32
+  · by_cases h1 : id = 211#u32
+    · simp [hd, h1, spec_ok]
+    · by_cases h2 : id = 214#u32
+      · simp [hd, h2, spec_ok]
+      · simp [hd, h1, h2, spec_ok]
+  · simp [hd, spec_ok]
+
+theorem etbl_is_runtime_memcpy_spec (cbid : U32) :
+    etbl_is_runtime_memcpy cbid ⦃ b =>
+      b = true ↔ cbid = 31#u32 ∨ cbid = 41#u32 ∨ cbid = 215#u32 ∨ cbid = 225#u32 ⦄ := by
+  unfold etbl_is_runtime_memcpy
+  by_cases h1 : cbid = 31#u32; · simp [h1, spec_ok]
+  by_cases h2 : cbid = 41#u32; · simp [h2, spec_ok]
+  by_cases h3 : cbid = 215#u32; · simp [h3, spec_ok]
+  by_cases h4 : cbid = 225#u32
+  · simp [h4, spec_ok]
+  · simp [h1, h2, h3, h4, spec_ok]
+
+theorem etbl_is_graph_inst_spec (cbid : U32) :
+    etbl_is_graph_inst cbid ⦃ b =>
+      b = true ↔
+        cbid = 513#u32 ∨ cbid = 578#u32 ∨ cbid = 643#u32 ∨
+        cbid = 656#u32 ∨ cbid = 657#u32 ⦄ := by
+  unfold etbl_is_graph_inst
+  by_cases h1 : cbid = 513#u32; · simp [h1, spec_ok]
+  by_cases h2 : cbid = 578#u32; · simp [h2, spec_ok]
+  by_cases h3 : cbid = 643#u32; · simp [h3, spec_ok]
+  by_cases h4 : cbid = 656#u32; · simp [h4, spec_ok]
+  by_cases h5 : cbid = 657#u32
+  · simp [h5, spec_ok]
+  · simp [h1, h2, h3, h4, h5, spec_ok]
+
+theorem etbl_is_graph_update_spec (id : U32) :
+    etbl_is_graph_update id ⦃ b =>
+      b = true ↔
+        id = 561#u32 ∨ id = 696#u32 ∨ id = 538#u32 ∨ id = 692#u32 ∨
+        id = 562#u32 ∨ id = 563#u32 ∨ id = 586#u32 ∨ id = 714#u32 ⦄ := by
+  unfold etbl_is_graph_update
+  by_cases h1 : id = 561#u32; · simp [h1, spec_ok]
+  by_cases h2 : id = 696#u32; · simp [h2, spec_ok]
+  by_cases h3 : id = 538#u32; · simp [h3, spec_ok]
+  by_cases h4 : id = 692#u32; · simp [h4, spec_ok]
+  by_cases h5 : id = 562#u32; · simp [h5, spec_ok]
+  by_cases h6 : id = 563#u32; · simp [h6, spec_ok]
+  by_cases h7 : id = 586#u32; · simp [h7, spec_ok]
+  by_cases h8 : id = 714#u32
+  · simp [h8, spec_ok]
+  · simp [h1, h2, h3, h4, h5, h6, h7, h8, spec_ok]
+
+theorem etbl_is_ptsz_api_spec (domain id : U32) :
+    etbl_is_ptsz_api domain id ⦃ b =>
+      b = true ↔
+        (domain = 7#u32 ∧
+          (id = 214#u32 ∨ id = 225#u32 ∨ id = 228#u32 ∨ id = 235#u32 ∨
+           id = 236#u32 ∨ id = 239#u32 ∨ id = 242#u32 ∨ id = 244#u32 ∨
+           id = 246#u32 ∨ id = 247#u32 ∨ id = 250#u32 ∨ id = 270#u32 ∨
+           id = 371#u32 ∨ id = 431#u32 ∨ id = 442#u32 ∨ id = 506#u32)) ∨
+        (domain ≠ 7#u32 ∧
+          ((418 ≤ id.val ∧ id.val ≤ 442) ∨
+           id = 478#u32 ∨ id = 588#u32 ∨ id = 653#u32 ∨ id = 777#u32 ∨
+           id = 779#u32 ∨ id = 797#u32 ∨ id = 799#u32)) ⦄ := by
+  unfold etbl_is_ptsz_api
+  by_cases hd : domain = 7#u32
+  · simp only [hd, ↓reduceIte, ne_eq, not_true_eq_false, false_and, or_false, true_and]
+    by_cases h1 : id = 214#u32; · simp [h1, spec_ok]
+    by_cases h2 : id = 225#u32; · simp [h2, spec_ok]
+    by_cases h3 : id = 228#u32; · simp [h3, spec_ok]
+    by_cases h4 : id = 235#u32; · simp [h4, spec_ok]
+    by_cases h5 : id = 236#u32; · simp [h5, spec_ok]
+    by_cases h6 : id = 239#u32; · simp [h6, spec_ok]
+    by_cases h7 : id = 242#u32; · simp [h7, spec_ok]
+    by_cases h8 : id = 244#u32; · simp [h8, spec_ok]
+    by_cases h9 : id = 246#u32; · simp [h9, spec_ok]
+    by_cases h10 : id = 247#u32; · simp [h10, spec_ok]
+    by_cases h11 : id = 250#u32; · simp [h11, spec_ok]
+    by_cases h12 : id = 270#u32; · simp [h12, spec_ok]
+    by_cases h13 : id = 371#u32; · simp [h13, spec_ok]
+    by_cases h14 : id = 431#u32; · simp [h14, spec_ok]
+    by_cases h15 : id = 442#u32; · simp [h15, spec_ok]
+    by_cases h16 : id = 506#u32
+    · simp [h16, spec_ok]
+    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, spec_ok]
+  · simp only [hd, ↓reduceIte, false_and, false_or, ne_eq, not_false_eq_true, true_and]
+    by_cases hr : id >= 418#u32 ∧ id <= 442#u32
+    · have hlo : id >= 418#u32 := hr.1
+      have hhi : id <= 442#u32 := hr.2
+      have hv : 418 ≤ id.val ∧ id.val ≤ 442 := by scalar_tac
+      simp [hlo, hhi, hv, spec_ok]
+    · have hnv : ¬(418 ≤ id.val ∧ id.val ≤ 442) := by
+        intro h; exact hr ⟨by scalar_tac, by scalar_tac⟩
+      by_cases h1 : id = 478#u32; · simp [h1, spec_ok]
+      by_cases h2 : id = 588#u32; · simp [h2, spec_ok]
+      by_cases h3 : id = 653#u32; · simp [h3, spec_ok]
+      by_cases h4 : id = 777#u32; · simp [h4, spec_ok]
+      by_cases h5 : id = 779#u32; · simp [h5, spec_ok]
+      by_cases h6 : id = 797#u32; · simp [h6, spec_ok]
+      by_cases h7 : id = 799#u32; · simp [h7, spec_ok]
+      by_cases hlo : id >= 418#u32
+      · have hnhi : ¬(id <= 442#u32) := fun hh => hr ⟨hlo, hh⟩
+        simp [hlo, hnhi, hnv, h1, h2, h3, h4, h5, h6, h7, spec_ok]
+      · simp [hlo, hnv, h1, h2, h3, h4, h5, h6, h7, spec_ok]
+
+theorem etbl_update_v2_dispatch_spec (node_type : I32) :
+    etbl_update_v2_dispatch node_type ⦃ res =>
+      (res = .Some (692#u32, 16#usize, false) ↔ node_type = 0#i32) ∧
+      (res = .Some (562#u32, 32#usize, false) ↔ node_type = 1#i32) ∧
+      (res = .Some (563#u32, 16#usize, false) ↔ node_type = 2#i32) ∧
+      (res = .Some (586#u32, 16#usize, true) ↔ node_type = 4#i32) ∧
+      (res = .None ↔
+        node_type ≠ 0#i32 ∧ node_type ≠ 1#i32 ∧ node_type ≠ 2#i32 ∧ node_type ≠ 4#i32) ⦄ := by
+  unfold etbl_update_v2_dispatch
+  split
+  · simp only [spec_ok]; decide
+  · simp only [spec_ok]; decide
+  · simp only [spec_ok]; decide
+  · simp only [spec_ok]; decide
+  · next h0 h1 h2 h4 =>
+    have hn0 : node_type ≠ 0#i32 := fun h => h0 (by rw [h]; decide)
+    have hn1 : node_type ≠ 1#i32 := fun h => h1 (by rw [h]; decide)
+    have hn2 : node_type ≠ 2#i32 := fun h => h2 (by rw [h]; decide)
+    have hn4 : node_type ≠ 4#i32 := fun h => h4 (by rw [h]; decide)
+    simp only [spec_ok]
+    exact ⟨⟨fun h => (nomatch h), fun h => absurd h hn0⟩,
+           ⟨fun h => (nomatch h), fun h => absurd h hn1⟩,
+           ⟨fun h => (nomatch h), fun h => absurd h hn2⟩,
+           ⟨fun h => (nomatch h), fun h => absurd h hn4⟩,
+           ⟨fun _ => ⟨hn0, hn1, hn2, hn4⟩, fun _ => trivial⟩⟩
+
+theorem etbl_ring_next_state_spec (advancing : Bool) :
+    etbl_ring_next_state advancing ⦃ st =>
+      (advancing = true → st = 0#u8) ∧
+      (advancing = false → st = 3#u8) ∧
+      (st = 0#u8 ∨ st = 3#u8) ⦄ := by
+  unfold etbl_ring_next_state
+  cases advancing <;> simp [spec_ok]
+
+private def fixedMask7 (b0 b1 b2 b3 b4 b5 b6 : Bool) : U32 :=
+  let m0 : U32 := if b0 then 1#u32 else 0#u32
+  let m1 : U32 := if b1 then m0 ||| 2#u32 else m0
+  let m2 : U32 := if b2 then m1 ||| 4#u32 else m1
+  let m3 : U32 := if b3 then m2 ||| 8#u32 else m2
+  let m4 : U32 := if b4 then m3 ||| 16#u32 else m3
+  let m5 : U32 := if b5 then m4 ||| 32#u32 else m4
+  if b6 then m5 ||| 64#u32 else m5
+
+private theorem fixedMask7_spec (b0 b1 b2 b3 b4 b5 b6 : Bool) :
+    (fixedMask7 b0 b1 b2 b3 b4 b5 b6).val < 128 ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 1#u32) ≠ 0#u32 ↔ b0 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 2#u32) ≠ 0#u32 ↔ b1 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 4#u32) ≠ 0#u32 ↔ b2 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 8#u32) ≠ 0#u32 ↔ b3 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 16#u32) ≠ 0#u32 ↔ b4 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 32#u32) ≠ 0#u32 ↔ b5 = true) ∧
+    ((fixedMask7 b0 b1 b2 b3 b4 b5 b6 &&& 64#u32) ≠ 0#u32 ↔ b6 = true) := by
+  cases b0 <;> cases b1 <;> cases b2 <;> cases b3 <;>
+  cases b4 <;> cases b5 <;> cases b6 <;> decide
+
+private theorem fixed_mask_step (k_mc k_ms k_kn qmd_ready qmd_disarm force_all scope_res scope_sync : Bool) :
+    let need_gpu := if k_mc then true else if k_ms then true else if k_kn then true else force_all
+    let m0 : U32 := if qmd_ready then (if need_gpu then 0#u32 ||| 1#u32 else if qmd_disarm then 0#u32 ||| 1#u32 else 0#u32) else 0#u32
+    let m1 : U32 := if k_mc then m0 ||| 2#u32 else if k_kn then m0 ||| 2#u32 else if force_all then m0 ||| 2#u32 else m0
+    let m2 : U32 := if qmd_ready then (if k_kn then m1 ||| 4#u32 else if force_all then m1 ||| 4#u32 else if qmd_disarm then m1 ||| 4#u32 else m1) else m1
+    let m3 : U32 := if k_mc then m2 ||| 8#u32 else if force_all then m2 ||| 8#u32 else m2
+    let m4 : U32 := if k_ms then m3 ||| 16#u32 else if force_all then m3 ||| 16#u32 else m3
+    let m5 : U32 := if scope_res then m4 ||| 32#u32 else m4
+    let m6 : U32 := if scope_sync then m5 ||| 64#u32 else m5
+    m6 = fixedMask7
+      (qmd_ready && ((k_mc || k_ms || k_kn || force_all) || qmd_disarm))
+      (k_mc || k_kn || force_all)
+      (qmd_ready && (k_kn || force_all || qmd_disarm))
+      (k_mc || force_all)
+      (k_ms || force_all)
+      scope_res
+      scope_sync := by
+  cases k_mc <;> cases k_ms <;> cases k_kn <;> cases qmd_ready <;>
+  cases qmd_disarm <;> cases force_all <;> cases scope_res <;> cases scope_sync <;> rfl
+
+private theorem or_shl_spec (m : U32) (s : I32) (v : U32)
+    (hs : (1#u32 <<< s) ⦃ r => r = v ⦄) :
+    (do let x ← 1#u32 <<< s; ok (m ||| x)) ⦃ r => r = (m ||| v) ⦄ := by
+  exact spec_bind hs (fun x hx => by simp only [hx, spec_ok])
+
+theorem etbl_want_fixed_mask_spec (kinds : U64)
+    (qmd_ready qmd_disarm force_all scope_res scope_sync : Bool) :
+    let k_mc := (kinds &&& (2#u64 ||| 4194304#u64)) != 0#u64
+    let k_ms := (kinds &&& 4#u64) != 0#u64
+    let k_kn := (kinds &&& (8#u64 ||| 1024#u64)) != 0#u64
+    let need_gpu := k_mc || k_ms || k_kn || force_all
+    etbl_want_fixed_mask kinds qmd_ready qmd_disarm force_all scope_res scope_sync ⦃ mask =>
+      mask.val < 128 ∧
+      ((mask &&& 1#u32) ≠ 0#u32 ↔ (qmd_ready && (need_gpu || qmd_disarm)) = true) ∧
+      ((mask &&& 2#u32) ≠ 0#u32 ↔ (k_mc || k_kn || force_all) = true) ∧
+      ((mask &&& 4#u32) ≠ 0#u32 ↔ (qmd_ready && (k_kn || force_all || qmd_disarm)) = true) ∧
+      ((mask &&& 8#u32) ≠ 0#u32 ↔ (k_mc || force_all) = true) ∧
+      ((mask &&& 16#u32) ≠ 0#u32 ↔ (k_ms || force_all) = true) ∧
+      ((mask &&& 32#u32) ≠ 0#u32 ↔ scope_res = true) ∧
+      ((mask &&& 64#u32) ≠ 0#u32 ↔ scope_sync = true) ⦄ := by
+  unfold etbl_want_fixed_mask
+  step as ⟨i, hi⟩
+  step as ⟨i1, hi1⟩
+  have hi_eq : i = 2#u64 := by scalar_tac
+  have hi1_eq : i1 = 4194304#u64 := by scalar_tac
+  step as ⟨i2, hi2⟩
+  step as ⟨i3, hi3⟩
+  step as ⟨i4, hi4⟩
+  have hi4_eq : i4 = 4#u64 := by scalar_tac
+  step as ⟨i5, hi5⟩
+  step as ⟨i6, hi6⟩
+  step as ⟨i7, hi7⟩
+  have hi6_eq : i6 = 8#u64 := by scalar_tac
+  have hi7_eq : i7 = 1024#u64 := by scalar_tac
+  step as ⟨i8, hi8⟩
+  step as ⟨i9, hi9⟩
+  have h0 : (1#u32 <<< 0#i32) ⦃ r => r = 1#u32 ⦄ := by step; scalar_tac
+  have h1 : (1#u32 <<< 1#i32) ⦃ r => r = 2#u32 ⦄ := by step; scalar_tac
+  have h2 : (1#u32 <<< 2#i32) ⦃ r => r = 4#u32 ⦄ := by step; scalar_tac
+  have h3 : (1#u32 <<< 3#i32) ⦃ r => r = 8#u32 ⦄ := by step; scalar_tac
+  have h4 : (1#u32 <<< 4#i32) ⦃ r => r = 16#u32 ⦄ := by step; scalar_tac
+  have h5 : (1#u32 <<< 5#i32) ⦃ r => r = 32#u32 ⦄ := by step; scalar_tac
+  have h6 : (1#u32 <<< 6#i32) ⦃ r => r = 64#u32 ⦄ := by step; scalar_tac
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _ (ok_eq_spec true)
+      (etbl_ite_spec _ _ _ _ _ (ok_eq_spec true)
+        (etbl_ite_spec _ _ _ _ _ (ok_eq_spec true) (ok_eq_spec force_all))))
+  intro ng hng
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h0)
+        (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h0) (ok_eq_spec _)))
+      (ok_eq_spec _))
+  intro m0 hm0
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (or_shl_spec _ _ _ h1)
+      (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h1)
+        (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h1) (ok_eq_spec _))))
+  intro m1 hm1
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h2)
+        (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h2)
+          (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h2) (ok_eq_spec _))))
+      (ok_eq_spec _))
+  intro m2 hm2
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (or_shl_spec _ _ _ h3)
+      (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h3) (ok_eq_spec _)))
+  intro m3 hm3
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (or_shl_spec _ _ _ h4)
+      (etbl_ite_spec _ _ _ _ _ (or_shl_spec _ _ _ h4) (ok_eq_spec _)))
+  intro m4 hm4
+  apply spec_bind
+    (etbl_ite_spec _ _ _ _ _
+      (or_shl_spec _ _ _ h5)
+      (ok_eq_spec _))
+  intro m5 hm5
+  apply spec_mono
+    (etbl_ite_spec _ _ _ _ _
+      (or_shl_spec _ _ _ h6)
+      (ok_eq_spec _))
+  intro mask hmask
+  have hi2_eq : i2 = (2#u64 ||| 4194304#u64) :=
+    UScalar.eq_of_val_eq (by rw [hi2, hi_eq, hi1_eq])
+  have hi3_eq : i3 = (kinds &&& (2#u64 ||| 4194304#u64)) :=
+    UScalar.eq_of_val_eq (by rw [hi3, hi2_eq])
+  have hi5_eq : i5 = (kinds &&& 4#u64) :=
+    UScalar.eq_of_val_eq (by rw [hi5, hi4_eq])
+  have hi8_eq : i8 = (8#u64 ||| 1024#u64) :=
+    UScalar.eq_of_val_eq (by rw [hi8, hi6_eq, hi7_eq])
+  have hi9_eq : i9 = (kinds &&& (8#u64 ||| 1024#u64)) :=
+    UScalar.eq_of_val_eq (by rw [hi9, hi8_eq])
+  have hfinal : mask = fixedMask7
+      (qmd_ready && (((i3 != 0#u64) || (i5 != 0#u64) || (i9 != 0#u64) || force_all) || qmd_disarm))
+      ((i3 != 0#u64) || (i9 != 0#u64) || force_all)
+      (qmd_ready && ((i9 != 0#u64) || force_all || qmd_disarm))
+      ((i3 != 0#u64) || force_all)
+      ((i5 != 0#u64) || force_all)
+      scope_res
+      scope_sync := by
+    rw [hmask, hm5, hm4, hm3, hm2, hm1, hm0, hng]
+    exact fixed_mask_step (i3 != 0#u64) (i5 != 0#u64) (i9 != 0#u64)
+      qmd_ready qmd_disarm force_all scope_res scope_sync
+  rw [hfinal, hi3_eq, hi5_eq, hi9_eq]
+  exact fixedMask7_spec _ _ _ _ _ _ _
+
 end HwStampProof
 
 

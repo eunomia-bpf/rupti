@@ -1790,3 +1790,75 @@ fn pr_e2b_verified_graph_ops() {
     assert_eq!(format_graph_label(4097, 0, &mut buf), 0);
     assert_eq!(buf[0], 0);
 }
+
+#[test]
+fn etbl_helpers_match_specs() {
+    use rupti::hw_stamp::{
+        etbl_bit_pos, etbl_cbid_alias, etbl_is_graph_inst, etbl_is_graph_update, etbl_is_ptsz_api,
+        etbl_is_runtime_memcpy, etbl_ring_next_state, etbl_update_v2_dispatch,
+        etbl_want_fixed_mask,
+    };
+
+    assert_eq!(etbl_bit_pos(0, 1), None);
+    assert_eq!(etbl_bit_pos(3, 1), None);
+    assert_eq!(etbl_bit_pos(1, 1024), None);
+    assert_eq!(etbl_bit_pos(1, 0), Some((0, 0, 1)));
+    assert_eq!(etbl_bit_pos(2, 65), Some((1, 1, 2)));
+    assert_eq!(etbl_bit_pos(2, 1023), Some((1, 15, 1u64 << 63)));
+
+    assert_eq!(etbl_cbid_alias(2, 211), Some(505));
+    assert_eq!(etbl_cbid_alias(2, 214), Some(506));
+    assert_eq!(etbl_cbid_alias(1, 211), None);
+    assert_eq!(etbl_cbid_alias(2, 215), None);
+
+    for id in [31, 41, 215, 225] {
+        assert!(etbl_is_runtime_memcpy(id));
+    }
+    assert!(!etbl_is_runtime_memcpy(42));
+
+    for id in [513, 578, 643, 656, 657] {
+        assert!(etbl_is_graph_inst(id));
+    }
+    assert!(!etbl_is_graph_inst(514));
+
+    for id in [561, 696, 538, 692, 562, 563, 586, 714] {
+        assert!(etbl_is_graph_update(id));
+    }
+    assert!(!etbl_is_graph_update(516));
+
+    assert!(etbl_is_ptsz_api(7, 214));
+    assert!(etbl_is_ptsz_api(7, 506));
+    assert!(!etbl_is_ptsz_api(7, 211));
+    assert!(etbl_is_ptsz_api(6, 418));
+    assert!(etbl_is_ptsz_api(6, 442));
+    assert!(etbl_is_ptsz_api(6, 799));
+    assert!(!etbl_is_ptsz_api(6, 417));
+
+    assert_eq!(
+        etbl_want_fixed_mask(0, false, false, false, false, false),
+        0
+    );
+    assert_eq!(
+        etbl_want_fixed_mask(1 << 10, true, false, false, false, false),
+        (1 << 0) | (1 << 1) | (1 << 2)
+    );
+    assert_eq!(
+        etbl_want_fixed_mask(1 << 2, true, false, false, true, true),
+        (1 << 0) | (1 << 4) | (1 << 5) | (1 << 6)
+    );
+    assert_eq!(
+        etbl_want_fixed_mask(0, true, true, false, false, false),
+        (1 << 0) | (1 << 2)
+    );
+    assert_eq!(etbl_want_fixed_mask(0, true, false, true, true, true), 0x7f);
+
+    assert_eq!(etbl_update_v2_dispatch(0), Some((692, 16, false)));
+    assert_eq!(etbl_update_v2_dispatch(1), Some((562, 32, false)));
+    assert_eq!(etbl_update_v2_dispatch(2), Some((563, 16, false)));
+    assert_eq!(etbl_update_v2_dispatch(4), Some((586, 16, true)));
+    assert_eq!(etbl_update_v2_dispatch(3), None);
+    assert_eq!(etbl_update_v2_dispatch(-1), None);
+
+    assert_eq!(etbl_ring_next_state(true), 0);
+    assert_eq!(etbl_ring_next_state(false), 3);
+}

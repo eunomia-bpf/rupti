@@ -5,7 +5,7 @@ use core::{
 };
 use rupti::clock::Clock;
 use rupti::graph::{self, StampRing};
-use rupti::hw_stamp::{self, HwCursor};
+use rupti::hw_stamp;
 use rupti::timeline::{self, Slot, TimelineCore, TimelineOs, N};
 
 extern "C" {
@@ -163,14 +163,18 @@ pub(crate) unsafe extern "C" fn gpu_begin(
     0
 }
 
-#[no_mangle]
-unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
+pub(crate) unsafe fn gpu_end_rs(ticket: usize, success: bool) {
     if let Some(lane) = LANES.get(ticket.wrapping_sub(1)) {
         let mut os = CuptiTimelineOs;
         let t = unsafe { &mut *lane.1.get() };
         t.core.finish_ops(&mut os, &mut t.slots, success);
         lane.0.store(false, Release);
     }
+}
+
+#[no_mangle]
+unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
+    unsafe { gpu_end_rs(ticket, success) };
 }
 
 #[no_mangle]
@@ -245,42 +249,11 @@ fn acquire_hw_clock(slot: &HwClock) {
 }
 
 #[no_mangle]
-extern "C" fn hw_slot_va(base_va: u64, slot: usize, is_end: bool) -> u64 {
-    hw_stamp::slot_va(base_va, slot, is_end)
-}
-
-#[no_mangle]
 extern "C" fn hw_normalize_cbid(cbid: u32) -> u32 {
     hw_stamp::normalize_runtime_cbid(cbid)
 }
 
-#[no_mangle]
-extern "C" fn hw_pushbuf_engine(kind: u32, hint: u32) -> u32 {
-    hw_stamp::pushbuf_engine(kind, hint)
-}
-
-#[no_mangle]
-extern "C" fn hw_map_domain(internal: u32) -> u32 {
-    hw_stamp::map_driver_domain(internal)
-}
-
-#[no_mangle]
-extern "C" fn hw_sync_action(domain: u32, cbid: u32) -> u32 {
-    hw_stamp::sync_action(domain, cbid)
-}
-
-#[no_mangle]
-extern "C" fn hw_scan_limit(head: u64, tail: u64, flush: bool) -> usize {
-    let cur = HwCursor {
-        head,
-        tail,
-        dropped: 0,
-    };
-    cur.scan_limit(flush)
-}
-
-#[no_mangle]
-unsafe extern "C" fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
+pub(crate) fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
     let Some(slot) = HW_CLOCKS.get(idx) else {
         return false;
     };
@@ -304,13 +277,7 @@ pub(crate) unsafe fn hw_emit_raw_rs(idx: usize, raw_s: u64, raw_e: u64, work: &W
     true
 }
 
-#[no_mangle]
-unsafe extern "C" fn hw_emit_raw(idx: usize, raw_s: u64, raw_e: u64, work: &Work) -> bool {
-    unsafe { hw_emit_raw_rs(idx, raw_s, raw_e, work) }
-}
-
-#[no_mangle]
-unsafe extern "C" fn hw_emit_pair(
+pub(crate) unsafe fn hw_emit_pair(
     idx: usize,
     bp: u32,
     bt: u64,
@@ -321,34 +288,12 @@ unsafe extern "C" fn hw_emit_pair(
     let Some((raw_s, raw_e)) = hw_stamp::decode_pair(bp, bt, ep, et) else {
         return false;
     };
-    unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
+    unsafe { hw_emit_raw_rs(idx, raw_s, raw_e, work) }
 }
 
-#[no_mangle]
-unsafe extern "C" fn hw_emit_qmd_pair(idx: usize, beg_ts: u64, end_ts: u64, work: &Work) -> bool {
+pub(crate) unsafe fn hw_emit_qmd_pair(idx: usize, beg_ts: u64, end_ts: u64, work: &Work) -> bool {
     let Some((raw_s, raw_e)) = hw_stamp::decode_qmd_pair(beg_ts, end_ts) else {
         return false;
     };
-    unsafe { hw_emit_raw(idx, raw_s, raw_e, work) }
-}
-
-#[no_mangle]
-extern "C" fn hw_dom3_calibrate(w5: u64, w6: u64, w7: u64, g_xy: u64, gz_bx: u64, b_yz: u64) -> u8 {
-    let grid = [g_xy as u32, (g_xy >> 32) as u32, gz_bx as u32];
-    let block = [(gz_bx >> 32) as u32, b_yz as u32, (b_yz >> 32) as u32];
-    hw_stamp::dom3_calibrate(w5, w6, w7, grid, block)
-}
-
-#[no_mangle]
-unsafe extern "C" fn hw_dom3_decode_dims(
-    layout: u8,
-    w5: u64,
-    w6: u64,
-    w7: u64,
-    out: *mut [u32; 6],
-) {
-    if !out.is_null() {
-        // SAFETY: caller passes a valid 6-u32 stack buffer.
-        unsafe { out.write(hw_stamp::dom3_decode_dims(layout, w5, w6, w7)) };
-    }
+    unsafe { hw_emit_raw_rs(idx, raw_s, raw_e, work) }
 }

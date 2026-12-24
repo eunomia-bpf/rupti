@@ -645,3 +645,140 @@ pub fn qmd_hash_slot(addr: usize, shift_hi: u32, mask: usize) -> usize {
 pub fn qmd_orig_need_record(prog_dirty: bool, orig_pc: u64, tramp_va: u64) -> bool {
     prog_dirty && orig_pc != tramp_va
 }
+
+/// Map `(pub_dom, id)` into `(dom_idx, word_idx, bit_mask)` for the 2x16x64 CBID bitsets.
+#[allow(clippy::manual_range_contains)]
+#[inline]
+pub fn etbl_bit_pos(pub_dom: u32, id: u32) -> Option<(usize, usize, u64)> {
+    if pub_dom < 1 || pub_dom > 2 || id >= 1024 {
+        return None;
+    }
+    let dom_idx = (pub_dom - 1) as usize;
+    let word_idx = (id >> 6) as usize;
+    let mask = 1u64 << (id & 63);
+    Some((dom_idx, word_idx, mask))
+}
+
+/// CUDA 13 internal runtime launch CBID alias mirrored alongside public CBIDs 211/214.
+pub fn etbl_cbid_alias(pub_dom: u32, id: u32) -> Option<u32> {
+    if pub_dom == 2 && id == 211 {
+        Some(505)
+    } else if pub_dom == 2 && id == 214 {
+        Some(506)
+    } else {
+        None
+    }
+}
+
+/// Runtime memcpy CBIDs that require matching driver-level transfer attribution.
+pub fn etbl_is_runtime_memcpy(cbid: u32) -> bool {
+    cbid == 31 || cbid == 41 || cbid == 215 || cbid == 225
+}
+
+/// Driver graph instantiation CBIDs (CUDA 12/13 standard, flags, params).
+pub fn etbl_is_graph_inst(cbid: u32) -> bool {
+    cbid == 513 || cbid == 578 || cbid == 643 || cbid == 656 || cbid == 657
+}
+
+/// Driver graph-exec update CBIDs (whole-graph and per-node updates).
+pub fn etbl_is_graph_update(id: u32) -> bool {
+    id == 561
+        || id == 696
+        || id == 538
+        || id == 692
+        || id == 562
+        || id == 563
+        || id == 586
+        || id == 714
+}
+
+/// Whether `(domain, id)` is a per-thread default stream (`_ptsz`) variant.
+#[allow(clippy::manual_range_contains)]
+pub fn etbl_is_ptsz_api(domain: u32, id: u32) -> bool {
+    if domain == 7 {
+        id == 214
+            || id == 225
+            || id == 228
+            || id == 235
+            || id == 236
+            || id == 239
+            || id == 242
+            || id == 244
+            || id == 246
+            || id == 247
+            || id == 250
+            || id == 270
+            || id == 371
+            || id == 431
+            || id == 442
+            || id == 506
+    } else {
+        (id >= 418 && id <= 442)
+            || id == 478
+            || id == 588
+            || id == 653
+            || id == 777
+            || id == 779
+            || id == 797
+            || id == 799
+    }
+}
+
+/// Compute the 7-bit fixed export-table domain mask for `etbl_sync_domains`.
+pub fn etbl_want_fixed_mask(
+    kinds: u64,
+    qmd_ready: bool,
+    qmd_disarm: bool,
+    force_all: bool,
+    scope_res: bool,
+    scope_sync: bool,
+) -> u32 {
+    let k_mc = (kinds & ((1u64 << 1) | (1u64 << 22))) != 0;
+    let k_ms = (kinds & (1u64 << 2)) != 0;
+    let k_kn = (kinds & ((1u64 << 3) | (1u64 << 10))) != 0;
+    let need_gpu = k_mc || k_ms || k_kn || force_all;
+    let mut mask = 0u32;
+    if qmd_ready && (need_gpu || qmd_disarm) {
+        mask |= 1u32 << 0;
+    }
+    if k_mc || k_kn || force_all {
+        mask |= 1u32 << 1;
+    }
+    if qmd_ready && (k_kn || force_all || qmd_disarm) {
+        mask |= 1u32 << 2;
+    }
+    if k_mc || force_all {
+        mask |= 1u32 << 3;
+    }
+    if k_ms || force_all {
+        mask |= 1u32 << 4;
+    }
+    if scope_res {
+        mask |= 1u32 << 5;
+    }
+    if scope_sync {
+        mask |= 1u32 << 6;
+    }
+    mask
+}
+
+/// Decode `cuGraphExecUpdateNode` tagged union (`cbid == 714`) type into normalized driver CBID
+/// and byte offset from `CUgraphNodeParams` (`None` means unsupported/ignored).
+pub fn etbl_update_v2_dispatch(node_type: i32) -> Option<(u32, usize, bool)> {
+    match node_type {
+        0 => Some((692, 16, false)),
+        1 => Some((562, 32, false)),
+        2 => Some((563, 16, false)),
+        4 => Some((586, 16, true)),
+        _ => None,
+    }
+}
+
+/// Next slot state after retiring or aborting a hardware timestamp ring entry.
+pub fn etbl_ring_next_state(advancing: bool) -> u8 {
+    if advancing {
+        0
+    } else {
+        3
+    }
+}
