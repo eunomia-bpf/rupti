@@ -90,6 +90,10 @@ FIELD(Memset4, value, 4);
 FIELD(Memset4, flags, 48);
 FIELD(Memset4, memoryKind, 50);
 KERNEL(Kernel9, 208);
+FIELD(Kernel9, shmemLimitConfig, 152);
+_Static_assert(CUPTI_FUNC_SHMEM_LIMIT_DEFAULT == 0 && CUPTI_FUNC_SHMEM_LIMIT_OPTIN == 1, "shmem limit config");
+_Static_assert(CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK == 8 &&
+               CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES == 8, "shmem attrs");
 _Static_assert(sizeof(CUlaunchAttribute) == 72 && offsetof(CUlaunchAttribute, value) == 8 &&
                sizeof(cudaLaunchAttribute) == 72 && offsetof(cudaLaunchAttribute, val) == 8 &&
                CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION == 4 && cudaLaunchAttributeClusterDimension == 4,
@@ -98,6 +102,7 @@ COPY(Memcpy5, 88);
 SYNC(Synchronization, 40);
 #if PROFILE == 13
 KERNEL(Kernel10, 216);
+FIELD(Kernel10, shmemLimitConfig, 152);
 FIELD(Kernel10, isDeviceLaunched, 208);
 COPY(Memcpy6, 96);
 FIELD(Memcpy6, copyCount, 88);
@@ -107,6 +112,7 @@ FIELD(Synchronization2, returnValue, 48);
 KERNEL(Kernel11, 224);
 FIELD(Kernel11, isSharedMemoryCarveoutRequested, 137);
 FIELD(Kernel11, sharedMemoryCarveoutRequested, 138);
+FIELD(Kernel11, shmemLimitConfig, 152);
 FIELD(Kernel11, channelID, 168);
 FIELD(Kernel11, channelType, 172);
 FIELD(Kernel11, maxPotentialClusterSize, 200);
@@ -277,6 +283,7 @@ int main(void) {
   assert(k11.sharedMemoryConfig == 2 && k11.sharedMemoryExecuted == 233472);
   assert(k11.maxPotentialClusterSize == 8 && k11.maxActiveClusters == 4);
   assert(k11.localMemoryTotal == (uint32_t)270336000ULL && k11.localMemoryTotal_v2 == 270336000ULL);
+  assert(k11.shmemLimitConfig == CUPTI_FUNC_SHMEM_LIMIT_OPTIN && k11.graphId == 28);
   assert(k11.priority == -3);
   CUpti_ActivityMemcpy6 c6;
   READ(c6);

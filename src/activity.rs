@@ -14,7 +14,7 @@ KernelResources 32 {registers_per_thread:u16=0,shared_memory_config:u8=2,cache_c
 wire!(#[derive(Clone, Copy)]
 KernelExtra 32 {channel_id:u32=0,channel_type:u32=4,max_potential_cluster_size:u32=8,
     max_active_clusters:u32=12,local_memory_total:u64=16,priority:i32=24,
-    is_carveout_requested:u8=28,carveout_requested:u8=29,pad:u16=30});
+    is_carveout_requested:u8=28,carveout_requested:u8=29,shmem_limit_config:u8=30,pad:u8=31});
 impl Work {
     pub fn set_kernel(&mut self, k: &KernelResources) {
         self.detail = k.static_shared_memory;
@@ -831,12 +831,34 @@ pub fn kernel_local_memory_total(
     }
 }
 
+/// Compute `CUpti_FuncShmemLimitConfig` (`0` = DEFAULT, `1` = OPTIN) from
+/// per-launch static/dynamic shared memory and the function's opt-in max dynamic limit.
+pub fn kernel_shmem_limit_config(
+    static_smem: u32,
+    dynamic_smem: u32,
+    max_dynamic_optin: u32,
+    default_max_per_block: u32,
+) -> u8 {
+    let limit = if default_max_per_block > 0 {
+        default_max_per_block as u64
+    } else {
+        49_152
+    };
+    let total = (static_smem as u64) + (dynamic_smem as u64);
+    if (max_dynamic_optin as u64) > limit || total > limit {
+        1
+    } else {
+        0
+    }
+}
+
 /// Populate `CUpti_ActivityKernel11` extended metadata fields into an encoded
 /// 28-word record without disturbing core timing or layout fields.
 pub fn apply_kernel_extra(mut r: [u64; 28], ext: &KernelExtra) -> [u64; 28] {
     let carve_req = ((ext.is_carveout_requested & 1) as u64) << 8;
     let carve_pct = (ext.carveout_requested as u64) << 16;
     r[17] = (r[17] & 0xffff_ffff_0000_00ff) | carve_req | carve_pct;
+    r[19] = pair((ext.shmem_limit_config & 1) as u32, (r[19] >> 32) as u32);
     r[21] = pair(ext.channel_id, ext.channel_type);
     if ext.local_memory_total != 0 {
         r[11] = (r[11] & 0xffff_ffff_0000_0000) | (ext.local_memory_total as u32 as u64);
@@ -869,7 +891,11 @@ pub fn encode_work(w: &Work, start: u64, end: u64, result: i32, kext: &KernelExt
     if w.kind == 3 || w.kind == 10 {
         apply_kernel_extra(words, kext)
     } else if w.kind == 1 || w.kind == 2 {
-        let ctype = if w.kind == 1 && w.event == 1 { 1 } else { 2 };
+        let ctype = if (w.kind == 1 && w.event == 1) || w.kind == 2 {
+            1
+        } else {
+            2
+        };
         apply_mem_extra(words, w.node, w.graph, w.stream & 0x3f, ctype)
     } else {
         words
