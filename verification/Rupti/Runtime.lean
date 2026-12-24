@@ -3203,13 +3203,13 @@ def «counters_set_stream_credits» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_5); storage_dead(_7); storage_dead(_6); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:491 rupti_cupti::NODES
+-- cupti/src/lib.rs:613 rupti_cupti::NODES
 def «cupti_NODES» : Body := ⟨[
   ⟨"rupti::atomic::new", [1, 2], "storage_live(_0); _0 = rupti::atomic::{Ring<N>}::new<64usize>() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:495 rupti_cupti::PROFILE
+-- cupti/src/lib.rs:617 rupti_cupti::PROFILE
 def «cupti_PROFILE» : Body := ⟨[
   ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_1); _1 = const false; if move _1 -> bb1 else -> bb2;"⟩,
   ⟨"Goto", [6], "_0 = const 12u32; goto bb6;"⟩,
@@ -3219,7 +3219,7 @@ def «cupti_PROFILE» : Body := ⟨[
   ⟨"Goto", [6], "storage_dead(_2); goto bb6;"⟩,
   ⟨"Return", [], "storage_dead(_1); return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:502 rupti_cupti::_
+-- cupti/src/lib.rs:624 rupti_cupti::_
 def «cupti__» : Body := ⟨[
   ⟨"core::mem::size_of", [1, 12], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = size_of<Stack>[{built_in impl Sized for Stack}]() -> bb1 (unwind: bb12);"⟩,
   ⟨"Switch", [2, 9], "_1 = move _2 == const 600usize; if move _1 -> bb2 else -> bb9;"⟩,
@@ -3498,12 +3498,12 @@ def «cupti_activities_query_stream_priority» : Body := ⟨[
   ⟨"rupti_cupti::ffi::load_driver_sym", [6, 17], "storage_dead(_5); storage_dead(_3); storage_live(get_prio_6); storage_live(_7); storage_live(_8); storage_live(_9); storage_live(_10); _10 = &STREAM_PRIO_FN; _9 = &(*_10); _8 = &(*_9); storage_live(_24); _24 = &rupti_cupti::activities::query_stream_priority::{promoted_const} with_metadata(const 20usize); _7 = load_driver_sym(move _8, move _24) -> bb6 (unwind: bb17);"⟩,
   ⟨"rupti_cupti::fn_from_ptr", [7, 17], "storage_dead(_8); get_prio_6 = fn_from_ptr<unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32}](move _7) -> bb7 (unwind: bb17);"⟩,
   ⟨"Switch", [8, 15], "storage_dead(_7); fake_read(get_prio_6); storage_dead(_10); storage_dead(_9); _12 = @discriminant(get_prio_6); switch move _12 -> 1isize: bb8, otherwise: bb15;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [9, 17], "storage_live(get_prio_11); get_prio_11 = copy (get_prio_6 as variant Option::Some)._0; storage_live(clamped); clamped = const 0i32; fake_read(clamped); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb9 (unwind: bb17);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [9, 17], "storage_live(get_prio_11); get_prio_11 = copy (get_prio_6 as variant Option::Some)._0; storage_live(clamped); clamped = const 0i32; fake_read(clamped); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb9 (unwind: bb17);"⟩,
   ⟨"Indirect", [10, 17], "fake_read(prev); storage_live(eff); storage_live(_16); storage_live(_17); storage_live(_18); _18 = copy get_prio_11; storage_live(_19); _19 = copy stream; storage_live(_20); storage_live(_21); _21 = &mut clamped; _20 = &raw mut (*_21); _17 = (move _18)(move _19, move _20) -> bb10 (unwind: bb17);"⟩,
   ⟨"Switch", [11, 12], "storage_dead(_20); storage_dead(_19); storage_dead(_18); _16 = move _17 == const 0i32; if move _16 -> bb11 else -> bb12;"⟩,
   ⟨"Goto", [13], "storage_dead(_21); storage_dead(_17); eff = copy clamped; goto bb13;"⟩,
   ⟨"Goto", [13], "storage_dead(_21); storage_dead(_17); eff = copy priority; goto bb13;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [14, 17], "storage_dead(_16); fake_read(eff); storage_live(_22); storage_live(_23); _23 = copy prev; _22 = etbl_set_in_alloc(move _23) -> bb14 (unwind: bb17);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [14, 17], "storage_dead(_16); fake_read(eff); storage_live(_22); storage_live(_23); _23 = copy prev; _22 = rupti_cupti::ffi::etbl_set_in_alloc(move _23) -> bb14 (unwind: bb17);"⟩,
   ⟨"Goto", [16], "storage_dead(_23); storage_dead(_22); _0 = copy eff; storage_dead(eff); storage_dead(prev); storage_dead(clamped); storage_dead(get_prio_11); storage_dead(get_prio_6); goto bb16;"⟩,
   ⟨"Goto", [16], "_0 = copy priority; storage_dead(get_prio_6); goto bb16;"⟩,
   ⟨"Return", [], "return;"⟩,
@@ -3567,40 +3567,34 @@ def «cupti_activities_zero» : Body := ⟨[
   ⟨"Return", [], "_0 = GraphInfo { graph: move _1, original: move _2, node: move _3, source: move _4, kind: const 0i32, dependency: move _5, exec: move _6 }; storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_dead(_1); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:796 rupti_cupti::alloc_extent_bytes
+-- cupti/src/lib.rs:890 rupti_cupti::alloc_extent_bytes
 def «cupti_alloc_extent_bytes» : Body := ⟨[
   ⟨"rupti::activity::alloc_extent_bytes", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy row; storage_live(_6); _6 = copy h; storage_live(_7); _7 = copy d; storage_live(_8); _8 = copy elem; _0 = rupti::activity::alloc_extent_bytes(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:713 rupti_cupti::buffer_bound
+-- cupti/src/lib.rs:815 rupti_cupti::buffer_bound
 def «cupti_buffer_bound» : Body := ⟨[
   ⟨"rupti::activity::buffer_bound", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy pool; storage_live(_4); _4 = copy v; _0 = rupti::activity::buffer_bound(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:777 rupti_cupti::buffer_probe_count
+-- cupti/src/lib.rs:871 rupti_cupti::buffer_probe_count
 def «cupti_buffer_probe_count» : Body := ⟨[
   ⟨"rupti::activity::buffer_probe_count", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy pool; storage_live(_5); _5 = copy ordered; storage_live(_6); _6 = copy reserve_ordered; _0 = rupti::activity::buffer_probe_count(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:781 rupti_cupti::buffer_probe_slot
+-- cupti/src/lib.rs:875 rupti_cupti::buffer_probe_slot
 def «cupti_buffer_probe_slot» : Body := ⟨[
   ⟨"rupti::activity::buffer_probe_slot", [1, 2], "storage_live(_0); storage_live(_7); _7 = copy pool; storage_live(_8); _8 = copy step; storage_live(_9); _9 = copy tid; storage_live(_10); _10 = copy per_thread; storage_live(_11); _11 = copy ordered; storage_live(_12); _12 = copy reserve_ordered; _0 = rupti::activity::buffer_probe_slot(move _7, move _8, move _9, move _10, move _11, move _12) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:583 rupti_cupti::callback_open
+-- cupti/src/lib.rs:705 rupti_cupti::callback_open
 def «cupti_callback_open» : Body := ⟨[
   ⟨"rupti::ring::callback_open", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy u; storage_live(_4); _4 = copy e; _0 = rupti::ring::callback_open(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/lib.rs:768 rupti_cupti::capture_should_remove_stream
-def «cupti_capture_should_remove_stream» : Body := ⟨[
-  ⟨"rupti::activity::capture_should_remove_stream", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy rc; _0 = rupti::activity::capture_should_remove_stream(move _2) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
 -- cupti/src/cbid_names.rs:41 rupti_cupti::cbid_names::DRIVER_BYTES
@@ -3703,7 +3697,7 @@ def «cupti_cbid_names_cstr_at» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:800 rupti_cupti::channel_elem_bytes
+-- cupti/src/lib.rs:894 rupti_cupti::channel_elem_bytes
 def «cupti_channel_elem_bytes» : Body := ⟨[
   ⟨"rupti::activity::channel_elem_bytes", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy x; storage_live(_6); _6 = copy y; storage_live(_7); _7 = copy z; storage_live(_8); _8 = copy w; _0 = rupti::activity::channel_elem_bytes(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
@@ -3739,19 +3733,19 @@ def «cupti_common_valid» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:627 rupti_cupti::copy_detail
+-- cupti/src/lib.rs:749 rupti_cupti::copy_detail
 def «cupti_copy_detail» : Body := ⟨[
   ⟨"rupti::activity::copy_detail", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy dir; _0 = rupti::activity::copy_detail(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:631 rupti_cupti::copy_detail_mem
+-- cupti/src/lib.rs:753 rupti_cupti::copy_detail_mem
 def «cupti_copy_detail_mem» : Body := ⟨[
   ⟨"rupti::activity::copy_detail_mem", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy dir; storage_live(_5); _5 = copy src_mem; storage_live(_6); _6 = copy dst_mem; _0 = rupti::activity::copy_detail_mem(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:764 rupti_cupti::depth_after
+-- cupti/src/lib.rs:866 rupti_cupti::depth_after
 def «cupti_depth_after» : Body := ⟨[
   ⟨"rupti::activity::capture", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy depth; storage_live(_5); _5 = copy rc; storage_live(_6); _6 = copy begin; _0 = capture(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
@@ -4548,9 +4542,9 @@ def «cupti_dyn_graph_dyn_begin_launch» : Body := ⟨[
   ⟨"Goto", [14], "storage_dead(_4); _0 = (); storage_dead(_3); goto bb14;"⟩,
   ⟨"Switch", [4, 12], "storage_dead(_4); storage_dead(_3); storage_live(ds); ds = &(*ds_ptr); fake_read(ds); storage_live(_6); storage_live(_7); _7 = copy (*ds).ring.pending; storage_live(_8); _8 = cast<u64>(read DYN_BANKS); _6 = move _7 == move _8; if move _6 -> bb4 else -> bb12;"⟩,
   ⟨"Switch", [5, 9], "storage_dead(_8); storage_dead(_7); storage_live(_9); _9 = copy wrap_in_alloc; if move _9 -> bb5 else -> bb9;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [6, 15], "storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb6 (unwind: bb15);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [6, 15], "storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb6 (unwind: bb15);"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_drain", [7, 15], "fake_read(prev); storage_live(_11); storage_live(_12); _12 = copy ds_ptr; _11 = dyn_drain(move _12) -> bb7 (unwind: bb15);"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [8, 15], "storage_dead(_12); storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy prev; _13 = etbl_set_in_alloc(move _14) -> bb8 (unwind: bb15);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [8, 15], "storage_dead(_12); storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy prev; _13 = rupti_cupti::ffi::etbl_set_in_alloc(move _14) -> bb8 (unwind: bb15);"⟩,
   ⟨"Goto", [11], "storage_dead(_14); storage_dead(_13); _0 = (); storage_dead(prev); goto bb11;"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_drain", [10, 15], "storage_live(_15); storage_live(_16); _16 = copy ds_ptr; _15 = dyn_drain(move _16) -> bb10 (unwind: bb15);"⟩,
   ⟨"Goto", [11], "storage_dead(_16); storage_dead(_15); _0 = (); goto bb11;"⟩,
@@ -5241,10 +5235,10 @@ def «cupti_dyn_graph_link_end_bridges» : Body := ⟨[
 
 -- cupti/src/dyn_graph.rs:435 rupti_cupti::dyn_graph::load_base_fns
 def «cupti_dyn_graph_load_base_fns» : Body := ⟨[
-  ⟨"rupti_cupti::dyn_graph::load_fn", [1, 24], "storage_live(_0); storage_live(_8); storage_live(_18); storage_live(_28); storage_live(_1); storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &SYM_FREE_HOST; _6 = &(*_7); _5 = &(*_6); storage_live(_40); _40 = &rupti_cupti::dyn_graph::load_base_fns::{promoted_const} with_metadata(const 14usize); _4 = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _5, move _40) -> bb1 (unwind: bb24);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [1, 24], "storage_live(_0); storage_live(_8); storage_live(_18); storage_live(_28); storage_live(_1); storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &rupti_cupti::dyn_graph::SYM_FREE_HOST; _6 = &(*_7); _5 = &(*_6); storage_live(_40); _40 = &rupti_cupti::dyn_graph::load_base_fns::{promoted_const} with_metadata(const 14usize); _4 = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _5, move _40) -> bb1 (unwind: bb24);"⟩,
   ⟨"core::option::branch", [2, 24], "storage_dead(_5); _3 = branch<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _4) -> bb2 (unwind: bb24);"⟩,
   ⟨"Switch", [3, 19, 23], "storage_dead(_4); _8 = @discriminant(_3); switch move _8 -> 0isize: bb3, 1isize: bb19, otherwise: bb23;"⟩,
-  ⟨"rupti_cupti::dyn_graph::load_fn", [4, 24], "storage_live(val_11); val_11 = copy (_3 as variant ControlFlow::Continue)._0; _2 = copy val_11; storage_dead(val_11); storage_live(_12); storage_live(_13); storage_live(_14); storage_live(_15); storage_live(_16); storage_live(_17); _17 = &SYM_UNLOAD_MOD; _16 = &(*_17); _15 = &(*_16); storage_live(_41); _41 = &rupti_cupti::dyn_graph::load_base_fns::{promoted_const#1} with_metadata(const 15usize); _14 = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _15, move _41) -> bb4 (unwind: bb24);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [4, 24], "storage_live(val_11); val_11 = copy (_3 as variant ControlFlow::Continue)._0; _2 = copy val_11; storage_dead(val_11); storage_live(_12); storage_live(_13); storage_live(_14); storage_live(_15); storage_live(_16); storage_live(_17); _17 = &rupti_cupti::dyn_graph::SYM_UNLOAD_MOD; _16 = &(*_17); _15 = &(*_16); storage_live(_41); _41 = &rupti_cupti::dyn_graph::load_base_fns::{promoted_const#1} with_metadata(const 15usize); _14 = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _15, move _41) -> bb4 (unwind: bb24);"⟩,
   ⟨"core::option::branch", [5, 24], "storage_dead(_15); _13 = branch<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _14) -> bb5 (unwind: bb24);"⟩,
   ⟨"Switch", [6, 15, 18], "storage_dead(_14); _18 = @discriminant(_13); switch move _18 -> 0isize: bb6, 1isize: bb15, otherwise: bb18;"⟩,
   ⟨"rupti_cupti::dyn_graph::load_fn", [7, 24], "storage_live(val_21); val_21 = copy (_13 as variant ControlFlow::Continue)._0; _12 = copy val_21; storage_dead(val_21); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); storage_live(_27); _27 = &SYM_SYNC_CTX; _26 = &(*_27); _25 = &(*_26); storage_live(_42); _42 = &rupti_cupti::dyn_graph::load_base_fns::{promoted_const#2} with_metadata(const 17usize); _24 = load_fn<unsafe extern \"C\" fn() -> i32>[{built_in impl Sized for unsafe extern \"C\" fn() -> i32}, {built_in impl Copy for unsafe extern \"C\" fn() -> i32}](move _25, move _42) -> bb7 (unwind: bb24);"⟩,
@@ -5687,8 +5681,14 @@ def «cupti_dyn_graph_wire_start_markers» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:808 rupti_cupti::emit_api
+-- cupti/src/lib.rs:906 rupti_cupti::emit_api
 def «cupti_emit_api» : Body := ⟨[
+  ⟨"rupti_cupti::emit_api_rs", [1, 2], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = &(*api); storage_live(_5); _5 = copy stack; _3 = emit_api_rs<'47, '48>(move _4, move _5) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_5); storage_dead(_4); storage_dead(_3); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:897 rupti_cupti::emit_api_rs
+def «cupti_emit_api_rs» : Body := ⟨[
   ⟨"Switch", [1, 5], "storage_live(_0); storage_live(_8); _8 = @discriminant(stack); switch move _8 -> 1isize: bb1, otherwise: bb5;"⟩,
   ⟨"rupti::activity::pack_api_records", [2, 9], "storage_live(s); s = copy (stack as variant Option::Some)._0; storage_live(_12); storage_live(_13); _13 = &(*api); storage_live(_14); _14 = &(*s); _12 = pack_api_records<'42, '43>(move _13, move _14) -> bb2 (unwind: bb9);"⟩,
   ⟨"core::slice::as_ptr", [3, 9], "storage_dead(_14); storage_dead(_13); storage_live(buf); buf = copy _12._0; storage_live(bytes); bytes = copy _12._1; storage_live(count); count = copy _12._2; storage_dead(_12); storage_live(_15); storage_live(_16); storage_live(_17); storage_live(_18); _18 = &buf; _17 = unsize_cast<&'44 [u64], 20usize>(move _18); storage_dead(_18); _16 = core::slice::{[T]}::as_ptr<'47, u64>[{built_in impl Sized for u64}](move _17) -> bb3 (unwind: bb9);"⟩,
@@ -5700,13 +5700,13 @@ def «cupti_emit_api» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:534 rupti_cupti::emit_work
+-- cupti/src/lib.rs:656 rupti_cupti::emit_work
 def «cupti_emit_work» : Body := ⟨[
   ⟨"rupti_cupti::emit_work_rs", [1, 2], "storage_live(_0); storage_live(_5); storage_live(_6); _6 = &(*w); storage_live(_7); _7 = copy start; storage_live(_8); _8 = copy end; storage_live(_9); _9 = copy result; _5 = emit_work_rs<'6>(move _6, move _7, move _8, move _9) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:537 rupti_cupti::emit_work_rs
+-- cupti/src/lib.rs:659 rupti_cupti::emit_work_rs
 def «cupti_emit_work_rs» : Body := ⟨[
   ⟨"Switch", [1, 2], "storage_live(_0); storage_live(packet); storage_live(kext); kext = KernelExtra { channel_id: const 0u32, channel_type: const 0u32, max_potential_cluster_size: const 0u32, max_active_clusters: const 0u32, local_memory_total: const 0u64, priority: const 0i32, is_carveout_requested: const 0u8, carveout_requested: const 0u8, shmem_limit_config: const 0u8, pad: const 0u8 }; fake_read(kext); storage_live(w_7); storage_live(_8); _ = (*w_1).kind; switch copy (*w_1).kind -> 3u32: bb1, 10u32: bb1, otherwise: bb2;"⟩,
   ⟨"Goto", [3], "_8 = const true; goto bb3;"⟩,
@@ -5725,62 +5725,4013 @@ def «cupti_emit_work_rs» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_40); storage_dead(_38); storage_dead(_35); storage_dead(words); storage_dead(w_7); storage_dead(kext); storage_dead(packet); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:513 rupti_cupti::empty_work
+-- cupti/src/lib.rs:635 rupti_cupti::empty_work
 def «cupti_empty_work» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 0u32; 3usize]; storage_live(_2); _2 = [const 0u32; 3usize]; _0 = Work { kind: const 0u32, id: const 0u32, device: const 0u32, context: const 0u32, stream: const 0u32, detail: const 0u32, bytes: const 0u64, name: const 0usize, grid: move _1, block: move _2, dynamic: const 0u32, graph: const 0u32, node: const 0u64, event: const 0u32, runtime: const 0u32, sequence: const 0u64 }; storage_dead(_2); storage_dead(_1); return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:773 rupti_cupti::etbl_stream_arg_slot
-def «cupti_etbl_stream_arg_slot» : Body := ⟨[
-  ⟨"rupti::activity::etbl_stream_arg_slot", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy domain; storage_live(_4); _4 = copy id; _0 = rupti::activity::etbl_stream_arg_slot(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+-- cupti/src/etbl.rs:46 rupti_cupti::etbl::ACT_1
+def «cupti_etbl_ACT_1» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 1i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 1i32; return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:63 rupti_cupti::ffi::MAP_PRIVATE_ANON
+-- cupti/src/etbl.rs:49 rupti_cupti::etbl::ACT_10
+def «cupti_etbl_ACT_10» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 10i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 10i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:47 rupti_cupti::etbl::ACT_2
+def «cupti_etbl_ACT_2» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 2i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 2i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:50 rupti_cupti::etbl::ACT_22
+def «cupti_etbl_ACT_22» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 22i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 22i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:48 rupti_cupti::etbl::ACT_3
+def «cupti_etbl_ACT_3» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 3i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 3i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:51 rupti_cupti::etbl::ACT_36
+def «cupti_etbl_ACT_36» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 36i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 36i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:52 rupti_cupti::etbl::ACT_38
+def «cupti_etbl_ACT_38» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 38i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 38i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:53 rupti_cupti::etbl::ACT_39
+def «cupti_etbl_ACT_39» : Body := ⟨[
+  ⟨"Assert", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _1 = cast<u32>(const 39i32); _2 = move _1 < const 64u32; assert assert(move _2 == true) (overflow) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = const 1u64 wrap.<< const 39i32; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:54 rupti_cupti::etbl::ACT_GPU_ALL
+def «cupti_etbl_ACT_GPU_ALL» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); storage_live(_2); storage_live(_3); _3 = read ACT_1 | read ACT_2; _2 = move _3 | read ACT_3; storage_dead(_3); _1 = move _2 | read ACT_10; storage_dead(_2); _0 = move _1 | read ACT_22; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:341 rupti_cupti::etbl::APPLIED
+def «cupti_etbl_APPLIED» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::zeroed", [1, 3], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = rupti_cupti::etbl::{AppliedState}::zeroed() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::cell::new", [2, 3], "_1 = core::cell::{UnsafeCell<T>[TraitClause0::ImpliedClause0]}::new<AppliedState>[{built_in impl Sized for AppliedState}](move _2) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_2); _0 = SyncApplied { _0: move _1 }; storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:339 rupti_cupti::etbl::CAP_STREAMS
+def «cupti_etbl_CAP_STREAMS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const [Atomic { 0: UnsafeCell { 0: Align8 { 0: 0usize } } }; 64usize]; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:36 rupti_cupti::etbl::CAP_STREAM_SLOTS
+def «cupti_etbl_CAP_STREAM_SLOTS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 64usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:39 rupti_cupti::etbl::CLOCK_MONOTONIC
+def «cupti_etbl_CLOCK_MONOTONIC» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 1i32; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:40 rupti_cupti::etbl::CLOCK_MONOTONIC_RAW
+def «cupti_etbl_CLOCK_MONOTONIC_RAW» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 4i32; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:335 rupti_cupti::etbl::ETBL_API_BITS
+def «cupti_etbl_ETBL_API_BITS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const [[Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }; 16usize]; 2usize]; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:333 rupti_cupti::etbl::ETBL_BITS_GEN
+def «cupti_etbl_ETBL_BITS_GEN» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:336 rupti_cupti::etbl::ETBL_CB_BITS
+def «cupti_etbl_ETBL_CB_BITS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const [[Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }; 16usize]; 2usize]; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:337 rupti_cupti::etbl::ETBL_CB_NAMES
+def «cupti_etbl_ETBL_CB_NAMES» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const [[Atomic { 0: UnsafeCell { 0: Align8 { 0: no-provenance 0 } } }; 1024usize]; 2usize]; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:37 rupti_cupti::etbl::ETBL_CTX_DEFERRED
+def «cupti_etbl_ETBL_CTX_DEFERRED» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 2usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:324 rupti_cupti::etbl::ETBL_DOM3_LAYOUT
+def «cupti_etbl_ETBL_DOM3_LAYOUT» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::new(const 0u8) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:330 rupti_cupti::etbl::ETBL_HANDLE
+def «cupti_etbl_ETBL_HANDLE» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::new(const 0u32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:328 rupti_cupti::etbl::ETBL_PB
+def «cupti_etbl_ETBL_PB» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<*const c_void>[impl_Thin_for_T<*const c_void>[{built_in impl Pointee for *const c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<*const c_void>[{built_in impl Sized for *const c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:329 rupti_cupti::etbl::ETBL_PT
+def «cupti_etbl_ETBL_PT» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<*const c_void>[impl_Thin_for_T<*const c_void>[{built_in impl Pointee for *const c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<*const c_void>[{built_in impl Sized for *const c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:38 rupti_cupti::etbl::ETBL_RETIRE_WAIT_NS
+def «cupti_etbl_ETBL_RETIRE_WAIT_NS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 100000000u64; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:331 rupti_cupti::etbl::ETBL_SIG_A
+def «cupti_etbl_ETBL_SIG_A» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:332 rupti_cupti::etbl::ETBL_SIG_B
+def «cupti_etbl_ETBL_SIG_B» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:326 rupti_cupti::etbl::ETBL_STATE
+def «cupti_etbl_ETBL_STATE» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::new(const 0i32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:334 rupti_cupti::etbl::ETBL_SYNC_LOCK
+def «cupti_etbl_ETBL_SYNC_LOCK» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::new(const false) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:327 rupti_cupti::etbl::ETBL_TC
+def «cupti_etbl_ETBL_TC» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<*const c_void>[impl_Thin_for_T<*const c_void>[{built_in impl Pointee for *const c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<*const c_void>[{built_in impl Sized for *const c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:41 rupti_cupti::etbl::GRAPH_MAX_NODES
+def «cupti_etbl_GRAPH_MAX_NODES» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 4096usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:325 rupti_cupti::etbl::GRAPH_WHOLE
+def «cupti_etbl_GRAPH_WHOLE» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 2], "storage_live(_0); _0 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::new(const false) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:29 rupti_cupti::etbl::HW_MAX_CTXS
+def «cupti_etbl_HW_MAX_CTXS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 16usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:323 rupti_cupti::etbl::HW_RINGS
+def «cupti_etbl_HW_RINGS» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const [HwCtxRing { ctx: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0usize } } }, active: Atomic { 0: UnsafeCell { 0: Align4 { 0: 0u32 } } }, dev: Atomic { 0: UnsafeCell { 0: Align4 { 0: 0i32 } } }, ctx_uid: Atomic { 0: UnsafeCell { 0: Align4 { 0: 0u32 } } }, default_stream_ptr: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0usize } } }, head: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }, tail: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }, cached_head: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }, drain_busy: Atomic { 0: UnsafeCell { 0: Align1 { 0: 0u8 } } }, cal_clock: Atomic { 0: UnsafeCell { 0: Align8 { 0: no-provenance 0 } } }, last_cal_ns: Atomic { 0: UnsafeCell { 0: Align8 { 0: 0u64 } } }, storage: UnsafeCell { 0: RingStorage { host: no-provenance 0, gpu_va: 0u64, meta: no-provenance 0, state: no-provenance 0 } } }; 16usize]; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:28 rupti_cupti::etbl::HW_RING_CAP
+def «cupti_etbl_HW_RING_CAP» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 65536usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:32 rupti_cupti::etbl::HW_ST_ABORT
+def «cupti_etbl_HW_ST_ABORT» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 2u8; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:33 rupti_cupti::etbl::HW_ST_DONE
+def «cupti_etbl_HW_ST_DONE» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 3u8; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:30 rupti_cupti::etbl::HW_ST_FREE
+def «cupti_etbl_HW_ST_FREE» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 0u8; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:31 rupti_cupti::etbl::HW_ST_LIVE
+def «cupti_etbl_HW_ST_LIVE» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 1u8; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:34 rupti_cupti::etbl::HW_ST_QMD
+def «cupti_etbl_HW_ST_QMD» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 4u8; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:348 rupti_cupti::etbl::SYM_CAP_INFO
+def «cupti_etbl_SYM_CAP_INFO» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:344 rupti_cupti::etbl::SYM_CTX_DEV
+def «cupti_etbl_SYM_CTX_DEV» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:343 rupti_cupti::etbl::SYM_ETBL
+def «cupti_etbl_SYM_ETBL» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:345 rupti_cupti::etbl::SYM_FREE_HOST
+def «cupti_etbl_SYM_FREE_HOST» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:347 rupti_cupti::etbl::SYM_STREAM_PRIO
+def «cupti_etbl_SYM_STREAM_PRIO» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:346 rupti_cupti::etbl::SYM_UNLOAD_MOD
+def «cupti_etbl_SYM_UNLOAD_MOD» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_1); _1 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::sync::atomic::new", [2, 3], "_0 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _1) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:44 rupti_cupti::etbl::TLS_OFF_DISPATCH
+def «cupti_etbl_TLS_OFF_DISPATCH» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 3584usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:43 rupti_cupti::etbl::TLS_OFF_ETBL
+def «cupti_etbl_TLS_OFF_ETBL» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = const 1664usize; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:74 rupti_cupti::etbl::_
+def «cupti_etbl__» : Body := ⟨[
+  ⟨"core::mem::size_of", [1, 7], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = size_of<HwStampSlot>[{built_in impl Sized for HwStampSlot}]() -> bb1 (unwind: bb7);"⟩,
+  ⟨"Switch", [2, 4], "_1 = move _2 == const 32usize; if move _1 -> bb2 else -> bb4;"⟩,
+  ⟨"Switch", [3, 5], "storage_dead(_2); storage_live(_3); _3 = const 16usize == const 16usize; if move _3 -> bb3 else -> bb5;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_3); storage_dead(_1); return;"⟩,
+  ⟨"Goto", [5], "storage_dead(_2); goto bb5;"⟩,
+  ⟨"core::panicking::panic", [6, 7], "storage_live(_4); storage_live(_5); _5 = &rupti_cupti::etbl::_::{promoted_const} with_metadata(const 86usize); _4 = core::panicking::panic(move _5) -> bb6 (unwind: bb7);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:75 rupti_cupti::etbl::_1
+def «cupti_etbl__1» : Body := ⟨[
+  ⟨"core::intrinsics::sub_with_overflow", [1, 7], "storage_live(_0); storage_live(_4); storage_live(_1); storage_live(_2); storage_live(_3); _4 = sub_with_overflow<usize>[{built_in impl Sized for usize}, impl_Copy_for_usize](read rupti_cupti::etbl::HW_RING_CAP, const 1usize) -> bb1 (unwind: bb7);"⟩,
+  ⟨"Assert", [2, 6], "assert assert(move _4._1 == false) (overflow) -> bb2 (unwind: bb6);"⟩,
+  ⟨"Switch", [3, 4], "_3 = move _4._0; _2 = read rupti_cupti::etbl::HW_RING_CAP & move _3; storage_dead(_3); _1 = move _2 == const 0usize; if move _1 -> bb3 else -> bb4;"⟩,
+  ⟨"Return", [], "storage_dead(_2); _0 = (); storage_dead(_1); return;"⟩,
+  ⟨"core::panicking::panic", [5, 6], "storage_dead(_2); storage_live(_5); storage_live(_6); _6 = &rupti_cupti::etbl::_#1::{promoted_const} with_metadata(const 56usize); _5 = core::panicking::panic(move _6) -> bb5 (unwind: bb6);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:97 rupti_cupti::etbl::_2
+def «cupti_etbl__2» : Body := ⟨[
+  ⟨"Switch", [1, 13], "storage_live(_0); storage_live(_1); _1 = const 8usize == const 8usize; if move _1 -> bb1 else -> bb13;"⟩,
+  ⟨"Switch", [2, 13], "storage_live(_2); _2 = const 32usize == const 32usize; if move _2 -> bb2 else -> bb13;"⟩,
+  ⟨"Switch", [3, 13], "storage_live(_3); _3 = const 40usize == const 40usize; if move _3 -> bb3 else -> bb13;"⟩,
+  ⟨"Switch", [4, 13], "storage_live(_4); _4 = const 48usize == const 48usize; if move _4 -> bb4 else -> bb13;"⟩,
+  ⟨"Switch", [5, 13], "storage_live(_5); _5 = const 56usize == const 56usize; if move _5 -> bb5 else -> bb13;"⟩,
+  ⟨"Switch", [6, 13], "storage_live(_6); _6 = const 64usize == const 64usize; if move _6 -> bb6 else -> bb13;"⟩,
+  ⟨"Switch", [7, 13], "storage_live(_7); _7 = const 80usize == const 80usize; if move _7 -> bb7 else -> bb13;"⟩,
+  ⟨"Switch", [8, 13], "storage_live(_8); _8 = const 84usize == const 84usize; if move _8 -> bb8 else -> bb13;"⟩,
+  ⟨"Switch", [9, 13], "storage_live(_9); _9 = const 88usize == const 88usize; if move _9 -> bb9 else -> bb13;"⟩,
+  ⟨"core::mem::size_of", [10, 15], "storage_live(_10); storage_live(_11); _11 = size_of<EtblApiCbData>[{built_in impl Sized for EtblApiCbData}]() -> bb10 (unwind: bb15);"⟩,
+  ⟨"Switch", [11, 12], "_10 = move _11 == const 104usize; if move _10 -> bb11 else -> bb12;"⟩,
+  ⟨"Return", [], "storage_dead(_11); _0 = (); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_dead(_1); return;"⟩,
+  ⟨"Goto", [13], "storage_dead(_11); goto bb13;"⟩,
+  ⟨"core::panicking::panic", [14, 15], "storage_live(_12); storage_live(_13); _13 = &rupti_cupti::etbl::_#2::{promoted_const} with_metadata(const 694usize); _12 = core::panicking::panic(move _13) -> bb14 (unwind: bb15);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:123 rupti_cupti::etbl::_3
+def «cupti_etbl__3» : Body := ⟨[
+  ⟨"core::mem::size_of", [1, 8], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = size_of<CallbackInfo>[{built_in impl Sized for CallbackInfo}]() -> bb1 (unwind: bb8);"⟩,
+  ⟨"Switch", [2, 5], "_1 = move _2 == const 72usize; if move _1 -> bb2 else -> bb5;"⟩,
+  ⟨"Switch", [3, 6], "storage_dead(_2); storage_live(_3); _3 = const 56usize == const 56usize; if move _3 -> bb3 else -> bb6;"⟩,
+  ⟨"Switch", [4, 6], "storage_live(_4); _4 = const 64usize == const 64usize; if move _4 -> bb4 else -> bb6;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_4); storage_dead(_3); storage_dead(_1); return;"⟩,
+  ⟨"Goto", [6], "storage_dead(_2); goto bb6;"⟩,
+  ⟨"core::panicking::panic", [7, 8], "storage_live(_5); storage_live(_6); _6 = &rupti_cupti::etbl::_#3::{promoted_const} with_metadata(const 131usize); _5 = core::panicking::panic(move _6) -> bb7 (unwind: bb8);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:149 rupti_cupti::etbl::_4
+def «cupti_etbl__4» : Body := ⟨[
+  ⟨"Switch", [1, 3], "storage_live(_0); storage_live(_1); _1 = const 32usize == const 32usize; if move _1 -> bb1 else -> bb3;"⟩,
+  ⟨"Switch", [2, 3], "storage_live(_2); _2 = const 32usize == const 32usize; if move _2 -> bb2 else -> bb3;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_2); storage_dead(_1); return;"⟩,
+  ⟨"core::panicking::panic", [4, 5], "storage_live(_3); storage_live(_4); _4 = &rupti_cupti::etbl::_#4::{promoted_const} with_metadata(const 115usize); _3 = core::panicking::panic(move _4) -> bb4 (unwind: bb5);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:321 rupti_cupti::etbl::_5
+def «cupti_etbl__5» : Body := ⟨[
+  ⟨"core::mem::size_of", [1, 8], "storage_live(_0); storage_live(_4); storage_live(_1); storage_live(_2); _2 = size_of<EtblTls>[{built_in impl Sized for EtblTls}]() -> bb1 (unwind: bb8);"⟩,
+  ⟨"core::intrinsics::sub_with_overflow", [2, 7], "storage_live(_3); _4 = sub_with_overflow<usize>[{built_in impl Sized for usize}, impl_Copy_for_usize](read TLS_OFF_DISPATCH, read TLS_OFF_ETBL) -> bb2 (unwind: bb7);"⟩,
+  ⟨"Assert", [3, 8], "assert assert(move _4._1 == false) (overflow) -> bb3 (unwind: bb8);"⟩,
+  ⟨"Switch", [4, 5], "_3 = move _4._0; _1 = move _2 <= move _3; if move _1 -> bb4 else -> bb5;"⟩,
+  ⟨"Return", [], "storage_dead(_3); storage_dead(_2); _0 = (); storage_dead(_1); return;"⟩,
+  ⟨"core::panicking::panic", [6, 8], "storage_dead(_3); storage_dead(_2); storage_live(_5); storage_live(_6); _6 = &rupti_cupti::etbl::_#5::{promoted_const} with_metadata(const 73usize); _5 = core::panicking::panic(move _6) -> bb6 (unwind: bb8);"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:773 rupti_cupti::etbl::abort_held_ring
+def «cupti_etbl_abort_held_ring» : Body := ⟨[
+  ⟨"Switch", [1, 17], "storage_live(_0); storage_live(_8); storage_live(_4); _4 = copy (*held_out); if move _4 -> bb1 else -> bb17;"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [2, 16], "storage_dead(_4); storage_live(ridx); ridx = copy (*ring_out); fake_read(ridx); (*held_out) = const false; (*ring_out) = const -1i32; storage_live(_6); storage_live(_7); _7 = copy ridx; _6 = ring_at(move _7) -> bb2 (unwind: bb16);"⟩,
+  ⟨"Switch", [3, 14], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb3, otherwise: bb14;"⟩,
+  ⟨"core::cell::get", [4, 16], "storage_live(r); r = copy (_6 as variant Option::Some)._0; storage_live(st); storage_live(_11); storage_live(_12); _12 = &(*r).storage; _11 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'28, RingStorage>[{built_in impl MetaSized for RingStorage}](move _12) -> bb4 (unwind: bb16);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [5, 16], "storage_dead(_12); st = copy (*_11).state; fake_read(st); storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy st; _13 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _14) -> bb5 (unwind: bb16);"⟩,
+  ⟨"Switch", [6, 7], "if move _13 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [12], "storage_dead(_14); goto bb12;"⟩,
+  ⟨"Switch", [8, 11], "storage_dead(_14); storage_live(_15); storage_live(_16); storage_live(_17); _17 = copy slot; _16 = cast<usize>(move _17); storage_dead(_17); _15 = move _16 < read rupti_cupti::etbl::HW_RING_CAP; if move _15 -> bb8 else -> bb11;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [9, 16], "storage_dead(_16); storage_live(_18); storage_live(_19); storage_live(_20); storage_live(_21); _21 = copy st; storage_live(_22); storage_live(_23); _23 = copy slot; _22 = cast<usize>(move _23); storage_dead(_23); _20 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _21, move _22) -> bb9 (unwind: bb16);"⟩,
+  ⟨"core::sync::atomic::store", [10, 16], "storage_dead(_22); storage_dead(_21); _19 = &(*_20); storage_live(_24); _24 = core::sync::atomic::Ordering::Release {  }; _18 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'32>(move _19, read rupti_cupti::etbl::HW_ST_ABORT, move _24) -> bb10 (unwind: bb16);"⟩,
+  ⟨"Goto", [12], "storage_dead(_24); storage_dead(_19); storage_dead(_20); storage_dead(_18); goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_16); goto bb12;"⟩,
+  ⟨"rupti_cupti::etbl::release_ring", [13, 16], "storage_dead(_15); storage_dead(_13); storage_live(_25); storage_live(_26); _26 = copy ridx; _25 = rupti_cupti::etbl::release_ring(move _26) -> bb13 (unwind: bb16);"⟩,
+  ⟨"Goto", [15], "storage_dead(_26); storage_dead(_25); _0 = (); storage_dead(st); storage_dead(r); goto bb15;"⟩,
+  ⟨"Goto", [15], "_0 = (); goto bb15;"⟩,
+  ⟨"Goto", [18], "storage_dead(ridx); storage_dead(_6); goto bb18;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [18], "_0 = (); storage_dead(_4); goto bb18;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:791 rupti_cupti::etbl::abort_held_rings
+def «cupti_etbl_abort_held_rings» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::abort_held_ring", [1, 4], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = &raw mut (*tls).k_ring; storage_live(_4); _4 = &raw mut (*tls).k_ring_held; storage_live(_5); _5 = copy (*tls).k_slot; _2 = abort_held_ring(move _3, move _4, move _5) -> bb1 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::etbl::abort_held_ring", [2, 4], "storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_live(_6); storage_live(_7); _7 = &raw mut (*tls).mc_ring; storage_live(_8); _8 = &raw mut (*tls).mc_ring_held; storage_live(_9); _9 = copy (*tls).mc_slot; _6 = abort_held_ring(move _7, move _8, move _9) -> bb2 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::etbl::abort_held_ring", [3, 4], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_live(_10); storage_live(_11); _11 = &raw mut (*tls).ms_ring; storage_live(_12); _12 = &raw mut (*tls).ms_ring_held; storage_live(_13); _13 = copy (*tls).ms_slot; _10 = abort_held_ring(move _11, move _12, move _13) -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:994 rupti_cupti::etbl::acquire_drain_lock
+def «cupti_etbl_acquire_drain_lock» : Body := ⟨[
+  ⟨"Switch", [1, 7], "storage_live(_0); storage_live(_3); _3 = copy retiring; if move _3 -> bb1 else -> bb7;"⟩,
+  ⟨"Goto", [2], "storage_dead(_3); goto bb2;"⟩,
+  ⟨"core::sync::atomic::swap", [3, 10], "storage_live(_7); storage_live(_8); _8 = &(*r).drain_busy; storage_live(_9); _9 = core::sync::atomic::Ordering::Acquire {  }; _7 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::swap<'11>(move _8, const true, move _9) -> bb3 (unwind: bb10);"⟩,
+  ⟨"Switch", [4, 6], "if move _7 -> bb4 else -> bb6;"⟩,
+  ⟨"rupti_cupti::ffi::yield_now", [5, 10], "storage_dead(_9); storage_dead(_8); storage_live(_10); _10 = yield_now() -> bb5 (unwind: bb10);"⟩,
+  ⟨"Goto", [2], "storage_dead(_10); storage_dead(_7); goto bb2;"⟩,
+  ⟨"Goto", [9], "storage_dead(_9); storage_dead(_8); storage_dead(_7); _0 = const true; goto bb9;"⟩,
+  ⟨"core::sync::atomic::swap", [8, 10], "storage_live(_4); storage_live(_5); _5 = &(*r).drain_busy; storage_live(_6); _6 = core::sync::atomic::Ordering::Acquire {  }; _4 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::swap<'8>(move _5, const true, move _6) -> bb8 (unwind: bb10);"⟩,
+  ⟨"Goto", [9], "storage_dead(_6); storage_dead(_5); _0 = ~(move _4); storage_dead(_4); storage_dead(_3); goto bb9;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:747 rupti_cupti::etbl::acquire_ring
+def «cupti_etbl_acquire_ring» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::find_ring", [1, 17], "storage_live(_0); storage_live(_7); storage_live(idx); storage_live(_3); _3 = copy ctx; idx = find_ring(move _3) -> bb1 (unwind: bb17);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [2, 17], "storage_dead(_3); fake_read(idx); storage_live(_5); storage_live(_6); _6 = copy idx; _5 = ring_at(move _6) -> bb2 (unwind: bb17);"⟩,
+  ⟨"Switch", [3, 14], "storage_dead(_6); _7 = @discriminant(_5); switch move _7 -> 1isize: bb3, otherwise: bb14;"⟩,
+  ⟨"core::sync::atomic::fetch_add", [4, 17], "storage_live(r); r = copy (_5 as variant Option::Some)._0; storage_dead(_5); storage_live(_8); storage_live(_9); _9 = &(*r).active; storage_live(_10); _10 = core::sync::atomic::Ordering::AcqRel {  }; _8 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::fetch_add<'29>(move _9, const 1u32, move _10) -> bb4 (unwind: bb17);"⟩,
+  ⟨"core::sync::atomic::load", [5, 17], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_live(_11); storage_live(_12); storage_live(_13); _13 = &(*r).ctx; storage_live(_14); _14 = core::sync::atomic::Ordering::Acquire {  }; _12 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'33>(move _13, move _14) -> bb5 (unwind: bb17);"⟩,
+  ⟨"Switch", [6, 13], "storage_dead(_14); storage_dead(_13); storage_live(_15); storage_live(_16); _16 = copy ctx; _15 = cast_expose<usize>(move _16); storage_dead(_16); _11 = move _12 != move _15; if move _11 -> bb6 else -> bb13;"⟩,
+  ⟨"core::sync::atomic::fetch_sub", [7, 17], "storage_dead(_15); storage_dead(_12); storage_live(_17); storage_live(_18); _18 = &(*r).active; storage_live(_19); _19 = core::sync::atomic::Ordering::Release {  }; _17 = fetch_sub<'37>(move _18, const 1u32, move _19) -> bb7 (unwind: bb17);"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [8, 17], "storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_live(tls); tls = tls_ptr() -> bb8 (unwind: bb17);"⟩,
+  ⟨"Switch", [9, 11], "fake_read(tls); storage_live(_21); storage_live(_22); _22 = copy (*tls).last_ring; storage_live(_23); _23 = copy idx; _21 = move _22 == move _23; if move _21 -> bb9 else -> bb11;"⟩,
+  ⟨"core::ptr::null_mut", [10, 17], "storage_dead(_23); storage_dead(_22); storage_live(_24); _24 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb10 (unwind: bb17);"⟩,
+  ⟨"Goto", [12], "(*tls).last_ctx = move _24; storage_dead(_24); (*tls).last_ring = const -1i32; goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_23); storage_dead(_22); goto bb12;"⟩,
+  ⟨"Goto", [15], "storage_dead(_21); _0 = const -1i32; storage_dead(tls); storage_dead(_11); storage_dead(r); goto bb15;"⟩,
+  ⟨"Goto", [16], "storage_dead(_15); storage_dead(_12); storage_dead(_11); _0 = copy idx; storage_dead(r); storage_dead(idx); goto bb16;"⟩,
+  ⟨"Goto", [15], "storage_dead(_5); _0 = const -1i32; goto bb15;"⟩,
+  ⟨"Goto", [16], "storage_dead(idx); goto bb16;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1391 rupti_cupti::etbl::api_enabled
+def «cupti_etbl_api_enabled» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::test_bit", [1, 9], "storage_live(_0); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &ETBL_API_BITS; _6 = &(*_7); _5 = &(*_6); storage_live(_8); _8 = copy pub_dom; storage_live(_9); _9 = copy cbid; _4 = test_bit<'8>(move _5, move _8, move _9) -> bb1 (unwind: bb9);"⟩,
+  ⟨"Switch", [2, 3], "if move _4 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [8], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); _0 = const true; storage_dead(_4); goto bb8;"⟩,
+  ⟨"rupti_cupti::scopes::scope_is_scoped", [4, 9], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_live(_10); _10 = scope_is_scoped() -> bb4 (unwind: bb9);"⟩,
+  ⟨"Switch", [5, 6], "if move _10 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [7], "storage_live(_11); storage_live(_12); _12 = copy mask; storage_live(_13); storage_live(_14); storage_live(_15); _15 = copy pub_dom; _14 = move _15 wrap.+ const 3u32; storage_dead(_15); _13 = const 1u64 wrap.<< move _14; storage_dead(_14); _11 = move _12 & move _13; storage_dead(_13); storage_dead(_12); _0 = move _11 != const 0u64; storage_dead(_11); goto bb7;"⟩,
+  ⟨"Goto", [7], "_0 = const false; goto bb7;"⟩,
+  ⟨"Goto", [8], "storage_dead(_10); goto bb8;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1706 rupti_cupti::etbl::api_stream
+def «cupti_etbl_api_stream» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::is_null", [1, 38], "storage_live(_0); storage_live(_5); storage_live(_6); _6 = copy params; _5 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _6) -> bb1 (unwind: bb38);"⟩,
+  ⟨"Switch", [2, 3], "if move _5 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [37], "storage_dead(_6); _0 = const false; storage_dead(_5); goto bb37;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [4, 38], "storage_dead(_6); storage_dead(_5); storage_live(args); storage_live(_8); _8 = copy params; args = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _8) -> bb4 (unwind: bb38);"⟩,
+  ⟨"rupti::activity::etbl_stream_arg_slot", [5, 38], "storage_dead(_8); fake_read(args); storage_live(slot); storage_live(_10); _10 = copy domain; storage_live(_11); _11 = copy id; slot = etbl_stream_arg_slot(move _10, move _11) -> bb5 (unwind: bb38);"⟩,
+  ⟨"Switch", [6, 16], "storage_dead(_11); storage_dead(_10); fake_read(slot); storage_live(_12); storage_live(_13); _13 = copy slot; _12 = move _13 >= const 0i32; if move _12 -> bb6 else -> bb16;"⟩,
+  ⟨"core::ptr::const_ptr::add", [7, 38], "storage_dead(_13); storage_live(raw); storage_live(_15); storage_live(_16); _16 = copy args; storage_live(_17); storage_live(_18); _18 = copy slot; _17 = cast<usize>(move _18); storage_dead(_18); _15 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _16, move _17) -> bb7 (unwind: bb38);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [8, 38], "storage_dead(_17); storage_dead(_16); raw = copy (*_15); fake_read(raw); storage_dead(_15); storage_live(_19); storage_live(_20); storage_live(_21); _21 = copy raw; _20 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _21) -> bb8 (unwind: bb38);"⟩,
+  ⟨"Switch", [9, 13], "if move _20 -> bb9 else -> bb13;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_ptsz_api", [10, 38], "storage_dead(_21); storage_live(_22); storage_live(_23); _23 = copy domain; storage_live(_24); _24 = copy id; _22 = etbl_is_ptsz_api(move _23, move _24) -> bb10 (unwind: bb38);"⟩,
+  ⟨"Switch", [11, 12], "if move _22 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [15], "storage_dead(_24); storage_dead(_23); _19 = cast_with_exposed<*mut c_void>(const 2usize); goto bb15;"⟩,
+  ⟨"Goto", [14], "storage_dead(_24); storage_dead(_23); goto bb14;"⟩,
+  ⟨"Goto", [14], "storage_dead(_21); goto bb14;"⟩,
+  ⟨"Goto", [15], "_19 = copy raw; goto bb15;"⟩,
+  ⟨"Goto", [35], "storage_dead(_22); storage_dead(_20); (*out) = move _19; storage_dead(_19); _0 = const true; storage_dead(raw); storage_dead(_12); goto bb35;"⟩,
+  ⟨"Switch", [17, 36], "storage_dead(_13); storage_dead(_12); storage_live(_25); storage_live(_26); _26 = copy slot; _25 = move _26 == const -2i32; if move _25 -> bb17 else -> bb36;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [18, 38], "storage_dead(_26); storage_live(cfg); cfg = copy (*args); fake_read(cfg); storage_live(_28); storage_live(_29); _29 = copy cfg; _28 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _29) -> bb18 (unwind: bb38);"⟩,
+  ⟨"Switch", [19, 20], "if move _28 -> bb19 else -> bb20;"⟩,
+  ⟨"Goto", [34], "storage_dead(_29); _0 = const false; storage_dead(_28); goto bb34;"⟩,
+  ⟨"Switch", [21, 23], "storage_dead(_29); storage_dead(_28); storage_live(s); storage_live(_31); storage_live(_32); _32 = copy domain; _31 = move _32 == const 7u32; if move _31 -> bb21 else -> bb23;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [22, 38], "storage_dead(_32); storage_live(_33); storage_live(_34); _34 = copy cfg; _33 = core::ptr::mut_ptr::{*mut T}::cast<c_void, RuntimeLaunchConfig>[{built_in impl Sized for RuntimeLaunchConfig}](move _34) -> bb22 (unwind: bb38);"⟩,
+  ⟨"Goto", [25], "storage_dead(_34); s = copy (*_33).stream; storage_dead(_33); goto bb25;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [24, 38], "storage_dead(_32); storage_live(_35); storage_live(_36); _36 = copy cfg; _35 = core::ptr::mut_ptr::{*mut T}::cast<c_void, DriverLaunchConfig>[{built_in impl Sized for DriverLaunchConfig}](move _36) -> bb24 (unwind: bb38);"⟩,
+  ⟨"Goto", [25], "storage_dead(_36); s = copy (*_35).stream; storage_dead(_35); goto bb25;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [26, 38], "storage_dead(_31); fake_read(s); storage_live(_37); storage_live(_38); storage_live(_39); _39 = copy s; _38 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _39) -> bb26 (unwind: bb38);"⟩,
+  ⟨"Switch", [27, 31], "if move _38 -> bb27 else -> bb31;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_ptsz_api", [28, 38], "storage_dead(_39); storage_live(_40); storage_live(_41); _41 = copy domain; storage_live(_42); _42 = copy id; _40 = etbl_is_ptsz_api(move _41, move _42) -> bb28 (unwind: bb38);"⟩,
+  ⟨"Switch", [29, 30], "if move _40 -> bb29 else -> bb30;"⟩,
+  ⟨"Goto", [33], "storage_dead(_42); storage_dead(_41); _37 = cast_with_exposed<*mut c_void>(const 2usize); goto bb33;"⟩,
+  ⟨"Goto", [32], "storage_dead(_42); storage_dead(_41); goto bb32;"⟩,
+  ⟨"Goto", [32], "storage_dead(_39); goto bb32;"⟩,
+  ⟨"Goto", [33], "_37 = copy s; goto bb33;"⟩,
+  ⟨"Goto", [34], "storage_dead(_40); storage_dead(_38); (*out) = move _37; storage_dead(_37); _0 = const true; storage_dead(s); goto bb34;"⟩,
+  ⟨"Goto", [35], "storage_dead(cfg); storage_dead(_25); goto bb35;"⟩,
+  ⟨"Goto", [37], "storage_dead(slot); storage_dead(args); goto bb37;"⟩,
+  ⟨"Goto", [37], "storage_dead(_26); storage_dead(_25); _0 = const false; storage_dead(slot); storage_dead(args); goto bb37;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3095 rupti_cupti::etbl::apply_fixed_group
+def «cupti_etbl_apply_fixed_group» : Body := ⟨[
+  ⟨"Switch", [1, 5, 9, 11, 15, 19, 27, 30], "storage_live(_0); switch copy bit -> 0u32: bb1, 1u32: bb5, 2u32: bb9, 3u32: bb11, 4u32: bb15, 5u32: bb19, 6u32: bb27, otherwise: bb30;"⟩,
+  ⟨"Indirect", [2, 29], "storage_live(_7); storage_live(_8); _8 = copy en_cb; storage_live(_9); _9 = copy on; storage_live(_10); _10 = copy handle; _7 = (move _8)(move _9, move _10, const 2u32, const 1u32) -> bb2 (unwind: bb29);"⟩,
+  ⟨"Indirect", [3, 29], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_live(_11); storage_live(_12); _12 = copy en_cb; storage_live(_13); _13 = copy on; storage_live(_14); _14 = copy handle; _11 = (move _12)(move _13, move _14, const 24u32, const 1u32) -> bb3 (unwind: bb29);"⟩,
+  ⟨"Indirect", [4, 29], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_live(_15); storage_live(_16); _16 = copy en_cb; storage_live(_17); _17 = copy on; storage_live(_18); _18 = copy handle; _15 = (move _16)(move _17, move _18, const 24u32, const 8u32) -> bb4 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); _0 = (); goto bb31;"⟩,
+  ⟨"Indirect", [6, 29], "storage_live(_19); storage_live(_20); _20 = copy en_cb; storage_live(_21); _21 = copy on; storage_live(_22); _22 = copy handle; _19 = (move _20)(move _21, move _22, const 3u32, const 1u32) -> bb6 (unwind: bb29);"⟩,
+  ⟨"Indirect", [7, 29], "storage_dead(_22); storage_dead(_21); storage_dead(_20); storage_dead(_19); storage_live(_23); storage_live(_24); _24 = copy en_cb; storage_live(_25); _25 = copy on; storage_live(_26); _26 = copy handle; _23 = (move _24)(move _25, move _26, const 3u32, const 4u32) -> bb7 (unwind: bb29);"⟩,
+  ⟨"Indirect", [8, 29], "storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_live(_27); storage_live(_28); _28 = copy en_cb; storage_live(_29); _29 = copy on; storage_live(_30); _30 = copy handle; _27 = (move _28)(move _29, move _30, const 3u32, const 5u32) -> bb8 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_30); storage_dead(_29); storage_dead(_28); storage_dead(_27); _0 = (); goto bb31;"⟩,
+  ⟨"Indirect", [10, 29], "storage_live(_31); storage_live(_32); _32 = copy en_cb; storage_live(_33); _33 = copy on; storage_live(_34); _34 = copy handle; _31 = (move _32)(move _33, move _34, const 11u32, const 3u32) -> bb10 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_34); storage_dead(_33); storage_dead(_32); storage_dead(_31); _0 = (); goto bb31;"⟩,
+  ⟨"Indirect", [12, 29], "storage_live(_35); storage_live(_36); _36 = copy en_cb; storage_live(_37); _37 = copy on; storage_live(_38); _38 = copy handle; _35 = (move _36)(move _37, move _38, const 8u32, const 1u32) -> bb12 (unwind: bb29);"⟩,
+  ⟨"Indirect", [13, 29], "storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_live(_39); storage_live(_40); _40 = copy en_cb; storage_live(_41); _41 = copy on; storage_live(_42); _42 = copy handle; _39 = (move _40)(move _41, move _42, const 8u32, const 2u32) -> bb13 (unwind: bb29);"⟩,
+  ⟨"Indirect", [14, 29], "storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_live(_43); storage_live(_44); _44 = copy en_cb; storage_live(_45); _45 = copy on; storage_live(_46); _46 = copy handle; _43 = (move _44)(move _45, move _46, const 8u32, const 3u32) -> bb14 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_46); storage_dead(_45); storage_dead(_44); storage_dead(_43); _0 = (); goto bb31;"⟩,
+  ⟨"Indirect", [16, 29], "storage_live(_47); storage_live(_48); _48 = copy en_cb; storage_live(_49); _49 = copy on; storage_live(_50); _50 = copy handle; _47 = (move _48)(move _49, move _50, const 9u32, const 1u32) -> bb16 (unwind: bb29);"⟩,
+  ⟨"Indirect", [17, 29], "storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_live(_51); storage_live(_52); _52 = copy en_cb; storage_live(_53); _53 = copy on; storage_live(_54); _54 = copy handle; _51 = (move _52)(move _53, move _54, const 9u32, const 2u32) -> bb17 (unwind: bb29);"⟩,
+  ⟨"Indirect", [18, 29], "storage_dead(_54); storage_dead(_53); storage_dead(_52); storage_dead(_51); storage_live(_55); storage_live(_56); _56 = copy en_cb; storage_live(_57); _57 = copy on; storage_live(_58); _58 = copy handle; _55 = (move _56)(move _57, move _58, const 9u32, const 3u32) -> bb18 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_58); storage_dead(_57); storage_dead(_56); storage_dead(_55); _0 = (); goto bb31;"⟩,
+  ⟨"Indirect", [20, 29], "storage_live(_59); storage_live(_60); _60 = copy en_dom; storage_live(_61); _61 = copy on; storage_live(_62); _62 = copy handle; _59 = (move _60)(move _61, move _62, const 2u32) -> bb20 (unwind: bb29);"⟩,
+  ⟨"Switch", [21, 24], "storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_dead(_59); storage_live(_63); storage_live(_64); _64 = copy on; _63 = move _64 == const 0u32; if move _63 -> bb21 else -> bb24;"⟩,
+  ⟨"Switch", [22, 25], "storage_dead(_64); storage_live(_65); _65 = copy want_qmd_ctx; if move _65 -> bb22 else -> bb25;"⟩,
+  ⟨"Indirect", [23, 29], "storage_live(_66); storage_live(_67); _67 = copy en_cb; storage_live(_68); _68 = copy handle; _66 = (move _67)(const 1u32, move _68, const 2u32, const 1u32) -> bb23 (unwind: bb29);"⟩,
+  ⟨"Goto", [26], "storage_dead(_68); storage_dead(_67); storage_dead(_66); _0 = (); goto bb26;"⟩,
+  ⟨"Goto", [25], "storage_dead(_64); goto bb25;"⟩,
+  ⟨"Goto", [26], "_0 = (); goto bb26;"⟩,
+  ⟨"Goto", [31], "storage_dead(_65); storage_dead(_63); goto bb31;"⟩,
+  ⟨"Indirect", [28, 29], "storage_live(_69); storage_live(_70); _70 = copy en_dom; storage_live(_71); _71 = copy on; storage_live(_72); _72 = copy handle; _69 = (move _70)(move _71, move _72, const 5u32) -> bb28 (unwind: bb29);"⟩,
+  ⟨"Goto", [31], "storage_dead(_72); storage_dead(_71); storage_dead(_70); storage_dead(_69); _0 = (); goto bb31;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [31], "_0 = (); goto bb31;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1618 rupti_cupti::etbl::attribute_node
+def «cupti_etbl_attribute_node» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::cast", [1, 3], "storage_live(_0); storage_live(_4); storage_live(_5); _5 = copy (*tls).g_launch_slot; storage_live(_6); storage_live(_7); _7 = &raw mut (*tls).matched; _6 = core::ptr::mut_ptr::{*mut T}::cast<[u64; 64usize], u64>[{built_in impl Sized for u64}](move _7) -> bb1 (unwind: bb3);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_attribute_node", [2, 3], "storage_dead(_7); storage_live(_8); _8 = copy (*tls).g_node_seq; storage_live(_9); _9 = copy work; storage_live(_10); _10 = copy fn_va; _4 = etbl_graph_attribute_node(move _5, move _6, move _8, move _9, move _10) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_6); storage_dead(_5); storage_dead(_4); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3216 rupti_cupti::etbl::build_want_api
+def «cupti_etbl_build_want_api» : Body := ⟨[
+  ⟨"core::iter::traits::collect::into_iter", [1, 57], "storage_live(_0); storage_live(_18); storage_live(_27); storage_live(_34); storage_live(_36); storage_live(_43); storage_live(_45); storage_live(_49); storage_live(_51); storage_live(_55); storage_live(_57); storage_live(_61); storage_live(_122); storage_live(_123); storage_live(_124); storage_live(_125); storage_live(_126); storage_live(_127); storage_live(want_api); storage_live(_8); _8 = [const 0u64; 16usize]; want_api = [move _8; 2usize]; storage_dead(_8); fake_read(want_api); storage_live(want_all); storage_live(_10); _10 = copy force_all; storage_live(_11); _11 = copy force_all; want_all = [move _10, move _11]; storage_dead(_11); storage_dead(_10); fake_read(want_all); storage_live(_12); storage_live(_13); _13 = Range { start: const 0usize, end: const 2usize }; _12 = impl_IntoIterator_for_T::into_iter<Range<usize>[{built_in impl Sized for usize}]>[{built_in impl Sized for Range<usize>[{built_in impl Sized for usize}]}, impl_Iterator_for_Range<usize>[{built_in impl Sized for usize}, impl_Step_for_usize]](move _13) -> bb1 (unwind: bb57);"⟩,
+  ⟨"Goto", [2], "storage_dead(_13); storage_live(iter_14); iter_14 = move _12; goto bb2;"⟩,
+  ⟨"core::iter::range::next", [3, 57], "storage_live(_15); storage_live(_16); storage_live(_17); _17 = &mut iter_14; _16 = &two-phase-mut (*_17); _15 = impl_Iterator_for_Range::next<'58, usize>[{built_in impl Sized for usize}, impl_Step_for_usize](move _16) -> bb3 (unwind: bb57);"⟩,
+  ⟨"Switch", [4, 32, 56], "storage_dead(_16); _18 = @discriminant(_15); switch move _18 -> 0isize: bb4, 1isize: bb32, otherwise: bb56;"⟩,
+  ⟨"Switch", [5, 10], "storage_dead(_17); storage_dead(_15); storage_dead(iter_14); storage_dead(_12); storage_live(_62); _62 = copy need_gpu; if move _62 -> bb5 else -> bb10;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [6, 57], "storage_live(_63); storage_live(_64); storage_live(_65); _65 = &mut want_api; _64 = &two-phase-mut (*_65); storage_live(_66); storage_live(_67); storage_live(_68); _127 = read rupti_cupti::etbl::build_want_api::{promoted_const#5}; _68 = &(*_127); _67 = &(*_68); _66 = unsize_cast<&'60 [u32], 6usize>(move _67); storage_dead(_67); _63 = want_bits_slice<'67, '68>(move _64, const 2u32, move _66) -> bb6 (unwind: bb57);"⟩,
+  ⟨"Switch", [7, 9], "storage_dead(_66); storage_dead(_64); storage_dead(_68); storage_dead(_65); storage_dead(_63); storage_live(_69); _69 = copy cap_active; if move _69 -> bb7 else -> bb9;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [8, 57], "storage_live(_70); storage_live(_71); storage_live(_72); _72 = &mut want_api; _71 = &two-phase-mut (*_72); storage_live(_73); storage_live(_74); storage_live(_75); _126 = read rupti_cupti::etbl::build_want_api::{promoted_const#4}; _75 = &(*_126); _74 = &(*_75); _73 = unsize_cast<&'73 [u32], 25usize>(move _74); storage_dead(_74); _70 = want_bits_slice<'78, '79>(move _71, const 2u32, move _73) -> bb8 (unwind: bb57);"⟩,
+  ⟨"Goto", [9], "storage_dead(_73); storage_dead(_71); storage_dead(_75); storage_dead(_72); storage_dead(_70); goto bb9;"⟩,
+  ⟨"Goto", [10], "storage_dead(_69); goto bb10;"⟩,
+  ⟨"Switch", [11, 13], "storage_dead(_62); storage_live(_76); storage_live(_77); storage_live(_78); _78 = copy k; storage_live(_79); _79 = read ACT_36 | read ACT_38; _77 = move _78 & move _79; storage_dead(_79); storage_dead(_78); _76 = move _77 != const 0u64; if move _76 -> bb11 else -> bb13;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [12, 57], "storage_dead(_77); storage_live(_80); storage_live(_81); storage_live(_82); _82 = &mut want_api; _81 = &two-phase-mut (*_82); storage_live(_83); storage_live(_84); storage_live(_85); _125 = read rupti_cupti::etbl::build_want_api::{promoted_const#3}; _85 = &(*_125); _84 = &(*_85); _83 = unsize_cast<&'81 [u32], 11usize>(move _84); storage_dead(_84); _80 = want_bits_slice<'86, '87>(move _81, const 2u32, move _83) -> bb12 (unwind: bb57);"⟩,
+  ⟨"Goto", [14], "storage_dead(_83); storage_dead(_81); storage_dead(_85); storage_dead(_82); storage_dead(_80); goto bb14;"⟩,
+  ⟨"Goto", [14], "storage_dead(_77); goto bb14;"⟩,
+  ⟨"rupti_cupti::ffi::collect_metadata_bits", [15, 57], "storage_dead(_76); storage_live(_86); storage_live(_87); storage_live(_88); _88 = &mut want_api; _87 = &raw mut (*_88); storage_live(_89); _89 = copy k; _86 = collect_metadata_bits(move _87, move _89) -> bb15 (unwind: bb57);"⟩,
+  ⟨"Switch", [21, 16], "storage_dead(_89); storage_dead(_87); storage_dead(_88); storage_dead(_86); storage_live(_90); _90 = copy need_gpu; if move _90 -> bb21 else -> bb16;"⟩,
+  ⟨"Switch", [21, 17], "storage_live(_91); _91 = copy qmd_disarm; if move _91 -> bb21 else -> bb17;"⟩,
+  ⟨"rupti_cupti::graphs::graph_has_live", [18, 57], "storage_live(_92); _92 = graph_has_live() -> bb18 (unwind: bb57);"⟩,
+  ⟨"Switch", [21, 19], "if move _92 -> bb21 else -> bb19;"⟩,
+  ⟨"Switch", [20, 30], "storage_live(_93); storage_live(_94); storage_live(_95); _95 = copy k; storage_live(_96); _96 = read ACT_36 | read ACT_38; _94 = move _95 & move _96; storage_dead(_96); storage_dead(_95); _93 = move _94 != const 0u64; if move _93 -> bb20 else -> bb30;"⟩,
+  ⟨"Goto", [21], "storage_dead(_94); goto bb21;"⟩,
+  ⟨"Switch", [22, 24], "storage_live(_97); _97 = copy cap_active; if move _97 -> bb22 else -> bb24;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [23, 57], "storage_live(_98); storage_live(_99); storage_live(_100); _100 = &mut want_api; _99 = &two-phase-mut (*_100); storage_live(_101); storage_live(_102); storage_live(_103); _124 = read rupti_cupti::etbl::build_want_api::{promoted_const#2}; _103 = &(*_124); _102 = &(*_103); _101 = unsize_cast<&'94 [u32], 55usize>(move _102); storage_dead(_102); _98 = want_bits_slice<'99, '100>(move _99, const 1u32, move _101) -> bb23 (unwind: bb57);"⟩,
+  ⟨"Goto", [24], "storage_dead(_101); storage_dead(_99); storage_dead(_103); storage_dead(_100); storage_dead(_98); goto bb24;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [25, 57], "storage_dead(_97); storage_live(_104); storage_live(_105); storage_live(_106); _106 = &mut want_api; _105 = &two-phase-mut (*_106); storage_live(_107); storage_live(_108); storage_live(_109); _123 = read rupti_cupti::etbl::build_want_api::{promoted_const#1}; _109 = &(*_123); _108 = &(*_109); _107 = unsize_cast<&'102 [u32], 29usize>(move _108); storage_dead(_108); _104 = want_bits_slice<'107, '108>(move _105, const 1u32, move _107) -> bb25 (unwind: bb57);"⟩,
+  ⟨"Switch", [26, 28], "storage_dead(_107); storage_dead(_105); storage_dead(_109); storage_dead(_106); storage_dead(_104); storage_live(_110); storage_live(_111); storage_live(_112); _112 = copy k; storage_live(_113); _113 = read ACT_36 | read ACT_38; _111 = move _112 & move _113; storage_dead(_113); storage_dead(_112); _110 = move _111 != const 0u64; if move _110 -> bb26 else -> bb28;"⟩,
+  ⟨"rupti_cupti::etbl::want_bits_slice", [27, 57], "storage_dead(_111); storage_live(_114); storage_live(_115); storage_live(_116); _116 = &mut want_api; _115 = &two-phase-mut (*_116); storage_live(_117); storage_live(_118); storage_live(_119); _122 = read rupti_cupti::etbl::build_want_api::{promoted_const}; _119 = &(*_122); _118 = &(*_119); _117 = unsize_cast<&'111 [u32], 11usize>(move _118); storage_dead(_118); _114 = want_bits_slice<'116, '117>(move _115, const 1u32, move _117) -> bb27 (unwind: bb57);"⟩,
+  ⟨"Goto", [29], "storage_dead(_117); storage_dead(_115); storage_dead(_119); storage_dead(_116); storage_dead(_114); goto bb29;"⟩,
+  ⟨"Goto", [29], "storage_dead(_111); goto bb29;"⟩,
+  ⟨"Goto", [31], "storage_dead(_110); goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_94); goto bb31;"⟩,
+  ⟨"Return", [], "storage_dead(_93); storage_dead(_92); storage_dead(_91); storage_dead(_90); storage_live(_120); _120 = copy want_api; storage_live(_121); _121 = copy want_all; _0 = (move _120, move _121); storage_dead(_121); storage_dead(_120); storage_dead(want_all); storage_dead(want_api); return;"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [33, 57], "storage_live(idx); idx = copy (_15 as variant Option::Some)._0; storage_live(all_and); all_and = read core::num::{u64}::MAX; fake_read(all_and); storage_live(_21); storage_live(_22); _22 = Range { start: const 0usize, end: const 16usize }; _21 = impl_IntoIterator_for_T::into_iter<Range<usize>[{built_in impl Sized for usize}]>[{built_in impl Sized for Range<usize>[{built_in impl Sized for usize}]}, impl_Iterator_for_Range<usize>[{built_in impl Sized for usize}, impl_Step_for_usize]](move _22) -> bb33 (unwind: bb57);"⟩,
+  ⟨"Goto", [34], "storage_dead(_22); storage_live(iter_23); iter_23 = move _21; goto bb34;"⟩,
+  ⟨"core::iter::range::next", [35, 57], "storage_live(_24); storage_live(_25); storage_live(_26); _26 = &mut iter_23; _25 = &two-phase-mut (*_26); _24 = impl_Iterator_for_Range::next<'71, usize>[{built_in impl Sized for usize}, impl_Step_for_usize](move _25) -> bb35 (unwind: bb57);"⟩,
+  ⟨"Switch", [36, 43, 55], "storage_dead(_25); _27 = @discriminant(_24); switch move _27 -> 0isize: bb36, 1isize: bb43, otherwise: bb55;"⟩,
+  ⟨"Assert", [37, 57], "storage_dead(_26); storage_dead(_24); storage_dead(iter_23); storage_dead(_21); storage_live(_53); _53 = ~(const 1u64); storage_live(_54); _54 = copy idx; fake_read(want_api); _55 = copy _54 < const 2usize; assert assert(move _55 == true) (bounds_check) -> bb37 (unwind: bb57);"⟩,
+  ⟨"Assert", [38, 57], "storage_live(_56); _56 = const 0usize; fake_read(want_api[copy _54]); _57 = copy _56 < const 16usize; assert assert(move _57 == true) (bounds_check) -> bb38 (unwind: bb57);"⟩,
+  ⟨"Switch", [39, 41], "want_api[copy _54][copy _56] = copy want_api[copy _54][copy _56] & move _53; storage_dead(_53); storage_dead(_56); storage_dead(_54); storage_live(_58); storage_live(_59); _59 = copy all_and; _58 = move _59 == read core::num::{u64}::MAX; if move _58 -> bb39 else -> bb41;"⟩,
+  ⟨"Assert", [40, 57], "storage_dead(_59); storage_live(_60); _60 = copy idx; fake_read(want_all); _61 = copy _60 < const 2usize; assert assert(move _61 == true) (bounds_check) -> bb40 (unwind: bb57);"⟩,
+  ⟨"Goto", [42], "want_all[copy _60] = const true; storage_dead(_60); goto bb42;"⟩,
+  ⟨"Goto", [42], "storage_dead(_59); goto bb42;"⟩,
+  ⟨"Goto", [2], "storage_dead(_58); storage_dead(all_and); storage_dead(idx); storage_dead(_17); storage_dead(_15); goto bb2;"⟩,
+  ⟨"Assert", [44, 57], "storage_live(w); w = copy (_24 as variant Option::Some)._0; storage_live(bits); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &ETBL_API_BITS; storage_live(_33); _33 = copy idx; fake_read((*_32)); _34 = copy _33 < const 2usize; assert assert(move _34 == true) (bounds_check) -> bb44 (unwind: bb57);"⟩,
+  ⟨"Assert", [45, 57], "storage_live(_35); _35 = copy w; fake_read((*_32)[copy _33]); _36 = copy _35 < const 16usize; assert assert(move _36 == true) (bounds_check) -> bb45 (unwind: bb57);"⟩,
+  ⟨"core::sync::atomic::load", [46, 57], "_31 = &(*_32)[copy _33][copy _35]; storage_live(_37); _37 = core::sync::atomic::Ordering::Relaxed {  }; _30 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'92>(move _31, move _37) -> bb46 (unwind: bb57);"⟩,
+  ⟨"Switch", [47, 51], "storage_dead(_37); storage_dead(_31); storage_live(_38); storage_live(_39); _39 = copy sub; if move _39 -> bb47 else -> bb51;"⟩,
+  ⟨"Assert", [48, 57], "storage_live(_40); storage_live(_41); _41 = &ETBL_CB_BITS; storage_live(_42); _42 = copy idx; fake_read((*_41)); _43 = copy _42 < const 2usize; assert assert(move _43 == true) (bounds_check) -> bb48 (unwind: bb57);"⟩,
+  ⟨"Assert", [49, 57], "storage_live(_44); _44 = copy w; fake_read((*_41)[copy _42]); _45 = copy _44 < const 16usize; assert assert(move _45 == true) (bounds_check) -> bb49 (unwind: bb57);"⟩,
+  ⟨"core::sync::atomic::load", [50, 57], "_40 = &(*_41)[copy _42][copy _44]; storage_live(_46); _46 = core::sync::atomic::Ordering::Relaxed {  }; _38 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'120>(move _40, move _46) -> bb50 (unwind: bb57);"⟩,
+  ⟨"Goto", [52], "storage_dead(_46); storage_dead(_40); storage_dead(_44); storage_dead(_42); storage_dead(_41); goto bb52;"⟩,
+  ⟨"Goto", [52], "_38 = const 0u64; goto bb52;"⟩,
+  ⟨"Assert", [53, 57], "storage_dead(_39); bits = move _30 | move _38; storage_dead(_38); storage_dead(_30); fake_read(bits); storage_dead(_35); storage_dead(_33); storage_dead(_32); storage_live(_47); _47 = copy bits; storage_live(_48); _48 = copy idx; fake_read(want_api); _49 = copy _48 < const 2usize; assert assert(move _49 == true) (bounds_check) -> bb53 (unwind: bb57);"⟩,
+  ⟨"Assert", [54, 57], "storage_live(_50); _50 = copy w; fake_read(want_api[copy _48]); _51 = copy _50 < const 16usize; assert assert(move _51 == true) (bounds_check) -> bb54 (unwind: bb57);"⟩,
+  ⟨"Goto", [34], "want_api[copy _48][copy _50] = move _47; storage_dead(_47); storage_dead(_50); storage_dead(_48); storage_live(_52); _52 = copy bits; all_and = copy all_and & move _52; storage_dead(_52); storage_dead(bits); storage_dead(w); storage_dead(_26); storage_dead(_24); goto bb34;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_24); undefined_behavior;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_15); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3289 rupti_cupti::etbl::build_want_api::PromotedConst
+def «cupti_etbl_build_want_api_PromotedConst» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 17u32, const 119u32, const 121u32, const 126u32, const 295u32, const 436u32, const 440u32, const 441u32, const 587u32, const 588u32, const 800u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3280 rupti_cupti::etbl::build_want_api::PromotedConst1
+def «cupti_etbl_build_want_api_PromotedConst1» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 11u32, const 322u32, const 389u32, const 495u32, const 496u32, const 497u32, const 498u32, const 513u32, const 514u32, const 515u32, const 516u32, const 517u32, const 538u32, const 539u32, const 540u32, const 545u32, const 561u32, const 562u32, const 563u32, const 578u32, const 586u32, const 643u32, const 656u32, const 657u32, const 692u32, const 696u32, const 714u32, const 720u32, const 721u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3269 rupti_cupti::etbl::build_want_api::PromotedConst2
+def «cupti_etbl_build_want_api_PromotedConst2» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 60u32, const 62u32, const 64u32, const 66u32, const 67u32, const 68u32, const 69u32, const 70u32, const 119u32, const 216u32, const 218u32, const 220u32, const 234u32, const 277u32, const 279u32, const 281u32, const 283u32, const 289u32, const 291u32, const 293u32, const 295u32, const 306u32, const 307u32, const 319u32, const 321u32, const 418u32, const 419u32, const 420u32, const 421u32, const 422u32, const 423u32, const 424u32, const 425u32, const 426u32, const 427u32, const 428u32, const 429u32, const 430u32, const 436u32, const 441u32, const 442u32, const 477u32, const 478u32, const 587u32, const 588u32, const 652u32, const 653u32, const 776u32, const 777u32, const 778u32, const 779u32, const 796u32, const 797u32, const 798u32, const 799u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3260 rupti_cupti::etbl::build_want_api::PromotedConst3
+def «cupti_etbl_build_want_api_PromotedConst3» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 126u32, const 131u32, const 135u32, const 137u32, const 147u32, const 165u32, const 239u32, const 242u32, const 247u32, const 370u32, const 371u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3249 rupti_cupti::etbl::build_want_api::PromotedConst4
+def «cupti_etbl_build_want_api_PromotedConst4» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 41u32, const 44u32, const 51u32, const 52u32, const 143u32, const 145u32, const 147u32, const 161u32, const 163u32, const 211u32, const 214u32, const 225u32, const 228u32, const 235u32, const 236u32, const 244u32, const 246u32, const 247u32, const 250u32, const 269u32, const 270u32, const 430u32, const 431u32, const 505u32, const 506u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3244 rupti_cupti::etbl::build_want_api::PromotedConst5
+def «cupti_etbl_build_want_api_PromotedConst5» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 315u32, const 316u32, const 319u32, const 320u32, const 452u32, const 453u32]; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:543 rupti_cupti::etbl::calibrate_ring
+def «cupti_etbl_calibrate_ring» : Body := ⟨[
+  ⟨"core::slice::get", [1, 46], "storage_live(_0); storage_live(_9); storage_live(_15); storage_live(_33); storage_live(_41); storage_live(_60); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &HW_RINGS; _6 = &(*_7); _5 = unsize_cast<&'33 [HwCtxRing], 16usize>(move _6); storage_dead(_6); storage_live(_8); _8 = copy idx; _4 = core::slice::{[T]}::get<'37, HwCtxRing, usize>[{built_in impl Sized for HwCtxRing}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _5, move _8) -> bb1 (unwind: bb46);"⟩,
+  ⟨"Switch", [2, 44], "storage_dead(_8); storage_dead(_5); _9 = @discriminant(_4); switch move _9 -> 1isize: bb2, otherwise: bb44;"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [3, 46], "storage_live(r); r = copy (_4 as variant Option::Some)._0; storage_dead(_7); storage_dead(_4); storage_live(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = &ETBL_PT; _13 = &(*_14); _12 = &(*_13); _11 = rupti_cupti::etbl::table_fn<'50, unsafe extern \"C\" fn(i32, *mut u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(i32, *mut u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(i32, *mut u64) -> i32}](move _12, const 6usize) -> bb3 (unwind: bb46);"⟩,
+  ⟨"Switch", [4, 42], "storage_dead(_12); _15 = @discriminant(_11); switch move _15 -> 1isize: bb4, otherwise: bb42;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [5, 46], "storage_live(read_pt); read_pt = copy (_11 as variant Option::Some)._0; storage_dead(_14); storage_dead(_13); storage_dead(_11); storage_live(_18); _18 = (const 0u64, const 0u64); storage_live(g0); g0 = copy _18._0; storage_live(g1); g1 = copy _18._1; storage_dead(_18); storage_live(c0a); c0a = rupti_cupti::ffi::timestamp() -> bb5 (unwind: bb46);"⟩,
+  ⟨"Indirect", [6, 46], "fake_read(c0a); storage_live(_20); storage_live(_21); storage_live(_22); _22 = copy read_pt; storage_live(_23); _23 = copy dev; storage_live(_24); storage_live(_25); _25 = &mut g0; _24 = &raw mut (*_25); _21 = (move _22)(move _23, move _24) -> bb6 (unwind: bb46);"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_24); storage_dead(_23); storage_dead(_22); _20 = move _21 != const 0i32; if move _20 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [39], "storage_dead(_25); storage_dead(_21); _0 = const false; storage_dead(_20); goto bb39;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [9, 46], "storage_dead(_25); storage_dead(_21); storage_dead(_20); storage_live(c0b); c0b = rupti_cupti::ffi::timestamp() -> bb9 (unwind: bb46);"⟩,
+  ⟨"core::num::saturating_sub", [10, 46], "fake_read(c0b); storage_live(c0); storage_live(_28); _28 = copy c0a; storage_live(_29); storage_live(_30); storage_live(_31); _31 = copy c0b; storage_live(_32); _32 = copy c0a; _30 = core::num::{u64}::saturating_sub(move _31, move _32) -> bb10 (unwind: bb46);"⟩,
+  ⟨"Assert", [11, 46], "storage_dead(_32); storage_dead(_31); _33 = const 2u64 == const 0u64; assert assert(move _33 == false) (division_by_zero) -> bb11 (unwind: bb46);"⟩,
+  ⟨"core::num::wrapping_add", [12, 46], "_29 = move _30 ub./ const 2u64; storage_dead(_30); c0 = core::num::{u64}::wrapping_add(move _28, move _29) -> bb12 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [13, 46], "storage_dead(_29); storage_dead(_28); fake_read(c0); storage_live(raw0); raw0 = clock_ns(read rupti_cupti::etbl::CLOCK_MONOTONIC_RAW) -> bb13 (unwind: bb46);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [14, 46], "fake_read(raw0); storage_live(_35); storage_live(_36); _36 = Range { start: const 0u32, end: const 40000u32 }; _35 = impl_IntoIterator_for_T::into_iter<Range<u32>[{built_in impl Sized for u32}]>[{built_in impl Sized for Range<u32>[{built_in impl Sized for u32}]}, impl_Iterator_for_Range<u32>[{built_in impl Sized for u32}, impl_Step_for_u32]](move _36) -> bb14 (unwind: bb46);"⟩,
+  ⟨"Goto", [15], "storage_dead(_36); storage_live(iter); iter = move _35; goto bb15;"⟩,
+  ⟨"core::iter::range::next", [16, 46], "storage_live(_38); storage_live(_39); storage_live(_40); _40 = &mut iter; _39 = &two-phase-mut (*_40); _38 = impl_Iterator_for_Range::next<'54, u32>[{built_in impl Sized for u32}, impl_Step_for_u32](move _39) -> bb16 (unwind: bb46);"⟩,
+  ⟨"Switch", [21, 17, 41], "storage_dead(_39); _41 = @discriminant(_38); switch move _41 -> 0isize: bb21, 1isize: bb17, otherwise: bb41;"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [18, 46], "storage_live(_42); storage_live(_43); storage_live(_44); _44 = clock_ns(read rupti_cupti::etbl::CLOCK_MONOTONIC_RAW) -> bb18 (unwind: bb46);"⟩,
+  ⟨"core::num::wrapping_sub", [19, 46], "storage_live(_45); _45 = copy raw0; _43 = core::num::{u64}::wrapping_sub(move _44, move _45) -> bb19 (unwind: bb46);"⟩,
+  ⟨"Switch", [20, 40], "storage_dead(_45); storage_dead(_44); _42 = move _43 >= const 200000u64; if move _42 -> bb20 else -> bb40;"⟩,
+  ⟨"Goto", [21], "storage_dead(_43); storage_dead(_42); goto bb21;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [22, 46], "storage_dead(_40); storage_dead(_38); storage_dead(iter); storage_dead(_35); storage_live(c1a); c1a = rupti_cupti::ffi::timestamp() -> bb22 (unwind: bb46);"⟩,
+  ⟨"Indirect", [23, 46], "fake_read(c1a); storage_live(_47); storage_live(_48); storage_live(_49); _49 = copy read_pt; storage_live(_50); _50 = copy dev; storage_live(_51); storage_live(_52); _52 = &mut g1; _51 = &raw mut (*_52); _48 = (move _49)(move _50, move _51) -> bb23 (unwind: bb46);"⟩,
+  ⟨"Switch", [24, 25], "storage_dead(_51); storage_dead(_50); storage_dead(_49); _47 = move _48 != const 0i32; if move _47 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [38], "storage_dead(_52); storage_dead(_48); _0 = const false; storage_dead(_47); goto bb38;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [26, 46], "storage_dead(_52); storage_dead(_48); storage_dead(_47); storage_live(c1b); c1b = rupti_cupti::ffi::timestamp() -> bb26 (unwind: bb46);"⟩,
+  ⟨"core::num::saturating_sub", [27, 46], "fake_read(c1b); storage_live(c1); storage_live(_55); _55 = copy c1a; storage_live(_56); storage_live(_57); storage_live(_58); _58 = copy c1b; storage_live(_59); _59 = copy c1a; _57 = core::num::{u64}::saturating_sub(move _58, move _59) -> bb27 (unwind: bb46);"⟩,
+  ⟨"Assert", [28, 46], "storage_dead(_59); storage_dead(_58); _60 = const 2u64 == const 0u64; assert assert(move _60 == false) (division_by_zero) -> bb28 (unwind: bb46);"⟩,
+  ⟨"core::num::wrapping_add", [29, 46], "_56 = move _57 ub./ const 2u64; storage_dead(_57); c1 = core::num::{u64}::wrapping_add(move _55, move _56) -> bb29 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::timing::hw_clock_calibrate", [30, 46], "storage_dead(_56); storage_dead(_55); fake_read(c1); storage_live(_61); storage_live(_62); _62 = copy idx; storage_live(_63); _63 = copy g0; storage_live(_64); _64 = copy c0; storage_live(_65); _65 = copy g1; storage_live(_66); _66 = copy c1; _61 = hw_clock_calibrate(move _62, move _63, move _64, move _65, move _66) -> bb30 (unwind: bb46);"⟩,
+  ⟨"Switch", [31, 37], "if move _61 -> bb31 else -> bb37;"⟩,
+  ⟨"rupti_cupti::ffi::dyn_clock_fn", [32, 46], "storage_dead(_66); storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_live(_67); storage_live(_68); _68 = &(*r).cal_clock; storage_live(_69); storage_live(_70); _70 = dyn_clock_fn() -> bb32 (unwind: bb46);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [33, 46], "_69 = cast_mut<c_void>(move _70) -> bb33 (unwind: bb46);"⟩,
+  ⟨"core::sync::atomic::store", [34, 46], "storage_dead(_70); storage_live(_71); _71 = core::sync::atomic::Ordering::Release {  }; _67 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'58, c_void>[{built_in impl Sized for c_void}](move _68, move _69, move _71) -> bb34 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [35, 46], "storage_dead(_71); storage_dead(_69); storage_dead(_68); storage_dead(_67); storage_live(_72); storage_live(_73); _73 = &(*r).last_cal_ns; storage_live(_74); _74 = clock_ns(read rupti_cupti::etbl::CLOCK_MONOTONIC_RAW) -> bb35 (unwind: bb46);"⟩,
+  ⟨"core::sync::atomic::store", [36, 46], "storage_live(_75); _75 = core::sync::atomic::Ordering::Release {  }; _72 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'62>(move _73, move _74, move _75) -> bb36 (unwind: bb46);"⟩,
+  ⟨"Goto", [45], "storage_dead(_75); storage_dead(_74); storage_dead(_73); storage_dead(_72); _0 = const true; storage_dead(c1); storage_dead(c1b); storage_dead(c1a); storage_dead(raw0); storage_dead(c0); storage_dead(c0b); storage_dead(c0a); storage_dead(g1); storage_dead(g0); storage_dead(read_pt); storage_dead(r); goto bb45;"⟩,
+  ⟨"Goto", [38], "storage_dead(_66); storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_dead(_62); _0 = const false; storage_dead(_61); storage_dead(c1); storage_dead(c1b); goto bb38;"⟩,
+  ⟨"Goto", [39], "storage_dead(c1a); storage_dead(raw0); storage_dead(c0); storage_dead(c0b); goto bb39;"⟩,
+  ⟨"Goto", [43], "storage_dead(c0a); storage_dead(g1); storage_dead(g0); storage_dead(read_pt); goto bb43;"⟩,
+  ⟨"Goto", [15], "storage_dead(_43); storage_dead(_42); storage_dead(_40); storage_dead(_38); goto bb15;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_38); undefined_behavior;"⟩,
+  ⟨"Goto", [43], "storage_dead(_14); storage_dead(_13); storage_dead(_11); _0 = const false; goto bb43;"⟩,
+  ⟨"Goto", [45], "storage_dead(r); goto bb45;"⟩,
+  ⟨"Goto", [45], "storage_dead(_7); storage_dead(_4); _0 = const false; goto bb45;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:682 rupti_cupti::etbl::cap_key
+def «cupti_etbl_cap_key» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(v); storage_live(_3); _3 = copy stream; v = cast_expose<usize>(move _3); storage_dead(_3); fake_read(v); storage_live(_4); storage_live(_5); _5 = copy v; _4 = move _5 == const 0usize; if move _4 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [3], "storage_dead(_5); _0 = const 1usize; goto bb3;"⟩,
+  ⟨"Goto", [3], "storage_dead(_5); _0 = copy v; goto bb3;"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(v); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:691 rupti_cupti::etbl::cap_stream_add
+def «cupti_etbl_cap_stream_add» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::cap_key", [1, 20], "storage_live(_0); storage_live(_11); storage_live(v); storage_live(_3); _3 = copy stream; v = cap_key(move _3) -> bb1 (unwind: bb20);"⟩,
+  ⟨"core::array::into_iter", [2, 20], "storage_dead(_3); fake_read(v); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &CAP_STREAMS; _5 = &(*_6); _4 = {impl IntoIterator for &'a [T; N]}::into_iter<'31, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize], 64usize>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _5) -> bb2 (unwind: bb20);"⟩,
+  ⟨"Goto", [3], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb3;"⟩,
+  ⟨"core::slice::iter::next", [4, 20], "storage_live(_8); storage_live(_9); storage_live(_10); _10 = &mut iter; _9 = &two-phase-mut (*_10); _8 = impl_Iterator_for_Iter::next<'36, '40, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _9) -> bb4 (unwind: bb20);"⟩,
+  ⟨"Switch", [5, 6, 19], "storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 0isize: bb5, 1isize: bb6, otherwise: bb19;"⟩,
+  ⟨"Goto", [15], "_0 = (); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); storage_dead(v); goto bb15;"⟩,
+  ⟨"core::sync::atomic::load", [7, 20], "storage_live(slot); slot = copy (_8 as variant Option::Some)._0; storage_live(cur); storage_live(_14); _14 = &(*slot); storage_live(_15); _15 = core::sync::atomic::Ordering::Acquire {  }; cur = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'52>(move _14, move _15) -> bb7 (unwind: bb20);"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_15); storage_dead(_14); fake_read(cur); storage_live(_16); storage_live(_17); _17 = copy cur; storage_live(_18); _18 = copy v; _16 = move _17 == move _18; if move _16 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [14], "storage_dead(_18); storage_dead(_17); _0 = (); storage_dead(_16); goto bb14;"⟩,
+  ⟨"Switch", [10, 17], "storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_live(_19); storage_live(_20); _20 = copy cur; _19 = move _20 == const 0usize; if move _19 -> bb10 else -> bb17;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [11, 20], "storage_dead(_20); storage_live(_21); storage_live(_22); storage_live(_23); storage_live(_24); _24 = &(*slot); storage_live(_25); _25 = copy v; storage_live(_26); _26 = core::sync::atomic::Ordering::AcqRel {  }; storage_live(_27); _27 = core::sync::atomic::Ordering::Relaxed {  }; _23 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'56>(move _24, const 0usize, move _25, move _26, move _27) -> bb11 (unwind: bb20);"⟩,
+  ⟨"core::result::is_ok", [12, 20], "_22 = &_23; storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_24); _21 = is_ok<'60, usize, usize>[{built_in impl Sized for usize}, {built_in impl Sized for usize}](move _22) -> bb12 (unwind: bb20);"⟩,
+  ⟨"Switch", [13, 16], "if move _21 -> bb13 else -> bb16;"⟩,
+  ⟨"Goto", [14], "storage_dead(_23); storage_dead(_22); _0 = (); storage_dead(_21); storage_dead(_19); goto bb14;"⟩,
+  ⟨"Goto", [15], "storage_dead(cur); storage_dead(slot); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); storage_dead(v); goto bb15;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Goto", [18], "storage_dead(_23); storage_dead(_22); goto bb18;"⟩,
+  ⟨"Goto", [18], "storage_dead(_20); goto bb18;"⟩,
+  ⟨"Goto", [3], "storage_dead(_21); storage_dead(_19); storage_dead(cur); storage_dead(slot); storage_dead(_10); storage_dead(_8); goto bb3;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_8); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:719 rupti_cupti::etbl::cap_stream_clear
+def «cupti_etbl_cap_stream_clear» : Body := ⟨[
+  ⟨"core::array::into_iter", [1, 8], "storage_live(_0); storage_live(_8); storage_live(_1); storage_live(_2); storage_live(_3); _3 = &CAP_STREAMS; _2 = &(*_3); _1 = {impl IntoIterator for &'a [T; N]}::into_iter<'28, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize], 64usize>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _2) -> bb1 (unwind: bb8);"⟩,
+  ⟨"Goto", [2], "storage_dead(_2); storage_live(iter); iter = move _1; goto bb2;"⟩,
+  ⟨"core::slice::iter::next", [3, 8], "storage_live(_5); storage_live(_6); storage_live(_7); _7 = &mut iter; _6 = &two-phase-mut (*_7); _5 = impl_Iterator_for_Iter::next<'33, '37, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _6) -> bb3 (unwind: bb8);"⟩,
+  ⟨"Switch", [4, 5, 7], "storage_dead(_6); _8 = @discriminant(_5); switch move _8 -> 0isize: bb4, 1isize: bb5, otherwise: bb7;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_7); storage_dead(_5); storage_dead(iter); storage_dead(_3); storage_dead(_1); return;"⟩,
+  ⟨"core::sync::atomic::store", [6, 8], "storage_live(slot); slot = copy (_5 as variant Option::Some)._0; storage_live(_10); storage_live(_11); _11 = &(*slot); storage_live(_12); _12 = core::sync::atomic::Ordering::Release {  }; _10 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'49>(move _11, const 0usize, move _12) -> bb6 (unwind: bb8);"⟩,
+  ⟨"Goto", [2], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(slot); storage_dead(_7); storage_dead(_5); goto bb2;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_5); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:708 rupti_cupti::etbl::cap_stream_del
+def «cupti_etbl_cap_stream_del» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::cap_key", [1, 13], "storage_live(_0); storage_live(_11); storage_live(v); storage_live(_3); _3 = copy stream; v = cap_key(move _3) -> bb1 (unwind: bb13);"⟩,
+  ⟨"core::array::into_iter", [2, 13], "storage_dead(_3); fake_read(v); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &CAP_STREAMS; _5 = &(*_6); _4 = {impl IntoIterator for &'a [T; N]}::into_iter<'29, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize], 64usize>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _5) -> bb2 (unwind: bb13);"⟩,
+  ⟨"Goto", [3], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb3;"⟩,
+  ⟨"core::slice::iter::next", [4, 13], "storage_live(_8); storage_live(_9); storage_live(_10); _10 = &mut iter; _9 = &two-phase-mut (*_10); _8 = impl_Iterator_for_Iter::next<'34, '38, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _9) -> bb4 (unwind: bb13);"⟩,
+  ⟨"Switch", [5, 6, 12], "storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 0isize: bb5, 1isize: bb6, otherwise: bb12;"⟩,
+  ⟨"Goto", [10], "_0 = (); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); storage_dead(v); goto bb10;"⟩,
+  ⟨"core::sync::atomic::load", [7, 13], "storage_live(slot); slot = copy (_8 as variant Option::Some)._0; storage_live(cur); storage_live(_14); _14 = &(*slot); storage_live(_15); _15 = core::sync::atomic::Ordering::Acquire {  }; cur = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'50>(move _14, move _15) -> bb7 (unwind: bb13);"⟩,
+  ⟨"Switch", [8, 11], "storage_dead(_15); storage_dead(_14); fake_read(cur); storage_live(_16); storage_live(_17); _17 = copy cur; storage_live(_18); _18 = copy v; _16 = move _17 == move _18; if move _16 -> bb8 else -> bb11;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [9, 13], "storage_dead(_18); storage_dead(_17); storage_live(_19); storage_live(_20); _20 = &(*slot); storage_live(_21); _21 = copy v; storage_live(_22); _22 = core::sync::atomic::Ordering::Release {  }; storage_live(_23); _23 = core::sync::atomic::Ordering::Relaxed {  }; _19 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'54>(move _20, move _21, const 0usize, move _22, move _23) -> bb9 (unwind: bb13);"⟩,
+  ⟨"Goto", [10], "storage_dead(_23); storage_dead(_22); storage_dead(_21); storage_dead(_20); storage_dead(_19); _0 = (); storage_dead(_16); storage_dead(cur); storage_dead(slot); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); storage_dead(v); goto bb10;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Goto", [3], "storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(cur); storage_dead(slot); storage_dead(_10); storage_dead(_8); goto bb3;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_8); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:725 rupti_cupti::etbl::cap_stream_has
+def «cupti_etbl_cap_stream_has» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::cap_key", [1, 12], "storage_live(_0); storage_live(_11); storage_live(v); storage_live(_3); _3 = copy stream; v = cap_key(move _3) -> bb1 (unwind: bb12);"⟩,
+  ⟨"core::array::into_iter", [2, 12], "storage_dead(_3); fake_read(v); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &CAP_STREAMS; _5 = &(*_6); _4 = {impl IntoIterator for &'a [T; N]}::into_iter<'28, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize], 64usize>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _5) -> bb2 (unwind: bb12);"⟩,
+  ⟨"Goto", [3], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb3;"⟩,
+  ⟨"core::slice::iter::next", [4, 12], "storage_live(_8); storage_live(_9); storage_live(_10); _10 = &mut iter; _9 = &two-phase-mut (*_10); _8 = impl_Iterator_for_Iter::next<'33, '37, Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]>[{built_in impl Sized for Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}](move _9) -> bb4 (unwind: bb12);"⟩,
+  ⟨"Switch", [5, 6, 11], "storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 0isize: bb5, 1isize: bb6, otherwise: bb11;"⟩,
+  ⟨"Goto", [9], "storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); _0 = const false; storage_dead(v); goto bb9;"⟩,
+  ⟨"core::sync::atomic::load", [7, 12], "storage_live(slot); slot = copy (_8 as variant Option::Some)._0; storage_live(_13); storage_live(_14); storage_live(_15); _15 = &(*slot); storage_live(_16); _16 = core::sync::atomic::Ordering::Acquire {  }; _14 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'49>(move _15, move _16) -> bb7 (unwind: bb12);"⟩,
+  ⟨"Switch", [8, 10], "storage_dead(_16); storage_dead(_15); storage_live(_17); _17 = copy v; _13 = move _14 == move _17; if move _13 -> bb8 else -> bb10;"⟩,
+  ⟨"Goto", [9], "storage_dead(_17); storage_dead(_14); _0 = const true; storage_dead(_13); storage_dead(slot); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_4); storage_dead(v); goto bb9;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Goto", [3], "storage_dead(_17); storage_dead(_14); storage_dead(_13); storage_dead(slot); storage_dead(_10); storage_dead(_8); goto bb3;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_8); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1741 rupti_cupti::etbl::capture_leaf
+def «cupti_etbl_capture_leaf» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::is_null", [1, 51], "storage_live(_0); storage_live(_32); storage_live(_4); storage_live(_5); _5 = copy params; _4 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _5) -> bb1 (unwind: bb51);"⟩,
+  ⟨"Switch", [2, 3], "if move _4 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [18], "storage_dead(_5); goto bb18;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [4, 51], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = capture_depth() -> bb4 (unwind: bb51);"⟩,
+  ⟨"Switch", [5, 6], "_6 = move _7 == const 0u32; if move _6 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [18], "storage_dead(_7); goto bb18;"⟩,
+  ⟨"Switch", [7, 12], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy domain; _8 = move _9 == const 6u32; if move _8 -> bb7 else -> bb12;"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy id; _10 = move _11 == const 295u32; if move _10 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [18], "storage_dead(_11); goto bb18;"⟩,
+  ⟨"Switch", [10, 11], "storage_dead(_11); storage_live(_12); storage_live(_13); _13 = copy id; _12 = move _13 == const 436u32; if move _12 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [18], "storage_dead(_13); goto bb18;"⟩,
+  ⟨"Goto", [13], "storage_dead(_13); goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_9); goto bb13;"⟩,
+  ⟨"Switch", [14, 20], "storage_live(_14); storage_live(_15); _15 = copy domain; _14 = move _15 == const 7u32; if move _14 -> bb14 else -> bb20;"⟩,
+  ⟨"Switch", [15, 16], "storage_dead(_15); storage_live(_16); storage_live(_17); _17 = copy id; _16 = move _17 == const 147u32; if move _16 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [18], "storage_dead(_17); goto bb18;"⟩,
+  ⟨"Switch", [17, 19], "storage_dead(_17); storage_live(_18); storage_live(_19); _19 = copy id; _18 = move _19 == const 247u32; if move _18 -> bb17 else -> bb19;"⟩,
+  ⟨"Goto", [18], "storage_dead(_19); goto bb18;"⟩,
+  ⟨"Goto", [50], "_0 = (); storage_dead(_18); storage_dead(_16); storage_dead(_14); storage_dead(_12); storage_dead(_10); storage_dead(_8); storage_dead(_6); storage_dead(_4); goto bb50;"⟩,
+  ⟨"Goto", [21], "storage_dead(_19); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_15); goto bb21;"⟩,
+  ⟨"core::ptr::null_mut", [22, 51], "storage_dead(_18); storage_dead(_16); storage_dead(_14); storage_dead(_12); storage_dead(_10); storage_dead(_8); storage_dead(_6); storage_dead(_4); storage_live(stream); stream = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb22 (unwind: bb51);"⟩,
+  ⟨"rupti_cupti::etbl::api_stream", [23, 51], "fake_read(stream); storage_live(_21); storage_live(_22); _22 = copy domain; storage_live(_23); _23 = copy id; storage_live(_24); _24 = copy params; storage_live(_25); storage_live(_26); _26 = &mut stream; _25 = &two-phase-mut (*_26); _21 = api_stream<'19>(move _22, move _23, move _24, move _25) -> bb23 (unwind: bb51);"⟩,
+  ⟨"Switch", [24, 48], "if move _21 -> bb24 else -> bb48;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [25, 51], "storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(_26); storage_dead(_21); storage_live(_28); storage_live(_29); storage_live(_30); storage_live(_31); _31 = &SYM_CAP_INFO; _30 = &(*_31); _29 = &(*_30); storage_live(_68); _68 = &rupti_cupti::etbl::capture_leaf::{promoted_const} with_metadata(const 26usize); _28 = load_fn<unsafe extern \"C\" fn(*mut c_void, *mut i32, *mut u64, *mut *mut c_void, *mut *const u64, *mut usize) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut i32, *mut u64, *mut *mut c_void, *mut *const u64, *mut usize) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut i32, *mut u64, *mut *mut c_void, *mut *const u64, *mut usize) -> i32}](move _29, move _68) -> bb25 (unwind: bb51);"⟩,
+  ⟨"Switch", [26, 47], "storage_dead(_29); _32 = @discriminant(_28); switch move _32 -> 1isize: bb26, otherwise: bb47;"⟩,
+  ⟨"core::ptr::null_mut", [27, 51], "storage_live(info); info = copy (_28 as variant Option::Some)._0; storage_dead(_31); storage_dead(_30); storage_dead(_28); storage_live(status); status = const 0i32; fake_read(status); storage_live(seq); seq = const 0u64; fake_read(seq); storage_live(graph); graph = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb27 (unwind: bb51);"⟩,
+  ⟨"core::ptr::null", [28, 51], "fake_read(graph); storage_live(deps); deps = null<u64>[impl_Thin_for_T<u64>[{built_in impl Pointee for u64 where Metadata  = ()}]]() -> bb28 (unwind: bb51);"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [29, 51], "fake_read(deps); storage_live(n); n = const 0usize; fake_read(n); storage_live(tls); tls = tls_ptr() -> bb29 (unwind: bb51);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [30, 51], "fake_read(tls); storage_live(prev_alloc); prev_alloc = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb30 (unwind: bb51);"⟩,
+  ⟨"Indirect", [31, 51], "fake_read(prev_alloc); storage_live(_40); storage_live(_41); storage_live(_42); _42 = copy info; storage_live(_43); _43 = copy stream; storage_live(_44); storage_live(_45); _45 = &mut status; _44 = &raw mut (*_45); storage_live(_46); storage_live(_47); _47 = &mut seq; _46 = &raw mut (*_47); storage_live(_48); storage_live(_49); _49 = &mut graph; _48 = &raw mut (*_49); storage_live(_50); storage_live(_51); _51 = &mut deps; _50 = &raw mut (*_51); storage_live(_52); storage_live(_53); _53 = &mut n; _52 = &raw mut (*_53); _41 = (move _42)(move _43, move _44, move _46, move _48, move _50, move _52) -> bb31 (unwind: bb51);"⟩,
+  ⟨"Switch", [32, 44], "storage_dead(_52); storage_dead(_50); storage_dead(_48); storage_dead(_46); storage_dead(_44); storage_dead(_43); storage_dead(_42); _40 = move _41 == const 0i32; if move _40 -> bb32 else -> bb44;"⟩,
+  ⟨"Switch", [33, 43], "storage_dead(_53); storage_dead(_51); storage_dead(_49); storage_dead(_47); storage_dead(_45); storage_dead(_41); storage_live(_54); storage_live(_55); _55 = copy status; _54 = move _55 == const 1i32; if move _54 -> bb33 else -> bb43;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [34, 51], "storage_dead(_55); storage_live(_56); storage_live(_57); _57 = copy graph; _56 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _57) -> bb34 (unwind: bb51);"⟩,
+  ⟨"Switch", [35, 36], "if move _56 -> bb35 else -> bb36;"⟩,
+  ⟨"Goto", [45], "storage_dead(_57); goto bb45;"⟩,
+  ⟨"Switch", [37, 42], "storage_dead(_57); storage_live(_58); storage_live(_59); _59 = copy n; _58 = move _59 == const 1usize; if move _58 -> bb37 else -> bb42;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [38, 51], "storage_dead(_59); storage_live(_60); storage_live(_61); _61 = copy deps; _60 = core::ptr::const_ptr::{*const T}::is_null<u64>(move _61) -> bb38 (unwind: bb51);"⟩,
+  ⟨"Switch", [39, 40], "if move _60 -> bb39 else -> bb40;"⟩,
+  ⟨"Goto", [45], "storage_dead(_61); goto bb45;"⟩,
+  ⟨"rupti_cupti::graphs::capture_stream", [41, 51], "storage_dead(_61); storage_live(_62); storage_live(_63); _63 = copy graph; storage_live(_64); _64 = copy (*deps); storage_live(_65); _65 = copy stream; _62 = capture_stream(move _63, move _64, move _65) -> bb41 (unwind: bb51);"⟩,
+  ⟨"Goto", [45], "storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_dead(_62); goto bb45;"⟩,
+  ⟨"Goto", [45], "storage_dead(_59); goto bb45;"⟩,
+  ⟨"Goto", [45], "storage_dead(_55); goto bb45;"⟩,
+  ⟨"Goto", [45], "storage_dead(_53); storage_dead(_51); storage_dead(_49); storage_dead(_47); storage_dead(_45); storage_dead(_41); goto bb45;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [46, 51], "storage_dead(_60); storage_dead(_58); storage_dead(_56); storage_dead(_54); storage_dead(_40); storage_live(_66); storage_live(_67); _67 = copy prev_alloc; _66 = rupti_cupti::etbl::etbl_set_in_alloc(move _67) -> bb46 (unwind: bb51);"⟩,
+  ⟨"Goto", [50], "storage_dead(_67); storage_dead(_66); _0 = (); storage_dead(prev_alloc); storage_dead(tls); storage_dead(n); storage_dead(deps); storage_dead(graph); storage_dead(seq); storage_dead(status); storage_dead(info); storage_dead(stream); goto bb50;"⟩,
+  ⟨"Goto", [49], "storage_dead(_31); storage_dead(_30); storage_dead(_28); _0 = (); goto bb49;"⟩,
+  ⟨"Goto", [49], "storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(_26); _0 = (); storage_dead(_21); goto bb49;"⟩,
+  ⟨"Goto", [50], "storage_dead(stream); goto bb50;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1802 rupti_cupti::etbl::check_stream_capture_add
+def «cupti_etbl_check_stream_capture_add» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [1, 8], "storage_live(_0); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb1 (unwind: bb8);"⟩,
+  ⟨"rupti_cupti::ffi::dyn_capturing", [2, 8], "fake_read(prev); storage_live(cap); storage_live(_4); _4 = copy s; cap = dyn_capturing(move _4) -> bb2 (unwind: bb8);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [3, 8], "storage_dead(_4); fake_read(cap); storage_live(_5); storage_live(_6); _6 = copy prev; _5 = rupti_cupti::etbl::etbl_set_in_alloc(move _6) -> bb3 (unwind: bb8);"⟩,
+  ⟨"Switch", [4, 6], "storage_dead(_6); storage_dead(_5); storage_live(_7); _7 = copy cap; if move _7 -> bb4 else -> bb6;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_add", [5, 8], "storage_live(_8); storage_live(_9); _9 = copy s; _8 = cap_stream_add(move _9) -> bb5 (unwind: bb8);"⟩,
+  ⟨"Goto", [7], "storage_dead(_9); storage_dead(_8); _0 = (); goto bb7;"⟩,
+  ⟨"Goto", [7], "_0 = (); goto bb7;"⟩,
+  ⟨"Return", [], "storage_dead(_7); storage_dead(cap); storage_dead(prev); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1110 rupti_cupti::etbl::clear_tls_ring_cache
+def «cupti_etbl_clear_tls_ring_cache» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 6], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb6);"⟩,
+  ⟨"Switch", [2, 4], "fake_read(tls); storage_live(_3); storage_live(_4); _4 = copy (*tls).last_ring; storage_live(_5); storage_live(_6); _6 = copy idx; _5 = cast<i32>(move _6); storage_dead(_6); _3 = move _4 == move _5; if move _3 -> bb2 else -> bb4;"⟩,
+  ⟨"core::ptr::null_mut", [3, 6], "storage_dead(_5); storage_dead(_4); storage_live(_7); _7 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb3 (unwind: bb6);"⟩,
+  ⟨"Goto", [5], "(*tls).last_ctx = move _7; storage_dead(_7); (*tls).last_ring = const -1i32; _0 = (); goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_5); storage_dead(_4); _0 = (); goto bb5;"⟩,
+  ⟨"Return", [], "storage_dead(_3); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:175 rupti_cupti::etbl::clone
+def «cupti_etbl_clone» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = copy (*self); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2475 rupti_cupti::etbl::commit_hw_begin
+def «cupti_etbl_commit_hw_begin» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::stamp_metadata", [1, 21], "storage_live(_0); storage_live(_34); storage_live(_13); storage_live(_14); storage_live(_15); _15 = &mut work; _14 = &raw mut (*_15); _13 = stamp_metadata(move _14) -> bb1 (unwind: bb21);"⟩,
+  ⟨"Switch", [2, 4], "storage_dead(_14); storage_dead(_15); storage_dead(_13); storage_live(_16); _16 = copy in_qmd_attr; if move _16 -> bb2 else -> bb4;"⟩,
+  ⟨"rupti_cupti::etbl::attribute_node", [3, 21], "storage_live(_17); storage_live(_18); _18 = copy tls; storage_live(_19); storage_live(_20); _20 = &mut work; _19 = &raw mut (*_20); _17 = attribute_node(move _18, move _19, const 0u64) -> bb3 (unwind: bb21);"⟩,
+  ⟨"Goto", [4], "storage_dead(_19); storage_dead(_18); storage_dead(_20); storage_dead(_17); goto bb4;"⟩,
+  ⟨"core::cell::get", [5, 21], "storage_dead(_16); storage_live(storage); storage_live(_22); storage_live(_23); _23 = &(*(*hs).ring).storage; _22 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'14, RingStorage>[{built_in impl MetaSized for RingStorage}](move _23) -> bb5 (unwind: bb21);"⟩,
+  ⟨"core::ptr::mut_ptr::add", [6, 21], "storage_dead(_23); storage = copy (*_22); fake_read(storage); storage_dead(_22); storage_live(_24); _24 = copy work; storage_live(_25); storage_live(_26); _26 = copy storage.meta; storage_live(_27); storage_live(_28); _28 = copy (*hs).slot; _27 = cast<usize>(move _28); storage_dead(_28); _25 = core::ptr::mut_ptr::{*mut T}::add<Work>[{built_in impl Sized for Work}](move _26, move _27) -> bb6 (unwind: bb21);"⟩,
+  ⟨"rupti::hw_stamp::slot_va", [7, 21], "storage_dead(_27); storage_dead(_26); (*_25) = move _24; storage_dead(_24); storage_dead(_25); storage_live(va); storage_live(_30); _30 = copy storage.gpu_va; storage_live(_31); storage_live(_32); _32 = copy (*hs).slot; _31 = cast<usize>(move _32); storage_dead(_32); va = slot_va(move _30, move _31, const false) -> bb7 (unwind: bb21);"⟩,
+  ⟨"Switch", [8, 9, 20], "storage_dead(_31); storage_dead(_30); fake_read(va); storage_live(wfi_ok); _34 = @discriminant(fn_wfi); switch move _34 -> 0isize: bb8, 1isize: bb9, otherwise: bb20;"⟩,
+  ⟨"Goto", [11], "wfi_ok = const true; goto bb11;"⟩,
+  ⟨"Indirect", [10, 21], "storage_live(wfi); wfi = copy (fn_wfi as variant Option::Some)._0; storage_live(_36); storage_live(_37); _37 = copy wfi; storage_live(_38); _38 = copy pb; storage_live(_39); _39 = copy ctx; _36 = (move _37)(move _38, move _39) -> bb10 (unwind: bb21);"⟩,
+  ⟨"Goto", [11], "storage_dead(_39); storage_dead(_38); storage_dead(_37); wfi_ok = move _36 == const 0i32; storage_dead(_36); storage_dead(wfi); goto bb11;"⟩,
+  ⟨"Switch", [12, 15], "fake_read(wfi_ok); storage_live(_40); _40 = copy wfi_ok; if move _40 -> bb12 else -> bb15;"⟩,
+  ⟨"Indirect", [13, 21], "storage_live(_41); storage_live(_42); storage_live(_43); _43 = copy fn_rel; storage_live(_44); _44 = copy ctx; storage_live(_45); _45 = copy engine; storage_live(_46); _46 = copy pb; storage_live(_47); _47 = copy va; _42 = (move _43)(move _44, move _45, move _46, move _47) -> bb13 (unwind: bb21);"⟩,
+  ⟨"Switch", [14, 15], "storage_dead(_47); storage_dead(_46); storage_dead(_45); storage_dead(_44); storage_dead(_43); _41 = move _42 == const 0i32; storage_dead(_42); if move _41 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [19], "storage_live(_48); _48 = copy (*hs).ridx; (*ring_out) = move _48; storage_dead(_48); (*held_out) = const true; storage_live(_49); _49 = copy (*hs).slot; (*slot_out) = move _49; storage_dead(_49); _0 = (); goto bb19;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [16, 21], "storage_live(_50); storage_live(_51); storage_live(_52); storage_live(_53); _53 = copy storage.state; storage_live(_54); storage_live(_55); _55 = copy (*hs).slot; _54 = cast<usize>(move _55); storage_dead(_55); _52 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _53, move _54) -> bb16 (unwind: bb21);"⟩,
+  ⟨"core::sync::atomic::store", [17, 21], "storage_dead(_54); storage_dead(_53); _51 = &(*_52); storage_live(_56); _56 = core::sync::atomic::Ordering::Release {  }; _50 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'18>(move _51, read rupti_cupti::etbl::HW_ST_ABORT, move _56) -> bb17 (unwind: bb21);"⟩,
+  ⟨"rupti_cupti::etbl::release_ring", [18, 21], "storage_dead(_56); storage_dead(_51); storage_dead(_52); storage_dead(_50); storage_live(_57); storage_live(_58); _58 = copy (*hs).ridx; _57 = rupti_cupti::etbl::release_ring(move _58) -> bb18 (unwind: bb21);"⟩,
+  ⟨"Goto", [19], "storage_dead(_58); storage_dead(_57); _0 = (); goto bb19;"⟩,
+  ⟨"Return", [], "storage_dead(_41); storage_dead(_40); storage_dead(wfi_ok); storage_dead(va); storage_dead(storage); return;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(fn_wfi); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1309 rupti_cupti::etbl::commit_slot
+def «cupti_etbl_commit_slot» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::ring_at", [1, 22], "storage_live(_0); storage_live(_8); storage_live(_6); storage_live(_7); _7 = copy ridx; _6 = ring_at(move _7) -> bb1 (unwind: bb22);"⟩,
+  ⟨"Switch", [2, 20], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb2, otherwise: bb20;"⟩,
+  ⟨"Switch", [3, 4], "storage_live(r); r = copy (_6 as variant Option::Some)._0; storage_dead(_6); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy slot; _10 = cast<usize>(move _11); storage_dead(_11); _9 = move _10 >= read rupti_cupti::etbl::HW_RING_CAP; if move _9 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [21], "storage_dead(_10); _0 = (); storage_dead(_9); storage_dead(r); goto bb21;"⟩,
+  ⟨"core::cell::get", [5, 22], "storage_dead(_10); storage_dead(_9); storage_live(storage); storage_live(_13); storage_live(_14); _14 = &(*r).storage; _13 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'28, RingStorage>[{built_in impl MetaSized for RingStorage}](move _14) -> bb5 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [6, 22], "storage_dead(_14); storage = copy (*_13); fake_read(storage); storage_dead(_13); storage_live(_15); storage_live(_16); _16 = copy work; _15 = core::ptr::const_ptr::{*const T}::is_null<Work>(move _16) -> bb6 (unwind: bb22);"⟩,
+  ⟨"Switch", [7, 8], "if move _15 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [13], "storage_dead(_16); goto bb13;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [9, 22], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy storage.meta; _17 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _18) -> bb9 (unwind: bb22);"⟩,
+  ⟨"Switch", [10, 11], "if move _17 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [13], "storage_dead(_18); goto bb13;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [12, 22], "storage_dead(_18); storage_live(_19); _19 = copy (*work); storage_live(_20); storage_live(_21); _21 = copy storage.meta; storage_live(_22); storage_live(_23); _23 = copy slot; _22 = cast<usize>(move _23); storage_dead(_23); _20 = core::ptr::mut_ptr::{*mut T}::add<Work>[{built_in impl Sized for Work}](move _21, move _22) -> bb12 (unwind: bb22);"⟩,
+  ⟨"Goto", [13], "storage_dead(_22); storage_dead(_21); (*_20) = move _19; storage_dead(_19); storage_dead(_20); goto bb13;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [14, 22], "storage_dead(_17); storage_dead(_15); storage_live(_24); storage_live(_25); _25 = copy storage.state; _24 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _25) -> bb14 (unwind: bb22);"⟩,
+  ⟨"Switch", [15, 16], "if move _24 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [19], "storage_dead(_25); _0 = (); goto bb19;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [17, 22], "storage_dead(_25); storage_live(_26); storage_live(_27); storage_live(_28); storage_live(_29); _29 = copy storage.state; storage_live(_30); storage_live(_31); _31 = copy slot; _30 = cast<usize>(move _31); storage_dead(_31); _28 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _29, move _30) -> bb17 (unwind: bb22);"⟩,
+  ⟨"core::sync::atomic::store", [18, 22], "storage_dead(_30); storage_dead(_29); _27 = &(*_28); storage_live(_32); _32 = copy state; storage_live(_33); _33 = core::sync::atomic::Ordering::Release {  }; _26 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'32>(move _27, move _32, move _33) -> bb18 (unwind: bb22);"⟩,
+  ⟨"Goto", [19], "storage_dead(_33); storage_dead(_32); storage_dead(_27); storage_dead(_28); storage_dead(_26); _0 = (); goto bb19;"⟩,
+  ⟨"Goto", [21], "storage_dead(_24); storage_dead(storage); storage_dead(r); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_6); _0 = (); goto bb21;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3188 rupti_cupti::etbl::compute_sigs
+def «cupti_etbl_compute_sigs» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::kinds", [1, 32], "storage_live(_0); storage_live(k); k = kinds() -> bb1 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_patched_live_count", [2, 32], "fake_read(k); storage_live(sig_a); storage_live(_3); storage_live(_4); storage_live(_5); _5 = copy k; storage_live(_6); storage_live(_7); storage_live(_8); _8 = qmd_patched_live_count() -> bb2 (unwind: bb32);"⟩,
+  ⟨"Switch", [3, 4], "_7 = move _8 != const 0u32; if move _7 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [5], "storage_dead(_8); _6 = const 1u64 wrap.<< const 61i32; goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_8); _6 = const 0u64; goto bb5;"⟩,
+  ⟨"rupti_cupti::scopes::scope_is_scoped", [6, 32], "storage_dead(_7); _4 = move _5 | move _6; storage_dead(_6); storage_dead(_5); storage_live(_9); storage_live(_10); _10 = scope_is_scoped() -> bb6 (unwind: bb32);"⟩,
+  ⟨"Switch", [7, 8], "if move _10 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [9], "_9 = const 1u64 wrap.<< const 62i32; goto bb9;"⟩,
+  ⟨"Goto", [9], "_9 = const 0u64; goto bb9;"⟩,
+  ⟨"rupti_cupti::graphs::graph_has_live", [10, 32], "storage_dead(_10); _3 = move _4 | move _9; storage_dead(_9); storage_dead(_4); storage_live(_11); storage_live(_12); _12 = graph_has_live() -> bb10 (unwind: bb32);"⟩,
+  ⟨"Switch", [11, 12], "if move _12 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [13], "_11 = const 1u64 wrap.<< const 63i32; goto bb13;"⟩,
+  ⟨"Goto", [13], "_11 = const 0u64; goto bb13;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [14, 32], "storage_dead(_12); sig_a = move _3 | move _11; storage_dead(_11); storage_dead(_3); fake_read(sig_a); storage_live(sig_b); storage_live(_14); storage_live(_15); storage_live(_16); storage_live(_17); storage_live(_18); storage_live(_19); _19 = capture_depth() -> bb14 (unwind: bb32);"⟩,
+  ⟨"Switch", [15, 16], "_18 = move _19 != const 0u32; if move _18 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_19); _17 = const 16u64; goto bb17;"⟩,
+  ⟨"Goto", [17], "storage_dead(_19); _17 = const 0u64; goto bb17;"⟩,
+  ⟨"core::sync::atomic::load", [18, 32], "storage_dead(_18); storage_live(_20); storage_live(_21); storage_live(_22); storage_live(_23); _23 = &ETBL_BITS_GEN; _22 = &(*_23); storage_live(_24); _24 = core::sync::atomic::Ordering::Acquire {  }; _21 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'7>(move _22, move _24) -> bb18 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::ffi::subscriber_ptr", [19, 32], "storage_dead(_24); storage_dead(_22); _20 = move _21 wrap.<< const 8i32; storage_dead(_21); _16 = move _17 | move _20; storage_dead(_20); storage_dead(_17); storage_live(_25); storage_live(_26); storage_live(_27); _27 = subscriber_ptr() -> bb19 (unwind: bb32);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [20, 32], "_26 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _27) -> bb20 (unwind: bb32);"⟩,
+  ⟨"Switch", [21, 22], "if move _26 -> bb21 else -> bb22;"⟩,
+  ⟨"Goto", [23], "storage_dead(_27); _25 = const 0u64; goto bb23;"⟩,
+  ⟨"Goto", [23], "storage_dead(_27); _25 = const 1u64; goto bb23;"⟩,
+  ⟨"rupti_cupti::scopes::domain_bits", [24, 32], "storage_dead(_26); _15 = move _16 | move _25; storage_dead(_25); storage_dead(_16); storage_live(_28); storage_live(_29); storage_live(_30); _30 = domain_bits(const 3u32) -> bb24 (unwind: bb32);"⟩,
+  ⟨"Switch", [25, 26], "_29 = move _30 != const 0u64; if move _29 -> bb25 else -> bb26;"⟩,
+  ⟨"Goto", [27], "storage_dead(_30); _28 = const 4u64; goto bb27;"⟩,
+  ⟨"Goto", [27], "storage_dead(_30); _28 = const 0u64; goto bb27;"⟩,
+  ⟨"rupti_cupti::scopes::domain_bits", [28, 32], "storage_dead(_29); _14 = move _15 | move _28; storage_dead(_28); storage_dead(_15); storage_live(_31); storage_live(_32); storage_live(_33); _33 = domain_bits(const 4u32) -> bb28 (unwind: bb32);"⟩,
+  ⟨"Switch", [29, 30], "_32 = move _33 != const 0u64; if move _32 -> bb29 else -> bb30;"⟩,
+  ⟨"Goto", [31], "storage_dead(_33); _31 = const 8u64; goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_33); _31 = const 0u64; goto bb31;"⟩,
+  ⟨"Return", [], "storage_dead(_32); sig_b = move _14 | move _31; storage_dead(_31); storage_dead(_14); fake_read(sig_b); storage_dead(_23); storage_live(_34); _34 = copy sig_a; storage_live(_35); _35 = copy sig_b; storage_live(_36); _36 = copy k; _0 = (move _34, move _35, move _36); storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(sig_b); storage_dead(sig_a); storage_dead(k); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1630 rupti_cupti::etbl::ctx_uid
+def «cupti_etbl_ctx_uid» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::is_null", [1, 16], "storage_live(_0); storage_live(_12); storage_live(_3); storage_live(_4); _4 = copy ctx; _3 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _4) -> bb1 (unwind: bb16);"⟩,
+  ⟨"Switch", [2, 3], "if move _3 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [15], "storage_dead(_4); _0 = const 1u32; storage_dead(_3); goto bb15;"⟩,
+  ⟨"Switch", [4, 12], "storage_dead(_4); storage_dead(_3); storage_live(last_ctx); last_ctx = copy (*tls).last_ctx; fake_read(last_ctx); storage_live(last_ring); last_ring = copy (*tls).last_ring; fake_read(last_ring); storage_live(_7); storage_live(_8); _8 = copy last_ctx; storage_live(_9); _9 = copy ctx; _7 = move _8 == move _9; if move _7 -> bb4 else -> bb12;"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [5, 16], "storage_dead(_9); storage_dead(_8); storage_live(_10); storage_live(_11); _11 = copy last_ring; _10 = ring_at(move _11) -> bb5 (unwind: bb16);"⟩,
+  ⟨"Switch", [6, 11], "storage_dead(_11); _12 = @discriminant(_10); switch move _12 -> 1isize: bb6, otherwise: bb11;"⟩,
+  ⟨"core::sync::atomic::load", [7, 16], "storage_live(r); r = copy (_10 as variant Option::Some)._0; storage_live(_14); storage_live(_15); storage_live(_16); _16 = &(*r).ctx; storage_live(_17); _17 = core::sync::atomic::Ordering::Acquire {  }; _15 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'28>(move _16, move _17) -> bb7 (unwind: bb16);"⟩,
+  ⟨"Switch", [8, 10], "storage_dead(_17); storage_dead(_16); storage_live(_18); storage_live(_19); _19 = copy ctx; _18 = cast_expose<usize>(move _19); storage_dead(_19); _14 = move _15 == move _18; if move _14 -> bb8 else -> bb10;"⟩,
+  ⟨"core::sync::atomic::load", [9, 16], "storage_dead(_18); storage_dead(_15); storage_live(_20); _20 = &(*r).ctx_uid; storage_live(_21); _21 = core::sync::atomic::Ordering::Acquire {  }; _0 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'32>(move _20, move _21) -> bb9 (unwind: bb16);"⟩,
+  ⟨"Goto", [15], "storage_dead(_21); storage_dead(_20); storage_dead(_14); storage_dead(r); storage_dead(_10); storage_dead(_7); storage_dead(last_ring); storage_dead(last_ctx); goto bb15;"⟩,
+  ⟨"Goto", [11], "storage_dead(_18); storage_dead(_15); storage_dead(_14); storage_dead(r); goto bb11;"⟩,
+  ⟨"Goto", [13], "storage_dead(_10); goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_9); storage_dead(_8); goto bb13;"⟩,
+  ⟨"rupti_cupti::ffi::uid", [14, 16], "storage_dead(_7); storage_live(_22); _22 = copy ctx; _0 = uid(move _22) -> bb14 (unwind: bb16);"⟩,
+  ⟨"Goto", [15], "storage_dead(_22); storage_dead(last_ring); storage_dead(last_ctx); goto bb15;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3143 rupti_cupti::etbl::diff_api_domain
+def «cupti_etbl_diff_api_domain» : Body := ⟨[
+  ⟨"Switch", [1, 11], "storage_live(_0); storage_live(_12); storage_live(_18); storage_live(_20); storage_live(_23); storage_live(_25); storage_live(_27); storage_live(_37); storage_live(_45); storage_live(_47); storage_live(_75); storage_live(_81); storage_live(_83); storage_live(_106); storage_live(_108); storage_live(_9); _9 = copy want_all; if move _9 -> bb1 else -> bb11;"⟩,
+  ⟨"Assert", [2, 52], "storage_live(_10); storage_live(_11); _11 = copy idx; fake_read((*applied).dom_all); _12 = copy _11 < const 2usize; assert assert(move _12 == true) (bounds_check) -> bb2 (unwind: bb52);"⟩,
+  ⟨"Switch", [3, 4], "_10 = copy (*applied).dom_all[copy _11]; if move _10 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [10], "storage_dead(_11); goto bb10;"⟩,
+  ⟨"Indirect", [5, 52], "storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy en_dom; storage_live(_15); _15 = copy handle; storage_live(_16); _16 = copy drv_dom; _13 = (move _14)(const 1u32, move _15, move _16) -> bb5 (unwind: bb52);"⟩,
+  ⟨"Assert", [6, 52], "storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_live(_17); _17 = copy idx; fake_read((*applied).dom_all); _18 = copy _17 < const 2usize; assert assert(move _18 == true) (bounds_check) -> bb6 (unwind: bb52);"⟩,
+  ⟨"Assert", [7, 52], "(*applied).dom_all[copy _17] = const true; storage_dead(_17); storage_live(_19); _19 = copy idx; fake_read((*applied).api); _20 = copy _19 < const 2usize; assert assert(move _20 == true) (bounds_check) -> bb7 (unwind: bb52);"⟩,
+  ⟨"Assert", [8, 52], "(*applied).api[copy _19] = [read core::num::{u64}::MAX; 16usize]; storage_dead(_19); storage_live(_21); _21 = ~(const 1u64); storage_live(_22); _22 = copy idx; fake_read((*applied).api); _23 = copy _22 < const 2usize; assert assert(move _23 == true) (bounds_check) -> bb8 (unwind: bb52);"⟩,
+  ⟨"Assert", [9, 52], "storage_live(_24); _24 = const 0usize; fake_read((*applied).api[copy _22]); _25 = copy _24 < const 16usize; assert assert(move _25 == true) (bounds_check) -> bb9 (unwind: bb52);"⟩,
+  ⟨"Goto", [10], "(*applied).api[copy _22][copy _24] = copy (*applied).api[copy _22][copy _24] & move _21; storage_dead(_21); storage_dead(_24); storage_dead(_22); goto bb10;"⟩,
+  ⟨"Goto", [25], "storage_dead(_10); _0 = (); storage_dead(_9); goto bb25;"⟩,
+  ⟨"Assert", [12, 52], "storage_dead(_9); storage_live(_26); _26 = copy idx; fake_read((*applied).dom_all); _27 = copy _26 < const 2usize; assert assert(move _27 == true) (bounds_check) -> bb12 (unwind: bb52);"⟩,
+  ⟨"core::slice::iter", [13, 52], "(*applied).dom_all[copy _26] = const false; storage_dead(_26); storage_live(_28); storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &(*want); _31 = unsize_cast<&'88 [u64], 16usize>(move _32); storage_dead(_32); _30 = iter<'92, u64>[{built_in impl Sized for u64}](move _31) -> bb13 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [14, 52], "storage_dead(_31); _29 = enumerate<Iter<'104, u64>[{built_in impl Sized for u64}]>[impl_Iterator_for_Iter<'104, u64>[{built_in impl Sized for u64}], {built_in impl Sized for Iter<'104, u64>[{built_in impl Sized for u64}]}](move _30) -> bb14 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [15, 52], "storage_dead(_30); _28 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'194, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'194, u64>[{built_in impl Sized for u64}]}]>[{built_in impl Sized for Enumerate<Iter<'194, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'194, u64>[{built_in impl Sized for u64}]}]}, impl_Iterator_for_Enumerate<Iter<'194, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'194, u64>[{built_in impl Sized for u64}]}, impl_Iterator_for_Iter<'194, u64>[{built_in impl Sized for u64}]]](move _29) -> bb15 (unwind: bb52);"⟩,
+  ⟨"Goto", [16], "storage_dead(_29); storage_live(iter_33); iter_33 = move _28; goto bb16;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [17, 52], "storage_live(_34); storage_live(_35); storage_live(_36); _36 = &mut iter_33; _35 = &two-phase-mut (*_36); _34 = impl_Iterator_for_Enumerate::next<'322, Iter<'303, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'303, u64>[{built_in impl Sized for u64}]}, impl_Iterator_for_Iter<'303, u64>[{built_in impl Sized for u64}]](move _35) -> bb17 (unwind: bb52);"⟩,
+  ⟨"Switch", [18, 40, 51], "storage_dead(_35); _37 = @discriminant(_34); switch move _37 -> 0isize: bb18, 1isize: bb40, otherwise: bb51;"⟩,
+  ⟨"core::slice::iter", [19, 52], "storage_dead(_36); storage_dead(_34); storage_dead(iter_33); storage_dead(_28); storage_live(_66); storage_live(_67); storage_live(_68); storage_live(_69); storage_live(_70); _70 = &(*want); _69 = unsize_cast<&'334 [u64], 16usize>(move _70); storage_dead(_70); _68 = iter<'337, u64>[{built_in impl Sized for u64}](move _69) -> bb19 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [20, 52], "storage_dead(_69); _67 = enumerate<Iter<'338, u64>[{built_in impl Sized for u64}]>[impl_Iterator_for_Iter<'338, u64>[{built_in impl Sized for u64}], {built_in impl Sized for Iter<'338, u64>[{built_in impl Sized for u64}]}](move _68) -> bb20 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [21, 52], "storage_dead(_68); _66 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'358, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'358, u64>[{built_in impl Sized for u64}]}]>[{built_in impl Sized for Enumerate<Iter<'358, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'358, u64>[{built_in impl Sized for u64}]}]}, impl_Iterator_for_Enumerate<Iter<'358, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'358, u64>[{built_in impl Sized for u64}]}, impl_Iterator_for_Iter<'358, u64>[{built_in impl Sized for u64}]]](move _67) -> bb21 (unwind: bb52);"⟩,
+  ⟨"Goto", [22], "storage_dead(_67); storage_live(iter_71); iter_71 = move _66; goto bb22;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [23, 52], "storage_live(_72); storage_live(_73); storage_live(_74); _74 = &mut iter_71; _73 = &two-phase-mut (*_74); _72 = impl_Iterator_for_Enumerate::next<'474, Iter<'455, u64>[{built_in impl Sized for u64}]>[{built_in impl Sized for Iter<'455, u64>[{built_in impl Sized for u64}]}, impl_Iterator_for_Iter<'455, u64>[{built_in impl Sized for u64}]](move _73) -> bb23 (unwind: bb52);"⟩,
+  ⟨"Switch", [24, 26, 39], "storage_dead(_73); _75 = @discriminant(_72); switch move _75 -> 0isize: bb24, 1isize: bb26, otherwise: bb39;"⟩,
+  ⟨"Goto", [25], "_0 = (); storage_dead(_74); storage_dead(_72); storage_dead(iter_71); storage_dead(_66); goto bb25;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Assert", [27, 52], "storage_live(w_76); w_76 = copy (_72 as variant Option::Some)._0._0; storage_live(want_w_77); want_w_77 = copy (*(_72 as variant Option::Some)._0._1); storage_live(del); storage_live(_79); storage_live(_80); _80 = copy idx; fake_read((*applied).api); _81 = copy _80 < const 2usize; assert assert(move _81 == true) (bounds_check) -> bb27 (unwind: bb52);"⟩,
+  ⟨"Assert", [28, 52], "storage_live(_82); _82 = copy w_76; fake_read((*applied).api[copy _80]); _83 = copy _82 < const 16usize; assert assert(move _83 == true) (bounds_check) -> bb28 (unwind: bb52);"⟩,
+  ⟨"Goto", [29], "_79 = copy (*applied).api[copy _80][copy _82]; storage_live(_84); storage_live(_85); _85 = copy want_w_77; _84 = ~(move _85); storage_dead(_85); del = move _79 & move _84; storage_dead(_84); storage_dead(_79); fake_read(del); storage_dead(_82); storage_dead(_80); goto bb29;"⟩,
+  ⟨"Switch", [30, 36], "storage_live(_86); storage_live(_87); _87 = copy del; _86 = move _87 != const 0u64; if move _86 -> bb30 else -> bb36;"⟩,
+  ⟨"core::num::trailing_zeros", [31, 52], "storage_dead(_87); storage_live(b_88); storage_live(_89); _89 = copy del; b_88 = trailing_zeros(move _89) -> bb31 (unwind: bb52);"⟩,
+  ⟨"Switch", [32, 34], "storage_dead(_89); fake_read(b_88); storage_live(id_90); storage_live(_91); storage_live(_92); storage_live(_93); _93 = copy w_76; _92 = cast<u32>(move _93); storage_dead(_93); _91 = move _92 wrap.* const 64u32; storage_dead(_92); storage_live(_94); _94 = copy b_88; id_90 = move _91 wrap.+ move _94; storage_dead(_94); storage_dead(_91); fake_read(id_90); storage_live(_95); storage_live(_96); _96 = copy id_90; _95 = move _96 > const 0u32; if move _95 -> bb32 else -> bb34;"⟩,
+  ⟨"Indirect", [33, 52], "storage_dead(_96); storage_live(_97); storage_live(_98); _98 = copy en_cb; storage_live(_99); _99 = copy handle; storage_live(_100); _100 = copy drv_dom; storage_live(_101); _101 = copy id_90; _97 = (move _98)(const 0u32, move _99, move _100, move _101) -> bb33 (unwind: bb52);"⟩,
+  ⟨"Goto", [35], "storage_dead(_101); storage_dead(_100); storage_dead(_99); storage_dead(_98); storage_dead(_97); goto bb35;"⟩,
+  ⟨"Goto", [35], "storage_dead(_96); goto bb35;"⟩,
+  ⟨"Goto", [29], "storage_dead(_95); storage_live(_102); storage_live(_103); _103 = copy del; _102 = move _103 wrap.- const 1u64; storage_dead(_103); del = copy del & move _102; storage_dead(_102); storage_dead(id_90); storage_dead(b_88); storage_dead(_86); goto bb29;"⟩,
+  ⟨"Assert", [37, 52], "storage_dead(_87); storage_dead(_86); storage_live(_104); _104 = copy want_w_77; storage_live(_105); _105 = copy idx; fake_read((*applied).api); _106 = copy _105 < const 2usize; assert assert(move _106 == true) (bounds_check) -> bb37 (unwind: bb52);"⟩,
+  ⟨"Assert", [38, 52], "storage_live(_107); _107 = copy w_76; fake_read((*applied).api[copy _105]); _108 = copy _107 < const 16usize; assert assert(move _108 == true) (bounds_check) -> bb38 (unwind: bb52);"⟩,
+  ⟨"Goto", [22], "(*applied).api[copy _105][copy _107] = move _104; storage_dead(_104); storage_dead(_107); storage_dead(_105); storage_dead(del); storage_dead(want_w_77); storage_dead(w_76); storage_dead(_74); storage_dead(_72); goto bb22;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_72); undefined_behavior;"⟩,
+  ⟨"Assert", [41, 52], "storage_live(w_38); w_38 = copy (_34 as variant Option::Some)._0._0; storage_live(want_w_39); want_w_39 = copy (*(_34 as variant Option::Some)._0._1); storage_live(add); storage_live(_41); _41 = copy want_w_39; storage_live(_42); storage_live(_43); storage_live(_44); _44 = copy idx; fake_read((*applied).api); _45 = copy _44 < const 2usize; assert assert(move _45 == true) (bounds_check) -> bb41 (unwind: bb52);"⟩,
+  ⟨"Assert", [42, 52], "storage_live(_46); _46 = copy w_38; fake_read((*applied).api[copy _44]); _47 = copy _46 < const 16usize; assert assert(move _47 == true) (bounds_check) -> bb42 (unwind: bb52);"⟩,
+  ⟨"Goto", [43], "_43 = copy (*applied).api[copy _44][copy _46]; _42 = ~(move _43); storage_dead(_43); add = move _41 & move _42; storage_dead(_42); storage_dead(_41); fake_read(add); storage_dead(_46); storage_dead(_44); goto bb43;"⟩,
+  ⟨"Switch", [44, 50], "storage_live(_48); storage_live(_49); _49 = copy add; _48 = move _49 != const 0u64; if move _48 -> bb44 else -> bb50;"⟩,
+  ⟨"core::num::trailing_zeros", [45, 52], "storage_dead(_49); storage_live(b_50); storage_live(_51); _51 = copy add; b_50 = trailing_zeros(move _51) -> bb45 (unwind: bb52);"⟩,
+  ⟨"Switch", [46, 48], "storage_dead(_51); fake_read(b_50); storage_live(id_52); storage_live(_53); storage_live(_54); storage_live(_55); _55 = copy w_38; _54 = cast<u32>(move _55); storage_dead(_55); _53 = move _54 wrap.* const 64u32; storage_dead(_54); storage_live(_56); _56 = copy b_50; id_52 = move _53 wrap.+ move _56; storage_dead(_56); storage_dead(_53); fake_read(id_52); storage_live(_57); storage_live(_58); _58 = copy id_52; _57 = move _58 > const 0u32; if move _57 -> bb46 else -> bb48;"⟩,
+  ⟨"Indirect", [47, 52], "storage_dead(_58); storage_live(_59); storage_live(_60); _60 = copy en_cb; storage_live(_61); _61 = copy handle; storage_live(_62); _62 = copy drv_dom; storage_live(_63); _63 = copy id_52; _59 = (move _60)(const 1u32, move _61, move _62, move _63) -> bb47 (unwind: bb52);"⟩,
+  ⟨"Goto", [49], "storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_dead(_59); goto bb49;"⟩,
+  ⟨"Goto", [49], "storage_dead(_58); goto bb49;"⟩,
+  ⟨"Goto", [43], "storage_dead(_57); storage_live(_64); storage_live(_65); _65 = copy add; _64 = move _65 wrap.- const 1u64; storage_dead(_65); add = copy add & move _64; storage_dead(_64); storage_dead(id_52); storage_dead(b_50); storage_dead(_48); goto bb43;"⟩,
+  ⟨"Goto", [16], "storage_dead(_49); storage_dead(_48); storage_dead(add); storage_dead(want_w_39); storage_dead(w_38); storage_dead(_36); storage_dead(_34); goto bb16;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_34); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:954 rupti_cupti::etbl::drain_one_slot
+def «cupti_etbl_drain_one_slot» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::add", [1, 53], "storage_live(_0); storage_live(st); storage_live(_6); storage_live(_7); storage_live(_8); _8 = copy storage.state; storage_live(_9); _9 = copy slot; _7 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _8, move _9) -> bb1 (unwind: bb53);"⟩,
+  ⟨"core::sync::atomic::load", [2, 53], "storage_dead(_9); storage_dead(_8); _6 = &(*_7); storage_live(_10); _10 = core::sync::atomic::Ordering::Acquire {  }; st = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::load<'19>(move _6, move _10) -> bb2 (unwind: bb53);"⟩,
+  ⟨"Switch", [3, 7], "storage_dead(_10); storage_dead(_6); fake_read(st); storage_dead(_7); storage_live(_11); storage_live(_12); _12 = copy st; _11 = move _12 == read HW_ST_FREE; if move _11 -> bb3 else -> bb7;"⟩,
+  ⟨"Switch", [4, 5], "storage_dead(_12); storage_live(_13); _13 = copy flush; if move _13 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [6], "_0 = const 1u8; goto bb6;"⟩,
+  ⟨"Goto", [6], "_0 = const 0u8; goto bb6;"⟩,
+  ⟨"Goto", [42], "storage_dead(_13); storage_dead(_11); goto bb42;"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_12); storage_dead(_11); storage_live(_14); storage_live(_15); _15 = copy st; _14 = move _15 == read HW_ST_DONE; if move _14 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [42], "storage_dead(_15); _0 = const 3u8; storage_dead(_14); goto bb42;"⟩,
+  ⟨"Switch", [10, 13], "storage_dead(_15); storage_dead(_14); storage_live(_16); storage_live(_17); _17 = copy st; _16 = move _17 == read rupti_cupti::etbl::HW_ST_ABORT; if move _16 -> bb10 else -> bb13;"⟩,
+  ⟨"rupti_cupti::ffi::lost_etbl", [11, 53], "storage_dead(_17); storage_live(_18); _18 = lost_etbl() -> bb11 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::etbl::zero_host_slot", [12, 53], "storage_dead(_18); storage_live(_19); storage_live(_20); _20 = copy storage.host; storage_live(_21); _21 = copy slot; _19 = zero_host_slot(move _20, move _21) -> bb12 (unwind: bb53);"⟩,
+  ⟨"Goto", [42], "storage_dead(_21); storage_dead(_20); storage_dead(_19); _0 = const 2u8; storage_dead(_16); goto bb42;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [14, 53], "storage_dead(_17); storage_dead(_16); storage_live(rep); storage_live(_23); storage_live(_24); _24 = copy storage.host; storage_live(_25); _25 = copy slot; _23 = core::ptr::mut_ptr::{*mut T}::add<HwStampSlot>[{built_in impl Sized for HwStampSlot}](move _24, move _25) -> bb14 (unwind: bb53);"⟩,
+  ⟨"core::ptr::mut_ptr::add", [15, 53], "storage_dead(_25); storage_dead(_24); rep = &(*_23); fake_read(rep); storage_live(meta); storage_live(_27); storage_live(_28); _28 = copy storage.meta; storage_live(_29); _29 = copy slot; _27 = core::ptr::mut_ptr::{*mut T}::add<Work>[{built_in impl Sized for Work}](move _28, move _29) -> bb15 (unwind: bb53);"⟩,
+  ⟨"Switch", [16, 31], "storage_dead(_29); storage_dead(_28); meta = &(*_27); fake_read(meta); storage_live(_30); storage_live(_31); _31 = copy st; _30 = move _31 == read rupti_cupti::etbl::HW_ST_QMD; if move _30 -> bb16 else -> bb31;"⟩,
+  ⟨"core::sync::atomic::load", [17, 53], "storage_dead(_31); storage_live(bt_32); storage_live(_33); _33 = &(*rep).begin.timestamp; storage_live(_34); _34 = core::sync::atomic::Ordering::Acquire {  }; bt_32 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'23>(move _33, move _34) -> bb17 (unwind: bb53);"⟩,
+  ⟨"core::sync::atomic::load", [18, 53], "storage_dead(_34); storage_dead(_33); fake_read(bt_32); storage_live(et_35); storage_live(_36); _36 = &(*rep).end.timestamp; storage_live(_37); _37 = core::sync::atomic::Ordering::Acquire {  }; et_35 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'30>(move _36, move _37) -> bb18 (unwind: bb53);"⟩,
+  ⟨"Switch", [19, 20], "storage_dead(_37); storage_dead(_36); fake_read(et_35); storage_live(_38); storage_live(_39); _39 = copy bt_32; _38 = move _39 == const 0u64; if move _38 -> bb19 else -> bb20;"⟩,
+  ⟨"Goto", [22], "storage_dead(_39); goto bb22;"⟩,
+  ⟨"Switch", [21, 26], "storage_dead(_39); storage_live(_40); storage_live(_41); _41 = copy et_35; _40 = move _41 == const 0u64; if move _40 -> bb21 else -> bb26;"⟩,
+  ⟨"Goto", [22], "storage_dead(_41); goto bb22;"⟩,
+  ⟨"Switch", [23, 24], "storage_live(_42); _42 = copy flush; if move _42 -> bb23 else -> bb24;"⟩,
+  ⟨"Goto", [25], "_0 = const 1u8; goto bb25;"⟩,
+  ⟨"Goto", [25], "_0 = const 0u8; goto bb25;"⟩,
+  ⟨"Goto", [41], "storage_dead(_42); storage_dead(_40); storage_dead(_38); storage_dead(et_35); storage_dead(bt_32); goto bb41;"⟩,
+  ⟨"rupti_cupti::timing::hw_emit_qmd_pair", [27, 53], "storage_dead(_41); storage_dead(_40); storage_dead(_38); storage_live(_43); storage_live(_44); _44 = copy idx; storage_live(_45); _45 = copy bt_32; storage_live(_46); _46 = copy et_35; storage_live(_47); _47 = &(*meta); _43 = hw_emit_qmd_pair<'37>(move _44, move _45, move _46, move _47) -> bb27 (unwind: bb53);"⟩,
+  ⟨"Switch", [30, 28], "storage_dead(_47); storage_dead(_46); storage_dead(_45); storage_dead(_44); if move _43 -> bb30 else -> bb28;"⟩,
+  ⟨"rupti_cupti::ffi::lost_etbl", [29, 53], "storage_live(_48); _48 = lost_etbl() -> bb29 (unwind: bb53);"⟩,
+  ⟨"Goto", [30], "storage_dead(_48); goto bb30;"⟩,
+  ⟨"Goto", [50], "storage_dead(_43); storage_dead(et_35); storage_dead(bt_32); goto bb50;"⟩,
+  ⟨"core::sync::atomic::load", [32, 53], "storage_dead(_31); storage_live(bp); storage_live(_50); _50 = &(*rep).begin.payload; storage_live(_51); _51 = core::sync::atomic::Ordering::Acquire {  }; bp = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'27>(move _50, move _51) -> bb32 (unwind: bb53);"⟩,
+  ⟨"core::sync::atomic::load", [33, 53], "storage_dead(_51); storage_dead(_50); fake_read(bp); storage_live(ep); storage_live(_53); _53 = &(*rep).end.payload; storage_live(_54); _54 = core::sync::atomic::Ordering::Acquire {  }; ep = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'33>(move _53, move _54) -> bb33 (unwind: bb53);"⟩,
+  ⟨"Switch", [34, 35], "storage_dead(_54); storage_dead(_53); fake_read(ep); storage_live(_55); storage_live(_56); _56 = copy bp; _55 = move _56 == const 0u32; if move _55 -> bb34 else -> bb35;"⟩,
+  ⟨"Goto", [37], "storage_dead(_56); goto bb37;"⟩,
+  ⟨"Switch", [36, 43], "storage_dead(_56); storage_live(_57); storage_live(_58); _58 = copy ep; _57 = move _58 == const 0u32; if move _57 -> bb36 else -> bb43;"⟩,
+  ⟨"Goto", [37], "storage_dead(_58); goto bb37;"⟩,
+  ⟨"Switch", [38, 39], "storage_live(_59); _59 = copy flush; if move _59 -> bb38 else -> bb39;"⟩,
+  ⟨"Goto", [40], "_0 = const 1u8; goto bb40;"⟩,
+  ⟨"Goto", [40], "_0 = const 0u8; goto bb40;"⟩,
+  ⟨"Goto", [41], "storage_dead(_59); storage_dead(_57); storage_dead(_55); storage_dead(ep); storage_dead(bp); goto bb41;"⟩,
+  ⟨"Goto", [42], "storage_dead(_30); storage_dead(_27); storage_dead(meta); storage_dead(_23); storage_dead(rep); goto bb42;"⟩,
+  ⟨"Goto", [52], "storage_dead(st); goto bb52;"⟩,
+  ⟨"core::sync::atomic::load", [44, 53], "storage_dead(_58); storage_dead(_57); storage_dead(_55); storage_live(bt_60); storage_live(_61); _61 = &(*rep).begin.timestamp; storage_live(_62); _62 = core::sync::atomic::Ordering::Relaxed {  }; bt_60 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'40>(move _61, move _62) -> bb44 (unwind: bb53);"⟩,
+  ⟨"core::sync::atomic::load", [45, 53], "storage_dead(_62); storage_dead(_61); fake_read(bt_60); storage_live(et_63); storage_live(_64); _64 = &(*rep).end.timestamp; storage_live(_65); _65 = core::sync::atomic::Ordering::Relaxed {  }; et_63 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'43>(move _64, move _65) -> bb45 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::timing::hw_emit_pair", [46, 53], "storage_dead(_65); storage_dead(_64); fake_read(et_63); storage_live(_66); storage_live(_67); _67 = copy idx; storage_live(_68); _68 = copy bp; storage_live(_69); _69 = copy bt_60; storage_live(_70); _70 = copy ep; storage_live(_71); _71 = copy et_63; storage_live(_72); _72 = &(*meta); _66 = hw_emit_pair<'47>(move _67, move _68, move _69, move _70, move _71, move _72) -> bb46 (unwind: bb53);"⟩,
+  ⟨"Switch", [49, 47], "storage_dead(_72); storage_dead(_71); storage_dead(_70); storage_dead(_69); storage_dead(_68); storage_dead(_67); if move _66 -> bb49 else -> bb47;"⟩,
+  ⟨"rupti_cupti::ffi::lost_etbl", [48, 53], "storage_live(_73); _73 = lost_etbl() -> bb48 (unwind: bb53);"⟩,
+  ⟨"Goto", [49], "storage_dead(_73); goto bb49;"⟩,
+  ⟨"Goto", [50], "storage_dead(_66); storage_dead(et_63); storage_dead(bt_60); storage_dead(ep); storage_dead(bp); goto bb50;"⟩,
+  ⟨"rupti_cupti::etbl::zero_host_slot", [51, 53], "storage_dead(_30); storage_live(_74); storage_live(_75); _75 = copy storage.host; storage_live(_76); _76 = copy slot; _74 = zero_host_slot(move _75, move _76) -> bb51 (unwind: bb53);"⟩,
+  ⟨"Goto", [52], "storage_dead(_76); storage_dead(_75); storage_dead(_74); _0 = const 2u8; storage_dead(_27); storage_dead(meta); storage_dead(_23); storage_dead(rep); storage_dead(st); goto bb52;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1073 rupti_cupti::etbl::drain_ring
+def «cupti_etbl_drain_ring» : Body := ⟨[
+  ⟨"core::slice::get", [1, 12], "storage_live(_0); storage_live(_9); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &HW_RINGS; _6 = &(*_7); _5 = unsize_cast<&'24 [HwCtxRing], 16usize>(move _6); storage_dead(_6); storage_live(_8); _8 = copy idx; _4 = core::slice::{[T]}::get<'28, HwCtxRing, usize>[{built_in impl Sized for HwCtxRing}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _5, move _8) -> bb1 (unwind: bb12);"⟩,
+  ⟨"Switch", [2, 10], "storage_dead(_8); storage_dead(_5); _9 = @discriminant(_4); switch move _9 -> 1isize: bb2, otherwise: bb10;"⟩,
+  ⟨"core::sync::atomic::fetch_add", [3, 12], "storage_live(r); r = copy (_4 as variant Option::Some)._0; storage_dead(_7); storage_dead(_4); storage_live(_10); storage_live(_11); _11 = &(*r).active; storage_live(_12); _12 = core::sync::atomic::Ordering::AcqRel {  }; _10 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::fetch_add<'40>(move _11, const 1u32, move _12) -> bb3 (unwind: bb12);"⟩,
+  ⟨"core::sync::atomic::load", [4, 12], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_live(_13); storage_live(_14); storage_live(_15); _15 = &(*r).ctx; storage_live(_16); _16 = core::sync::atomic::Ordering::Acquire {  }; _14 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'44>(move _15, move _16) -> bb4 (unwind: bb12);"⟩,
+  ⟨"Switch", [5, 7], "storage_dead(_16); storage_dead(_15); _13 = move _14 > const 2usize; if move _13 -> bb5 else -> bb7;"⟩,
+  ⟨"rupti_cupti::etbl::drain_ring_inner", [6, 12], "storage_dead(_14); storage_live(_17); storage_live(_18); _18 = copy idx; storage_live(_19); _19 = copy flush; _17 = drain_ring_inner(move _18, move _19, const false) -> bb6 (unwind: bb12);"⟩,
+  ⟨"Goto", [8], "storage_dead(_19); storage_dead(_18); storage_dead(_17); goto bb8;"⟩,
+  ⟨"Goto", [8], "storage_dead(_14); goto bb8;"⟩,
+  ⟨"core::sync::atomic::fetch_sub", [9, 12], "storage_dead(_13); storage_live(_20); storage_live(_21); _21 = &(*r).active; storage_live(_22); _22 = core::sync::atomic::Ordering::Release {  }; _20 = fetch_sub<'48>(move _21, const 1u32, move _22) -> bb9 (unwind: bb12);"⟩,
+  ⟨"Goto", [11], "storage_dead(_22); storage_dead(_21); storage_dead(_20); _0 = (); storage_dead(r); goto bb11;"⟩,
+  ⟨"Goto", [11], "storage_dead(_7); storage_dead(_4); _0 = (); goto bb11;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1012 rupti_cupti::etbl::drain_ring_inner
+def «cupti_etbl_drain_ring_inner» : Body := ⟨[
+  ⟨"core::slice::get", [1, 70], "storage_live(_0); storage_live(_10); storage_live(_58); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); _8 = &HW_RINGS; _7 = &(*_8); _6 = unsize_cast<&'41 [HwCtxRing], 16usize>(move _7); storage_dead(_7); storage_live(_9); _9 = copy idx; _5 = core::slice::{[T]}::get<'45, HwCtxRing, usize>[{built_in impl Sized for HwCtxRing}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _6, move _9) -> bb1 (unwind: bb70);"⟩,
+  ⟨"Switch", [2, 68], "storage_dead(_9); storage_dead(_6); _10 = @discriminant(_5); switch move _10 -> 1isize: bb2, otherwise: bb68;"⟩,
+  ⟨"Switch", [7, 3], "storage_live(r); r = copy (_5 as variant Option::Some)._0; storage_dead(_8); storage_dead(_5); storage_live(_11); _11 = copy retiring; if move _11 -> bb7 else -> bb3;"⟩,
+  ⟨"core::sync::atomic::load", [4, 70], "storage_live(_12); storage_live(_13); storage_live(_14); _14 = &(*r).ctx; storage_live(_15); _15 = core::sync::atomic::Ordering::Acquire {  }; _13 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'61>(move _14, move _15) -> bb4 (unwind: bb70);"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_15); storage_dead(_14); _12 = move _13 <= const 2usize; if move _12 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [67], "storage_dead(_13); _0 = (); storage_dead(_12); storage_dead(_11); goto bb67;"⟩,
+  ⟨"Goto", [7], "storage_dead(_13); goto bb7;"⟩,
+  ⟨"core::cell::get", [8, 70], "storage_dead(_12); storage_dead(_11); storage_live(storage); storage_live(_17); storage_live(_18); _18 = &(*r).storage; _17 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'57, RingStorage>[{built_in impl MetaSized for RingStorage}](move _18) -> bb8 (unwind: bb70);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [9, 70], "storage_dead(_18); storage = copy (*_17); fake_read(storage); storage_dead(_17); storage_live(_19); storage_live(_20); _20 = copy storage.host; _19 = core::ptr::mut_ptr::{*mut T}::is_null<HwStampSlot>(move _20) -> bb9 (unwind: bb70);"⟩,
+  ⟨"Switch", [10, 11], "if move _19 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [17], "storage_dead(_20); goto bb17;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [12, 70], "storage_dead(_20); storage_live(_21); storage_live(_22); _22 = copy storage.meta; _21 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _22) -> bb12 (unwind: bb70);"⟩,
+  ⟨"Switch", [13, 14], "if move _21 -> bb13 else -> bb14;"⟩,
+  ⟨"Goto", [17], "storage_dead(_22); goto bb17;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [15, 70], "storage_dead(_22); storage_live(_23); storage_live(_24); _24 = copy storage.state; _23 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _24) -> bb15 (unwind: bb70);"⟩,
+  ⟨"Switch", [16, 18], "if move _23 -> bb16 else -> bb18;"⟩,
+  ⟨"Goto", [17], "storage_dead(_24); goto bb17;"⟩,
+  ⟨"Goto", [66], "_0 = (); storage_dead(_23); storage_dead(_21); storage_dead(_19); goto bb66;"⟩,
+  ⟨"rupti_cupti::etbl::acquire_drain_lock", [19, 70], "storage_dead(_24); storage_dead(_23); storage_dead(_21); storage_dead(_19); storage_live(_25); storage_live(_26); _26 = &(*r); storage_live(_27); _27 = copy retiring; _25 = acquire_drain_lock<'65>(move _26, move _27) -> bb19 (unwind: bb70);"⟩,
+  ⟨"Switch", [20, 65], "if move _25 -> bb20 else -> bb65;"⟩,
+  ⟨"core::sync::atomic::load", [21, 70], "storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_live(head); storage_live(_29); _29 = &(*r).head; storage_live(_30); _30 = core::sync::atomic::Ordering::Relaxed {  }; head = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'69>(move _29, move _30) -> bb21 (unwind: bb70);"⟩,
+  ⟨"core::sync::atomic::load", [22, 70], "storage_dead(_30); storage_dead(_29); fake_read(head); storage_live(tail); storage_live(_32); _32 = &(*r).tail; storage_live(_33); _33 = core::sync::atomic::Ordering::Acquire {  }; tail = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'72>(move _32, move _33) -> bb22 (unwind: bb70);"⟩,
+  ⟨"rupti::hw_stamp::scan_limit", [23, 70], "storage_dead(_33); storage_dead(_32); fake_read(tail); storage_live(limit); storage_live(_35); storage_live(_36); storage_live(_37); _37 = copy head; storage_live(_38); _38 = copy tail; _36 = HwCursor { head: move _37, tail: move _38, dropped: const 0u64 }; _35 = &_36; storage_dead(_38); storage_dead(_37); storage_live(_39); _39 = copy flush; limit = scan_limit<'76>(move _35, move _39) -> bb23 (unwind: bb70);"⟩,
+  ⟨"Switch", [24, 29], "storage_dead(_39); storage_dead(_35); fake_read(limit); storage_dead(_36); storage_live(_40); storage_live(_41); _41 = copy limit; _40 = move _41 == const 0usize; if move _40 -> bb24 else -> bb29;"⟩,
+  ⟨"Switch", [25, 27], "storage_dead(_41); storage_live(_42); _42 = copy flush; if move _42 -> bb25 else -> bb27;"⟩,
+  ⟨"rupti_cupti::etbl::maybe_recalibrate", [26, 70], "storage_live(_43); storage_live(_44); _44 = copy idx; storage_live(_45); _45 = &(*r); _43 = maybe_recalibrate<'80>(move _44, move _45) -> bb26 (unwind: bb70);"⟩,
+  ⟨"Goto", [27], "storage_dead(_45); storage_dead(_44); storage_dead(_43); goto bb27;"⟩,
+  ⟨"core::sync::atomic::store", [28, 70], "storage_dead(_42); storage_live(_46); storage_live(_47); _47 = &(*r).drain_busy; storage_live(_48); _48 = core::sync::atomic::Ordering::Release {  }; _46 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'84>(move _47, const false, move _48) -> bb28 (unwind: bb70);"⟩,
+  ⟨"Goto", [66], "storage_dead(_48); storage_dead(_47); storage_dead(_46); _0 = (); storage_dead(_40); storage_dead(limit); storage_dead(tail); storage_dead(head); goto bb66;"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [30, 70], "storage_dead(_41); storage_dead(_40); storage_live(advancing); advancing = const true; fake_read(advancing); storage_live(new_head); new_head = copy head; fake_read(new_head); storage_live(_51); storage_live(_52); storage_live(_53); _53 = copy limit; _52 = Range { start: const 0usize, end: move _53 }; storage_dead(_53); _51 = impl_IntoIterator_for_T::into_iter<Range<usize>[{built_in impl Sized for usize}]>[{built_in impl Sized for Range<usize>[{built_in impl Sized for usize}]}, impl_Iterator_for_Range<usize>[{built_in impl Sized for usize}, impl_Step_for_usize]](move _52) -> bb30 (unwind: bb70);"⟩,
+  ⟨"Goto", [31], "storage_dead(_52); storage_live(iter); iter = move _51; goto bb31;"⟩,
+  ⟨"core::iter::range::next", [32, 70], "storage_live(_55); storage_live(_56); storage_live(_57); _57 = &mut iter; _56 = &two-phase-mut (*_57); _55 = impl_Iterator_for_Range::next<'88, usize>[{built_in impl Sized for usize}, impl_Step_for_usize](move _56) -> bb32 (unwind: bb70);"⟩,
+  ⟨"Switch", [37, 33, 64], "storage_dead(_56); _58 = @discriminant(_55); switch move _58 -> 0isize: bb37, 1isize: bb33, otherwise: bb64;"⟩,
+  ⟨"core::num::wrapping_add", [34, 70], "storage_live(i); i = copy (_55 as variant Option::Some)._0; storage_live(seq); storage_live(_61); _61 = copy head; storage_live(_62); storage_live(_63); _63 = copy i; _62 = cast<u64>(move _63); storage_dead(_63); seq = core::num::{u64}::wrapping_add(move _61, move _62) -> bb34 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::etbl::drain_one_slot", [35, 70], "storage_dead(_62); storage_dead(_61); fake_read(seq); storage_live(slot); storage_live(_65); storage_live(_66); _66 = copy seq; _65 = cast<usize>(move _66); storage_dead(_66); storage_live(_67); _67 = read rupti_cupti::etbl::HW_RING_CAP wrap.- const 1usize; slot = move _65 & move _67; storage_dead(_67); storage_dead(_65); fake_read(slot); storage_live(_68); storage_live(_69); _69 = copy idx; storage_live(_70); _70 = copy storage; storage_live(_71); _71 = copy slot; storage_live(_72); _72 = copy flush; _68 = drain_one_slot(move _69, move _70, move _71, move _72) -> bb35 (unwind: bb70);"⟩,
+  ⟨"Switch", [36, 49, 50, 56], "storage_dead(_72); storage_dead(_71); storage_dead(_70); storage_dead(_69); switch copy _68 -> 0u8: bb36, 1u8: bb49, 3u8: bb50, otherwise: bb56;"⟩,
+  ⟨"Goto", [37], "storage_dead(slot); storage_dead(seq); storage_dead(_68); storage_dead(i); goto bb37;"⟩,
+  ⟨"Switch", [38, 40], "storage_dead(_57); storage_dead(_55); storage_dead(iter); storage_dead(_51); storage_live(_94); storage_live(_95); _95 = copy new_head; storage_live(_96); _96 = copy head; _94 = move _95 != move _96; if move _94 -> bb38 else -> bb40;"⟩,
+  ⟨"core::sync::atomic::store", [39, 70], "storage_dead(_96); storage_dead(_95); storage_live(_97); storage_live(_98); _98 = &(*r).head; storage_live(_99); _99 = copy new_head; storage_live(_100); _100 = core::sync::atomic::Ordering::Release {  }; _97 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'92>(move _98, move _99, move _100) -> bb39 (unwind: bb70);"⟩,
+  ⟨"Goto", [41], "storage_dead(_100); storage_dead(_99); storage_dead(_98); storage_dead(_97); goto bb41;"⟩,
+  ⟨"Goto", [41], "storage_dead(_96); storage_dead(_95); goto bb41;"⟩,
+  ⟨"Switch", [47, 42], "storage_dead(_94); storage_live(_101); _101 = copy retiring; if move _101 -> bb47 else -> bb42;"⟩,
+  ⟨"Switch", [43, 47], "storage_live(_102); _102 = copy flush; if move _102 -> bb43 else -> bb47;"⟩,
+  ⟨"Switch", [44, 46], "storage_live(_103); storage_live(_104); _104 = copy new_head; storage_live(_105); _105 = copy tail; _103 = move _104 == move _105; if move _103 -> bb44 else -> bb46;"⟩,
+  ⟨"rupti_cupti::etbl::maybe_recalibrate", [45, 70], "storage_dead(_105); storage_dead(_104); storage_live(_106); storage_live(_107); _107 = copy idx; storage_live(_108); _108 = &(*r); _106 = maybe_recalibrate<'105>(move _107, move _108) -> bb45 (unwind: bb70);"⟩,
+  ⟨"Goto", [47], "storage_dead(_108); storage_dead(_107); storage_dead(_106); goto bb47;"⟩,
+  ⟨"Goto", [47], "storage_dead(_105); storage_dead(_104); goto bb47;"⟩,
+  ⟨"core::sync::atomic::store", [48, 70], "storage_dead(_103); storage_dead(_102); storage_dead(_101); storage_live(_109); storage_live(_110); _110 = &(*r).drain_busy; storage_live(_111); _111 = core::sync::atomic::Ordering::Release {  }; _109 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'99>(move _110, const false, move _111) -> bb48 (unwind: bb70);"⟩,
+  ⟨"Goto", [69], "storage_dead(_111); storage_dead(_110); storage_dead(_109); _0 = (); storage_dead(new_head); storage_dead(advancing); storage_dead(limit); storage_dead(tail); storage_dead(head); storage_dead(storage); storage_dead(r); goto bb69;"⟩,
+  ⟨"Goto", [63], "advancing = const false; goto bb63;"⟩,
+  ⟨"Switch", [51, 55], "storage_live(_73); _73 = copy advancing; if move _73 -> bb51 else -> bb55;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [52, 70], "storage_live(_74); storage_live(_75); storage_live(_76); storage_live(_77); _77 = copy storage.state; storage_live(_78); _78 = copy slot; _76 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _77, move _78) -> bb52 (unwind: bb70);"⟩,
+  ⟨"core::sync::atomic::store", [53, 70], "storage_dead(_78); storage_dead(_77); _75 = &(*_76); storage_live(_79); _79 = core::sync::atomic::Ordering::Relaxed {  }; _74 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'102>(move _75, read HW_ST_FREE, move _79) -> bb53 (unwind: bb70);"⟩,
+  ⟨"core::num::wrapping_add", [54, 70], "storage_dead(_79); storage_dead(_75); storage_dead(_76); storage_dead(_74); storage_live(_80); storage_live(_81); _81 = copy seq; _80 = core::num::{u64}::wrapping_add(move _81, const 1u64) -> bb54 (unwind: bb70);"⟩,
+  ⟨"Goto", [55], "storage_dead(_81); new_head = move _80; storage_dead(_80); goto bb55;"⟩,
+  ⟨"Goto", [63], "storage_dead(_73); goto bb63;"⟩,
+  ⟨"rupti::hw_stamp::etbl_ring_next_state", [57, 70], "storage_live(next_st); storage_live(_83); _83 = copy advancing; next_st = etbl_ring_next_state(move _83) -> bb57 (unwind: bb70);"⟩,
+  ⟨"core::ptr::mut_ptr::add", [58, 70], "storage_dead(_83); fake_read(next_st); storage_live(_84); storage_live(_85); storage_live(_86); storage_live(_87); _87 = copy storage.state; storage_live(_88); _88 = copy slot; _86 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _87, move _88) -> bb58 (unwind: bb70);"⟩,
+  ⟨"core::sync::atomic::store", [59, 70], "storage_dead(_88); storage_dead(_87); _85 = &(*_86); storage_live(_89); _89 = copy next_st; storage_live(_90); _90 = core::sync::atomic::Ordering::Relaxed {  }; _84 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'96>(move _85, move _89, move _90) -> bb59 (unwind: bb70);"⟩,
+  ⟨"Switch", [60, 62], "storage_dead(_90); storage_dead(_89); storage_dead(_85); storage_dead(_86); storage_dead(_84); storage_live(_91); _91 = copy advancing; if move _91 -> bb60 else -> bb62;"⟩,
+  ⟨"core::num::wrapping_add", [61, 70], "storage_live(_92); storage_live(_93); _93 = copy seq; _92 = core::num::{u64}::wrapping_add(move _93, const 1u64) -> bb61 (unwind: bb70);"⟩,
+  ⟨"Goto", [62], "storage_dead(_93); new_head = move _92; storage_dead(_92); goto bb62;"⟩,
+  ⟨"Goto", [63], "storage_dead(_91); storage_dead(next_st); goto bb63;"⟩,
+  ⟨"Goto", [31], "storage_dead(slot); storage_dead(seq); storage_dead(_68); storage_dead(i); storage_dead(_57); storage_dead(_55); goto bb31;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_55); undefined_behavior;"⟩,
+  ⟨"Goto", [66], "storage_dead(_27); storage_dead(_26); _0 = (); storage_dead(_25); goto bb66;"⟩,
+  ⟨"Goto", [67], "storage_dead(storage); goto bb67;"⟩,
+  ⟨"Goto", [69], "storage_dead(r); goto bb69;"⟩,
+  ⟨"Goto", [69], "storage_dead(_8); storage_dead(_5); _0 = (); goto bb69;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1777 rupti_cupti::etbl::driver_enter_hooks
+def «cupti_etbl_driver_enter_hooks» : Body := ⟨[
+  ⟨"rupti::hw_stamp::etbl_is_graph_inst", [1, 47], "storage_live(_0); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = etbl_is_graph_inst(move _7) -> bb1 (unwind: bb47);"⟩,
+  ⟨"Switch", [2, 4], "if move _6 -> bb2 else -> bb4;"⟩,
+  ⟨"rupti_cupti::etbl::graph_begin_inst", [3, 47], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy (*cb).context; storage_live(_10); _10 = copy (*cb).function_params; storage_live(_11); _11 = copy mask; _8 = graph_begin_inst(move _9, move _10, move _11) -> bb3 (unwind: bb47);"⟩,
+  ⟨"Goto", [46], "storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); _0 = (); goto bb46;"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_7); storage_live(_12); storage_live(_13); _13 = copy cbid; _12 = move _13 == const 514u32; if move _12 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [8], "storage_dead(_13); goto bb8;"⟩,
+  ⟨"Switch", [7, 10], "storage_dead(_13); storage_live(_14); storage_live(_15); _15 = copy cbid; _14 = move _15 == const 515u32; if move _14 -> bb7 else -> bb10;"⟩,
+  ⟨"Goto", [8], "storage_dead(_15); goto bb8;"⟩,
+  ⟨"rupti_cupti::etbl::graph_begin_launch", [9, 47], "storage_live(_16); storage_live(_17); _17 = copy (*cb).context; storage_live(_18); _18 = copy (*cb).function_params; storage_live(_19); _19 = copy (*tls).corr_id; storage_live(_20); _20 = copy tid; _16 = graph_begin_launch(move _17, move _18, move _19, move _20) -> bb9 (unwind: bb47);"⟩,
+  ⟨"Goto", [45], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); _0 = (); goto bb45;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_graph_update", [11, 47], "storage_dead(_15); storage_live(_21); storage_live(_22); _22 = copy cbid; _21 = etbl_is_graph_update(move _22) -> bb11 (unwind: bb47);"⟩,
+  ⟨"Switch", [12, 14], "if move _21 -> bb12 else -> bb14;"⟩,
+  ⟨"rupti_cupti::etbl::update_begin", [13, 47], "storage_dead(_22); storage_live(_23); storage_live(_24); _24 = copy cbid; storage_live(_25); _25 = copy (*cb).function_params; storage_live(_26); _26 = copy tls; _23 = update_begin(move _24, move _25, move _26) -> bb13 (unwind: bb47);"⟩,
+  ⟨"Goto", [44], "storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_dead(_23); _0 = (); goto bb44;"⟩,
+  ⟨"Switch", [15, 16], "storage_dead(_22); storage_live(_27); storage_live(_28); _28 = copy cbid; _27 = move _28 == const 11u32; if move _27 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [18], "storage_dead(_28); goto bb18;"⟩,
+  ⟨"Switch", [17, 29], "storage_dead(_28); storage_live(_29); storage_live(_30); _30 = copy cbid; _29 = move _30 == const 322u32; if move _29 -> bb17 else -> bb29;"⟩,
+  ⟨"Goto", [18], "storage_dead(_30); goto bb18;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [19, 47], "storage_live(_31); storage_live(_32); _32 = copy (*cb).function_params; _31 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _32) -> bb19 (unwind: bb47);"⟩,
+  ⟨"Switch", [20, 21], "if move _31 -> bb20 else -> bb21;"⟩,
+  ⟨"Goto", [28], "storage_dead(_32); _0 = (); goto bb28;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [22, 47], "storage_dead(_32); storage_live(ctx); storage_live(_34); storage_live(_35); _35 = copy (*cb).function_params; _34 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _35) -> bb22 (unwind: bb47);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [23, 47], "storage_dead(_35); ctx = copy (*_34); fake_read(ctx); storage_dead(_34); storage_live(_36); storage_live(_37); _37 = copy ctx; _36 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _37) -> bb23 (unwind: bb47);"⟩,
+  ⟨"Switch", [24, 25], "if move _36 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [27], "storage_dead(_37); _0 = (); goto bb27;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_retire_ctx", [26, 47], "storage_dead(_37); storage_live(_38); storage_live(_39); _39 = copy ctx; _38 = etbl_retire_ctx(move _39, const -1i32) -> bb26 (unwind: bb47);"⟩,
+  ⟨"Goto", [27], "storage_dead(_39); storage_dead(_38); _0 = (); goto bb27;"⟩,
+  ⟨"Goto", [28], "storage_dead(_36); storage_dead(ctx); goto bb28;"⟩,
+  ⟨"Goto", [43], "storage_dead(_31); goto bb43;"⟩,
+  ⟨"Switch", [30, 31], "storage_dead(_30); storage_live(_40); storage_live(_41); _41 = copy cbid; _40 = move _41 == const 389u32; if move _40 -> bb30 else -> bb31;"⟩,
+  ⟨"Goto", [33], "storage_dead(_41); goto bb33;"⟩,
+  ⟨"Switch", [32, 40], "storage_dead(_41); storage_live(_42); storage_live(_43); _43 = copy cbid; _42 = move _43 == const 545u32; if move _42 -> bb32 else -> bb40;"⟩,
+  ⟨"Goto", [33], "storage_dead(_43); goto bb33;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [34, 47], "storage_live(_44); storage_live(_45); _45 = copy (*cb).function_params; _44 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _45) -> bb34 (unwind: bb47);"⟩,
+  ⟨"Switch", [35, 36], "if move _44 -> bb35 else -> bb36;"⟩,
+  ⟨"Goto", [41], "storage_dead(_45); goto bb41;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [37, 47], "storage_dead(_45); storage_live(dev); storage_live(_47); storage_live(_48); _48 = copy (*cb).function_params; _47 = core::ptr::const_ptr::{*const T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _48) -> bb37 (unwind: bb47);"⟩,
+  ⟨"core::ptr::null_mut", [38, 47], "storage_dead(_48); dev = copy (*_47); fake_read(dev); storage_dead(_47); storage_live(_49); storage_live(_50); _50 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb38 (unwind: bb47);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_retire_ctx", [39, 47], "storage_live(_51); _51 = copy dev; _49 = etbl_retire_ctx(move _50, move _51) -> bb39 (unwind: bb47);"⟩,
+  ⟨"Goto", [42], "storage_dead(_51); storage_dead(_50); storage_dead(_49); _0 = (); storage_dead(dev); goto bb42;"⟩,
+  ⟨"Goto", [41], "storage_dead(_43); goto bb41;"⟩,
+  ⟨"Goto", [42], "_0 = (); goto bb42;"⟩,
+  ⟨"Goto", [43], "storage_dead(_44); storage_dead(_42); storage_dead(_40); goto bb43;"⟩,
+  ⟨"Goto", [44], "storage_dead(_29); storage_dead(_27); goto bb44;"⟩,
+  ⟨"Goto", [45], "storage_dead(_21); goto bb45;"⟩,
+  ⟨"Goto", [46], "storage_dead(_14); storage_dead(_12); goto bb46;"⟩,
+  ⟨"Return", [], "storage_dead(_6); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1811 rupti_cupti::etbl::driver_exit_capture
+def «cupti_etbl_driver_exit_capture» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_4); switch copy cbid -> 495u32: bb1, 496u32: bb1, 539u32: bb1, 540u32: bb1, 720u32: bb1, 721u32: bb1, otherwise: bb2;"⟩,
+  ⟨"Goto", [3], "_4 = const true; goto bb3;"⟩,
+  ⟨"Goto", [3], "_4 = const false; goto bb3;"⟩,
+  ⟨"Switch", [4, 16], "if move _4 -> bb4 else -> bb16;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [5, 53], "storage_live(_5); _5 = tls_ptr() -> bb5 (unwind: bb53);"⟩,
+  ⟨"Switch", [6, 12], "(*_5).capture_driver = const true; storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy rc; _6 = move _7 == const 0i32; if move _6 -> bb6 else -> bb12;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [7, 53], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy params; _8 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _9) -> bb7 (unwind: bb53);"⟩,
+  ⟨"Switch", [8, 9], "if move _8 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [13], "storage_dead(_9); goto bb13;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [10, 53], "storage_dead(_9); storage_live(_10); storage_live(_11); storage_live(_12); storage_live(_13); _13 = copy params; _12 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _13) -> bb10 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_add", [11, 53], "storage_dead(_13); _11 = copy (*_12); _10 = cap_stream_add(move _11) -> bb11 (unwind: bb53);"⟩,
+  ⟨"Goto", [13], "storage_dead(_11); storage_dead(_12); storage_dead(_10); goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_7); goto bb13;"⟩,
+  ⟨"rupti_cupti::ffi::capture_change", [14, 53], "storage_dead(_8); storage_dead(_6); storage_live(_14); storage_live(_15); _15 = copy rc; _14 = capture_change(move _15, const true) -> bb14 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_sync_domains", [15, 53], "storage_dead(_15); storage_dead(_14); storage_live(_16); _16 = etbl_sync_domains() -> bb15 (unwind: bb53);"⟩,
+  ⟨"Goto", [58], "storage_dead(_16); _0 = (); goto bb58;"⟩,
+  ⟨"Switch", [17, 18], "storage_live(_17); storage_live(_18); _18 = copy cbid; _17 = move _18 == const 497u32; if move _17 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [20], "storage_dead(_18); goto bb20;"⟩,
+  ⟨"Switch", [19, 38], "storage_dead(_18); storage_live(_19); storage_live(_20); _20 = copy cbid; _19 = move _20 == const 498u32; if move _19 -> bb19 else -> bb38;"⟩,
+  ⟨"Goto", [20], "storage_dead(_20); goto bb20;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [21, 53], "storage_live(_21); _21 = tls_ptr() -> bb21 (unwind: bb53);"⟩,
+  ⟨"rupti::activity::capture_should_remove_stream", [22, 53], "(*_21).capture_driver = const true; storage_dead(_21); storage_live(_22); storage_live(_23); _23 = copy rc; _22 = capture_should_remove_stream(move _23) -> bb22 (unwind: bb53);"⟩,
+  ⟨"Switch", [23, 29], "if move _22 -> bb23 else -> bb29;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [24, 53], "storage_dead(_23); storage_live(_24); storage_live(_25); _25 = copy params; _24 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _25) -> bb24 (unwind: bb53);"⟩,
+  ⟨"Switch", [25, 26], "if move _24 -> bb25 else -> bb26;"⟩,
+  ⟨"Goto", [30], "storage_dead(_25); goto bb30;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [27, 53], "storage_dead(_25); storage_live(_26); storage_live(_27); storage_live(_28); storage_live(_29); _29 = copy params; _28 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _29) -> bb27 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_del", [28, 53], "storage_dead(_29); _27 = copy (*_28); _26 = cap_stream_del(move _27) -> bb28 (unwind: bb53);"⟩,
+  ⟨"Goto", [30], "storage_dead(_27); storage_dead(_28); storage_dead(_26); goto bb30;"⟩,
+  ⟨"Goto", [30], "storage_dead(_23); goto bb30;"⟩,
+  ⟨"rupti_cupti::ffi::capture_change", [31, 53], "storage_dead(_24); storage_dead(_22); storage_live(_30); storage_live(_31); _31 = copy rc; _30 = capture_change(move _31, const false) -> bb31 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [32, 53], "storage_dead(_31); storage_dead(_30); storage_live(_32); storage_live(_33); _33 = capture_depth() -> bb32 (unwind: bb53);"⟩,
+  ⟨"Switch", [33, 35], "_32 = move _33 == const 0u32; if move _32 -> bb33 else -> bb35;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_clear", [34, 53], "storage_dead(_33); storage_live(_34); _34 = cap_stream_clear() -> bb34 (unwind: bb53);"⟩,
+  ⟨"Goto", [36], "storage_dead(_34); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_33); goto bb36;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_sync_domains", [37, 53], "storage_dead(_32); storage_live(_35); _35 = etbl_sync_domains() -> bb37 (unwind: bb53);"⟩,
+  ⟨"Goto", [57], "storage_dead(_35); _0 = (); goto bb57;"⟩,
+  ⟨"Switch", [39, 54], "storage_dead(_20); storage_live(_36); storage_live(_37); _37 = copy rc; _36 = move _37 == const 0i32; if move _36 -> bb39 else -> bb54;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [40, 53], "storage_dead(_37); storage_live(_38); storage_live(_39); _39 = capture_depth() -> bb40 (unwind: bb53);"⟩,
+  ⟨"Switch", [41, 52], "_38 = move _39 != const 0u32; if move _38 -> bb41 else -> bb52;"⟩,
+  ⟨"Switch", [42, 43], "storage_dead(_39); storage_live(_40); storage_live(_41); _41 = copy cbid; _40 = move _41 == const 295u32; if move _40 -> bb42 else -> bb43;"⟩,
+  ⟨"Goto", [45], "storage_dead(_41); goto bb45;"⟩,
+  ⟨"Switch", [44, 51], "storage_dead(_41); storage_live(_42); storage_live(_43); _43 = copy cbid; _42 = move _43 == const 436u32; if move _42 -> bb44 else -> bb51;"⟩,
+  ⟨"Goto", [45], "storage_dead(_43); goto bb45;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [46, 53], "storage_live(_44); storage_live(_45); _45 = copy params; _44 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _45) -> bb46 (unwind: bb53);"⟩,
+  ⟨"Switch", [47, 48], "if move _44 -> bb47 else -> bb48;"⟩,
+  ⟨"Goto", [55], "storage_dead(_45); goto bb55;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [49, 53], "storage_dead(_45); storage_live(_46); storage_live(_47); storage_live(_48); storage_live(_49); _49 = copy params; _48 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _49) -> bb49 (unwind: bb53);"⟩,
+  ⟨"rupti_cupti::etbl::check_stream_capture_add", [50, 53], "storage_dead(_49); _47 = copy (*_48); _46 = check_stream_capture_add(move _47) -> bb50 (unwind: bb53);"⟩,
+  ⟨"Goto", [56], "storage_dead(_47); storage_dead(_48); storage_dead(_46); _0 = (); goto bb56;"⟩,
+  ⟨"Goto", [55], "storage_dead(_43); goto bb55;"⟩,
+  ⟨"Goto", [55], "storage_dead(_39); goto bb55;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [55], "storage_dead(_37); goto bb55;"⟩,
+  ⟨"Goto", [56], "_0 = (); goto bb56;"⟩,
+  ⟨"Goto", [57], "storage_dead(_44); storage_dead(_42); storage_dead(_40); storage_dead(_38); storage_dead(_36); goto bb57;"⟩,
+  ⟨"Goto", [58], "storage_dead(_19); storage_dead(_17); goto bb58;"⟩,
+  ⟨"Return", [], "storage_dead(_4); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1838 rupti_cupti::etbl::driver_exit_hooks
+def «cupti_etbl_driver_exit_hooks» : Body := ⟨[
+  ⟨"Switch", [1, 6], "storage_live(_0); storage_live(_4); storage_live(_5); _5 = copy rc; _4 = move _5 == const 0i32; if move _4 -> bb1 else -> bb6;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [2, 46], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = capture_depth() -> bb2 (unwind: bb46);"⟩,
+  ⟨"Switch", [3, 5], "_6 = move _7 != const 0u32; if move _6 -> bb3 else -> bb5;"⟩,
+  ⟨"rupti_cupti::etbl::capture_leaf", [4, 46], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy cbid; storage_live(_10); _10 = copy params; _8 = capture_leaf(const 6u32, move _9, move _10) -> bb4 (unwind: bb46);"⟩,
+  ⟨"Goto", [7], "storage_dead(_10); storage_dead(_9); storage_dead(_8); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_7); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_5); goto bb7;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_graph_inst", [8, 46], "storage_dead(_6); storage_dead(_4); storage_live(_11); storage_live(_12); _12 = copy cbid; _11 = etbl_is_graph_inst(move _12) -> bb8 (unwind: bb46);"⟩,
+  ⟨"Switch", [9, 11], "if move _11 -> bb9 else -> bb11;"⟩,
+  ⟨"rupti_cupti::etbl::graph_end_inst", [10, 46], "storage_dead(_12); storage_live(_13); storage_live(_14); _14 = copy rc; _13 = graph_end_inst(move _14) -> bb10 (unwind: bb46);"⟩,
+  ⟨"Goto", [45], "storage_dead(_14); storage_dead(_13); _0 = (); goto bb45;"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_12); storage_live(_15); storage_live(_16); _16 = copy cbid; _15 = move _16 == const 514u32; if move _15 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [15], "storage_dead(_16); goto bb15;"⟩,
+  ⟨"Switch", [14, 17], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy cbid; _17 = move _18 == const 515u32; if move _17 -> bb14 else -> bb17;"⟩,
+  ⟨"Goto", [15], "storage_dead(_18); goto bb15;"⟩,
+  ⟨"rupti_cupti::etbl::graph_end_launch", [16, 46], "storage_live(_19); storage_live(_20); _20 = copy rc; _19 = graph_end_launch(move _20) -> bb16 (unwind: bb46);"⟩,
+  ⟨"Goto", [44], "storage_dead(_20); storage_dead(_19); _0 = (); goto bb44;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_graph_update", [18, 46], "storage_dead(_18); storage_live(_21); storage_live(_22); _22 = copy cbid; _21 = etbl_is_graph_update(move _22) -> bb18 (unwind: bb46);"⟩,
+  ⟨"Switch", [19, 22], "if move _21 -> bb19 else -> bb22;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [20, 46], "storage_dead(_22); storage_live(_23); storage_live(_24); _24 = copy cbid; storage_live(_25); _25 = copy params; storage_live(_26); _26 = copy rc; storage_live(_27); _27 = tls_ptr() -> bb20 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::update_end", [21, 46], "_23 = update_end(move _24, move _25, move _26, move _27) -> bb21 (unwind: bb46);"⟩,
+  ⟨"Goto", [43], "storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_dead(_23); _0 = (); goto bb43;"⟩,
+  ⟨"Switch", [23, 28], "storage_dead(_22); storage_live(_28); storage_live(_29); _29 = copy rc; _28 = move _29 == const 0i32; if move _28 -> bb23 else -> bb28;"⟩,
+  ⟨"Switch", [24, 27], "storage_dead(_29); storage_live(_30); storage_live(_31); _31 = copy cbid; _30 = move _31 == const 516u32; if move _30 -> bb24 else -> bb27;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_bump_cache_gen", [25, 46], "storage_dead(_31); storage_live(_32); _32 = qmd_bump_cache_gen() -> bb25 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::graph_destroy", [26, 46], "storage_dead(_32); storage_live(_33); storage_live(_34); _34 = copy params; _33 = graph_destroy(move _34) -> bb26 (unwind: bb46);"⟩,
+  ⟨"Goto", [42], "storage_dead(_34); storage_dead(_33); _0 = (); goto bb42;"⟩,
+  ⟨"Goto", [29], "storage_dead(_31); goto bb29;"⟩,
+  ⟨"Goto", [29], "storage_dead(_29); goto bb29;"⟩,
+  ⟨"Switch", [30, 38], "storage_live(_35); storage_live(_36); _36 = copy rc; _35 = move _36 == const 0i32; if move _35 -> bb30 else -> bb38;"⟩,
+  ⟨"Switch", [31, 37], "storage_dead(_36); storage_live(_37); storage_live(_38); _38 = copy cbid; _37 = move _38 == const 517u32; if move _37 -> bb31 else -> bb37;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [32, 46], "storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy params; _39 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _40) -> bb32 (unwind: bb46);"⟩,
+  ⟨"Switch", [33, 34], "if move _39 -> bb33 else -> bb34;"⟩,
+  ⟨"Goto", [39], "storage_dead(_40); goto bb39;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [35, 46], "storage_dead(_40); storage_live(_41); storage_live(_42); storage_live(_43); storage_live(_44); _44 = copy params; _43 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _44) -> bb35 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::graphs::capture_forget", [36, 46], "storage_dead(_44); _42 = copy (*_43); _41 = capture_forget(move _42) -> bb36 (unwind: bb46);"⟩,
+  ⟨"Goto", [41], "storage_dead(_42); storage_dead(_43); storage_dead(_41); _0 = (); goto bb41;"⟩,
+  ⟨"Goto", [39], "storage_dead(_38); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_36); goto bb39;"⟩,
+  ⟨"rupti_cupti::etbl::driver_exit_capture", [40, 46], "storage_live(_45); storage_live(_46); _46 = copy cbid; storage_live(_47); _47 = copy rc; storage_live(_48); _48 = copy params; _45 = driver_exit_capture(move _46, move _47, move _48) -> bb40 (unwind: bb46);"⟩,
+  ⟨"Goto", [41], "storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_dead(_45); _0 = (); goto bb41;"⟩,
+  ⟨"Goto", [42], "storage_dead(_39); storage_dead(_37); storage_dead(_35); goto bb42;"⟩,
+  ⟨"Goto", [43], "storage_dead(_30); storage_dead(_28); goto bb43;"⟩,
+  ⟨"Goto", [44], "storage_dead(_21); goto bb44;"⟩,
+  ⟨"Goto", [45], "storage_dead(_17); storage_dead(_15); goto bb45;"⟩,
+  ⟨"Return", [], "storage_dead(_11); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2194 rupti_cupti::etbl::emit_api_record
+def «cupti_etbl_emit_api_record» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::ext_stack_reset_and_get", [1, 4], "storage_live(_0); storage_live(rec); storage_live(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy pub_dom; _13 = move _14 wrap.+ const 3u32; storage_dead(_14); _12 = cast<u64>(move _13); storage_dead(_13); storage_live(_15); storage_live(_16); storage_live(_17); _17 = copy norm_cbid; _16 = cast<u64>(move _17); storage_dead(_17); _15 = move _16 wrap.<< const 32i32; storage_dead(_16); _11 = move _12 | move _15; storage_dead(_15); storage_dead(_12); storage_live(_18); _18 = copy start; storage_live(_19); _19 = copy end; storage_live(_20); storage_live(_21); storage_live(_22); _22 = copy pid; _21 = cast<u64>(move _22); storage_dead(_22); storage_live(_23); storage_live(_24); storage_live(_25); _25 = copy tid; _24 = cast<u64>(move _25); storage_dead(_25); _23 = move _24 wrap.<< const 32i32; storage_dead(_24); _20 = move _21 | move _23; storage_dead(_23); storage_dead(_21); storage_live(_26); storage_live(_27); storage_live(_28); _28 = copy corr_id; _27 = cast<u64>(move _28); storage_dead(_28); storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = copy rc; _31 = cast<u32>(move _32); storage_dead(_32); _30 = cast<u64>(move _31); storage_dead(_31); _29 = move _30 wrap.<< const 32i32; storage_dead(_30); _26 = move _27 | move _29; storage_dead(_29); storage_dead(_27); rec = [move _11, move _18, move _19, move _20, move _26]; storage_dead(_26); storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_11); fake_read(rec); storage_live(ext); storage_live(_34); storage_live(_35); storage_live(_36); _36 = copy mask; _35 = move _36 & read ACT_39; storage_dead(_36); _34 = move _35 != const 0u64; storage_dead(_35); ext = ext_stack_reset_and_get(move _34) -> bb1 (unwind: bb4);"⟩,
+  ⟨"core::ptr::const_ptr::as_ref", [2, 4], "storage_dead(_34); fake_read(ext); storage_live(_37); storage_live(_38); storage_live(_39); _39 = &rec; _38 = &(*_39); storage_live(_40); storage_live(_41); _41 = copy ext; _40 = as_ref<'16, Stack>(move _41) -> bb2 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::emit_api_rs", [3, 4], "storage_dead(_41); _37 = emit_api_rs<'24, '25>(move _38, move _40) -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "storage_dead(_40); storage_dead(_38); storage_dead(_39); storage_dead(_37); _0 = (); storage_dead(ext); storage_dead(rec); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1859 rupti_cupti::etbl::emit_sync
+def «cupti_etbl_emit_sync» : Body := ⟨[
+  ⟨"Assert", [1, 66], "storage_live(_0); storage_live(_13); storage_live(_16); storage_live(_23); storage_live(_26); storage_live(st); storage_live(_12); _12 = copy d; fake_read((*tls).api_stream); _13 = copy _12 < const 4usize; assert assert(move _13 == true) (bounds_check) -> bb1 (unwind: bb66);"⟩,
+  ⟨"Assert", [2, 66], "st = copy (*tls).api_stream[copy _12]; fake_read(st); storage_dead(_12); storage_live(ev); storage_live(_15); _15 = copy d; fake_read((*tls).api_event); _16 = copy _15 < const 4usize; assert assert(move _16 == true) (bounds_check) -> bb2 (unwind: bb66);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [3, 66], "ev = copy (*tls).api_event[copy _15]; fake_read(ev); storage_dead(_15); storage_live(ev_id); storage_live(_18); storage_live(_19); _19 = copy ev; _18 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _19) -> bb3 (unwind: bb66);"⟩,
+  ⟨"Switch", [4, 5], "if move _18 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [7], "storage_dead(_19); ev_id = read core::num::{u32}::MAX; goto bb7;"⟩,
+  ⟨"rupti_cupti::ffi::uid", [6, 66], "storage_dead(_19); storage_live(_20); _20 = copy ev; ev_id = uid(move _20) -> bb6 (unwind: bb66);"⟩,
+  ⟨"Goto", [7], "storage_dead(_20); goto bb7;"⟩,
+  ⟨"Assert", [8, 66], "storage_dead(_18); fake_read(ev_id); storage_live(id); storage_live(_22); _22 = copy d; fake_read((*tls).api_cbid); _23 = copy _22 < const 4usize; assert assert(move _23 == true) (bounds_check) -> bb8 (unwind: bb66);"⟩,
+  ⟨"Assert", [9, 66], "id = copy (*tls).api_cbid[copy _22]; fake_read(id); storage_dead(_22); storage_live(dom); storage_live(_25); _25 = copy d; fake_read((*tls).api_dom); _26 = copy _25 < const 4usize; assert assert(move _26 == true) (bounds_check) -> bb9 (unwind: bb66);"⟩,
+  ⟨"Switch", [10, 11], "dom = copy (*tls).api_dom[copy _25]; fake_read(dom); storage_dead(_25); storage_live(corr_id); corr_id = copy (*tls).corr_id; fake_read(corr_id); storage_live(ptsz); storage_live(_29); storage_live(_30); storage_live(_31); _31 = copy dom; _30 = move _31 == const 2u32; if move _30 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [12], "storage_dead(_31); _29 = const 7u32; goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_31); _29 = const 6u32; goto bb12;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_ptsz_api", [13, 66], "storage_dead(_30); storage_live(_32); _32 = copy id; ptsz = etbl_is_ptsz_api(move _29, move _32) -> bb13 (unwind: bb66);"⟩,
+  ⟨"Switch", [14, 15], "storage_dead(_32); storage_dead(_29); fake_read(ptsz); storage_live(stream_id); stream_id = const 0u32; fake_read(stream_id); storage_live(_34); storage_live(_35); _35 = copy act; _34 = move _35 == const 2u32; if move _34 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [19], "storage_dead(_35); goto bb19;"⟩,
+  ⟨"Switch", [16, 17], "storage_dead(_35); storage_live(_36); storage_live(_37); _37 = copy act; _36 = move _37 == const 3u32; if move _36 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [19], "storage_dead(_37); goto bb19;"⟩,
+  ⟨"Switch", [18, 31], "storage_dead(_37); storage_live(_38); storage_live(_39); _39 = copy act; _38 = move _39 == const 5u32; if move _38 -> bb18 else -> bb31;"⟩,
+  ⟨"Goto", [19], "storage_dead(_39); goto bb19;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [20, 66], "storage_live(_40); storage_live(_41); _41 = copy st; _40 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _41) -> bb20 (unwind: bb66);"⟩,
+  ⟨"Switch", [21, 22], "if move _40 -> bb21 else -> bb22;"⟩,
+  ⟨"Switch", [25, 23], "storage_dead(_41); storage_live(_42); _42 = copy ptsz; if move _42 -> bb25 else -> bb23;"⟩,
+  ⟨"Goto", [23], "storage_dead(_41); goto bb23;"⟩,
+  ⟨"Switch", [24, 26], "storage_live(_43); storage_live(_44); storage_live(_45); _45 = copy st; _44 = cast_expose<usize>(move _45); storage_dead(_45); _43 = move _44 == const 2usize; if move _43 -> bb24 else -> bb26;"⟩,
+  ⟨"Goto", [25], "storage_dead(_44); goto bb25;"⟩,
+  ⟨"Goto", [30], "storage_live(_46); _46 = copy tid; stream_id = move _46; storage_dead(_46); goto bb30;"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [27, 66], "storage_dead(_44); storage_live(r); storage_live(_48); storage_live(_49); _49 = copy ctx; _48 = find_ring(move _49) -> bb27 (unwind: bb66);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [28, 66], "storage_dead(_49); r = ring_at(move _48) -> bb28 (unwind: bb66);"⟩,
+  ⟨"rupti_cupti::etbl::resolve_stream", [29, 66], "storage_dead(_48); fake_read(r); storage_live(_50); storage_live(_51); _51 = copy ctx; storage_live(_52); _52 = copy r; storage_live(_53); _53 = copy st; storage_live(_54); _54 = copy st; storage_live(_55); _55 = copy tid; _50 = resolve_stream<'46>(move _51, move _52, const true, move _53, move _54, move _55) -> bb29 (unwind: bb66);"⟩,
+  ⟨"Goto", [30], "storage_dead(_55); storage_dead(_54); storage_dead(_53); storage_dead(_52); storage_dead(_51); stream_id = move _50; storage_dead(_50); storage_dead(r); goto bb30;"⟩,
+  ⟨"Goto", [32], "storage_dead(_43); storage_dead(_42); storage_dead(_40); goto bb32;"⟩,
+  ⟨"Goto", [32], "storage_dead(_39); goto bb32;"⟩,
+  ⟨"Switch", [33, 48], "storage_dead(_38); storage_dead(_36); storage_dead(_34); storage_live(_56); storage_live(_57); _57 = copy act; _56 = move _57 == const 5u32; if move _56 -> bb33 else -> bb48;"⟩,
+  ⟨"Switch", [34, 38], "storage_dead(_57); storage_live(_58); storage_live(_59); _59 = copy rc; _58 = move _59 == const 0i32; if move _58 -> bb34 else -> bb38;"⟩,
+  ⟨"Switch", [35, 37], "storage_dead(_59); storage_live(_60); storage_live(_61); storage_live(_62); _62 = copy mask; storage_live(_63); _63 = read ACT_36 | read ACT_38; _61 = move _62 & move _63; storage_dead(_63); storage_dead(_62); _60 = move _61 != const 0u64; if move _60 -> bb35 else -> bb37;"⟩,
+  ⟨"rupti_cupti::ffi::event_seq_store", [36, 66], "storage_dead(_61); storage_live(_64); storage_live(_65); _65 = copy ev_id; storage_live(_66); storage_live(_67); _67 = copy corr_id; _66 = cast<u64>(move _67); storage_dead(_67); _64 = event_seq_store(move _65, move _66) -> bb36 (unwind: bb66);"⟩,
+  ⟨"Goto", [39], "storage_dead(_66); storage_dead(_65); storage_dead(_64); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_61); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_59); goto bb39;"⟩,
+  ⟨"Switch", [40, 45], "storage_dead(_60); storage_dead(_58); storage_live(_68); storage_live(_69); _69 = copy rc; _68 = move _69 == const 0i32; if move _68 -> bb40 else -> bb45;"⟩,
+  ⟨"Switch", [41, 44], "storage_dead(_69); storage_live(_70); storage_live(_71); storage_live(_72); _72 = copy mask; _71 = move _72 & read ACT_36; storage_dead(_72); _70 = move _71 != const 0u64; if move _70 -> bb41 else -> bb44;"⟩,
+  ⟨"rupti_cupti::empty_work", [42, 66], "storage_dead(_71); storage_live(w_73); w_73 = empty_work() -> bb42 (unwind: bb66);"⟩,
+  ⟨"rupti_cupti::emit_work_rs", [43, 66], "fake_read(w_73); w_73.kind = const 36u32; storage_live(_74); _74 = copy corr_id; w_73.id = move _74; storage_dead(_74); storage_live(_75); _75 = copy ctx_uid_val; w_73.context = move _75; storage_dead(_75); storage_live(_76); _76 = copy stream_id; w_73.stream = move _76; storage_dead(_76); storage_live(_77); _77 = copy ev_id; w_73.event = move _77; storage_dead(_77); storage_live(_78); _78 = copy corr_id; w_73.sequence = cast<u64>(move _78); storage_dead(_78); storage_live(_79); storage_live(_80); storage_live(_81); _81 = &w_73; _80 = &(*_81); _79 = emit_work_rs<'50>(move _80, const 0u64, const 0u64, const 0i32) -> bb43 (unwind: bb66);"⟩,
+  ⟨"Goto", [47], "storage_dead(_80); storage_dead(_81); storage_dead(_79); _0 = (); storage_dead(w_73); goto bb47;"⟩,
+  ⟨"Goto", [46], "storage_dead(_71); goto bb46;"⟩,
+  ⟨"Goto", [46], "storage_dead(_69); goto bb46;"⟩,
+  ⟨"Goto", [47], "_0 = (); goto bb47;"⟩,
+  ⟨"Goto", [65], "storage_dead(_70); storage_dead(_68); goto bb65;"⟩,
+  ⟨"Switch", [49, 63], "storage_dead(_57); storage_live(_82); storage_live(_83); storage_live(_84); _84 = copy mask; _83 = move _84 & read ACT_38; storage_dead(_84); _82 = move _83 != const 0u64; if move _82 -> bb49 else -> bb63;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [50, 66], "storage_dead(_83); storage_live(seq); storage_live(_86); storage_live(_87); _87 = copy ev; _86 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _87) -> bb50 (unwind: bb66);"⟩,
+  ⟨"Switch", [51, 52], "if move _86 -> bb51 else -> bb52;"⟩,
+  ⟨"Goto", [54], "storage_dead(_87); seq = const 0u64; goto bb54;"⟩,
+  ⟨"rupti_cupti::ffi::event_seq_load", [53, 66], "storage_dead(_87); storage_live(_88); _88 = copy ev_id; seq = event_seq_load(move _88) -> bb53 (unwind: bb66);"⟩,
+  ⟨"Goto", [54], "storage_dead(_88); goto bb54;"⟩,
+  ⟨"rupti_cupti::empty_work", [55, 66], "storage_dead(_86); fake_read(seq); storage_live(w_89); w_89 = empty_work() -> bb55 (unwind: bb66);"⟩,
+  ⟨"Switch", [56, 57], "fake_read(w_89); w_89.kind = const 38u32; storage_live(_90); _90 = copy corr_id; w_89.id = move _90; storage_dead(_90); storage_live(_91); _91 = copy ctx_uid_val; w_89.context = move _91; storage_dead(_91); storage_live(_92); storage_live(_93); storage_live(_94); _94 = copy act; _93 = move _94 == const 1u32; if move _93 -> bb56 else -> bb57;"⟩,
+  ⟨"Goto", [59], "storage_dead(_94); goto bb59;"⟩,
+  ⟨"Switch", [58, 60], "storage_dead(_94); storage_live(_95); storage_live(_96); _96 = copy act; _95 = move _96 == const 4u32; if move _95 -> bb58 else -> bb60;"⟩,
+  ⟨"Goto", [59], "storage_dead(_96); goto bb59;"⟩,
+  ⟨"Goto", [61], "_92 = read core::num::{u32}::MAX; goto bb61;"⟩,
+  ⟨"Goto", [61], "storage_dead(_96); _92 = copy stream_id; goto bb61;"⟩,
+  ⟨"rupti_cupti::emit_work_rs", [62, 66], "storage_dead(_95); storage_dead(_93); w_89.stream = move _92; storage_dead(_92); storage_live(_97); _97 = copy act; w_89.detail = move _97; storage_dead(_97); storage_live(_98); _98 = copy ev_id; w_89.event = move _98; storage_dead(_98); storage_live(_99); _99 = copy seq; w_89.sequence = move _99; storage_dead(_99); storage_live(_100); storage_live(_101); storage_live(_102); _102 = &w_89; _101 = &(*_102); storage_live(_103); _103 = copy start; storage_live(_104); _104 = copy end; storage_live(_105); _105 = copy rc; _100 = emit_work_rs<'53>(move _101, move _103, move _104, move _105) -> bb62 (unwind: bb66);"⟩,
+  ⟨"Goto", [64], "storage_dead(_105); storage_dead(_104); storage_dead(_103); storage_dead(_101); storage_dead(_102); storage_dead(_100); _0 = (); storage_dead(w_89); storage_dead(seq); goto bb64;"⟩,
+  ⟨"Goto", [64], "storage_dead(_83); _0 = (); goto bb64;"⟩,
+  ⟨"Goto", [65], "storage_dead(_82); goto bb65;"⟩,
+  ⟨"Return", [], "storage_dead(_56); storage_dead(stream_id); storage_dead(ptsz); storage_dead(corr_id); storage_dead(dom); storage_dead(id); storage_dead(ev_id); storage_dead(ev); storage_dead(st); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:184 rupti_cupti::etbl::empty
+def «cupti_etbl_empty» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 4], "storage_live(_0); storage_live(_1); _1 = null_mut<HwStampSlot>[impl_Thin_for_T<HwStampSlot>[{built_in impl Pointee for HwStampSlot where Metadata  = ()}]]() -> bb1 (unwind: bb4);"⟩,
+  ⟨"core::ptr::null_mut", [2, 4], "storage_live(_2); _2 = null_mut<Work>[impl_Thin_for_T<Work>[{built_in impl Pointee for Work where Metadata  = ()}]]() -> bb2 (unwind: bb4);"⟩,
+  ⟨"core::ptr::null_mut", [3, 4], "storage_live(_3); _3 = null_mut<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[impl_Thin_for_T<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Pointee for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8] where Metadata  = ()}]]() -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "_0 = RingStorage { host: move _1, gpu_va: const 0u64, meta: move _2, state: move _3 }; storage_dead(_3); storage_dead(_2); storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:940 rupti_cupti::etbl::ensure_ring
+def «cupti_etbl_ensure_ring» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_2); _2 = copy ctx; storage_live(_3); _3 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring_stream", [2, 3], "_0 = ensure_ring_stream(move _2, move _3) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_3); storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:893 rupti_cupti::etbl::ensure_ring_stream
+def «cupti_etbl_ensure_ring_stream» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 54], "storage_live(_0); storage_live(_8); storage_live(_41); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb54);"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [2, 54], "fake_read(tls); storage_live(idx); storage_live(_5); _5 = copy ctx; idx = find_ring(move _5) -> bb2 (unwind: bb54);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [3, 54], "storage_dead(_5); fake_read(idx); storage_live(_6); storage_live(_7); _7 = copy idx; _6 = ring_at(move _7) -> bb3 (unwind: bb54);"⟩,
+  ⟨"Switch", [4, 14], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb4, otherwise: bb14;"⟩,
+  ⟨"core::sync::atomic::load", [5, 54], "storage_live(r_9); r_9 = copy (_6 as variant Option::Some)._0; storage_live(_10); storage_live(_11); storage_live(_12); _12 = &(*r_9).cal_clock; storage_live(_13); _13 = core::sync::atomic::Ordering::Acquire {  }; _11 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::load<'90, c_void>[{built_in impl Sized for c_void}](move _12, move _13) -> bb5 (unwind: bb54);"⟩,
+  ⟨"rupti_cupti::ffi::dyn_clock_fn", [6, 54], "storage_dead(_13); storage_dead(_12); storage_live(_14); storage_live(_15); _15 = dyn_clock_fn() -> bb6 (unwind: bb54);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [7, 54], "_14 = cast_mut<c_void>(move _15) -> bb7 (unwind: bb54);"⟩,
+  ⟨"Switch", [8, 12], "storage_dead(_15); _10 = move _11 != move _14; if move _10 -> bb8 else -> bb12;"⟩,
+  ⟨"Switch", [13, 9], "storage_dead(_14); storage_dead(_11); storage_live(_16); _16 = copy (*tls).in_alloc; if move _16 -> bb13 else -> bb9;"⟩,
+  ⟨"core::sync::atomic::load", [10, 54], "(*tls).in_alloc = const true; storage_live(_17); storage_live(_18); storage_live(_19); _19 = copy idx; _18 = cast<usize>(move _19); storage_dead(_19); storage_live(_20); storage_live(_21); _21 = &(*r_9).dev; storage_live(_22); _22 = core::sync::atomic::Ordering::Acquire {  }; _20 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'94>(move _21, move _22) -> bb10 (unwind: bb54);"⟩,
+  ⟨"rupti_cupti::etbl::calibrate_ring", [11, 54], "storage_dead(_22); storage_dead(_21); _17 = calibrate_ring(move _18, move _20) -> bb11 (unwind: bb54);"⟩,
+  ⟨"Goto", [13], "storage_dead(_20); storage_dead(_18); storage_dead(_17); (*tls).in_alloc = const false; goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_14); storage_dead(_11); goto bb13;"⟩,
+  ⟨"Goto", [46], "storage_dead(_16); storage_dead(_10); _0 = copy idx; storage_dead(r_9); storage_dead(_6); goto bb46;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [15, 54], "storage_dead(_6); storage_live(_23); storage_live(_24); _24 = copy ctx; _23 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _24) -> bb15 (unwind: bb54);"⟩,
+  ⟨"Switch", [16, 17], "if move _23 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [25], "storage_dead(_24); goto bb25;"⟩,
+  ⟨"Switch", [25, 18], "storage_dead(_24); storage_live(_25); _25 = copy (*tls).in_alloc; if move _25 -> bb25 else -> bb18;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [19, 54], "storage_live(_26); _26 = in_fork_child() -> bb19 (unwind: bb54);"⟩,
+  ⟨"Switch", [25, 20], "if move _26 -> bb25 else -> bb20;"⟩,
+  ⟨"rupti_cupti::ffi::users_exiting", [21, 54], "storage_live(_27); _27 = users_exiting() -> bb21 (unwind: bb54);"⟩,
+  ⟨"Switch", [25, 22], "if move _27 -> bb25 else -> bb22;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_stream_capturing", [23, 54], "storage_live(_28); storage_live(_29); _29 = copy strm; _28 = etbl_stream_capturing(move _29) -> bb23 (unwind: bb54);"⟩,
+  ⟨"Switch", [24, 26], "if move _28 -> bb24 else -> bb26;"⟩,
+  ⟨"Goto", [25], "storage_dead(_29); goto bb25;"⟩,
+  ⟨"Goto", [46], "_0 = const -1i32; storage_dead(_28); storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_23); goto bb46;"⟩,
+  ⟨"rupti_cupti::common::new", [27, 54], "storage_dead(_29); storage_dead(_28); storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_23); (*tls).in_alloc = const true; storage_live(_saved); _saved = rupti_cupti::common::{SavedErrno}::new() -> bb27 (unwind: bb54);"⟩,
+  ⟨"core::slice::iter", [28, 52], "fake_read(_saved); storage_live(_31); storage_live(_32); storage_live(_33); storage_live(_34); storage_live(_35); storage_live(_36); _36 = &HW_RINGS; _35 = &(*_36); _34 = unsize_cast<&'96 [HwCtxRing], 16usize>(move _35); storage_dead(_35); _33 = iter<'100, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _34) -> bb28 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [29, 52], "storage_dead(_34); _32 = enumerate<Iter<'113, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'113, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'113, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _33) -> bb29 (unwind: bb52);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [30, 52], "storage_dead(_33); _31 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'203, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _32) -> bb30 (unwind: bb52);"⟩,
+  ⟨"Goto", [31], "storage_dead(_32); storage_live(iter); iter = move _31; goto bb31;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [32, 52], "storage_live(_38); storage_live(_39); storage_live(_40); _40 = &mut iter; _39 = &two-phase-mut (*_40); _38 = impl_Iterator_for_Enumerate::next<'331, Iter<'312, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'312, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'312, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _39) -> bb32 (unwind: bb52);"⟩,
+  ⟨"Switch", [33, 35, 51], "storage_dead(_39); _41 = @discriminant(_38); switch move _41 -> 0isize: bb33, 1isize: bb35, otherwise: bb51;"⟩,
+  ⟨"Drop", [34, 54], "storage_dead(_40); storage_dead(_38); storage_dead(iter); storage_dead(_36); storage_dead(_31); (*tls).in_alloc = const false; _0 = const -1i32; conditional_drop[impl_Destruct_for_SavedErrno::drop_glue<'350>] _saved -> bb34 (unwind: bb54);"⟩,
+  ⟨"Goto", [47], "storage_dead(_saved); storage_dead(idx); storage_dead(tls); goto bb47;"⟩,
+  ⟨"core::sync::atomic::load", [36, 52], "storage_live(i); i = copy (_38 as variant Option::Some)._0._0; storage_live(r_43); r_43 = copy (_38 as variant Option::Some)._0._1; storage_live(cur); storage_live(_45); _45 = &(*r_43).ctx; storage_live(_46); _46 = core::sync::atomic::Ordering::Acquire {  }; cur = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'349>(move _45, move _46) -> bb36 (unwind: bb52);"⟩,
+  ⟨"Switch", [37, 38], "storage_dead(_46); storage_dead(_45); fake_read(cur); storage_live(_47); storage_live(_48); _48 = copy cur; storage_live(_49); storage_live(_50); _50 = copy ctx; _49 = cast_expose<usize>(move _50); storage_dead(_50); _47 = move _48 == move _49; if move _47 -> bb37 else -> bb38;"⟩,
+  ⟨"Goto", [44], "storage_dead(_49); storage_dead(_48); storage_live(_51); _51 = copy ctx; (*tls).last_ctx = move _51; storage_dead(_51); storage_live(_52); _52 = copy i; (*tls).last_ring = cast<i32>(move _52); storage_dead(_52); (*tls).in_alloc = const false; storage_live(_53); _53 = copy i; _0 = cast<i32>(move _53); storage_dead(_53); storage_dead(_47); goto bb44;"⟩,
+  ⟨"Switch", [39, 49], "storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_live(_54); storage_live(_55); _55 = copy cur; _54 = move _55 == const 0usize; if move _54 -> bb39 else -> bb49;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [40, 52], "storage_dead(_55); storage_live(_56); storage_live(_57); storage_live(_58); storage_live(_59); _59 = &(*r_43).ctx; storage_live(_60); _60 = core::sync::atomic::Ordering::AcqRel {  }; storage_live(_61); _61 = core::sync::atomic::Ordering::Acquire {  }; _58 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'355>(move _59, const 0usize, const 1usize, move _60, move _61) -> bb40 (unwind: bb52);"⟩,
+  ⟨"core::result::is_ok", [41, 52], "_57 = &_58; storage_dead(_61); storage_dead(_60); storage_dead(_59); _56 = is_ok<'359, usize, usize>[{built_in impl Sized for usize}, {built_in impl Sized for usize}](move _57) -> bb41 (unwind: bb52);"⟩,
+  ⟨"Switch", [42, 48], "if move _56 -> bb42 else -> bb48;"⟩,
+  ⟨"rupti_cupti::etbl::init_claimed_ring", [43, 52], "storage_dead(_58); storage_dead(_57); storage_live(out); storage_live(_63); _63 = copy i; storage_live(_64); _64 = copy ctx; out = init_claimed_ring(move _63, move _64) -> bb43 (unwind: bb52);"⟩,
+  ⟨"Goto", [44], "storage_dead(_64); storage_dead(_63); fake_read(out); (*tls).in_alloc = const false; _0 = copy out; storage_dead(out); storage_dead(_56); storage_dead(_54); goto bb44;"⟩,
+  ⟨"Drop", [45, 54], "storage_dead(cur); storage_dead(r_43); storage_dead(i); storage_dead(_40); storage_dead(_38); storage_dead(iter); storage_dead(_36); storage_dead(_31); conditional_drop[impl_Destruct_for_SavedErrno::drop_glue<'351>] _saved -> bb45 (unwind: bb54);"⟩,
+  ⟨"Goto", [46], "storage_dead(_saved); goto bb46;"⟩,
+  ⟨"Goto", [47], "storage_dead(idx); storage_dead(tls); goto bb47;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Goto", [50], "storage_dead(_58); storage_dead(_57); goto bb50;"⟩,
+  ⟨"Goto", [50], "storage_dead(_55); goto bb50;"⟩,
+  ⟨"Goto", [31], "storage_dead(_56); storage_dead(_54); storage_dead(cur); storage_dead(r_43); storage_dead(i); storage_dead(_40); storage_dead(_38); goto bb31;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_38); undefined_behavior;"⟩,
+  ⟨"Drop", [54, 53], "conditional_drop[impl_Destruct_for_SavedErrno::drop_glue<'101>] _saved -> bb54 (unwind: bb53);"⟩,
+  ⟨"UnwindTerminate", [], "unwind_terminate(in_cleanup);"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:620 rupti_cupti::etbl::ensure_stream_prio
+def «cupti_etbl_ensure_stream_prio» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_19); storage_live(dummy); dummy = const 0i32; fake_read(dummy); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy strm; _5 = cast_expose<usize>(move _6); storage_dead(_6); _4 = move _5 <= const 2usize; if move _4 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [9], "storage_dead(_5); goto bb9;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy sid; _7 = move _8 == const 0u32; if move _7 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [9], "storage_dead(_8); goto bb9;"⟩,
+  ⟨"rupti_cupti::ffi::lookup_stream_prio", [5, 22], "storage_dead(_8); storage_live(_9); storage_live(_10); _10 = copy sid; storage_live(_11); storage_live(_12); _12 = &mut dummy; _11 = &raw mut (*_12); _9 = lookup_stream_prio(move _10, move _11) -> bb5 (unwind: bb22);"⟩,
+  ⟨"Switch", [6, 7], "storage_dead(_11); storage_dead(_10); if move _9 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [9], "storage_dead(_12); goto bb9;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [8, 22], "storage_dead(_12); storage_live(_13); _13 = in_fork_child() -> bb8 (unwind: bb22);"⟩,
+  ⟨"Switch", [9, 10], "if move _13 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [21], "_0 = (); storage_dead(_13); storage_dead(_9); storage_dead(_7); storage_dead(_4); storage_dead(dummy); goto bb21;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [11, 22], "storage_dead(_13); storage_dead(_9); storage_dead(_7); storage_dead(_4); storage_live(prio); prio = const 0i32; fake_read(prio); storage_live(_15); storage_live(_16); storage_live(_17); storage_live(_18); _18 = &SYM_STREAM_PRIO; _17 = &(*_18); _16 = &(*_17); storage_live(_33); _33 = &rupti_cupti::etbl::ensure_stream_prio::{promoted_const} with_metadata(const 20usize); _15 = load_fn<unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut i32) -> i32}](move _16, move _33) -> bb11 (unwind: bb22);"⟩,
+  ⟨"Switch", [12, 19], "storage_dead(_16); _19 = @discriminant(_15); switch move _19 -> 1isize: bb12, otherwise: bb19;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [13, 22], "storage_live(get_prio); get_prio = copy (_15 as variant Option::Some)._0; storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb13 (unwind: bb22);"⟩,
+  ⟨"Indirect", [14, 22], "fake_read(prev); storage_live(_22); storage_live(_23); storage_live(_24); _24 = copy get_prio; storage_live(_25); _25 = copy strm; storage_live(_26); storage_live(_27); _27 = &mut prio; _26 = &raw mut (*_27); _23 = (move _24)(move _25, move _26) -> bb14 (unwind: bb22);"⟩,
+  ⟨"Switch", [15, 16], "storage_dead(_26); storage_dead(_25); storage_dead(_24); _22 = move _23 != const 0i32; if move _22 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_27); storage_dead(_23); prio = const 0i32; goto bb17;"⟩,
+  ⟨"Goto", [17], "storage_dead(_27); storage_dead(_23); goto bb17;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [18, 22], "storage_dead(_22); storage_live(_28); storage_live(_29); _29 = copy prev; _28 = rupti_cupti::etbl::etbl_set_in_alloc(move _29) -> bb18 (unwind: bb22);"⟩,
+  ⟨"Goto", [19], "storage_dead(_29); storage_dead(_28); storage_dead(prev); storage_dead(get_prio); goto bb19;"⟩,
+  ⟨"rupti_cupti::ffi::remember_stream_prio", [20, 22], "storage_dead(_18); storage_dead(_17); storage_dead(_15); storage_live(_30); storage_live(_31); _31 = copy sid; storage_live(_32); _32 = copy prio; _30 = remember_stream_prio(move _31, move _32) -> bb20 (unwind: bb22);"⟩,
+  ⟨"Goto", [21], "storage_dead(_32); storage_dead(_31); storage_dead(_30); _0 = (); storage_dead(prio); storage_dead(dummy); goto bb21;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:492 rupti_cupti::etbl::etbl_active
+def «cupti_etbl_etbl_active» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); storage_live(_3); _3 = &ETBL_STATE; _2 = &(*_3); storage_live(_4); _4 = core::sync::atomic::Ordering::Acquire {  }; _1 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'7>(move _2, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_2); _0 = move _1 == const 2i32; storage_dead(_1); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:471 rupti_cupti::etbl::etbl_cached_cb_name
+def «cupti_etbl_etbl_cached_cb_name» : Body := ⟨[
+  ⟨"core::ops::range::contains", [1, 12], "storage_live(_0); storage_live(_15); storage_live(_18); storage_live(_20); storage_live(_3); storage_live(_4); _20 = read rupti_cupti::etbl::etbl_cached_cb_name::{promoted_const}; _4 = &(*_20); storage_live(_5); storage_live(_6); _6 = &domain; _5 = &(*_6); _3 = contains<'17, '18, u32, u32>[{built_in impl Sized for u32}, impl_PartialOrd_u32_for_u32, {built_in impl MetaSized for u32}, impl_PartialOrd_u32_for_u32, impl_PartialOrd_u32_for_u32](move _4, move _5) -> bb1 (unwind: bb12);"⟩,
+  ⟨"Switch", [2, 8], "if move _3 -> bb2 else -> bb8;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_5); storage_dead(_4); storage_dead(_6); storage_live(_7); storage_live(_8); _8 = copy id; _7 = move _8 >= const 1024u32; if move _7 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [9], "storage_dead(_8); goto bb9;"⟩,
+  ⟨"Assert", [5, 12], "storage_dead(_8); storage_dead(_7); storage_dead(_3); storage_live(_9); storage_live(_10); storage_live(_11); _11 = &ETBL_CB_NAMES; storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy domain; _13 = move _14 wrap.- const 1u32; storage_dead(_14); _12 = cast<usize>(move _13); storage_dead(_13); fake_read((*_11)); _15 = copy _12 < const 2usize; assert assert(move _15 == true) (bounds_check) -> bb5 (unwind: bb12);"⟩,
+  ⟨"Assert", [6, 12], "storage_live(_16); storage_live(_17); _17 = copy id; _16 = cast<usize>(move _17); storage_dead(_17); fake_read((*_11)[copy _12]); _18 = copy _16 < const 1024usize; assert assert(move _18 == true) (bounds_check) -> bb6 (unwind: bb12);"⟩,
+  ⟨"core::sync::atomic::load", [7, 12], "_10 = &(*_11)[copy _12][copy _16]; storage_live(_19); _19 = core::sync::atomic::Ordering::Acquire {  }; _9 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::load<'23, i8>[{built_in impl Sized for i8}](move _10, move _19) -> bb7 (unwind: bb12);"⟩,
+  ⟨"Goto", [11], "_0 = cast<*const i8>(move _9); storage_dead(_19); storage_dead(_10); storage_dead(_9); storage_dead(_16); storage_dead(_12); storage_dead(_11); goto bb11;"⟩,
+  ⟨"Goto", [9], "storage_dead(_5); storage_dead(_4); storage_dead(_6); goto bb9;"⟩,
+  ⟨"core::ptr::null", [10, 12], "_0 = null<i8>[impl_Thin_for_T<i8>[{built_in impl Pointee for i8 where Metadata  = ()}]]() -> bb10 (unwind: bb12);"⟩,
+  ⟨"Goto", [11], "storage_dead(_7); storage_dead(_3); goto bb11;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:472 rupti_cupti::etbl::etbl_cached_cb_name::PromotedConst
+def «cupti_etbl_etbl_cached_cb_name_PromotedConst» : Body := ⟨[
+  ⟨"core::ops::range::new", [1, 2], "storage_live(_0); storage_live(_1); _1 = core::ops::range::{RangeInclusive<Idx>[TraitClause0]}::new<u32>[{built_in impl Sized for u32}](const 1u32, const 2u32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = &_1; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1085 rupti_cupti::etbl::etbl_drain
+def «cupti_etbl_etbl_drain» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_active", [1, 20], "storage_live(_0); storage_live(_14); storage_live(_2); _2 = etbl_active() -> bb1 (unwind: bb20);"⟩,
+  ⟨"Switch", [2, 18], "if move _2 -> bb2 else -> bb18;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [3, 20], "storage_live(_3); _3 = in_fork_child() -> bb3 (unwind: bb20);"⟩,
+  ⟨"Switch", [18, 4], "if move _3 -> bb18 else -> bb4;"⟩,
+  ⟨"core::slice::iter", [5, 20], "storage_dead(_3); storage_dead(_2); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); _9 = &HW_RINGS; _8 = &(*_9); _7 = unsize_cast<&'61 [HwCtxRing], 16usize>(move _8); storage_dead(_8); _6 = iter<'65, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _7) -> bb5 (unwind: bb20);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [6, 20], "storage_dead(_7); _5 = enumerate<Iter<'77, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'77, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'77, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _6) -> bb6 (unwind: bb20);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [7, 20], "storage_dead(_6); _4 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'167, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _5) -> bb7 (unwind: bb20);"⟩,
+  ⟨"Goto", [8], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb8;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [9, 20], "storage_live(_11); storage_live(_12); storage_live(_13); _13 = &mut iter; _12 = &two-phase-mut (*_13); _11 = impl_Iterator_for_Enumerate::next<'295, Iter<'276, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'276, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'276, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _12) -> bb9 (unwind: bb20);"⟩,
+  ⟨"Switch", [10, 11, 17], "storage_dead(_12); _14 = @discriminant(_11); switch move _14 -> 0isize: bb10, 1isize: bb11, otherwise: bb17;"⟩,
+  ⟨"Goto", [19], "_0 = (); storage_dead(_13); storage_dead(_11); storage_dead(iter); storage_dead(_9); storage_dead(_4); goto bb19;"⟩,
+  ⟨"core::sync::atomic::load", [12, 20], "storage_live(i); i = copy (_11 as variant Option::Some)._0._0; storage_live(r); r = copy (_11 as variant Option::Some)._0._1; storage_live(_17); storage_live(_18); storage_live(_19); _19 = &(*r).ctx; storage_live(_20); _20 = core::sync::atomic::Ordering::Acquire {  }; _18 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'313>(move _19, move _20) -> bb12 (unwind: bb20);"⟩,
+  ⟨"Switch", [13, 15], "storage_dead(_20); storage_dead(_19); _17 = move _18 > const 2usize; if move _17 -> bb13 else -> bb15;"⟩,
+  ⟨"rupti_cupti::etbl::drain_ring", [14, 20], "storage_dead(_18); storage_live(_21); storage_live(_22); _22 = copy i; storage_live(_23); _23 = copy flush; _21 = drain_ring(move _22, move _23) -> bb14 (unwind: bb20);"⟩,
+  ⟨"Goto", [16], "storage_dead(_23); storage_dead(_22); storage_dead(_21); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_18); goto bb16;"⟩,
+  ⟨"Goto", [8], "storage_dead(_17); storage_dead(r); storage_dead(i); storage_dead(_13); storage_dead(_11); goto bb8;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_11); undefined_behavior;"⟩,
+  ⟨"Goto", [19], "_0 = (); storage_dead(_3); storage_dead(_2); goto bb19;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3028 rupti_cupti::etbl::etbl_ensure_init
+def «cupti_etbl_etbl_ensure_init» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 91], "storage_live(_0); storage_live(_48); storage_live(_58); storage_live(_69); storage_live(st); storage_live(_2); storage_live(_3); _3 = &ETBL_STATE; _2 = &(*_3); storage_live(_4); _4 = core::sync::atomic::Ordering::Acquire {  }; st = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'52>(move _2, move _4) -> bb1 (unwind: bb91);"⟩,
+  ⟨"Switch", [2, 3], "storage_dead(_4); storage_dead(_2); fake_read(st); storage_dead(_3); storage_live(_5); storage_live(_6); _6 = copy st; _5 = move _6 == const 2i32; if move _5 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [89], "storage_dead(_6); _0 = const true; storage_dead(_5); goto bb89;"⟩,
+  ⟨"Switch", [4, 5], "storage_dead(_6); storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy st; _7 = move _8 == const -1i32; if move _7 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [9], "storage_dead(_8); goto bb9;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [6, 91], "storage_dead(_8); storage_live(_9); _9 = in_fork_child() -> bb6 (unwind: bb91);"⟩,
+  ⟨"Switch", [9, 7], "if move _9 -> bb9 else -> bb7;"⟩,
+  ⟨"rupti_cupti::ffi::users_exiting", [8, 91], "storage_live(_10); _10 = users_exiting() -> bb8 (unwind: bb91);"⟩,
+  ⟨"Switch", [9, 10], "if move _10 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [89], "_0 = const false; storage_dead(_10); storage_dead(_9); storage_dead(_7); goto bb89;"⟩,
+  ⟨"rupti_cupti::ffi::getenv_raw", [11, 91], "storage_dead(_10); storage_dead(_9); storage_dead(_7); storage_live(force); storage_live(_146); _146 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const} with_metadata(const 19usize); force = getenv_raw(move _146) -> bb11 (unwind: bb91);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [12, 91], "fake_read(force); storage_live(_12); storage_live(_13); _13 = copy force; _12 = core::ptr::const_ptr::{*const T}::is_null<i8>(move _13) -> bb12 (unwind: bb91);"⟩,
+  ⟨"Switch", [13, 14], "if move _12 -> bb13 else -> bb14;"⟩,
+  ⟨"Goto", [19], "storage_dead(_13); goto bb19;"⟩,
+  ⟨"Switch", [15, 18], "storage_dead(_13); storage_live(_14); storage_live(_15); storage_live(_16); _16 = copy (*force); _15 = cast<u8>(move _16); storage_dead(_16); _14 = move _15 == const 49u8; if move _14 -> bb15 else -> bb18;"⟩,
+  ⟨"core::sync::atomic::store", [16, 91], "storage_dead(_15); storage_live(_17); storage_live(_18); storage_live(_19); _19 = &ETBL_STATE; _18 = &(*_19); storage_live(_20); _20 = core::sync::atomic::Ordering::Release {  }; _17 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'64>(move _18, const -1i32, move _20) -> bb16 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::ffi::debug_log_backend", [17, 91], "storage_dead(_20); storage_dead(_18); storage_dead(_19); storage_dead(_17); storage_live(_21); storage_live(_147); _147 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const#1} with_metadata(const 7usize); _21 = debug_log_backend(move _147) -> bb17 (unwind: bb91);"⟩,
+  ⟨"Goto", [88], "storage_dead(_21); _0 = const false; storage_dead(_14); storage_dead(_12); goto bb88;"⟩,
+  ⟨"Goto", [19], "storage_dead(_15); goto bb19;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [20, 91], "storage_dead(_14); storage_dead(_12); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = &ETBL_STATE; _25 = &(*_26); storage_live(_27); _27 = core::sync::atomic::Ordering::AcqRel {  }; storage_live(_28); _28 = core::sync::atomic::Ordering::Acquire {  }; _24 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::compare_exchange<'59>(move _25, const 0i32, const 1i32, move _27, move _28) -> bb20 (unwind: bb91);"⟩,
+  ⟨"core::result::is_err", [21, 91], "_23 = &_24; storage_dead(_28); storage_dead(_27); storage_dead(_25); _22 = is_err<'68, i32, i32>[{built_in impl Sized for i32}, {built_in impl Sized for i32}](move _23) -> bb21 (unwind: bb91);"⟩,
+  ⟨"Switch", [22, 29], "if move _22 -> bb22 else -> bb29;"⟩,
+  ⟨"Goto", [23], "storage_dead(_26); storage_dead(_24); storage_dead(_23); goto bb23;"⟩,
+  ⟨"core::sync::atomic::load", [24, 91], "storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &ETBL_STATE; _31 = &(*_32); storage_live(_33); _33 = core::sync::atomic::Ordering::Acquire {  }; _30 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'75>(move _31, move _33) -> bb24 (unwind: bb91);"⟩,
+  ⟨"Switch", [25, 27], "storage_dead(_33); storage_dead(_31); _29 = move _30 == const 1i32; if move _29 -> bb25 else -> bb27;"⟩,
+  ⟨"core::hint::spin_loop", [26, 91], "storage_dead(_32); storage_dead(_30); storage_live(_34); _34 = spin_loop() -> bb26 (unwind: bb91);"⟩,
+  ⟨"Goto", [23], "storage_dead(_34); storage_dead(_29); goto bb23;"⟩,
+  ⟨"core::sync::atomic::load", [28, 91], "storage_dead(_32); storage_dead(_30); storage_dead(_29); storage_live(_35); storage_live(_36); storage_live(_37); _37 = &ETBL_STATE; _36 = &(*_37); storage_live(_38); _38 = core::sync::atomic::Ordering::Acquire {  }; _35 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'83>(move _36, move _38) -> bb28 (unwind: bb91);"⟩,
+  ⟨"Goto", [88], "storage_dead(_38); storage_dead(_36); _0 = move _35 == const 2i32; storage_dead(_35); storage_dead(_37); storage_dead(_22); goto bb88;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [30, 91], "storage_dead(_26); storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_live(_44); storage_live(_45); storage_live(_46); storage_live(_47); _47 = &SYM_ETBL; _46 = &(*_47); _45 = &(*_46); storage_live(_148); _148 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const#2} with_metadata(const 17usize); _44 = load_fn<unsafe extern \"C\" fn(*mut *const c_void, *const EtblUuid) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut *const c_void, *const EtblUuid) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut *const c_void, *const EtblUuid) -> i32}](move _45, move _148) -> bb30 (unwind: bb91);"⟩,
+  ⟨"Switch", [31, 86], "storage_dead(_45); _48 = @discriminant(_44); switch move _48 -> 1isize: bb31, otherwise: bb86;"⟩,
+  ⟨"rupti_cupti::etbl::fetch_core_tables", [32, 91], "storage_live(get_et); get_et = copy (_44 as variant Option::Some)._0; storage_dead(_47); storage_dead(_46); storage_dead(_44); storage_live(_56); storage_live(_57); _57 = copy get_et; _56 = fetch_core_tables(move _57) -> bb32 (unwind: bb91);"⟩,
+  ⟨"Switch", [33, 83], "storage_dead(_57); _58 = @discriminant(_56); switch move _58 -> 1isize: bb33, otherwise: bb83;"⟩,
+  ⟨"core::ptr::const_ptr::add", [34, 91], "storage_live(tc_arr); tc_arr = copy (_56 as variant Option::Some)._0._0; storage_live(pb_arr); pb_arr = copy (_56 as variant Option::Some)._0._1; storage_live(pt_arr); pt_arr = copy (_56 as variant Option::Some)._0._2; storage_dead(_56); storage_live(_64); storage_live(_65); storage_live(_66); storage_live(_67); storage_live(_68); _68 = copy tc_arr; _67 = core::ptr::const_ptr::{*const T}::add<*const c_void>[{built_in impl Sized for *const c_void}](move _68, const 3usize) -> bb34 (unwind: bb91);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [35, 91], "storage_dead(_68); _66 = copy (*_67); _65 = cast_mut<c_void>(move _66) -> bb35 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::fn_from_ptr", [36, 91], "storage_dead(_66); _64 = fn_from_ptr<unsafe extern \"C\" fn(*mut u32, *const c_void, *mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut u32, *const c_void, *mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut u32, *const c_void, *mut c_void) -> i32}](move _65) -> bb36 (unwind: bb91);"⟩,
+  ⟨"Switch", [37, 80], "storage_dead(_65); _69 = @discriminant(_64); switch move _69 -> 1isize: bb37, otherwise: bb80;"⟩,
+  ⟨"rupti_cupti::ffi::etbl_dispatch_fn", [38, 91], "storage_live(sub_fn); sub_fn = copy (_64 as variant Option::Some)._0; storage_dead(_67); storage_dead(_64); storage_live(h); h = const 0u32; fake_read(h); storage_live(_71); storage_live(_72); storage_live(_73); _73 = copy sub_fn; storage_live(_74); storage_live(_75); _75 = &mut h; _74 = &raw mut (*_75); storage_live(_76); _76 = etbl_dispatch_fn() -> bb38 (unwind: bb91);"⟩,
+  ⟨"core::ptr::null_mut", [39, 91], "storage_live(_77); _77 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb39 (unwind: bb91);"⟩,
+  ⟨"Indirect", [40, 91], "_72 = (move _73)(move _74, move _76, move _77) -> bb40 (unwind: bb91);"⟩,
+  ⟨"Switch", [41, 42], "storage_dead(_77); storage_dead(_76); storage_dead(_74); storage_dead(_73); _71 = move _72 != const 0i32; if move _71 -> bb41 else -> bb42;"⟩,
+  ⟨"Goto", [44], "storage_dead(_75); storage_dead(_72); goto bb44;"⟩,
+  ⟨"Switch", [43, 47], "storage_dead(_75); storage_dead(_72); storage_live(_78); storage_live(_79); _79 = copy h; _78 = move _79 == const 0u32; if move _78 -> bb43 else -> bb47;"⟩,
+  ⟨"Goto", [44], "storage_dead(_79); goto bb44;"⟩,
+  ⟨"core::sync::atomic::store", [45, 91], "storage_live(_80); storage_live(_81); storage_live(_82); _82 = &ETBL_STATE; _81 = &(*_82); storage_live(_83); _83 = core::sync::atomic::Ordering::Release {  }; _80 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'95>(move _81, const -1i32, move _83) -> bb45 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::ffi::debug_log_backend", [46, 91], "storage_dead(_83); storage_dead(_81); storage_dead(_82); storage_dead(_80); storage_live(_84); storage_live(_149); _149 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const#3} with_metadata(const 7usize); _84 = debug_log_backend(move _149) -> bb46 (unwind: bb91);"⟩,
+  ⟨"Goto", [82], "storage_dead(_84); _0 = const false; storage_dead(_78); storage_dead(_71); storage_dead(h); storage_dead(sub_fn); goto bb82;"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [48, 91], "storage_dead(_79); storage_dead(_78); storage_dead(_71); storage_live(_85); storage_live(_86); storage_live(_87); _87 = &ETBL_TC; _86 = &(*_87); storage_live(_88); storage_live(_89); _89 = copy tc_arr; _88 = cast_mut<*const c_void>(move _89) -> bb48 (unwind: bb91);"⟩,
+  ⟨"core::sync::atomic::store", [49, 91], "storage_dead(_89); storage_live(_90); _90 = core::sync::atomic::Ordering::Release {  }; _85 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'101, *const c_void>[{built_in impl Sized for *const c_void}](move _86, move _88, move _90) -> bb49 (unwind: bb91);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [50, 91], "storage_dead(_90); storage_dead(_88); storage_dead(_86); storage_dead(_87); storage_dead(_85); storage_live(_91); storage_live(_92); storage_live(_93); _93 = &ETBL_PB; _92 = &(*_93); storage_live(_94); storage_live(_95); _95 = copy pb_arr; _94 = cast_mut<*const c_void>(move _95) -> bb50 (unwind: bb91);"⟩,
+  ⟨"core::sync::atomic::store", [51, 91], "storage_dead(_95); storage_live(_96); _96 = core::sync::atomic::Ordering::Release {  }; _91 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'105, *const c_void>[{built_in impl Sized for *const c_void}](move _92, move _94, move _96) -> bb51 (unwind: bb91);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [52, 91], "storage_dead(_96); storage_dead(_94); storage_dead(_92); storage_dead(_93); storage_dead(_91); storage_live(_97); storage_live(_98); storage_live(_99); _99 = &ETBL_PT; _98 = &(*_99); storage_live(_100); storage_live(_101); _101 = copy pt_arr; _100 = cast_mut<*const c_void>(move _101) -> bb52 (unwind: bb91);"⟩,
+  ⟨"core::sync::atomic::store", [53, 91], "storage_dead(_101); storage_live(_102); _102 = core::sync::atomic::Ordering::Release {  }; _97 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'109, *const c_void>[{built_in impl Sized for *const c_void}](move _98, move _100, move _102) -> bb53 (unwind: bb91);"⟩,
+  ⟨"core::sync::atomic::store", [54, 91], "storage_dead(_102); storage_dead(_100); storage_dead(_98); storage_dead(_99); storage_dead(_97); storage_live(_103); storage_live(_104); storage_live(_105); _105 = &ETBL_HANDLE; _104 = &(*_105); storage_live(_106); _106 = copy h; storage_live(_107); _107 = core::sync::atomic::Ordering::Release {  }; _103 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'114>(move _104, move _106, move _107) -> bb54 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::etbl::lock_sync", [55, 91], "storage_dead(_107); storage_dead(_106); storage_dead(_104); storage_dead(_105); storage_dead(_103); storage_live(_108); _108 = lock_sync() -> bb55 (unwind: bb91);"⟩,
+  ⟨"core::cell::get", [56, 91], "storage_dead(_108); storage_live(_109); storage_live(_110); storage_live(_111); storage_live(_112); storage_live(_113); _113 = &APPLIED; _112 = &(*_113)._0; _111 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'119, AppliedState>[{built_in impl MetaSized for AppliedState}](move _112) -> bb56 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::etbl::reset", [57, 91], "storage_dead(_112); _110 = &two-phase-mut (*_111); _109 = rupti_cupti::etbl::{AppliedState}::reset<'123>(move _110) -> bb57 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::etbl::unlock_sync", [58, 91], "storage_dead(_110); storage_dead(_113); storage_dead(_111); storage_dead(_109); storage_live(_114); _114 = unlock_sync() -> bb58 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::ffi::getenv_raw", [59, 91], "storage_dead(_114); storage_live(force_ptx); storage_live(_150); _150 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const#4} with_metadata(const 22usize); force_ptx = getenv_raw(move _150) -> bb59 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::graphs::graph_node_budget", [60, 91], "fake_read(force_ptx); storage_live(budget); budget = graph_node_budget() -> bb60 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::graphs::graph_set_budget", [61, 91], "fake_read(budget); storage_live(_117); storage_live(_118); _118 = copy budget; _117 = graph_set_budget(move _118) -> bb61 (unwind: bb91);"⟩,
+  ⟨"core::sync::atomic::store", [62, 91], "storage_dead(_118); storage_dead(_117); storage_live(whole); storage_live(_120); _120 = copy budget; whole = move _120 == const 0u32; storage_dead(_120); fake_read(whole); storage_live(_121); storage_live(_122); storage_live(_123); _123 = &GRAPH_WHOLE; _122 = &(*_123); storage_live(_124); _124 = copy whole; storage_live(_125); _125 = core::sync::atomic::Ordering::Release {  }; _121 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'129>(move _122, move _124, move _125) -> bb62 (unwind: bb91);"⟩,
+  ⟨"Switch", [71, 63], "storage_dead(_125); storage_dead(_124); storage_dead(_122); storage_dead(_123); storage_dead(_121); storage_live(_126); _126 = copy whole; if move _126 -> bb71 else -> bb63;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [64, 91], "storage_live(_127); storage_live(_128); _128 = copy force_ptx; _127 = core::ptr::const_ptr::{*const T}::is_null<i8>(move _128) -> bb64 (unwind: bb91);"⟩,
+  ⟨"Switch", [65, 66], "if move _127 -> bb65 else -> bb66;"⟩,
+  ⟨"Goto", [68], "storage_dead(_128); goto bb68;"⟩,
+  ⟨"Switch", [67, 70], "storage_dead(_128); storage_live(_129); storage_live(_130); storage_live(_131); _131 = copy (*force_ptx); _130 = cast<u8>(move _131); storage_dead(_131); _129 = move _130 != const 49u8; if move _129 -> bb67 else -> bb70;"⟩,
+  ⟨"Goto", [68], "storage_dead(_130); goto bb68;"⟩,
+  ⟨"rupti_cupti::etbl::init_qmd_tables", [69, 91], "storage_live(_132); storage_live(_133); _133 = copy get_et; storage_live(_134); _134 = copy tc_arr; storage_live(_135); _135 = copy h; _132 = init_qmd_tables(move _133, move _134, move _135) -> bb69 (unwind: bb91);"⟩,
+  ⟨"Goto", [71], "storage_dead(_135); storage_dead(_134); storage_dead(_133); storage_dead(_132); goto bb71;"⟩,
+  ⟨"Goto", [71], "storage_dead(_130); goto bb71;"⟩,
+  ⟨"core::sync::atomic::store", [72, 91], "storage_dead(_129); storage_dead(_127); storage_dead(_126); storage_live(_136); storage_live(_137); storage_live(_138); _138 = &ETBL_STATE; _137 = &(*_138); storage_live(_139); _139 = core::sync::atomic::Ordering::Release {  }; _136 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'133>(move _137, const 2i32, move _139) -> bb72 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::ffi::debug_log_backend", [73, 91], "storage_dead(_139); storage_dead(_137); storage_dead(_138); storage_dead(_136); storage_live(_140); storage_live(_151); _151 = &rupti_cupti::etbl::etbl_ensure_init::{promoted_const#5} with_metadata(const 5usize); _140 = debug_log_backend(move _151) -> bb73 (unwind: bb91);"⟩,
+  ⟨"rupti_cupti::ffi::dyn_current_context", [74, 91], "storage_dead(_140); storage_live(ctx); ctx = dyn_current_context() -> bb74 (unwind: bb91);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [75, 91], "fake_read(ctx); storage_live(_142); storage_live(_143); _143 = copy ctx; _142 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _143) -> bb75 (unwind: bb91);"⟩,
+  ⟨"Switch", [76, 77], "if move _142 -> bb76 else -> bb77;"⟩,
+  ⟨"Goto", [79], "storage_dead(_143); goto bb79;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [78, 91], "storage_dead(_143); storage_live(_144); storage_live(_145); _145 = copy ctx; _144 = ensure_ring(move _145) -> bb78 (unwind: bb91);"⟩,
+  ⟨"Goto", [79], "storage_dead(_145); storage_dead(_144); goto bb79;"⟩,
+  ⟨"Goto", [90], "storage_dead(_142); _0 = const true; storage_dead(ctx); storage_dead(whole); storage_dead(budget); storage_dead(force_ptx); storage_dead(h); storage_dead(sub_fn); storage_dead(pt_arr); storage_dead(pb_arr); storage_dead(tc_arr); storage_dead(get_et); storage_dead(force); storage_dead(st); goto bb90;"⟩,
+  ⟨"core::sync::atomic::store", [81, 91], "storage_dead(_67); storage_dead(_64); storage_live(_59); storage_live(_60); storage_live(_61); _61 = &ETBL_STATE; _60 = &(*_61); storage_live(_62); _62 = core::sync::atomic::Ordering::Release {  }; _59 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'91>(move _60, const 0i32, move _62) -> bb81 (unwind: bb91);"⟩,
+  ⟨"Goto", [82], "storage_dead(_62); storage_dead(_60); storage_dead(_61); storage_dead(_59); _0 = const false; goto bb82;"⟩,
+  ⟨"Goto", [85], "storage_dead(pt_arr); storage_dead(pb_arr); storage_dead(tc_arr); goto bb85;"⟩,
+  ⟨"core::sync::atomic::store", [84, 91], "storage_dead(_56); storage_live(_49); storage_live(_50); storage_live(_51); _51 = &ETBL_STATE; _50 = &(*_51); storage_live(_52); _52 = core::sync::atomic::Ordering::Release {  }; _49 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'87>(move _50, const 0i32, move _52) -> bb84 (unwind: bb91);"⟩,
+  ⟨"Goto", [85], "storage_dead(_52); storage_dead(_50); storage_dead(_51); storage_dead(_49); _0 = const false; goto bb85;"⟩,
+  ⟨"Goto", [88], "storage_dead(get_et); goto bb88;"⟩,
+  ⟨"core::sync::atomic::store", [87, 91], "storage_dead(_47); storage_dead(_46); storage_dead(_44); storage_live(_39); storage_live(_40); storage_live(_41); _41 = &ETBL_STATE; _40 = &(*_41); storage_live(_42); _42 = core::sync::atomic::Ordering::Release {  }; _39 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'79>(move _40, const 0i32, move _42) -> bb87 (unwind: bb91);"⟩,
+  ⟨"Goto", [88], "storage_dead(_42); storage_dead(_40); storage_dead(_41); storage_dead(_39); _0 = const false; goto bb88;"⟩,
+  ⟨"Goto", [89], "storage_dead(force); goto bb89;"⟩,
+  ⟨"Goto", [90], "storage_dead(st); goto bb90;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1346 rupti_cupti::etbl::etbl_fast_mask
+def «cupti_etbl_etbl_fast_mask» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::kinds", [1, 7], "storage_live(_0); storage_live(k); k = kinds() -> bb1 (unwind: bb7);"⟩,
+  ⟨"rupti_cupti::scopes::scope_is_scoped", [2, 7], "fake_read(k); storage_live(_3); _3 = scope_is_scoped() -> bb2 (unwind: bb7);"⟩,
+  ⟨"Switch", [3, 5], "if move _3 -> bb3 else -> bb5;"⟩,
+  ⟨"rupti_cupti::scopes::scoped_mask", [4, 7], "storage_live(_4); _4 = copy ctx; storage_live(_5); _5 = copy k; _0 = scoped_mask(move _4, move _5) -> bb4 (unwind: bb7);"⟩,
+  ⟨"Goto", [6], "storage_dead(_5); storage_dead(_4); goto bb6;"⟩,
+  ⟨"Goto", [6], "_0 = copy k; goto bb6;"⟩,
+  ⟨"Return", [], "storage_dead(_3); storage_dead(k); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3393 rupti_cupti::etbl::etbl_finalize
+def «cupti_etbl_etbl_finalize» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::cap_stream_clear", [1, 23], "storage_live(_0); storage_live(_13); storage_live(_1); _1 = cap_stream_clear() -> bb1 (unwind: bb23);"⟩,
+  ⟨"core::sync::atomic::store", [2, 23], "storage_dead(_1); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &ETBL_DOM3_LAYOUT; _3 = &(*_4); storage_live(_5); _5 = core::sync::atomic::Ordering::Release {  }; _2 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'25>(move _3, const 0u8, move _5) -> bb2 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_active", [3, 23], "storage_dead(_5); storage_dead(_3); storage_dead(_4); storage_dead(_2); storage_live(_6); _6 = etbl_active() -> bb3 (unwind: bb23);"⟩,
+  ⟨"Switch", [4, 21], "if move _6 -> bb4 else -> bb21;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [5, 23], "storage_live(_7); _7 = in_fork_child() -> bb5 (unwind: bb23);"⟩,
+  ⟨"Switch", [21, 6], "if move _7 -> bb21 else -> bb6;"⟩,
+  ⟨"rupti_cupti::etbl::lock_sync", [7, 23], "storage_dead(_7); storage_dead(_6); storage_live(_8); _8 = lock_sync() -> bb7 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [8, 23], "storage_dead(_8); storage_live(_9); storage_live(_10); storage_live(_11); storage_live(_12); _12 = &ETBL_TC; _11 = &(*_12); _10 = &(*_11); _9 = rupti_cupti::etbl::table_fn<'30, unsafe extern \"C\" fn(u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32, u32) -> i32}](move _10, const 8usize) -> bb8 (unwind: bb23);"⟩,
+  ⟨"Switch", [9, 12], "storage_dead(_10); _13 = @discriminant(_9); switch move _13 -> 1isize: bb9, otherwise: bb12;"⟩,
+  ⟨"core::sync::atomic::load", [10, 23], "storage_live(en_all); en_all = copy (_9 as variant Option::Some)._0; storage_live(_15); storage_live(_16); _16 = copy en_all; storage_live(_17); storage_live(_18); storage_live(_19); _19 = &ETBL_HANDLE; _18 = &(*_19); storage_live(_20); _20 = core::sync::atomic::Ordering::Acquire {  }; _17 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'35>(move _18, move _20) -> bb10 (unwind: bb23);"⟩,
+  ⟨"Indirect", [11, 23], "storage_dead(_20); storage_dead(_18); _15 = (move _16)(const 0u32, move _17) -> bb11 (unwind: bb23);"⟩,
+  ⟨"Goto", [12], "storage_dead(_17); storage_dead(_16); storage_dead(_19); storage_dead(_15); storage_dead(en_all); goto bb12;"⟩,
+  ⟨"core::cell::get", [13, 23], "storage_dead(_12); storage_dead(_11); storage_dead(_9); storage_live(_21); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); _25 = &APPLIED; _24 = &(*_25)._0; _23 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'40, AppliedState>[{built_in impl MetaSized for AppliedState}](move _24) -> bb13 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::reset", [14, 23], "storage_dead(_24); _22 = &two-phase-mut (*_23); _21 = rupti_cupti::etbl::{AppliedState}::reset<'44>(move _22) -> bb14 (unwind: bb23);"⟩,
+  ⟨"core::sync::atomic::store", [15, 23], "storage_dead(_22); storage_dead(_25); storage_dead(_23); storage_dead(_21); storage_live(_26); storage_live(_27); storage_live(_28); _28 = &ETBL_SIG_A; _27 = &(*_28); storage_live(_29); _29 = core::sync::atomic::Ordering::Release {  }; _26 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'49>(move _27, const 0u64, move _29) -> bb15 (unwind: bb23);"⟩,
+  ⟨"core::sync::atomic::store", [16, 23], "storage_dead(_29); storage_dead(_27); storage_dead(_28); storage_dead(_26); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &ETBL_SIG_B; _31 = &(*_32); storage_live(_33); _33 = core::sync::atomic::Ordering::Release {  }; _30 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'53>(move _31, const 0u64, move _33) -> bb16 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::unlock_sync", [17, 23], "storage_dead(_33); storage_dead(_31); storage_dead(_32); storage_dead(_30); storage_live(_34); _34 = unlock_sync() -> bb17 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_drain", [18, 23], "storage_dead(_34); storage_live(_35); _35 = etbl_drain(const true) -> bb18 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::reclaim_deferred", [19, 23], "storage_dead(_35); storage_live(_36); _36 = reclaim_deferred() -> bb19 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::ffi::detach_driver", [20, 23], "storage_dead(_36); storage_live(_37); _37 = detach_driver() -> bb20 (unwind: bb23);"⟩,
+  ⟨"Goto", [22], "storage_dead(_37); _0 = (); goto bb22;"⟩,
+  ⟨"Goto", [22], "_0 = (); storage_dead(_7); storage_dead(_6); goto bb22;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:510 rupti_cupti::etbl::etbl_in_hw_cb
+def «cupti_etbl_etbl_in_hw_cb» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 2], "storage_live(_0); storage_live(_1); _1 = tls_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = copy (*_1).in_hw_cb; storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:497 rupti_cupti::etbl::etbl_in_internal_cb
+def «cupti_etbl_etbl_in_internal_cb» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 2], "storage_live(_0); storage_live(_1); _1 = tls_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = copy (*_1).in_alloc; storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:610 rupti_cupti::etbl::etbl_is_default_stream
+def «cupti_etbl_etbl_is_default_stream» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::is_null", [1, 13], "storage_live(_0); storage_live(_12); storage_live(_3); storage_live(_4); _4 = copy ctx; _3 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _4) -> bb1 (unwind: bb13);"⟩,
+  ⟨"Switch", [2, 3], "if move _3 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [5], "storage_dead(_4); goto bb5;"⟩,
+  ⟨"Switch", [4, 6], "storage_dead(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = copy stream; _6 = cast_expose<usize>(move _7); storage_dead(_7); _5 = move _6 <= const 2usize; if move _5 -> bb4 else -> bb6;"⟩,
+  ⟨"Goto", [5], "storage_dead(_6); goto bb5;"⟩,
+  ⟨"Goto", [12], "_0 = const false; storage_dead(_5); storage_dead(_3); goto bb12;"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [7, 13], "storage_dead(_6); storage_dead(_5); storage_dead(_3); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy ctx; _10 = find_ring(move _11) -> bb7 (unwind: bb13);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [8, 13], "storage_dead(_11); _9 = ring_at(move _10) -> bb8 (unwind: bb13);"⟩,
+  ⟨"Switch", [9, 11], "storage_dead(_10); _12 = @discriminant(_9); switch move _12 -> 1isize: bb9, otherwise: bb11;"⟩,
+  ⟨"core::sync::atomic::load", [10, 13], "storage_live(r); r = copy (_9 as variant Option::Some)._0; storage_dead(_9); storage_live(_13); storage_live(_14); _14 = &(*r).default_stream_ptr; storage_live(_15); _15 = core::sync::atomic::Ordering::Acquire {  }; _13 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'26>(move _14, move _15) -> bb10 (unwind: bb13);"⟩,
+  ⟨"Goto", [12], "storage_dead(_15); storage_dead(_14); storage_live(_16); storage_live(_17); _17 = copy stream; _16 = cast_expose<usize>(move _17); storage_dead(_17); _0 = move _13 == move _16; storage_dead(_16); storage_dead(_13); storage_dead(r); goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_9); _0 = const false; goto bb12;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2883 rupti_cupti::etbl::etbl_on_callback
+def «cupti_etbl_etbl_on_callback» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::in_fork_child", [1, 30], "storage_live(_0); storage_live(_5); _5 = in_fork_child() -> bb1 (unwind: bb30);"⟩,
+  ⟨"Switch", [7, 2], "if move _5 -> bb7 else -> bb2;"⟩,
+  ⟨"rupti_cupti::ffi::users_exiting", [3, 30], "storage_live(_6); _6 = users_exiting() -> bb3 (unwind: bb30);"⟩,
+  ⟨"Switch", [7, 4], "if move _6 -> bb7 else -> bb4;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [5, 30], "storage_live(_7); storage_live(_8); _8 = copy cbdata; _7 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _8) -> bb5 (unwind: bb30);"⟩,
+  ⟨"Switch", [6, 8], "if move _7 -> bb6 else -> bb8;"⟩,
+  ⟨"Goto", [7], "storage_dead(_8); goto bb7;"⟩,
+  ⟨"Goto", [29], "_0 = (); storage_dead(_7); storage_dead(_6); storage_dead(_5); goto bb29;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [9, 30], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(tls); tls = tls_ptr() -> bb9 (unwind: bb30);"⟩,
+  ⟨"Switch", [10, 11], "fake_read(tls); storage_live(_10); _10 = copy (*tls).in_alloc; if move _10 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [29], "_0 = (); storage_dead(_10); storage_dead(tls); goto bb29;"⟩,
+  ⟨"rupti_cupti::ffi::ensure_tid_pid", [12, 30], "storage_dead(_10); storage_live(_13); _13 = (const 0u32, const 0u32); storage_live(pid); pid = copy _13._0; storage_live(tid); tid = copy _13._1; storage_dead(_13); storage_live(_14); storage_live(_15); storage_live(_16); _16 = &mut pid; _15 = &raw mut (*_16); storage_live(_17); storage_live(_18); _18 = &mut tid; _17 = &raw mut (*_18); _14 = ensure_tid_pid(move _15, move _17) -> bb12 (unwind: bb30);"⟩,
+  ⟨"Switch", [13, 14], "storage_dead(_17); storage_dead(_15); storage_dead(_18); storage_dead(_16); storage_dead(_14); storage_live(_19); storage_live(_20); _20 = copy domain; _19 = move _20 == const 6u32; if move _19 -> bb13 else -> bb14;"⟩,
+  ⟨"Goto", [16], "storage_dead(_20); goto bb16;"⟩,
+  ⟨"Switch", [15, 19], "storage_dead(_20); storage_live(_21); storage_live(_22); _22 = copy domain; _21 = move _22 == const 7u32; if move _21 -> bb15 else -> bb19;"⟩,
+  ⟨"Goto", [16], "storage_dead(_22); goto bb16;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [17, 30], "storage_live(cb); storage_live(_24); storage_live(_25); _25 = copy cbdata; _24 = core::ptr::const_ptr::{*const T}::cast<c_void, EtblApiCbData>[{built_in impl Sized for EtblApiCbData}](move _25) -> bb17 (unwind: bb30);"⟩,
+  ⟨"rupti_cupti::etbl::on_api", [18, 30], "storage_dead(_25); cb = &(*_24); fake_read(cb); storage_live(_26); storage_live(_27); _27 = copy domain; storage_live(_28); _28 = copy cbid; storage_live(_29); _29 = &(*cb); storage_live(_30); _30 = copy tls; storage_live(_31); _31 = copy pid; storage_live(_32); _32 = copy tid; _26 = on_api<'9>(move _27, move _28, move _29, move _30, move _31, move _32) -> bb18 (unwind: bb30);"⟩,
+  ⟨"Goto", [28], "storage_dead(_32); storage_dead(_31); storage_dead(_30); storage_dead(_29); storage_dead(_28); storage_dead(_27); storage_dead(_26); _0 = (); storage_dead(_24); storage_dead(cb); goto bb28;"⟩,
+  ⟨"Switch", [20, 21], "storage_dead(_22); storage_live(_33); switch copy domain -> 3u32: bb20, 8u32: bb20, 9u32: bb20, 11u32: bb20, otherwise: bb21;"⟩,
+  ⟨"Goto", [22], "_33 = const true; goto bb22;"⟩,
+  ⟨"Goto", [22], "_33 = const false; goto bb22;"⟩,
+  ⟨"Switch", [23, 25], "if move _33 -> bb23 else -> bb25;"⟩,
+  ⟨"rupti_cupti::etbl::on_hw_domain", [24, 30], "storage_live(_34); storage_live(_35); _35 = copy domain; storage_live(_36); _36 = copy cbid; storage_live(_37); _37 = copy cbdata; storage_live(_38); _38 = copy tls; storage_live(_39); _39 = copy tid; _34 = on_hw_domain(move _35, move _36, move _37, move _38, move _39) -> bb24 (unwind: bb30);"⟩,
+  ⟨"Goto", [27], "storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_34); _0 = (); goto bb27;"⟩,
+  ⟨"rupti_cupti::etbl::on_aux_domain", [26, 30], "storage_live(_40); storage_live(_41); _41 = copy domain; storage_live(_42); _42 = copy cbid; storage_live(_43); _43 = copy cbdata; _40 = on_aux_domain(move _41, move _42, move _43) -> bb26 (unwind: bb30);"⟩,
+  ⟨"Goto", [27], "storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); _0 = (); goto bb27;"⟩,
+  ⟨"Goto", [28], "storage_dead(_33); goto bb28;"⟩,
+  ⟨"Goto", [29], "storage_dead(_21); storage_dead(_19); storage_dead(tid); storage_dead(pid); storage_dead(tls); goto bb29;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1097 rupti_cupti::etbl::etbl_recalibrate_all
+def «cupti_etbl_etbl_recalibrate_all» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_active", [1, 23], "storage_live(_0); storage_live(_14); storage_live(_1); _1 = etbl_active() -> bb1 (unwind: bb23);"⟩,
+  ⟨"Switch", [2, 21], "if move _1 -> bb2 else -> bb21;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [3, 23], "storage_live(_2); _2 = in_fork_child() -> bb3 (unwind: bb23);"⟩,
+  ⟨"Switch", [21, 4], "if move _2 -> bb21 else -> bb4;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [5, 23], "storage_dead(_2); storage_dead(_1); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb5 (unwind: bb23);"⟩,
+  ⟨"core::slice::iter", [6, 23], "fake_read(prev); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); _9 = &HW_RINGS; _8 = &(*_9); _7 = unsize_cast<&'63 [HwCtxRing], 16usize>(move _8); storage_dead(_8); _6 = iter<'67, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _7) -> bb6 (unwind: bb23);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [7, 23], "storage_dead(_7); _5 = enumerate<Iter<'79, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'79, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'79, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _6) -> bb7 (unwind: bb23);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [8, 23], "storage_dead(_6); _4 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'169, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _5) -> bb8 (unwind: bb23);"⟩,
+  ⟨"Goto", [9], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb9;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [10, 23], "storage_live(_11); storage_live(_12); storage_live(_13); _13 = &mut iter; _12 = &two-phase-mut (*_13); _11 = impl_Iterator_for_Enumerate::next<'297, Iter<'278, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'278, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'278, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _12) -> bb10 (unwind: bb23);"⟩,
+  ⟨"Switch", [11, 13, 20], "storage_dead(_12); _14 = @discriminant(_11); switch move _14 -> 0isize: bb11, 1isize: bb13, otherwise: bb20;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [12, 23], "storage_dead(_13); storage_dead(_11); storage_dead(iter); storage_dead(_9); storage_dead(_4); storage_live(_26); storage_live(_27); _27 = copy prev; _26 = rupti_cupti::etbl::etbl_set_in_alloc(move _27) -> bb12 (unwind: bb23);"⟩,
+  ⟨"Goto", [22], "storage_dead(_27); storage_dead(_26); _0 = (); storage_dead(prev); goto bb22;"⟩,
+  ⟨"core::sync::atomic::load", [14, 23], "storage_live(i); i = copy (_11 as variant Option::Some)._0._0; storage_live(r); r = copy (_11 as variant Option::Some)._0._1; storage_live(_17); storage_live(_18); storage_live(_19); _19 = &(*r).ctx; storage_live(_20); _20 = core::sync::atomic::Ordering::Acquire {  }; _18 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'315>(move _19, move _20) -> bb14 (unwind: bb23);"⟩,
+  ⟨"Switch", [15, 18], "storage_dead(_20); storage_dead(_19); _17 = move _18 > const 2usize; if move _17 -> bb15 else -> bb18;"⟩,
+  ⟨"core::sync::atomic::load", [16, 23], "storage_dead(_18); storage_live(_21); storage_live(_22); _22 = copy i; storage_live(_23); storage_live(_24); _24 = &(*r).dev; storage_live(_25); _25 = core::sync::atomic::Ordering::Acquire {  }; _23 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'319>(move _24, move _25) -> bb16 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::etbl::calibrate_ring", [17, 23], "storage_dead(_25); storage_dead(_24); _21 = calibrate_ring(move _22, move _23) -> bb17 (unwind: bb23);"⟩,
+  ⟨"Goto", [19], "storage_dead(_23); storage_dead(_22); storage_dead(_21); goto bb19;"⟩,
+  ⟨"Goto", [19], "storage_dead(_18); goto bb19;"⟩,
+  ⟨"Goto", [9], "storage_dead(_17); storage_dead(r); storage_dead(i); storage_dead(_13); storage_dead(_11); goto bb9;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_11); undefined_behavior;"⟩,
+  ⟨"Goto", [22], "_0 = (); storage_dead(_2); storage_dead(_1); goto bb22;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:464 rupti_cupti::etbl::etbl_reset_bits
+def «cupti_etbl_etbl_reset_bits» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_set_api_all", [1, 4], "storage_live(_0); storage_live(_1); _1 = etbl_set_api_all(const 1u32, const false) -> bb1 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_api_all", [2, 4], "storage_dead(_1); storage_live(_2); _2 = etbl_set_api_all(const 2u32, const false) -> bb2 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_cb_all", [3, 4], "storage_dead(_2); storage_live(_3); _3 = etbl_set_cb_all(const 0u32, const false) -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "storage_dead(_3); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1221 rupti_cupti::etbl::etbl_retire_ctx
+def «cupti_etbl_etbl_retire_ctx» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_active", [1, 45], "storage_live(_0); storage_live(_24); storage_live(_3); _3 = etbl_active() -> bb1 (unwind: bb45);"⟩,
+  ⟨"Switch", [2, 43], "if move _3 -> bb2 else -> bb43;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [3, 45], "storage_live(_4); _4 = in_fork_child() -> bb3 (unwind: bb45);"⟩,
+  ⟨"Switch", [43, 4], "if move _4 -> bb43 else -> bb4;"⟩,
+  ⟨"rupti_cupti::etbl::reclaim_deferred", [5, 45], "storage_dead(_4); storage_dead(_3); storage_live(_5); _5 = reclaim_deferred() -> bb5 (unwind: bb45);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [6, 45], "storage_dead(_5); storage_live(free_h); storage_live(_7); storage_live(_8); storage_live(_9); _9 = &rupti_cupti::etbl::SYM_FREE_HOST; _8 = &(*_9); _7 = &(*_8); storage_live(_61); _61 = &rupti_cupti::etbl::etbl_retire_ctx::{promoted_const} with_metadata(const 14usize); free_h = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _7, move _61) -> bb6 (unwind: bb45);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [7, 45], "storage_dead(_7); fake_read(free_h); storage_dead(_9); storage_dead(_8); storage_live(unload_mod); storage_live(_11); storage_live(_12); storage_live(_13); _13 = &rupti_cupti::etbl::SYM_UNLOAD_MOD; _12 = &(*_13); _11 = &(*_12); storage_live(_62); _62 = &rupti_cupti::etbl::etbl_retire_ctx::{promoted_const#1} with_metadata(const 15usize); unload_mod = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _11, move _62) -> bb7 (unwind: bb45);"⟩,
+  ⟨"core::slice::iter", [8, 45], "storage_dead(_11); fake_read(unload_mod); storage_dead(_13); storage_dead(_12); storage_live(_14); storage_live(_15); storage_live(_16); storage_live(_17); storage_live(_18); storage_live(_19); _19 = &HW_RINGS; _18 = &(*_19); _17 = unsize_cast<&'79 [HwCtxRing], 16usize>(move _18); storage_dead(_18); _16 = iter<'83, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _17) -> bb8 (unwind: bb45);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [9, 45], "storage_dead(_17); _15 = enumerate<Iter<'95, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'95, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'95, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _16) -> bb9 (unwind: bb45);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [10, 45], "storage_dead(_16); _14 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'185, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _15) -> bb10 (unwind: bb45);"⟩,
+  ⟨"Goto", [11], "storage_dead(_15); storage_live(iter); iter = move _14; goto bb11;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [12, 45], "storage_live(_21); storage_live(_22); storage_live(_23); _23 = &mut iter; _22 = &two-phase-mut (*_23); _21 = impl_Iterator_for_Enumerate::next<'313, Iter<'294, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'294, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'294, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _22) -> bb12 (unwind: bb45);"⟩,
+  ⟨"Switch", [13, 14, 42], "storage_dead(_22); _24 = @discriminant(_21); switch move _24 -> 0isize: bb13, 1isize: bb14, otherwise: bb42;"⟩,
+  ⟨"Goto", [44], "_0 = (); storage_dead(_23); storage_dead(_21); storage_dead(iter); storage_dead(_19); storage_dead(_14); storage_dead(unload_mod); storage_dead(free_h); goto bb44;"⟩,
+  ⟨"core::sync::atomic::load", [15, 45], "storage_live(i); i = copy (_21 as variant Option::Some)._0._0; storage_live(r); r = copy (_21 as variant Option::Some)._0._1; storage_live(c); storage_live(_28); _28 = &(*r).ctx; storage_live(_29); _29 = core::sync::atomic::Ordering::Acquire {  }; c = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'331>(move _28, move _29) -> bb15 (unwind: bb45);"⟩,
+  ⟨"Switch", [16, 17], "storage_dead(_29); storage_dead(_28); fake_read(c); storage_live(_30); storage_live(_31); _31 = copy c; _30 = move _31 <= read ETBL_CTX_DEFERRED; if move _30 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [41], "storage_dead(_31); storage_dead(_30); goto bb41;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [18, 45], "storage_dead(_31); storage_dead(_30); storage_live(matches); storage_live(_33); storage_live(_34); _34 = copy ctx; _33 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _34) -> bb18 (unwind: bb45);"⟩,
+  ⟨"Switch", [19, 20], "if move _33 -> bb19 else -> bb20;"⟩,
+  ⟨"Goto", [23], "storage_dead(_34); goto bb23;"⟩,
+  ⟨"Switch", [21, 22], "storage_dead(_34); storage_live(_35); storage_live(_36); _36 = copy c; storage_live(_37); storage_live(_38); _38 = copy ctx; _37 = cast_expose<usize>(move _38); storage_dead(_38); _35 = move _36 == move _37; if move _35 -> bb21 else -> bb22;"⟩,
+  ⟨"Goto", [32], "storage_dead(_37); storage_dead(_36); matches = const true; goto bb32;"⟩,
+  ⟨"Goto", [23], "storage_dead(_37); storage_dead(_36); goto bb23;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [24, 45], "storage_live(_39); storage_live(_40); _40 = copy ctx; _39 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _40) -> bb24 (unwind: bb45);"⟩,
+  ⟨"Switch", [25, 29], "if move _39 -> bb25 else -> bb29;"⟩,
+  ⟨"Switch", [26, 28], "storage_dead(_40); storage_live(_41); storage_live(_42); _42 = copy dev_ord; _41 = move _42 >= const 0i32; if move _41 -> bb26 else -> bb28;"⟩,
+  ⟨"core::sync::atomic::load", [27, 45], "storage_dead(_42); storage_live(_43); storage_live(_44); _44 = &(*r).dev; storage_live(_45); _45 = core::sync::atomic::Ordering::Acquire {  }; _43 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'339>(move _44, move _45) -> bb27 (unwind: bb45);"⟩,
+  ⟨"Goto", [31], "storage_dead(_45); storage_dead(_44); storage_live(_46); _46 = copy dev_ord; matches = move _43 == move _46; storage_dead(_46); storage_dead(_43); goto bb31;"⟩,
+  ⟨"Goto", [30], "storage_dead(_42); goto bb30;"⟩,
+  ⟨"Goto", [30], "storage_dead(_40); goto bb30;"⟩,
+  ⟨"Goto", [31], "matches = const false; goto bb31;"⟩,
+  ⟨"Goto", [32], "storage_dead(_41); storage_dead(_39); goto bb32;"⟩,
+  ⟨"Switch", [33, 39], "storage_dead(_35); storage_dead(_33); fake_read(matches); storage_live(_47); _47 = copy matches; if move _47 -> bb33 else -> bb39;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [34, 45], "storage_dead(_47); storage_live(_48); storage_live(_49); storage_live(_50); storage_live(_51); _51 = &(*r).ctx; storage_live(_52); _52 = copy c; storage_live(_53); _53 = core::sync::atomic::Ordering::AcqRel {  }; storage_live(_54); _54 = core::sync::atomic::Ordering::Acquire {  }; _50 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'335>(move _51, move _52, const 1usize, move _53, move _54) -> bb34 (unwind: bb45);"⟩,
+  ⟨"core::result::is_err", [35, 45], "_49 = &_50; storage_dead(_54); storage_dead(_53); storage_dead(_52); storage_dead(_51); _48 = is_err<'343, usize, usize>[{built_in impl Sized for usize}, {built_in impl Sized for usize}](move _49) -> bb35 (unwind: bb45);"⟩,
+  ⟨"Switch", [36, 37], "if move _48 -> bb36 else -> bb37;"⟩,
+  ⟨"Goto", [40], "storage_dead(_50); storage_dead(_49); storage_dead(_48); goto bb40;"⟩,
+  ⟨"rupti_cupti::etbl::retire_one_ring", [38, 45], "storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_live(_55); storage_live(_56); _56 = copy i; storage_live(_57); _57 = &(*r); storage_live(_58); _58 = copy c; storage_live(_59); _59 = copy free_h; storage_live(_60); _60 = copy unload_mod; _55 = retire_one_ring<'347>(move _56, move _57, move _58, move _59, move _60) -> bb38 (unwind: bb45);"⟩,
+  ⟨"Goto", [11], "storage_dead(_60); storage_dead(_59); storage_dead(_58); storage_dead(_57); storage_dead(_56); storage_dead(_55); storage_dead(matches); storage_dead(c); storage_dead(r); storage_dead(i); storage_dead(_23); storage_dead(_21); goto bb11;"⟩,
+  ⟨"Goto", [40], "storage_dead(_47); goto bb40;"⟩,
+  ⟨"Goto", [41], "storage_dead(matches); goto bb41;"⟩,
+  ⟨"Goto", [11], "storage_dead(c); storage_dead(r); storage_dead(i); storage_dead(_23); storage_dead(_21); goto bb11;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_21); undefined_behavior;"⟩,
+  ⟨"Goto", [44], "_0 = (); storage_dead(_4); storage_dead(_3); goto bb44;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:433 rupti_cupti::etbl::etbl_set_api_all
+def «cupti_etbl_etbl_set_api_all» : Body := ⟨[
+  ⟨"core::ops::range::contains", [1, 17], "storage_live(_0); storage_live(_15); storage_live(_20); storage_live(_30); storage_live(_3); storage_live(_4); _30 = read rupti_cupti::etbl::etbl_set_api_all::{promoted_const}; _4 = &(*_30); storage_live(_5); storage_live(_6); _6 = &pub_dom; _5 = &(*_6); _3 = contains<'42, '43, u32, u32>[{built_in impl Sized for u32}, impl_PartialOrd_u32_for_u32, {built_in impl MetaSized for u32}, impl_PartialOrd_u32_for_u32, impl_PartialOrd_u32_for_u32](move _4, move _5) -> bb1 (unwind: bb17);"⟩,
+  ⟨"Switch", [2, 15], "if move _3 -> bb2 else -> bb15;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_5); storage_dead(_4); storage_dead(_6); storage_dead(_3); storage_live(val); storage_live(_8); _8 = copy on; if move _8 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [5], "val = read core::num::{u64}::MAX; goto bb5;"⟩,
+  ⟨"Goto", [5], "val = const 0u64; goto bb5;"⟩,
+  ⟨"Assert", [6, 17], "storage_dead(_8); fake_read(val); storage_live(_9); storage_live(_10); storage_live(_11); _11 = &ETBL_API_BITS; storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy pub_dom; _13 = move _14 wrap.- const 1u32; storage_dead(_14); _12 = cast<usize>(move _13); storage_dead(_13); fake_read((*_11)); _15 = copy _12 < const 2usize; assert assert(move _15 == true) (bounds_check) -> bb6 (unwind: bb17);"⟩,
+  ⟨"core::array::into_iter", [7, 17], "_10 = &(*_11)[copy _12]; _9 = {impl IntoIterator for &'a [T; N]}::into_iter<'46, Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64], 16usize>[{built_in impl Sized for Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}](move _10) -> bb7 (unwind: bb17);"⟩,
+  ⟨"Goto", [8], "storage_dead(_10); storage_live(iter); iter = move _9; goto bb8;"⟩,
+  ⟨"core::slice::iter::next", [9, 17], "storage_live(_17); storage_live(_18); storage_live(_19); _19 = &mut iter; _18 = &two-phase-mut (*_19); _17 = impl_Iterator_for_Iter::next<'51, '55, Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]>[{built_in impl Sized for Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}](move _18) -> bb9 (unwind: bb17);"⟩,
+  ⟨"Switch", [10, 12, 14], "storage_dead(_18); _20 = @discriminant(_17); switch move _20 -> 0isize: bb10, 1isize: bb12, otherwise: bb14;"⟩,
+  ⟨"core::sync::atomic::fetch_add", [11, 17], "storage_dead(_19); storage_dead(_17); storage_dead(iter); storage_dead(_12); storage_dead(_11); storage_dead(_9); storage_live(_26); storage_live(_27); storage_live(_28); _28 = &ETBL_BITS_GEN; _27 = &(*_28); storage_live(_29); _29 = core::sync::atomic::Ordering::Release {  }; _26 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'72>(move _27, const 1u64, move _29) -> bb11 (unwind: bb17);"⟩,
+  ⟨"Goto", [16], "storage_dead(_29); storage_dead(_27); storage_dead(_28); storage_dead(_26); _0 = (); storage_dead(val); goto bb16;"⟩,
+  ⟨"core::sync::atomic::store", [13, 17], "storage_live(word); word = copy (_17 as variant Option::Some)._0; storage_live(_22); storage_live(_23); _23 = &(*word); storage_live(_24); _24 = copy val; storage_live(_25); _25 = core::sync::atomic::Ordering::Release {  }; _22 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'67>(move _23, move _24, move _25) -> bb13 (unwind: bb17);"⟩,
+  ⟨"Goto", [8], "storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(word); storage_dead(_19); storage_dead(_17); goto bb8;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_17); undefined_behavior;"⟩,
+  ⟨"Goto", [16], "storage_dead(_5); storage_dead(_4); storage_dead(_6); _0 = (); storage_dead(_3); goto bb16;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:434 rupti_cupti::etbl::etbl_set_api_all::PromotedConst
+def «cupti_etbl_etbl_set_api_all_PromotedConst» : Body := ⟨[
+  ⟨"core::ops::range::new", [1, 2], "storage_live(_0); storage_live(_1); _1 = core::ops::range::{RangeInclusive<Idx>[TraitClause0]}::new<u32>[{built_in impl Sized for u32}](const 1u32, const 2u32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = &_1; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:428 rupti_cupti::etbl::etbl_set_api_bit
+def «cupti_etbl_etbl_set_api_bit» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::set_bit_with_alias", [1, 2], "storage_live(_0); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &ETBL_API_BITS; _6 = &(*_7); _5 = &(*_6); storage_live(_8); _8 = copy pub_dom; storage_live(_9); _9 = copy id; storage_live(_10); _10 = copy on; _4 = set_bit_with_alias<'8>(move _5, move _8, move _9, move _10) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_5); storage_dead(_7); storage_dead(_6); storage_dead(_4); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:450 rupti_cupti::etbl::etbl_set_cb_all
+def «cupti_etbl_etbl_set_cb_all» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_11); storage_live(_24); storage_live(_29); storage_live(val); storage_live(_4); _4 = copy on; if move _4 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [3], "val = read core::num::{u64}::MAX; goto bb3;"⟩,
+  ⟨"Goto", [3], "val = const 0u64; goto bb3;"⟩,
+  ⟨"core::ops::range::new", [4, 25], "storage_dead(_4); fake_read(val); storage_live(_5); storage_live(_6); _6 = core::ops::range::{RangeInclusive<Idx>[TraitClause0]}::new<u32>[{built_in impl Sized for u32}](const 1u32, const 2u32) -> bb4 (unwind: bb25);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [5, 25], "_5 = impl_IntoIterator_for_T::into_iter<RangeInclusive<u32>[{built_in impl Sized for u32}]>[{built_in impl Sized for RangeInclusive<u32>[{built_in impl Sized for u32}]}, impl_Iterator_for_RangeInclusive<u32>[{built_in impl Sized for u32}, impl_Step_for_u32]](move _6) -> bb5 (unwind: bb25);"⟩,
+  ⟨"Goto", [6], "storage_dead(_6); storage_live(iter_7); iter_7 = move _5; goto bb6;"⟩,
+  ⟨"core::iter::range::next", [7, 25], "storage_live(_8); storage_live(_9); storage_live(_10); _10 = &mut iter_7; _9 = &two-phase-mut (*_10); _8 = impl_Iterator_for_RangeInclusive::next<'35, u32>[{built_in impl Sized for u32}, impl_Step_for_u32](move _9) -> bb7 (unwind: bb25);"⟩,
+  ⟨"Switch", [8, 10, 24], "storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 0isize: bb8, 1isize: bb10, otherwise: bb24;"⟩,
+  ⟨"core::sync::atomic::fetch_add", [9, 25], "storage_dead(_10); storage_dead(_8); storage_dead(iter_7); storage_dead(_5); storage_live(_35); storage_live(_36); storage_live(_37); _37 = &ETBL_BITS_GEN; _36 = &(*_37); storage_live(_38); _38 = core::sync::atomic::Ordering::Release {  }; _35 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'40>(move _36, const 1u64, move _38) -> bb9 (unwind: bb25);"⟩,
+  ⟨"Return", [], "storage_dead(_38); storage_dead(_36); storage_dead(_37); storage_dead(_35); _0 = (); storage_dead(val); return;"⟩,
+  ⟨"Switch", [11, 14], "storage_live(d); d = copy (_8 as variant Option::Some)._0; storage_live(_13); storage_live(_14); _14 = copy pub_dom; _13 = move _14 != const 0u32; if move _13 -> bb11 else -> bb14;"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_14); storage_live(_15); storage_live(_16); _16 = copy pub_dom; storage_live(_17); _17 = copy d; _15 = move _16 != move _17; if move _15 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [6], "storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_13); storage_dead(d); storage_dead(_10); storage_dead(_8); goto bb6;"⟩,
+  ⟨"Goto", [15], "storage_dead(_17); storage_dead(_16); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_14); goto bb15;"⟩,
+  ⟨"Assert", [16, 25], "storage_dead(_15); storage_dead(_13); storage_live(_18); storage_live(_19); storage_live(_20); _20 = &ETBL_CB_BITS; storage_live(_21); storage_live(_22); storage_live(_23); _23 = copy d; _22 = move _23 wrap.- const 1u32; storage_dead(_23); _21 = cast<usize>(move _22); storage_dead(_22); fake_read((*_20)); _24 = copy _21 < const 2usize; assert assert(move _24 == true) (bounds_check) -> bb16 (unwind: bb25);"⟩,
+  ⟨"core::array::into_iter", [17, 25], "_19 = &(*_20)[copy _21]; _18 = {impl IntoIterator for &'a [T; N]}::into_iter<'43, Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64], 16usize>[{built_in impl Sized for Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}](move _19) -> bb17 (unwind: bb25);"⟩,
+  ⟨"Goto", [18], "storage_dead(_19); storage_live(iter_25); iter_25 = move _18; goto bb18;"⟩,
+  ⟨"core::slice::iter::next", [19, 25], "storage_live(_26); storage_live(_27); storage_live(_28); _28 = &mut iter_25; _27 = &two-phase-mut (*_28); _26 = impl_Iterator_for_Iter::next<'48, '52, Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]>[{built_in impl Sized for Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}](move _27) -> bb19 (unwind: bb25);"⟩,
+  ⟨"Switch", [20, 21, 23], "storage_dead(_27); _29 = @discriminant(_26); switch move _29 -> 0isize: bb20, 1isize: bb21, otherwise: bb23;"⟩,
+  ⟨"Goto", [6], "storage_dead(_28); storage_dead(_26); storage_dead(iter_25); storage_dead(_21); storage_dead(_20); storage_dead(_18); storage_dead(d); storage_dead(_10); storage_dead(_8); goto bb6;"⟩,
+  ⟨"core::sync::atomic::store", [22, 25], "storage_live(word); word = copy (_26 as variant Option::Some)._0; storage_live(_31); storage_live(_32); _32 = &(*word); storage_live(_33); _33 = copy val; storage_live(_34); _34 = core::sync::atomic::Ordering::Release {  }; _31 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'64>(move _32, move _33, move _34) -> bb22 (unwind: bb25);"⟩,
+  ⟨"Goto", [18], "storage_dead(_34); storage_dead(_33); storage_dead(_32); storage_dead(_31); storage_dead(word); storage_dead(_28); storage_dead(_26); goto bb18;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_26); undefined_behavior;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_8); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:445 rupti_cupti::etbl::etbl_set_cb_bit
+def «cupti_etbl_etbl_set_cb_bit» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::set_bit_with_alias", [1, 2], "storage_live(_0); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &ETBL_CB_BITS; _6 = &(*_7); _5 = &(*_6); storage_live(_8); _8 = copy pub_dom; storage_live(_9); _9 = copy id; storage_live(_10); _10 = copy on; _4 = set_bit_with_alias<'8>(move _5, move _8, move _9, move _10) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_5); storage_dead(_7); storage_dead(_6); storage_dead(_4); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:502 rupti_cupti::etbl::etbl_set_in_alloc
+def «cupti_etbl_etbl_set_in_alloc» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 2], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "fake_read(tls); storage_live(prev); prev = copy (*tls).in_alloc; fake_read(prev); storage_live(_4); _4 = copy v; (*tls).in_alloc = move _4; storage_dead(_4); _0 = copy prev; storage_dead(prev); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:736 rupti_cupti::etbl::etbl_stream_capturing
+def «cupti_etbl_etbl_stream_capturing» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::capture_depth", [1, 9], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = capture_depth() -> bb1 (unwind: bb9);"⟩,
+  ⟨"Switch", [2, 3], "_2 = move _3 == const 0u32; if move _2 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [8], "storage_dead(_3); _0 = const false; storage_dead(_2); goto bb8;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [4, 9], "storage_dead(_3); storage_dead(_2); storage_live(tls); tls = tls_ptr() -> bb4 (unwind: bb9);"⟩,
+  ⟨"Switch", [5, 6], "fake_read(tls); storage_live(_5); _5 = copy (*tls).api_capturing_known; if move _5 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [8], "_0 = copy (*tls).api_capturing; storage_dead(_5); storage_dead(tls); goto bb8;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_has", [7, 9], "storage_dead(_5); storage_live(_6); _6 = copy stream; _0 = cap_stream_has(move _6) -> bb7 (unwind: bb9);"⟩,
+  ⟨"Goto", [8], "storage_dead(_6); storage_dead(tls); goto bb8;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3368 rupti_cupti::etbl::etbl_sync_domains
+def «cupti_etbl_etbl_sync_domains» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 32], "storage_live(_0); storage_live(_31); storage_live(_32); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_active", [2, 32], "fake_read(tls); storage_live(_2); _2 = etbl_active() -> bb2 (unwind: bb32);"⟩,
+  ⟨"Switch", [3, 29], "if move _2 -> bb3 else -> bb29;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [4, 32], "storage_live(_3); _3 = in_fork_child() -> bb4 (unwind: bb32);"⟩,
+  ⟨"Switch", [29, 5], "if move _3 -> bb29 else -> bb5;"⟩,
+  ⟨"rupti_cupti::ffi::users_exiting", [6, 32], "storage_live(_4); _4 = users_exiting() -> bb6 (unwind: bb32);"⟩,
+  ⟨"Switch", [29, 7], "if move _4 -> bb29 else -> bb7;"⟩,
+  ⟨"Switch", [29, 8], "storage_live(_5); _5 = copy (*tls).in_sync; if move _5 -> bb29 else -> bb8;"⟩,
+  ⟨"rupti_cupti::etbl::compute_sigs", [9, 32], "storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_live(_8); _8 = compute_sigs() -> bb9 (unwind: bb32);"⟩,
+  ⟨"core::sync::atomic::load", [10, 32], "storage_live(sig_a); sig_a = copy _8._0; storage_live(sig_b); sig_b = copy _8._1; storage_dead(_8); storage_live(_9); storage_live(_10); _10 = copy sig_a; storage_live(_11); storage_live(_12); storage_live(_13); _13 = &ETBL_SIG_A; _12 = &(*_13); storage_live(_14); _14 = core::sync::atomic::Ordering::Acquire {  }; _11 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'19>(move _12, move _14) -> bb10 (unwind: bb32);"⟩,
+  ⟨"Switch", [11, 15], "storage_dead(_14); storage_dead(_12); _9 = move _10 == move _11; if move _9 -> bb11 else -> bb15;"⟩,
+  ⟨"core::sync::atomic::load", [12, 32], "storage_dead(_13); storage_dead(_11); storage_dead(_10); storage_live(_15); storage_live(_16); _16 = copy sig_b; storage_live(_17); storage_live(_18); storage_live(_19); _19 = &ETBL_SIG_B; _18 = &(*_19); storage_live(_20); _20 = core::sync::atomic::Ordering::Acquire {  }; _17 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'23>(move _18, move _20) -> bb12 (unwind: bb32);"⟩,
+  ⟨"Switch", [13, 14], "storage_dead(_20); storage_dead(_18); _15 = move _16 == move _17; if move _15 -> bb13 else -> bb14;"⟩,
+  ⟨"Goto", [30], "storage_dead(_19); storage_dead(_17); storage_dead(_16); _0 = (); storage_dead(_15); storage_dead(_9); storage_dead(sig_b); storage_dead(sig_a); goto bb30;"⟩,
+  ⟨"Goto", [16], "storage_dead(_19); storage_dead(_17); storage_dead(_16); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_13); storage_dead(_11); storage_dead(_10); goto bb16;"⟩,
+  ⟨"rupti_cupti::etbl::lock_sync", [17, 32], "storage_dead(_15); storage_dead(_9); (*tls).in_sync = const true; storage_live(_21); _21 = lock_sync() -> bb17 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [18, 32], "storage_dead(_21); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = &ETBL_TC; _25 = &(*_26); _24 = &(*_25); _23 = rupti_cupti::etbl::table_fn<'28, unsafe extern \"C\" fn(u32, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32, u32, u32) -> i32}](move _24, const 7usize) -> bb18 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [19, 32], "storage_dead(_24); storage_live(_27); storage_live(_28); storage_live(_29); storage_live(_30); _30 = &ETBL_TC; _29 = &(*_30); _28 = &(*_29); _27 = rupti_cupti::etbl::table_fn<'33, unsafe extern \"C\" fn(u32, u32, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32, u32, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32, u32, u32, u32) -> i32}](move _28, const 6usize) -> bb19 (unwind: bb32);"⟩,
+  ⟨"Switch", [20, 27], "storage_dead(_28); _22 = (move _23, move _27); storage_dead(_27); storage_dead(_23); _32 = @discriminant(_22._0); switch move _32 -> 1isize: bb20, otherwise: bb27;"⟩,
+  ⟨"Switch", [21, 27], "_31 = @discriminant(_22._1); switch move _31 -> 1isize: bb21, otherwise: bb27;"⟩,
+  ⟨"core::sync::atomic::load", [22, 32], "storage_live(en_dom); en_dom = copy (_22._0 as variant Option::Some)._0; storage_live(en_cb); en_cb = copy (_22._1 as variant Option::Some)._0; storage_live(handle); storage_live(_36); storage_live(_37); _37 = &ETBL_HANDLE; _36 = &(*_37); storage_live(_38); _38 = core::sync::atomic::Ordering::Acquire {  }; handle = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'38>(move _36, move _38) -> bb22 (unwind: bb32);"⟩,
+  ⟨"Goto", [23], "storage_dead(_38); storage_dead(_36); fake_read(handle); storage_dead(_37); goto bb23;"⟩,
+  ⟨"rupti_cupti::etbl::sync_domains_once", [24, 32], "storage_live(_39); storage_live(_40); _40 = copy en_dom; storage_live(_41); _41 = copy en_cb; storage_live(_42); _42 = copy handle; _39 = sync_domains_once(move _40, move _41, move _42) -> bb24 (unwind: bb32);"⟩,
+  ⟨"Switch", [25, 26], "if move _39 -> bb25 else -> bb26;"⟩,
+  ⟨"Goto", [23], "storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); goto bb23;"⟩,
+  ⟨"Goto", [27], "storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(handle); storage_dead(en_cb); storage_dead(en_dom); goto bb27;"⟩,
+  ⟨"rupti_cupti::etbl::unlock_sync", [28, 32], "storage_dead(_30); storage_dead(_29); storage_dead(_26); storage_dead(_25); storage_dead(_22); storage_live(_43); _43 = unlock_sync() -> bb28 (unwind: bb32);"⟩,
+  ⟨"Goto", [31], "storage_dead(_43); (*tls).in_sync = const false; _0 = (); storage_dead(sig_b); storage_dead(sig_a); storage_dead(tls); goto bb31;"⟩,
+  ⟨"Goto", [30], "_0 = (); storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); goto bb30;"⟩,
+  ⟨"Goto", [31], "storage_dead(tls); goto bb31;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:520 rupti_cupti::etbl::etbl_tls_corr_id
+def «cupti_etbl_etbl_tls_corr_id» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 2], "storage_live(_0); storage_live(_1); _1 = tls_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = copy (*_1).corr_id; storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:515 rupti_cupti::etbl::etbl_tls_depth
+def «cupti_etbl_etbl_tls_depth» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 2], "storage_live(_0); storage_live(_1); _1 = tls_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = copy (*_1).depth; storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:525 rupti_cupti::etbl::etbl_tls_reset_epoch
+def «cupti_etbl_etbl_tls_reset_epoch» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 3], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb3);"⟩,
+  ⟨"rupti_cupti::etbl::abort_held_rings", [2, 3], "fake_read(tls); storage_live(_2); storage_live(_3); _3 = copy tls; _2 = abort_held_rings(move _3) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_3); storage_dead(_2); (*tls).depth = const 0u32; (*tls).outer_reported = const false; _0 = (); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:535 rupti_cupti::etbl::etbl_tls_reset_qmd_cache
+def «cupti_etbl_etbl_tls_reset_qmd_cache» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 3], "storage_live(_0); storage_live(cache); storage_live(_2); _2 = tls_ptr() -> bb1 (unwind: bb3);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_reset_cache", [2, 3], "cache = copy (*_2).qmd_cache; fake_read(cache); storage_dead(_2); storage_live(_3); storage_live(_4); _4 = copy cache; _3 = qmd_reset_cache(move _4) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); _0 = (); storage_dead(cache); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3413 rupti_cupti::etbl::etbl_unsubscribe_driver
+def «cupti_etbl_etbl_unsubscribe_driver» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::table_fn", [1, 12], "storage_live(_0); storage_live(_5); storage_live(_1); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &ETBL_TC; _3 = &(*_4); _2 = &(*_3); _1 = rupti_cupti::etbl::table_fn<'14, unsafe extern \"C\" fn(u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32) -> i32}](move _2, const 4usize) -> bb1 (unwind: bb12);"⟩,
+  ⟨"Switch", [2, 10], "storage_dead(_2); _5 = @discriminant(_1); switch move _5 -> 1isize: bb2, otherwise: bb10;"⟩,
+  ⟨"core::sync::atomic::load", [3, 12], "storage_live(drop_fn); drop_fn = copy (_1 as variant Option::Some)._0; storage_live(_7); storage_live(_8); storage_live(_9); _9 = copy drop_fn; storage_live(_10); storage_live(_11); storage_live(_12); _12 = &ETBL_HANDLE; _11 = &(*_12); storage_live(_13); _13 = core::sync::atomic::Ordering::Acquire {  }; _10 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'19>(move _11, move _13) -> bb3 (unwind: bb12);"⟩,
+  ⟨"Indirect", [4, 12], "storage_dead(_13); storage_dead(_11); _8 = (move _9)(move _10) -> bb4 (unwind: bb12);"⟩,
+  ⟨"Switch", [5, 8], "storage_dead(_10); storage_dead(_9); _7 = move _8 == const 0i32; if move _7 -> bb5 else -> bb8;"⟩,
+  ⟨"core::sync::atomic::store", [6, 12], "storage_dead(_12); storage_dead(_8); storage_live(_14); storage_live(_15); storage_live(_16); _16 = &ETBL_STATE; _15 = &(*_16); storage_live(_17); _17 = core::sync::atomic::Ordering::Release {  }; _14 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'24>(move _15, const 0i32, move _17) -> bb6 (unwind: bb12);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_set_ready", [7, 12], "storage_dead(_17); storage_dead(_15); storage_dead(_16); storage_dead(_14); storage_live(_18); _18 = qmd_set_ready(const false) -> bb7 (unwind: bb12);"⟩,
+  ⟨"Goto", [9], "storage_dead(_18); _0 = (); goto bb9;"⟩,
+  ⟨"Goto", [9], "storage_dead(_12); storage_dead(_8); _0 = (); goto bb9;"⟩,
+  ⟨"Goto", [11], "storage_dead(_7); storage_dead(drop_fn); goto bb11;"⟩,
+  ⟨"Goto", [11], "_0 = (); goto bb11;"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1358 rupti_cupti::etbl::extract_sync_args
+def «cupti_etbl_extract_sync_args» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 22], "storage_live(_0); storage_live(_5); _5 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb22);"⟩,
+  ⟨"core::ptr::null_mut", [2, 22], "(*out_stream) = move _5; storage_dead(_5); storage_live(_6); _6 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb2 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [3, 22], "(*out_event) = move _6; storage_dead(_6); storage_live(_7); storage_live(_8); _8 = copy params; _7 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _8) -> bb3 (unwind: bb22);"⟩,
+  ⟨"Switch", [4, 5], "if move _7 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [21], "storage_dead(_8); _0 = (); storage_dead(_7); goto bb21;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [6, 22], "storage_dead(_8); storage_dead(_7); storage_live(p); storage_live(_10); _10 = copy params; p = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _10) -> bb6 (unwind: bb22);"⟩,
+  ⟨"Switch", [7, 9], "storage_dead(_10); fake_read(p); storage_live(_11); storage_live(_12); _12 = copy action; _11 = move _12 == const 5u32; if move _11 -> bb7 else -> bb9;"⟩,
+  ⟨"core::ptr::const_ptr::add", [8, 22], "storage_dead(_12); storage_live(_13); _13 = copy (*p); (*out_event) = move _13; storage_dead(_13); storage_live(_14); storage_live(_15); storage_live(_16); _16 = copy p; _15 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _16, const 1usize) -> bb8 (unwind: bb22);"⟩,
+  ⟨"Goto", [20], "storage_dead(_16); _14 = copy (*_15); (*out_stream) = move _14; storage_dead(_14); storage_dead(_15); _0 = (); goto bb20;"⟩,
+  ⟨"Switch", [10, 11], "storage_dead(_12); storage_live(_17); storage_live(_18); _18 = copy action; _17 = move _18 == const 1u32; if move _17 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [19], "storage_dead(_18); storage_live(_19); _19 = copy (*p); (*out_event) = move _19; storage_dead(_19); _0 = (); goto bb19;"⟩,
+  ⟨"Switch", [12, 14], "storage_dead(_18); storage_live(_20); storage_live(_21); _21 = copy action; _20 = move _21 == const 2u32; if move _20 -> bb12 else -> bb14;"⟩,
+  ⟨"core::ptr::const_ptr::add", [13, 22], "storage_dead(_21); storage_live(_22); _22 = copy (*p); (*out_stream) = move _22; storage_dead(_22); storage_live(_23); storage_live(_24); storage_live(_25); _25 = copy p; _24 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _25, const 1usize) -> bb13 (unwind: bb22);"⟩,
+  ⟨"Goto", [18], "storage_dead(_25); _23 = copy (*_24); (*out_event) = move _23; storage_dead(_23); storage_dead(_24); _0 = (); goto bb18;"⟩,
+  ⟨"Switch", [15, 16], "storage_dead(_21); storage_live(_26); storage_live(_27); _27 = copy action; _26 = move _27 == const 3u32; if move _26 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_27); storage_live(_28); _28 = copy (*p); (*out_stream) = move _28; storage_dead(_28); _0 = (); goto bb17;"⟩,
+  ⟨"Goto", [17], "storage_dead(_27); _0 = (); goto bb17;"⟩,
+  ⟨"Goto", [18], "storage_dead(_26); goto bb18;"⟩,
+  ⟨"Goto", [19], "storage_dead(_20); goto bb19;"⟩,
+  ⟨"Goto", [20], "storage_dead(_17); goto bb20;"⟩,
+  ⟨"Goto", [21], "storage_dead(_11); storage_dead(p); goto bb21;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2989 rupti_cupti::etbl::fetch_core_tables
+def «cupti_etbl_fetch_core_tables» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::fetch_table", [1, 29], "storage_live(_0); storage_live(_8); storage_live(_18); storage_live(_28); storage_live(_41); storage_live(_42); storage_live(_43); storage_live(tc); storage_live(_3); storage_live(_4); storage_live(_5); _5 = copy get_et; storage_live(_6); storage_live(_7); _43 = read rupti_cupti::etbl::fetch_core_tables::{promoted_const#2}; _7 = &(*_43); _6 = &(*_7); _4 = fetch_table<'14>(move _5, move _6, const 80usize) -> bb1 (unwind: bb29);"⟩,
+  ⟨"core::option::branch", [2, 29], "storage_dead(_6); storage_dead(_5); _3 = branch<*const c_void>[{built_in impl Sized for *const c_void}](move _4) -> bb2 (unwind: bb29);"⟩,
+  ⟨"Switch", [3, 24, 28], "storage_dead(_4); _8 = @discriminant(_3); switch move _8 -> 0isize: bb3, 1isize: bb24, otherwise: bb28;"⟩,
+  ⟨"rupti_cupti::etbl::fetch_table", [4, 29], "storage_live(val_11); val_11 = copy (_3 as variant ControlFlow::Continue)._0; tc = copy val_11; storage_dead(val_11); fake_read(tc); storage_dead(_7); storage_dead(_3); storage_live(pb); storage_live(_13); storage_live(_14); storage_live(_15); _15 = copy get_et; storage_live(_16); storage_live(_17); _42 = read rupti_cupti::etbl::fetch_core_tables::{promoted_const#1}; _17 = &(*_42); _16 = &(*_17); _14 = fetch_table<'18>(move _15, move _16, const 240usize) -> bb4 (unwind: bb29);"⟩,
+  ⟨"core::option::branch", [5, 29], "storage_dead(_16); storage_dead(_15); _13 = branch<*const c_void>[{built_in impl Sized for *const c_void}](move _14) -> bb5 (unwind: bb29);"⟩,
+  ⟨"Switch", [6, 20, 23], "storage_dead(_14); _18 = @discriminant(_13); switch move _18 -> 0isize: bb6, 1isize: bb20, otherwise: bb23;"⟩,
+  ⟨"rupti_cupti::etbl::fetch_table", [7, 29], "storage_live(val_21); val_21 = copy (_13 as variant ControlFlow::Continue)._0; pb = copy val_21; storage_dead(val_21); fake_read(pb); storage_dead(_17); storage_dead(_13); storage_live(pt); storage_live(_23); storage_live(_24); storage_live(_25); _25 = copy get_et; storage_live(_26); storage_live(_27); _41 = read rupti_cupti::etbl::fetch_core_tables::{promoted_const}; _27 = &(*_41); _26 = &(*_27); _24 = fetch_table<'22>(move _25, move _26, const 56usize) -> bb7 (unwind: bb29);"⟩,
+  ⟨"core::option::branch", [8, 29], "storage_dead(_26); storage_dead(_25); _23 = branch<*const c_void>[{built_in impl Sized for *const c_void}](move _24) -> bb8 (unwind: bb29);"⟩,
+  ⟨"Switch", [9, 16, 19], "storage_dead(_24); _28 = @discriminant(_23); switch move _28 -> 0isize: bb9, 1isize: bb16, otherwise: bb19;"⟩,
+  ⟨"rupti_cupti::etbl::probe_ptimer", [10, 29], "storage_live(val_31); val_31 = copy (_23 as variant ControlFlow::Continue)._0; pt = copy val_31; storage_dead(val_31); fake_read(pt); storage_dead(_27); storage_dead(_23); storage_live(_32); storage_live(_33); _33 = copy pt; _32 = probe_ptimer(move _33) -> bb10 (unwind: bb29);"⟩,
+  ⟨"Switch", [11, 15], "if move _32 -> bb11 else -> bb15;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [12, 29], "storage_dead(_33); storage_dead(_32); storage_live(_34); storage_live(_35); storage_live(_36); _36 = copy tc; _35 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _36) -> bb12 (unwind: bb29);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [13, 29], "storage_dead(_36); storage_live(_37); storage_live(_38); _38 = copy pb; _37 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _38) -> bb13 (unwind: bb29);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [14, 29], "storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy pt; _39 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _40) -> bb14 (unwind: bb29);"⟩,
+  ⟨"Goto", [27], "storage_dead(_40); _34 = (move _35, move _37, move _39); storage_dead(_39); storage_dead(_37); storage_dead(_35); _0 = Option::Some { _0: move _34 }; storage_dead(_34); storage_dead(pt); storage_dead(pb); storage_dead(tc); goto bb27;"⟩,
+  ⟨"Goto", [18], "storage_dead(_33); _0 = Option::None {  }; storage_dead(_32); goto bb18;"⟩,
+  ⟨"core::option::from_residual", [17, 29], "storage_live(residual_29); residual_29 = copy (_23 as variant ControlFlow::Break)._0; storage_live(_30); _30 = copy residual_29; _0 = from_residual<(*const *const c_void, *const *const c_void, *const *const c_void)>[{built_in impl Sized for (*const *const c_void, *const *const c_void, *const *const c_void)}](move _30) -> bb17 (unwind: bb29);"⟩,
+  ⟨"Goto", [18], "storage_dead(_30); storage_dead(residual_29); storage_dead(_27); storage_dead(_23); goto bb18;"⟩,
+  ⟨"Goto", [22], "storage_dead(pt); goto bb22;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_23); undefined_behavior;"⟩,
+  ⟨"core::option::from_residual", [21, 29], "storage_live(residual_19); residual_19 = copy (_13 as variant ControlFlow::Break)._0; storage_live(_20); _20 = copy residual_19; _0 = from_residual<(*const *const c_void, *const *const c_void, *const *const c_void)>[{built_in impl Sized for (*const *const c_void, *const *const c_void, *const *const c_void)}](move _20) -> bb21 (unwind: bb29);"⟩,
+  ⟨"Goto", [22], "storage_dead(_20); storage_dead(residual_19); storage_dead(_17); storage_dead(_13); goto bb22;"⟩,
+  ⟨"Goto", [26], "storage_dead(pb); goto bb26;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_13); undefined_behavior;"⟩,
+  ⟨"core::option::from_residual", [25, 29], "storage_live(residual_9); residual_9 = copy (_3 as variant ControlFlow::Break)._0; storage_live(_10); _10 = copy residual_9; _0 = from_residual<(*const *const c_void, *const *const c_void, *const *const c_void)>[{built_in impl Sized for (*const *const c_void, *const *const c_void, *const *const c_void)}](move _10) -> bb25 (unwind: bb29);"⟩,
+  ⟨"Goto", [26], "storage_dead(_10); storage_dead(residual_9); storage_dead(_7); storage_dead(_3); goto bb26;"⟩,
+  ⟨"Goto", [27], "storage_dead(tc); goto bb27;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_3); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3016 rupti_cupti::etbl::fetch_core_tables::PromotedConst
+def «cupti_etbl_fetch_core_tables_PromotedConst» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_PT; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3015 rupti_cupti::etbl::fetch_core_tables::PromotedConst1
+def «cupti_etbl_fetch_core_tables_PromotedConst1» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_PB; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3014 rupti_cupti::etbl::fetch_core_tables::PromotedConst2
+def «cupti_etbl_fetch_core_tables_PromotedConst2» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_TC; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3002 rupti_cupti::etbl::fetch_core_tables::UUID_PB
+def «cupti_etbl_fetch_core_tables_UUID_PB» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 166u8, const 177u8, const 255u8, const 153u8, const 236u8, const 196u8, const 201u8, const 79u8, const 146u8, const 249u8, const 25u8, const 40u8, const 102u8, const 61u8, const 85u8, const 133u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3008 rupti_cupti::etbl::fetch_core_tables::UUID_PT
+def «cupti_etbl_fetch_core_tables_UUID_PT» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 177u8, const 5u8, const 65u8, const 225u8, const 247u8, const 199u8, const 199u8, const 74u8, const 159u8, const 100u8, const 242u8, const 35u8, const 190u8, const 153u8, const 241u8, const 226u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2996 rupti_cupti::etbl::fetch_core_tables::UUID_TC
+def «cupti_etbl_fetch_core_tables_UUID_TC» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 44u8, const 142u8, const 10u8, const 216u8, const 7u8, const 16u8, const 171u8, const 78u8, const 144u8, const 221u8, const 84u8, const 113u8, const 159u8, const 229u8, const 247u8, const 75u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2979 rupti_cupti::etbl::fetch_table
+def «cupti_etbl_fetch_table» : Body := ⟨[
+  ⟨"core::ptr::null", [1, 14], "storage_live(_0); storage_live(tbl); tbl = null<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb14);"⟩,
+  ⟨"Indirect", [2, 14], "fake_read(tbl); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); _8 = copy get_et; storage_live(_9); storage_live(_10); _10 = &mut tbl; _9 = &raw mut (*_10); storage_live(_11); _11 = &raw const (*uuid); _7 = (move _8)(move _9, move _11) -> bb2 (unwind: bb14);"⟩,
+  ⟨"Switch", [3, 8], "storage_dead(_11); storage_dead(_9); storage_dead(_8); _6 = move _7 == const 0i32; if move _6 -> bb3 else -> bb8;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [4, 14], "storage_dead(_10); storage_dead(_7); storage_live(_12); storage_live(_13); _13 = copy tbl; _12 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _13) -> bb4 (unwind: bb14);"⟩,
+  ⟨"Switch", [5, 6], "if move _12 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [9], "storage_dead(_13); goto bb9;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [7, 14], "storage_dead(_13); storage_live(_14); storage_live(_15); storage_live(_16); _16 = copy tbl; _15 = core::ptr::const_ptr::{*const T}::cast<c_void, usize>[{built_in impl Sized for usize}](move _16) -> bb7 (unwind: bb14);"⟩,
+  ⟨"Goto", [10], "storage_dead(_16); _14 = copy (*_15); storage_live(_17); _17 = copy min_bytes; _5 = move _14 >= move _17; storage_dead(_17); storage_dead(_15); storage_dead(_14); goto bb10;"⟩,
+  ⟨"Goto", [9], "storage_dead(_10); storage_dead(_7); goto bb9;"⟩,
+  ⟨"Goto", [10], "_5 = const false; goto bb10;"⟩,
+  ⟨"Switch", [11, 12], "storage_dead(_12); storage_dead(_6); if move _5 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [13], "storage_live(_18); _18 = copy tbl; _0 = Option::Some { _0: move _18 }; storage_dead(_18); goto bb13;"⟩,
+  ⟨"Goto", [13], "_0 = Option::None {  }; goto bb13;"⟩,
+  ⟨"Return", [], "storage_dead(_5); storage_dead(tbl); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:579 rupti_cupti::etbl::find_ring
+def «cupti_etbl_find_ring» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::is_null", [1, 28], "storage_live(_0); storage_live(_12); storage_live(_31); storage_live(_2); storage_live(_3); _3 = copy ctx; _2 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _3) -> bb1 (unwind: bb28);"⟩,
+  ⟨"Switch", [2, 3], "if move _2 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [25], "storage_dead(_3); _0 = const -1i32; storage_dead(_2); goto bb25;"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [4, 28], "storage_dead(_3); storage_dead(_2); storage_live(tls); tls = tls_ptr() -> bb4 (unwind: bb28);"⟩,
+  ⟨"Switch", [5, 13], "fake_read(tls); storage_live(last_ctx); last_ctx = copy (*tls).last_ctx; fake_read(last_ctx); storage_live(last_ring); last_ring = copy (*tls).last_ring; fake_read(last_ring); storage_live(_7); storage_live(_8); _8 = copy last_ctx; storage_live(_9); _9 = copy ctx; _7 = move _8 == move _9; if move _7 -> bb5 else -> bb13;"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [6, 28], "storage_dead(_9); storage_dead(_8); storage_live(_10); storage_live(_11); _11 = copy last_ring; _10 = ring_at(move _11) -> bb6 (unwind: bb28);"⟩,
+  ⟨"Switch", [7, 11], "storage_dead(_11); _12 = @discriminant(_10); switch move _12 -> 1isize: bb7, otherwise: bb11;"⟩,
+  ⟨"core::sync::atomic::load", [8, 28], "storage_live(r_13); r_13 = copy (_10 as variant Option::Some)._0; storage_live(_14); storage_live(_15); storage_live(_16); _16 = &(*r_13).ctx; storage_live(_17); _17 = core::sync::atomic::Ordering::Acquire {  }; _15 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'118>(move _16, move _17) -> bb8 (unwind: bb28);"⟩,
+  ⟨"Switch", [9, 10], "storage_dead(_17); storage_dead(_16); storage_live(_18); storage_live(_19); _19 = copy ctx; _18 = cast_expose<usize>(move _19); storage_dead(_19); _14 = move _15 == move _18; if move _14 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [24], "storage_dead(_18); storage_dead(_15); _0 = copy last_ring; storage_dead(_14); storage_dead(r_13); storage_dead(_10); storage_dead(_7); goto bb24;"⟩,
+  ⟨"Goto", [11], "storage_dead(_18); storage_dead(_15); storage_dead(_14); storage_dead(r_13); goto bb11;"⟩,
+  ⟨"core::ptr::null_mut", [12, 28], "storage_dead(_10); storage_live(_20); _20 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb12 (unwind: bb28);"⟩,
+  ⟨"Goto", [14], "(*tls).last_ctx = move _20; storage_dead(_20); (*tls).last_ring = const -1i32; goto bb14;"⟩,
+  ⟨"Goto", [14], "storage_dead(_9); storage_dead(_8); goto bb14;"⟩,
+  ⟨"core::slice::iter", [15, 28], "storage_dead(_7); storage_live(_21); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = &HW_RINGS; _25 = &(*_26); _24 = unsize_cast<&'74 [HwCtxRing], 16usize>(move _25); storage_dead(_25); _23 = iter<'78, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _24) -> bb15 (unwind: bb28);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [16, 28], "storage_dead(_24); _22 = enumerate<Iter<'90, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'90, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'90, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _23) -> bb16 (unwind: bb28);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [17, 28], "storage_dead(_23); _21 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'192, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _22) -> bb17 (unwind: bb28);"⟩,
+  ⟨"Goto", [18], "storage_dead(_22); storage_live(iter); iter = move _21; goto bb18;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [19, 28], "storage_live(_28); storage_live(_29); storage_live(_30); _30 = &mut iter; _29 = &two-phase-mut (*_30); _28 = impl_Iterator_for_Enumerate::next<'320, Iter<'301, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'301, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'301, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _29) -> bb19 (unwind: bb28);"⟩,
+  ⟨"Switch", [20, 21, 27], "storage_dead(_29); _31 = @discriminant(_28); switch move _31 -> 0isize: bb20, 1isize: bb21, otherwise: bb27;"⟩,
+  ⟨"Goto", [25], "storage_dead(_30); storage_dead(_28); storage_dead(iter); storage_dead(_26); storage_dead(_21); _0 = const -1i32; storage_dead(last_ring); storage_dead(last_ctx); storage_dead(tls); goto bb25;"⟩,
+  ⟨"core::sync::atomic::load", [22, 28], "storage_live(i); i = copy (_28 as variant Option::Some)._0._0; storage_live(r_33); r_33 = copy (_28 as variant Option::Some)._0._1; storage_live(_34); storage_live(_35); storage_live(_36); _36 = &(*r_33).ctx; storage_live(_37); _37 = core::sync::atomic::Ordering::Acquire {  }; _35 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'337>(move _36, move _37) -> bb22 (unwind: bb28);"⟩,
+  ⟨"Switch", [23, 26], "storage_dead(_37); storage_dead(_36); storage_live(_38); storage_live(_39); _39 = copy ctx; _38 = cast_expose<usize>(move _39); storage_dead(_39); _34 = move _35 == move _38; if move _34 -> bb23 else -> bb26;"⟩,
+  ⟨"Goto", [24], "storage_dead(_38); storage_dead(_35); storage_live(_40); _40 = copy ctx; (*tls).last_ctx = move _40; storage_dead(_40); storage_live(_41); _41 = copy i; (*tls).last_ring = cast<i32>(move _41); storage_dead(_41); storage_live(_42); _42 = copy i; _0 = cast<i32>(move _42); storage_dead(_42); storage_dead(_34); storage_dead(r_33); storage_dead(i); storage_dead(_30); storage_dead(_28); storage_dead(iter); storage_dead(_26); storage_dead(_21); goto bb24;"⟩,
+  ⟨"Goto", [25], "storage_dead(last_ring); storage_dead(last_ctx); storage_dead(tls); goto bb25;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"Goto", [18], "storage_dead(_38); storage_dead(_35); storage_dead(_34); storage_dead(r_33); storage_dead(i); storage_dead(_30); storage_dead(_28); goto bb18;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_28); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2334 rupti_cupti::etbl::finish_hw_stamp
+def «cupti_etbl_finish_hw_stamp» : Body := ⟨[
+  ⟨"Switch", [1, 33], "storage_live(_0); storage_live(_14); storage_live(_23); storage_live(_9); _9 = copy (*held_out); if move _9 -> bb1 else -> bb33;"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [2, 32], "storage_dead(_9); storage_live(ridx); ridx = copy (*ring_out); fake_read(ridx); (*held_out) = const false; (*ring_out) = const -1i32; storage_live(_12); storage_live(_13); _13 = copy ridx; _12 = ring_at(move _13) -> bb2 (unwind: bb32);"⟩,
+  ⟨"Switch", [3, 31], "storage_dead(_13); _14 = @discriminant(_12); switch move _14 -> 1isize: bb3, otherwise: bb31;"⟩,
+  ⟨"core::cell::get", [4, 32], "storage_live(r); r = copy (_12 as variant Option::Some)._0; storage_dead(_12); storage_live(storage); storage_live(_16); storage_live(_17); _17 = &(*r).storage; _16 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'28, RingStorage>[{built_in impl MetaSized for RingStorage}](move _17) -> bb4 (unwind: bb32);"⟩,
+  ⟨"rupti::hw_stamp::slot_va", [5, 32], "storage_dead(_17); storage = copy (*_16); fake_read(storage); storage_dead(_16); storage_live(va); storage_live(_19); _19 = copy storage.gpu_va; storage_live(_20); storage_live(_21); _21 = copy slot; _20 = cast<usize>(move _21); storage_dead(_21); va = slot_va(move _19, move _20, const true) -> bb5 (unwind: bb32);"⟩,
+  ⟨"Switch", [6, 7, 30], "storage_dead(_20); storage_dead(_19); fake_read(va); storage_live(wfi_ok); _23 = @discriminant(fn_wfi); switch move _23 -> 0isize: bb6, 1isize: bb7, otherwise: bb30;"⟩,
+  ⟨"Goto", [9], "wfi_ok = const true; goto bb9;"⟩,
+  ⟨"Indirect", [8, 32], "storage_live(wfi); wfi = copy (fn_wfi as variant Option::Some)._0; storage_live(_25); storage_live(_26); _26 = copy wfi; storage_live(_27); _27 = copy pb; storage_live(_28); _28 = copy ctx; _25 = (move _26)(move _27, move _28) -> bb8 (unwind: bb32);"⟩,
+  ⟨"Goto", [9], "storage_dead(_28); storage_dead(_27); storage_dead(_26); wfi_ok = move _25 == const 0i32; storage_dead(_25); storage_dead(wfi); goto bb9;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [10, 32], "fake_read(wfi_ok); storage_live(next_st); storage_live(_30); storage_live(_31); _31 = copy ctx; _30 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _31) -> bb10 (unwind: bb32);"⟩,
+  ⟨"Switch", [11, 12], "if move _30 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [19], "storage_dead(_31); goto bb19;"⟩,
+  ⟨"rupti_cupti::etbl::valid_pb", [13, 32], "storage_dead(_31); storage_live(_32); storage_live(_33); _33 = copy pb; _32 = valid_pb(move _33) -> bb13 (unwind: bb32);"⟩,
+  ⟨"Switch", [14, 18], "if move _32 -> bb14 else -> bb18;"⟩,
+  ⟨"Switch", [15, 19], "storage_dead(_33); storage_live(_34); _34 = copy wfi_ok; if move _34 -> bb15 else -> bb19;"⟩,
+  ⟨"Indirect", [16, 32], "storage_live(_35); storage_live(_36); storage_live(_37); _37 = copy fn_rel; storage_live(_38); _38 = copy ctx; storage_live(_39); _39 = copy engine; storage_live(_40); _40 = copy pb; storage_live(_41); _41 = copy va; _36 = (move _37)(move _38, move _39, move _40, move _41) -> bb16 (unwind: bb32);"⟩,
+  ⟨"Switch", [17, 19], "storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_dead(_37); _35 = move _36 == const 0i32; storage_dead(_36); if move _35 -> bb17 else -> bb19;"⟩,
+  ⟨"Goto", [20], "next_st = read HW_ST_LIVE; goto bb20;"⟩,
+  ⟨"Goto", [19], "storage_dead(_33); goto bb19;"⟩,
+  ⟨"Goto", [20], "next_st = read rupti_cupti::etbl::HW_ST_ABORT; goto bb20;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [21, 32], "storage_dead(_35); storage_dead(_34); storage_dead(_32); storage_dead(_30); fake_read(next_st); storage_live(_42); storage_live(_43); _43 = copy storage.state; _42 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _43) -> bb21 (unwind: bb32);"⟩,
+  ⟨"Switch", [22, 23], "if move _42 -> bb22 else -> bb23;"⟩,
+  ⟨"Goto", [28], "storage_dead(_43); goto bb28;"⟩,
+  ⟨"Switch", [24, 27], "storage_dead(_43); storage_live(_44); storage_live(_45); storage_live(_46); _46 = copy slot; _45 = cast<usize>(move _46); storage_dead(_46); _44 = move _45 < read rupti_cupti::etbl::HW_RING_CAP; if move _44 -> bb24 else -> bb27;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [25, 32], "storage_dead(_45); storage_live(_47); storage_live(_48); storage_live(_49); storage_live(_50); _50 = copy storage.state; storage_live(_51); storage_live(_52); _52 = copy slot; _51 = cast<usize>(move _52); storage_dead(_52); _49 = core::ptr::mut_ptr::{*mut T}::add<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _50, move _51) -> bb25 (unwind: bb32);"⟩,
+  ⟨"core::sync::atomic::store", [26, 32], "storage_dead(_51); storage_dead(_50); _48 = &(*_49); storage_live(_53); _53 = copy next_st; storage_live(_54); _54 = core::sync::atomic::Ordering::Release {  }; _47 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'32>(move _48, move _53, move _54) -> bb26 (unwind: bb32);"⟩,
+  ⟨"Goto", [28], "storage_dead(_54); storage_dead(_53); storage_dead(_48); storage_dead(_49); storage_dead(_47); goto bb28;"⟩,
+  ⟨"Goto", [28], "storage_dead(_45); goto bb28;"⟩,
+  ⟨"rupti_cupti::etbl::release_ring", [29, 32], "storage_dead(_44); storage_dead(_42); storage_live(_55); storage_live(_56); _56 = copy ridx; _55 = rupti_cupti::etbl::release_ring(move _56) -> bb29 (unwind: bb32);"⟩,
+  ⟨"Goto", [34], "storage_dead(_56); storage_dead(_55); _0 = (); storage_dead(next_st); storage_dead(wfi_ok); storage_dead(va); storage_dead(storage); storage_dead(r); storage_dead(ridx); goto bb34;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(fn_wfi); undefined_behavior;"⟩,
+  ⟨"Goto", [34], "storage_dead(_12); _0 = (); storage_dead(ridx); goto bb34;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [34], "_0 = (); storage_dead(_9); goto bb34;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1398 rupti_cupti::etbl::graph_begin_inst
+def «cupti_etbl_graph_begin_inst» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 40], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb40);"⟩,
+  ⟨"core::ptr::null_mut", [2, 40], "fake_read(tls); storage_live(_5); _5 = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb2 (unwind: bb40);"⟩,
+  ⟨"core::ptr::null_mut", [3, 40], "(*tls).g_inst_slot = move _5; storage_dead(_5); storage_live(_6); _6 = null_mut<*mut c_void>[impl_Thin_for_T<*mut c_void>[{built_in impl Pointee for *mut c_void where Metadata  = ()}]]() -> bb3 (unwind: bb40);"⟩,
+  ⟨"core::ptr::null_mut", [4, 40], "(*tls).g_inst_out = move _6; storage_dead(_6); storage_live(_7); _7 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb4 (unwind: bb40);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [5, 40], "(*tls).g_inst_dyn = move _7; storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy params; _8 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _9) -> bb5 (unwind: bb40);"⟩,
+  ⟨"Switch", [6, 7], "if move _8 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [15], "storage_dead(_9); goto bb15;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [8, 40], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy ctx; _10 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _11) -> bb8 (unwind: bb40);"⟩,
+  ⟨"Switch", [9, 10], "if move _10 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [15], "storage_dead(_11); goto bb15;"⟩,
+  ⟨"Switch", [11, 12], "storage_dead(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy mask; _13 = move _14 & read ACT_GPU_ALL; storage_dead(_14); _12 = move _13 == const 0u64; if move _12 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [15], "storage_dead(_13); goto bb15;"⟩,
+  ⟨"rupti_cupti::graphs::graph_budget_val", [13, 40], "storage_dead(_13); storage_live(_15); storage_live(_16); _16 = graph_budget_val() -> bb13 (unwind: bb40);"⟩,
+  ⟨"Switch", [14, 16], "_15 = move _16 == const 0u32; if move _15 -> bb14 else -> bb16;"⟩,
+  ⟨"Goto", [15], "storage_dead(_16); goto bb15;"⟩,
+  ⟨"Goto", [37], "_0 = (); storage_dead(_15); storage_dead(_12); storage_dead(_10); storage_dead(_8); goto bb37;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [17, 40], "storage_dead(_16); storage_dead(_15); storage_dead(_12); storage_dead(_10); storage_dead(_8); storage_live(p); storage_live(_18); _18 = copy params; p = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _18) -> bb17 (unwind: bb40);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [18, 40], "storage_dead(_18); fake_read(p); storage_live(ph_exec); storage_live(_20); _20 = copy (*p); ph_exec = core::ptr::mut_ptr::{*mut T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _20) -> bb18 (unwind: bb40);"⟩,
+  ⟨"core::ptr::const_ptr::add", [19, 40], "storage_dead(_20); fake_read(ph_exec); storage_live(h_graph); storage_live(_22); storage_live(_23); _23 = copy p; _22 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _23, const 1usize) -> bb19 (unwind: bb40);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [20, 40], "storage_dead(_23); h_graph = copy (*_22); fake_read(h_graph); storage_dead(_22); storage_live(_24); storage_live(_25); _25 = copy ph_exec; _24 = core::ptr::mut_ptr::{*mut T}::is_null<*mut c_void>(move _25) -> bb20 (unwind: bb40);"⟩,
+  ⟨"Switch", [21, 22], "if move _24 -> bb21 else -> bb22;"⟩,
+  ⟨"Goto", [25], "storage_dead(_25); goto bb25;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [23, 40], "storage_dead(_25); storage_live(_26); storage_live(_27); _27 = copy h_graph; _26 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _27) -> bb23 (unwind: bb40);"⟩,
+  ⟨"Switch", [24, 26], "if move _26 -> bb24 else -> bb26;"⟩,
+  ⟨"Goto", [25], "storage_dead(_27); goto bb25;"⟩,
+  ⟨"Goto", [36], "_0 = (); storage_dead(_26); storage_dead(_24); goto bb36;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [27, 40], "storage_dead(_27); storage_dead(_26); storage_dead(_24); storage_live(ridx); storage_live(_29); _29 = copy ctx; ridx = ensure_ring(move _29) -> bb27 (unwind: bb40);"⟩,
+  ⟨"Switch", [28, 30], "storage_dead(_29); fake_read(ridx); storage_live(has_tramp); storage_live(_31); storage_live(_32); _32 = copy ridx; _31 = move _32 >= const 0i32; if move _31 -> bb28 else -> bb30;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_has_tramp", [29, 40], "storage_dead(_32); storage_live(_33); _33 = copy ridx; has_tramp = qmd_has_tramp(move _33) -> bb29 (unwind: bb40);"⟩,
+  ⟨"Goto", [31], "storage_dead(_33); goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_32); has_tramp = const false; goto bb31;"⟩,
+  ⟨"core::ptr::null_mut", [32, 40], "storage_dead(_31); fake_read(has_tramp); storage_live(ds); ds = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb32 (unwind: bb40);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_inst_begin", [33, 40], "fake_read(ds); storage_live(slot); storage_live(_36); _36 = copy ctx; storage_live(_37); _37 = copy h_graph; storage_live(_38); _38 = copy mask; storage_live(_39); _39 = copy ridx; storage_live(_40); _40 = copy has_tramp; storage_live(_41); storage_live(_42); _42 = &mut ds; _41 = &raw mut (*_42); slot = etbl_graph_inst_begin(move _36, move _37, move _38, move _39, move _40, move _41) -> bb33 (unwind: bb40);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [34, 40], "storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); fake_read(slot); storage_dead(_42); storage_live(_43); storage_live(_44); _44 = copy slot; _43 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _44) -> bb34 (unwind: bb40);"⟩,
+  ⟨"Switch", [35, 38], "if move _43 -> bb35 else -> bb38;"⟩,
+  ⟨"Goto", [36], "storage_dead(_44); _0 = (); storage_dead(_43); storage_dead(slot); storage_dead(ds); storage_dead(has_tramp); storage_dead(ridx); goto bb36;"⟩,
+  ⟨"Goto", [37], "storage_dead(h_graph); storage_dead(ph_exec); storage_dead(p); goto bb37;"⟩,
+  ⟨"Goto", [39], "storage_dead(tls); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_44); storage_dead(_43); storage_live(_45); _45 = copy slot; (*tls).g_inst_slot = move _45; storage_dead(_45); storage_live(_46); _46 = copy ph_exec; (*tls).g_inst_out = move _46; storage_dead(_46); storage_live(_47); _47 = copy ds; (*tls).g_inst_dyn = move _47; storage_dead(_47); _0 = (); storage_dead(slot); storage_dead(ds); storage_dead(has_tramp); storage_dead(ridx); storage_dead(h_graph); storage_dead(ph_exec); storage_dead(p); storage_dead(tls); goto bb39;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1532 rupti_cupti::etbl::graph_begin_launch
+def «cupti_etbl_graph_begin_launch» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 70], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb70);"⟩,
+  ⟨"core::ptr::null_mut", [2, 70], "fake_read(tls); storage_live(_6); _6 = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb2 (unwind: bb70);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [3, 70], "(*tls).g_launch_slot = move _6; storage_dead(_6); (*tls).in_graph_replay = const false; (*tls).in_graph_qmd = const false; (*tls).g_node_seq = const 0u32; storage_live(_7); storage_live(_8); _8 = copy params; _7 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _8) -> bb3 (unwind: bb70);"⟩,
+  ⟨"Switch", [4, 5], "if move _7 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [68], "storage_dead(_8); _0 = (); storage_dead(_7); goto bb68;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [6, 70], "storage_dead(_8); storage_dead(_7); storage_live(p); storage_live(_10); _10 = copy params; p = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _10) -> bb6 (unwind: bb70);"⟩,
+  ⟨"core::ptr::const_ptr::add", [7, 70], "storage_dead(_10); fake_read(p); storage_live(exec); exec = copy (*p); fake_read(exec); storage_live(strm); storage_live(_13); storage_live(_14); _14 = copy p; _13 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _14, const 1usize) -> bb7 (unwind: bb70);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [8, 70], "storage_dead(_14); strm = copy (*_13); fake_read(strm); storage_dead(_13); storage_live(_15); storage_live(_16); _16 = copy exec; _15 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _16) -> bb8 (unwind: bb70);"⟩,
+  ⟨"Switch", [9, 10], "if move _15 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [67], "storage_dead(_16); _0 = (); storage_dead(_15); goto bb67;"⟩,
+  ⟨"rupti_cupti::graphs::zeroed", [11, 70], "storage_dead(_16); storage_dead(_15); storage_live(info); info = rupti_cupti::graphs::{EtblGraphLaunchInfo}::zeroed() -> bb11 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_launch_lock", [12, 70], "fake_read(info); storage_live(slot); storage_live(_19); _19 = copy exec; storage_live(_20); storage_live(_21); _21 = &mut info; _20 = &raw mut (*_21); slot = etbl_graph_launch_lock(move _19, move _20) -> bb12 (unwind: bb70);"⟩,
+  ⟨"core::sync::atomic::load", [13, 70], "storage_dead(_20); storage_dead(_19); fake_read(slot); storage_dead(_21); storage_live(_22); storage_live(_23); storage_live(_24); _24 = &GRAPH_WHOLE; _23 = &(*_24); storage_live(_25); _25 = core::sync::atomic::Ordering::Acquire {  }; _22 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'31>(move _23, move _25) -> bb13 (unwind: bb70);"⟩,
+  ⟨"Switch", [14, 15], "if move _22 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [19], "storage_dead(_25); storage_dead(_24); storage_dead(_23); goto bb19;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [16, 70], "storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_live(_26); storage_live(_27); _27 = copy slot; _26 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _27) -> bb16 (unwind: bb70);"⟩,
+  ⟨"Switch", [17, 18], "if move _26 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [26], "storage_dead(_27); goto bb26;"⟩,
+  ⟨"Switch", [19, 26], "storage_dead(_27); storage_live(_28); _28 = copy info.whole; if move _28 -> bb19 else -> bb26;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [20, 70], "storage_live(_29); storage_live(_30); _30 = copy slot; _29 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _30) -> bb20 (unwind: bb70);"⟩,
+  ⟨"Switch", [21, 22], "if move _29 -> bb21 else -> bb22;"⟩,
+  ⟨"Goto", [24], "storage_dead(_30); goto bb24;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_unlock", [23, 70], "storage_dead(_30); storage_live(_31); storage_live(_32); _32 = copy slot; _31 = etbl_graph_unlock(move _32) -> bb23 (unwind: bb70);"⟩,
+  ⟨"Goto", [24], "storage_dead(_32); storage_dead(_31); goto bb24;"⟩,
+  ⟨"rupti_cupti::etbl::graph_launch_whole", [25, 70], "storage_dead(_29); storage_live(_33); storage_live(_34); _34 = copy tls; storage_live(_35); _35 = copy ctx; storage_live(_36); _36 = copy exec; storage_live(_37); _37 = copy strm; storage_live(_38); _38 = copy corr_id; _33 = graph_launch_whole(move _34, move _35, move _36, move _37, move _38) -> bb25 (unwind: bb70);"⟩,
+  ⟨"Goto", [66], "storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_33); _0 = (); storage_dead(_28); storage_dead(_26); storage_dead(_22); goto bb66;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [27, 70], "storage_dead(_28); storage_dead(_26); storage_dead(_22); storage_live(_39); storage_live(_40); _40 = copy ctx; _39 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _40) -> bb27 (unwind: bb70);"⟩,
+  ⟨"Switch", [28, 29], "if move _39 -> bb28 else -> bb29;"⟩,
+  ⟨"Goto", [39], "storage_dead(_40); goto bb39;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_is_ready", [30, 70], "storage_dead(_40); storage_live(_41); _41 = qmd_is_ready() -> bb30 (unwind: bb70);"⟩,
+  ⟨"Switch", [31, 39], "if move _41 -> bb31 else -> bb39;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [32, 70], "storage_live(_42); storage_live(_43); _43 = copy slot; _42 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _43) -> bb32 (unwind: bb70);"⟩,
+  ⟨"Switch", [33, 34], "if move _42 -> bb33 else -> bb34;"⟩,
+  ⟨"Goto", [35], "storage_dead(_43); goto bb35;"⟩,
+  ⟨"Switch", [35, 39], "storage_dead(_43); storage_live(_44); _44 = copy info.hardware; if move _44 -> bb35 else -> bb39;"⟩,
+  ⟨"rupti_cupti::etbl::graph_launch_qmd", [36, 70], "storage_live(_45); storage_live(_46); _46 = copy tls; storage_live(_47); _47 = copy ctx; storage_live(_48); _48 = copy exec; storage_live(_49); _49 = copy strm; storage_live(_50); _50 = copy corr_id; storage_live(_51); _51 = copy slot; storage_live(_52); _52 = copy info.count; _45 = graph_launch_qmd(move _46, move _47, move _48, move _49, move _50, move _51, move _52) -> bb36 (unwind: bb70);"⟩,
+  ⟨"Switch", [37, 38], "if move _45 -> bb37 else -> bb38;"⟩,
+  ⟨"Goto", [66], "storage_dead(_52); storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_46); _0 = (); storage_dead(_45); storage_dead(_44); storage_dead(_42); storage_dead(_41); storage_dead(_39); goto bb66;"⟩,
+  ⟨"Goto", [39], "storage_dead(_52); storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_46); goto bb39;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [40, 70], "storage_dead(_45); storage_dead(_44); storage_dead(_42); storage_dead(_41); storage_dead(_39); storage_live(_53); storage_live(_54); _54 = copy slot; _53 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _54) -> bb40 (unwind: bb70);"⟩,
+  ⟨"Switch", [41, 42], "if move _53 -> bb41 else -> bb42;"⟩,
+  ⟨"Goto", [60], "storage_dead(_54); goto bb60;"⟩,
+  ⟨"Switch", [43, 60], "storage_dead(_54); storage_live(_55); _55 = copy info.has_dyn; if move _55 -> bb43 else -> bb60;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_launch_begin_dyn", [44, 70], "storage_dead(_55); storage_dead(_53); storage_live(_60); storage_live(_61); _61 = copy slot; _60 = etbl_graph_launch_begin_dyn(move _61) -> bb44 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::ffi::kinds", [45, 70], "storage_dead(_61); storage_dead(_60); storage_live(mask); storage_live(_63); _63 = copy ctx; storage_live(_64); _64 = kinds() -> bb45 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::scopes::scoped_mask", [46, 70], "mask = scoped_mask(move _63, move _64) -> bb46 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [47, 70], "storage_dead(_64); storage_dead(_63); fake_read(mask); storage_live(r_ref); storage_live(_66); storage_live(_67); _67 = copy ctx; _66 = find_ring(move _67) -> bb47 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [48, 70], "storage_dead(_67); r_ref = ring_at(move _66) -> bb48 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::empty_work", [49, 70], "storage_dead(_66); fake_read(r_ref); storage_live(w); w = empty_work() -> bb49 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::etbl::kernel_kind_from_mask", [50, 70], "fake_read(w); storage_live(_69); storage_live(_70); _70 = copy mask; _69 = kernel_kind_from_mask(move _70) -> bb50 (unwind: bb70);"⟩,
+  ⟨"core::option::map_or", [51, 70], "storage_dead(_70); w.kind = move _69; storage_dead(_69); storage_live(_71); _71 = copy corr_id; w.id = move _71; storage_dead(_71); storage_live(_72); storage_live(_73); _73 = copy r_ref; storage_live(_74); _74 = rupti_cupti::etbl::graph_begin_launch::{closure} {  }; _72 = map_or<&'79 HwCtxRing, u32, rupti_cupti::etbl::graph_begin_launch::{closure}<'79>>[{built_in impl Sized for &'79 HwCtxRing}, {built_in impl Sized for u32}, {built_in impl Sized for rupti_cupti::etbl::graph_begin_launch::{closure}<'79>}, {impl FnOnce<(&'_0 HwCtxRing,)> for rupti_cupti::etbl::graph_begin_launch::{closure}<'_0>}<'79>, {built_in impl Destruct for rupti_cupti::etbl::graph_begin_launch::{closure}<'79>}, {built_in impl Destruct for u32}](move _73, const 0u32, move _74) -> bb51 (unwind: bb70);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [52, 70], "storage_dead(_74); storage_dead(_73); w.device = move _72; storage_dead(_72); storage_live(_75); storage_live(_76); storage_live(_77); _77 = copy ctx; _76 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _77) -> bb52 (unwind: bb70);"⟩,
+  ⟨"Switch", [53, 54], "if move _76 -> bb53 else -> bb54;"⟩,
+  ⟨"Goto", [56], "storage_dead(_77); _75 = const 1u32; goto bb56;"⟩,
+  ⟨"rupti_cupti::ffi::uid", [55, 70], "storage_dead(_77); storage_live(_78); _78 = copy ctx; _75 = uid(move _78) -> bb55 (unwind: bb70);"⟩,
+  ⟨"Goto", [56], "storage_dead(_78); goto bb56;"⟩,
+  ⟨"rupti_cupti::etbl::resolve_stream", [57, 70], "storage_dead(_76); w.context = move _75; storage_dead(_75); storage_live(_79); storage_live(_80); _80 = copy ctx; storage_live(_81); _81 = copy r_ref; storage_live(_82); _82 = copy strm; storage_live(_83); _83 = copy strm; storage_live(_84); _84 = copy tid; _79 = resolve_stream<'140>(move _80, move _81, const true, move _82, move _83, move _84) -> bb57 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [58, 70], "storage_dead(_84); storage_dead(_83); storage_dead(_82); storage_dead(_81); storage_dead(_80); w.stream = move _79; storage_dead(_79); storage_live(_85); storage_live(_86); storage_live(_87); _87 = copy exec; _86 = uid(move _87) -> bb58 (unwind: bb70);"⟩,
+  ⟨"core::cmp::impls::max", [59, 70], "storage_dead(_87); _85 = impl_Ord_for_u32::max(move _86, const 1u32) -> bb59 (unwind: bb70);"⟩,
+  ⟨"Goto", [69], "storage_dead(_86); w.graph = move _85; storage_dead(_85); storage_live(_88); _88 = copy w; (*tls).g_launch_work = move _88; storage_dead(_88); storage_live(_89); _89 = copy mask; (*tls).g_launch_mask = move _89; storage_dead(_89); storage_live(_90); _90 = copy slot; (*tls).g_launch_slot = move _90; storage_dead(_90); (*tls).in_graph_replay = const true; _0 = (); storage_dead(w); storage_dead(r_ref); storage_dead(mask); storage_dead(slot); storage_dead(info); storage_dead(strm); storage_dead(exec); storage_dead(p); storage_dead(tls); goto bb69;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [61, 70], "storage_live(_56); storage_live(_57); _57 = copy slot; _56 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _57) -> bb61 (unwind: bb70);"⟩,
+  ⟨"Switch", [62, 63], "if move _56 -> bb62 else -> bb63;"⟩,
+  ⟨"Goto", [65], "storage_dead(_57); goto bb65;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_unlock", [64, 70], "storage_dead(_57); storage_live(_58); storage_live(_59); _59 = copy slot; _58 = etbl_graph_unlock(move _59) -> bb64 (unwind: bb70);"⟩,
+  ⟨"Goto", [65], "storage_dead(_59); storage_dead(_58); goto bb65;"⟩,
+  ⟨"Goto", [66], "storage_dead(_56); _0 = (); storage_dead(_55); storage_dead(_53); goto bb66;"⟩,
+  ⟨"Goto", [67], "storage_dead(slot); storage_dead(info); goto bb67;"⟩,
+  ⟨"Goto", [68], "storage_dead(strm); storage_dead(exec); storage_dead(p); goto bb68;"⟩,
+  ⟨"Goto", [69], "storage_dead(tls); goto bb69;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1577 rupti_cupti::etbl::graph_begin_launch::call_once
+def «cupti_etbl_graph_begin_launch_call_once» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(r); r = noretag move tupled_args._0; storage_live(_4); storage_live(_5); _5 = &(*r).dev; storage_live(_6); _6 = core::sync::atomic::Ordering::Acquire {  }; _4 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'8>(move _5, move _6) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); _0 = cast<u32>(move _4); storage_dead(_4); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1611 rupti_cupti::etbl::graph_destroy
+def «cupti_etbl_graph_destroy» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::is_null", [1, 7], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy params; _2 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _3) -> bb1 (unwind: bb7);"⟩,
+  ⟨"Switch", [2, 3], "if move _2 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [6], "storage_dead(_3); _0 = (); goto bb6;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [4, 7], "storage_dead(_3); storage_live(exec); storage_live(_5); storage_live(_6); _6 = copy params; _5 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _6) -> bb4 (unwind: bb7);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_destroy_exec", [5, 7], "storage_dead(_6); exec = copy (*_5); fake_read(exec); storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy exec; _7 = etbl_graph_destroy_exec(move _8) -> bb5 (unwind: bb7);"⟩,
+  ⟨"Goto", [6], "storage_dead(_8); storage_dead(_7); _0 = (); storage_dead(exec); goto bb6;"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1433 rupti_cupti::etbl::graph_end_inst
+def «cupti_etbl_graph_end_inst» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 10], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb10);"⟩,
+  ⟨"core::ptr::null_mut", [2, 10], "fake_read(tls); storage_live(_6); storage_live(s); s = copy (*tls).g_inst_slot; fake_read(s); storage_live(o); o = copy (*tls).g_inst_out; fake_read(o); storage_live(d); d = copy (*tls).g_inst_dyn; fake_read(d); storage_live(_10); _10 = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb2 (unwind: bb10);"⟩,
+  ⟨"core::ptr::null_mut", [3, 10], "(*tls).g_inst_slot = move _10; storage_dead(_10); storage_live(_11); _11 = null_mut<*mut c_void>[impl_Thin_for_T<*mut c_void>[{built_in impl Pointee for *mut c_void where Metadata  = ()}]]() -> bb3 (unwind: bb10);"⟩,
+  ⟨"core::ptr::null_mut", [4, 10], "(*tls).g_inst_out = move _11; storage_dead(_11); storage_live(_12); _12 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb4 (unwind: bb10);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [5, 10], "(*tls).g_inst_dyn = move _12; storage_dead(_12); storage_live(_13); _13 = copy s; storage_live(_14); _14 = copy o; storage_live(_15); _15 = copy d; _6 = (move _13, move _14, move _15); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(d); storage_dead(o); storage_dead(s); storage_live(slot); slot = copy _6._0; storage_live(ph_exec); ph_exec = copy _6._1; storage_live(ds); ds = copy _6._2; storage_dead(_6); storage_live(_16); storage_live(_17); _17 = copy slot; _16 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _17) -> bb5 (unwind: bb10);"⟩,
+  ⟨"Switch", [6, 7], "if move _16 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [9], "storage_dead(_17); _0 = (); goto bb9;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_inst_end", [8, 10], "storage_dead(_17); storage_live(_18); storage_live(_19); _19 = copy slot; storage_live(_20); _20 = copy ph_exec; storage_live(_21); _21 = copy ds; storage_live(_22); _22 = copy rc; _18 = etbl_graph_inst_end(move _19, move _20, move _21, move _22) -> bb8 (unwind: bb10);"⟩,
+  ⟨"Goto", [9], "storage_dead(_22); storage_dead(_21); storage_dead(_20); storage_dead(_19); storage_dead(_18); _0 = (); goto bb9;"⟩,
+  ⟨"Return", [], "storage_dead(_16); storage_dead(ds); storage_dead(ph_exec); storage_dead(slot); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1589 rupti_cupti::etbl::graph_end_launch
+def «cupti_etbl_graph_end_launch» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 14], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb14);"⟩,
+  ⟨"Switch", [2, 6], "fake_read(tls); storage_live(ticket); ticket = copy (*tls).whole_ticket; fake_read(ticket); storage_live(_4); storage_live(_5); _5 = copy ticket; _4 = move _5 != const 0usize; if move _4 -> bb2 else -> bb6;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [3, 14], "storage_dead(_5); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb3 (unwind: bb14);"⟩,
+  ⟨"rupti_cupti::timing::gpu_end_rs", [4, 14], "fake_read(prev); storage_live(_7); storage_live(_8); _8 = copy ticket; storage_live(_9); storage_live(_10); _10 = copy rc; _9 = move _10 == const 0i32; storage_dead(_10); _7 = gpu_end_rs(move _8, move _9) -> bb4 (unwind: bb14);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [5, 14], "storage_dead(_9); storage_dead(_8); storage_dead(_7); (*tls).whole_ticket = const 0usize; storage_live(_11); storage_live(_12); _12 = copy prev; _11 = rupti_cupti::etbl::etbl_set_in_alloc(move _12) -> bb5 (unwind: bb14);"⟩,
+  ⟨"Goto", [7], "storage_dead(_12); storage_dead(_11); storage_dead(prev); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_5); goto bb7;"⟩,
+  ⟨"core::ptr::null_mut", [8, 14], "storage_dead(_4); storage_live(slot); slot = copy (*tls).g_launch_slot; fake_read(slot); storage_live(_14); _14 = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb8 (unwind: bb14);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [9, 14], "(*tls).g_launch_slot = move _14; storage_dead(_14); (*tls).in_graph_replay = const false; (*tls).in_graph_qmd = const false; storage_live(_15); storage_live(_16); _16 = copy slot; _15 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _16) -> bb9 (unwind: bb14);"⟩,
+  ⟨"Switch", [10, 11], "if move _15 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [13], "storage_dead(_16); _0 = (); goto bb13;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_launch_end", [12, 14], "storage_dead(_16); storage_live(work); work = copy (*tls).g_launch_work; fake_read(work); storage_live(mask); mask = copy (*tls).g_launch_mask; fake_read(mask); storage_live(_19); storage_live(_20); _20 = copy slot; storage_live(_21); storage_live(_22); _22 = &work; _21 = &raw const (*_22); storage_live(_23); _23 = copy mask; storage_live(_24); _24 = copy rc; _19 = etbl_graph_launch_end(move _20, move _21, move _23, move _24) -> bb12 (unwind: bb14);"⟩,
+  ⟨"Goto", [13], "storage_dead(_24); storage_dead(_23); storage_dead(_21); storage_dead(_20); storage_dead(_22); storage_dead(_19); _0 = (); storage_dead(mask); storage_dead(work); goto bb13;"⟩,
+  ⟨"Return", [], "storage_dead(_15); storage_dead(slot); storage_dead(ticket); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1489 rupti_cupti::etbl::graph_launch_qmd
+def «cupti_etbl_graph_launch_qmd» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::find_ring", [1, 32], "storage_live(_0); storage_live(_17); storage_live(_46); storage_live(_48); storage_live(qidx); storage_live(_9); _9 = copy ctx; qidx = find_ring(move _9) -> bb1 (unwind: bb32);"⟩,
+  ⟨"Switch", [2, 4], "storage_dead(_9); fake_read(qidx); storage_live(_10); storage_live(_11); _11 = copy qidx; _10 = move _11 < const 0i32; if move _10 -> bb2 else -> bb4;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [3, 32], "storage_dead(_11); storage_live(_12); storage_live(_13); _13 = copy ctx; _12 = ensure_ring(move _13) -> bb3 (unwind: bb32);"⟩,
+  ⟨"Goto", [5], "storage_dead(_13); qidx = move _12; storage_dead(_12); goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_11); goto bb5;"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [6, 32], "storage_dead(_10); storage_live(_15); storage_live(_16); _16 = copy qidx; _15 = ring_at(move _16) -> bb6 (unwind: bb32);"⟩,
+  ⟨"Switch", [7, 29], "storage_dead(_16); _17 = @discriminant(_15); switch move _17 -> 1isize: bb7, otherwise: bb29;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_has_tramp", [8, 32], "storage_live(qr); qr = copy (_15 as variant Option::Some)._0; storage_dead(_15); storage_live(_18); storage_live(_19); _19 = copy qidx; _18 = qmd_has_tramp(move _19) -> bb8 (unwind: bb32);"⟩,
+  ⟨"Switch", [9, 28], "if move _18 -> bb9 else -> bb28;"⟩,
+  ⟨"rupti_cupti::empty_work", [10, 32], "storage_dead(_19); storage_dead(_18); storage_live(w); w = empty_work() -> bb10 (unwind: bb32);"⟩,
+  ⟨"core::sync::atomic::load", [11, 32], "fake_read(w); storage_live(_21); _21 = copy corr_id; w.id = move _21; storage_dead(_21); storage_live(_22); storage_live(_23); _23 = &(*qr).dev; storage_live(_24); _24 = core::sync::atomic::Ordering::Acquire {  }; _22 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'28>(move _23, move _24) -> bb11 (unwind: bb32);"⟩,
+  ⟨"core::sync::atomic::load", [12, 32], "storage_dead(_24); storage_dead(_23); w.device = cast<u32>(move _22); storage_dead(_22); storage_live(_25); storage_live(_26); _26 = &(*qr).ctx_uid; storage_live(_27); _27 = core::sync::atomic::Ordering::Acquire {  }; _25 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'32>(move _26, move _27) -> bb12 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [13, 32], "storage_dead(_27); storage_dead(_26); w.context = move _25; storage_dead(_25); storage_live(_28); storage_live(_29); _29 = copy strm; _28 = uid(move _29) -> bb13 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [14, 32], "storage_dead(_29); w.stream = move _28; storage_dead(_28); storage_live(_30); storage_live(_31); storage_live(_32); _32 = copy exec; _31 = uid(move _32) -> bb14 (unwind: bb32);"⟩,
+  ⟨"core::cmp::impls::max", [15, 32], "storage_dead(_32); _30 = impl_Ord_for_u32::max(move _31, const 1u32) -> bb15 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [16, 32], "storage_dead(_31); w.graph = move _30; storage_dead(_30); storage_live(_33); _33 = copy w; (*tls).g_launch_work = move _33; storage_dead(_33); storage_live(_34); _34 = copy qidx; (*tls).g_qmd_ring = move _34; storage_dead(_34); storage_live(_35); storage_live(_36); storage_live(_37); _37 = copy ctx; _36 = etbl_fast_mask(move _37) -> bb16 (unwind: bb32);"⟩,
+  ⟨"rupti_cupti::etbl::kernel_kind_from_mask", [17, 32], "storage_dead(_37); _35 = kernel_kind_from_mask(move _36) -> bb17 (unwind: bb32);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [18, 32], "storage_dead(_36); (*tls).g_qmd_kind = move _35; storage_dead(_35); storage_live(_38); _38 = copy slot; (*tls).g_launch_slot = move _38; storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy slot; _39 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _40) -> bb18 (unwind: bb32);"⟩,
+  ⟨"Switch", [19, 20], "if move _39 -> bb19 else -> bb20;"⟩,
+  ⟨"Goto", [27], "storage_dead(_40); goto bb27;"⟩,
+  ⟨"core::num::saturating_add", [21, 32], "storage_dead(_40); storage_live(words); storage_live(_42); storage_live(_43); storage_live(_44); storage_live(_45); _45 = copy node_count; _44 = cast<usize>(move _45); storage_dead(_45); _43 = core::num::{usize}::saturating_add(move _44, const 63usize) -> bb21 (unwind: bb32);"⟩,
+  ⟨"Assert", [22, 32], "storage_dead(_44); _46 = const 64usize == const 0usize; assert assert(move _46 == false) (division_by_zero) -> bb22 (unwind: bb32);"⟩,
+  ⟨"Assert", [23, 32], "_42 = move _43 ub./ const 64usize; storage_dead(_43); storage_live(_47); _48 = const 64usize == const 0usize; assert assert(move _48 == false) (division_by_zero) -> bb23 (unwind: bb32);"⟩,
+  ⟨"core::cmp::impls::min", [24, 32], "_47 = read GRAPH_MAX_NODES ub./ const 64usize; words = impl_Ord_for_usize::min(move _42, move _47) -> bb24 (unwind: bb32);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [25, 32], "storage_dead(_47); storage_dead(_42); fake_read(words); storage_live(_49); storage_live(_50); storage_live(_51); _51 = &raw mut (*tls).matched; _50 = core::ptr::mut_ptr::{*mut T}::cast<[u64; 64usize], u64>[{built_in impl Sized for u64}](move _51) -> bb25 (unwind: bb32);"⟩,
+  ⟨"core::ptr::write_bytes", [26, 32], "storage_dead(_51); storage_live(_52); _52 = copy words; _49 = write_bytes<u64>[{built_in impl Sized for u64}](move _50, const 0u8, move _52) -> bb26 (unwind: bb32);"⟩,
+  ⟨"Goto", [27], "storage_dead(_52); storage_dead(_50); storage_dead(_49); storage_dead(words); goto bb27;"⟩,
+  ⟨"Goto", [31], "storage_dead(_39); (*tls).in_graph_qmd = const true; _0 = const true; storage_dead(w); storage_dead(qr); storage_dead(qidx); goto bb31;"⟩,
+  ⟨"Goto", [30], "storage_dead(_19); _0 = const false; storage_dead(_18); storage_dead(qr); goto bb30;"⟩,
+  ⟨"Goto", [30], "storage_dead(_15); _0 = const false; goto bb30;"⟩,
+  ⟨"Goto", [31], "storage_dead(qidx); goto bb31;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1460 rupti_cupti::etbl::graph_launch_whole
+def «cupti_etbl_graph_launch_whole» : Body := ⟨[
+  ⟨"rupti_cupti::empty_work", [1, 19], "storage_live(_0); storage_live(whole); whole = empty_work() -> bb1 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [2, 19], "fake_read(whole); storage_live(g_id); storage_live(_8); _8 = copy exec; g_id = uid(move _8) -> bb2 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [3, 19], "storage_dead(_8); fake_read(g_id); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy ctx; _10 = etbl_fast_mask(move _11) -> bb3 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::etbl::kernel_kind_from_mask", [4, 19], "storage_dead(_11); _9 = kernel_kind_from_mask(move _10) -> bb4 (unwind: bb19);"⟩,
+  ⟨"core::ffi::c_str::as_ptr", [5, 19], "storage_dead(_10); whole.kind = move _9; storage_dead(_9); storage_live(_12); _12 = copy corr_id; whole.id = move _12; storage_dead(_12); storage_live(_13); storage_live(_14); storage_live(_15); _15 = &rupti_cupti::etbl::graph_launch_whole::{promoted_const} with_metadata(const 8usize); _14 = &(*_15) with_metadata(read _15.metadata); _13 = core::ffi::c_str::{CStr}::as_ptr<'13>(move _14) -> bb5 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [6, 19], "storage_dead(_14); whole.name = cast_expose<usize>(move _13); storage_dead(_13); storage_dead(_15); whole.grid = [const 1u32; 3usize]; whole.block = [const 1u32; 3usize]; storage_live(_16); storage_live(_17); _17 = copy ctx; _16 = uid(move _17) -> bb6 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [7, 19], "storage_dead(_17); whole.context = move _16; storage_dead(_16); storage_live(_18); storage_live(_19); _19 = copy strm; _18 = uid(move _19) -> bb7 (unwind: bb19);"⟩,
+  ⟨"core::cmp::impls::max", [8, 19], "storage_dead(_19); whole.stream = move _18; storage_dead(_18); storage_live(_20); storage_live(_21); _21 = copy g_id; _20 = impl_Ord_for_u32::max(move _21, const 1u32) -> bb8 (unwind: bb19);"⟩,
+  ⟨"Switch", [9, 17], "storage_dead(_21); whole.graph = move _20; storage_dead(_20); storage_live(_22); storage_live(_23); _23 = copy whole.kind; _22 = move _23 != const 0u32; if move _22 -> bb9 else -> bb17;"⟩,
+  ⟨"rupti_cupti::ffi::dyn_capturing", [10, 19], "storage_dead(_23); storage_live(_24); storage_live(_25); _25 = copy strm; _24 = dyn_capturing(move _25) -> bb10 (unwind: bb19);"⟩,
+  ⟨"Switch", [11, 12], "if move _24 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [18], "storage_dead(_25); goto bb18;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [13, 19], "storage_dead(_25); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb13 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::ffi::lane_ptr", [14, 19], "fake_read(prev); storage_live(ticket); storage_live(lane); storage_live(_29); _29 = lane_ptr() -> bb14 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::timing::gpu_begin", [15, 19], "lane = &mut (*_29); fake_read(lane); storage_live(_30); storage_live(_31); _31 = copy ctx; _30 = cast_expose<usize>(move _31); storage_dead(_31); storage_live(_32); storage_live(_33); storage_live(_34); _34 = copy strm; _33 = cast_expose<usize>(move _34); storage_dead(_34); _32 = cast<u64>(move _33); storage_dead(_33); storage_live(_35); storage_live(_36); _36 = &whole; _35 = &(*_36); storage_live(_37); _37 = &two-phase-mut (*lane); ticket = gpu_begin<'20, '21>(move _30, move _32, move _35, move _37) -> bb15 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [16, 19], "storage_dead(_37); storage_dead(_35); storage_dead(_32); storage_dead(_30); storage_dead(_29); storage_dead(lane); fake_read(ticket); storage_dead(_36); storage_live(_38); _38 = copy ticket; (*tls).whole_ticket = move _38; storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy prev; _39 = rupti_cupti::etbl::etbl_set_in_alloc(move _40) -> bb16 (unwind: bb19);"⟩,
+  ⟨"Goto", [18], "storage_dead(_40); storage_dead(_39); storage_dead(ticket); storage_dead(prev); goto bb18;"⟩,
+  ⟨"Goto", [18], "storage_dead(_23); goto bb18;"⟩,
+  ⟨"Return", [], "storage_dead(_24); storage_dead(_22); (*tls).in_graph_replay = const true; _0 = (); storage_dead(g_id); storage_dead(whole); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:814 rupti_cupti::etbl::init_claimed_ring
+def «cupti_etbl_init_claimed_ring» : Body := ⟨[
+  ⟨"core::slice::get", [1, 87], "storage_live(_0); storage_live(_9); storage_live(_24); storage_live(_25); storage_live(_35); storage_live(_65); storage_live(_102); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &HW_RINGS; _6 = &(*_7); _5 = unsize_cast<&'55 [HwCtxRing], 16usize>(move _6); storage_dead(_6); storage_live(_8); _8 = copy claimed; _4 = core::slice::{[T]}::get<'59, HwCtxRing, usize>[{built_in impl Sized for HwCtxRing}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _5, move _8) -> bb1 (unwind: bb87);"⟩,
+  ⟨"Switch", [2, 85], "storage_dead(_8); storage_dead(_5); _9 = @discriminant(_4); switch move _9 -> 1isize: bb2, otherwise: bb85;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [3, 87], "storage_live(r); r = copy (_4 as variant Option::Some)._0; storage_dead(_7); storage_dead(_4); storage_live(_15); storage_live(_16); storage_live(_17); storage_live(_18); storage_live(_19); _19 = &SYM_PIN_HOST; _18 = &(*_19); _17 = &(*_18); storage_live(_161); _161 = &rupti_cupti::etbl::init_claimed_ring::{promoted_const} with_metadata(const 15usize); _16 = load_fn<unsafe extern \"C\" fn(*mut *mut c_void, usize, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut *mut c_void, usize, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut *mut c_void, usize, u32) -> i32}](move _17, move _161) -> bb3 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [4, 87], "storage_dead(_17); storage_live(_20); storage_live(_21); storage_live(_22); storage_live(_23); _23 = &SYM_HOST_DEV_PTR; _22 = &(*_23); _21 = &(*_22); storage_live(_162); _162 = &rupti_cupti::etbl::init_claimed_ring::{promoted_const#1} with_metadata(const 29usize); _20 = load_fn<unsafe extern \"C\" fn(*mut u64, *mut c_void, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut u64, *mut c_void, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut u64, *mut c_void, u32) -> i32}](move _21, move _162) -> bb4 (unwind: bb87);"⟩,
+  ⟨"Switch", [5, 82], "storage_dead(_21); _15 = (move _16, move _20); storage_dead(_20); storage_dead(_16); _25 = @discriminant(_15._0); switch move _25 -> 1isize: bb5, otherwise: bb82;"⟩,
+  ⟨"Switch", [6, 82], "_24 = @discriminant(_15._1); switch move _24 -> 1isize: bb6, otherwise: bb82;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [7, 87], "storage_live(alloc_host); alloc_host = copy (_15._0 as variant Option::Some)._0; storage_live(get_devptr); get_devptr = copy (_15._1 as variant Option::Some)._0; storage_dead(_23); storage_dead(_22); storage_dead(_19); storage_dead(_18); storage_dead(_15); storage_live(free_h); storage_live(_27); storage_live(_28); storage_live(_29); _29 = &rupti_cupti::etbl::SYM_FREE_HOST; _28 = &(*_29); _27 = &(*_28); storage_live(_163); _163 = &rupti_cupti::etbl::init_claimed_ring::{promoted_const#2} with_metadata(const 14usize); free_h = load_fn<unsafe extern \"C\" fn(*mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void) -> i32}](move _27, move _163) -> bb7 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [8, 87], "storage_dead(_27); fake_read(free_h); storage_dead(_29); storage_dead(_28); storage_live(get_dev); storage_live(_31); storage_live(_32); storage_live(_33); _33 = &SYM_CTX_DEV; _32 = &(*_33); _31 = &(*_32); storage_live(_164); _164 = &rupti_cupti::etbl::init_claimed_ring::{promoted_const#3} with_metadata(const 15usize); get_dev = load_fn<unsafe extern \"C\" fn(*mut i32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut i32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut i32) -> i32}](move _31, move _164) -> bb8 (unwind: bb87);"⟩,
+  ⟨"Switch", [9, 11], "storage_dead(_31); fake_read(get_dev); storage_dead(_33); storage_dead(_32); storage_live(dev_ord); dev_ord = const 0i32; fake_read(dev_ord); _35 = @discriminant(get_dev); switch move _35 -> 1isize: bb9, otherwise: bb11;"⟩,
+  ⟨"Indirect", [10, 87], "storage_live(gd); gd = copy (get_dev as variant Option::Some)._0; storage_live(_37); storage_live(_38); _38 = copy gd; storage_live(_39); storage_live(_40); _40 = &mut dev_ord; _39 = &raw mut (*_40); _37 = (move _38)(move _39) -> bb10 (unwind: bb87);"⟩,
+  ⟨"Goto", [11], "storage_dead(_39); storage_dead(_38); storage_dead(_40); storage_dead(_37); storage_dead(gd); goto bb11;"⟩,
+  ⟨"rupti_cupti::ffi::refresh_ctx_cache_cfg", [12, 87], "storage_live(_41); _41 = refresh_ctx_cache_cfg() -> bb12 (unwind: bb87);"⟩,
+  ⟨"Switch", [13, 15], "storage_dead(_41); storage_live(_42); storage_live(_43); _43 = copy dev_ord; _42 = move _43 >= const 0i32; if move _42 -> bb13 else -> bb15;"⟩,
+  ⟨"rupti_cupti::ffi::get_dev_props", [14, 87], "storage_dead(_43); storage_live(_44); storage_live(_45); storage_live(_46); _46 = copy dev_ord; _45 = cast<u32>(move _46); storage_dead(_46); _44 = get_dev_props(move _45) -> bb14 (unwind: bb87);"⟩,
+  ⟨"Goto", [16], "storage_dead(_45); storage_dead(_44); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_43); goto bb16;"⟩,
+  ⟨"core::ptr::null_mut", [17, 87], "storage_dead(_42); storage_live(hp); hp = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb17 (unwind: bb87);"⟩,
+  ⟨"core::mem::size_of", [18, 87], "fake_read(hp); storage_live(dp); dp = const 0u64; fake_read(dp); storage_live(ring_bytes); storage_live(_50); _50 = size_of<HwStampSlot>[{built_in impl Sized for HwStampSlot}]() -> bb18 (unwind: bb87);"⟩,
+  ⟨"Indirect", [19, 87], "ring_bytes = read rupti_cupti::etbl::HW_RING_CAP wrap.* move _50; storage_dead(_50); fake_read(ring_bytes); storage_live(_51); storage_live(_52); storage_live(_53); _53 = copy alloc_host; storage_live(_54); storage_live(_55); _55 = &mut hp; _54 = &raw mut (*_55); storage_live(_56); _56 = copy ring_bytes; _52 = (move _53)(move _54, move _56, const 2u32) -> bb19 (unwind: bb87);"⟩,
+  ⟨"Switch", [20, 21], "storage_dead(_56); storage_dead(_54); storage_dead(_53); _51 = move _52 != const 0i32; if move _51 -> bb20 else -> bb21;"⟩,
+  ⟨"Goto", [24], "storage_dead(_55); storage_dead(_52); goto bb24;"⟩,
+  ⟨"Indirect", [22, 87], "storage_dead(_55); storage_dead(_52); storage_live(_57); storage_live(_58); storage_live(_59); _59 = copy get_devptr; storage_live(_60); storage_live(_61); _61 = &mut dp; _60 = &raw mut (*_61); storage_live(_62); _62 = copy hp; _58 = (move _59)(move _60, move _62, const 0u32) -> bb22 (unwind: bb87);"⟩,
+  ⟨"Switch", [23, 32], "storage_dead(_62); storage_dead(_60); storage_dead(_59); _57 = move _58 != const 0i32; if move _57 -> bb23 else -> bb32;"⟩,
+  ⟨"Goto", [24], "storage_dead(_61); storage_dead(_58); goto bb24;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [25, 87], "storage_live(_63); storage_live(_64); _64 = copy hp; _63 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _64) -> bb25 (unwind: bb87);"⟩,
+  ⟨"Switch", [26, 27], "if move _63 -> bb26 else -> bb27;"⟩,
+  ⟨"Goto", [30], "storage_dead(_64); goto bb30;"⟩,
+  ⟨"Switch", [28, 30], "storage_dead(_64); _65 = @discriminant(free_h); switch move _65 -> 1isize: bb28, otherwise: bb30;"⟩,
+  ⟨"Indirect", [29, 87], "storage_live(fh_66); fh_66 = copy (free_h as variant Option::Some)._0; storage_live(_67); storage_live(_68); _68 = copy fh_66; storage_live(_69); _69 = copy hp; _67 = (move _68)(move _69) -> bb29 (unwind: bb87);"⟩,
+  ⟨"Goto", [30], "storage_dead(_69); storage_dead(_68); storage_dead(_67); storage_dead(fh_66); goto bb30;"⟩,
+  ⟨"core::sync::atomic::store", [31, 87], "storage_dead(_63); storage_live(_70); storage_live(_71); _71 = &(*r).ctx; storage_live(_72); _72 = core::sync::atomic::Ordering::Release {  }; _70 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'83>(move _71, const 0usize, move _72) -> bb31 (unwind: bb87);"⟩,
+  ⟨"Goto", [81], "storage_dead(_72); storage_dead(_71); storage_dead(_70); _0 = const -1i32; storage_dead(_57); storage_dead(_51); goto bb81;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [33, 87], "storage_dead(_61); storage_dead(_58); storage_dead(_57); storage_dead(_51); storage_live(_73); storage_live(_74); storage_live(_75); _75 = copy hp; _74 = core::ptr::mut_ptr::{*mut T}::cast<c_void, u8>[{built_in impl Sized for u8}](move _75) -> bb33 (unwind: bb87);"⟩,
+  ⟨"core::ptr::write_bytes", [34, 87], "storage_dead(_75); storage_live(_76); _76 = copy ring_bytes; _73 = write_bytes<u8>[{built_in impl Sized for u8}](move _74, const 0u8, move _76) -> bb34 (unwind: bb87);"⟩,
+  ⟨"core::mem::size_of", [35, 87], "storage_dead(_76); storage_dead(_74); storage_dead(_73); storage_live(meta); storage_live(_78); storage_live(_79); storage_live(_80); _80 = size_of<Work>[{built_in impl Sized for Work}]() -> bb35 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::ffi::mmap_anon", [36, 87], "_79 = read rupti_cupti::etbl::HW_RING_CAP wrap.* move _80; storage_dead(_80); _78 = mmap_anon(move _79) -> bb36 (unwind: bb87);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [37, 87], "storage_dead(_79); meta = core::ptr::mut_ptr::{*mut T}::cast<c_void, Work>[{built_in impl Sized for Work}](move _78) -> bb37 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::ffi::mmap_anon", [38, 87], "storage_dead(_78); fake_read(meta); storage_live(st); storage_live(_82); _82 = mmap_anon(read rupti_cupti::etbl::HW_RING_CAP) -> bb38 (unwind: bb87);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [39, 87], "st = core::ptr::mut_ptr::{*mut T}::cast<c_void, Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>[{built_in impl Sized for Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}](move _82) -> bb39 (unwind: bb87);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [40, 87], "storage_dead(_82); fake_read(st); storage_live(_83); storage_live(_84); _84 = copy meta; _83 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _84) -> bb40 (unwind: bb87);"⟩,
+  ⟨"Switch", [41, 42], "if move _83 -> bb41 else -> bb42;"⟩,
+  ⟨"Goto", [63], "storage_dead(_84); goto bb63;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [43, 87], "storage_dead(_84); storage_live(_85); storage_live(_86); _86 = copy st; _85 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _86) -> bb43 (unwind: bb87);"⟩,
+  ⟨"Switch", [44, 45], "if move _85 -> bb44 else -> bb45;"⟩,
+  ⟨"Goto", [63], "storage_dead(_86); goto bb63;"⟩,
+  ⟨"rupti_cupti::etbl::calibrate_ring", [46, 87], "storage_dead(_86); storage_live(_87); storage_live(_88); _88 = copy claimed; storage_live(_89); _89 = copy dev_ord; _87 = calibrate_ring(move _88, move _89) -> bb46 (unwind: bb87);"⟩,
+  ⟨"Switch", [47, 62], "if move _87 -> bb47 else -> bb62;"⟩,
+  ⟨"rupti_cupti::ffi::remember_context", [48, 87], "storage_dead(_89); storage_dead(_88); storage_dead(_87); storage_dead(_85); storage_dead(_83); storage_live(_110); storage_live(_111); _111 = copy ctx; storage_live(_112); storage_live(_113); _113 = copy dev_ord; _112 = cast<u32>(move _113); storage_dead(_113); _110 = remember_context(move _111, move _112) -> bb48 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [49, 87], "storage_dead(_112); storage_dead(_111); storage_dead(_110); storage_live(_114); storage_live(_115); _115 = &(*r).dev; storage_live(_116); _116 = copy dev_ord; storage_live(_117); _117 = core::sync::atomic::Ordering::Release {  }; _114 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::store<'87>(move _115, move _116, move _117) -> bb49 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::ffi::uid", [50, 87], "storage_dead(_117); storage_dead(_116); storage_dead(_115); storage_dead(_114); storage_live(_118); storage_live(_119); _119 = &(*r).ctx_uid; storage_live(_120); storage_live(_121); _121 = copy ctx; _120 = uid(move _121) -> bb50 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [51, 87], "storage_dead(_121); storage_live(_122); _122 = core::sync::atomic::Ordering::Release {  }; _118 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'91>(move _119, move _120, move _122) -> bb51 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [52, 87], "storage_dead(_122); storage_dead(_120); storage_dead(_119); storage_dead(_118); storage_live(_123); storage_live(_124); _124 = &(*r).default_stream_ptr; storage_live(_125); _125 = core::sync::atomic::Ordering::Relaxed {  }; _123 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'94>(move _124, const 0usize, move _125) -> bb52 (unwind: bb87);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [53, 87], "storage_dead(_125); storage_dead(_124); storage_dead(_123); storage_live(_126); storage_live(_127); storage_live(_128); _128 = copy hp; _127 = core::ptr::mut_ptr::{*mut T}::cast<c_void, HwStampSlot>[{built_in impl Sized for HwStampSlot}](move _128) -> bb53 (unwind: bb87);"⟩,
+  ⟨"core::cell::get", [54, 87], "storage_dead(_128); storage_live(_129); _129 = copy dp; storage_live(_130); _130 = copy meta; storage_live(_131); _131 = copy st; _126 = RingStorage { host: move _127, gpu_va: move _129, meta: move _130, state: move _131 }; storage_dead(_131); storage_dead(_130); storage_dead(_129); storage_dead(_127); storage_live(_132); storage_live(_133); _133 = &(*r).storage; _132 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'101, RingStorage>[{built_in impl MetaSized for RingStorage}](move _133) -> bb54 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [55, 87], "storage_dead(_133); (*_132) = move _126; storage_dead(_126); storage_dead(_132); storage_live(_134); storage_live(_135); _135 = &(*r).active; storage_live(_136); _136 = core::sync::atomic::Ordering::Relaxed {  }; _134 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'104>(move _135, const 0u32, move _136) -> bb55 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_init_ring", [56, 87], "storage_dead(_136); storage_dead(_135); storage_dead(_134); storage_live(_137); storage_live(_138); storage_live(_139); _139 = copy claimed; _138 = cast<i32>(move _139); storage_dead(_139); storage_live(_140); _140 = copy ctx; storage_live(_141); _141 = copy dev_ord; storage_live(_142); _142 = copy dp; _137 = qmd_init_ring(move _138, move _140, move _141, move _142) -> bb56 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [57, 87], "storage_dead(_142); storage_dead(_141); storage_dead(_140); storage_dead(_138); storage_dead(_137); storage_live(_143); storage_live(_144); _144 = &(*r).head; storage_live(_145); _145 = core::sync::atomic::Ordering::Relaxed {  }; _143 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'108>(move _144, const 0u64, move _145) -> bb57 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [58, 87], "storage_dead(_145); storage_dead(_144); storage_dead(_143); storage_live(_146); storage_live(_147); _147 = &(*r).cached_head; storage_live(_148); _148 = core::sync::atomic::Ordering::Relaxed {  }; _146 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'111>(move _147, const 0u64, move _148) -> bb58 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [59, 87], "storage_dead(_148); storage_dead(_147); storage_dead(_146); storage_live(_149); storage_live(_150); _150 = &(*r).tail; storage_live(_151); _151 = core::sync::atomic::Ordering::Relaxed {  }; _149 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'114>(move _150, const 0u64, move _151) -> bb59 (unwind: bb87);"⟩,
+  ⟨"core::sync::atomic::store", [60, 87], "storage_dead(_151); storage_dead(_150); storage_dead(_149); storage_live(_152); storage_live(_153); _153 = &(*r).ctx; storage_live(_154); storage_live(_155); _155 = copy ctx; _154 = cast_expose<usize>(move _155); storage_dead(_155); storage_live(_156); _156 = core::sync::atomic::Ordering::Release {  }; _152 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'117>(move _153, move _154, move _156) -> bb60 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::etbl::tls_ptr", [61, 87], "storage_dead(_156); storage_dead(_154); storage_dead(_153); storage_dead(_152); storage_live(tls); tls = tls_ptr() -> bb61 (unwind: bb87);"⟩,
+  ⟨"Goto", [86], "fake_read(tls); storage_live(_158); _158 = copy ctx; (*tls).last_ctx = move _158; storage_dead(_158); storage_live(_159); _159 = copy claimed; (*tls).last_ring = cast<i32>(move _159); storage_dead(_159); storage_live(_160); _160 = copy claimed; _0 = cast<i32>(move _160); storage_dead(_160); storage_dead(tls); storage_dead(st); storage_dead(meta); storage_dead(ring_bytes); storage_dead(dp); storage_dead(hp); storage_dead(dev_ord); storage_dead(get_dev); storage_dead(free_h); storage_dead(get_devptr); storage_dead(alloc_host); storage_dead(r); goto bb86;"⟩,
+  ⟨"Goto", [63], "storage_dead(_89); storage_dead(_88); goto bb63;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [64, 87], "storage_live(_90); storage_live(_91); _91 = copy meta; _90 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _91) -> bb64 (unwind: bb87);"⟩,
+  ⟨"Switch", [65, 66], "if move _90 -> bb65 else -> bb66;"⟩,
+  ⟨"Goto", [70], "storage_dead(_91); goto bb70;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [67, 87], "storage_dead(_91); storage_live(_92); storage_live(_93); storage_live(_94); _94 = copy meta; _93 = core::ptr::mut_ptr::{*mut T}::cast<Work, c_void>[{built_in impl Sized for c_void}](move _94) -> bb67 (unwind: bb87);"⟩,
+  ⟨"core::mem::size_of", [68, 87], "storage_dead(_94); storage_live(_95); storage_live(_96); _96 = size_of<Work>[{built_in impl Sized for Work}]() -> bb68 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [69, 87], "_95 = read rupti_cupti::etbl::HW_RING_CAP wrap.* move _96; storage_dead(_96); _92 = munmap_anon(move _93, move _95) -> bb69 (unwind: bb87);"⟩,
+  ⟨"Goto", [70], "storage_dead(_95); storage_dead(_93); storage_dead(_92); goto bb70;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [71, 87], "storage_dead(_90); storage_live(_97); storage_live(_98); _98 = copy st; _97 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _98) -> bb71 (unwind: bb87);"⟩,
+  ⟨"Switch", [72, 73], "if move _97 -> bb72 else -> bb73;"⟩,
+  ⟨"Goto", [76], "storage_dead(_98); goto bb76;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [74, 87], "storage_dead(_98); storage_live(_99); storage_live(_100); storage_live(_101); _101 = copy st; _100 = core::ptr::mut_ptr::{*mut T}::cast<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8], c_void>[{built_in impl Sized for c_void}](move _101) -> bb74 (unwind: bb87);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [75, 87], "storage_dead(_101); _99 = munmap_anon(move _100, read rupti_cupti::etbl::HW_RING_CAP) -> bb75 (unwind: bb87);"⟩,
+  ⟨"Goto", [76], "storage_dead(_100); storage_dead(_99); goto bb76;"⟩,
+  ⟨"Switch", [77, 79], "storage_dead(_97); _102 = @discriminant(free_h); switch move _102 -> 1isize: bb77, otherwise: bb79;"⟩,
+  ⟨"Indirect", [78, 87], "storage_live(fh_103); fh_103 = copy (free_h as variant Option::Some)._0; storage_live(_104); storage_live(_105); _105 = copy fh_103; storage_live(_106); _106 = copy hp; _104 = (move _105)(move _106) -> bb78 (unwind: bb87);"⟩,
+  ⟨"Goto", [79], "storage_dead(_106); storage_dead(_105); storage_dead(_104); storage_dead(fh_103); goto bb79;"⟩,
+  ⟨"core::sync::atomic::store", [80, 87], "storage_live(_107); storage_live(_108); _108 = &(*r).ctx; storage_live(_109); _109 = core::sync::atomic::Ordering::Release {  }; _107 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'97>(move _108, const 0usize, move _109) -> bb80 (unwind: bb87);"⟩,
+  ⟨"Goto", [81], "storage_dead(_109); storage_dead(_108); storage_dead(_107); _0 = const -1i32; storage_dead(_87); storage_dead(_85); storage_dead(_83); storage_dead(st); storage_dead(meta); goto bb81;"⟩,
+  ⟨"Goto", [84], "storage_dead(ring_bytes); storage_dead(dp); storage_dead(hp); storage_dead(dev_ord); storage_dead(get_dev); storage_dead(free_h); storage_dead(get_devptr); storage_dead(alloc_host); goto bb84;"⟩,
+  ⟨"core::sync::atomic::store", [83, 87], "storage_dead(_23); storage_dead(_22); storage_dead(_19); storage_dead(_18); storage_dead(_15); storage_live(_10); storage_live(_11); _11 = &(*r).ctx; storage_live(_12); _12 = core::sync::atomic::Ordering::Release {  }; _10 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'76>(move _11, const 0usize, move _12) -> bb83 (unwind: bb87);"⟩,
+  ⟨"Goto", [84], "storage_dead(_12); storage_dead(_11); storage_dead(_10); _0 = const -1i32; goto bb84;"⟩,
+  ⟨"Goto", [86], "storage_dead(r); goto bb86;"⟩,
+  ⟨"Goto", [86], "storage_dead(_7); storage_dead(_4); _0 = const -1i32; goto bb86;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1982 rupti_cupti::etbl::init_outer_stream
+def «cupti_etbl_init_outer_stream» : Body := ⟨[
+  ⟨"core::ptr::null_mut", [1, 43], "storage_live(_0); storage_live(api_s); api_s = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb43);"⟩,
+  ⟨"rupti_cupti::etbl::api_stream", [2, 43], "fake_read(api_s); storage_live(_6); storage_live(_7); _7 = copy domain; storage_live(_8); _8 = copy norm_cbid; storage_live(_9); _9 = copy (*cb).function_params; storage_live(_10); storage_live(_11); _11 = &mut api_s; _10 = &two-phase-mut (*_11); _6 = api_stream<'8>(move _7, move _8, move _9, move _10) -> bb2 (unwind: bb43);"⟩,
+  ⟨"Switch", [3, 22], "if move _6 -> bb3 else -> bb22;"⟩,
+  ⟨"Switch", [4, 10], "storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_live(_12); _12 = copy api_s; (*tls).api_stream_handle = move _12; storage_dead(_12); (*tls).api_stream_known = const true; storage_live(_13); storage_live(_14); storage_live(_15); _15 = copy api_s; _14 = cast_expose<usize>(move _15); storage_dead(_15); _13 = move _14 > const 2usize; if move _13 -> bb4 else -> bb10;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_is_default_stream", [5, 43], "storage_dead(_14); storage_live(_16); storage_live(_17); _17 = copy (*cb).context; storage_live(_18); _18 = copy api_s; _16 = rupti_cupti::etbl::etbl_is_default_stream(move _17, move _18) -> bb5 (unwind: bb43);"⟩,
+  ⟨"Switch", [6, 7], "if move _16 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [11], "storage_dead(_18); storage_dead(_17); goto bb11;"⟩,
+  ⟨"rupti_cupti::ffi::uid", [8, 43], "storage_dead(_18); storage_dead(_17); storage_live(_19); storage_live(_20); _20 = copy api_s; storage_live(_21); storage_live(_22); _22 = copy api_s; _21 = uid(move _22) -> bb8 (unwind: bb43);"⟩,
+  ⟨"rupti_cupti::etbl::ensure_stream_prio", [9, 43], "storage_dead(_22); _19 = ensure_stream_prio(move _20, move _21) -> bb9 (unwind: bb43);"⟩,
+  ⟨"Goto", [11], "storage_dead(_21); storage_dead(_20); storage_dead(_19); goto bb11;"⟩,
+  ⟨"Goto", [11], "storage_dead(_14); goto bb11;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [12, 43], "storage_dead(_16); storage_dead(_13); storage_live(_23); storage_live(_24); _24 = capture_depth() -> bb12 (unwind: bb43);"⟩,
+  ⟨"Switch", [13, 20], "_23 = move _24 != const 0u32; if move _23 -> bb13 else -> bb20;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [14, 43], "storage_dead(_24); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb14 (unwind: bb43);"⟩,
+  ⟨"rupti_cupti::ffi::dyn_capturing", [15, 43], "fake_read(prev); storage_live(cap); storage_live(_27); _27 = copy api_s; cap = dyn_capturing(move _27) -> bb15 (unwind: bb43);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [16, 43], "storage_dead(_27); fake_read(cap); storage_live(_28); storage_live(_29); _29 = copy prev; _28 = rupti_cupti::etbl::etbl_set_in_alloc(move _29) -> bb16 (unwind: bb43);"⟩,
+  ⟨"Switch", [17, 19], "storage_dead(_29); storage_dead(_28); storage_live(_30); _30 = copy cap; (*tls).api_capturing = move _30; storage_dead(_30); (*tls).api_capturing_known = const true; storage_live(_31); _31 = copy cap; if move _31 -> bb17 else -> bb19;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_add", [18, 43], "storage_live(_32); storage_live(_33); _33 = copy api_s; _32 = cap_stream_add(move _33) -> bb18 (unwind: bb43);"⟩,
+  ⟨"Goto", [19], "storage_dead(_33); storage_dead(_32); goto bb19;"⟩,
+  ⟨"Goto", [21], "storage_dead(_31); storage_dead(cap); storage_dead(prev); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_24); goto bb21;"⟩,
+  ⟨"Goto", [42], "storage_dead(_23); _0 = (); storage_dead(_6); storage_dead(api_s); goto bb42;"⟩,
+  ⟨"Switch", [23, 30], "storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_live(_34); storage_live(_35); _35 = copy domain; _34 = move _35 == const 7u32; if move _34 -> bb23 else -> bb30;"⟩,
+  ⟨"Switch", [24, 25], "storage_dead(_35); storage_live(_36); storage_live(_37); _37 = copy norm_cbid; _36 = move _37 == const 31u32; if move _36 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [27], "storage_dead(_37); goto bb27;"⟩,
+  ⟨"Switch", [26, 29], "storage_dead(_37); storage_live(_38); storage_live(_39); _39 = copy norm_cbid; _38 = move _39 == const 49u32; if move _38 -> bb26 else -> bb29;"⟩,
+  ⟨"Goto", [27], "storage_dead(_39); goto bb27;"⟩,
+  ⟨"core::ptr::null_mut", [28, 43], "storage_live(_40); _40 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb28 (unwind: bb43);"⟩,
+  ⟨"Goto", [41], "(*tls).api_stream_handle = move _40; storage_dead(_40); (*tls).api_stream_known = const true; _0 = (); goto bb41;"⟩,
+  ⟨"Goto", [31], "storage_dead(_39); goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_35); goto bb31;"⟩,
+  ⟨"Switch", [32, 38], "storage_live(_41); storage_live(_42); _42 = copy domain; _41 = move _42 == const 7u32; if move _41 -> bb32 else -> bb38;"⟩,
+  ⟨"Switch", [33, 34], "storage_dead(_42); storage_live(_43); storage_live(_44); _44 = copy norm_cbid; _43 = move _44 == const 215u32; if move _43 -> bb33 else -> bb34;"⟩,
+  ⟨"Goto", [36], "storage_dead(_44); goto bb36;"⟩,
+  ⟨"Switch", [35, 37], "storage_dead(_44); storage_live(_45); storage_live(_46); _46 = copy norm_cbid; _45 = move _46 == const 233u32; if move _45 -> bb35 else -> bb37;"⟩,
+  ⟨"Goto", [36], "storage_dead(_46); goto bb36;"⟩,
+  ⟨"Goto", [40], "(*tls).api_stream_handle = cast_with_exposed<*mut c_void>(const 2usize); (*tls).api_stream_known = const true; _0 = (); goto bb40;"⟩,
+  ⟨"Goto", [39], "storage_dead(_46); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_42); goto bb39;"⟩,
+  ⟨"Goto", [40], "_0 = (); goto bb40;"⟩,
+  ⟨"Goto", [41], "storage_dead(_45); storage_dead(_43); storage_dead(_41); goto bb41;"⟩,
+  ⟨"Goto", [42], "storage_dead(_38); storage_dead(_36); storage_dead(_34); storage_dead(api_s); goto bb42;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2937 rupti_cupti::etbl::init_qmd_tables
+def «cupti_etbl_init_qmd_tables» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::fetch_table", [1, 37], "storage_live(_0); storage_live(_20); storage_live(_21); storage_live(_22); storage_live(_30); storage_live(_39); storage_live(_47); storage_live(_59); storage_live(_60); storage_live(_61); storage_live(_7); storage_live(_8); storage_live(_9); _9 = copy get_et; storage_live(_10); storage_live(_11); _61 = read rupti_cupti::etbl::init_qmd_tables::{promoted_const#2}; _11 = &(*_61); _10 = &(*_11); _8 = fetch_table<'17>(move _9, move _10, const 584usize) -> bb1 (unwind: bb37);"⟩,
+  ⟨"rupti_cupti::etbl::fetch_table", [2, 37], "storage_dead(_10); storage_dead(_9); storage_live(_12); storage_live(_13); _13 = copy get_et; storage_live(_14); storage_live(_15); _60 = read rupti_cupti::etbl::init_qmd_tables::{promoted_const#1}; _15 = &(*_60); _14 = &(*_15); _12 = fetch_table<'21>(move _13, move _14, const 320usize) -> bb2 (unwind: bb37);"⟩,
+  ⟨"rupti_cupti::etbl::fetch_table", [3, 37], "storage_dead(_14); storage_dead(_13); storage_live(_16); storage_live(_17); _17 = copy get_et; storage_live(_18); storage_live(_19); _59 = read rupti_cupti::etbl::init_qmd_tables::{promoted_const}; _19 = &(*_59); _18 = &(*_19); _16 = fetch_table<'25>(move _17, move _18, const 80usize) -> bb3 (unwind: bb37);"⟩,
+  ⟨"Switch", [4, 35], "storage_dead(_18); storage_dead(_17); _7 = (move _8, move _12, move _16); storage_dead(_16); storage_dead(_12); storage_dead(_8); _22 = @discriminant(_7._0); switch move _22 -> 1isize: bb4, otherwise: bb35;"⟩,
+  ⟨"Switch", [5, 35], "_21 = @discriminant(_7._1); switch move _21 -> 1isize: bb5, otherwise: bb35;"⟩,
+  ⟨"Switch", [6, 35], "_20 = @discriminant(_7._2); switch move _20 -> 1isize: bb6, otherwise: bb35;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [7, 37], "storage_live(cbl); cbl = copy (_7._0 as variant Option::Some)._0; storage_live(mod_t); mod_t = copy (_7._1 as variant Option::Some)._0; storage_live(t304); t304 = copy (_7._2 as variant Option::Some)._0; storage_dead(_19); storage_dead(_15); storage_dead(_11); storage_dead(_7); storage_live(t304_arr); storage_live(_24); _24 = copy t304; t304_arr = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _24) -> bb7 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::add", [8, 37], "storage_dead(_24); fake_read(t304_arr); storage_live(_25); storage_live(_26); storage_live(_27); storage_live(_28); storage_live(_29); _29 = copy t304_arr; _28 = core::ptr::const_ptr::{*const T}::add<*const c_void>[{built_in impl Sized for *const c_void}](move _29, const 9usize) -> bb8 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [9, 37], "storage_dead(_29); _27 = copy (*_28); _26 = cast_mut<c_void>(move _27) -> bb9 (unwind: bb37);"⟩,
+  ⟨"rupti_cupti::fn_from_ptr", [10, 37], "storage_dead(_27); _25 = fn_from_ptr<unsafe extern \"C\" fn(u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32) -> i32}](move _26) -> bb10 (unwind: bb37);"⟩,
+  ⟨"Switch", [11, 13], "storage_dead(_26); _30 = @discriminant(_25); switch move _30 -> 1isize: bb11, otherwise: bb13;"⟩,
+  ⟨"Indirect", [12, 37], "storage_live(init_fn); init_fn = copy (_25 as variant Option::Some)._0; storage_live(_32); storage_live(_33); _33 = copy init_fn; _32 = (move _33)(const 1u32) -> bb12 (unwind: bb37);"⟩,
+  ⟨"Goto", [13], "storage_dead(_33); storage_dead(_32); storage_dead(init_fn); goto bb13;"⟩,
+  ⟨"core::ptr::const_ptr::add", [14, 37], "storage_dead(_28); storage_dead(_25); storage_live(_34); storage_live(_35); storage_live(_36); storage_live(_37); storage_live(_38); _38 = copy tc; _37 = core::ptr::const_ptr::{*const T}::add<*const c_void>[{built_in impl Sized for *const c_void}](move _38, const 9usize) -> bb14 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [15, 37], "storage_dead(_38); _36 = copy (*_37); _35 = cast_mut<c_void>(move _36) -> bb15 (unwind: bb37);"⟩,
+  ⟨"rupti_cupti::fn_from_ptr", [16, 37], "storage_dead(_36); _34 = fn_from_ptr<unsafe extern \"C\" fn(u32, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(u32, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(u32, u32, u32) -> i32}](move _35) -> bb16 (unwind: bb37);"⟩,
+  ⟨"Switch", [17, 31], "storage_dead(_35); _39 = @discriminant(_34); switch move _39 -> 1isize: bb17, otherwise: bb31;"⟩,
+  ⟨"core::array::iter::into_iter", [18, 37], "storage_live(en_feat); en_feat = copy (_34 as variant Option::Some)._0; storage_live(_41); storage_live(_42); _42 = [const 0u32, const 1u32, const 2u32, const 3u32, const 5u32, const 7u32]; _41 = impl_IntoIterator_for_array::into_iter<u32, 6usize>[{built_in impl Sized for u32}](move _42) -> bb18 (unwind: bb37);"⟩,
+  ⟨"Goto", [19], "storage_dead(_42); storage_live(iter); iter = move _41; goto bb19;"⟩,
+  ⟨"core::array::iter::next", [20, 27], "storage_live(_44); storage_live(_45); storage_live(_46); _46 = &mut iter; _45 = &two-phase-mut (*_46); _44 = impl_Iterator_for_IntoIter::next<'29, u32, 6usize>[{built_in impl Sized for u32}](move _45) -> bb20 (unwind: bb27);"⟩,
+  ⟨"Switch", [21, 24, 26], "storage_dead(_45); _47 = @discriminant(_44); switch move _47 -> 0isize: bb21, 1isize: bb24, otherwise: bb26;"⟩,
+  ⟨"Drop", [22, 28], "storage_dead(_46); storage_dead(_44); conditional_drop[impl_Destruct_for_IntoIter::drop_glue<'32, u32, 6usize>[{built_in impl Sized for u32}]] iter -> bb22 (unwind: bb28);"⟩,
+  ⟨"Drop", [23, 37], "storage_dead(iter); conditional_drop[impl_Destruct_for_IntoIter::drop_glue<'33, u32, 6usize>[{built_in impl Sized for u32}]] _41 -> bb23 (unwind: bb37);"⟩,
+  ⟨"Goto", [31], "storage_dead(_41); storage_dead(en_feat); goto bb31;"⟩,
+  ⟨"Indirect", [25, 27], "storage_live(feat); feat = copy (_44 as variant Option::Some)._0; storage_live(_49); storage_live(_50); _50 = copy en_feat; storage_live(_51); _51 = copy h; storage_live(_52); _52 = copy feat; _49 = (move _50)(const 1u32, move _51, move _52) -> bb25 (unwind: bb27);"⟩,
+  ⟨"Goto", [19], "storage_dead(_52); storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(feat); storage_dead(_46); storage_dead(_44); goto bb19;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_44); undefined_behavior;"⟩,
+  ⟨"Drop", [28, 30], "conditional_drop[impl_Destruct_for_IntoIter::drop_glue<'30, u32, 6usize>[{built_in impl Sized for u32}]] iter -> bb28 (unwind: bb30);"⟩,
+  ⟨"Drop", [37, 29], "conditional_drop[impl_Destruct_for_IntoIter::drop_glue<'31, u32, 6usize>[{built_in impl Sized for u32}]] _41 -> bb37 (unwind: bb29);"⟩,
+  ⟨"UnwindTerminate", [], "unwind_terminate(in_cleanup);"⟩,
+  ⟨"UnwindTerminate", [], "unwind_terminate(in_cleanup);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [32, 37], "storage_dead(_37); storage_dead(_34); storage_live(_53); storage_live(_54); storage_live(_55); _55 = copy cbl; _54 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _55) -> bb32 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [33, 37], "storage_dead(_55); storage_live(_56); storage_live(_57); _57 = copy mod_t; _56 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _57) -> bb33 (unwind: bb37);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_configure_tables", [34, 37], "storage_dead(_57); storage_live(_58); _58 = copy t304_arr; _53 = qmd_configure_tables(move _54, move _56, move _58) -> bb34 (unwind: bb37);"⟩,
+  ⟨"Goto", [36], "storage_dead(_58); storage_dead(_56); storage_dead(_54); storage_dead(_53); _0 = (); storage_dead(t304_arr); storage_dead(t304); storage_dead(mod_t); storage_dead(cbl); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_19); storage_dead(_15); storage_dead(_11); storage_dead(_7); _0 = (); goto bb36;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2959 rupti_cupti::etbl::init_qmd_tables::PromotedConst
+def «cupti_etbl_init_qmd_tables_PromotedConst» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_304; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2958 rupti_cupti::etbl::init_qmd_tables::PromotedConst1
+def «cupti_etbl_init_qmd_tables_PromotedConst1» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_MOD; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2957 rupti_cupti::etbl::init_qmd_tables::PromotedConst2
+def «cupti_etbl_init_qmd_tables_PromotedConst2» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read UUID_CBL; _0 = &_1; return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2950 rupti_cupti::etbl::init_qmd_tables::UUID_304
+def «cupti_etbl_init_qmd_tables_UUID_304» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 53u8, const 119u8, const 15u8, const 27u8, const 9u8, const 46u8, const 3u8, const 72u8, const 164u8, const 142u8, const 5u8, const 111u8, const 196u8, const 35u8, const 150u8, const 141u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2938 rupti_cupti::etbl::init_qmd_tables::UUID_CBL
+def «cupti_etbl_init_qmd_tables_UUID_CBL» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 33u8, const 49u8, const 140u8, const 96u8, const 151u8, const 20u8, const 50u8, const 72u8, const 140u8, const 166u8, const 65u8, const 255u8, const 115u8, const 36u8, const 200u8, const 242u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2944 rupti_cupti::etbl::init_qmd_tables::UUID_MOD
+def «cupti_etbl_init_qmd_tables_UUID_MOD» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = [const 110u8, const 22u8, const 63u8, const 190u8, const 185u8, const 88u8, const 68u8, const 77u8, const 131u8, const 92u8, const 225u8, const 130u8, const 175u8, const 241u8, const 153u8, const 30u8]; _0 = EtblUuid { bytes: move _1 }; storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1924 rupti_cupti::etbl::invoke_sub
+def «cupti_etbl_invoke_sub» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::callback_enter", [1, 7], "storage_live(_0); storage_live(info); storage_live(_10); _10 = copy site; storage_live(_11); _11 = copy (*cb).function_name; storage_live(_12); _12 = copy (*cb).function_params; storage_live(_13); _13 = copy result; storage_live(_14); _14 = copy (*cb).symbol_name; storage_live(_15); _15 = copy (*cb).context; storage_live(_16); _16 = copy ctx_uid_val; storage_live(_17); _17 = copy (*cb).correlation_data; storage_live(_18); _18 = copy corr_id; info = CallbackInfo { site: move _10, name: move _11, params: move _12, result: move _13, kernel_name: move _14, context: move _15, uid: move _16, data: move _17, id: move _18 }; storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); fake_read(info); storage_live(_19); _19 = callback_enter() -> bb1 (unwind: bb7);"⟩,
+  ⟨"Switch", [2, 5], "if move _19 -> bb2 else -> bb5;"⟩,
+  ⟨"rupti_cupti::ffi::invoke_subscriber", [3, 7], "storage_live(_20); storage_live(_21); _21 = copy sub; storage_live(_22); _22 = copy pub_dom; storage_live(_23); _23 = copy norm_cbid; storage_live(_24); storage_live(_25); _25 = &info; _24 = &raw const (*_25); _20 = invoke_subscriber(move _21, move _22, move _23, move _24) -> bb3 (unwind: bb7);"⟩,
+  ⟨"rupti_cupti::ffi::callback_leave", [4, 7], "storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(_21); storage_dead(_25); storage_dead(_20); storage_live(_26); _26 = callback_leave() -> bb4 (unwind: bb7);"⟩,
+  ⟨"Goto", [6], "storage_dead(_26); _0 = (); goto bb6;"⟩,
+  ⟨"Goto", [6], "_0 = (); goto bb6;"⟩,
+  ⟨"Return", [], "storage_dead(_19); storage_dead(info); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1450 rupti_cupti::etbl::kernel_kind_from_mask
+def «cupti_etbl_kernel_kind_from_mask» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); _4 = copy mask; _3 = move _4 & read ACT_10; storage_dead(_4); _2 = move _3 != const 0u64; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [6], "storage_dead(_3); _0 = const 10u32; goto bb6;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_3); storage_live(_5); storage_live(_6); storage_live(_7); _7 = copy mask; _6 = move _7 & read ACT_3; storage_dead(_7); _5 = move _6 != const 0u64; if move _5 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [5], "storage_dead(_6); _0 = const 3u32; goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_6); _0 = const 0u32; goto bb5;"⟩,
+  ⟨"Goto", [6], "storage_dead(_5); goto bb6;"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:373 rupti_cupti::etbl::lock_sync
+def «cupti_etbl_lock_sync» : Body := ⟨[
+  ⟨"Goto", [1], "storage_live(_0); goto bb1;"⟩,
+  ⟨"core::sync::atomic::swap", [2, 6], "storage_live(_1); storage_live(_2); storage_live(_3); _3 = &ETBL_SYNC_LOCK; _2 = &(*_3); storage_live(_4); _4 = core::sync::atomic::Ordering::Acquire {  }; _1 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::swap<'7>(move _2, const true, move _4) -> bb2 (unwind: bb6);"⟩,
+  ⟨"Switch", [3, 5], "if move _1 -> bb3 else -> bb5;"⟩,
+  ⟨"rupti_cupti::ffi::yield_now", [4, 6], "storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_live(_5); _5 = yield_now() -> bb4 (unwind: bb6);"⟩,
+  ⟨"Goto", [1], "storage_dead(_5); storage_dead(_1); goto bb1;"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); storage_dead(_2); _0 = (); storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1325 rupti_cupti::etbl::match_graph_node
+def «cupti_etbl_match_graph_node» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::tls_ptr", [1, 4], "storage_live(_0); storage_live(tls); tls = tls_ptr() -> bb1 (unwind: bb4);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [2, 4], "fake_read(tls); storage_live(_6); _6 = copy (*tls).g_launch_slot; storage_live(_7); storage_live(_8); _8 = &raw mut (*tls).matched; _7 = core::ptr::mut_ptr::{*mut T}::cast<[u64; 64usize], u64>[{built_in impl Sized for u64}](move _8) -> bb2 (unwind: bb4);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_qmd_match", [3, 4], "storage_dead(_8); storage_live(_9); _9 = copy (*tls).g_node_seq; storage_live(_10); _10 = copy tpl; storage_live(_11); _11 = copy fn_va; storage_live(_12); _12 = copy ordinal; storage_live(_13); _13 = copy m; _0 = etbl_graph_qmd_match(move _6, move _7, move _9, move _10, move _11, move _12, move _13) -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_7); storage_dead(_6); storage_dead(tls); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1004 rupti_cupti::etbl::maybe_recalibrate
+def «cupti_etbl_maybe_recalibrate» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::clock_ns", [1, 9], "storage_live(_0); storage_live(elapsed); storage_live(_4); _4 = clock_ns(read rupti_cupti::etbl::CLOCK_MONOTONIC_RAW) -> bb1 (unwind: bb9);"⟩,
+  ⟨"core::sync::atomic::load", [2, 9], "storage_live(_5); storage_live(_6); _6 = &(*r).last_cal_ns; storage_live(_7); _7 = core::sync::atomic::Ordering::Acquire {  }; _5 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'9>(move _6, move _7) -> bb2 (unwind: bb9);"⟩,
+  ⟨"core::num::wrapping_sub", [3, 9], "storage_dead(_7); storage_dead(_6); elapsed = core::num::{u64}::wrapping_sub(move _4, move _5) -> bb3 (unwind: bb9);"⟩,
+  ⟨"Switch", [4, 7], "storage_dead(_5); storage_dead(_4); fake_read(elapsed); storage_live(_8); storage_live(_9); _9 = copy elapsed; _8 = move _9 >= const 2000000000u64; if move _8 -> bb4 else -> bb7;"⟩,
+  ⟨"core::sync::atomic::load", [5, 9], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy idx; storage_live(_12); storage_live(_13); _13 = &(*r).dev; storage_live(_14); _14 = core::sync::atomic::Ordering::Acquire {  }; _12 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'13>(move _13, move _14) -> bb5 (unwind: bb9);"⟩,
+  ⟨"rupti_cupti::etbl::calibrate_ring", [6, 9], "storage_dead(_14); storage_dead(_13); _10 = calibrate_ring(move _11, move _12) -> bb6 (unwind: bb9);"⟩,
+  ⟨"Goto", [8], "storage_dead(_12); storage_dead(_11); storage_dead(_10); _0 = (); goto bb8;"⟩,
+  ⟨"Goto", [8], "storage_dead(_9); _0 = (); goto bb8;"⟩,
+  ⟨"Return", [], "storage_dead(_8); storage_dead(elapsed); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:213 rupti_cupti::etbl::new
+def «cupti_etbl_new» : Body := ⟨[
+  ⟨"core::sync::atomic::new", [1, 15], "storage_live(_0); storage_live(_1); _1 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::new(const 0usize) -> bb1 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [2, 15], "storage_live(_2); _2 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::new(const 0u32) -> bb2 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [3, 15], "storage_live(_3); _3 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::new(const 0i32) -> bb3 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [4, 15], "storage_live(_4); _4 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::new(const 0u32) -> bb4 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [5, 15], "storage_live(_5); _5 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::new(const 0usize) -> bb5 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [6, 15], "storage_live(_6); _6 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb6 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [7, 15], "storage_live(_7); _7 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb7 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [8, 15], "storage_live(_8); _8 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb8 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [9, 15], "storage_live(_9); _9 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::new(const false) -> bb9 (unwind: bb15);"⟩,
+  ⟨"core::ptr::null_mut", [10, 15], "storage_live(_10); storage_live(_11); _11 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb10 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [11, 15], "_10 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::new<c_void>[{built_in impl Sized for c_void}](move _11) -> bb11 (unwind: bb15);"⟩,
+  ⟨"core::sync::atomic::new", [12, 15], "storage_dead(_11); storage_live(_12); _12 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::new(const 0u64) -> bb12 (unwind: bb15);"⟩,
+  ⟨"rupti_cupti::etbl::empty", [13, 15], "storage_live(_13); storage_live(_14); _14 = rupti_cupti::etbl::{RingStorage}::empty() -> bb13 (unwind: bb15);"⟩,
+  ⟨"core::cell::new", [14, 15], "_13 = core::cell::{UnsafeCell<T>[TraitClause0::ImpliedClause0]}::new<RingStorage>[{built_in impl Sized for RingStorage}](move _14) -> bb14 (unwind: bb15);"⟩,
+  ⟨"Return", [], "storage_dead(_14); _0 = HwCtxRing { ctx: move _1, active: move _2, dev: move _3, ctx_uid: move _4, default_stream_ptr: move _5, head: move _6, tail: move _7, cached_head: move _8, drain_busy: move _9, cal_clock: move _10, last_cal_ns: move _12, storage: move _13 }; storage_dead(_13); storage_dead(_12); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2308 rupti_cupti::etbl::on_api
+def «cupti_etbl_on_api» : Body := ⟨[
+  ⟨"Switch", [1, 10], "storage_live(_0); storage_live(_14); storage_live(site); site = copy (*cb).callback_site; fake_read(site); storage_live(_8); storage_live(_9); _9 = copy domain; _8 = move _9 == const 6u32; if move _8 -> bb1 else -> bb10;"⟩,
+  ⟨"Switch", [2, 4], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy (*tls).outer_reported; if move _11 -> bb2 else -> bb4;"⟩,
+  ⟨"Assert", [3, 24], "storage_live(_12); storage_live(_13); _13 = const 0usize; fake_read((*tls).api_dom); _14 = copy _13 < const 4usize; assert assert(move _14 == true) (bounds_check) -> bb3 (unwind: bb24);"⟩,
+  ⟨"Goto", [5], "_12 = copy (*tls).api_dom[copy _13]; _10 = move _12 == const 2u32; storage_dead(_13); storage_dead(_12); goto bb5;"⟩,
+  ⟨"Goto", [5], "_10 = const false; goto bb5;"⟩,
+  ⟨"Switch", [6, 11], "storage_dead(_11); if move _10 -> bb6 else -> bb11;"⟩,
+  ⟨"rupti_cupti::etbl::on_nested_driver", [7, 24], "storage_live(_15); storage_live(_16); _16 = copy cbid; storage_live(_17); _17 = &(*cb); storage_live(_18); _18 = copy site; storage_live(_19); _19 = copy tls; storage_live(_20); _20 = copy tid; _15 = on_nested_driver<'8>(move _16, move _17, move _18, move _19, move _20) -> bb7 (unwind: bb24);"⟩,
+  ⟨"Switch", [8, 9], "if move _15 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [23], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); _0 = (); storage_dead(_15); storage_dead(_10); storage_dead(_8); storage_dead(site); goto bb23;"⟩,
+  ⟨"Goto", [11], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); goto bb11;"⟩,
+  ⟨"Goto", [11], "storage_dead(_9); goto bb11;"⟩,
+  ⟨"rupti::hw_stamp::map_driver_domain", [12, 24], "storage_dead(_15); storage_dead(_10); storage_dead(_8); storage_live(pub_dom); storage_live(_22); _22 = copy domain; pub_dom = map_driver_domain(move _22) -> bb12 (unwind: bb24);"⟩,
+  ⟨"Switch", [13, 15], "storage_dead(_22); fake_read(pub_dom); storage_live(norm_cbid); storage_live(_24); storage_live(_25); _25 = copy pub_dom; _24 = move _25 == const 2u32; if move _24 -> bb13 else -> bb15;"⟩,
+  ⟨"rupti::hw_stamp::normalize_runtime_cbid", [14, 24], "storage_dead(_25); storage_live(_26); _26 = copy cbid; norm_cbid = normalize_runtime_cbid(move _26) -> bb14 (unwind: bb24);"⟩,
+  ⟨"Goto", [16], "storage_dead(_26); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_25); norm_cbid = copy cbid; goto bb16;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [17, 24], "storage_dead(_24); fake_read(norm_cbid); storage_live(mask); storage_live(_28); _28 = copy (*cb).context; mask = etbl_fast_mask(move _28) -> bb17 (unwind: bb24);"⟩,
+  ⟨"Switch", [18, 20], "storage_dead(_28); fake_read(mask); storage_live(_29); storage_live(_30); _30 = copy site; _29 = move _30 == const 0u32; if move _29 -> bb18 else -> bb20;"⟩,
+  ⟨"rupti_cupti::etbl::on_api_enter", [19, 24], "storage_dead(_30); storage_live(_31); storage_live(_32); _32 = copy domain; storage_live(_33); _33 = copy cbid; storage_live(_34); _34 = copy pub_dom; storage_live(_35); _35 = copy norm_cbid; storage_live(_36); _36 = copy mask; storage_live(_37); _37 = &(*cb); storage_live(_38); _38 = copy tls; storage_live(_39); _39 = copy tid; _31 = on_api_enter<'12>(move _32, move _33, move _34, move _35, move _36, move _37, move _38, move _39) -> bb19 (unwind: bb24);"⟩,
+  ⟨"Goto", [22], "storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_33); storage_dead(_32); storage_dead(_31); _0 = (); goto bb22;"⟩,
+  ⟨"rupti_cupti::etbl::on_api_exit", [21, 24], "storage_dead(_30); storage_live(_40); storage_live(_41); _41 = copy domain; storage_live(_42); _42 = copy cbid; storage_live(_43); _43 = copy pub_dom; storage_live(_44); _44 = copy norm_cbid; storage_live(_45); _45 = copy mask; storage_live(_46); _46 = &(*cb); storage_live(_47); _47 = copy tls; storage_live(_48); _48 = copy pid; storage_live(_49); _49 = copy tid; _40 = on_api_exit<'16>(move _41, move _42, move _43, move _44, move _45, move _46, move _47, move _48, move _49) -> bb21 (unwind: bb24);"⟩,
+  ⟨"Goto", [22], "storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_dead(_45); storage_dead(_44); storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); _0 = (); goto bb22;"⟩,
+  ⟨"Goto", [23], "storage_dead(_29); storage_dead(mask); storage_dead(norm_cbid); storage_dead(pub_dom); storage_dead(site); goto bb23;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2106 rupti_cupti::etbl::on_api_enter
+def «cupti_etbl_on_api_enter» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::remember_cb_name", [1, 44], "storage_live(_0); storage_live(_9); storage_live(_10); _10 = copy pub_dom; storage_live(_11); _11 = copy norm_cbid; storage_live(_12); _12 = copy (*cb).function_name; _9 = remember_cb_name(move _10, move _11, move _12) -> bb1 (unwind: bb44);"⟩,
+  ⟨"rupti_cupti::ffi::subscriber_ptr", [2, 44], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_live(d); d = copy (*tls).depth; fake_read(d); storage_live(sub); sub = subscriber_ptr() -> bb2 (unwind: bb44);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [3, 44], "fake_read(sub); storage_live(cb_on); storage_live(_16); storage_live(_17); _17 = copy sub; _16 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _17) -> bb3 (unwind: bb44);"⟩,
+  ⟨"Switch", [4, 5], "if move _16 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [7], "storage_dead(_17); cb_on = const false; goto bb7;"⟩,
+  ⟨"rupti_cupti::etbl::site_cb_enabled", [6, 44], "storage_dead(_17); storage_live(_18); _18 = copy pub_dom; storage_live(_19); _19 = copy norm_cbid; cb_on = site_cb_enabled(move _18, move _19) -> bb6 (unwind: bb44);"⟩,
+  ⟨"Goto", [7], "storage_dead(_19); storage_dead(_18); goto bb7;"⟩,
+  ⟨"rupti_cupti::etbl::api_enabled", [8, 44], "storage_dead(_16); fake_read(cb_on); storage_live(api_on); storage_live(_21); _21 = copy pub_dom; storage_live(_22); _22 = copy norm_cbid; storage_live(_23); _23 = copy mask; api_on = api_enabled(move _21, move _22, move _23) -> bb8 (unwind: bb44);"⟩,
+  ⟨"Switch", [9, 11], "storage_dead(_23); storage_dead(_22); storage_dead(_21); fake_read(api_on); storage_live(_24); storage_live(_25); _25 = copy d; _24 = move _25 == const 0u32; if move _24 -> bb9 else -> bb11;"⟩,
+  ⟨"rupti_cupti::etbl::on_api_enter_outer", [10, 44], "storage_dead(_25); storage_live(_26); storage_live(_27); _27 = copy domain; storage_live(_28); _28 = copy norm_cbid; storage_live(_29); _29 = &(*cb); storage_live(_30); _30 = copy tls; storage_live(_31); _31 = copy cb_on; storage_live(_32); _32 = copy api_on; _26 = on_api_enter_outer<'9>(move _27, move _28, move _29, move _30, move _31, move _32) -> bb10 (unwind: bb44);"⟩,
+  ⟨"Goto", [12], "storage_dead(_32); storage_dead(_31); storage_dead(_30); storage_dead(_29); storage_dead(_28); storage_dead(_27); storage_dead(_26); goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_25); goto bb12;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [13, 44], "storage_dead(_24); storage_live(_33); storage_live(_34); _34 = copy (*cb).context; _33 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _34) -> bb13 (unwind: bb44);"⟩,
+  ⟨"Switch", [14, 15], "if move _33 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [22], "storage_dead(_34); goto bb22;"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [16, 44], "storage_dead(_34); storage_live(_35); storage_live(_36); storage_live(_37); _37 = copy (*cb).context; _36 = find_ring(move _37) -> bb16 (unwind: bb44);"⟩,
+  ⟨"Switch", [17, 21], "storage_dead(_37); _35 = move _36 < const 0i32; if move _35 -> bb17 else -> bb21;"⟩,
+  ⟨"Switch", [18, 20], "storage_dead(_36); storage_live(_38); storage_live(_39); storage_live(_40); _40 = copy mask; _39 = move _40 & read ACT_GPU_ALL; storage_dead(_40); _38 = move _39 != const 0u64; if move _38 -> bb18 else -> bb20;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [19, 44], "storage_dead(_39); storage_live(_41); storage_live(_42); _42 = copy (*cb).context; _41 = ensure_ring(move _42) -> bb19 (unwind: bb44);"⟩,
+  ⟨"Goto", [22], "storage_dead(_42); storage_dead(_41); goto bb22;"⟩,
+  ⟨"Goto", [22], "storage_dead(_39); goto bb22;"⟩,
+  ⟨"Goto", [22], "storage_dead(_36); goto bb22;"⟩,
+  ⟨"rupti_cupti::etbl::record_api_frame", [23, 44], "storage_dead(_38); storage_dead(_35); storage_dead(_33); storage_live(ctx_uid_val); storage_live(_44); _44 = copy tls; storage_live(_45); _45 = copy d; storage_live(_46); _46 = copy pub_dom; storage_live(_47); _47 = copy norm_cbid; storage_live(_48); _48 = copy api_on; storage_live(_49); _49 = copy cb_on; storage_live(_50); _50 = &(*cb); ctx_uid_val = record_api_frame<'13>(move _44, move _45, move _46, move _47, move _48, move _49, move _50) -> bb23 (unwind: bb44);"⟩,
+  ⟨"Switch", [24, 35], "storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_dead(_45); storage_dead(_44); fake_read(ctx_uid_val); storage_live(_51); _51 = copy d; (*tls).depth = move _51 wrap.+ const 1u32; storage_dead(_51); storage_live(_52); storage_live(_53); _53 = copy domain; _52 = move _53 == const 6u32; if move _52 -> bb24 else -> bb35;"⟩,
+  ⟨"Switch", [25, 26], "storage_dead(_53); storage_live(_54); storage_live(_55); _55 = copy cbid; _54 = move _55 >= const 495u32; if move _54 -> bb25 else -> bb26;"⟩,
+  ⟨"Goto", [32], "storage_dead(_55); goto bb32;"⟩,
+  ⟨"Switch", [27, 28], "storage_dead(_55); storage_live(_56); storage_live(_57); _57 = copy cbid; _56 = move _57 == const 11u32; if move _56 -> bb27 else -> bb28;"⟩,
+  ⟨"Goto", [32], "storage_dead(_57); goto bb32;"⟩,
+  ⟨"Switch", [29, 30], "storage_dead(_57); storage_live(_58); storage_live(_59); _59 = copy cbid; _58 = move _59 == const 322u32; if move _58 -> bb29 else -> bb30;"⟩,
+  ⟨"Goto", [32], "storage_dead(_59); goto bb32;"⟩,
+  ⟨"Switch", [31, 34], "storage_dead(_59); storage_live(_60); storage_live(_61); _61 = copy cbid; _60 = move _61 == const 389u32; if move _60 -> bb31 else -> bb34;"⟩,
+  ⟨"Goto", [32], "storage_dead(_61); goto bb32;"⟩,
+  ⟨"rupti_cupti::etbl::driver_enter_hooks", [33, 44], "storage_live(_62); storage_live(_63); _63 = copy cbid; storage_live(_64); _64 = &(*cb); storage_live(_65); _65 = copy tls; storage_live(_66); _66 = copy mask; storage_live(_67); _67 = copy tid; _62 = driver_enter_hooks<'17>(move _63, move _64, move _65, move _66, move _67) -> bb33 (unwind: bb44);"⟩,
+  ⟨"Goto", [36], "storage_dead(_67); storage_dead(_66); storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_dead(_62); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_61); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_53); goto bb36;"⟩,
+  ⟨"Switch", [37, 42], "storage_dead(_60); storage_dead(_58); storage_dead(_56); storage_dead(_54); storage_dead(_52); storage_live(_68); _68 = copy cb_on; if move _68 -> bb37 else -> bb42;"⟩,
+  ⟨"rupti_cupti::ffi::can_call", [38, 44], "storage_live(_69); _69 = can_call() -> bb38 (unwind: bb44);"⟩,
+  ⟨"Switch", [39, 42], "if move _69 -> bb39 else -> bb42;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [40, 44], "storage_live(_70); storage_live(_71); _71 = copy sub; storage_live(_72); _72 = copy pub_dom; storage_live(_73); _73 = copy norm_cbid; storage_live(_74); _74 = &(*cb); storage_live(_75); storage_live(_76); _76 = copy (*cb).function_return_value; _75 = core::ptr::mut_ptr::{*mut T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _76) -> bb40 (unwind: bb44);"⟩,
+  ⟨"rupti_cupti::etbl::invoke_sub", [41, 44], "storage_dead(_76); storage_live(_77); _77 = copy ctx_uid_val; storage_live(_78); _78 = copy (*tls).corr_id; _70 = invoke_sub<'21>(move _71, const 0u32, move _72, move _73, move _74, move _75, move _77, move _78) -> bb41 (unwind: bb44);"⟩,
+  ⟨"Goto", [43], "storage_dead(_78); storage_dead(_77); storage_dead(_75); storage_dead(_74); storage_dead(_73); storage_dead(_72); storage_dead(_71); storage_dead(_70); _0 = (); goto bb43;"⟩,
+  ⟨"Goto", [43], "_0 = (); goto bb43;"⟩,
+  ⟨"Return", [], "storage_dead(_69); storage_dead(_68); storage_dead(ctx_uid_val); storage_dead(api_on); storage_dead(cb_on); storage_dead(sub); storage_dead(d); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2019 rupti_cupti::etbl::on_api_enter_outer
+def «cupti_etbl_on_api_enter_outer» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::qmd_next_corr_id", [1, 29], "storage_live(_0); storage_live(_7); _7 = qmd_next_corr_id() -> bb1 (unwind: bb29);"⟩,
+  ⟨"Switch", [2, 6], "(*tls).corr_id = move _7; storage_dead(_7); (*tls).capture_driver = const false; storage_live(_8); storage_live(_9); storage_live(_10); _10 = copy domain; _9 = move _10 == const 7u32; if move _9 -> bb2 else -> bb6;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_10); storage_live(_11); _11 = copy cb_on; if move _11 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [5], "_8 = const true; goto bb5;"⟩,
+  ⟨"Goto", [5], "_8 = copy api_on; goto bb5;"⟩,
+  ⟨"Goto", [7], "storage_dead(_11); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_10); _8 = const false; goto bb7;"⟩,
+  ⟨"core::ptr::null_mut", [8, 29], "storage_dead(_9); (*tls).outer_reported = move _8; storage_dead(_8); (*tls).in_memcpy = const false; storage_live(_12); _12 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb8 (unwind: bb29);"⟩,
+  ⟨"rupti_cupti::etbl::init_outer_stream", [9, 29], "(*tls).api_stream_handle = move _12; storage_dead(_12); (*tls).api_stream_known = const false; (*tls).api_capturing = const false; (*tls).api_capturing_known = const false; storage_live(_13); storage_live(_14); _14 = copy domain; storage_live(_15); _15 = copy norm_cbid; storage_live(_16); _16 = &(*cb); storage_live(_17); _17 = copy tls; _13 = init_outer_stream<'6>(move _14, move _15, move _16, move _17) -> bb9 (unwind: bb29);"⟩,
+  ⟨"Switch", [10, 26], "storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_live(_18); storage_live(_19); _19 = copy domain; _18 = move _19 == const 7u32; if move _18 -> bb10 else -> bb26;"⟩,
+  ⟨"rupti::hw_stamp::etbl_is_runtime_memcpy", [11, 29], "storage_dead(_19); storage_live(_20); storage_live(_21); _21 = copy norm_cbid; _20 = etbl_is_runtime_memcpy(move _21) -> bb11 (unwind: bb29);"⟩,
+  ⟨"Switch", [12, 25], "if move _20 -> bb12 else -> bb25;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [13, 29], "storage_dead(_21); storage_live(_22); storage_live(_23); _23 = copy (*cb).function_params; _22 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _23) -> bb13 (unwind: bb29);"⟩,
+  ⟨"Switch", [14, 15], "if move _22 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [27], "storage_dead(_23); goto bb27;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [16, 29], "storage_dead(_23); storage_live(p); storage_live(_25); _25 = copy (*cb).function_params; p = core::ptr::const_ptr::{*const T}::cast<c_void, usize>[{built_in impl Sized for usize}](move _25) -> bb16 (unwind: bb29);"⟩,
+  ⟨"rupti_cupti::ffi::dispatch_transfer_detail", [17, 29], "storage_dead(_25); fake_read(p); storage_live(td); td = dispatch_transfer_detail() -> bb17 (unwind: bb29);"⟩,
+  ⟨"Switch", [18, 19], "fake_read(td); storage_live(detail); storage_live(_28); storage_live(_29); storage_live(_30); _30 = copy td; _29 = move _30 & const 255u32; storage_dead(_30); _28 = move _29 != const 0u32; if move _28 -> bb18 else -> bb19;"⟩,
+  ⟨"Goto", [23], "storage_dead(_29); detail = copy td; goto bb23;"⟩,
+  ⟨"core::ptr::const_ptr::add", [20, 29], "storage_dead(_29); storage_live(_31); storage_live(_32); _32 = copy (*p); _31 = cast_with_exposed<*const c_void>(move _32); storage_dead(_32); storage_live(_33); storage_live(_34); storage_live(_35); storage_live(_36); _36 = copy p; _35 = core::ptr::const_ptr::{*const T}::add<usize>[{built_in impl Sized for usize}](move _36, const 1usize) -> bb20 (unwind: bb29);"⟩,
+  ⟨"core::ptr::const_ptr::add", [21, 29], "storage_dead(_36); _34 = copy (*_35); _33 = cast_with_exposed<*const c_void>(move _34); storage_dead(_34); storage_live(_37); storage_live(_38); storage_live(_39); storage_live(_40); _40 = copy p; _39 = core::ptr::const_ptr::{*const T}::add<usize>[{built_in impl Sized for usize}](move _40, const 3usize) -> bb21 (unwind: bb29);"⟩,
+  ⟨"rupti_cupti::ffi::resolve_rt_memcpy_detail", [22, 29], "storage_dead(_40); _38 = copy (*_39); _37 = cast<u32>(move _38); storage_dead(_38); detail = resolve_rt_memcpy_detail(move _31, move _33, move _37) -> bb22 (unwind: bb29);"⟩,
+  ⟨"Goto", [23], "storage_dead(_37); storage_dead(_33); storage_dead(_31); storage_dead(_39); storage_dead(_35); goto bb23;"⟩,
+  ⟨"core::ptr::const_ptr::add", [24, 29], "storage_dead(_28); fake_read(detail); (*tls).in_memcpy = const true; storage_live(_41); storage_live(_42); storage_live(_43); _43 = copy p; _42 = core::ptr::const_ptr::{*const T}::add<usize>[{built_in impl Sized for usize}](move _43, const 2usize) -> bb24 (unwind: bb29);"⟩,
+  ⟨"Goto", [28], "storage_dead(_43); _41 = copy (*_42); (*tls).api_mc_bytes = cast<u64>(move _41); storage_dead(_41); storage_dead(_42); storage_live(_44); _44 = copy detail; (*tls).api_mc_detail = move _44; storage_dead(_44); _0 = (); storage_dead(detail); storage_dead(td); storage_dead(p); goto bb28;"⟩,
+  ⟨"Goto", [27], "storage_dead(_21); goto bb27;"⟩,
+  ⟨"Goto", [27], "storage_dead(_19); goto bb27;"⟩,
+  ⟨"Goto", [28], "_0 = (); goto bb28;"⟩,
+  ⟨"Return", [], "storage_dead(_22); storage_dead(_20); storage_dead(_18); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2217 rupti_cupti::etbl::on_api_exit
+def «cupti_etbl_on_api_exit» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::is_null", [1, 70], "storage_live(_0); storage_live(_52); storage_live(_61); storage_live(_77); storage_live(_97); storage_live(rc); storage_live(_11); storage_live(_12); _12 = copy (*cb).function_return_value; _11 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _12) -> bb1 (unwind: bb70);"⟩,
+  ⟨"Switch", [2, 3], "if move _11 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [5], "storage_dead(_12); rc = const 0i32; goto bb5;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [4, 70], "storage_dead(_12); storage_live(_13); storage_live(_14); _14 = copy (*cb).function_return_value; _13 = core::ptr::mut_ptr::{*mut T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _14) -> bb4 (unwind: bb70);"⟩,
+  ⟨"Goto", [5], "storage_dead(_14); rc = copy (*_13); storage_dead(_13); goto bb5;"⟩,
+  ⟨"Switch", [6, 14], "storage_dead(_11); fake_read(rc); storage_live(_15); storage_live(_16); _16 = copy domain; _15 = move _16 == const 6u32; if move _15 -> bb6 else -> bb14;"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy cbid; _17 = move _18 >= const 495u32; if move _17 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [11], "storage_dead(_18); goto bb11;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [9, 70], "storage_dead(_18); storage_live(_19); storage_live(_20); _20 = capture_depth() -> bb9 (unwind: bb70);"⟩,
+  ⟨"Switch", [10, 13], "_19 = move _20 != const 0u32; if move _19 -> bb10 else -> bb13;"⟩,
+  ⟨"Goto", [11], "storage_dead(_20); goto bb11;"⟩,
+  ⟨"rupti_cupti::etbl::driver_exit_hooks", [12, 70], "storage_live(_21); storage_live(_22); _22 = copy cbid; storage_live(_23); _23 = copy rc; storage_live(_24); _24 = copy (*cb).function_params; _21 = driver_exit_hooks(move _22, move _23, move _24) -> bb12 (unwind: bb70);"⟩,
+  ⟨"Goto", [15], "storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(_21); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_20); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_16); goto bb15;"⟩,
+  ⟨"Switch", [16, 20], "storage_dead(_19); storage_dead(_17); storage_dead(_15); storage_live(_25); storage_live(_26); _26 = copy domain; _25 = move _26 == const 7u32; if move _25 -> bb16 else -> bb20;"⟩,
+  ⟨"Switch", [17, 19], "storage_dead(_26); storage_live(_27); storage_live(_28); _28 = copy (*tls).depth; _27 = move _28 == const 1u32; if move _27 -> bb17 else -> bb19;"⟩,
+  ⟨"rupti_cupti::etbl::on_runtime_exit_capture", [18, 70], "storage_dead(_28); storage_live(_29); storage_live(_30); _30 = copy cbid; storage_live(_31); _31 = copy norm_cbid; storage_live(_32); _32 = copy rc; storage_live(_33); _33 = copy (*cb).function_params; storage_live(_34); _34 = copy tls; _29 = on_runtime_exit_capture(move _30, move _31, move _32, move _33, move _34) -> bb18 (unwind: bb70);"⟩,
+  ⟨"Goto", [21], "storage_dead(_34); storage_dead(_33); storage_dead(_32); storage_dead(_31); storage_dead(_30); storage_dead(_29); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_28); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_26); goto bb21;"⟩,
+  ⟨"core::num::saturating_sub", [22, 70], "storage_dead(_27); storage_dead(_25); storage_live(d); storage_live(_36); _36 = copy (*tls).depth; d = core::num::{u32}::saturating_sub(move _36, const 1u32) -> bb22 (unwind: bb70);"⟩,
+  ⟨"Switch", [23, 25], "storage_dead(_36); fake_read(d); storage_live(_37); _37 = copy d; (*tls).depth = move _37; storage_dead(_37); storage_live(_38); storage_live(_39); _39 = copy d; _38 = move _39 == const 0u32; if move _38 -> bb23 else -> bb25;"⟩,
+  ⟨"rupti_cupti::etbl::reset_outer_tls", [24, 70], "storage_dead(_39); storage_live(_40); storage_live(_41); _41 = copy tls; _40 = reset_outer_tls(move _41) -> bb24 (unwind: bb70);"⟩,
+  ⟨"Goto", [26], "storage_dead(_41); storage_dead(_40); goto bb26;"⟩,
+  ⟨"Goto", [26], "storage_dead(_39); goto bb26;"⟩,
+  ⟨"Switch", [27, 30], "storage_dead(_38); storage_live(di); storage_live(_43); _43 = copy d; di = cast<usize>(move _43); storage_dead(_43); fake_read(di); storage_live(_47); storage_live(_48); storage_live(_49); _49 = copy d; _48 = move _49 < const 4u32; if move _48 -> bb27 else -> bb30;"⟩,
+  ⟨"Assert", [28, 70], "storage_dead(_49); storage_live(flags); storage_live(_51); _51 = copy di; fake_read((*tls).api_flags); _52 = copy _51 < const 4usize; assert assert(move _52 == true) (bounds_check) -> bb28 (unwind: bb70);"⟩,
+  ⟨"Assert", [29, 70], "flags = copy (*tls).api_flags[copy _51]; fake_read(flags); storage_dead(_51); storage_live(_53); storage_live(_54); storage_live(_55); _55 = copy flags; _54 = move _55 & const 1u8; storage_dead(_55); _53 = move _54 != const 0u8; storage_dead(_54); storage_live(_56); storage_live(_57); storage_live(_58); _58 = copy flags; _57 = move _58 & const 2u8; storage_dead(_58); _56 = move _57 != const 0u8; storage_dead(_57); storage_live(_59); storage_live(_60); _60 = copy di; fake_read((*tls).api_sync); _61 = copy _60 < const 4usize; assert assert(move _61 == true) (bounds_check) -> bb29 (unwind: bb70);"⟩,
+  ⟨"Goto", [33], "_59 = copy (*tls).api_sync[copy _60]; _47 = (move _53, move _56, move _59); storage_dead(_59); storage_dead(_56); storage_dead(_53); storage_dead(flags); storage_dead(_60); goto bb33;"⟩,
+  ⟨"rupti_cupti::etbl::api_enabled", [31, 70], "storage_dead(_49); storage_live(_62); storage_live(_63); _63 = copy pub_dom; storage_live(_64); _64 = copy norm_cbid; storage_live(_65); _65 = copy mask; _62 = api_enabled(move _63, move _64, move _65) -> bb31 (unwind: bb70);"⟩,
+  ⟨"rupti_cupti::etbl::site_cb_enabled", [32, 70], "storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_live(_66); storage_live(_67); _67 = copy pub_dom; storage_live(_68); _68 = copy norm_cbid; _66 = site_cb_enabled(move _67, move _68) -> bb32 (unwind: bb70);"⟩,
+  ⟨"Goto", [33], "storage_dead(_68); storage_dead(_67); _47 = (move _62, move _66, const 0u32); storage_dead(_66); storage_dead(_62); goto bb33;"⟩,
+  ⟨"Switch", [36, 34], "storage_dead(_48); storage_live(api_on); api_on = copy _47._0; storage_live(cb_on); cb_on = copy _47._1; storage_live(act); act = copy _47._2; storage_dead(_47); storage_live(end_raw); storage_live(_70); _70 = copy api_on; if move _70 -> bb36 else -> bb34;"⟩,
+  ⟨"Switch", [35, 37], "storage_live(_71); storage_live(_72); _72 = copy act; _71 = move _72 != const 0u32; if move _71 -> bb35 else -> bb37;"⟩,
+  ⟨"Goto", [36], "storage_dead(_72); goto bb36;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [38, 70], "end_raw = rupti_cupti::ffi::timestamp() -> bb38 (unwind: bb70);"⟩,
+  ⟨"Goto", [38], "storage_dead(_72); end_raw = const 0u64; goto bb38;"⟩,
+  ⟨"Switch", [39, 41], "storage_dead(_71); storage_dead(_70); fake_read(end_raw); storage_live(start); storage_live(_74); storage_live(_75); _75 = copy d; _74 = move _75 < const 4u32; if move _74 -> bb39 else -> bb41;"⟩,
+  ⟨"Assert", [40, 70], "storage_dead(_75); storage_live(_76); _76 = copy di; fake_read((*tls).api_start); _77 = copy _76 < const 4usize; assert assert(move _77 == true) (bounds_check) -> bb40 (unwind: bb70);"⟩,
+  ⟨"Goto", [42], "start = copy (*tls).api_start[copy _76]; storage_dead(_76); goto bb42;"⟩,
+  ⟨"Goto", [42], "storage_dead(_75); start = copy end_raw; goto bb42;"⟩,
+  ⟨"core::cmp::impls::max", [43, 70], "storage_dead(_74); fake_read(start); storage_live(end); storage_live(_79); _79 = copy end_raw; storage_live(_80); _80 = copy start; end = impl_Ord_for_u64::max(move _79, move _80) -> bb43 (unwind: bb70);"⟩,
+  ⟨"Switch", [44, 46], "storage_dead(_80); storage_dead(_79); fake_read(end); storage_live(corr_id); corr_id = copy (*tls).corr_id; fake_read(corr_id); storage_live(_82); _82 = copy api_on; if move _82 -> bb44 else -> bb46;"⟩,
+  ⟨"rupti_cupti::etbl::emit_api_record", [45, 70], "storage_live(_83); storage_live(_84); _84 = copy pub_dom; storage_live(_85); _85 = copy norm_cbid; storage_live(_86); _86 = copy start; storage_live(_87); _87 = copy end; storage_live(_88); _88 = copy pid; storage_live(_89); _89 = copy tid; storage_live(_90); _90 = copy corr_id; storage_live(_91); _91 = copy rc; storage_live(_92); _92 = copy mask; _83 = emit_api_record(move _84, move _85, move _86, move _87, move _88, move _89, move _90, move _91, move _92) -> bb45 (unwind: bb70);"⟩,
+  ⟨"Goto", [46], "storage_dead(_92); storage_dead(_91); storage_dead(_90); storage_dead(_89); storage_dead(_88); storage_dead(_87); storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_83); goto bb46;"⟩,
+  ⟨"Switch", [47, 49], "storage_dead(_82); storage_live(ctx_uid_val); storage_live(_94); storage_live(_95); _95 = copy d; _94 = move _95 < const 4u32; if move _94 -> bb47 else -> bb49;"⟩,
+  ⟨"Assert", [48, 70], "storage_dead(_95); storage_live(_96); _96 = copy di; fake_read((*tls).api_ctx_uid); _97 = copy _96 < const 4usize; assert assert(move _97 == true) (bounds_check) -> bb48 (unwind: bb70);"⟩,
+  ⟨"Goto", [51], "ctx_uid_val = copy (*tls).api_ctx_uid[copy _96]; storage_dead(_96); goto bb51;"⟩,
+  ⟨"rupti_cupti::etbl::ctx_uid", [50, 70], "storage_dead(_95); storage_live(_98); _98 = copy tls; storage_live(_99); _99 = copy (*cb).context; ctx_uid_val = ctx_uid(move _98, move _99) -> bb50 (unwind: bb70);"⟩,
+  ⟨"Goto", [51], "storage_dead(_99); storage_dead(_98); goto bb51;"⟩,
+  ⟨"Switch", [52, 56], "storage_dead(_94); fake_read(ctx_uid_val); storage_live(_100); storage_live(_101); _101 = copy act; _100 = move _101 != const 0u32; if move _100 -> bb52 else -> bb56;"⟩,
+  ⟨"Switch", [53, 55], "storage_dead(_101); storage_live(_102); storage_live(_103); _103 = copy d; _102 = move _103 < const 4u32; if move _102 -> bb53 else -> bb55;"⟩,
+  ⟨"rupti_cupti::etbl::emit_sync", [54, 70], "storage_dead(_103); storage_live(_104); storage_live(_105); _105 = copy tls; storage_live(_106); _106 = copy di; storage_live(_107); _107 = copy act; storage_live(_108); _108 = copy (*cb).context; storage_live(_109); _109 = copy ctx_uid_val; storage_live(_110); _110 = copy mask; storage_live(_111); _111 = copy start; storage_live(_112); _112 = copy end; storage_live(_113); _113 = copy rc; storage_live(_114); _114 = copy tid; _104 = emit_sync(move _105, move _106, move _107, move _108, move _109, move _110, move _111, move _112, move _113, move _114) -> bb54 (unwind: bb70);"⟩,
+  ⟨"Goto", [57], "storage_dead(_114); storage_dead(_113); storage_dead(_112); storage_dead(_111); storage_dead(_110); storage_dead(_109); storage_dead(_108); storage_dead(_107); storage_dead(_106); storage_dead(_105); storage_dead(_104); goto bb57;"⟩,
+  ⟨"Goto", [57], "storage_dead(_103); goto bb57;"⟩,
+  ⟨"Goto", [57], "storage_dead(_101); goto bb57;"⟩,
+  ⟨"Switch", [58, 68], "storage_dead(_102); storage_dead(_100); storage_live(_115); _115 = copy cb_on; if move _115 -> bb58 else -> bb68;"⟩,
+  ⟨"rupti_cupti::ffi::subscriber_ptr", [59, 70], "storage_live(sub); sub = subscriber_ptr() -> bb59 (unwind: bb70);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [60, 70], "fake_read(sub); storage_live(_117); storage_live(_118); _118 = copy sub; _117 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _118) -> bb60 (unwind: bb70);"⟩,
+  ⟨"Switch", [61, 62], "if move _117 -> bb61 else -> bb62;"⟩,
+  ⟨"Goto", [66], "storage_dead(_118); goto bb66;"⟩,
+  ⟨"rupti_cupti::ffi::can_call", [63, 70], "storage_dead(_118); storage_live(_119); _119 = can_call() -> bb63 (unwind: bb70);"⟩,
+  ⟨"Switch", [64, 66], "if move _119 -> bb64 else -> bb66;"⟩,
+  ⟨"rupti_cupti::etbl::invoke_sub", [65, 70], "storage_live(_120); storage_live(_121); _121 = copy sub; storage_live(_122); _122 = copy pub_dom; storage_live(_123); _123 = copy norm_cbid; storage_live(_124); _124 = &(*cb); storage_live(_125); storage_live(_126); _126 = &mut rc; _125 = &raw mut (*_126); storage_live(_127); _127 = copy ctx_uid_val; storage_live(_128); _128 = copy corr_id; _120 = invoke_sub<'8>(move _121, const 1u32, move _122, move _123, move _124, move _125, move _127, move _128) -> bb65 (unwind: bb70);"⟩,
+  ⟨"Goto", [67], "storage_dead(_128); storage_dead(_127); storage_dead(_125); storage_dead(_124); storage_dead(_123); storage_dead(_122); storage_dead(_121); storage_dead(_126); storage_dead(_120); _0 = (); goto bb67;"⟩,
+  ⟨"Goto", [67], "_0 = (); goto bb67;"⟩,
+  ⟨"Goto", [69], "storage_dead(_119); storage_dead(_117); storage_dead(sub); goto bb69;"⟩,
+  ⟨"Goto", [69], "_0 = (); goto bb69;"⟩,
+  ⟨"Return", [], "storage_dead(_115); storage_dead(ctx_uid_val); storage_dead(corr_id); storage_dead(end); storage_dead(start); storage_dead(end_raw); storage_dead(act); storage_dead(cb_on); storage_dead(api_on); storage_dead(di); storage_dead(d); storage_dead(rc); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2862 rupti_cupti::etbl::on_aux_domain
+def «cupti_etbl_on_aux_domain» : Body := ⟨[
+  ⟨"Switch", [1, 11], "storage_live(_0); storage_live(_44); storage_live(_4); storage_live(_5); _5 = copy domain; _4 = move _5 == const 24u32; if move _4 -> bb1 else -> bb11;"⟩,
+  ⟨"Switch", [2, 10], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = move _7 == const 8u32; if move _6 -> bb2 else -> bb10;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [3, 37], "storage_dead(_7); storage_live(out); storage_live(_9); storage_live(_10); storage_live(_11); storage_live(_12); _12 = copy cbdata; _11 = core::ptr::const_ptr::{*const T}::cast<c_void, u8>[{built_in impl Sized for u8}](move _12) -> bb3 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::add", [4, 37], "storage_dead(_12); _10 = core::ptr::const_ptr::{*const T}::add<u8>[{built_in impl Sized for u8}](move _11, const 48usize) -> bb4 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [5, 37], "storage_dead(_11); _9 = core::ptr::const_ptr::{*const T}::cast<u8, *mut u32>[{built_in impl Sized for *mut u32}](move _10) -> bb5 (unwind: bb37);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [6, 37], "storage_dead(_10); out = copy (*_9); fake_read(out); storage_dead(_9); storage_live(_13); storage_live(_14); _14 = copy out; _13 = core::ptr::mut_ptr::{*mut T}::is_null<u32>(move _14) -> bb6 (unwind: bb37);"⟩,
+  ⟨"Switch", [7, 8], "if move _13 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [9], "storage_dead(_14); _0 = (); goto bb9;"⟩,
+  ⟨"Goto", [9], "storage_dead(_14); (*out) = const 1u32; _0 = (); goto bb9;"⟩,
+  ⟨"Goto", [40], "storage_dead(_13); storage_dead(out); goto bb40;"⟩,
+  ⟨"Goto", [12], "storage_dead(_7); goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_5); goto bb12;"⟩,
+  ⟨"Switch", [13, 14], "storage_live(_15); storage_live(_16); _16 = copy domain; _15 = move _16 == const 2u32; if move _15 -> bb13 else -> bb14;"⟩,
+  ⟨"Goto", [16], "storage_dead(_16); goto bb16;"⟩,
+  ⟨"Switch", [15, 38], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy domain; _17 = move _18 == const 5u32; if move _17 -> bb15 else -> bb38;"⟩,
+  ⟨"Goto", [16], "storage_dead(_18); goto bb16;"⟩,
+  ⟨"Switch", [17, 29], "storage_live(_19); storage_live(_20); _20 = copy domain; _19 = move _20 == const 2u32; if move _19 -> bb17 else -> bb29;"⟩,
+  ⟨"Switch", [18, 28], "storage_dead(_20); storage_live(_21); storage_live(_22); _22 = copy cbid; _21 = move _22 == const 1u32; if move _21 -> bb18 else -> bb28;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_is_ready", [19, 37], "storage_dead(_22); storage_live(_23); _23 = qmd_is_ready() -> bb19 (unwind: bb37);"⟩,
+  ⟨"Switch", [20, 30], "if move _23 -> bb20 else -> bb30;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [21, 37], "storage_live(c); storage_live(_25); storage_live(_26); storage_live(_27); storage_live(_28); storage_live(_29); _29 = copy cbdata; _28 = core::ptr::const_ptr::{*const T}::cast<c_void, u64>[{built_in impl Sized for u64}](move _29) -> bb21 (unwind: bb37);"⟩,
+  ⟨"core::ptr::const_ptr::add", [22, 37], "storage_dead(_29); _27 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _28, const 1usize) -> bb22 (unwind: bb37);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [23, 37], "storage_dead(_28); _26 = copy (*_27); _25 = cast<usize>(move _26); storage_dead(_26); c = cast_with_exposed<*mut c_void>(move _25); storage_dead(_25); fake_read(c); storage_dead(_27); storage_live(_30); storage_live(_31); _31 = copy c; _30 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _31) -> bb23 (unwind: bb37);"⟩,
+  ⟨"Switch", [24, 25], "if move _30 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [27], "storage_dead(_31); goto bb27;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [26, 37], "storage_dead(_31); storage_live(_32); storage_live(_33); _33 = copy c; _32 = ensure_ring(move _33) -> bb26 (unwind: bb37);"⟩,
+  ⟨"Goto", [27], "storage_dead(_33); storage_dead(_32); goto bb27;"⟩,
+  ⟨"Goto", [30], "storage_dead(_30); storage_dead(c); goto bb30;"⟩,
+  ⟨"Goto", [30], "storage_dead(_22); goto bb30;"⟩,
+  ⟨"Goto", [30], "storage_dead(_20); goto bb30;"⟩,
+  ⟨"rupti::hw_stamp::map_driver_domain", [31, 37], "storage_dead(_23); storage_dead(_21); storage_dead(_19); storage_live(pub_dom); storage_live(_35); _35 = copy domain; pub_dom = map_driver_domain(move _35) -> bb31 (unwind: bb37);"⟩,
+  ⟨"core::ops::range::contains", [32, 37], "storage_dead(_35); fake_read(pub_dom); storage_live(_36); storage_live(_37); _44 = read rupti_cupti::etbl::on_aux_domain::{promoted_const}; _37 = &(*_44); storage_live(_38); storage_live(_39); _39 = &pub_dom; _38 = &(*_39); _36 = contains<'13, '14, u32, u32>[{built_in impl Sized for u32}, impl_PartialOrd_u32_for_u32, {built_in impl MetaSized for u32}, impl_PartialOrd_u32_for_u32, impl_PartialOrd_u32_for_u32](move _37, move _38) -> bb32 (unwind: bb37);"⟩,
+  ⟨"Switch", [33, 35], "if move _36 -> bb33 else -> bb35;"⟩,
+  ⟨"rupti_cupti::scopes::emit_callback", [34, 37], "storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_live(_40); storage_live(_41); _41 = copy pub_dom; storage_live(_42); _42 = copy cbid; storage_live(_43); _43 = copy cbdata; _40 = emit_callback(move _41, move _42, move _43) -> bb34 (unwind: bb37);"⟩,
+  ⟨"Goto", [36], "storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); _0 = (); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_39); storage_dead(_38); storage_dead(_37); _0 = (); goto bb36;"⟩,
+  ⟨"Goto", [39], "storage_dead(_36); storage_dead(pub_dom); goto bb39;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [39], "storage_dead(_18); _0 = (); goto bb39;"⟩,
+  ⟨"Goto", [40], "storage_dead(_17); storage_dead(_15); goto bb40;"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_4); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2876 rupti_cupti::etbl::on_aux_domain::PromotedConst
+def «cupti_etbl_on_aux_domain_PromotedConst» : Body := ⟨[
+  ⟨"core::ops::range::new", [1, 2], "storage_live(_0); storage_live(_1); _1 = core::ops::range::{RangeInclusive<Idx>[TraitClause0]}::new<u32>[{built_in impl Sized for u32}](const 3u32, const 4u32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = &_1; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2821 rupti_cupti::etbl::on_hw_domain
+def «cupti_etbl_on_hw_domain» : Body := ⟨[
+  ⟨"Switch", [1, 6], "storage_live(_0); storage_live(_38); storage_live(_39); storage_live(_60); storage_live(_6); storage_live(_7); _7 = copy domain; _6 = move _7 == const 11u32; if move _6 -> bb1 else -> bb6;"⟩,
+  ⟨"Switch", [2, 5], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy cbid; _8 = move _9 == const 3u32; if move _8 -> bb2 else -> bb5;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [3, 35], "storage_dead(_9); storage_live(qa); storage_live(_11); _11 = copy (*tls).in_graph_replay; storage_live(_12); _12 = copy (*tls).in_graph_qmd; storage_live(_13); _13 = copy (*tls).g_qmd_ring; storage_live(_14); _14 = copy (*tls).g_qmd_kind; storage_live(_15); _15 = copy (*tls).depth; storage_live(_16); _16 = copy (*tls).corr_id; storage_live(_17); _17 = copy (*tls).g_launch_work.stream; storage_live(_18); _18 = copy (*tls).g_launch_work.graph; storage_live(_19); _19 = &raw mut (*tls).g_node_seq; storage_live(_20); _20 = &raw mut (*tls).qmd_cache; qa = QmdTlsArgs { in_graph_replay: move _11, in_graph_qmd: move _12, g_qmd_ring: move _13, g_qmd_kind: move _14, depth: move _15, corr_id: move _16, g_launch_stream: move _17, g_launch_graph: move _18, g_node_seq: move _19, qmd_cache: move _20 }; storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); fake_read(qa); storage_live(_21); storage_live(_22); storage_live(_23); _23 = copy cbdata; _22 = core::ptr::const_ptr::{*const T}::cast<c_void, u64>[{built_in impl Sized for u64}](move _23) -> bb3 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_on_graph_kernel", [4, 35], "storage_dead(_23); storage_live(_24); storage_live(_25); _25 = &mut qa; _24 = &raw mut (*_25); _21 = qmd_on_graph_kernel(move _22, move _24) -> bb4 (unwind: bb35);"⟩,
+  ⟨"Goto", [39], "storage_dead(_24); storage_dead(_22); storage_dead(_25); storage_dead(_21); _0 = (); storage_dead(qa); goto bb39;"⟩,
+  ⟨"Goto", [7], "storage_dead(_9); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_7); goto bb7;"⟩,
+  ⟨"Switch", [8, 18], "storage_live(_26); storage_live(_27); _27 = copy domain; _26 = move _27 == const 3u32; if move _26 -> bb8 else -> bb18;"⟩,
+  ⟨"Switch", [19, 9], "storage_dead(_27); storage_live(_28); _28 = copy (*tls).in_graph_qmd; if move _28 -> bb19 else -> bb9;"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [10, 35], "storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); storage_live(_33); _33 = &ETBL_PB; _32 = &(*_33); _31 = &(*_32); _30 = rupti_cupti::etbl::table_fn<'16, unsafe extern \"C\" fn(*mut *mut c_void, *mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut *mut c_void, *mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut *mut c_void, *mut c_void) -> i32}](move _31, const 5usize) -> bb10 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [11, 35], "storage_dead(_31); storage_live(_34); storage_live(_35); storage_live(_36); storage_live(_37); _37 = &ETBL_PB; _36 = &(*_37); _35 = &(*_36); _34 = rupti_cupti::etbl::table_fn<'21, unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32}](move _35, const 29usize) -> bb11 (unwind: bb35);"⟩,
+  ⟨"Switch", [12, 16], "storage_dead(_35); _29 = (move _30, move _34); storage_dead(_34); storage_dead(_30); _39 = @discriminant(_29._0); switch move _39 -> 1isize: bb12, otherwise: bb16;"⟩,
+  ⟨"Switch", [13, 16], "_38 = @discriminant(_29._1); switch move _38 -> 1isize: bb13, otherwise: bb16;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [14, 35], "storage_live(fn_wfi); fn_wfi = copy (_29._0 as variant Option::Some)._0; storage_live(fn_rel_41); fn_rel_41 = copy (_29._1 as variant Option::Some)._0; storage_live(prev_42); prev_42 = copy (*tls).in_hw_cb; fake_read(prev_42); (*tls).in_hw_cb = const true; storage_live(_43); storage_live(_44); _44 = copy cbid; storage_live(_45); storage_live(_46); _46 = copy cbdata; _45 = core::ptr::const_ptr::{*const T}::cast<c_void, u64>[{built_in impl Sized for u64}](move _46) -> bb14 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::etbl::on_kernel", [15, 35], "storage_dead(_46); storage_live(_47); _47 = copy fn_wfi; storage_live(_48); _48 = copy fn_rel_41; storage_live(_49); _49 = copy tls; storage_live(_50); _50 = copy tid; _43 = on_kernel(move _44, move _45, move _47, move _48, move _49, move _50) -> bb15 (unwind: bb35);"⟩,
+  ⟨"Goto", [17], "storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_45); storage_dead(_44); storage_dead(_43); storage_live(_51); _51 = copy prev_42; (*tls).in_hw_cb = move _51; storage_dead(_51); _0 = (); storage_dead(prev_42); storage_dead(fn_rel_41); storage_dead(fn_wfi); goto bb17;"⟩,
+  ⟨"Goto", [17], "_0 = (); goto bb17;"⟩,
+  ⟨"Goto", [38], "storage_dead(_37); storage_dead(_36); storage_dead(_33); storage_dead(_32); storage_dead(_29); goto bb38;"⟩,
+  ⟨"Goto", [19], "storage_dead(_27); goto bb19;"⟩,
+  ⟨"Switch", [20, 21], "storage_live(_52); storage_live(_53); _53 = copy domain; _52 = move _53 == const 8u32; if move _52 -> bb20 else -> bb21;"⟩,
+  ⟨"Goto", [23], "storage_dead(_53); goto bb23;"⟩,
+  ⟨"Switch", [22, 36], "storage_dead(_53); storage_live(_54); storage_live(_55); _55 = copy domain; _54 = move _55 == const 9u32; if move _54 -> bb22 else -> bb36;"⟩,
+  ⟨"Goto", [23], "storage_dead(_55); goto bb23;"⟩,
+  ⟨"rupti_cupti::etbl::table_fn", [24, 35], "storage_live(_56); storage_live(_57); storage_live(_58); storage_live(_59); _59 = &ETBL_PB; _58 = &(*_59); _57 = &(*_58); _56 = rupti_cupti::etbl::table_fn<'25, unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, u32, *mut *mut c_void, u64) -> i32}](move _57, const 29usize) -> bb24 (unwind: bb35);"⟩,
+  ⟨"Switch", [25, 33], "storage_dead(_57); _60 = @discriminant(_56); switch move _60 -> 1isize: bb25, otherwise: bb33;"⟩,
+  ⟨"Switch", [26, 29], "storage_live(fn_rel_61); fn_rel_61 = copy (_56 as variant Option::Some)._0; storage_live(prev_62); prev_62 = copy (*tls).in_hw_cb; fake_read(prev_62); (*tls).in_hw_cb = const true; storage_live(_63); storage_live(_64); _64 = copy domain; _63 = move _64 == const 8u32; if move _63 -> bb26 else -> bb29;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [27, 35], "storage_dead(_64); storage_live(_65); storage_live(_66); _66 = copy cbid; storage_live(_67); storage_live(_68); _68 = copy cbdata; _67 = core::ptr::const_ptr::{*const T}::cast<c_void, u64>[{built_in impl Sized for u64}](move _68) -> bb27 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::etbl::on_memcpy", [28, 35], "storage_dead(_68); storage_live(_69); _69 = copy fn_rel_61; storage_live(_70); _70 = copy tls; storage_live(_71); _71 = copy tid; _65 = on_memcpy(move _66, move _67, move _69, move _70, move _71) -> bb28 (unwind: bb35);"⟩,
+  ⟨"Goto", [32], "storage_dead(_71); storage_dead(_70); storage_dead(_69); storage_dead(_67); storage_dead(_66); storage_dead(_65); goto bb32;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [30, 35], "storage_dead(_64); storage_live(_72); storage_live(_73); _73 = copy cbid; storage_live(_74); storage_live(_75); _75 = copy cbdata; _74 = core::ptr::const_ptr::{*const T}::cast<c_void, u64>[{built_in impl Sized for u64}](move _75) -> bb30 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::etbl::on_memset", [31, 35], "storage_dead(_75); storage_live(_76); _76 = copy fn_rel_61; storage_live(_77); _77 = copy tls; storage_live(_78); _78 = copy tid; _72 = on_memset(move _73, move _74, move _76, move _77, move _78) -> bb31 (unwind: bb35);"⟩,
+  ⟨"Goto", [32], "storage_dead(_78); storage_dead(_77); storage_dead(_76); storage_dead(_74); storage_dead(_73); storage_dead(_72); goto bb32;"⟩,
+  ⟨"Goto", [34], "storage_dead(_63); storage_live(_79); _79 = copy prev_62; (*tls).in_hw_cb = move _79; storage_dead(_79); _0 = (); storage_dead(prev_62); storage_dead(fn_rel_61); goto bb34;"⟩,
+  ⟨"Goto", [34], "_0 = (); goto bb34;"⟩,
+  ⟨"Goto", [37], "storage_dead(_59); storage_dead(_58); storage_dead(_56); goto bb37;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [37], "storage_dead(_55); _0 = (); goto bb37;"⟩,
+  ⟨"Goto", [38], "storage_dead(_54); storage_dead(_52); goto bb38;"⟩,
+  ⟨"Goto", [39], "storage_dead(_28); storage_dead(_26); goto bb39;"⟩,
+  ⟨"Return", [], "storage_dead(_8); storage_dead(_6); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2595 rupti_cupti::etbl::on_kernel
+def «cupti_etbl_on_kernel» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_7); _7 = copy (*tls).in_graph_qmd; if move _7 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [19], "_0 = (); storage_dead(_7); goto bb19;"⟩,
+  ⟨"Switch", [3, 5], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy cbid; _8 = move _9 == const 1u32; if move _8 -> bb3 else -> bb5;"⟩,
+  ⟨"rupti_cupti::etbl::on_kernel_enter", [4, 14], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy w; storage_live(_12); _12 = copy tls; _10 = on_kernel_enter(move _11, move _12) -> bb4 (unwind: bb14);"⟩,
+  ⟨"Goto", [18], "storage_dead(_12); storage_dead(_11); storage_dead(_10); _0 = (); goto bb18;"⟩,
+  ⟨"Switch", [6, 8], "storage_dead(_9); storage_live(_13); storage_live(_14); _14 = copy cbid; _13 = move _14 == const 4u32; if move _13 -> bb6 else -> bb8;"⟩,
+  ⟨"rupti_cupti::etbl::on_kernel_begin", [7, 14], "storage_dead(_14); storage_live(_15); storage_live(_16); _16 = copy w; storage_live(_17); _17 = copy fn_wfi; storage_live(_18); _18 = copy fn_rel; storage_live(_19); _19 = copy tls; storage_live(_20); _20 = copy tid; _15 = on_kernel_begin(move _16, move _17, move _18, move _19, move _20) -> bb7 (unwind: bb14);"⟩,
+  ⟨"Goto", [17], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); _0 = (); goto bb17;"⟩,
+  ⟨"Switch", [9, 15], "storage_dead(_14); storage_live(_21); storage_live(_22); _22 = copy cbid; _21 = move _22 == const 5u32; if move _21 -> bb9 else -> bb15;"⟩,
+  ⟨"core::ptr::const_ptr::add", [10, 14], "storage_dead(_22); storage_live(ctx); storage_live(_24); storage_live(_25); storage_live(_26); storage_live(_27); _27 = copy w; _26 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _27, const 1usize) -> bb10 (unwind: bb14);"⟩,
+  ⟨"core::ptr::const_ptr::add", [11, 14], "storage_dead(_27); _25 = copy (*_26); _24 = cast<usize>(move _25); storage_dead(_25); ctx = cast_with_exposed<*mut c_void>(move _24); storage_dead(_24); fake_read(ctx); storage_dead(_26); storage_live(pb); storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = copy w; _31 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _32, const 6usize) -> bb11 (unwind: bb14);"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [12, 14], "storage_dead(_32); _30 = copy (*_31); _29 = cast<usize>(move _30); storage_dead(_30); pb = cast_with_exposed<*mut *mut c_void>(move _29); storage_dead(_29); fake_read(pb); storage_dead(_31); storage_live(_33); storage_live(_34); _34 = &raw mut (*tls).k_ring; storage_live(_35); _35 = &raw mut (*tls).k_ring_held; storage_live(_36); _36 = copy (*tls).k_slot; storage_live(_37); _37 = copy ctx; storage_live(_38); _38 = copy pb; storage_live(_39); _39 = pushbuf_engine(const 10u32, const 0u32) -> bb12 (unwind: bb14);"⟩,
+  ⟨"rupti_cupti::etbl::finish_hw_stamp", [13, 14], "storage_live(_40); storage_live(_41); _41 = copy fn_wfi; _40 = Option::Some { _0: move _41 }; storage_dead(_41); storage_live(_42); _42 = copy fn_rel; _33 = finish_hw_stamp(move _34, move _35, move _36, move _37, move _38, move _39, move _40, move _42) -> bb13 (unwind: bb14);"⟩,
+  ⟨"Goto", [16], "storage_dead(_42); storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_33); _0 = (); storage_dead(pb); storage_dead(ctx); goto bb16;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [16], "storage_dead(_22); _0 = (); goto bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_21); goto bb17;"⟩,
+  ⟨"Goto", [18], "storage_dead(_13); goto bb18;"⟩,
+  ⟨"Goto", [19], "storage_dead(_8); goto bb19;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2512 rupti_cupti::etbl::on_kernel_begin
+def «cupti_etbl_on_kernel_begin» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::abort_held_ring", [1, 46], "storage_live(_0); storage_live(_43); storage_live(_6); storage_live(_7); _7 = &raw mut (*tls).k_ring; storage_live(_8); _8 = &raw mut (*tls).k_ring_held; storage_live(_9); _9 = copy (*tls).k_slot; _6 = abort_held_ring(move _7, move _8, move _9) -> bb1 (unwind: bb46);"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 46], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_live(w2); storage_live(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy w; _13 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _14, const 2usize) -> bb2 (unwind: bb46);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [3, 46], "storage_dead(_14); _12 = copy (*_13); _11 = cast<usize>(move _12); storage_dead(_12); w2 = cast_with_exposed<*mut c_void>(move _11); storage_dead(_11); fake_read(w2); storage_dead(_13); storage_live(drv_strm); storage_live(_16); storage_live(_17); _17 = copy w2; _16 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _17) -> bb3 (unwind: bb46);"⟩,
+  ⟨"Switch", [4, 5], "if move _16 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [6], "storage_dead(_17); drv_strm = copy (*tls).k_stream; goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_dead(_17); drv_strm = copy w2; goto bb6;"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_16); fake_read(drv_strm); storage_live(strm); storage_live(_19); _19 = copy (*tls).api_stream_known; if move _19 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [9], "strm = copy (*tls).api_stream_handle; goto bb9;"⟩,
+  ⟨"Goto", [9], "strm = copy drv_strm; goto bb9;"⟩,
+  ⟨"Switch", [10, 11], "storage_dead(_19); fake_read(strm); storage_live(_20); storage_live(_21); _21 = copy (*tls).in_graph_replay; if move _21 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [12], "_20 = const true; goto bb12;"⟩,
+  ⟨"Goto", [12], "_20 = copy (*tls).in_graph_qmd; goto bb12;"⟩,
+  ⟨"Switch", [16, 13], "storage_dead(_21); if move _20 -> bb16 else -> bb13;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_stream_capturing", [14, 46], "storage_live(_22); storage_live(_23); _23 = copy strm; _22 = etbl_stream_capturing(move _23) -> bb14 (unwind: bb46);"⟩,
+  ⟨"Switch", [15, 17], "if move _22 -> bb15 else -> bb17;"⟩,
+  ⟨"Goto", [16], "storage_dead(_23); goto bb16;"⟩,
+  ⟨"Goto", [44], "_0 = (); storage_dead(_22); storage_dead(_20); goto bb44;"⟩,
+  ⟨"core::ptr::const_ptr::add", [18, 46], "storage_dead(_23); storage_dead(_22); storage_dead(_20); storage_live(ctx); storage_live(_25); storage_live(_26); storage_live(_27); storage_live(_28); _28 = copy w; _27 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _28, const 1usize) -> bb18 (unwind: bb46);"⟩,
+  ⟨"core::ptr::const_ptr::add", [19, 46], "storage_dead(_28); _26 = copy (*_27); _25 = cast<usize>(move _26); storage_dead(_26); ctx = cast_with_exposed<*mut c_void>(move _25); storage_dead(_25); fake_read(ctx); storage_dead(_27); storage_live(pb); storage_live(_30); storage_live(_31); storage_live(_32); storage_live(_33); _33 = copy w; _32 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _33, const 6usize) -> bb19 (unwind: bb46);"⟩,
+  ⟨"Switch", [20, 21], "storage_dead(_33); _31 = copy (*_32); _30 = cast<usize>(move _31); storage_dead(_31); pb = cast_with_exposed<*mut *mut c_void>(move _30); storage_dead(_30); fake_read(pb); storage_dead(_32); storage_live(as_memcpy); as_memcpy = copy (*tls).in_memcpy; fake_read(as_memcpy); storage_live(want); storage_live(_36); _36 = copy as_memcpy; if move _36 -> bb20 else -> bb21;"⟩,
+  ⟨"Goto", [22], "want = read ACT_1 | read ACT_22; goto bb22;"⟩,
+  ⟨"Goto", [22], "want = read ACT_3 | read ACT_10; goto bb22;"⟩,
+  ⟨"rupti_cupti::etbl::prepare_hw_slot", [23, 46], "storage_dead(_36); fake_read(want); storage_live(_38); storage_live(_39); _39 = copy ctx; storage_live(_40); _40 = copy pb; storage_live(_41); _41 = copy want; storage_live(_42); _42 = copy tls; _38 = prepare_hw_slot(move _39, move _40, move _41, move _42) -> bb23 (unwind: bb46);"⟩,
+  ⟨"Switch", [24, 43], "storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); _43 = @discriminant(_38); switch move _43 -> 1isize: bb24, otherwise: bb43;"⟩,
+  ⟨"rupti_cupti::empty_work", [25, 46], "storage_live(hs); hs = move (_38 as variant Option::Some)._0; storage_dead(_38); storage_live(work); work = empty_work() -> bb25 (unwind: bb46);"⟩,
+  ⟨"core::sync::atomic::load", [26, 46], "fake_read(work); storage_live(_45); _45 = copy hs.cid; work.id = move _45; storage_dead(_45); storage_live(_46); storage_live(_47); _47 = &(*hs.ring).dev; storage_live(_48); _48 = core::sync::atomic::Ordering::Acquire {  }; _46 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'13>(move _47, move _48) -> bb26 (unwind: bb46);"⟩,
+  ⟨"core::sync::atomic::load", [27, 46], "storage_dead(_48); storage_dead(_47); work.device = cast<u32>(move _46); storage_dead(_46); storage_live(_49); storage_live(_50); _50 = &(*hs.ring).ctx_uid; storage_live(_51); _51 = core::sync::atomic::Ordering::Acquire {  }; _49 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'18>(move _50, move _51) -> bb27 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::resolve_hw_stream", [28, 46], "storage_dead(_51); storage_dead(_50); work.context = move _49; storage_dead(_49); storage_live(_52); storage_live(_53); _53 = copy ctx; storage_live(_54); _54 = &(*hs.ring); storage_live(_55); _55 = copy tls; storage_live(_56); _56 = copy drv_strm; storage_live(_57); _57 = copy tid; _52 = resolve_hw_stream<'23>(move _53, move _54, const false, move _55, move _56, move _57) -> bb28 (unwind: bb46);"⟩,
+  ⟨"Switch", [29, 30], "storage_dead(_57); storage_dead(_56); storage_dead(_55); storage_dead(_54); storage_dead(_53); work.stream = move _52; storage_dead(_52); storage_live(_58); _58 = copy as_memcpy; if move _58 -> bb29 else -> bb30;"⟩,
+  ⟨"Goto", [40], "work.kind = const 1u32; storage_live(_59); _59 = copy (*tls).api_mc_detail; work.detail = move _59; storage_dead(_59); storage_live(_60); _60 = copy (*tls).api_mc_bytes; work.bytes = move _60; storage_dead(_60); work.event = const 1u32; goto bb40;"⟩,
+  ⟨"core::ptr::const_ptr::add", [31, 46], "storage_live(w4); storage_live(_62); storage_live(_63); storage_live(_64); storage_live(_65); _65 = copy w; _64 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _65, const 4usize) -> bb31 (unwind: bb46);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [32, 46], "storage_dead(_65); _63 = copy (*_64); _62 = cast<usize>(move _63); storage_dead(_63); w4 = cast_with_exposed<*mut c_void>(move _62); storage_dead(_62); fake_read(w4); storage_dead(_64); storage_live(func); storage_live(_67); storage_live(_68); _68 = copy w4; _67 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _68) -> bb32 (unwind: bb46);"⟩,
+  ⟨"Switch", [33, 34], "if move _67 -> bb33 else -> bb34;"⟩,
+  ⟨"Goto", [35], "storage_dead(_68); func = copy (*tls).k_func; goto bb35;"⟩,
+  ⟨"Goto", [35], "storage_dead(_68); func = copy w4; goto bb35;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [36, 46], "storage_dead(_67); fake_read(func); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb36 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::ffi::dyn_kernel_name", [37, 46], "fake_read(prev); storage_live(kname); storage_live(_71); _71 = copy func; kname = dyn_kernel_name(move _71) -> bb37 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [38, 46], "storage_dead(_71); fake_read(kname); storage_live(_72); storage_live(_73); _73 = copy prev; _72 = rupti_cupti::etbl::etbl_set_in_alloc(move _73) -> bb38 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::kernel_kind_from_mask", [39, 46], "storage_dead(_73); storage_dead(_72); storage_live(_74); storage_live(_75); _75 = copy hs.mask; _74 = kernel_kind_from_mask(move _75) -> bb39 (unwind: bb46);"⟩,
+  ⟨"Goto", [40], "storage_dead(_75); work.kind = move _74; storage_dead(_74); storage_live(_76); _76 = copy kname; work.name = cast_expose<usize>(move _76); storage_dead(_76); storage_live(_77); _77 = copy (*tls).k_grid; work.grid = move _77; storage_dead(_77); storage_live(_78); _78 = copy (*tls).k_block; work.block = move _78; storage_dead(_78); storage_live(_79); _79 = copy (*tls).k_smem; work.dynamic = move _79; storage_dead(_79); storage_dead(kname); storage_dead(prev); storage_dead(func); storage_dead(w4); goto bb40;"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [41, 46], "storage_dead(_58); storage_live(_80); storage_live(_81); storage_live(_82); _82 = &hs; _81 = &(*_82); storage_live(_83); _83 = copy work; storage_live(_84); _84 = copy ctx; storage_live(_85); _85 = copy pb; storage_live(_86); _86 = pushbuf_engine(const 10u32, const 0u32) -> bb41 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::commit_hw_begin", [42, 46], "storage_live(_87); storage_live(_88); _88 = copy fn_wfi; _87 = Option::Some { _0: move _88 }; storage_dead(_88); storage_live(_89); _89 = copy fn_rel; storage_live(_90); _90 = copy tls; storage_live(_91); _91 = &raw mut (*tls).k_ring; storage_live(_92); _92 = &raw mut (*tls).k_ring_held; storage_live(_93); _93 = &raw mut (*tls).k_slot; _80 = commit_hw_begin<'27>(move _81, move _83, move _84, move _85, move _86, move _87, move _89, const false, move _90, move _91, move _92, move _93) -> bb42 (unwind: bb46);"⟩,
+  ⟨"Goto", [45], "storage_dead(_93); storage_dead(_92); storage_dead(_91); storage_dead(_90); storage_dead(_89); storage_dead(_87); storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_83); storage_dead(_81); storage_dead(_82); storage_dead(_80); _0 = (); storage_dead(work); storage_dead(hs); storage_dead(want); storage_dead(as_memcpy); storage_dead(pb); storage_dead(ctx); storage_dead(strm); storage_dead(drv_strm); storage_dead(w2); goto bb45;"⟩,
+  ⟨"Goto", [44], "storage_dead(_38); _0 = (); storage_dead(want); storage_dead(as_memcpy); storage_dead(pb); storage_dead(ctx); goto bb44;"⟩,
+  ⟨"Goto", [45], "storage_dead(strm); storage_dead(drv_strm); storage_dead(w2); goto bb45;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2376 rupti_cupti::etbl::on_kernel_enter
+def «cupti_etbl_on_kernel_enter» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::add", [1, 36], "storage_live(_0); storage_live(_68); storage_live(_71); storage_live(_74); storage_live(_77); storage_live(_80); storage_live(_83); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy w; _5 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _6, const 2usize) -> bb1 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 36], "storage_dead(_6); _4 = copy (*_5); _3 = cast<usize>(move _4); storage_dead(_4); (*tls).k_stream = cast_with_exposed<*mut c_void>(move _3); storage_dead(_3); storage_dead(_5); storage_live(_7); storage_live(_8); storage_live(_9); storage_live(_10); _10 = copy w; _9 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _10, const 4usize) -> bb2 (unwind: bb36);"⟩,
+  ⟨"Switch", [3, 19], "storage_dead(_10); _8 = copy (*_9); _7 = cast<usize>(move _8); storage_dead(_8); (*tls).k_func = cast_with_exposed<*mut c_void>(move _7); storage_dead(_7); storage_dead(_9); storage_live(grid); grid = [const 0u32; 3usize]; fake_read(grid); storage_live(block); block = [const 0u32; 3usize]; fake_read(block); storage_live(smem); smem = const 0u32; fake_read(smem); storage_live(depth); depth = copy (*tls).depth; fake_read(depth); storage_live(_15); storage_live(_16); _16 = copy depth; _15 = move _16 != const 0u32; if move _15 -> bb3 else -> bb19;"⟩,
+  ⟨"rupti_cupti::ffi::dispatch_launch_dims", [4, 36], "storage_dead(_16); storage_live(_17); storage_live(_18); storage_live(_19); _19 = &mut grid; _18 = &raw mut (*_19); storage_live(_20); storage_live(_21); _21 = &mut block; _20 = &raw mut (*_21); storage_live(_22); storage_live(_23); _23 = &mut smem; _22 = &raw mut (*_23); _17 = dispatch_launch_dims(move _18, move _20, move _22) -> bb4 (unwind: bb36);"⟩,
+  ⟨"Switch", [5, 18], "storage_dead(_22); storage_dead(_20); storage_dead(_18); if move _17 -> bb5 else -> bb18;"⟩,
+  ⟨"core::sync::atomic::load", [6, 36], "storage_dead(_23); storage_dead(_21); storage_dead(_19); storage_live(_24); _24 = copy grid; (*tls).k_grid = move _24; storage_dead(_24); storage_live(_25); _25 = copy block; (*tls).k_block = move _25; storage_dead(_25); storage_live(_26); _26 = copy smem; (*tls).k_smem = move _26; storage_dead(_26); storage_live(_27); storage_live(_28); storage_live(_29); storage_live(_30); _30 = &ETBL_DOM3_LAYOUT; _29 = &(*_30); storage_live(_31); _31 = core::sync::atomic::Ordering::Relaxed {  }; _28 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::load<'20>(move _29, move _31) -> bb6 (unwind: bb36);"⟩,
+  ⟨"Switch", [7, 16], "storage_dead(_31); storage_dead(_29); _27 = move _28 == const 0u8; if move _27 -> bb7 else -> bb16;"⟩,
+  ⟨"core::ptr::const_ptr::add", [8, 36], "storage_dead(_30); storage_dead(_28); storage_live(cal); storage_live(_33); storage_live(_34); storage_live(_35); _35 = copy w; _34 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _35, const 5usize) -> bb8 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [9, 36], "storage_dead(_35); _33 = copy (*_34); storage_live(_36); storage_live(_37); storage_live(_38); _38 = copy w; _37 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _38, const 6usize) -> bb9 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [10, 36], "storage_dead(_38); _36 = copy (*_37); storage_live(_39); storage_live(_40); storage_live(_41); _41 = copy w; _40 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _41, const 7usize) -> bb10 (unwind: bb36);"⟩,
+  ⟨"rupti::hw_stamp::dom3_calibrate", [11, 36], "storage_dead(_41); _39 = copy (*_40); storage_live(_42); _42 = copy grid; storage_live(_43); _43 = copy block; cal = dom3_calibrate(move _33, move _36, move _39, move _42, move _43) -> bb11 (unwind: bb36);"⟩,
+  ⟨"Switch", [12, 14], "storage_dead(_43); storage_dead(_42); storage_dead(_39); storage_dead(_36); storage_dead(_33); fake_read(cal); storage_dead(_40); storage_dead(_37); storage_dead(_34); storage_live(_44); storage_live(_45); _45 = copy cal; _44 = move _45 != const 0u8; if move _44 -> bb12 else -> bb14;"⟩,
+  ⟨"core::sync::atomic::store", [13, 36], "storage_dead(_45); storage_live(_46); storage_live(_47); storage_live(_48); _48 = &ETBL_DOM3_LAYOUT; _47 = &(*_48); storage_live(_49); _49 = copy cal; storage_live(_50); _50 = core::sync::atomic::Ordering::Release {  }; _46 = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::store<'25>(move _47, move _49, move _50) -> bb13 (unwind: bb36);"⟩,
+  ⟨"Goto", [15], "storage_dead(_50); storage_dead(_49); storage_dead(_47); storage_dead(_48); storage_dead(_46); _0 = (); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_45); _0 = (); goto bb15;"⟩,
+  ⟨"Goto", [17], "storage_dead(_44); storage_dead(cal); goto bb17;"⟩,
+  ⟨"Goto", [17], "storage_dead(_30); storage_dead(_28); _0 = (); goto bb17;"⟩,
+  ⟨"Goto", [35], "storage_dead(_27); goto bb35;"⟩,
+  ⟨"Goto", [20], "storage_dead(_23); storage_dead(_21); storage_dead(_19); goto bb20;"⟩,
+  ⟨"Goto", [20], "storage_dead(_16); goto bb20;"⟩,
+  ⟨"core::sync::atomic::load", [21, 36], "storage_live(layout); storage_live(_52); storage_live(_53); _53 = &ETBL_DOM3_LAYOUT; _52 = &(*_53); storage_live(_54); _54 = core::sync::atomic::Ordering::Acquire {  }; layout = core::sync::atomic::{Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]}::load<'16>(move _52, move _54) -> bb21 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [22, 36], "storage_dead(_54); storage_dead(_52); fake_read(layout); storage_dead(_53); storage_live(dims); storage_live(_56); _56 = copy layout; storage_live(_57); storage_live(_58); storage_live(_59); _59 = copy w; _58 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _59, const 5usize) -> bb22 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [23, 36], "storage_dead(_59); _57 = copy (*_58); storage_live(_60); storage_live(_61); storage_live(_62); _62 = copy w; _61 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _62, const 6usize) -> bb23 (unwind: bb36);"⟩,
+  ⟨"core::ptr::const_ptr::add", [24, 36], "storage_dead(_62); _60 = copy (*_61); storage_live(_63); storage_live(_64); storage_live(_65); _65 = copy w; _64 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _65, const 7usize) -> bb24 (unwind: bb36);"⟩,
+  ⟨"rupti::hw_stamp::dom3_decode_dims", [25, 36], "storage_dead(_65); _63 = copy (*_64); dims = dom3_decode_dims(move _56, move _57, move _60, move _63) -> bb25 (unwind: bb36);"⟩,
+  ⟨"Assert", [26, 36], "storage_dead(_63); storage_dead(_60); storage_dead(_57); storage_dead(_56); fake_read(dims); storage_dead(_64); storage_dead(_61); storage_dead(_58); storage_live(_66); storage_live(_67); _67 = const 0usize; fake_read(dims); _68 = copy _67 < const 6usize; assert assert(move _68 == true) (bounds_check) -> bb26 (unwind: bb36);"⟩,
+  ⟨"Assert", [27, 36], "_66 = copy dims[copy _67]; storage_live(_69); storage_live(_70); _70 = const 1usize; fake_read(dims); _71 = copy _70 < const 6usize; assert assert(move _71 == true) (bounds_check) -> bb27 (unwind: bb36);"⟩,
+  ⟨"Assert", [28, 36], "_69 = copy dims[copy _70]; storage_live(_72); storage_live(_73); _73 = const 2usize; fake_read(dims); _74 = copy _73 < const 6usize; assert assert(move _74 == true) (bounds_check) -> bb28 (unwind: bb36);"⟩,
+  ⟨"Assert", [29, 36], "_72 = copy dims[copy _73]; (*tls).k_grid = [move _66, move _69, move _72]; storage_dead(_72); storage_dead(_69); storage_dead(_66); storage_dead(_73); storage_dead(_70); storage_dead(_67); storage_live(_75); storage_live(_76); _76 = const 3usize; fake_read(dims); _77 = copy _76 < const 6usize; assert assert(move _77 == true) (bounds_check) -> bb29 (unwind: bb36);"⟩,
+  ⟨"Assert", [30, 36], "_75 = copy dims[copy _76]; storage_live(_78); storage_live(_79); _79 = const 4usize; fake_read(dims); _80 = copy _79 < const 6usize; assert assert(move _80 == true) (bounds_check) -> bb30 (unwind: bb36);"⟩,
+  ⟨"Assert", [31, 36], "_78 = copy dims[copy _79]; storage_live(_81); storage_live(_82); _82 = const 5usize; fake_read(dims); _83 = copy _82 < const 6usize; assert assert(move _83 == true) (bounds_check) -> bb31 (unwind: bb36);"⟩,
+  ⟨"Switch", [32, 33], "_81 = copy dims[copy _82]; (*tls).k_block = [move _75, move _78, move _81]; storage_dead(_81); storage_dead(_78); storage_dead(_75); storage_dead(_82); storage_dead(_79); storage_dead(_76); storage_live(_84); storage_live(_85); storage_live(_86); _86 = copy depth; _85 = move _86 != const 0u32; if move _85 -> bb32 else -> bb33;"⟩,
+  ⟨"rupti_cupti::ffi::dispatch_shared_bytes", [34, 36], "storage_dead(_86); _84 = dispatch_shared_bytes() -> bb34 (unwind: bb36);"⟩,
+  ⟨"Goto", [34], "storage_dead(_86); _84 = const 0u32; goto bb34;"⟩,
+  ⟨"Goto", [35], "storage_dead(_85); (*tls).k_smem = move _84; storage_dead(_84); _0 = (); storage_dead(dims); storage_dead(layout); goto bb35;"⟩,
+  ⟨"Return", [], "storage_dead(_17); storage_dead(_15); storage_dead(depth); storage_dead(smem); storage_dead(block); storage_dead(grid); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2694 rupti_cupti::etbl::on_memcpy
+def «cupti_etbl_on_memcpy» : Body := ⟨[
+  ⟨"Switch", [1, 5], "storage_live(_0); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = move _7 == const 1u32; if move _6 -> bb1 else -> bb5;"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 14], "storage_dead(_7); storage_live(_8); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy w; _10 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _11, const 2usize) -> bb2 (unwind: bb14);"⟩,
+  ⟨"core::ptr::const_ptr::add", [3, 14], "storage_dead(_11); _9 = copy (*_10); _8 = cast<usize>(move _9); storage_dead(_9); (*tls).mc_stream = cast_with_exposed<*mut c_void>(move _8); storage_dead(_8); storage_dead(_10); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy w; _13 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _14, const 3usize) -> bb3 (unwind: bb14);"⟩,
+  ⟨"core::ptr::const_ptr::add", [4, 14], "storage_dead(_14); _12 = copy (*_13); (*tls).mc_bytes = move _12; storage_dead(_12); storage_dead(_13); storage_live(_15); storage_live(_16); storage_live(_17); _17 = copy w; _16 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _17, const 4usize) -> bb4 (unwind: bb14);"⟩,
+  ⟨"Goto", [18], "storage_dead(_17); _15 = copy (*_16); (*tls).mc_dir = cast<u32>(move _15); storage_dead(_15); storage_dead(_16); _0 = (); goto bb18;"⟩,
+  ⟨"Switch", [6, 8], "storage_dead(_7); storage_live(_18); storage_live(_19); _19 = copy cbid; _18 = move _19 == const 2u32; if move _18 -> bb6 else -> bb8;"⟩,
+  ⟨"rupti_cupti::etbl::on_memcpy_begin", [7, 14], "storage_dead(_19); storage_live(_20); storage_live(_21); _21 = copy w; storage_live(_22); _22 = copy fn_rel; storage_live(_23); _23 = copy tls; storage_live(_24); _24 = copy tid; _20 = on_memcpy_begin(move _21, move _22, move _23, move _24) -> bb7 (unwind: bb14);"⟩,
+  ⟨"Goto", [17], "storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(_21); storage_dead(_20); _0 = (); goto bb17;"⟩,
+  ⟨"Switch", [9, 15], "storage_dead(_19); storage_live(_25); storage_live(_26); _26 = copy cbid; _25 = move _26 == const 3u32; if move _25 -> bb9 else -> bb15;"⟩,
+  ⟨"core::ptr::const_ptr::add", [10, 14], "storage_dead(_26); storage_live(ctx); storage_live(_28); storage_live(_29); storage_live(_30); storage_live(_31); _31 = copy w; _30 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _31, const 1usize) -> bb10 (unwind: bb14);"⟩,
+  ⟨"core::ptr::const_ptr::add", [11, 14], "storage_dead(_31); _29 = copy (*_30); _28 = cast<usize>(move _29); storage_dead(_29); ctx = cast_with_exposed<*mut c_void>(move _28); storage_dead(_28); fake_read(ctx); storage_dead(_30); storage_live(pb); storage_live(_33); storage_live(_34); storage_live(_35); storage_live(_36); _36 = copy w; _35 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _36, const 4usize) -> bb11 (unwind: bb14);"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [12, 14], "storage_dead(_36); _34 = copy (*_35); _33 = cast<usize>(move _34); storage_dead(_34); pb = cast_with_exposed<*mut *mut c_void>(move _33); storage_dead(_33); fake_read(pb); storage_dead(_35); storage_live(_37); storage_live(_38); _38 = &raw mut (*tls).mc_ring; storage_live(_39); _39 = &raw mut (*tls).mc_ring_held; storage_live(_40); _40 = copy (*tls).mc_slot; storage_live(_41); _41 = copy ctx; storage_live(_42); _42 = copy pb; storage_live(_43); _43 = pushbuf_engine(const 1u32, const 2u32) -> bb12 (unwind: bb14);"⟩,
+  ⟨"rupti_cupti::etbl::finish_hw_stamp", [13, 14], "storage_live(_44); _44 = Option::None {  }; storage_live(_45); _45 = copy fn_rel; _37 = finish_hw_stamp(move _38, move _39, move _40, move _41, move _42, move _43, move _44, move _45) -> bb13 (unwind: bb14);"⟩,
+  ⟨"Goto", [16], "storage_dead(_45); storage_dead(_44); storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_dead(_37); _0 = (); storage_dead(pb); storage_dead(ctx); goto bb16;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [16], "storage_dead(_26); _0 = (); goto bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_25); goto bb17;"⟩,
+  ⟨"Goto", [18], "storage_dead(_18); goto bb18;"⟩,
+  ⟨"Return", [], "storage_dead(_6); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2628 rupti_cupti::etbl::on_memcpy_begin
+def «cupti_etbl_on_memcpy_begin» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::abort_held_ring", [1, 40], "storage_live(_0); storage_live(_38); storage_live(_5); storage_live(_6); _6 = &raw mut (*tls).mc_ring; storage_live(_7); _7 = &raw mut (*tls).mc_ring_held; storage_live(_8); _8 = copy (*tls).mc_slot; _5 = abort_held_ring(move _6, move _7, move _8) -> bb1 (unwind: bb40);"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 40], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(w2); storage_live(_10); storage_live(_11); storage_live(_12); storage_live(_13); _13 = copy w; _12 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _13, const 2usize) -> bb2 (unwind: bb40);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [3, 40], "storage_dead(_13); _11 = copy (*_12); _10 = cast<usize>(move _11); storage_dead(_11); w2 = cast_with_exposed<*mut c_void>(move _10); storage_dead(_10); fake_read(w2); storage_dead(_12); storage_live(strm); storage_live(_15); storage_live(_16); _16 = copy w2; _15 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _16) -> bb3 (unwind: bb40);"⟩,
+  ⟨"Switch", [4, 5], "if move _15 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [6], "storage_dead(_16); strm = copy (*tls).mc_stream; goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_dead(_16); strm = copy w2; goto bb6;"⟩,
+  ⟨"Switch", [11, 7], "storage_dead(_15); fake_read(strm); storage_live(in_qmd); in_qmd = copy (*tls).in_graph_qmd; fake_read(in_qmd); storage_live(_18); _18 = copy (*tls).in_graph_replay; if move _18 -> bb11 else -> bb7;"⟩,
+  ⟨"Switch", [13, 8], "storage_live(_19); _19 = copy in_qmd; if move _19 -> bb13 else -> bb8;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_stream_capturing", [9, 40], "storage_live(_20); storage_live(_21); _21 = copy strm; _20 = etbl_stream_capturing(move _21) -> bb9 (unwind: bb40);"⟩,
+  ⟨"Switch", [10, 12], "if move _20 -> bb10 else -> bb12;"⟩,
+  ⟨"Goto", [11], "storage_dead(_21); goto bb11;"⟩,
+  ⟨"Goto", [38], "_0 = (); storage_dead(_20); storage_dead(_19); storage_dead(_18); goto bb38;"⟩,
+  ⟨"Goto", [13], "storage_dead(_21); goto bb13;"⟩,
+  ⟨"core::ptr::const_ptr::add", [14, 40], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_live(ctx); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = copy w; _25 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _26, const 1usize) -> bb14 (unwind: bb40);"⟩,
+  ⟨"core::ptr::const_ptr::add", [15, 40], "storage_dead(_26); _24 = copy (*_25); _23 = cast<usize>(move _24); storage_dead(_24); ctx = cast_with_exposed<*mut c_void>(move _23); storage_dead(_23); fake_read(ctx); storage_dead(_25); storage_live(pb); storage_live(_28); storage_live(_29); storage_live(_30); storage_live(_31); _31 = copy w; _30 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _31, const 5usize) -> bb15 (unwind: bb40);"⟩,
+  ⟨"rupti_cupti::etbl::prepare_hw_slot", [16, 40], "storage_dead(_31); _29 = copy (*_30); _28 = cast<usize>(move _29); storage_dead(_29); pb = cast_with_exposed<*mut *mut c_void>(move _28); storage_dead(_28); fake_read(pb); storage_dead(_30); storage_live(_33); storage_live(_34); _34 = copy ctx; storage_live(_35); _35 = copy pb; storage_live(_36); _36 = read ACT_1 | read ACT_22; storage_live(_37); _37 = copy tls; _33 = prepare_hw_slot(move _34, move _35, move _36, move _37) -> bb16 (unwind: bb40);"⟩,
+  ⟨"Switch", [17, 37], "storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_34); _38 = @discriminant(_33); switch move _38 -> 1isize: bb17, otherwise: bb37;"⟩,
+  ⟨"core::ptr::const_ptr::add", [18, 40], "storage_live(hs); hs = move (_33 as variant Option::Some)._0; storage_dead(_33); storage_live(w3); storage_live(_40); storage_live(_41); _41 = copy w; _40 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _41, const 3usize) -> bb18 (unwind: bb40);"⟩,
+  ⟨"rupti_cupti::empty_work", [19, 40], "storage_dead(_41); w3 = copy (*_40); fake_read(w3); storage_dead(_40); storage_live(api_mc_det); api_mc_det = copy (*tls).api_mc_detail; fake_read(api_mc_det); storage_live(work); work = empty_work() -> bb19 (unwind: bb40);"⟩,
+  ⟨"core::sync::atomic::load", [20, 40], "fake_read(work); work.kind = const 1u32; storage_live(_44); _44 = copy hs.cid; work.id = move _44; storage_dead(_44); storage_live(_45); storage_live(_46); _46 = &(*hs.ring).dev; storage_live(_47); _47 = core::sync::atomic::Ordering::Acquire {  }; _45 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'13>(move _46, move _47) -> bb20 (unwind: bb40);"⟩,
+  ⟨"core::sync::atomic::load", [21, 40], "storage_dead(_47); storage_dead(_46); work.device = cast<u32>(move _45); storage_dead(_45); storage_live(_48); storage_live(_49); _49 = &(*hs.ring).ctx_uid; storage_live(_50); _50 = core::sync::atomic::Ordering::Acquire {  }; _48 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'18>(move _49, move _50) -> bb21 (unwind: bb40);"⟩,
+  ⟨"rupti_cupti::etbl::resolve_hw_stream", [22, 40], "storage_dead(_50); storage_dead(_49); work.context = move _48; storage_dead(_48); storage_live(_51); storage_live(_52); _52 = copy ctx; storage_live(_53); _53 = &(*hs.ring); storage_live(_54); _54 = copy in_qmd; storage_live(_55); _55 = copy tls; storage_live(_56); _56 = copy strm; storage_live(_57); _57 = copy tid; _51 = resolve_hw_stream<'23>(move _52, move _53, move _54, move _55, move _56, move _57) -> bb22 (unwind: bb40);"⟩,
+  ⟨"Switch", [23, 26], "storage_dead(_57); storage_dead(_56); storage_dead(_55); storage_dead(_54); storage_dead(_53); storage_dead(_52); work.stream = move _51; storage_dead(_51); storage_live(_58); storage_live(_59); _59 = copy (*tls).in_memcpy; if move _59 -> bb23 else -> bb26;"⟩,
+  ⟨"Switch", [24, 25], "storage_live(_60); storage_live(_61); storage_live(_62); _62 = copy api_mc_det; _61 = move _62 & const 255u32; storage_dead(_62); _60 = move _61 != const 0u32; if move _60 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [28], "storage_dead(_61); _58 = copy api_mc_det; goto bb28;"⟩,
+  ⟨"Goto", [26], "storage_dead(_61); goto bb26;"⟩,
+  ⟨"rupti::activity::copy_detail", [27, 40], "storage_live(_63); _63 = copy (*tls).mc_dir; _58 = rupti::activity::copy_detail(move _63) -> bb27 (unwind: bb40);"⟩,
+  ⟨"Goto", [28], "storage_dead(_63); goto bb28;"⟩,
+  ⟨"Switch", [29, 30], "storage_dead(_60); storage_dead(_59); work.detail = move _58; storage_dead(_58); storage_live(_64); storage_live(_65); storage_live(_66); _66 = copy w3; _65 = move _66 != const 0u64; if move _65 -> bb29 else -> bb30;"⟩,
+  ⟨"Goto", [31], "storage_dead(_66); _64 = copy w3; goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_66); _64 = copy (*tls).mc_bytes; goto bb31;"⟩,
+  ⟨"Switch", [32, 34], "storage_dead(_65); work.bytes = move _64; storage_dead(_64); work.event = const 2u32; storage_live(_67); _67 = copy in_qmd; if move _67 -> bb32 else -> bb34;"⟩,
+  ⟨"core::num::wrapping_add", [33, 40], "storage_live(next); storage_live(_69); _69 = copy (*tls).g_node_seq; next = core::num::{u32}::wrapping_add(move _69, const 1u32) -> bb33 (unwind: bb40);"⟩,
+  ⟨"Goto", [34], "storage_dead(_69); fake_read(next); storage_live(_70); _70 = copy next; (*tls).g_node_seq = move _70; storage_dead(_70); storage_live(_71); _71 = copy (*tls).g_launch_work.graph; work.graph = move _71; storage_dead(_71); storage_live(_72); _72 = copy next; work.node = cast<u64>(move _72); storage_dead(_72); storage_dead(next); goto bb34;"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [35, 40], "storage_dead(_67); storage_live(_73); storage_live(_74); storage_live(_75); _75 = &hs; _74 = &(*_75); storage_live(_76); _76 = copy work; storage_live(_77); _77 = copy ctx; storage_live(_78); _78 = copy pb; storage_live(_79); _79 = pushbuf_engine(const 1u32, const 2u32) -> bb35 (unwind: bb40);"⟩,
+  ⟨"rupti_cupti::etbl::commit_hw_begin", [36, 40], "storage_live(_80); _80 = Option::None {  }; storage_live(_81); _81 = copy fn_rel; storage_live(_82); _82 = copy in_qmd; storage_live(_83); _83 = copy tls; storage_live(_84); _84 = &raw mut (*tls).mc_ring; storage_live(_85); _85 = &raw mut (*tls).mc_ring_held; storage_live(_86); _86 = &raw mut (*tls).mc_slot; _73 = commit_hw_begin<'27>(move _74, move _76, move _77, move _78, move _79, move _80, move _81, move _82, move _83, move _84, move _85, move _86) -> bb36 (unwind: bb40);"⟩,
+  ⟨"Goto", [39], "storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_83); storage_dead(_82); storage_dead(_81); storage_dead(_80); storage_dead(_79); storage_dead(_78); storage_dead(_77); storage_dead(_76); storage_dead(_74); storage_dead(_75); storage_dead(_73); _0 = (); storage_dead(work); storage_dead(api_mc_det); storage_dead(w3); storage_dead(hs); storage_dead(pb); storage_dead(ctx); storage_dead(in_qmd); storage_dead(strm); storage_dead(w2); goto bb39;"⟩,
+  ⟨"Goto", [38], "storage_dead(_33); _0 = (); storage_dead(pb); storage_dead(ctx); goto bb38;"⟩,
+  ⟨"Goto", [39], "storage_dead(in_qmd); storage_dead(strm); storage_dead(w2); goto bb39;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2787 rupti_cupti::etbl::on_memset
+def «cupti_etbl_on_memset» : Body := ⟨[
+  ⟨"Switch", [1, 10], "storage_live(_0); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = move _7 == const 3u32; if move _6 -> bb1 else -> bb10;"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 22], "storage_dead(_7); storage_live(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy w; _13 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _14, const 5usize) -> bb2 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::add", [3, 22], "storage_dead(_14); _12 = copy (*_13); storage_live(_15); storage_live(_16); storage_live(_17); _17 = copy w; _16 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _17, const 6usize) -> bb3 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::add", [4, 22], "storage_dead(_17); _15 = copy (*_16); storage_live(_18); storage_live(_19); storage_live(_20); _20 = copy w; _19 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _20, const 7usize) -> bb4 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::add", [5, 22], "storage_dead(_20); _18 = copy (*_19); _11 = (move _12, move _15, move _18); storage_dead(_18); storage_dead(_15); storage_dead(_12); storage_live(w5); w5 = copy _11._0; storage_live(w6); w6 = copy _11._1; storage_live(w7); w7 = copy _11._2; storage_dead(_19); storage_dead(_16); storage_dead(_13); storage_dead(_11); storage_live(esz); storage_live(_22); storage_live(_23); _23 = copy w5; _22 = cast<u32>(move _23); storage_dead(_23); esz = cast<u64>(move _22); storage_dead(_22); fake_read(esz); storage_live(_24); storage_live(_25); storage_live(_26); storage_live(_27); _27 = copy w; _26 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _27, const 2usize) -> bb5 (unwind: bb22);"⟩,
+  ⟨"core::cmp::impls::max", [6, 22], "storage_dead(_27); _25 = copy (*_26); _24 = cast<usize>(move _25); storage_dead(_25); (*tls).ms_stream = cast_with_exposed<*mut c_void>(move _24); storage_dead(_24); storage_dead(_26); storage_live(_28); storage_live(_29); storage_live(_30); _30 = copy esz; storage_live(_31); storage_live(_32); _32 = copy w6; _31 = impl_Ord_for_u64::max(move _32, const 1u64) -> bb6 (unwind: bb22);"⟩,
+  ⟨"core::num::wrapping_mul", [7, 22], "storage_dead(_32); _29 = core::num::{u64}::wrapping_mul(move _30, move _31) -> bb7 (unwind: bb22);"⟩,
+  ⟨"core::cmp::impls::max", [8, 22], "storage_dead(_31); storage_dead(_30); storage_live(_33); storage_live(_34); _34 = copy w7; _33 = impl_Ord_for_u64::max(move _34, const 1u64) -> bb8 (unwind: bb22);"⟩,
+  ⟨"core::num::wrapping_mul", [9, 22], "storage_dead(_34); _28 = core::num::{u64}::wrapping_mul(move _29, move _33) -> bb9 (unwind: bb22);"⟩,
+  ⟨"Goto", [26], "storage_dead(_33); storage_dead(_29); (*tls).ms_bytes = move _28; storage_dead(_28); storage_live(_35); storage_live(_36); _36 = copy w5; _35 = move _36 wrap.>> const 32i32; storage_dead(_36); (*tls).ms_val = cast<u32>(move _35); storage_dead(_35); _0 = (); storage_dead(esz); storage_dead(w7); storage_dead(w6); storage_dead(w5); goto bb26;"⟩,
+  ⟨"Switch", [11, 13], "storage_dead(_7); storage_live(_37); storage_live(_38); _38 = copy cbid; _37 = move _38 == const 1u32; if move _37 -> bb11 else -> bb13;"⟩,
+  ⟨"rupti_cupti::etbl::on_memset_begin", [12, 22], "storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy w; storage_live(_41); _41 = copy fn_rel; storage_live(_42); _42 = copy tls; storage_live(_43); _43 = copy tid; _39 = on_memset_begin(move _40, move _41, move _42, move _43) -> bb12 (unwind: bb22);"⟩,
+  ⟨"Goto", [25], "storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); _0 = (); goto bb25;"⟩,
+  ⟨"Switch", [14, 23], "storage_dead(_38); storage_live(_44); storage_live(_45); _45 = copy cbid; _44 = move _45 == const 2u32; if move _44 -> bb14 else -> bb23;"⟩,
+  ⟨"core::ptr::const_ptr::add", [15, 22], "storage_dead(_45); storage_live(ctx); storage_live(_47); storage_live(_48); storage_live(_49); storage_live(_50); _50 = copy w; _49 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _50, const 1usize) -> bb15 (unwind: bb22);"⟩,
+  ⟨"core::ptr::const_ptr::add", [16, 22], "storage_dead(_50); _48 = copy (*_49); _47 = cast<usize>(move _48); storage_dead(_48); ctx = cast_with_exposed<*mut c_void>(move _47); storage_dead(_47); fake_read(ctx); storage_dead(_49); storage_live(pb); storage_live(_52); storage_live(_53); storage_live(_54); storage_live(_55); _55 = copy w; _54 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _55, const 5usize) -> bb16 (unwind: bb22);"⟩,
+  ⟨"Switch", [17, 18], "storage_dead(_55); _53 = copy (*_54); _52 = cast<usize>(move _53); storage_dead(_53); pb = cast_with_exposed<*mut *mut c_void>(move _52); storage_dead(_52); fake_read(pb); storage_dead(_54); storage_live(ms_eng); storage_live(_57); storage_live(_58); _58 = copy (*tls).in_graph_qmd; if move _58 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [19], "_57 = const 0u32; goto bb19;"⟩,
+  ⟨"Goto", [19], "_57 = const 6u32; goto bb19;"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [20, 22], "storage_dead(_58); ms_eng = pushbuf_engine(const 2u32, move _57) -> bb20 (unwind: bb22);"⟩,
+  ⟨"rupti_cupti::etbl::finish_hw_stamp", [21, 22], "storage_dead(_57); fake_read(ms_eng); storage_live(_59); storage_live(_60); _60 = &raw mut (*tls).ms_ring; storage_live(_61); _61 = &raw mut (*tls).ms_ring_held; storage_live(_62); _62 = copy (*tls).ms_slot; storage_live(_63); _63 = copy ctx; storage_live(_64); _64 = copy pb; storage_live(_65); _65 = copy ms_eng; storage_live(_66); _66 = Option::None {  }; storage_live(_67); _67 = copy fn_rel; _59 = finish_hw_stamp(move _60, move _61, move _62, move _63, move _64, move _65, move _66, move _67) -> bb21 (unwind: bb22);"⟩,
+  ⟨"Goto", [24], "storage_dead(_67); storage_dead(_66); storage_dead(_65); storage_dead(_64); storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_dead(_59); _0 = (); storage_dead(ms_eng); storage_dead(pb); storage_dead(ctx); goto bb24;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [24], "storage_dead(_45); _0 = (); goto bb24;"⟩,
+  ⟨"Goto", [25], "storage_dead(_44); goto bb25;"⟩,
+  ⟨"Goto", [26], "storage_dead(_37); goto bb26;"⟩,
+  ⟨"Return", [], "storage_dead(_6); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2721 rupti_cupti::etbl::on_memset_begin
+def «cupti_etbl_on_memset_begin» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::abort_held_ring", [1, 38], "storage_live(_0); storage_live(_37); storage_live(_5); storage_live(_6); _6 = &raw mut (*tls).ms_ring; storage_live(_7); _7 = &raw mut (*tls).ms_ring_held; storage_live(_8); _8 = copy (*tls).ms_slot; _5 = abort_held_ring(move _6, move _7, move _8) -> bb1 (unwind: bb38);"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 38], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(w2); storage_live(_10); storage_live(_11); storage_live(_12); storage_live(_13); _13 = copy w; _12 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _13, const 2usize) -> bb2 (unwind: bb38);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [3, 38], "storage_dead(_13); _11 = copy (*_12); _10 = cast<usize>(move _11); storage_dead(_11); w2 = cast_with_exposed<*mut c_void>(move _10); storage_dead(_10); fake_read(w2); storage_dead(_12); storage_live(strm); storage_live(_15); storage_live(_16); _16 = copy w2; _15 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _16) -> bb3 (unwind: bb38);"⟩,
+  ⟨"Switch", [4, 5], "if move _15 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [6], "storage_dead(_16); strm = copy (*tls).ms_stream; goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_dead(_16); strm = copy w2; goto bb6;"⟩,
+  ⟨"Switch", [11, 7], "storage_dead(_15); fake_read(strm); storage_live(in_qmd); in_qmd = copy (*tls).in_graph_qmd; fake_read(in_qmd); storage_live(_18); _18 = copy (*tls).in_graph_replay; if move _18 -> bb11 else -> bb7;"⟩,
+  ⟨"Switch", [13, 8], "storage_live(_19); _19 = copy in_qmd; if move _19 -> bb13 else -> bb8;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_stream_capturing", [9, 38], "storage_live(_20); storage_live(_21); _21 = copy strm; _20 = etbl_stream_capturing(move _21) -> bb9 (unwind: bb38);"⟩,
+  ⟨"Switch", [10, 12], "if move _20 -> bb10 else -> bb12;"⟩,
+  ⟨"Goto", [11], "storage_dead(_21); goto bb11;"⟩,
+  ⟨"Goto", [36], "_0 = (); storage_dead(_20); storage_dead(_19); storage_dead(_18); goto bb36;"⟩,
+  ⟨"Goto", [13], "storage_dead(_21); goto bb13;"⟩,
+  ⟨"core::ptr::const_ptr::add", [14, 38], "storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_live(ctx); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = copy w; _25 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _26, const 1usize) -> bb14 (unwind: bb38);"⟩,
+  ⟨"core::ptr::const_ptr::add", [15, 38], "storage_dead(_26); _24 = copy (*_25); _23 = cast<usize>(move _24); storage_dead(_24); ctx = cast_with_exposed<*mut c_void>(move _23); storage_dead(_23); fake_read(ctx); storage_dead(_25); storage_live(pb); storage_live(_28); storage_live(_29); storage_live(_30); storage_live(_31); _31 = copy w; _30 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _31, const 9usize) -> bb15 (unwind: bb38);"⟩,
+  ⟨"rupti_cupti::etbl::prepare_hw_slot", [16, 38], "storage_dead(_31); _29 = copy (*_30); _28 = cast<usize>(move _29); storage_dead(_29); pb = cast_with_exposed<*mut *mut c_void>(move _28); storage_dead(_28); fake_read(pb); storage_dead(_30); storage_live(_33); storage_live(_34); _34 = copy ctx; storage_live(_35); _35 = copy pb; storage_live(_36); _36 = copy tls; _33 = prepare_hw_slot(move _34, move _35, read ACT_2, move _36) -> bb16 (unwind: bb38);"⟩,
+  ⟨"Switch", [17, 35], "storage_dead(_36); storage_dead(_35); storage_dead(_34); _37 = @discriminant(_33); switch move _37 -> 1isize: bb17, otherwise: bb35;"⟩,
+  ⟨"Switch", [18, 21], "storage_live(hs); hs = move (_33 as variant Option::Some)._0; storage_dead(_33); storage_live(ms_bytes); ms_bytes = copy (*tls).ms_bytes; fake_read(ms_bytes); storage_live(ms_val); ms_val = copy (*tls).ms_val; fake_read(ms_val); (*tls).ms_bytes = const 0u64; (*tls).ms_val = const 0u32; storage_live(_40); storage_live(_41); _41 = copy ms_bytes; _40 = move _41 == const 0u64; if move _40 -> bb18 else -> bb21;"⟩,
+  ⟨"core::ptr::const_ptr::add", [19, 38], "storage_dead(_41); storage_live(_42); storage_live(_43); storage_live(_44); _44 = copy w; _43 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _44, const 6usize) -> bb19 (unwind: bb38);"⟩,
+  ⟨"core::ptr::const_ptr::add", [20, 38], "storage_dead(_44); _42 = copy (*_43); ms_bytes = move _42; storage_dead(_42); storage_dead(_43); storage_live(_45); storage_live(_46); storage_live(_47); storage_live(_48); _48 = copy w; _47 = core::ptr::const_ptr::{*const T}::add<u64>[{built_in impl Sized for u64}](move _48, const 7usize) -> bb20 (unwind: bb38);"⟩,
+  ⟨"Goto", [22], "storage_dead(_48); _46 = copy (*_47); _45 = cast<u32>(move _46); storage_dead(_46); ms_val = move _45; storage_dead(_45); storage_dead(_47); goto bb22;"⟩,
+  ⟨"Goto", [22], "storage_dead(_41); goto bb22;"⟩,
+  ⟨"rupti_cupti::empty_work", [23, 38], "storage_dead(_40); storage_live(work); work = empty_work() -> bb23 (unwind: bb38);"⟩,
+  ⟨"core::sync::atomic::load", [24, 38], "fake_read(work); work.kind = const 2u32; storage_live(_50); _50 = copy hs.cid; work.id = move _50; storage_dead(_50); storage_live(_51); storage_live(_52); _52 = &(*hs.ring).dev; storage_live(_53); _53 = core::sync::atomic::Ordering::Acquire {  }; _51 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'13>(move _52, move _53) -> bb24 (unwind: bb38);"⟩,
+  ⟨"core::sync::atomic::load", [25, 38], "storage_dead(_53); storage_dead(_52); work.device = cast<u32>(move _51); storage_dead(_51); storage_live(_54); storage_live(_55); _55 = &(*hs.ring).ctx_uid; storage_live(_56); _56 = core::sync::atomic::Ordering::Acquire {  }; _54 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'18>(move _55, move _56) -> bb25 (unwind: bb38);"⟩,
+  ⟨"rupti_cupti::etbl::resolve_hw_stream", [26, 38], "storage_dead(_56); storage_dead(_55); work.context = move _54; storage_dead(_54); storage_live(_57); storage_live(_58); _58 = copy ctx; storage_live(_59); _59 = &(*hs.ring); storage_live(_60); _60 = copy in_qmd; storage_live(_61); _61 = copy tls; storage_live(_62); _62 = copy strm; storage_live(_63); _63 = copy tid; _57 = resolve_hw_stream<'23>(move _58, move _59, move _60, move _61, move _62, move _63) -> bb26 (unwind: bb38);"⟩,
+  ⟨"Switch", [27, 29], "storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_dead(_59); storage_dead(_58); work.stream = move _57; storage_dead(_57); storage_live(_64); _64 = copy ms_val; work.detail = move _64; storage_dead(_64); storage_live(_65); _65 = copy ms_bytes; work.bytes = move _65; storage_dead(_65); storage_live(_66); _66 = copy in_qmd; if move _66 -> bb27 else -> bb29;"⟩,
+  ⟨"core::num::wrapping_add", [28, 38], "storage_live(next); storage_live(_68); _68 = copy (*tls).g_node_seq; next = core::num::{u32}::wrapping_add(move _68, const 1u32) -> bb28 (unwind: bb38);"⟩,
+  ⟨"Goto", [29], "storage_dead(_68); fake_read(next); storage_live(_69); _69 = copy next; (*tls).g_node_seq = move _69; storage_dead(_69); storage_live(_70); _70 = copy (*tls).g_launch_work.graph; work.graph = move _70; storage_dead(_70); storage_live(_71); _71 = copy next; work.node = cast<u64>(move _71); storage_dead(_71); storage_dead(next); goto bb29;"⟩,
+  ⟨"Switch", [30, 31], "storage_dead(_66); storage_live(ms_eng); storage_live(_73); storage_live(_74); _74 = copy in_qmd; if move _74 -> bb30 else -> bb31;"⟩,
+  ⟨"Goto", [32], "_73 = const 0u32; goto bb32;"⟩,
+  ⟨"Goto", [32], "_73 = const 6u32; goto bb32;"⟩,
+  ⟨"rupti::hw_stamp::pushbuf_engine", [33, 38], "storage_dead(_74); ms_eng = pushbuf_engine(const 2u32, move _73) -> bb33 (unwind: bb38);"⟩,
+  ⟨"rupti_cupti::etbl::commit_hw_begin", [34, 38], "storage_dead(_73); fake_read(ms_eng); storage_live(_75); storage_live(_76); storage_live(_77); _77 = &hs; _76 = &(*_77); storage_live(_78); _78 = copy work; storage_live(_79); _79 = copy ctx; storage_live(_80); _80 = copy pb; storage_live(_81); _81 = copy ms_eng; storage_live(_82); _82 = Option::None {  }; storage_live(_83); _83 = copy fn_rel; storage_live(_84); _84 = copy in_qmd; storage_live(_85); _85 = copy tls; storage_live(_86); _86 = &raw mut (*tls).ms_ring; storage_live(_87); _87 = &raw mut (*tls).ms_ring_held; storage_live(_88); _88 = &raw mut (*tls).ms_slot; _75 = commit_hw_begin<'27>(move _76, move _78, move _79, move _80, move _81, move _82, move _83, move _84, move _85, move _86, move _87, move _88) -> bb34 (unwind: bb38);"⟩,
+  ⟨"Goto", [37], "storage_dead(_88); storage_dead(_87); storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_83); storage_dead(_82); storage_dead(_81); storage_dead(_80); storage_dead(_79); storage_dead(_78); storage_dead(_76); storage_dead(_77); storage_dead(_75); _0 = (); storage_dead(ms_eng); storage_dead(work); storage_dead(ms_val); storage_dead(ms_bytes); storage_dead(hs); storage_dead(pb); storage_dead(ctx); storage_dead(in_qmd); storage_dead(strm); storage_dead(w2); goto bb37;"⟩,
+  ⟨"Goto", [36], "storage_dead(_33); _0 = (); storage_dead(pb); storage_dead(ctx); goto bb36;"⟩,
+  ⟨"Goto", [37], "storage_dead(in_qmd); storage_dead(strm); storage_dead(w2); goto bb37;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1951 rupti_cupti::etbl::on_nested_driver
+def «cupti_etbl_on_nested_driver» : Body := ⟨[
+  ⟨"Switch", [1, 28], "storage_live(_0); storage_live(depth); depth = copy (*tls).depth; fake_read(depth); storage_live(_7); storage_live(_8); _8 = copy site; _7 = move _8 == const 0u32; if move _7 -> bb1 else -> bb28;"⟩,
+  ⟨"Switch", [2, 27], "storage_dead(_8); storage_live(_9); storage_live(_10); _10 = copy depth; _9 = move _10 > const 0u32; if move _9 -> bb2 else -> bb27;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_10); storage_live(_11); _11 = copy depth; (*tls).depth = move _11 wrap.+ const 1u32; storage_dead(_11); storage_live(_12); storage_live(_13); _13 = copy cbid; _12 = move _13 >= const 495u32; if move _12 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [10], "storage_dead(_13); goto bb10;"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_13); storage_live(_14); storage_live(_15); _15 = copy cbid; _14 = move _15 == const 11u32; if move _14 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [10], "storage_dead(_15); goto bb10;"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_15); storage_live(_16); storage_live(_17); _17 = copy cbid; _16 = move _17 == const 322u32; if move _16 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [10], "storage_dead(_17); goto bb10;"⟩,
+  ⟨"Switch", [9, 13], "storage_dead(_17); storage_live(_18); storage_live(_19); _19 = copy cbid; _18 = move _19 == const 389u32; if move _18 -> bb9 else -> bb13;"⟩,
+  ⟨"Goto", [10], "storage_dead(_19); goto bb10;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [11, 46], "storage_live(mask_20); storage_live(_21); _21 = copy (*cb).context; mask_20 = etbl_fast_mask(move _21) -> bb11 (unwind: bb46);"⟩,
+  ⟨"rupti_cupti::etbl::driver_enter_hooks", [12, 46], "storage_dead(_21); fake_read(mask_20); storage_live(_22); storage_live(_23); _23 = copy cbid; storage_live(_24); _24 = &(*cb); storage_live(_25); _25 = copy tls; storage_live(_26); _26 = copy mask_20; storage_live(_27); _27 = copy tid; _22 = driver_enter_hooks<'6>(move _23, move _24, move _25, move _26, move _27) -> bb12 (unwind: bb46);"⟩,
+  ⟨"Goto", [14], "storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_dead(_22); storage_dead(mask_20); goto bb14;"⟩,
+  ⟨"Goto", [14], "storage_dead(_19); goto bb14;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [15, 46], "storage_dead(_18); storage_dead(_16); storage_dead(_14); storage_dead(_12); storage_live(_28); storage_live(_29); _29 = copy (*cb).context; _28 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _29) -> bb15 (unwind: bb46);"⟩,
+  ⟨"Switch", [16, 17], "if move _28 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [26], "storage_dead(_29); goto bb26;"⟩,
+  ⟨"rupti_cupti::etbl::find_ring", [18, 46], "storage_dead(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = copy (*cb).context; _31 = find_ring(move _32) -> bb18 (unwind: bb46);"⟩,
+  ⟨"Switch", [19, 25], "storage_dead(_32); _30 = move _31 < const 0i32; if move _30 -> bb19 else -> bb25;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [20, 46], "storage_dead(_31); storage_live(mask_33); storage_live(_34); _34 = copy (*cb).context; mask_33 = etbl_fast_mask(move _34) -> bb20 (unwind: bb46);"⟩,
+  ⟨"Switch", [21, 23], "storage_dead(_34); fake_read(mask_33); storage_live(_35); storage_live(_36); storage_live(_37); _37 = copy mask_33; _36 = move _37 & read ACT_GPU_ALL; storage_dead(_37); _35 = move _36 != const 0u64; if move _35 -> bb21 else -> bb23;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [22, 46], "storage_dead(_36); storage_live(_38); storage_live(_39); _39 = copy (*cb).context; _38 = ensure_ring(move _39) -> bb22 (unwind: bb46);"⟩,
+  ⟨"Goto", [24], "storage_dead(_39); storage_dead(_38); goto bb24;"⟩,
+  ⟨"Goto", [24], "storage_dead(_36); goto bb24;"⟩,
+  ⟨"Goto", [26], "storage_dead(_35); storage_dead(mask_33); goto bb26;"⟩,
+  ⟨"Goto", [26], "storage_dead(_31); goto bb26;"⟩,
+  ⟨"Goto", [45], "storage_dead(_30); storage_dead(_28); _0 = const true; storage_dead(_9); storage_dead(_7); goto bb45;"⟩,
+  ⟨"Goto", [29], "storage_dead(_10); goto bb29;"⟩,
+  ⟨"Goto", [29], "storage_dead(_8); goto bb29;"⟩,
+  ⟨"Switch", [30, 48], "storage_dead(_9); storage_dead(_7); storage_live(_40); storage_live(_41); _41 = copy site; _40 = move _41 != const 0u32; if move _40 -> bb30 else -> bb48;"⟩,
+  ⟨"Switch", [31, 47], "storage_dead(_41); storage_live(_42); storage_live(_43); _43 = copy depth; _42 = move _43 > const 1u32; if move _42 -> bb31 else -> bb47;"⟩,
+  ⟨"Switch", [32, 33], "storage_dead(_43); storage_live(_44); storage_live(_45); _45 = copy cbid; _44 = move _45 >= const 495u32; if move _44 -> bb32 else -> bb33;"⟩,
+  ⟨"Goto", [36], "storage_dead(_45); goto bb36;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [34, 46], "storage_dead(_45); storage_live(_46); storage_live(_47); _47 = capture_depth() -> bb34 (unwind: bb46);"⟩,
+  ⟨"Switch", [35, 43], "_46 = move _47 != const 0u32; if move _46 -> bb35 else -> bb43;"⟩,
+  ⟨"Goto", [36], "storage_dead(_47); goto bb36;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [37, 46], "storage_live(rc); storage_live(_49); storage_live(_50); _50 = copy (*cb).function_return_value; _49 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _50) -> bb37 (unwind: bb46);"⟩,
+  ⟨"Switch", [38, 39], "if move _49 -> bb38 else -> bb39;"⟩,
+  ⟨"Goto", [41], "storage_dead(_50); rc = const 0i32; goto bb41;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [40, 46], "storage_dead(_50); storage_live(_51); storage_live(_52); _52 = copy (*cb).function_return_value; _51 = core::ptr::mut_ptr::{*mut T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _52) -> bb40 (unwind: bb46);"⟩,
+  ⟨"Goto", [41], "storage_dead(_52); rc = copy (*_51); storage_dead(_51); goto bb41;"⟩,
+  ⟨"rupti_cupti::etbl::driver_exit_hooks", [42, 46], "storage_dead(_49); fake_read(rc); storage_live(_53); storage_live(_54); _54 = copy cbid; storage_live(_55); _55 = copy rc; storage_live(_56); _56 = copy (*cb).function_params; _53 = driver_exit_hooks(move _54, move _55, move _56) -> bb42 (unwind: bb46);"⟩,
+  ⟨"Goto", [44], "storage_dead(_56); storage_dead(_55); storage_dead(_54); storage_dead(_53); storage_dead(rc); goto bb44;"⟩,
+  ⟨"Goto", [44], "storage_dead(_47); goto bb44;"⟩,
+  ⟨"Goto", [45], "storage_dead(_46); storage_dead(_44); storage_live(_57); _57 = copy depth; (*tls).depth = move _57 wrap.- const 1u32; storage_dead(_57); _0 = const true; storage_dead(_42); storage_dead(_40); goto bb45;"⟩,
+  ⟨"Goto", [50], "storage_dead(depth); goto bb50;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [49], "storage_dead(_43); goto bb49;"⟩,
+  ⟨"Goto", [49], "storage_dead(_41); goto bb49;"⟩,
+  ⟨"Goto", [50], "storage_dead(_42); storage_dead(_40); _0 = const false; storage_dead(depth); goto bb50;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2146 rupti_cupti::etbl::on_runtime_exit_capture
+def «cupti_etbl_on_runtime_exit_capture» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(begin); switch copy cbid -> 315u32: bb1, 316u32: bb1, 452u32: bb1, 453u32: bb1, otherwise: bb2;"⟩,
+  ⟨"Goto", [3], "begin = const true; goto bb3;"⟩,
+  ⟨"Goto", [3], "begin = const false; goto bb3;"⟩,
+  ⟨"Switch", [4, 5], "fake_read(begin); storage_live(end); storage_live(_8); storage_live(_9); _9 = copy cbid; _8 = move _9 == const 319u32; if move _8 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [6], "storage_dead(_9); end = const true; goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_dead(_9); storage_live(_10); _10 = copy cbid; end = move _10 == const 320u32; storage_dead(_10); goto bb6;"⟩,
+  ⟨"Switch", [34, 7], "storage_dead(_8); fake_read(end); storage_live(_11); _11 = copy (*tls).capture_driver; if move _11 -> bb34 else -> bb7;"⟩,
+  ⟨"Switch", [8, 11], "storage_live(_12); _12 = copy begin; if move _12 -> bb8 else -> bb11;"⟩,
+  ⟨"Switch", [9, 10], "storage_live(_13); storage_live(_14); _14 = copy rc; _13 = move _14 == const 0i32; if move _13 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [15], "storage_dead(_14); goto bb15;"⟩,
+  ⟨"Goto", [11], "storage_dead(_14); goto bb11;"⟩,
+  ⟨"Switch", [12, 34], "storage_live(_15); _15 = copy end; if move _15 -> bb12 else -> bb34;"⟩,
+  ⟨"rupti::activity::capture_should_remove_stream", [13, 57], "storage_live(_16); storage_live(_17); _17 = copy rc; _16 = capture_should_remove_stream(move _17) -> bb13 (unwind: bb57);"⟩,
+  ⟨"Switch", [14, 33], "if move _16 -> bb14 else -> bb33;"⟩,
+  ⟨"Goto", [15], "storage_dead(_17); goto bb15;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [16, 57], "storage_live(_18); storage_live(_19); _19 = copy params; _18 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _19) -> bb16 (unwind: bb57);"⟩,
+  ⟨"Switch", [17, 18], "if move _18 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [25], "storage_dead(_19); goto bb25;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [19, 57], "storage_dead(_19); storage_live(s); storage_live(_21); storage_live(_22); _22 = copy params; _21 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _22) -> bb19 (unwind: bb57);"⟩,
+  ⟨"Switch", [20, 22], "storage_dead(_22); s = copy (*_21); fake_read(s); storage_dead(_21); storage_live(_23); _23 = copy begin; if move _23 -> bb20 else -> bb22;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_add", [21, 57], "storage_live(_24); storage_live(_25); _25 = copy s; _24 = cap_stream_add(move _25) -> bb21 (unwind: bb57);"⟩,
+  ⟨"Goto", [24], "storage_dead(_25); storage_dead(_24); goto bb24;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_del", [23, 57], "storage_live(_26); storage_live(_27); _27 = copy s; _26 = cap_stream_del(move _27) -> bb23 (unwind: bb57);"⟩,
+  ⟨"Goto", [24], "storage_dead(_27); storage_dead(_26); goto bb24;"⟩,
+  ⟨"Goto", [25], "storage_dead(_23); storage_dead(s); goto bb25;"⟩,
+  ⟨"rupti_cupti::ffi::capture_change", [26, 57], "storage_dead(_18); storage_live(_28); storage_live(_29); _29 = copy rc; storage_live(_30); _30 = copy begin; _28 = capture_change(move _29, move _30) -> bb26 (unwind: bb57);"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [27, 57], "storage_dead(_30); storage_dead(_29); storage_dead(_28); storage_live(_31); storage_live(_32); _32 = capture_depth() -> bb27 (unwind: bb57);"⟩,
+  ⟨"Switch", [28, 30], "_31 = move _32 == const 0u32; if move _31 -> bb28 else -> bb30;"⟩,
+  ⟨"rupti_cupti::etbl::cap_stream_clear", [29, 57], "storage_dead(_32); storage_live(_33); _33 = cap_stream_clear() -> bb29 (unwind: bb57);"⟩,
+  ⟨"Goto", [31], "storage_dead(_33); goto bb31;"⟩,
+  ⟨"Goto", [31], "storage_dead(_32); goto bb31;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_sync_domains", [32, 57], "storage_dead(_31); storage_live(_34); _34 = etbl_sync_domains() -> bb32 (unwind: bb57);"⟩,
+  ⟨"Goto", [34], "storage_dead(_34); goto bb34;"⟩,
+  ⟨"Goto", [34], "storage_dead(_17); goto bb34;"⟩,
+  ⟨"Switch", [35, 49], "storage_dead(_16); storage_dead(_15); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_live(_35); storage_live(_36); _36 = copy rc; _35 = move _36 == const 0i32; if move _35 -> bb35 else -> bb49;"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [36, 57], "storage_dead(_36); storage_live(_37); storage_live(_38); _38 = capture_depth() -> bb36 (unwind: bb57);"⟩,
+  ⟨"Switch", [37, 48], "_37 = move _38 != const 0u32; if move _37 -> bb37 else -> bb48;"⟩,
+  ⟨"Switch", [38, 39], "storage_dead(_38); storage_live(_39); storage_live(_40); _40 = copy cbid; _39 = move _40 == const 147u32; if move _39 -> bb38 else -> bb39;"⟩,
+  ⟨"Goto", [41], "storage_dead(_40); goto bb41;"⟩,
+  ⟨"Switch", [40, 47], "storage_dead(_40); storage_live(_41); storage_live(_42); _42 = copy cbid; _41 = move _42 == const 247u32; if move _41 -> bb40 else -> bb47;"⟩,
+  ⟨"Goto", [41], "storage_dead(_42); goto bb41;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [42, 57], "storage_live(_43); storage_live(_44); _44 = copy params; _43 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _44) -> bb42 (unwind: bb57);"⟩,
+  ⟨"Switch", [43, 44], "if move _43 -> bb43 else -> bb44;"⟩,
+  ⟨"Goto", [50], "storage_dead(_44); goto bb50;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [45, 57], "storage_dead(_44); storage_live(_45); storage_live(_46); storage_live(_47); storage_live(_48); _48 = copy params; _47 = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _48) -> bb45 (unwind: bb57);"⟩,
+  ⟨"rupti_cupti::etbl::check_stream_capture_add", [46, 57], "storage_dead(_48); _46 = copy (*_47); _45 = check_stream_capture_add(move _46) -> bb46 (unwind: bb57);"⟩,
+  ⟨"Goto", [50], "storage_dead(_46); storage_dead(_47); storage_dead(_45); goto bb50;"⟩,
+  ⟨"Goto", [50], "storage_dead(_42); goto bb50;"⟩,
+  ⟨"Goto", [50], "storage_dead(_38); goto bb50;"⟩,
+  ⟨"Goto", [50], "storage_dead(_36); goto bb50;"⟩,
+  ⟨"Switch", [51, 58], "storage_dead(_43); storage_dead(_41); storage_dead(_39); storage_dead(_37); storage_dead(_35); storage_live(_49); storage_live(_50); _50 = copy rc; _49 = move _50 == const 0i32; if move _49 -> bb51 else -> bb58;"⟩,
+  ⟨"Switch", [52, 53], "storage_dead(_50); storage_live(_51); switch copy norm_cbid -> 211u32: bb52, 214u32: bb52, 269u32: bb52, 270u32: bb52, 430u32: bb52, 431u32: bb52, otherwise: bb53;"⟩,
+  ⟨"Goto", [54], "_51 = const true; goto bb54;"⟩,
+  ⟨"Goto", [54], "_51 = const false; goto bb54;"⟩,
+  ⟨"Switch", [55, 59], "if move _51 -> bb55 else -> bb59;"⟩,
+  ⟨"rupti_cupti::etbl::capture_leaf", [56, 57], "storage_live(_52); storage_live(_53); _53 = copy norm_cbid; storage_live(_54); _54 = copy params; _52 = capture_leaf(const 7u32, move _53, move _54) -> bb56 (unwind: bb57);"⟩,
+  ⟨"Goto", [60], "storage_dead(_54); storage_dead(_53); storage_dead(_52); _0 = (); goto bb60;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Goto", [59], "storage_dead(_50); goto bb59;"⟩,
+  ⟨"Goto", [60], "_0 = (); goto bb60;"⟩,
+  ⟨"Return", [], "storage_dead(_51); storage_dead(_49); storage_dead(end); storage_dead(begin); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2421 rupti_cupti::etbl::prepare_hw_slot
+def «cupti_etbl_prepare_hw_slot» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [1, 28], "storage_live(_0); storage_live(_21); storage_live(mask); storage_live(_6); _6 = copy ctx; mask = etbl_fast_mask(move _6) -> bb1 (unwind: bb28);"⟩,
+  ⟨"Switch", [2, 3], "storage_dead(_6); fake_read(mask); storage_live(_7); storage_live(_8); storage_live(_9); _9 = copy mask; storage_live(_10); _10 = copy want; _8 = move _9 & move _10; storage_dead(_10); storage_dead(_9); _7 = move _8 == const 0u64; if move _7 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [25], "storage_dead(_8); goto bb25;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [4, 28], "storage_dead(_8); storage_live(_11); storage_live(_12); _12 = copy ctx; _11 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _12) -> bb4 (unwind: bb28);"⟩,
+  ⟨"Switch", [5, 6], "if move _11 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [25], "storage_dead(_12); goto bb25;"⟩,
+  ⟨"rupti_cupti::etbl::valid_pb", [7, 28], "storage_dead(_12); storage_live(_13); storage_live(_14); _14 = copy pb; _13 = valid_pb(move _14) -> bb7 (unwind: bb28);"⟩,
+  ⟨"Switch", [8, 24], "if move _13 -> bb8 else -> bb24;"⟩,
+  ⟨"rupti_cupti::etbl::acquire_ring", [9, 28], "storage_dead(_14); storage_dead(_13); storage_dead(_11); storage_dead(_7); storage_live(ridx); storage_live(_16); _16 = copy ctx; ridx = acquire_ring(move _16) -> bb9 (unwind: bb28);"⟩,
+  ⟨"rupti_cupti::etbl::ring_at", [10, 28], "storage_dead(_16); fake_read(ridx); storage_live(ring); storage_live(_18); storage_live(_19); storage_live(_20); _20 = copy ridx; _19 = ring_at(move _20) -> bb10 (unwind: bb28);"⟩,
+  ⟨"core::option::branch", [11, 28], "storage_dead(_20); _18 = branch<&'38 HwCtxRing>[{built_in impl Sized for &'38 HwCtxRing}](move _19) -> bb11 (unwind: bb28);"⟩,
+  ⟨"Switch", [12, 20, 23], "storage_dead(_19); _21 = @discriminant(_18); switch move _21 -> 0isize: bb12, 1isize: bb20, otherwise: bb23;"⟩,
+  ⟨"rupti_cupti::etbl::reserve_slot_inner", [13, 28], "storage_live(val); val = copy (_18 as variant ControlFlow::Continue)._0; ring = copy val; storage_dead(val); fake_read(ring); storage_dead(_18); storage_live(slot); slot = const 0u32; fake_read(slot); storage_live(_26); storage_live(_27); storage_live(_28); _28 = &(*ring); storage_live(_29); storage_live(_30); _30 = copy ridx; _29 = cast<usize>(move _30); storage_dead(_30); storage_live(_31); storage_live(_32); _32 = &mut slot; _31 = &two-phase-mut (*_32); _27 = reserve_slot_inner<'67, '68>(move _28, move _29, move _31) -> bb13 (unwind: bb28);"⟩,
+  ⟨"Switch", [14, 16], "storage_dead(_31); storage_dead(_29); storage_dead(_28); _26 = move _27 != const 0i32; if move _26 -> bb14 else -> bb16;"⟩,
+  ⟨"rupti_cupti::etbl::release_ring", [15, 28], "storage_dead(_32); storage_dead(_27); storage_live(_33); storage_live(_34); _34 = copy ridx; _33 = rupti_cupti::etbl::release_ring(move _34) -> bb15 (unwind: bb28);"⟩,
+  ⟨"Goto", [22], "storage_dead(_34); storage_dead(_33); _0 = Option::None {  }; storage_dead(_26); storage_dead(slot); goto bb22;"⟩,
+  ⟨"Switch", [17, 18], "storage_dead(_32); storage_dead(_27); storage_dead(_26); storage_live(cid); storage_live(_36); storage_live(_37); _37 = copy (*tls).depth; _36 = move _37 != const 0u32; if move _36 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [19], "storage_dead(_37); cid = copy (*tls).corr_id; goto bb19;"⟩,
+  ⟨"rupti_cupti::ffi::qmd_next_corr_id", [19, 28], "storage_dead(_37); cid = qmd_next_corr_id() -> bb19 (unwind: bb28);"⟩,
+  ⟨"Goto", [27], "storage_dead(_36); fake_read(cid); storage_live(_38); storage_live(_39); _39 = copy ridx; storage_live(_40); _40 = &(*ring); storage_live(_41); _41 = copy slot; storage_live(_42); _42 = copy mask; storage_live(_43); _43 = copy cid; _38 = HwBeginSlot { ridx: move _39, ring: move _40, slot: move _41, mask: move _42, cid: move _43 }; storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); _0 = Option::Some { _0: move _38 }; storage_dead(_38); storage_dead(cid); storage_dead(slot); storage_dead(ring); storage_dead(ridx); storage_dead(mask); goto bb27;"⟩,
+  ⟨"core::option::from_residual", [21, 28], "storage_live(residual); residual = copy (_18 as variant ControlFlow::Break)._0; storage_live(_23); _23 = copy residual; _0 = from_residual<HwBeginSlot>[{built_in impl Sized for HwBeginSlot}](move _23) -> bb21 (unwind: bb28);"⟩,
+  ⟨"Goto", [22], "storage_dead(_23); storage_dead(residual); storage_dead(_18); goto bb22;"⟩,
+  ⟨"Goto", [26], "storage_dead(ring); storage_dead(ridx); goto bb26;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_18); undefined_behavior;"⟩,
+  ⟨"Goto", [25], "storage_dead(_14); goto bb25;"⟩,
+  ⟨"Goto", [26], "_0 = Option::None {  }; storage_dead(_13); storage_dead(_11); storage_dead(_7); goto bb26;"⟩,
+  ⟨"Goto", [27], "storage_dead(mask); goto bb27;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2911 rupti_cupti::etbl::probe_ptimer
+def «cupti_etbl_probe_ptimer» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::cast", [1, 34], "storage_live(_0); storage_live(_10); storage_live(_17); storage_live(_38); storage_live(pt_arr); storage_live(_3); _3 = copy pt; pt_arr = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _3) -> bb1 (unwind: bb34);"⟩,
+  ⟨"core::ptr::const_ptr::add", [2, 34], "storage_dead(_3); fake_read(pt_arr); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); _9 = copy pt_arr; _8 = core::ptr::const_ptr::{*const T}::add<*const c_void>[{built_in impl Sized for *const c_void}](move _9, const 6usize) -> bb2 (unwind: bb34);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [3, 34], "storage_dead(_9); _7 = copy (*_8); _6 = cast_mut<c_void>(move _7) -> bb3 (unwind: bb34);"⟩,
+  ⟨"rupti_cupti::fn_from_ptr", [4, 34], "storage_dead(_7); _5 = fn_from_ptr<unsafe extern \"C\" fn(i32, *mut u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(i32, *mut u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(i32, *mut u64) -> i32}](move _6) -> bb4 (unwind: bb34);"⟩,
+  ⟨"Switch", [5, 31], "storage_dead(_6); _10 = @discriminant(_5); switch move _10 -> 1isize: bb5, otherwise: bb31;"⟩,
+  ⟨"rupti_cupti::dyn_graph::load_fn", [6, 34], "storage_live(read_pt); read_pt = copy (_5 as variant Option::Some)._0; storage_dead(_8); storage_dead(_5); storage_live(probe_dev_fn); storage_live(_12); storage_live(_13); storage_live(_14); _14 = &SYM_CTX_DEV; _13 = &(*_14); _12 = &(*_13); storage_live(_49); _49 = &rupti_cupti::etbl::probe_ptimer::{promoted_const} with_metadata(const 15usize); probe_dev_fn = load_fn<unsafe extern \"C\" fn(*mut i32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut i32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut i32) -> i32}](move _12, move _49) -> bb6 (unwind: bb34);"⟩,
+  ⟨"Switch", [7, 17], "storage_dead(_12); fake_read(probe_dev_fn); storage_dead(_14); storage_dead(_13); storage_live(pt_test); pt_test = const 0u64; fake_read(pt_test); storage_live(probe_dev); probe_dev = const -1i32; fake_read(probe_dev); _17 = @discriminant(probe_dev_fn); switch move _17 -> 1isize: bb7, otherwise: bb17;"⟩,
+  ⟨"Indirect", [8, 34], "storage_live(f); f = copy (probe_dev_fn as variant Option::Some)._0; storage_live(_19); storage_live(_20); storage_live(_21); _21 = copy f; storage_live(_22); storage_live(_23); _23 = &mut probe_dev; _22 = &raw mut (*_23); _20 = (move _21)(move _22) -> bb8 (unwind: bb34);"⟩,
+  ⟨"Switch", [9, 15], "storage_dead(_22); storage_dead(_21); _19 = move _20 == const 0i32; storage_dead(_20); if move _19 -> bb9 else -> bb15;"⟩,
+  ⟨"Switch", [10, 14], "storage_dead(_23); storage_live(_24); storage_live(_25); _25 = copy probe_dev; _24 = move _25 >= const 0i32; if move _24 -> bb10 else -> bb14;"⟩,
+  ⟨"Indirect", [11, 34], "storage_dead(_25); storage_live(_26); storage_live(_27); storage_live(_28); _28 = copy read_pt; storage_live(_29); _29 = copy probe_dev; storage_live(_30); storage_live(_31); _31 = &mut pt_test; _30 = &raw mut (*_31); _27 = (move _28)(move _29, move _30) -> bb11 (unwind: bb34);"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_30); storage_dead(_29); storage_dead(_28); _26 = move _27 == const 0i32; storage_dead(_27); if move _26 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [26], "storage_dead(_31); _0 = const true; storage_dead(_26); storage_dead(_24); storage_dead(_19); storage_dead(f); goto bb26;"⟩,
+  ⟨"Goto", [16], "storage_dead(_31); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_25); goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_23); goto bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_26); storage_dead(_24); storage_dead(_19); storage_dead(f); goto bb17;"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [18, 34], "storage_live(_32); storage_live(_33); _33 = Range { start: const 0i32, end: const 8i32 }; _32 = impl_IntoIterator_for_T::into_iter<Range<i32>[{built_in impl Sized for i32}]>[{built_in impl Sized for Range<i32>[{built_in impl Sized for i32}]}, impl_Iterator_for_Range<i32>[{built_in impl Sized for i32}, impl_Step_for_i32]](move _33) -> bb18 (unwind: bb34);"⟩,
+  ⟨"Goto", [19], "storage_dead(_33); storage_live(iter); iter = move _32; goto bb19;"⟩,
+  ⟨"core::iter::range::next", [20, 34], "storage_live(_35); storage_live(_36); storage_live(_37); _37 = &mut iter; _36 = &two-phase-mut (*_37); _35 = impl_Iterator_for_Range::next<'18, i32>[{built_in impl Sized for i32}, impl_Step_for_i32](move _36) -> bb20 (unwind: bb34);"⟩,
+  ⟨"Switch", [21, 22, 30], "storage_dead(_36); _38 = @discriminant(_35); switch move _38 -> 0isize: bb21, 1isize: bb22, otherwise: bb30;"⟩,
+  ⟨"Goto", [33], "storage_dead(_37); storage_dead(_35); storage_dead(iter); storage_dead(_32); _0 = const false; storage_dead(probe_dev); storage_dead(pt_test); storage_dead(probe_dev_fn); storage_dead(read_pt); storage_dead(pt_arr); goto bb33;"⟩,
+  ⟨"Switch", [23, 28], "storage_live(d); d = copy (_35 as variant Option::Some)._0; storage_live(_40); storage_live(_41); _41 = copy d; storage_live(_42); _42 = copy probe_dev; _40 = move _41 != move _42; if move _40 -> bb23 else -> bb28;"⟩,
+  ⟨"Indirect", [24, 34], "storage_dead(_42); storage_dead(_41); storage_live(_43); storage_live(_44); storage_live(_45); _45 = copy read_pt; storage_live(_46); _46 = copy d; storage_live(_47); storage_live(_48); _48 = &mut pt_test; _47 = &raw mut (*_48); _44 = (move _45)(move _46, move _47) -> bb24 (unwind: bb34);"⟩,
+  ⟨"Switch", [25, 27], "storage_dead(_47); storage_dead(_46); storage_dead(_45); _43 = move _44 == const 0i32; storage_dead(_44); if move _43 -> bb25 else -> bb27;"⟩,
+  ⟨"Goto", [26], "storage_dead(_48); _0 = const true; storage_dead(_43); storage_dead(_40); storage_dead(d); storage_dead(_37); storage_dead(_35); storage_dead(iter); storage_dead(_32); goto bb26;"⟩,
+  ⟨"Goto", [32], "storage_dead(probe_dev); storage_dead(pt_test); storage_dead(probe_dev_fn); storage_dead(read_pt); goto bb32;"⟩,
+  ⟨"Goto", [29], "storage_dead(_48); goto bb29;"⟩,
+  ⟨"Goto", [29], "storage_dead(_42); storage_dead(_41); goto bb29;"⟩,
+  ⟨"Goto", [19], "storage_dead(_43); storage_dead(_40); storage_dead(d); storage_dead(_37); storage_dead(_35); goto bb19;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_35); undefined_behavior;"⟩,
+  ⟨"Goto", [32], "storage_dead(_8); storage_dead(_5); _0 = const false; goto bb32;"⟩,
+  ⟨"Goto", [33], "storage_dead(pt_arr); goto bb33;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1120 rupti_cupti::etbl::reclaim_deferred
+def «cupti_etbl_reclaim_deferred» : Body := ⟨[
+  ⟨"core::slice::iter", [1, 47], "storage_live(_0); storage_live(_11); storage_live(_1); storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &HW_RINGS; _5 = &(*_6); _4 = unsize_cast<&'76 [HwCtxRing], 16usize>(move _5); storage_dead(_5); _3 = iter<'80, HwCtxRing>[{built_in impl Sized for HwCtxRing}](move _4) -> bb1 (unwind: bb47);"⟩,
+  ⟨"core::iter::traits::iterator::Iterator::enumerate", [2, 47], "storage_dead(_4); _2 = enumerate<Iter<'92, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[impl_Iterator_for_Iter<'92, HwCtxRing>[{built_in impl Sized for HwCtxRing}], {built_in impl Sized for Iter<'92, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}](move _3) -> bb2 (unwind: bb47);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [3, 47], "storage_dead(_3); _1 = impl_IntoIterator_for_T::into_iter<Enumerate<Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]>[{built_in impl Sized for Enumerate<Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}]}, impl_Iterator_for_Enumerate<Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'182, HwCtxRing>[{built_in impl Sized for HwCtxRing}]]](move _2) -> bb3 (unwind: bb47);"⟩,
+  ⟨"Goto", [4], "storage_dead(_2); storage_live(iter); iter = move _1; goto bb4;"⟩,
+  ⟨"core::iter::adapters::enumerate::next", [5, 47], "storage_live(_8); storage_live(_9); storage_live(_10); _10 = &mut iter; _9 = &two-phase-mut (*_10); _8 = impl_Iterator_for_Enumerate::next<'310, Iter<'291, HwCtxRing>[{built_in impl Sized for HwCtxRing}]>[{built_in impl Sized for Iter<'291, HwCtxRing>[{built_in impl Sized for HwCtxRing}]}, impl_Iterator_for_Iter<'291, HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _9) -> bb5 (unwind: bb47);"⟩,
+  ⟨"Switch", [6, 7, 46], "storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 0isize: bb6, 1isize: bb7, otherwise: bb46;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_10); storage_dead(_8); storage_dead(iter); storage_dead(_6); storage_dead(_1); return;"⟩,
+  ⟨"core::sync::atomic::load", [8, 47], "storage_live(i); i = copy (_8 as variant Option::Some)._0._0; storage_live(r); r = copy (_8 as variant Option::Some)._0._1; storage_live(c); storage_live(_15); _15 = &(*r).ctx; storage_live(_16); _16 = core::sync::atomic::Ordering::Acquire {  }; c = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'328>(move _15, move _16) -> bb8 (unwind: bb47);"⟩,
+  ⟨"Switch", [9, 10], "storage_dead(_16); storage_dead(_15); fake_read(c); storage_live(_17); storage_live(_18); _18 = copy c; _17 = move _18 != read ETBL_CTX_DEFERRED; if move _17 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [13], "storage_dead(_18); goto bb13;"⟩,
+  ⟨"core::sync::atomic::load", [11, 47], "storage_dead(_18); storage_live(_19); storage_live(_20); storage_live(_21); _21 = &(*r).active; storage_live(_22); _22 = core::sync::atomic::Ordering::Acquire {  }; _20 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'332>(move _21, move _22) -> bb11 (unwind: bb47);"⟩,
+  ⟨"Switch", [12, 14], "storage_dead(_22); storage_dead(_21); _19 = move _20 != const 0u32; if move _19 -> bb12 else -> bb14;"⟩,
+  ⟨"Goto", [13], "storage_dead(_20); goto bb13;"⟩,
+  ⟨"Goto", [22], "storage_dead(_19); storage_dead(_17); goto bb22;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [15, 47], "storage_dead(_20); storage_dead(_19); storage_dead(_17); storage_live(_23); storage_live(_24); storage_live(_25); storage_live(_26); _26 = &(*r).ctx; storage_live(_27); _27 = copy c; storage_live(_28); _28 = core::sync::atomic::Ordering::AcqRel {  }; storage_live(_29); _29 = core::sync::atomic::Ordering::Acquire {  }; _25 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'336>(move _26, move _27, const 1usize, move _28, move _29) -> bb15 (unwind: bb47);"⟩,
+  ⟨"core::result::is_err", [16, 47], "_24 = &_25; storage_dead(_29); storage_dead(_28); storage_dead(_27); storage_dead(_26); _23 = is_err<'340, usize, usize>[{built_in impl Sized for usize}, {built_in impl Sized for usize}](move _24) -> bb16 (unwind: bb47);"⟩,
+  ⟨"Switch", [17, 18], "if move _23 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [22], "storage_dead(_25); storage_dead(_24); storage_dead(_23); goto bb22;"⟩,
+  ⟨"core::sync::atomic::load", [19, 47], "storage_dead(_25); storage_dead(_24); storage_dead(_23); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &(*r).active; storage_live(_33); _33 = core::sync::atomic::Ordering::Acquire {  }; _31 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'343>(move _32, move _33) -> bb19 (unwind: bb47);"⟩,
+  ⟨"Switch", [20, 23], "storage_dead(_33); storage_dead(_32); _30 = move _31 != const 0u32; if move _30 -> bb20 else -> bb23;"⟩,
+  ⟨"core::sync::atomic::store", [21, 47], "storage_dead(_31); storage_live(_34); storage_live(_35); _35 = &(*r).ctx; storage_live(_36); _36 = core::sync::atomic::Ordering::Release {  }; _34 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'347>(move _35, read ETBL_CTX_DEFERRED, move _36) -> bb21 (unwind: bb47);"⟩,
+  ⟨"Goto", [22], "storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_30); goto bb22;"⟩,
+  ⟨"Goto", [4], "storage_dead(c); storage_dead(r); storage_dead(i); storage_dead(_10); storage_dead(_8); goto bb4;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_teardown_ring", [24, 47], "storage_dead(_31); storage_dead(_30); storage_live(_37); storage_live(_38); storage_live(_39); _39 = copy i; _38 = cast<i32>(move _39); storage_dead(_39); _37 = qmd_teardown_ring(move _38) -> bb24 (unwind: bb47);"⟩,
+  ⟨"core::cell::get", [25, 47], "storage_dead(_38); storage_dead(_37); storage_live(old); storage_live(_41); storage_live(_42); _42 = &(*r).storage; _41 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'351, RingStorage>[{built_in impl MetaSized for RingStorage}](move _42) -> bb25 (unwind: bb47);"⟩,
+  ⟨"rupti_cupti::etbl::empty", [26, 47], "storage_dead(_42); old = copy (*_41); fake_read(old); storage_dead(_41); storage_live(_43); _43 = rupti_cupti::etbl::{RingStorage}::empty() -> bb26 (unwind: bb47);"⟩,
+  ⟨"core::cell::get", [27, 47], "storage_live(_44); storage_live(_45); _45 = &(*r).storage; _44 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'354, RingStorage>[{built_in impl MetaSized for RingStorage}](move _45) -> bb27 (unwind: bb47);"⟩,
+  ⟨"core::sync::atomic::store", [28, 47], "storage_dead(_45); (*_44) = move _43; storage_dead(_43); storage_dead(_44); storage_live(_46); storage_live(_47); _47 = &(*r).head; storage_live(_48); _48 = core::sync::atomic::Ordering::Relaxed {  }; _46 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'358>(move _47, const 0u64, move _48) -> bb28 (unwind: bb47);"⟩,
+  ⟨"core::sync::atomic::store", [29, 47], "storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_live(_49); storage_live(_50); _50 = &(*r).cached_head; storage_live(_51); _51 = core::sync::atomic::Ordering::Relaxed {  }; _49 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'361>(move _50, const 0u64, move _51) -> bb29 (unwind: bb47);"⟩,
+  ⟨"core::sync::atomic::store", [30, 47], "storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_live(_52); storage_live(_53); _53 = &(*r).tail; storage_live(_54); _54 = core::sync::atomic::Ordering::Relaxed {  }; _52 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'364>(move _53, const 0u64, move _54) -> bb30 (unwind: bb47);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [31, 47], "storage_dead(_54); storage_dead(_53); storage_dead(_52); storage_live(_55); storage_live(_56); _56 = copy old.meta; _55 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _56) -> bb31 (unwind: bb47);"⟩,
+  ⟨"Switch", [32, 33], "if move _55 -> bb32 else -> bb33;"⟩,
+  ⟨"Goto", [37], "storage_dead(_56); goto bb37;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [34, 47], "storage_dead(_56); storage_live(_57); storage_live(_58); storage_live(_59); _59 = copy old.meta; _58 = core::ptr::mut_ptr::{*mut T}::cast<Work, c_void>[{built_in impl Sized for c_void}](move _59) -> bb34 (unwind: bb47);"⟩,
+  ⟨"core::mem::size_of", [35, 47], "storage_dead(_59); storage_live(_60); storage_live(_61); _61 = size_of<Work>[{built_in impl Sized for Work}]() -> bb35 (unwind: bb47);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [36, 47], "_60 = read rupti_cupti::etbl::HW_RING_CAP wrap.* move _61; storage_dead(_61); _57 = munmap_anon(move _58, move _60) -> bb36 (unwind: bb47);"⟩,
+  ⟨"Goto", [37], "storage_dead(_60); storage_dead(_58); storage_dead(_57); goto bb37;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [38, 47], "storage_dead(_55); storage_live(_62); storage_live(_63); _63 = copy old.state; _62 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _63) -> bb38 (unwind: bb47);"⟩,
+  ⟨"Switch", [39, 40], "if move _62 -> bb39 else -> bb40;"⟩,
+  ⟨"Goto", [43], "storage_dead(_63); goto bb43;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [41, 47], "storage_dead(_63); storage_live(_64); storage_live(_65); storage_live(_66); _66 = copy old.state; _65 = core::ptr::mut_ptr::{*mut T}::cast<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8], c_void>[{built_in impl Sized for c_void}](move _66) -> bb41 (unwind: bb47);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [42, 47], "storage_dead(_66); _64 = munmap_anon(move _65, read rupti_cupti::etbl::HW_RING_CAP) -> bb42 (unwind: bb47);"⟩,
+  ⟨"Goto", [43], "storage_dead(_65); storage_dead(_64); goto bb43;"⟩,
+  ⟨"core::sync::atomic::store", [44, 47], "storage_dead(_62); storage_live(_67); storage_live(_68); _68 = &(*r).ctx; storage_live(_69); _69 = core::sync::atomic::Ordering::Release {  }; _67 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'367>(move _68, const 0usize, move _69) -> bb44 (unwind: bb47);"⟩,
+  ⟨"rupti_cupti::etbl::clear_tls_ring_cache", [45, 47], "storage_dead(_69); storage_dead(_68); storage_dead(_67); storage_live(_70); storage_live(_71); _71 = copy i; _70 = clear_tls_ring_cache(move _71) -> bb45 (unwind: bb47);"⟩,
+  ⟨"Goto", [4], "storage_dead(_71); storage_dead(_70); storage_dead(old); storage_dead(c); storage_dead(r); storage_dead(i); storage_dead(_10); storage_dead(_8); goto bb4;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_8); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2061 rupti_cupti::etbl::record_api_frame
+def «cupti_etbl_record_api_frame» : Body := ⟨[
+  ⟨"Switch", [1, 3], "storage_live(_0); storage_live(_32); storage_live(_35); storage_live(_38); storage_live(_41); storage_live(_44); storage_live(_51); storage_live(_65); storage_live(_68); storage_live(ctx_uid_val); storage_live(_9); _9 = copy cb_on; if move _9 -> bb1 else -> bb3;"⟩,
+  ⟨"rupti_cupti::etbl::ctx_uid", [2, 38], "storage_live(_10); _10 = copy tls; storage_live(_11); _11 = copy (*cb).context; ctx_uid_val = ctx_uid(move _10, move _11) -> bb2 (unwind: bb38);"⟩,
+  ⟨"Goto", [4], "storage_dead(_11); storage_dead(_10); goto bb4;"⟩,
+  ⟨"Goto", [4], "ctx_uid_val = const 1u32; goto bb4;"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_9); fake_read(ctx_uid_val); storage_live(_12); storage_live(_13); _13 = copy d; _12 = move _13 >= const 4u32; if move _12 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [37], "storage_dead(_13); _0 = copy ctx_uid_val; storage_dead(_12); storage_dead(ctx_uid_val); goto bb37;"⟩,
+  ⟨"Switch", [7, 9], "storage_dead(_13); storage_dead(_12); storage_live(di); storage_live(_15); _15 = copy d; di = cast<usize>(move _15); storage_dead(_15); fake_read(di); storage_live(act); storage_live(_17); storage_live(_18); _18 = copy d; _17 = move _18 == const 0u32; if move _17 -> bb7 else -> bb9;"⟩,
+  ⟨"rupti::hw_stamp::sync_action", [8, 38], "storage_dead(_18); storage_live(_19); _19 = copy pub_dom; storage_live(_20); _20 = copy norm_cbid; act = sync_action(move _19, move _20) -> bb8 (unwind: bb38);"⟩,
+  ⟨"Goto", [10], "storage_dead(_20); storage_dead(_19); goto bb10;"⟩,
+  ⟨"Goto", [10], "storage_dead(_18); act = const 0u32; goto bb10;"⟩,
+  ⟨"Switch", [11, 14], "storage_dead(_17); fake_read(act); storage_live(_21); storage_live(_22); _22 = copy act; _21 = move _22 != const 0u32; if move _21 -> bb11 else -> bb14;"⟩,
+  ⟨"Switch", [15, 12], "storage_dead(_22); storage_live(_23); _23 = copy cb_on; if move _23 -> bb15 else -> bb12;"⟩,
+  ⟨"rupti_cupti::etbl::ctx_uid", [13, 38], "storage_live(_24); storage_live(_25); _25 = copy tls; storage_live(_26); _26 = copy (*cb).context; _24 = ctx_uid(move _25, move _26) -> bb13 (unwind: bb38);"⟩,
+  ⟨"Goto", [15], "storage_dead(_26); storage_dead(_25); ctx_uid_val = move _24; storage_dead(_24); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_22); goto bb15;"⟩,
+  ⟨"Switch", [18, 16], "storage_dead(_23); storage_dead(_21); storage_live(_27); storage_live(_28); _28 = copy api_on; if move _28 -> bb18 else -> bb16;"⟩,
+  ⟨"Switch", [17, 19], "storage_live(_29); storage_live(_30); _30 = copy act; _29 = move _30 != const 0u32; if move _29 -> bb17 else -> bb19;"⟩,
+  ⟨"Goto", [18], "storage_dead(_30); goto bb18;"⟩,
+  ⟨"rupti_cupti::ffi::timestamp", [20, 38], "_27 = rupti_cupti::ffi::timestamp() -> bb20 (unwind: bb38);"⟩,
+  ⟨"Goto", [20], "storage_dead(_30); _27 = const 0u64; goto bb20;"⟩,
+  ⟨"Assert", [21, 38], "storage_dead(_29); storage_dead(_28); storage_live(_31); _31 = copy di; fake_read((*tls).api_start); _32 = copy _31 < const 4usize; assert assert(move _32 == true) (bounds_check) -> bb21 (unwind: bb38);"⟩,
+  ⟨"Assert", [22, 38], "(*tls).api_start[copy _31] = move _27; storage_dead(_27); storage_dead(_31); storage_live(_33); _33 = copy pub_dom; storage_live(_34); _34 = copy di; fake_read((*tls).api_dom); _35 = copy _34 < const 4usize; assert assert(move _35 == true) (bounds_check) -> bb22 (unwind: bb38);"⟩,
+  ⟨"Assert", [23, 38], "(*tls).api_dom[copy _34] = move _33; storage_dead(_33); storage_dead(_34); storage_live(_36); _36 = copy norm_cbid; storage_live(_37); _37 = copy di; fake_read((*tls).api_cbid); _38 = copy _37 < const 4usize; assert assert(move _38 == true) (bounds_check) -> bb23 (unwind: bb38);"⟩,
+  ⟨"Assert", [24, 38], "(*tls).api_cbid[copy _37] = move _36; storage_dead(_36); storage_dead(_37); storage_live(_39); _39 = copy act; storage_live(_40); _40 = copy di; fake_read((*tls).api_sync); _41 = copy _40 < const 4usize; assert assert(move _41 == true) (bounds_check) -> bb24 (unwind: bb38);"⟩,
+  ⟨"Assert", [25, 38], "(*tls).api_sync[copy _40] = move _39; storage_dead(_39); storage_dead(_40); storage_live(_42); _42 = copy ctx_uid_val; storage_live(_43); _43 = copy di; fake_read((*tls).api_ctx_uid); _44 = copy _43 < const 4usize; assert assert(move _44 == true) (bounds_check) -> bb25 (unwind: bb38);"⟩,
+  ⟨"core::convert::num::from", [26, 38], "(*tls).api_ctx_uid[copy _43] = move _42; storage_dead(_42); storage_dead(_43); storage_live(_45); storage_live(_46); _46 = copy api_on; _45 = impl_From_bool_for_u8::from(move _46) -> bb26 (unwind: bb38);"⟩,
+  ⟨"core::convert::num::from", [27, 38], "storage_dead(_46); storage_live(_47); storage_live(_48); storage_live(_49); _49 = copy cb_on; _48 = impl_From_bool_for_u8::from(move _49) -> bb27 (unwind: bb38);"⟩,
+  ⟨"Assert", [28, 38], "storage_dead(_49); _47 = move _48 wrap.<< const 1i32; storage_dead(_48); storage_live(_50); _50 = copy di; fake_read((*tls).api_flags); _51 = copy _50 < const 4usize; assert assert(move _51 == true) (bounds_check) -> bb28 (unwind: bb38);"⟩,
+  ⟨"Switch", [29, 35], "(*tls).api_flags[copy _50] = move _45 | move _47; storage_dead(_47); storage_dead(_45); storage_dead(_50); storage_live(_52); storage_live(_53); _53 = copy act; _52 = move _53 != const 0u32; if move _52 -> bb29 else -> bb35;"⟩,
+  ⟨"core::ptr::null_mut", [30, 38], "storage_dead(_53); storage_live(st); st = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb30 (unwind: bb38);"⟩,
+  ⟨"core::ptr::null_mut", [31, 38], "fake_read(st); storage_live(ev); ev = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb31 (unwind: bb38);"⟩,
+  ⟨"rupti_cupti::etbl::extract_sync_args", [32, 38], "fake_read(ev); storage_live(_56); storage_live(_57); _57 = copy act; storage_live(_58); _58 = copy (*cb).function_params; storage_live(_59); storage_live(_60); _60 = &mut st; _59 = &two-phase-mut (*_60); storage_live(_61); storage_live(_62); _62 = &mut ev; _61 = &two-phase-mut (*_62); _56 = extract_sync_args<'13, '14>(move _57, move _58, move _59, move _61) -> bb32 (unwind: bb38);"⟩,
+  ⟨"Assert", [33, 38], "storage_dead(_61); storage_dead(_59); storage_dead(_58); storage_dead(_57); storage_dead(_62); storage_dead(_60); storage_dead(_56); storage_live(_63); _63 = copy st; storage_live(_64); _64 = copy di; fake_read((*tls).api_stream); _65 = copy _64 < const 4usize; assert assert(move _65 == true) (bounds_check) -> bb33 (unwind: bb38);"⟩,
+  ⟨"Assert", [34, 38], "(*tls).api_stream[copy _64] = move _63; storage_dead(_63); storage_dead(_64); storage_live(_66); _66 = copy ev; storage_live(_67); _67 = copy di; fake_read((*tls).api_event); _68 = copy _67 < const 4usize; assert assert(move _68 == true) (bounds_check) -> bb34 (unwind: bb38);"⟩,
+  ⟨"Goto", [36], "(*tls).api_event[copy _67] = move _66; storage_dead(_66); storage_dead(_67); storage_dead(ev); storage_dead(st); goto bb36;"⟩,
+  ⟨"Goto", [36], "storage_dead(_53); goto bb36;"⟩,
+  ⟨"Goto", [37], "storage_dead(_52); _0 = copy ctx_uid_val; storage_dead(act); storage_dead(di); storage_dead(ctx_uid_val); goto bb37;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:767 rupti_cupti::etbl::release_ring
+def «cupti_etbl_release_ring» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::ring_at", [1, 6], "storage_live(_0); storage_live(_4); storage_live(_2); storage_live(_3); _3 = copy idx; _2 = ring_at(move _3) -> bb1 (unwind: bb6);"⟩,
+  ⟨"Switch", [2, 4], "storage_dead(_3); _4 = @discriminant(_2); switch move _4 -> 1isize: bb2, otherwise: bb4;"⟩,
+  ⟨"core::sync::atomic::fetch_sub", [3, 6], "storage_live(r); r = copy (_2 as variant Option::Some)._0; storage_live(_6); storage_live(_7); _7 = &(*r).active; storage_live(_8); _8 = core::sync::atomic::Ordering::Release {  }; _6 = fetch_sub<'26>(move _7, const 1u32, move _8) -> bb3 (unwind: bb6);"⟩,
+  ⟨"Goto", [5], "storage_dead(_8); storage_dead(_7); storage_dead(_6); _0 = (); storage_dead(r); goto bb5;"⟩,
+  ⟨"Goto", [5], "_0 = (); goto bb5;"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:478 rupti_cupti::etbl::remember_cb_name
+def «cupti_etbl_remember_cb_name» : Body := ⟨[
+  ⟨"core::ops::range::contains", [1, 22], "storage_live(_0); storage_live(_19); storage_live(_22); storage_live(_32); storage_live(_4); storage_live(_5); _32 = read rupti_cupti::etbl::remember_cb_name::{promoted_const}; _5 = &(*_32); storage_live(_6); storage_live(_7); _7 = &pub_dom; _6 = &(*_7); _4 = contains<'19, '20, u32, u32>[{built_in impl Sized for u32}, impl_PartialOrd_u32_for_u32, {built_in impl MetaSized for u32}, impl_PartialOrd_u32_for_u32, impl_PartialOrd_u32_for_u32](move _5, move _6) -> bb1 (unwind: bb22);"⟩,
+  ⟨"Switch", [2, 19], "if move _4 -> bb2 else -> bb19;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_6); storage_dead(_5); storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy cbid; _8 = move _9 >= const 1024u32; if move _8 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [20], "storage_dead(_9); goto bb20;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [5, 22], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy name; _10 = core::ptr::const_ptr::{*const T}::is_null<i8>(move _11) -> bb5 (unwind: bb22);"⟩,
+  ⟨"Switch", [6, 7], "if move _10 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [20], "storage_dead(_11); goto bb20;"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_11); storage_dead(_10); storage_dead(_8); storage_dead(_4); storage_live(_12); storage_live(_13); _13 = copy (*name); _12 = move _13 == const 0i8; if move _12 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [21], "storage_dead(_13); _0 = (); storage_dead(_12); goto bb21;"⟩,
+  ⟨"Assert", [10, 22], "storage_dead(_13); storage_dead(_12); storage_live(slot); storage_live(_15); _15 = &ETBL_CB_NAMES; storage_live(_16); storage_live(_17); storage_live(_18); _18 = copy pub_dom; _17 = move _18 wrap.- const 1u32; storage_dead(_18); _16 = cast<usize>(move _17); storage_dead(_17); fake_read((*_15)); _19 = copy _16 < const 2usize; assert assert(move _19 == true) (bounds_check) -> bb10 (unwind: bb22);"⟩,
+  ⟨"Assert", [11, 22], "storage_live(_20); storage_live(_21); _21 = copy cbid; _20 = cast<usize>(move _21); storage_dead(_21); fake_read((*_15)[copy _16]); _22 = copy _20 < const 1024usize; assert assert(move _22 == true) (bounds_check) -> bb11 (unwind: bb22);"⟩,
+  ⟨"core::sync::atomic::load", [12, 22], "slot = &(*_15)[copy _16][copy _20]; fake_read(slot); storage_dead(_20); storage_dead(_16); storage_live(_23); storage_live(_24); storage_live(_25); _25 = &(*slot); storage_live(_26); _26 = core::sync::atomic::Ordering::Relaxed {  }; _24 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::load<'25, i8>[{built_in impl Sized for i8}](move _25, move _26) -> bb12 (unwind: bb22);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [13, 22], "storage_dead(_26); storage_dead(_25); _23 = core::ptr::mut_ptr::{*mut T}::is_null<i8>(move _24) -> bb13 (unwind: bb22);"⟩,
+  ⟨"Switch", [14, 17], "if move _23 -> bb14 else -> bb17;"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [15, 22], "storage_dead(_24); storage_live(_27); storage_live(_28); _28 = &(*slot); storage_live(_29); storage_live(_30); _30 = copy name; _29 = cast_mut<i8>(move _30) -> bb15 (unwind: bb22);"⟩,
+  ⟨"core::sync::atomic::store", [16, 22], "storage_dead(_30); storage_live(_31); _31 = core::sync::atomic::Ordering::Release {  }; _27 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'29, i8>[{built_in impl Sized for i8}](move _28, move _29, move _31) -> bb16 (unwind: bb22);"⟩,
+  ⟨"Goto", [18], "storage_dead(_31); storage_dead(_29); storage_dead(_28); storage_dead(_27); _0 = (); goto bb18;"⟩,
+  ⟨"Goto", [18], "storage_dead(_24); _0 = (); goto bb18;"⟩,
+  ⟨"Goto", [21], "storage_dead(_23); storage_dead(_15); storage_dead(slot); goto bb21;"⟩,
+  ⟨"Goto", [20], "storage_dead(_6); storage_dead(_5); storage_dead(_7); goto bb20;"⟩,
+  ⟨"Goto", [21], "_0 = (); storage_dead(_10); storage_dead(_8); storage_dead(_4); goto bb21;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:479 rupti_cupti::etbl::remember_cb_name::PromotedConst
+def «cupti_etbl_remember_cb_name_PromotedConst» : Body := ⟨[
+  ⟨"core::ops::range::new", [1, 2], "storage_live(_0); storage_live(_1); _1 = core::ops::range::{RangeInclusive<Idx>[TraitClause0]}::new<u32>[{built_in impl Sized for u32}](const 1u32, const 2u32) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "_0 = &_1; return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1302 rupti_cupti::etbl::reserve_slot
+def «cupti_etbl_reserve_slot» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::ring_at", [1, 6], "storage_live(_0); storage_live(_6); storage_live(_4); storage_live(_5); _5 = copy ridx; _4 = ring_at(move _5) -> bb1 (unwind: bb6);"⟩,
+  ⟨"Switch", [2, 4], "storage_dead(_5); _6 = @discriminant(_4); switch move _6 -> 1isize: bb2, otherwise: bb4;"⟩,
+  ⟨"rupti_cupti::etbl::reserve_slot_inner", [3, 6], "storage_live(r); r = copy (_4 as variant Option::Some)._0; storage_dead(_4); storage_live(_7); _7 = &(*r); storage_live(_8); storage_live(_9); _9 = copy ridx; _8 = cast<usize>(move _9); storage_dead(_9); storage_live(_10); _10 = &two-phase-mut (*out_slot); _0 = reserve_slot_inner<'31, '32>(move _7, move _8, move _10) -> bb3 (unwind: bb6);"⟩,
+  ⟨"Goto", [5], "storage_dead(_10); storage_dead(_8); storage_dead(_7); storage_dead(r); goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_4); _0 = const -1i32; goto bb5;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1255 rupti_cupti::etbl::reserve_slot_inner
+def «cupti_etbl_reserve_slot_inner» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 30], "storage_live(_0); storage_live(_56); storage_live(tail); storage_live(_5); _5 = &(*r).tail; storage_live(_6); _6 = core::sync::atomic::Ordering::Relaxed {  }; tail = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'15>(move _5, move _6) -> bb1 (unwind: bb30);"⟩,
+  ⟨"core::sync::atomic::load", [2, 30], "storage_dead(_6); storage_dead(_5); fake_read(tail); storage_live(head); storage_live(_8); _8 = &(*r).cached_head; storage_live(_9); _9 = core::sync::atomic::Ordering::Acquire {  }; head = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'18>(move _8, move _9) -> bb2 (unwind: bb30);"⟩,
+  ⟨"Goto", [3], "storage_dead(_9); storage_dead(_8); fake_read(head); goto bb3;"⟩,
+  ⟨"core::num::wrapping_sub", [4, 30], "storage_live(_10); storage_live(_11); storage_live(_12); _12 = copy tail; storage_live(_13); _13 = copy head; _11 = core::num::{u64}::wrapping_sub(move _12, move _13) -> bb4 (unwind: bb30);"⟩,
+  ⟨"Switch", [5, 20], "storage_dead(_13); storage_dead(_12); storage_live(_14); storage_live(_15); _15 = read rupti_cupti::etbl::HW_RING_CAP wrap.- const 64usize; _14 = cast<u64>(move _15); storage_dead(_15); _10 = move _11 >= move _14; if move _10 -> bb5 else -> bb20;"⟩,
+  ⟨"core::sync::atomic::load", [6, 30], "storage_dead(_14); storage_dead(_11); storage_live(_16); storage_live(_17); _17 = &(*r).head; storage_live(_18); _18 = core::sync::atomic::Ordering::Acquire {  }; _16 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'21>(move _17, move _18) -> bb6 (unwind: bb30);"⟩,
+  ⟨"core::num::wrapping_sub", [7, 30], "storage_dead(_18); storage_dead(_17); head = move _16; storage_dead(_16); storage_live(_19); storage_live(_20); storage_live(_21); _21 = copy tail; storage_live(_22); _22 = copy head; _20 = core::num::{u64}::wrapping_sub(move _21, move _22) -> bb7 (unwind: bb30);"⟩,
+  ⟨"Switch", [8, 11], "storage_dead(_22); storage_dead(_21); storage_live(_23); storage_live(_24); _24 = read rupti_cupti::etbl::HW_RING_CAP wrap.- const 64usize; _23 = cast<u64>(move _24); storage_dead(_24); _19 = move _20 >= move _23; if move _19 -> bb8 else -> bb11;"⟩,
+  ⟨"rupti_cupti::etbl::drain_ring", [9, 30], "storage_dead(_23); storage_dead(_20); storage_live(_25); storage_live(_26); _26 = copy ring_idx; _25 = drain_ring(move _26, const false) -> bb9 (unwind: bb30);"⟩,
+  ⟨"core::sync::atomic::load", [10, 30], "storage_dead(_26); storage_dead(_25); storage_live(_27); storage_live(_28); _28 = &(*r).head; storage_live(_29); _29 = core::sync::atomic::Ordering::Acquire {  }; _27 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'28>(move _28, move _29) -> bb10 (unwind: bb30);"⟩,
+  ⟨"Goto", [12], "storage_dead(_29); storage_dead(_28); head = move _27; storage_dead(_27); goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_23); storage_dead(_20); goto bb12;"⟩,
+  ⟨"core::sync::atomic::store", [13, 30], "storage_dead(_19); storage_live(_30); storage_live(_31); _31 = &(*r).cached_head; storage_live(_32); _32 = copy head; storage_live(_33); _33 = core::sync::atomic::Ordering::Release {  }; _30 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'32>(move _31, move _32, move _33) -> bb13 (unwind: bb30);"⟩,
+  ⟨"Switch", [14, 16], "storage_dead(_33); storage_dead(_32); storage_dead(_31); storage_dead(_30); storage_live(_34); storage_live(_35); _35 = copy head; storage_live(_36); _36 = copy tail; _34 = move _35 > move _36; if move _34 -> bb14 else -> bb16;"⟩,
+  ⟨"core::sync::atomic::load", [15, 30], "storage_dead(_36); storage_dead(_35); storage_live(_37); storage_live(_38); _38 = &(*r).tail; storage_live(_39); _39 = core::sync::atomic::Ordering::Relaxed {  }; _37 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'35>(move _38, move _39) -> bb15 (unwind: bb30);"⟩,
+  ⟨"Goto", [3], "storage_dead(_39); storage_dead(_38); tail = move _37; storage_dead(_37); storage_dead(_34); storage_dead(_10); goto bb3;"⟩,
+  ⟨"Switch", [17, 19], "storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_live(_40); storage_live(_41); storage_live(_42); _42 = copy tail; storage_live(_43); _43 = copy head; _41 = move _42 wrap.- move _43; storage_dead(_43); storage_dead(_42); storage_live(_44); _44 = cast<u64>(read rupti_cupti::etbl::HW_RING_CAP); _40 = move _41 >= move _44; if move _40 -> bb17 else -> bb19;"⟩,
+  ⟨"rupti_cupti::ffi::lost_etbl", [18, 30], "storage_dead(_44); storage_dead(_41); storage_live(_45); _45 = lost_etbl() -> bb18 (unwind: bb30);"⟩,
+  ⟨"Goto", [27], "storage_dead(_45); _0 = const -1i32; storage_dead(_40); storage_dead(_10); goto bb27;"⟩,
+  ⟨"Goto", [21], "storage_dead(_44); storage_dead(_41); storage_dead(_40); goto bb21;"⟩,
+  ⟨"Goto", [21], "storage_dead(_14); storage_dead(_11); goto bb21;"⟩,
+  ⟨"Switch", [22, 24], "storage_dead(_10); storage_live(_46); storage_live(_47); _47 = copy tail; _46 = move _47 == read core::num::{u64}::MAX; if move _46 -> bb22 else -> bb24;"⟩,
+  ⟨"rupti_cupti::ffi::lost_etbl", [23, 30], "storage_dead(_47); storage_live(_48); _48 = lost_etbl() -> bb23 (unwind: bb30);"⟩,
+  ⟨"Goto", [27], "storage_dead(_48); _0 = const -1i32; storage_dead(_46); goto bb27;"⟩,
+  ⟨"core::sync::atomic::compare_exchange_weak", [25, 30], "storage_dead(_47); storage_dead(_46); storage_live(_49); storage_live(_50); _50 = &(*r).tail; storage_live(_51); _51 = copy tail; storage_live(_52); storage_live(_53); _53 = copy tail; _52 = move _53 wrap.+ const 1u64; storage_dead(_53); storage_live(_54); _54 = core::sync::atomic::Ordering::Relaxed {  }; storage_live(_55); _55 = core::sync::atomic::Ordering::Relaxed {  }; _49 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::compare_exchange_weak<'25>(move _50, move _51, move _52, move _54, move _55) -> bb25 (unwind: bb30);"⟩,
+  ⟨"Switch", [26, 28, 29], "storage_dead(_55); storage_dead(_54); storage_dead(_52); storage_dead(_51); storage_dead(_50); _56 = @discriminant(_49); switch move _56 -> 0isize: bb26, 1isize: bb28, otherwise: bb29;"⟩,
+  ⟨"Goto", [27], "storage_live(_57); storage_live(_58); storage_live(_59); _59 = copy tail; _58 = cast<usize>(move _59); storage_dead(_59); storage_live(_60); _60 = read rupti_cupti::etbl::HW_RING_CAP wrap.- const 1usize; _57 = move _58 & move _60; storage_dead(_60); storage_dead(_58); (*out_slot) = cast<u32>(move _57); storage_dead(_57); _0 = const 0i32; storage_dead(_49); goto bb27;"⟩,
+  ⟨"Return", [], "storage_dead(head); storage_dead(tail); return;"⟩,
+  ⟨"Goto", [3], "storage_live(cur); cur = copy (_49 as variant Result::Err)._0; storage_live(_62); _62 = copy cur; tail = move _62; storage_dead(_62); storage_dead(cur); storage_dead(_49); goto bb3;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_49); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:246 rupti_cupti::etbl::reset
+def «cupti_etbl_reset» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_2); _2 = [const 0u64; 16usize]; (*self).api = [move _2; 2usize]; storage_dead(_2); (*self).dom_all = [const false; 2usize]; (*self).fixed = const 0u32; _0 = (); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2180 rupti_cupti::etbl::reset_outer_tls
+def «cupti_etbl_reset_outer_tls» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::abort_held_rings", [1, 3], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy tls; _2 = abort_held_rings(move _3) -> bb1 (unwind: bb3);"⟩,
+  ⟨"core::ptr::null_mut", [2, 3], "storage_dead(_3); storage_dead(_2); (*tls).outer_reported = const false; (*tls).in_memcpy = const false; (*tls).api_mc_detail = const 0u32; storage_live(_4); _4 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "(*tls).api_stream_handle = move _4; storage_dead(_4); (*tls).api_stream_known = const false; (*tls).api_capturing = const false; (*tls).api_capturing_known = const false; _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:2452 rupti_cupti::etbl::resolve_hw_stream
+def «cupti_etbl_resolve_hw_stream» : Body := ⟨[
+  ⟨"Switch", [1, 4], "storage_live(_0); storage_live(g_stream); g_stream = copy (*tls).g_launch_work.stream; fake_read(g_stream); storage_live(_8); _8 = copy in_qmd; if move _8 -> bb1 else -> bb4;"⟩,
+  ⟨"Switch", [2, 3], "storage_live(_9); storage_live(_10); _10 = copy g_stream; _9 = move _10 != const 0u32; if move _9 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [6], "storage_dead(_10); _0 = copy g_stream; storage_dead(_9); storage_dead(_8); storage_dead(g_stream); goto bb6;"⟩,
+  ⟨"Goto", [4], "storage_dead(_10); goto bb4;"⟩,
+  ⟨"rupti_cupti::etbl::resolve_stream", [5, 7], "storage_dead(_9); storage_dead(_8); storage_live(_11); _11 = copy ctx; storage_live(_12); storage_live(_13); _13 = &(*r); _12 = Option::Some { _0: move _13 }; storage_dead(_13); storage_live(_14); _14 = copy (*tls).api_stream_known; storage_live(_15); _15 = copy (*tls).api_stream_handle; storage_live(_16); _16 = copy strm; storage_live(_17); _17 = copy tid; _0 = resolve_stream<'24>(move _11, move _12, move _14, move _15, move _16, move _17) -> bb5 (unwind: bb7);"⟩,
+  ⟨"Goto", [6], "storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_12); storage_dead(_11); storage_dead(g_stream); goto bb6;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:642 rupti_cupti::etbl::resolve_stream
+def «cupti_etbl_resolve_stream» : Body := ⟨[
+  ⟨"Switch", [1, 9], "storage_live(_0); storage_live(_7); _7 = @discriminant(r); switch move _7 -> 1isize: bb1, otherwise: bb9;"⟩,
+  ⟨"Switch", [2, 8], "storage_live(ring); ring = copy (r as variant Option::Some)._0; storage_live(_9); _9 = copy api_known; if move _9 -> bb2 else -> bb8;"⟩,
+  ⟨"Switch", [3, 7], "storage_live(_10); storage_live(_11); storage_live(_12); _12 = copy api_s; _11 = cast_expose<usize>(move _12); storage_dead(_12); _10 = move _11 <= const 1usize; if move _10 -> bb3 else -> bb7;"⟩,
+  ⟨"Switch", [4, 6], "storage_dead(_11); storage_live(_13); storage_live(_14); storage_live(_15); _15 = copy drv_s; _14 = cast_expose<usize>(move _15); storage_dead(_15); _13 = move _14 > const 2usize; if move _13 -> bb4 else -> bb6;"⟩,
+  ⟨"core::sync::atomic::compare_exchange", [5, 23], "storage_dead(_14); storage_live(_16); storage_live(_17); _17 = &(*ring).default_stream_ptr; storage_live(_18); storage_live(_19); _19 = copy drv_s; _18 = cast_expose<usize>(move _19); storage_dead(_19); storage_live(_20); _20 = core::sync::atomic::Ordering::Release {  }; storage_live(_21); _21 = core::sync::atomic::Ordering::Relaxed {  }; _16 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::compare_exchange<'151>(move _17, const 0usize, move _18, move _20, move _21) -> bb5 (unwind: bb23);"⟩,
+  ⟨"Goto", [8], "storage_dead(_21); storage_dead(_20); storage_dead(_18); storage_dead(_17); storage_dead(_16); goto bb8;"⟩,
+  ⟨"Goto", [8], "storage_dead(_14); goto bb8;"⟩,
+  ⟨"Goto", [8], "storage_dead(_11); goto bb8;"⟩,
+  ⟨"Goto", [9], "storage_dead(_13); storage_dead(_10); storage_dead(_9); storage_dead(ring); goto bb9;"⟩,
+  ⟨"core::option::map_or", [10, 23], "storage_live(def_drv); storage_live(_23); _23 = copy r; storage_live(_24); _24 = rupti_cupti::etbl::resolve_stream::{closure} {  }; def_drv = map_or<&'92 HwCtxRing, u64, rupti_cupti::etbl::resolve_stream::{closure}<'93, '92>>[{built_in impl Sized for &'92 HwCtxRing}, {built_in impl Sized for u64}, {built_in impl Sized for rupti_cupti::etbl::resolve_stream::{closure}<'93, '92>}, {impl FnOnce<(&'_1 HwCtxRing,)> for rupti_cupti::etbl::resolve_stream::{closure}<'_0, '_1>}<'93, '92>, {built_in impl Destruct for rupti_cupti::etbl::resolve_stream::{closure}<'93, '92>}, {built_in impl Destruct for u64}](move _23, const 0u64, move _24) -> bb10 (unwind: bb23);"⟩,
+  ⟨"rupti_cupti::ffi::ctx_default_stream_id", [11, 23], "storage_dead(_24); storage_dead(_23); fake_read(def_drv); storage_live(def_id); storage_live(_26); _26 = copy ctx; def_id = ctx_default_stream_id(move _26) -> bb11 (unwind: bb23);"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_26); fake_read(def_id); storage_live(eff); storage_live(_28); _28 = copy api_known; if move _28 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [14], "eff = copy api_s; goto bb14;"⟩,
+  ⟨"Goto", [14], "eff = copy drv_s; goto bb14;"⟩,
+  ⟨"Switch", [15, 19], "storage_dead(_28); fake_read(eff); storage_live(mapped); storage_live(_30); storage_live(_31); storage_live(_32); _32 = copy eff; _31 = cast_expose<usize>(move _32); storage_dead(_32); _30 = move _31 > const 2usize; if move _30 -> bb15 else -> bb19;"⟩,
+  ⟨"Switch", [16, 18], "storage_dead(_31); storage_live(_33); storage_live(_34); storage_live(_35); storage_live(_36); _36 = copy eff; _35 = cast_expose<usize>(move _36); storage_dead(_36); _34 = cast<u64>(move _35); storage_dead(_35); storage_live(_37); _37 = copy def_drv; _33 = move _34 != move _37; if move _33 -> bb16 else -> bb18;"⟩,
+  ⟨"rupti_cupti::ffi::uid", [17, 23], "storage_dead(_37); storage_dead(_34); storage_live(_38); _38 = copy eff; mapped = uid(move _38) -> bb17 (unwind: bb23);"⟩,
+  ⟨"Goto", [21], "storage_dead(_38); goto bb21;"⟩,
+  ⟨"Goto", [20], "storage_dead(_37); storage_dead(_34); goto bb20;"⟩,
+  ⟨"Goto", [20], "storage_dead(_31); goto bb20;"⟩,
+  ⟨"Goto", [21], "mapped = const 0u32; goto bb21;"⟩,
+  ⟨"rupti::activity::resolve_stream_id", [22, 23], "storage_dead(_33); storage_dead(_30); fake_read(mapped); storage_live(_39); _39 = copy api_known; storage_live(_40); storage_live(_41); storage_live(_42); _42 = copy api_s; _41 = cast_expose<usize>(move _42); storage_dead(_42); _40 = cast<u64>(move _41); storage_dead(_41); storage_live(_43); storage_live(_44); storage_live(_45); _45 = copy drv_s; _44 = cast_expose<usize>(move _45); storage_dead(_45); _43 = cast<u64>(move _44); storage_dead(_44); storage_live(_46); _46 = copy def_drv; storage_live(_47); _47 = copy def_id; storage_live(_48); _48 = copy tid; storage_live(_49); _49 = copy mapped; _0 = resolve_stream_id(move _39, move _40, move _43, move _46, move _47, move _48, move _49) -> bb22 (unwind: bb23);"⟩,
+  ⟨"Return", [], "storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_dead(_43); storage_dead(_40); storage_dead(_39); storage_dead(mapped); storage_dead(eff); storage_dead(def_id); storage_dead(def_drv); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:660 rupti_cupti::etbl::resolve_stream::call_once
+def «cupti_etbl_resolve_stream_call_once» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(ring); ring = noretag move tupled_args._0; storage_live(_4); storage_live(_5); _5 = &(*ring).default_stream_ptr; storage_live(_6); _6 = core::sync::atomic::Ordering::Acquire {  }; _4 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'9>(move _5, move _6) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); _0 = cast<u64>(move _4); storage_dead(_4); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1177 rupti_cupti::etbl::retire_one_ring
+def «cupti_etbl_retire_one_ring» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::wait_ring_quiescent", [1, 49], "storage_live(_0); storage_live(_36); storage_live(_47); storage_live(_6); storage_live(_7); _7 = &(*r); _6 = wait_ring_quiescent<'16>(move _7) -> bb1 (unwind: bb49);"⟩,
+  ⟨"Switch", [2, 5], "if move _6 -> bb2 else -> bb5;"⟩,
+  ⟨"core::sync::atomic::store", [3, 49], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = &(*r).ctx; storage_live(_10); _10 = core::sync::atomic::Ordering::Release {  }; _8 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'20>(move _9, read ETBL_CTX_DEFERRED, move _10) -> bb3 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::etbl::clear_tls_ring_cache", [4, 49], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_live(_11); storage_live(_12); _12 = copy i; _11 = clear_tls_ring_cache(move _12) -> bb4 (unwind: bb49);"⟩,
+  ⟨"Goto", [48], "storage_dead(_12); storage_dead(_11); _0 = (); storage_dead(_6); goto bb48;"⟩,
+  ⟨"rupti_cupti::etbl::drain_ring_inner", [6, 49], "storage_dead(_7); storage_dead(_6); storage_live(_13); storage_live(_14); _14 = copy i; _13 = drain_ring_inner(move _14, const true, const true) -> bb6 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_teardown_ring", [7, 49], "storage_dead(_14); storage_dead(_13); storage_live(tmod); storage_live(_16); storage_live(_17); _17 = copy i; _16 = cast<i32>(move _17); storage_dead(_17); tmod = qmd_teardown_ring(move _16) -> bb7 (unwind: bb49);"⟩,
+  ⟨"core::cell::get", [8, 49], "storage_dead(_16); fake_read(tmod); storage_live(old); storage_live(_19); storage_live(_20); _20 = &(*r).storage; _19 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'24, RingStorage>[{built_in impl MetaSized for RingStorage}](move _20) -> bb8 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::etbl::empty", [9, 49], "storage_dead(_20); old = copy (*_19); fake_read(old); storage_dead(_19); storage_live(_21); _21 = rupti_cupti::etbl::{RingStorage}::empty() -> bb9 (unwind: bb49);"⟩,
+  ⟨"core::cell::get", [10, 49], "storage_live(_22); storage_live(_23); _23 = &(*r).storage; _22 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'27, RingStorage>[{built_in impl MetaSized for RingStorage}](move _23) -> bb10 (unwind: bb49);"⟩,
+  ⟨"core::sync::atomic::store", [11, 49], "storage_dead(_23); (*_22) = move _21; storage_dead(_21); storage_dead(_22); storage_live(_24); storage_live(_25); _25 = &(*r).head; storage_live(_26); _26 = core::sync::atomic::Ordering::Relaxed {  }; _24 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'31>(move _25, const 0u64, move _26) -> bb11 (unwind: bb49);"⟩,
+  ⟨"core::sync::atomic::store", [12, 49], "storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_live(_27); storage_live(_28); _28 = &(*r).cached_head; storage_live(_29); _29 = core::sync::atomic::Ordering::Relaxed {  }; _27 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'34>(move _28, const 0u64, move _29) -> bb12 (unwind: bb49);"⟩,
+  ⟨"core::sync::atomic::store", [13, 49], "storage_dead(_29); storage_dead(_28); storage_dead(_27); storage_live(_30); storage_live(_31); _31 = &(*r).tail; storage_live(_32); _32 = core::sync::atomic::Ordering::Relaxed {  }; _30 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'37>(move _31, const 0u64, move _32) -> bb13 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [14, 49], "storage_dead(_32); storage_dead(_31); storage_dead(_30); storage_live(prev); prev = rupti_cupti::etbl::etbl_set_in_alloc(const true) -> bb14 (unwind: bb49);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [15, 49], "fake_read(prev); storage_live(_34); storage_live(_35); _35 = copy tmod; _34 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _35) -> bb15 (unwind: bb49);"⟩,
+  ⟨"Switch", [16, 17], "if move _34 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [24], "storage_dead(_35); goto bb24;"⟩,
+  ⟨"Switch", [18, 24], "storage_dead(_35); _36 = @discriminant(unload_mod); switch move _36 -> 1isize: bb18, otherwise: bb24;"⟩,
+  ⟨"rupti_cupti::ffi::dyn_current_context", [19, 49], "storage_live(um); um = copy (unload_mod as variant Option::Some)._0; storage_live(_38); storage_live(_39); _39 = dyn_current_context() -> bb19 (unwind: bb49);"⟩,
+  ⟨"Switch", [20, 22], "storage_live(_40); storage_live(_41); _41 = copy c; _40 = cast_with_exposed<*mut c_void>(move _41); storage_dead(_41); _38 = move _39 == move _40; if move _38 -> bb20 else -> bb22;"⟩,
+  ⟨"Indirect", [21, 49], "storage_dead(_40); storage_dead(_39); storage_live(_42); storage_live(_43); _43 = copy um; storage_live(_44); _44 = copy tmod; _42 = (move _43)(move _44) -> bb21 (unwind: bb49);"⟩,
+  ⟨"Goto", [23], "storage_dead(_44); storage_dead(_43); storage_dead(_42); goto bb23;"⟩,
+  ⟨"Goto", [23], "storage_dead(_40); storage_dead(_39); goto bb23;"⟩,
+  ⟨"Goto", [24], "storage_dead(_38); storage_dead(um); goto bb24;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [25, 49], "storage_dead(_34); storage_live(_45); storage_live(_46); _46 = copy old.host; _45 = core::ptr::mut_ptr::{*mut T}::is_null<HwStampSlot>(move _46) -> bb25 (unwind: bb49);"⟩,
+  ⟨"Switch", [26, 27], "if move _45 -> bb26 else -> bb27;"⟩,
+  ⟨"Goto", [31], "storage_dead(_46); goto bb31;"⟩,
+  ⟨"Switch", [28, 31], "storage_dead(_46); _47 = @discriminant(free_h); switch move _47 -> 1isize: bb28, otherwise: bb31;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [29, 49], "storage_live(fh); fh = copy (free_h as variant Option::Some)._0; storage_live(_49); storage_live(_50); _50 = copy fh; storage_live(_51); storage_live(_52); _52 = copy old.host; _51 = core::ptr::mut_ptr::{*mut T}::cast<HwStampSlot, c_void>[{built_in impl Sized for c_void}](move _52) -> bb29 (unwind: bb49);"⟩,
+  ⟨"Indirect", [30, 49], "storage_dead(_52); _49 = (move _50)(move _51) -> bb30 (unwind: bb49);"⟩,
+  ⟨"Goto", [31], "storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(fh); goto bb31;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [32, 49], "storage_dead(_45); storage_live(_53); storage_live(_54); _54 = copy old.meta; _53 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _54) -> bb32 (unwind: bb49);"⟩,
+  ⟨"Switch", [33, 34], "if move _53 -> bb33 else -> bb34;"⟩,
+  ⟨"Goto", [38], "storage_dead(_54); goto bb38;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [35, 49], "storage_dead(_54); storage_live(_55); storage_live(_56); storage_live(_57); _57 = copy old.meta; _56 = core::ptr::mut_ptr::{*mut T}::cast<Work, c_void>[{built_in impl Sized for c_void}](move _57) -> bb35 (unwind: bb49);"⟩,
+  ⟨"core::mem::size_of", [36, 49], "storage_dead(_57); storage_live(_58); storage_live(_59); _59 = size_of<Work>[{built_in impl Sized for Work}]() -> bb36 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [37, 49], "_58 = read rupti_cupti::etbl::HW_RING_CAP wrap.* move _59; storage_dead(_59); _55 = munmap_anon(move _56, move _58) -> bb37 (unwind: bb49);"⟩,
+  ⟨"Goto", [38], "storage_dead(_58); storage_dead(_56); storage_dead(_55); goto bb38;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [39, 49], "storage_dead(_53); storage_live(_60); storage_live(_61); _61 = copy old.state; _60 = core::ptr::mut_ptr::{*mut T}::is_null<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8]>(move _61) -> bb39 (unwind: bb49);"⟩,
+  ⟨"Switch", [40, 41], "if move _60 -> bb40 else -> bb41;"⟩,
+  ⟨"Goto", [44], "storage_dead(_61); goto bb44;"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [42, 49], "storage_dead(_61); storage_live(_62); storage_live(_63); storage_live(_64); _64 = copy old.state; _63 = core::ptr::mut_ptr::{*mut T}::cast<Atomic<u8>[{built_in impl Sized for u8}, impl_AtomicPrimitive_for_u8], c_void>[{built_in impl Sized for c_void}](move _64) -> bb42 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::ffi::munmap_anon", [43, 49], "storage_dead(_64); _62 = munmap_anon(move _63, read rupti_cupti::etbl::HW_RING_CAP) -> bb43 (unwind: bb49);"⟩,
+  ⟨"Goto", [44], "storage_dead(_63); storage_dead(_62); goto bb44;"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [45, 49], "storage_dead(_60); storage_live(_65); storage_live(_66); _66 = copy prev; _65 = rupti_cupti::etbl::etbl_set_in_alloc(move _66) -> bb45 (unwind: bb49);"⟩,
+  ⟨"core::sync::atomic::store", [46, 49], "storage_dead(_66); storage_dead(_65); storage_live(_67); storage_live(_68); _68 = &(*r).ctx; storage_live(_69); _69 = core::sync::atomic::Ordering::Release {  }; _67 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::store<'40>(move _68, const 0usize, move _69) -> bb46 (unwind: bb49);"⟩,
+  ⟨"rupti_cupti::etbl::clear_tls_ring_cache", [47, 49], "storage_dead(_69); storage_dead(_68); storage_dead(_67); storage_live(_70); storage_live(_71); _71 = copy i; _70 = clear_tls_ring_cache(move _71) -> bb47 (unwind: bb49);"⟩,
+  ⟨"Goto", [48], "storage_dead(_71); storage_dead(_70); _0 = (); storage_dead(prev); storage_dead(old); storage_dead(tmod); goto bb48;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:356 rupti_cupti::etbl::ring_at
+def «cupti_etbl_ring_at» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy idx; _2 = move _3 < const 0i32; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [4], "storage_dead(_3); _0 = Option::None {  }; goto bb4;"⟩,
+  ⟨"core::slice::get", [3, 5], "storage_dead(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &HW_RINGS; _5 = &(*_6); _4 = unsize_cast<&'25 [HwCtxRing], 16usize>(move _5); storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy idx; _7 = cast<usize>(move _8); storage_dead(_8); _0 = core::slice::{[T]}::get<'29, HwCtxRing, usize>[{built_in impl Sized for HwCtxRing}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwCtxRing>[{built_in impl Sized for HwCtxRing}]](move _4, move _7) -> bb3 (unwind: bb5);"⟩,
+  ⟨"Goto", [4], "storage_dead(_7); storage_dead(_4); storage_dead(_6); goto bb4;"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1292 rupti_cupti::etbl::ring_info
+def «cupti_etbl_ring_info» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::ring_at", [1, 11], "storage_live(_0); storage_live(_6); storage_live(r); storage_live(_3); storage_live(_4); storage_live(_5); _5 = copy ridx; _4 = ring_at(move _5) -> bb1 (unwind: bb11);"⟩,
+  ⟨"core::option::branch", [2, 11], "storage_dead(_5); _3 = branch<&'39 HwCtxRing>[{built_in impl Sized for &'39 HwCtxRing}](move _4) -> bb2 (unwind: bb11);"⟩,
+  ⟨"Switch", [3, 7, 10], "storage_dead(_4); _6 = @discriminant(_3); switch move _6 -> 0isize: bb3, 1isize: bb7, otherwise: bb10;"⟩,
+  ⟨"core::cell::get", [4, 11], "storage_live(val); val = copy (_3 as variant ControlFlow::Continue)._0; r = copy val; storage_dead(val); fake_read(r); storage_dead(_3); storage_live(gpu_va); storage_live(_11); storage_live(_12); _12 = &(*r).storage; _11 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'65, RingStorage>[{built_in impl MetaSized for RingStorage}](move _12) -> bb4 (unwind: bb11);"⟩,
+  ⟨"core::sync::atomic::load", [5, 11], "storage_dead(_12); gpu_va = copy (*_11).gpu_va; fake_read(gpu_va); storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy gpu_va; storage_live(_15); storage_live(_16); _16 = &(*r).dev; storage_live(_17); _17 = core::sync::atomic::Ordering::Acquire {  }; _15 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'69>(move _16, move _17) -> bb5 (unwind: bb11);"⟩,
+  ⟨"core::sync::atomic::load", [6, 11], "storage_dead(_17); storage_dead(_16); storage_live(_18); storage_live(_19); _19 = &(*r).ctx_uid; storage_live(_20); _20 = core::sync::atomic::Ordering::Acquire {  }; _18 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'77>(move _19, move _20) -> bb6 (unwind: bb11);"⟩,
+  ⟨"Goto", [9], "storage_dead(_20); storage_dead(_19); _13 = (move _14, move _15, move _18); storage_dead(_18); storage_dead(_15); storage_dead(_14); _0 = Option::Some { _0: move _13 }; storage_dead(_13); storage_dead(gpu_va); storage_dead(r); goto bb9;"⟩,
+  ⟨"core::option::from_residual", [8, 11], "storage_live(residual); residual = copy (_3 as variant ControlFlow::Break)._0; storage_live(_8); _8 = copy residual; _0 = from_residual<(u64, i32, u32)>[{built_in impl Sized for (u64, i32, u32)}](move _8) -> bb8 (unwind: bb11);"⟩,
+  ⟨"Goto", [9], "storage_dead(_8); storage_dead(residual); storage_dead(_3); storage_dead(r); goto bb9;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_3); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:393 rupti_cupti::etbl::set_bit_raw
+def «cupti_etbl_set_bit_raw» : Body := ⟨[
+  ⟨"rupti::hw_stamp::etbl_bit_pos", [1, 14], "storage_live(_0); storage_live(_11); storage_live(_16); storage_live(_18); storage_live(_24); storage_live(_26); storage_live(_8); storage_live(_9); _9 = copy pub_dom; storage_live(_10); _10 = copy id; _8 = etbl_bit_pos(move _9, move _10) -> bb1 (unwind: bb14);"⟩,
+  ⟨"Switch", [2, 12], "storage_dead(_10); storage_dead(_9); _11 = @discriminant(_8); switch move _11 -> 1isize: bb2, otherwise: bb12;"⟩,
+  ⟨"Switch", [3, 7], "storage_live(d); d = copy (_8 as variant Option::Some)._0._0; storage_live(w); w = copy (_8 as variant Option::Some)._0._1; storage_live(mask); mask = copy (_8 as variant Option::Some)._0._2; storage_dead(_8); storage_live(_12); _12 = copy on; if move _12 -> bb3 else -> bb7;"⟩,
+  ⟨"Assert", [4, 14], "storage_live(_13); storage_live(_14); storage_live(_15); _15 = copy d; fake_read((*bits)); _16 = copy _15 < const 2usize; assert assert(move _16 == true) (bounds_check) -> bb4 (unwind: bb14);"⟩,
+  ⟨"Assert", [5, 14], "storage_live(_17); _17 = copy w; fake_read((*bits)[copy _15]); _18 = copy _17 < const 16usize; assert assert(move _18 == true) (bounds_check) -> bb5 (unwind: bb14);"⟩,
+  ⟨"core::sync::atomic::fetch_or", [6, 14], "_14 = &(*bits)[copy _15][copy _17]; storage_live(_19); _19 = copy mask; storage_live(_20); _20 = core::sync::atomic::Ordering::AcqRel {  }; _13 = fetch_or<'8>(move _14, move _19, move _20) -> bb6 (unwind: bb14);"⟩,
+  ⟨"Goto", [11], "storage_dead(_20); storage_dead(_19); storage_dead(_14); storage_dead(_17); storage_dead(_15); storage_dead(_13); _0 = (); goto bb11;"⟩,
+  ⟨"Assert", [8, 14], "storage_live(_21); storage_live(_22); storage_live(_23); _23 = copy d; fake_read((*bits)); _24 = copy _23 < const 2usize; assert assert(move _24 == true) (bounds_check) -> bb8 (unwind: bb14);"⟩,
+  ⟨"Assert", [9, 14], "storage_live(_25); _25 = copy w; fake_read((*bits)[copy _23]); _26 = copy _25 < const 16usize; assert assert(move _26 == true) (bounds_check) -> bb9 (unwind: bb14);"⟩,
+  ⟨"core::sync::atomic::fetch_and", [10, 14], "_22 = &(*bits)[copy _23][copy _25]; storage_live(_27); storage_live(_28); _28 = copy mask; _27 = ~(move _28); storage_dead(_28); storage_live(_29); _29 = core::sync::atomic::Ordering::AcqRel {  }; _21 = fetch_and<'12>(move _22, move _27, move _29) -> bb10 (unwind: bb14);"⟩,
+  ⟨"Goto", [11], "storage_dead(_29); storage_dead(_27); storage_dead(_22); storage_dead(_25); storage_dead(_23); storage_dead(_21); _0 = (); goto bb11;"⟩,
+  ⟨"Goto", [13], "storage_dead(_12); storage_dead(mask); storage_dead(w); storage_dead(d); goto bb13;"⟩,
+  ⟨"Goto", [13], "storage_dead(_8); _0 = (); goto bb13;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:404 rupti_cupti::etbl::set_bit_with_alias
+def «cupti_etbl_set_bit_with_alias» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::set_bit_raw", [1, 7], "storage_live(_0); storage_live(_13); storage_live(_5); storage_live(_6); _6 = &(*bits); storage_live(_7); _7 = copy pub_dom; storage_live(_8); _8 = copy id; storage_live(_9); _9 = copy on; _5 = set_bit_raw<'10>(move _6, move _7, move _8, move _9) -> bb1 (unwind: bb7);"⟩,
+  ⟨"rupti::hw_stamp::etbl_cbid_alias", [2, 7], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(_10); storage_live(_11); _11 = copy pub_dom; storage_live(_12); _12 = copy id; _10 = etbl_cbid_alias(move _11, move _12) -> bb2 (unwind: bb7);"⟩,
+  ⟨"Switch", [3, 5], "storage_dead(_12); storage_dead(_11); _13 = @discriminant(_10); switch move _13 -> 1isize: bb3, otherwise: bb5;"⟩,
+  ⟨"rupti_cupti::etbl::set_bit_raw", [4, 7], "storage_live(alias); alias = copy (_10 as variant Option::Some)._0; storage_live(_15); storage_live(_16); _16 = &(*bits); storage_live(_17); _17 = copy alias; storage_live(_18); _18 = copy on; _15 = set_bit_raw<'13>(move _16, const 2u32, move _17, move _18) -> bb4 (unwind: bb7);"⟩,
+  ⟨"Goto", [5], "storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(alias); goto bb5;"⟩,
+  ⟨"core::sync::atomic::fetch_add", [6, 7], "storage_dead(_10); storage_live(_19); storage_live(_20); storage_live(_21); _21 = &ETBL_BITS_GEN; _20 = &(*_21); storage_live(_22); _22 = core::sync::atomic::Ordering::Release {  }; _19 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'18>(move _20, const 1u64, move _22) -> bb6 (unwind: bb7);"⟩,
+  ⟨"Return", [], "storage_dead(_22); storage_dead(_20); storage_dead(_21); storage_dead(_19); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1386 rupti_cupti::etbl::site_cb_enabled
+def «cupti_etbl_site_cb_enabled» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::test_bit", [1, 2], "storage_live(_0); storage_live(_3); storage_live(_4); storage_live(_5); _5 = &ETBL_CB_BITS; _4 = &(*_5); _3 = &(*_4); storage_live(_6); _6 = copy pub_dom; storage_live(_7); _7 = copy cbid; _0 = test_bit<'8>(move _3, move _6, move _7) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_7); storage_dead(_6); storage_dead(_3); storage_dead(_5); storage_dead(_4); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:3296 rupti_cupti::etbl::sync_domains_once
+def «cupti_etbl_sync_domains_once» : Body := ⟨[
+  ⟨"rupti_cupti::etbl::etbl_active", [1, 69], "storage_live(_0); storage_live(_74); storage_live(_99); storage_live(_102); storage_live(_111); storage_live(_114); storage_live(_122); storage_live(_4); _4 = etbl_active() -> bb1 (unwind: bb69);"⟩,
+  ⟨"Switch", [2, 67], "if move _4 -> bb2 else -> bb67;"⟩,
+  ⟨"rupti_cupti::ffi::in_fork_child", [3, 69], "storage_live(_5); _5 = in_fork_child() -> bb3 (unwind: bb69);"⟩,
+  ⟨"Switch", [67, 4], "if move _5 -> bb67 else -> bb4;"⟩,
+  ⟨"rupti_cupti::ffi::users_exiting", [5, 69], "storage_live(_6); _6 = users_exiting() -> bb5 (unwind: bb69);"⟩,
+  ⟨"Switch", [67, 6], "if move _6 -> bb67 else -> bb6;"⟩,
+  ⟨"rupti_cupti::etbl::compute_sigs", [7, 69], "storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_live(_10); _10 = compute_sigs() -> bb7 (unwind: bb69);"⟩,
+  ⟨"core::sync::atomic::load", [8, 69], "storage_live(sig_a); sig_a = copy _10._0; storage_live(sig_b); sig_b = copy _10._1; storage_live(k); k = copy _10._2; storage_dead(_10); storage_live(_11); storage_live(_12); _12 = copy sig_a; storage_live(_13); storage_live(_14); storage_live(_15); _15 = &ETBL_SIG_A; _14 = &(*_15); storage_live(_16); _16 = core::sync::atomic::Ordering::Acquire {  }; _13 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'36>(move _14, move _16) -> bb8 (unwind: bb69);"⟩,
+  ⟨"Switch", [9, 13], "storage_dead(_16); storage_dead(_14); _11 = move _12 == move _13; if move _11 -> bb9 else -> bb13;"⟩,
+  ⟨"core::sync::atomic::load", [10, 69], "storage_dead(_15); storage_dead(_13); storage_dead(_12); storage_live(_17); storage_live(_18); _18 = copy sig_b; storage_live(_19); storage_live(_20); storage_live(_21); _21 = &ETBL_SIG_B; _20 = &(*_21); storage_live(_22); _22 = core::sync::atomic::Ordering::Acquire {  }; _19 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'40>(move _20, move _22) -> bb10 (unwind: bb69);"⟩,
+  ⟨"Switch", [11, 12], "storage_dead(_22); storage_dead(_20); _17 = move _18 == move _19; if move _17 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [68], "storage_dead(_21); storage_dead(_19); storage_dead(_18); _0 = const false; storage_dead(_17); storage_dead(_11); storage_dead(k); storage_dead(sig_b); storage_dead(sig_a); goto bb68;"⟩,
+  ⟨"Goto", [14], "storage_dead(_21); storage_dead(_19); storage_dead(_18); goto bb14;"⟩,
+  ⟨"Goto", [14], "storage_dead(_15); storage_dead(_13); storage_dead(_12); goto bb14;"⟩,
+  ⟨"rupti_cupti::qmd::qmd_patched_live_count", [15, 69], "storage_dead(_17); storage_dead(_11); storage_live(qmd_disarm); storage_live(_24); _24 = qmd_patched_live_count() -> bb15 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::scopes::scope_is_scoped", [16, 69], "qmd_disarm = move _24 != const 0u32; storage_dead(_24); fake_read(qmd_disarm); storage_live(force_all); force_all = scope_is_scoped() -> bb16 (unwind: bb69);"⟩,
+  ⟨"Switch", [17, 18], "fake_read(force_all); storage_live(need_gpu); storage_live(_27); storage_live(_28); storage_live(_29); _29 = copy k; _28 = move _29 & read ACT_GPU_ALL; storage_dead(_29); _27 = move _28 != const 0u64; if move _27 -> bb17 else -> bb18;"⟩,
+  ⟨"Goto", [19], "storage_dead(_28); need_gpu = const true; goto bb19;"⟩,
+  ⟨"Goto", [19], "storage_dead(_28); need_gpu = copy force_all; goto bb19;"⟩,
+  ⟨"rupti_cupti::ffi::subscriber_ptr", [20, 69], "storage_dead(_27); fake_read(need_gpu); storage_live(sub); storage_live(_31); storage_live(_32); _32 = subscriber_ptr() -> bb20 (unwind: bb69);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [21, 69], "_31 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _32) -> bb21 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::ffi::capture_depth", [22, 69], "storage_dead(_32); sub = ~(move _31); storage_dead(_31); fake_read(sub); storage_live(cap_active); storage_live(_34); _34 = capture_depth() -> bb22 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::qmd::qmd_is_ready", [23, 69], "cap_active = move _34 != const 0u32; storage_dead(_34); fake_read(cap_active); storage_live(want_fixed); storage_live(_36); _36 = copy k; storage_live(_37); _37 = qmd_is_ready() -> bb23 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::scopes::domain_bits", [24, 69], "storage_live(_38); _38 = copy qmd_disarm; storage_live(_39); _39 = copy force_all; storage_live(_40); storage_live(_41); _41 = domain_bits(const 3u32) -> bb24 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::scopes::domain_bits", [25, 69], "_40 = move _41 != const 0u64; storage_dead(_41); storage_live(_42); storage_live(_43); _43 = domain_bits(const 4u32) -> bb25 (unwind: bb69);"⟩,
+  ⟨"rupti::hw_stamp::etbl_want_fixed_mask", [26, 69], "_42 = move _43 != const 0u64; storage_dead(_43); want_fixed = etbl_want_fixed_mask(move _36, move _37, move _38, move _39, move _40, move _42) -> bb26 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::etbl::build_want_api", [27, 69], "storage_dead(_42); storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); fake_read(want_fixed); storage_live(_46); storage_live(_47); _47 = copy k; storage_live(_48); _48 = copy need_gpu; storage_live(_49); _49 = copy qmd_disarm; storage_live(_50); _50 = copy force_all; storage_live(_51); _51 = copy sub; storage_live(_52); _52 = copy cap_active; _46 = build_want_api(move _47, move _48, move _49, move _50, move _51, move _52) -> bb27 (unwind: bb69);"⟩,
+  ⟨"core::cell::get", [28, 69], "storage_dead(_52); storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(_48); storage_dead(_47); storage_live(want_api); want_api = copy _46._0; storage_live(want_all); want_all = copy _46._1; storage_dead(_46); storage_live(cur_fixed); storage_live(_54); storage_live(_55); storage_live(_56); _56 = &APPLIED; _55 = &(*_56)._0; _54 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'45, AppliedState>[{built_in impl MetaSized for AppliedState}](move _55) -> bb28 (unwind: bb69);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [29, 69], "storage_dead(_55); cur_fixed = copy (*_54).fixed; fake_read(cur_fixed); storage_dead(_56); storage_dead(_54); storage_live(add_fixed); storage_live(_58); _58 = copy want_fixed; storage_live(_59); storage_live(_60); _60 = copy cur_fixed; _59 = ~(move _60); storage_dead(_60); add_fixed = move _58 & move _59; storage_dead(_59); storage_dead(_58); fake_read(add_fixed); storage_live(del_fixed); storage_live(_62); _62 = copy cur_fixed; storage_live(_63); storage_live(_64); _64 = copy want_fixed; _63 = ~(move _64); storage_dead(_64); del_fixed = move _62 & move _63; storage_dead(_63); storage_dead(_62); fake_read(del_fixed); storage_live(want_qmd_ctx); storage_live(_66); storage_live(_67); _67 = copy want_fixed; _66 = move _67 & const 1u32; storage_dead(_67); want_qmd_ctx = move _66 != const 0u32; storage_dead(_66); fake_read(want_qmd_ctx); storage_live(_68); storage_live(_69); _69 = Range { start: const 0u32, end: const 7u32 }; _68 = impl_IntoIterator_for_T::into_iter<Range<u32>[{built_in impl Sized for u32}]>[{built_in impl Sized for Range<u32>[{built_in impl Sized for u32}]}, impl_Iterator_for_Range<u32>[{built_in impl Sized for u32}, impl_Step_for_u32]](move _69) -> bb29 (unwind: bb69);"⟩,
+  ⟨"Goto", [30], "storage_dead(_69); storage_live(iter_70); iter_70 = move _68; goto bb30;"⟩,
+  ⟨"core::iter::range::next", [31, 69], "storage_live(_71); storage_live(_72); storage_live(_73); _73 = &mut iter_70; _72 = &two-phase-mut (*_73); _71 = impl_Iterator_for_Range::next<'49, u32>[{built_in impl Sized for u32}, impl_Step_for_u32](move _72) -> bb31 (unwind: bb69);"⟩,
+  ⟨"Switch", [32, 61, 66], "storage_dead(_72); _74 = @discriminant(_71); switch move _74 -> 0isize: bb32, 1isize: bb61, otherwise: bb66;"⟩,
+  ⟨"core::cell::get", [33, 69], "storage_dead(_73); storage_dead(_71); storage_dead(iter_70); storage_dead(_68); storage_live(applied); storage_live(_88); storage_live(_89); storage_live(_90); storage_live(_91); _91 = &APPLIED; _90 = &(*_91)._0; _89 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'53, AppliedState>[{built_in impl MetaSized for AppliedState}](move _90) -> bb33 (unwind: bb69);"⟩,
+  ⟨"Assert", [34, 69], "storage_dead(_90); _88 = &mut (*_89); applied = &mut (*_88); fake_read(applied); storage_dead(_91); storage_dead(_88); storage_live(_92); storage_live(_93); _93 = copy en_dom; storage_live(_94); _94 = copy en_cb; storage_live(_95); _95 = copy handle; storage_live(_96); storage_live(_97); storage_live(_98); _98 = const 1usize; fake_read(want_api); _99 = copy _98 < const 2usize; assert assert(move _99 == true) (bounds_check) -> bb34 (unwind: bb69);"⟩,
+  ⟨"Assert", [35, 69], "_97 = &want_api[copy _98]; _96 = &(*_97); storage_live(_100); storage_live(_101); _101 = const 1usize; fake_read(want_all); _102 = copy _101 < const 2usize; assert assert(move _102 == true) (bounds_check) -> bb35 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::etbl::diff_api_domain", [36, 69], "_100 = copy want_all[copy _101]; storage_live(_103); _103 = &two-phase-mut (*applied); _92 = diff_api_domain<'60, '61>(move _93, move _94, move _95, const 7u32, const 1usize, move _96, move _100, move _103) -> bb36 (unwind: bb69);"⟩,
+  ⟨"Assert", [37, 69], "storage_dead(_103); storage_dead(_100); storage_dead(_96); storage_dead(_95); storage_dead(_94); storage_dead(_93); storage_dead(_101); storage_dead(_98); storage_dead(_97); storage_dead(_92); storage_live(_104); storage_live(_105); _105 = copy en_dom; storage_live(_106); _106 = copy en_cb; storage_live(_107); _107 = copy handle; storage_live(_108); storage_live(_109); storage_live(_110); _110 = const 0usize; fake_read(want_api); _111 = copy _110 < const 2usize; assert assert(move _111 == true) (bounds_check) -> bb37 (unwind: bb69);"⟩,
+  ⟨"Assert", [38, 69], "_109 = &want_api[copy _110]; _108 = &(*_109); storage_live(_112); storage_live(_113); _113 = const 0usize; fake_read(want_all); _114 = copy _113 < const 2usize; assert assert(move _114 == true) (bounds_check) -> bb38 (unwind: bb69);"⟩,
+  ⟨"rupti_cupti::etbl::diff_api_domain", [39, 69], "_112 = copy want_all[copy _113]; storage_live(_115); _115 = &two-phase-mut (*applied); _104 = diff_api_domain<'66, '67>(move _105, move _106, move _107, const 6u32, const 0usize, move _108, move _112, move _115) -> bb39 (unwind: bb69);"⟩,
+  ⟨"core::iter::traits::collect::into_iter", [40, 69], "storage_dead(_115); storage_dead(_112); storage_dead(_108); storage_dead(_107); storage_dead(_106); storage_dead(_105); storage_dead(_113); storage_dead(_110); storage_dead(_109); storage_dead(_104); storage_dead(_89); storage_dead(applied); storage_live(_116); storage_live(_117); _117 = Range { start: const 0u32, end: const 7u32 }; _116 = impl_IntoIterator_for_T::into_iter<Range<u32>[{built_in impl Sized for u32}]>[{built_in impl Sized for Range<u32>[{built_in impl Sized for u32}]}, impl_Iterator_for_Range<u32>[{built_in impl Sized for u32}, impl_Step_for_u32]](move _117) -> bb40 (unwind: bb69);"⟩,
+  ⟨"Goto", [41], "storage_dead(_117); storage_live(iter_118); iter_118 = move _116; goto bb41;"⟩,
+  ⟨"core::iter::range::next", [42, 69], "storage_live(_119); storage_live(_120); storage_live(_121); _121 = &mut iter_118; _120 = &two-phase-mut (*_121); _119 = impl_Iterator_for_Range::next<'70, u32>[{built_in impl Sized for u32}, impl_Step_for_u32](move _120) -> bb42 (unwind: bb69);"⟩,
+  ⟨"Switch", [43, 55, 60], "storage_dead(_120); _122 = @discriminant(_119); switch move _122 -> 0isize: bb43, 1isize: bb55, otherwise: bb60;"⟩,
+  ⟨"core::cell::get", [44, 69], "storage_dead(_121); storage_dead(_119); storage_dead(iter_118); storage_dead(_116); storage_live(_135); _135 = copy want_fixed; storage_live(_136); storage_live(_137); storage_live(_138); _138 = &APPLIED; _137 = &(*_138)._0; _136 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'74, AppliedState>[{built_in impl MetaSized for AppliedState}](move _137) -> bb44 (unwind: bb69);"⟩,
+  ⟨"Switch", [45, 52], "storage_dead(_137); (*_136).fixed = move _135; storage_dead(_135); storage_dead(_138); storage_dead(_136); storage_live(_139); _139 = copy need_gpu; if move _139 -> bb45 else -> bb52;"⟩,
+  ⟨"rupti_cupti::ffi::dyn_current_context", [46, 69], "storage_live(ctx); ctx = dyn_current_context() -> bb46 (unwind: bb69);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [47, 69], "fake_read(ctx); storage_live(_141); storage_live(_142); _142 = copy ctx; _141 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _142) -> bb47 (unwind: bb69);"⟩,
+  ⟨"Switch", [48, 49], "if move _141 -> bb48 else -> bb49;"⟩,
+  ⟨"Goto", [51], "storage_dead(_142); goto bb51;"⟩,
+  ⟨"rupti_cupti::etbl::ensure_ring", [50, 69], "storage_dead(_142); storage_live(_143); storage_live(_144); _144 = copy ctx; _143 = ensure_ring(move _144) -> bb50 (unwind: bb69);"⟩,
+  ⟨"Goto", [51], "storage_dead(_144); storage_dead(_143); goto bb51;"⟩,
+  ⟨"Goto", [52], "storage_dead(_141); storage_dead(ctx); goto bb52;"⟩,
+  ⟨"core::sync::atomic::store", [53, 69], "storage_dead(_139); storage_live(_145); storage_live(_146); storage_live(_147); _147 = &ETBL_SIG_A; _146 = &(*_147); storage_live(_148); _148 = copy sig_a; storage_live(_149); _149 = core::sync::atomic::Ordering::Release {  }; _145 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'79>(move _146, move _148, move _149) -> bb53 (unwind: bb69);"⟩,
+  ⟨"core::sync::atomic::store", [54, 69], "storage_dead(_149); storage_dead(_148); storage_dead(_146); storage_dead(_147); storage_dead(_145); storage_live(_150); storage_live(_151); storage_live(_152); _152 = &ETBL_SIG_B; _151 = &(*_152); storage_live(_153); _153 = copy sig_b; storage_live(_154); _154 = core::sync::atomic::Ordering::Release {  }; _150 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'83>(move _151, move _153, move _154) -> bb54 (unwind: bb69);"⟩,
+  ⟨"Goto", [68], "storage_dead(_154); storage_dead(_153); storage_dead(_151); storage_dead(_152); storage_dead(_150); _0 = const true; storage_dead(want_qmd_ctx); storage_dead(del_fixed); storage_dead(add_fixed); storage_dead(cur_fixed); storage_dead(want_all); storage_dead(want_api); storage_dead(want_fixed); storage_dead(cap_active); storage_dead(sub); storage_dead(need_gpu); storage_dead(force_all); storage_dead(qmd_disarm); storage_dead(k); storage_dead(sig_b); storage_dead(sig_a); goto bb68;"⟩,
+  ⟨"Switch", [56, 58], "storage_live(bit_123); bit_123 = copy (_119 as variant Option::Some)._0; storage_live(_124); storage_live(_125); storage_live(_126); _126 = copy del_fixed; storage_live(_127); storage_live(_128); _128 = copy bit_123; _127 = const 1u32 wrap.<< move _128; storage_dead(_128); _125 = move _126 & move _127; storage_dead(_127); storage_dead(_126); _124 = move _125 != const 0u32; if move _124 -> bb56 else -> bb58;"⟩,
+  ⟨"rupti_cupti::etbl::apply_fixed_group", [57, 69], "storage_dead(_125); storage_live(_129); storage_live(_130); _130 = copy en_dom; storage_live(_131); _131 = copy en_cb; storage_live(_132); _132 = copy handle; storage_live(_133); _133 = copy bit_123; storage_live(_134); _134 = copy want_qmd_ctx; _129 = apply_fixed_group(move _130, move _131, move _132, move _133, const 0u32, move _134) -> bb57 (unwind: bb69);"⟩,
+  ⟨"Goto", [59], "storage_dead(_134); storage_dead(_133); storage_dead(_132); storage_dead(_131); storage_dead(_130); storage_dead(_129); goto bb59;"⟩,
+  ⟨"Goto", [59], "storage_dead(_125); goto bb59;"⟩,
+  ⟨"Goto", [41], "storage_dead(_124); storage_dead(bit_123); storage_dead(_121); storage_dead(_119); goto bb41;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_119); undefined_behavior;"⟩,
+  ⟨"Switch", [62, 64], "storage_live(bit_75); bit_75 = copy (_71 as variant Option::Some)._0; storage_live(_76); storage_live(_77); storage_live(_78); _78 = copy add_fixed; storage_live(_79); storage_live(_80); _80 = copy bit_75; _79 = const 1u32 wrap.<< move _80; storage_dead(_80); _77 = move _78 & move _79; storage_dead(_79); storage_dead(_78); _76 = move _77 != const 0u32; if move _76 -> bb62 else -> bb64;"⟩,
+  ⟨"rupti_cupti::etbl::apply_fixed_group", [63, 69], "storage_dead(_77); storage_live(_81); storage_live(_82); _82 = copy en_dom; storage_live(_83); _83 = copy en_cb; storage_live(_84); _84 = copy handle; storage_live(_85); _85 = copy bit_75; storage_live(_86); _86 = copy want_qmd_ctx; _81 = apply_fixed_group(move _82, move _83, move _84, move _85, const 1u32, move _86) -> bb63 (unwind: bb69);"⟩,
+  ⟨"Goto", [65], "storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_83); storage_dead(_82); storage_dead(_81); goto bb65;"⟩,
+  ⟨"Goto", [65], "storage_dead(_77); goto bb65;"⟩,
+  ⟨"Goto", [30], "storage_dead(_76); storage_dead(bit_75); storage_dead(_73); storage_dead(_71); goto bb30;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_71); undefined_behavior;"⟩,
+  ⟨"Goto", [68], "_0 = const false; storage_dead(_6); storage_dead(_5); storage_dead(_4); goto bb68;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:364 rupti_cupti::etbl::table_fn
+def «cupti_etbl_table_fn» : Body := ⟨[
+  ⟨"core::sync::atomic::load", [1, 9], "storage_live(_0); storage_live(base); storage_live(_4); _4 = &(*tbl); storage_live(_5); _5 = core::sync::atomic::Ordering::Acquire {  }; base = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::load<'6, *const c_void>[{built_in impl Sized for *const c_void}](move _4, move _5) -> bb1 (unwind: bb9);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [2, 9], "storage_dead(_5); storage_dead(_4); fake_read(base); storage_live(_6); storage_live(_7); _7 = copy base; _6 = core::ptr::mut_ptr::{*mut T}::is_null<*const c_void>(move _7) -> bb2 (unwind: bb9);"⟩,
+  ⟨"Switch", [3, 4], "if move _6 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [8], "storage_dead(_7); _0 = Option::None {  }; storage_dead(_6); storage_dead(base); goto bb8;"⟩,
+  ⟨"core::ptr::mut_ptr::add", [5, 9], "storage_dead(_7); storage_dead(_6); storage_live(ptr); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy base; storage_live(_12); _12 = copy idx; _10 = core::ptr::mut_ptr::{*mut T}::add<*const c_void>[{built_in impl Sized for *const c_void}](move _11, move _12) -> bb5 (unwind: bb9);"⟩,
+  ⟨"core::ptr::const_ptr::cast_mut", [6, 9], "storage_dead(_12); storage_dead(_11); _9 = copy (*_10); ptr = cast_mut<c_void>(move _9) -> bb6 (unwind: bb9);"⟩,
+  ⟨"rupti_cupti::fn_from_ptr", [7, 9], "storage_dead(_9); fake_read(ptr); storage_dead(_10); storage_live(_13); _13 = copy ptr; _0 = fn_from_ptr<F>[TraitClause0, TraitClause1](move _13) -> bb7 (unwind: bb9);"⟩,
+  ⟨"Goto", [8], "storage_dead(_13); storage_dead(ptr); storage_dead(base); goto bb8;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:386 rupti_cupti::etbl::test_bit
+def «cupti_etbl_test_bit» : Body := ⟨[
+  ⟨"rupti::hw_stamp::etbl_bit_pos", [1, 8], "storage_live(_0); storage_live(_10); storage_live(_15); storage_live(_17); storage_live(_7); storage_live(_8); _8 = copy pub_dom; storage_live(_9); _9 = copy id; _7 = etbl_bit_pos(move _8, move _9) -> bb1 (unwind: bb8);"⟩,
+  ⟨"Switch", [2, 6], "storage_dead(_9); storage_dead(_8); _10 = @discriminant(_7); switch move _10 -> 1isize: bb2, otherwise: bb6;"⟩,
+  ⟨"Assert", [3, 8], "storage_live(d); d = copy (_7 as variant Option::Some)._0._0; storage_live(w); w = copy (_7 as variant Option::Some)._0._1; storage_live(mask); mask = copy (_7 as variant Option::Some)._0._2; storage_dead(_7); storage_live(_11); storage_live(_12); storage_live(_13); storage_live(_14); _14 = copy d; fake_read((*bits)); _15 = copy _14 < const 2usize; assert assert(move _15 == true) (bounds_check) -> bb3 (unwind: bb8);"⟩,
+  ⟨"Assert", [4, 8], "storage_live(_16); _16 = copy w; fake_read((*bits)[copy _14]); _17 = copy _16 < const 16usize; assert assert(move _17 == true) (bounds_check) -> bb4 (unwind: bb8);"⟩,
+  ⟨"core::sync::atomic::load", [5, 8], "_13 = &(*bits)[copy _14][copy _16]; storage_live(_18); _18 = core::sync::atomic::Ordering::Relaxed {  }; _12 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::load<'7>(move _13, move _18) -> bb5 (unwind: bb8);"⟩,
+  ⟨"Goto", [7], "storage_dead(_18); storage_dead(_13); storage_live(_19); _19 = copy mask; _11 = move _12 & move _19; storage_dead(_19); storage_dead(_12); _0 = move _11 != const 0u64; storage_dead(_11); storage_dead(mask); storage_dead(w); storage_dead(d); storage_dead(_16); storage_dead(_14); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_7); _0 = const false; goto bb7;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:351 rupti_cupti::etbl::tls_ptr
+def «cupti_etbl_tls_ptr» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::etbl_tls_page", [1, 4], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = etbl_tls_page() -> bb1 (unwind: bb4);"⟩,
+  ⟨"core::ptr::mut_ptr::add", [2, 4], "_1 = core::ptr::mut_ptr::{*mut T}::add<u8>[{built_in impl Sized for u8}](move _2, read TLS_OFF_ETBL) -> bb2 (unwind: bb4);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [3, 4], "storage_dead(_2); _0 = core::ptr::mut_ptr::{*mut T}::cast<u8, EtblTls>[{built_in impl Sized for EtblTls}](move _1) -> bb3 (unwind: bb4);"⟩,
+  ⟨"Return", [], "storage_dead(_1); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:379 rupti_cupti::etbl::unlock_sync
+def «cupti_etbl_unlock_sync» : Body := ⟨[
+  ⟨"core::sync::atomic::store", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); storage_live(_3); _3 = &ETBL_SYNC_LOCK; _2 = &(*_3); storage_live(_4); _4 = core::sync::atomic::Ordering::Release {  }; _1 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'7>(move _2, const false, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_2); storage_dead(_3); storage_dead(_1); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1646 rupti_cupti::etbl::update_begin
+def «cupti_etbl_update_begin» : Body := ⟨[
+  ⟨"core::ptr::const_ptr::is_null", [1, 19], "storage_live(_0); storage_live(_4); storage_live(_5); _5 = copy params; _4 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _5) -> bb1 (unwind: bb19);"⟩,
+  ⟨"Switch", [2, 3], "if move _4 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [6], "storage_dead(_5); goto bb6;"⟩,
+  ⟨"Switch", [4, 8], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy id; _6 = move _7 != const 561u32; if move _6 -> bb4 else -> bb8;"⟩,
+  ⟨"Switch", [5, 7], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy id; _8 = move _9 != const 696u32; if move _8 -> bb5 else -> bb7;"⟩,
+  ⟨"Goto", [6], "storage_dead(_9); goto bb6;"⟩,
+  ⟨"Goto", [18], "_0 = (); storage_dead(_8); storage_dead(_6); storage_dead(_4); goto bb18;"⟩,
+  ⟨"Goto", [9], "storage_dead(_9); goto bb9;"⟩,
+  ⟨"Goto", [9], "storage_dead(_7); goto bb9;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [10, 19], "storage_dead(_8); storage_dead(_6); storage_dead(_4); storage_live(p); storage_live(_11); _11 = copy params; p = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _11) -> bb10 (unwind: bb19);"⟩,
+  ⟨"core::ptr::null_mut", [11, 19], "storage_dead(_11); fake_read(p); storage_live(g); g = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb11 (unwind: bb19);"⟩,
+  ⟨"core::ptr::const_ptr::add", [12, 19], "fake_read(g); storage_live(rep); storage_live(_14); _14 = copy (*p); storage_live(_15); storage_live(_16); storage_live(_17); _17 = copy p; _16 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _17, const 1usize) -> bb12 (unwind: bb19);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_update_begin", [13, 19], "storage_dead(_17); _15 = copy (*_16); storage_live(_18); storage_live(_19); _19 = &mut g; _18 = &raw mut (*_19); rep = etbl_graph_update_begin(move _14, move _15, move _18) -> bb13 (unwind: bb19);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [14, 19], "storage_dead(_18); storage_dead(_15); storage_dead(_14); fake_read(rep); storage_dead(_19); storage_dead(_16); storage_live(_20); storage_live(_21); _21 = copy g; _20 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _21) -> bb14 (unwind: bb19);"⟩,
+  ⟨"Switch", [15, 16], "if move _20 -> bb15 else -> bb16;"⟩,
+  ⟨"Goto", [17], "storage_dead(_21); _0 = (); goto bb17;"⟩,
+  ⟨"Goto", [17], "storage_dead(_21); storage_live(_22); _22 = copy g; (*tls).updating = move _22; storage_dead(_22); storage_live(_23); _23 = copy rep; (*tls).replacement = move _23; storage_dead(_23); _0 = (); goto bb17;"⟩,
+  ⟨"Goto", [18], "storage_dead(_20); storage_dead(rep); storage_dead(g); storage_dead(p); goto bb18;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1661 rupti_cupti::etbl::update_end
+def «cupti_etbl_update_end» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_61); storage_live(full); storage_live(_6); storage_live(_7); _7 = copy id; _6 = move _7 == const 561u32; if move _6 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [3], "storage_dead(_7); full = const true; goto bb3;"⟩,
+  ⟨"Goto", [3], "storage_dead(_7); storage_live(_8); _8 = copy id; full = move _8 == const 696u32; storage_dead(_8); goto bb3;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [4, 68], "storage_dead(_6); fake_read(full); storage_live(p); storage_live(_10); _10 = copy params; p = core::ptr::const_ptr::{*const T}::cast<c_void, *mut c_void>[{built_in impl Sized for *mut c_void}](move _10) -> bb4 (unwind: bb68);"⟩,
+  ⟨"Switch", [5, 19], "storage_dead(_10); fake_read(p); storage_live(_11); storage_live(_12); _12 = copy rc; _11 = move _12 == const 0i32; if move _11 -> bb5 else -> bb19;"⟩,
+  ⟨"Switch", [6, 20], "storage_dead(_12); storage_live(_13); _13 = copy full; if move _13 -> bb6 else -> bb20;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [7, 68], "storage_live(_14); storage_live(_15); _15 = copy p; _14 = core::ptr::const_ptr::{*const T}::is_null<*mut c_void>(move _15) -> bb7 (unwind: bb68);"⟩,
+  ⟨"Switch", [8, 9], "if move _14 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [20], "storage_dead(_15); goto bb20;"⟩,
+  ⟨"Switch", [10, 11], "storage_dead(_15); storage_live(res_ptr); storage_live(_17); storage_live(_18); storage_live(_19); _19 = copy p; storage_live(_20); storage_live(_21); storage_live(_22); _22 = copy id; _21 = move _22 == const 561u32; if move _21 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [12], "storage_dead(_22); _20 = const 3usize; goto bb12;"⟩,
+  ⟨"Goto", [12], "storage_dead(_22); _20 = const 2usize; goto bb12;"⟩,
+  ⟨"core::ptr::const_ptr::add", [13, 68], "storage_dead(_21); _18 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _19, move _20) -> bb13 (unwind: bb68);"⟩,
+  ⟨"core::ptr::mut_ptr::cast", [14, 68], "storage_dead(_20); storage_dead(_19); _17 = copy (*_18); res_ptr = core::ptr::mut_ptr::{*mut T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _17) -> bb14 (unwind: bb68);"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [15, 68], "storage_dead(_17); fake_read(res_ptr); storage_dead(_18); storage_live(_23); storage_live(_24); _24 = copy res_ptr; _23 = core::ptr::mut_ptr::{*mut T}::is_null<i32>(move _24) -> bb15 (unwind: bb68);"⟩,
+  ⟨"Switch", [16, 17], "if move _23 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [18], "storage_dead(_24); goto bb18;"⟩,
+  ⟨"Goto", [18], "storage_dead(_24); storage_live(_25); _25 = copy (*res_ptr); rc = move _25; storage_dead(_25); goto bb18;"⟩,
+  ⟨"Goto", [20], "storage_dead(_23); storage_dead(res_ptr); goto bb20;"⟩,
+  ⟨"Goto", [20], "storage_dead(_12); goto bb20;"⟩,
+  ⟨"Switch", [21, 33], "storage_dead(_14); storage_dead(_13); storage_dead(_11); storage_live(updating); updating = copy (*tls).updating; fake_read(updating); storage_live(_27); _27 = copy full; if move _27 -> bb21 else -> bb33;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [22, 68], "storage_live(_28); storage_live(_29); _29 = copy updating; _28 = core::ptr::mut_ptr::{*mut T}::is_null<GraphEntry>(move _29) -> bb22 (unwind: bb68);"⟩,
+  ⟨"Switch", [23, 24], "if move _28 -> bb23 else -> bb24;"⟩,
+  ⟨"Goto", [33], "storage_dead(_29); goto bb33;"⟩,
+  ⟨"core::ptr::null_mut", [25, 68], "storage_dead(_29); storage_live(candidate); candidate = copy (*tls).replacement; fake_read(candidate); storage_live(_31); _31 = null_mut<GraphEntry>[impl_Thin_for_T<GraphEntry>[{built_in impl Pointee for GraphEntry where Metadata  = ()}]]() -> bb25 (unwind: bb68);"⟩,
+  ⟨"core::ptr::null_mut", [26, 68], "(*tls).updating = move _31; storage_dead(_31); storage_live(_32); _32 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb26 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [27, 68], "(*tls).replacement = move _32; storage_dead(_32); storage_live(new_graph); storage_live(_34); storage_live(_35); _35 = copy p; _34 = core::ptr::const_ptr::{*const T}::is_null<*mut c_void>(move _35) -> bb27 (unwind: bb68);"⟩,
+  ⟨"Switch", [28, 29], "if move _34 -> bb28 else -> bb29;"⟩,
+  ⟨"core::ptr::null_mut", [31, 68], "storage_dead(_35); new_graph = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb31 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::add", [30, 68], "storage_dead(_35); storage_live(_36); storage_live(_37); _37 = copy p; _36 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _37, const 1usize) -> bb30 (unwind: bb68);"⟩,
+  ⟨"Goto", [31], "storage_dead(_37); new_graph = copy (*_36); storage_dead(_36); goto bb31;"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_update_commit", [32, 68], "storage_dead(_34); fake_read(new_graph); storage_live(_38); storage_live(_39); _39 = copy updating; storage_live(_40); _40 = copy new_graph; storage_live(_41); _41 = copy candidate; storage_live(_42); _42 = copy rc; _38 = etbl_graph_update_commit(move _39, move _40, move _41, move _42) -> bb32 (unwind: bb68);"⟩,
+  ⟨"Goto", [67], "storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(_38); _0 = (); storage_dead(new_graph); storage_dead(candidate); goto bb67;"⟩,
+  ⟨"Switch", [34, 64], "storage_live(_43); storage_live(_44); _44 = copy rc; _43 = move _44 == const 0i32; if move _43 -> bb34 else -> bb64;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [35, 68], "storage_dead(_44); storage_live(_45); storage_live(_46); _46 = copy p; _45 = core::ptr::const_ptr::{*const T}::is_null<*mut c_void>(move _46) -> bb35 (unwind: bb68);"⟩,
+  ⟨"Switch", [36, 37], "if move _45 -> bb36 else -> bb37;"⟩,
+  ⟨"Goto", [65], "storage_dead(_46); goto bb65;"⟩,
+  ⟨"core::ptr::const_ptr::add", [38, 68], "storage_dead(_46); storage_live(eff_id); eff_id = copy id; fake_read(eff_id); storage_live(value); storage_live(_49); storage_live(_50); storage_live(_51); _51 = copy p; _50 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _51, const 2usize) -> bb38 (unwind: bb68);"⟩,
+  ⟨"core::ptr::mut_ptr::cast_const", [39, 68], "storage_dead(_51); _49 = copy (*_50); value = cast_const<c_void>(move _49) -> bb39 (unwind: bb68);"⟩,
+  ⟨"Switch", [40, 60], "storage_dead(_49); fake_read(value); storage_dead(_50); storage_live(_52); storage_live(_53); _53 = copy eff_id; _52 = move _53 == const 714u32; if move _52 -> bb40 else -> bb60;"⟩,
+  ⟨"core::ptr::const_ptr::is_null", [41, 68], "storage_dead(_53); storage_live(_54); storage_live(_55); _55 = copy value; _54 = core::ptr::const_ptr::{*const T}::is_null<c_void>(move _55) -> bb41 (unwind: bb68);"⟩,
+  ⟨"Switch", [42, 43], "if move _54 -> bb42 else -> bb43;"⟩,
+  ⟨"Goto", [61], "storage_dead(_55); goto bb61;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [44, 68], "storage_dead(_55); storage_live(node_type); storage_live(_57); storage_live(_58); _58 = copy value; _57 = core::ptr::const_ptr::{*const T}::cast<c_void, i32>[{built_in impl Sized for i32}](move _58) -> bb44 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::read_unaligned", [45, 68], "storage_dead(_58); node_type = core::ptr::const_ptr::{*const T}::read_unaligned<i32>[{built_in impl Sized for i32}](move _57) -> bb45 (unwind: bb68);"⟩,
+  ⟨"rupti::hw_stamp::etbl_update_v2_dispatch", [46, 68], "storage_dead(_57); fake_read(node_type); storage_live(_59); storage_live(_60); _60 = copy node_type; _59 = etbl_update_v2_dispatch(move _60) -> bb46 (unwind: bb68);"⟩,
+  ⟨"Switch", [47, 55], "storage_dead(_60); _61 = @discriminant(_59); switch move _61 -> 1isize: bb47, otherwise: bb55;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [48, 68], "storage_live(mapped_id); mapped_id = copy (_59 as variant Option::Some)._0._0; storage_live(byte_off); byte_off = copy (_59 as variant Option::Some)._0._1; storage_live(deref); deref = copy (_59 as variant Option::Some)._0._2; storage_live(_65); _65 = copy mapped_id; eff_id = move _65; storage_dead(_65); storage_live(_66); storage_live(_67); storage_live(_68); storage_live(_69); _69 = copy value; _68 = core::ptr::const_ptr::{*const T}::cast<c_void, u8>[{built_in impl Sized for u8}](move _69) -> bb48 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::add", [49, 68], "storage_dead(_69); storage_live(_70); _70 = copy byte_off; _67 = core::ptr::const_ptr::{*const T}::add<u8>[{built_in impl Sized for u8}](move _68, move _70) -> bb49 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [50, 68], "storage_dead(_70); storage_dead(_68); _66 = core::ptr::const_ptr::{*const T}::cast<u8, c_void>[{built_in impl Sized for c_void}](move _67) -> bb50 (unwind: bb68);"⟩,
+  ⟨"Switch", [51, 54], "storage_dead(_67); value = move _66; storage_dead(_66); storage_live(_71); _71 = copy deref; if move _71 -> bb51 else -> bb54;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [52, 68], "storage_live(_72); storage_live(_73); storage_live(_74); _74 = copy value; _73 = core::ptr::const_ptr::{*const T}::cast<c_void, *const c_void>[{built_in impl Sized for *const c_void}](move _74) -> bb52 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::read_unaligned", [53, 68], "storage_dead(_74); _72 = core::ptr::const_ptr::{*const T}::read_unaligned<*const c_void>[{built_in impl Sized for *const c_void}](move _73) -> bb53 (unwind: bb68);"⟩,
+  ⟨"Goto", [54], "storage_dead(_73); value = move _72; storage_dead(_72); goto bb54;"⟩,
+  ⟨"Goto", [59], "storage_dead(_71); storage_dead(deref); storage_dead(byte_off); storage_dead(mapped_id); goto bb59;"⟩,
+  ⟨"core::ptr::const_ptr::cast", [56, 68], "storage_live(_75); storage_live(_76); storage_live(_77); storage_live(_78); _78 = copy value; _77 = core::ptr::const_ptr::{*const T}::cast<c_void, u8>[{built_in impl Sized for u8}](move _78) -> bb56 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::add", [57, 68], "storage_dead(_78); _76 = core::ptr::const_ptr::{*const T}::add<u8>[{built_in impl Sized for u8}](move _77, const 16usize) -> bb57 (unwind: bb68);"⟩,
+  ⟨"core::ptr::const_ptr::cast", [58, 68], "storage_dead(_77); _75 = core::ptr::const_ptr::{*const T}::cast<u8, c_void>[{built_in impl Sized for c_void}](move _76) -> bb58 (unwind: bb68);"⟩,
+  ⟨"Goto", [59], "storage_dead(_76); value = move _75; storage_dead(_75); goto bb59;"⟩,
+  ⟨"Goto", [61], "storage_dead(node_type); storage_dead(_59); goto bb61;"⟩,
+  ⟨"Goto", [61], "storage_dead(_53); goto bb61;"⟩,
+  ⟨"core::ptr::const_ptr::add", [62, 68], "storage_dead(_54); storage_dead(_52); storage_live(_79); storage_live(_80); _80 = copy (*p); storage_live(_81); storage_live(_82); storage_live(_83); _83 = copy p; _82 = core::ptr::const_ptr::{*const T}::add<*mut c_void>[{built_in impl Sized for *mut c_void}](move _83, const 1usize) -> bb62 (unwind: bb68);"⟩,
+  ⟨"rupti_cupti::graphs::etbl_graph_update_node", [63, 68], "storage_dead(_83); _81 = copy (*_82); storage_live(_84); _84 = copy value; storage_live(_85); _85 = copy eff_id; storage_live(_86); _86 = copy full; _79 = etbl_graph_update_node(move _80, move _81, move _84, move _85, move _86) -> bb63 (unwind: bb68);"⟩,
+  ⟨"Goto", [66], "storage_dead(_86); storage_dead(_85); storage_dead(_84); storage_dead(_81); storage_dead(_80); storage_dead(_82); storage_dead(_79); _0 = (); storage_dead(value); storage_dead(eff_id); goto bb66;"⟩,
+  ⟨"Goto", [65], "storage_dead(_44); goto bb65;"⟩,
+  ⟨"Goto", [66], "_0 = (); goto bb66;"⟩,
+  ⟨"Goto", [67], "storage_dead(_45); storage_dead(_43); goto bb67;"⟩,
+  ⟨"Return", [], "storage_dead(_28); storage_dead(_27); storage_dead(updating); storage_dead(p); storage_dead(full); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1251 rupti_cupti::etbl::valid_pb
+def «cupti_etbl_valid_pb» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::is_null", [1, 9], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy pb; _2 = core::ptr::mut_ptr::{*mut T}::is_null<*mut c_void>(move _3) -> bb1 (unwind: bb9);"⟩,
+  ⟨"Switch", [2, 3], "if move _2 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [7], "storage_dead(_3); goto bb7;"⟩,
+  ⟨"Switch", [4, 6], "storage_dead(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy pb; _5 = cast_expose<usize>(move _6); storage_dead(_6); _4 = move _5 >= const 65536usize; if move _4 -> bb4 else -> bb6;"⟩,
+  ⟨"core::ptr::mut_ptr::is_null", [5, 9], "storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy (*pb); _7 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _8) -> bb5 (unwind: bb9);"⟩,
+  ⟨"Goto", [8], "storage_dead(_8); _0 = ~(move _7); storage_dead(_7); goto bb8;"⟩,
+  ⟨"Goto", [7], "storage_dead(_5); goto bb7;"⟩,
+  ⟨"Goto", [8], "_0 = const false; goto bb8;"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:1153 rupti_cupti::etbl::wait_ring_quiescent
+def «cupti_etbl_wait_ring_quiescent» : Body := ⟨[
+  ⟨"Goto", [1], "storage_live(_0); storage_live(wait_start); wait_start = const 0u64; fake_read(wait_start); goto bb1;"⟩,
+  ⟨"core::sync::atomic::load", [2, 18], "storage_live(act); storage_live(_4); _4 = &(*r).active; storage_live(_5); _5 = core::sync::atomic::Ordering::Acquire {  }; act = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'7>(move _4, move _5) -> bb2 (unwind: bb18);"⟩,
+  ⟨"Switch", [3, 9], "storage_dead(_5); storage_dead(_4); fake_read(act); storage_live(elapsed); storage_live(_7); storage_live(_8); _8 = copy act; _7 = move _8 != const 0u32; if move _7 -> bb3 else -> bb9;"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [4, 18], "storage_dead(_8); storage_live(now); now = clock_ns(read rupti_cupti::etbl::CLOCK_MONOTONIC) -> bb4 (unwind: bb18);"⟩,
+  ⟨"Switch", [5, 6], "fake_read(now); storage_live(_10); storage_live(_11); _11 = copy wait_start; _10 = move _11 == const 0u64; if move _10 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [7], "storage_dead(_11); storage_live(_12); _12 = copy now; wait_start = move _12; storage_dead(_12); goto bb7;"⟩,
+  ⟨"Goto", [7], "storage_dead(_11); goto bb7;"⟩,
+  ⟨"core::num::saturating_sub", [8, 18], "storage_dead(_10); storage_live(_13); _13 = copy now; storage_live(_14); _14 = copy wait_start; elapsed = core::num::{u64}::saturating_sub(move _13, move _14) -> bb8 (unwind: bb18);"⟩,
+  ⟨"Goto", [10], "storage_dead(_14); storage_dead(_13); storage_dead(now); goto bb10;"⟩,
+  ⟨"Goto", [10], "storage_dead(_8); elapsed = const 0u64; goto bb10;"⟩,
+  ⟨"rupti::hw_stamp::retire_wait_action", [11, 18], "storage_dead(_7); fake_read(elapsed); storage_live(action); storage_live(_16); _16 = copy act; storage_live(_17); _17 = copy elapsed; action = retire_wait_action(move _16, move _17, read ETBL_RETIRE_WAIT_NS) -> bb11 (unwind: bb18);"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_17); storage_dead(_16); fake_read(action); storage_live(_18); storage_live(_19); _19 = copy action; _18 = move _19 == const 0u32; if move _18 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [15], "storage_dead(_19); _0 = const false; storage_dead(_18); goto bb15;"⟩,
+  ⟨"Switch", [14, 16], "storage_dead(_19); storage_dead(_18); storage_live(_20); storage_live(_21); _21 = copy action; _20 = move _21 == const 2u32; if move _20 -> bb14 else -> bb16;"⟩,
+  ⟨"Goto", [15], "storage_dead(_21); _0 = const true; storage_dead(_20); goto bb15;"⟩,
+  ⟨"Return", [], "storage_dead(action); storage_dead(elapsed); storage_dead(act); storage_dead(wait_start); return;"⟩,
+  ⟨"rupti_cupti::ffi::yield_now", [17, 18], "storage_dead(_21); storage_dead(_20); storage_live(_22); _22 = yield_now() -> bb17 (unwind: bb18);"⟩,
+  ⟨"Goto", [1], "storage_dead(_22); storage_dead(action); storage_dead(elapsed); storage_dead(act); goto bb1;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:412 rupti_cupti::etbl::want_bit
+def «cupti_etbl_want_bit» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_9); storage_live(_15); storage_live(_17); storage_live(_4); storage_live(_5); _5 = copy id; _4 = move _5 == const 0u32; if move _4 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [9], "storage_dead(_5); _0 = (); storage_dead(_4); goto bb9;"⟩,
+  ⟨"rupti::hw_stamp::etbl_bit_pos", [3, 10], "storage_dead(_5); storage_dead(_4); storage_live(_6); storage_live(_7); _7 = copy pub_dom; storage_live(_8); _8 = copy id; _6 = etbl_bit_pos(move _7, move _8) -> bb3 (unwind: bb10);"⟩,
+  ⟨"Switch", [4, 7], "storage_dead(_8); storage_dead(_7); _9 = @discriminant(_6); switch move _9 -> 1isize: bb4, otherwise: bb7;"⟩,
+  ⟨"Assert", [5, 10], "storage_live(d); d = copy (_6 as variant Option::Some)._0._0; storage_live(w); w = copy (_6 as variant Option::Some)._0._1; storage_live(mask); mask = copy (_6 as variant Option::Some)._0._2; storage_live(_13); _13 = copy mask; storage_live(_14); _14 = copy d; fake_read((*bits)); _15 = copy _14 < const 2usize; assert assert(move _15 == true) (bounds_check) -> bb5 (unwind: bb10);"⟩,
+  ⟨"Assert", [6, 10], "storage_live(_16); _16 = copy w; fake_read((*bits)[copy _14]); _17 = copy _16 < const 16usize; assert assert(move _17 == true) (bounds_check) -> bb6 (unwind: bb10);"⟩,
+  ⟨"Goto", [8], "(*bits)[copy _14][copy _16] = copy (*bits)[copy _14][copy _16] | move _13; storage_dead(_13); storage_dead(_16); storage_dead(_14); _0 = (); storage_dead(mask); storage_dead(w); storage_dead(d); goto bb8;"⟩,
+  ⟨"Goto", [8], "_0 = (); goto bb8;"⟩,
+  ⟨"Goto", [9], "storage_dead(_6); goto bb9;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:421 rupti_cupti::etbl::want_bits_slice
+def «cupti_etbl_want_bits_slice» : Body := ⟨[
+  ⟨"core::slice::iter::into_iter", [1, 8], "storage_live(_0); storage_live(_10); storage_live(_4); storage_live(_5); _5 = copy ids; _4 = {impl IntoIterator for &'a [T]}::into_iter<'31, u32>[{built_in impl Sized for u32}](move _5) -> bb1 (unwind: bb8);"⟩,
+  ⟨"Goto", [2], "storage_dead(_5); storage_live(iter); iter = move _4; goto bb2;"⟩,
+  ⟨"core::slice::iter::next", [3, 8], "storage_live(_7); storage_live(_8); storage_live(_9); _9 = &mut iter; _8 = &two-phase-mut (*_9); _7 = impl_Iterator_for_Iter::next<'36, '40, u32>[{built_in impl Sized for u32}](move _8) -> bb3 (unwind: bb8);"⟩,
+  ⟨"Switch", [4, 5, 7], "storage_dead(_8); _10 = @discriminant(_7); switch move _10 -> 0isize: bb4, 1isize: bb5, otherwise: bb7;"⟩,
+  ⟨"Return", [], "_0 = (); storage_dead(_9); storage_dead(_7); storage_dead(iter); storage_dead(_4); return;"⟩,
+  ⟨"rupti_cupti::etbl::want_bit", [6, 8], "storage_live(id); id = copy (*(_7 as variant Option::Some)._0); storage_live(_12); storage_live(_13); _13 = &two-phase-mut (*bits); storage_live(_14); _14 = copy pub_dom; storage_live(_15); _15 = copy id; _12 = want_bit<'49>(move _13, move _14, move _15) -> bb6 (unwind: bb8);"⟩,
+  ⟨"Goto", [2], "storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(id); storage_dead(_9); storage_dead(_7); goto bb2;"⟩,
+  ⟨"UndefinedBehavior", [], "fake_read(_7); undefined_behavior;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:944 rupti_cupti::etbl::zero_host_slot
+def «cupti_etbl_zero_host_slot» : Body := ⟨[
+  ⟨"core::ptr::mut_ptr::add", [1, 6], "storage_live(_0); storage_live(s); storage_live(_4); storage_live(_5); _5 = copy host; storage_live(_6); _6 = copy slot; _4 = core::ptr::mut_ptr::{*mut T}::add<HwStampSlot>[{built_in impl Sized for HwStampSlot}](move _5, move _6) -> bb1 (unwind: bb6);"⟩,
+  ⟨"core::sync::atomic::store", [2, 6], "storage_dead(_6); storage_dead(_5); s = &(*_4); fake_read(s); storage_live(_7); storage_live(_8); _8 = &(*s).begin.payload; storage_live(_9); _9 = core::sync::atomic::Ordering::Relaxed {  }; _7 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'11>(move _8, const 0u32, move _9) -> bb2 (unwind: bb6);"⟩,
+  ⟨"core::sync::atomic::store", [3, 6], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_live(_10); storage_live(_11); _11 = &(*s).end.payload; storage_live(_12); _12 = core::sync::atomic::Ordering::Relaxed {  }; _10 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'14>(move _11, const 0u32, move _12) -> bb3 (unwind: bb6);"⟩,
+  ⟨"core::sync::atomic::store", [4, 6], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_live(_13); storage_live(_14); _14 = &(*s).begin.timestamp; storage_live(_15); _15 = core::sync::atomic::Ordering::Relaxed {  }; _13 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'18>(move _14, const 0u64, move _15) -> bb4 (unwind: bb6);"⟩,
+  ⟨"core::sync::atomic::store", [5, 6], "storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_live(_16); storage_live(_17); _17 = &(*s).end.timestamp; storage_live(_18); _18 = core::sync::atomic::Ordering::Relaxed {  }; _16 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::store<'21>(move _17, const 0u64, move _18) -> bb5 (unwind: bb6);"⟩,
+  ⟨"Return", [], "storage_dead(_18); storage_dead(_17); storage_dead(_16); _0 = (); storage_dead(_4); storage_dead(s); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/etbl.rs:238 rupti_cupti::etbl::zeroed
+def «cupti_etbl_zeroed» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = [const 0u64; 16usize]; _1 = [move _2; 2usize]; storage_dead(_2); storage_live(_3); _3 = [const false; 2usize]; _0 = AppliedState { api: move _1, dom_all: move _3, fixed: const 0u32 }; storage_dead(_3); storage_dead(_1); return;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:64 rupti_cupti::ffi::MAP_PRIVATE_ANON
 def «cupti_ffi_MAP_PRIVATE_ANON» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 34i32; return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:62 rupti_cupti::ffi::PROT_RW
+-- cupti/src/lib.rs:63 rupti_cupti::ffi::PROT_RW
 def «cupti_ffi_PROT_RW» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 3i32; return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:332 rupti_cupti::ffi::access_rw
+-- cupti/src/lib.rs:360 rupti_cupti::ffi::access_rw
 def «cupti_ffi_access_rw» : Body := ⟨[
   ⟨"core::ffi::c_str::as_ptr", [1, 3], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = &(*path) with_metadata(read path.metadata); _2 = core::ffi::c_str::{CStr}::as_ptr<'6>(move _3) -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::access", [2, 3], "storage_dead(_3); _0 = access(move _2, const 6i32) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::begin
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::begin
 def «cupti_ffi_begin» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_begin", [1, 2], "storage_live(_0); _0 = shim_begin() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:413 rupti_cupti::ffi::call_once
+-- cupti/src/lib.rs:441 rupti_cupti::ffi::call_once
 def «cupti_ffi_call_once» : Body := ⟨[
   ⟨"rupti_cupti::ffi::pthread_once", [1, 2], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = copy once; storage_live(_5); _5 = copy init; _3 = pthread_once(move _4, move _5) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_5); storage_dead(_4); storage_dead(_3); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::callback_enter
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::callback_enter
 def «cupti_ffi_callback_enter» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_callback_enter", [1, 2], "storage_live(_0); _0 = shim_callback_enter() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:356 rupti_cupti::ffi::callback_leave
+-- cupti/src/lib.rs:384 rupti_cupti::ffi::callback_leave
 def «cupti_ffi_callback_leave» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_callback_leave", [1, 2], "storage_live(_0); _0 = shim_callback_leave() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::clear_cached_ctx
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::can_call
+def «cupti_ffi_can_call» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_can_call", [1, 2], "storage_live(_0); _0 = shim_can_call() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::capture_change
+def «cupti_ffi_capture_change» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_capture_change", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy rc; storage_live(_4); _4 = copy begin; _0 = shim_capture_change(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::capture_depth
+def «cupti_ffi_capture_depth» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_capture_depth", [1, 2], "storage_live(_0); _0 = shim_capture_depth() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::clear_cached_ctx
 def «cupti_ffi_clear_cached_ctx» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_clear_cached_ctx", [1, 2], "storage_live(_0); _0 = shim_clear_cached_ctx() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:305 rupti_cupti::ffi::clock_ns
+-- cupti/src/lib.rs:333 rupti_cupti::ffi::clock_ns
 def «cupti_ffi_clock_ns» : Body := ⟨[
   ⟨"rupti_cupti::ffi::clock_gettime", [1, 4], "storage_live(_0); storage_live(ts); ts = Timespec { tv_sec: const 0i64, tv_nsec: const 0i64 }; fake_read(ts); storage_live(_3); storage_live(_4); _4 = copy clk_id; storage_live(_5); storage_live(_6); _6 = &mut ts; _5 = &raw mut (*_6); _3 = clock_gettime(move _4, move _5) -> bb1 (unwind: bb4);"⟩,
   ⟨"core::num::wrapping_mul", [2, 4], "storage_dead(_5); storage_dead(_4); storage_dead(_6); storage_dead(_3); storage_live(_7); storage_live(_8); storage_live(_9); _9 = copy ts.tv_sec; _8 = cast<u64>(move _9); storage_dead(_9); _7 = core::num::{u64}::wrapping_mul(move _8, const 1000000000u64) -> bb2 (unwind: bb4);"⟩,
@@ -5788,108 +9739,151 @@ def «cupti_ffi_clock_ns» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_10); storage_dead(_7); storage_dead(ts); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:66 rupti_cupti::ffi::clone
+-- cupti/src/lib.rs:67 rupti_cupti::ffi::clone
 def «cupti_ffi_clone» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = copy (*self); return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:366 rupti_cupti::ffi::context_device
+-- cupti/src/lib.rs:575 rupti_cupti::ffi::collect_metadata_bits
+def «cupti_ffi_collect_metadata_bits» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_collect_metadata_bits", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy want; storage_live(_4); _4 = copy k; _0 = shim_collect_metadata_bits(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:394 rupti_cupti::ffi::context_device
 def «cupti_ffi_context_device» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_context_device", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ctx; storage_live(_4); _4 = copy out; _0 = shim_context_device(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::ctx_default_stream_id
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::ctx_default_stream_id
 def «cupti_ffi_ctx_default_stream_id» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_ctx_default_stream_id", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ctx; _0 = shim_ctx_default_stream_id(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::current_mask
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::current_mask
 def «cupti_ffi_current_mask» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_current_mask", [1, 2], "storage_live(_0); _0 = shim_current_mask() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:361 rupti_cupti::ffi::dispatch_cb
+-- cupti/src/lib.rs:580 rupti_cupti::ffi::debug_log_backend
+def «cupti_ffi_debug_log_backend» : Body := ⟨[
+  ⟨"core::ffi::c_str::as_ptr", [1, 3], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = &(*backend) with_metadata(read backend.metadata); _2 = core::ffi::c_str::{CStr}::as_ptr<'6>(move _3) -> bb1 (unwind: bb3);"⟩,
+  ⟨"rupti_cupti::ffi::shim_debug_log_backend", [2, 3], "storage_dead(_3); _0 = shim_debug_log_backend(move _2) -> bb2 (unwind: bb3);"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::detach_driver
+def «cupti_ffi_detach_driver» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_detach_driver", [1, 2], "storage_live(_0); _0 = shim_detach_driver() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:389 rupti_cupti::ffi::dispatch_cb
 def «cupti_ffi_dispatch_cb» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dispatch_cb", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy domain; storage_live(_5); _5 = copy id; storage_live(_6); _6 = copy data; _0 = shim_dispatch_cb(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:327 rupti_cupti::ffi::dlclose_handle
+-- cupti/src/lib.rs:552 rupti_cupti::ffi::dispatch_launch_dims
+def «cupti_ffi_dispatch_launch_dims» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_dispatch_launch_dims", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy grid; storage_live(_5); _5 = copy block; storage_live(_6); _6 = copy shared; _0 = shim_dispatch_launch_dims(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dispatch_shared_bytes
+def «cupti_ffi_dispatch_shared_bytes» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_dispatch_shared_bytes", [1, 2], "storage_live(_0); _0 = shim_dispatch_shared_bytes() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dispatch_transfer_detail
+def «cupti_ffi_dispatch_transfer_detail» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_dispatch_transfer_detail", [1, 2], "storage_live(_0); _0 = shim_dispatch_transfer_detail() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:355 rupti_cupti::ffi::dlclose_handle
 def «cupti_ffi_dlclose_handle» : Body := ⟨[
   ⟨"rupti_cupti::ffi::dlclose", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy handle; _2 = dlclose(move _3) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_3); storage_dead(_2); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:322 rupti_cupti::ffi::dlopen_local_nodelete
+-- cupti/src/lib.rs:350 rupti_cupti::ffi::dlopen_local_nodelete
 def «cupti_ffi_dlopen_local_nodelete» : Body := ⟨[
   ⟨"core::ffi::c_str::as_ptr", [1, 3], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = &(*name) with_metadata(read name.metadata); _2 = core::ffi::c_str::{CStr}::as_ptr<'6>(move _3) -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::dlopen", [2, 3], "storage_dead(_3); _0 = dlopen(move _2, const 4098i32) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:391 rupti_cupti::ffi::dyn_capture_stream
+-- cupti/src/lib.rs:419 rupti_cupti::ffi::dyn_capture_stream
 def «cupti_ffi_dyn_capture_stream» : Body := ⟨[
   ⟨"rupti_cupti::graphs::capture_stream_lookup", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy graph; storage_live(_4); _4 = copy node; _0 = capture_stream_lookup(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_capturing
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_capturing
 def «cupti_ffi_dyn_capturing» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_capturing", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy stream; _0 = shim_dyn_capturing(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_clock_fn
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_clock_fn
 def «cupti_ffi_dyn_clock_fn» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_clock_fn", [1, 2], "storage_live(_0); _0 = shim_dyn_clock_fn() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_count_drops
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_count_drops
 def «cupti_ffi_dyn_count_drops» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_count_drops", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy n; _0 = shim_dyn_count_drops(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_current_context
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_current_context
 def «cupti_ffi_dyn_current_context» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_current_context", [1, 2], "storage_live(_0); _0 = shim_dyn_current_context() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:463 rupti_cupti::ffi::dyn_edges
+-- cupti/src/lib.rs:585 rupti_cupti::ffi::dyn_edges
 def «cupti_ffi_dyn_edges» : Body := ⟨[
   ⟨"rupti_cupti::graphs::edges_raw", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy graph; storage_live(_6); _6 = copy a; storage_live(_7); _7 = copy b; storage_live(_8); _8 = copy n; _0 = edges_raw(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:386 rupti_cupti::ffi::dyn_graph_child
+-- cupti/src/lib.rs:414 rupti_cupti::ffi::dyn_graph_child
 def «cupti_ffi_dyn_graph_child» : Body := ⟨[
   ⟨"rupti_cupti::graphs::graph_child", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy node; _0 = graph_child(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_kernel_name
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_kernel_name
 def «cupti_ffi_dyn_kernel_name» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_kernel_name", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy func; _0 = shim_dyn_kernel_name(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:468 rupti_cupti::ffi::dyn_link_nodes
+-- cupti/src/lib.rs:590 rupti_cupti::ffi::dyn_link_nodes
 def «cupti_ffi_dyn_link_nodes» : Body := ⟨[
   ⟨"rupti_cupti::graphs::link_nodes_raw", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy graph; storage_live(_6); _6 = copy a; storage_live(_7); _7 = copy b; storage_live(_8); _8 = copy n; _0 = link_nodes_raw(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::dyn_lost_graph
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::dyn_lost_graph
 def «cupti_ffi_dyn_lost_graph» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_dyn_lost_graph", [1, 2], "storage_live(_0); _0 = shim_dyn_lost_graph() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:232 rupti_cupti::ffi::env_eq
+-- cupti/src/lib.rs:542 rupti_cupti::ffi::ensure_tid_pid
+def «cupti_ffi_ensure_tid_pid» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_ensure_tid_pid", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy pid; storage_live(_4); _4 = copy tid; _0 = shim_ensure_tid_pid(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:260 rupti_cupti::ffi::env_eq
 def «cupti_ffi_env_eq» : Body := ⟨[
   ⟨"rupti_cupti::ffi::getenv_raw", [1, 20], "storage_live(_0); storage_live(_15); storage_live(p); storage_live(_4); _4 = copy name; p = getenv_raw(move _4) -> bb1 (unwind: bb20);"⟩,
   ⟨"core::ptr::const_ptr::is_null", [2, 20], "storage_dead(_4); fake_read(p); storage_live(_5); storage_live(_6); _6 = copy p; _5 = core::ptr::const_ptr::{*const T}::is_null<i8>(move _6) -> bb2 (unwind: bb20);"⟩,
@@ -5913,68 +9907,122 @@ def «cupti_ffi_env_eq» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_12); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::etbl_is_default_stream
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::etbl_dispatch_fn
+def «cupti_ffi_etbl_dispatch_fn» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_etbl_dispatch_fn", [1, 2], "storage_live(_0); _0 = shim_etbl_dispatch_fn() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:451 rupti_cupti::ffi::etbl_is_default_stream
 def «cupti_ffi_etbl_is_default_stream» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_etbl_is_default_stream", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ctx; storage_live(_4); _4 = copy stream; _0 = shim_etbl_is_default_stream(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_is_default_stream", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ctx; storage_live(_4); _4 = copy stream; _0 = rupti_cupti::etbl::etbl_is_default_stream(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::etbl_set_in_alloc
+-- cupti/src/lib.rs:456 rupti_cupti::ffi::etbl_set_in_alloc
 def «cupti_ffi_etbl_set_in_alloc» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_etbl_set_in_alloc", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy v; _0 = shim_etbl_set_in_alloc(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_set_in_alloc", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy v; _0 = rupti_cupti::etbl::etbl_set_in_alloc(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:351 rupti_cupti::ffi::finish
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::etbl_tls_page
+def «cupti_ffi_etbl_tls_page» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_etbl_tls_page", [1, 2], "storage_live(_0); _0 = shim_etbl_tls_page() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::event_seq_load
+def «cupti_ffi_event_seq_load» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_event_seq_load", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ev_id; _0 = shim_event_seq_load(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::event_seq_store
+def «cupti_ffi_event_seq_store» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_event_seq_store", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ev_id; storage_live(_4); _4 = copy val; _0 = shim_event_seq_store(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::ext_stack_reset_and_get
+def «cupti_ffi_ext_stack_reset_and_get» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_ext_stack_reset_and_get", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy want_stack; _0 = shim_ext_stack_reset_and_get(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:379 rupti_cupti::ffi::finish
 def «cupti_ffi_finish» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_finish", [1, 2], "storage_live(_0); _0 = shim_finish() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::foreign_pid
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::foreign_pid
 def «cupti_ffi_foreign_pid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_foreign_pid", [1, 2], "storage_live(_0); _0 = shim_foreign_pid() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::generation
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::generation
 def «cupti_ffi_generation» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_generation", [1, 2], "storage_live(_0); _0 = shim_generation() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:227 rupti_cupti::ffi::getenv_raw
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::get_dev_props
+def «cupti_ffi_get_dev_props» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_get_dev_props", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy dev; _0 = shim_get_dev_props(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:255 rupti_cupti::ffi::getenv_raw
 def «cupti_ffi_getenv_raw» : Body := ⟨[
   ⟨"core::ffi::c_str::as_ptr", [1, 3], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = &(*name) with_metadata(read name.metadata); _2 = core::ffi::c_str::{CStr}::as_ptr<'6>(move _3) -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::getenv", [2, 3], "storage_dead(_3); _0 = getenv(move _2) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::gettid
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::gettid
 def «cupti_ffi_gettid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_gettid", [1, 2], "storage_live(_0); _0 = shim_gettid() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::handle_hash
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::handle_hash
 def «cupti_ffi_handle_hash» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_handle_hash", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy key; _0 = shim_handle_hash(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::in_fork_child
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::in_fork_child
 def «cupti_ffi_in_fork_child» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_in_fork_child", [1, 2], "storage_live(_0); _0 = shim_in_fork_child() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::inside_or_resolve
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::inside_or_resolve
 def «cupti_ffi_inside_or_resolve» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_inside_or_resolve", [1, 2], "storage_live(_0); _0 = shim_inside_or_resolve() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:266 rupti_cupti::ffi::load_driver_sym
+-- cupti/src/lib.rs:532 rupti_cupti::ffi::invoke_subscriber
+def «cupti_ffi_invoke_subscriber» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_invoke_subscriber", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy sub; storage_live(_6); _6 = copy domain; storage_live(_7); _7 = copy id; storage_live(_8); _8 = copy info; _0 = shim_invoke_subscriber(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::kinds
+def «cupti_ffi_kinds» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_kinds", [1, 2], "storage_live(_0); _0 = shim_kinds() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::lane_ptr
+def «cupti_ffi_lane_ptr» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_lane_ptr", [1, 2], "storage_live(_0); _0 = shim_lane_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:294 rupti_cupti::ffi::load_driver_sym
 def «cupti_ffi_load_driver_sym» : Body := ⟨[
   ⟨"core::ptr::const_ptr::cast_mut", [1, 4], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = &raw const (*cache); _3 = cast_mut<Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]>(move _4) -> bb1 (unwind: bb4);"⟩,
   ⟨"core::ffi::c_str::as_ptr", [2, 4], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = &(*name) with_metadata(read name.metadata); _5 = core::ffi::c_str::{CStr}::as_ptr<'8>(move _6) -> bb2 (unwind: bb4);"⟩,
@@ -5982,7 +10030,7 @@ def «cupti_ffi_load_driver_sym» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_5); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:292 rupti_cupti::ffi::load_rupti_sym
+-- cupti/src/lib.rs:320 rupti_cupti::ffi::load_rupti_sym
 def «cupti_ffi_load_rupti_sym» : Body := ⟨[
   ⟨"core::ptr::const_ptr::cast_mut", [1, 4], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = &raw const (*cache); _3 = cast_mut<Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]>(move _4) -> bb1 (unwind: bb4);"⟩,
   ⟨"core::ffi::c_str::as_ptr", [2, 4], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = &(*name) with_metadata(read name.metadata); _5 = core::ffi::c_str::{CStr}::as_ptr<'8>(move _6) -> bb2 (unwind: bb4);"⟩,
@@ -5990,25 +10038,31 @@ def «cupti_ffi_load_rupti_sym» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_5); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::lost
+-- cupti/src/lib.rs:547 rupti_cupti::ffi::lookup_stream_prio
+def «cupti_ffi_lookup_stream_prio» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_lookup_stream_prio", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy sid; storage_live(_4); _4 = copy out; _0 = shim_lookup_stream_prio(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::lost
 def «cupti_ffi_lost» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_lost", [1, 2], "storage_live(_0); _0 = shim_lost() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::lost_etbl
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::lost_etbl
 def «cupti_ffi_lost_etbl» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_lost_etbl", [1, 2], "storage_live(_0); _0 = shim_lost_etbl() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::lost_pool
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::lost_pool
 def «cupti_ffi_lost_pool» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_lost_pool", [1, 2], "storage_live(_0); _0 = shim_lost_pool() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:251 rupti_cupti::ffi::mmap_anon
+-- cupti/src/lib.rs:279 rupti_cupti::ffi::mmap_anon
 def «cupti_ffi_mmap_anon» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 10], "storage_live(_0); storage_live(mem); storage_live(_3); _3 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb10);"⟩,
   ⟨"rupti_cupti::ffi::mmap", [2, 10], "storage_live(_4); _4 = copy bytes; mem = mmap(move _3, move _4, read PROT_RW, read MAP_PRIVATE_ANON, const -1i32, const 0i64) -> bb2 (unwind: bb10);"⟩,
@@ -6022,133 +10076,142 @@ def «cupti_ffi_mmap_anon» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_7); storage_dead(_5); storage_dead(mem); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:261 rupti_cupti::ffi::munmap_anon
+-- cupti/src/lib.rs:289 rupti_cupti::ffi::munmap_anon
 def «cupti_ffi_munmap_anon» : Body := ⟨[
   ⟨"rupti_cupti::ffi::munmap", [1, 2], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = copy addr; storage_live(_5); _5 = copy bytes; _3 = munmap(move _4, move _5) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_5); storage_dead(_4); storage_dead(_3); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::next_serial
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::next_serial
 def «cupti_ffi_next_serial» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_next_serial", [1, 2], "storage_live(_0); _0 = shim_next_serial() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:376 rupti_cupti::ffi::node_type
+-- cupti/src/lib.rs:404 rupti_cupti::ffi::node_type
 def «cupti_ffi_node_type» : Body := ⟨[
   ⟨"rupti_cupti::graphs::node_type_raw", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy node; storage_live(_4); _4 = copy out; _0 = node_type_raw(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:381 rupti_cupti::ffi::nodes
+-- cupti/src/lib.rs:409 rupti_cupti::ffi::nodes
 def «cupti_ffi_nodes» : Body := ⟨[
   ⟨"rupti_cupti::graphs::nodes_raw", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy graph; storage_live(_5); _5 = copy out; storage_live(_6); _6 = copy count; _0 = nodes_raw(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:396 rupti_cupti::ffi::nvtx_tls
+-- cupti/src/lib.rs:424 rupti_cupti::ffi::nvtx_tls
 def «cupti_ffi_nvtx_tls» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_nvtx_tls", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy depth; storage_live(_5); _5 = copy rgen; storage_live(_6); _6 = copy repoch; _0 = shim_nvtx_tls(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::owner_pid
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::owner_pid
 def «cupti_ffi_owner_pid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_owner_pid", [1, 2], "storage_live(_0); _0 = shim_owner_pid() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_acquire_ring
+-- cupti/src/lib.rs:461 rupti_cupti::ffi::qmd_acquire_ring
 def «cupti_ffi_qmd_acquire_ring» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_acquire_ring", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ctx; _0 = shim_qmd_acquire_ring(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::acquire_ring", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ctx; _0 = acquire_ring(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:438 rupti_cupti::ffi::qmd_commit_slot
+-- cupti/src/lib.rs:507 rupti_cupti::ffi::qmd_commit_slot
 def «cupti_ffi_qmd_commit_slot» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_commit_slot", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy ridx; storage_live(_6); _6 = copy slot; storage_live(_7); _7 = copy work; storage_live(_8); _8 = copy state; _0 = shim_qmd_commit_slot(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::commit_slot", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy ridx; storage_live(_6); _6 = copy slot; storage_live(_7); _7 = copy work; storage_live(_8); _8 = copy state; _0 = commit_slot(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_fast_mask
+-- cupti/src/lib.rs:481 rupti_cupti::ffi::qmd_fast_mask
 def «cupti_ffi_qmd_fast_mask» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_fast_mask", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ctx; _0 = shim_qmd_fast_mask(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_fast_mask", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ctx; _0 = etbl_fast_mask(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:448 rupti_cupti::ffi::qmd_kernel_info
+-- cupti/src/lib.rs:517 rupti_cupti::ffi::qmd_kernel_info
 def «cupti_ffi_qmd_kernel_info» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_qmd_kernel_info", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy func; storage_live(_4); _4 = copy out_shared; _0 = shim_qmd_kernel_info(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:453 rupti_cupti::ffi::qmd_match_graph_node
+-- cupti/src/lib.rs:522 rupti_cupti::ffi::qmd_match_graph_node
 def «cupti_ffi_qmd_match_graph_node» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_match_graph_node", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy tpl; storage_live(_6); _6 = copy fn_va; storage_live(_7); _7 = copy ordinal; storage_live(_8); _8 = copy m; _0 = shim_qmd_match_graph_node(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::match_graph_node", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy tpl; storage_live(_6); _6 = copy fn_va; storage_live(_7); _7 = copy ordinal; storage_live(_8); _8 = copy m; _0 = match_graph_node(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_next_corr_id
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::qmd_next_corr_id
 def «cupti_ffi_qmd_next_corr_id» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_qmd_next_corr_id", [1, 2], "storage_live(_0); _0 = shim_qmd_next_corr_id() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_release_ring
+-- cupti/src/lib.rs:466 rupti_cupti::ffi::qmd_release_ring
 def «cupti_ffi_qmd_release_ring» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_release_ring", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ridx; _0 = shim_qmd_release_ring(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::release_ring", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy ridx; _0 = rupti_cupti::etbl::release_ring(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:433 rupti_cupti::ffi::qmd_reserve_slot
+-- cupti/src/lib.rs:502 rupti_cupti::ffi::qmd_reserve_slot
 def «cupti_ffi_qmd_reserve_slot» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_reserve_slot", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ridx; storage_live(_4); _4 = copy out_slot; _0 = shim_qmd_reserve_slot(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
+  ⟨"rupti_cupti::etbl::reserve_slot", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ridx; storage_live(_4); storage_live(_5); storage_live(_6); _6 = &mut (*out_slot); _5 = &mut (*_6); _4 = &two-phase-mut (*_5); _0 = reserve_slot<'7>(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:423 rupti_cupti::ffi::qmd_ring_info
+-- cupti/src/lib.rs:486 rupti_cupti::ffi::qmd_ring_info
 def «cupti_ffi_qmd_ring_info» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_ring_info", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy ridx; storage_live(_6); _6 = copy out_gpu_va; storage_live(_7); _7 = copy out_dev; storage_live(_8); _8 = copy out_ctx_uid; _0 = shim_qmd_ring_info(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
+  ⟨"rupti_cupti::etbl::ring_info", [1, 5], "storage_live(_0); storage_live(_7); storage_live(_5); storage_live(_6); _6 = copy ridx; _5 = ring_info(move _6) -> bb1 (unwind: bb5);"⟩,
+  ⟨"Switch", [2, 3], "storage_dead(_6); _7 = @discriminant(_5); switch move _7 -> 1isize: bb2, otherwise: bb3;"⟩,
+  ⟨"Goto", [4], "storage_live(va); va = copy (_5 as variant Option::Some)._0._0; storage_live(dev); dev = copy (_5 as variant Option::Some)._0._1; storage_live(cuid); cuid = copy (_5 as variant Option::Some)._0._2; storage_live(_11); _11 = copy va; (*out_gpu_va) = move _11; storage_dead(_11); storage_live(_12); _12 = copy dev; (*out_dev) = move _12; storage_dead(_12); storage_live(_13); _13 = copy cuid; (*out_ctx_uid) = move _13; storage_dead(_13); _0 = (); storage_dead(cuid); storage_dead(dev); storage_dead(va); goto bb4;"⟩,
+  ⟨"Goto", [4], "_0 = (); goto bb4;"⟩,
+  ⟨"Return", [], "storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_stream_capturing
+-- cupti/src/lib.rs:471 rupti_cupti::ffi::qmd_stream_capturing
 def «cupti_ffi_qmd_stream_capturing» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_stream_capturing", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy strm; _0 = shim_qmd_stream_capturing(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::etbl_stream_capturing", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy strm; _0 = etbl_stream_capturing(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::qmd_valid_pb
+-- cupti/src/lib.rs:476 rupti_cupti::ffi::qmd_valid_pb
 def «cupti_ffi_qmd_valid_pb» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::shim_qmd_valid_pb", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy pb; _0 = shim_qmd_valid_pb(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::etbl::valid_pb", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy pb; _0 = valid_pb(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:371 rupti_cupti::ffi::query_current_device
+-- cupti/src/lib.rs:399 rupti_cupti::ffi::query_current_device
 def «cupti_ffi_query_current_device» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_query_current_device", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ctx; storage_live(_4); _4 = copy out; _0 = shim_query_current_device(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::refresh
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::refresh
 def «cupti_ffi_refresh» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_refresh", [1, 2], "storage_live(_0); _0 = shim_refresh() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::remember_context
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::refresh_ctx_cache_cfg
+def «cupti_ffi_refresh_ctx_cache_cfg» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_refresh_ctx_cache_cfg", [1, 2], "storage_live(_0); _0 = shim_refresh_ctx_cache_cfg() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::remember_context
 def «cupti_ffi_remember_context» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_remember_context", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy ctx; storage_live(_4); _4 = copy ordinal; _0 = shim_remember_context(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::remember_stream_prio
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::remember_stream_prio
 def «cupti_ffi_remember_stream_prio» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_remember_stream_prio", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy sid; storage_live(_4); _4 = copy prio; _0 = shim_remember_stream_prio(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:279 rupti_cupti::ffi::resolve_nvtx
+-- cupti/src/lib.rs:307 rupti_cupti::ffi::resolve_nvtx
 def «cupti_ffi_resolve_nvtx» : Body := ⟨[
   ⟨"core::ptr::const_ptr::cast_mut", [1, 4], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = &raw const (*cache); _3 = cast_mut<Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]>(move _4) -> bb1 (unwind: bb4);"⟩,
   ⟨"core::ffi::c_str::as_ptr", [2, 4], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = &(*name) with_metadata(read name.metadata); _5 = core::ffi::c_str::{CStr}::as_ptr<'8>(move _6) -> bb2 (unwind: bb4);"⟩,
@@ -6156,76 +10219,100 @@ def «cupti_ffi_resolve_nvtx» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_5); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:317 rupti_cupti::ffi::sleep_abs
+-- cupti/src/lib.rs:561 rupti_cupti::ffi::resolve_rt_memcpy_detail
+def «cupti_ffi_resolve_rt_memcpy_detail» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_resolve_rt_memcpy_detail", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy dst; storage_live(_5); _5 = copy src; storage_live(_6); _6 = copy rt_kind; _0 = shim_resolve_rt_memcpy_detail(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:345 rupti_cupti::ffi::sleep_abs
 def «cupti_ffi_sleep_abs» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_4); _4 = copy clk_id; storage_live(_5); _5 = copy flags; storage_live(_6); _6 = &raw const (*wake); storage_live(_7); _7 = null_mut<Timespec>[impl_Thin_for_T<Timespec>[{built_in impl Pointee for Timespec where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::clock_nanosleep", [2, 3], "_0 = clock_nanosleep(move _4, move _5, move _6, move _7) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:337 rupti_cupti::ffi::thread_create
+-- cupti/src/lib.rs:570 rupti_cupti::ffi::stamp_metadata
+def «cupti_ffi_stamp_metadata» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_stamp_metadata", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy w; _0 = shim_stamp_metadata(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::subscriber_ptr
+def «cupti_ffi_subscriber_ptr» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_subscriber_ptr", [1, 2], "storage_live(_0); _0 = shim_subscriber_ptr() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:365 rupti_cupti::ffi::thread_create
 def «cupti_ffi_thread_create» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_4); _4 = copy thread; storage_live(_5); storage_live(_6); _6 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::pthread_create", [2, 3], "_5 = cast<*const c_void>(move _6); storage_dead(_6); storage_live(_7); _7 = copy start; storage_live(_8); _8 = copy arg; _0 = pthread_create(move _4, move _5, move _7, move _8) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:346 rupti_cupti::ffi::thread_join
+-- cupti/src/lib.rs:374 rupti_cupti::ffi::thread_join
 def «cupti_ffi_thread_join» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 3], "storage_live(_0); storage_live(_2); _2 = copy thread; storage_live(_3); _3 = null_mut<*mut c_void>[impl_Thin_for_T<*mut c_void>[{built_in impl Pointee for *mut c_void where Metadata  = ()}]]() -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::ffi::pthread_join", [2, 3], "_0 = pthread_join(move _2, move _3) -> bb2 (unwind: bb3);"⟩,
   ⟨"Return", [], "storage_dead(_3); storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::ticks_per_ns
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::ticks_per_ns
 def «cupti_ffi_ticks_per_ns» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_ticks_per_ns", [1, 2], "storage_live(_0); _0 = shim_ticks_per_ns() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::timestamp
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::timestamp
 def «cupti_ffi_timestamp» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_timestamp", [1, 2], "storage_live(_0); _0 = shim_timestamp() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::tls_device
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::tls_device
 def «cupti_ffi_tls_device» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_tls_device", [1, 2], "storage_live(_0); _0 = shim_tls_device() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:405 rupti_cupti::ffi::tls_key_create
+-- cupti/src/lib.rs:433 rupti_cupti::ffi::tls_key_create
 def «cupti_ffi_tls_key_create» : Body := ⟨[
   ⟨"rupti_cupti::ffi::pthread_key_create", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy key; storage_live(_4); _4 = copy destructor; _0 = pthread_key_create(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::tls_pid
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::tls_pid
 def «cupti_ffi_tls_pid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_tls_pid", [1, 2], "storage_live(_0); _0 = shim_tls_pid() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:418 rupti_cupti::ffi::tls_set_specific
+-- cupti/src/lib.rs:446 rupti_cupti::ffi::tls_set_specific
 def «cupti_ffi_tls_set_specific» : Body := ⟨[
   ⟨"rupti_cupti::ffi::pthread_setspecific", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy key; storage_live(_4); _4 = copy val; _0 = pthread_setspecific(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:185 rupti_cupti::ffi::uid
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::uid
 def «cupti_ffi_uid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::shim_uid", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy object; _0 = shim_uid(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:246 rupti_cupti::ffi::yield_now
+-- cupti/src/lib.rs:203 rupti_cupti::ffi::users_exiting
+def «cupti_ffi_users_exiting» : Body := ⟨[
+  ⟨"rupti_cupti::ffi::shim_users_exiting", [1, 2], "storage_live(_0); _0 = shim_users_exiting() -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/lib.rs:274 rupti_cupti::ffi::yield_now
 def «cupti_ffi_yield_now» : Body := ⟨[
   ⟨"rupti_cupti::ffi::sched_yield", [1, 2], "storage_live(_0); storage_live(_1); _1 = sched_yield() -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_1); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:478 rupti_cupti::fn_from_ptr
+-- cupti/src/lib.rs:600 rupti_cupti::fn_from_ptr
 def «cupti_fn_from_ptr» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 7], "storage_live(_0); storage_live(_2); _2 = read {const}<F>[TraitClause0, TraitClause1]; storage_dead(_2); storage_live(_3); storage_live(_4); _4 = copy p; _3 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _4) -> bb1 (unwind: bb7);"⟩,
   ⟨"Switch", [2, 3], "if move _3 -> bb2 else -> bb3;"⟩,
@@ -6236,7 +10323,7 @@ def «cupti_fn_from_ptr» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:479 rupti_cupti::fn_from_ptr::AnonConst
+-- cupti/src/lib.rs:601 rupti_cupti::fn_from_ptr::AnonConst
 def «cupti_fn_from_ptr_AnonConst» : Body := ⟨[
   ⟨"core::mem::size_of", [1, 11], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = size_of<F>[TraitClause0]() -> bb1 (unwind: bb11);"⟩,
   ⟨"core::mem::size_of", [2, 11], "storage_live(_3); _3 = size_of<*mut c_void>[{built_in impl Sized for *mut c_void}]() -> bb2 (unwind: bb11);"⟩,
@@ -6251,19 +10338,19 @@ def «cupti_fn_from_ptr_AnonConst» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:591 rupti_cupti::fork_event
+-- cupti/src/lib.rs:713 rupti_cupti::fork_event
 def «cupti_fork_event» : Body := ⟨[
   ⟨"rupti::ring::fork_event", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy e; storage_live(_5); _5 = copy registered; storage_live(_6); _6 = copy child; _0 = rupti::ring::fork_event(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:599 rupti_cupti::fork_gen
+-- cupti/src/lib.rs:721 rupti_cupti::fork_gen
 def «cupti_fork_gen» : Body := ⟨[
   ⟨"rupti::ring::fork_gen", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy epoch; storage_live(_4); _4 = copy child; _0 = rupti::ring::fork_gen(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:587 rupti_cupti::gate_operand
+-- cupti/src/lib.rs:709 rupti_cupti::gate_operand
 def «cupti_gate_operand» : Body := ⟨[
   ⟨"rupti::ring::gate_operand", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy op; _0 = rupti::ring::gate_operand(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
@@ -6695,7 +10782,7 @@ def «cupti_graph_ffi_rupti_graph_release_call_once» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:716 rupti_cupti::graph_work_rs
+-- cupti/src/lib.rs:818 rupti_cupti::graph_work_rs
 def «cupti_graph_work_rs» : Body := ⟨[
   ⟨"rupti::activity::graph_work", [1, 3], "storage_live(_0); storage_live(_5); storage_live(_6); _6 = &two-phase-mut (*w); storage_live(_7); _7 = &(*launch); storage_live(_8); _8 = copy id; storage_live(_9); _9 = copy stream; _5 = graph_work<'13, '14>(move _6, move _7, move _8, move _9) -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::graph_cluster", [2, 3], "storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(_10); _10 = &two-phase-mut (*w); _0 = graph_cluster<'18>(move _10) -> bb2 (unwind: bb3);"⟩,
@@ -6988,7 +11075,7 @@ def «cupti_graphs_call_direct_inst» : Body := ⟨[
   ⟨"UnwindResume", [], "unwind_continue;"⟩,
   ⟨"UndefinedBehavior", [], "fake_read(kind); undefined_behavior;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1564 rupti_cupti::graphs::capture_forget
+-- cupti/src/graphs.rs:1560 rupti_cupti::graphs::capture_forget
 def «cupti_graphs_capture_forget» : Body := ⟨[
   ⟨"rupti_cupti::graphs::lock_capture", [1, 15], "storage_live(_0); storage_live(_16); storage_live(_2); _2 = lock_capture() -> bb1 (unwind: bb15);"⟩,
   ⟨"core::cell::get", [2, 15], "storage_dead(_2); storage_live(table); storage_live(_4); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &CAPTURE_NODES; _6 = &(*_7)._0; _5 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'37, [CaptureNode; 16384usize]>[{built_in impl MetaSized for [CaptureNode; 16384usize]}](move _6) -> bb2 (unwind: bb15);"⟩,
@@ -7007,7 +11094,7 @@ def «cupti_graphs_capture_forget» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_13); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1559 rupti_cupti::graphs::capture_stream
+-- cupti/src/graphs.rs:1556 rupti_cupti::graphs::capture_stream
 def «cupti_graphs_capture_stream» : Body := ⟨[
   ⟨"rupti_cupti::graphs::capture_stream_inner", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy graph_h; storage_live(_5); _5 = copy node; storage_live(_6); _6 = copy stream; _0 = capture_stream_inner(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
@@ -7070,7 +11157,7 @@ def «cupti_graphs_clone_2» : Body := ⟨[
 def «cupti_graphs_clone_3» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = copy (*self); return;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1643 rupti_cupti::graphs::context_gone
+-- cupti/src/graphs.rs:1639 rupti_cupti::graphs::context_gone
 def «cupti_graphs_context_gone» : Body := ⟨[
   ⟨"rupti_cupti::graphs::graph_budget_val", [1, 14], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = graph_budget_val() -> bb1 (unwind: bb14);"⟩,
   ⟨"Switch", [2, 3], "_3 = move _4 == const 0u32; if move _3 -> bb2 else -> bb3;"⟩,
@@ -7088,7 +11175,7 @@ def «cupti_graphs_context_gone» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1649 rupti_cupti::graphs::context_gone::call_mut
+-- cupti/src/graphs.rs:1645 rupti_cupti::graphs::context_gone::call_mut
 def «cupti_graphs_context_gone_call_mut» : Body := ⟨[
   ⟨"core::slice::get", [1, 37], "storage_live(_0); storage_live(gi); storage_live(_11); storage_live(_26); storage_live(_48); gi = noretag move tupled_args._0; storage_live(key); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); _9 = &GRAPH_KEYS; _8 = &(*_9); _7 = unsize_cast<&'114 [Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]], 256usize>(move _8); storage_dead(_8); storage_live(_10); _10 = copy gi; _6 = core::slice::{[T]}::get<'118, Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]], usize>[{built_in impl Sized for Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]>[{built_in impl Sized for Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]}]](move _7, move _10) -> bb1 (unwind: bb37);"⟩,
   ⟨"core::option::branch", [2, 37], "storage_dead(_10); storage_dead(_7); _5 = branch<&'127 Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]>[{built_in impl Sized for &'127 Atomic<*mut c_void>[{built_in impl Sized for *mut c_void}, {impl AtomicPrimitive for *mut T}<c_void>[{built_in impl Sized for c_void}]]}](move _6) -> bb2 (unwind: bb37);"⟩,
@@ -7129,7 +11216,7 @@ def «cupti_graphs_context_gone_call_mut» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_5); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1649 rupti_cupti::graphs::context_gone::call_once
+-- cupti/src/graphs.rs:1645 rupti_cupti::graphs::context_gone::call_once
 def «cupti_graphs_context_gone_call_once» : Body := ⟨[
   ⟨"rupti_cupti::graphs::context_gone::call_mut", [1, 2], "storage_live(_0); storage_live(_3); _3 = &mut _1; _0 = {impl FnMut<(usize,)> for rupti_cupti::graphs::context_gone::{closure}<'_0>}::call_mut<'_0, '20>(move _3, move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
@@ -7139,7 +11226,7 @@ def «cupti_graphs_context_gone_call_once» : Body := ⟨[
 def «cupti_graphs_copy_graph_core» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy (*src).state.owner; storage_live(_4); _4 = copy (*src).state.exec; storage_live(_5); _5 = copy (*src).state.pending; storage_live(_6); _6 = copy (*src).state.lost; _2 = Replay { owner: move _3, exec: move _4, pending: move _5, lost: move _6 }; storage_dead(_6); storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_live(_7); _7 = copy (*src).completion; storage_live(_8); _8 = copy (*src).stream; storage_live(_9); _9 = copy (*src).id; storage_live(_10); _10 = copy (*src).epoch; storage_live(_11); _11 = copy (*src).ptimer; storage_live(_12); _12 = copy (*src).pending_time; storage_live(_13); _13 = copy (*src).reference; storage_live(_14); _14 = copy (*src).slots; storage_live(_15); _15 = copy (*src).nodes; storage_live(_16); _16 = copy (*src).from; storage_live(_17); _17 = copy (*src).to; storage_live(_18); _18 = copy (*src).plan; storage_live(_19); _19 = copy (*src).incoming; _0 = GraphCore { state: move _2, completion: move _7, stream: move _8, id: move _9, epoch: move _10, ptimer: move _11, pending_time: move _12, reference: move _13, slots: move _14, nodes: move _15, from: move _16, to: move _17, plan: move _18, incoming: move _19 }; storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_2); return;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1816 rupti_cupti::graphs::current_pid
+-- cupti/src/graphs.rs:1812 rupti_cupti::graphs::current_pid
 def «cupti_graphs_current_pid» : Body := ⟨[
   ⟨"rupti_cupti::ffi::tls_pid", [1, 5], "storage_live(_0); storage_live(pid); pid = tls_pid() -> bb1 (unwind: bb5);"⟩,
   ⟨"Switch", [2, 3], "fake_read(pid); storage_live(_2); storage_live(_3); _3 = copy pid; _2 = move _3 != const 0u32; if move _2 -> bb2 else -> bb3;"⟩,
@@ -7366,7 +11453,7 @@ def «cupti_graphs_errno_set» : Body := ⟨[
   ⟨"Return", [], "(*_3) = move _2; _0 = (); storage_dead(_2); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2132 rupti_cupti::graphs::etbl_graph_attribute_node
+-- cupti/src/graphs.rs:2131 rupti_cupti::graphs::etbl_graph_attribute_node
 def «cupti_graphs_etbl_graph_attribute_node» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 20], "storage_live(_0); storage_live(_22); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); storage_live(_10); _10 = copy slot_ptr; _9 = cast<*const GraphEntry>(move _10); storage_dead(_10); _8 = slot_index(move _9) -> bb1 (unwind: bb20);"⟩,
   ⟨"core::option::is_none", [2, 20], "_7 = &_8; storage_dead(_9); _6 = is_none<'13, usize>[{built_in impl Sized for usize}](move _7) -> bb2 (unwind: bb20);"⟩,
@@ -7402,7 +11489,7 @@ def «cupti_graphs_etbl_graph_destroy_exec» : Body := ⟨[
   ⟨"rupti_cupti::graphs::lock_graph_busy", [8, 26], "storage_dead(_9); storage_dead(_8); storage_dead(_4); storage_dead(_2); storage_live(_10); _10 = lock_graph_busy() -> bb8 (unwind: bb26);"⟩,
   ⟨"rupti_cupti::graphs::graph_lock", [9, 26], "storage_dead(_10); storage_live(_11); storage_live(_12); _12 = copy exec; _11 = graph_lock(move _12) -> bb9 (unwind: bb26);"⟩,
   ⟨"Switch", [10, 20], "storage_dead(_12); _13 = @discriminant(_11); switch move _13 -> 1isize: bb10, otherwise: bb20;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [11, 26], "storage_live(idx); idx = copy (_11 as variant Option::Some)._0._0; storage_live(slot); slot = move (_11 as variant Option::Some)._0._1; storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb11 (unwind: bb26);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [11, 26], "storage_live(idx); idx = copy (_11 as variant Option::Some)._0._0; storage_live(slot); slot = move (_11 as variant Option::Some)._0._1; storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb11 (unwind: bb26);"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_release", [12, 26], "fake_read(prev); storage_live(_17); storage_live(_18); _18 = copy (*slot).dyn_stamps; _17 = dyn_release(move _18, const false) -> bb12 (unwind: bb26);"⟩,
   ⟨"core::ptr::null_mut", [13, 26], "storage_dead(_18); storage_dead(_17); storage_live(_19); _19 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb13 (unwind: bb26);"⟩,
   ⟨"rupti_cupti::graphs::graph_free_storage", [14, 26], "(*slot).dyn_stamps = move _19; storage_dead(_19); storage_live(_20); storage_live(_21); _21 = copy idx; storage_live(_22); _22 = &two-phase-mut (*slot); _20 = graph_free_storage<'45>(move _21, move _22) -> bb14 (unwind: bb26);"⟩,
@@ -7410,7 +11497,7 @@ def «cupti_graphs_etbl_graph_destroy_exec» : Body := ⟨[
   ⟨"rupti_cupti::graphs::shrink_graph_high", [16, 26], "storage_dead(_24); storage_dead(_23); storage_live(_25); _25 = shrink_graph_high() -> bb16 (unwind: bb26);"⟩,
   ⟨"core::sync::atomic::load", [17, 26], "storage_dead(_25); storage_live(_26); storage_live(_27); storage_live(_28); _28 = &LIVE_GRAPHS; _27 = &(*_28); storage_live(_29); storage_live(_30); storage_live(_31); storage_live(_32); _32 = &GRAPH_HIGH; _31 = &(*_32); storage_live(_33); _33 = core::sync::atomic::Ordering::Acquire {  }; _30 = core::sync::atomic::{Atomic<usize>[{built_in impl Sized for usize}, impl_AtomicPrimitive_for_usize]}::load<'51>(move _31, move _33) -> bb17 (unwind: bb26);"⟩,
   ⟨"core::sync::atomic::store", [18, 26], "storage_dead(_33); storage_dead(_31); _29 = move _30 != const 0usize; storage_dead(_30); storage_live(_34); _34 = core::sync::atomic::Ordering::Release {  }; _26 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'55>(move _27, move _29, move _34) -> bb18 (unwind: bb26);"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [19, 26], "storage_dead(_34); storage_dead(_29); storage_dead(_27); storage_dead(_32); storage_dead(_28); storage_dead(_26); storage_live(_35); storage_live(_36); _36 = copy prev; _35 = etbl_set_in_alloc(move _36) -> bb19 (unwind: bb26);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [19, 26], "storage_dead(_34); storage_dead(_29); storage_dead(_27); storage_dead(_32); storage_dead(_28); storage_dead(_26); storage_live(_35); storage_live(_36); _36 = copy prev; _35 = rupti_cupti::ffi::etbl_set_in_alloc(move _36) -> bb19 (unwind: bb26);"⟩,
   ⟨"Goto", [20], "storage_dead(_36); storage_dead(_35); storage_dead(prev); storage_dead(slot); storage_dead(idx); goto bb20;"⟩,
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [21, 26], "storage_dead(_11); storage_live(_37); _37 = unlock_graph_busy() -> bb21 (unwind: bb26);"⟩,
   ⟨"Goto", [25], "storage_dead(_37); _0 = (); goto bb25;"⟩,
@@ -7420,7 +11507,7 @@ def «cupti_graphs_etbl_graph_destroy_exec» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1933 rupti_cupti::graphs::etbl_graph_inst_begin
+-- cupti/src/graphs.rs:1939 rupti_cupti::graphs::etbl_graph_inst_begin
 def «cupti_graphs_etbl_graph_inst_begin» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 48], "storage_live(_0); storage_live(_32); storage_live(_7); storage_live(_8); _8 = copy out_dyn; _7 = core::ptr::mut_ptr::{*mut T}::is_null<*mut DynStamps>(move _8) -> bb1 (unwind: bb48);"⟩,
   ⟨"Switch", [2, 3], "if move _7 -> bb2 else -> bb3;"⟩,
@@ -7449,13 +11536,13 @@ def «cupti_graphs_etbl_graph_inst_begin» : Body := ⟨[
   ⟨"Switch", [25, 26], "storage_dead(_36); storage_dead(_35); storage_live(_37); _37 = copy ctx; (*slot).context = move _37; storage_dead(_37); storage_live(_38); _38 = copy h_graph; (*slot).source = move _38; storage_dead(_38); storage_live(_39); storage_live(_40); storage_live(_41); _41 = copy ridx; _40 = move _41 >= const 0i32; if move _40 -> bb25 else -> bb26;"⟩,
   ⟨"Goto", [27], "storage_dead(_41); _39 = copy has_tramp; goto bb27;"⟩,
   ⟨"Goto", [27], "storage_dead(_41); _39 = const false; goto bb27;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [28, 48], "storage_dead(_40); (*slot).hardware = move _39; storage_dead(_39); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb28 (unwind: bb48);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [28, 48], "storage_dead(_40); (*slot).hardware = move _39; storage_dead(_39); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb28 (unwind: bb48);"⟩,
   ⟨"Switch", [29, 31], "fake_read(prev); storage_live(ds); storage_live(_44); _44 = copy (*slot).hardware; if move _44 -> bb29 else -> bb31;"⟩,
   ⟨"rupti_cupti::graphs::graph_metadata", [30, 48], "storage_live(_45); storage_live(_46); _46 = &two-phase-mut (*slot); storage_live(_47); _47 = copy h_graph; _45 = graph_metadata<'20>(move _46, move _47) -> bb30 (unwind: bb48);"⟩,
   ⟨"core::ptr::null_mut", [33, 48], "storage_dead(_47); storage_dead(_46); storage_dead(_45); ds = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb33 (unwind: bb48);"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_splice_graph", [32, 48], "storage_live(_48); _48 = copy h_graph; storage_live(_49); _49 = copy ctx; storage_live(_50); _50 = copy ridx; storage_live(_51); _51 = copy budget; ds = dyn_splice_graph(move _48, move _49, move _50, move _51) -> bb32 (unwind: bb48);"⟩,
   ⟨"Goto", [33], "storage_dead(_51); storage_dead(_50); storage_dead(_49); storage_dead(_48); goto bb33;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [34, 48], "storage_dead(_44); fake_read(ds); storage_live(_52); storage_live(_53); _53 = copy prev; _52 = etbl_set_in_alloc(move _53) -> bb34 (unwind: bb48);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [34, 48], "storage_dead(_44); fake_read(ds); storage_live(_52); storage_live(_53); _53 = copy prev; _52 = rupti_cupti::ffi::etbl_set_in_alloc(move _53) -> bb34 (unwind: bb48);"⟩,
   ⟨"core::ptr::mut_ptr::is_null", [35, 48], "storage_dead(_53); storage_dead(_52); storage_live(_54); storage_live(_55); _55 = copy ds; _54 = core::ptr::mut_ptr::{*mut T}::is_null<DynStamps>(move _55) -> bb35 (unwind: bb48);"⟩,
   ⟨"Switch", [36, 38], "if move _54 -> bb36 else -> bb38;"⟩,
   ⟨"Switch", [39, 37], "storage_dead(_55); storage_live(_56); _56 = copy (*slot).hardware; if move _56 -> bb39 else -> bb37;"⟩,
@@ -7472,11 +11559,11 @@ def «cupti_graphs_etbl_graph_inst_begin» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1986 rupti_cupti::graphs::etbl_graph_inst_end
+-- cupti/src/graphs.rs:1991 rupti_cupti::graphs::etbl_graph_inst_end
 def «cupti_graphs_etbl_graph_inst_end» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 27], "storage_live(_0); storage_live(_9); storage_live(_6); storage_live(_7); storage_live(_8); _8 = copy slot_ptr; _7 = cast<*const GraphEntry>(move _8); storage_dead(_8); _6 = slot_index(move _7) -> bb1 (unwind: bb27);"⟩,
   ⟨"Switch", [2, 25], "storage_dead(_7); _9 = @discriminant(_6); switch move _9 -> 1isize: bb2, otherwise: bb25;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 27], "storage_live(idx); idx = copy (_6 as variant Option::Some)._0; storage_dead(_6); storage_live(slot); storage_live(_11); _11 = &mut (*slot_ptr); slot = &mut (*_11); fake_read(slot); storage_dead(_11); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb3 (unwind: bb27);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 27], "storage_live(idx); idx = copy (_6 as variant Option::Some)._0; storage_dead(_6); storage_live(slot); storage_live(_11); _11 = &mut (*slot_ptr); slot = &mut (*_11); fake_read(slot); storage_dead(_11); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb3 (unwind: bb27);"⟩,
   ⟨"core::ptr::mut_ptr::is_null", [4, 27], "fake_read(prev); storage_live(_13); storage_live(_14); _14 = copy ds; _13 = core::ptr::mut_ptr::{*mut T}::is_null<DynStamps>(move _14) -> bb4 (unwind: bb27);"⟩,
   ⟨"Switch", [5, 6], "if move _13 -> bb5 else -> bb6;"⟩,
   ⟨"Goto", [8], "storage_dead(_14); goto bb8;"⟩,
@@ -7496,14 +11583,14 @@ def «cupti_graphs_etbl_graph_inst_end» : Body := ⟨[
   ⟨"rupti_cupti::dyn_graph::dyn_release", [20, 27], "storage_live(_31); storage_live(_32); _32 = copy ds; _31 = dyn_release(move _32, const false) -> bb20 (unwind: bb27);"⟩,
   ⟨"rupti_cupti::graphs::graph_free_storage", [21, 27], "storage_dead(_32); storage_dead(_31); storage_live(_33); storage_live(_34); _34 = copy idx; storage_live(_35); _35 = &two-phase-mut (*slot); _33 = graph_free_storage<'11>(move _34, move _35) -> bb21 (unwind: bb27);"⟩,
   ⟨"Goto", [22], "storage_dead(_35); storage_dead(_34); storage_dead(_33); goto bb22;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [23, 27], "storage_dead(_20); storage_dead(_18); storage_dead(_16); storage_live(_36); storage_live(_37); _37 = copy prev; _36 = etbl_set_in_alloc(move _37) -> bb23 (unwind: bb27);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [23, 27], "storage_dead(_20); storage_dead(_18); storage_dead(_16); storage_live(_36); storage_live(_37); _37 = copy prev; _36 = rupti_cupti::ffi::etbl_set_in_alloc(move _37) -> bb23 (unwind: bb27);"⟩,
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [24, 27], "storage_dead(_37); storage_dead(_36); storage_live(_38); _38 = unlock_graph_busy() -> bb24 (unwind: bb27);"⟩,
   ⟨"Goto", [26], "storage_dead(_38); _0 = (); storage_dead(prev); storage_dead(slot); storage_dead(idx); goto bb26;"⟩,
   ⟨"Goto", [26], "storage_dead(_6); _0 = (); goto bb26;"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2034 rupti_cupti::graphs::etbl_graph_launch_begin_dyn
+-- cupti/src/graphs.rs:2037 rupti_cupti::graphs::etbl_graph_launch_begin_dyn
 def «cupti_graphs_etbl_graph_launch_begin_dyn» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 11], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy slot_ptr; _5 = cast<*const GraphEntry>(move _6); storage_dead(_6); _4 = slot_index(move _5) -> bb1 (unwind: bb11);"⟩,
   ⟨"core::option::is_none", [2, 11], "_3 = &_4; storage_dead(_5); _2 = is_none<'5, usize>[{built_in impl Sized for usize}](move _3) -> bb2 (unwind: bb11);"⟩,
@@ -7518,7 +11605,7 @@ def «cupti_graphs_etbl_graph_launch_begin_dyn» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2045 rupti_cupti::graphs::etbl_graph_launch_end
+-- cupti/src/graphs.rs:2047 rupti_cupti::graphs::etbl_graph_launch_end
 def «cupti_graphs_etbl_graph_launch_end» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 20], "storage_live(_0); storage_live(_9); storage_live(_26); storage_live(_6); storage_live(_7); storage_live(_8); _8 = copy slot_ptr; _7 = cast<*const GraphEntry>(move _8); storage_dead(_8); _6 = slot_index(move _7) -> bb1 (unwind: bb20);"⟩,
   ⟨"Switch", [2, 18], "storage_dead(_7); _9 = @discriminant(_6); switch move _9 -> 1isize: bb2, otherwise: bb18;"⟩,
@@ -7542,7 +11629,7 @@ def «cupti_graphs_etbl_graph_launch_end» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2013 rupti_cupti::graphs::etbl_graph_launch_lock
+-- cupti/src/graphs.rs:2017 rupti_cupti::graphs::etbl_graph_launch_lock
 def «cupti_graphs_etbl_graph_launch_lock» : Body := ⟨[
   ⟨"rupti_cupti::graphs::graph_lock", [1, 10], "storage_live(_0); storage_live(_6); storage_live(_4); storage_live(_5); _5 = copy exec; _4 = graph_lock(move _5) -> bb1 (unwind: bb10);"⟩,
   ⟨"Switch", [2, 8], "storage_dead(_5); _6 = @discriminant(_4); switch move _6 -> 1isize: bb2, otherwise: bb8;"⟩,
@@ -7556,7 +11643,7 @@ def «cupti_graphs_etbl_graph_launch_lock» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2157 rupti_cupti::graphs::etbl_graph_qmd_match
+-- cupti/src/graphs.rs:2155 rupti_cupti::graphs::etbl_graph_qmd_match
 def «cupti_graphs_etbl_graph_qmd_match» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 45], "storage_live(_0); storage_live(_68); storage_live(_8); storage_live(_9); _9 = copy tpl; _8 = core::ptr::mut_ptr::{*mut T}::is_null<Work>(move _9) -> bb1 (unwind: bb45);"⟩,
   ⟨"Switch", [2, 3], "if move _8 -> bb2 else -> bb3;"⟩,
@@ -7605,7 +11692,7 @@ def «cupti_graphs_etbl_graph_qmd_match» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2065 rupti_cupti::graphs::etbl_graph_unlock
+-- cupti/src/graphs.rs:2066 rupti_cupti::graphs::etbl_graph_unlock
 def «cupti_graphs_etbl_graph_unlock» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 6], "storage_live(_0); storage_live(_5); storage_live(_2); storage_live(_3); storage_live(_4); _4 = copy slot_ptr; _3 = cast<*const GraphEntry>(move _4); storage_dead(_4); _2 = slot_index(move _3) -> bb1 (unwind: bb6);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_3); _5 = @discriminant(_2); switch move _5 -> 1isize: bb2, otherwise: bb4;"⟩,
@@ -7615,7 +11702,7 @@ def «cupti_graphs_etbl_graph_unlock» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2217 rupti_cupti::graphs::etbl_graph_update_begin
+-- cupti/src/graphs.rs:2214 rupti_cupti::graphs::etbl_graph_update_begin
 def «cupti_graphs_etbl_graph_update_begin» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 35], "storage_live(_0); storage_live(_19); storage_live(_4); storage_live(_5); _5 = copy out_slot; _4 = core::ptr::mut_ptr::{*mut T}::is_null<*mut GraphEntry>(move _5) -> bb1 (unwind: bb35);"⟩,
   ⟨"Switch", [2, 4], "if move _4 -> bb2 else -> bb4;"⟩,
@@ -7636,7 +11723,7 @@ def «cupti_graphs_etbl_graph_update_begin» : Body := ⟨[
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [17, 35], "storage_dead(_23); storage_dead(_22); storage_live(_24); _24 = unlock_graph_busy() -> bb17 (unwind: bb35);"⟩,
   ⟨"core::ptr::null_mut", [18, 35], "storage_dead(_24); _0 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb18 (unwind: bb35);"⟩,
   ⟨"Goto", [34], "storage_dead(_20); storage_dead(g); storage_dead(idx); goto bb34;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [20, 35], "storage_dead(_21); storage_dead(_20); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb20 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [20, 35], "storage_dead(_21); storage_dead(_20); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb20 (unwind: bb35);"⟩,
   ⟨"core::ptr::mut_ptr::is_null", [21, 35], "fake_read(prev); storage_live(_26); storage_live(_27); _27 = copy out_slot; _26 = core::ptr::mut_ptr::{*mut T}::is_null<*mut GraphEntry>(move _27) -> bb21 (unwind: bb35);"⟩,
   ⟨"Switch", [22, 23], "if move _26 -> bb22 else -> bb23;"⟩,
   ⟨"Goto", [24], "storage_dead(_27); goto bb24;"⟩,
@@ -7644,7 +11731,7 @@ def «cupti_graphs_etbl_graph_update_begin» : Body := ⟨[
   ⟨"rupti_cupti::dyn_graph::dyn_hw_ring_idx", [25, 35], "storage_dead(_26); storage_live(ridx); storage_live(_30); storage_live(_31); _31 = copy (*g).dyn_stamps; _30 = cast<*const DynStamps>(move _31); storage_dead(_31); ridx = dyn_hw_ring_idx(move _30) -> bb25 (unwind: bb35);"⟩,
   ⟨"rupti_cupti::graphs::graph_budget_val", [26, 35], "storage_dead(_30); fake_read(ridx); storage_live(replacement); storage_live(_33); _33 = copy new_graph; storage_live(_34); _34 = copy (*g).context; storage_live(_35); _35 = copy ridx; storage_live(_36); storage_live(_37); _37 = graph_budget_val() -> bb26 (unwind: bb35);"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_splice_graph", [27, 35], "_36 = cast<usize>(move _37); storage_dead(_37); replacement = dyn_splice_graph(move _33, move _34, move _35, move _36) -> bb27 (unwind: bb35);"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [28, 35], "storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_33); fake_read(replacement); storage_live(_38); storage_live(_39); _39 = copy prev; _38 = etbl_set_in_alloc(move _39) -> bb28 (unwind: bb35);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [28, 35], "storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(_33); fake_read(replacement); storage_live(_38); storage_live(_39); _39 = copy prev; _38 = rupti_cupti::ffi::etbl_set_in_alloc(move _39) -> bb28 (unwind: bb35);"⟩,
   ⟨"Goto", [34], "storage_dead(_39); storage_dead(_38); _0 = copy replacement; storage_dead(replacement); storage_dead(ridx); storage_dead(prev); storage_dead(g); storage_dead(idx); goto bb34;"⟩,
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [30, 35], "storage_dead(_17); storage_live(_14); _14 = unlock_graph_busy() -> bb30 (unwind: bb35);"⟩,
   ⟨"core::ptr::null_mut", [34, 35], "storage_dead(_14); _0 = null_mut<DynStamps>[impl_Thin_for_T<DynStamps>[{built_in impl Pointee for DynStamps where Metadata  = ()}]]() -> bb34 (unwind: bb35);"⟩,
@@ -7654,11 +11741,11 @@ def «cupti_graphs_etbl_graph_update_begin» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2251 rupti_cupti::graphs::etbl_graph_update_commit
+-- cupti/src/graphs.rs:2247 rupti_cupti::graphs::etbl_graph_update_commit
 def «cupti_graphs_etbl_graph_update_commit» : Body := ⟨[
   ⟨"rupti_cupti::graphs::slot_index", [1, 21], "storage_live(_0); storage_live(_9); storage_live(_6); storage_live(_7); storage_live(_8); _8 = copy slot_ptr; _7 = cast<*const GraphEntry>(move _8); storage_dead(_8); _6 = slot_index(move _7) -> bb1 (unwind: bb21);"⟩,
   ⟨"Switch", [2, 19], "storage_dead(_7); _9 = @discriminant(_6); switch move _9 -> 1isize: bb2, otherwise: bb19;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 21], "storage_live(idx); idx = copy (_6 as variant Option::Some)._0; storage_dead(_6); storage_live(g); storage_live(_11); _11 = &mut (*slot_ptr); g = &mut (*_11); fake_read(g); storage_dead(_11); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb3 (unwind: bb21);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 21], "storage_live(idx); idx = copy (_6 as variant Option::Some)._0; storage_dead(_6); storage_live(g); storage_live(_11); _11 = &mut (*slot_ptr); g = &mut (*_11); fake_read(g); storage_dead(_11); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb3 (unwind: bb21);"⟩,
   ⟨"core::ptr::mut_ptr::is_null", [4, 21], "fake_read(prev); storage_live(_13); storage_live(_14); _14 = copy candidate; _13 = core::ptr::mut_ptr::{*mut T}::is_null<DynStamps>(move _14) -> bb4 (unwind: bb21);"⟩,
   ⟨"Switch", [5, 6], "if move _13 -> bb5 else -> bb6;"⟩,
   ⟨"Goto", [8], "storage_dead(_14); goto bb8;"⟩,
@@ -7671,7 +11758,7 @@ def «cupti_graphs_etbl_graph_update_commit» : Body := ⟨[
   ⟨"Goto", [15], "storage_dead(_25); storage_dead(old); goto bb15;"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_release", [14, 21], "storage_dead(_17); storage_live(_26); storage_live(_27); _27 = copy candidate; _26 = dyn_release(move _27, const false) -> bb14 (unwind: bb21);"⟩,
   ⟨"Goto", [15], "storage_dead(_27); storage_dead(_26); goto bb15;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [16, 21], "storage_dead(_16); storage_live(_28); storage_live(_29); _29 = copy prev; _28 = etbl_set_in_alloc(move _29) -> bb16 (unwind: bb21);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [16, 21], "storage_dead(_16); storage_live(_28); storage_live(_29); _29 = copy prev; _28 = rupti_cupti::ffi::etbl_set_in_alloc(move _29) -> bb16 (unwind: bb21);"⟩,
   ⟨"rupti_cupti::graphs::graph_unlock_idx", [17, 21], "storage_dead(_29); storage_dead(_28); storage_live(_30); storage_live(_31); _31 = copy idx; _30 = graph_unlock_idx(move _31) -> bb17 (unwind: bb21);"⟩,
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [18, 21], "storage_dead(_31); storage_dead(_30); storage_live(_32); _32 = unlock_graph_busy() -> bb18 (unwind: bb21);"⟩,
   ⟨"Goto", [20], "storage_dead(_32); _0 = (); storage_dead(prev); storage_dead(g); storage_dead(idx); goto bb20;"⟩,
@@ -7679,12 +11766,12 @@ def «cupti_graphs_etbl_graph_update_commit» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2281 rupti_cupti::graphs::etbl_graph_update_node
+-- cupti/src/graphs.rs:2276 rupti_cupti::graphs::etbl_graph_update_node
 def «cupti_graphs_etbl_graph_update_node» : Body := ⟨[
   ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_14); storage_live(plan); storage_live(_7); _7 = copy full; if move _7 -> bb1 else -> bb2;"⟩,
   ⟨"Goto", [3], "plan = const true; goto bb3;"⟩,
   ⟨"Goto", [3], "storage_live(_8); _8 = copy id; plan = move _8 == const 586u32; storage_dead(_8); goto bb3;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [4, 51], "storage_dead(_7); fake_read(plan); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb4 (unwind: bb51);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [4, 51], "storage_dead(_7); fake_read(plan); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb4 (unwind: bb51);"⟩,
   ⟨"Switch", [5, 7], "fake_read(prev); storage_live(_10); _10 = copy plan; if move _10 -> bb5 else -> bb7;"⟩,
   ⟨"rupti_cupti::graphs::lock_graph_busy", [6, 51], "storage_live(_11); _11 = lock_graph_busy() -> bb6 (unwind: bb51);"⟩,
   ⟨"Goto", [7], "storage_dead(_11); goto bb7;"⟩,
@@ -7730,7 +11817,7 @@ def «cupti_graphs_etbl_graph_update_node» : Body := ⟨[
   ⟨"Switch", [47, 49], "storage_dead(_12); storage_live(_61); _61 = copy plan; if move _61 -> bb47 else -> bb49;"⟩,
   ⟨"rupti_cupti::graphs::unlock_graph_busy", [48, 51], "storage_live(_62); _62 = unlock_graph_busy() -> bb48 (unwind: bb51);"⟩,
   ⟨"Goto", [49], "storage_dead(_62); goto bb49;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [50, 51], "storage_dead(_61); storage_live(_63); storage_live(_64); _64 = copy prev; _63 = etbl_set_in_alloc(move _64) -> bb50 (unwind: bb51);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [50, 51], "storage_dead(_61); storage_live(_63); storage_live(_64); _64 = copy prev; _63 = rupti_cupti::ffi::etbl_set_in_alloc(move _64) -> bb50 (unwind: bb51);"⟩,
   ⟨"Return", [], "storage_dead(_64); storage_dead(_63); _0 = (); storage_dead(prev); storage_dead(plan); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
@@ -7926,7 +12013,7 @@ def «cupti_graphs_graph_describe_nodes» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1854 rupti_cupti::graphs::graph_destroy_exec
+-- cupti/src/graphs.rs:1850 rupti_cupti::graphs::graph_destroy_exec
 def «cupti_graphs_graph_destroy_exec» : Body := ⟨[
   ⟨"rupti_cupti::activities::exec_destroy_notice", [1, 91], "storage_live(_0); storage_live(_22); storage_live(_30); storage_live(_44); storage_live(_66); storage_live(_3); storage_live(_4); _4 = copy exec; _3 = exec_destroy_notice(move _4) -> bb1 (unwind: bb91);"⟩,
   ⟨"core::sync::atomic::load", [2, 91], "storage_dead(_4); storage_dead(_3); storage_live(_5); storage_live(_6); storage_live(_7); _7 = &LIVE_GRAPHS; _6 = &(*_7); storage_live(_8); _8 = core::sync::atomic::Ordering::Relaxed {  }; _5 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'78>(move _6, move _8) -> bb2 (unwind: bb91);"⟩,
@@ -8045,19 +12132,19 @@ def «cupti_graphs_graph_free_storage» : Body := ⟨[
   ⟨"Return", [], "(*g).exec = move _28; storage_dead(_28); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1530 rupti_cupti::graphs::graph_has_live
+-- cupti/src/graphs.rs:1529 rupti_cupti::graphs::graph_has_live
 def «cupti_graphs_graph_has_live» : Body := ⟨[
   ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = &LIVE_GRAPHS; _1 = &(*_2); storage_live(_3); _3 = core::sync::atomic::Ordering::Relaxed {  }; _0 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'7>(move _1, move _3) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_3); storage_dead(_1); storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1672 rupti_cupti::graphs::graph_instantiate
+-- cupti/src/graphs.rs:1668 rupti_cupti::graphs::graph_instantiate
 def «cupti_graphs_graph_instantiate» : Body := ⟨[
   ⟨"rupti_cupti::graphs::instantiate_inner", [1, 2], "storage_live(_0); storage_live(_8); _8 = copy mask; storage_live(_9); storage_live(_10); _10 = copy real; _9 = InstKind::Standard { _0: move _10 }; storage_dead(_10); storage_live(_11); _11 = copy out; storage_live(_12); _12 = copy graph_h; storage_live(_13); _13 = copy err; storage_live(_14); _14 = copy log; storage_live(_15); _15 = copy n; _0 = instantiate_inner(move _8, move _9, move _11, move _12, move _13, move _14, move _15) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_9); storage_dead(_8); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1685 rupti_cupti::graphs::graph_instantiate_flags
+-- cupti/src/graphs.rs:1681 rupti_cupti::graphs::graph_instantiate_flags
 def «cupti_graphs_graph_instantiate_flags» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 4], "storage_live(_0); storage_live(_6); _6 = copy mask; storage_live(_7); storage_live(_8); _8 = copy real; storage_live(_9); _9 = copy flags; _7 = InstKind::Flags { _0: move _8, _1: move _9 }; storage_dead(_9); storage_dead(_8); storage_live(_10); _10 = copy out; storage_live(_11); _11 = copy graph_h; storage_live(_12); _12 = null_mut<*mut c_void>[impl_Thin_for_T<*mut c_void>[{built_in impl Pointee for *mut c_void where Metadata  = ()}]]() -> bb1 (unwind: bb4);"⟩,
   ⟨"core::ptr::null_mut", [2, 4], "storage_live(_13); _13 = null_mut<i8>[impl_Thin_for_T<i8>[{built_in impl Pointee for i8 where Metadata  = ()}]]() -> bb2 (unwind: bb4);"⟩,
@@ -8065,7 +12152,7 @@ def «cupti_graphs_graph_instantiate_flags» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_7); storage_dead(_6); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1706 rupti_cupti::graphs::graph_instantiate_params
+-- cupti/src/graphs.rs:1702 rupti_cupti::graphs::graph_instantiate_params
 def «cupti_graphs_graph_instantiate_params» : Body := ⟨[
   ⟨"core::ptr::null_mut", [1, 4], "storage_live(_0); storage_live(_6); _6 = copy mask; storage_live(_7); storage_live(_8); _8 = copy real; storage_live(_9); _9 = copy params; _7 = InstKind::Params { _0: move _8, _1: move _9 }; storage_dead(_9); storage_dead(_8); storage_live(_10); _10 = copy out; storage_live(_11); _11 = copy graph_h; storage_live(_12); _12 = null_mut<*mut c_void>[impl_Thin_for_T<*mut c_void>[{built_in impl Pointee for *mut c_void where Metadata  = ()}]]() -> bb1 (unwind: bb4);"⟩,
   ⟨"core::ptr::null_mut", [2, 4], "storage_live(_13); _13 = null_mut<i8>[impl_Thin_for_T<i8>[{built_in impl Pointee for i8 where Metadata  = ()}]]() -> bb2 (unwind: bb4);"⟩,
@@ -8145,7 +12232,7 @@ def «cupti_graphs_graph_metadata» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1535 rupti_cupti::graphs::graph_node_budget
+-- cupti/src/graphs.rs:1533 rupti_cupti::graphs::graph_node_budget
 def «cupti_graphs_graph_node_budget» : Body := ⟨[
   ⟨"rupti_cupti::ffi::env_eq", [1, 18], "storage_live(_0); storage_live(_21); storage_live(_1); storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_23); _23 = [const 119u8, const 104u8, const 111u8, const 108u8, const 101u8]; _4 = &_23; _3 = &(*_4); _2 = unsize_cast<&'6 [u8], 5usize>(move _3); storage_dead(_3); storage_live(_24); _24 = &rupti_cupti::graphs::graph_node_budget::{promoted_const} with_metadata(const 19usize); _1 = env_eq<'10>(move _24, move _2) -> bb1 (unwind: bb18);"⟩,
   ⟨"Switch", [2, 3], "if move _1 -> bb2 else -> bb3;"⟩,
@@ -8216,7 +12303,7 @@ def «cupti_graphs_graph_registered» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_17); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1728 rupti_cupti::graphs::graph_replay
+-- cupti/src/graphs.rs:1724 rupti_cupti::graphs::graph_replay
 def «cupti_graphs_graph_replay» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 56], "storage_live(_0); storage_live(_19); storage_live(_57); storage_live(queue); storage_live(_13); storage_live(_14); _14 = copy stream; _13 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _14) -> bb1 (unwind: bb56);"⟩,
   ⟨"Switch", [2, 4], "if move _13 -> bb2 else -> bb4;"⟩,
@@ -8276,7 +12363,7 @@ def «cupti_graphs_graph_replay» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1525 rupti_cupti::graphs::graph_set_budget
+-- cupti/src/graphs.rs:1524 rupti_cupti::graphs::graph_set_budget
 def «cupti_graphs_graph_set_budget» : Body := ⟨[
   ⟨"core::sync::atomic::store", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &GRAPH_BUDGET; _3 = &(*_4); storage_live(_5); _5 = copy budget; storage_live(_6); _6 = core::sync::atomic::Ordering::Relaxed {  }; _2 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::store<'7>(move _3, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_3); storage_dead(_4); storage_dead(_2); _0 = (); return;"⟩,
@@ -8695,7 +12782,7 @@ def «cupti_graphs_params_cb» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1576 rupti_cupti::graphs::poll_graphs
+-- cupti/src/graphs.rs:1572 rupti_cupti::graphs::poll_graphs
 def «cupti_graphs_poll_graphs» : Body := ⟨[
   ⟨"core::sync::atomic::load", [1, 81], "storage_live(_0); storage_live(_18); storage_live(_26); storage_live(_37); storage_live(_57); storage_live(_82); storage_live(_93); storage_live(_104); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &LIVE_GRAPHS; _3 = &(*_4); storage_live(_5); _5 = core::sync::atomic::Ordering::Relaxed {  }; _2 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'109>(move _3, move _5) -> bb1 (unwind: bb81);"⟩,
   ⟨"Switch", [2, 78], "if move _2 -> bb2 else -> bb78;"⟩,
@@ -8780,7 +12867,7 @@ def «cupti_graphs_poll_graphs» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1609 rupti_cupti::graphs::poll_graphs::call_once
+-- cupti/src/graphs.rs:1605 rupti_cupti::graphs::poll_graphs::call_once
 def «cupti_graphs_poll_graphs_call_once» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); storage_live(st); st = noretag move tupled_args._0; storage_live(_4); _4 = copy (*st).state.pending; _0 = move _4 != const 0u64; storage_dead(_4); return;"⟩], by decide +kernel⟩
 
@@ -9084,7 +13171,7 @@ def «cupti_graphs_replay_event_bank» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1826 rupti_cupti::graphs::replay_whole_fallback
+-- cupti/src/graphs.rs:1822 rupti_cupti::graphs::replay_whole_fallback
 def «cupti_graphs_replay_whole_fallback» : Body := ⟨[
   ⟨"Switch", [1, 4], "storage_live(_0); storage_live(_11); storage_live(_12); _12 = copy mode; _11 = move _12 == const 0u32; if move _11 -> bb1 else -> bb4;"⟩,
   ⟨"rupti_cupti::graphs::errno_set", [2, 20], "storage_dead(_12); storage_live(_13); storage_live(_14); _14 = copy saved; _13 = errno_set(move _14) -> bb2 (unwind: bb20);"⟩,
@@ -9122,7 +13209,7 @@ def «cupti_graphs_reset_header» : Body := ⟨[
   ⟨"Return", [], "(*self).copies = move _13; storage_dead(_13); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:1635 rupti_cupti::graphs::retire_modules
+-- cupti/src/graphs.rs:1631 rupti_cupti::graphs::retire_modules
 def «cupti_graphs_retire_modules» : Body := ⟨[
   ⟨"rupti_cupti::ptx_graph::retire_stamp_modules", [1, 3], "storage_live(_0); storage_live(_1); _1 = retire_stamp_modules() -> bb1 (unwind: bb3);"⟩,
   ⟨"rupti_cupti::dyn_graph::dyn_retire_modules", [2, 3], "storage_dead(_1); storage_live(_2); _2 = dyn_retire_modules() -> bb2 (unwind: bb3);"⟩,
@@ -9262,7 +13349,7 @@ def «cupti_graphs_unlock_graph_busy» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_4); storage_dead(_2); storage_dead(_3); storage_dead(_1); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/graphs.rs:2316 rupti_cupti::graphs::update_hw_kernel_node
+-- cupti/src/graphs.rs:2311 rupti_cupti::graphs::update_hw_kernel_node
 def «cupti_graphs_update_hw_kernel_node» : Body := ⟨[
   ⟨"core::ptr::const_ptr::cast", [1, 23], "storage_live(_0); storage_live(_22); storage_live(kp); storage_live(_5); storage_live(_6); _6 = copy value; _5 = core::ptr::const_ptr::{*const T}::cast<c_void, KernelParams>[{built_in impl Sized for KernelParams}](move _6) -> bb1 (unwind: bb23);"⟩,
   ⟨"core::ptr::read_unaligned", [2, 23], "storage_dead(_6); kp = core::ptr::read_unaligned<KernelParams>[{built_in impl Sized for KernelParams}](move _5) -> bb2 (unwind: bb23);"⟩,
@@ -9310,25 +13397,23 @@ def «cupti_graphs_via_source_cb» : Body := ⟨[
   ⟨"Return", [], "_0 = copy rc; storage_dead(bidx); storage_dead(rc); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:804 rupti_cupti::hw_retire_wait_action
-def «cupti_hw_retire_wait_action» : Body := ⟨[
-  ⟨"rupti::hw_stamp::retire_wait_action", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy active; storage_live(_5); _5 = copy elapsed_ns; storage_live(_6); _6 = copy limit_ns; _0 = retire_wait_action(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+-- cupti/src/graphs.rs:1929 rupti_cupti::graphs::zeroed
+def «cupti_graphs_zeroed» : Body := ⟨[
+  ⟨"Return", [], "storage_live(_0); _0 = EtblGraphLaunchInfo { whole: const false, hardware: const false, has_dyn: const false, count: const 0u32 }; return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:695 rupti_cupti::kernel_local_memory_total
+-- cupti/src/lib.rs:797 rupti_cupti::kernel_local_memory_total
 def «cupti_kernel_local_memory_total» : Body := ⟨[
   ⟨"rupti::activity::kernel_local_memory_total", [1, 2], "storage_live(_0); storage_live(_6); _6 = copy lpt; storage_live(_7); _7 = copy (*grid); storage_live(_8); _8 = copy (*block); storage_live(_9); _9 = copy stack_limit; storage_live(_10); _10 = copy max_device_threads; _0 = rupti::activity::kernel_local_memory_total(move _6, move _7, move _8, move _9, move _10) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:681 rupti_cupti::kernel_shmem_limit_config
+-- cupti/src/lib.rs:783 rupti_cupti::kernel_shmem_limit_config
 def «cupti_kernel_shmem_limit_config» : Body := ⟨[
   ⟨"rupti::activity::kernel_shmem_limit_config", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy static_smem; storage_live(_6); _6 = copy dynamic_smem; storage_live(_7); _7 = copy max_dynamic_optin; storage_live(_8); _8 = copy default_max_per_block; _0 = rupti::activity::kernel_shmem_limit_config(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:709 rupti_cupti::lookup_handle
+-- cupti/src/lib.rs:811 rupti_cupti::lookup_handle
 def «cupti_lookup_handle» : Body := ⟨[
   ⟨"rupti::activity::lookup_handle", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy key; storage_live(_5); _5 = copy stored; storage_live(_6); _6 = copy id; _0 = rupti::activity::lookup_handle(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
@@ -9803,7 +13888,7 @@ def «cupti_metadata_rs_cupti_get_timestamp» : Body := ⟨[
 -- cupti/src/metadata.rs:148 rupti_cupti::metadata::stream_id_inputs
 def «cupti_metadata_stream_id_inputs» : Body := ⟨[
   ⟨"Switch", [1, 3], "storage_live(_0); storage_live(is_def); storage_live(_6); storage_live(_7); _7 = copy saddr; _6 = move _7 > const 2u64; if move _6 -> bb1 else -> bb3;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_is_default_stream", [2, 36], "storage_dead(_7); storage_live(_8); _8 = copy context; storage_live(_9); _9 = copy stream; is_def = etbl_is_default_stream(move _8, move _9) -> bb2 (unwind: bb36);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_is_default_stream", [2, 36], "storage_dead(_7); storage_live(_8); _8 = copy context; storage_live(_9); _9 = copy stream; is_def = rupti_cupti::ffi::etbl_is_default_stream(move _8, move _9) -> bb2 (unwind: bb36);"⟩,
   ⟨"Goto", [4], "storage_dead(_9); storage_dead(_8); goto bb4;"⟩,
   ⟨"Goto", [4], "storage_dead(_7); is_def = const false; goto bb4;"⟩,
   ⟨"Switch", [5, 6], "storage_dead(_6); fake_read(is_def); storage_live(per_thread); storage_live(_11); storage_live(_12); _12 = copy saddr; _11 = move _12 == const 2u64; if move _11 -> bb5 else -> bb6;"⟩,
@@ -9840,13 +13925,13 @@ def «cupti_metadata_stream_id_inputs» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_34); storage_dead(_32); fake_read(suid); storage_live(_36); _36 = copy is_def; storage_live(_37); _37 = copy ctx_def; storage_live(_38); _38 = copy tid; storage_live(_39); _39 = copy suid; _0 = (move _36, move _37, move _38, move _39); storage_dead(_39); storage_dead(_38); storage_dead(_37); storage_dead(_36); storage_dead(suid); storage_dead(tid); storage_dead(ctx_def); storage_dead(per_thread); storage_dead(is_def); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:705 rupti_cupti::next_handle
+-- cupti/src/lib.rs:807 rupti_cupti::next_handle
 def «cupti_next_handle» : Body := ⟨[
   ⟨"rupti::activity::next_handle", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy last; _0 = rupti::activity::next_handle(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:721 rupti_cupti::next_record
+-- cupti/src/lib.rs:823 rupti_cupti::next_record
 def «cupti_next_record» : Body := ⟨[
   ⟨"rupti_cupti::common::valid", [1, 29], "storage_live(_0); storage_live(_4); storage_live(_5); storage_live(_6); _6 = copy out; _5 = cast<*const *mut u8>(move _6); storage_dead(_6); _4 = valid<*mut u8>[{built_in impl Sized for *mut u8}](move _5, const 1usize) -> bb1 (unwind: bb29);"⟩,
   ⟨"Switch", [2, 26], "if move _4 -> bb2 else -> bb26;"⟩,
@@ -12044,7 +16129,7 @@ def «cupti_profiler_disable_pm_slot» : Body := ⟨[
   ⟨"rupti_cupti::profiler::stop_worker", [1, 12], "storage_live(_0); storage_live(rc); storage_live(_3); _3 = &(*slot); rc = stop_worker<'35>(move _3) -> bb1 (unwind: bb12);"⟩,
   ⟨"Switch", [2, 3], "storage_dead(_3); fake_read(rc); storage_live(_4); storage_live(_5); _5 = copy rc; _4 = move _5 != const 0i32; if move _4 -> bb2 else -> bb3;"⟩,
   ⟨"Goto", [11], "storage_dead(_5); _0 = copy rc; storage_dead(_4); storage_dead(rc); goto bb11;"⟩,
-  ⟨"rupti_cupti::profiler::release_ring", [4, 12], "storage_dead(_5); storage_dead(_4); storage_live(_6); storage_live(_7); _7 = &(*slot); _6 = release_ring<'39>(move _7) -> bb4 (unwind: bb12);"⟩,
+  ⟨"rupti_cupti::profiler::release_ring", [4, 12], "storage_dead(_5); storage_dead(_4); storage_live(_6); storage_live(_7); _7 = &(*slot); _6 = rupti_cupti::profiler::release_ring<'39>(move _7) -> bb4 (unwind: bb12);"⟩,
   ⟨"core::cell::get", [5, 12], "storage_dead(_7); storage_dead(_6); storage_live(_10); storage_live(_11); storage_live(_12); storage_live(_13); _13 = &(*slot).cfg; _12 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'43, RunConfig>[{built_in impl MetaSized for RunConfig}](move _13) -> bb5 (unwind: bb12);"⟩,
   ⟨"core::cell::get", [6, 12], "storage_dead(_13); _11 = &(*_12); storage_live(_14); storage_live(_15); storage_live(_16); _16 = &(*slot).ctrl; _15 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'47, CtrlState>[{built_in impl MetaSized for CtrlState}](move _16) -> bb6 (unwind: bb12);"⟩,
   ⟨"rupti_cupti::profiler::close_reader", [7, 12], "storage_dead(_16); _14 = &mut (*_15); _10 = (move _11, move _14); storage_dead(_14); storage_dead(_11); storage_live(cfg); cfg = copy _10._0; storage_live(ctrl); ctrl = move _10._1; storage_dead(_10); (*ctrl).dma_stream = const false; (*ctrl).dma_primed = const false; (*ctrl).dma_overflow = const false; storage_live(close_rc); storage_live(_18); storage_live(_19); _19 = &(*cfg).reader; _18 = &(*_19); storage_live(_20); _20 = copy (*cfg).device; close_rc = close_reader<'61>(move _18, move _20) -> bb7 (unwind: bb12);"⟩,
@@ -12356,7 +16441,7 @@ def «cupti_profiler_op_decode» : Body := ⟨[
   ⟨"rupti::cupti_ops::profiler_decode_stop_reason", [45, 56], "storage_dead(_101); storage_dead(_100); storage_dead(_99); storage_live(_103); storage_live(_104); _104 = &raw mut (*params).decode_stop_reason; storage_live(_105); storage_live(_106); _106 = copy header.count; storage_live(_107); _107 = copy capacity; _105 = profiler_decode_stop_reason(move _106, move _107) -> bb45 (unwind: bb56);"⟩,
   ⟨"core::ptr::mut_ptr::write", [46, 56], "storage_dead(_107); storage_dead(_106); _103 = write<u32>[{built_in impl Sized for u32}](move _104, move _105) -> bb46 (unwind: bb56);"⟩,
   ⟨"Switch", [47, 49], "storage_dead(_105); storage_dead(_104); storage_dead(_103); storage_live(_108); _108 = copy done; if move _108 -> bb47 else -> bb49;"⟩,
-  ⟨"rupti_cupti::profiler::release_ring", [48, 56], "storage_live(_109); storage_live(_110); _110 = &(*slot_3); _109 = release_ring<'81>(move _110) -> bb48 (unwind: bb56);"⟩,
+  ⟨"rupti_cupti::profiler::release_ring", [48, 56], "storage_live(_109); storage_live(_110); _110 = &(*slot_3); _109 = rupti_cupti::profiler::release_ring<'81>(move _110) -> bb48 (unwind: bb56);"⟩,
   ⟨"Goto", [49], "storage_dead(_110); storage_dead(_109); goto bb49;"⟩,
   ⟨"core::sync::atomic::load", [50, 56], "storage_dead(_108); storage_live(_111); _111 = &(*slot_3).error; storage_live(_112); _112 = core::sync::atomic::Ordering::SeqCst {  }; _0 = core::sync::atomic::{Atomic<i32>[{built_in impl Sized for i32}, impl_AtomicPrimitive_for_i32]}::load<'85>(move _111, move _112) -> bb50 (unwind: bb56);"⟩,
   ⟨"Goto", [55], "storage_dead(_112); storage_dead(_111); storage_dead(done); storage_dead(ov); storage_dead(next); storage_dead(latched_ov); storage_dead(ctrl_57); storage_dead(cap); storage_dead(_63); storage_dead(end); storage_dead(pull_rc); storage_dead(dma_ov); storage_dead(capacity); storage_dead(header); storage_dead(stopped); storage_dead(running); storage_dead(cfg_mask); storage_dead(size); storage_dead(data); storage_dead(params); storage_dead(slot_3); goto bb55;"⟩,
@@ -12682,7 +16767,7 @@ def «cupti_profiler_open_reader» : Body := ⟨[
 
 -- cupti/src/profiler.rs:485 rupti_cupti::profiler::pm_clock
 def «cupti_profiler_pm_clock» : Body := ⟨[
-  ⟨"rupti_cupti::ffi::clock_ns", [1, 2], "storage_live(_0); _0 = clock_ns(read CLOCK_MONOTONIC_RAW) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [1, 2], "storage_live(_0); _0 = clock_ns(read rupti_cupti::profiler::CLOCK_MONOTONIC_RAW) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
@@ -13073,7 +17158,7 @@ def «cupti_profiler_run_entry» : Body := ⟨[
 def «cupti_profiler_sample_worker» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::cast", [1, 39], "storage_live(_0); storage_live(_20); storage_live(_24); storage_live(slot); storage_live(_3); storage_live(_4); _4 = copy arg; _3 = core::ptr::mut_ptr::{*mut T}::cast<c_void, ProfilerSlot>[{built_in impl Sized for ProfilerSlot}](move _4) -> bb1 (unwind: bb39);"⟩,
   ⟨"core::cell::get", [2, 39], "storage_dead(_4); slot = &(*_3); fake_read(slot); storage_live(interval); storage_live(_6); storage_live(_7); _7 = &(*slot).cfg; _6 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'17, RunConfig>[{built_in impl MetaSized for RunConfig}](move _7) -> bb2 (unwind: bb39);"⟩,
-  ⟨"rupti_cupti::ffi::clock_ns", [3, 39], "storage_dead(_7); interval = copy (*_6).interval; fake_read(interval); storage_dead(_6); storage_live(deadline); deadline = clock_ns(read CLOCK_MONOTONIC) -> bb3 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [3, 39], "storage_dead(_7); interval = copy (*_6).interval; fake_read(interval); storage_dead(_6); storage_live(deadline); deadline = clock_ns(read rupti_cupti::profiler::CLOCK_MONOTONIC) -> bb3 (unwind: bb39);"⟩,
   ⟨"Goto", [4], "fake_read(deadline); goto bb4;"⟩,
   ⟨"core::sync::atomic::load", [5, 39], "storage_live(_9); storage_live(_10); _10 = &(*slot).quit; storage_live(_11); _11 = core::sync::atomic::Ordering::SeqCst {  }; _9 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'21>(move _10, move _11) -> bb5 (unwind: bb39);"⟩,
   ⟨"Switch", [6, 7], "if move _9 -> bb6 else -> bb7;"⟩,
@@ -13084,7 +17169,7 @@ def «cupti_profiler_sample_worker» : Body := ⟨[
   ⟨"Assert", [11, 39], "storage_dead(_15); storage_dead(_14); deadline = move _13; storage_dead(_13); storage_live(wake); storage_live(_17); storage_live(_18); storage_live(_19); _19 = copy deadline; _20 = const 1000000000u64 == const 0u64; assert assert(move _20 == false) (division_by_zero) -> bb11 (unwind: bb39);"⟩,
   ⟨"Assert", [12, 39], "_18 = move _19 ub./ const 1000000000u64; storage_dead(_19); _17 = cast<i64>(move _18); storage_dead(_18); storage_live(_21); storage_live(_22); storage_live(_23); _23 = copy deadline; _24 = const 1000000000u64 == const 0u64; assert assert(move _24 == false) (remainder_by_zero) -> bb12 (unwind: bb39);"⟩,
   ⟨"Goto", [13], "_22 = move _23 ub.% const 1000000000u64; storage_dead(_23); _21 = cast<i64>(move _22); storage_dead(_22); wake = Timespec { tv_sec: move _17, tv_nsec: move _21 }; storage_dead(_21); storage_dead(_17); fake_read(wake); storage_live(rc); goto bb13;"⟩,
-  ⟨"rupti_cupti::ffi::sleep_abs", [14, 39], "storage_live(_26); storage_live(_27); storage_live(_28); _28 = &wake; _27 = &(*_28); _26 = sleep_abs<'25>(read CLOCK_MONOTONIC, read TIMER_ABSTIME, move _27) -> bb14 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::ffi::sleep_abs", [14, 39], "storage_live(_26); storage_live(_27); storage_live(_28); _28 = &wake; _27 = &(*_28); _26 = sleep_abs<'25>(read rupti_cupti::profiler::CLOCK_MONOTONIC, read TIMER_ABSTIME, move _27) -> bb14 (unwind: bb39);"⟩,
   ⟨"Switch", [15, 16], "storage_dead(_27); rc = move _26; storage_dead(_26); storage_dead(_28); storage_live(_29); storage_live(_30); _30 = copy rc; _29 = move _30 != read EINTR; if move _29 -> bb15 else -> bb16;"⟩,
   ⟨"Goto", [19], "storage_dead(_30); goto bb19;"⟩,
   ⟨"core::sync::atomic::load", [17, 39], "storage_dead(_30); storage_live(_31); storage_live(_32); _32 = &(*slot).quit; storage_live(_33); _33 = core::sync::atomic::Ordering::SeqCst {  }; _31 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'28>(move _32, move _33) -> bb17 (unwind: bb39);"⟩,
@@ -13106,7 +17191,7 @@ def «cupti_profiler_sample_worker» : Body := ⟨[
   ⟨"Goto", [33], "storage_dead(rc); storage_dead(wake); goto bb33;"⟩,
   ⟨"core::ptr::null_mut", [34, 39], "storage_dead(_12); storage_dead(_9); _0 = null_mut<c_void>[impl_Thin_for_T<c_void>[{built_in impl Pointee for c_void where Metadata  = ()}]]() -> bb34 (unwind: bb39);"⟩,
   ⟨"Return", [], "storage_dead(deadline); storage_dead(interval); storage_dead(_3); storage_dead(slot); return;"⟩,
-  ⟨"rupti_cupti::ffi::clock_ns", [36, 39], "storage_dead(_43); storage_dead(_42); storage_live(_48); storage_live(_49); _49 = copy deadline; storage_live(_50); _50 = clock_ns(read CLOCK_MONOTONIC) -> bb36 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::ffi::clock_ns", [36, 39], "storage_dead(_43); storage_dead(_42); storage_live(_48); storage_live(_49); _49 = copy deadline; storage_live(_50); _50 = clock_ns(read rupti_cupti::profiler::CLOCK_MONOTONIC) -> bb36 (unwind: bb39);"⟩,
   ⟨"rupti::cupti_ops::profiler_deadline_catchup", [37, 39], "storage_live(_51); _51 = copy interval; _48 = profiler_deadline_catchup(move _49, move _50, move _51) -> bb37 (unwind: bb39);"⟩,
   ⟨"Goto", [4], "storage_dead(_51); storage_dead(_50); storage_dead(_49); deadline = move _48; storage_dead(_48); storage_dead(rc); storage_dead(wake); storage_dead(_12); storage_dead(_9); goto bb4;"⟩,
   ⟨"Goto", [13], "storage_dead(_33); storage_dead(_32); storage_dead(_31); storage_dead(_29); goto bb13;"⟩,
@@ -13183,7 +17268,7 @@ def «cupti_profiler_start_continuous_backend» : Body := ⟨[
   ⟨"Switch", [14, 16], "storage_dead(_31); _ = reader.stream_stop; _32 = @discriminant(reader.stream_stop); switch move _32 -> 1isize: bb14, otherwise: bb16;"⟩,
   ⟨"Indirect", [15, 31], "storage_live(stop_fn); stop_fn = copy (reader.stream_stop as variant Option::Some)._0; storage_live(_34); storage_live(_35); _35 = copy stop_fn; storage_live(_36); _36 = copy device; _34 = (move _35)(move _36) -> bb15 (unwind: bb31);"⟩,
   ⟨"Goto", [16], "storage_dead(_36); storage_dead(_35); storage_dead(_34); storage_dead(stop_fn); goto bb16;"⟩,
-  ⟨"rupti_cupti::profiler::release_ring", [17, 31], "storage_live(_37); storage_live(_38); _38 = &(*slot); _37 = release_ring<'33>(move _38) -> bb17 (unwind: bb31);"⟩,
+  ⟨"rupti_cupti::profiler::release_ring", [17, 31], "storage_live(_37); storage_live(_38); _38 = &(*slot); _37 = rupti_cupti::profiler::release_ring<'33>(move _38) -> bb17 (unwind: bb31);"⟩,
   ⟨"Goto", [20], "storage_dead(_38); storage_dead(_37); _0 = const 2i32; storage_dead(_30); goto bb20;"⟩,
   ⟨"core::cell::get", [19, 31], "storage_dead(_31); storage_dead(_30); storage_live(ctrl); storage_live(_40); storage_live(_41); storage_live(_42); _42 = &(*slot).ctrl; _41 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'30, CtrlState>[{built_in impl MetaSized for CtrlState}](move _42) -> bb19 (unwind: bb31);"⟩,
   ⟨"Goto", [20], "storage_dead(_42); _40 = &mut (*_41); ctrl = &mut (*_40); fake_read(ctrl); storage_dead(_40); storage_live(_43); _43 = copy batch; (*ctrl).dma_batch = move _43; storage_dead(_43); (*ctrl).dma_stream = const true; _0 = const 0i32; storage_dead(_41); storage_dead(ctrl); goto bb20;"⟩,
@@ -13192,7 +17277,7 @@ def «cupti_profiler_start_continuous_backend» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::cast", [23, 31], "storage_dead(_46); arg = core::ptr::mut_ptr::{*mut T}::cast<ProfilerSlot, c_void>[{built_in impl Sized for c_void}](move _45) -> bb23 (unwind: bb31);"⟩,
   ⟨"rupti_cupti::ffi::thread_create", [24, 31], "storage_dead(_45); fake_read(arg); storage_live(worker); worker = const 0usize; fake_read(worker); storage_live(_48); storage_live(_49); storage_live(_50); storage_live(_51); _51 = &mut worker; _50 = &raw mut (*_51); storage_live(_52); _52 = fn_def_to_fn_ptr(const sample_worker); storage_live(_53); _53 = copy arg; _49 = thread_create(move _50, move _52, move _53) -> bb24 (unwind: bb31);"⟩,
   ⟨"Switch", [25, 28], "storage_dead(_53); storage_dead(_52); storage_dead(_50); _48 = move _49 != const 0i32; if move _48 -> bb25 else -> bb28;"⟩,
-  ⟨"rupti_cupti::profiler::release_ring", [26, 31], "storage_dead(_51); storage_dead(_49); storage_live(_54); storage_live(_55); _55 = &(*slot); _54 = release_ring<'23>(move _55) -> bb26 (unwind: bb31);"⟩,
+  ⟨"rupti_cupti::profiler::release_ring", [26, 31], "storage_dead(_51); storage_dead(_49); storage_live(_54); storage_live(_55); _55 = &(*slot); _54 = rupti_cupti::profiler::release_ring<'23>(move _55) -> bb26 (unwind: bb31);"⟩,
   ⟨"Goto", [27], "storage_dead(_55); storage_dead(_54); _0 = const 2i32; storage_dead(_48); storage_dead(worker); storage_dead(arg); goto bb27;"⟩,
   ⟨"Goto", [30], "storage_dead(hw_ok); storage_dead(interval); storage_dead(device); storage_dead(reader); goto bb30;"⟩,
   ⟨"core::cell::get", [29, 31], "storage_dead(_51); storage_dead(_49); storage_dead(_48); storage_live(_56); _56 = copy worker; storage_live(_57); storage_live(_58); _58 = &(*slot).ctrl; _57 = core::cell::{UnsafeCell<T>[TraitClause0]}::get<'27, CtrlState>[{built_in impl MetaSized for CtrlState}](move _58) -> bb29 (unwind: bb31);"⟩,
@@ -14462,7 +18547,7 @@ def «cupti_qmd_ZERO_WORK» : Body := ⟨[
 -- cupti/src/qmd.rs:983 rupti_cupti::qmd::abort_slot
 def «cupti_qmd_abort_slot» : Body := ⟨[
   ⟨"core::ptr::null", [1, 5], "storage_live(_0); storage_live(_5); storage_live(_6); _6 = copy (*ev).ridx; storage_live(_7); _7 = copy slot; storage_live(_8); _8 = null<Work>[impl_Thin_for_T<Work>[{built_in impl Pointee for Work where Metadata  = ()}]]() -> bb1 (unwind: bb5);"⟩,
-  ⟨"rupti_cupti::ffi::qmd_commit_slot", [2, 5], "_5 = qmd_commit_slot(move _6, move _7, move _8, read HW_ST_ABORT) -> bb2 (unwind: bb5);"⟩,
+  ⟨"rupti_cupti::ffi::qmd_commit_slot", [2, 5], "_5 = qmd_commit_slot(move _6, move _7, move _8, read rupti_cupti::qmd::HW_ST_ABORT) -> bb2 (unwind: bb5);"⟩,
   ⟨"core::ptr::mut_ptr::cast_const", [3, 5], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_live(_9); storage_live(_10); _10 = &(*ring); storage_live(_11); storage_live(_12); _12 = copy (*ev).qmd_cpu; _11 = cast_const<u8>(move _12) -> bb3 (unwind: bb5);"⟩,
   ⟨"rupti_cupti::qmd::orig_end_patch", [4, 5], "storage_dead(_12); storage_live(_13); _13 = copy was_active; _9 = orig_end_patch<'8>(move _10, move _11, const false, move _13) -> bb4 (unwind: bb5);"⟩,
   ⟨"Return", [], "storage_dead(_13); storage_dead(_11); storage_dead(_10); storage_dead(_9); _0 = (); return;"⟩,
@@ -14812,7 +18897,7 @@ def «cupti_qmd_finish_work» : Body := ⟨[
   ⟨"Switch", [20, 21], "storage_dead(_29); storage_dead(_27); storage_live(_31); storage_live(_32); _32 = copy work.node; _31 = move _32 == const 0u64; if move _31 -> bb20 else -> bb21;"⟩,
   ⟨"Goto", [22], "storage_dead(_32); storage_live(_33); _33 = copy ordinal; work.node = cast<u64>(move _33); storage_dead(_33); goto bb22;"⟩,
   ⟨"Goto", [22], "storage_dead(_32); goto bb22;"⟩,
-  ⟨"rupti_cupti::ffi::qmd_commit_slot", [23, 24], "storage_dead(_31); storage_live(_34); storage_live(_35); _35 = copy (*ev).ridx; storage_live(_36); _36 = copy slot; storage_live(_37); storage_live(_38); _38 = &work; _37 = &raw const (*_38); _34 = qmd_commit_slot(move _35, move _36, move _37, read HW_ST_QMD) -> bb23 (unwind: bb24);"⟩,
+  ⟨"rupti_cupti::ffi::qmd_commit_slot", [23, 24], "storage_dead(_31); storage_live(_34); storage_live(_35); _35 = copy (*ev).ridx; storage_live(_36); _36 = copy slot; storage_live(_37); storage_live(_38); _38 = &work; _37 = &raw const (*_38); _34 = qmd_commit_slot(move _35, move _36, move _37, read rupti_cupti::qmd::HW_ST_QMD) -> bb23 (unwind: bb24);"⟩,
   ⟨"Return", [], "storage_dead(_37); storage_dead(_36); storage_dead(_35); storage_dead(_38); storage_dead(_34); _0 = (); storage_dead(work); storage_dead(ordinal); storage_dead(cid); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
@@ -14916,10 +19001,10 @@ def «cupti_qmd_lookup_or_fill_cache» : Body := ⟨[
   ⟨"Switch", [55, 57], "storage_dead(_103); storage_live(_104); storage_live(_105); _105 = copy pc_off; _104 = move _105 == const 0u64; if move _104 -> bb55 else -> bb57;"⟩,
   ⟨"Goto", [56], "storage_dead(_105); goto bb56;"⟩,
   ⟨"Goto", [78], "_0 = Option::None {  }; storage_dead(_104); storage_dead(_102); storage_dead(_100); goto bb78;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [58, 90], "storage_dead(_105); storage_dead(_104); storage_dead(_102); storage_dead(_100); storage_live(shared); shared = const 0u32; fake_read(shared); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb58 (unwind: bb90);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [58, 90], "storage_dead(_105); storage_dead(_104); storage_dead(_102); storage_dead(_100); storage_live(shared); shared = const 0u32; fake_read(shared); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb58 (unwind: bb90);"⟩,
   ⟨"core::ptr::const_ptr::cast_mut", [59, 90], "fake_read(prev); storage_live(name); storage_live(_109); storage_live(_110); _110 = copy func; _109 = cast_mut<c_void>(move _110) -> bb59 (unwind: bb90);"⟩,
   ⟨"rupti_cupti::ffi::qmd_kernel_info", [60, 90], "storage_dead(_110); storage_live(_111); storage_live(_112); _112 = &mut shared; _111 = &raw mut (*_112); name = qmd_kernel_info(move _109, move _111) -> bb60 (unwind: bb90);"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [61, 90], "storage_dead(_111); storage_dead(_109); fake_read(name); storage_dead(_112); storage_live(_113); storage_live(_114); _114 = copy prev; _113 = etbl_set_in_alloc(move _114) -> bb61 (unwind: bb90);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [61, 90], "storage_dead(_111); storage_dead(_109); fake_read(name); storage_dead(_112); storage_live(_113); storage_live(_114); _114 = copy prev; _113 = rupti_cupti::ffi::etbl_set_in_alloc(move _114) -> bb61 (unwind: bb90);"⟩,
   ⟨"rupti::hw_stamp::qmd_is_legacy", [62, 90], "storage_dead(_114); storage_dead(_113); storage_live(legacy); storage_live(_116); _116 = copy (*ev).ver; legacy = qmd_is_legacy(move _116) -> bb62 (unwind: bb90);"⟩,
   ⟨"Assert", [63, 90], "storage_dead(_116); fake_read(legacy); storage_live(_123); storage_live(_124); _124 = copy legacy; storage_live(_125); storage_live(_126); _126 = const 0usize; fake_read(grid_raw); _127 = copy _126 < const 3usize; assert assert(move _127 == true) (bounds_check) -> bb63 (unwind: bb90);"⟩,
   ⟨"Assert", [64, 90], "_125 = copy grid_raw[copy _126]; storage_live(_128); storage_live(_129); _129 = const 1usize; fake_read(grid_raw); _130 = copy _129 < const 3usize; assert assert(move _130 == true) (bounds_check) -> bb64 (unwind: bb90);"⟩,
@@ -15081,7 +19166,7 @@ def «cupti_qmd_orig_end_patch» : Body := ⟨[
 def «cupti_qmd_patch_and_write» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::cast_const", [1, 71], "storage_live(_0); storage_live(_38); storage_live(_48); storage_live(_91); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy (*ev).qmd_cpu; _10 = cast_const<u8>(move _11) -> bb1 (unwind: bb71);"⟩,
   ⟨"rupti_cupti::qmd::read_qmd_words", [2, 71], "storage_dead(_11); storage_live(_12); _12 = copy (*nc).prog_off; storage_live(_13); _13 = copy (*nc).rel_off; storage_live(_14); _14 = copy (*nc).ctrl_off; _9 = read_qmd_words(move _10, move _12, move _13, move _14) -> bb2 (unwind: bb71);"⟩,
-  ⟨"rupti::hw_stamp::qmd_can_patch_rel0", [3, 71], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_10); storage_live(phi_pre); phi_pre = copy _9._1; storage_live(rlo_pre); rlo_pre = copy _9._2; storage_live(rhi_pre); rhi_pre = copy _9._3; storage_live(ctrl_pre); ctrl_pre = copy _9._4; storage_dead(_9); storage_live(ring_bytes); storage_live(_16); _16 = cast<u64>(read HW_RING_CAP); ring_bytes = move _16 wrap.* read HW_SLOT_BYTES; storage_dead(_16); fake_read(ring_bytes); storage_live(_17); storage_live(_18); _18 = copy (*ev).ver; storage_live(_19); _19 = copy (*ev).gpu_va; storage_live(_20); _20 = copy ring_bytes; storage_live(_21); _21 = copy rlo_pre; storage_live(_22); _22 = copy rhi_pre; storage_live(_23); _23 = copy ctrl_pre; _17 = qmd_can_patch_rel0(move _18, move _19, move _20, move _21, move _22, move _23) -> bb3 (unwind: bb71);"⟩,
+  ⟨"rupti::hw_stamp::qmd_can_patch_rel0", [3, 71], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_10); storage_live(phi_pre); phi_pre = copy _9._1; storage_live(rlo_pre); rlo_pre = copy _9._2; storage_live(rhi_pre); rhi_pre = copy _9._3; storage_live(ctrl_pre); ctrl_pre = copy _9._4; storage_dead(_9); storage_live(ring_bytes); storage_live(_16); _16 = cast<u64>(read rupti_cupti::qmd::HW_RING_CAP); ring_bytes = move _16 wrap.* read HW_SLOT_BYTES; storage_dead(_16); fake_read(ring_bytes); storage_live(_17); storage_live(_18); _18 = copy (*ev).ver; storage_live(_19); _19 = copy (*ev).gpu_va; storage_live(_20); _20 = copy ring_bytes; storage_live(_21); _21 = copy rlo_pre; storage_live(_22); _22 = copy rhi_pre; storage_live(_23); _23 = copy ctrl_pre; _17 = qmd_can_patch_rel0(move _18, move _19, move _20, move _21, move _22, move _23) -> bb3 (unwind: bb71);"⟩,
   ⟨"Switch", [4, 68], "if move _17 -> bb4 else -> bb68;"⟩,
   ⟨"Switch", [5, 10], "storage_dead(_23); storage_dead(_22); storage_dead(_21); storage_dead(_20); storage_dead(_19); storage_dead(_18); storage_dead(_17); storage_live(_24); _24 = copy hit; if move _24 -> bb5 else -> bb10;"⟩,
   ⟨"Switch", [6, 9], "storage_live(_25); storage_live(_26); _26 = copy phi_pre; storage_live(_27); _27 = copy (*nc).p_hi; _25 = move _26 != move _27; if move _25 -> bb6 else -> bb9;"⟩,
@@ -15184,13 +19269,13 @@ def «cupti_qmd_put_u64» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_7); storage_dead(_6); storage_dead(_5); storage_dead(_10); storage_dead(_9); storage_dead(_4); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1131 rupti_cupti::qmd::qmd_bump_cache_gen
+-- cupti/src/qmd.rs:1126 rupti_cupti::qmd::qmd_bump_cache_gen
 def «cupti_qmd_qmd_bump_cache_gen» : Body := ⟨[
   ⟨"core::sync::atomic::fetch_add", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); storage_live(_3); _3 = &QMD_CACHE_GEN; _2 = &(*_3); storage_live(_4); _4 = core::sync::atomic::Ordering::Release {  }; _1 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'7>(move _2, const 1u64, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_2); storage_dead(_3); storage_dead(_1); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1104 rupti_cupti::qmd::qmd_configure_tables
+-- cupti/src/qmd.rs:1103 rupti_cupti::qmd::qmd_configure_tables
 def «cupti_qmd_qmd_configure_tables» : Body := ⟨[
   ⟨"core::ptr::const_ptr::cast_mut", [1, 8], "storage_live(_0); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &QMD_CBL; _5 = &(*_6); storage_live(_7); storage_live(_8); _8 = copy cbl; _7 = cast_mut<*const c_void>(move _8) -> bb1 (unwind: bb8);"⟩,
   ⟨"core::sync::atomic::store", [2, 8], "storage_dead(_8); storage_live(_9); _9 = core::sync::atomic::Ordering::Release {  }; _4 = core::sync::atomic::{Atomic<*mut T>[{built_in impl Sized for *mut T}, {impl AtomicPrimitive for *mut T}<T>[TraitClause0]]}::store<'14, *const c_void>[{built_in impl Sized for *const c_void}](move _5, move _7, move _9) -> bb2 (unwind: bb8);"⟩,
@@ -15213,7 +19298,7 @@ def «cupti_qmd_qmd_free_cache» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1136 rupti_cupti::qmd::qmd_has_tramp
+-- cupti/src/qmd.rs:1130 rupti_cupti::qmd::qmd_has_tramp
 def «cupti_qmd_qmd_has_tramp» : Body := ⟨[
   ⟨"rupti_cupti::qmd::ring_slot", [1, 6], "storage_live(_0); storage_live(_5); storage_live(_3); storage_live(_4); _4 = copy ridx; _3 = ring_slot(move _4) -> bb1 (unwind: bb6);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_4); _5 = @discriminant(_3); switch move _5 -> 1isize: bb2, otherwise: bb4;"⟩,
@@ -15223,7 +19308,7 @@ def «cupti_qmd_qmd_has_tramp» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1152 rupti_cupti::qmd::qmd_init_ring
+-- cupti/src/qmd.rs:1144 rupti_cupti::qmd::qmd_init_ring
 def «cupti_qmd_qmd_init_ring» : Body := ⟨[
   ⟨"rupti_cupti::qmd::ring_slot", [1, 77], "storage_live(_0); storage_live(_8); storage_live(_37); storage_live(_69); storage_live(_77); storage_live(_94); storage_live(_95); storage_live(_96); storage_live(_6); storage_live(_7); _7 = copy ridx; _6 = ring_slot(move _7) -> bb1 (unwind: bb77);"⟩,
   ⟨"Switch", [2, 75], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb2, otherwise: bb75;"⟩,
@@ -15251,18 +19336,18 @@ def «cupti_qmd_qmd_init_ring» : Body := ⟨[
   ⟨"Switch", [24, 25], "storage_dead(_42); if move _41 -> bb24 else -> bb25;"⟩,
   ⟨"Goto", [70], "_0 = (); storage_dead(_41); goto bb70;"⟩,
   ⟨"rupti::hw_stamp::qmd::qmd_trampoline_arch", [26, 77], "storage_dead(_41); storage_live(arch); storage_live(_54); storage_live(_55); _55 = copy major; _54 = cast<u32>(move _55); storage_dead(_55); storage_live(_56); storage_live(_57); _57 = copy minor; _56 = cast<u32>(move _57); storage_dead(_57); arch = qmd_trampoline_arch(move _54, move _56) -> bb26 (unwind: bb77);"⟩,
-  ⟨"rupti::hw_stamp::qmd_ring_va_valid", [27, 77], "storage_dead(_56); storage_dead(_54); fake_read(arch); storage_live(ring_bytes); storage_live(_59); _59 = cast<u64>(read HW_RING_CAP); ring_bytes = move _59 wrap.* read HW_SLOT_BYTES; storage_dead(_59); fake_read(ring_bytes); storage_live(_60); storage_live(_61); _61 = copy arch; storage_live(_62); _62 = copy gpu_va; storage_live(_63); _63 = copy ring_bytes; _60 = qmd_ring_va_valid(move _61, move _62, move _63) -> bb27 (unwind: bb77);"⟩,
+  ⟨"rupti::hw_stamp::qmd_ring_va_valid", [27, 77], "storage_dead(_56); storage_dead(_54); fake_read(arch); storage_live(ring_bytes); storage_live(_59); _59 = cast<u64>(read rupti_cupti::qmd::HW_RING_CAP); ring_bytes = move _59 wrap.* read HW_SLOT_BYTES; storage_dead(_59); fake_read(ring_bytes); storage_live(_60); storage_live(_61); _61 = copy arch; storage_live(_62); _62 = copy gpu_va; storage_live(_63); _63 = copy ring_bytes; _60 = qmd_ring_va_valid(move _61, move _62, move _63) -> bb27 (unwind: bb77);"⟩,
   ⟨"Switch", [28, 68], "if move _60 -> bb28 else -> bb68;"⟩,
-  ⟨"rupti_cupti::qmd::table_fn", [29, 77], "storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_live(_65); storage_live(_66); storage_live(_67); storage_live(_68); _68 = &QMD_CBL; _67 = &(*_68); _66 = &(*_67); _65 = table_fn<'96, unsafe extern \"C\" fn(*mut c_void, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, u32) -> i32}](move _66, const 72usize) -> bb29 (unwind: bb77);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [29, 77], "storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); storage_live(_65); storage_live(_66); storage_live(_67); storage_live(_68); _68 = &QMD_CBL; _67 = &(*_68); _66 = &(*_67); _65 = rupti_cupti::qmd::table_fn<'96, unsafe extern \"C\" fn(*mut c_void, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, u32) -> i32}](move _66, const 72usize) -> bb29 (unwind: bb77);"⟩,
   ⟨"Switch", [30, 67], "storage_dead(_66); _69 = @discriminant(_65); switch move _69 -> 1isize: bb30, otherwise: bb67;"⟩,
   ⟨"Indirect", [31, 77], "storage_live(cbl72); cbl72 = copy (_65 as variant Option::Some)._0; storage_dead(_68); storage_dead(_67); storage_dead(_65); storage_live(_70); storage_live(_71); storage_live(_72); _72 = copy cbl72; storage_live(_73); _73 = copy ctx; _71 = (move _72)(move _73, const 1u32) -> bb31 (unwind: bb77);"⟩,
   ⟨"Switch", [32, 33], "storage_dead(_73); storage_dead(_72); _70 = move _71 != const 0i32; if move _70 -> bb32 else -> bb33;"⟩,
   ⟨"Goto", [66], "storage_dead(_71); _0 = (); storage_dead(_70); goto bb66;"⟩,
   ⟨"rupti_cupti::qmd::build_cubin", [34, 77], "storage_dead(_71); storage_dead(_70); storage_live(_75); storage_live(_76); _76 = copy arch; _75 = build_cubin(move _76) -> bb34 (unwind: bb77);"⟩,
   ⟨"Switch", [35, 65], "storage_dead(_76); _77 = @discriminant(_75); switch move _77 -> 1isize: bb35, otherwise: bb65;"⟩,
-  ⟨"rupti_cupti::qmd::table_fn", [36, 77], "storage_live(cubin); cubin = copy (_75 as variant Option::Some)._0; storage_dead(_75); storage_live(_81); storage_live(_82); storage_live(_83); storage_live(_84); storage_live(_85); _85 = &QMD_MOD; _84 = &(*_85); _83 = &(*_84); _82 = table_fn<'101, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32}](move _83, const 28usize) -> bb36 (unwind: bb77);"⟩,
-  ⟨"rupti_cupti::qmd::table_fn", [37, 77], "storage_dead(_83); storage_live(_86); storage_live(_87); storage_live(_88); storage_live(_89); _89 = &QMD_MOD; _88 = &(*_89); _87 = &(*_88); _86 = table_fn<'106, unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32}](move _87, const 6usize) -> bb37 (unwind: bb77);"⟩,
-  ⟨"rupti_cupti::qmd::table_fn", [38, 77], "storage_dead(_87); storage_live(_90); storage_live(_91); storage_live(_92); storage_live(_93); _93 = &QMD_MOD; _92 = &(*_93); _91 = &(*_92); _90 = table_fn<'111, unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32}](move _91, const 39usize) -> bb38 (unwind: bb77);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [36, 77], "storage_live(cubin); cubin = copy (_75 as variant Option::Some)._0; storage_dead(_75); storage_live(_81); storage_live(_82); storage_live(_83); storage_live(_84); storage_live(_85); _85 = &QMD_MOD; _84 = &(*_85); _83 = &(*_84); _82 = rupti_cupti::qmd::table_fn<'101, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, *const c_void, u32, u32, u32) -> i32}](move _83, const 28usize) -> bb36 (unwind: bb77);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [37, 77], "storage_dead(_83); storage_live(_86); storage_live(_87); storage_live(_88); storage_live(_89); _89 = &QMD_MOD; _88 = &(*_89); _87 = &(*_88); _86 = rupti_cupti::qmd::table_fn<'106, unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut c_void, *const i8, *mut *mut c_void) -> i32}](move _87, const 6usize) -> bb37 (unwind: bb77);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [38, 77], "storage_dead(_87); storage_live(_90); storage_live(_91); storage_live(_92); storage_live(_93); _93 = &QMD_MOD; _92 = &(*_93); _91 = &(*_92); _90 = rupti_cupti::qmd::table_fn<'111, unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut u64) -> i32}](move _91, const 39usize) -> bb38 (unwind: bb77);"⟩,
   ⟨"Switch", [39, 64], "storage_dead(_91); _81 = (move _82, move _86, move _90); storage_dead(_90); storage_dead(_86); storage_dead(_82); _96 = @discriminant(_81._0); switch move _96 -> 1isize: bb39, otherwise: bb64;"⟩,
   ⟨"Switch", [40, 64], "_95 = @discriminant(_81._1); switch move _95 -> 1isize: bb40, otherwise: bb64;"⟩,
   ⟨"Switch", [41, 64], "_94 = @discriminant(_81._2); switch move _94 -> 1isize: bb41, otherwise: bb64;"⟩,
@@ -15304,7 +19389,7 @@ def «cupti_qmd_qmd_init_ring» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1121 rupti_cupti::qmd::qmd_is_ready
+-- cupti/src/qmd.rs:1118 rupti_cupti::qmd::qmd_is_ready
 def «cupti_qmd_qmd_is_ready» : Body := ⟨[
   ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = &QMD_READY; _1 = &(*_2); storage_live(_3); _3 = core::sync::atomic::Ordering::Acquire {  }; _0 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::load<'7>(move _1, move _3) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_3); storage_dead(_1); storage_dead(_2); return;"⟩,
@@ -15318,7 +19403,7 @@ def «cupti_qmd_qmd_make_key» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_15); storage_dead(_14); storage_dead(_12); storage_dead(_13); storage_dead(_11); _0 = (); storage_dead(err); storage_dead(key); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1250 rupti_cupti::qmd::qmd_on_graph_kernel
+-- cupti/src/qmd.rs:1240 rupti_cupti::qmd::qmd_on_graph_kernel
 def «cupti_qmd_qmd_on_graph_kernel» : Body := ⟨[
   ⟨"core::ptr::const_ptr::is_null", [1, 88], "storage_live(_0); storage_live(_68); storage_live(_92); storage_live(_152); storage_live(_159); storage_live(_3); storage_live(_4); _4 = copy w; _3 = core::ptr::const_ptr::{*const T}::is_null<u64>(move _4) -> bb1 (unwind: bb88);"⟩,
   ⟨"Switch", [2, 3], "if move _3 -> bb2 else -> bb3;"⟩,
@@ -15410,13 +19495,13 @@ def «cupti_qmd_qmd_on_graph_kernel» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1126 rupti_cupti::qmd::qmd_patched_live_count
+-- cupti/src/qmd.rs:1122 rupti_cupti::qmd::qmd_patched_live_count
 def «cupti_qmd_qmd_patched_live_count» : Body := ⟨[
   ⟨"core::sync::atomic::load", [1, 2], "storage_live(_0); storage_live(_1); storage_live(_2); _2 = &QMD_PATCHED_LIVE; _1 = &(*_2); storage_live(_3); _3 = core::sync::atomic::Ordering::Acquire {  }; _0 = core::sync::atomic::{Atomic<u32>[{built_in impl Sized for u32}, impl_AtomicPrimitive_for_u32]}::load<'7>(move _1, move _3) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_3); storage_dead(_1); storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1144 rupti_cupti::qmd::qmd_reset_cache
+-- cupti/src/qmd.rs:1137 rupti_cupti::qmd::qmd_reset_cache
 def «cupti_qmd_qmd_reset_cache» : Body := ⟨[
   ⟨"core::ptr::mut_ptr::is_null", [1, 8], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy cache; _2 = core::ptr::mut_ptr::{*mut T}::is_null<c_void>(move _3) -> bb1 (unwind: bb8);"⟩,
   ⟨"Switch", [2, 3], "if move _2 -> bb2 else -> bb3;"⟩,
@@ -15428,13 +19513,13 @@ def «cupti_qmd_qmd_reset_cache» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1116 rupti_cupti::qmd::qmd_set_ready
+-- cupti/src/qmd.rs:1114 rupti_cupti::qmd::qmd_set_ready
 def «cupti_qmd_qmd_set_ready» : Body := ⟨[
   ⟨"core::sync::atomic::store", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &QMD_READY; _3 = &(*_4); storage_live(_5); _5 = copy ready; storage_live(_6); _6 = core::sync::atomic::Ordering::Release {  }; _2 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::store<'7>(move _3, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_3); storage_dead(_4); storage_dead(_2); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1213 rupti_cupti::qmd::qmd_teardown_ring
+-- cupti/src/qmd.rs:1204 rupti_cupti::qmd::qmd_teardown_ring
 def «cupti_qmd_qmd_teardown_ring» : Body := ⟨[
   ⟨"rupti_cupti::qmd::ring_slot", [1, 27], "storage_live(_0); storage_live(_5); storage_live(_3); storage_live(_4); _4 = copy ridx; _3 = ring_slot(move _4) -> bb1 (unwind: bb27);"⟩,
   ⟨"Switch", [2, 25], "storage_dead(_4); _5 = @discriminant(_3); switch move _5 -> 1isize: bb2, otherwise: bb25;"⟩,
@@ -15488,7 +19573,7 @@ def «cupti_qmd_read_qmd_words» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_32); fake_read(ctrl); storage_live(_39); _39 = copy plo; storage_live(_40); _40 = copy phi; storage_live(_41); _41 = copy rlo; storage_live(_42); _42 = copy rhi; storage_live(_43); _43 = copy ctrl; _0 = (move _39, move _40, move _41, move _42, move _43); storage_dead(_43); storage_dead(_42); storage_dead(_41); storage_dead(_40); storage_dead(_39); storage_dead(ctrl); storage_dead(rhi); storage_dead(rlo); storage_dead(phi); storage_dead(plo); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/qmd.rs:1235 rupti_cupti::qmd::resolve_kernel_kind
+-- cupti/src/qmd.rs:1226 rupti_cupti::qmd::resolve_kernel_kind
 def «cupti_qmd_resolve_kernel_kind» : Body := ⟨[
   ⟨"Switch", [1, 4], "storage_live(_0); storage_live(_4); _4 = copy (*args).in_graph_qmd; if move _4 -> bb1 else -> bb4;"⟩,
   ⟨"Switch", [2, 3], "storage_live(_5); storage_live(_6); _6 = copy (*args).g_qmd_ring; storage_live(_7); _7 = copy ridx; _5 = move _6 == move _7; if move _5 -> bb2 else -> bb3;"⟩,
@@ -15516,9 +19601,9 @@ def «cupti_qmd_ring_slot» : Body := ⟨[
 
 -- cupti/src/qmd.rs:735 rupti_cupti::qmd::t304_write_disarm
 def «cupti_qmd_t304_write_disarm» : Body := ⟨[
-  ⟨"rupti_cupti::qmd::table_fn", [1, 26], "storage_live(_0); storage_live(_12); storage_live(_8); storage_live(_9); storage_live(_10); storage_live(_11); _11 = &QMD_T304; _10 = &(*_11); _9 = &(*_10); _8 = table_fn<'18, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}](move _9, const 3usize) -> bb1 (unwind: bb26);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [1, 26], "storage_live(_0); storage_live(_12); storage_live(_8); storage_live(_9); storage_live(_10); storage_live(_11); _11 = &QMD_T304; _10 = &(*_11); _9 = &(*_10); _8 = rupti_cupti::qmd::table_fn<'18, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}](move _9, const 3usize) -> bb1 (unwind: bb26);"⟩,
   ⟨"Switch", [2, 24], "storage_dead(_9); _12 = @discriminant(_8); switch move _12 -> 1isize: bb2, otherwise: bb24;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 26], "storage_live(wr); wr = copy (_8 as variant Option::Some)._0; storage_dead(_11); storage_dead(_10); storage_dead(_8); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb3 (unwind: bb26);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 26], "storage_live(wr); wr = copy (_8 as variant Option::Some)._0; storage_dead(_11); storage_dead(_10); storage_dead(_8); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb3 (unwind: bb26);"⟩,
   ⟨"core::num::wrapping_add", [4, 26], "fake_read(prev); storage_live(err); storage_live(_15); _15 = copy wr; storage_live(_16); _16 = copy ctx; storage_live(_17); _17 = copy pb; storage_live(_18); storage_live(_19); _19 = copy qmd_va; storage_live(_20); storage_live(_21); _21 = copy (*saved).prog_off; _20 = cast<u64>(move _21); storage_dead(_21); _18 = core::num::{u64}::wrapping_add(move _19, move _20) -> bb4 (unwind: bb26);"⟩,
   ⟨"core::slice::as_ptr", [5, 26], "storage_dead(_20); storage_dead(_19); storage_live(_22); storage_live(_23); storage_live(_24); storage_live(_25); _25 = &(*orig_prog); _24 = unsize_cast<&'19 [u32], 2usize>(move _25); storage_dead(_25); _23 = core::slice::{[T]}::as_ptr<'23, u32>[{built_in impl Sized for u32}](move _24) -> bb5 (unwind: bb26);"⟩,
   ⟨"core::ptr::const_ptr::cast", [6, 26], "storage_dead(_24); _22 = core::ptr::const_ptr::{*const T}::cast<u32, c_void>[{built_in impl Sized for c_void}](move _23) -> bb6 (unwind: bb26);"⟩,
@@ -15538,7 +19623,7 @@ def «cupti_qmd_t304_write_disarm» : Body := ⟨[
   ⟨"Goto", [22], "storage_dead(_52); storage_dead(_48); storage_dead(_47); storage_dead(_46); storage_dead(_45); err = move _44; storage_dead(_44); goto bb22;"⟩,
   ⟨"Goto", [22], "storage_dead(_43); goto bb22;"⟩,
   ⟨"Goto", [22], "storage_dead(_41); goto bb22;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [23, 26], "storage_dead(_42); storage_dead(_40); storage_live(_54); storage_live(_55); _55 = copy prev; _54 = etbl_set_in_alloc(move _55) -> bb23 (unwind: bb26);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [23, 26], "storage_dead(_42); storage_dead(_40); storage_live(_54); storage_live(_55); _55 = copy prev; _54 = rupti_cupti::ffi::etbl_set_in_alloc(move _55) -> bb23 (unwind: bb26);"⟩,
   ⟨"Goto", [25], "storage_dead(_55); storage_dead(_54); _0 = copy err; storage_dead(err); storage_dead(prev); storage_dead(wr); goto bb25;"⟩,
   ⟨"Goto", [25], "storage_dead(_11); storage_dead(_10); storage_dead(_8); _0 = const -1i32; goto bb25;"⟩,
   ⟨"Return", [], "return;"⟩,
@@ -15546,9 +19631,9 @@ def «cupti_qmd_t304_write_disarm» : Body := ⟨[
 
 -- cupti/src/qmd.rs:931 rupti_cupti::qmd::t304_write_patch
 def «cupti_qmd_t304_write_patch» : Body := ⟨[
-  ⟨"rupti_cupti::qmd::table_fn", [1, 39], "storage_live(_0); storage_live(_9); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); _8 = &QMD_T304; _7 = &(*_8); _6 = &(*_7); _5 = table_fn<'20, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}](move _6, const 3usize) -> bb1 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::qmd::table_fn", [1, 39], "storage_live(_0); storage_live(_9); storage_live(_5); storage_live(_6); storage_live(_7); storage_live(_8); _8 = &QMD_T304; _7 = &(*_8); _6 = &(*_7); _5 = rupti_cupti::qmd::table_fn<'20, unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32>[{built_in impl Sized for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}, {built_in impl Copy for unsafe extern \"C\" fn(*mut c_void, *mut *mut c_void, u64, *const c_void, u32, u32) -> i32}](move _6, const 3usize) -> bb1 (unwind: bb39);"⟩,
   ⟨"Switch", [2, 37], "storage_dead(_6); _9 = @discriminant(_5); switch move _9 -> 1isize: bb2, otherwise: bb37;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 39], "storage_live(wr); wr = copy (_5 as variant Option::Some)._0; storage_dead(_8); storage_dead(_7); storage_dead(_5); storage_live(prev); prev = etbl_set_in_alloc(const true) -> bb3 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [3, 39], "storage_live(wr); wr = copy (_5 as variant Option::Some)._0; storage_dead(_8); storage_dead(_7); storage_dead(_5); storage_live(prev); prev = rupti_cupti::ffi::etbl_set_in_alloc(const true) -> bb3 (unwind: bb39);"⟩,
   ⟨"core::ptr::const_ptr::cast", [4, 39], "fake_read(prev); storage_live(err); storage_live(_12); _12 = copy wr; storage_live(_13); _13 = copy (*ev).ctx; storage_live(_14); _14 = copy (*ev).pb; storage_live(_15); _15 = copy (*nc).ts_ptr; storage_live(_16); storage_live(_17); _17 = &raw const (*pw).begin; _16 = core::ptr::const_ptr::{*const T}::cast<u64, c_void>[{built_in impl Sized for c_void}](move _17) -> bb4 (unwind: bb39);"⟩,
   ⟨"Indirect", [5, 39], "storage_dead(_17); err = (move _12)(move _13, move _14, move _15, move _16, const 8u32, const 0u32) -> bb5 (unwind: bb39);"⟩,
   ⟨"Switch", [6, 10], "storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); fake_read(err); storage_live(_18); storage_live(_19); _19 = copy err; _18 = move _19 == const 0i32; if move _18 -> bb6 else -> bb10;"⟩,
@@ -15581,7 +19666,7 @@ def «cupti_qmd_t304_write_patch» : Body := ⟨[
   ⟨"Goto", [34], "storage_dead(_67); storage_dead(_63); storage_dead(_62); storage_dead(_61); storage_dead(_60); err = move _59; storage_dead(_59); goto bb34;"⟩,
   ⟨"Goto", [34], "storage_dead(_57); goto bb34;"⟩,
   ⟨"Goto", [35], "storage_dead(_58); storage_dead(_56); goto bb35;"⟩,
-  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [36, 39], "storage_dead(_28); storage_live(_71); storage_live(_72); _72 = copy prev; _71 = etbl_set_in_alloc(move _72) -> bb36 (unwind: bb39);"⟩,
+  ⟨"rupti_cupti::ffi::etbl_set_in_alloc", [36, 39], "storage_dead(_28); storage_live(_71); storage_live(_72); _72 = copy prev; _71 = rupti_cupti::ffi::etbl_set_in_alloc(move _72) -> bb36 (unwind: bb39);"⟩,
   ⟨"Goto", [38], "storage_dead(_72); storage_dead(_71); _0 = copy err; storage_dead(err); storage_dead(prev); storage_dead(wr); goto bb38;"⟩,
   ⟨"Goto", [38], "storage_dead(_8); storage_dead(_7); storage_dead(_5); _0 = const -1i32; goto bb38;"⟩,
   ⟨"Return", [], "return;"⟩,
@@ -15614,31 +19699,25 @@ def «cupti_qmd_zeroed» : Body := ⟨[
   ⟨"Return", [], "_5 = QmdNodeMatch { owner: move _6, ordinal: const 0u32, index: const 0u32 }; storage_dead(_6); _0 = QmdNodeCache { qmd_cpu: move _1, func: move _2, generation: const 0u64, tramp_va: const 0u64, cb0: const 0u64, ts_ptr: const 0u64, pc_ptr: const 0u64, grid: move _3, block: move _4, ver: const 0u16, prog_off: const 0u16, rel_off: const 0u16, ctrl_off: const 0u16, p_lo: const 0u32, p_hi: const 0u32, source_hi: const 0u32, node_match: move _5, tpl: read rupti_cupti::qmd::ZERO_WORK }; storage_dead(_5); storage_dead(_4); storage_dead(_3); storage_dead(_2); storage_dead(_1); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:619 rupti_cupti::record_size
+-- cupti/src/lib.rs:741 rupti_cupti::record_size
 def «cupti_record_size» : Body := ⟨[
   ⟨"rupti::activity::size", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy k; _0 = rupti::activity::size(move _2, read PROFILE) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:623 rupti_cupti::reserve
+-- cupti/src/lib.rs:745 rupti_cupti::reserve
 def «cupti_reserve» : Body := ⟨[
   ⟨"rupti::activity::reserve", [1, 2], "storage_live(_0); storage_live(_3); _3 = &two-phase-mut (*b); storage_live(_4); _4 = copy n; _0 = rupti::activity::{Buffer}::reserve<'6>(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:661 rupti_cupti::resolve_stream_id
-def «cupti_resolve_stream_id» : Body := ⟨[
-  ⟨"rupti::activity::resolve_stream_id", [1, 2], "storage_live(_0); storage_live(_8); _8 = copy api_known; storage_live(_9); _9 = copy api_handle; storage_live(_10); _10 = copy drv_handle; storage_live(_11); _11 = copy default_drv_handle; storage_live(_12); _12 = copy default_stream_id; storage_live(_13); _13 = copy thread_id; storage_live(_14); _14 = copy mapped_id; _0 = rupti::activity::resolve_stream_id(move _8, move _9, move _10, move _11, move _12, move _13, move _14) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/lib.rs:635 rupti_cupti::runtime_memcpy_dir
+-- cupti/src/lib.rs:757 rupti_cupti::runtime_memcpy_dir
 def «cupti_runtime_memcpy_dir» : Body := ⟨[
   ⟨"rupti::activity::runtime_memcpy_dir", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy rt_kind; storage_live(_5); _5 = copy src_mem; storage_live(_6); _6 = copy dst_mem; _0 = rupti::activity::runtime_memcpy_dir(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:492 rupti_cupti::rupti_observe
+-- cupti/src/lib.rs:614 rupti_cupti::rupti_observe
 def «cupti_rupti_observe» : Body := ⟨[
   ⟨"rupti::atomic::push", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &NODES; _3 = &(*_4); storage_live(_5); _5 = copy r; _2 = rupti::atomic::{Ring<N>}::push<'7, 64usize>(move _3, move _5) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_5); storage_dead(_3); storage_dead(_4); storage_dead(_2); _0 = (); return;"⟩,
@@ -15648,7 +19727,7 @@ def «cupti_rupti_observe» : Body := ⟨[
 def «cupti_rust_eh_personality» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = (); return;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:657 rupti_cupti::sanitize_shared_memory_config
+-- cupti/src/lib.rs:779 rupti_cupti::sanitize_shared_memory_config
 def «cupti_sanitize_shared_memory_config» : Body := ⟨[
   ⟨"rupti::activity::sanitize_shared_memory_config", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy raw; _2 = cast<u32>(move _3); storage_dead(_3); _0 = rupti::activity::sanitize_shared_memory_config(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
@@ -15873,25 +19952,25 @@ def «cupti_scopes_set_context» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_20); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:749 rupti_cupti::select_work
+-- cupti/src/lib.rs:851 rupti_cupti::select_work
 def «cupti_select_work» : Body := ⟨[
   ⟨"rupti::activity::select", [1, 2], "storage_live(_0); storage_live(_7); _7 = &two-phase-mut (*w); storage_live(_8); _8 = copy mask; storage_live(_9); _9 = copy id; storage_live(_10); _10 = copy runtime; storage_live(_11); _11 = copy stream; storage_live(_12); _12 = copy time; _0 = select<'6>(move _7, move _8, move _9, move _10, move _11, move _12) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:760 rupti_cupti::site_mask
+-- cupti/src/lib.rs:862 rupti_cupti::site_mask
 def «cupti_site_mask» : Body := ⟨[
   ⟨"rupti::activity::site_mask", [1, 2], "storage_live(_0); storage_live(_6); _6 = copy m; storage_live(_7); _7 = copy d; storage_live(_8); _8 = copy api; storage_live(_9); _9 = copy cb; storage_live(_10); _10 = copy clean; _0 = rupti::activity::site_mask(move _6, move _7, move _8, move _9, move _10) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); storage_dead(_6); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:639 rupti_cupti::sm_shared_memory_executed
+-- cupti/src/lib.rs:761 rupti_cupti::sm_shared_memory_executed
 def «cupti_sm_shared_memory_executed» : Body := ⟨[
   ⟨"rupti::activity::sm_shared_memory_executed", [1, 2], "storage_live(_0); storage_live(_7); _7 = copy cc_major; storage_live(_8); _8 = copy cc_minor; storage_live(_9); _9 = copy max_optin; storage_live(_10); _10 = copy static_smem; storage_live(_11); _11 = copy dynamic_smem; storage_live(_12); _12 = copy carveout_pct; _0 = rupti::activity::sm_shared_memory_executed(move _7, move _8, move _9, move _10, move _11, move _12) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_12); storage_dead(_11); storage_dead(_10); storage_dead(_9); storage_dead(_8); storage_dead(_7); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:611 rupti_cupti::stack_pop
+-- cupti/src/lib.rs:733 rupti_cupti::stack_pop
 def «cupti_stack_pop» : Body := ⟨[
   ⟨"rupti::correlation::pop", [1, 5], "storage_live(_0); storage_live(_13); storage_live(_6); storage_live(_7); _7 = &two-phase-mut (*s); storage_live(_8); storage_live(_9); _9 = copy k; _8 = cast<usize>(move _9); storage_dead(_9); _6 = rupti::correlation::{Stack}::pop<'31>(move _7, move _8) -> bb1 (unwind: bb5);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_8); storage_dead(_7); storage_live(rc); rc = copy _6._0; storage_live(id); id = copy _6._1; storage_dead(_6); storage_live(_10); storage_live(_11); _11 = copy rc; storage_live(_12); _12 = move out; _10 = (move _11, move _12); storage_dead(_12); storage_dead(_11); switch copy _10._0 -> 0i32: bb2, otherwise: bb4;"⟩,
@@ -15900,19 +19979,19 @@ def «cupti_stack_pop» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_10); _0 = copy rc; storage_dead(id); storage_dead(rc); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:607 rupti_cupti::stack_push
+-- cupti/src/lib.rs:729 rupti_cupti::stack_push
 def «cupti_stack_push» : Body := ⟨[
   ⟨"rupti::correlation::push", [1, 2], "storage_live(_0); storage_live(_4); _4 = &two-phase-mut (*s); storage_live(_5); storage_live(_6); _6 = copy k; _5 = cast<usize>(move _6); storage_dead(_6); storage_live(_7); _7 = copy id; _0 = rupti::correlation::{Stack}::push<'6>(move _4, move _5, move _7) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_7); storage_dead(_5); storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:603 rupti_cupti::stack_reset
+-- cupti/src/lib.rs:725 rupti_cupti::stack_reset
 def «cupti_stack_reset» : Body := ⟨[
-  ⟨"rupti::correlation::reset", [1, 2], "storage_live(_0); storage_live(_2); _2 = &two-phase-mut (*s); _0 = reset<'6>(move _2) -> bb1 (unwind: bb2);"⟩,
+  ⟨"rupti::correlation::reset", [1, 2], "storage_live(_0); storage_live(_2); _2 = &two-phase-mut (*s); _0 = rupti::correlation::{Stack}::reset<'6>(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:792 rupti_cupti::sync_mem_op_kind
+-- cupti/src/lib.rs:886 rupti_cupti::sync_mem_op_kind
 def «cupti_sync_mem_op_kind» : Body := ⟨[
   ⟨"rupti::activity::sync_mem_op_kind", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy domain; storage_live(_4); _4 = copy id; _0 = rupti::activity::sync_mem_op_kind(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
@@ -15924,7 +20003,7 @@ def «cupti_timing_CHAIN_EPOCH» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:234 rupti_cupti::timing::HW_CLOCKS
+-- cupti/src/timing.rs:238 rupti_cupti::timing::HW_CLOCKS
 def «cupti_timing_HW_CLOCKS» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const [HwClock { _0: Atomic { 0: UnsafeCell { 0: Align1 { 0: 0u8 } } }, _1: UnsafeCell { 0: Clock { 0: 0u64, 1: 0u64, 2: 0u64, 3: 0u64, 4: 0u64 } } }; 16usize]; return;"⟩], by decide +kernel⟩
 
@@ -15938,7 +20017,7 @@ def «cupti_timing_LIMIT» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:237 rupti_cupti::timing::acquire_hw_clock
+-- cupti/src/timing.rs:241 rupti_cupti::timing::acquire_hw_clock
 def «cupti_timing_acquire_hw_clock» : Body := ⟨[
   ⟨"Goto", [1], "storage_live(_0); goto bb1;"⟩,
   ⟨"core::sync::atomic::compare_exchange_weak", [2, 7], "storage_live(_2); storage_live(_3); storage_live(_4); storage_live(_5); _5 = &(*slot)._0; storage_live(_6); _6 = core::sync::atomic::Ordering::Acquire {  }; storage_live(_7); _7 = core::sync::atomic::Ordering::Relaxed {  }; _4 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_AtomicPrimitive_for_bool]}::compare_exchange_weak<'9>(move _5, const false, const true, move _6, move _7) -> bb2 (unwind: bb7);"⟩,
@@ -16064,14 +20143,20 @@ def «cupti_timing_gpu_begin» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_14); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:177 rupti_cupti::timing::gpu_break_chain
+-- cupti/src/timing.rs:181 rupti_cupti::timing::gpu_break_chain
 def «cupti_timing_gpu_break_chain» : Body := ⟨[
   ⟨"core::sync::atomic::fetch_add", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); storage_live(_4); _4 = &CHAIN_EPOCH; _3 = &(*_4); storage_live(_5); _5 = core::sync::atomic::Ordering::Release {  }; _2 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'7>(move _3, const 1u64, move _5) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_5); storage_dead(_3); storage_dead(_4); storage_dead(_2); _0 = (); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:167 rupti_cupti::timing::gpu_end
+-- cupti/src/timing.rs:176 rupti_cupti::timing::gpu_end
 def «cupti_timing_gpu_end» : Body := ⟨[
+  ⟨"rupti_cupti::timing::gpu_end_rs", [1, 2], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = copy ticket; storage_live(_5); _5 = copy success; _3 = gpu_end_rs(move _4, move _5) -> bb1 (unwind: bb2);"⟩,
+  ⟨"Return", [], "storage_dead(_5); storage_dead(_4); storage_dead(_3); _0 = (); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- cupti/src/timing.rs:166 rupti_cupti::timing::gpu_end_rs
+def «cupti_timing_gpu_end_rs» : Body := ⟨[
   ⟨"core::num::wrapping_sub", [1, 9], "storage_live(_0); storage_live(_9); storage_live(_3); storage_live(_4); storage_live(_5); storage_live(_6); _6 = &LANES; _5 = &(*_6); _4 = unsize_cast<&'36 [Lane], 64usize>(move _5); storage_dead(_5); storage_live(_7); storage_live(_8); _8 = copy ticket; _7 = core::num::{usize}::wrapping_sub(move _8, const 1usize) -> bb1 (unwind: bb9);"⟩,
   ⟨"core::slice::get", [2, 9], "storage_dead(_8); _3 = core::slice::{[T]}::get<'40, Lane, usize>[{built_in impl Sized for Lane}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<Lane>[{built_in impl Sized for Lane}]](move _4, move _7) -> bb2 (unwind: bb9);"⟩,
   ⟨"Switch", [3, 7], "storage_dead(_7); storage_dead(_4); _9 = @discriminant(_3); switch move _9 -> 1isize: bb3, otherwise: bb7;"⟩,
@@ -16083,7 +20168,7 @@ def «cupti_timing_gpu_end» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_6); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:182 rupti_cupti::timing::gpu_flush
+-- cupti/src/timing.rs:186 rupti_cupti::timing::gpu_flush
 def «cupti_timing_gpu_flush» : Body := ⟨[
   ⟨"core::array::into_iter", [1, 18], "storage_live(_0); storage_live(_10); storage_live(os); os = CuptiTimelineOs {  }; fake_read(os); storage_live(_3); storage_live(_4); storage_live(_5); _5 = &LANES; _4 = &(*_5); _3 = {impl IntoIterator for &'a [T; N]}::into_iter<'53, Lane, 64usize>[{built_in impl Sized for Lane}](move _4) -> bb1 (unwind: bb18);"⟩,
   ⟨"Goto", [2], "storage_dead(_4); storage_live(iter); iter = move _3; goto bb2;"⟩,
@@ -16105,7 +20190,7 @@ def «cupti_timing_gpu_flush» : Body := ⟨[
   ⟨"UndefinedBehavior", [], "fake_read(_7); undefined_behavior;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:283 rupti_cupti::timing::hw_clock_calibrate
+-- cupti/src/timing.rs:256 rupti_cupti::timing::hw_clock_calibrate
 def «cupti_timing_hw_clock_calibrate» : Body := ⟨[
   ⟨"core::slice::get", [1, 9], "storage_live(_0); storage_live(_12); storage_live(_7); storage_live(_8); storage_live(_9); storage_live(_10); _10 = &HW_CLOCKS; _9 = &(*_10); _8 = unsize_cast<&'26 [HwClock], 16usize>(move _9); storage_dead(_9); storage_live(_11); _11 = copy idx; _7 = core::slice::{[T]}::get<'30, HwClock, usize>[{built_in impl Sized for HwClock}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwClock>[{built_in impl Sized for HwClock}]](move _8, move _11) -> bb1 (unwind: bb9);"⟩,
   ⟨"Switch", [2, 7], "storage_dead(_11); storage_dead(_8); _12 = @discriminant(_7); switch move _12 -> 1isize: bb2, otherwise: bb7;"⟩,
@@ -16118,50 +20203,27 @@ def «cupti_timing_hw_clock_calibrate» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:336 rupti_cupti::timing::hw_dom3_calibrate
-def «cupti_timing_hw_dom3_calibrate» : Body := ⟨[
-  ⟨"rupti::hw_stamp::dom3_calibrate", [1, 2], "storage_live(_0); storage_live(grid); storage_live(_8); storage_live(_9); _9 = copy g_xy; _8 = cast<u32>(move _9); storage_dead(_9); storage_live(_10); storage_live(_11); storage_live(_12); _12 = copy g_xy; _11 = move _12 wrap.>> const 32i32; storage_dead(_12); _10 = cast<u32>(move _11); storage_dead(_11); storage_live(_13); storage_live(_14); _14 = copy gz_bx; _13 = cast<u32>(move _14); storage_dead(_14); grid = [move _8, move _10, move _13]; storage_dead(_13); storage_dead(_10); storage_dead(_8); fake_read(grid); storage_live(block); storage_live(_16); storage_live(_17); storage_live(_18); _18 = copy gz_bx; _17 = move _18 wrap.>> const 32i32; storage_dead(_18); _16 = cast<u32>(move _17); storage_dead(_17); storage_live(_19); storage_live(_20); _20 = copy b_yz; _19 = cast<u32>(move _20); storage_dead(_20); storage_live(_21); storage_live(_22); storage_live(_23); _23 = copy b_yz; _22 = move _23 wrap.>> const 32i32; storage_dead(_23); _21 = cast<u32>(move _22); storage_dead(_22); block = [move _16, move _19, move _21]; storage_dead(_21); storage_dead(_19); storage_dead(_16); fake_read(block); storage_live(_24); _24 = copy w5; storage_live(_25); _25 = copy w6; storage_live(_26); _26 = copy w7; storage_live(_27); _27 = copy grid; storage_live(_28); _28 = copy block; _0 = dom3_calibrate(move _24, move _25, move _26, move _27, move _28) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_28); storage_dead(_27); storage_dead(_26); storage_dead(_25); storage_dead(_24); storage_dead(block); storage_dead(grid); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:343 rupti_cupti::timing::hw_dom3_decode_dims
-def «cupti_timing_hw_dom3_decode_dims» : Body := ⟨[
-  ⟨"core::ptr::mut_ptr::is_null", [1, 7], "storage_live(_0); storage_live(_6); storage_live(_7); _7 = copy out; _6 = core::ptr::mut_ptr::{*mut T}::is_null<[u32; 6usize]>(move _7) -> bb1 (unwind: bb7);"⟩,
-  ⟨"Switch", [2, 3], "if move _6 -> bb2 else -> bb3;"⟩,
-  ⟨"Goto", [6], "storage_dead(_7); // SAFETY: caller passes a valid 6-u32 stack buffer. _0 = (); goto bb6;"⟩,
-  ⟨"rupti::hw_stamp::dom3_decode_dims", [4, 7], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy out; storage_live(_10); storage_live(_11); _11 = copy layout; storage_live(_12); _12 = copy w5; storage_live(_13); _13 = copy w6; storage_live(_14); _14 = copy w7; _10 = dom3_decode_dims(move _11, move _12, move _13, move _14) -> bb4 (unwind: bb7);"⟩,
-  ⟨"core::ptr::mut_ptr::write", [5, 7], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); _8 = write<[u32; 6usize]>[{built_in impl Sized for [u32; 6usize]}](move _9, move _10) -> bb5 (unwind: bb7);"⟩,
-  ⟨"Goto", [6], "storage_dead(_10); storage_dead(_9); storage_dead(_8); _0 = (); goto bb6;"⟩,
-  ⟨"Return", [], "storage_dead(_6); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:313 rupti_cupti::timing::hw_emit_pair
+-- cupti/src/timing.rs:280 rupti_cupti::timing::hw_emit_pair
 def «cupti_timing_hw_emit_pair» : Body := ⟨[
   ⟨"rupti::hw_stamp::decode_pair", [1, 6], "storage_live(_0); storage_live(_14); storage_live(_9); storage_live(_10); _10 = copy bp; storage_live(_11); _11 = copy bt; storage_live(_12); _12 = copy ep; storage_live(_13); _13 = copy et; _9 = decode_pair(move _10, move _11, move _12, move _13) -> bb1 (unwind: bb6);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(_10); _14 = @discriminant(_9); switch move _14 -> 1isize: bb2, otherwise: bb4;"⟩,
-  ⟨"rupti_cupti::timing::hw_emit_raw", [3, 6], "storage_live(raw_s); raw_s = copy (_9 as variant Option::Some)._0._0; storage_live(raw_e); raw_e = copy (_9 as variant Option::Some)._0._1; storage_dead(_9); storage_live(_15); _15 = copy idx; storage_live(_16); _16 = copy raw_s; storage_live(_17); _17 = copy raw_e; storage_live(_18); _18 = &(*work); _0 = hw_emit_raw<'6>(move _15, move _16, move _17, move _18) -> bb3 (unwind: bb6);"⟩,
+  ⟨"rupti_cupti::timing::hw_emit_raw_rs", [3, 6], "storage_live(raw_s); raw_s = copy (_9 as variant Option::Some)._0._0; storage_live(raw_e); raw_e = copy (_9 as variant Option::Some)._0._1; storage_dead(_9); storage_live(_15); _15 = copy idx; storage_live(_16); _16 = copy raw_s; storage_live(_17); _17 = copy raw_e; storage_live(_18); _18 = &(*work); _0 = hw_emit_raw_rs<'6>(move _15, move _16, move _17, move _18) -> bb3 (unwind: bb6);"⟩,
   ⟨"Goto", [5], "storage_dead(_18); storage_dead(_17); storage_dead(_16); storage_dead(_15); storage_dead(raw_e); storage_dead(raw_s); goto bb5;"⟩,
   ⟨"Goto", [5], "storage_dead(_9); _0 = const false; goto bb5;"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:328 rupti_cupti::timing::hw_emit_qmd_pair
+-- cupti/src/timing.rs:294 rupti_cupti::timing::hw_emit_qmd_pair
 def «cupti_timing_hw_emit_qmd_pair» : Body := ⟨[
   ⟨"rupti::hw_stamp::decode_qmd_pair", [1, 6], "storage_live(_0); storage_live(_10); storage_live(_7); storage_live(_8); _8 = copy beg_ts; storage_live(_9); _9 = copy end_ts; _7 = decode_qmd_pair(move _8, move _9) -> bb1 (unwind: bb6);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_9); storage_dead(_8); _10 = @discriminant(_7); switch move _10 -> 1isize: bb2, otherwise: bb4;"⟩,
-  ⟨"rupti_cupti::timing::hw_emit_raw", [3, 6], "storage_live(raw_s); raw_s = copy (_7 as variant Option::Some)._0._0; storage_live(raw_e); raw_e = copy (_7 as variant Option::Some)._0._1; storage_dead(_7); storage_live(_11); _11 = copy idx; storage_live(_12); _12 = copy raw_s; storage_live(_13); _13 = copy raw_e; storage_live(_14); _14 = &(*work); _0 = hw_emit_raw<'6>(move _11, move _12, move _13, move _14) -> bb3 (unwind: bb6);"⟩,
+  ⟨"rupti_cupti::timing::hw_emit_raw_rs", [3, 6], "storage_live(raw_s); raw_s = copy (_7 as variant Option::Some)._0._0; storage_live(raw_e); raw_e = copy (_7 as variant Option::Some)._0._1; storage_dead(_7); storage_live(_11); _11 = copy idx; storage_live(_12); _12 = copy raw_s; storage_live(_13); _13 = copy raw_e; storage_live(_14); _14 = &(*work); _0 = hw_emit_raw_rs<'6>(move _11, move _12, move _13, move _14) -> bb3 (unwind: bb6);"⟩,
   ⟨"Goto", [5], "storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_dead(raw_e); storage_dead(raw_s); goto bb5;"⟩,
   ⟨"Goto", [5], "storage_dead(_7); _0 = const false; goto bb5;"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:308 rupti_cupti::timing::hw_emit_raw
-def «cupti_timing_hw_emit_raw» : Body := ⟨[
-  ⟨"rupti_cupti::timing::hw_emit_raw_rs", [1, 2], "storage_live(_0); storage_live(_5); _5 = copy idx; storage_live(_6); _6 = copy raw_s; storage_live(_7); _7 = copy raw_e; storage_live(_8); _8 = &(*work); _0 = hw_emit_raw_rs<'6>(move _5, move _6, move _7, move _8) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(_6); storage_dead(_5); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:293 rupti_cupti::timing::hw_emit_raw_rs
+-- cupti/src/timing.rs:266 rupti_cupti::timing::hw_emit_raw_rs
 def «cupti_timing_hw_emit_raw_rs» : Body := ⟨[
   ⟨"core::slice::get", [1, 12], "storage_live(_0); storage_live(_11); storage_live(_27); storage_live(_6); storage_live(_7); storage_live(_8); storage_live(_9); _9 = &HW_CLOCKS; _8 = &(*_9); _7 = unsize_cast<&'30 [HwClock], 16usize>(move _8); storage_dead(_8); storage_live(_10); _10 = copy idx; _6 = core::slice::{[T]}::get<'34, HwClock, usize>[{built_in impl Sized for HwClock}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<HwClock>[{built_in impl Sized for HwClock}]](move _7, move _10) -> bb1 (unwind: bb12);"⟩,
   ⟨"Switch", [2, 10], "storage_dead(_10); storage_dead(_7); _11 = @discriminant(_6); switch move _11 -> 1isize: bb2, otherwise: bb10;"⟩,
@@ -16177,40 +20239,10 @@ def «cupti_timing_hw_emit_raw_rs» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:263 rupti_cupti::timing::hw_map_domain
-def «cupti_timing_hw_map_domain» : Body := ⟨[
-  ⟨"rupti::hw_stamp::map_driver_domain", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy internal; _0 = map_driver_domain(move _2) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_2); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:253 rupti_cupti::timing::hw_normalize_cbid
+-- cupti/src/timing.rs:252 rupti_cupti::timing::hw_normalize_cbid
 def «cupti_timing_hw_normalize_cbid» : Body := ⟨[
   ⟨"rupti::hw_stamp::normalize_runtime_cbid", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy cbid; _0 = normalize_runtime_cbid(move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_2); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:258 rupti_cupti::timing::hw_pushbuf_engine
-def «cupti_timing_hw_pushbuf_engine» : Body := ⟨[
-  ⟨"rupti::hw_stamp::pushbuf_engine", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy kind; storage_live(_4); _4 = copy hint; _0 = pushbuf_engine(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:273 rupti_cupti::timing::hw_scan_limit
-def «cupti_timing_hw_scan_limit» : Body := ⟨[
-  ⟨"rupti::hw_stamp::scan_limit", [1, 2], "storage_live(_0); storage_live(cur); storage_live(_5); _5 = copy head; storage_live(_6); _6 = copy tail; cur = HwCursor { head: move _5, tail: move _6, dropped: const 0u64 }; storage_dead(_6); storage_dead(_5); fake_read(cur); storage_live(_7); _7 = &cur; storage_live(_8); _8 = copy flush; _0 = scan_limit<'5>(move _7, move _8) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_8); storage_dead(_7); storage_dead(cur); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:248 rupti_cupti::timing::hw_slot_va
-def «cupti_timing_hw_slot_va» : Body := ⟨[
-  ⟨"rupti::hw_stamp::slot_va", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy base_va; storage_live(_5); _5 = copy slot; storage_live(_6); _6 = copy is_end; _0 = slot_va(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
-
--- cupti/src/timing.rs:268 rupti_cupti::timing::hw_sync_action
-def «cupti_timing_hw_sync_action» : Body := ⟨[
-  ⟨"rupti::hw_stamp::sync_action", [1, 2], "storage_live(_0); storage_live(_3); _3 = copy domain; storage_live(_4); _4 = copy cbid; _0 = sync_action(move _3, move _4) -> bb1 (unwind: bb2);"⟩,
-  ⟨"Return", [], "storage_dead(_4); storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
 -- cupti/src/timing.rs:53 rupti_cupti::timing::lost
@@ -16244,7 +20276,7 @@ def «cupti_timing_ready_event» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_3); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:208 rupti_cupti::timing::stamp_decode_rs
+-- cupti/src/timing.rs:212 rupti_cupti::timing::stamp_decode_rs
 def «cupti_timing_stamp_decode_rs» : Body := ⟨[
   ⟨"rupti::graph::decode_slot", [1, 8], "storage_live(_0); storage_live(_14); storage_live(_7); storage_live(_8); _8 = &(*raw); storage_live(_9); storage_live(_10); _10 = copy (*slot).start; _9 = cast<usize>(move _10); storage_dead(_10); storage_live(_11); storage_live(_12); _12 = copy (*slot).end; _11 = cast<usize>(move _12); storage_dead(_12); storage_live(_13); _13 = copy offset; _7 = decode_slot<'43>(move _8, move _9, move _11, move _13) -> bb1 (unwind: bb8);"⟩,
   ⟨"Switch", [2, 6], "storage_dead(_13); storage_dead(_11); storage_dead(_9); storage_dead(_8); _14 = @discriminant(_7); switch move _14 -> 1isize: bb2, otherwise: bb6;"⟩,
@@ -16256,29 +20288,29 @@ def «cupti_timing_stamp_decode_rs» : Body := ⟨[
   ⟨"Return", [], "storage_dead(_7); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:221 rupti_cupti::timing::stamp_decode_rs::call
+-- cupti/src/timing.rs:225 rupti_cupti::timing::stamp_decode_rs::call
 def «cupti_timing_stamp_decode_rs_call» : Body := ⟨[
   ⟨"Switch", [1, 2], "storage_live(_0); storage_live(v); v = noretag move tupled_args._0; storage_live(_4); storage_live(_5); _5 = copy (*(*_1)._0); _4 = move _5 == const 1f64; if move _4 -> bb1 else -> bb2;"⟩,
   ⟨"Goto", [5], "storage_dead(_5); _0 = copy v; goto bb5;"⟩,
   ⟨"core::num::saturating_sub", [3, 6], "storage_dead(_5); storage_live(_6); _6 = copy (*(*_1)._1); storage_live(_7); storage_live(_8); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy v; storage_live(_12); _12 = copy (*(*_1)._1); _10 = core::num::{u64}::saturating_sub(move _11, move _12) -> bb3 (unwind: bb6);"⟩,
-  ⟨"core::num::saturating_add", [4, 6], "storage_dead(_12); storage_dead(_11); _9 = cast<f64>(move _10); storage_dead(_10); storage_live(_13); _13 = copy (*(*_1)._0); _8 = move _9 wrap.* move _13; storage_dead(_13); storage_dead(_9); _7 = cast<u64>(move _8); storage_dead(_8); _0 = saturating_add(move _6, move _7) -> bb4 (unwind: bb6);"⟩,
+  ⟨"core::num::saturating_add", [4, 6], "storage_dead(_12); storage_dead(_11); _9 = cast<f64>(move _10); storage_dead(_10); storage_live(_13); _13 = copy (*(*_1)._0); _8 = move _9 wrap.* move _13; storage_dead(_13); storage_dead(_9); _7 = cast<u64>(move _8); storage_dead(_8); _0 = core::num::{u64}::saturating_add(move _6, move _7) -> bb4 (unwind: bb6);"⟩,
   ⟨"Goto", [5], "storage_dead(_7); storage_dead(_6); goto bb5;"⟩,
   ⟨"Return", [], "storage_dead(_4); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:221 rupti_cupti::timing::stamp_decode_rs::call_mut
+-- cupti/src/timing.rs:225 rupti_cupti::timing::stamp_decode_rs::call_mut
 def «cupti_timing_stamp_decode_rs_call_mut» : Body := ⟨[
   ⟨"rupti_cupti::timing::stamp_decode_rs::call", [1, 2], "storage_live(_0); storage_live(_3); _3 = &(*state); _0 = call<'_0, '_1, '_2, '_3, '_4, '2>(move _3, move args) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:221 rupti_cupti::timing::stamp_decode_rs::call_once
+-- cupti/src/timing.rs:225 rupti_cupti::timing::stamp_decode_rs::call_once
 def «cupti_timing_stamp_decode_rs_call_once» : Body := ⟨[
   ⟨"rupti_cupti::timing::stamp_decode_rs::call_mut", [1, 2], "storage_live(_0); storage_live(_3); _3 = &mut _1; _0 = {impl FnMut<(u64,)> for rupti_cupti::timing::stamp_decode_rs::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut<'_0, '_1, '_2, '_3, '_4, '28>(move _3, move _2) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩], by decide +kernel⟩
 
--- cupti/src/timing.rs:200 rupti_cupti::timing::stamp_shift_rs
+-- cupti/src/timing.rs:204 rupti_cupti::timing::stamp_shift_rs
 def «cupti_timing_stamp_shift_rs» : Body := ⟨[
   ⟨"Switch", [1, 3], "storage_live(_0); storage_live(_3); _3 = copy submit; if move _3 -> bb1 else -> bb3;"⟩,
   ⟨"core::sync::atomic::fetch_add", [2, 5], "storage_live(_4); storage_live(_5); storage_live(_6); // Timestamp graphs likewise insert GPU work outside the event FIFO. _6 = &CHAIN_EPOCH; _5 = &(*_6); storage_live(_7); _7 = core::sync::atomic::Ordering::Release {  }; _4 = core::sync::atomic::{Atomic<u64>[{built_in impl Sized for u64}, impl_AtomicPrimitive_for_u64]}::fetch_add<'9>(move _5, const 1u64, move _7) -> bb2 (unwind: bb5);"⟩,
@@ -16293,7 +20325,7 @@ def «cupti_timing_timestamp» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- cupti/src/lib.rs:595 rupti_cupti::user_gate
+-- cupti/src/lib.rs:717 rupti_cupti::user_gate
 def «cupti_user_gate» : Body := ⟨[
   ⟨"rupti::ring::gate", [1, 2], "storage_live(_0); storage_live(_4); _4 = copy u; storage_live(_5); _5 = copy close; storage_live(_6); _6 = copy epoch; _0 = gate(move _4, move _5, move _6) -> bb1 (unwind: bb2);"⟩,
   ⟨"Return", [], "storage_dead(_6); storage_dead(_5); storage_dead(_4); return;"⟩,
@@ -19156,6 +23188,206 @@ def «hw_stamp_dom3_decode_dims» : Body := ⟨[
   ⟨"Assert", [7, 9], "_33 = move _34 wrap.>> const 32i32; storage_dead(_34); _32 = cast<u32>(move _33); storage_dead(_33); storage_live(_37); storage_live(_38); _38 = copy w6; _37 = cast<u32>(move _38); storage_dead(_38); storage_live(_39); storage_live(_40); storage_live(_41); _41 = copy w6; _42 = cast<u32>(const 32i32); _43 = move _42 < const 64u32; assert assert(move _43 == true) (overflow) -> bb7 (unwind: bb9);"⟩,
   ⟨"Goto", [8], "_40 = move _41 wrap.>> const 32i32; storage_dead(_41); _39 = cast<u32>(move _40); storage_dead(_40); storage_live(_44); storage_live(_45); _45 = copy w7; _44 = cast<u32>(move _45); storage_dead(_45); _0 = [move _30, move _31, move _32, move _37, move _39, move _44]; storage_dead(_44); storage_dead(_39); storage_dead(_37); storage_dead(_32); storage_dead(_31); storage_dead(_30); goto bb8;"⟩,
   ⟨"Return", [], "storage_dead(_12); storage_dead(gy); storage_dead(gx); return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:651 rupti::hw_stamp::etbl_bit_pos
+def «hw_stamp_etbl_bit_pos» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_12); storage_live(_16); storage_live(_17); storage_live(_21); storage_live(_3); storage_live(_4); _4 = copy pub_dom; _3 = move _4 < const 1u32; if move _3 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [6], "storage_dead(_4); goto bb6;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = copy pub_dom; _5 = move _6 > const 2u32; if move _5 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [6], "storage_dead(_6); goto bb6;"⟩,
+  ⟨"Switch", [5, 7], "storage_dead(_6); storage_live(_7); storage_live(_8); _8 = copy id; _7 = move _8 >= const 1024u32; if move _7 -> bb5 else -> bb7;"⟩,
+  ⟨"Goto", [6], "storage_dead(_8); goto bb6;"⟩,
+  ⟨"Goto", [12], "_0 = Option::None {  }; storage_dead(_7); storage_dead(_5); storage_dead(_3); goto bb12;"⟩,
+  ⟨"core::intrinsics::sub_with_overflow", [8, 14], "storage_dead(_8); storage_dead(_7); storage_dead(_5); storage_dead(_3); storage_live(dom_idx); storage_live(_10); storage_live(_11); _11 = copy pub_dom; _12 = sub_with_overflow<u32>[{built_in impl Sized for u32}, impl_Copy_for_u32](copy _11, const 1u32) -> bb8 (unwind: bb14);"⟩,
+  ⟨"Assert", [9, 13], "assert assert(move _12._1 == false) (overflow) -> bb9 (unwind: bb13);"⟩,
+  ⟨"Assert", [10, 13], "_10 = move _12._0; storage_dead(_11); dom_idx = cast<usize>(move _10); storage_dead(_10); fake_read(dom_idx); storage_live(word_idx); storage_live(_14); storage_live(_15); _15 = copy id; _16 = cast<u32>(const 6i32); _17 = move _16 < const 32u32; assert assert(move _17 == true) (overflow) -> bb10 (unwind: bb13);"⟩,
+  ⟨"Assert", [11, 13], "_14 = move _15 wrap.>> const 6i32; storage_dead(_15); word_idx = cast<usize>(move _14); storage_dead(_14); fake_read(word_idx); storage_live(mask); storage_live(_19); storage_live(_20); _20 = copy id; _19 = move _20 & const 63u32; storage_dead(_20); _21 = copy _19 < const 64u32; assert assert(move _21 == true) (overflow) -> bb11 (unwind: bb13);"⟩,
+  ⟨"Goto", [12], "mask = const 1u64 wrap.<< move _19; storage_dead(_19); fake_read(mask); storage_live(_22); storage_live(_23); _23 = copy dom_idx; storage_live(_24); _24 = copy word_idx; storage_live(_25); _25 = copy mask; _22 = (move _23, move _24, move _25); storage_dead(_25); storage_dead(_24); storage_dead(_23); _0 = Option::Some { _0: move _22 }; storage_dead(_22); storage_dead(mask); storage_dead(word_idx); storage_dead(dom_idx); goto bb12;"⟩,
+  ⟨"Return", [], "return;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"UndefinedBehavior", [], "undefined_behavior;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:662 rupti::hw_stamp::etbl_cbid_alias
+def «hw_stamp_etbl_cbid_alias» : Body := ⟨[
+  ⟨"Switch", [1, 4], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = copy pub_dom; _3 = move _4 == const 2u32; if move _3 -> bb1 else -> bb4;"⟩,
+  ⟨"Switch", [2, 3], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = copy id; _5 = move _6 == const 211u32; if move _5 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [12], "storage_dead(_6); _0 = Option::Some { _0: const 505u32 }; goto bb12;"⟩,
+  ⟨"Goto", [5], "storage_dead(_6); goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_4); goto bb5;"⟩,
+  ⟨"Switch", [6, 9], "storage_live(_7); storage_live(_8); _8 = copy pub_dom; _7 = move _8 == const 2u32; if move _7 -> bb6 else -> bb9;"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_8); storage_live(_9); storage_live(_10); _10 = copy id; _9 = move _10 == const 214u32; if move _9 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [11], "storage_dead(_10); _0 = Option::Some { _0: const 506u32 }; goto bb11;"⟩,
+  ⟨"Goto", [10], "storage_dead(_10); goto bb10;"⟩,
+  ⟨"Goto", [10], "storage_dead(_8); goto bb10;"⟩,
+  ⟨"Goto", [11], "_0 = Option::None {  }; goto bb11;"⟩,
+  ⟨"Goto", [12], "storage_dead(_9); storage_dead(_7); goto bb12;"⟩,
+  ⟨"Return", [], "storage_dead(_5); storage_dead(_3); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:678 rupti::hw_stamp::etbl_is_graph_inst
+def «hw_stamp_etbl_is_graph_inst» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy cbid; _2 = move _3 == const 513u32; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [8], "storage_dead(_3); goto bb8;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_3); storage_live(_4); storage_live(_5); _5 = copy cbid; _4 = move _5 == const 578u32; if move _4 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [8], "storage_dead(_5); goto bb8;"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = move _7 == const 643u32; if move _6 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [8], "storage_dead(_7); goto bb8;"⟩,
+  ⟨"Switch", [7, 9], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy cbid; _8 = move _9 == const 656u32; if move _8 -> bb7 else -> bb9;"⟩,
+  ⟨"Goto", [8], "storage_dead(_9); goto bb8;"⟩,
+  ⟨"Goto", [10], "_0 = const true; goto bb10;"⟩,
+  ⟨"Goto", [10], "storage_dead(_9); storage_live(_10); _10 = copy cbid; _0 = move _10 == const 657u32; storage_dead(_10); goto bb10;"⟩,
+  ⟨"Return", [], "storage_dead(_8); storage_dead(_6); storage_dead(_4); storage_dead(_2); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:683 rupti::hw_stamp::etbl_is_graph_update
+def «hw_stamp_etbl_is_graph_update» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy id; _2 = move _3 == const 561u32; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [14], "storage_dead(_3); goto bb14;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_3); storage_live(_4); storage_live(_5); _5 = copy id; _4 = move _5 == const 696u32; if move _4 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [14], "storage_dead(_5); goto bb14;"⟩,
+  ⟨"Switch", [5, 6], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy id; _6 = move _7 == const 538u32; if move _6 -> bb5 else -> bb6;"⟩,
+  ⟨"Goto", [14], "storage_dead(_7); goto bb14;"⟩,
+  ⟨"Switch", [7, 8], "storage_dead(_7); storage_live(_8); storage_live(_9); _9 = copy id; _8 = move _9 == const 692u32; if move _8 -> bb7 else -> bb8;"⟩,
+  ⟨"Goto", [14], "storage_dead(_9); goto bb14;"⟩,
+  ⟨"Switch", [9, 10], "storage_dead(_9); storage_live(_10); storage_live(_11); _11 = copy id; _10 = move _11 == const 562u32; if move _10 -> bb9 else -> bb10;"⟩,
+  ⟨"Goto", [14], "storage_dead(_11); goto bb14;"⟩,
+  ⟨"Switch", [11, 12], "storage_dead(_11); storage_live(_12); storage_live(_13); _13 = copy id; _12 = move _13 == const 563u32; if move _12 -> bb11 else -> bb12;"⟩,
+  ⟨"Goto", [14], "storage_dead(_13); goto bb14;"⟩,
+  ⟨"Switch", [13, 15], "storage_dead(_13); storage_live(_14); storage_live(_15); _15 = copy id; _14 = move _15 == const 586u32; if move _14 -> bb13 else -> bb15;"⟩,
+  ⟨"Goto", [14], "storage_dead(_15); goto bb14;"⟩,
+  ⟨"Goto", [16], "_0 = const true; goto bb16;"⟩,
+  ⟨"Goto", [16], "storage_dead(_15); storage_live(_16); _16 = copy id; _0 = move _16 == const 714u32; storage_dead(_16); goto bb16;"⟩,
+  ⟨"Return", [], "storage_dead(_14); storage_dead(_12); storage_dead(_10); storage_dead(_8); storage_dead(_6); storage_dead(_4); storage_dead(_2); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:696 rupti::hw_stamp::etbl_is_ptsz_api
+def «hw_stamp_etbl_is_ptsz_api» : Body := ⟨[
+  ⟨"Switch", [1, 34], "storage_live(_0); storage_live(_3); storage_live(_4); _4 = copy domain; _3 = move _4 == const 7u32; if move _3 -> bb1 else -> bb34;"⟩,
+  ⟨"Switch", [2, 3], "storage_dead(_4); storage_live(_5); storage_live(_6); _6 = copy id; _5 = move _6 == const 214u32; if move _5 -> bb2 else -> bb3;"⟩,
+  ⟨"Goto", [31], "storage_dead(_6); goto bb31;"⟩,
+  ⟨"Switch", [4, 5], "storage_dead(_6); storage_live(_7); storage_live(_8); _8 = copy id; _7 = move _8 == const 225u32; if move _7 -> bb4 else -> bb5;"⟩,
+  ⟨"Goto", [31], "storage_dead(_8); goto bb31;"⟩,
+  ⟨"Switch", [6, 7], "storage_dead(_8); storage_live(_9); storage_live(_10); _10 = copy id; _9 = move _10 == const 228u32; if move _9 -> bb6 else -> bb7;"⟩,
+  ⟨"Goto", [31], "storage_dead(_10); goto bb31;"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_10); storage_live(_11); storage_live(_12); _12 = copy id; _11 = move _12 == const 235u32; if move _11 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [31], "storage_dead(_12); goto bb31;"⟩,
+  ⟨"Switch", [10, 11], "storage_dead(_12); storage_live(_13); storage_live(_14); _14 = copy id; _13 = move _14 == const 236u32; if move _13 -> bb10 else -> bb11;"⟩,
+  ⟨"Goto", [31], "storage_dead(_14); goto bb31;"⟩,
+  ⟨"Switch", [12, 13], "storage_dead(_14); storage_live(_15); storage_live(_16); _16 = copy id; _15 = move _16 == const 239u32; if move _15 -> bb12 else -> bb13;"⟩,
+  ⟨"Goto", [31], "storage_dead(_16); goto bb31;"⟩,
+  ⟨"Switch", [14, 15], "storage_dead(_16); storage_live(_17); storage_live(_18); _18 = copy id; _17 = move _18 == const 242u32; if move _17 -> bb14 else -> bb15;"⟩,
+  ⟨"Goto", [31], "storage_dead(_18); goto bb31;"⟩,
+  ⟨"Switch", [16, 17], "storage_dead(_18); storage_live(_19); storage_live(_20); _20 = copy id; _19 = move _20 == const 244u32; if move _19 -> bb16 else -> bb17;"⟩,
+  ⟨"Goto", [31], "storage_dead(_20); goto bb31;"⟩,
+  ⟨"Switch", [18, 19], "storage_dead(_20); storage_live(_21); storage_live(_22); _22 = copy id; _21 = move _22 == const 246u32; if move _21 -> bb18 else -> bb19;"⟩,
+  ⟨"Goto", [31], "storage_dead(_22); goto bb31;"⟩,
+  ⟨"Switch", [20, 21], "storage_dead(_22); storage_live(_23); storage_live(_24); _24 = copy id; _23 = move _24 == const 247u32; if move _23 -> bb20 else -> bb21;"⟩,
+  ⟨"Goto", [31], "storage_dead(_24); goto bb31;"⟩,
+  ⟨"Switch", [22, 23], "storage_dead(_24); storage_live(_25); storage_live(_26); _26 = copy id; _25 = move _26 == const 250u32; if move _25 -> bb22 else -> bb23;"⟩,
+  ⟨"Goto", [31], "storage_dead(_26); goto bb31;"⟩,
+  ⟨"Switch", [24, 25], "storage_dead(_26); storage_live(_27); storage_live(_28); _28 = copy id; _27 = move _28 == const 270u32; if move _27 -> bb24 else -> bb25;"⟩,
+  ⟨"Goto", [31], "storage_dead(_28); goto bb31;"⟩,
+  ⟨"Switch", [26, 27], "storage_dead(_28); storage_live(_29); storage_live(_30); _30 = copy id; _29 = move _30 == const 371u32; if move _29 -> bb26 else -> bb27;"⟩,
+  ⟨"Goto", [31], "storage_dead(_30); goto bb31;"⟩,
+  ⟨"Switch", [28, 29], "storage_dead(_30); storage_live(_31); storage_live(_32); _32 = copy id; _31 = move _32 == const 431u32; if move _31 -> bb28 else -> bb29;"⟩,
+  ⟨"Goto", [31], "storage_dead(_32); goto bb31;"⟩,
+  ⟨"Switch", [30, 32], "storage_dead(_32); storage_live(_33); storage_live(_34); _34 = copy id; _33 = move _34 == const 442u32; if move _33 -> bb30 else -> bb32;"⟩,
+  ⟨"Goto", [31], "storage_dead(_34); goto bb31;"⟩,
+  ⟨"Goto", [33], "_0 = const true; goto bb33;"⟩,
+  ⟨"Goto", [33], "storage_dead(_34); storage_live(_35); _35 = copy id; _0 = move _35 == const 506u32; storage_dead(_35); goto bb33;"⟩,
+  ⟨"Goto", [54], "storage_dead(_33); storage_dead(_31); storage_dead(_29); storage_dead(_27); storage_dead(_25); storage_dead(_23); storage_dead(_21); storage_dead(_19); storage_dead(_17); storage_dead(_15); storage_dead(_13); storage_dead(_11); storage_dead(_9); storage_dead(_7); storage_dead(_5); goto bb54;"⟩,
+  ⟨"Switch", [35, 38], "storage_dead(_4); storage_live(_36); storage_live(_37); _37 = copy id; _36 = move _37 >= const 418u32; if move _36 -> bb35 else -> bb38;"⟩,
+  ⟨"Switch", [36, 37], "storage_dead(_37); storage_live(_38); storage_live(_39); _39 = copy id; _38 = move _39 <= const 442u32; if move _38 -> bb36 else -> bb37;"⟩,
+  ⟨"Goto", [51], "storage_dead(_39); goto bb51;"⟩,
+  ⟨"Goto", [39], "storage_dead(_39); goto bb39;"⟩,
+  ⟨"Goto", [39], "storage_dead(_37); goto bb39;"⟩,
+  ⟨"Switch", [40, 41], "storage_live(_40); storage_live(_41); _41 = copy id; _40 = move _41 == const 478u32; if move _40 -> bb40 else -> bb41;"⟩,
+  ⟨"Goto", [51], "storage_dead(_41); goto bb51;"⟩,
+  ⟨"Switch", [42, 43], "storage_dead(_41); storage_live(_42); storage_live(_43); _43 = copy id; _42 = move _43 == const 588u32; if move _42 -> bb42 else -> bb43;"⟩,
+  ⟨"Goto", [51], "storage_dead(_43); goto bb51;"⟩,
+  ⟨"Switch", [44, 45], "storage_dead(_43); storage_live(_44); storage_live(_45); _45 = copy id; _44 = move _45 == const 653u32; if move _44 -> bb44 else -> bb45;"⟩,
+  ⟨"Goto", [51], "storage_dead(_45); goto bb51;"⟩,
+  ⟨"Switch", [46, 47], "storage_dead(_45); storage_live(_46); storage_live(_47); _47 = copy id; _46 = move _47 == const 777u32; if move _46 -> bb46 else -> bb47;"⟩,
+  ⟨"Goto", [51], "storage_dead(_47); goto bb51;"⟩,
+  ⟨"Switch", [48, 49], "storage_dead(_47); storage_live(_48); storage_live(_49); _49 = copy id; _48 = move _49 == const 779u32; if move _48 -> bb48 else -> bb49;"⟩,
+  ⟨"Goto", [51], "storage_dead(_49); goto bb51;"⟩,
+  ⟨"Switch", [50, 52], "storage_dead(_49); storage_live(_50); storage_live(_51); _51 = copy id; _50 = move _51 == const 797u32; if move _50 -> bb50 else -> bb52;"⟩,
+  ⟨"Goto", [51], "storage_dead(_51); goto bb51;"⟩,
+  ⟨"Goto", [53], "_0 = const true; goto bb53;"⟩,
+  ⟨"Goto", [53], "storage_dead(_51); storage_live(_52); _52 = copy id; _0 = move _52 == const 799u32; storage_dead(_52); goto bb53;"⟩,
+  ⟨"Goto", [54], "storage_dead(_50); storage_dead(_48); storage_dead(_46); storage_dead(_44); storage_dead(_42); storage_dead(_40); storage_dead(_38); storage_dead(_36); goto bb54;"⟩,
+  ⟨"Return", [], "storage_dead(_3); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:673 rupti::hw_stamp::etbl_is_runtime_memcpy
+def «hw_stamp_etbl_is_runtime_memcpy» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); storage_live(_3); _3 = copy cbid; _2 = move _3 == const 31u32; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [6], "storage_dead(_3); goto bb6;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_3); storage_live(_4); storage_live(_5); _5 = copy cbid; _4 = move _5 == const 41u32; if move _4 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [6], "storage_dead(_5); goto bb6;"⟩,
+  ⟨"Switch", [5, 7], "storage_dead(_5); storage_live(_6); storage_live(_7); _7 = copy cbid; _6 = move _7 == const 215u32; if move _6 -> bb5 else -> bb7;"⟩,
+  ⟨"Goto", [6], "storage_dead(_7); goto bb6;"⟩,
+  ⟨"Goto", [8], "_0 = const true; goto bb8;"⟩,
+  ⟨"Goto", [8], "storage_dead(_7); storage_live(_8); _8 = copy cbid; _0 = move _8 == const 225u32; storage_dead(_8); goto bb8;"⟩,
+  ⟨"Return", [], "storage_dead(_6); storage_dead(_4); storage_dead(_2); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:777 rupti::hw_stamp::etbl_ring_next_state
+def «hw_stamp_etbl_ring_next_state» : Body := ⟨[
+  ⟨"Switch", [1, 2], "storage_live(_0); storage_live(_2); _2 = copy advancing; if move _2 -> bb1 else -> bb2;"⟩,
+  ⟨"Goto", [3], "_0 = const 0u8; goto bb3;"⟩,
+  ⟨"Goto", [3], "_0 = const 3u8; goto bb3;"⟩,
+  ⟨"Return", [], "storage_dead(_2); return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:766 rupti::hw_stamp::etbl_update_v2_dispatch
+def «hw_stamp_etbl_update_v2_dispatch» : Body := ⟨[
+  ⟨"Switch", [1, 2, 3, 4, 5], "storage_live(_0); switch copy node_type -> 0i32: bb1, 1i32: bb2, 2i32: bb3, 4i32: bb4, otherwise: bb5;"⟩,
+  ⟨"Goto", [6], "storage_live(_2); _2 = (const 692u32, const 16usize, const false); _0 = Option::Some { _0: move _2 }; storage_dead(_2); goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_live(_3); _3 = (const 562u32, const 32usize, const false); _0 = Option::Some { _0: move _3 }; storage_dead(_3); goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_live(_4); _4 = (const 563u32, const 16usize, const false); _0 = Option::Some { _0: move _4 }; storage_dead(_4); goto bb6;"⟩,
+  ⟨"Goto", [6], "storage_live(_5); _5 = (const 586u32, const 16usize, const true); _0 = Option::Some { _0: move _5 }; storage_dead(_5); goto bb6;"⟩,
+  ⟨"Goto", [6], "_0 = Option::None {  }; goto bb6;"⟩,
+  ⟨"Return", [], "return;"⟩], by decide +kernel⟩
+
+-- src/hw_stamp.rs:727 rupti::hw_stamp::etbl_want_fixed_mask
+def «hw_stamp_etbl_want_fixed_mask» : Body := ⟨[
+  ⟨"Assert", [1, 41], "storage_live(_0); storage_live(_12); storage_live(_13); storage_live(_15); storage_live(_16); storage_live(_21); storage_live(_22); storage_live(_28); storage_live(_29); storage_live(_31); storage_live(_32); storage_live(_42); storage_live(_43); storage_live(_48); storage_live(_49); storage_live(_55); storage_live(_56); storage_live(_60); storage_live(_61); storage_live(_65); storage_live(_66); storage_live(_69); storage_live(_70); storage_live(_73); storage_live(_74); storage_live(k_mc); storage_live(_8); storage_live(_9); _9 = copy kinds; storage_live(_10); storage_live(_11); _12 = cast<u32>(const 1i32); _13 = move _12 < const 64u32; assert assert(move _13 == true) (overflow) -> bb1 (unwind: bb41);"⟩,
+  ⟨"Assert", [2, 41], "_11 = const 1u64 wrap.<< const 1i32; storage_live(_14); _15 = cast<u32>(const 22i32); _16 = move _15 < const 64u32; assert assert(move _16 == true) (overflow) -> bb2 (unwind: bb41);"⟩,
+  ⟨"Assert", [3, 41], "_14 = const 1u64 wrap.<< const 22i32; _10 = move _11 | move _14; storage_dead(_14); storage_dead(_11); _8 = move _9 & move _10; storage_dead(_10); storage_dead(_9); k_mc = move _8 != const 0u64; storage_dead(_8); fake_read(k_mc); storage_live(k_ms); storage_live(_18); storage_live(_19); _19 = copy kinds; storage_live(_20); _21 = cast<u32>(const 2i32); _22 = move _21 < const 64u32; assert assert(move _22 == true) (overflow) -> bb3 (unwind: bb41);"⟩,
+  ⟨"Assert", [4, 41], "_20 = const 1u64 wrap.<< const 2i32; _18 = move _19 & move _20; storage_dead(_20); storage_dead(_19); k_ms = move _18 != const 0u64; storage_dead(_18); fake_read(k_ms); storage_live(k_kn); storage_live(_24); storage_live(_25); _25 = copy kinds; storage_live(_26); storage_live(_27); _28 = cast<u32>(const 3i32); _29 = move _28 < const 64u32; assert assert(move _29 == true) (overflow) -> bb4 (unwind: bb41);"⟩,
+  ⟨"Assert", [5, 41], "_27 = const 1u64 wrap.<< const 3i32; storage_live(_30); _31 = cast<u32>(const 10i32); _32 = move _31 < const 64u32; assert assert(move _32 == true) (overflow) -> bb5 (unwind: bb41);"⟩,
+  ⟨"Switch", [8, 6], "_30 = const 1u64 wrap.<< const 10i32; _26 = move _27 | move _30; storage_dead(_30); storage_dead(_27); _24 = move _25 & move _26; storage_dead(_26); storage_dead(_25); k_kn = move _24 != const 0u64; storage_dead(_24); fake_read(k_kn); storage_live(need_gpu); storage_live(_34); _34 = copy k_mc; if move _34 -> bb8 else -> bb6;"⟩,
+  ⟨"Switch", [8, 7], "storage_live(_35); _35 = copy k_ms; if move _35 -> bb8 else -> bb7;"⟩,
+  ⟨"Switch", [8, 9], "storage_live(_36); _36 = copy k_kn; if move _36 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [10], "need_gpu = const true; goto bb10;"⟩,
+  ⟨"Goto", [10], "need_gpu = copy force_all; goto bb10;"⟩,
+  ⟨"Switch", [11, 15], "storage_dead(_36); storage_dead(_35); storage_dead(_34); fake_read(need_gpu); storage_live(mask); mask = const 0u32; fake_read(mask); storage_live(_38); _38 = copy qmd_ready; if move _38 -> bb11 else -> bb15;"⟩,
+  ⟨"Switch", [13, 12], "storage_live(_39); _39 = copy need_gpu; if move _39 -> bb13 else -> bb12;"⟩,
+  ⟨"Switch", [13, 15], "storage_live(_40); _40 = copy qmd_disarm; if move _40 -> bb13 else -> bb15;"⟩,
+  ⟨"Assert", [14, 41], "storage_live(_41); _42 = cast<u32>(const 0i32); _43 = move _42 < const 32u32; assert assert(move _43 == true) (overflow) -> bb14 (unwind: bb41);"⟩,
+  ⟨"Goto", [15], "_41 = const 1u32 wrap.<< const 0i32; mask = copy mask | move _41; storage_dead(_41); goto bb15;"⟩,
+  ⟨"Switch", [18, 16], "storage_dead(_40); storage_dead(_39); storage_dead(_38); storage_live(_44); _44 = copy k_mc; if move _44 -> bb18 else -> bb16;"⟩,
+  ⟨"Switch", [18, 17], "storage_live(_45); _45 = copy k_kn; if move _45 -> bb18 else -> bb17;"⟩,
+  ⟨"Switch", [18, 20], "storage_live(_46); _46 = copy force_all; if move _46 -> bb18 else -> bb20;"⟩,
+  ⟨"Assert", [19, 41], "storage_live(_47); _48 = cast<u32>(const 1i32); _49 = move _48 < const 32u32; assert assert(move _49 == true) (overflow) -> bb19 (unwind: bb41);"⟩,
+  ⟨"Goto", [20], "_47 = const 1u32 wrap.<< const 1i32; mask = copy mask | move _47; storage_dead(_47); goto bb20;"⟩,
+  ⟨"Switch", [21, 26], "storage_dead(_46); storage_dead(_45); storage_dead(_44); storage_live(_50); _50 = copy qmd_ready; if move _50 -> bb21 else -> bb26;"⟩,
+  ⟨"Switch", [24, 22], "storage_live(_51); _51 = copy k_kn; if move _51 -> bb24 else -> bb22;"⟩,
+  ⟨"Switch", [24, 23], "storage_live(_52); _52 = copy force_all; if move _52 -> bb24 else -> bb23;"⟩,
+  ⟨"Switch", [24, 26], "storage_live(_53); _53 = copy qmd_disarm; if move _53 -> bb24 else -> bb26;"⟩,
+  ⟨"Assert", [25, 41], "storage_live(_54); _55 = cast<u32>(const 2i32); _56 = move _55 < const 32u32; assert assert(move _56 == true) (overflow) -> bb25 (unwind: bb41);"⟩,
+  ⟨"Goto", [26], "_54 = const 1u32 wrap.<< const 2i32; mask = copy mask | move _54; storage_dead(_54); goto bb26;"⟩,
+  ⟨"Switch", [28, 27], "storage_dead(_53); storage_dead(_52); storage_dead(_51); storage_dead(_50); storage_live(_57); _57 = copy k_mc; if move _57 -> bb28 else -> bb27;"⟩,
+  ⟨"Switch", [28, 30], "storage_live(_58); _58 = copy force_all; if move _58 -> bb28 else -> bb30;"⟩,
+  ⟨"Assert", [29, 41], "storage_live(_59); _60 = cast<u32>(const 3i32); _61 = move _60 < const 32u32; assert assert(move _61 == true) (overflow) -> bb29 (unwind: bb41);"⟩,
+  ⟨"Goto", [30], "_59 = const 1u32 wrap.<< const 3i32; mask = copy mask | move _59; storage_dead(_59); goto bb30;"⟩,
+  ⟨"Switch", [32, 31], "storage_dead(_58); storage_dead(_57); storage_live(_62); _62 = copy k_ms; if move _62 -> bb32 else -> bb31;"⟩,
+  ⟨"Switch", [32, 34], "storage_live(_63); _63 = copy force_all; if move _63 -> bb32 else -> bb34;"⟩,
+  ⟨"Assert", [33, 41], "storage_live(_64); _65 = cast<u32>(const 4i32); _66 = move _65 < const 32u32; assert assert(move _66 == true) (overflow) -> bb33 (unwind: bb41);"⟩,
+  ⟨"Goto", [34], "_64 = const 1u32 wrap.<< const 4i32; mask = copy mask | move _64; storage_dead(_64); goto bb34;"⟩,
+  ⟨"Switch", [35, 37], "storage_dead(_63); storage_dead(_62); storage_live(_67); _67 = copy scope_res; if move _67 -> bb35 else -> bb37;"⟩,
+  ⟨"Assert", [36, 41], "storage_live(_68); _69 = cast<u32>(const 5i32); _70 = move _69 < const 32u32; assert assert(move _70 == true) (overflow) -> bb36 (unwind: bb41);"⟩,
+  ⟨"Goto", [37], "_68 = const 1u32 wrap.<< const 5i32; mask = copy mask | move _68; storage_dead(_68); goto bb37;"⟩,
+  ⟨"Switch", [38, 40], "storage_dead(_67); storage_live(_71); _71 = copy scope_sync; if move _71 -> bb38 else -> bb40;"⟩,
+  ⟨"Assert", [39, 41], "storage_live(_72); _73 = cast<u32>(const 6i32); _74 = move _73 < const 32u32; assert assert(move _74 == true) (overflow) -> bb39 (unwind: bb41);"⟩,
+  ⟨"Goto", [40], "_72 = const 1u32 wrap.<< const 6i32; mask = copy mask | move _72; storage_dead(_72); goto bb40;"⟩,
+  ⟨"Return", [], "storage_dead(_71); _0 = copy mask; storage_dead(mask); storage_dead(need_gpu); storage_dead(k_kn); storage_dead(k_ms); storage_dead(k_mc); return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
 -- src/hw_stamp.rs:187 rupti::hw_stamp::graph_stamp_offset

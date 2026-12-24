@@ -44,6 +44,7 @@ macro_rules! export_cupti {
 mod activities;
 mod cbid_names;
 mod dyn_graph;
+mod etbl;
 mod graphs;
 mod metadata;
 mod nvtx;
@@ -125,10 +126,8 @@ pub(crate) mod ffi {
         fn shim_uid(object: *mut c_void) -> u32;
         fn shim_handle_hash(key: usize) -> u32;
         fn shim_ctx_default_stream_id(ctx: *mut c_void) -> u32;
-        fn shim_etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool;
         fn shim_remember_context(ctx: *mut c_void, ordinal: u32);
         fn shim_remember_stream_prio(sid: u32, prio: c_int);
-        fn shim_etbl_set_in_alloc(v: bool) -> bool;
         fn shim_load_driver_sym(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
         fn shim_load_rupti_sym(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
         fn shim_resolve_nvtx(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
@@ -142,27 +141,46 @@ pub(crate) mod ffi {
             rgen: *mut *mut u32,
             repoch: *mut *mut u32,
         ) -> *mut NvtxFrame;
-        fn shim_qmd_acquire_ring(ctx: *mut c_void) -> c_int;
-        fn shim_qmd_release_ring(ridx: c_int);
-        fn shim_qmd_stream_capturing(strm: *mut c_void) -> bool;
-        fn shim_qmd_valid_pb(pb: *mut *mut c_void) -> bool;
-        fn shim_qmd_fast_mask(ctx: *mut c_void) -> u64;
-        fn shim_qmd_ring_info(
-            ridx: c_int,
-            out_gpu_va: *mut u64,
-            out_dev: *mut c_int,
-            out_ctx_uid: *mut u32,
-        );
-        fn shim_qmd_reserve_slot(ridx: c_int, out_slot: *mut u32) -> c_int;
-        fn shim_qmd_commit_slot(ridx: c_int, slot: u32, work: *const crate::Work, state: u8);
         fn shim_qmd_kernel_info(func: *mut c_void, out_shared: *mut u32) -> *const c_char;
         fn shim_qmd_next_corr_id() -> u32;
-        fn shim_qmd_match_graph_node(
-            tpl: *mut crate::Work,
-            fn_va: u64,
-            ordinal: u32,
-            m: *mut crate::qmd::QmdNodeMatch,
+        fn shim_etbl_tls_page() -> *mut u8;
+        fn shim_users_exiting() -> bool;
+        fn shim_kinds() -> u64;
+        fn shim_capture_depth() -> u32;
+        fn shim_capture_change(rc: c_int, begin: bool);
+        fn shim_subscriber_ptr() -> *const c_void;
+        fn shim_invoke_subscriber(
+            sub: *const c_void,
+            domain: u32,
+            id: u32,
+            info: *const crate::etbl::CallbackInfo,
+        );
+        fn shim_can_call() -> bool;
+        fn shim_ensure_tid_pid(pid: *mut u32, tid: *mut u32);
+        fn shim_lookup_stream_prio(sid: u32, out: *mut c_int) -> bool;
+        fn shim_refresh_ctx_cache_cfg();
+        fn shim_get_dev_props(dev: u32);
+        fn shim_lane_ptr() -> *mut usize;
+        fn shim_event_seq_store(ev_id: u32, val: u64);
+        fn shim_event_seq_load(ev_id: u32) -> u64;
+        fn shim_ext_stack_reset_and_get(want_stack: bool) -> *const crate::Stack;
+        fn shim_dispatch_transfer_detail() -> u32;
+        fn shim_dispatch_shared_bytes() -> u32;
+        fn shim_dispatch_launch_dims(
+            grid: *mut [u32; 3],
+            block: *mut [u32; 3],
+            shared: *mut u32,
         ) -> bool;
+        fn shim_resolve_rt_memcpy_detail(
+            dst: *const c_void,
+            src: *const c_void,
+            rt_kind: u32,
+        ) -> u32;
+        fn shim_stamp_metadata(w: *mut crate::Work);
+        fn shim_collect_metadata_bits(want: *mut [[u64; 16]; 2], k: u64);
+        fn shim_etbl_dispatch_fn() -> *const c_void;
+        fn shim_detach_driver();
+        fn shim_debug_log_backend(backend: *const c_char);
         fn shim_dyn_current_context() -> *mut c_void;
         fn shim_dyn_capturing(stream: *mut c_void) -> bool;
         fn shim_dyn_clock_fn() -> *const c_void;
@@ -201,17 +219,27 @@ pub(crate) mod ffi {
         pub fn uid(object: *mut c_void) -> u32 => shim_uid;
         pub fn handle_hash(key: usize) -> u32 => shim_handle_hash;
         pub fn ctx_default_stream_id(ctx: *mut c_void) -> u32 => shim_ctx_default_stream_id;
-        pub fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool => shim_etbl_is_default_stream;
         pub fn remember_context(ctx: *mut c_void, ordinal: u32) => shim_remember_context;
         pub fn remember_stream_prio(sid: u32, prio: c_int) => shim_remember_stream_prio;
-        pub fn etbl_set_in_alloc(v: bool) -> bool => shim_etbl_set_in_alloc;
         pub fn next_serial() -> usize => shim_next_serial;
-        pub fn qmd_acquire_ring(ctx: *mut c_void) -> c_int => shim_qmd_acquire_ring;
-        pub fn qmd_release_ring(ridx: c_int) => shim_qmd_release_ring;
-        pub fn qmd_stream_capturing(strm: *mut c_void) -> bool => shim_qmd_stream_capturing;
-        pub fn qmd_valid_pb(pb: *mut *mut c_void) -> bool => shim_qmd_valid_pb;
-        pub fn qmd_fast_mask(ctx: *mut c_void) -> u64 => shim_qmd_fast_mask;
         pub fn qmd_next_corr_id() -> u32 => shim_qmd_next_corr_id;
+        pub fn etbl_tls_page() -> *mut u8 => shim_etbl_tls_page;
+        pub fn users_exiting() -> bool => shim_users_exiting;
+        pub fn kinds() -> u64 => shim_kinds;
+        pub fn capture_depth() -> u32 => shim_capture_depth;
+        pub fn capture_change(rc: c_int, begin: bool) => shim_capture_change;
+        pub fn subscriber_ptr() -> *const c_void => shim_subscriber_ptr;
+        pub fn can_call() -> bool => shim_can_call;
+        pub fn refresh_ctx_cache_cfg() => shim_refresh_ctx_cache_cfg;
+        pub fn get_dev_props(dev: u32) => shim_get_dev_props;
+        pub fn lane_ptr() -> *mut usize => shim_lane_ptr;
+        pub fn event_seq_store(ev_id: u32, val: u64) => shim_event_seq_store;
+        pub fn event_seq_load(ev_id: u32) -> u64 => shim_event_seq_load;
+        pub fn ext_stack_reset_and_get(want_stack: bool) -> *const crate::Stack => shim_ext_stack_reset_and_get;
+        pub fn dispatch_transfer_detail() -> u32 => shim_dispatch_transfer_detail;
+        pub fn dispatch_shared_bytes() -> u32 => shim_dispatch_shared_bytes;
+        pub fn etbl_dispatch_fn() -> *const c_void => shim_etbl_dispatch_fn;
+        pub fn detach_driver() => shim_detach_driver;
         pub fn dyn_current_context() -> *mut c_void => shim_dyn_current_context;
         pub fn dyn_capturing(stream: *mut c_void) -> bool => shim_dyn_capturing;
         pub fn dyn_clock_fn() -> *const c_void => shim_dyn_clock_fn;
@@ -420,18 +448,59 @@ pub(crate) mod ffi {
     }
 
     #[inline]
+    pub(crate) fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool {
+        crate::etbl::etbl_is_default_stream(ctx, stream)
+    }
+
+    #[inline]
+    pub(crate) fn etbl_set_in_alloc(v: bool) -> bool {
+        crate::etbl::etbl_set_in_alloc(v)
+    }
+
+    #[inline]
+    pub(crate) fn qmd_acquire_ring(ctx: *mut c_void) -> c_int {
+        crate::etbl::acquire_ring(ctx)
+    }
+
+    #[inline]
+    pub(crate) fn qmd_release_ring(ridx: c_int) {
+        crate::etbl::release_ring(ridx)
+    }
+
+    #[inline]
+    pub(crate) fn qmd_stream_capturing(strm: *mut c_void) -> bool {
+        crate::etbl::etbl_stream_capturing(strm)
+    }
+
+    #[inline]
+    pub(crate) fn qmd_valid_pb(pb: *mut *mut c_void) -> bool {
+        crate::etbl::valid_pb(pb)
+    }
+
+    #[inline]
+    pub(crate) fn qmd_fast_mask(ctx: *mut c_void) -> u64 {
+        crate::etbl::etbl_fast_mask(ctx)
+    }
+
+    #[inline]
     pub(crate) unsafe fn qmd_ring_info(
         ridx: c_int,
         out_gpu_va: *mut u64,
         out_dev: *mut c_int,
         out_ctx_uid: *mut u32,
     ) {
-        unsafe { shim_qmd_ring_info(ridx, out_gpu_va, out_dev, out_ctx_uid) }
+        if let Some((va, dev, cuid)) = crate::etbl::ring_info(ridx) {
+            unsafe {
+                *out_gpu_va = va;
+                *out_dev = dev;
+                *out_ctx_uid = cuid;
+            }
+        }
     }
 
     #[inline]
     pub(crate) unsafe fn qmd_reserve_slot(ridx: c_int, out_slot: *mut u32) -> c_int {
-        unsafe { shim_qmd_reserve_slot(ridx, out_slot) }
+        crate::etbl::reserve_slot(ridx, unsafe { &mut *out_slot })
     }
 
     #[inline]
@@ -441,7 +510,7 @@ pub(crate) mod ffi {
         work: *const crate::Work,
         state: u8,
     ) {
-        unsafe { shim_qmd_commit_slot(ridx, slot, work, state) }
+        unsafe { crate::etbl::commit_slot(ridx, slot, work, state) }
     }
 
     #[inline]
@@ -456,7 +525,60 @@ pub(crate) mod ffi {
         ordinal: u32,
         m: *mut crate::qmd::QmdNodeMatch,
     ) -> bool {
-        unsafe { shim_qmd_match_graph_node(tpl, fn_va, ordinal, m) }
+        unsafe { crate::etbl::match_graph_node(tpl, fn_va, ordinal, m) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn invoke_subscriber(
+        sub: *const c_void,
+        domain: u32,
+        id: u32,
+        info: *const crate::etbl::CallbackInfo,
+    ) {
+        unsafe { shim_invoke_subscriber(sub, domain, id, info) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn ensure_tid_pid(pid: *mut u32, tid: *mut u32) {
+        unsafe { shim_ensure_tid_pid(pid, tid) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn lookup_stream_prio(sid: u32, out: *mut c_int) -> bool {
+        unsafe { shim_lookup_stream_prio(sid, out) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn dispatch_launch_dims(
+        grid: *mut [u32; 3],
+        block: *mut [u32; 3],
+        shared: *mut u32,
+    ) -> bool {
+        unsafe { shim_dispatch_launch_dims(grid, block, shared) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn resolve_rt_memcpy_detail(
+        dst: *const c_void,
+        src: *const c_void,
+        rt_kind: u32,
+    ) -> u32 {
+        unsafe { shim_resolve_rt_memcpy_detail(dst, src, rt_kind) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn stamp_metadata(w: *mut crate::Work) {
+        unsafe { shim_stamp_metadata(w) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn collect_metadata_bits(want: *mut [[u64; 16]; 2], k: u64) {
+        unsafe { shim_collect_metadata_bits(want, k) }
+    }
+
+    #[inline]
+    pub(crate) fn debug_log_backend(backend: &'static CStr) {
+        unsafe { shim_debug_log_backend(backend.as_ptr()) }
     }
 
     #[inline]
@@ -658,26 +780,6 @@ extern "C" fn sanitize_shared_memory_config(raw: i32) -> u8 {
     activity::sanitize_shared_memory_config(raw as u32)
 }
 #[no_mangle]
-extern "C" fn resolve_stream_id(
-    api_known: bool,
-    api_handle: u64,
-    drv_handle: u64,
-    default_drv_handle: u64,
-    default_stream_id: u32,
-    thread_id: u32,
-    mapped_id: u32,
-) -> u32 {
-    activity::resolve_stream_id(
-        api_known,
-        api_handle,
-        drv_handle,
-        default_drv_handle,
-        default_stream_id,
-        thread_id,
-        mapped_id,
-    )
-}
-#[no_mangle]
 extern "C" fn kernel_shmem_limit_config(
     static_smem: u32,
     dynamic_smem: u32,
@@ -764,15 +866,7 @@ unsafe extern "C" fn site_mask(m: u64, d: bool, api: bool, cb: bool, clean: bool
 unsafe extern "C" fn depth_after(depth: u32, rc: i32, begin: bool) -> u32 {
     activity::capture(depth, rc, begin)
 }
-#[no_mangle]
-extern "C" fn capture_should_remove_stream(rc: i32) -> bool {
-    activity::capture_should_remove_stream(rc)
-}
 
-#[no_mangle]
-extern "C" fn etbl_stream_arg_slot(domain: u32, id: u32) -> i32 {
-    activity::etbl_stream_arg_slot(domain, id)
-}
 #[no_mangle]
 extern "C" fn buffer_probe_count(pool: usize, ordered: bool, reserve_ordered: bool) -> usize {
     activity::buffer_probe_count(pool, ordered, reserve_ordered)
@@ -800,16 +894,15 @@ extern "C" fn alloc_extent_bytes(row: u64, h: u64, d: u64, elem: u64) -> u64 {
 extern "C" fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
     activity::channel_elem_bytes(x, y, z, w)
 }
-#[no_mangle]
-extern "C" fn hw_retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
-    rupti::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
-}
-#[no_mangle]
-unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
+pub(crate) unsafe fn emit_api_rs(api: &[u64; 5], stack: Option<&Stack>) {
     let Some(s) = stack else {
         unsafe { append_record(api.as_ptr(), 40, 1, false) };
         return;
     };
     let (buf, bytes, count) = activity::pack_api_records(api, s);
     unsafe { append_record(buf.as_ptr(), bytes, count, false) };
+}
+#[no_mangle]
+unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
+    unsafe { emit_api_rs(api, stack) };
 }

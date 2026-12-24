@@ -30,7 +30,7 @@ static SCOPED: AtomicBool = AtomicBool::new(false);
 static DOMAINS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 #[no_mangle]
-extern "C" fn scope_is_scoped() -> bool {
+pub(crate) extern "C" fn scope_is_scoped() -> bool {
     SCOPED.load(Ordering::Relaxed)
 }
 
@@ -60,7 +60,7 @@ extern "C" fn scope_domain_update(domain: u32, id: u32, on: bool) {
 }
 
 #[no_mangle]
-extern "C" fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
+pub(crate) extern "C" fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
     if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }
