@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package uses dual-layer verification with **705
+All proof obligations use Lean 4. The package uses dual-layer verification with **716
 theorems** across **13,443** audited declarations:
 - **Layer 1 (Aeneas/Hax executable value semantics)**: checks **387/387 extracted production functions** (553/553 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/`.
 - **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **713 distinct MIR bodies across all 22/22 production `.rs` files** under `src/` (0 unmodeled files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **73 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA checks across `src/{common,rm,lib,atomic,graph_ffi,profiler,counters}.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the C CUPTI shim remain in the trust boundary).
@@ -24,7 +24,7 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/`) | 6,964 |
 | Native atomic adapter (`src/atomic.rs`) | 107 |
 | Thin C ABI/OS/ioctl boundary & build script | 1,503 |
-| CUPTI layer, wrapper inputs and build script | 10,348 |
+| CUPTI layer, wrapper inputs and build script | 10,766 |
 | Public headers | 199 |
 | Total | 19,539 |
 
