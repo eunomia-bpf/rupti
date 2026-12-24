@@ -648,6 +648,7 @@ pub fn qmd_orig_need_record(prog_dirty: bool, orig_pc: u64, tramp_va: u64) -> bo
 
 /// Map `(pub_dom, id)` into `(dom_idx, word_idx, bit_mask)` for the 2x16x64 CBID bitsets.
 #[allow(clippy::manual_range_contains)]
+#[inline]
 pub fn etbl_bit_pos(pub_dom: u32, id: u32) -> Option<(usize, usize, u64)> {
     if pub_dom < 1 || pub_dom > 2 || id >= 1024 {
         return None;
@@ -762,7 +763,7 @@ pub fn etbl_want_fixed_mask(
 }
 
 /// Decode `cuGraphExecUpdateNode` tagged union (`cbid == 714`) type into normalized driver CBID
-/// and byte offset from `CUgraphNodeParams` (`0` means unsupported/ignored).
+/// and byte offset from `CUgraphNodeParams` (`None` means unsupported/ignored).
 pub fn etbl_update_v2_dispatch(node_type: i32) -> Option<(u32, usize, bool)> {
     match node_type {
         0 => Some((692, 16, false)),

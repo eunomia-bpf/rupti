@@ -387,17 +387,29 @@ fn test_bit(bits: &[[AtomicU64; 16]; 2], pub_dom: u32, id: u32) -> bool {
     let Some((d, w, mask)) = hw_stamp::etbl_bit_pos(pub_dom, id) else {
         return false;
     };
-    (bits[d][w].load(Ordering::Relaxed) & mask) != 0
+    let Some(row) = bits.get(d) else {
+        return false;
+    };
+    let Some(slot) = row.get(w) else {
+        return false;
+    };
+    (slot.load(Ordering::Acquire) & mask) != 0
 }
 
 fn set_bit_raw(bits: &[[AtomicU64; 16]; 2], pub_dom: u32, id: u32, on: bool) {
     let Some((d, w, mask)) = hw_stamp::etbl_bit_pos(pub_dom, id) else {
         return;
     };
+    let Some(row) = bits.get(d) else {
+        return;
+    };
+    let Some(slot) = row.get(w) else {
+        return;
+    };
     if on {
-        bits[d][w].fetch_or(mask, Ordering::AcqRel);
+        slot.fetch_or(mask, Ordering::AcqRel);
     } else {
-        bits[d][w].fetch_and(!mask, Ordering::AcqRel);
+        slot.fetch_and(!mask, Ordering::AcqRel);
     }
 }
 
@@ -414,7 +426,11 @@ fn want_bit(bits: &mut [[u64; 16]; 2], pub_dom: u32, id: u32) {
         return;
     }
     if let Some((d, w, mask)) = hw_stamp::etbl_bit_pos(pub_dom, id) {
-        bits[d][w] |= mask;
+        if let Some(row) = bits.get_mut(d) {
+            if let Some(slot) = row.get_mut(w) {
+                *slot |= mask;
+            }
+        }
     }
 }
 
@@ -749,8 +765,8 @@ pub(crate) fn acquire_ring(ctx: *mut c_void) -> c_int {
     let Some(r) = ring_at(idx) else {
         return -1;
     };
-    r.active.fetch_add(1, Ordering::AcqRel);
-    if r.ctx.load(Ordering::Acquire) != ctx as usize {
+    r.active.fetch_add(1, Ordering::SeqCst);
+    if r.ctx.load(Ordering::SeqCst) != ctx as usize {
         r.active.fetch_sub(1, Ordering::Release);
         let tls = tls_ptr();
         if unsafe { (*tls).last_ring } == idx {
@@ -838,6 +854,7 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
     let mut dp: u64 = 0;
     let ring_bytes = HW_RING_CAP * size_of::<HwStampSlot>();
     if unsafe { alloc_host(&mut hp, ring_bytes, 2) } != 0
+        || hp.is_null()
         || unsafe { get_devptr(&mut dp, hp, 0) } != 0
     {
         if !hp.is_null() {
@@ -876,7 +893,6 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
             state: st,
         };
     }
-    r.active.store(0, Ordering::Relaxed);
     unsafe { qmd::qmd_init_ring(claimed as c_int, ctx, dev_ord, dp) };
     r.head.store(0, Ordering::Relaxed);
     r.cached_head.store(0, Ordering::Relaxed);
@@ -1032,7 +1048,7 @@ fn drain_ring_inner(idx: usize, flush: bool, retiring: bool) {
     }
     .scan_limit(flush);
     if limit == 0 {
-        if flush {
+        if !retiring && flush {
             maybe_recalibrate(idx, r);
         }
         r.drain_busy.store(false, Ordering::Release);
@@ -1074,8 +1090,8 @@ fn drain_ring(idx: usize, flush: bool) {
     let Some(r) = HW_RINGS.get(idx) else {
         return;
     };
-    r.active.fetch_add(1, Ordering::AcqRel);
-    if r.ctx.load(Ordering::Acquire) > 2 {
+    r.active.fetch_add(1, Ordering::SeqCst);
+    if r.ctx.load(Ordering::SeqCst) > 2 {
         drain_ring_inner(idx, flush, false);
     }
     r.active.fetch_sub(1, Ordering::Release);
@@ -1124,12 +1140,12 @@ fn reclaim_deferred() {
             continue;
         }
         if r.ctx
-            .compare_exchange(c, 1, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(c, 1, Ordering::SeqCst, Ordering::Acquire)
             .is_err()
         {
             continue;
         }
-        if r.active.load(Ordering::Acquire) != 0 {
+        if r.active.load(Ordering::SeqCst) != 0 {
             r.ctx.store(ETBL_CTX_DEFERRED, Ordering::Release);
             continue;
         }
@@ -1153,7 +1169,7 @@ fn reclaim_deferred() {
 fn wait_ring_quiescent(r: &HwCtxRing) -> bool {
     let mut wait_start: u64 = 0;
     loop {
-        let act = r.active.load(Ordering::Acquire);
+        let act = r.active.load(Ordering::SeqCst);
         let elapsed = if act != 0 {
             let now = ffi::clock_ns(CLOCK_MONOTONIC);
             if wait_start == 0 {
@@ -1236,7 +1252,7 @@ extern "C" fn etbl_retire_ctx(ctx: *mut c_void, dev_ord: c_int) {
             continue;
         }
         if r.ctx
-            .compare_exchange(c, 1, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(c, 1, Ordering::SeqCst, Ordering::Acquire)
             .is_err()
         {
             continue;
@@ -1248,8 +1264,8 @@ extern "C" fn etbl_retire_ctx(ctx: *mut c_void, dev_ord: c_int) {
 // ---------------------------------------------------------------------------
 // Pushbuffer validation, slot reservation, and QMD crate-internal bridge
 // ---------------------------------------------------------------------------
-pub(crate) fn valid_pb(pb: *mut *mut c_void) -> bool {
-    !pb.is_null() && (pb as usize) >= 0x10000 && !unsafe { *pb }.is_null()
+pub(crate) unsafe fn valid_pb(pb: *mut *mut c_void) -> bool {
+    !pb.is_null() && (pb as usize) >= 0x10000 && pb.is_aligned() && !unsafe { *pb }.is_null()
 }
 
 fn reserve_slot_inner(r: &HwCtxRing, ring_idx: usize, out_slot: &mut u32) -> c_int {
@@ -1471,6 +1487,9 @@ fn graph_launch_whole(
     whole.name = c"<graph>".as_ptr() as usize;
     whole.grid = [1, 1, 1];
     whole.block = [1, 1, 1];
+    let dev =
+        ring_at(find_ring(ctx)).map_or_else(ffi::tls_device, |r| r.dev.load(Ordering::Acquire));
+    whole.device = dev.max(0) as u32;
     whole.context = ffi::uid(ctx);
     whole.stream = ffi::uid(strm);
     whole.graph = g_id.max(1);
@@ -1760,7 +1779,6 @@ fn capture_leaf(domain: u32, id: u32, params: *const c_void) {
     let mut graph = null_mut();
     let mut deps: *const u64 = null();
     let mut n: usize = 0;
-    let tls = tls_ptr();
     let prev_alloc = etbl_set_in_alloc(true);
     if unsafe { info(stream, &mut status, &mut seq, &mut graph, &mut deps, &mut n) } == 0
         && status == 1
@@ -1771,7 +1789,6 @@ fn capture_leaf(domain: u32, id: u32, params: *const c_void) {
         let _ = graphs::capture_stream(graph, unsafe { *deps }, stream);
     }
     let _ = etbl_set_in_alloc(prev_alloc);
-    let _ = tls;
 }
 
 fn driver_enter_hooks(cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, mask: u64, tid: u32) {
@@ -2354,13 +2371,12 @@ unsafe fn finish_hw_stamp(
     };
     let storage = unsafe { *r.storage.get() };
     let va = hw_stamp::slot_va(storage.gpu_va, slot as usize, true);
-    let wfi_ok = match fn_wfi {
-        Some(wfi) => unsafe { wfi(pb, ctx) == 0 },
-        None => true,
-    };
     let next_st = if !ctx.is_null()
-        && valid_pb(pb)
-        && wfi_ok
+        && unsafe { valid_pb(pb) }
+        && match fn_wfi {
+            Some(wfi) => unsafe { wfi(pb, ctx) == 0 },
+            None => true,
+        }
         && unsafe { fn_rel(ctx, engine, pb, va) == 0 }
     {
         HW_ST_LIVE
@@ -2425,7 +2441,7 @@ fn prepare_hw_slot(
     tls: *mut EtblTls,
 ) -> Option<HwBeginSlot> {
     let mask = etbl_fast_mask(ctx);
-    if (mask & want) == 0 || ctx.is_null() || !valid_pb(pb) {
+    if (mask & want) == 0 || ctx.is_null() || !unsafe { valid_pb(pb) } {
         return None;
     }
     let ridx = acquire_ring(ctx);

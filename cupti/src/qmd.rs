@@ -1252,7 +1252,11 @@ pub(crate) unsafe fn qmd_on_graph_kernel(w: *const u64, args_ptr: *mut QmdTlsArg
     let qmd_va = unsafe { *w.add(5) };
     let ver = unsafe { (*w.add(6) & 0xffff) as u16 };
     let pb = unsafe { *w.add(7) as *mut *mut c_void };
-    if ctx.is_null() || qmd_cpu.is_null() || qmd_va == 0 || !ffi::qmd_valid_pb(pb) || strm.is_null()
+    if ctx.is_null()
+        || qmd_cpu.is_null()
+        || qmd_va == 0
+        || !unsafe { ffi::qmd_valid_pb(pb) }
+        || strm.is_null()
     {
         return;
     }

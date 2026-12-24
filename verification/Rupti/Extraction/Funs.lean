@@ -13075,7 +13075,7 @@ def hw_stamp.qmd_orig_need_record
   else ok false
 
 /-- [rupti::hw_stamp::etbl_bit_pos]:
-    Source: 'src/hw_stamp.rs', lines 651:0-659:1
+    Source: 'src/hw_stamp.rs', lines 652:0-660:1
     Visibility: public -/
 def hw_stamp.etbl_bit_pos
   (pub_dom : Std.U32) (id : Std.U32) :
@@ -13099,7 +13099,7 @@ def hw_stamp.etbl_bit_pos
         ok (core.option.Option.Some (dom_idx, word_idx, mask))
 
 /-- [rupti::hw_stamp::etbl_cbid_alias]:
-    Source: 'src/hw_stamp.rs', lines 662:0-670:1
+    Source: 'src/hw_stamp.rs', lines 663:0-671:1
     Visibility: public -/
 def hw_stamp.etbl_cbid_alias
   (pub_dom : Std.U32) (id : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -13123,7 +13123,7 @@ def hw_stamp.etbl_cbid_alias
     else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::etbl_is_runtime_memcpy]:
-    Source: 'src/hw_stamp.rs', lines 673:0-675:1
+    Source: 'src/hw_stamp.rs', lines 674:0-676:1
     Visibility: public -/
 def hw_stamp.etbl_is_runtime_memcpy (cbid : Std.U32) : RustM Bool := do
   if cbid = 31#u32
@@ -13136,7 +13136,7 @@ def hw_stamp.etbl_is_runtime_memcpy (cbid : Std.U32) : RustM Bool := do
          else ok (cbid = 225#u32)
 
 /-- [rupti::hw_stamp::etbl_is_graph_inst]:
-    Source: 'src/hw_stamp.rs', lines 678:0-680:1
+    Source: 'src/hw_stamp.rs', lines 679:0-681:1
     Visibility: public -/
 def hw_stamp.etbl_is_graph_inst (cbid : Std.U32) : RustM Bool := do
   if cbid = 513#u32
@@ -13152,7 +13152,7 @@ def hw_stamp.etbl_is_graph_inst (cbid : Std.U32) : RustM Bool := do
            else ok (cbid = 657#u32)
 
 /-- [rupti::hw_stamp::etbl_is_graph_update]:
-    Source: 'src/hw_stamp.rs', lines 683:0-692:1
+    Source: 'src/hw_stamp.rs', lines 684:0-693:1
     Visibility: public -/
 def hw_stamp.etbl_is_graph_update (id : Std.U32) : RustM Bool := do
   if id = 561#u32
@@ -13177,7 +13177,7 @@ def hw_stamp.etbl_is_graph_update (id : Std.U32) : RustM Bool := do
                  else ok (id = 714#u32)
 
 /-- [rupti::hw_stamp::etbl_is_ptsz_api]:
-    Source: 'src/hw_stamp.rs', lines 696:0-724:1
+    Source: 'src/hw_stamp.rs', lines 697:0-725:1
     Visibility: public -/
 def hw_stamp.etbl_is_ptsz_api
   (domain : Std.U32) (id : Std.U32) : RustM Bool := do
@@ -13271,7 +13271,7 @@ def hw_stamp.etbl_is_ptsz_api
                    else ok (id = 799#u32)
 
 /-- [rupti::hw_stamp::etbl_want_fixed_mask]:
-    Source: 'src/hw_stamp.rs', lines 727:0-762:1
+    Source: 'src/hw_stamp.rs', lines 728:0-763:1
     Visibility: public -/
 def hw_stamp.etbl_want_fixed_mask
   (kinds : Std.U64) (qmd_ready : Bool) (qmd_disarm : Bool) (force_all : Bool)
@@ -13380,7 +13380,7 @@ def hw_stamp.etbl_want_fixed_mask
   else ok mask5
 
 /-- [rupti::hw_stamp::etbl_update_v2_dispatch]:
-    Source: 'src/hw_stamp.rs', lines 766:0-774:1
+    Source: 'src/hw_stamp.rs', lines 767:0-775:1
     Visibility: public -/
 def hw_stamp.etbl_update_v2_dispatch
   (node_type : Std.I32) :
@@ -13394,7 +13394,7 @@ def hw_stamp.etbl_update_v2_dispatch
   | _ => ok core.option.Option.None
 
 /-- [rupti::hw_stamp::etbl_ring_next_state]:
-    Source: 'src/hw_stamp.rs', lines 777:0-783:1
+    Source: 'src/hw_stamp.rs', lines 778:0-784:1
     Visibility: public -/
 def hw_stamp.etbl_ring_next_state (advancing : Bool) : RustM Std.U8 := do
   if advancing

@@ -473,8 +473,8 @@ pub(crate) mod ffi {
     }
 
     #[inline]
-    pub(crate) fn qmd_valid_pb(pb: *mut *mut c_void) -> bool {
-        crate::etbl::valid_pb(pb)
+    pub(crate) unsafe fn qmd_valid_pb(pb: *mut *mut c_void) -> bool {
+        unsafe { crate::etbl::valid_pb(pb) }
     }
 
     #[inline]
