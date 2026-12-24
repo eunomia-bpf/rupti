@@ -10999,6 +10999,239 @@ def graph.GraphCore.plan_stamps_ops
         Std.Usize residual
     ok (o1, self1, os1)
 
+/-- [rupti::graph::dyn_bucket_start]:
+    Source: 'src/graph.rs', lines 987:0-990:1
+    Visibility: public -/
+def graph.dyn_bucket_start (handle : Std.U64) : RustM Std.Usize := do
+  let i ← handle >>> 8#i32
+  let i1 ← lift (handle ^^^ i)
+  let i2 ← handle >>> 17#i32
+  let h ← lift (i1 ^^^ i2)
+  let i3 ← lift (UScalar.cast .Usize h)
+  let i4 ← 2#usize * graph.MAX_GRAPH_NODES
+  let i5 ← i4 - 1#usize
+  ok (i3 &&& i5)
+
+/-- [rupti::graph::dyn_memcpy_dir]:
+    Source: 'src/graph.rs', lines 994:0-1004:1
+    Visibility: public -/
+def graph.dyn_memcpy_dir
+  (src_type : Std.U32) (dst_type : Std.U32) : RustM Std.U32 := do
+  if src_type = 1#u32
+  then
+    if dst_type = 2#u32
+    then ok 1#u32
+    else
+      if src_type = 2#u32
+      then
+        if dst_type = 1#u32
+        then ok 2#u32
+        else
+          if src_type = 1#u32
+          then if dst_type = 1#u32
+               then ok 9#u32
+               else ok 8#u32
+          else ok 8#u32
+      else
+        if src_type = 1#u32
+        then if dst_type = 1#u32
+             then ok 9#u32
+             else ok 8#u32
+        else ok 8#u32
+  else
+    if src_type = 2#u32
+    then
+      if dst_type = 1#u32
+      then ok 2#u32
+      else
+        if src_type = 1#u32
+        then if dst_type = 1#u32
+             then ok 9#u32
+             else ok 8#u32
+        else ok 8#u32
+    else
+      if src_type = 1#u32
+      then if dst_type = 1#u32
+           then ok 9#u32
+           else ok 8#u32
+      else ok 8#u32
+
+/-- [rupti::graph::dyn_node_kind]:
+    Source: 'src/graph.rs', lines 1008:0-1020:1
+    Visibility: public -/
+def graph.dyn_node_kind
+  (ty : Std.I32) (has_mc : Bool) (has_ms : Bool) : RustM Std.U8 := do
+  if ty = 0#i32
+  then ok 1#u8
+  else
+    if ty = 1#i32
+    then
+      if has_mc
+      then ok 2#u8
+      else
+        if ty = 2#i32
+        then
+          if has_ms
+          then ok 3#u8
+          else if ty = 4#i32
+               then ok 4#u8
+               else ok 0#u8
+        else if ty = 4#i32
+             then ok 4#u8
+             else ok 0#u8
+    else
+      if ty = 2#i32
+      then if has_ms
+           then ok 3#u8
+           else if ty = 4#i32
+                then ok 4#u8
+                else ok 0#u8
+      else if ty = 4#i32
+           then ok 4#u8
+           else ok 0#u8
+
+/-- [rupti::graph::dyn_kind_enabled]:
+    Source: 'src/graph.rs', lines 1023:0-1031:1
+    Visibility: public -/
+def graph.dyn_kind_enabled
+  (work_kind : Std.U32) (launch_kind : Std.U32) (mask : Std.U64) :
+  RustM Bool
+  := do
+  if work_kind = 1#u32
+  then
+    let i ← 1#u64 <<< 1#i32
+    let i1 ← 1#u64 <<< 22#i32
+    let i2 ← lift (i ||| i1)
+    let i3 ← lift (mask &&& i2)
+    ok (i3 != 0#u64)
+  else
+    if work_kind = 2#u32
+    then
+      let i ← 1#u64 <<< 2#i32
+      let i1 ← lift (mask &&& i)
+      ok (i1 != 0#u64)
+    else ok (launch_kind != 0#u32)
+
+/-- [rupti::graph::dyn_memcpy_bytes]:
+    Source: 'src/graph.rs', lines 1034:0-1039:1
+    Visibility: public -/
+def graph.dyn_memcpy_bytes
+  (width_in_bytes : Std.U64) (height : Std.U64) (depth : Std.U64) :
+  RustM Std.U64
+  := do
+  let h ← if height = 0#u64
+            then ok 1#u64
+            else ok height
+  let d ← if depth = 0#u64
+            then ok 1#u64
+            else ok depth
+  let row ← activity.sat_mul_u64 width_in_bytes h
+  activity.sat_mul_u64 row d
+
+/-- [rupti::graph::dyn_memset_bytes]:
+    Source: 'src/graph.rs', lines 1042:0-1046:1
+    Visibility: public -/
+def graph.dyn_memset_bytes
+  (elem_size : Std.U32) (width : Std.U64) (height : Std.U64) :
+  RustM Std.U64
+  := do
+  let h ← if height = 0#u64
+            then ok 1#u64
+            else ok height
+  let i ← lift (UScalar.cast .U64 elem_size)
+  let row ← activity.sat_mul_u64 i width
+  activity.sat_mul_u64 row h
+
+/-- [rupti::graph::dyn_probe_offset]:
+    Source: 'src/graph.rs', lines 1049:0-1056:1
+    Visibility: public -/
+def graph.dyn_probe_offset
+  (t0 : Std.U64) (t1 : Std.U64) (gpu : Std.U64) :
+  RustM (core.option.Option Std.I64)
+  := do
+  let max_i64 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
+  if gpu = 0#u64
+  then ok core.option.Option.None
+  else
+    if t1 < t0
+    then ok core.option.Option.None
+    else
+      if t1 > max_i64
+      then ok core.option.Option.None
+      else
+        if gpu > max_i64
+        then ok core.option.Option.None
+        else
+          let i ← t1 - t0
+          let i1 ← i / 2#u64
+          let anchor ← t0 + i1
+          let i2 ← lift (UScalar.hcast .I64 anchor)
+          let i3 ← lift (UScalar.hcast .I64 gpu)
+          let i4 ← i2 - i3
+          ok (core.option.Option.Some i4)
+
+/-- [rupti::graph::dyn_resolve_timestamps]:
+    Source: 'src/graph.rs', lines 1060:0-1079:1
+    Visibility: public -/
+def graph.dyn_resolve_timestamps
+  (s_raw : Std.U64) (e_raw : Std.U64) (offset : Std.I64) :
+  RustM (core.option.Option (Std.U64 × Std.U64))
+  := do
+  let max_i64 ← lift (IScalar.hcast .U64 core.num.I64.MAX)
+  if s_raw = 0#u64
+  then ok core.option.Option.None
+  else
+    if e_raw = 0#u64
+    then ok core.option.Option.None
+    else
+      if s_raw > max_i64
+      then ok core.option.Option.None
+      else
+        if e_raw > max_i64
+        then ok core.option.Option.None
+        else
+          let e ← if e_raw < s_raw
+                    then ok s_raw
+                    else ok e_raw
+          let si ← lift (UScalar.hcast .I64 s_raw)
+          let ei ← lift (UScalar.hcast .I64 e)
+          if offset >= 0#i64
+          then
+            let i ← core.num.I64.MAX - offset
+            if ei > i
+            then ok core.option.Option.None
+            else
+              let i1 ← si + offset
+              let i2 ← lift (IScalar.hcast .U64 i1)
+              let i3 ← ei + offset
+              let i4 ← lift (IScalar.hcast .U64 i3)
+              ok (core.option.Option.Some (i2, i4))
+          else
+            if offset = core.num.I64.MIN
+            then ok core.option.Option.None
+            else
+              let i ← -. offset
+              if si <= i
+              then ok core.option.Option.None
+              else
+                let i1 ← si + offset
+                let i2 ← lift (IScalar.hcast .U64 i1)
+                let i3 ← ei + offset
+                let i4 ← lift (IScalar.hcast .U64 i3)
+                ok (core.option.Option.Some (i2, i4))
+
+/-- [rupti::graph::dyn_row_slots_valid]:
+    Source: 'src/graph.rs', lines 1082:0-1084:1
+    Visibility: public -/
+def graph.dyn_row_slots_valid (next_slot : Std.U32) : RustM Bool := do
+  if next_slot > 0#u32
+  then
+    let i ← 2#usize * graph.MAX_GRAPH_NODES
+    let i1 ← i + 1#usize
+    let i2 ← lift (UScalar.cast .U32 i1)
+    ok (next_slot <= i2)
+  else ok false
+
 /-- [rupti::hw_stamp::HW_RING_CAP]
     Source: 'src/hw_stamp.rs', lines 5:0-5:37
     Visibility: public -/
