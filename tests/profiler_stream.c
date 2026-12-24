@@ -1,5 +1,5 @@
 #include "cupti_test.h"
-#include "../cupti/src/profiler_params.h"
+#include "profiler_params.h"
 #include <stdatomic.h>
 #include <pthread.h>
 #include <sys/wait.h>

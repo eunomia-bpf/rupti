@@ -1,0 +1,1698 @@
+use core::cell::UnsafeCell;
+use core::ffi::{c_char, c_int, c_void};
+use core::mem::{align_of, offset_of, size_of};
+use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, null_mut};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
+
+use rupti::counter_ops::{FullSnapshot, Snapshot};
+use rupti::cupti_ops::{
+    profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
+    profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
+    profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
+    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_METRIC_COUNT,
+    PM_SAMPLE_SIZE,
+};
+use rupti::pma::{eval_metric, SampleRing};
+
+use crate::common::{self, SavedErrno};
+use crate::{ffi, fn_from_ptr};
+
+const DMA_DRAIN_BATCH: usize = 256;
+const DMA_DRAIN_ROUNDS: usize = 16;
+const SAMPLE_WORDS: usize = PM_SAMPLE_SIZE / 8;
+const MAX_METRIC_NAME_LEN: usize = 65;
+const CLOCK_MONOTONIC: c_int = 1;
+const CLOCK_MONOTONIC_RAW: c_int = 4;
+const TIMER_ABSTIME: c_int = 1;
+const EINTR: c_int = 4;
+const EACCES: c_int = 13;
+const ENODEV: c_int = 19;
+
+const METRICS: [&[u8]; PM_METRIC_COUNT] = [
+    b"sm__cycles_active.sum",
+    b"sm__cycles_elapsed.sum",
+    b"sm__inst_issued.sum",
+    b"sm__warps_active.avg.pct_of_peak_sustained_active",
+    b"sm__pipe_tensor_cycles_active.sum",
+    b"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
+    b"l1tex__t_sectors.sum",
+    b"lts__t_sectors.sum",
+    b"lts__t_sector_hit_rate.pct",
+    b"dram__bytes.sum",
+    b"dram__bytes_read.sum",
+    b"dram__bytes_write.sum",
+    b"nvlrx__bytes.sum",
+    b"nvltx__bytes.sum",
+    b"pcie__read_bytes.sum",
+    b"pcie__write_bytes.sum",
+    b"smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
+    b"smsp__warp_issue_stalled_wait_per_warp_active.pct",
+    b"smsp__warp_issue_stalled_barrier_per_warp_active.pct",
+    b"smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct",
+    b"smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct",
+];
+
+#[repr(C)]
+struct ParamHeader {
+    struct_size: usize,
+    p_priv: *mut c_void,
+}
+#[repr(C)]
+struct ObjParam {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    object: *mut c_void,
+}
+#[repr(C)]
+struct PmSamplingEnable {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    device_index: usize,
+    p_pm_sampling_object: *mut c_void,
+}
+#[repr(C)]
+struct PmSamplingSetConfig {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_pm_sampling_object: *mut c_void,
+    config_size: usize,
+    p_config: *const u8,
+    hardware_buffer_size: usize,
+    sampling_interval: u64,
+    trigger_mode: u32,
+    hw_buffer_append_mode: u32,
+}
+#[repr(C)]
+struct PmSamplingDecodeData {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_pm_sampling_object: *mut c_void,
+    p_counter_data_image: *mut u8,
+    counter_data_image_size: usize,
+    decode_stop_reason: u32,
+    overflow: u8,
+}
+#[repr(C)]
+struct PmSamplingGetCounterAvailability {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    device_index: usize,
+    counter_availability_image_size: usize,
+    p_counter_availability_image: *mut u8,
+}
+#[repr(C)]
+struct PmSamplingGetCounterDataSize {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_pm_sampling_object: *mut c_void,
+    p_metric_names: *const *const c_char,
+    num_metrics: usize,
+    max_samples: u32,
+    counter_data_size: usize,
+}
+#[repr(C)]
+struct PmSamplingGetCounterDataInfo {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_counter_data_image: *const u8,
+    counter_data_image_size: usize,
+    num_total_samples: usize,
+    num_populated_samples: usize,
+    num_completed_samples: usize,
+}
+#[repr(C)]
+struct PmSamplingCounterDataImageInitialize {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_pm_sampling_object: *mut c_void,
+    counter_data_size: usize,
+    p_counter_data: *mut u8,
+}
+#[repr(C)]
+struct PmSamplingCounterDataGetSampleInfo {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_pm_sampling_object: *mut c_void,
+    p_counter_data_image: *const u8,
+    counter_data_image_size: usize,
+    sample_index: usize,
+    start_timestamp: u64,
+    end_timestamp: u64,
+}
+#[repr(C)]
+struct ProfilerHostInitialize {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    profiler_type: u32,
+    p_chip_name: *const c_char,
+    p_counter_availability_image: *const u8,
+    p_host_object: *mut c_void,
+}
+#[repr(C)]
+struct ProfilerHostConfigAddMetrics {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    pp_metric_names: *const *const c_char,
+    num_metrics: usize,
+}
+#[repr(C)]
+struct ProfilerHostGetConfigImageSize {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    config_image_size: usize,
+}
+#[repr(C)]
+struct ProfilerHostGetConfigImage {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    config_image_size: usize,
+    p_config_image: *mut u8,
+}
+#[repr(C)]
+struct ProfilerHostGetNumOfPasses {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    config_image_size: usize,
+    p_config_image: *mut u8,
+    num_of_passes: usize,
+}
+#[repr(C)]
+struct ProfilerHostEvaluateToGpuValues {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    p_counter_data_image: *const u8,
+    counter_data_image_size: usize,
+    range_index: usize,
+    pp_metric_names: *const *const c_char,
+    num_metrics: usize,
+    p_metric_values: *mut f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct MetricPlan {
+    signature: u32,
+    mask: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CounterSample {
+    start: u64,
+    end: u64,
+    delta: [u32; 20],
+    peak_warps: u32,
+    reserved: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ImageHeader {
+    plan: MetricPlan,
+    count: usize,
+}
+#[repr(C)]
+struct SampleCell {
+    sequence: AtomicU64,
+    words: [AtomicU64; SAMPLE_WORDS],
+}
+
+const _: () = {
+    assert!(size_of::<MetricPlan>() == 8 && size_of::<ImageHeader>() == PM_HEADER_SIZE);
+    assert!(size_of::<CounterSample>() == PM_SAMPLE_SIZE && PM_SAMPLE_SIZE == SAMPLE_WORDS * 8);
+    assert!(size_of::<SampleCell>() == (SAMPLE_WORDS + 1) * 8);
+    assert!(size_of::<ParamHeader>() == 16 && size_of::<ObjParam>() == 24);
+    assert!(offset_of!(ObjParam, object) == 16 && offset_of!(PmSamplingEnable, device_index) == 16);
+    assert!(size_of::<PmSamplingEnable>() == 32);
+    assert!(
+        size_of::<PmSamplingSetConfig>() == 64
+            && offset_of!(PmSamplingSetConfig, trigger_mode) == 56
+    );
+    assert!(
+        size_of::<PmSamplingDecodeData>() == 48 && offset_of!(PmSamplingDecodeData, overflow) == 44
+    );
+    assert!(
+        size_of::<PmSamplingGetCounterAvailability>() == 40
+            && offset_of!(PmSamplingGetCounterAvailability, device_index) == 16
+    );
+    assert!(
+        size_of::<PmSamplingGetCounterDataSize>() == 56
+            && offset_of!(PmSamplingGetCounterDataSize, counter_data_size) == 48
+    );
+    assert!(size_of::<PmSamplingGetCounterDataInfo>() == 56);
+    assert!(size_of::<PmSamplingCounterDataImageInitialize>() == 40);
+    assert!(size_of::<PmSamplingCounterDataGetSampleInfo>() == 64);
+    assert!(
+        size_of::<ProfilerHostInitialize>() == 48
+            && offset_of!(ProfilerHostInitialize, p_chip_name) == 24
+    );
+    assert!(
+        size_of::<ProfilerHostConfigAddMetrics>() == 40
+            && size_of::<ProfilerHostGetConfigImageSize>() == 32
+    );
+    assert!(
+        size_of::<ProfilerHostGetConfigImage>() == 40
+            && size_of::<ProfilerHostGetNumOfPasses>() == 40
+    );
+    assert!(size_of::<ProfilerHostEvaluateToGpuValues>() == 72);
+};
+
+type ClockFn = unsafe extern "C" fn() -> u64;
+type FullSnapFn = unsafe extern "C" fn(u32, ClockFn, *mut FullSnapshot) -> c_int;
+type BasicSnapFn = unsafe extern "C" fn(u32, ClockFn, *mut Snapshot) -> c_int;
+type UnitDevFn = unsafe extern "C" fn(u32) -> c_int;
+type StreamStartFn = unsafe extern "C" fn(u32, u64) -> c_int;
+type StreamDrainFn =
+    unsafe extern "C" fn(u32, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
+
+#[derive(Clone, Copy)]
+struct Reader {
+    full: Option<FullSnapFn>,
+    basic: Option<BasicSnapFn>,
+    close: Option<UnitDevFn>,
+    stream_start: Option<StreamStartFn>,
+    stream_stop: Option<UnitDevFn>,
+    stream_drain: Option<StreamDrainFn>,
+}
+
+impl Reader {
+    const fn empty() -> Self {
+        Self {
+            full: None,
+            basic: None,
+            close: None,
+            stream_start: None,
+            stream_stop: None,
+            stream_drain: None,
+        }
+    }
+}
+
+/// Read-only while `sample_worker` runs; mutated only under `busy` when `!running`.
+struct RunConfig {
+    device: u32,
+    interval: u64,
+    capacity: u64,
+    reader: Reader,
+    ring: *mut SampleCell,
+}
+
+/// Control-plane state exclusively accessed under `busy` (never touched by `sample_worker`).
+struct CtrlState {
+    plan: MetricPlan,
+    config: MetricPlan,
+    running: bool,
+    stopped: bool,
+    continuous: bool,
+    dma_stream: bool,
+    dma_primed: bool,
+    dma_overflow: bool,
+    available: u32,
+    consumed: u64,
+    worker: usize,
+    dma_batch: *mut FullSnapshot,
+}
+
+struct ProfilerSlot {
+    busy: AtomicBool,
+    object: AtomicPtr<c_void>,
+    quit: AtomicBool,
+    error: AtomicI32,
+    published: AtomicU64,
+    cfg: UnsafeCell<RunConfig>,
+    previous: UnsafeCell<FullSnapshot>,
+    ctrl: UnsafeCell<CtrlState>,
+}
+
+unsafe impl Sync for ProfilerSlot {}
+
+impl ProfilerSlot {
+    const fn new() -> Self {
+        let zero_plan = MetricPlan {
+            signature: 0,
+            mask: 0,
+        };
+        Self {
+            busy: AtomicBool::new(false),
+            object: AtomicPtr::new(null_mut()),
+            quit: AtomicBool::new(false),
+            error: AtomicI32::new(0),
+            published: AtomicU64::new(0),
+            cfg: UnsafeCell::new(RunConfig {
+                device: 0,
+                interval: 0,
+                capacity: 0,
+                reader: Reader::empty(),
+                ring: null_mut(),
+            }),
+            previous: UnsafeCell::new(FullSnapshot {
+                time: 0,
+                words: [0; 20],
+                peak_warps: 0,
+                reserved: 0,
+            }),
+            ctrl: UnsafeCell::new(CtrlState {
+                plan: zero_plan,
+                config: zero_plan,
+                running: false,
+                stopped: false,
+                continuous: false,
+                dma_stream: false,
+                dma_primed: false,
+                dma_overflow: false,
+                available: 0,
+                consumed: 0,
+                worker: 0,
+                dma_batch: null_mut(),
+            }),
+        }
+    }
+}
+
+static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
+static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
+static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+static SYM_FULL: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_BASIC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_AUTO_OPEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_AUTO_CLOSE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_START: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_STOP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_DRAIN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+unsafe fn read_cstr_bounded(
+    ptr: *const c_char,
+    buf: &mut [u8; MAX_METRIC_NAME_LEN],
+) -> Option<usize> {
+    let mut len = 0usize;
+    while len < MAX_METRIC_NAME_LEN {
+        if !common::valid::<u8>(ptr.cast(), len + 1) {
+            return None;
+        }
+        let b = unsafe { *ptr.cast::<u8>().add(len) };
+        if b == 0 {
+            return Some(len);
+        }
+        if let Some(dst) = buf.get_mut(len) {
+            *dst = b;
+        }
+        len += 1;
+    }
+    None
+}
+
+fn find_metric(name: &[u8]) -> Option<usize> {
+    let mut idx = 0usize;
+    while idx < PM_METRIC_COUNT {
+        if METRICS.get(idx).copied() == Some(name) {
+            return Some(idx);
+        }
+        idx += 1;
+    }
+    None
+}
+
+unsafe fn select_metrics(
+    names: *const *const c_char,
+    count: usize,
+    mask: &mut u32,
+    sample: Option<&CounterSample>,
+    values: *mut f64,
+) -> c_int {
+    if count == 0 || count > PM_METRIC_COUNT || !common::valid::<*const c_char>(names, count) {
+        return 1;
+    }
+    if sample.is_some() && !common::valid::<f64>(values, count) {
+        return 1;
+    }
+    let (mut selected, mut result, mut i) = (0u32, [0.0f64; PM_METRIC_COUNT], 0usize);
+    while i < count {
+        let ptr = unsafe { *names.add(i) };
+        if ptr.is_null() {
+            return 1;
+        }
+        let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+        let Some(len) = (unsafe { read_cstr_bounded(ptr, &mut buf) }) else {
+            return 27;
+        };
+        let Some(idx) = buf.get(..len).and_then(find_metric) else {
+            return 27;
+        };
+        selected |= 1u32 << (idx as u32);
+        if let Some(s) = sample {
+            let (num, den) = eval_metric(idx as u32, &s.delta, s.peak_warps);
+            if let Some(dst) = result.get_mut(i) {
+                *dst = num as f64 / den as f64;
+            }
+        }
+        i += 1;
+    }
+    if sample.is_some() {
+        if (selected & !*mask) != 0 {
+            return 27;
+        }
+        unsafe { copy_nonoverlapping(result.as_ptr(), values, count) };
+    }
+    *mask = selected;
+    0
+}
+
+fn capacity_of(image: *const u8, bytes: usize) -> Option<usize> {
+    common::valid::<u8>(image, bytes)
+        .then(|| profiler_image_capacity(bytes))
+        .flatten()
+}
+
+unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usize)> {
+    let cap = capacity_of(data, bytes)?;
+    let header = unsafe { data.cast::<ImageHeader>().read_unaligned() };
+    profiler_image_header_valid(header.plan.signature, header.plan.mask, header.count, cap)
+        .then_some((header, cap))
+}
+
+unsafe fn read_sample(data: *const u8, bytes: usize, index: usize) -> Option<(CounterSample, u32)> {
+    let (header, _) = unsafe { image_info(data, bytes) }?;
+    if index >= header.count {
+        return None;
+    }
+    let off = profiler_sample_offset(index)?;
+    let sample = unsafe { data.add(off).cast::<CounterSample>().read_unaligned() };
+    Some((sample, header.plan.mask))
+}
+
+unsafe extern "C" fn pm_clock() -> u64 {
+    ffi::clock_ns(CLOCK_MONOTONIC_RAW)
+}
+
+unsafe fn take_snapshot(reader: &Reader, ordinal: u32, out: &mut FullSnapshot) -> c_int {
+    if let Some(full) = reader.full {
+        return unsafe { full(ordinal, pm_clock, out) };
+    }
+    let Some(basic_fn) = reader.basic else {
+        return -ENODEV;
+    };
+    let mut basic = Snapshot::default();
+    let rc = unsafe { basic_fn(ordinal, pm_clock, &mut basic) };
+    if rc == 0 {
+        *out = FullSnapshot {
+            time: basic.time,
+            ..FullSnapshot::default()
+        };
+        let mut i = 0usize;
+        while i < 5 {
+            if let (Some(dst), Some(src)) = (out.words.get_mut(i), basic.words.get(i)) {
+                *dst = *src;
+            }
+            i += 1;
+        }
+    }
+    rc
+}
+
+unsafe fn close_reader(reader: &Reader, ordinal: u32) -> c_int {
+    match reader.close {
+        Some(f) => profiler_pm_status(unsafe { f(ordinal) }),
+        None => 0,
+    }
+}
+
+fn load_snap_fns(r: &mut Reader) {
+    unsafe {
+        r.full = fn_from_ptr(ffi::load_rupti_sym(&SYM_FULL, c"rupti_pm_snapshot_full"));
+        r.basic = fn_from_ptr(ffi::load_rupti_sym(&SYM_BASIC, c"rupti_pm_snapshot"));
+    }
+}
+
+unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, reading: &mut FullSnapshot) -> c_int {
+    let (start, stop): (Option<UnitDevFn>, Option<UnitDevFn>) = unsafe {
+        (
+            fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_OPEN, c"rupti_pm_auto_open")),
+            fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_CLOSE, c"rupti_pm_auto_close")),
+        )
+    };
+    let (Some(start_fn), Some(stop_fn)) = (start, stop) else {
+        return -ENODEV;
+    };
+    let mut rc = unsafe { start_fn(ordinal) };
+    if rc == 0 {
+        r.close = Some(stop_fn);
+        rc = unsafe { take_snapshot(r, ordinal, reading) };
+        if rc != 0 {
+            let _ = unsafe { close_reader(r, ordinal) };
+            r.close = None;
+        }
+    }
+    rc
+}
+
+unsafe fn open_reader(ordinal: u32, out_reader: &mut Reader, out_avail: &mut u32) -> c_int {
+    let mut r = Reader::empty();
+    load_snap_fns(&mut r);
+    if r.full.is_none() && r.basic.is_none() {
+        let lib = ffi::dlopen_local_nodelete(c"librupti.so");
+        if lib.is_null() {
+            let denied = ffi::access_rw(c"/dev/nvidiactl") != 0
+                && unsafe { *common::__errno_location() } == EACCES;
+            return if denied { 35 } else { 27 };
+        }
+        load_snap_fns(&mut r);
+        unsafe { ffi::dlclose_handle(lib) };
+        if r.full.is_none() && r.basic.is_none() {
+            return 27;
+        }
+    }
+    let mut reading = FullSnapshot::default();
+    let mut rc = unsafe {
+        r.stream_start = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_START,
+            c"rupti_pm_stream_start",
+        ));
+        r.stream_stop = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_STOP,
+            c"rupti_pm_stream_stop",
+        ));
+        r.stream_drain = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_DRAIN,
+            c"rupti_pm_stream_drain",
+        ));
+        take_snapshot(&r, ordinal, &mut reading)
+    };
+    if rc == -ENODEV {
+        rc = unsafe { try_auto_open(&mut r, ordinal, &mut reading) };
+    }
+    *out_reader = r;
+    *out_avail = if reading.peak_warps != 0 {
+        PM_ALL_METRICS
+    } else {
+        PM_BASIC_METRICS
+    };
+    profiler_pm_status(rc)
+}
+
+unsafe fn publish_sample(slot: &ProfilerSlot, sample: &CounterSample) {
+    let cfg = unsafe { &*slot.cfg.get() };
+    if cfg.ring.is_null() || cfg.capacity == 0 {
+        return;
+    }
+    let n = slot.published.load(Ordering::SeqCst);
+    let mut words = [0u64; SAMPLE_WORDS];
+    let cell = unsafe {
+        copy_nonoverlapping(
+            (sample as *const CounterSample).cast::<u8>(),
+            words.as_mut_ptr().cast::<u8>(),
+            PM_SAMPLE_SIZE,
+        );
+        &*cfg.ring.add(SampleRing::index(n, cfg.capacity) as usize)
+    };
+    cell.sequence.store(0, Ordering::SeqCst);
+    let mut i = 0usize;
+    while i < SAMPLE_WORDS {
+        if let (Some(dst), Some(src)) = (cell.words.get(i), words.get(i)) {
+            dst.store(*src, Ordering::SeqCst);
+        }
+        i += 1;
+    }
+    let next = n.wrapping_add(1);
+    cell.sequence.store(next, Ordering::SeqCst);
+    slot.published.store(next, Ordering::SeqCst);
+}
+
+unsafe fn copy_sample(slot: &ProfilerSlot, ctrl: &mut CtrlState, out: *mut u8) -> bool {
+    let cfg = unsafe { &*slot.cfg.get() };
+    if cfg.ring.is_null() || cfg.capacity == 0 {
+        return false;
+    }
+    let seq = ctrl.consumed;
+    let cell = unsafe { &*cfg.ring.add(SampleRing::index(seq, cfg.capacity) as usize) };
+    let expect = seq.wrapping_add(1);
+    if cell.sequence.load(Ordering::SeqCst) != expect {
+        return false;
+    }
+    let mut words = [0u64; SAMPLE_WORDS];
+    let mut i = 0usize;
+    while i < SAMPLE_WORDS {
+        if let (Some(dst), Some(src)) = (words.get_mut(i), cell.words.get(i)) {
+            *dst = src.load(Ordering::SeqCst);
+        }
+        i += 1;
+    }
+    if cell.sequence.load(Ordering::SeqCst) != expect {
+        return false;
+    }
+    unsafe { copy_nonoverlapping(words.as_ptr().cast::<u8>(), out, PM_SAMPLE_SIZE) };
+    ctrl.consumed = expect;
+    true
+}
+
+unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
+    let (cfg, prev) = unsafe { (&*slot.cfg.get(), &mut *slot.previous.get()) };
+    let mut current = FullSnapshot::default();
+    let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, &mut current) };
+    if rc != 0 {
+        return profiler_pm_status(rc);
+    }
+    if current.time < prev.time || current.peak_warps != prev.peak_warps {
+        return 27;
+    }
+    let duration = current.time - prev.time;
+    if duration == 0 || (!partial && duration < cfg.interval) {
+        return 0;
+    }
+    let sample = CounterSample {
+        start: prev.time,
+        end: current.time,
+        delta: profiler_sample_deltas(&prev.words, &current.words),
+        peak_warps: current.peak_warps,
+        reserved: 0,
+    };
+    unsafe { publish_sample(slot, &sample) };
+    *prev = current;
+    0
+}
+
+unsafe extern "C" fn sample_worker(arg: *mut c_void) -> *mut c_void {
+    let slot = unsafe { &*arg.cast::<ProfilerSlot>() };
+    let interval = unsafe { (*slot.cfg.get()).interval };
+    let mut deadline = ffi::clock_ns(CLOCK_MONOTONIC);
+    while !slot.quit.load(Ordering::SeqCst) && !ffi::in_fork_child() {
+        deadline = deadline.wrapping_add(interval);
+        let wake = ffi::Timespec {
+            tv_sec: (deadline / 1_000_000_000) as i64,
+            tv_nsec: (deadline % 1_000_000_000) as i64,
+        };
+        let mut rc;
+        loop {
+            rc = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
+            if rc != EINTR || slot.quit.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        if slot.quit.load(Ordering::SeqCst) || ffi::in_fork_child() {
+            break;
+        }
+        rc = if rc != 0 {
+            27
+        } else {
+            unsafe { collect_sample(slot, true) }
+        };
+        if rc != 0 {
+            slot.error.store(rc, Ordering::SeqCst);
+            break;
+        }
+        deadline = profiler_deadline_catchup(deadline, ffi::clock_ns(CLOCK_MONOTONIC), interval);
+    }
+    null_mut()
+}
+
+unsafe fn release_ring(slot: &ProfilerSlot) {
+    let (cfg, ctrl) = unsafe { (&mut *slot.cfg.get(), &mut *slot.ctrl.get()) };
+    if !cfg.ring.is_null() {
+        let bytes = (cfg.capacity as usize).wrapping_mul(size_of::<SampleCell>());
+        unsafe { ffi::munmap_anon(cfg.ring.cast(), bytes) };
+        cfg.ring = null_mut();
+    }
+    if !ctrl.dma_batch.is_null() {
+        unsafe {
+            ffi::munmap_anon(
+                ctrl.dma_batch.cast(),
+                DMA_DRAIN_BATCH * size_of::<FullSnapshot>(),
+            )
+        };
+        ctrl.dma_batch = null_mut();
+    }
+    ctrl.stopped = false;
+}
+
+unsafe fn drain_dma_samples(slot: &ProfilerSlot, overflow_out: &mut bool) -> c_int {
+    let (cfg, ctrl, prev) = unsafe {
+        (
+            &*slot.cfg.get(),
+            &mut *slot.ctrl.get(),
+            &mut *slot.previous.get(),
+        )
+    };
+    let Some(drain) = cfg.reader.stream_drain else {
+        return 0;
+    };
+    if !ctrl.dma_stream || ctrl.dma_batch.is_null() {
+        return 0;
+    }
+    let mut round = 0usize;
+    while round < DMA_DRAIN_ROUNDS {
+        let (mut count, mut ov) = (0usize, 0 as c_int);
+        let rc = unsafe {
+            drain(
+                cfg.device,
+                ctrl.dma_batch,
+                DMA_DRAIN_BATCH,
+                &mut count,
+                &mut ov,
+            )
+        };
+        if rc != 0 {
+            return profiler_pm_status(rc);
+        }
+        if ov != 0 {
+            *overflow_out = true;
+            ctrl.dma_primed = false;
+        }
+        let capped = count.min(DMA_DRAIN_BATCH);
+        let mut i = 0usize;
+        while i < capped {
+            let item = unsafe { ctrl.dma_batch.add(i).read() };
+            if !ctrl.dma_primed {
+                *prev = item;
+                ctrl.dma_primed = true;
+            } else if item.time > prev.time {
+                let sample = CounterSample {
+                    start: prev.time,
+                    end: item.time,
+                    delta: profiler_sample_deltas(&prev.words, &item.words),
+                    peak_warps: item.peak_warps,
+                    reserved: 0,
+                };
+                unsafe { publish_sample(slot, &sample) };
+                *prev = item;
+            }
+            i += 1;
+        }
+        if count < DMA_DRAIN_BATCH {
+            break;
+        }
+        round += 1;
+    }
+    0
+}
+
+unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    if ctrl.running && ctrl.continuous {
+        if ctrl.dma_stream {
+            if let Some(stop_fn) = cfg.reader.stream_stop {
+                let _ = unsafe { stop_fn(cfg.device) };
+            }
+        } else {
+            slot.quit.store(true, Ordering::SeqCst);
+            if unsafe { ffi::thread_join(ctrl.worker) } != 0 {
+                return 12;
+            }
+        }
+    }
+    ctrl.running = false;
+    0
+}
+
+unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
+    let rc = unsafe { stop_worker(slot) };
+    if rc != 0 {
+        return rc;
+    }
+    unsafe { release_ring(slot) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    ctrl.dma_stream = false;
+    ctrl.dma_primed = false;
+    ctrl.dma_overflow = false;
+    let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
+    slot.object.store(null_mut(), Ordering::Release);
+    ctrl.config = MetricPlan::default();
+    close_rc
+}
+
+#[no_mangle]
+extern "C" fn profiler_cleanup() -> c_int {
+    let mut rc = 0 as c_int;
+    PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
+    let mut i = 0usize;
+    while i < PM_MAX_GPUS {
+        if let Some(p) = PROFILERS.get(i) {
+            if !p.object.load(Ordering::Acquire).is_null() {
+                let status = unsafe { disable_pm_slot(p) };
+                if rc == 0 {
+                    rc = status;
+                }
+            }
+        }
+        if let Some(h) = HOSTS.get(i) {
+            h.object.store(null_mut(), Ordering::Release);
+        }
+        i += 1;
+    }
+    rc
+}
+
+// --- Operation handlers ---
+
+unsafe fn op_initialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    PROFILER_INITIALIZED.store(true, Ordering::SeqCst);
+    0
+}
+
+unsafe fn op_deinitialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    let mut held: [*const ProfilerSlot; 2 * PM_MAX_GPUS] = [core::ptr::null(); 2 * PM_MAX_GPUS];
+    let (mut n, mut i) = (0usize, 0usize);
+    while i < PM_MAX_GPUS {
+        let (Some(h), Some(p)) = (HOSTS.get(i), PROFILERS.get(i)) else {
+            break;
+        };
+        if h.busy.swap(true, Ordering::AcqRel) {
+            break;
+        }
+        if let Some(dst) = held.get_mut(n) {
+            *dst = h;
+        }
+        n += 1;
+        if p.busy.swap(true, Ordering::AcqRel) {
+            break;
+        }
+        if let Some(dst) = held.get_mut(n) {
+            *dst = p;
+        }
+        n += 1;
+        i += 1;
+    }
+    let rc = if n == 2 * PM_MAX_GPUS {
+        profiler_cleanup()
+    } else {
+        12
+    };
+    while n > 0 {
+        n -= 1;
+        if let Some(&ptr) = held.get(n) {
+            if !ptr.is_null() {
+                unsafe { (*ptr).busy.store(false, Ordering::Release) };
+            }
+        }
+    }
+    rc
+}
+
+unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<ProfilerHostInitialize>()) };
+    if p.profiler_type != 1 {
+        return 27;
+    }
+    if !common::valid::<u8>(p.p_chip_name.cast(), 1) || unsafe { *p.p_chip_name } == 0 {
+        return 1;
+    }
+    if !slot.object.load(Ordering::Acquire).is_null() {
+        return 12;
+    }
+    let obj = ffi::next_serial() as *mut c_void;
+    unsafe {
+        (*slot.ctrl.get()).plan = MetricPlan {
+            signature: PLAN_SIGNATURE,
+            mask: 0,
+        }
+    };
+    slot.object.store(obj, Ordering::Release);
+    p.p_host_object = obj;
+    0
+}
+
+unsafe fn op_host_release(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    unsafe { (*slot).object.store(null_mut(), Ordering::Release) };
+    0
+}
+
+unsafe fn op_add_metrics(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (ctrl, p) = unsafe {
+        (
+            &mut *(*slot).ctrl.get(),
+            &*raw.cast::<ProfilerHostConfigAddMetrics>(),
+        )
+    };
+    let mut mask = 0u32;
+    let rc = unsafe {
+        select_metrics(
+            p.pp_metric_names,
+            p.num_metrics,
+            &mut mask,
+            None,
+            null_mut(),
+        )
+    };
+    if rc == 0 {
+        ctrl.plan.mask |= mask;
+    }
+    rc
+}
+
+unsafe fn op_config_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (ctrl, p) = unsafe {
+        (
+            &*(*slot).ctrl.get(),
+            &mut *raw.cast::<ProfilerHostGetConfigImageSize>(),
+        )
+    };
+    if ctrl.plan.mask == 0 {
+        return 1;
+    }
+    p.config_image_size = size_of::<MetricPlan>();
+    0
+}
+
+unsafe fn op_config_image(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (ctrl, p) = unsafe {
+        (
+            &*(*slot).ctrl.get(),
+            &*raw.cast::<ProfilerHostGetConfigImage>(),
+        )
+    };
+    if ctrl.plan.mask == 0
+        || p.config_image_size < size_of::<MetricPlan>()
+        || !common::valid::<u8>(p.p_config_image, size_of::<MetricPlan>())
+    {
+        return 1;
+    }
+    unsafe {
+        p.p_config_image
+            .cast::<MetricPlan>()
+            .write_unaligned(ctrl.plan)
+    };
+    0
+}
+
+unsafe fn op_passes(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetNumOfPasses>() };
+    if p.config_image_size != size_of::<MetricPlan>()
+        || !common::valid::<u8>(p.p_config_image, size_of::<MetricPlan>())
+    {
+        return 1;
+    }
+    let plan = unsafe { p.p_config_image.cast::<MetricPlan>().read_unaligned() };
+    if !profiler_valid_plan(plan.signature, plan.mask) {
+        return 27;
+    }
+    p.num_of_passes = 1;
+    0
+}
+
+unsafe fn op_evaluate(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &*raw.cast::<ProfilerHostEvaluateToGpuValues>() };
+    let Some((sample, mut mask)) = (unsafe {
+        read_sample(
+            p.p_counter_data_image,
+            p.counter_data_image_size,
+            p.range_index,
+        )
+    }) else {
+        return 1;
+    };
+    unsafe {
+        select_metrics(
+            p.pp_metric_names,
+            p.num_metrics,
+            &mut mask,
+            Some(&sample),
+            p.p_metric_values,
+        )
+    }
+}
+
+unsafe fn op_data_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (ctrl, p) = unsafe {
+        (
+            &*(*slot).ctrl.get(),
+            &mut *raw.cast::<PmSamplingGetCounterDataSize>(),
+        )
+    };
+    let Some(total_bytes) = profiler_data_size(p.max_samples) else {
+        return 1;
+    };
+    let mut mask = 0u32;
+    let rc =
+        unsafe { select_metrics(p.p_metric_names, p.num_metrics, &mut mask, None, null_mut()) };
+    if rc != 0 {
+        return rc;
+    }
+    if (mask & !ctrl.available) != 0 {
+        return 27;
+    }
+    p.counter_data_size = total_bytes;
+    0
+}
+
+unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (ctrl, p) = unsafe {
+        (
+            &*(*slot).ctrl.get(),
+            &*raw.cast::<PmSamplingCounterDataImageInitialize>(),
+        )
+    };
+    if !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)
+        || capacity_of(p.p_counter_data, p.counter_data_size).is_none()
+    {
+        return 1;
+    }
+    let header = ImageHeader {
+        plan: ctrl.config,
+        count: 0,
+    };
+    unsafe {
+        p.p_counter_data
+            .cast::<ImageHeader>()
+            .write_unaligned(header)
+    };
+    0
+}
+
+unsafe fn op_data_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<PmSamplingGetCounterDataInfo>() };
+    let Some((header, cap)) =
+        (unsafe { image_info(p.p_counter_data_image, p.counter_data_image_size) })
+    else {
+        return 1;
+    };
+    p.num_total_samples = cap;
+    p.num_populated_samples = header.count;
+    p.num_completed_samples = header.count;
+    0
+}
+
+unsafe fn op_sample_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<PmSamplingCounterDataGetSampleInfo>() };
+    let Some((sample, _)) = (unsafe {
+        read_sample(
+            p.p_counter_data_image,
+            p.counter_data_image_size,
+            p.sample_index,
+        )
+    }) else {
+        return 1;
+    };
+    p.start_timestamp = sample.start;
+    p.end_timestamp = sample.end;
+    0
+}
+
+unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
+    let mut avail = MetricPlan {
+        signature: PLAN_SIGNATURE,
+        mask: unsafe { (*slot.ctrl.get()).available },
+    };
+    if slot.object.load(Ordering::Acquire).is_null() {
+        let dev = p.device_index as u32;
+        let mut temp = Reader::empty();
+        let mut rc = unsafe { open_reader(dev, &mut temp, &mut avail.mask) };
+        if rc == 0 {
+            rc = unsafe { close_reader(&temp, dev) };
+        }
+        if rc != 0 {
+            return rc;
+        }
+    }
+    if !p.p_counter_availability_image.is_null() {
+        if p.counter_availability_image_size < size_of::<MetricPlan>()
+            || !common::valid::<u8>(p.p_counter_availability_image, size_of::<MetricPlan>())
+        {
+            return 1;
+        }
+        unsafe {
+            p.p_counter_availability_image
+                .cast::<MetricPlan>()
+                .write_unaligned(avail)
+        };
+    }
+    p.counter_availability_image_size = size_of::<MetricPlan>();
+    0
+}
+
+unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingEnable>()) };
+    if !PROFILER_INITIALIZED.load(Ordering::SeqCst) {
+        return 1;
+    }
+    if !slot.object.load(Ordering::Acquire).is_null() {
+        return 12;
+    }
+    let dev = p.device_index as u32;
+    let (cfg, ctrl) = unsafe { (&mut *slot.cfg.get(), &mut *slot.ctrl.get()) };
+    let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available) };
+    if rc != 0 {
+        return rc;
+    }
+    let obj = ffi::next_serial() as *mut c_void;
+    cfg.device = dev;
+    slot.object.store(obj, Ordering::Release);
+    p.p_pm_sampling_object = obj;
+    0
+}
+
+unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let params = raw.cast::<PmSamplingSetConfig>();
+    let (cfg, ctrl, interval, hw_buf, cfg_sz, p_cfg, trigger) = unsafe {
+        (
+            &mut *(*slot).cfg.get(),
+            &mut *(*slot).ctrl.get(),
+            addr_of!((*params).sampling_interval).read(),
+            addr_of!((*params).hardware_buffer_size).read(),
+            addr_of!((*params).config_size).read(),
+            addr_of!((*params).p_config).read(),
+            addr_of!((*params).trigger_mode).read(),
+        )
+    };
+    if ctrl.running
+        || ctrl.stopped
+        || interval == 0
+        || hw_buf == 0
+        || cfg_sz != size_of::<MetricPlan>()
+        || !common::valid::<u8>(p_cfg, size_of::<MetricPlan>())
+    {
+        return 1;
+    }
+    let plan = unsafe { p_cfg.cast::<MetricPlan>().read_unaligned() };
+    let (rc, cap) = profiler_configure_check(
+        ctrl.running,
+        ctrl.stopped,
+        interval,
+        hw_buf,
+        plan.signature,
+        plan.mask,
+        trigger,
+        ctrl.available,
+    );
+    if rc != 0 {
+        return rc;
+    }
+    cfg.capacity = cap;
+    cfg.interval = interval;
+    ctrl.continuous = trigger == 0;
+    ctrl.config = plan;
+    0
+}
+
+unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    let hw_ok = match (
+        cfg.reader.stream_start,
+        cfg.reader.stream_stop,
+        cfg.reader.stream_drain,
+    ) {
+        (Some(start_fn), Some(_), Some(_)) => unsafe { start_fn(cfg.device, cfg.interval) == 0 },
+        _ => false,
+    };
+    if hw_ok {
+        let batch =
+            ffi::mmap_anon(DMA_DRAIN_BATCH * size_of::<FullSnapshot>()).cast::<FullSnapshot>();
+        if batch.is_null() {
+            if let Some(stop_fn) = cfg.reader.stream_stop {
+                let _ = unsafe { stop_fn(cfg.device) };
+            }
+            unsafe { release_ring(slot) };
+            return 2;
+        }
+        ctrl.dma_batch = batch;
+        ctrl.dma_stream = true;
+        return 0;
+    }
+    let arg = (slot as *const ProfilerSlot).cast_mut().cast::<c_void>();
+    if unsafe { ffi::thread_create(&mut ctrl.worker, sample_worker, arg) } != 0 {
+        unsafe { release_ring(slot) };
+        return 2;
+    }
+    0
+}
+
+unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    let slot = unsafe { &*slot };
+    let (cfg, ctrl, prev) = unsafe {
+        (
+            &mut *slot.cfg.get(),
+            &mut *slot.ctrl.get(),
+            &mut *slot.previous.get(),
+        )
+    };
+    if ctrl.running || ctrl.stopped || !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)
+    {
+        return 1;
+    }
+    let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
+    if rc != 0 {
+        return profiler_pm_status(rc);
+    }
+    if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
+        return 27;
+    }
+    let cap = cfg.capacity as usize;
+    let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
+    if ring.is_null() {
+        return 2;
+    }
+    let mut i = 0usize;
+    while i < cap {
+        let cell = unsafe { &*ring.add(i) };
+        cell.sequence.store(0, Ordering::Relaxed);
+        let mut j = 0usize;
+        while j < SAMPLE_WORDS {
+            if let Some(w) = cell.words.get(j) {
+                w.store(0, Ordering::Relaxed);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    cfg.ring = ring;
+    ctrl.consumed = 0;
+    ctrl.dma_stream = false;
+    ctrl.dma_primed = false;
+    ctrl.dma_overflow = false;
+    slot.published.store(0, Ordering::SeqCst);
+    slot.quit.store(false, Ordering::SeqCst);
+    slot.error.store(0, Ordering::SeqCst);
+    if ctrl.continuous {
+        let start_rc = unsafe { start_continuous_backend(slot) };
+        if start_rc != 0 {
+            return start_rc;
+        }
+    }
+    unsafe { (*slot.ctrl.get()).running = true };
+    0
+}
+
+unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    let slot = unsafe { &*slot };
+    if !unsafe { (*slot.ctrl.get()).running } {
+        return 1;
+    }
+    let rc = unsafe { stop_worker(slot) };
+    if rc != 0 {
+        return rc;
+    }
+    let dma_stream = unsafe {
+        let ctrl = &mut *slot.ctrl.get();
+        ctrl.stopped = true;
+        ctrl.dma_stream
+    };
+    if dma_stream {
+        let mut dma_ov = false;
+        let drc = unsafe { drain_dma_samples(slot, &mut dma_ov) };
+        unsafe { (*slot.ctrl.get()).dma_overflow |= dma_ov };
+        if drc != 0 && slot.error.load(Ordering::SeqCst) == 0 {
+            slot.error.store(drc, Ordering::SeqCst);
+        }
+    }
+    let err = slot.error.load(Ordering::SeqCst);
+    if err != 0 {
+        return err;
+    }
+    if !unsafe { (*slot.ctrl.get()).continuous } || slot.published.load(Ordering::SeqCst) == 0 {
+        unsafe { collect_sample(slot, true) }
+    } else {
+        0
+    }
+}
+
+unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
+    unsafe { disable_pm_slot(&*slot) }
+}
+
+unsafe fn decode_pull_source(
+    slot: &ProfilerSlot,
+    count: usize,
+    capacity: usize,
+    dma_ov: &mut bool,
+) -> c_int {
+    let (dma, running, continuous) = unsafe {
+        let ctrl = &*slot.ctrl.get();
+        (ctrl.dma_stream, ctrl.running, ctrl.continuous)
+    };
+    if dma {
+        unsafe { drain_dma_samples(slot, dma_ov) }
+    } else if running && !continuous && count < capacity {
+        unsafe { collect_sample(slot, false) }
+    } else {
+        0
+    }
+}
+
+unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
+    let (data, size, cfg_mask, running, stopped) = unsafe {
+        let ctrl = &*slot.ctrl.get();
+        (
+            addr_of!((*params).p_counter_data_image).read(),
+            addr_of!((*params).counter_data_image_size).read(),
+            ctrl.config.mask,
+            ctrl.running,
+            ctrl.stopped,
+        )
+    };
+    let Some((mut header, capacity)) = (unsafe { image_info(data, size) }) else {
+        return 1;
+    };
+    if header.plan.mask != cfg_mask {
+        return 1;
+    }
+    unsafe {
+        addr_of_mut!((*params).overflow).write(0);
+        addr_of_mut!((*params).decode_stop_reason)
+            .write(profiler_decode_stop_reason(header.count, capacity));
+    }
+    if !running && !stopped {
+        return 0;
+    }
+    let mut dma_ov = false;
+    let pull_rc = unsafe { decode_pull_source(slot, header.count, capacity, &mut dma_ov) };
+    if pull_rc != 0 {
+        return pull_rc;
+    }
+    let end = slot.published.load(Ordering::SeqCst);
+    let (cap, ctrl) = unsafe { ((*slot.cfg.get()).capacity, &mut *slot.ctrl.get()) };
+    let latched_ov = ctrl.dma_overflow;
+    ctrl.dma_overflow = false;
+    let next = SampleRing {
+        read: ctrl.consumed,
+        overflow: false,
+    }
+    .catch_up(end, cap);
+    ctrl.consumed = next.read;
+    let mut ov = next.overflow || dma_ov || latched_ov;
+    while ctrl.consumed < end && header.count < capacity {
+        let Some(off) = profiler_sample_offset(header.count) else {
+            break;
+        };
+        if !unsafe { copy_sample(slot, ctrl, data.add(off)) } {
+            ov = true;
+            break;
+        }
+        header.count += 1;
+    }
+    let done = stopped && ctrl.consumed == end;
+    unsafe {
+        data.cast::<ImageHeader>().write_unaligned(header);
+        addr_of_mut!((*params).overflow).write(u8::from(ov));
+        addr_of_mut!((*params).decode_stop_reason)
+            .write(profiler_decode_stop_reason(header.count, capacity));
+    }
+    if done {
+        unsafe { release_ring(slot) };
+    }
+    slot.error.load(Ordering::SeqCst)
+}
+
+// --- Slot claiming & shared entry gate ---
+
+#[derive(Clone, Copy)]
+enum ClaimKind {
+    None,
+    ReserveHost,
+    Host,
+    Sampler,
+    Device,
+}
+
+fn claim_device(ordinal: usize) -> Result<*const ProfilerSlot, c_int> {
+    let Some(slot) = PROFILERS.get(ordinal) else {
+        return Err(1);
+    };
+    if slot.busy.swap(true, Ordering::AcqRel) {
+        Err(12)
+    } else {
+        Ok(slot)
+    }
+}
+
+fn claim_object(
+    table: &'static [ProfilerSlot; PM_MAX_GPUS],
+    object: *mut c_void,
+) -> Result<*const ProfilerSlot, c_int> {
+    if object.is_null() {
+        return Err(19);
+    }
+    let mut i = 0usize;
+    while i < PM_MAX_GPUS {
+        if let Some(slot) = table.get(i) {
+            if slot.object.load(Ordering::Acquire) == object {
+                if slot.busy.swap(true, Ordering::AcqRel) {
+                    return Err(12);
+                }
+                if slot.object.load(Ordering::Acquire) != object {
+                    slot.busy.store(false, Ordering::Release);
+                    return Err(19);
+                }
+                return Ok(slot);
+            }
+        }
+        i += 1;
+    }
+    Err(19)
+}
+
+fn reserve_host() -> Result<*const ProfilerSlot, c_int> {
+    let mut i = 0usize;
+    while i < PM_MAX_GPUS {
+        if let Some(slot) = HOSTS.get(i) {
+            if slot.object.load(Ordering::Acquire).is_null()
+                && !slot.busy.swap(true, Ordering::AcqRel)
+            {
+                if slot.object.load(Ordering::Acquire).is_null() {
+                    return Ok(slot);
+                }
+                slot.busy.store(false, Ordering::Release);
+            }
+        }
+        i += 1;
+    }
+    Err(12)
+}
+
+unsafe fn check_params_header(
+    params: *const c_void,
+    align: usize,
+    full_size: usize,
+    min_size: usize,
+) -> bool {
+    if ffi::in_fork_child() || !rupti::ring::valid_span(params as usize, align, full_size, 1) {
+        return false;
+    }
+    let hdr = params.cast::<ParamHeader>();
+    let (sz, priv_ptr) = unsafe {
+        (
+            addr_of!((*hdr).struct_size).read(),
+            addr_of!((*hdr).p_priv).read(),
+        )
+    };
+    sz >= min_size && priv_ptr.is_null()
+}
+
+unsafe fn run_entry(
+    params: *mut c_void,
+    align: usize,
+    full_size: usize,
+    min_size: usize,
+    claim: ClaimKind,
+    op: unsafe fn(*const ProfilerSlot, *mut c_void) -> c_int,
+) -> c_int {
+    if !unsafe { check_params_header(params, align, full_size, min_size) } {
+        return 1;
+    }
+    if !ffi::begin() {
+        return 12;
+    }
+    let _saved = SavedErrno::new();
+    let claimed = match claim {
+        ClaimKind::None => Ok(core::ptr::null()),
+        ClaimKind::ReserveHost => reserve_host(),
+        ClaimKind::Host => claim_object(&HOSTS, unsafe {
+            params.cast::<u8>().add(16).cast::<*mut c_void>().read()
+        }),
+        ClaimKind::Sampler => claim_object(&PROFILERS, unsafe {
+            params.cast::<u8>().add(16).cast::<*mut c_void>().read()
+        }),
+        ClaimKind::Device => {
+            claim_device(unsafe { params.cast::<u8>().add(16).cast::<usize>().read() })
+        }
+    };
+    let rc = match claimed {
+        Ok(slot) => {
+            let r = unsafe { op(slot, params) };
+            if !slot.is_null() {
+                unsafe { (*slot).busy.store(false, Ordering::Release) };
+            }
+            r
+        }
+        Err(err) => err,
+    };
+    unsafe { ffi::finish() };
+    rc
+}
+
+macro_rules! profiler_entry {
+    ($pub_name:ident, $rs:ident, $ty:ty, $min:expr, $claim:ident, $op:ident) => {
+        #[no_mangle]
+        unsafe extern "C" fn $rs(p: *mut $ty) -> c_int {
+            const {
+                assert!($min <= size_of::<$ty>());
+                assert!(
+                    $min >= 24 || matches!(ClaimKind::$claim, ClaimKind::None | ClaimKind::ReserveHost)
+                );
+            };
+            unsafe { run_entry(p.cast(), align_of::<$ty>(), size_of::<$ty>(), $min, ClaimKind::$claim, $op) }
+        }
+        export_cupti!($pub_name => $rs);
+    };
+}
+
+profiler_entry!(
+    cuptiProfilerInitialize,
+    rs_pm_init,
+    ParamHeader,
+    16,
+    None,
+    op_initialize
+);
+profiler_entry!(
+    cuptiProfilerDeInitialize,
+    rs_pm_deinit,
+    ParamHeader,
+    16,
+    None,
+    op_deinitialize
+);
+profiler_entry!(
+    cuptiProfilerHostInitialize,
+    rs_host_init,
+    ProfilerHostInitialize,
+    48,
+    ReserveHost,
+    op_host_init
+);
+profiler_entry!(
+    cuptiProfilerHostDeinitialize,
+    rs_host_deinit,
+    ObjParam,
+    24,
+    Host,
+    op_host_release
+);
+profiler_entry!(
+    cuptiProfilerHostConfigAddMetrics,
+    rs_host_add,
+    ProfilerHostConfigAddMetrics,
+    40,
+    Host,
+    op_add_metrics
+);
+profiler_entry!(
+    cuptiProfilerHostGetConfigImageSize,
+    rs_host_cfgsz,
+    ProfilerHostGetConfigImageSize,
+    32,
+    Host,
+    op_config_size
+);
+profiler_entry!(
+    cuptiProfilerHostGetConfigImage,
+    rs_host_cfgimg,
+    ProfilerHostGetConfigImage,
+    40,
+    Host,
+    op_config_image
+);
+profiler_entry!(
+    cuptiProfilerHostGetNumOfPasses,
+    rs_host_passes,
+    ProfilerHostGetNumOfPasses,
+    40,
+    None,
+    op_passes
+);
+profiler_entry!(
+    cuptiProfilerHostEvaluateToGpuValues,
+    rs_host_eval,
+    ProfilerHostEvaluateToGpuValues,
+    72,
+    Host,
+    op_evaluate
+);
+profiler_entry!(
+    cuptiPmSamplingGetCounterAvailability,
+    rs_pm_avail,
+    PmSamplingGetCounterAvailability,
+    40,
+    Device,
+    op_availability
+);
+profiler_entry!(
+    cuptiPmSamplingEnable,
+    rs_pm_enable,
+    PmSamplingEnable,
+    32,
+    Device,
+    op_enable_pm
+);
+profiler_entry!(
+    cuptiPmSamplingDisable,
+    rs_pm_disable,
+    ObjParam,
+    24,
+    Sampler,
+    op_disable_pm
+);
+profiler_entry!(
+    cuptiPmSamplingSetConfig,
+    rs_pm_setcfg,
+    PmSamplingSetConfig,
+    60,
+    Sampler,
+    op_configure_pm
+);
+profiler_entry!(
+    cuptiPmSamplingStart,
+    rs_pm_start,
+    ObjParam,
+    24,
+    Sampler,
+    op_start_pm
+);
+profiler_entry!(
+    cuptiPmSamplingStop,
+    rs_pm_stop,
+    ObjParam,
+    24,
+    Sampler,
+    op_stop_pm
+);
+profiler_entry!(
+    cuptiPmSamplingGetCounterDataSize,
+    rs_pm_datasz,
+    PmSamplingGetCounterDataSize,
+    56,
+    Sampler,
+    op_data_size
+);
+profiler_entry!(
+    cuptiPmSamplingCounterDataImageInitialize,
+    rs_pm_cdi_init,
+    PmSamplingCounterDataImageInitialize,
+    40,
+    Sampler,
+    op_init_data
+);
+profiler_entry!(
+    cuptiPmSamplingGetCounterDataInfo,
+    rs_pm_info,
+    PmSamplingGetCounterDataInfo,
+    56,
+    None,
+    op_data_info
+);
+profiler_entry!(
+    cuptiPmSamplingCounterDataGetSampleInfo,
+    rs_pm_sinfo,
+    PmSamplingCounterDataGetSampleInfo,
+    64,
+    Sampler,
+    op_sample_info
+);
+profiler_entry!(
+    cuptiPmSamplingDecodeData,
+    rs_pm_decode,
+    PmSamplingDecodeData,
+    45,
+    Sampler,
+    op_decode
+);

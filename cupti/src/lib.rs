@@ -24,6 +24,9 @@ use common::SavedErrno;
 macro_rules! export_cupti {
     ($pub_name:ident => $inner:ident) => {
         core::arch::global_asm!(concat!(
+            ".hidden ",
+            stringify!($inner),
+            "\n",
             ".globl ",
             stringify!($pub_name),
             "\n",
@@ -42,6 +45,7 @@ mod activities;
 mod cbid_names;
 mod metadata;
 mod nvtx;
+mod profiler;
 mod scopes;
 mod timing;
 
@@ -54,6 +58,13 @@ pub(crate) mod ffi {
     const PROT_RW: c_int = 3;
     const MAP_PRIVATE_ANON: c_int = 0x22;
 
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub(crate) struct Timespec {
+        pub(crate) tv_sec: i64,
+        pub(crate) tv_nsec: i64,
+    }
+
     extern "C" {
         fn mmap(
             addr: *mut c_void,
@@ -65,6 +76,23 @@ pub(crate) mod ffi {
         ) -> *mut c_void;
         fn munmap(addr: *mut c_void, len: usize) -> c_int;
         fn sched_yield() -> c_int;
+        fn clock_gettime(clk_id: c_int, tp: *mut Timespec) -> c_int;
+        fn clock_nanosleep(
+            clk_id: c_int,
+            flags: c_int,
+            req: *const Timespec,
+            rem: *mut Timespec,
+        ) -> c_int;
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+        fn access(pathname: *const c_char, mode: c_int) -> c_int;
+        fn pthread_create(
+            thread: *mut usize,
+            attr: *const c_void,
+            start: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+            arg: *mut c_void,
+        ) -> c_int;
+        fn pthread_join(thread: usize, retval: *mut *mut c_void) -> c_int;
 
         fn shim_in_fork_child() -> bool;
         fn shim_foreign_pid() -> bool;
@@ -91,7 +119,9 @@ pub(crate) mod ffi {
         fn shim_remember_stream_prio(sid: u32, prio: c_int);
         fn shim_etbl_set_in_alloc(v: bool) -> bool;
         fn shim_load_driver_sym(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
+        fn shim_load_rupti_sym(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
         fn shim_resolve_nvtx(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
+        fn shim_next_serial() -> usize;
 
         fn shim_dispatch_cb(domain: u32, id: u32, data: *const c_void);
         fn shim_context_device(ctx: *mut c_void, out: *mut u32) -> bool;
@@ -136,6 +166,7 @@ pub(crate) mod ffi {
         pub fn remember_context(ctx: *mut c_void, ordinal: u32) => shim_remember_context;
         pub fn remember_stream_prio(sid: u32, prio: c_int) => shim_remember_stream_prio;
         pub fn etbl_set_in_alloc(v: bool) -> bool => shim_etbl_set_in_alloc;
+        pub fn next_serial() -> usize => shim_next_serial;
     }
 
     #[inline]
@@ -182,6 +213,65 @@ pub(crate) mod ffi {
                 name.as_ptr(),
             )
         }
+    }
+
+    #[inline]
+    pub(crate) fn load_rupti_sym(
+        cache: &'static AtomicPtr<c_void>,
+        name: &'static CStr,
+    ) -> *mut c_void {
+        unsafe {
+            shim_load_rupti_sym(
+                (cache as *const AtomicPtr<c_void>).cast_mut(),
+                name.as_ptr(),
+            )
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clock_ns(clk_id: c_int) -> u64 {
+        let mut ts = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let _ = unsafe { clock_gettime(clk_id, &mut ts) };
+        (ts.tv_sec as u64)
+            .wrapping_mul(1_000_000_000)
+            .wrapping_add(ts.tv_nsec as u64)
+    }
+
+    #[inline]
+    pub(crate) fn sleep_abs(clk_id: c_int, flags: c_int, wake: &Timespec) -> c_int {
+        unsafe { clock_nanosleep(clk_id, flags, wake, null_mut()) }
+    }
+
+    #[inline]
+    pub(crate) fn dlopen_local_nodelete(name: &'static CStr) -> *mut c_void {
+        unsafe { dlopen(name.as_ptr(), 0x1002) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn dlclose_handle(handle: *mut c_void) {
+        let _ = unsafe { dlclose(handle) };
+    }
+
+    #[inline]
+    pub(crate) fn access_rw(path: &'static CStr) -> c_int {
+        unsafe { access(path.as_ptr(), 6) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn thread_create(
+        thread: *mut usize,
+        start: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> c_int {
+        unsafe { pthread_create(thread, null_mut(), start, arg) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn thread_join(thread: usize) -> c_int {
+        unsafe { pthread_join(thread, null_mut()) }
     }
 
     #[inline]
@@ -593,40 +683,4 @@ unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
     };
     let (buf, bytes, count) = activity::pack_api_records(api, s);
     unsafe { append_record(buf.as_ptr(), bytes, count, false) };
-}
-
-#[no_mangle]
-extern "C" fn counter_delta(before: &[u32; 5], after: &[u32; 5], out: &mut [u32; 5]) {
-    let mut previous = [before[0], before[1], before[2], before[3]];
-    if let Some(words) = rupti::pma::deltas(after, &mut previous, [0, 4, 8, 12]) {
-        out[..4].copy_from_slice(&words);
-        out[4] = after[4].wrapping_sub(before[4]);
-    }
-}
-
-#[no_mangle]
-extern "C" fn pm_metric(index: u32, delta: &[u32; 20], peak: u32) -> f64 {
-    let (num, den) = rupti::pma::eval_metric(index, delta, peak);
-    num as f64 / den as f64
-}
-
-#[no_mangle]
-extern "C" fn pm_interval(ns: u64) -> bool {
-    rupti::pma::pm_interval_valid(ns)
-}
-
-#[no_mangle]
-extern "C" fn pm_index(sequence: u64, capacity: u64) -> u64 {
-    rupti::pma::SampleRing::index(sequence, capacity)
-}
-
-#[no_mangle]
-extern "C" fn pm_catch_up(read: &mut u64, published: u64, capacity: u64, overflow: bool) -> bool {
-    let next = rupti::pma::SampleRing {
-        read: *read,
-        overflow,
-    }
-    .catch_up(published, capacity);
-    *read = next.read;
-    next.overflow
 }

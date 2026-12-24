@@ -1431,3 +1431,165 @@ fn issue_59_shmem_limit_config_and_memset_channel() {
     let ms = encode_work(&wm, 10, 20, 0, &ext);
     assert_eq!(ms[10], 1);
 }
+
+#[test]
+fn pr_d_verified_profiler_ops() {
+    use rupti::cupti_ops::{
+        profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
+        profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
+        profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
+        PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_SAMPLES,
+        PM_SAMPLE_SIZE,
+    };
+
+    assert!(profiler_valid_plan(PLAN_SIGNATURE, 1));
+    assert!(profiler_valid_plan(PLAN_SIGNATURE, PM_ALL_METRICS));
+    assert!(!profiler_valid_plan(PLAN_SIGNATURE, 0));
+    assert!(!profiler_valid_plan(PLAN_SIGNATURE, PM_ALL_METRICS + 1));
+    assert!(!profiler_valid_plan(0, 1));
+
+    assert_eq!(profiler_image_capacity(0), None);
+    assert_eq!(profiler_image_capacity(PM_HEADER_SIZE), None);
+    assert_eq!(
+        profiler_image_capacity(PM_HEADER_SIZE + PM_SAMPLE_SIZE - 1),
+        None
+    );
+    assert_eq!(
+        profiler_image_capacity(PM_HEADER_SIZE + PM_SAMPLE_SIZE),
+        Some(1)
+    );
+    assert_eq!(
+        profiler_image_capacity(PM_HEADER_SIZE + PM_MAX_SAMPLES * PM_SAMPLE_SIZE),
+        Some(PM_MAX_SAMPLES)
+    );
+    assert_eq!(
+        profiler_image_capacity(PM_HEADER_SIZE + (PM_MAX_SAMPLES + 1) * PM_SAMPLE_SIZE),
+        None
+    );
+
+    assert!(profiler_image_header_valid(PLAN_SIGNATURE, 1, 0, 1));
+    assert!(profiler_image_header_valid(PLAN_SIGNATURE, 1, 1, 1));
+    assert!(!profiler_image_header_valid(PLAN_SIGNATURE, 1, 2, 1));
+    assert!(!profiler_image_header_valid(0, 1, 0, 1));
+
+    assert_eq!(profiler_data_size(0), None);
+    assert_eq!(profiler_data_size(1), Some(PM_HEADER_SIZE + PM_SAMPLE_SIZE));
+    assert_eq!(
+        profiler_data_size(PM_MAX_SAMPLES as u32),
+        Some(PM_HEADER_SIZE + PM_MAX_SAMPLES * PM_SAMPLE_SIZE)
+    );
+    assert_eq!(profiler_data_size(PM_MAX_SAMPLES as u32 + 1), None);
+
+    assert_eq!(profiler_sample_offset(0), Some(PM_HEADER_SIZE));
+    assert_eq!(
+        profiler_sample_offset(PM_MAX_SAMPLES - 1),
+        Some(PM_HEADER_SIZE + (PM_MAX_SAMPLES - 1) * PM_SAMPLE_SIZE)
+    );
+    assert_eq!(profiler_sample_offset(PM_MAX_SAMPLES), None);
+
+    assert_eq!(profiler_pm_status(0), 0);
+    assert_eq!(profiler_pm_status(-13), 35);
+    assert_eq!(profiler_pm_status(-1), 35);
+    assert_eq!(profiler_pm_status(0x1b), 35);
+    assert_eq!(profiler_pm_status(0x6b), 35);
+    assert_eq!(profiler_pm_status(-16), 12);
+    assert_eq!(profiler_pm_status(-19), 27);
+
+    assert_eq!(
+        profiler_configure_check(
+            true,
+            false,
+            100_000,
+            4096,
+            PLAN_SIGNATURE,
+            1,
+            0,
+            PM_ALL_METRICS
+        ),
+        (1, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            100_000,
+            4096,
+            PLAN_SIGNATURE,
+            PM_ALL_METRICS,
+            0,
+            PM_BASIC_METRICS
+        ),
+        (27, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            100_000,
+            4096,
+            PLAN_SIGNATURE,
+            1,
+            2,
+            PM_ALL_METRICS
+        ),
+        (27, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(false, false, 50, 4096, PLAN_SIGNATURE, 1, 0, PM_ALL_METRICS),
+        (1, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            100_000,
+            50,
+            PLAN_SIGNATURE,
+            1,
+            0,
+            PM_ALL_METRICS
+        ),
+        (1, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            100_000,
+            100 * PM_SAMPLE_SIZE,
+            PLAN_SIGNATURE,
+            1,
+            0,
+            PM_ALL_METRICS
+        ),
+        (0, 100)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            100_000,
+            100_000 * PM_SAMPLE_SIZE,
+            PLAN_SIGNATURE,
+            1,
+            0,
+            PM_ALL_METRICS
+        ),
+        (0, PM_MAX_SAMPLES as u64)
+    );
+    assert_eq!(
+        profiler_configure_check(false, false, 50, 1, PLAN_SIGNATURE, 1, 1, PM_ALL_METRICS),
+        (0, 1)
+    );
+
+    assert_eq!(profiler_decode_stop_reason(5, 5), 1);
+    assert_eq!(profiler_decode_stop_reason(4, 5), 2);
+
+    let prev = [u32::MAX; 20];
+    let cur = [9u32; 20];
+    assert_eq!(profiler_sample_deltas(&prev, &cur), [10u32; 20]);
+
+    assert_eq!(profiler_deadline_catchup(1000, 900, 100), 1000);
+    assert_eq!(profiler_deadline_catchup(1000, 1250, 100), 1200);
+    assert_eq!(profiler_deadline_catchup(1000, 1250, 0), 1000);
+}

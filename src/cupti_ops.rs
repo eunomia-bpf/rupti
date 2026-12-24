@@ -416,3 +416,133 @@ pub fn fnv1a_bytes(bytes: &[u8]) -> u32 {
     }
     hash
 }
+
+pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
+pub const PM_MAX_SAMPLES: usize = 65_536;
+pub const PM_MAX_GPUS: usize = 16;
+pub const PM_METRIC_COUNT: usize = 21;
+pub const PM_ALL_METRICS: u32 = (1u32 << PM_METRIC_COUNT) - 1;
+pub const PM_BASIC_METRICS: u32 = 0x2b3;
+pub const PM_HEADER_SIZE: usize = 16;
+pub const PM_SAMPLE_SIZE: usize = 104;
+
+pub fn profiler_valid_plan(signature: u32, mask: u32) -> bool {
+    signature == PLAN_SIGNATURE && mask > 0 && mask <= PM_ALL_METRICS
+}
+
+#[allow(clippy::manual_is_multiple_of)]
+pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
+    if bytes < PM_HEADER_SIZE {
+        return None;
+    }
+    let payload = bytes - PM_HEADER_SIZE;
+    let cap = payload / PM_SAMPLE_SIZE;
+    if cap == 0 || cap > PM_MAX_SAMPLES || payload % PM_SAMPLE_SIZE != 0 {
+        return None;
+    }
+    Some(cap)
+}
+
+pub fn profiler_image_header_valid(
+    signature: u32,
+    mask: u32,
+    count: usize,
+    capacity: usize,
+) -> bool {
+    profiler_valid_plan(signature, mask) && count <= capacity
+}
+
+pub fn profiler_data_size(max_samples: u32) -> Option<usize> {
+    let n = max_samples as usize;
+    if n == 0 || n > PM_MAX_SAMPLES {
+        None
+    } else {
+        Some(PM_HEADER_SIZE + n * PM_SAMPLE_SIZE)
+    }
+}
+
+pub fn profiler_sample_offset(index: usize) -> Option<usize> {
+    if index < PM_MAX_SAMPLES {
+        Some(PM_HEADER_SIZE + index * PM_SAMPLE_SIZE)
+    } else {
+        None
+    }
+}
+
+pub fn profiler_pm_status(rc: i32) -> i32 {
+    if rc == -13 || rc == -1 || rc == 0x1b || rc == 0x6b {
+        35
+    } else if rc == 0 {
+        0
+    } else if rc == -16 {
+        12
+    } else {
+        27
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn profiler_configure_check(
+    running: bool,
+    stopped: bool,
+    sampling_interval: u64,
+    hw_buf_bytes: usize,
+    plan_sig: u32,
+    plan_mask: u32,
+    trigger_mode: u32,
+    available: u32,
+) -> (i32, u64) {
+    if running || stopped || sampling_interval == 0 || hw_buf_bytes == 0 {
+        return (1, 0);
+    }
+    if !profiler_valid_plan(plan_sig, plan_mask)
+        || trigger_mode > 1
+        || (plan_mask & !available) != 0
+    {
+        return (27, 0);
+    }
+    let continuous = trigger_mode == 0;
+    if continuous && !crate::pma::pm_interval_valid(sampling_interval) {
+        return (1, 0);
+    }
+    let cap = if continuous {
+        hw_buf_bytes / PM_SAMPLE_SIZE
+    } else {
+        1
+    };
+    if cap == 0 {
+        return (1, 0);
+    }
+    let clamped = if cap > PM_MAX_SAMPLES {
+        PM_MAX_SAMPLES
+    } else {
+        cap
+    };
+    (0, clamped as u64)
+}
+
+pub fn profiler_decode_stop_reason(count: usize, capacity: usize) -> u32 {
+    if count == capacity {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn profiler_sample_deltas(prev: &[u32; 20], cur: &[u32; 20]) -> [u32; 20] {
+    let mut out = [0u32; 20];
+    let mut i = 0usize;
+    while i < 20 {
+        out[i] = cur[i].wrapping_sub(prev[i]);
+        i += 1;
+    }
+    out
+}
+
+pub fn profiler_deadline_catchup(deadline: u64, now: u64, interval: u64) -> u64 {
+    if interval != 0 && now > deadline {
+        deadline.wrapping_add(((now - deadline) / interval).wrapping_mul(interval))
+    } else {
+        deadline
+    }
+}
