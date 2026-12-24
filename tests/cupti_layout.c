@@ -105,7 +105,27 @@ SYNC(Synchronization2, 56);
 FIELD(Synchronization2, cudaEventSyncId, 40);
 FIELD(Synchronization2, returnValue, 48);
 KERNEL(Kernel11, 224);
+FIELD(Kernel11, isSharedMemoryCarveoutRequested, 137);
+FIELD(Kernel11, sharedMemoryCarveoutRequested, 138);
+FIELD(Kernel11, channelID, 168);
+FIELD(Kernel11, channelType, 172);
+FIELD(Kernel11, maxPotentialClusterSize, 200);
+FIELD(Kernel11, maxActiveClusters, 204);
 FIELD(Kernel11, priority, 216);
+FIELD(Memcpy6, graphNodeId, 64);
+FIELD(Memcpy6, graphId, 72);
+FIELD(Memcpy6, channelID, 76);
+FIELD(Memcpy6, channelType, 80);
+FIELD(Memset4, graphNodeId, 64);
+FIELD(Memset4, graphId, 72);
+FIELD(Memset4, channelID, 76);
+FIELD(Memset4, channelType, 80);
+_Static_assert(CUPTI_CHANNEL_TYPE_COMPUTE == 1 && CUPTI_CHANNEL_TYPE_ASYNC_MEMCPY == 2, "channel types");
+_Static_assert(CUPTI_ACTIVITY_MEMORY_KIND_PAGEABLE == 1 && CUPTI_ACTIVITY_MEMORY_KIND_PINNED == 2 &&
+               CUPTI_ACTIVITY_MEMORY_KIND_DEVICE == 3 && CUPTI_ACTIVITY_MEMORY_KIND_ARRAY == 4 &&
+               CUPTI_ACTIVITY_MEMORY_KIND_MANAGED == 5, "memory kinds");
+_Static_assert(CUPTI_ACTIVITY_MEMCPY_KIND_HTOD == 1 && CUPTI_ACTIVITY_MEMCPY_KIND_DTOH == 2 &&
+               CUPTI_ACTIVITY_MEMCPY_KIND_DTOD == 8 && CUPTI_ACTIVITY_MEMCPY_KIND_HTOH == 9, "memcpy kinds");
 #endif
 SIZE(CudaEvent2, 56);
 COMMON(CudaEvent2);
@@ -249,6 +269,20 @@ int main(void) {
   CUpti_ActivityExternalCorrelation x;
   READ(x);
   assert(x.kind == 39 && x.externalKind == 2 && x.externalId == 34 && x.correlationId == 12);
+#if PROFILE == 13 && defined(KERNEL11)
+  CUpti_ActivityKernel11 k11;
+  READ(k11);
+  assert(k11.kind == 10 && k11.channelID == 7 && k11.channelType == 1);
+  assert(k11.isSharedMemoryCarveoutRequested == 1 && k11.sharedMemoryCarveoutRequested == 100);
+  assert(k11.sharedMemoryConfig == 2 && k11.sharedMemoryExecuted == 233472);
+  assert(k11.maxPotentialClusterSize == 8 && k11.maxActiveClusters == 4);
+  assert(k11.localMemoryTotal == (uint32_t)270336000ULL && k11.localMemoryTotal_v2 == 270336000ULL);
+  assert(k11.priority == -3);
+  CUpti_ActivityMemcpy6 c6;
+  READ(c6);
+  assert(c6.kind == 1 && c6.copyKind == 8 && c6.srcKind == 3 && c6.dstKind == 3);
+  assert(c6.graphNodeId == 99 && c6.graphId == 77 && c6.channelID == 5 && c6.channelType == 1);
+#endif
   assert(getchar() == EOF);
   return 0;
 }

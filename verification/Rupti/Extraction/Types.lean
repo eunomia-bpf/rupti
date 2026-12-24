@@ -58,8 +58,22 @@ structure activity.KernelResources where
   cluster : Array Std.U32 3#usize
   padding : Std.U32
 
+/-- [rupti::activity::KernelExtra]
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/activity.rs', lines 14:0-17:69
+    Visibility: public -/
+structure activity.KernelExtra where
+  channel_id : Std.U32
+  channel_type : Std.U32
+  max_potential_cluster_size : Std.U32
+  max_active_clusters : Std.U32
+  local_memory_total : Std.U64
+  priority : Std.I32
+  is_carveout_requested : Std.U8
+  carveout_requested : Std.U8
+  pad : Std.U16
+
 /-- [rupti::activity::Cursor]
-    Source: 'src/activity.rs', lines 304:0-308:1
+    Source: 'src/activity.rs', lines 308:0-312:1
     Visibility: public -/
 structure activity.Cursor where
   pos : Std.Usize
@@ -67,7 +81,7 @@ structure activity.Cursor where
   skip : Bool
 
 /-- [rupti::activity::Buffer]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/activity.rs', lines 470:0-473:72
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/activity.rs', lines 485:0-488:72
     Visibility: public -/
 structure activity.Buffer where
   capacity : Std.Usize
