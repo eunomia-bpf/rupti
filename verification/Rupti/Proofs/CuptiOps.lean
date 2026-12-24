@@ -157,7 +157,19 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       ctx_def tid stream_uid ⦃ p =>
       (p.1 = 1#i32 ↔ in_fork ∨ invalid_out ∨ thread_default.val > 1) ∧
       (p.1 = 0#i32 ∨ p.1 = 1#i32 ∨ p.1 = 12#i32) ∧
-      (p.1 ≠ 0#i32 → p.2 = 0#u32) ⦄ := by
+      (p.1 ≠ 0#i32 → p.2 = 0#u32) ∧
+      (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
+        (stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) → p = (0#i32, tid)) ∧
+      (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
+        ¬(stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) →
+        (stream.val ≤ 1 ∨ is_default = true) →
+        p.1 = 0#i32 ∧ (has_ctx = true → p.2 = ctx_def)) ∧
+      (p.1 = 12#i32 ↔
+        ¬in_fork ∧ ¬invalid_out ∧ thread_default.val ≤ 1 ∧
+        stream.val > 2 ∧ is_default = false ∧ stream_uid = 0#u32) ∧
+      (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
+        stream.val > 2 → is_default = false → stream_uid ≠ 0#u32 →
+        p = (0#i32, stream_uid)) ⦄ := by
   unfold stream_id_route
   cases in_fork <;> cases invalid_out <;> cases is_default <;> cases has_ctx <;> step*
 
@@ -183,7 +195,13 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
     alloc_match_entry alloc entry_addr entry_kind entry_ctx addr kind ctx ⦃ a =>
       a.val ≤ 3 ∧
       (a = 1#u32 ↔ alloc = true ∧ entry_addr = 0#u64) ∧
-      (a = 2#u32 → alloc = false ∧ entry_addr = addr) ⦄ := by
+      (a = 2#u32 ↔ alloc = false ∧ entry_addr = addr ∧
+        ((kind = 2#u32 ∧ entry_kind = 2#u32) ∨ (kind ≠ 2#u32 ∧ entry_ctx = ctx))) ∧
+      (a = 3#u32 ↔
+        ¬(alloc = true ∧ entry_addr = 0#u64) ∧
+        ¬(alloc = false ∧ entry_addr = addr ∧
+          ((kind = 2#u32 ∧ entry_kind = 2#u32) ∨ (kind ≠ 2#u32 ∧ entry_ctx = ctx))) ∧
+        entry_addr = 0#u64 ∧ entry_kind = 0#u32) ⦄ := by
   unfold alloc_match_entry
   cases alloc <;> step*
 
@@ -366,43 +384,82 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 
 @[step] theorem nvtx_stack_find_loop_spec
     (frames : Slice NvtxFrame) (d : Usize) (domain : U64) (m k : Usize)
-    (hm : m.val ≤ d.val) (hk : k.val ≤ d.val)
+    (hm : m.val ≤ d.val) (hk : k.val ≤ d.val) (hk_len : k.val ≤ frames.val.length)
+    (hkm : m.val < d.val → k.val = m.val)
     (hm_ok : m.val < d.val → m.val < frames.val.length ∧
-      (frames.val[m.val]?).map (·.domain) = some domain) :
+      (frames.val[m.val]?).map (·.domain) = some domain)
+    (hm_lifo : ∀ j, k.val ≤ j → j < min d.val frames.val.length →
+      (frames.val[j]?).map (·.domain) = some domain → m.val < d.val ∧ j ≤ m.val) :
     nvtx_stack_find_loop frames d domain m k ⦃ out =>
       out.val ≤ d.val ∧
       (out.val < d.val → out.val < frames.val.length ∧
-        (frames.val[out.val]?).map (·.domain) = some domain) ⦄ := by
+        (frames.val[out.val]?).map (·.domain) = some domain) ∧
+      (∀ j, j < min d.val frames.val.length →
+        (frames.val[j]?).map (·.domain) = some domain → out.val < d.val ∧ j ≤ out.val) ⦄ := by
   unfold nvtx_stack_find_loop
   apply loop.spec_decr_nat
     (fun s => s.2.val)
-    (fun s => s.1.val ≤ d.val ∧ s.2.val ≤ d.val ∧
+    (fun s => s.1.val ≤ d.val ∧ s.2.val ≤ d.val ∧ s.2.val ≤ frames.val.length ∧
+      (s.1.val < d.val → s.2.val = s.1.val) ∧
       (s.1.val < d.val → s.1.val < frames.val.length ∧
-        (frames.val[s.1.val]?).map (·.domain) = some domain))
-  · rintro ⟨m1, k1⟩ ⟨hm1, hk1, hok1⟩
-    dsimp only at hm1 hk1 hok1
+        (frames.val[s.1.val]?).map (·.domain) = some domain) ∧
+      (∀ j, s.2.val ≤ j → j < min d.val frames.val.length →
+        (frames.val[j]?).map (·.domain) = some domain → s.1.val < d.val ∧ j ≤ s.1.val))
+  · rintro ⟨m1, k1⟩ ⟨hm1, hk1, hk1_len, hkm1, hok1, hlifo1⟩
+    dsimp only at hm1 hk1 hk1_len hkm1 hok1 hlifo1
     unfold nvtx_stack_find_loop.body
       CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
     step*
-    refine ⟨by omega, by omega, ?_, by omega⟩
-    intro _
-    refine ⟨by omega, ?_⟩
-    rw [List.getElem?_eq_getElem (by omega : prev.val < frames.val.length)]
-    simp only [Option.map_some, Option.some.injEq]
-    rw [← nf_post1]
-    exact ‹nf.domain = domain›
-  · exact ⟨hm, hk, hm_ok⟩
+    · refine ⟨by omega, by omega, by omega, fun _ => trivial, ?_, ?_, by omega⟩
+      · intro _
+        refine ⟨by omega, ?_⟩
+        rw [List.getElem?_eq_getElem (by omega : prev.val < frames.val.length)]
+        simp only [Option.map_some, Option.some.injEq]
+        rw [← nf_post1]
+        exact ‹nf.domain = domain›
+      · intro j hj_ge hj_lt hdom
+        by_cases hjeq : j = prev.val
+        · exact ⟨by omega, by omega⟩
+        · have hge : k1.val ≤ j := by omega
+          have ⟨hlt, _⟩ := hlifo1 j hge hj_lt hdom
+          exact absurd ‹m1 = d› (by intro heq; rw [heq] at hlt; omega)
+    · refine ⟨Nat.le_refl _, by omega, by omega, fun hlt => by omega, fun hlt => by omega, ?_, by omega⟩
+      intro j hj_ge hj_lt hdom
+      by_cases hjeq : j = prev.val
+      · subst hjeq
+        rw [List.getElem?_eq_getElem (by omega : prev.val < frames.val.length)] at hdom
+        simp only [Option.map_some, Option.some.injEq] at hdom
+        rw [← nf_post1] at hdom
+        exact absurd hdom ‹¬nf.domain = domain›
+      · have ⟨hlt, _⟩ := hlifo1 j (by omega) hj_lt hdom
+        rw [‹m1 = d›] at hlt
+        omega
+    · refine ⟨hm1, hok1, ?_⟩
+      intro j hj_lt hdom
+      have hm_lt : m1.val < d.val := by
+        have : m1.val ≠ d.val := fun heq => ‹¬m1 = d› (UScalar.eq_of_val_eq heq)
+        omega
+      have hk_eq : k1.val = m1.val := hkm1 hm_lt
+      by_cases hj : j < k1.val
+      · exact ⟨hm_lt, by omega⟩
+      · exact hlifo1 j (by omega) hj_lt hdom
+    · refine ⟨hm1, hok1, ?_⟩
+      intro j hj_lt hdom
+      exact hlifo1 j (by scalar_tac) hj_lt hdom
+  · exact ⟨hm, hk, hk_len, hkm, hm_ok, hm_lifo⟩
 
 @[step] theorem nvtx_stack_find_spec
     (frames : Slice NvtxFrame) (d : Usize) (domain : U64) :
     nvtx_stack_find frames d domain ⦃ out =>
       out.val ≤ d.val ∧
       (out.val < d.val → out.val < frames.val.length ∧
-        (frames.val[out.val]?).map (·.domain) = some domain) ⦄ := by
+        (frames.val[out.val]?).map (·.domain) = some domain) ∧
+      (∀ j, j < min d.val frames.val.length →
+        (frames.val[j]?).map (·.domain) = some domain → out.val < d.val ∧ j ≤ out.val) ⦄ := by
   unfold nvtx_stack_find
     CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
   step*
-  split <;> step*
+  split <;> (step*; exact ⟨out_post, out_post1, out_post2⟩)
 
 @[step] theorem nvtx_stack_compact_loop_spec
     (frames : Slice NvtxFrame) («end» j : Usize) :

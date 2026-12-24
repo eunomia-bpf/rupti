@@ -61,7 +61,7 @@ extern "C" fn scope_domain_update(domain: u32, id: u32, on: bool) {
 
 #[no_mangle]
 extern "C" fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
-    if !SCOPED.load(Ordering::Relaxed) || context.is_null() {
+    if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }
     let base = ffi::uid(context);
@@ -131,11 +131,11 @@ extern "C" fn rs_cupti_disable_ctx(context: *mut c_void, kind: u32) -> i32 {
 }
 
 #[no_mangle]
-extern "C" fn report_callback(domain: u32, id: u32, data: *const c_void) {
-    emit_callback(domain, id, data);
+unsafe extern "C" fn report_callback(domain: u32, id: u32, data: *const c_void) {
+    unsafe { emit_callback(domain, id, data) };
 }
 
-pub(crate) fn emit_callback(domain: u32, id: u32, data: *const c_void) {
+pub(crate) unsafe fn emit_callback(domain: u32, id: u32, data: *const c_void) {
     let Some(slot) = domain_mask_index(domain).and_then(|idx| DOMAINS.get(idx)) else {
         return;
     };
@@ -143,8 +143,10 @@ pub(crate) fn emit_callback(domain: u32, id: u32, data: *const c_void) {
         return;
     }
     if ffi::callback_enter() {
-        unsafe { ffi::dispatch_cb(domain, id, data) };
-        ffi::callback_leave();
+        unsafe {
+            ffi::dispatch_cb(domain, id, data);
+            ffi::callback_leave();
+        }
     }
 }
 

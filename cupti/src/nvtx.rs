@@ -61,17 +61,29 @@ struct NvtxExportVersionInfo {
 #[repr(C)]
 struct Marker {
     state: AtomicU32,
-    hash: u32,
-    text: *const c_char,
+    hash: UnsafeCell<u32>,
+    text: UnsafeCell<*const c_char>,
+}
+unsafe impl Sync for Marker {}
+
+struct SlotBytes<const M: usize> {
+    ready: AtomicBool,
+    buf: UnsafeCell<[u8; M]>,
+}
+unsafe impl<const M: usize> Sync for SlotBytes<M> {}
+
+impl<const M: usize> SlotBytes<M> {
+    const fn empty() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            buf: UnsafeCell::new([0; M]),
+        }
+    }
 }
 
-struct SyncBytes<const N: usize, const M: usize>(UnsafeCell<[[u8; M]; N]>);
-unsafe impl<const N: usize, const M: usize> Sync for SyncBytes<N, M> {}
-
-static REG_STRINGS: SyncBytes<NVTX_REG_CAP, 128> =
-    SyncBytes(UnsafeCell::new([[0; 128]; NVTX_REG_CAP]));
+static REG_STRINGS: [SlotBytes<128>; NVTX_REG_CAP] = [const { SlotBytes::empty() }; NVTX_REG_CAP];
 static REG_USED: AtomicU32 = AtomicU32::new(0);
-static DOMAINS: SyncBytes<NVTX_DOM_CAP, 64> = SyncBytes(UnsafeCell::new([[0; 64]; NVTX_DOM_CAP]));
+static DOMAINS: [SlotBytes<64>; NVTX_DOM_CAP] = [const { SlotBytes::empty() }; NVTX_DOM_CAP];
 static DOM_USED: AtomicU32 = AtomicU32::new(0);
 
 static MARKER_ID: AtomicU32 = AtomicU32::new(0);
@@ -165,18 +177,19 @@ fn with_start_shard<R>(
         return None;
     }
     let (shard, _) = nvtx_range_shard_home(range_id);
-    while SHARD_LOCKS[shard].swap(true, Ordering::Acquire) {
+    let lock = SHARD_LOCKS.get(shard)?;
+    while lock.swap(true, Ordering::Acquire) {
         ffi::yield_now();
     }
     let gen = nvtx_start_gen(START_EPOCH.load(Ordering::Acquire));
     let slice = unsafe {
         let base = tbl
             .cast::<NvtxStartSlot>()
-            .add(shard * NVTX_START_SHARD_CAP);
+            .add(shard.wrapping_mul(NVTX_START_SHARD_CAP));
         core::slice::from_raw_parts_mut(base, NVTX_START_SHARD_CAP)
     };
     let out = f(slice, gen);
-    SHARD_LOCKS[shard].store(false, Ordering::Release);
+    lock.store(false, Ordering::Release);
     Some(out)
 }
 
@@ -186,6 +199,19 @@ unsafe fn cstr_len_bounded(s: *const c_char, max: usize) -> usize {
         n += 1;
     }
     n
+}
+
+/// Compare a NUL-terminated C string `p` against non-NUL byte slice `src`.
+/// Stops immediately at the first differing byte (including `p`'s NUL terminator),
+/// never reading past `p`'s allocation on hash collisions.
+unsafe fn cstr_eq_bytes(p: *const c_char, src: &[u8]) -> bool {
+    let p = p.cast::<u8>();
+    for (i, &b) in src.iter().enumerate() {
+        if unsafe { *p.add(i) } != b {
+            return false;
+        }
+    }
+    unsafe { *p.add(src.len()) == 0 }
 }
 
 fn alloc_arena(len: usize) -> Option<usize> {
@@ -207,7 +233,7 @@ fn alloc_arena(len: usize) -> Option<usize> {
 }
 
 unsafe fn intern_slot_probe(
-    slot: &mut Marker,
+    slot: &Marker,
     arena: *mut u8,
     src: &[u8],
     hash: u32,
@@ -219,16 +245,16 @@ unsafe fn intern_slot_probe(
             continue;
         }
         let occupied = state == live;
-        let same = occupied && slot.hash == hash;
-        let equal = same
-            && unsafe {
-                let cur =
-                    core::slice::from_raw_parts(slot.text.cast::<u8>(), src.len().wrapping_add(1));
-                cur.get(src.len()) == Some(&0) && cur.get(..src.len()) == Some(src)
-            };
+        let same = occupied && unsafe { *slot.hash.get() } == hash;
+        let existing = if same {
+            unsafe { *slot.text.get() }
+        } else {
+            null()
+        };
+        let equal = same && !existing.is_null() && unsafe { cstr_eq_bytes(existing, src) };
         match intern_action(occupied, same, equal) {
             0 => return None,
-            2 => return Some(slot.text),
+            2 => return Some(existing),
             _ => {}
         }
         if slot
@@ -242,19 +268,20 @@ unsafe fn intern_slot_probe(
             slot.state.store(0, Ordering::Release);
             return Some(FALLBACK_MARKER);
         };
-        slot.hash = hash;
-        unsafe {
+        let dst = unsafe {
             let dst = arena.add(off);
             core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
             *dst.add(src.len()) = 0;
-            slot.text = dst.cast();
-        }
+            *slot.hash.get() = hash;
+            *slot.text.get() = dst.cast();
+            dst.cast::<c_char>()
+        };
         slot.state.store(live, Ordering::Release);
-        return Some(slot.text);
+        return Some(dst);
     }
 }
 
-fn marker_name(text: *const c_char) -> *const c_char {
+unsafe fn marker_name(text: *const c_char) -> *const c_char {
     if text.is_null() {
         return null();
     }
@@ -275,7 +302,7 @@ fn marker_name(text: *const c_char) -> *const c_char {
     let hash = fnv1a_bytes(src);
     let live = nvtx_live_tag(INTERN_GEN.load(Ordering::Acquire));
     for step in 0..NVTX_INTERN_CAP as u32 {
-        let slot = unsafe { &mut *markers.add(intern_slot(hash, step) as usize) };
+        let slot = unsafe { &*markers.add(intern_slot(hash, step) as usize) };
         if let Some(found) = unsafe { intern_slot_probe(slot, arena, src, hash, live) } {
             return found;
         }
@@ -283,19 +310,18 @@ fn marker_name(text: *const c_char) -> *const c_char {
     FALLBACK_MARKER
 }
 
-fn attr_text(attr: *const NvtxEventAttributes, narrow: &mut [u8; 128]) -> *const c_char {
+unsafe fn attr_text(attr: *const NvtxEventAttributes, narrow: &mut [u8; 128]) -> *const c_char {
     if !valid(attr, 1) {
         return null();
     }
     let a = unsafe { &*attr };
     match a.message_type {
         1 => a.message.cast(),
-        3 => match nvtx_reg_handle_index(a.message as usize, REG_USED.load(Ordering::Relaxed)) {
-            Some(i) => unsafe {
-                (*REG_STRINGS.0.get())
-                    .get(i)
-                    .map_or(null(), |s| s.as_ptr().cast())
-            },
+        3 => match nvtx_reg_handle_index(a.message as usize, REG_USED.load(Ordering::Acquire)) {
+            Some(i) => REG_STRINGS
+                .get(i)
+                .filter(|s| s.ready.load(Ordering::Acquire))
+                .map_or(null(), |s| s.buf.get().cast()),
             None => null(),
         },
         2 => {
@@ -331,7 +357,7 @@ fn tls_depth() -> u32 {
     }
 }
 
-fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, range: u64) {
+unsafe fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, range: u64) {
     let (mut dp, mut gp, mut ep) = (null_mut(), null_mut(), null_mut());
     let (frames, depth, rgen, repoch) = unsafe {
         let fp = ffi::nvtx_tls(&mut dp, &mut gp, &mut ep);
@@ -381,7 +407,7 @@ fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, range: 
             id: key,
             dynamic: ffi::owner_pid(),
             stream: ffi::gettid(),
-            name: marker_name(text) as usize,
+            name: unsafe { marker_name(text) } as usize,
             ..crate::empty_work()
         };
         let now = ffi::timestamp();
@@ -391,7 +417,7 @@ fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, range: 
     }
 }
 
-fn marker_in_domain(
+unsafe fn marker_in_domain(
     id: u32,
     name: &'static CStr,
     domain: *mut c_void,
@@ -409,14 +435,17 @@ fn marker_in_domain(
         _ => (&raw const text).cast(),
     };
     let info: [*const c_void; 3] = [name.as_ptr().cast(), payload, result];
-    emit_callback(5, id, info.as_ptr().cast());
+    unsafe { emit_callback(5, id, info.as_ptr().cast()) };
     if (ffi::current_mask() & (1u64 << 12)) != 0 {
-        emit_nvtx_activity(id, domain, text, range);
+        unsafe { emit_nvtx_activity(id, domain, text, range) };
     }
-    ffi::finish();
+    unsafe { ffi::finish() };
 }
 
-fn next_nvtx_sym<F: Copy>(cache: &'static AtomicPtr<c_void>, name: &'static CStr) -> Option<F> {
+unsafe fn next_nvtx_sym<F: Copy>(
+    cache: &'static AtomicPtr<c_void>,
+    name: &'static CStr,
+) -> Option<F> {
     let p = cache.load(Ordering::Acquire);
     if !p.is_null() {
         return (p as usize != 1)
@@ -437,136 +466,146 @@ fn next_nvtx_sym<F: Copy>(cache: &'static AtomicPtr<c_void>, name: &'static CStr
     }
 }
 
-fn nvtx_start_local(name: &'static CStr, domain: *mut c_void, text: *const c_char) -> u64 {
+unsafe fn nvtx_start_local(name: &'static CStr, domain: *mut c_void, text: *const c_char) -> u64 {
     let key = u64::from(MARKER_ID.fetch_add(1, Ordering::SeqCst).wrapping_add(1));
-    marker_in_domain(4, name, domain, text, key, (&raw const key).cast());
+    unsafe { marker_in_domain(4, name, domain, text, key, (&raw const key).cast()) };
     key
 }
 
-fn nvtx_push_local(name: &'static CStr, domain: *mut c_void, text: *const c_char) -> c_int {
+unsafe fn nvtx_push_local(name: &'static CStr, domain: *mut c_void, text: *const c_char) -> c_int {
     let rc = tls_depth() as c_int;
-    marker_in_domain(8, name, domain, text, 0, (&raw const rc).cast());
+    unsafe { marker_in_domain(8, name, domain, text, 0, (&raw const rc).cast()) };
     rc
 }
 
-fn nvtx_pop_local(name: &'static CStr, domain: *mut c_void) -> c_int {
+unsafe fn nvtx_pop_local(name: &'static CStr, domain: *mut c_void) -> c_int {
     let rc = tls_depth().wrapping_sub(1) as c_int;
-    marker_in_domain(11, name, domain, null(), 0, (&raw const rc).cast());
+    unsafe { marker_in_domain(11, name, domain, null(), 0, (&raw const rc).cast()) };
     rc
 }
 
 #[no_mangle]
 unsafe extern "C" fn rs_nvtx_mark_a(message: *const c_char) {
     if let Some(real) =
-        next_nvtx_sym::<unsafe extern "C" fn(*const c_char)>(&CACHE_MARK, c"nvtxMarkA")
+        unsafe { next_nvtx_sym::<unsafe extern "C" fn(*const c_char)>(&CACHE_MARK, c"nvtxMarkA") }
     {
         unsafe { real(message) };
     }
-    marker_in_domain(1, c"nvtxMarkA", null_mut(), message, 0, null());
+    unsafe { marker_in_domain(1, c"nvtxMarkA", null_mut(), message, 0, null()) };
 }
 
 #[no_mangle]
 unsafe extern "C" fn rs_nvtx_range_push_a(message: *const c_char) -> c_int {
-    let rc = match next_nvtx_sym::<unsafe extern "C" fn(*const c_char) -> c_int>(
-        &CACHE_PUSH,
-        c"nvtxRangePushA",
-    ) {
+    let rc = match unsafe {
+        next_nvtx_sym::<unsafe extern "C" fn(*const c_char) -> c_int>(
+            &CACHE_PUSH,
+            c"nvtxRangePushA",
+        )
+    } {
         Some(real) => unsafe { real(message) },
         None => tls_depth() as c_int,
     };
-    marker_in_domain(
-        8,
-        c"nvtxRangePushA",
-        null_mut(),
-        message,
-        0,
-        (&raw const rc).cast(),
-    );
+    unsafe {
+        marker_in_domain(
+            8,
+            c"nvtxRangePushA",
+            null_mut(),
+            message,
+            0,
+            (&raw const rc).cast(),
+        )
+    };
     rc
 }
 
 #[no_mangle]
 unsafe extern "C" fn rs_nvtx_range_pop() -> c_int {
-    let rc = match next_nvtx_sym::<unsafe extern "C" fn() -> c_int>(&CACHE_POP, c"nvtxRangePop") {
+    let rc = match unsafe {
+        next_nvtx_sym::<unsafe extern "C" fn() -> c_int>(&CACHE_POP, c"nvtxRangePop")
+    } {
         Some(real) => unsafe { real() },
         None => tls_depth().wrapping_sub(1) as c_int,
     };
-    marker_in_domain(
-        11,
-        c"nvtxRangePop",
-        null_mut(),
-        null(),
-        0,
-        (&raw const rc).cast(),
-    );
+    unsafe {
+        marker_in_domain(
+            11,
+            c"nvtxRangePop",
+            null_mut(),
+            null(),
+            0,
+            (&raw const rc).cast(),
+        )
+    };
     rc
 }
 
 #[no_mangle]
 unsafe extern "C" fn rs_nvtx_range_start_a(message: *const c_char) -> u64 {
-    let key = match next_nvtx_sym::<unsafe extern "C" fn(*const c_char) -> u64>(
-        &CACHE_START,
-        c"nvtxRangeStartA",
-    ) {
+    let key = match unsafe {
+        next_nvtx_sym::<unsafe extern "C" fn(*const c_char) -> u64>(
+            &CACHE_START,
+            c"nvtxRangeStartA",
+        )
+    } {
         Some(real) => unsafe { real(message) },
         None => u64::from(MARKER_ID.fetch_add(1, Ordering::SeqCst).wrapping_add(1)),
     };
-    marker_in_domain(
-        4,
-        c"nvtxRangeStartA",
-        null_mut(),
-        message,
-        key,
-        (&raw const key).cast(),
-    );
+    unsafe {
+        marker_in_domain(
+            4,
+            c"nvtxRangeStartA",
+            null_mut(),
+            message,
+            key,
+            (&raw const key).cast(),
+        )
+    };
     key
 }
 
 #[no_mangle]
 unsafe extern "C" fn rs_nvtx_range_end(range: u64) {
-    if let Some(real) = next_nvtx_sym::<unsafe extern "C" fn(u64)>(&CACHE_END, c"nvtxRangeEnd") {
+    if let Some(real) =
+        unsafe { next_nvtx_sym::<unsafe extern "C" fn(u64)>(&CACHE_END, c"nvtxRangeEnd") }
+    {
         unsafe { real(range) };
     }
-    marker_in_domain(7, c"nvtxRangeEnd", null_mut(), null(), range, null());
+    unsafe { marker_in_domain(7, c"nvtxRangeEnd", null_mut(), null(), range, null()) };
 }
 
 unsafe extern "C" fn nvtx3_mark_ex(attr: *const NvtxEventAttributes) {
     let mut b = [0u8; 128];
-    marker_in_domain(
-        1,
-        c"nvtxMarkEx",
-        null_mut(),
-        attr_text(attr, &mut b),
-        0,
-        null(),
-    );
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { marker_in_domain(1, c"nvtxMarkEx", null_mut(), text, 0, null()) };
 }
 unsafe extern "C" fn nvtx3_mark_a(msg: *const c_char) {
-    marker_in_domain(1, c"nvtxMarkA", null_mut(), msg, 0, null());
+    unsafe { marker_in_domain(1, c"nvtxMarkA", null_mut(), msg, 0, null()) };
 }
 unsafe extern "C" fn nvtx3_range_start_ex(attr: *const NvtxEventAttributes) -> u64 {
     let mut b = [0u8; 128];
-    nvtx_start_local(c"nvtxRangeStartEx", null_mut(), attr_text(attr, &mut b))
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { nvtx_start_local(c"nvtxRangeStartEx", null_mut(), text) }
 }
 unsafe extern "C" fn nvtx3_range_start_a(msg: *const c_char) -> u64 {
-    nvtx_start_local(c"nvtxRangeStartA", null_mut(), msg)
+    unsafe { nvtx_start_local(c"nvtxRangeStartA", null_mut(), msg) }
 }
 unsafe extern "C" fn nvtx3_range_end(range: u64) {
-    marker_in_domain(7, c"nvtxRangeEnd", null_mut(), null(), range, null());
+    unsafe { marker_in_domain(7, c"nvtxRangeEnd", null_mut(), null(), range, null()) };
 }
 unsafe extern "C" fn nvtx3_range_push_ex(attr: *const NvtxEventAttributes) -> c_int {
     let mut b = [0u8; 128];
-    nvtx_push_local(c"nvtxRangePushEx", null_mut(), attr_text(attr, &mut b))
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { nvtx_push_local(c"nvtxRangePushEx", null_mut(), text) }
 }
 unsafe extern "C" fn nvtx3_range_push_a(msg: *const c_char) -> c_int {
-    nvtx_push_local(c"nvtxRangePushA", null_mut(), msg)
+    unsafe { nvtx_push_local(c"nvtxRangePushA", null_mut(), msg) }
 }
 unsafe extern "C" fn nvtx3_range_pop() -> c_int {
-    nvtx_pop_local(c"nvtxRangePop", null_mut())
+    unsafe { nvtx_pop_local(c"nvtxRangePop", null_mut()) }
 }
 
-fn copy_cstr_slot<const N: usize, const M: usize>(
-    table: &SyncBytes<N, M>,
+unsafe fn copy_cstr_slot<const N: usize, const M: usize>(
+    table: &[SlotBytes<M>; N],
     counter: &AtomicU32,
     src: *const c_char,
     allow_null: bool,
@@ -583,66 +622,64 @@ fn copy_cstr_slot<const N: usize, const M: usize>(
             idx = counter.load(Ordering::Relaxed);
             continue;
         }
-        let Some(dst) = (unsafe { (*table.0.get()).get_mut(idx as usize) }) else {
+        let Some(slot) = table.get(idx as usize) else {
             return null_mut();
         };
+        let dst = slot.buf.get().cast::<u8>();
         if valid(src, 1) {
-            let len = unsafe { cstr_len_bounded(src, M.saturating_sub(1)) };
-            unsafe { core::ptr::copy_nonoverlapping(src.cast::<u8>(), dst.as_mut_ptr(), len) };
-            if let Some(end) = dst.get_mut(len) {
-                *end = 0;
+            unsafe {
+                let len = cstr_len_bounded(src, M.saturating_sub(1));
+                core::ptr::copy_nonoverlapping(src.cast::<u8>(), dst, len);
+                *dst.add(len) = 0;
             }
-        } else if let Some(first) = dst.first_mut() {
-            *first = 0;
+        } else if M > 0 {
+            unsafe { *dst = 0 };
         }
+        slot.ready.store(true, Ordering::Release);
         return (idx as usize + 1) as *mut c_void;
     }
     null_mut()
 }
 
 unsafe extern "C" fn nvtx3_domain_create_a(name: *const c_char) -> *mut c_void {
-    copy_cstr_slot(&DOMAINS, &DOM_USED, name, true)
+    unsafe { copy_cstr_slot(&DOMAINS, &DOM_USED, name, true) }
 }
 unsafe extern "C" fn nvtx3_domain_destroy(_domain: *mut c_void) {}
 unsafe extern "C" fn nvtx3_domain_register_string_a(
     _d: *mut c_void,
     s: *const c_char,
 ) -> *mut c_void {
-    copy_cstr_slot(&REG_STRINGS, &REG_USED, s, false)
+    unsafe { copy_cstr_slot(&REG_STRINGS, &REG_USED, s, false) }
 }
 unsafe extern "C" fn nvtx3_domain_mark_ex(dom: *mut c_void, attr: *const NvtxEventAttributes) {
     let mut b = [0u8; 128];
-    marker_in_domain(
-        1,
-        c"nvtxDomainMarkEx",
-        dom,
-        attr_text(attr, &mut b),
-        0,
-        null(),
-    );
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { marker_in_domain(1, c"nvtxDomainMarkEx", dom, text, 0, null()) };
 }
 unsafe extern "C" fn nvtx3_domain_range_start_ex(
     dom: *mut c_void,
     attr: *const NvtxEventAttributes,
 ) -> u64 {
     let mut b = [0u8; 128];
-    nvtx_start_local(c"nvtxDomainRangeStartEx", dom, attr_text(attr, &mut b))
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { nvtx_start_local(c"nvtxDomainRangeStartEx", dom, text) }
 }
 unsafe extern "C" fn nvtx3_domain_range_end(dom: *mut c_void, range: u64) {
-    marker_in_domain(7, c"nvtxDomainRangeEnd", dom, null(), range, null());
+    unsafe { marker_in_domain(7, c"nvtxDomainRangeEnd", dom, null(), range, null()) };
 }
 unsafe extern "C" fn nvtx3_domain_range_push_ex(
     dom: *mut c_void,
     attr: *const NvtxEventAttributes,
 ) -> c_int {
     let mut b = [0u8; 128];
-    nvtx_push_local(c"nvtxDomainRangePushEx", dom, attr_text(attr, &mut b))
+    let text = unsafe { attr_text(attr, &mut b) };
+    unsafe { nvtx_push_local(c"nvtxDomainRangePushEx", dom, text) }
 }
 unsafe extern "C" fn nvtx3_domain_range_pop(dom: *mut c_void) -> c_int {
-    nvtx_pop_local(c"nvtxDomainRangePop", dom)
+    unsafe { nvtx_pop_local(c"nvtxDomainRangePop", dom) }
 }
 
-fn set_slots(table: NvtxFnTable, size: c_uint, entries: &[(c_uint, NvtxFnPtr)]) {
+unsafe fn set_slots(table: NvtxFnTable, size: c_uint, entries: &[(c_uint, NvtxFnPtr)]) {
     if table.is_null() {
         return;
     }
@@ -658,72 +695,71 @@ fn set_slots(table: NvtxFnTable, size: c_uint, entries: &[(c_uint, NvtxFnPtr)]) 
     }
 }
 
-fn set_nvtx3_version(get_export: GetExportFn) {
+unsafe fn set_nvtx3_version(get_export: GetExportFn) {
     let ver = unsafe { get_export(3) }.cast::<NvtxExportVersionInfo>();
     if !valid(ver, 1) {
         return;
     }
-    let v = unsafe { &*ver };
-    if v.struct_size >= core::mem::size_of::<NvtxExportVersionInfo>() {
-        if let Some(set_ver) = v.set_injection_nvtx_version {
+    if unsafe { (*ver).struct_size } >= core::mem::size_of::<NvtxExportVersionInfo>() {
+        if let Some(set_ver) = unsafe { (*ver).set_injection_nvtx_version } {
             unsafe { set_ver(3) };
         }
     }
 }
 
 #[no_mangle]
-unsafe extern "C" fn rs_init_injection_nvtx2(get_export_table: Option<GetExportFn>) -> c_int {
-    let Some(get_export) = get_export_table else {
-        return 0;
-    };
-    if ffi::in_fork_child() || ffi::foreign_pid() {
+unsafe extern "C" fn rs_init_injection_nvtx2(get_export_table: *mut c_void) -> c_int {
+    if ffi::in_fork_child() || ffi::foreign_pid() || !valid(get_export_table, 1) {
         return 0;
     }
-    set_nvtx3_version(get_export);
+    let Some(get_export) = (unsafe { fn_from_ptr::<GetExportFn>(get_export_table) }) else {
+        return 0;
+    };
+    unsafe { set_nvtx3_version(get_export) };
     let cb = unsafe { get_export(1) }.cast::<NvtxExportCallbacks>();
-    if !valid(cb, 1) {
+    if !valid(cb, 1) || unsafe { (*cb).struct_size } < core::mem::size_of::<NvtxExportCallbacks>() {
         return 0;
     }
-    let cb = unsafe { &*cb };
-    let Some(get_table) = cb.get_module_function_table else {
+    let Some(get_table) = (unsafe { (*cb).get_module_function_table }) else {
         return 0;
     };
-    if cb.struct_size < core::mem::size_of::<NvtxExportCallbacks>() {
-        return 0;
-    }
     let (mut table, mut size) = (null_mut(), 0u32);
     if unsafe { get_table(1, &mut table, &mut size) } != 0 {
-        set_slots(
-            table,
-            size,
-            &[
-                (1, nvtx3_mark_ex as *const () as NvtxFnPtr),
-                (2, nvtx3_mark_a as *const () as NvtxFnPtr),
-                (4, nvtx3_range_start_ex as *const () as NvtxFnPtr),
-                (5, nvtx3_range_start_a as *const () as NvtxFnPtr),
-                (7, nvtx3_range_end as *const () as NvtxFnPtr),
-                (8, nvtx3_range_push_ex as *const () as NvtxFnPtr),
-                (9, nvtx3_range_push_a as *const () as NvtxFnPtr),
-                (11, nvtx3_range_pop as *const () as NvtxFnPtr),
-            ],
-        );
+        unsafe {
+            set_slots(
+                table,
+                size,
+                &[
+                    (1, nvtx3_mark_ex as *const () as NvtxFnPtr),
+                    (2, nvtx3_mark_a as *const () as NvtxFnPtr),
+                    (4, nvtx3_range_start_ex as *const () as NvtxFnPtr),
+                    (5, nvtx3_range_start_a as *const () as NvtxFnPtr),
+                    (7, nvtx3_range_end as *const () as NvtxFnPtr),
+                    (8, nvtx3_range_push_ex as *const () as NvtxFnPtr),
+                    (9, nvtx3_range_push_a as *const () as NvtxFnPtr),
+                    (11, nvtx3_range_pop as *const () as NvtxFnPtr),
+                ],
+            );
+        }
     }
     let (mut table, mut size) = (null_mut(), 0u32);
     if unsafe { get_table(5, &mut table, &mut size) } != 0 {
-        set_slots(
-            table,
-            size,
-            &[
-                (1, nvtx3_domain_mark_ex as *const () as NvtxFnPtr),
-                (2, nvtx3_domain_range_start_ex as *const () as NvtxFnPtr),
-                (3, nvtx3_domain_range_end as *const () as NvtxFnPtr),
-                (4, nvtx3_domain_range_push_ex as *const () as NvtxFnPtr),
-                (5, nvtx3_domain_range_pop as *const () as NvtxFnPtr),
-                (10, nvtx3_domain_register_string_a as *const () as NvtxFnPtr),
-                (12, nvtx3_domain_create_a as *const () as NvtxFnPtr),
-                (14, nvtx3_domain_destroy as *const () as NvtxFnPtr),
-            ],
-        );
+        unsafe {
+            set_slots(
+                table,
+                size,
+                &[
+                    (1, nvtx3_domain_mark_ex as *const () as NvtxFnPtr),
+                    (2, nvtx3_domain_range_start_ex as *const () as NvtxFnPtr),
+                    (3, nvtx3_domain_range_end as *const () as NvtxFnPtr),
+                    (4, nvtx3_domain_range_push_ex as *const () as NvtxFnPtr),
+                    (5, nvtx3_domain_range_pop as *const () as NvtxFnPtr),
+                    (10, nvtx3_domain_register_string_a as *const () as NvtxFnPtr),
+                    (12, nvtx3_domain_create_a as *const () as NvtxFnPtr),
+                    (14, nvtx3_domain_destroy as *const () as NvtxFnPtr),
+                ],
+            );
+        }
     }
     1
 }

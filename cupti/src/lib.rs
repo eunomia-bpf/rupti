@@ -118,9 +118,7 @@ pub(crate) mod ffi {
         pub fn foreign_pid() -> bool => shim_foreign_pid;
         pub fn inside_or_resolve() -> bool => shim_inside_or_resolve;
         pub fn begin() -> bool => shim_begin;
-        pub fn finish() => shim_finish;
         pub fn callback_enter() -> bool => shim_callback_enter;
-        pub fn callback_leave() => shim_callback_leave;
         pub fn refresh() => shim_refresh;
         pub fn clear_cached_ctx() => shim_clear_cached_ctx;
         pub fn lost() => shim_lost;
@@ -187,6 +185,16 @@ pub(crate) mod ffi {
     }
 
     #[inline]
+    pub(crate) unsafe fn finish() {
+        unsafe { shim_finish() }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn callback_leave() {
+        unsafe { shim_callback_leave() }
+    }
+
+    #[inline]
     pub(crate) unsafe fn dispatch_cb(domain: u32, id: u32, data: *const c_void) {
         unsafe { shim_dispatch_cb(domain, id, data) }
     }
@@ -222,6 +230,12 @@ pub(crate) mod ffi {
 }
 #[inline]
 pub(crate) unsafe fn fn_from_ptr<F: Copy>(p: *mut core::ffi::c_void) -> Option<F> {
+    const {
+        assert!(
+            core::mem::size_of::<F>() == core::mem::size_of::<*mut core::ffi::c_void>()
+                && core::mem::align_of::<F>() <= core::mem::align_of::<*mut core::ffi::c_void>()
+        );
+    }
     if p.is_null() {
         None
     } else {

@@ -132,15 +132,16 @@ unsafe extern "C" fn rs_cupti_get_device_id(context: *mut c_void, out: *mut u32)
     let mut rc = 3;
     if unsafe { push(context) } == 0 {
         let (mut prev, mut ord) = (null_mut(), 0 as c_int);
-        let ok = unsafe { get(&mut ord) == 0 && pop(&mut prev) == 0 };
-        if ok && ord >= 0 {
+        let status = unsafe { get(&mut ord) };
+        let popped = unsafe { pop(&mut prev) };
+        if popped == 0 && status == 0 && ord >= 0 {
             unsafe { *out = ord as u32 };
             ffi::remember_context(context, ord as u32);
             rc = 0;
         }
         ffi::clear_cached_ctx();
     }
-    ffi::finish();
+    unsafe { ffi::finish() };
     rc
 }
 
@@ -151,7 +152,8 @@ fn stream_id_inputs(
     saddr: u64,
 ) -> (bool, u32, u32, u32) {
     let is_def = saddr > 2 && ffi::etbl_is_default_stream(context, stream);
-    let ctx_def = if !context.is_null() && (saddr <= 1 || is_def) {
+    let per_thread = saddr == 2 || (saddr == 0 && thread_default == 1);
+    let ctx_def = if !per_thread && !context.is_null() && (saddr <= 1 || is_def) {
         ffi::ctx_default_stream_id(context)
     } else {
         0
@@ -343,7 +345,11 @@ fn rm_chip(fd: c_int, client: u32, ordinal: c_int) -> u32 {
             slot: 0,
         };
         let ok = rm_control(fd, client, client, 0x21b, (&raw mut pci).cast(), 12);
-        if !ok || pci.domain != dom as u32 || pci.bus != bus as u16 || pci.slot != slot as u16 {
+        if !ok
+            || pci.domain != dom as u32
+            || c_int::from(pci.bus) != bus
+            || c_int::from(pci.slot) != slot
+        {
             continue;
         }
         let mut info = [0u32; 8];
@@ -362,8 +368,11 @@ fn probe_nvidiactl_chip(ctl_rdev: u64, index: c_int) -> u32 {
             0 => unsafe { st.assume_init() },
             _ => continue,
         };
-        let cloexec = (unsafe { fcntl(fd, F_GETFD) } & FD_CLOEXEC) != 0;
-        if (st.st_mode & S_IFMT) != S_IFCHR || st.st_rdev != ctl_rdev || !cloexec {
+        if (st.st_mode & S_IFMT) != S_IFCHR || st.st_rdev != ctl_rdev {
+            continue;
+        }
+        let fl = unsafe { fcntl(fd, F_GETFD) };
+        if fl < 0 || (fl & FD_CLOEXEC) == 0 {
             continue;
         }
         let mut root = 0u32;
@@ -411,21 +420,20 @@ fn query_chip(index: usize) -> u32 {
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_device_get_chip_name(params: *mut ChipParams) -> c_int {
+    let in_fork = ffi::in_fork_child();
     let invalid_ptr = !valid(params, 1);
-    let (size, reserved, index) = if invalid_ptr {
-        (0, 0, 0)
+    let min_size = core::mem::size_of::<ChipParams>();
+    let size = if in_fork || invalid_ptr {
+        0
     } else {
-        let p = unsafe { &*params };
-        (p.size, p.reserved as usize as u64, p.index)
+        unsafe { (*params).size }
     };
-    let rc = chip_query_valid(
-        ffi::in_fork_child(),
-        invalid_ptr,
-        size,
-        core::mem::size_of::<ChipParams>(),
-        reserved,
-        index,
-    );
+    let (reserved, index) = if in_fork || invalid_ptr || size < min_size {
+        (0, 0)
+    } else {
+        unsafe { ((*params).reserved as usize as u64, (*params).index) }
+    };
+    let rc = chip_query_valid(in_fork, invalid_ptr, size, min_size, reserved, index);
     if rc != 0 {
         return rc;
     }

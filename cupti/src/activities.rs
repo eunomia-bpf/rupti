@@ -91,12 +91,12 @@ extern "C" fn resource(id: u32, ctx: *mut c_void, stream: *mut c_void) {
         stream,
         descriptor: null_mut(),
     };
-    emit_callback(3, id, (&raw const info).cast());
+    unsafe { emit_callback(3, id, (&raw const info).cast()) };
 }
 
 #[no_mangle]
 extern "C" fn graph_notice(id: u32, info: GraphInfo) {
-    emit_callback(3, id, (&raw const info).cast());
+    unsafe { emit_callback(3, id, (&raw const info).cast()) };
 }
 
 #[no_mangle]
@@ -325,7 +325,7 @@ fn probe_allocation(
         }
         slot.busy.store(false, Ordering::Release);
         if action != 0 {
-            return true;
+            return action != 3;
         }
     }
     false

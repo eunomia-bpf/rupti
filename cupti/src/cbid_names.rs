@@ -5,11 +5,13 @@ use core::ptr::null;
 use rupti::cupti_ops::{cbid_table_index, DRIVER_CBID_COUNT, RUNTIME_CBID_COUNT};
 
 pub(crate) const fn build_offsets<const N: usize>(bytes: &[u8]) -> [u16; N] {
+    assert!(bytes.is_empty() || bytes[bytes.len() - 1] == 0);
     let mut out = [u16::MAX; N];
     let mut i = 0;
     let mut pos = 0;
     while i < N && pos < bytes.len() {
         if bytes[pos] != 0 {
+            assert!(pos < u16::MAX as usize);
             out[i] = pos as u16;
             while pos < bytes.len() && bytes[pos] != 0 {
                 pos += 1;
@@ -18,6 +20,7 @@ pub(crate) const fn build_offsets<const N: usize>(bytes: &[u8]) -> [u16; N] {
         pos += 1;
         i += 1;
     }
+    assert!(i == N && pos == bytes.len());
     out
 }
 

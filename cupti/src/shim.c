@@ -2498,6 +2498,7 @@ void shim_remember_stream_prio(uint32_t sid, int prio) { remember_stream_prio(si
 uint64_t shim_current_mask(void) { return current_mask(); }
 uint32_t shim_generation(void) { return LOAD(generation); }
 void *shim_resolve_nvtx(_Atomic(void *) *cache, const char *name) { return resolve(cache, name, "libnvToolsExt.so.1"); }
+_Static_assert(64u * 16u <= TLS_OFF_ETBL - TLS_OFF_NVTX, "nvtx frame stack fits TLS page");
 void *shim_nvtx_tls(uint32_t **d, uint32_t **g, uint32_t **e) {
     *d = &nvtx_depth; *g = &nvtx_range_gen; *e = &nvtx_range_ep;
     return tls_page() + TLS_OFF_NVTX;
