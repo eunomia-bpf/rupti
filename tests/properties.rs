@@ -1669,3 +1669,56 @@ fn pr_e1_verified_qmd_ops() {
     assert!(!qmd_orig_need_record(true, 0x2000, 0x2000));
     assert!(!qmd_orig_need_record(false, 0x1000, 0x2000));
 }
+
+#[test]
+fn pr_e2a_verified_dyn_graph_ops() {
+    use rupti::graph::*;
+    assert!(dyn_bucket_start(0xdead_beef_cafe_babe) < 8192);
+    assert_eq!(dyn_memcpy_dir(1, 2), 1);
+    assert_eq!(dyn_memcpy_dir(2, 1), 2);
+    assert_eq!(dyn_memcpy_dir(1, 1), 9);
+    assert_eq!(dyn_memcpy_dir(2, 2), 8);
+
+    assert_eq!(dyn_node_kind(0, false, false), 1);
+    assert_eq!(dyn_node_kind(1, true, false), 2);
+    assert_eq!(dyn_node_kind(1, false, true), 0);
+    assert_eq!(dyn_node_kind(2, false, true), 3);
+    assert_eq!(dyn_node_kind(4, false, false), 4);
+    assert_eq!(dyn_node_kind(9, true, true), 0);
+
+    assert!(dyn_kind_enabled(1, 0, 1 << 1));
+    assert!(dyn_kind_enabled(1, 0, 1 << 22));
+    assert!(!dyn_kind_enabled(1, 10, 1 << 10));
+    assert!(dyn_kind_enabled(2, 0, 1 << 2));
+    assert!(!dyn_kind_enabled(2, 10, 0));
+    assert!(dyn_kind_enabled(10, 10, 0));
+    assert!(!dyn_kind_enabled(10, 0, 1 << 1));
+
+    assert_eq!(dyn_memcpy_bytes(64, 0, 0), 64);
+    assert_eq!(dyn_memcpy_bytes(64, 4, 2), 512);
+    assert_eq!(dyn_memcpy_bytes(u64::MAX, 2, 2), u64::MAX);
+    assert_eq!(dyn_memset_bytes(4, 16, 0), 64);
+    assert_eq!(dyn_memset_bytes(4, 16, 3), 192);
+    assert_eq!(dyn_memset_bytes(u32::MAX, u64::MAX, 2), u64::MAX);
+
+    assert_eq!(dyn_probe_offset(100, 110, 50), Some(55));
+    assert_eq!(dyn_probe_offset(100, 99, 50), None);
+    assert_eq!(dyn_probe_offset(100, 110, 0), None);
+    assert_eq!(dyn_probe_offset(100, u64::MAX, 50), None);
+
+    assert_eq!(dyn_resolve_timestamps(100, 120, 50), Some((150, 170)));
+    assert_eq!(dyn_resolve_timestamps(120, 100, 50), Some((170, 170)));
+    assert_eq!(dyn_resolve_timestamps(0, 100, 50), None);
+    assert_eq!(dyn_resolve_timestamps(10, 20, -20), None);
+    assert_eq!(
+        dyn_resolve_timestamps(i64::MAX as u64, i64::MAX as u64, 10),
+        None
+    );
+
+    assert_eq!(dyn_resolve_timestamps(100, 120, i64::MIN), None);
+
+    assert!(!dyn_row_slots_valid(0));
+    assert!(dyn_row_slots_valid(1));
+    assert!(dyn_row_slots_valid(8193));
+    assert!(!dyn_row_slots_valid(8194));
+}

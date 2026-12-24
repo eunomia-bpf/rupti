@@ -981,3 +981,104 @@ fn trailing_zeros_u32(mut x: u32) -> u32 {
     }
     n
 }
+
+/// Hash-table starting slot for a graph node handle inside the `2 * MAX_GRAPH_NODES`
+/// open-addressing index table (always `< 2 * MAX_GRAPH_NODES = 8192`).
+pub fn dyn_bucket_start(handle: u64) -> usize {
+    let h = handle ^ (handle >> 8) ^ (handle >> 17);
+    (h as usize) & (2 * MAX_GRAPH_NODES - 1)
+}
+
+/// Map CUDA `CUmemorytype` source/destination kinds to CUPTI memcpy direction codes
+/// (`1` = HtoD, `2` = DtoH, `9` = HtoH, `8` = DtoD/unified).
+pub fn dyn_memcpy_dir(src_type: u32, dst_type: u32) -> u32 {
+    if src_type == 1 && dst_type == 2 {
+        1
+    } else if src_type == 2 && dst_type == 1 {
+        2
+    } else if src_type == 1 && dst_type == 1 {
+        9
+    } else {
+        8
+    }
+}
+
+/// Classify a CUDA Graph node type into dynamic-stamp work kind
+/// (`1` = kernel, `2` = memcpy, `3` = memset, `4` = child graph, `0` = untimed).
+pub fn dyn_node_kind(ty: i32, has_mc: bool, has_ms: bool) -> u8 {
+    if ty == 0 {
+        1
+    } else if ty == 1 && has_mc {
+        2
+    } else if ty == 2 && has_ms {
+        3
+    } else if ty == 4 {
+        4
+    } else {
+        0
+    }
+}
+
+/// Whether a timed dynamic-graph work node should emit under the launch activity mask.
+pub fn dyn_kind_enabled(work_kind: u32, launch_kind: u32, mask: u64) -> bool {
+    if work_kind == 1 {
+        (mask & ((1u64 << 1) | (1u64 << 22))) != 0
+    } else if work_kind == 2 {
+        (mask & (1u64 << 2)) != 0
+    } else {
+        launch_kind != 0
+    }
+}
+
+/// Saturating byte count for a 3D memcpy graph node (treating zero height/depth as 1).
+pub fn dyn_memcpy_bytes(width_in_bytes: u64, height: u64, depth: u64) -> u64 {
+    let h = if height == 0 { 1 } else { height };
+    let d = if depth == 0 { 1 } else { depth };
+    let row = crate::activity::sat_mul_u64(width_in_bytes, h);
+    crate::activity::sat_mul_u64(row, d)
+}
+
+/// Saturating byte count for a 2D memset graph node (treating zero height as 1).
+pub fn dyn_memset_bytes(elem_size: u32, width: u64, height: u64) -> u64 {
+    let h = if height == 0 { 1 } else { height };
+    let row = crate::activity::sat_mul_u64(elem_size as u64, width);
+    crate::activity::sat_mul_u64(row, h)
+}
+
+/// Compute host-to-GPU midpoint calibration offset from a synchronous probe.
+pub fn dyn_probe_offset(t0: u64, t1: u64, gpu: u64) -> Option<i64> {
+    let max_i64 = i64::MAX as u64;
+    if gpu == 0 || t1 < t0 || t1 > max_i64 || gpu > max_i64 {
+        return None;
+    }
+    let anchor = t0 + (t1 - t0) / 2;
+    Some((anchor as i64) - (gpu as i64))
+}
+
+/// Resolve a dynamic-graph raw GPU timestamp pair with signed calibration offset,
+/// clamping reversed intervals and rejecting overflow or non-positive host times.
+pub fn dyn_resolve_timestamps(s_raw: u64, e_raw: u64, offset: i64) -> Option<(u64, u64)> {
+    let max_i64 = i64::MAX as u64;
+    if s_raw == 0 || e_raw == 0 || s_raw > max_i64 || e_raw > max_i64 {
+        return None;
+    }
+    let e = if e_raw < s_raw { s_raw } else { e_raw };
+    let si = s_raw as i64;
+    let ei = e as i64;
+    if offset >= 0 {
+        if ei > i64::MAX - offset {
+            return None;
+        }
+        Some(((si + offset) as u64, (ei + offset) as u64))
+    } else {
+        if offset == i64::MIN || si <= -offset {
+            return None;
+        }
+        Some(((si + offset) as u64, (ei + offset) as u64))
+    }
+}
+
+/// Validate assigned dynamic-graph timestamp row width (`1..=2 * MAX_GRAPH_NODES + 1`).
+pub fn dyn_row_slots_valid(next_slot: u32) -> bool {
+    next_slot > 0 && next_slot <= (2 * MAX_GRAPH_NODES + 1) as u32
+}

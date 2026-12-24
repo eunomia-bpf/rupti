@@ -43,6 +43,7 @@ macro_rules! export_cupti {
 }
 mod activities;
 mod cbid_names;
+mod dyn_graph;
 mod metadata;
 mod nvtx;
 mod profiler;
@@ -161,6 +162,16 @@ pub(crate) mod ffi {
             ordinal: u32,
             m: *mut crate::qmd::QmdNodeMatch,
         ) -> bool;
+        fn shim_dyn_edges(graph: u64, a: *mut u64, b: *mut u64, n: *mut usize) -> c_int;
+        fn shim_dyn_link_nodes(graph: u64, a: *const u64, b: *const u64, n: usize) -> c_int;
+        fn shim_dyn_current_context() -> *mut c_void;
+        fn shim_dyn_capturing(stream: *mut c_void) -> bool;
+        fn shim_dyn_clock_fn() -> *const c_void;
+        fn shim_dyn_count_drops(n: usize);
+        fn shim_dyn_lost_graph();
+        fn shim_dyn_kernel_name(func: *mut c_void) -> *const c_char;
+        fn shim_dyn_graph_child(node: u64) -> *mut c_void;
+        fn shim_dyn_capture_stream(graph: *mut c_void, node: u64) -> u32;
     }
 
     macro_rules! safe_shims {
@@ -201,6 +212,14 @@ pub(crate) mod ffi {
         pub fn qmd_valid_pb(pb: *mut *mut c_void) -> bool => shim_qmd_valid_pb;
         pub fn qmd_fast_mask(ctx: *mut c_void) -> u64 => shim_qmd_fast_mask;
         pub fn qmd_next_corr_id() -> u32 => shim_qmd_next_corr_id;
+        pub fn dyn_current_context() -> *mut c_void => shim_dyn_current_context;
+        pub fn dyn_capturing(stream: *mut c_void) -> bool => shim_dyn_capturing;
+        pub fn dyn_clock_fn() -> *const c_void => shim_dyn_clock_fn;
+        pub fn dyn_count_drops(n: usize) => shim_dyn_count_drops;
+        pub fn dyn_lost_graph() => shim_dyn_lost_graph;
+        pub fn dyn_kernel_name(func: *mut c_void) -> *const c_char => shim_dyn_kernel_name;
+        pub fn dyn_graph_child(node: u64) -> *mut c_void => shim_dyn_graph_child;
+        pub fn dyn_capture_stream(graph: *mut c_void, node: u64) -> u32 => shim_dyn_capture_stream;
     }
 
     #[inline]
@@ -408,6 +427,21 @@ pub(crate) mod ffi {
         m: *mut crate::qmd::QmdNodeMatch,
     ) -> bool {
         unsafe { shim_qmd_match_graph_node(tpl, fn_va, ordinal, m) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn dyn_edges(graph: u64, a: *mut u64, b: *mut u64, n: *mut usize) -> c_int {
+        unsafe { shim_dyn_edges(graph, a, b, n) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn dyn_link_nodes(
+        graph: u64,
+        a: *const u64,
+        b: *const u64,
+        n: usize,
+    ) -> c_int {
+        unsafe { shim_dyn_link_nodes(graph, a, b, n) }
     }
 }
 #[inline]
@@ -666,10 +700,13 @@ unsafe extern "C" fn route(
 ) -> u32 {
     rupti::graph::route(exec, owner, pid, instrumented, enabled, capture)
 }
-#[no_mangle]
-unsafe extern "C" fn graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) {
+pub(crate) fn graph_work_rs(w: &mut Work, launch: &Work, id: u32, stream: u32) {
     activity::graph_work(w, launch, id, stream);
     unsafe { graph_cluster(w) }
+}
+#[no_mangle]
+unsafe extern "C" fn graph_work(w: &mut Work, launch: &Work, id: u32, stream: u32) {
+    graph_work_rs(w, launch, id, stream);
 }
 #[no_mangle]
 unsafe extern "C" fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -> i32 {
