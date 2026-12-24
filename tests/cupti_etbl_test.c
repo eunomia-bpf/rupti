@@ -20,17 +20,62 @@ static _Alignas(32) unsigned char ring[65536 * 32];
 int cuCtxGetCurrent(Handle *out) { *out = (Handle)8; return 0; }
 int cuCtxGetDevice(int *out) { *out = 0; return 0; }
 int cuDeviceGetAttribute(int *out, int attr, int dev) {
-  assert(!dev && (attr == 75 || attr == 76));
-  *out = attr == 75 ? sm()/10 : sm()%10;
+  assert(!dev);
+  switch (attr) {
+  case 75: *out = sm() / 10; return 0;
+  case 76: *out = sm() % 10; return 0;
+  case 16: *out = 132; return 0;
+  case 39: *out = 2048; return 0;
+  case 97: *out = (sm() == 90 || sm() == 100 || sm() == 103) ? 232448 : 101376; return 0;
+  default: return 1;
+  }
+}
+int cuCtxGetLimit(size_t *out, int limit) {
+  if (limit != 0) return 1;
+  *out = 1024;
+  return 0;
+}
+int cuCtxGetSharedMemConfig(int *out) { *out = 2; return 0; }
+int cuPointerGetAttribute(void *out, int attr, Q ptr) {
+  if (attr == 8) { *(unsigned *)out = (ptr == 0x4000ULL) ? 1u : 0u; return 0; }
+  if (attr == 2) {
+    if (ptr == 0x2000ULL) { *(unsigned *)out = 1u; return 0; }
+    if (ptr == 0x3000ULL) { *(unsigned *)out = 2u; return 0; }
+    if (ptr == 0x4000ULL) { *(unsigned *)out = 4u; return 0; }
+    return 1; // unregistered pageable host pointer
+  }
+  return 1;
+}
+int cuStreamGetPriority(Handle s, int *out) {
+  *out = (s == (Handle)0x7777ULL) ? -3 : 0;
+  return 0;
+}
+int cuOccupancyMaxPotentialClusterSize(int *out, Handle f, const void *cfg) {
+  (void)cfg;
+  if (f != (Handle)45) return 1;
+  *out = 8;
+  return 0;
+}
+int cuOccupancyMaxActiveClusters(int *out, Handle f, const void *cfg) {
+  (void)cfg;
+  if (f != (Handle)45) return 1;
+  *out = 4;
   return 0;
 }
 int cuFuncGetName(const char **out, Handle f) {
   if (f == (Handle)44) { *out = "updated"; return 0; }
+  if (f == (Handle)45) { *out = "hopper_smem"; return 0; }
   if (f != FUNC) return 1;
   *out = "graph_kernel";
   return 0;
 }
 int cuFuncGetAttribute(int *out, int attr, Handle f) {
+  if (f == (Handle)45) {
+    if (attr == 1) { *out = 0; return 0; }
+    if (attr == 4) { *out = 64; return 0; }
+    if (attr == 9) { *out = 100; return 0; }
+    return 1;
+  }
   assert(f == FUNC || f == (Handle)44);
   if (attr != 1) return 1;
   ++queries;
@@ -254,6 +299,13 @@ static Mem2Rec mem2_log[32];
 static _Atomic Q last_memset_bytes;
 static _Atomic U last_memset_val;
 static _Atomic U last_k_gx, last_k_gy, last_k_gz, last_k_bx, last_k_by, last_k_bz, last_k_smem;
+typedef struct {
+  U kind, stream, a, b, c, d, e, f, g;
+  int prio;
+  Q lmem;
+} I55Rec;
+static _Atomic U i55_log_on, i55_log_n;
+static I55Rec i55_log[32];
 static void request(uint8_t **out, size_t *size, size_t *limit) {
   *limit = 0;
   *size = atomic_load(&small_buf_mode) ? 512 : 65536;
@@ -269,6 +321,41 @@ static void done(Handle ctx, U stream, uint8_t *buf, size_t cap, size_t used) {
   assert(!ctx && !stream && used <= cap);
   for (void *p = NULL; !cuptiActivityGetNextRecord(buf, used, &p);) {
     U kind = word(p, 0), stream, event;
+    if (atomic_load(&i55_log_on)) {
+      U idx = atomic_fetch_add(&i55_log_n, 1);
+      if (idx < 32) {
+        I55Rec r = {.kind = kind};
+        if (kind == 10 || kind == 3) {
+          r.stream = word(p, 48);
+          r.a = (word(p, 4) >> 8) & 0xffu;         // sharedMemoryConfig
+          r.b = word(p, 140);                      // sharedMemoryExecuted
+          r.c = (word(p, 136) >> 8) & 0xffu;       // isSharedMemoryCarveoutRequested
+          r.d = (word(p, 136) >> 16) & 0xffu;      // sharedMemoryCarveoutRequested
+          r.e = word(p, 172);                      // channelType
+          r.f = word(p, 200);                      // maxPotentialClusterSize
+          r.g = word(p, 204);                      // maxActiveClusters
+          memcpy(&r.lmem, (const char *)p + 192, sizeof r.lmem);
+          U ver = 0;
+          if (!cuptiGetVersion(&ver) && ver >= 130000) {
+            memcpy(&r.prio, (const char *)p + 216, sizeof r.prio);
+          }
+        } else if (kind == 1) {
+          r.stream = word(p, 40);
+          r.a = word(p, 4) & 0xffu;                // copyKind
+          r.b = (word(p, 4) >> 8) & 0xffu;         // srcKind
+          r.c = (word(p, 4) >> 16) & 0xffu;        // dstKind
+          r.e = word(p, 80);                       // channelType
+        } else if (kind == 2) {
+          r.stream = word(p, 40);
+          r.e = word(p, 80);                       // channelType
+        } else if (kind == 38) {
+          r.stream = word(p, 32);
+          r.a = word(p, 4);                        // sync type
+        }
+        i55_log[idx] = r;
+      }
+      continue;
+    }
     assert(!cuptiGetStreamId(NULL, STREAM, &stream));
     assert(!cuptiGetGraphId((Handle)77, &event));
     assert(kind < 64);
@@ -1078,6 +1165,140 @@ int main(void) {
     assert(ring_free_count() == frees_before); // deferred, no premature cuMemFreeHost UAF
     // Now release the held ring on outer exit and finalize cleanly.
     api(6, 307, 1, lp);
+    assert(!cuptiFinalize());
+  }
+  // Issue #55: Hopper/CUDA 13 CUPTI parity regressions (D2D/Default/Pinned memcpy,
+  // Kernel11 224 B + priority, sharedMemoryConfig/Executed, unified default streamId, CGA/channel).
+  {
+    assert(!cuptiActivityRegisterCallbacks(request, done));
+    assert(!cuptiActivityEnable(10));
+    assert(!cuptiActivityEnable(1));
+    assert(!cuptiActivityEnable(2));
+    assert(!cuptiActivityEnable(38));
+    atomic_store(&i55_log_n, 0);
+    atomic_store(&i55_log_on, 1);
+    Handle pb = STREAM;
+    Handle drv_def = (Handle)0xdead0008ULL;
+    // 1. Default-stream kernel launch with CGA cluster (4,1,1) + high dynamic SMEM (90000 B on sm_120 -> 102400 B)
+    typedef struct { U id, pad; Q value[8]; } TestLaunchAttr;
+    TestLaunchAttr cl_attr = {.id = 4};
+    U cl_dims[3] = {4, 1, 1};
+    memcpy(cl_attr.value, cl_dims, sizeof cl_dims);
+    rupti_launch_config lcfg = {
+        .grid = {4, 1, 1}, .block = {128, 1, 1}, .smem = 90000,
+        .stream = NULL, .attrs = &cl_attr, .count = 1,
+    };
+    Q ex_params[4] = {(Q)(uintptr_t)&lcfg, (Q)(Handle)45, 0, 0};
+    Q kw_def[9] = {[1] = 8, [2] = (Q)drv_def, [4] = (Q)(Handle)45, [6] = (Q)&pb};
+    api(6, 652, 0, ex_params);
+    fire(3, 1, kw_def);
+    fire(3, 4, kw_def);
+    fire(3, 5, kw_def);
+    api(6, 652, 1, ex_params);
+
+    // 2. Priority stream (-3) kernel launch
+    rupti_launch_config pcfg = {
+        .grid = {1, 1, 1}, .block = {32, 1, 1}, .smem = 0,
+        .stream = (Handle)0x7777ULL, .attrs = NULL, .count = 0,
+    };
+    Q pex_params[4] = {(Q)(uintptr_t)&pcfg, (Q)(Handle)45, 0, 0};
+    Q kw_prio[9] = {[1] = 8, [2] = (Q)(Handle)0x7777ULL, [4] = (Q)(Handle)45, [6] = (Q)&pb};
+    api(6, 652, 0, pex_params);
+    fire(3, 1, kw_prio);
+    fire(3, 4, kw_prio);
+    fire(3, 5, kw_prio);
+    api(6, 652, 1, pex_params);
+
+    // 3. Runtime D2D memcpy (rt_kind=3) on compute engine (dom 3) -> MUST emit DTOD=8 (NOT H2A=3!), channelType=1
+    Q d2d_args[5] = {0x3000ULL, 0x3000ULL, 4096, 3, 0};
+    api(7, 41, 0, d2d_args);
+    fire(3, 1, kw_def);
+    fire(3, 4, kw_def);
+    fire(3, 5, kw_def);
+    api(7, 41, 1, d2d_args);
+
+    // 4. Runtime cudaMemcpyDefault (rt_kind=4): Pinned(0x2000) -> Device(0x3000) on copy engine (dom 8)
+    Q def_h2d[5] = {0x3000ULL, 0x2000ULL, 8192, 4, 0};
+    Q mcw[6] = {[1] = 8, [2] = (Q)drv_def, [3] = 8192, [4] = 0, [5] = (Q)&pb};
+    Q mcw_end[5] = {[1] = 8, [4] = (Q)&pb};
+    api(7, 41, 0, def_h2d);
+    fire(8, 1, mcw);
+    fire(8, 2, mcw);
+    fire(8, 3, mcw_end);
+    api(7, 41, 1, def_h2d);
+
+    // 5. Runtime cudaMemcpyDefault (rt_kind=4): Device(0x3000) -> Pageable(0x1000) on copy engine (dom 8)
+    Q def_d2h[5] = {0x1000ULL, 0x3000ULL, 2048, 4, 0};
+    Q mcw2[6] = {[1] = 8, [2] = (Q)drv_def, [3] = 2048, [4] = 0, [5] = (Q)&pb};
+    api(7, 41, 0, def_d2h);
+    fire(8, 1, mcw2);
+    fire(8, 2, mcw2);
+    fire(8, 3, mcw_end);
+    api(7, 41, 1, def_d2h);
+
+    // 6. Default-stream memset + cudaStreamSynchronize(NULL)
+    Q msa[4] = {0x3000ULL, 0xaa, 1024, 0};
+    Q msw[10] = {[1] = 8, [2] = (Q)drv_def, [5] = (1ULL | (0xaaULL << 32)), [6] = 1024, [7] = 1, [9] = (Q)&pb};
+    Q msw_end[6] = {[1] = 8, [5] = (Q)&pb};
+    api(7, 51, 0, msa);
+    fire(9, 3, msw);
+    fire(9, 1, msw);
+    fire(9, 2, msw_end);
+    api(7, 51, 1, msa);
+    Q sync_null[1] = {0};
+    api(7, 131, 0, sync_null);
+    api(7, 131, 1, sync_null);
+
+    assert(!cuptiActivityFlushAll(1));
+    atomic_store(&i55_log_on, 0);
+
+    U def_sid = 0, drv_sid = 0, prio_sid = 0, ver = 0;
+    assert(!cuptiGetStreamId((Handle)8, NULL, &def_sid));
+    assert(!cuptiGetStreamId((Handle)8, drv_def, &drv_sid));
+    assert(!cuptiGetStreamId((Handle)8, (Handle)0x7777ULL, &prio_sid));
+    assert(!cuptiGetVersion(&ver));
+    assert(def_sid > 0 && def_sid == drv_sid && prio_sid != def_sid);
+
+    U n = atomic_load(&i55_log_n);
+    assert(n == 7);
+    // Find each record type (sync may be emitted inline before flush of HW ring)
+    U saw_k_def = 0, saw_k_prio = 0, saw_d2d = 0, saw_h2d_pin = 0, saw_d2h_page = 0, saw_ms = 0, saw_sync = 0;
+    for (U i = 0; i < n; ++i) {
+      I55Rec *r = &i55_log[i];
+      if (r->kind == 10 && r->stream == def_sid) {
+        assert(r->a == 2);       // CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE (NOT carveout 100!)
+        assert(r->b == 102400);  // sm_120 snapped carveout for 90000 B + 100% carveout
+        assert(r->c == 1 && r->d == 100);
+        assert(r->e == 1);       // CUPTI_CHANNEL_TYPE_COMPUTE
+        assert(r->f == 8 && r->g == 4);
+        assert(r->lmem == 132ULL * 2048ULL * 1024ULL);
+        if (ver >= 130000) assert(r->prio == 0);
+        ++saw_k_def;
+      } else if (r->kind == 10 && r->stream == prio_sid) {
+        assert(r->a == 2 && r->e == 1);
+        if (ver >= 130000) assert(r->prio == -3);
+        ++saw_k_prio;
+      } else if (r->kind == 1 && r->a == 8) {
+        assert(r->stream == def_sid && r->b == 3 && r->c == 3 && r->e == 1);
+        ++saw_d2d;
+      } else if (r->kind == 1 && r->a == 1) {
+        assert(r->stream == def_sid && r->b == 2 && r->c == 3 && r->e == 2);
+        ++saw_h2d_pin;
+      } else if (r->kind == 1 && r->a == 2) {
+        assert(r->stream == def_sid && r->b == 3 && r->c == 1 && r->e == 2);
+        ++saw_d2h_page;
+      } else if (r->kind == 2) {
+        assert(r->stream == def_sid && r->e == 2);
+        ++saw_ms;
+      } else if (r->kind == 38) {
+        assert(r->a == 3 && r->stream == def_sid);
+        ++saw_sync;
+      } else {
+        assert(0);
+      }
+    }
+    assert(saw_k_def == 1 && saw_k_prio == 1 && saw_d2d == 1 && saw_h2d_pin == 1 &&
+           saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1);
     assert(!cuptiFinalize());
   }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");

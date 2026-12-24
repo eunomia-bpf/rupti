@@ -833,3 +833,151 @@ fn buffer_ordering_sync_mem_and_retire_wait() {
     assert_eq!(rupti::hw_stamp::retire_wait_action(1, 100, 100), 2);
     assert_eq!(rupti::hw_stamp::retire_wait_action(3, 999, 100), 2);
 }
+
+#[test]
+fn issue_55_hopper_cupti_parity() {
+    use rupti::activity::{
+        apply_kernel_extra, apply_mem_extra, copy_detail_mem, encode, kernel_local_memory_total,
+        resolve_stream_id, runtime_memcpy_dir, sanitize_shared_memory_config,
+        sm_shared_memory_executed, KernelExtra, KernelResources, Work,
+    };
+
+    // 1. Runtime memcpy direction & pinned/pageable/device/managed memory kinds
+    assert_eq!(runtime_memcpy_dir(0, 0, 0), 9); // H2H
+    assert_eq!(runtime_memcpy_dir(1, 0, 0), 1); // H2D
+    assert_eq!(runtime_memcpy_dir(2, 0, 0), 2); // D2H
+    assert_eq!(runtime_memcpy_dir(3, 0, 0), 8); // D2D -> DTOD (NEVER 3/HTOA!)
+    assert_eq!(runtime_memcpy_dir(4, 2, 3), 1); // Default pinned->dev => HTOD
+    assert_eq!(runtime_memcpy_dir(4, 3, 1), 2); // Default dev->pageable => DTOH
+    assert_eq!(runtime_memcpy_dir(4, 3, 3), 8); // Default dev->dev => DTOD
+    assert_eq!(runtime_memcpy_dir(4, 5, 3), 8); // Default managed->dev => DTOD
+    assert_eq!(runtime_memcpy_dir(4, 1, 2), 9); // Default pageable->pinned => HTOH
+    assert_eq!(copy_detail_mem(8, 0, 0), 0x0103_0308);
+    assert_eq!(copy_detail_mem(1, 2, 3), 0x0103_0201); // HTOD pinned->device
+    assert_eq!(copy_detail_mem(2, 3, 1), 0x0101_0302); // DTOH device->pageable
+    assert_eq!(copy_detail_mem(1, 5, 3), 0x0103_0501); // HTOD managed->device
+
+    // 2. CUsharedconfig sanitization
+    assert_eq!(sanitize_shared_memory_config(0), 0);
+    assert_eq!(sanitize_shared_memory_config(1), 1);
+    assert_eq!(sanitize_shared_memory_config(2), 2);
+    assert_eq!(sanitize_shared_memory_config(50), 0);
+    assert_eq!(sanitize_shared_memory_config(100), 0);
+    assert_eq!(sanitize_shared_memory_config(u32::MAX), 0);
+
+    // 3. Hopper sm_90 & Blackwell sm_100/120 & Ampere sm_80/86 & Turing sm_75 SMEM carveouts
+    assert_eq!(
+        sm_shared_memory_executed(9, 0, 232_448, 0, 197_632, 0),
+        200_704
+    );
+    assert_eq!(
+        sm_shared_memory_executed(9, 0, 232_448, 0, 232_448, 100),
+        233_472
+    );
+    assert_eq!(
+        sm_shared_memory_executed(9, 0, 232_448, 4096, 128, 50),
+        135_168
+    );
+    assert_eq!(
+        sm_shared_memory_executed(10, 0, 232_448, 0, 232_448, 100),
+        233_472
+    );
+    assert_eq!(
+        sm_shared_memory_executed(8, 0, 166_912, 0, 160_000, 0),
+        167_936
+    );
+    assert_eq!(
+        sm_shared_memory_executed(12, 0, 101_376, 0, 90_000, 0),
+        102_400
+    );
+    assert_eq!(
+        sm_shared_memory_executed(7, 5, 65_536, 0, 40_000, 0),
+        65_536
+    );
+
+    // 4. Unified default stream ID resolution
+    let def_id = 0x8000_0042;
+    let tid = 12345;
+    let custom = 0x8000_0099;
+    assert_eq!(
+        resolve_stream_id(true, 0, 0xdead, 0xdead, def_id, tid, custom),
+        def_id
+    );
+    assert_eq!(
+        resolve_stream_id(true, 1, 0xdead, 0xdead, def_id, tid, custom),
+        def_id
+    );
+    assert_eq!(
+        resolve_stream_id(false, 0, 0xdead, 0xdead, def_id, tid, custom),
+        def_id
+    );
+    assert_eq!(
+        resolve_stream_id(false, 0, 0, 0, def_id, tid, custom),
+        def_id
+    );
+    assert_eq!(
+        resolve_stream_id(true, 2, 0xdead, 0xdead, def_id, tid, custom),
+        tid
+    );
+    assert_eq!(
+        resolve_stream_id(true, 0x7777, 0x7777, 0xdead, def_id, tid, custom),
+        custom
+    );
+
+    // 5. localMemoryTotal_v2 & KernelExtra / MemExtra record words
+    assert_eq!(
+        kernel_local_memory_total(0, [1, 1, 1], [32, 1, 1], 1024, 132 * 2048),
+        132 * 2048 * 1024
+    );
+    let mut w = Work {
+        kind: 10,
+        id: 1,
+        device: 0,
+        context: 2,
+        stream: 3,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [1, 1, 1],
+        block: [32, 1, 1],
+        dynamic: 0,
+        graph: 0,
+        node: 0,
+        event: 0,
+        runtime: 1,
+        sequence: 0,
+    };
+    w.set_kernel(&KernelResources {
+        registers_per_thread: 32,
+        shared_memory_config: 2,
+        cache_config: 0,
+        static_shared_memory: 0,
+        local_memory_per_thread: 0,
+        shared_memory_executed: 200_704,
+        cluster: [4, 1, 1],
+        padding: 0,
+    });
+    let ext = KernelExtra {
+        channel_id: 3,
+        channel_type: 1,
+        max_potential_cluster_size: 8,
+        max_active_clusters: 4,
+        local_memory_total: 276_824_064,
+        priority: -3,
+        is_carveout_requested: 1,
+        carveout_requested: 100,
+        pad: 0,
+    };
+    let words = apply_kernel_extra(encode(&w, 10, 20, 0), &ext);
+    assert_eq!(words[21] & 0xffff_ffff, 3);
+    assert_eq!(words[21] >> 32, 1);
+    assert_eq!(words[24], 276_824_064);
+    assert_eq!(words[25] & 0xffff_ffff, 8);
+    assert_eq!(words[25] >> 32, 4);
+    assert_eq!(words[27] as u32 as i32, -3);
+    let mwords = apply_mem_extra(encode(&w, 10, 20, 0), 99, 77, 5, 2);
+    assert_eq!(mwords[8], 99);
+    assert_eq!(mwords[9] & 0xffff_ffff, 77);
+    assert_eq!(mwords[9] >> 32, 5);
+    assert_eq!(mwords[10], 2);
+}

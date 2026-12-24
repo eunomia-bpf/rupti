@@ -233,9 +233,10 @@ static void check_kernel(void *p) {
         assert(!word(p,176) && !word(p,180) && !word(p,184));
         return;
     }
-    assert(word(p,4)==(72u<<16 | 50u<<8 | 0x22u));
+    assert(word(p,4)==(72u<<16 | 0u<<8 | 0x22u));
     assert(word(p,80)==128 && word(p,84)==32 && word(p,88)==1024 && wide(p,192)==1024);
-    assert(word(p,140)==98304 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
+    assert(((word(p,136)>>8)&0xff)==1 && ((word(p,136)>>16)&0xff)==50);
+    assert(word(p,140)==135168 && word(p,172)==1 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
     const char *name=(const char *)wide(p,104);
     if (reload) {
         char expected[48];

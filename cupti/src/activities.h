@@ -71,8 +71,10 @@ static void cloned(void *graph, void *original) {
 }
 
 static void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
-    if (create)
+    if (create) {
+        if ((uintptr_t)stream > 2) remember_stream_prio(uid(stream), priority);
         resource(3, call->context, stream);
+    }
     if (!(call->mask & ACTIVITY_BIT(37)))
         return;
     Work work = {.kind = 37,

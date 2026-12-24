@@ -112,6 +112,15 @@ extern uint32_t intern_action(bool, bool, bool);
 extern uint32_t chip_id_from_rm(uint32_t, uint32_t);
 extern uint32_t chip_id_from_cc(uint32_t, uint32_t);
 extern uint32_t copy_detail(uint32_t);
+extern uint32_t copy_detail_mem(uint32_t, uint32_t, uint32_t);
+extern uint32_t runtime_memcpy_dir(uint32_t, uint32_t, uint32_t);
+extern uint32_t sm_shared_memory_executed(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+extern uint8_t sanitize_shared_memory_config(int32_t);
+extern uint32_t resolve_stream_id(bool, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t);
+extern uint64_t kernel_local_memory_total(uint32_t, const uint32_t[3], const uint32_t[3], uint64_t, uint64_t);
+static bool etbl_set_in_alloc(bool);
+static bool etbl_in_hw_cb(void);
+static bool etbl_is_default_stream(void *ctx, void *stream);
 extern uint32_t route(uint64_t, uint64_t, uint64_t, uint64_t, bool, bool);
 extern void graph_work(Work *, const Work *, uint32_t, uint32_t);
 extern void emit_api(const ApiRecord *, const void *);
@@ -824,6 +833,47 @@ static void forget_id(void *object) {
     mapped_id(object, true);
 }
 
+static uint32_t ctx_default_stream_id(void *ctx) {
+    return ctx ? mapped_id((void *)((uintptr_t)ctx | 1u), false) : 0;
+}
+
+enum { STREAM_PRIO_CAP = 4096 };
+typedef struct {
+    atomic_uint id;
+    atomic_int prio;
+} StreamPrioSlot;
+static StreamPrioSlot stream_prios[STREAM_PRIO_CAP];
+
+static void remember_stream_prio(uint32_t sid, int prio) {
+    if (!sid) return;
+    uint32_t base = handle_hash(sid) & (STREAM_PRIO_CAP - 1);
+    for (uint32_t i = 0; i < 8; ++i) {
+        StreamPrioSlot *s = &stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)];
+        uint32_t cur = atomic_load_explicit(&s->id, memory_order_acquire);
+        if (cur == sid || cur == 0) {
+            atomic_store_explicit(&s->prio, prio, memory_order_relaxed);
+            atomic_store_explicit(&s->id, sid, memory_order_release);
+            return;
+        }
+    }
+    StreamPrioSlot *s = &stream_prios[base];
+    atomic_store_explicit(&s->prio, prio, memory_order_relaxed);
+    atomic_store_explicit(&s->id, sid, memory_order_release);
+}
+
+static bool lookup_stream_prio(uint32_t sid, int *out) {
+    if (!sid) return false;
+    uint32_t base = handle_hash(sid) & (STREAM_PRIO_CAP - 1);
+    for (uint32_t i = 0; i < 8; ++i) {
+        StreamPrioSlot *s = &stream_prios[(base + i) & (STREAM_PRIO_CAP - 1)];
+        if (atomic_load_explicit(&s->id, memory_order_acquire) == sid) {
+            *out = atomic_load_explicit(&s->prio, memory_order_relaxed);
+            return true;
+        }
+    }
+    return false;
+}
+
 // A zero ordinal marks a pending publication. Look through tombstones
 // before inserting so a later bind cannot duplicate an existing key.
 enum { CONTEXT_CAP = 4096 };
@@ -1304,8 +1354,29 @@ typedef struct {
 _Static_assert(sizeof(KernelResources) == 32 && offsetof(KernelResources, cluster) == 16,
                "kernel resources");
 typedef struct {
+    uint32_t channel_id, channel_type;
+    uint32_t max_potential_cluster_size, max_active_clusters;
+    uint64_t local_memory_total;
+    int32_t priority;
+    uint8_t is_carveout_requested, carveout_requested;
+    uint16_t pad;
+} KernelExtra;
+_Static_assert(sizeof(KernelExtra) == 32 && offsetof(KernelExtra, local_memory_total) == 16 &&
+                   offsetof(KernelExtra, priority) == 24 &&
+                   offsetof(KernelExtra, is_carveout_requested) == 28 &&
+                   offsetof(KernelExtra, carveout_requested) == 29,
+               "kernel extra");
+
+typedef struct {
+    void *cu_func;
+    uint32_t dev;
+    uint8_t carveout_req, is_carveout_req, has_attrs, pad;
+} SymbolExtra;
+
+typedef struct {
     atomic_uint static_bytes_plus_one;
     KernelResources resources;
+    SymbolExtra extra;
     char name[1024];
 } Symbol;
 typedef struct {
@@ -1328,7 +1399,43 @@ static void lock_symbols(void) {
 }
 static atomic_uint symbol_epoch;
 
-static Symbol *kernel_snapshot(const char *name, KernelResources resources) {
+typedef struct {
+    atomic_uchar state;
+    uint32_t cc_major, cc_minor, mp_count, max_threads_per_mp, max_smem_optin;
+    uint64_t stack_limit;
+} DevProps;
+static DevProps dev_props[256];
+
+static const DevProps *get_dev_props(uint32_t dev) {
+    if (dev >= 256) return NULL;
+    DevProps *d = &dev_props[dev];
+    if (atomic_load_explicit(&d->state, memory_order_acquire) == 2) return d;
+    if (in_fork_child() || etbl_in_hw_cb()) return NULL;
+    uint8_t expected = 0;
+    if (!atomic_compare_exchange_strong_explicit(&d->state, &expected, 1,
+                                                 memory_order_acq_rel, memory_order_acquire)) {
+        return atomic_load_explicit(&d->state, memory_order_acquire) == 2 ? d : NULL;
+    }
+    static _Atomic(void *) attr_fn, limit_fn;
+    int (*get_attr)(int *, int, int) = load_symbol(&attr_fn, "cuDeviceGetAttribute", DRIVER);
+    int (*get_lim)(size_t *, int) = load_symbol(&limit_fn, "cuCtxGetLimit", DRIVER);
+    bool prev = etbl_set_in_alloc(true);
+    int v = 0;
+    if (get_attr) {
+        if (!get_attr(&v, 75, (int)dev) && v > 0) d->cc_major = (uint32_t)v;
+        if (!get_attr(&v, 76, (int)dev) && v >= 0) d->cc_minor = (uint32_t)v;
+        if (!get_attr(&v, 16, (int)dev) && v > 0) d->mp_count = (uint32_t)v;
+        if (!get_attr(&v, 39, (int)dev) && v > 0) d->max_threads_per_mp = (uint32_t)v;
+        if (!get_attr(&v, 97, (int)dev) && v > 0) d->max_smem_optin = (uint32_t)v;
+    }
+    size_t slim = 0;
+    if (get_lim && !get_lim(&slim, 0)) d->stack_limit = (uint64_t)slim;
+    etbl_set_in_alloc(prev);
+    atomic_store_explicit(&d->state, 2, memory_order_release);
+    return d;
+}
+
+static Symbol *kernel_snapshot(const char *name, KernelResources resources, SymbolExtra extra) {
     if (!name) name = "<unknown>";
     size_t len = strnlen(name, sizeof snapshots[0].name - 1);
     uint32_t hash = 2166136261u;
@@ -1343,21 +1450,29 @@ static Symbol *kernel_snapshot(const char *name, KernelResources resources) {
             memcpy(s->name, name, len);
             s->name[len] = 0;
             s->resources = resources;
+            s->extra = extra;
             s->static_bytes_plus_one = resources.shared + 1;
             return s;
         }
         s = &snapshots[*index - 1];
         if (!memcmp(&s->resources, &resources, sizeof resources) &&
+            !memcmp(&s->extra, &extra, sizeof extra) &&
             !strncmp(s->name, name, len) && !s->name[len]) return s;
     }
     return NULL;
 }
 
 static atomic_int ctx_cache_cfg = -1;
+static atomic_int ctx_shmem_cfg = -1;
 static bool etbl_in_internal_cb(void);
 static int refresh_ctx_cache_cfg(void) {
-    static _Atomic(void *) ctx_cache_fn;
+    static _Atomic(void *) ctx_cache_fn, ctx_shmem_fn;
     int (*get_cache)(int *) = load_symbol(&ctx_cache_fn, "cuCtxGetCacheConfig", DRIVER);
+    int (*get_shmem)(int *) = load_symbol(&ctx_shmem_fn, "cuCtxGetSharedMemConfig", DRIVER);
+    int sc = -1;
+    if (get_shmem && !get_shmem(&sc)) {
+        atomic_store_explicit(&ctx_shmem_cfg, sanitize_shared_memory_config(sc), memory_order_relaxed);
+    }
     int cc = -1;
     if (get_cache && !get_cache(&cc) && cc >= 0 && cc <= 15) {
         atomic_store_explicit(&ctx_cache_cfg, cc, memory_order_relaxed);
@@ -1366,31 +1481,43 @@ static int refresh_ctx_cache_cfg(void) {
     return -1;
 }
 
-static KernelResources query_resources(void *fn, bool library, uint32_t domain, uint32_t dev) {
+static KernelResources query_resources(void *fn, bool library, uint32_t domain, uint32_t dev,
+                                       SymbolExtra *extra_out) {
     KernelResources r = {0};
-    if (in_fork_child()) return r;
+    SymbolExtra ex = {.dev = dev};
+    if (in_fork_child()) {
+        if (extra_out) *extra_out = ex;
+        return r;
+    }
     static _Atomic(void *) runtime_fn, func_attr, kernel_attr;
     if (domain == 2) {
         // A host stub is not a CUfunction. Resolve it before using driver APIs.
         int (*get)(void **, void *) = load_symbol(&runtime_fn, "cudaGetFuncBySymbol", RUNTIME);
         void *resolved = NULL;
-        if (!get || get(&resolved, fn) || !resolved) return r;
+        if (!get || get(&resolved, fn) || !resolved) {
+            if (extra_out) *extra_out = ex;
+            return r;
+        }
         fn = resolved;
     }
+    ex.cu_func = library ? NULL : fn;
     int (*func)(int *, int, void *) = library ? NULL :
         load_symbol(&func_attr, "cuFuncGetAttribute", DRIVER);
     int (*kernel)(int *, int, void *, int) = library || !func ?
         load_symbol(&kernel_attr, "cuKernelGetAttribute", DRIVER) : NULL;
-    int values[6] = {0};
+    int values[6] = {0, 0, 0, 0, 0, -1};
     // 1=SHARED_SIZE_BYTES, 3=LOCAL_SIZE_BYTES, 4=NUM_REGS, 7=CACHE_MODE_CA,
     // 8=MAX_DYNAMIC_SHARED_SIZE_BYTES, 9=PREFERRED_SHARED_MEMORY_CARVEOUT.
     const int attrs[] = {1, 3, 4, 7, 8, 9};
+    unsigned got = 0;
     for (unsigned i = 0; i < 6; ++i) {
         int v = 0;
         // A failed attribute query does not change the type of the handle.
         if (func ? func(&v, attrs[i], fn) : (!kernel || kernel(&v, attrs[i], fn, dev))) continue;
+        ++got;
         if (v >= 0) values[i] = v;
     }
+    ex.has_attrs = got > 0;
     int cc = atomic_load_explicit(&ctx_cache_cfg, memory_order_relaxed);
     if (!etbl_in_internal_cb()) {
         int live = refresh_ctx_cache_cfg();
@@ -1401,11 +1528,23 @@ static KernelResources query_resources(void *fn, bool library, uint32_t domain, 
     } else if (values[3] > 0 && values[3] <= 15) {
         r.cache_config = (uint8_t)(((unsigned)values[3] << 4) | (unsigned)values[3]);
     }
-    r.shared = values[0];
-    r.local = values[1];
-    if (values[2] <= UINT16_MAX) r.registers = values[2];
-    r.executed = values[4];
-    if (values[5] <= 100) r.config = values[5];
+    r.shared = (uint32_t)values[0];
+    r.local = (uint32_t)values[1];
+    if (values[2] <= UINT16_MAX) r.registers = (uint16_t)values[2];
+    int scfg = atomic_load_explicit(&ctx_shmem_cfg, memory_order_relaxed);
+    r.config = sanitize_shared_memory_config(scfg);
+    if (values[5] >= 0 && values[5] <= 100) {
+        ex.is_carveout_req = 1;
+        ex.carveout_req = (uint8_t)values[5];
+    }
+    const DevProps *dp = ex.has_attrs ? get_dev_props(dev) : NULL;
+    if (dp && dp->cc_major > 0) {
+        r.executed = sm_shared_memory_executed(dp->cc_major, dp->cc_minor, dp->max_smem_optin,
+                                               r.shared, 0, ex.is_carveout_req ? ex.carveout_req : 0);
+    } else {
+        r.executed = (uint32_t)values[4];
+    }
+    if (extra_out) *extra_out = ex;
     return r;
 }
 
@@ -1452,7 +1591,7 @@ static void bind_symbol(void *function, void *owner, bool library, const char *g
     if (b) {
         b->owner = owner;
         b->library = library;
-        Symbol *text = kernel_snapshot(given, (KernelResources){0});
+        Symbol *text = kernel_snapshot(given, (KernelResources){0}, (SymbolExtra){0});
         b->given = text ? text->name : NULL;
     }
     atomic_store_explicit(&symbol_lock, false, memory_order_release);
@@ -1489,7 +1628,7 @@ static Symbol *kernel_symbol(void *function, uint32_t domain, const char *given)
     b = find_binding(key, domain, dev, true);
     if (!b || b->symbol || b->pending) {
         s = b ? b->symbol : NULL;
-        if (b && !s && b->given) s = kernel_snapshot(b->given, (KernelResources){0});
+        if (b && !s && b->given) s = kernel_snapshot(b->given, (KernelResources){0}, (SymbolExtra){0});
         atomic_store_explicit(&symbol_lock, false, memory_order_release);
         return s;
     }
@@ -1498,11 +1637,12 @@ static Symbol *kernel_symbol(void *function, uint32_t domain, const char *given)
     if (!given) given = b->given;
     atomic_store_explicit(&symbol_lock, false, memory_order_release);
     if (!given) given = lookup_name(function, domain, &library);
-    KernelResources resources = query_resources(function, library, domain, dev);
+    SymbolExtra extra = {0};
+    KernelResources resources = query_resources(function, library, domain, dev, &extra);
     lock_symbols();
     if (b->pending == ticket) {
         b->pending = 0;
-        s = kernel_snapshot(given, resources);
+        s = kernel_snapshot(given, resources, extra);
         b->symbol = s;
     } else s = NULL;
     atomic_store_explicit(&symbol_lock, false, memory_order_release);
@@ -1533,11 +1673,91 @@ static void set_cluster(Work *w, Dimensions d) {
     w->runtime = d.z;
 }
 
-void kernel_resources(const Work *w, KernelResources *out) {
-    uintptr_t offset = (uintptr_t)w->name - (uintptr_t)snapshots[0].name;
+static const Symbol *symbol_from_name(const char *name) {
+    uintptr_t offset = (uintptr_t)name - (uintptr_t)snapshots[0].name;
     if (offset < sizeof snapshots && offset % sizeof(Symbol) == 0)
-        *out = snapshots[offset / sizeof(Symbol)].resources;
+        return &snapshots[offset / sizeof(Symbol)];
+    return NULL;
+}
+
+void kernel_resources(const Work *w, KernelResources *out) {
+    const Symbol *sym = symbol_from_name(w->name);
+    if (sym) *out = sym->resources;
     out->cluster = (Dimensions){w->sequence, w->sequence >> 32, w->runtime};
+}
+
+enum { CGA_CACHE_CAP = 1024 };
+typedef struct {
+    atomic_uint_fast64_t key;
+    atomic_uint max_potential;
+    atomic_uint max_active;
+} CgaSlot;
+static CgaSlot cga_cache[CGA_CACHE_CAP];
+
+static void query_cga_occupancy(const Work *w, void *cu_func, Dimensions cl,
+                                uint32_t *pot_out, uint32_t *act_out) {
+    uint64_t csz = (uint64_t)cl.x * (uint64_t)cl.y * (uint64_t)cl.z;
+    if (!cu_func || csz <= 1 || in_fork_child() || etbl_in_hw_cb()) return;
+    uint64_t bsz = (uint64_t)w->block.x * (uint64_t)w->block.y * (uint64_t)w->block.z;
+    uint64_t key = (uintptr_t)cu_func ^ (bsz << 17) ^ ((uint64_t)w->dynamic << 33) ^ (csz << 50);
+    if (!key) key = 1;
+    CgaSlot *slot = &cga_cache[handle_hash(key) & (CGA_CACHE_CAP - 1)];
+    if (atomic_load_explicit(&slot->key, memory_order_acquire) == key) {
+        *pot_out = atomic_load_explicit(&slot->max_potential, memory_order_relaxed);
+        *act_out = atomic_load_explicit(&slot->max_active, memory_order_relaxed);
+        return;
+    }
+    static _Atomic(void *) pot_fn, act_fn;
+    int (*get_pot)(int *, void *, const DriverLaunchConfig *) =
+        load_symbol(&pot_fn, "cuOccupancyMaxPotentialClusterSize", DRIVER);
+    int (*get_act)(int *, void *, const DriverLaunchConfig *) =
+        load_symbol(&act_fn, "cuOccupancyMaxActiveClusters", DRIVER);
+    if (!get_pot && !get_act) return;
+    LaunchAttribute attr = {.id = 4};
+    memcpy(attr.value, &cl, sizeof cl);
+    DriverLaunchConfig cfg = {
+        .grid = w->grid, .block = w->block, .shared_bytes = w->dynamic,
+        .stream = NULL, .attributes = &attr, .count = 1,
+    };
+    int pot = 0, act = 0;
+    bool prev = etbl_set_in_alloc(true);
+    if (get_pot && get_pot(&pot, cu_func, &cfg)) pot = 0;
+    if (get_act && get_act(&act, cu_func, &cfg)) act = 0;
+    etbl_set_in_alloc(prev);
+    uint32_t upot = pot > 0 ? (uint32_t)pot : 0;
+    uint32_t uact = act > 0 ? (uint32_t)act : 0;
+    atomic_store_explicit(&slot->max_potential, upot, memory_order_relaxed);
+    atomic_store_explicit(&slot->max_active, uact, memory_order_relaxed);
+    atomic_store_explicit(&slot->key, key, memory_order_release);
+    *pot_out = upot;
+    *act_out = uact;
+}
+
+void kernel_extra(const Work *w, KernelResources *k, KernelExtra *ext) {
+    const Symbol *sym = symbol_from_name(w->name);
+    k->config = sanitize_shared_memory_config((int32_t)k->config);
+    ext->channel_id = w->stream & 0x3fu;
+    ext->channel_type = 1;
+    int prio = 0;
+    if (lookup_stream_prio(w->stream, &prio)) ext->priority = prio;
+    if (!sym || !sym->extra.has_attrs) return;
+    ext->is_carveout_requested = sym->extra.is_carveout_req;
+    ext->carveout_requested = sym->extra.carveout_req;
+    const DevProps *dp = get_dev_props(w->device);
+    if (dp && dp->cc_major > 0) {
+        k->executed = sm_shared_memory_executed(
+            dp->cc_major, dp->cc_minor, dp->max_smem_optin, k->shared, w->dynamic,
+            sym->extra.is_carveout_req ? sym->extra.carveout_req : 0);
+        if (dp->mp_count > 0 && dp->max_threads_per_mp > 0 && dp->stack_limit > 0) {
+            uint32_t g[3] = {w->grid.x, w->grid.y, w->grid.z};
+            uint32_t b[3] = {w->block.x, w->block.y, w->block.z};
+            ext->local_memory_total = kernel_local_memory_total(
+                k->local, g, b, dp->stack_limit,
+                (uint64_t)dp->mp_count * (uint64_t)dp->max_threads_per_mp);
+        }
+    }
+    query_cga_occupancy(w, sym->extra.cu_func, k->cluster,
+                        &ext->max_potential_cluster_size, &ext->max_active_clusters);
 }
 
 // This entry is used only by the software graph paths with real CUgraphNodes.
@@ -1628,19 +1848,34 @@ static Operation rectangular_copy(const void *desc, void *stream, uint32_t dimen
     return copy_op(0, size[0] * size[1] * size[2], stream);
 }
 
+static uint32_t etbl_ptr_mem_kind(const void *ptr) {
+    if (!ptr || in_fork_child()) return 0;
+    static _Atomic(void *) ptr_attr_fn;
+    int (*get_attr)(void *, int, uint64_t) = load_symbol(&ptr_attr_fn, "cuPointerGetAttribute", DRIVER);
+    if (!get_attr) return 0;
+    bool prev = etbl_set_in_alloc(true);
+    unsigned int is_managed = 0, mtype = 0;
+    int rc_m = get_attr(&is_managed, 8, (uintptr_t)ptr); // CU_POINTER_ATTRIBUTE_IS_MANAGED = 8
+    int rc_t = get_attr(&mtype, 2, (uintptr_t)ptr);      // CU_POINTER_ATTRIBUTE_MEMORY_TYPE = 2
+    etbl_set_in_alloc(prev);
+    if (!rc_m && is_managed) return 5;
+    if (rc_t) return 1; // unregistered pageable host pointer
+    if (mtype == 1) return 2; // CU_MEMORYTYPE_HOST -> PINNED
+    if (mtype == 2) return 3; // CU_MEMORYTYPE_DEVICE -> DEVICE
+    if (mtype == 3) return 4; // CU_MEMORYTYPE_ARRAY -> ARRAY
+    if (mtype == 4) return 5; // CU_MEMORYTYPE_UNIFIED -> MANAGED
+    return 0;
+}
+
+static uint32_t resolve_rt_memcpy_detail(const void *dst, const void *src, uint32_t rt_kind) {
+    uint32_t src_mem = (rt_kind == 0 || rt_kind == 1 || rt_kind == 4) ? etbl_ptr_mem_kind(src) : 0;
+    uint32_t dst_mem = (rt_kind == 0 || rt_kind == 2 || rt_kind == 4) ? etbl_ptr_mem_kind(dst) : 0;
+    uint32_t dir = runtime_memcpy_dir(rt_kind, src_mem, dst_mem);
+    return copy_detail_mem(dir, src_mem, dst_mem);
+}
+
 static uint32_t direction(uint32_t kind) {
-    // CUDA host-to-host and device-to-device use different CUPTI codes.
-    switch (kind) {
-    case 0:
-        return 9;
-    case 1:
-    case 2:
-        return kind;
-    case 3:
-        return 8;
-    default:
-        return 0;
-    }
+    return runtime_memcpy_dir(kind, 0, 0);
 }
 
 static Operation fill_op(uint32_t value, uint64_t bytes, void *stream) {
@@ -1859,12 +2094,22 @@ static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
         etbl_want_bit(want, 2, 130); // cudaStreamDestroy_v3020
     }
     if (all || (k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10)))) {
-        static const uint32_t drv_launch[] = {307, 442, 477, 478, 652, 653};
-        static const uint32_t rt_launch[] = {211, 214, 269, 270, 430, 431, 505, 506};
+        static const uint32_t drv_launch[] = {307, 367, 442, 477, 478, 652, 653};
+        static const uint32_t rt_launch[] = {202, 211, 214, 269, 270, 430, 431, 505, 506};
         for (unsigned i = 0; i < sizeof drv_launch / sizeof *drv_launch; ++i)
             etbl_want_bit(want, 1, drv_launch[i]);
         for (unsigned i = 0; i < sizeof rt_launch / sizeof *rt_launch; ++i)
             etbl_want_bit(want, 2, rt_launch[i]);
+    }
+    if (all || (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(22)))) {
+        static const uint32_t rt_mc[] = {31, 41, 215, 225};
+        for (unsigned i = 0; i < sizeof rt_mc / sizeof *rt_mc; ++i)
+            etbl_want_bit(want, 2, rt_mc[i]);
+    }
+    if (all || (k & ACTIVITY_BIT(2))) {
+        static const uint32_t rt_ms[] = {49, 51, 233, 235};
+        for (unsigned i = 0; i < sizeof rt_ms / sizeof *rt_ms; ++i)
+            etbl_want_bit(want, 2, rt_ms[i]);
     }
     static const uint32_t lifecycle[] = {10,11,14,15,122,127,235,303,322,323,324,325,326,
                                          386,389,517,545,645,757};
@@ -1895,8 +2140,12 @@ static void transfer_enter(DispatchState *s, unsigned domain, unsigned id, const
     Operation op;
     bool ptds = domain == 2 ? id >= 215 : id >= 397;
     if (domain == 2) {
-        op = id == 31 || id == 215 ? copy_op(direction(p[3]), p[2], NULL)
-                                   : fill_op((uint8_t)p[1], p[2], NULL);
+        op = id == 31 || id == 215
+                 ? (Operation){.work = {.kind = 1,
+                                        .detail = resolve_rt_memcpy_detail(
+                                            (const void *)p[0], (const void *)p[1], (uint32_t)p[3]),
+                                        .bytes = (uint64_t)p[2]}}
+                 : fill_op((uint8_t)p[1], p[2], NULL);
     } else if (id <= 251 || id >= 411) {
         unsigned shift = id >= 411 ? id-411 : id-249;
         op = fill_op(p[1] & (UINT32_MAX >> (32-(8u << shift))), p[2] << shift, NULL);
@@ -1994,6 +2243,8 @@ static void dispatch_exit(DispatchState *s, const EtblApiCbData *cb, unsigned d,
         (mask & ACTIVITY_BIT(s->transfer.kind))) {
         s->transfer.id = etbl_tls.corr_id;
         s->transfer.context = uid(cb->context);
+        if (!s->transfer.stream && cb->context)
+            s->transfer.stream = ctx_default_stream_id(cb->context);
         s->transfer.device = device;
         emit_work(&s->transfer, s->start, timestamp(), 0);
     }
@@ -2138,7 +2389,7 @@ static void stamp_metadata(Work *w) {
         if (etbl_tls.depth) set_cluster(w, s->cluster);
     } else if (s->transfer.kind == w->kind) {
         s->stamped = true;
-        w->event = s->transfer.event;
+        if (w->kind != 1) w->event = s->transfer.event;
         w->runtime = s->transfer.runtime;
         w->detail = s->transfer.detail;
     }

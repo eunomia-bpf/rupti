@@ -78,8 +78,33 @@ def activity.KernelResources.Insts.CoreMarkerCopy : core.marker.Copy
   cloneCloneInst := activity.KernelResources.Insts.CoreCloneClone
 }
 
+/-- [rupti::activity::{impl core::clone::Clone for rupti::activity::KernelExtra}::clone]:
+    Source: 'src/activity.rs', lines 14:15-14:20
+    Visibility: public -/
+def activity.KernelExtra.Insts.CoreCloneClone.clone
+  (self : activity.KernelExtra) : RustM activity.KernelExtra := do
+  ok self
+
+/-- Trait implementation: [rupti::activity::{impl core::clone::Clone for rupti::activity::KernelExtra}]
+    Source: 'src/activity.rs', lines 14:15-14:20 -/
+@[reducible]
+impl_def activity.KernelExtra.Insts.CoreCloneClone : core.clone.Clone
+  activity.KernelExtra := {
+  clone := activity.KernelExtra.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    activity.KernelExtra.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::activity::{impl core::marker::Copy for rupti::activity::KernelExtra}]
+    Source: 'src/activity.rs', lines 14:22-14:26 -/
+@[reducible]
+def activity.KernelExtra.Insts.CoreMarkerCopy : core.marker.Copy
+  activity.KernelExtra := {
+  cloneCloneInst := activity.KernelExtra.Insts.CoreCloneClone
+}
+
 /-- [rupti::activity::pair]:
-    Source: 'src/activity.rs', lines 102:0-104:1 -/
+    Source: 'src/activity.rs', lines 106:0-108:1 -/
 def activity.pair (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
   let i ← lift (UScalar.cast .U64 lo)
   let i1 ← lift (UScalar.cast .U64 hi)
@@ -87,7 +112,7 @@ def activity.pair (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
   ok (i ||| i2)
 
 /-- [rupti::activity::{rupti::activity::Work}::set_kernel]:
-    Source: 'src/activity.rs', lines 15:4-30:5
+    Source: 'src/activity.rs', lines 19:4-34:5
     Visibility: public -/
 def activity.Work.set_kernel
   (self : activity.Work) (k : activity.KernelResources) :
@@ -122,7 +147,7 @@ def activity.Work.set_kernel
     }
 
 /-- [rupti::activity::volume]:
-    Source: 'src/activity.rs', lines 32:0-36:1 -/
+    Source: 'src/activity.rs', lines 36:0-40:1 -/
 def activity.volume
   (d : Array Std.U32 3#usize) (n : Std.U64) : RustM Std.U64 := do
   let i ← Array.index_usize d 0#usize
@@ -136,7 +161,7 @@ def activity.volume
   core.num.U64.saturating_mul i5 i7
 
 /-- [rupti::activity::size]:
-    Source: 'src/activity.rs', lines 37:0-78:1
+    Source: 'src/activity.rs', lines 41:0-82:1
     Visibility: public -/
 def activity.size (kind : Std.U32) (profile : Std.U32) : RustM Std.Usize := do
   match kind with
@@ -174,7 +199,7 @@ def activity.size (kind : Std.U32) (profile : Std.U32) : RustM Std.Usize := do
   | _ => ok 0#usize
 
 /-- [rupti::activity::advance]:
-    Source: 'src/activity.rs', lines 81:0-87:1
+    Source: 'src/activity.rs', lines 85:0-91:1
     Visibility: public -/
 def activity.advance
   (pos : Std.Usize) (len : Std.Usize) (n : Std.Usize) : RustM Std.Usize := do
@@ -197,7 +222,7 @@ def activity.advance
              else pos + n
 
 /-- [rupti::activity::append]:
-    Source: 'src/activity.rs', lines 88:0-94:1
+    Source: 'src/activity.rs', lines 92:0-98:1
     Visibility: public -/
 def activity.append
   (pos : Std.Usize) (len : Std.Usize) (count : Std.Usize) (max : Std.Usize)
@@ -211,7 +236,7 @@ def activity.append
   else activity.advance pos len n
 
 /-- [rupti::activity::readable]:
-    Source: 'src/activity.rs', lines 96:0-98:1
+    Source: 'src/activity.rs', lines 100:0-102:1
     Visibility: public -/
 def activity.readable (pos : Std.Usize) (len : Std.Usize) : RustM Bool := do
   let i ← pos % 8#usize
@@ -223,7 +248,7 @@ def activity.readable (pos : Std.Usize) (len : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti::activity::cursor]:
-    Source: 'src/activity.rs', lines 99:0-101:1
+    Source: 'src/activity.rs', lines 103:0-105:1
     Visibility: public -/
 def activity.cursor
   (pos : Std.Usize) (len : Std.Usize) (kind : Std.U32) (profile : Std.U32) :
@@ -233,7 +258,7 @@ def activity.cursor
   activity.advance pos len i
 
 /-- [rupti::activity::external]:
-    Source: 'src/activity.rs', lines 105:0-107:1
+    Source: 'src/activity.rs', lines 109:0-111:1
     Visibility: public -/
 def activity.external
   (domain : Std.U32) (value : Std.U64) (id : Std.U32) :
@@ -244,7 +269,7 @@ def activity.external
   ok (Array.make 3#usize [ i, value, i1 ])
 
 /-- [rupti::activity::encode]:
-    Source: 'src/activity.rs', lines 108:0-217:1
+    Source: 'src/activity.rs', lines 112:0-221:1
     Visibility: public -/
 def activity.encode
   (w : activity.Work) (start : Std.U64) (stop : Std.U64) (result : Std.I32) :
@@ -780,7 +805,7 @@ def activity.encode
     | _ => ok (index_mut_back i)
 
 /-- [rupti::activity::site_mask]:
-    Source: 'src/activity.rs', lines 221:0-233:1
+    Source: 'src/activity.rs', lines 225:0-237:1
     Visibility: public -/
 def activity.site_mask
   (kinds : Std.U64) (driver : Bool) (api : Bool) (callback : Bool)
@@ -809,7 +834,7 @@ def activity.site_mask
   else ok mask2
 
 /-- [rupti::activity::capture]:
-    Source: 'src/activity.rs', lines 234:0-243:1
+    Source: 'src/activity.rs', lines 238:0-247:1
     Visibility: public -/
 def activity.capture
   (depth : Std.U32) (status : Std.I32) (begin : Bool) : RustM Std.U32 := do
@@ -831,7 +856,7 @@ def activity.capture
     else ok depth
 
 /-- [rupti::activity::capture_should_remove_stream]:
-    Source: 'src/activity.rs', lines 247:0-249:1
+    Source: 'src/activity.rs', lines 251:0-253:1
     Visibility: public -/
 def activity.capture_should_remove_stream (status : Std.I32) : RustM Bool := do
   if status = 0#i32
@@ -839,7 +864,7 @@ def activity.capture_should_remove_stream (status : Std.I32) : RustM Bool := do
   else ok (status = 901#i32)
 
 /-- [rupti::activity::nvtx_marker_detail]:
-    Source: 'src/activity.rs', lines 253:0-261:1
+    Source: 'src/activity.rs', lines 257:0-265:1
     Visibility: public -/
 def activity.nvtx_marker_detail (id : Std.U32) : RustM Std.U32 := do
   if id = 1#u32
@@ -852,7 +877,7 @@ def activity.nvtx_marker_detail (id : Std.U32) : RustM Std.U32 := do
          else ok 4#u32
 
 /-- [rupti::activity::nvtx_should_shift]:
-    Source: 'src/activity.rs', lines 267:0-275:1
+    Source: 'src/activity.rs', lines 271:0-279:1
     Visibility: public -/
 def activity.nvtx_should_shift
   (pos : Std.U32) (cur : Std.U32) (home : Std.U32) (cap : Std.U32) :
@@ -873,7 +898,7 @@ def activity.nvtx_should_shift
       ok (d_pos < d_cur)
 
 /-- [rupti::activity::select]:
-    Source: 'src/activity.rs', lines 276:0-301:1
+    Source: 'src/activity.rs', lines 280:0-305:1
     Visibility: public -/
 def activity.select
   (w : activity.Work) (mask : Std.U64) (id : Std.U32) (runtime : Bool)
@@ -954,7 +979,7 @@ def activity.select
       })
 
 /-- [rupti::activity::{rupti::activity::Cursor}::check]:
-    Source: 'src/activity.rs', lines 310:4-318:5
+    Source: 'src/activity.rs', lines 314:4-322:5
     Visibility: public -/
 def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
   if self.skip
@@ -973,7 +998,7 @@ def activity.Cursor.check (self : activity.Cursor) : RustM Std.I32 := do
       else ok 1#i32
 
 /-- [rupti::activity::{rupti::activity::Cursor}::consume]:
-    Source: 'src/activity.rs', lines 319:4-330:5
+    Source: 'src/activity.rs', lines 323:4-334:5
     Visibility: public -/
 def activity.Cursor.consume
   (self : activity.Cursor) (kind : Std.U32) (profile : Std.U32) :
@@ -988,7 +1013,7 @@ def activity.Cursor.consume
     else ok (0#i32, self)
 
 /-- [rupti::activity::graph_work]:
-    Source: 'src/activity.rs', lines 335:0-342:1
+    Source: 'src/activity.rs', lines 339:0-346:1
     Visibility: public -/
 def activity.graph_work
   (node : activity.Work) (launch : activity.Work) (id : Std.U32)
@@ -1008,7 +1033,7 @@ def activity.graph_work
     }
 
 /-- [rupti::activity::next_handle]:
-    Source: 'src/activity.rs', lines 345:0-351:1
+    Source: 'src/activity.rs', lines 349:0-355:1
     Visibility: public -/
 def activity.next_handle (last : Std.U32) : RustM Std.U32 := do
   if last >= 4294967294#u32
@@ -1016,7 +1041,7 @@ def activity.next_handle (last : Std.U32) : RustM Std.U32 := do
   else last + 1#u32
 
 /-- [rupti::activity::lookup_handle]:
-    Source: 'src/activity.rs', lines 353:0-359:1
+    Source: 'src/activity.rs', lines 357:0-363:1
     Visibility: public -/
 def activity.lookup_handle
   (key : Std.U64) (stored : Std.U64) (id : Std.U32) : RustM Std.U32 := do
@@ -1027,7 +1052,7 @@ def activity.lookup_handle
   else ok 0#u32
 
 /-- [rupti::activity::intern_slot]:
-    Source: 'src/activity.rs', lines 361:0-363:1
+    Source: 'src/activity.rs', lines 365:0-367:1
     Visibility: public -/
 def activity.intern_slot
   (hash : Std.U32) (step : Std.U32) : RustM Std.U32 := do
@@ -1037,7 +1062,7 @@ def activity.intern_slot
   i2 % 65536#u32
 
 /-- [rupti::activity::intern_action]:
-    Source: 'src/activity.rs', lines 364:0-372:1
+    Source: 'src/activity.rs', lines 368:0-376:1
     Visibility: public -/
 def activity.intern_action
   (occupied : Bool) (same_hash : Bool) (equal : Bool) : RustM Std.U32 := do
@@ -1050,7 +1075,7 @@ def activity.intern_action
   else ok 1#u32
 
 /-- [rupti::activity::buffer_bound]:
-    Source: 'src/activity.rs', lines 374:0-386:1
+    Source: 'src/activity.rs', lines 378:0-390:1
     Visibility: public -/
 def activity.buffer_bound
   (pool : Bool) (value : Std.Usize) : RustM Std.Usize := do
@@ -1068,7 +1093,7 @@ def activity.buffer_bound
       else ok value
 
 /-- [rupti::activity::chip_id_from_rm]:
-    Source: 'src/activity.rs', lines 389:0-434:1
+    Source: 'src/activity.rs', lines 393:0-438:1
     Visibility: public -/
 def activity.chip_id_from_rm
   (arch : Std.U32) (implementation : Std.U32) : RustM Std.U32 := do
@@ -1123,7 +1148,7 @@ def activity.chip_id_from_rm
       | _ => ok 0#u32
 
 /-- [rupti::activity::chip_id_from_cc]:
-    Source: 'src/activity.rs', lines 436:0-456:1
+    Source: 'src/activity.rs', lines 440:0-460:1
     Visibility: public -/
 def activity.chip_id_from_cc
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -1165,26 +1190,33 @@ def activity.chip_id_from_cc
     | _ => ok 0#u32
   | _ => ok 0#u32
 
-/-- [rupti::activity::copy_detail]:
-    Source: 'src/activity.rs', lines 457:0-469:1
+/-- [rupti::activity::copy_detail_mem]:
+    Source: 'src/activity.rs', lines 461:0-481:1
     Visibility: public -/
-def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
+def activity.copy_detail_mem
+  (dir : Std.U32) (src_mem : Std.U32) (dst_mem : Std.U32) : RustM Std.U32 := do
   let «from» ←
-    match dir with
-    | 1#uscalar => ok 1#u32
-    | 9#uscalar => ok 1#u32
-    | 2#uscalar => ok 3#u32
-    | 8#uscalar => ok 3#u32
-    | 10#uscalar => ok 3#u32
-    | _ => ok 0#u32
+    if src_mem != 0#u32
+    then ok (src_mem &&& 255#u32)
+    else
+      match dir with
+      | 1#uscalar => ok 1#u32
+      | 9#uscalar => ok 1#u32
+      | 2#uscalar => ok 3#u32
+      | 8#uscalar => ok 3#u32
+      | 10#uscalar => ok 3#u32
+      | _ => ok 0#u32
   let «to» ←
-    match dir with
-    | 2#uscalar => ok 1#u32
-    | 9#uscalar => ok 1#u32
-    | 1#uscalar => ok 3#u32
-    | 8#uscalar => ok 3#u32
-    | 10#uscalar => ok 3#u32
-    | _ => ok 0#u32
+    if dst_mem != 0#u32
+    then ok (dst_mem &&& 255#u32)
+    else
+      match dir with
+      | 2#uscalar => ok 1#u32
+      | 9#uscalar => ok 1#u32
+      | 1#uscalar => ok 3#u32
+      | 8#uscalar => ok 3#u32
+      | 10#uscalar => ok 3#u32
+      | _ => ok 0#u32
   let i ← «from» <<< 8#i32
   let i1 ← lift (dir ||| i)
   let i2 ← «to» <<< 16#i32
@@ -1192,8 +1224,14 @@ def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
   let i4 ← 1#u32 <<< 24#i32
   ok (i3 ||| i4)
 
+/-- [rupti::activity::copy_detail]:
+    Source: 'src/activity.rs', lines 482:0-484:1
+    Visibility: public -/
+def activity.copy_detail (dir : Std.U32) : RustM Std.U32 := do
+  activity.copy_detail_mem dir 0#u32 0#u32
+
 /-- [rupti::activity::{rupti::activity::Buffer}::reserve]:
-    Source: 'src/activity.rs', lines 475:4-483:5
+    Source: 'src/activity.rs', lines 490:4-498:5
     Visibility: public -/
 def activity.Buffer.reserve
   (self : activity.Buffer) (n : Std.Usize) :
@@ -1211,7 +1249,7 @@ def activity.Buffer.reserve
       ok (true, { self with count := i, used := «end» })
 
 /-- [rupti::activity::region]:
-    Source: 'src/activity.rs', lines 487:0-489:1
+    Source: 'src/activity.rs', lines 502:0-504:1
     Visibility: public -/
 def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   if base != 0#usize
@@ -1228,7 +1266,7 @@ def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
   else ok false
 
 /-- [rupti::activity::etbl_stream_arg_slot]:
-    Source: 'src/activity.rs', lines 496:0-527:1
+    Source: 'src/activity.rs', lines 511:0-542:1
     Visibility: public -/
 def activity.etbl_stream_arg_slot
   (domain : Std.U32) (id : Std.U32) : RustM Std.I32 := do
@@ -1320,7 +1358,7 @@ def activity.etbl_stream_arg_slot
     else ok (-1)#i32
 
 /-- [rupti::activity::buffer_is_ordered_kind]:
-    Source: 'src/activity.rs', lines 532:0-534:1
+    Source: 'src/activity.rs', lines 547:0-549:1
     Visibility: public -/
 def activity.buffer_is_ordered_kind (kind : Std.U32) : RustM Bool := do
   if kind = 12#u32
@@ -1328,7 +1366,7 @@ def activity.buffer_is_ordered_kind (kind : Std.U32) : RustM Bool := do
   else ok (kind = 13#u32)
 
 /-- [rupti::activity::buffer_probe_count]:
-    Source: 'src/activity.rs', lines 540:0-551:1
+    Source: 'src/activity.rs', lines 555:0-566:1
     Visibility: public -/
 def activity.buffer_probe_count
   (pool : Std.Usize) (ordered : Bool) (reserve_ordered : Bool) :
@@ -1350,7 +1388,7 @@ def activity.buffer_probe_count
       else ok p
 
 /-- [rupti::activity::buffer_probe_slot]:
-    Source: 'src/activity.rs', lines 556:0-575:1
+    Source: 'src/activity.rs', lines 571:0-590:1
     Visibility: public -/
 def activity.buffer_probe_slot
   (pool : Std.Usize) (step : Std.Usize) (tid : Std.Usize) (per_thread : Bool)
@@ -1385,7 +1423,7 @@ def activity.buffer_probe_slot
         i1 % p
 
 /-- [rupti::activity::sync_mem_op_kind]:
-    Source: 'src/activity.rs', lines 591:0-623:1
+    Source: 'src/activity.rs', lines 606:0-638:1
     Visibility: public -/
 def activity.sync_mem_op_kind
   (domain : Std.U32) (id : Std.U32) : RustM Std.U32 := do
@@ -1423,7 +1461,7 @@ def activity.sync_mem_op_kind
     else ok 0#u32
 
 /-- [rupti::activity::sat_mul_u64]:
-    Source: 'src/activity.rs', lines 626:0-634:1
+    Source: 'src/activity.rs', lines 641:0-649:1
     Visibility: public -/
 def activity.sat_mul_u64 (a : Std.U64) (b : Std.U64) : RustM Std.U64 := do
   if a = 0#u64
@@ -1438,7 +1476,7 @@ def activity.sat_mul_u64 (a : Std.U64) (b : Std.U64) : RustM Std.U64 := do
       else a * b
 
 /-- [rupti::activity::alloc_extent_bytes]:
-    Source: 'src/activity.rs', lines 637:0-639:1
+    Source: 'src/activity.rs', lines 652:0-654:1
     Visibility: public -/
 def activity.alloc_extent_bytes
   (row : Std.U64) (h : Std.U64) (d : Std.U64) (elem : Std.U64) :
@@ -1449,7 +1487,7 @@ def activity.alloc_extent_bytes
   activity.sat_mul_u64 i1 elem
 
 /-- [rupti::activity::channel_elem_bytes]:
-    Source: 'src/activity.rs', lines 644:0-650:1
+    Source: 'src/activity.rs', lines 659:0-665:1
     Visibility: public -/
 def activity.channel_elem_bytes
   (x : Std.I32) (y : Std.I32) (z : Std.I32) (w : Std.I32) : RustM Std.U64 := do
@@ -1470,6 +1508,287 @@ def activity.channel_elem_bytes
   let i2 ← i1 + bw
   let i3 ← i2 + 7#u64
   i3 / 8#u64
+
+/-- [rupti::activity::mem_class]:
+    Source: 'src/activity.rs', lines 667:0-674:1 -/
+def activity.mem_class (m : Std.U32) : RustM Std.U32 := do
+  match m with
+  | 1#uscalar => ok 1#u32
+  | 2#uscalar => ok 1#u32
+  | 3#uscalar => ok 2#u32
+  | 5#uscalar => ok 2#u32
+  | 6#uscalar => ok 2#u32
+  | 7#uscalar => ok 2#u32
+  | 4#uscalar => ok 3#u32
+  | _ => ok 0#u32
+
+/-- [rupti::activity::runtime_memcpy_dir]:
+    Source: 'src/activity.rs', lines 678:0-698:1
+    Visibility: public -/
+def activity.runtime_memcpy_dir
+  (cuda_kind : Std.U32) (src_mem : Std.U32) (dst_mem : Std.U32) :
+  RustM Std.U32
+  := do
+  match cuda_kind with
+  | 0#uscalar => ok 9#u32
+  | 1#uscalar => ok 1#u32
+  | 2#uscalar => ok 2#u32
+  | 3#uscalar => ok 8#u32
+  | 4#uscalar =>
+    let i ← activity.mem_class src_mem
+    let i1 ← activity.mem_class dst_mem
+    match i with
+    | 1#uscalar =>
+      match i1 with
+      | 1#uscalar => ok 9#u32
+      | 2#uscalar => ok 1#u32
+      | 3#uscalar => ok 3#u32
+      | _ => ok 0#u32
+    | 2#uscalar =>
+      match i1 with
+      | 1#uscalar => ok 2#u32
+      | 2#uscalar => ok 8#u32
+      | 3#uscalar => ok 7#u32
+      | _ => ok 0#u32
+    | 3#uscalar =>
+      match i1 with
+      | 1#uscalar => ok 4#u32
+      | 3#uscalar => ok 5#u32
+      | 2#uscalar => ok 6#u32
+      | _ => ok 0#u32
+    | _ => ok 0#u32
+  | _ => ok 0#u32
+
+/-- [rupti::activity::sanitize_shared_memory_config]:
+    Source: 'src/activity.rs', lines 701:0-707:1
+    Visibility: public -/
+def activity.sanitize_shared_memory_config (cfg : Std.U32) : RustM Std.U8 := do
+  if cfg <= 2#u32
+  then ok (UScalar.cast .U8 cfg)
+  else ok 0#u8
+
+/-- [rupti::activity::snap_carveout]:
+    Source: 'src/activity.rs', lines 709:0-736:1 -/
+def activity.snap_carveout
+  (target : Std.U32) (max_cap : Std.U32) : RustM Std.U32 := do
+  let step ←
+    if target <= 8192#u32
+    then ok 8192#u32
+    else
+      if target <= 16384#u32
+      then ok 16384#u32
+      else
+        if target <= 32768#u32
+        then ok 32768#u32
+        else
+          if target <= 65536#u32
+          then ok 65536#u32
+          else
+            if target <= 98304#u32
+            then
+              if max_cap = 98304#u32
+              then ok 98304#u32
+              else
+                if target <= 102400#u32
+                then ok 102400#u32
+                else
+                  if target <= 135168#u32
+                  then ok 135168#u32
+                  else
+                    if target <= 167936#u32
+                    then ok 167936#u32
+                    else
+                      if target <= 200704#u32
+                      then ok 200704#u32
+                      else ok 233472#u32
+            else
+              if target <= 102400#u32
+              then ok 102400#u32
+              else
+                if target <= 135168#u32
+                then ok 135168#u32
+                else
+                  if target <= 167936#u32
+                  then ok 167936#u32
+                  else
+                    if target <= 200704#u32
+                    then ok 200704#u32
+                    else ok 233472#u32
+  if step <= max_cap
+  then ok step
+  else ok max_cap
+
+/-- [rupti::activity::sm_carveout_cap]:
+    Source: 'src/activity.rs', lines 738:0-754:1 -/
+def activity.sm_carveout_cap
+  (cc_major : Std.U32) (cc_minor : Std.U32) (max_optin : Std.U32) :
+  RustM Std.U32
+  := do
+  match cc_major with
+  | 9#uscalar => ok 233472#u32
+  | 10#uscalar =>
+    match cc_minor with
+    | 0#uscalar => ok 233472#u32
+    | 3#uscalar => ok 233472#u32
+    | _ => ok 0#u32
+  | 8#uscalar =>
+    match cc_minor with
+    | 0#uscalar => ok 167936#u32
+    | 7#uscalar =>
+      if max_optin > 102400#u32
+      then ok 167936#u32
+      else ok 102400#u32
+    | _ => ok 102400#u32
+  | 12#uscalar => ok 102400#u32
+  | 7#uscalar =>
+    match cc_minor with
+    | 5#uscalar => ok 65536#u32
+    | _ => ok 98304#u32
+  | _ => ok 0#u32
+
+/-- [rupti::activity::sm_shared_memory_executed]:
+    Source: 'src/activity.rs', lines 758:0-794:1
+    Visibility: public -/
+def activity.sm_shared_memory_executed
+  (cc_major : Std.U32) (cc_minor : Std.U32) (max_optin : Std.U32)
+  (static_smem : Std.U32) (dynamic_smem : Std.U32) (carveout_pct : Std.U32) :
+  RustM Std.U32
+  := do
+  let raw ← core.num.U32.saturating_add static_smem dynamic_smem
+  let reserve ←
+    if cc_major >= 8#u32
+    then if raw > 0#u32
+         then ok 1024#u32
+         else ok 0#u32
+    else ok 0#u32
+  let need ← core.num.U32.saturating_add raw reserve
+  let pct ← if carveout_pct <= 100#u32
+              then ok carveout_pct
+              else ok 0#u32
+  let cap ← activity.sm_carveout_cap cc_major cc_minor max_optin
+  if cap != 0#u32
+  then
+    let i ← lift (UScalar.cast .U64 cap)
+    let i1 ← lift (UScalar.cast .U64 pct)
+    let i2 ← i * i1
+    let i3 ← i2 / 100#u64
+    let req ← lift (UScalar.cast .U32 i3)
+    let target ← if need >= req
+                   then ok need
+                   else ok req
+    if cap = 65536#u32
+    then if target <= 32768#u32
+         then ok 32768#u32
+         else ok 65536#u32
+    else activity.snap_carveout target cap
+  else
+    if max_optin >= need
+    then if max_optin > 0#u32
+         then ok max_optin
+         else ok 49152#u32
+    else if need >= 49152#u32
+         then ok need
+         else ok 49152#u32
+
+/-- [rupti::activity::resolve_stream_id]:
+    Source: 'src/activity.rs', lines 798:0-822:1
+    Visibility: public -/
+def activity.resolve_stream_id
+  (api_known : Bool) (api_handle : Std.U64) (drv_handle : Std.U64)
+  (default_drv_handle : Std.U64) (default_id : Std.U32) (tid : Std.U32)
+  (mapped_id : Std.U32) :
+  RustM Std.U32
+  := do
+  if api_known
+  then
+    if api_handle = 2#u64
+    then ok tid
+    else if api_handle <= 1#u64
+         then ok default_id
+         else ok mapped_id
+  else
+    if drv_handle = 2#u64
+    then ok tid
+    else
+      if drv_handle <= 1#u64
+      then ok default_id
+      else
+        if default_drv_handle > 2#u64
+        then
+          if drv_handle = default_drv_handle
+          then ok default_id
+          else ok mapped_id
+        else ok mapped_id
+
+/-- [rupti::activity::kernel_local_memory_total]:
+    Source: 'src/activity.rs', lines 825:0-839:1
+    Visibility: public -/
+def activity.kernel_local_memory_total
+  (local_per_thread : Std.U32) (grid : Array Std.U32 3#usize)
+  (block : Array Std.U32 3#usize) (stack_limit : Std.U64)
+  (max_dev_threads : Std.U64) :
+  RustM Std.U64
+  := do
+  let i ← lift (UScalar.cast .U64 local_per_thread)
+  let i1 ← activity.volume block i
+  let per_grid ← activity.volume grid i1
+  let dev_total ← activity.sat_mul_u64 stack_limit max_dev_threads
+  if per_grid >= dev_total
+  then ok per_grid
+  else ok dev_total
+
+/-- [rupti::activity::apply_kernel_extra]:
+    Source: 'src/activity.rs', lines 843:0-855:1
+    Visibility: public -/
+def activity.apply_kernel_extra
+  (r : Array Std.U64 28#usize) (ext : activity.KernelExtra) :
+  RustM (Array Std.U64 28#usize)
+  := do
+  let i ← lift (ext.is_carveout_requested &&& 1#u8)
+  let i1 ← lift (UScalar.cast .U64 i)
+  let carve_req ← i1 <<< 8#i32
+  let i2 ← lift (UScalar.cast .U64 ext.carveout_requested)
+  let carve_pct ← i2 <<< 16#i32
+  let i3 ← Array.index_usize r 17#usize
+  let i4 ← lift (i3 &&& 18446744069414584575#u64)
+  let i5 ← lift (i4 ||| carve_req)
+  let i6 ← lift (i5 ||| carve_pct)
+  let r1 ← Array.update r 17#usize i6
+  let i7 ← activity.pair ext.channel_id ext.channel_type
+  let (_, index_mut_back) ← Array.index_mut_usize r1 21#usize
+  let r2 ←
+    if ext.local_memory_total != 0#u64
+    then
+      do
+      let r3 := index_mut_back i7
+      let i8 ← Array.index_usize r3 11#usize
+      let i9 ← lift (i8 &&& 18446744069414584320#u64)
+      let i10 ← lift (UScalar.cast .U32 ext.local_memory_total)
+      let i11 ← lift (UScalar.cast .U64 i10)
+      let i12 ← lift (i9 ||| i11)
+      let r4 ← Array.update r3 11#usize i12
+      Array.update r4 24#usize ext.local_memory_total
+    else ok (index_mut_back i7)
+  let i8 ←
+    activity.pair ext.max_potential_cluster_size ext.max_active_clusters
+  let r3 ← Array.update r2 25#usize i8
+  let i9 ← lift (IScalar.hcast .U32 ext.priority)
+  let i10 ← lift (UScalar.cast .U64 i9)
+  Array.update r3 27#usize i10
+
+/-- [rupti::activity::apply_mem_extra]:
+    Source: 'src/activity.rs', lines 859:0-870:1
+    Visibility: public -/
+def activity.apply_mem_extra
+  (r : Array Std.U64 28#usize) (graph_node : Std.U64) (graph_id : Std.U32)
+  (channel_id : Std.U32) (channel_type : Std.U32) :
+  RustM (Array Std.U64 28#usize)
+  := do
+  let r1 ← Array.update r 8#usize graph_node
+  let i ← activity.pair graph_id channel_id
+  let r2 ← Array.update r1 9#usize i
+  let i1 ← lift (UScalar.cast .U64 channel_type)
+  Array.update r2 10#usize i1
 
 /-- [rupti::clock::{impl core::clone::Clone for rupti::clock::Clock}::clone]:
     Source: 'src/clock.rs', lines 3:9-3:14

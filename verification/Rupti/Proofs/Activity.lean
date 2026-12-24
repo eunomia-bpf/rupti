@@ -243,6 +243,258 @@ theorem cursor_progress (c : activity.Cursor) (k p : U32) :
   unfold activity.Cursor.consume
   step*; scalar_tac
 
+
+@[step] theorem mem_class_bound (m : U32) :
+    activity.mem_class m ⦃ r =>
+      (r = 0#u32 ∨ r = 1#u32 ∨ r = 2#u32 ∨ r = 3#u32) ∧
+      ((m = 1#u32 ∨ m = 2#u32) → r = 1#u32) ∧
+      ((m = 3#u32 ∨ m = 5#u32 ∨ m = 6#u32 ∨ m = 7#u32) → r = 2#u32) ∧
+      (m = 4#u32 → r = 3#u32) ⦄ := by
+  unfold activity.mem_class
+  split
+  all_goals apply (spec_ok _).mpr
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · refine ⟨Or.inl rfl, fun h => ?_, fun h => ?_, fun h => ?_⟩
+    · rcases h with h | h <;> exact absurd h ‹_›
+    · rcases h with h | h | h | h <;> exact absurd h ‹_›
+    · exact absurd h ‹_›
+
+theorem runtime_memcpy_dir_sound (k src dst : U32) :
+    activity.runtime_memcpy_dir k src dst ⦃ r => r.val ≤ 9 ∧
+      (k = 0#u32 → r = 9#u32) ∧
+      (k = 1#u32 → r = 1#u32) ∧
+      (k = 2#u32 → r = 2#u32) ∧
+      (k = 3#u32 → r = 8#u32) ∧
+      (k = 4#u32 → (src = 1#u32 ∨ src = 2#u32) → (dst = 3#u32 ∨ dst = 5#u32) → r = 1#u32) ∧
+      (k = 4#u32 → (src = 3#u32 ∨ src = 5#u32) → (dst = 1#u32 ∨ dst = 2#u32) → r = 2#u32) ∧
+      (k = 4#u32 → (src = 3#u32 ∨ src = 5#u32) → (dst = 3#u32 ∨ dst = 5#u32) → r = 8#u32) ∧
+      (k = 4#u32 → (src = 1#u32 ∨ src = 2#u32) → (dst = 1#u32 ∨ dst = 2#u32) → r = 9#u32) ⦄ := by
+  unfold activity.runtime_memcpy_dir
+  split
+  · apply (spec_ok _).mpr; refine ⟨by decide, fun _ => rfl, fun h => absurd h (by decide),
+      fun h => absurd h (by decide), fun h => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide)⟩
+  · apply (spec_ok _).mpr; refine ⟨by decide, fun h => absurd h (by decide), fun _ => rfl,
+      fun h => absurd h (by decide), fun h => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide)⟩
+  · apply (spec_ok _).mpr; refine ⟨by decide, fun h => absurd h (by decide),
+      fun h => absurd h (by decide), fun _ => rfl, fun h => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide)⟩
+  · apply (spec_ok _).mpr; refine ⟨by decide, fun h => absurd h (by decide),
+      fun h => absurd h (by decide), fun h => absurd h (by decide), fun _ => rfl,
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide),
+      fun h _ _ => absurd h (by decide), fun h _ _ => absurd h (by decide)⟩
+  · apply spec_bind (mem_class_bound src); intro cs hcs
+    apply spec_bind (mem_class_bound dst); intro cd hcd
+    rcases hcs.1 with rfl | rfl | rfl | rfl <;> rcases hcd.1 with rfl | rfl | rfl | rfl
+    all_goals
+      apply (spec_ok _).mpr
+      refine ⟨by decide, fun h => absurd h (by decide), fun h => absurd h (by decide),
+        fun h => absurd h (by decide), fun h => absurd h (by decide), ?_, ?_, ?_, ?_⟩
+      · intro _ hs hd
+        have h1 := hcs.2.1 hs
+        have h2 := hcd.2.2.1 (by rcases hd with rfl | rfl <;> simp)
+        first | rfl | exact absurd h1 (by decide) | exact absurd h2 (by decide)
+      · intro _ hs hd
+        have h1 := hcs.2.2.1 (by rcases hs with rfl | rfl <;> simp)
+        have h2 := hcd.2.1 hd
+        first | rfl | exact absurd h1 (by decide) | exact absurd h2 (by decide)
+      · intro _ hs hd
+        have h1 := hcs.2.2.1 (by rcases hs with rfl | rfl <;> simp)
+        have h2 := hcd.2.2.1 (by rcases hd with rfl | rfl <;> simp)
+        first | rfl | exact absurd h1 (by decide) | exact absurd h2 (by decide)
+      · intro _ hs hd
+        have h1 := hcs.2.1 hs
+        have h2 := hcd.2.1 hd
+        first | rfl | exact absurd h1 (by decide) | exact absurd h2 (by decide)
+  · simp only [spec_ok]
+    refine ⟨by decide, fun h => absurd h ‹_›, fun h => absurd h ‹_›, fun h => absurd h ‹_›,
+      fun h => absurd h ‹_›, fun h _ _ => absurd h ‹_›, fun h _ _ => absurd h ‹_›,
+      fun h _ _ => absurd h ‹_›, fun h _ _ => absurd h ‹_›⟩
+
+theorem copy_detail_mem_total (dir src dst : U32) :
+    activity.copy_detail_mem dir src dst ⦃ r =>
+      r.val / 16777216 % 2 = 1 ⦄ := by
+  unfold activity.copy_detail_mem
+  apply spec_bind (Pₘ := fun _ => True)
+  · split
+    · simp only [spec_ok]
+    · split <;> simp only [spec_ok]
+  intro fromv _
+  apply spec_bind (Pₘ := fun _ => True)
+  · split
+    · simp only [spec_ok]
+    · split <;> simp only [spec_ok]
+  intro tov _
+  step as ⟨s1, _⟩
+  step as ⟨o1, _⟩
+  step as ⟨s2, _⟩
+  step as ⟨o2, _⟩
+  step as ⟨r, hr⟩
+  have hrv : r.val = 2^24 := by rw [hr, U32.size_eq]; decide
+  have hor : (o2 ||| r).val = o2.val ||| r.val := by
+    change (o2.bv ||| r.bv).toNat = _
+    rw [BitVec.toNat_or]; rfl
+  rw [hor, hrv, show (16777216 : Nat) = 2^24 from rfl,
+      ← Nat.shiftRight_eq_div_pow, Nat.shiftRight_or_distrib,
+      show (2^24 >>> 24 : Nat) = 1 from rfl, show (2 : Nat) = 2^1 from rfl, Nat.or_mod_two_pow]
+  rcases Nat.mod_two_eq_zero_or_one (o2.val >>> 24) with h | h <;> simp [h]
+
+theorem sanitize_shared_memory_config_bound (cfg : U32) :
+    activity.sanitize_shared_memory_config cfg ⦃ r => r.val ≤ 2 ⦄ := by
+  unfold activity.sanitize_shared_memory_config
+  split <;> step*
+
+@[step] theorem sm_carveout_cap_spec (maj min optin : U32) :
+    activity.sm_carveout_cap maj min optin ⦃ r =>
+      r.val ≤ 233472 ∧
+      ((maj = 9#u32 ∨ (maj = 10#u32 ∧ (min = 0#u32 ∨ min = 3#u32))) → r = 233472#u32) ∧
+      (maj = 8#u32 → min = 0#u32 → r = 167936#u32) ∧
+      (maj = 12#u32 → r = 102400#u32) ∧
+      (maj = 7#u32 → min = 5#u32 → r = 65536#u32) ⦄ := by
+  unfold activity.sm_carveout_cap
+  repeat' split
+  all_goals
+    simp only [spec_ok]
+    refine ⟨by scalar_tac, ?_, ?_, ?_, ?_⟩
+    · intro h; rcases h with h | ⟨h1, h2 | h2⟩ <;>
+        simp_all [UScalar.eq_equiv, show (0#32#uscalar : U32).val = 0 by rfl,
+          show (3#32#uscalar : U32).val = 3 by rfl, show (5#32#uscalar : U32).val = 5 by rfl,
+          show (7#32#uscalar : U32).val = 7 by rfl, show (8#32#uscalar : U32).val = 8 by rfl,
+          show (9#32#uscalar : U32).val = 9 by rfl, show (10#32#uscalar : U32).val = 10 by rfl,
+          show (12#32#uscalar : U32).val = 12 by rfl]
+    · intro h1 h2;
+        simp_all [UScalar.eq_equiv, show (0#32#uscalar : U32).val = 0 by rfl,
+          show (5#32#uscalar : U32).val = 5 by rfl, show (7#32#uscalar : U32).val = 7 by rfl,
+          show (8#32#uscalar : U32).val = 8 by rfl, show (9#32#uscalar : U32).val = 9 by rfl,
+          show (10#32#uscalar : U32).val = 10 by rfl, show (12#32#uscalar : U32).val = 12 by rfl]
+    · intro h1;
+        simp_all [UScalar.eq_equiv, show (0#32#uscalar : U32).val = 0 by rfl,
+          show (5#32#uscalar : U32).val = 5 by rfl, show (7#32#uscalar : U32).val = 7 by rfl,
+          show (8#32#uscalar : U32).val = 8 by rfl, show (9#32#uscalar : U32).val = 9 by rfl,
+          show (10#32#uscalar : U32).val = 10 by rfl, show (12#32#uscalar : U32).val = 12 by rfl]
+    · intro h1 h2;
+        simp_all [UScalar.eq_equiv, show (0#32#uscalar : U32).val = 0 by rfl,
+          show (5#32#uscalar : U32).val = 5 by rfl, show (7#32#uscalar : U32).val = 7 by rfl,
+          show (8#32#uscalar : U32).val = 8 by rfl, show (9#32#uscalar : U32).val = 9 by rfl,
+          show (10#32#uscalar : U32).val = 10 by rfl, show (12#32#uscalar : U32).val = 12 by rfl]
+
+def validCarveout (v : Nat) : Prop :=
+  v = 8192 ∨ v = 16384 ∨ v = 32768 ∨ v = 65536 ∨ v = 98304 ∨
+  v = 102400 ∨ v = 135168 ∨ v = 167936 ∨ v = 200704 ∨ v = 233472
+
+@[step] theorem snap_carveout_spec (target cap : U32) (hcap : validCarveout cap.val) :
+    activity.snap_carveout target cap ⦃ r =>
+      validCarveout r.val ∧ r.val ≤ cap.val ∧ (target.val ≤ cap.val → target.val ≤ r.val) ⦄ := by
+  unfold activity.snap_carveout
+  apply spec_bind (Pₘ := fun step =>
+    validCarveout step.val ∧ (target.val ≤ 233472 → target.val ≤ step.val))
+  · repeat' (first | split | (simp only [spec_ok]; refine ⟨by unfold validCarveout; scalar_tac, by scalar_tac⟩))
+  · intro step hs
+    split <;> simp only [spec_ok]
+    · refine ⟨hs.1, by scalar_tac, fun ht => hs.2 (by unfold validCarveout at hcap; omega)⟩
+    · refine ⟨hcap, le_refl _, fun ht => ?_⟩
+      have hlt : cap.val < step.val := by scalar_tac
+      have hle : target.val ≤ 233472 := by unfold validCarveout at hcap; omega
+      have hts := hs.2 hle
+      omega
+
+private theorem u32_sat_add_spec (a b : U32) :
+    CoreModels.core.num.U32.saturating_add a b ⦃ r => r.val = min (a.val + b.val) U32.max ⦄ := by
+  unfold CoreModels.core.num.U32.saturating_add CoreModels.rust_primitives.arithmetic.saturating_add_u32
+  simp only [spec_ok, UScalar.saturating_add, UScalar.max_UScalarTy_U32_eq, U32.max_eq]
+  change (BitVec.ofNat 32 (min 4294967295 (a.val + b.val))).toNat = min (a.val + b.val) 4294967295
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+theorem sm_shared_memory_executed_sound (maj min optin st dyn pct : U32) :
+    activity.sm_shared_memory_executed maj min optin st dyn pct ⦃ r =>
+      ((maj = 9#u32 ∨ (maj = 10#u32 ∧ (min = 0#u32 ∨ min = 3#u32))) →
+        validCarveout r.val ∧ r.val ≤ 233472 ∧
+        (st.val + dyn.val + (if st.val + dyn.val > 0 then 1024 else 0) ≤ 233472 →
+          st.val + dyn.val + (if st.val + dyn.val > 0 then 1024 else 0) ≤ r.val)) ⦄ := by
+  unfold activity.sm_shared_memory_executed
+  apply spec_bind (u32_sat_add_spec st dyn)
+  intro raw hraw
+  apply spec_bind (Pₘ := fun reserve => reserve.val = if maj.val ≥ 8 ∧ raw.val > 0 then 1024 else 0)
+  · split <;> split <;> simp only [spec_ok] <;> (try split_ifs) <;> scalar_tac
+  intro reserve hres
+  apply spec_bind (u32_sat_add_spec raw reserve)
+  intro need hneed
+  apply spec_bind (Pₘ := fun pct1 => pct1.val ≤ 100)
+  · split <;> simp only [spec_ok] <;> scalar_tac
+  intro pct1 hpct_le
+  apply spec_bind (sm_carveout_cap_spec maj min optin)
+  intro cap hcap
+  split
+  · have hmul_le : cap.val * pct1.val ≤ 233472 * 100 := Nat.mul_le_mul hcap.1 hpct_le
+    step as ⟨i, hi⟩
+    step as ⟨i1, hi1⟩
+    step as ⟨i2, hi2⟩
+    step as ⟨i3, hi3⟩
+    step as ⟨req, hreq⟩
+    apply spec_bind (Pₘ := fun target => need.val ≤ target.val ∧ target.val ≤ max need.val req.val)
+    · split <;> simp only [spec_ok] <;> scalar_tac
+    intro target htarget
+    split
+    · split <;> simp only [spec_ok] <;> intro hm <;> have h233 := hcap.2.1 hm <;> scalar_tac
+    · by_cases hv : validCarveout cap.val
+      · apply spec_mono (snap_carveout_spec target cap hv)
+        intro r hr hm
+        have hcap233 : cap = 233472#u32 := hcap.2.1 hm
+        have hcapv : cap.val = 233472 := congrArg UScalar.val hcap233
+        refine ⟨hr.1, by omega, fun hle => ?_⟩
+        have hm8 : maj.val ≥ 8 := by rcases hm with rfl | ⟨rfl, _⟩ <;> decide
+        have hraw_eq : raw.val = st.val + dyn.val := by rw [hraw, U32.max_eq]; omega
+        have hres_eq : reserve.val = if st.val + dyn.val > 0 then 1024 else 0 := by
+          rw [hres, hraw_eq]; split_ifs <;> omega
+        have hneed_eq : need.val = st.val + dyn.val + (if st.val + dyn.val > 0 then 1024 else 0) := by
+          rw [hneed, hraw_eq, hres_eq, U32.max_eq]; omega
+        have hreq_le : req.val ≤ 233472 := by
+          have hi_eq : i.val = cap.val := by rw [hi]; simp [UScalar.cast_val_eq]; omega
+          have hi1_eq : i1.val = pct1.val := by rw [hi1]; simp [UScalar.cast_val_eq]; omega
+          have hi3_le : i3.val ≤ 233472 := by rw [hi3, hi2, hi_eq, hi1_eq]; omega
+          rw [hreq]; simp [UScalar.cast_val_eq]; omega
+        have ht_le : target.val ≤ 233472 := by omega
+        have htr := hr.2.2 (by omega)
+        omega
+      · unfold activity.snap_carveout
+        apply spec_bind (Pₘ := fun _ => True)
+        · repeat' split
+          all_goals simp only [spec_ok]
+        · intro _ _
+          split <;> (simp only [spec_ok]; intro hm; exfalso; apply hv; rw [hcap.2.1 hm]; change validCarveout 233472; unfold validCarveout; decide)
+  · split <;> split <;> simp only [spec_ok] <;> intro hm <;> have := hcap.2.1 hm <;> scalar_tac
+
+theorem resolve_stream_id_unifies_default
+    (api_known : Bool) (api_h drv_h def_drv : U64) (def_id tid mapped : U32) :
+    activity.resolve_stream_id api_known api_h drv_h def_drv def_id tid mapped ⦃ r =>
+      (api_known = true → api_h.val ≤ 1 → r = def_id) ∧
+      (api_known = false → drv_h.val ≤ 1 → r = def_id) ∧
+      (api_known = false → def_drv.val > 2 → drv_h = def_drv → r = def_id) ∧
+      ((api_known = true ∧ api_h = 2#u64) ∨ (api_known = false ∧ drv_h = 2#u64) → r = tid) ⦄ := by
+  unfold activity.resolve_stream_id
+  cases api_known
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    repeat' split
+    all_goals
+      simp only [spec_ok, false_implies, true_implies, false_and, true_and, false_or]
+      refine ⟨fun _ => by scalar_tac, fun _ h2 => by subst h2; scalar_tac, fun _ => by scalar_tac⟩
+  · simp only [↓reduceIte]
+    repeat' split
+    all_goals
+      simp only [spec_ok, Bool.true_eq_false, false_implies, true_implies, false_and, true_and]
+      refine ⟨fun _ => by scalar_tac, fun _ => by scalar_tac⟩
+
 end ActivityProof
 
 namespace ActivityProof

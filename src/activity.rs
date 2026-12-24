@@ -11,6 +11,10 @@ wire!(#[derive(Clone, Copy)]
 KernelResources 32 {registers_per_thread:u16=0,shared_memory_config:u8=2,cache_config:u8=3,
     static_shared_memory:u32=4,local_memory_per_thread:u32=8,shared_memory_executed:u32=12,
     cluster:[u32; 3]=16,padding:u32=28});
+wire!(#[derive(Clone, Copy)]
+KernelExtra 32 {channel_id:u32=0,channel_type:u32=4,max_potential_cluster_size:u32=8,
+    max_active_clusters:u32=12,local_memory_total:u64=16,priority:i32=24,
+    is_carveout_requested:u8=28,carveout_requested:u8=29,pad:u16=30});
 impl Work {
     pub fn set_kernel(&mut self, k: &KernelResources) {
         self.detail = k.static_shared_memory;
@@ -454,18 +458,29 @@ pub fn chip_id_from_cc(major: u32, minor: u32) -> u32 {
         _ => 0,
     }
 }
-pub fn copy_detail(dir: u32) -> u32 {
-    let from = match dir {
-        1 | 9 => 1,
-        2 | 8 | 10 => 3,
-        _ => 0,
+pub fn copy_detail_mem(dir: u32, src_mem: u32, dst_mem: u32) -> u32 {
+    let from = if src_mem != 0 {
+        src_mem & 0xff
+    } else {
+        match dir {
+            1 | 9 => 1,
+            2 | 8 | 10 => 3,
+            _ => 0,
+        }
     };
-    let to = match dir {
-        2 | 9 => 1,
-        1 | 8 | 10 => 3,
-        _ => 0,
+    let to = if dst_mem != 0 {
+        dst_mem & 0xff
+    } else {
+        match dir {
+            2 | 9 => 1,
+            1 | 8 | 10 => 3,
+            _ => 0,
+        }
     };
     dir | (from << 8) | (to << 16) | (1 << 24)
+}
+pub fn copy_detail(dir: u32) -> u32 {
+    copy_detail_mem(dir, 0, 0)
 }
 wire!(
 /// Subscriber storage is acquired and returned by the ABI layer. A failed
@@ -647,4 +662,209 @@ pub fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
     let bz = if z > 0 { z as u64 } else { 0 };
     let bw = if w > 0 { w as u64 } else { 0 };
     (bx + by + bz + bw + 7) / 8
+}
+
+fn mem_class(m: u32) -> u32 {
+    match m {
+        1 | 2 => 1,
+        3 | 5 | 6 | 7 => 2,
+        4 => 3,
+        _ => 0,
+    }
+}
+
+/// Translate CUDA runtime `cudaMemcpyKind` (`0=H2H`, `1=H2D`, `2=D2H`, `3=D2D`, `4=Default`)
+/// into `CUpti_ActivityMemcpyKind`, resolving `cudaMemcpyDefault` from pointer memory kinds.
+pub fn runtime_memcpy_dir(cuda_kind: u32, src_mem: u32, dst_mem: u32) -> u32 {
+    match cuda_kind {
+        0 => 9,
+        1 => 1,
+        2 => 2,
+        3 => 8,
+        4 => match (mem_class(src_mem), mem_class(dst_mem)) {
+            (1, 1) => 9,
+            (1, 2) => 1,
+            (2, 1) => 2,
+            (2, 2) => 8,
+            (1, 3) => 3,
+            (3, 1) => 4,
+            (3, 3) => 5,
+            (3, 2) => 6,
+            (2, 3) => 7,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Clamp shared-memory bank configuration to valid `CUsharedconfig` (`0..=2`).
+pub fn sanitize_shared_memory_config(cfg: u32) -> u8 {
+    if cfg <= 2 {
+        cfg as u8
+    } else {
+        0
+    }
+}
+
+fn snap_carveout(target: u32, max_cap: u32) -> u32 {
+    let step = if target <= 8_192 {
+        8_192
+    } else if target <= 16_384 {
+        16_384
+    } else if target <= 32_768 {
+        32_768
+    } else if target <= 65_536 {
+        65_536
+    } else if target <= 98_304 && max_cap == 98_304 {
+        98_304
+    } else if target <= 102_400 {
+        102_400
+    } else if target <= 135_168 {
+        135_168
+    } else if target <= 167_936 {
+        167_936
+    } else if target <= 200_704 {
+        200_704
+    } else {
+        233_472
+    };
+    if step <= max_cap {
+        step
+    } else {
+        max_cap
+    }
+}
+
+fn sm_carveout_cap(cc_major: u32, cc_minor: u32, max_optin: u32) -> u32 {
+    match (cc_major, cc_minor) {
+        (9, _) | (10, 0) | (10, 3) => 233_472,
+        (8, 0) => 167_936,
+        (8, 7) => {
+            if max_optin > 102_400 {
+                167_936
+            } else {
+                102_400
+            }
+        }
+        (8, _) | (12, _) => 102_400,
+        (7, 5) => 65_536,
+        (7, _) => 98_304,
+        _ => 0,
+    }
+}
+
+/// Compute the hardware SM shared-memory carveout (`sharedMemoryExecuted`) for a
+/// kernel launch on compute capability `(cc_major, cc_minor)`.
+pub fn sm_shared_memory_executed(
+    cc_major: u32,
+    cc_minor: u32,
+    max_optin: u32,
+    static_smem: u32,
+    dynamic_smem: u32,
+    carveout_pct: u32,
+) -> u32 {
+    let raw = static_smem.saturating_add(dynamic_smem);
+    let reserve = if cc_major >= 8 && raw > 0 { 1024 } else { 0 };
+    let need = raw.saturating_add(reserve);
+    let pct = if carveout_pct <= 100 { carveout_pct } else { 0 };
+    let cap = sm_carveout_cap(cc_major, cc_minor, max_optin);
+    if cap != 0 {
+        let req = (cap as u64 * pct as u64 / 100) as u32;
+        let target = if need >= req { need } else { req };
+        if cap == 65_536 {
+            if target <= 32_768 {
+                32_768
+            } else {
+                65_536
+            }
+        } else {
+            snap_carveout(target, cap)
+        }
+    } else if max_optin >= need {
+        if max_optin > 0 {
+            max_optin
+        } else {
+            49_152
+        }
+    } else if need >= 49_152 {
+        need
+    } else {
+        49_152
+    }
+}
+
+/// Unify default-stream handles (`NULL`, `CU_STREAM_LEGACY`, and the driver's
+/// internal per-context default `CUstream` object) onto one context `default_id`.
+pub fn resolve_stream_id(
+    api_known: bool,
+    api_handle: u64,
+    drv_handle: u64,
+    default_drv_handle: u64,
+    default_id: u32,
+    tid: u32,
+    mapped_id: u32,
+) -> u32 {
+    if api_known {
+        if api_handle == 2 {
+            tid
+        } else if api_handle <= 1 {
+            default_id
+        } else {
+            mapped_id
+        }
+    } else if drv_handle == 2 {
+        tid
+    } else if drv_handle <= 1 || (default_drv_handle > 2 && drv_handle == default_drv_handle) {
+        default_id
+    } else {
+        mapped_id
+    }
+}
+
+/// Compute per-launch device local-memory allocation total (`localMemoryTotal_v2`).
+pub fn kernel_local_memory_total(
+    local_per_thread: u32,
+    grid: [u32; 3],
+    block: [u32; 3],
+    stack_limit: u64,
+    max_dev_threads: u64,
+) -> u64 {
+    let per_grid = volume(grid, volume(block, local_per_thread as u64));
+    let dev_total = sat_mul_u64(stack_limit, max_dev_threads);
+    if per_grid >= dev_total {
+        per_grid
+    } else {
+        dev_total
+    }
+}
+
+/// Populate `CUpti_ActivityKernel11` extended metadata fields into an encoded
+/// 28-word record without disturbing core timing or layout fields.
+pub fn apply_kernel_extra(mut r: [u64; 28], ext: &KernelExtra) -> [u64; 28] {
+    let carve_req = ((ext.is_carveout_requested & 1) as u64) << 8;
+    let carve_pct = (ext.carveout_requested as u64) << 16;
+    r[17] = (r[17] & 0xffff_ffff_0000_00ff) | carve_req | carve_pct;
+    r[21] = pair(ext.channel_id, ext.channel_type);
+    if ext.local_memory_total != 0 {
+        r[11] = (r[11] & 0xffff_ffff_0000_0000) | (ext.local_memory_total as u32 as u64);
+        r[24] = ext.local_memory_total;
+    }
+    r[25] = pair(ext.max_potential_cluster_size, ext.max_active_clusters);
+    r[27] = ext.priority as u32 as u64;
+    r
+}
+
+/// Populate graph and HW channel metadata fields (`graphNodeId`, `graphId`,
+/// `channelID`, `channelType`) into an encoded Memcpy/Memset record.
+pub fn apply_mem_extra(
+    mut r: [u64; 28],
+    graph_node: u64,
+    graph_id: u32,
+    channel_id: u32,
+    channel_type: u32,
+) -> [u64; 28] {
+    r[8] = graph_node;
+    r[9] = pair(graph_id, channel_id);
+    r[10] = channel_type as u64;
+    r
 }

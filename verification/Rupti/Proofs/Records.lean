@@ -32,7 +32,8 @@ theorem select (w : activity.Work) (m : U64) (id s : U32) (r t : Bool) :
 
 theorem copy (x : U32) :
     activity.copy_detail x ⦃ r => x = 1#u32 → r.val = 0x1030101 ⦄ := by
-  unfold activity.copy_detail
+  unfold activity.copy_detail activity.copy_detail_mem
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
   split <;> simp_all <;> step*
   intro hx; subst x; contradiction
 
@@ -102,7 +103,8 @@ theorem copy_exact (x : U32) :
       (if x.val = 1 ∨ x.val = 9 then 256 else if x.val = 2 ∨ x.val = 8 ∨ x.val = 10 then 768 else 0) |||
       (if x.val = 2 ∨ x.val = 9 then 65536 else if x.val = 1 ∨ x.val = 8 ∨ x.val = 10 then 196608 else 0) |||
       16777216) ⦄ := by
-  unfold activity.copy_detail
+  unfold activity.copy_detail activity.copy_detail_mem
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
   split <;> simp_all <;> step*
   all_goals split
   all_goals simp_all [global_simps,show U32.size = 4294967296 by scalar_tac,show (1#32#uscalar : U32).val = 1 by rfl, show (2#32#uscalar : U32).val = 2 by rfl, show (8#32#uscalar : U32).val = 8 by rfl, show (9#32#uscalar : U32).val = 9 by rfl, show (10#32#uscalar : U32).val = 10 by rfl]
@@ -349,4 +351,92 @@ theorem encode (w : activity.Work) (a b : U64) (rc : I32) :
     constructor
     · scalar_tac
     · split <;> scalar_tac
+
+theorem kernel_local_memory_total_spec (lpt : U32) (grid block : Array U32 3#usize)
+    (stack_lim max_thr : U64) :
+    activity.kernel_local_memory_total lpt grid block stack_lim max_thr ⦃ r =>
+      r.val = max (volume grid (volume block lpt.val)) (min (stack_lim.val * max_thr.val) U64.max) ⦄ := by
+  unfold activity.kernel_local_memory_total
+  step as ⟨i, hi⟩
+  step as ⟨i1, hi1⟩
+  step as ⟨pg, hpg⟩
+  apply spec_bind (ActivityProof.sat_mul_u64_spec stack_lim max_thr)
+  intro dt hdt
+  split <;> simp_all
+  omega
+
+theorem apply_kernel_extra_exact (w : Array U64 28#usize) (ext : activity.KernelExtra) :
+    activity.apply_kernel_extra w ext ⦃ r =>
+      (r.val[21]'(by simp)).val % 4294967296 = ext.channel_id.val ∧
+      (r.val[21]'(by simp)).val / 4294967296 = ext.channel_type.val ∧
+      (r.val[25]'(by simp)).val % 4294967296 = ext.max_potential_cluster_size.val ∧
+      (r.val[25]'(by simp)).val / 4294967296 = ext.max_active_clusters.val ∧
+      (r.val[27]'(by simp)).val = (IScalar.hcast .U32 ext.priority).val ∧
+      (ext.local_memory_total ≠ 0#u64 → r.val[24]? = some ext.local_memory_total) ⦄ := by
+  unfold activity.apply_kernel_extra
+  step as ⟨i, _⟩
+  step as ⟨i1, _⟩
+  step as ⟨cr, _⟩
+  step as ⟨i2, _⟩
+  step as ⟨cp, _⟩
+  step as ⟨i3, _, _⟩
+  step as ⟨i4, _⟩
+  step as ⟨i5, _⟩
+  step as ⟨i6, _⟩
+  rw [update w 17#usize i6 (by decide), bind_ok]
+  apply spec_bind (RecordProof.pair ext.channel_id ext.channel_type)
+  intro i7 ⟨hi7_lo, hi7_hi⟩
+  have h21 : (w.set 17#usize i6).index_mut_usize 21#usize = ok ((w.set 17#usize i6).val[21]'(by simp), (w.set 17#usize i6).set 21#usize) := by
+    have hs : (w.set 17#usize i6).index_mut_usize 21#usize ⦃ t => t = ((w.set 17#usize i6).val[21]'(by simp), (w.set 17#usize i6).set 21#usize) ⦄ := by
+      unfold Array.index_mut_usize; step*
+    obtain ⟨t, e, rfl⟩ := spec_imp_exists hs; exact e
+  rw [h21, bind_ok]
+  split
+  · rename_i hne
+    step as ⟨i8, _, _⟩
+    step as ⟨i9, _⟩
+    step as ⟨i10, _⟩
+    step as ⟨i11, _⟩
+    step as ⟨i12, _⟩
+    rw [update _ 11#usize i12 (by decide), bind_ok]
+    rw [update _ 24#usize ext.local_memory_total (by decide), bind_ok]
+    apply spec_bind (RecordProof.pair ext.max_potential_cluster_size ext.max_active_clusters)
+    intro i13 ⟨hi13_lo, hi13_hi⟩
+    rw [update _ 25#usize i13 (by decide), bind_ok]
+    step as ⟨i14, hi14⟩
+    step as ⟨i15, hi15⟩
+    rw [update _ 27#usize i15 (by decide)]
+    apply (spec_ok _).mpr
+    simp_all [global_simps]
+  · rename_i heq
+    have hzero : ext.local_memory_total = 0#u64 := by
+      by_contra hne
+      apply heq
+      simp [bne, hne]
+    simp only [bind_ok]
+    apply spec_bind (RecordProof.pair ext.max_potential_cluster_size ext.max_active_clusters)
+    intro i13 ⟨hi13_lo, hi13_hi⟩
+    rw [update _ 25#usize i13 (by decide), bind_ok]
+    step as ⟨i14, hi14⟩
+    step as ⟨i15, hi15⟩
+    rw [update _ 27#usize i15 (by decide)]
+    apply (spec_ok _).mpr
+    simp_all [global_simps]
+
+theorem apply_mem_extra_exact (w : Array U64 28#usize) (gnode : U64) (gid cid ctype : U32) :
+    activity.apply_mem_extra w gnode gid cid ctype ⦃ r =>
+      r.val[8]? = some gnode ∧
+      (r.val[9]'(by simp)).val % 4294967296 = gid.val ∧
+      (r.val[9]'(by simp)).val / 4294967296 = cid.val ∧
+      (r.val[10]'(by simp)).val = ctype.val ⦄ := by
+  unfold activity.apply_mem_extra
+  rw [update w 8#usize gnode (by decide), bind_ok]
+  apply spec_bind (RecordProof.pair gid cid)
+  intro i ⟨hi_lo, hi_hi⟩
+  rw [update _ 9#usize i (by decide), bind_ok]
+  step as ⟨i1, hi1⟩
+  rw [update _ 10#usize i1 (by decide)]
+  apply (spec_ok _).mpr
+  simp_all [global_simps]
+
 end RecordProof

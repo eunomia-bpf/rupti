@@ -15,7 +15,7 @@ Use the major version imported by the application.
 | CUDA 13.0 | libcupti.so.13 | libcupti.so.13 | 130001 | Kernel10, Memcpy6, Memset4, Synchronization2, CudaEvent2 |
 | CUDA 12.6 | libcupti.so.12 | libcupti.so.12 | 24 | Kernel9, Memcpy5, Memset4, Synchronization, CudaEvent2 |
 
-The optional `kernel11` feature extends the kernel record with the priority
+CUDA 13 defaults to 224-byte `CUpti_ActivityKernel11` records (with optional `kernel10` for legacy 216-byte records) carrying the priority
 field for newer readers. Both profiles include API and external correlation
 records. Runtime imports use the matching `libcudart.so` major version.
 

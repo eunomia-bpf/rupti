@@ -95,6 +95,7 @@ typedef struct {
     atomic_uint active;
     int dev;
     uint32_t ctx_uid;
+    atomic_uintptr_t default_stream_ptr;
     HwStampSlot *host;
     uint64_t gpu_va;
     Work *meta;
@@ -239,6 +240,7 @@ typedef struct {
     uint32_t k_slot, mc_slot, ms_slot;
     bool in_alloc;
     bool in_sync;
+    bool in_hw_cb;
     void *api_stream_handle;
     bool api_stream_known;
     bool api_capturing;
@@ -248,7 +250,7 @@ typedef struct {
     bool outer_reported;
     bool in_memcpy;
     uint64_t api_mc_bytes;
-    uint32_t api_mc_dir;
+    uint32_t api_mc_detail;
     // Graph instantiate / launch state for pure LD_LIBRARY_PATH & unified etbl path
     Graph *g_inst_slot;
     void **g_inst_out;
@@ -330,6 +332,16 @@ static bool etbl_in_internal_cb(void) {
     return etbl_tls.in_alloc;
 }
 
+static bool etbl_set_in_alloc(bool v) {
+    bool prev = etbl_tls.in_alloc;
+    etbl_tls.in_alloc = v;
+    return prev;
+}
+
+static bool etbl_in_hw_cb(void) {
+    return etbl_tls.in_hw_cb;
+}
+
 static int etbl_find_ring(void *ctx) {
     if (!ctx) {
         return -1;
@@ -350,6 +362,45 @@ static int etbl_find_ring(void *ctx) {
         }
     }
     return -1;
+}
+
+static bool etbl_is_default_stream(void *ctx, void *stream) {
+    if (!ctx || (uintptr_t)stream <= 2) return false;
+    int ridx = etbl_find_ring(ctx);
+    return ridx >= 0 &&
+           atomic_load_explicit(&hw_rings[ridx].default_stream_ptr, memory_order_acquire) ==
+               (uintptr_t)stream;
+}
+
+static void etbl_ensure_stream_prio(void *strm, uint32_t sid) {
+    int dummy = 0;
+    if ((uintptr_t)strm <= 2 || !sid || lookup_stream_prio(sid, &dummy) || in_fork_child())
+        return;
+    static _Atomic(void *) prio_fn;
+    int (*get_prio)(void *, int *) = load_symbol(&prio_fn, "cuStreamGetPriority", DRIVER);
+    int prio = 0;
+    if (get_prio) {
+        bool prev = etbl_set_in_alloc(true);
+        if (get_prio(strm, &prio)) prio = 0;
+        etbl_set_in_alloc(prev);
+    }
+    remember_stream_prio(sid, prio);
+}
+
+static uint32_t etbl_resolve_stream(void *ctx, HwCtxRing *r, bool api_known, void *api_s,
+                                    void *drv_s) {
+    if (r && api_known && (uintptr_t)api_s <= 1 && (uintptr_t)drv_s > 2) {
+        uintptr_t zero = 0;
+        atomic_compare_exchange_strong_explicit(&r->default_stream_ptr, &zero, (uintptr_t)drv_s,
+                                                memory_order_release, memory_order_relaxed);
+    }
+    uint64_t def_drv = r ? (uint64_t)atomic_load_explicit(&r->default_stream_ptr, memory_order_acquire)
+                         : 0;
+    uint32_t def_id = ctx_default_stream_id(ctx);
+    void *eff = api_known ? api_s : drv_s;
+    uint32_t mapped = ((uintptr_t)eff > 2 && (uint64_t)(uintptr_t)eff != def_drv) ? uid(eff) : 0;
+    return resolve_stream_id(api_known, (uint64_t)(uintptr_t)api_s,
+                             (uint64_t)(uintptr_t)drv_s, def_drv, def_id, tid, mapped);
 }
 
 enum { CAP_STREAM_SLOTS = 64 };
@@ -519,6 +570,7 @@ static int etbl_ensure_ring_stream(void *ctx, void *strm) {
         get_dev(&dev_ord);
     }
     refresh_ctx_cache_cfg();
+    if (dev_ord >= 0) get_dev_props((uint32_t)dev_ord);
     if (alloc_host(&hp, HW_RING_CAP * sizeof(HwStampSlot), 2) != 0 ||
         get_devptr(&dp, hp, 0) != 0) {
         if (hp && free_h) {
@@ -551,6 +603,7 @@ static int etbl_ensure_ring_stream(void *ctx, void *strm) {
     remember_context(ctx, dev_ord);
     hw_rings[claimed].dev = dev_ord;
     hw_rings[claimed].ctx_uid = uid(ctx);
+    atomic_store_explicit(&hw_rings[claimed].default_stream_ptr, 0, memory_order_relaxed);
     hw_rings[claimed].host = (HwStampSlot *)hp;
     hw_rings[claimed].gpu_va = dp;
     hw_rings[claimed].meta = meta;
@@ -1103,7 +1156,7 @@ static void etbl_graph_begin_launch(void *ctx, const void *params, uint32_t corr
         .id = corr_id,
         .device = ridx >= 0 ? (uint32_t)hw_rings[ridx].dev : 0,
         .context = ctx ? uid(ctx) : 1,
-        .stream = uid(strm),
+        .stream = etbl_resolve_stream(ctx, ridx >= 0 ? &hw_rings[ridx] : NULL, true, strm, strm),
         .graph = g_id,
     };
     etbl_tls.g_launch_mask = mask;
@@ -1420,7 +1473,7 @@ static void etbl_driver_exit_hooks(uint32_t cbid, int rc, const void *params) {
     }
 }
 
-static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, uint32_t ctx_uid,
+static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, void *ctx, uint32_t ctx_uid,
                            uint64_t mask, uint64_t start, uint64_t end, int rc) {
     void *st = tls->api_stream[d];
     void *ev = tls->api_event[d];
@@ -1428,7 +1481,11 @@ static void etbl_emit_sync(EtblTls *tls, uint32_t d, uint32_t act, uint32_t ctx_
     uint32_t id = tls->api_cbid[d];
     bool ptsz = tls->api_dom[d] == 2 ? (id == 239 || id == 242 || id == 247 || id == 371)
                                      : (id == 436 || id == 440 || id == 441 || id == 588);
-    uint32_t stream_id = (!st && ptsz) || st == (void *)2 ? tid : uid(st);
+    int ridx = etbl_find_ring(ctx);
+    HwCtxRing *r = ridx >= 0 ? &hw_rings[ridx] : NULL;
+    uint32_t stream_id = (!st && ptsz) || st == (void *)2
+                             ? tid
+                             : etbl_resolve_stream(ctx, r, true, st, st);
     if (act == 5) {
         if (!rc && (mask & (ACTIVITY_BIT(36) | ACTIVITY_BIT(38)))) {
             sequences[ev_id % EVENT_SLOTS] = tls->corr_id;
@@ -1537,6 +1594,9 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
                 if (etbl_api_stream(domain, norm_cbid, cb->functionParams, &api_s)) {
                     tls->api_stream_handle = api_s;
                     tls->api_stream_known = true;
+                    if ((uintptr_t)api_s > 2 && !etbl_is_default_stream(cb->context, api_s)) {
+                        etbl_ensure_stream_prio(api_s, uid(api_s));
+                    }
                     if (LOAD(capture_depth)) {
                         bool prev = tls->in_alloc;
                         tls->in_alloc = true;
@@ -1549,11 +1609,20 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
                     }
                 }
             }
+            if (domain == 7 && (norm_cbid == 31 || norm_cbid == 49) && !tls->api_stream_known) {
+                tls->api_stream_handle = NULL;
+                tls->api_stream_known = true;
+            } else if (domain == 7 && (norm_cbid == 215 || norm_cbid == 233) &&
+                       !tls->api_stream_known) {
+                tls->api_stream_handle = (void *)2;
+                tls->api_stream_known = true;
+            }
             if (domain == 7 && etbl_is_runtime_memcpy(norm_cbid) && cb->functionParams) {
                 const uintptr_t *p = (const uintptr_t *)cb->functionParams;
                 tls->in_memcpy = true;
                 tls->api_mc_bytes = (uint64_t)p[2];
-                tls->api_mc_dir = (uint32_t)p[3];
+                tls->api_mc_detail =
+                    resolve_rt_memcpy_detail((const void *)p[0], (const void *)p[1], (uint32_t)p[3]);
             }
         }
         if (cb->context && etbl_find_ring(cb->context) < 0 &&
@@ -1630,6 +1699,7 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
         etbl_abort_held_rings(tls);
         tls->outer_reported = false;
         tls->in_memcpy = false;
+        tls->api_mc_detail = 0;
         tls->api_stream_handle = NULL;
         tls->api_stream_known = false;
         tls->api_capturing = false;
@@ -1660,7 +1730,7 @@ static void etbl_on_api(uint32_t domain, uint32_t cbid, const EtblApiCbData *cb,
     }
     uint32_t ctx_uid = d < 4 ? tls->api_ctx_uid[d] : etbl_ctx_uid(tls, cb->context);
     if (act) {
-        etbl_emit_sync(tls, d, act, ctx_uid, mask, start, end, rc);
+        etbl_emit_sync(tls, d, act, cb->context, ctx_uid, mask, start, end, rc);
     }
     if (cb_on) {
         ApiCallback sub = LOAD(subscriber);
@@ -1729,15 +1799,19 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
         uint32_t cid = tls->depth
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
+        void *drv_strm = (void *)w[2] ? (void *)w[2] : tls->k_stream;
+        uint32_t stream_id =
+            etbl_resolve_stream(ctx, r, tls->api_stream_known, tls->api_stream_handle, drv_strm);
         if (as_memcpy) {
             r->meta[slot] = (Work){
                 .kind = 1,
                 .id = cid,
                 .device = (uint32_t)r->dev,
                 .context = r->ctx_uid,
-                .stream = uid(strm),
-                .detail = copy_detail(tls->api_mc_dir),
+                .stream = stream_id,
+                .detail = tls->api_mc_detail,
                 .bytes = tls->api_mc_bytes,
+                .event = 1,
             };
         } else {
             void *func = (void *)w[4] ? (void *)w[4] : tls->k_func;
@@ -1749,7 +1823,7 @@ static void etbl_on_kernel(uint32_t cbid, const uint64_t *w, EtblPbWfiFn fn_wfi,
                 .id = cid,
                 .device = (uint32_t)r->dev,
                 .context = r->ctx_uid,
-                .stream = uid(strm),
+                .stream = stream_id,
                 .name = kname,
                 .grid = tls->k_grid,
                 .block = tls->k_block,
@@ -1824,17 +1898,22 @@ static void etbl_on_memcpy(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
                            ? tls->corr_id
                            : (atomic_fetch_add_explicit(&next_id, 1, memory_order_relaxed) + 1);
         uint64_t bytes = w[3] ? w[3] : tls->mc_bytes;
+        uint32_t mc_stream =
+            (tls->in_graph_qmd && tls->g_launch_work.stream)
+                ? tls->g_launch_work.stream
+                : etbl_resolve_stream(ctx, r, tls->api_stream_known, tls->api_stream_handle, strm);
         r->meta[slot] = (Work){
             .kind = 1,
             .id = cid,
             .device = (uint32_t)r->dev,
             .context = r->ctx_uid,
-            .stream = (tls->in_graph_qmd && tls->g_launch_work.stream) ? tls->g_launch_work.stream
-                                                                       : uid(strm),
-            .detail = copy_detail(tls->mc_dir),
+            .stream = mc_stream,
+            .detail = (tls->in_memcpy && tls->api_mc_detail) ? tls->api_mc_detail
+                                                             : copy_detail(tls->mc_dir),
             .bytes = bytes,
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
             .node = tls->in_graph_qmd ? ++tls->g_node_seq : 0,
+            .event = 2,
         };
         stamp_metadata(&r->meta[slot]);
         if (tls->in_graph_qmd)
@@ -1914,13 +1993,16 @@ static void etbl_on_memset(uint32_t cbid, const uint64_t *w, EtblPbRelTsFn fn_re
             ms_bytes = w[6];
             ms_val = (uint32_t)w[7];
         }
+        uint32_t ms_stream =
+            (tls->in_graph_qmd && tls->g_launch_work.stream)
+                ? tls->g_launch_work.stream
+                : etbl_resolve_stream(ctx, r, tls->api_stream_known, tls->api_stream_handle, strm);
         r->meta[slot] = (Work){
             .kind = 2,
             .id = cid,
             .device = (uint32_t)r->dev,
             .context = r->ctx_uid,
-            .stream = (tls->in_graph_qmd && tls->g_launch_work.stream) ? tls->g_launch_work.stream
-                                                                       : uid(strm),
+            .stream = ms_stream,
             .detail = ms_val,
             .bytes = ms_bytes,
             .graph = tls->in_graph_qmd ? tls->g_launch_work.graph : 0,
@@ -1983,13 +2065,19 @@ static void etbl_on_callback(void *ud, uint32_t domain, uint32_t cbid, const voi
         qmd_on_graph_kernel((const uint64_t *)cbdata, tls);
     } else if (domain == 3) {
         if (!tls->in_graph_qmd) {
+            tls->in_hw_cb = true;
             etbl_on_kernel(cbid, (const uint64_t *)cbdata, (EtblPbWfiFn)etbl_pb[5],
                            (EtblPbRelTsFn)etbl_pb[29], tls);
+            tls->in_hw_cb = false;
         }
     } else if (domain == 8) {
+        tls->in_hw_cb = true;
         etbl_on_memcpy(cbid, (const uint64_t *)cbdata, (EtblPbRelTsFn)etbl_pb[29], tls);
+        tls->in_hw_cb = false;
     } else if (domain == 9) {
+        tls->in_hw_cb = true;
         etbl_on_memset(cbid, (const uint64_t *)cbdata, (EtblPbRelTsFn)etbl_pb[29], tls);
+        tls->in_hw_cb = false;
     } else if (domain == 24 && cbid == 8) {
         uint32_t *out = *(uint32_t *const *)((const uint8_t *)cbdata + 0x30);
         if (out) {
@@ -2260,7 +2348,7 @@ static void etbl_sync_domains(void) {
 
         uint32_t want_fixed = 0;
         if (LOAD(etbl_qmd_ready) && (need_gpu || qmd_disarm)) want_fixed |= 1u << 0;
-        if ((k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10))) || force_all) want_fixed |= 1u << 1;
+        if ((k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(3) | ACTIVITY_BIT(10) | ACTIVITY_BIT(22))) || force_all) want_fixed |= 1u << 1;
         if (LOAD(etbl_qmd_ready) &&
             ((k & (ACTIVITY_BIT(3) | ACTIVITY_BIT(10))) || force_all || qmd_disarm))
             want_fixed |= 1u << 2;
