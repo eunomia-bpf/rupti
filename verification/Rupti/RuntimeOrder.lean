@@ -1131,7 +1131,7 @@ theorem dyn_collect_edges_null_check_before_fill :
     Requires «cupti_dyn_graph_collect_edges» 20 "rupti_cupti::ffi::dyn_edges" "core::ptr::mut_ptr::is_null" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 75, 76, 77, 78] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_collect_edges_fill_before_bucket :
+theorem dyn_collect_edges_count_before_bucket :
     Requires «cupti_dyn_graph_collect_edges» 28 "rupti_cupti::dyn_graph::bucket_index" "rupti_cupti::ffi::dyn_edges" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 78] (by decide +kernel) (by decide +kernel)
 
@@ -1199,9 +1199,9 @@ theorem dyn_get_mod_cell_write_before_unlock_ok :
     Requires «cupti_dyn_graph_get_or_load_module» 38 "rupti_cupti::dyn_graph::unlock_modules" "core::cell::get" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 37, 41, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_get_mod_clear_refs_before_unlock_fail :
-    Requires «cupti_dyn_graph_get_or_load_module» 35 "rupti_cupti::dyn_graph::unlock_modules" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
+theorem dyn_get_mod_empty_before_unlock_fail :
+    Requires «cupti_dyn_graph_get_or_load_module» 35 "rupti_cupti::dyn_graph::unlock_modules" "rupti_cupti::dyn_graph::empty" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_load_mod_load_fn_before_cu_load :
     Requires «cupti_dyn_graph_load_dyn_module_inner» 15 "Indirect" "rupti_cupti::dyn_graph::load_fn" :=
@@ -1251,17 +1251,21 @@ theorem dyn_release_mod_null_before_lock :
     Requires «cupti_dyn_graph_release_module_ref» 3 "rupti_cupti::dyn_graph::lock_modules" "core::ptr::const_ptr::is_null" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_release_mod_lock_before_fetch_sub :
-    Requires «cupti_dyn_graph_release_module_ref» 4 "core::sync::atomic::fetch_sub" "rupti_cupti::dyn_graph::lock_modules" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 24, 25] (by decide +kernel) (by decide +kernel)
+theorem dyn_release_mod_lock_before_refs_check :
+    Requires «cupti_dyn_graph_release_module_ref» 4 "core::sync::atomic::load" "rupti_cupti::dyn_graph::lock_modules" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 28, 29] (by decide +kernel) (by decide +kernel)
+
+theorem dyn_release_mod_refs_check_before_fetch_sub :
+    Requires «cupti_dyn_graph_release_module_ref» 8 "core::sync::atomic::fetch_sub" "core::sync::atomic::load" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 28, 29] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_release_mod_fetch_sub_before_unlock :
-    Requires «cupti_dyn_graph_release_module_ref» 17 "rupti_cupti::dyn_graph::unlock_modules" "core::sync::atomic::fetch_sub" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 24, 25] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dyn_graph_release_module_ref» 21 "rupti_cupti::dyn_graph::unlock_modules" "core::sync::atomic::fetch_sub" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 28, 29] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_release_mod_unlock_before_unload :
-    Requires «cupti_dyn_graph_release_module_ref» 21 "Indirect" "rupti_cupti::dyn_graph::unlock_modules" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 24, 25] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dyn_graph_release_module_ref» 25 "Indirect" "rupti_cupti::dyn_graph::unlock_modules" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 28, 29] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_release_slot_null_before_munmap :
     Requires «cupti_dyn_graph_release_stamps_slot» 6 "rupti_cupti::ffi::munmap_anon" "core::ptr::mut_ptr::is_null" :=
@@ -1285,31 +1289,39 @@ theorem dyn_alloc_claim_before_mmap :
 
 theorem dyn_alloc_mmap_null_before_fill :
     Requires «cupti_dyn_graph_alloc_stamps» 25 "rupti_cupti::dyn_graph::fill_work" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 90, 91, 92, 93, 94, 95] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 94, 95, 96, 97, 98, 99] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_alloc_pin_null_before_zero :
-    Requires «cupti_dyn_graph_alloc_stamps» 66 "core::ptr::write_bytes" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 90, 91, 92, 93, 94, 95] (by decide +kernel) (by decide +kernel)
+theorem dyn_alloc_pin_call_before_zero :
+    Requires «cupti_dyn_graph_alloc_stamps» 70 "core::ptr::write_bytes" "Indirect" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 92, 93, 94, 95, 96, 97, 98, 99] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_alloc_zero_before_get_mod :
-    Requires «cupti_dyn_graph_alloc_stamps» 81 "rupti_cupti::dyn_graph::get_or_load_module" "core::ptr::write_bytes" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 87, 88, 89, 90, 91, 92, 93, 94, 95] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dyn_graph_alloc_stamps» 85 "rupti_cupti::dyn_graph::get_or_load_module" "core::ptr::write_bytes" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 91, 92, 93, 94, 95, 96, 97, 98, 99] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_wire_start_begin_before_link_root :
     Requires «cupti_dyn_graph_wire_start_markers» 10 "rupti_cupti::ffi::dyn_link_nodes" "rupti_cupti::dyn_graph::add_marker_node" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 56, 57] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_wire_start_marker_before_link_fresh :
+theorem dyn_wire_start_begin_before_link_fresh :
     Requires «cupti_dyn_graph_wire_start_markers» 43 "rupti_cupti::ffi::dyn_link_nodes" "rupti_cupti::dyn_graph::add_marker_node" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 56, 57] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_wire_end_bridge_before_link :
-    Requires «cupti_dyn_graph_wire_end_markers» 93 "rupti_cupti::ffi::dyn_link_nodes" "rupti::graph::bridge" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 82, 96, 97, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114] (by decide +kernel) (by decide +kernel)
+theorem dyn_add_end_fill_before_add_marker :
+    Requires «cupti_dyn_graph_add_end_markers» 44 "rupti_cupti::dyn_graph::add_marker_node" "core::slice::fill" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 63, 64] (by decide +kernel) (by decide +kernel)
 
-theorem dyn_wire_end_markers_before_bridge :
-    Requires «cupti_dyn_graph_wire_end_markers» 78 "rupti::graph::bridge" "core::slice::fill" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 113, 114] (by decide +kernel) (by decide +kernel)
+theorem dyn_link_end_bridge_before_link :
+    Requires «cupti_dyn_graph_link_end_bridges» 36 "rupti_cupti::ffi::dyn_link_nodes" "rupti::graph::bridge" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 25, 39, 40, 42, 43, 44, 45, 46, 47, 48] (by decide +kernel) (by decide +kernel)
+
+theorem dyn_wire_end_add_before_link_bridges :
+    Requires «cupti_dyn_graph_wire_end_markers» 2 "rupti_cupti::dyn_graph::link_end_bridges" "rupti_cupti::dyn_graph::add_end_markers" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem dyn_wire_end_link_bridges_before_join :
+    Requires «cupti_dyn_graph_wire_end_markers» 6 "rupti_cupti::dyn_graph::add_marker_node" "rupti_cupti::dyn_graph::link_end_bridges" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 14, 15, 16] (by decide +kernel) (by decide +kernel)
 
 theorem dyn_forget_bank_null_before_munmap :
     Requires «cupti_dyn_graph_forget_bank» 6 "rupti_cupti::ffi::munmap_anon" "core::ptr::mut_ptr::is_null" :=

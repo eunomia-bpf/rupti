@@ -69,7 +69,7 @@ for crate_lib in ("src/lib.rs", "cupti/src/lib.rs"):
 
 def rust_fn_cc(path: Path):
     txt = re.sub(r"//[^\n]*", "", path.read_text())
-    txt = re.sub(r'"(?:\\.|[^"\\])*"', '""', txt)
+    txt = re.sub(r'"(?:\\.|[^"\\])*"', '""', txt, flags=re.S)
     out = []
     for m in re.finditer(r'(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(', txt):
         pos = m.end()

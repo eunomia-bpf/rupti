@@ -243,8 +243,9 @@ struct DynModuleSlot {
     retired: AtomicBool,
 }
 
-// Safety: `data` is only written under `DYN_MOD_LOCK` while `refs == 0` (either on initial
-// claim when `ctx` is null or on unload when `refs == 0 && retired`), and read-only while `refs > 0`.
+// Safety: `data` is only written under `DYN_MOD_LOCK` before publication (while `ctx` is null
+// and the slot is reserved with `refs == 1`) or on unload (when `refs == 0 && retired`), and
+// read-only once `ctx` is non-null while `refs > 0`.
 unsafe impl Sync for DynModuleSlot {}
 
 impl DynModuleSlot {
@@ -751,9 +752,8 @@ unsafe fn get_or_load_module(
         return None;
     };
     let slot = &DYN_MODULES[idx];
-    // Reserve slot with refs=1 while releasing the lock around CUDA driver calls?
-    // Keeping the slot claimed via refs=1 prevents any concurrent clobber if unlocked,
-    // and we release on failure.
+    // Reserve the empty slot (`refs = 1`, `ctx = null`) while releasing `DYN_MOD_LOCK` across
+    // CUDA driver calls so no concurrent caller reuses it; reset on failure.
     slot.refs.store(1, Ordering::Release);
     slot.retired.store(false, Ordering::Release);
     unlock_modules();
@@ -1013,6 +1013,10 @@ unsafe fn release_module_ref(m_ptr: *const DynModuleSlot, fns: &DynDriverFns, ca
     }
     lock_modules();
     let m = unsafe { &*m_ptr };
+    if m.refs.load(Ordering::Acquire) == 0 {
+        unlock_modules();
+        return;
+    }
     let prev = m.refs.fetch_sub(1, Ordering::AcqRel);
     let mod_h = if can_unload && prev == 1 && m.retired.load(Ordering::Acquire) {
         let h = unsafe { (*m.data.get()).module };
@@ -1135,6 +1139,10 @@ unsafe fn alloc_stamps(
                 dk.start_slots[m] = sc.start_s[i][m];
                 m += 1;
             }
+            if ki >= spec.wcount as usize {
+                unsafe { free_partial(ds_ptr, fns) };
+                return None;
+            }
             unsafe { *ds.kernels.add(ki) = dk };
             ki += 1;
         }
@@ -1228,15 +1236,15 @@ unsafe fn wire_start_markers(
     true
 }
 
-unsafe fn wire_end_markers(
+unsafe fn add_end_markers(
     sc: &mut DynScratch,
     target_graph: *mut c_void,
     ds: &DynStamps,
     mdata: &DynModuleData,
     n: usize,
-) -> bool {
+) -> Option<(bool, usize)> {
     if n > DYN_MAX_NODES {
-        return false;
+        return None;
     }
     sc.has_end_child[..n].fill(0);
     let mut i = 0usize;
@@ -1274,11 +1282,8 @@ unsafe fn wire_end_markers(
                 mdata.mark
             };
             let slot_id = sc.end_s[i] as u32;
-            let Some(enode) =
-                (unsafe { add_marker_node(sc, target_graph, ds, fn_ptr, slot_id, &kdep, 1) })
-            else {
-                return false;
-            };
+            let enode =
+                unsafe { add_marker_node(sc, target_graph, ds, fn_ptr, slot_id, &kdep, 1) }?;
             sc.end_node[i] = enode;
             if !fused_end && sc.has_end_child[i] == 0 && n_sinks < DYN_MAX_NODES {
                 sc.sink_buf[n_sinks] = enode;
@@ -1286,6 +1291,13 @@ unsafe fn wire_end_markers(
             }
         }
         i += 1;
+    }
+    Some((fused_end, n_sinks))
+}
+
+unsafe fn link_end_bridges(sc: &DynScratch, target_graph: *mut c_void, n: usize) -> bool {
+    if n > DYN_MAX_NODES {
+        return false;
     }
     let mut i = 0usize;
     while i < n {
@@ -1318,6 +1330,23 @@ unsafe fn wire_end_markers(
             }
         }
         i += 1;
+    }
+    true
+}
+
+unsafe fn wire_end_markers(
+    sc: &mut DynScratch,
+    target_graph: *mut c_void,
+    ds: &DynStamps,
+    mdata: &DynModuleData,
+    n: usize,
+) -> bool {
+    let Some((fused_end, n_sinks)) = (unsafe { add_end_markers(sc, target_graph, ds, mdata, n) })
+    else {
+        return false;
+    };
+    if !(unsafe { link_end_bridges(sc, target_graph, n) }) {
+        return false;
     }
     if !fused_end {
         let sink_ptr = sc.sink_buf.as_ptr();

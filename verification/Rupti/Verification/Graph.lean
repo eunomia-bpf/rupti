@@ -400,6 +400,11 @@ theorem dyn_probe_offset_spec (t0 t1 gpu : U64) :
 
 theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
     graph.dyn_resolve_timestamps s_raw e_raw offset ⦃ r =>
+      (r ≠ .None ↔
+        s_raw.val ≠ 0 ∧ e_raw.val ≠ 0 ∧
+        s_raw.val ≤ 9223372036854775807 ∧ e_raw.val ≤ 9223372036854775807 ∧
+        0 < (s_raw.val : Int) + offset.val ∧
+        (max s_raw.val e_raw.val : Int) + offset.val ≤ 9223372036854775807) ∧
       ∀ sa ea, r = .Some (sa, ea) →
         s_raw.val ≠ 0 ∧ e_raw.val ≠ 0 ∧
         s_raw.val ≤ 9223372036854775807 ∧ e_raw.val ≤ 9223372036854775807 ∧
@@ -412,13 +417,21 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
   have hmax_i : core.num.I64.MAX.val = 9223372036854775807 := i64_max_val
   simp only [lift, bind_ok]
   by_cases hs0 : s_raw = 0#u64
-  · simp [hs0]
+  · subst hs0; simp [spec_ok]
   by_cases he0 : e_raw = 0#u64
-  · simp [hs0, he0]
+  · subst he0; simp [hs0, spec_ok]
   by_cases hsmax : s_raw > IScalar.hcast .U64 core.num.I64.MAX
-  · simp [hs0, he0, hsmax]
+  · have : 9223372036854775807 < s_raw.val := by
+      have : (IScalar.hcast .U64 core.num.I64.MAX).val < s_raw.val := hsmax
+      omega
+    simp only [hs0, he0, hsmax, ↓reduceIte, spec_ok]
+    refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
   by_cases hemax : e_raw > IScalar.hcast .U64 core.num.I64.MAX
-  · simp [hs0, he0, hsmax, hemax]
+  · have : 9223372036854775807 < e_raw.val := by
+      have : (IScalar.hcast .U64 core.num.I64.MAX).val < e_raw.val := hemax
+      omega
+    simp only [hs0, he0, hsmax, hemax, ↓reduceIte, spec_ok]
+    refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
   simp only [hs0, he0, hsmax, hemax, ↓reduceIte]
   have hs_le : s_raw.val ≤ 9223372036854775807 := by
     have : ¬ (IScalar.hcast .U64 core.num.I64.MAX).val < s_raw.val := hsmax
@@ -446,7 +459,9 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
     apply spec_bind (i64_sub_ok core.num.I64.MAX offset (by omega) (by omega))
     intro lim hlim
     by_cases hov : UScalar.hcast .I64 s_raw > lim
-    · simp [hov]
+    · have hgt : lim.val < (UScalar.hcast .I64 s_raw).val := hov
+      simp only [hov, ↓reduceIte, spec_ok]
+      refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
     · simp only [hov, ↓reduceIte]
       have hle_lim : (UScalar.hcast .I64 s_raw).val ≤ lim.val := by
         have : ¬ lim.val < (UScalar.hcast .I64 s_raw).val := hov
@@ -456,6 +471,7 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
       apply spec_bind (i64_add_ok (UScalar.hcast .I64 s_raw) offset (by omega) (by omega))
       intro e1 he1
       simp only [spec_ok]
+      refine ⟨⟨fun _ => by omega, fun _ h => by cases h⟩, ?_⟩
       rintro sa ea h; injection h with h; cases h
       have hsa := i64_hcast_u64_val s1 (by omega)
       have hea := i64_hcast_u64_val e1 (by omega)
@@ -465,14 +481,18 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
       omega
     have hlt_n : e_raw.val < s_raw.val := hlt
     by_cases hmin_eq : offset = core.num.I64.MIN
-    · simp [hmin_eq]
+    · have hoff_val : offset.val = -9223372036854775808 := by rw [hmin_eq]; exact hmin
+      simp only [hmin_eq, ↓reduceIte, spec_ok]
+      refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
     · simp only [hmin_eq, ↓reduceIte]
       have hoff_ne_min : offset.val ≠ -9223372036854775808 := by
         intro heq; apply hmin_eq; apply IScalar.eq_of_val_eq; omega
       apply spec_bind (i64_neg_ok offset (by omega))
       intro neg_off hneg
       by_cases hle_off : UScalar.hcast .I64 s_raw ≤ neg_off
-      · simp [hle_off]
+      · have hle_v : (UScalar.hcast .I64 s_raw).val ≤ neg_off.val := hle_off
+        simp only [hle_off, ↓reduceIte, spec_ok]
+        refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
       · simp only [hle_off, ↓reduceIte]
         have hgt_off : neg_off.val < (UScalar.hcast .I64 s_raw).val := by
           have : ¬ (UScalar.hcast .I64 s_raw).val ≤ neg_off.val := hle_off
@@ -482,6 +502,7 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
         apply spec_bind (i64_add_ok (UScalar.hcast .I64 s_raw) offset (by omega) (by omega))
         intro e1 he1
         simp only [spec_ok]
+        refine ⟨⟨fun _ => by omega, fun _ h => by cases h⟩, ?_⟩
         rintro sa ea h; injection h with h; cases h
         have hsa := i64_hcast_u64_val s1 (by omega)
         have hea := i64_hcast_u64_val e1 (by omega)
@@ -493,7 +514,9 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
     apply spec_bind (i64_sub_ok core.num.I64.MAX offset (by omega) (by omega))
     intro lim hlim
     by_cases hov : UScalar.hcast .I64 e_raw > lim
-    · simp [hov]
+    · have hgt : lim.val < (UScalar.hcast .I64 e_raw).val := hov
+      simp only [hov, ↓reduceIte, spec_ok]
+      refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
     · simp only [hov, ↓reduceIte]
       have hle_lim : (UScalar.hcast .I64 e_raw).val ≤ lim.val := by
         have : ¬ lim.val < (UScalar.hcast .I64 e_raw).val := hov
@@ -503,6 +526,7 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
       apply spec_bind (i64_add_ok (UScalar.hcast .I64 e_raw) offset (by omega) (by omega))
       intro e1 he1
       simp only [spec_ok]
+      refine ⟨⟨fun _ => by omega, fun _ h => by cases h⟩, ?_⟩
       rintro sa ea h; injection h with h; cases h
       have hsa := i64_hcast_u64_val s1 (by omega)
       have hea := i64_hcast_u64_val e1 (by omega)
@@ -514,14 +538,18 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
       have : ¬ e_raw.val < s_raw.val := hlt
       omega
     by_cases hmin_eq : offset = core.num.I64.MIN
-    · simp [hmin_eq]
+    · have hoff_val : offset.val = -9223372036854775808 := by rw [hmin_eq]; exact hmin
+      simp only [hmin_eq, ↓reduceIte, spec_ok]
+      refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
     · simp only [hmin_eq, ↓reduceIte]
       have hoff_ne_min : offset.val ≠ -9223372036854775808 := by
         intro heq; apply hmin_eq; apply IScalar.eq_of_val_eq; omega
       apply spec_bind (i64_neg_ok offset (by omega))
       intro neg_off hneg
       by_cases hle_off : UScalar.hcast .I64 s_raw ≤ neg_off
-      · simp [hle_off]
+      · have hle_v : (UScalar.hcast .I64 s_raw).val ≤ neg_off.val := hle_off
+        simp only [hle_off, ↓reduceIte, spec_ok]
+        refine ⟨⟨fun h => absurd rfl h, fun h => by omega⟩, fun _ _ h => by cases h⟩
       · simp only [hle_off, ↓reduceIte]
         have hgt_off : neg_off.val < (UScalar.hcast .I64 s_raw).val := by
           have : ¬ (UScalar.hcast .I64 s_raw).val ≤ neg_off.val := hle_off
@@ -531,6 +559,7 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
         apply spec_bind (i64_add_ok (UScalar.hcast .I64 e_raw) offset (by omega) (by omega))
         intro e1 he1
         simp only [spec_ok]
+        refine ⟨⟨fun _ => by omega, fun _ h => by cases h⟩, ?_⟩
         rintro sa ea h; injection h with h; cases h
         have hsa := i64_hcast_u64_val s1 (by omega)
         have hea := i64_hcast_u64_val e1 (by omega)
