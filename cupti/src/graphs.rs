@@ -28,7 +28,7 @@ use crate::qmd::{qmd_bump_cache_gen, QmdNodeMatch};
 use crate::{emit_work_rs, empty_work, ffi, graph_work_rs, timing, NODES};
 
 pub(crate) const GRAPH_CAP: usize = 256;
-const EVENT_NODES: usize = 32;
+pub(crate) const EVENT_NODES: usize = 32;
 const LABEL_CAP: usize = 128;
 
 const ACTIVITY_BIT_1: u64 = 1u64 << 1;
@@ -78,7 +78,7 @@ static SYM_FIND_CLONE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_DESTROY_GRAPH: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_RETARGET_EVENT: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
-const ZERO_WORK: Work = Work {
+pub(crate) const ZERO_WORK: Work = Work {
     kind: 0,
     id: 0,
     device: 0,
@@ -246,6 +246,7 @@ impl GraphEntry {
     }
 }
 
+#[repr(transparent)]
 struct SyncGraph(UnsafeCell<GraphEntry>);
 unsafe impl Sync for SyncGraph {}
 
@@ -281,8 +282,9 @@ struct LabelEntry {
     text: [u8; 80],
 }
 
-struct SyncLabels(UnsafeCell<[LabelEntry; LABEL_CAP]>);
-unsafe impl Sync for SyncLabels {}
+#[repr(transparent)]
+struct SyncLabel(UnsafeCell<LabelEntry>);
+unsafe impl Sync for SyncLabel {}
 
 struct SyncDescribeBuf(UnsafeCell<[u64; MAX_GRAPH_NODES]>);
 unsafe impl Sync for SyncDescribeBuf {}
@@ -314,13 +316,13 @@ static CAPTURE_NODES: SyncCaptureTable = SyncCaptureTable(UnsafeCell::new(
 ));
 static CAPTURE_BUSY: AtomicBool = AtomicBool::new(false);
 
-static LABELS: SyncLabels = SyncLabels(UnsafeCell::new(
-    [LabelEntry {
+static LABELS: [SyncLabel; LABEL_CAP] = [const {
+    SyncLabel(UnsafeCell::new(LabelEntry {
         sources: 0,
         kernels: 0,
         text: [0; 80],
-    }; LABEL_CAP],
-));
+    }))
+}; LABEL_CAP];
 static DESCRIBE_BUF: SyncDescribeBuf = SyncDescribeBuf(UnsafeCell::new([0; MAX_GRAPH_NODES]));
 
 pub(crate) const GRAPH_API: GraphApi = GraphApi::new(
@@ -462,10 +464,10 @@ fn graph_publish(idx: usize, slot: &mut GraphEntry, exec: *mut c_void) {
 fn shrink_graph_high() {
     let mut high = GRAPH_HIGH.load(Ordering::Acquire).min(GRAPH_CAP);
     while high > 0 {
-        let Some(cell) = GRAPHS.get(high - 1) else {
+        let Some(key) = GRAPH_KEYS.get(high - 1) else {
             break;
         };
-        if !unsafe { (*cell.0.get()).exec }.is_null() {
+        if !key.load(Ordering::Acquire).is_null() {
             break;
         }
         high -= 1;
@@ -628,11 +630,13 @@ extern "C" fn params_cb(node: u64, function: *mut u64) -> c_int {
     let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
     let Some(i) = bidx else { return 1 };
     let Some(cell) = GRAPHS.get(i) else { return 1 };
-    let b = unsafe { &mut *cell.0.get() };
-    let idx = b.count as usize;
+    let p = cell.0.get();
+    let idx = unsafe { (*p).count as usize };
+    let cap = unsafe { (*p).capacity };
+    let nodes = unsafe { (*p).nodes };
     if idx >= EVENT_NODES
-        || idx >= b.capacity
-        || b.nodes.is_null()
+        || idx >= cap
+        || nodes.is_null()
         || unsafe { driver(node as usize as *mut c_void, &mut kp) } != 0
     {
         return 1;
@@ -640,23 +644,26 @@ extern "C" fn params_cb(node: u64, function: *mut u64) -> c_int {
     if !function.is_null() {
         unsafe { *function = kp.function as usize as u64 };
     }
-    b.count += 1;
+    unsafe { (*p).count = (idx + 1) as u32 };
     let mut w = empty_work();
     w.kind = 10;
     w.grid = kp.grid;
     w.block = kp.block;
     w.dynamic = kp.shared;
     w.node = node;
-    if !b.clone.is_null() && !b.copies.is_null() && !b.originals.is_null() {
-        let lim = b.sources.min(b.capacity);
+    let clone = unsafe { (*p).clone };
+    let copies = unsafe { (*p).copies };
+    let originals = unsafe { (*p).originals };
+    if !clone.is_null() && !copies.is_null() && !originals.is_null() {
+        let lim = unsafe { (*p).sources }.min(cap);
         for j in 0..lim {
-            if unsafe { *b.copies.add(j) } == node {
-                w.node = unsafe { *b.originals.add(j) };
+            if unsafe { *copies.add(j) } == node {
+                w.node = unsafe { *originals.add(j) };
             }
         }
     }
     w.name = ffi::dyn_kernel_name(kp.function) as usize;
-    unsafe { *b.nodes.add(idx) = w };
+    unsafe { *nodes.add(idx) = w };
     0
 }
 
@@ -689,15 +696,15 @@ extern "C" fn add_event_cb(
         let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
         if let Some(bi) = bidx {
             if let Some(cell) = GRAPHS.get(bi) {
-                let b = unsafe { &mut *cell.0.get() };
-                if !b.clone.is_null() && b.markers < 64 {
-                    let m = b.markers;
-                    b.markers = m + 1;
-                    if let Some(en) = b.event_nodes.get_mut(m) {
-                        *en = unsafe { *node };
-                    }
-                    if let Some(ev) = b.events[0].get_mut(m) {
-                        *ev = event;
+                let p = cell.0.get();
+                let m = unsafe { (*p).markers };
+                if !unsafe { (*p).clone }.is_null() && m < 64 {
+                    unsafe {
+                        (*p).markers = m + 1;
+                        let en = core::ptr::addr_of_mut!((*p).event_nodes).cast::<u64>();
+                        *en.add(m) = *node;
+                        let ev = core::ptr::addr_of_mut!((*p).events).cast::<u64>();
+                        *ev.add(m) = event;
                     }
                 }
             }
@@ -738,7 +745,7 @@ fn bank_mut(slot: &mut GraphEntry, index: usize) -> Option<&mut GraphCore> {
     }
 }
 
-pub(crate) unsafe fn prepare_clone(slot: &mut GraphEntry, source: *mut c_void, events: bool) {
+pub(crate) unsafe fn prepare_clone(slot: *mut GraphEntry, source: *mut c_void, events: bool) {
     let Some(clone): Option<CloneGraphFn> = (unsafe { load_fn(&SYM_CLONE_GRAPH, c"cuGraphClone") })
     else {
         return;
@@ -748,27 +755,36 @@ pub(crate) unsafe fn prepare_clone(slot: &mut GraphEntry, source: *mut c_void, e
     else {
         return;
     };
-    slot.free_clone = unsafe { load_fn(&SYM_DESTROY_GRAPH, c"cuGraphDestroy") };
+    let free_opt: Option<DestroyGraphFn> =
+        unsafe { load_fn(&SYM_DESTROY_GRAPH, c"cuGraphDestroy") };
+    unsafe { (*slot).free_clone = free_opt };
     if events {
-        slot.retarget =
-            unsafe { load_fn(&SYM_RETARGET_EVENT, c"cuGraphExecEventRecordNodeSetEvent") };
+        unsafe {
+            (*slot).retarget = load_fn(&SYM_RETARGET_EVENT, c"cuGraphExecEventRecordNodeSetEvent");
+        }
     }
-    let Some(free_clone) = slot.free_clone else {
+    let Some(free_clone) = free_opt else {
         return;
     };
-    if events && slot.retarget.is_none() {
+    if events && unsafe { (*slot).retarget }.is_none() {
         return;
     }
     let mut n = 0usize;
-    if nodes_cb(source as usize as u64, null_mut(), &mut n) != 0
-        || n == 0
+    let cap = unsafe { (*slot).capacity };
+    let originals = unsafe { (*slot).originals };
+    let copies = unsafe { (*slot).copies };
+    if unsafe { nodes_raw(source as usize as u64, null_mut(), &mut n) } != 0 {
+        return;
+    }
+    unsafe { (*slot).sources = n };
+    if n == 0
         || n > EVENT_NODES
-        || n > slot.capacity
-        || slot.originals.is_null()
-        || slot.copies.is_null()
-        || nodes_cb(source as usize as u64, slot.originals, &mut n) != 0
+        || n > cap
+        || originals.is_null()
+        || copies.is_null()
+        || unsafe { nodes_raw(source as usize as u64, originals, &mut n) } != 0
         || n > EVENT_NODES
-        || n > slot.capacity
+        || n > cap
     {
         return;
     }
@@ -778,14 +794,14 @@ pub(crate) unsafe fn prepare_clone(slot: &mut GraphEntry, source: *mut c_void, e
     }
     for i in 0..n {
         let mut node = null_mut();
-        let orig = unsafe { *slot.originals.add(i) } as usize as *mut c_void;
+        let orig = unsafe { *originals.add(i) } as usize as *mut c_void;
         if unsafe { find(&mut node, orig, copy) } != 0 {
             let _ = unsafe { free_clone(copy) };
             return;
         }
-        unsafe { *slot.copies.add(i) = node as usize as u64 };
+        unsafe { *copies.add(i) = node as usize as u64 };
     }
-    slot.clone = copy;
+    unsafe { (*slot).clone = copy };
 }
 
 pub(crate) unsafe fn call_build_inst(
@@ -815,8 +831,8 @@ unsafe extern "C" fn via_source_cb(
     let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
     if let Some(i) = bidx {
         if let Some(cell) = GRAPHS.get(i) {
-            let b = unsafe { &mut *cell.0.get() };
-            b.retained = rc == 0 && !b.clone.is_null();
+            let p = cell.0.get();
+            unsafe { (*p).retained = rc == 0 && !(*p).clone.is_null() };
         }
     }
     rc
@@ -1170,15 +1186,16 @@ unsafe fn describe_graph(slot: &mut GraphEntry, graph_h: *mut c_void) {
     if !known {
         return;
     }
-    let labels = unsafe { &mut *LABELS.0.get() };
-    for entry in labels.iter_mut() {
-        if entry.sources == 0 {
+    for cell in &LABELS {
+        let p = cell.0.get();
+        if unsafe { (*p).sources } == 0 {
+            let entry = unsafe { &mut *p };
             entry.sources = n;
             entry.kernels = slot.kernels;
             let _ = graph::format_graph_label(n, slot.kernels, &mut entry.text);
         }
-        if entry.sources == n && entry.kernels == slot.kernels {
-            slot.label = entry.text.as_ptr().cast::<c_char>();
+        if unsafe { (*p).sources == n && (*p).kernels == slot.kernels } {
+            slot.label = unsafe { core::ptr::addr_of!((*p).text) }.cast::<c_char>();
             break;
         }
     }
@@ -1202,15 +1219,25 @@ fn call_direct_inst(
     }
 }
 
-fn find_free_graph_slot(check_dyn: bool) -> Option<(usize, &'static mut GraphEntry)> {
+fn find_free_graph_slot(check_dyn: bool) -> Option<(usize, *mut GraphEntry)> {
     let limit = graph_limit_val();
     for i in 0..limit {
+        let Some(key) = GRAPH_KEYS.get(i) else {
+            break;
+        };
+        if !key.load(Ordering::Acquire).is_null() {
+            continue;
+        }
         let Some(cell) = GRAPHS.get(i) else {
             break;
         };
-        let g = unsafe { &mut *cell.0.get() };
-        if g.exec.is_null() && g.core.state.owner == 0 && (!check_dyn || g.dyn_stamps.is_null()) {
-            return Some((i, g));
+        let p = cell.0.get();
+        if unsafe {
+            (*p).exec.is_null()
+                && (*p).core.state.owner == 0
+                && (!check_dyn || (*p).dyn_stamps.is_null())
+        } {
+            return Some((i, p));
         }
     }
     None
@@ -1218,7 +1245,7 @@ fn find_free_graph_slot(check_dyn: bool) -> Option<(usize, &'static mut GraphEnt
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn instantiate_fallback(
-    slot: &mut GraphEntry,
+    slot: *mut GraphEntry,
     graph_h: *mut c_void,
     out: *mut *mut c_void,
     err: *mut *mut c_void,
@@ -1241,25 +1268,25 @@ unsafe fn instantiate_fallback(
             let rc = unsafe { call_build_inst(out, graph_h, err, log, n) };
             unsafe { dyn_strip_injected() };
             if rc == 0 && !unsafe { *out }.is_null() {
-                slot.dyn_stamps = ds;
+                unsafe { (*slot).dyn_stamps = ds };
                 return 0;
             }
             unsafe { dyn_release(ds, false) };
-            return rc;
+            if rc == 0 {
+                return 0;
+            }
         }
     }
     if legacy && graph_banks_val() > 1 {
         unsafe { prepare_clone(slot, graph_h, true) };
     }
-    let source = if !slot.clone.is_null() {
-        slot.clone
-    } else {
-        graph_h
-    };
+    let clone = unsafe { (*slot).clone };
+    let source = if !clone.is_null() { clone } else { graph_h };
     if legacy && has_destroy {
+        let core_ref = unsafe { &mut *core::ptr::addr_of_mut!((*slot).core) };
         core_instantiate(
             GRAPH_API,
-            &mut slot.core,
+            core_ref,
             graph_budget_val() as usize,
             via_source_cb,
             out.cast(),
@@ -1286,31 +1313,32 @@ unsafe fn instantiate_inner(
     {
         return call_direct_inst(kind, out, graph_h, err, log, n);
     }
-    let Some((idx, slot)) = find_free_graph_slot(false) else {
+    let Some((idx, slot_ptr)) = find_free_graph_slot(false) else {
         ffi::dyn_lost_graph();
         unlock_graph_busy();
         return call_direct_inst(kind, out, graph_h, err, log, n);
     };
-    slot.reset_header();
-    slot.banks = 1;
     unsafe {
+        (*slot_ptr).reset_header();
+        (*slot_ptr).banks = 1;
         let bctx = &mut *BUILD_CTX.0.get();
         bctx.slot_idx = Some(idx);
         bctx.inst = Some(kind);
     }
     let budget = graph_node_budget() as usize;
-    let legacy =
-        budget != 0 && graph_budget_val() != 0 && unsafe { graph_storage(slot, EVENT_NODES) };
+    let legacy = budget != 0
+        && graph_budget_val() != 0
+        && unsafe { graph_storage(&mut *slot_ptr, EVENT_NODES) };
     let mut ts_ineligible = !legacy;
     let mut rc = 0;
     if !legacy
         || !unsafe {
-            ptx_graph::try_stamps(idx, slot, graph_h, out, err, log, n, &mut ts_ineligible)
+            ptx_graph::try_stamps(idx, slot_ptr, graph_h, out, err, log, n, &mut ts_ineligible)
         }
     {
         rc = unsafe {
             instantiate_fallback(
-                slot,
+                slot_ptr,
                 graph_h,
                 out,
                 err,
@@ -1322,6 +1350,12 @@ unsafe fn instantiate_inner(
             )
         };
     }
+    unsafe {
+        let bctx = &mut *BUILD_CTX.0.get();
+        bctx.slot_idx = None;
+        bctx.inst = None;
+    }
+    let slot = unsafe { &mut *slot_ptr };
     if !slot.clone.is_null() && slot.core.state.exec == 0 {
         if let Some(free) = slot.free_clone {
             let _ = unsafe { free(slot.clone) };
@@ -1330,11 +1364,6 @@ unsafe fn instantiate_inner(
     }
     if !slot.clone.is_null() {
         unsafe { prepare_banks(slot) };
-    }
-    unsafe {
-        let bctx = &mut *BUILD_CTX.0.get();
-        bctx.slot_idx = None;
-        bctx.inst = None;
     }
     if rc == 0 && !out.is_null() && !unsafe { *out }.is_null() {
         let _saved = SavedErrno::new();
@@ -1346,6 +1375,9 @@ unsafe fn instantiate_inner(
             ffi::refresh();
         }
     } else {
+        if slot.has_ts {
+            unsafe { ptx_graph::release_stamps(idx, slot, false) };
+        }
         unsafe { graph_free_storage(idx, slot) };
     }
     unlock_graph_busy();
@@ -1465,13 +1497,10 @@ unsafe fn destroy_slot_event_graph(
 
 fn refresh_live_graphs() {
     let limit = graph_limit_val();
-    let mut any = false;
-    for cell in GRAPHS.iter().take(limit) {
-        if !unsafe { (*cell.0.get()).exec }.is_null() {
-            any = true;
-            break;
-        }
-    }
+    let any = GRAPH_KEYS
+        .iter()
+        .take(limit)
+        .any(|k| !k.load(Ordering::Acquire).is_null());
     if any {
         LIVE_GRAPHS.store(true, Ordering::Release);
     } else if LIVE_GRAPHS.swap(false, Ordering::AcqRel) {
@@ -1550,14 +1579,25 @@ unsafe extern "C" fn poll_graphs(release: bool) {
     }
     let limit = graph_limit_val();
     for i in 0..limit {
-        let Some(cell) = GRAPHS.get(i) else { break };
+        let Some(key) = GRAPH_KEYS.get(i) else { break };
+        if key.load(Ordering::Acquire).is_null() {
+            continue;
+        }
         let Some(lock) = GRAPH_LOCKS.get(i) else {
             break;
         };
-        let slot = unsafe { &mut *cell.0.get() };
-        if slot.exec.is_null() || lock.swap(true, Ordering::Acquire) {
+        if lock.swap(true, Ordering::Acquire) {
             continue;
         }
+        if key.load(Ordering::Acquire).is_null() {
+            lock.store(false, Ordering::Release);
+            continue;
+        }
+        let Some(cell) = GRAPHS.get(i) else {
+            lock.store(false, Ordering::Release);
+            break;
+        };
+        let slot = unsafe { &mut *cell.0.get() };
         if slot.has_ts {
             unsafe { ptx_graph::poll_stamps(i, slot, release) };
         } else if !slot.dyn_stamps.is_null() {
@@ -1607,11 +1647,19 @@ unsafe extern "C" fn context_gone(context: *mut c_void, ordinal: c_int) {
     let limit = graph_limit_val();
     unsafe {
         ptx_graph::context_gone_stamps(context, ordinal, limit, |gi| {
+            let key = GRAPH_KEYS.get(gi)?;
+            if key.load(Ordering::Acquire).is_null() {
+                return None;
+            }
             let lock = GRAPH_LOCKS.get(gi)?;
-            let cell = GRAPHS.get(gi)?;
             while lock.swap(true, Ordering::Acquire) {
                 ffi::yield_now();
             }
+            if key.load(Ordering::Acquire).is_null() {
+                lock.store(false, Ordering::Release);
+                return None;
+            }
+            let cell = GRAPHS.get(gi)?;
             Some(&mut *cell.0.get())
         });
     }
@@ -1718,8 +1766,7 @@ unsafe extern "C" fn graph_replay(
             graph_unlock_idx(idx);
             return rc;
         }
-        let pid = ffi::tls_pid();
-        let pid = if pid != 0 { pid } else { ffi::owner_pid() };
+        let pid = current_pid();
         let w_ref = unsafe { &mut *work };
         let mode = graph::route(
             exec as usize as u64,
@@ -1748,8 +1795,7 @@ unsafe extern "C" fn graph_replay(
             )
         };
     }
-    let pid = ffi::tls_pid();
-    let pid = if pid != 0 { pid } else { ffi::owner_pid() };
+    let pid = current_pid();
     let w_ref = unsafe { &mut *work };
     let mode = graph::route(
         exec as usize as u64,
@@ -1764,6 +1810,15 @@ unsafe extern "C" fn graph_replay(
         replay_whole_fallback(
             mode, ctx, queue, w_ref, ticket, lane, real, exec, stream, saved,
         )
+    }
+}
+
+fn current_pid() -> u32 {
+    let pid = ffi::tls_pid();
+    if pid != 0 {
+        pid
+    } else {
+        ffi::owner_pid()
     }
 }
 
@@ -1804,16 +1859,25 @@ unsafe extern "C" fn graph_destroy_exec(real: DestroyExecFn, exec: *mut c_void) 
     lock_graph_busy();
     let limit = graph_limit_val();
     for i in 0..limit {
-        let Some(cell) = GRAPHS.get(i) else { break };
-        let slot = unsafe { &mut *cell.0.get() };
-        if exec.is_null() || slot.exec != exec {
+        let Some(key) = GRAPH_KEYS.get(i) else { break };
+        if exec.is_null() || key.load(Ordering::Acquire) != exec {
             continue;
         }
-        if let Some(lock) = GRAPH_LOCKS.get(i) {
-            while lock.swap(true, Ordering::Acquire) {
-                ffi::yield_now();
-            }
+        let Some(lock) = GRAPH_LOCKS.get(i) else {
+            break;
+        };
+        while lock.swap(true, Ordering::Acquire) {
+            ffi::yield_now();
         }
+        if key.load(Ordering::Acquire) != exec {
+            lock.store(false, Ordering::Release);
+            continue;
+        }
+        let Some(cell) = GRAPHS.get(i) else {
+            lock.store(false, Ordering::Release);
+            break;
+        };
+        let slot = unsafe { &mut *cell.0.get() };
         let saved = errno_get();
         let rc = if slot.has_ts {
             unsafe { ptx_graph::drain_stamps(i, slot) };
@@ -1892,10 +1956,11 @@ unsafe extern "C" fn etbl_graph_inst_begin(
     {
         return null_mut();
     }
-    let Some((_, slot)) = find_free_graph_slot(true) else {
+    let Some((_, slot_ptr)) = find_free_graph_slot(true) else {
         unlock_graph_busy();
         return null_mut();
     };
+    let slot = unsafe { &mut *slot_ptr };
     slot.reset_header();
     slot.context = ctx;
     slot.source = h_graph;
@@ -2154,9 +2219,10 @@ unsafe extern "C" fn etbl_graph_update_begin(
     new_graph: *mut c_void,
     out_slot: *mut *mut GraphEntry,
 ) -> *mut DynStamps {
-    if !out_slot.is_null() {
-        unsafe { *out_slot = null_mut() };
+    if out_slot.is_null() {
+        return null_mut();
     }
+    unsafe { *out_slot = null_mut() };
     if exec.is_null() || !LIVE_GRAPHS.load(Ordering::Relaxed) {
         return null_mut();
     }

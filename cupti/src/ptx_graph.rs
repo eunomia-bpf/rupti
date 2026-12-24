@@ -23,12 +23,11 @@ use crate::dyn_graph::{
 use crate::graph_ffi::core_plan_stamps;
 use crate::graphs::{
     call_build_inst, graph_budget_val, graph_free_storage, graph_unlock_idx, link_nodes_raw,
-    prepare_clone, GraphEntry, GRAPH_API, GRAPH_CAP,
+    prepare_clone, GraphEntry, EVENT_NODES, GRAPH_API, GRAPH_CAP, ZERO_WORK,
 };
 use crate::{ffi, graph_work_rs, timing};
 
 const STAMP_MODULE_CAP: usize = 16;
-const EVENT_NODES: usize = 32;
 const STAMP_SLOTS: usize = 64;
 const NO_MODULE: u8 = u8::MAX;
 
@@ -189,25 +188,6 @@ pub(crate) struct Stamps {
     raw: *mut [[u64; STAMP_SLOTS]; STAMP_SLOTS],
 }
 
-const ZERO_WORK: Work = Work {
-    kind: 0,
-    id: 0,
-    device: 0,
-    context: 0,
-    stream: 0,
-    detail: 0,
-    bytes: 0,
-    name: 0,
-    grid: [0; 3],
-    block: [0; 3],
-    dynamic: 0,
-    graph: 0,
-    node: 0,
-    event: 0,
-    runtime: 0,
-    sequence: 0,
-};
-
 impl Stamps {
     const fn empty() -> Self {
         Self {
@@ -233,6 +213,7 @@ impl Stamps {
     }
 }
 
+#[repr(transparent)]
 struct SyncStamps(UnsafeCell<Stamps>);
 unsafe impl Sync for SyncStamps {}
 
@@ -616,7 +597,7 @@ unsafe fn cleanup_failed_stamps(
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn try_stamps(
     slot_idx: usize,
-    g: &mut GraphEntry,
+    g: *mut GraphEntry,
     source: *mut c_void,
     out: *mut *mut c_void,
     err: *mut *mut c_void,
@@ -648,24 +629,27 @@ pub(crate) unsafe fn try_stamps(
         return false;
     }
     unsafe { prepare_clone(g, source, false) };
-    if g.clone.is_null() {
+    let clone = unsafe { (*g).clone };
+    if clone.is_null() {
         *ineligible = true;
         return false;
     }
     let Some(ts_cell) = STAMPS.get(slot_idx) else {
-        if let Some(free) = g.free_clone {
-            let _ = unsafe { free(g.clone) };
+        if let Some(free) = unsafe { (*g).free_clone } {
+            let _ = unsafe { free(clone) };
         }
-        g.clone = null_mut();
+        unsafe { (*g).clone = null_mut() };
         return false;
     };
     let ts = unsafe { &mut *ts_cell.0.get() };
     ts.clear();
     ts.device = dev_mem.is_some();
-    g.has_ts = true;
+    unsafe { (*g).has_ts = true };
 
-    let planned =
-        core_plan_stamps(GRAPH_API, &mut g.core, g.clone as usize as u64, budget).unwrap_or(0) != 0;
+    let planned = {
+        let core_ref = unsafe { &mut *core::ptr::addr_of_mut!((*g).core) };
+        core_plan_stamps(GRAPH_API, core_ref, clone as usize as u64, budget).unwrap_or(0) != 0
+    };
     if !planned {
         *ineligible = true;
     }
@@ -682,20 +666,21 @@ pub(crate) unsafe fn try_stamps(
                         .store(0, Ordering::Relaxed)
                 };
             }
-            ok = unsafe { splice_stamps(g, ts, &md) }
-                && unsafe { call_build_inst(out, g.clone, err, log, len) } == 0;
+            ok = unsafe { splice_stamps(&mut *g, ts, &md) }
+                && unsafe { call_build_inst(out, clone, err, log, len) } == 0
+                && !unsafe { *out }.is_null();
         } else {
             ok = false;
         }
     }
-    if let Some(free) = g.free_clone {
-        let _ = unsafe { free(g.clone) };
+    if let Some(free) = unsafe { (*g).free_clone } {
+        let _ = unsafe { free(clone) };
     }
-    g.clone = null_mut();
+    unsafe { (*g).clone = null_mut() };
     if ok {
         return true;
     }
-    unsafe { cleanup_failed_stamps(g, ts, &base, dev_mem) };
+    unsafe { cleanup_failed_stamps(&mut *g, ts, &base, dev_mem) };
     false
 }
 
@@ -762,11 +747,7 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
     rc == 0
 }
 
-pub(crate) unsafe fn drain_stamps(slot_idx: usize, g: &GraphEntry) {
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
-        return;
-    };
-    let ts = unsafe { &mut *ts_cell.0.get() };
+unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
     let Some(mslot) = STAMP_MODULES.get(ts.module_idx as usize) else {
         return;
     };
@@ -802,6 +783,14 @@ pub(crate) unsafe fn drain_stamps(slot_idx: usize, g: &GraphEntry) {
         }
         timing::stamp_shift_rs(&mut ts.ring, false);
     }
+}
+
+pub(crate) unsafe fn drain_stamps(slot_idx: usize, g: &GraphEntry) {
+    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+        return;
+    };
+    let ts = unsafe { &mut *ts_cell.0.get() };
+    unsafe { drain_stamps_inner(ts, g) };
 }
 
 pub(crate) unsafe fn poll_stamps(slot_idx: usize, g: &GraphEntry, release: bool) {
@@ -873,7 +862,7 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
             if unsafe { enter_ctx(m_ctx, b.push_context, b.pop_context, &mut pushed) } {
                 if ts.ring.pending != 0 {
                     let _ = unsafe { (b.sync_context)() };
-                    unsafe { drain_stamps(slot_idx, g) };
+                    unsafe { drain_stamps_inner(ts, g) };
                 }
                 ffi::dyn_count_drops(ts.ring.pending as usize);
                 if ts.device && ts.gpu != 0 {
@@ -963,24 +952,27 @@ pub(crate) unsafe fn context_gone_stamps(
                 if let (Some(push), Some(pop)) = (b.push_context, b.pop_context) {
                     if unsafe { push(md.ctx) } == 0 {
                         unsafe { leave_ctx(Some(pop), true) };
-                        mslot.retired.store(true, Ordering::Release);
+                        lock_stamp_modules();
+                        if unsafe { (*mslot.data.get()).ctx } == md.ctx {
+                            mslot.retired.store(true, Ordering::Release);
+                        }
+                        unlock_stamp_modules();
                         continue;
                     }
                 }
             }
         }
         for gi in 0..limit {
-            let has_match = STAMPS
-                .get(gi)
-                .is_some_and(|cell| unsafe { (*cell.0.get()).module_idx as usize } == mod_idx);
-            if has_match {
-                if let Some(g) = lock_graph(gi) {
-                    if g.has_ts {
-                        unsafe { release_stamps(gi, g, true) };
-                        unsafe { graph_free_storage(gi, g) };
-                    }
-                    graph_unlock_idx(gi);
+            if let Some(g) = lock_graph(gi) {
+                let has_match = g.has_ts
+                    && STAMPS.get(gi).is_some_and(
+                        |cell| unsafe { (*cell.0.get()).module_idx as usize } == mod_idx,
+                    );
+                if has_match {
+                    unsafe { release_stamps(gi, g, true) };
+                    unsafe { graph_free_storage(gi, g) };
                 }
+                graph_unlock_idx(gi);
             }
         }
         lock_stamp_modules();
