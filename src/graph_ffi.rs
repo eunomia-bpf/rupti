@@ -6,7 +6,7 @@ use super::{
     common::{valid, Callbacks},
     rupti_observe, SavedErrno,
 };
-use crate::graph::{GraphCore, GraphOs, GraphTopology};
+use crate::graph::{GraphCore, GraphOs};
 type H = *mut u8;
 type Instantiate = unsafe extern "C" fn(*mut H, H, *mut H, H, usize) -> i32;
 type Launch = unsafe extern "C" fn(H, H) -> i32;
@@ -14,11 +14,11 @@ type Destroy = unsafe extern "C" fn(H) -> i32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(crate) struct GraphApi {
+struct GraphApi {
     cb: Callbacks,
     nodes_fn: extern "C" fn(u64, *mut u64, *mut usize) -> i32,
     kind: extern "C" fn(u64, *mut i32) -> i32,
-    pub(crate) params: extern "C" fn(u64, *mut u64) -> i32,
+    params: extern "C" fn(u64, *mut u64) -> i32,
     edges: extern "C" fn(u64, *mut u64, *mut u64, *mut usize) -> i32,
     event: extern "C" fn(*mut u64, u64, *const u64, usize, u64) -> i32,
     depend: extern "C" fn(u64, *const u64, *const u64, usize) -> i32,
@@ -27,8 +27,8 @@ pub(crate) struct GraphApi {
 
 #[repr(C)]
 pub struct Graph {
-    pub(crate) api: GraphApi,
-    pub(crate) core: GraphCore,
+    api: GraphApi,
+    core: GraphCore,
 }
 
 macro_rules! state {
@@ -52,9 +52,9 @@ struct GraphAdapter {
 
 impl Graph {
     #[allow(dead_code)]
-    pub(crate) fn inspect(&mut self, g: u64) -> Option<GraphTopology> {
+    pub(crate) fn plan_stamps(&mut self, source: u64, budget: usize) -> Option<usize> {
         let mut os = GraphAdapter::new(self.api);
-        self.core.inspect_ops(&mut os, g)
+        self.core.plan_stamps_ops(&mut os, source, budget)
     }
 }
 

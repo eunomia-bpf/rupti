@@ -57,8 +57,7 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
         carveout_requested: 0,
         pad: 0,
     };
-    let is_kernel = matches!(w.kind, 3 | 10);
-    let w = if is_kernel {
+    let w = if matches!(w.kind, 3 | 10) {
         let mut k = activity::KernelResources {
             registers_per_thread: 0,
             shared_memory_config: 0,
@@ -79,13 +78,7 @@ extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
     } else {
         w
     };
-    let mut words = activity::encode(w, start, end, result);
-    if is_kernel {
-        words = activity::apply_kernel_extra(words, &kext);
-    } else if matches!(w.kind, 1 | 2) {
-        let ctype = if w.kind == 1 && w.event == 1 { 1 } else { 2 };
-        words = activity::apply_mem_extra(words, w.node, w.graph, w.stream & 0x3f, ctype);
-    }
+    let words = activity::encode_work(w, start, end, result, &kext);
     unsafe {
         append_record(
             words.as_ptr(),
@@ -363,25 +356,8 @@ unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
         unsafe { append_record(api.as_ptr(), 40, 1, false) };
         return;
     };
-    let mut buf = [0u64; 20];
-    let mut used = 0; // Five three-word IDs and one five-word API.
-    for k in 1..=5 {
-        if let Some(v) = s.peek(k) {
-            let record = activity::external(k as u32, v, api[4] as u32);
-            if let Some(dst) = buf.get_mut(used..used + 3) {
-                for (d, &val) in dst.iter_mut().zip(&record) {
-                    *d = val;
-                }
-                used += 3;
-            }
-        }
-    }
-    if let Some(dst) = buf.get_mut(used..used + 5) {
-        for (d, &val) in dst.iter_mut().zip(api) {
-            *d = val;
-        }
-    }
-    unsafe { append_record(buf.as_ptr(), (used + 5) * 8, used / 3 + 1, false) };
+    let (buf, bytes, count) = activity::pack_api_records(api, s);
+    unsafe { append_record(buf.as_ptr(), bytes, count, false) };
 }
 
 #[no_mangle]
