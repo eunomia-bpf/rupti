@@ -18,6 +18,7 @@ pub mod activity;
 pub mod clock;
 pub mod correlation;
 pub mod counter_ops;
+pub mod cupti_ops;
 pub mod event;
 pub mod fecs;
 pub mod graph;

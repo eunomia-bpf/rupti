@@ -353,6 +353,21 @@ structure pma.PmaRecord where
   ev2 : Std.U32
   ev3 : Std.U32
 
+/-- [rupti::cupti_ops::NvtxFrame]
+    Source: 'src/cupti_ops.rs', lines 23:0-26:1
+    Visibility: public -/
+structure cupti_ops.NvtxFrame where
+  domain : Std.U64
+  key : Std.U32
+
+/-- [rupti::cupti_ops::NvtxStartSlot]
+    Source: 'src/cupti_ops.rs', lines 31:0-35:1
+    Visibility: public -/
+structure cupti_ops.NvtxStartSlot where
+  gen : Std.U32
+  pad : Std.U32
+  range : Std.U64
+
 /-- [rupti::event::State]
     Source: 'src/event.rs', lines 3:0-8:1
     Visibility: public -/

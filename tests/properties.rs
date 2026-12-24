@@ -1255,3 +1255,112 @@ fn pr_b_verified_cupti_core() {
     mg.kinds[1] = 1;
     assert_eq!(gc.plan_stamps_ops(&mut mg, 1, 8), None); // non-kernel rejected
 }
+
+#[test]
+fn pr_c_verified_cupti_ops() {
+    use rupti::cupti_ops::*;
+
+    assert_eq!(validate_scope_kind(true, false, 1, 8), 1);
+    assert_eq!(validate_scope_kind(false, true, 1, 8), 1);
+    assert_eq!(validate_scope_kind(false, false, 61, 8), 21);
+    assert_eq!(validate_scope_kind(false, false, 1, 0), 21);
+    assert_eq!(validate_scope_kind(false, false, 10, 224), 0);
+    assert_eq!(apply_scope_mask(0b1010, 0b0100, 0b0010), 0b1100);
+    assert_eq!(domain_mask_index(2), None);
+    assert_eq!(domain_mask_index(3), Some(0));
+    assert_eq!(domain_mask_index(5), Some(2));
+    assert_eq!(domain_mask_index(6), None);
+    assert!(domain_callback_active(1u64 << 13, 13));
+    assert!(!domain_callback_active(u64::MAX, 64));
+    assert_eq!(domain_update_bits(0), u64::MAX);
+    assert_eq!(domain_update_bits(5), 1u64 << 5);
+    assert_eq!(domain_update_bits(64), 0);
+
+    assert_eq!(cbid_table_index(1, 0), Some((1, 0)));
+    assert_eq!(cbid_table_index(1, 845), Some((1, 845)));
+    assert_eq!(cbid_table_index(1, 846), None);
+    assert_eq!(cbid_table_index(2, 558), Some((2, 558)));
+    assert_eq!(cbid_table_index(2, 559), None);
+    assert_eq!(chip_name_index(0), None);
+    assert_eq!(chip_name_index(39), Some(39));
+    assert_eq!(chip_name_index(40), None);
+    assert_eq!(
+        stream_id_route(false, false, 1, 0, false, false, 0, 77, 0),
+        (0, 77)
+    );
+    assert_eq!(
+        stream_id_route(false, false, 0, 2, false, false, 0, 88, 0),
+        (0, 88)
+    );
+    assert_eq!(
+        stream_id_route(false, false, 0, 0, false, true, 99, 0, 0),
+        (0, 99)
+    );
+    assert_eq!(
+        stream_id_route(false, false, 0, 0x1000, false, true, 99, 0, 0),
+        (12, 0)
+    );
+    assert_eq!(
+        stream_id_route(false, false, 0, 0x1000, false, true, 99, 0, 42),
+        (0, 42)
+    );
+    assert_eq!(metadata_handle_status(false, false, false, 7), 0);
+    assert_eq!(metadata_handle_status(false, false, false, 0), 12);
+    assert_eq!(metadata_handle_status(false, true, false, 7), 1);
+
+    assert_eq!(alloc_match_entry(true, 0, 0, 0, 0x1000, 1, 5), 1);
+    assert_eq!(alloc_match_entry(false, 0x1000, 1, 5, 0x1000, 1, 5), 2);
+    assert_eq!(alloc_match_entry(false, 0x1000, 2, 9, 0x1000, 2, 5), 2);
+    assert_eq!(alloc_match_entry(false, 0, 0, 0, 0x1000, 1, 5), 3);
+    assert_eq!(alloc_match_entry(false, 0, 1, 0, 0x1000, 1, 5), 0);
+    assert_eq!(stream_work_detail(1, true), 2);
+    assert_eq!(stream_work_detail(0, true), 1);
+    assert_eq!(stream_work_detail(1, false), 0);
+    assert_eq!(
+        should_emit_memory_record((1u64 << 45) | (1u64 << 49), true, true),
+        (true, false)
+    );
+    assert_eq!(
+        should_emit_memory_record((1u64 << 45) | (1u64 << 49), false, true),
+        (true, true)
+    );
+    assert_eq!(peer_copy_detail(0x0102_0304, false), 0x0002_0304);
+    assert_eq!(peer_copy_detail(0x0102_0304, true), 0x0102_0304);
+
+    assert_eq!(nvtx_live_tag(0), 2);
+    assert_eq!(nvtx_live_tag(1), 2);
+    assert_eq!(nvtx_live_tag(5), 10);
+    assert_eq!(nvtx_start_gen(0), 1);
+    assert_eq!(nvtx_start_gen(9), 9);
+
+    let mut shard = [NvtxStartSlot::default(); NVTX_START_SHARD_CAP];
+    nvtx_start_record_shard(&mut shard, 1, 1001);
+    nvtx_start_record_shard(&mut shard, 1, 1002);
+    assert!(nvtx_start_consume_shard(&mut shard, 1, 1001));
+    assert!(!nvtx_start_consume_shard(&mut shard, 1, 1001));
+    assert!(nvtx_start_consume_shard(&mut shard, 1, 1002));
+    assert!(!nvtx_start_consume_shard(&mut shard, 1, 1002));
+
+    let mut frames = [NvtxFrame::default(); NVTX_STACK_CAP];
+    let (d1, k1, ov1) = nvtx_stack_push(&mut frames, 0, 0, 11);
+    assert_eq!((d1, k1, ov1), (1, 11, false));
+    let (d2, k2, ov2) = nvtx_stack_push(&mut frames, d1, 7, 22);
+    assert_eq!((d2, k2, ov2), (2, 22, false));
+    let (d3, popped_d0) = nvtx_stack_pop(&mut frames, d2, 0);
+    assert_eq!((d3, popped_d0), (1, 11));
+    let (d4, popped_d7) = nvtx_stack_pop(&mut frames, d3, 7);
+    assert_eq!((d4, popped_d7), (0, 22));
+    let (dov, kov, ov) = nvtx_stack_push(&mut frames, 64, 0, 99);
+    assert_eq!((dov, kov, ov), (65, 0, true));
+    assert_eq!(nvtx_stack_pop(&mut frames, 65, 0), (64, 0));
+
+    assert!(nvtx_intern_fits(0, 10));
+    assert!(!nvtx_intern_fits(NVTX_ARENA_BYTES, 0));
+    assert_eq!(nvtx_reg_handle_index(0, 10), None);
+    assert_eq!(nvtx_reg_handle_index(1, 10), Some(0));
+    assert_eq!(nvtx_reg_handle_index(11, 10), None);
+    assert_eq!(nvtx_narrow_ascii(b'A' as u32), b'A');
+    assert_eq!(nvtx_narrow_ascii(0x1f), b'?');
+    assert_eq!(nvtx_narrow_ascii(0x2603), b'?');
+    assert_eq!(fnv1a_bytes(b"hello"), 0x4f9f_2cab);
+}

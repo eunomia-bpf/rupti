@@ -999,7 +999,7 @@ static inline bool etbl_api_enabled(uint32_t pub_dom, uint32_t cbid, uint64_t ma
     if (etbl_test_bit(etbl_api_bits, pub_dom, cbid)) {
         return true;
     }
-    return LOAD(scoped) && (mask & ACTIVITY_BIT(pub_dom + 3));
+    return scope_is_scoped() && (mask & ACTIVITY_BIT(pub_dom + 3));
 }
 
 static bool etbl_is_graph_inst(uint32_t cbid) {
@@ -1252,7 +1252,7 @@ static void etbl_attribute_node(EtblTls *tls, Work *work, uint64_t fn) {
 
 static inline uint64_t etbl_fast_mask(void *ctx) {
     uint64_t k = LOAD(kinds);
-    return __builtin_expect(!LOAD(scoped), 1) ? k : scoped_mask(ctx, k);
+    return __builtin_expect(!scope_is_scoped(), 1) ? k : scoped_mask(ctx, k);
 }
 
 #include "qmd.h"
@@ -2331,11 +2331,11 @@ static inline void etbl_compute_sigs(uint64_t *out_a, uint64_t *out_b, uint64_t 
     uint64_t k = LOAD(kinds);
     *out_k = k;
     *out_a = k | (LOAD(qmd_patched_live) ? ACTIVITY_BIT(61) : 0) |
-             (LOAD(scoped) ? ACTIVITY_BIT(62) : 0) |
+             (scope_is_scoped() ? ACTIVITY_BIT(62) : 0) |
              (LOAD(live_graphs) ? ACTIVITY_BIT(63) : 0);
     *out_b = (LOAD(capture_depth) ? 16ULL : 0) | (LOAD(etbl_bits_gen) << 8) |
-             (LOAD(subscriber) ? 1ULL : 0) | (LOAD(domains[0]) ? 4ULL : 0) |
-             (LOAD(domains[1]) ? 8ULL : 0);
+             (LOAD(subscriber) ? 1ULL : 0) | (scope_domain_bits(3) ? 4ULL : 0) |
+             (scope_domain_bits(4) ? 8ULL : 0);
 }
 
 static void etbl_sync_domains(void) {
@@ -2365,8 +2365,8 @@ static void etbl_sync_domains(void) {
         bool qmd_disarm = LOAD(qmd_patched_live) != 0;
         bool need_gpu = (k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(2) | ACTIVITY_BIT(3) |
                               ACTIVITY_BIT(10) | ACTIVITY_BIT(22))) ||
-                        LOAD(scoped);
-        bool force_all = LOAD(scoped);
+                        scope_is_scoped();
+        bool force_all = scope_is_scoped();
         bool sub = LOAD(subscriber) != NULL;
         bool cap_active = LOAD(capture_depth) != 0;
 
@@ -2378,8 +2378,8 @@ static void etbl_sync_domains(void) {
             want_fixed |= 1u << 2;
         if ((k & (ACTIVITY_BIT(1) | ACTIVITY_BIT(22))) || force_all) want_fixed |= 1u << 3;
         if ((k & ACTIVITY_BIT(2)) || force_all) want_fixed |= 1u << 4;
-        if (LOAD(domains[0])) want_fixed |= 1u << 5;
-        if (LOAD(domains[1])) want_fixed |= 1u << 6;
+        if (scope_domain_bits(3)) want_fixed |= 1u << 5;
+        if (scope_domain_bits(4)) want_fixed |= 1u << 6;
 
         uint64_t want_api[2][16];
         bool want_all[2] = {force_all, force_all};

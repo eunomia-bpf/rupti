@@ -20,7 +20,228 @@ mod common;
 #[path = "../../src/graph_ffi.rs"]
 mod graph_ffi;
 use common::SavedErrno;
+
+macro_rules! export_cupti {
+    ($pub_name:ident => $inner:ident) => {
+        core::arch::global_asm!(concat!(
+            ".globl ",
+            stringify!($pub_name),
+            "\n",
+            ".type ",
+            stringify!($pub_name),
+            ", %function\n",
+            ".set ",
+            stringify!($pub_name),
+            ", ",
+            stringify!($inner),
+            "\n",
+        ));
+    };
+}
+mod activities;
+mod cbid_names;
+mod metadata;
+mod nvtx;
+mod scopes;
 mod timing;
+
+pub(crate) mod ffi {
+    use core::ffi::{c_char, c_int, c_void, CStr};
+    use core::ptr::null_mut;
+    use core::sync::atomic::AtomicPtr;
+    use rupti::cupti_ops::NvtxFrame;
+
+    const PROT_RW: c_int = 3;
+    const MAP_PRIVATE_ANON: c_int = 0x22;
+
+    extern "C" {
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            off: i64,
+        ) -> *mut c_void;
+        fn munmap(addr: *mut c_void, len: usize) -> c_int;
+        fn sched_yield() -> c_int;
+
+        fn shim_in_fork_child() -> bool;
+        fn shim_foreign_pid() -> bool;
+        fn shim_inside_or_resolve() -> bool;
+        fn shim_begin() -> bool;
+        fn shim_finish();
+        fn shim_callback_enter() -> bool;
+        fn shim_callback_leave();
+        fn shim_refresh();
+        fn shim_clear_cached_ctx();
+        fn shim_lost();
+        fn shim_lost_pool();
+        fn shim_timestamp() -> u64;
+        fn shim_current_mask() -> u64;
+        fn shim_gettid() -> u32;
+        fn shim_owner_pid() -> u32;
+        fn shim_tls_pid() -> u32;
+        fn shim_generation() -> u32;
+        fn shim_uid(object: *mut c_void) -> u32;
+        fn shim_handle_hash(key: usize) -> u32;
+        fn shim_ctx_default_stream_id(ctx: *mut c_void) -> u32;
+        fn shim_etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool;
+        fn shim_remember_context(ctx: *mut c_void, ordinal: u32);
+        fn shim_remember_stream_prio(sid: u32, prio: c_int);
+        fn shim_etbl_set_in_alloc(v: bool) -> bool;
+        fn shim_load_driver_sym(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
+        fn shim_resolve_nvtx(cache: *mut AtomicPtr<c_void>, name: *const c_char) -> *mut c_void;
+
+        fn shim_dispatch_cb(domain: u32, id: u32, data: *const c_void);
+        fn shim_context_device(ctx: *mut c_void, out: *mut u32) -> bool;
+        fn shim_query_current_device(ctx: *mut c_void, out: *mut u32) -> bool;
+        fn shim_node_type(node: u64, out: *mut c_int) -> c_int;
+        fn shim_nodes(graph: u64, out: *mut u64, count: *mut usize) -> c_int;
+        fn shim_nvtx_tls(
+            depth: *mut *mut u32,
+            rgen: *mut *mut u32,
+            repoch: *mut *mut u32,
+        ) -> *mut NvtxFrame;
+    }
+
+    macro_rules! safe_shims {
+        ($(pub fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? => $sym:ident;)*) => {
+            $(#[inline] pub(crate) fn $name($($arg: $ty),*) $(-> $ret)? {
+                unsafe { $sym($($arg),*) }
+            })*
+        };
+    }
+
+    safe_shims! {
+        pub fn in_fork_child() -> bool => shim_in_fork_child;
+        pub fn foreign_pid() -> bool => shim_foreign_pid;
+        pub fn inside_or_resolve() -> bool => shim_inside_or_resolve;
+        pub fn begin() -> bool => shim_begin;
+        pub fn callback_enter() -> bool => shim_callback_enter;
+        pub fn refresh() => shim_refresh;
+        pub fn clear_cached_ctx() => shim_clear_cached_ctx;
+        pub fn lost() => shim_lost;
+        pub fn lost_pool() => shim_lost_pool;
+        pub fn timestamp() -> u64 => shim_timestamp;
+        pub fn current_mask() -> u64 => shim_current_mask;
+        pub fn gettid() -> u32 => shim_gettid;
+        pub fn owner_pid() -> u32 => shim_owner_pid;
+        pub fn tls_pid() -> u32 => shim_tls_pid;
+        pub fn generation() -> u32 => shim_generation;
+        pub fn uid(object: *mut c_void) -> u32 => shim_uid;
+        pub fn handle_hash(key: usize) -> u32 => shim_handle_hash;
+        pub fn ctx_default_stream_id(ctx: *mut c_void) -> u32 => shim_ctx_default_stream_id;
+        pub fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool => shim_etbl_is_default_stream;
+        pub fn remember_context(ctx: *mut c_void, ordinal: u32) => shim_remember_context;
+        pub fn remember_stream_prio(sid: u32, prio: c_int) => shim_remember_stream_prio;
+        pub fn etbl_set_in_alloc(v: bool) -> bool => shim_etbl_set_in_alloc;
+    }
+
+    #[inline]
+    pub(crate) fn yield_now() {
+        let _ = unsafe { sched_yield() };
+    }
+
+    #[inline]
+    pub(crate) fn mmap_anon(bytes: usize) -> *mut c_void {
+        let mem = unsafe { mmap(null_mut(), bytes, PROT_RW, MAP_PRIVATE_ANON, -1, 0) };
+        if mem.is_null() || mem as isize == -1 {
+            null_mut()
+        } else {
+            mem
+        }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn munmap_anon(addr: *mut c_void, bytes: usize) {
+        let _ = unsafe { munmap(addr, bytes) };
+    }
+
+    #[inline]
+    pub(crate) fn load_driver_sym(
+        cache: &'static AtomicPtr<c_void>,
+        name: &'static CStr,
+    ) -> *mut c_void {
+        unsafe {
+            shim_load_driver_sym(
+                (cache as *const AtomicPtr<c_void>).cast_mut(),
+                name.as_ptr(),
+            )
+        }
+    }
+
+    #[inline]
+    pub(crate) fn resolve_nvtx(
+        cache: &'static AtomicPtr<c_void>,
+        name: &'static CStr,
+    ) -> *mut c_void {
+        unsafe {
+            shim_resolve_nvtx(
+                (cache as *const AtomicPtr<c_void>).cast_mut(),
+                name.as_ptr(),
+            )
+        }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn finish() {
+        unsafe { shim_finish() }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn callback_leave() {
+        unsafe { shim_callback_leave() }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn dispatch_cb(domain: u32, id: u32, data: *const c_void) {
+        unsafe { shim_dispatch_cb(domain, id, data) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn context_device(ctx: *mut c_void, out: *mut u32) -> bool {
+        unsafe { shim_context_device(ctx, out) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn query_current_device(ctx: *mut c_void, out: *mut u32) -> bool {
+        unsafe { shim_query_current_device(ctx, out) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn node_type(node: u64, out: *mut c_int) -> c_int {
+        unsafe { shim_node_type(node, out) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn nodes(graph: u64, out: *mut u64, count: *mut usize) -> c_int {
+        unsafe { shim_nodes(graph, out, count) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn nvtx_tls(
+        depth: *mut *mut u32,
+        rgen: *mut *mut u32,
+        repoch: *mut *mut u32,
+    ) -> *mut NvtxFrame {
+        unsafe { shim_nvtx_tls(depth, rgen, repoch) }
+    }
+}
+#[inline]
+pub(crate) unsafe fn fn_from_ptr<F: Copy>(p: *mut core::ffi::c_void) -> Option<F> {
+    const {
+        assert!(
+            core::mem::size_of::<F>() == core::mem::size_of::<*mut core::ffi::c_void>()
+                && core::mem::align_of::<F>() <= core::mem::align_of::<*mut core::ffi::c_void>()
+        );
+    }
+    if p.is_null() {
+        None
+    } else {
+        Some(unsafe { core::ptr::read((&raw const p).cast::<F>()) })
+    }
+}
 static NODES: Ring<64> = Ring::new();
 fn rupti_observe(r: Record) {
     NODES.push(r);
@@ -43,8 +264,31 @@ extern "C" {
     fn kernel_extra(w: &Work, k: &mut activity::KernelResources, out: &mut activity::KernelExtra);
     fn append_record(data: *const u64, n: usize, count: usize, ordered: bool);
 }
+pub(crate) fn empty_work() -> Work {
+    Work {
+        kind: 0,
+        id: 0,
+        device: 0,
+        context: 0,
+        stream: 0,
+        detail: 0,
+        bytes: 0,
+        name: 0,
+        grid: [0; 3],
+        block: [0; 3],
+        dynamic: 0,
+        graph: 0,
+        node: 0,
+        event: 0,
+        runtime: 0,
+        sequence: 0,
+    }
+}
 #[no_mangle]
 extern "C" fn emit_work(w: &Work, start: u64, end: u64, result: i32) {
+    emit_work_rs(w, start, end, result);
+}
+pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
     let mut packet;
     let mut kext = activity::KernelExtra {
         channel_id: 0,
@@ -215,22 +459,6 @@ extern "C" fn buffer_bound(pool: bool, v: usize) -> usize {
     activity::buffer_bound(pool, v)
 }
 #[no_mangle]
-extern "C" fn intern_slot(hash: u32, step: u32) -> u32 {
-    activity::intern_slot(hash, step)
-}
-#[no_mangle]
-extern "C" fn intern_action(occupied: bool, same: bool, equal: bool) -> u32 {
-    activity::intern_action(occupied, same, equal)
-}
-#[no_mangle]
-extern "C" fn chip_id_from_rm(arch: u32, imp: u32) -> u32 {
-    activity::chip_id_from_rm(arch, imp)
-}
-#[no_mangle]
-extern "C" fn chip_id_from_cc(major: u32, minor: u32) -> u32 {
-    activity::chip_id_from_cc(major, minor)
-}
-#[no_mangle]
 unsafe extern "C" fn route(
     exec: u64,
     owner: u64,
@@ -332,14 +560,6 @@ extern "C" fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
 #[no_mangle]
 extern "C" fn hw_retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
     rupti::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
-}
-#[no_mangle]
-extern "C" fn marker_detail(id: u32) -> u32 {
-    activity::nvtx_marker_detail(id)
-}
-#[no_mangle]
-extern "C" fn start_should_shift(pos: u32, cur: u32, home: u32, cap: u32) -> bool {
-    activity::nvtx_should_shift(pos, cur, home, cap)
 }
 #[no_mangle]
 extern "C" fn hw_qmd_disarm_can_clear(

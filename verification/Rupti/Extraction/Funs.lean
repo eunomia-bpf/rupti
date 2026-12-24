@@ -6398,6 +6398,900 @@ def counter_ops.stream_drain_slot_ops
     let slot1 := as_mut_back (core.option.Option.Some active1)
     ok (t, os1, slot1, out1)
 
+/-- [rupti::cupti_ops::SCOPE_CAP]
+    Source: 'src/cupti_ops.rs', lines 7:0-7:32
+    Visibility: public -/
+@[global_simps, irreducible] def cupti_ops.SCOPE_CAP : Std.Usize := 64#usize
+
+/-- [rupti::cupti_ops::ALLOC_CAP]
+    Source: 'src/cupti_ops.rs', lines 8:0-8:35
+    Visibility: public -/
+@[global_simps, irreducible] def cupti_ops.ALLOC_CAP : Std.Usize := 65536#usize
+
+/-- [rupti::cupti_ops::NVTX_STACK_CAP]
+    Source: 'src/cupti_ops.rs', lines 9:0-9:37
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_STACK_CAP : Std.Usize := 64#usize
+
+/-- [rupti::cupti_ops::NVTX_INTERN_CAP]
+    Source: 'src/cupti_ops.rs', lines 10:0-10:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_INTERN_CAP : Std.Usize := 65536#usize
+
+/-- [rupti::cupti_ops::NVTX_ARENA_BYTES]
+    Source: 'src/cupti_ops.rs', lines 11:0-11:53
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_ARENA_BYTES : RustM Std.Usize := do
+  let i ← 32#usize * 1024#usize
+  i * 1024#usize
+
+/-- [rupti::cupti_ops::NVTX_START_SHARDS]
+    Source: 'src/cupti_ops.rs', lines 12:0-12:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_START_SHARDS : Std.Usize := 256#usize
+
+/-- [rupti::cupti_ops::NVTX_START_SHARD_CAP]
+    Source: 'src/cupti_ops.rs', lines 13:0-13:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_START_SHARD_CAP : Std.Usize := 256#usize
+
+/-- [rupti::cupti_ops::NVTX_REG_CAP]
+    Source: 'src/cupti_ops.rs', lines 14:0-14:37
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_REG_CAP : Std.Usize := 4096#usize
+
+/-- [rupti::cupti_ops::NVTX_DOM_CAP]
+    Source: 'src/cupti_ops.rs', lines 15:0-15:36
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.NVTX_DOM_CAP : Std.Usize := 256#usize
+
+/-- [rupti::cupti_ops::DRIVER_CBID_COUNT]
+    Source: 'src/cupti_ops.rs', lines 16:0-16:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.DRIVER_CBID_COUNT : Std.Usize := 846#usize
+
+/-- [rupti::cupti_ops::RUNTIME_CBID_COUNT]
+    Source: 'src/cupti_ops.rs', lines 17:0-17:42
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.RUNTIME_CBID_COUNT : Std.Usize := 559#usize
+
+/-- [rupti::cupti_ops::CHIP_NAME_COUNT]
+    Source: 'src/cupti_ops.rs', lines 18:0-18:38
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.CHIP_NAME_COUNT : Std.Usize := 40#usize
+
+/-- [rupti::cupti_ops::{impl core::clone::Clone for rupti::cupti_ops::NvtxFrame}::clone]:
+    Source: 'src/cupti_ops.rs', lines 21:9-21:14
+    Visibility: public -/
+def cupti_ops.NvtxFrame.Insts.CoreCloneClone.clone
+  (self : cupti_ops.NvtxFrame) : RustM cupti_ops.NvtxFrame := do
+  ok self
+
+/-- Trait implementation: [rupti::cupti_ops::{impl core::clone::Clone for rupti::cupti_ops::NvtxFrame}]
+    Source: 'src/cupti_ops.rs', lines 21:9-21:14 -/
+@[reducible]
+impl_def cupti_ops.NvtxFrame.Insts.CoreCloneClone : core.clone.Clone
+  cupti_ops.NvtxFrame := {
+  clone := cupti_ops.NvtxFrame.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    cupti_ops.NvtxFrame.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::cupti_ops::{impl core::marker::Copy for rupti::cupti_ops::NvtxFrame}]
+    Source: 'src/cupti_ops.rs', lines 21:16-21:20 -/
+@[reducible]
+def cupti_ops.NvtxFrame.Insts.CoreMarkerCopy : core.marker.Copy
+  cupti_ops.NvtxFrame := {
+  cloneCloneInst := cupti_ops.NvtxFrame.Insts.CoreCloneClone
+}
+
+/-- [rupti::cupti_ops::{impl core::clone::Clone for rupti::cupti_ops::NvtxStartSlot}::clone]:
+    Source: 'src/cupti_ops.rs', lines 29:9-29:14
+    Visibility: public -/
+def cupti_ops.NvtxStartSlot.Insts.CoreCloneClone.clone
+  (self : cupti_ops.NvtxStartSlot) : RustM cupti_ops.NvtxStartSlot := do
+  ok self
+
+/-- Trait implementation: [rupti::cupti_ops::{impl core::clone::Clone for rupti::cupti_ops::NvtxStartSlot}]
+    Source: 'src/cupti_ops.rs', lines 29:9-29:14 -/
+@[reducible]
+impl_def cupti_ops.NvtxStartSlot.Insts.CoreCloneClone : core.clone.Clone
+  cupti_ops.NvtxStartSlot := {
+  clone := cupti_ops.NvtxStartSlot.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    cupti_ops.NvtxStartSlot.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::cupti_ops::{impl core::marker::Copy for rupti::cupti_ops::NvtxStartSlot}]
+    Source: 'src/cupti_ops.rs', lines 29:16-29:20 -/
+@[reducible]
+def cupti_ops.NvtxStartSlot.Insts.CoreMarkerCopy : core.marker.Copy
+  cupti_ops.NvtxStartSlot := {
+  cloneCloneInst := cupti_ops.NvtxStartSlot.Insts.CoreCloneClone
+}
+
+/-- [rupti::cupti_ops::scope_slot]:
+    Source: 'src/cupti_ops.rs', lines 45:0-47:1
+    Visibility: public -/
+def cupti_ops.scope_slot
+  (uid : Std.U32) (step : Std.Usize) : RustM Std.Usize := do
+  let i ← lift (UScalar.cast .Usize uid)
+  let i1 ← core.num.Usize.wrapping_add i step
+  ok (i1 &&& 63#usize)
+
+/-- [rupti::cupti_ops::apply_scope_mask]:
+    Source: 'src/cupti_ops.rs', lines 49:0-51:1
+    Visibility: public -/
+def cupti_ops.apply_scope_mask
+  (mask : Std.U64) (enabled : Std.U64) (disabled : Std.U64) :
+  RustM Std.U64
+  := do
+  let i ← lift (mask ||| enabled)
+  let i1 ← lift (~~~ disabled)
+  ok (i &&& i1)
+
+/-- [rupti::cupti_ops::validate_scope_kind]:
+    Source: 'src/cupti_ops.rs', lines 53:0-61:1
+    Visibility: public -/
+def cupti_ops.validate_scope_kind
+  (in_fork : Bool) (ctx_null : Bool) (kind : Std.U32) (rec_size : Std.Usize) :
+  RustM Std.I32
+  := do
+  if in_fork
+  then ok 1#i32
+  else
+    if ctx_null
+    then ok 1#i32
+    else
+      if kind >= 61#u32
+      then ok 21#i32
+      else if rec_size = 0#usize
+           then ok 21#i32
+           else ok 0#i32
+
+/-- [rupti::cupti_ops::domain_mask_index]:
+    Source: 'src/cupti_ops.rs', lines 64:0-70:1
+    Visibility: public -/
+def cupti_ops.domain_mask_index
+  (domain : Std.U32) : RustM (core.option.Option Std.Usize) := do
+  if domain >= 3#u32
+  then
+    if domain <= 5#u32
+    then
+      let i ← domain - 3#u32
+      let i1 ← lift (UScalar.cast .Usize i)
+      ok (core.option.Option.Some i1)
+    else ok core.option.Option.None
+  else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::domain_callback_active]:
+    Source: 'src/cupti_ops.rs', lines 72:0-74:1
+    Visibility: public -/
+def cupti_ops.domain_callback_active
+  (domain_bits : Std.U64) (id : Std.U32) : RustM Bool := do
+  if id < 64#u32
+  then
+    let i ← 1#u64 <<< id
+    let i1 ← lift (domain_bits &&& i)
+    ok (i1 != 0#u64)
+  else ok false
+
+/-- [rupti::cupti_ops::domain_update_bits]:
+    Source: 'src/cupti_ops.rs', lines 76:0-84:1
+    Visibility: public -/
+def cupti_ops.domain_update_bits (id : Std.U32) : RustM Std.U64 := do
+  if id = 0#u32
+  then ok core.num.U64.MAX
+  else if id < 64#u32
+       then 1#u64 <<< id
+       else ok 0#u64
+
+/-- [rupti::cupti_ops::cbid_table_index]:
+    Source: 'src/cupti_ops.rs', lines 88:0-97:1
+    Visibility: public -/
+def cupti_ops.cbid_table_index
+  (domain : Std.U32) (id : Std.U32) :
+  RustM (core.option.Option (Std.U32 × Std.Usize))
+  := do
+  let idx ← lift (UScalar.cast .Usize id)
+  if domain = 1#u32
+  then
+    if idx < cupti_ops.DRIVER_CBID_COUNT
+    then ok (core.option.Option.Some (1#u32, idx))
+    else
+      if domain = 2#u32
+      then
+        if idx < cupti_ops.RUNTIME_CBID_COUNT
+        then ok (core.option.Option.Some (2#u32, idx))
+        else ok core.option.Option.None
+      else ok core.option.Option.None
+  else
+    if domain = 2#u32
+    then
+      if idx < cupti_ops.RUNTIME_CBID_COUNT
+      then ok (core.option.Option.Some (2#u32, idx))
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::chip_query_valid]:
+    Source: 'src/cupti_ops.rs', lines 99:0-112:1
+    Visibility: public -/
+def cupti_ops.chip_query_valid
+  (in_fork : Bool) (invalid_ptr : Bool) (size : Std.Usize)
+  (min_size : Std.Usize) (reserved : Std.U64) (index : Std.Usize) :
+  RustM Std.I32
+  := do
+  if in_fork
+  then ok 1#i32
+  else
+    if invalid_ptr
+    then ok 1#i32
+    else
+      if size < min_size
+      then ok 1#i32
+      else
+        if reserved != 0#u64
+        then ok 1#i32
+        else if index >= 256#usize
+             then ok 1#i32
+             else ok 0#i32
+
+/-- [rupti::cupti_ops::chip_name_index]:
+    Source: 'src/cupti_ops.rs', lines 114:0-121:1
+    Visibility: public -/
+def cupti_ops.chip_name_index
+  (id : Std.U32) : RustM (core.option.Option Std.Usize) := do
+  let idx ← lift (UScalar.cast .Usize id)
+  if id != 0#u32
+  then
+    if idx < cupti_ops.CHIP_NAME_COUNT
+    then ok (core.option.Option.Some idx)
+    else ok core.option.Option.None
+  else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::stream_id_route]:
+    Source: 'src/cupti_ops.rs', lines 124:0-149:1
+    Visibility: public -/
+def cupti_ops.stream_id_route
+  (in_fork : Bool) (invalid_out : Bool) (thread_default : Std.U8)
+  (stream : Std.U64) (is_default : Bool) (has_ctx : Bool) (ctx_def : Std.U32)
+  (tid : Std.U32) (stream_uid : Std.U32) :
+  RustM (Std.I32 × Std.U32)
+  := do
+  if in_fork
+  then ok (1#i32, 0#u32)
+  else
+    if invalid_out
+    then ok (1#i32, 0#u32)
+    else
+      if thread_default > 1#u8
+      then ok (1#i32, 0#u32)
+      else
+        if stream = 2#u64
+        then ok (0#i32, tid)
+        else
+          if stream = 0#u64
+          then
+            if thread_default != 0#u8
+            then ok (0#i32, tid)
+            else
+              if stream <= 1#u64
+              then
+                if has_ctx
+                then ok (0#i32, ctx_def)
+                else
+                  let ctx_def1 ← lift (UScalar.cast .U32 stream)
+                  ok (0#i32, ctx_def1)
+              else
+                if is_default
+                then
+                  if has_ctx
+                  then ok (0#i32, ctx_def)
+                  else
+                    let ctx_def1 ← lift (UScalar.cast .U32 stream)
+                    ok (0#i32, ctx_def1)
+                else
+                  if stream_uid = 0#u32
+                  then ok (12#i32, 0#u32)
+                  else ok (0#i32, stream_uid)
+          else
+            if stream <= 1#u64
+            then
+              if has_ctx
+              then ok (0#i32, ctx_def)
+              else
+                let ctx_def1 ← lift (UScalar.cast .U32 stream)
+                ok (0#i32, ctx_def1)
+            else
+              if is_default
+              then
+                if has_ctx
+                then ok (0#i32, ctx_def)
+                else
+                  let ctx_def1 ← lift (UScalar.cast .U32 stream)
+                  ok (0#i32, ctx_def1)
+              else
+                if stream_uid = 0#u32
+                then ok (12#i32, 0#u32)
+                else ok (0#i32, stream_uid)
+
+/-- [rupti::cupti_ops::metadata_handle_status]:
+    Source: 'src/cupti_ops.rs', lines 151:0-164:1
+    Visibility: public -/
+def cupti_ops.metadata_handle_status
+  (in_fork : Bool) (null_handle : Bool) (invalid_out : Bool)
+  (resolved_uid : Std.U32) :
+  RustM Std.I32
+  := do
+  if in_fork
+  then ok 1#i32
+  else
+    if null_handle
+    then ok 1#i32
+    else
+      if invalid_out
+      then ok 1#i32
+      else if resolved_uid != 0#u32
+           then ok 0#i32
+           else ok 12#i32
+
+/-- [rupti::cupti_ops::alloc_probe_slot]:
+    Source: 'src/cupti_ops.rs', lines 168:0-170:1
+    Visibility: public -/
+def cupti_ops.alloc_probe_slot
+  (hash : Std.Usize) (step : Std.Usize) : RustM Std.Usize := do
+  let i ← core.num.Usize.wrapping_add hash step
+  let i1 ← cupti_ops.ALLOC_CAP - 1#usize
+  ok (i &&& i1)
+
+/-- [rupti::cupti_ops::alloc_match_entry]:
+    Source: 'src/cupti_ops.rs', lines 172:0-199:1
+    Visibility: public -/
+def cupti_ops.alloc_match_entry
+  (alloc : Bool) (entry_addr : Std.U64) (entry_kind : Std.U32)
+  (entry_ctx : Std.U32) (addr : Std.U64) (kind : Std.U32) (ctx : Std.U32) :
+  RustM Std.U32
+  := do
+  if alloc
+  then
+    if entry_addr = 0#u64
+    then ok 1#u32
+    else
+      if entry_addr = 0#u64
+      then if entry_kind = 0#u32
+           then ok 3#u32
+           else ok 0#u32
+      else ok 0#u32
+  else
+    if entry_addr = addr
+    then
+      if kind = 2#u32
+      then
+        if entry_kind = 2#u32
+        then ok 2#u32
+        else
+          if entry_addr = 0#u64
+          then if entry_kind = 0#u32
+               then ok 3#u32
+               else ok 0#u32
+          else ok 0#u32
+      else
+        if entry_ctx = ctx
+        then ok 2#u32
+        else
+          if entry_addr = 0#u64
+          then if entry_kind = 0#u32
+               then ok 3#u32
+               else ok 0#u32
+          else ok 0#u32
+    else
+      if entry_addr = 0#u64
+      then if entry_kind = 0#u32
+           then ok 3#u32
+           else ok 0#u32
+      else ok 0#u32
+
+/-- [rupti::cupti_ops::stream_work_detail]:
+    Source: 'src/cupti_ops.rs', lines 201:0-211:1
+    Visibility: public -/
+def cupti_ops.stream_work_detail
+  (flags : Std.U32) (create : Bool) : RustM Std.U32 := do
+  if create
+  then
+    let i ← lift (flags &&& 1#u32)
+    if i != 0#u32
+    then ok 2#u32
+    else ok 1#u32
+  else ok 0#u32
+
+/-- [rupti::cupti_ops::should_emit_memory_record]:
+    Source: 'src/cupti_ops.rs', lines 213:0-217:1
+    Visibility: public -/
+def cupti_ops.should_emit_memory_record
+  (mask : Std.U64) (tracked : Bool) (alloc : Bool) : RustM (Bool × Bool) := do
+  let i ← 1#u64 <<< 49#i32
+  let i1 ← lift (mask &&& i)
+  let i2 ← 1#u64 <<< 45#i32
+  let i3 ← lift (mask &&& i2)
+  if i3 != 0#u64
+  then if tracked
+       then ok (i1 != 0#u64, ¬ alloc)
+       else ok (i1 != 0#u64, true)
+  else ok (i1 != 0#u64, false)
+
+/-- [rupti::cupti_ops::peer_copy_detail]:
+    Source: 'src/cupti_ops.rs', lines 219:0-225:1
+    Visibility: public -/
+def cupti_ops.peer_copy_detail
+  (base_detail : Std.U32) (async_op : Bool) : RustM Std.U32 := do
+  if async_op
+  then ok base_detail
+  else ok (base_detail &&& 16777215#u32)
+
+/-- [rupti::cupti_ops::nvtx_live_tag]:
+    Source: 'src/cupti_ops.rs', lines 229:0-236:1
+    Visibility: public -/
+def cupti_ops.nvtx_live_tag (gen : Std.U32) : RustM Std.U32 := do
+  let g ← lift (gen &&& 1073741823#u32)
+  if g != 0#u32
+  then g <<< 1#i32
+  else ok 2#u32
+
+/-- [rupti::cupti_ops::nvtx_start_gen]:
+    Source: 'src/cupti_ops.rs', lines 238:0-244:1
+    Visibility: public -/
+def cupti_ops.nvtx_start_gen (raw : Std.U32) : RustM Std.U32 := do
+  if raw != 0#u32
+  then ok raw
+  else ok 1#u32
+
+/-- [rupti::cupti_ops::nvtx_range_hash]:
+    Source: 'src/cupti_ops.rs', lines 246:0-248:1
+    Visibility: public -/
+def cupti_ops.nvtx_range_hash (range_id : Std.U64) : RustM Std.U32 := do
+  let i ← range_id >>> 32#i32
+  let i1 ← lift (range_id ^^^ i)
+  let i2 ← lift (UScalar.cast .U32 i1)
+  core.num.U32.wrapping_mul i2 2654435761#u32
+
+/-- [rupti::cupti_ops::nvtx_range_shard_home]:
+    Source: 'src/cupti_ops.rs', lines 250:0-253:1
+    Visibility: public -/
+def cupti_ops.nvtx_range_shard_home
+  (range_id : Std.U64) : RustM (Std.Usize × Std.Usize) := do
+  let i ← cupti_ops.nvtx_range_hash range_id
+  let h ← lift (UScalar.cast .Usize i)
+  let i1 ← lift (h &&& 255#usize)
+  let i2 ← h >>> 8#i32
+  let i3 ← lift (i2 &&& 255#usize)
+  ok (i1, i3)
+
+/-- [rupti::cupti_ops::nvtx_start_record_shard]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 262:4-277:5
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.nvtx_start_record_shard_loop.body
+  (gen : Std.U32) (range_id : Std.U64) (home : Std.Usize)
+  (slots : Slice cupti_ops.NvtxStartSlot) (step : Std.Usize) (done1 : Bool) :
+  RustM (ControlFlow ((Slice cupti_ops.NvtxStartSlot) × Std.Usize × Bool)
+    (Slice cupti_ops.NvtxStartSlot))
+  := do
+  if step < cupti_ops.NVTX_START_SHARD_CAP
+  then
+    if done1
+    then ok (done slots)
+    else
+      let i ← core.num.Usize.wrapping_add home step
+      let pos ← lift (i &&& 255#usize)
+      let nss ← Slice.index_usize slots pos
+      if nss.gen = gen
+      then
+        let done2 ← if nss.range = range_id
+                      then ok true
+                      else ok done1
+        let step1 ← step + 1#usize
+        ok (cont (slots, step1, done2))
+      else
+        let i1 ← lift (pos &&& 255#usize)
+        let s ←
+          Slice.update slots i1 ({ gen, pad := 0#u32, range := range_id } :
+            cupti_ops.NvtxStartSlot)
+        let step1 ← step + 1#usize
+        ok (cont (s, step1, true))
+  else ok (done slots)
+
+/-- [rupti::cupti_ops::nvtx_start_record_shard]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 262:4-277:5
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.nvtx_start_record_shard_loop
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (range_id : Std.U64)
+  (home : Std.Usize) (step : Std.Usize) (done1 : Bool) :
+  RustM (Slice cupti_ops.NvtxStartSlot)
+  := do
+  loop
+    (fun (slots1, step1, done2) => cupti_ops.nvtx_start_record_shard_loop.body
+      gen range_id home slots1 step1 done2)
+    (slots, step, done1)
+
+/-- [rupti::cupti_ops::nvtx_start_record_shard]:
+    Source: 'src/cupti_ops.rs', lines 255:0-278:1
+    Visibility: public -/
+def cupti_ops.nvtx_start_record_shard
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (range_id : Std.U64)
+  :
+  RustM (Slice cupti_ops.NvtxStartSlot)
+  := do
+  let i ← core.slice.Slice.len slots
+  if i < cupti_ops.NVTX_START_SHARD_CAP
+  then ok slots
+  else
+    let (_, home) ← cupti_ops.nvtx_range_shard_home range_id
+    cupti_ops.nvtx_start_record_shard_loop slots gen range_id home 0#usize
+      false
+
+/-- [rupti::cupti_ops::nvtx_start_consume_shard]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 289:4-299:5
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.nvtx_start_consume_shard_loop0.body
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (range_id : Std.U64)
+  (home : Std.Usize) (step : Std.Usize) (found : Bool) (stop : Bool)
+  (pos : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × Bool × Bool × Std.Usize) (Bool ×
+    Std.Usize))
+  := do
+  if step < cupti_ops.NVTX_START_SHARD_CAP
+  then
+    if stop
+    then ok (done (found, pos))
+    else
+      let i ← core.num.Usize.wrapping_add home step
+      let p ← lift (i &&& 255#usize)
+      let nss ← Slice.index_usize slots p
+      let (found1, stop1, pos1) ←
+        if nss.gen != gen
+        then ok (found, true, pos)
+        else
+          if nss.range = range_id
+          then ok (true, true, p)
+          else ok (found, stop, pos)
+      let step1 ← step + 1#usize
+      ok (cont (step1, found1, stop1, pos1))
+  else ok (done (found, pos))
+
+/-- [rupti::cupti_ops::nvtx_start_consume_shard]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 289:4-299:5
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.nvtx_start_consume_shard_loop0
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (range_id : Std.U64)
+  (home : Std.Usize) (step : Std.Usize) (found : Bool) (stop : Bool)
+  (pos : Std.Usize) :
+  RustM (Bool × Std.Usize)
+  := do
+  loop
+    (fun (step1, found1, stop1, pos1) =>
+      cupti_ops.nvtx_start_consume_shard_loop0.body slots gen range_id home
+      step1 found1 stop1 pos1)
+    (step, found, stop, pos)
+
+/-- [rupti::cupti_ops::nvtx_start_consume_shard]: loop body 1:
+    Source: 'src/cupti_ops.rs', lines 305:8-323:9
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.nvtx_start_consume_shard_loop1.body
+  (gen : Std.U32) (slots : Slice cupti_ops.NvtxStartSlot) (pos : Std.Usize)
+  (cur : Std.Usize) (k : Std.Usize) (shifting : Bool) :
+  RustM (ControlFlow ((Slice cupti_ops.NvtxStartSlot) × Std.Usize × Std.Usize
+    × Std.Usize × Bool) ((Slice cupti_ops.NvtxStartSlot) × Std.Usize))
+  := do
+  if k < cupti_ops.NVTX_START_SHARD_CAP
+  then
+    if shifting
+    then
+      let i ← lift (cur &&& 255#usize)
+      let entry ← Slice.index_usize slots i
+      if entry.gen != gen
+      then let k1 ← k + 1#usize
+           ok (cont (slots, pos, cur, k1, false))
+      else
+        let (_, chome) ← cupti_ops.nvtx_range_shard_home entry.range
+        let i1 ← lift (UScalar.cast .U32 pos)
+        let i2 ← lift (UScalar.cast .U32 cur)
+        let i3 ← lift (UScalar.cast .U32 chome)
+        let i4 ← lift (UScalar.cast .U32 cupti_ops.NVTX_START_SHARD_CAP)
+        let b ← activity.nvtx_should_shift i1 i2 i3 i4
+        if b
+        then
+          let i5 ← lift (pos &&& 255#usize)
+          let s ← Slice.update slots i5 entry
+          let i6 ← core.num.Usize.wrapping_add cur 1#usize
+          let cur1 ← lift (i6 &&& 255#usize)
+          let k1 ← k + 1#usize
+          ok (cont (s, cur, cur1, k1, shifting))
+        else
+          let i5 ← core.num.Usize.wrapping_add cur 1#usize
+          let cur1 ← lift (i5 &&& 255#usize)
+          let k1 ← k + 1#usize
+          ok (cont (slots, pos, cur1, k1, shifting))
+    else ok (done (slots, pos))
+  else ok (done (slots, pos))
+
+/-- [rupti::cupti_ops::nvtx_start_consume_shard]: loop 1:
+    Source: 'src/cupti_ops.rs', lines 305:8-323:9
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.nvtx_start_consume_shard_loop1
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (pos : Std.Usize)
+  (cur : Std.Usize) (k : Std.Usize) (shifting : Bool) :
+  RustM ((Slice cupti_ops.NvtxStartSlot) × Std.Usize)
+  := do
+  loop
+    (fun (slots1, pos1, cur1, k1, shifting1) =>
+      cupti_ops.nvtx_start_consume_shard_loop1.body gen slots1 pos1 cur1 k1
+      shifting1)
+    (slots, pos, cur, k, shifting)
+
+/-- [rupti::cupti_ops::nvtx_start_consume_shard]:
+    Source: 'src/cupti_ops.rs', lines 280:0-331:1
+    Visibility: public -/
+def cupti_ops.nvtx_start_consume_shard
+  (slots : Slice cupti_ops.NvtxStartSlot) (gen : Std.U32) (range_id : Std.U64)
+  :
+  RustM (Bool × (Slice cupti_ops.NvtxStartSlot))
+  := do
+  let i ← core.slice.Slice.len slots
+  if i < cupti_ops.NVTX_START_SHARD_CAP
+  then ok (false, slots)
+  else
+    let (_, home) ← cupti_ops.nvtx_range_shard_home range_id
+    let (found, pos) ←
+      cupti_ops.nvtx_start_consume_shard_loop0 slots gen range_id home 0#usize
+        false false 0#usize
+    if found
+    then
+      let i1 ← core.num.Usize.wrapping_add pos 1#usize
+      let cur ← lift (i1 &&& 255#usize)
+      let (slots1, pos1) ←
+        cupti_ops.nvtx_start_consume_shard_loop1 slots gen pos cur 1#usize true
+      let i2 ← lift (pos1 &&& 255#usize)
+      let slots2 ←
+        Slice.update slots1 i2 ({ gen := 0#u32, pad := 0#u32, range := 0#u64 }
+          : cupti_ops.NvtxStartSlot)
+      ok (found, slots2)
+    else ok (found, slots)
+
+/-- [rupti::cupti_ops::nvtx_stack_push]:
+    Source: 'src/cupti_ops.rs', lines 333:0-346:1
+    Visibility: public -/
+def cupti_ops.nvtx_stack_push
+  (frames : Slice cupti_ops.NvtxFrame) (depth : Std.U32) (domain : Std.U64)
+  (key : Std.U32) :
+  RustM ((Std.U32 × Std.U32 × Bool) × (Slice cupti_ops.NvtxFrame))
+  := do
+  let next_depth ←
+    if depth != core.num.U32.MAX
+    then depth + 1#u32
+    else ok depth
+  let i ← lift (UScalar.cast .Usize depth)
+  if i < cupti_ops.NVTX_STACK_CAP
+  then
+    let i1 ← lift (UScalar.cast .Usize depth)
+    let i2 ← core.slice.Slice.len frames
+    if i1 < i2
+    then
+      let i3 ← lift (UScalar.cast .Usize depth)
+      let frames1 ←
+        Slice.update frames i3 ({ domain, key } : cupti_ops.NvtxFrame)
+      ok ((next_depth, key, false), frames1)
+    else ok ((next_depth, 0#u32, true), frames)
+  else ok ((next_depth, 0#u32, true), frames)
+
+/-- [rupti::cupti_ops::nvtx_stack_find]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 351:4-357:5 -/
+@[rust_loop_body]
+def cupti_ops.nvtx_stack_find_loop.body
+  (frames : Slice cupti_ops.NvtxFrame) (d : Std.Usize) (domain : Std.U64)
+  (m : Std.Usize) (k : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if k > 0#usize
+  then
+    if m = d
+    then
+      let prev ← k - 1#usize
+      let i ← core.slice.Slice.len frames
+      if prev < i
+      then
+        let nf ← Slice.index_usize frames prev
+        if nf.domain = domain
+        then ok (cont (prev, prev))
+        else ok (cont (m, prev))
+      else ok (cont (m, prev))
+    else ok (done m)
+  else ok (done m)
+
+/-- [rupti::cupti_ops::nvtx_stack_find]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 351:4-357:5 -/
+@[rust_loop]
+def cupti_ops.nvtx_stack_find_loop
+  (frames : Slice cupti_ops.NvtxFrame) (d : Std.Usize) (domain : Std.U64)
+  (m : Std.Usize) (k : Std.Usize) :
+  RustM Std.Usize
+  := do
+  loop
+    (fun (m1, k1) => cupti_ops.nvtx_stack_find_loop.body frames d domain m1 k1)
+    (m, k)
+
+/-- [rupti::cupti_ops::nvtx_stack_find]:
+    Source: 'src/cupti_ops.rs', lines 348:0-359:1 -/
+def cupti_ops.nvtx_stack_find
+  (frames : Slice cupti_ops.NvtxFrame) (d : Std.Usize) (domain : Std.U64) :
+  RustM Std.Usize
+  := do
+  let i ← core.slice.Slice.len frames
+  let k ← if d < i
+            then ok d
+            else ok i
+  cupti_ops.nvtx_stack_find_loop frames d domain d k
+
+/-- [rupti::cupti_ops::nvtx_stack_compact]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 363:4-367:5 -/
+@[rust_loop_body]
+def cupti_ops.nvtx_stack_compact_loop.body
+  («end» : Std.Usize) (frames : Slice cupti_ops.NvtxFrame) (j : Std.Usize) :
+  RustM (ControlFlow ((Slice cupti_ops.NvtxFrame) × Std.Usize) (Slice
+    cupti_ops.NvtxFrame))
+  := do
+  if j < «end»
+  then
+    let i ← j + 1#usize
+    let i1 ← core.slice.Slice.len frames
+    if i < i1
+    then
+      let next ← Slice.index_usize frames i
+      let s ← Slice.update frames j next
+      ok (cont (s, i))
+    else ok (done frames)
+  else ok (done frames)
+
+/-- [rupti::cupti_ops::nvtx_stack_compact]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 363:4-367:5 -/
+@[rust_loop]
+def cupti_ops.nvtx_stack_compact_loop
+  (frames : Slice cupti_ops.NvtxFrame) («end» : Std.Usize) (j : Std.Usize) :
+  RustM (Slice cupti_ops.NvtxFrame)
+  := do
+  loop
+    (fun (frames1, j1) => cupti_ops.nvtx_stack_compact_loop.body «end»
+      frames1 j1)
+    (frames, j)
+
+/-- [rupti::cupti_ops::nvtx_stack_compact]:
+    Source: 'src/cupti_ops.rs', lines 361:0-368:1 -/
+@[reducible]
+def cupti_ops.nvtx_stack_compact
+  (frames : Slice cupti_ops.NvtxFrame) (start : Std.Usize)
+  («end» : Std.Usize) :
+  RustM (Slice cupti_ops.NvtxFrame)
+  := do
+  cupti_ops.nvtx_stack_compact_loop frames «end» start
+
+/-- [rupti::cupti_ops::nvtx_stack_pop]:
+    Source: 'src/cupti_ops.rs', lines 370:0-387:1
+    Visibility: public -/
+def cupti_ops.nvtx_stack_pop
+  (frames : Slice cupti_ops.NvtxFrame) (depth : Std.U32) (domain : Std.U64) :
+  RustM ((Std.U32 × Std.U32) × (Slice cupti_ops.NvtxFrame))
+  := do
+  if depth = 0#u32
+  then ok ((0#u32, 0#u32), frames)
+  else
+    let next_depth ← depth - 1#u32
+    let d ← lift (UScalar.cast .Usize depth)
+    if d > cupti_ops.NVTX_STACK_CAP
+    then ok ((next_depth, 0#u32), frames)
+    else
+      let i ← core.slice.Slice.len frames
+      if d > i
+      then ok ((next_depth, 0#u32), frames)
+      else
+        let m ← cupti_ops.nvtx_stack_find frames d domain
+        if m < d
+        then
+          let nf ← Slice.index_usize frames m
+          let i1 ← d - 1#usize
+          let frames1 ← cupti_ops.nvtx_stack_compact frames m i1
+          ok ((next_depth, nf.key), frames1)
+        else ok ((next_depth, 0#u32), frames)
+
+/-- [rupti::cupti_ops::nvtx_intern_fits]:
+    Source: 'src/cupti_ops.rs', lines 389:0-391:1
+    Visibility: public -/
+def cupti_ops.nvtx_intern_fits
+  (offset : Std.Usize) (len : Std.Usize) : RustM Bool := do
+  let i ← cupti_ops.NVTX_ARENA_BYTES
+  if offset <= i
+  then let i1 ← i - offset
+       ok (len < i1)
+  else ok false
+
+/-- [rupti::cupti_ops::nvtx_reg_handle_index]:
+    Source: 'src/cupti_ops.rs', lines 393:0-399:1
+    Visibility: public -/
+def cupti_ops.nvtx_reg_handle_index
+  (handle : Std.Usize) (used : Std.U32) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  if handle >= 1#usize
+  then
+    let i ← lift (UScalar.cast .Usize used)
+    if handle <= i
+    then
+      if handle <= cupti_ops.NVTX_REG_CAP
+      then let i1 ← handle - 1#usize
+           ok (core.option.Option.Some i1)
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+  else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::nvtx_narrow_ascii]:
+    Source: 'src/cupti_ops.rs', lines 402:0-408:1
+    Visibility: public -/
+def cupti_ops.nvtx_narrow_ascii (ch : Std.U32) : RustM Std.U8 := do
+  if ch >= 32#u32
+  then if ch < 127#u32
+       then ok (UScalar.cast .U8 ch)
+       else ok 63#u8
+  else ok 63#u8
+
+/-- [rupti::cupti_ops::fnv1a_bytes]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 413:4-416:5
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.fnv1a_bytes_loop.body
+  (bytes : Slice Std.U8) (hash : Std.U32) (i : Std.Usize) :
+  RustM (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  let i1 ← core.slice.Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let i3 ← lift (UScalar.cast .U32 i2)
+    let i4 ← lift (hash ^^^ i3)
+    let hash1 ← core.num.U32.wrapping_mul i4 16777619#u32
+    let i5 ← i + 1#usize
+    ok (cont (hash1, i5))
+  else ok (done hash)
+
+/-- [rupti::cupti_ops::fnv1a_bytes]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 413:4-416:5
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.fnv1a_bytes_loop
+  (bytes : Slice Std.U8) (hash : Std.U32) (i : Std.Usize) : RustM Std.U32 := do
+  loop
+    (fun (hash1, i1) => cupti_ops.fnv1a_bytes_loop.body bytes hash1 i1)
+    (hash, i)
+
+/-- [rupti::cupti_ops::fnv1a_bytes]:
+    Source: 'src/cupti_ops.rs', lines 410:0-418:1
+    Visibility: public -/
+@[reducible]
+def cupti_ops.fnv1a_bytes (bytes : Slice Std.U8) : RustM Std.U32 := do
+  cupti_ops.fnv1a_bytes_loop bytes 2166136261#u32 0#usize
+
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/event.rs', lines 2:9-2:14
     Visibility: public -/
