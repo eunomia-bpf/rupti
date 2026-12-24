@@ -85,6 +85,33 @@ _Static_assert(sizeof(Work) == 96 && offsetof(Work, node) == 72 && sizeof(ApiRec
 
 // Rust entry points used by the preload library.
 #include "private.h"
+typedef struct {
+    void *graph, *original, *node, *source;
+    int type;
+    void *dependency, *exec;
+} GraphInfo;
+#define EXTRA_BIT ACTIVITY_BIT(61)
+extern const char *cbid_static_name(uint32_t, uint32_t);
+extern bool scope_is_scoped(void);
+extern uint64_t scope_domain_bits(uint32_t);
+extern void scope_domain_update(uint32_t, uint32_t, bool);
+extern uint64_t scoped_mask(void *, uint64_t);
+extern void report_callback(uint32_t, uint32_t, const void *);
+extern void reset_scopes(void);
+extern void resource(uint32_t, void *, void *);
+extern void graph_notice(uint32_t, GraphInfo);
+extern void exec_destroy_notice(void *);
+extern void dependencies(void *, void *const *, void *const *, size_t);
+extern void created_node(void *, void *, void *const *, size_t);
+extern void cloned(void *, void *);
+extern void stream_event_rs(uint64_t, uint32_t, uint32_t, void *, void *, uint32_t, int, bool);
+extern void flush_overhead(uint64_t);
+extern void reset_allocations(void);
+extern void allocation_event_rs(uint64_t, uint32_t, uint32_t, uint32_t, uint64_t, size_t, uint32_t, bool, bool, void *);
+extern void peer_copy_fill(Work *, uint32_t, uint32_t, void *, void *, bool);
+extern void reset_markers(void);
+extern void nvtx_advance_start_epoch(void);
+extern void nvtx_shutdown(void);
 extern uint64_t site_mask(uint64_t, bool, bool, bool, bool);
 extern bool select_work(Work *, uint64_t, uint32_t, bool, uint32_t, bool);
 extern uint32_t depth_after(uint32_t, int, bool);
@@ -107,10 +134,6 @@ extern uint32_t sync_mem_op_kind(uint32_t, uint32_t);
 extern uint64_t alloc_extent_bytes(uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t channel_elem_bytes(int32_t, int32_t, int32_t, int32_t);
 extern uint32_t hw_retire_wait_action(uint32_t, uint64_t, uint64_t);
-extern uint32_t intern_slot(uint32_t, uint32_t);
-extern uint32_t intern_action(bool, bool, bool);
-extern uint32_t chip_id_from_rm(uint32_t, uint32_t);
-extern uint32_t chip_id_from_cc(uint32_t, uint32_t);
 extern uint32_t copy_detail(uint32_t);
 extern uint32_t copy_detail_mem(uint32_t, uint32_t, uint32_t);
 extern uint32_t runtime_memcpy_dir(uint32_t, uint32_t, uint32_t);
@@ -396,7 +419,8 @@ __attribute__((constructor)) static void init(void) {
 }
 
 __attribute__((destructor)) static void shutdown_profile(void) {
-    atomic_fetch_or_explicit(&users, gate_operand(SHUTDOWN), memory_order_acq_rel);
+    uint32_t prev = atomic_fetch_or_explicit(&users, gate_operand(SHUTDOWN), memory_order_acq_rel);
+    if ((prev & 0x3fffffffu) == 0) nvtx_shutdown();
 }
 
 static void finish(void) {
@@ -453,7 +477,6 @@ uint64_t timestamp(void) {
 
 static bool flush_buffers(void);
 static void poll_graphs(bool);
-static void flush_overhead(uint64_t);
 static uint64_t current_mask(void);
 
 int cuptiActivityFlushAll(uint32_t flags) {
@@ -769,15 +792,6 @@ typedef struct {
 #include "sites.h"
 static atomic_bool live_graphs;
 
-#define report_callback dispatch_resource
-#include "scopes.h"
-#undef report_callback
-static void report_callback(uint32_t domain, uint32_t id, const void *data) {
-    if (id < 64 && LOAD(domains[domain-3]) && callback_enter()) {
-        dispatch_resource(domain, id, data);
-        callback_leave();
-    }
-}
 
 // A shard serializes insertion and removal of a key. Each shard has 256
 // slots. The shared counter cannot wrap or overlap a per-thread stream ID.
@@ -943,7 +957,6 @@ static void forget_primary(unsigned ordinal) {
     if (ordinal < 256) forget_context(atomic_exchange(&primary_context[ordinal], NULL));
 }
 
-static void nvtx_advance_start_epoch(void);
 
 static bool sync_memory_op(unsigned d, unsigned id) {
     return sync_mem_op_kind(d, id) != 0;
@@ -969,7 +982,7 @@ static bool sync_transfer_id(unsigned d, unsigned id) {
 
 static void refresh(void) {
     uint64_t k = LOAD(kinds);
-    if (k || LOAD(subscribed) || LOAD(scoped) || LOAD(domains[0]) || LOAD(domains[1])) {
+    if (k || LOAD(subscribed) || scope_is_scoped() || scope_domain_bits(3) || scope_domain_bits(4)) {
         etbl_ensure_init();
     }
     if (etbl_active()) {
@@ -982,7 +995,7 @@ static void refresh(void) {
     for (Site *site = sites; site->name; ++site) {
         uint64_t mask = site_mask(k, site->domain == 1, site->activity_enabled, site->callback,
                                   site->cleanup && live_graphs);
-        if (scoped || domains[0] || domains[1]) mask |= EXTRA_BIT;
+        if (scope_is_scoped() || scope_domain_bits(3) || scope_domain_bits(4)) mask |= EXTRA_BIT;
         site->mask = mask;
         if (mask) {
             site->bypass = NULL;
@@ -1104,10 +1117,7 @@ static int set_callbacks(uint32_t on, void *subscription, uint32_t domain, uint3
         return 1;
     }
     for (uint32_t d = 3; d <= 5; ++d) {
-        if (domain && domain != d) continue;
-        uint64_t bits = id ? ACTIVITY_BIT(id) : UINT64_MAX;
-        if (on) atomic_fetch_or(&domains[d - 3], bits);
-        else atomic_fetch_and(&domains[d - 3], ~bits);
+        if (!domain || domain == d) scope_domain_update(d, id, on != 0);
     }
     if (domain <= 2) {
         if (!id) {
@@ -1146,7 +1156,6 @@ int cuptiUnsubscribe(void *subscription) {
     return 0;
 }
 
-#include "cbid_names.h"
 
 int cuptiGetCallbackName(uint32_t domain, uint32_t id, const char **out) {
     if (INVALID_POINTER(out)) {
@@ -1296,10 +1305,9 @@ static void *current_context(void) {
 
 static uint64_t current_mask(void) {
     uint64_t mask = LOAD(kinds);
-    return LOAD(scoped) ? scoped_mask(current_context(), mask) : mask;
+    return scope_is_scoped() ? scoped_mask(current_context(), mask) : mask;
 }
 
-#include "metadata.h"
 
 int make_event(uint64_t *out) {
     void *event = NULL;
@@ -2059,9 +2067,22 @@ static void leave(Call *call, int rc) {
     if (call->callback) callback_leave();
 }
 
-static void exec_destroy_notice(void *);
 #include "graph.h"
-#include "activities.h"
+static inline void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
+    stream_event_rs(call->mask, call->api.id, call->work.context, call->context, stream, flags, priority, create);
+}
+static inline void memory_event(Call *call, uint64_t address, size_t bytes, uint32_t kind, bool alloc) {
+    allocation_event_rs(call->mask, call->api.id, call->work.context, call->work.device, address, bytes, kind, alloc, false, NULL);
+}
+static inline void async_memory(Call *call, uint64_t address, size_t bytes, bool alloc, void *stream) {
+    if (!stream && call->site && call->site->ptsz) stream = (void *)2;
+    allocation_event_rs(call->mask, call->api.id, call->work.context, call->work.device, address, bytes, 3, alloc, true, stream);
+}
+static inline Operation peer_copy(size_t bytes, void *stream, uint32_t src, uint32_t dst, void *source, void *target, bool async) {
+    Operation op = copy_op(10, bytes, stream);
+    peer_copy_fill(&op.work, src, dst, source, target, async);
+    return op;
+}
 static void etbl_dispatch(void *, uint32_t, uint32_t, const void *);
 static void detach_driver(void);
 static void stamp_metadata(Work *);
@@ -2104,9 +2125,9 @@ static bool dispatch_launch_dims(Dimensions *grid, Dimensions *block, uint32_t *
 }
 
 static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
-    bool all = LOAD(scoped);
+    bool all = scope_is_scoped();
     bool mem_on = all || (k & (ACTIVITY_BIT(45) | ACTIVITY_BIT(49)));
-    bool strm_on = all || (k & ACTIVITY_BIT(37)) || LOAD(domains[0]);
+    bool strm_on = all || (k & ACTIVITY_BIT(37)) || scope_domain_bits(3);
     for (Site *s = sites; s->name; ++s) {
         uint32_t d = s->domain, id = s->id;
         if ((async_allocator(d, id) || sync_memory_op(d, id)) && mem_on)
@@ -2437,7 +2458,50 @@ static void stamp_metadata(Work *w) {
     }
 }
 
-#include "nvtx.h"
+THREAD_LOCAL uint32_t nvtx_depth, nvtx_range_gen, nvtx_range_ep;
+bool shim_in_fork_child(void) { return in_fork_child(); }
+bool shim_foreign_pid(void) { return foreign_pid(); }
+uint32_t shim_uid(void *object) { return uid(object); }
+uint32_t shim_handle_hash(uintptr_t key) { return handle_hash(key); }
+uint64_t shim_timestamp(void) { return timestamp(); }
+uint32_t shim_gettid(void) { return (uint32_t)gettid(); }
+uint32_t shim_owner_pid(void) { return LOAD(owner); }
+uint32_t shim_tls_pid(void) { return pid; }
+void shim_refresh(void) { refresh(); }
+bool shim_callback_enter(void) { return callback_enter(); }
+void shim_callback_leave(void) { callback_leave(); }
+void shim_dispatch_cb(uint32_t d, uint32_t id, const void *data) {
+    ApiCallback cb = subscriber;
+    if (cb && can_call()) cb(user, d, id, data);
+}
+uint32_t shim_ctx_default_stream_id(void *ctx) { return ctx_default_stream_id(ctx); }
+bool shim_etbl_is_default_stream(void *ctx, void *s) { return etbl_is_default_stream(ctx, s); }
+bool shim_context_device(void *ctx, uint32_t *out) { return context_device(ctx, out, false); }
+bool shim_query_current_device(void *ctx, uint32_t *out) {
+    cached_ctx = NULL;
+    void *cur = current_context();
+    if (cur && cached_ctx && (!ctx || cur == ctx)) { *out = device; return true; }
+    return false;
+}
+void shim_clear_cached_ctx(void) { cached_ctx = NULL; }
+void shim_remember_context(void *ctx, uint32_t ordinal) { remember_context(ctx, ordinal); }
+bool shim_inside_or_resolve(void) { return inside || in_resolve; }
+bool shim_begin(void) { return begin(); }
+void shim_finish(void) { finish(); }
+void *shim_load_driver_sym(_Atomic(void *) *cache, const char *name) { return load_symbol(cache, name, DRIVER); }
+void shim_lost(void) { lost(); }
+void shim_lost_pool(void) { lost_pool(); }
+int shim_node_type(uint64_t n, int *t) { return node_type(n, t); }
+int shim_nodes(uint64_t g, uint64_t *out, size_t *n) { return nodes(g, out, n); }
+bool shim_etbl_set_in_alloc(bool v) { return etbl_set_in_alloc(v); }
+void shim_remember_stream_prio(uint32_t sid, int prio) { remember_stream_prio(sid, prio); }
+uint64_t shim_current_mask(void) { return current_mask(); }
+uint32_t shim_generation(void) { return LOAD(generation); }
+void *shim_resolve_nvtx(_Atomic(void *) *cache, const char *name) { return resolve(cache, name, "libnvToolsExt.so.1"); }
+void *shim_nvtx_tls(uint32_t **d, uint32_t **g, uint32_t **e) {
+    *d = &nvtx_depth; *g = &nvtx_range_gen; *e = &nvtx_range_ep;
+    return tls_page() + TLS_OFF_NVTX;
+}
 #include "profiler.h"
 
 typedef struct {
