@@ -1,9 +1,9 @@
-name = "rupti-core"
+name = "rupti"
 version = "0.1.0"
-defaultTargets = ["RuptiCore"]
+defaultTargets = ["Rupti"]
 
 [[lean_lib]]
-name = "RuptiCore"
+name = "Rupti"
 
 [[require]]
 name = "aeneas"

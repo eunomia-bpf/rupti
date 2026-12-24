@@ -1,6 +1,6 @@
 # Verification scope
 
-The proofs import [generated Rust definitions](../verification/RuptiCore/Extraction/Funs.lean).
+The proofs import [generated Rust definitions](../verification/Rupti/Extraction/Funs.lean).
 The Rust functions execute in the Aeneas result and effect semantics. A total
 postcondition requires a successful return. Panic and divergence do not satisfy
 it. The extraction covers the safe core with the atomic storage module excluded
@@ -8,9 +8,10 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package has **484
-theorems** across 7,984 audited declarations and checks **214/214 extracted production functions**.
-Including 22 generated loop definitions and bodies gives 236/236.
+All proof obligations use Lean 4. The package uses dual-layer verification with **705
+theorems** across **13,171** audited declarations:
+- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **376/376 extracted production functions** (542/542 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/`.
+- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **700 distinct MIR bodies across all 22/22 production `.rs` files** under `src/` (0 unmodeled files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **73 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA checks across `src/{common,rm,lib,atomic,graph_ffi,profiler,counters}.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the C CUPTI shim remain in the trust boundary).
 
 ## Production source
 
@@ -20,18 +21,14 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe core modules | 2,858 |
-| Native atomic adapter | 88 |
-| C ABI layer and build script | 2,091 |
-| CUPTI layer, wrapper inputs and build script | 8,764 |
-| Public headers | 195 |
-| Total | 13,996 |
+| Verified safe Rust modules (`src/`) | 6,766 |
+| Native atomic adapter (`src/atomic.rs`) | 107 |
+| Thin C ABI/OS/ioctl boundary & build script | 1,503 |
+| CUPTI layer, wrapper inputs and build script | 10,348 |
+| Public headers | 199 |
+| Total | 18,923 |
 
-The verified core modules account for 20.42% of production SLOC (127 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 19, `PT_TLS` 104 bytes). Their
-ratio to the unverified FFI, CUPTI and header sources is 2,858 to 11,050.
-The native trusted computing base (TCB) also includes the 88 lines in
-`core/src/atomic.rs`, for 11,138 SLOC (79.58%). The adapter is safe Rust
-but is excluded from extraction.
+The verified Rust modules account for 35.76% of production SLOC (115 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 17, `PT_TLS` 112 bytes). Non-trivial Rust orchestration in the unified root `rupti` crate—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/lifecycle, and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by
@@ -39,7 +36,7 @@ extracted function. The count includes the wrapper generator and its
 `cupti/src/apis` input once each. Generated output, tests, benchmarks,
 external libraries and the toolchain are outside this source metric.
 
-[Validator completeness](../verification/RuptiCore/Proofs/Completeness.lean)
+[Validator completeness](../verification/Rupti/Proofs/Completeness.lean)
 gives acceptance and rejection conditions for RM requests, register
 operations and batches, PMA spans, FECS acknowledgement, correlation
 pushes, activity regions and cursors, and ring admission and recycling.
@@ -48,7 +45,7 @@ and span availability.
 
 ## Interpreter and concurrency checks
 
-`cargo +nightly-2026-11-25 miri test -p rupti-core --tests` executes the
+`cargo +nightly-2026-11-25 miri test -p rupti --tests` executes the
 integration tests, including the atomic adapter. The release stress test
 runs four producers through a seven-slot queue with one consumer, verifies
 all eight words in per-writer order and drains a known live suffix. Every
@@ -79,7 +76,7 @@ verification/extract.sh
 verification/check.sh
 ```
 
-The [package root](../verification/RuptiCore.lean) inspects transitive
+The [package root](../verification/Rupti.lean) inspects transitive
 dependencies of extracted declarations and proof namespaces. Only Lean's
 standard propositional extensionality, classical choice and quotient soundness
 are accepted. The generated external-function template contains no obligations.
@@ -96,7 +93,7 @@ fails the build. Generated loop helpers are checked separately in the same
 pass. This measures dependency reachability. Each theorem's postcondition
 determines which behaviors it covers.
 
-[Refinement](../verification/RuptiCore/Proofs/Refinement.lean) defines typed
+[Refinement](../verification/Rupti/Proofs/Refinement.lean) defines typed
 operations, their extracted transitions, and the allowed results in
 `AbstractProfiler`. For any valid initial state, `Refinement.trace` proves by
 induction on `List TraceOp` that execution succeeds, every observation satisfies
@@ -126,11 +123,11 @@ binary or establish the validity of an external address.
 
 | Source | Proven over extracted functions |
 | --- | --- |
-| [Clock](../verification/RuptiCore/Proofs/Clock.lean) | All inputs, exact 128-bit affine value, nondecreasing map, safe calibration and nondecreasing last successful conversion. Equal outputs are possible under integer division. |
-| [Ring](../verification/RuptiCore/Proofs/Ring.lean) | Mask and remainder bounds for every positive capacity. Cursor safety and conservation by induction on arbitrary lists of pushes, pops and failed reservations. |
-| [Event](../verification/RuptiCore/Proofs/Event.lean) | Active count bounded by array length, terminating reserve scan, valid indices, handle retention, generation advance, reset and stale checks, successful recycling and rejection of a second harvest. |
-| [Activity](../verification/RuptiCore/Proofs/Activity.lean) | External ID allocation bounds, LIFO, reset and rejection. FIFO occupancy, wraparound, protected predecessor and decreasing poll count. Exact profile sizes, header reads, append bounds and cursor progress. Graph dispatch, ownership, completion and destruction accounting. |
-| [RM](../verification/RuptiCore/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
+| [Clock](../verification/Rupti/Proofs/Clock.lean) | All inputs, exact 128-bit affine value, nondecreasing map, safe calibration and nondecreasing last successful conversion. Equal outputs are possible under integer division. |
+| [Ring](../verification/Rupti/Proofs/Ring.lean) | Mask and remainder bounds for every positive capacity. Cursor safety and conservation by induction on arbitrary lists of pushes, pops and failed reservations. |
+| [Event](../verification/Rupti/Proofs/Event.lean) | Active count bounded by array length, terminating reserve scan, valid indices, handle retention, generation advance, reset and stale checks, successful recycling and rejection of a second harvest. |
+| [Activity](../verification/Rupti/Proofs/Activity.lean) | External ID allocation bounds, LIFO, reset and rejection. FIFO occupancy, wraparound, protected predecessor and decreasing poll count. Exact profile sizes, header reads, append bounds and cursor progress. Graph dispatch, ownership, completion and destruction accounting. |
+| [RM](../verification/Rupti/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
 
 The DMA proofs use arbitrary machine words and slice lengths, with natural
 numbers for accounting. The following results apply directly to the extracted
@@ -138,10 +135,10 @@ definitions.
 
 | Source | Checked properties |
 | --- | --- |
-| [DMA](../verification/RuptiCore/Proofs/Dma.lean) | FECS empty and invalid cursor rejection, exact occupancy decrement, type filtering, interval bounds and reset. PMA split lengths, wrap and overflow safety. Graph bracket and bridge bounds, ownership and fork rejection. Report joins and cursor bounds. |
-| [Graph boundaries](../verification/RuptiCore/Verification/Graph.lean) | Unique chain edges, borrowed start ownership, terminal events, registry limits and architecture selection. |
-| [Protocols](../verification/RuptiCore/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
-| [PC](../verification/RuptiCore/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
+| [DMA](../verification/Rupti/Proofs/Dma.lean) | FECS empty and invalid cursor rejection, exact occupancy decrement, type filtering, interval bounds and reset. PMA split lengths, wrap and overflow safety. Graph bracket and bridge bounds, ownership and fork rejection. Report joins and cursor bounds. |
+| [Graph boundaries](../verification/Rupti/Verification/Graph.lean) | Unique chain edges, borrowed start ownership, terminal events, registry limits and architecture selection. |
+| [Protocols](../verification/Rupti/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
+| [PC](../verification/Rupti/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
 
 The graph adapter snapshots the node kinds, builds incoming masks with
 `connect`, and drives `splice_step` once per rank. `Refinement.constructs`
@@ -164,7 +161,7 @@ The CUDA driver must support deferred destruction of in-flight resources,
 honor dependencies and return distinct live handles. Enumeration, rollback
 calls, handle validity and physical completion remain driver obligations.
 
-[TimelineProof](../verification/RuptiCore/Proofs/TimelineProof.lean) checks
+[TimelineProof](../verification/Rupti/Proofs/TimelineProof.lean) checks
 lane context eligibility, vacant-slot insertion, distinct nonzero event
 pairs, successful commit and cancellation. A lane reserves one of 16,384
 slots so the oldest pending interval can borrow its predecessor's end.
@@ -182,15 +179,15 @@ The proofs of append and iteration concern offsets within a declared region.
 The additional contracts below describe interleavings and external memory.
 Hardware execution and actual address validity remain platform obligations.
 
-[Boundary](../verification/RuptiCore/Proofs/Boundary.lean) and
-[Contracts](../verification/RuptiCore/Proofs/Contracts.lean) check the shared
+[Boundary](../verification/Rupti/Proofs/Boundary.lean) and
+[Contracts](../verification/Rupti/Proofs/Contracts.lean) check the shared
 queue codec, timing arithmetic, OpenRM frames, return codes and cursor rules.
-[Lifecycle](../verification/RuptiCore/Proofs/Lifecycle.lean) covers event reuse,
-failure publication and queue recycling. [Stack](../verification/RuptiCore/Proofs/Stack.lean)
+[Lifecycle](../verification/Rupti/Proofs/Lifecycle.lean) covers event reuse,
+failure publication and queue recycling. [Stack](../verification/Rupti/Proofs/Stack.lean)
 covers allocation through capacity and free-list reuse.
-[Records](../verification/RuptiCore/Proofs/Records.lean) checks the encoded
+[Records](../verification/Rupti/Proofs/Records.lean) checks the encoded
 activity header, kernel timestamps and correlation field.
-[Sampling](../verification/RuptiCore/Proofs/Sampling.lean) checks decoded
+[Sampling](../verification/Rupti/Proofs/Sampling.lean) checks decoded
 alignment, packet state and per-slot monotonicity.
 
 Native and AArch64 tests cover ABI layout, symbol versions, raw memory
@@ -198,7 +195,7 @@ access, threaded publication, callbacks and driver failure paths.
 
 ## Preload safety
 
-[The top-level theorem](../verification/RuptiCore/Verification/MasterNonDestruction.lean)
+[The top-level theorem](../verification/Rupti/Verification/MasterNonDestruction.lean)
 `NonDestruction.universal_non_destruction` combines spatial isolation,
 validator contracts, trace refinement and concurrent safety. Its domain
 is the checked interfaces below. For example, the ELF contract accepts
@@ -207,7 +204,7 @@ mapping lengths and foreign code behavior remain outside Lean.
 
 ### Unbounded execution graphs
 
-[WeakMemory](../verification/RuptiCore/Verification/WeakMemory.lean)
+[WeakMemory](../verification/Rupti/Verification/WeakMemory.lean)
 quantifies over an arbitrary event type and natural-number thread IDs.
 `po` uses thread-local positions. `rf` supplies a unique source for each
 read and `co` is strict and total on writes per location. RMW events have
@@ -223,7 +220,7 @@ device cache maintenance are outside the proof.
 * `Issued` records an actual successful `ring.claim` return. The proof
   derives the cursor increment, stamp and wrap guard from that call.
   `Tagged` connects the extracted order numbers to native event labels.
-  The excluded `core/src/atomic.rs` adapter must issue the CAS, word
+  The excluded `src/atomic.rs` adapter must issue the CAS, word
   transfers and sequence operations at the indicated addresses. It maps
   0, 1 and 2 to relaxed, acquire and release. Rust and C compiler lowering
   and the CPU implementation of each ordering remain trusted. A successful cursor CAS reads its immediate predecessor. Induction on
@@ -256,7 +253,7 @@ device cache maintenance are outside the proof.
   Under these device and driver contracts, each consumed position is below
   the published limit and its read precedes every later overwrite. A CPU
   fence alone cannot enforce the device contract.
-* [Lifecycle ordering](../verification/RuptiCore/Verification/Concurrency.lean)
+* [Lifecycle ordering](../verification/Rupti/Verification/Concurrency.lean)
   derives the count bound and the encoded word from the initial zero and
   successful modifications. The native wrapper retries failed comparisons.
   Denied calls leave the word unchanged. The extracted gate rejects the
@@ -279,7 +276,7 @@ device cache maintenance are outside the proof.
 
 ### Queue ordering and progress
 
-[Concurrency](../verification/RuptiCore/Proofs/Concurrency.lean) checks the extracted
+[Concurrency](../verification/Rupti/Proofs/Concurrency.lean) checks the extracted
 reservation and gate decisions. A successful head CAS assigns a ticket. Eight word stores precede
 release publication. The consumer acquires the ready sequence, reserves the
 tail with a release CAS, reads eight words and releases the recycled sequence.
@@ -308,7 +305,7 @@ The last release controls reuse. The tail alone cannot grant write access.
 
 ### Address and permission checks
 
-[MemorySafety](../verification/RuptiCore/Proofs/MemorySafety.lean) contains
+[MemorySafety](../verification/Rupti/Proofs/MemorySafety.lean) contains
 12 theorems. `RegionMap` separates header, slots, activity windows, FECS
 headers and records, PMA spans, PC storage, reports, RM data, outputs and
 code. `spatial`, `rejected` and `frame` bound every byte of a checked access,
@@ -328,7 +325,7 @@ to a shorter allocation. Release mappings only after the last user exits.
 
 ### Loader and callback contracts
 
-[LoaderSafety](../verification/RuptiCore/Proofs/LoaderSafety.lean) contains
+[LoaderSafety](../verification/Rupti/Proofs/LoaderSafety.lean) contains
 12 theorems. A lookup first tries RTLD_NEXT and then an already loaded
 local library on a miss. The first pinned address wins publication.
 A miss is retryable after dlopen. Constructors can run in any order,
@@ -339,7 +336,7 @@ lock. First use of a different helper can still require a lookup.
 Termination assumes that the system loader and forwarded functions return.
 The dynamic linker, ABI selection, DSO lifetime and target identity are trusted.
 
-[Redlines](../verification/RuptiCore/Proofs/Redlines.lean) contains 15
+[Redlines](../verification/Rupti/Proofs/Redlines.lean) contains 15
 theorems. `callback_frame` and `callback_isolation` require normal return,
 no retention of borrowed frames and writes limited to the permitted loan.
 Serialize registration, subscription changes, graph access and finalization
@@ -359,10 +356,10 @@ tools remain outside the proof.
 | Fork | The pthread fork handler disables collection in the child. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
 | Signal reentry | An interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
 | Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
-| Descriptors | The libraries open no descriptors. The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
+| Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 36 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 48 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

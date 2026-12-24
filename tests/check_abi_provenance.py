@@ -62,7 +62,7 @@ def adapters():
         "if(LOAD(inside)||LOAD(in_resolve)||in_fork_child()){returnfalse;}",
     ):
         check(shim.count(statement), 1, statement)
-    profiler = compact("ffi/src/profiler.rs")
+    profiler = compact("src/profiler.rs")
     for name, sequence in (
         ("rupti_fecs_pop", ["(*h).get).read_volatile()", "(*h).put).read_volatile()",
                             "profiler_poll_step(snapshot.get,snapshot.put,n)", "fence(core::sync::atomic::Ordering::Acquire)",
@@ -97,7 +97,7 @@ def binary(path):
     # Normalize each ELF independently and keep the digest beside that exact build.
     so = Path(path)
     cupti = "cupti" in so.name
-    proof = (ROOT / "verification/RuptiCore/Proofs/Redlines.lean").read_text().splitlines()
+    proof = (ROOT / "verification/Rupti/Proofs/Redlines.lean").read_text().splitlines()
     exports = [row.split()[7] for row in symbols.splitlines()
                if len(row.split()) >= 8 and row.split()[4] in ("GLOBAL", "WEAK")
                and row.split()[6] != "UND" and (not cupti or row.split()[7].startswith("cupti"))]
@@ -106,7 +106,7 @@ def binary(path):
                if len(r.split()) >= 8 and r.split()[6] == "UND"]
     blocked = [name for name in imports if re.fullmatch(forbidden, name)]
     table = dump("-s")
-    source = ROOT / ("cupti" if cupti else "ffi") / "src/lib.rs"
+    source = ROOT / ("cupti/src/lib.rs" if cupti else "src/lib.rs")
     facts = [len(exports), needed == ["libc.so.6"], all(tuple(map(int, v.split("."))) <= (2, 34)
              for v in versions), "rupti_unreachable_panic" not in table,
              "#![no_std]" in source.read_text().splitlines(), len(blocked)]
@@ -177,7 +177,7 @@ def layouts_check(headers, temp):
     c.extend(["typedef struct { NV_EVENT_BUFFER_RECORD_HEADER h; NV_EVENT_BUFFER_FECS_RECORD_V2 r; } Event;",
               "_Static_assert(sizeof(NVOS00_PARAMETERS)==16,\"NVOS00\");",
               "int main(void) {"])
-    rust = ["use std::mem::{size_of,offset_of};", "use rupti_core::{rm_proto,pma,fecs};", "fn main() {"]
+    rust = ["use std::mem::{size_of,offset_of};", "use rupti::{rm_proto,pma,fecs};", "fn main() {"]
     def compare(tag, module, rust_fields, fields):
         c.append(f'printf("%zu\\n", sizeof({tag}));')
         rust.append(f'println!("{{}}", size_of::<{module}>());')
@@ -200,16 +200,16 @@ def layouts_check(headers, temp):
             "pmaChannelIdx numEntries statusInfo.status statusInfo.entryIndex creditInfo".split())
     c.append("}")
     rust.append("}")
-    lib = temp / "librupti_core.rlib"
-    subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rupti_core",
-                    "core/src/lib.rs", "-o", lib], check=True)
+    lib = temp / "librupti.rlib"
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rupti",
+                    "src/lib.rs", "-o", lib], check=True)
     def run(src, suffix, command):
         path = temp / ("compare." + suffix)
         path.write_text("\n".join(src))
         exe = temp / suffix
         subprocess.run([*command, path, "-o", exe], check=True)
         return subprocess.check_output([exe])
-    check(run(c, "c", ["cc"]), run(rust,"rs",["rustc","--edition=2021","--extern",f"rupti_core={lib}"]), "OpenRM layout")
+    check(run(c, "c", ["cc"]), run(rust,"rs",["rustc","--edition=2021","--extern",f"rupti={lib}"]), "OpenRM layout")
 
 
 def number(text, key):
@@ -220,8 +220,8 @@ def number(text, key):
 
 
 def commands(headers):
-    src = (ROOT / "core/src/rm_proto.rs").read_text()
-    ffi = (ROOT / "ffi/src/profiler.rs").read_text()
+    src = (ROOT / "src/rm_proto.rs").read_text()
+    ffi = (ROOT / "src/profiler.rs").read_text()
     names = ["MAXWELL_PROFILER_CONTEXT", "MAXWELL_PROFILER_DEVICE", "NV_EVENT_BUFFER",
              "NV2080_CTRL_CMD_TIMER_GET_TIME", "NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO",
              "NV2080_CTRL_CMD_GR_FECS_BIND_EVTBUF_FOR_UID_V2", "NV_EVENT_BUFFER_CTRL_CMD_ENABLE_EVENTS",
@@ -247,7 +247,7 @@ def commands(headers):
         value = number(headers,cmd)
         check(int(re.search(label+r" = (0x\w+)", src)[1],0),value,label)
         check(int(re.search("Self::"+label+r" => \(\d+, (0x\w+)", src)[1],0),value,label)
-    fecs = (ROOT / "core/src/fecs.rs").read_text()
+    fecs = (ROOT / "src/fecs.rs").read_text()
     for suffix in ["", "_V2"]:
         kind = number(headers, "NV_EVENT_BUFFER_RECORD_TYPE_FECS_CTX_SWITCH"+suffix)
         if f"{kind} => Some" not in fecs or f"r.kind != {kind}" not in fecs:
@@ -265,7 +265,7 @@ def fields(headers, temp):
         shift, n = bits(name)
         return ((1 << n) - 1) << shift
 
-    rust = ["use rupti_core::report::*; fn main() {"]
+    rust = ["use rupti::report::*; fn main() {"]
     for i in range(64):
         lo, hi = (1 << i) & 0xffffffff, (1 << i) >> 32
         addr = (lo & mask("NVC56F_GP_ENTRY0_GET")) | ((hi & mask("NVC56F_GP_ENTRY1_GET_HI")) << 32)
@@ -313,7 +313,7 @@ def fields(headers, temp):
                       for key,hi,lo in re.findall(r"(\w+)\s*= bits\[(\d+):(\d+)\]",spec)}
             if width == 32:
                 tpc = values["tpc_id_lo"] | (values["tpc_id_hi"] << 8)
-                rust.append(f"""let h = rupti_core::pc::header({raw}).unwrap();
+                rust.append(f"""let h = rupti::pc::header({raw}).unwrap();
                     assert_eq!((h.len,h.tpc,h.dropped as u32),({values['num_bytes']},{tpc},{values['dropped']}));""")
                 continue
             if width == 64:
@@ -322,7 +322,7 @@ def fields(headers, temp):
             else:
                 call = f"blackwell({raw % (1<<64)},{raw>>64})"
                 wave = values["wave_hi"] << 4 | values["wave_lo"]
-            rust.append(f"""let s = rupti_core::pc::{call};
+            rust.append(f"""let s = rupti::pc::{call};
                 assert_eq!((s.pc,s.key,s.wave,s.active as u8),
                     ({values['pc_raw'] << 4},{values['stall_key']},{wave},{values['active']}));""")
     for arch in ("AMPERE", "BLACKWELL"):
@@ -331,16 +331,16 @@ def fields(headers, temp):
                    for x,y in re.findall(r"(0x\w+|\d+): StallReason\.(\w+)",mapping)}
         table = [reasons.get(i,11) for i in range(256)]
         rust.append(f"""for (i,r) in {table}.into_iter().enumerate() {{
-            assert_eq!(rupti_core::pc::reason(i as u8,{str(arch=="BLACKWELL").lower()}),r);
+            assert_eq!(rupti::pc::reason(i as u8,{str(arch=="BLACKWELL").lower()}),r);
         }}""")
     for profile,sizes in [(12,[88,88,208,40,40,208,56,40,24]),(13,[96,88,216,40,40,216,56,56,24])]:
         sizes += [56,56,96 if profile == 12 else 112,24,80,128]
         for kind,size in zip([1,2,3,4,5,10,36,38,39,12,17,22,37,45,49], sizes):
-            rust.append(f"assert_eq!(rupti_core::activity::size({kind},{profile}),{size});")
+            rust.append(f"assert_eq!(rupti::activity::size({kind},{profile}),{size});")
     rust.append("}")
     path = temp / "wire.rs"
     path.write_text("\n".join(rust))
-    subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti_core={temp/'librupti_core.rlib'}",
+    subprocess.run(["rustc", "--edition=2021", "--extern", f"rupti={temp/'librupti.rlib'}",
                     path, "-o", temp/"wire"], check=True)
     subprocess.run([temp/"wire"], check=True)
 
@@ -360,7 +360,7 @@ if __name__ == "__main__":
             fields(headers, Path(directory))
             temp = Path(directory)
             subprocess.run(["rustc", "--edition=2021", "--test", "tests/profiler_rm.rs",
-                            "--extern", f"rupti_core={temp/'librupti_core.rlib'}",
+                            "--extern", f"rupti={temp/'librupti.rlib'}",
                             "-o", temp/"profiler_rm"], check=True)
             subprocess.run([temp/"profiler_rm"], check=True)
         print("Pinned OpenRM commands, layouts and report bitfields passed")

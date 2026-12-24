@@ -61,7 +61,7 @@ enum {
     HW_ST_QMD = 4,
 };
 
-// Verified Rust helpers backed by core/src/hw_stamp.rs & core/src/clock.rs.
+// Verified Rust helpers backed by src/hw_stamp.rs & src/clock.rs.
 _Static_assert((HW_RING_CAP & (HW_RING_CAP - 1)) == 0, "hardware ring mask");
 extern uint64_t hw_slot_va(uint64_t, size_t, bool);
 extern uint32_t hw_normalize_cbid(uint32_t);

@@ -49,7 +49,7 @@ and outputs above 64 bits. A clamp preserves the last successful value across
 recalibration. Drift and reset detection belong to the calibration caller.
 
 Cold RM reads use raw Linux syscalls on x86-64 and AArch64. The fixed
-[RM definitions](../core/src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
+[RM definitions](../src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
 correlation response contains two byte fields, six padding bytes and 16
 samples. Verify the platform clock domain before using its timestamps.
 `rupti_rm_sample` brackets a timer read with a caller clock and returns the
@@ -64,7 +64,7 @@ with acquire reuse. Sequence tags distinguish laps and payload words are
 atomic. A stalled publisher can stop FIFO progress. Contention and capacity
 failures return immediately. Position counters fail closed before overflow.
 Indices use a mask for power-of-two capacities and remainder otherwise.
-Capacities below two reject operations. Drop telemetry wraps modulo 2^64.
+Capacities below two reject operations. Drop telemetry saturates at `u64::MAX` (`checked_add(1)`).
 
 The default queue is process-local. A shared queue contains no pointers.
 Its 73,752-byte layout requires identical builds at each end. Initialize once

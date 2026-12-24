@@ -1,10 +1,54 @@
+[package]
+name = "rupti"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+repository.workspace = true
+description = "Formally verified Linux CUDA profiling, graph timing and OpenRM sampling"
+readme = "README.md"
+keywords = ["cuda", "profiling", "gpu", "openrm", "verification"]
+categories = ["development-tools::profiling", "no-std"]
+include = ["src/**", "tests/**", "build.rs", "Cargo.toml", "README.md", "LICENSE", "include/**"]
+autotests = false
+
+[features]
+default = []
+std = []
+c-abi = []
+
+[lib]
+name = "rupti"
+crate-type = ["rlib"]
+test = false
+
+[[test]]
+name = "concurrency_stress"
+path = "tests/concurrency_stress.rs"
+
+[[test]]
+name = "hardware"
+path = "tests/hardware.rs"
+
+[[test]]
+name = "properties"
+path = "tests/properties.rs"
+
+[[test]]
+name = "pm"
+path = "tests/pm.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(charon)', 'cfg(rupti_probe)'] }
+
 [workspace]
-members = ["core", "ffi", "cupti"]
+members = [".", "cupti"]
 resolver = "2"
+
 [profile.release]
 panic = "abort"
 lto = true
 codegen-units = 1
+
 [profile.dev]
 panic = "abort"
 

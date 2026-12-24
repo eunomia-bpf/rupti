@@ -1,0 +1,405 @@
+// Borrowed sources and independent OpenRM clients share the same snapshot path.
+pub use super::counter_ops::{FullSnapshot, Snapshot, Source};
+use super::{
+    common::valid,
+    counter_ops::{
+        attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, detach_slot_ops,
+        read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops, stream_start_slot_ops,
+        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, MAX_GPUS,
+    },
+    profiler::{
+        release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
+        rupti_pm_stop, rupti_pm_stream_enable, rupti_pm_update, rupti_rm_free, rupti_rm_map,
+        rupti_rm_topology, rupti_rm_unmap, set_stream_credits, Mapping, Rm,
+    },
+    profiler_ops::{MapState, RmIds},
+    rm::rupti_rm_sample,
+    SavedErrno,
+};
+use crate::{
+    pma::{self, ChipProfile},
+    rm_proto::{Alloc, Batch, Cursor, Sample, Stream, Topology},
+};
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+struct Slot {
+    busy: AtomicBool,
+    active: UnsafeCell<Option<ActiveState>>,
+}
+// Only a successful claimant can touch the cell. A child cannot inherit
+// ownership, even when fork happens in the middle of an RM transaction.
+unsafe impl Sync for Slot {}
+static SLOTS: [Slot; MAX_GPUS] = [const {
+    Slot {
+        busy: AtomicBool::new(false),
+        active: UnsafeCell::new(None),
+    }
+}; MAX_GPUS];
+
+extern "C" {
+    fn getpid() -> i32;
+    fn getpagesize() -> i32;
+    fn close(fd: i32) -> i32;
+}
+
+fn rm_from_ids(id: RmIds) -> Rm {
+    Rm {
+        fd: id.fd,
+        client: id.client,
+        parent: id.parent,
+        object: id.object,
+    }
+}
+
+fn raw_open_node(path: &[u8]) -> i32 {
+    #[cfg(target_arch = "x86_64")]
+    const OPENAT: usize = 257;
+    #[cfg(target_arch = "aarch64")]
+    const OPENAT: usize = 56;
+    // Absolute path, O_RDWR | O_CLOEXEC, no creation mode.
+    unsafe {
+        super::rm::syscall(
+            OPENAT,
+            (-100isize) as usize,
+            path.as_ptr() as usize,
+            2 | 0x80000,
+        ) as i32
+    }
+}
+
+struct SysCounterOs {
+    now: Option<extern "C" fn() -> u64>,
+}
+
+impl CounterOs for SysCounterOs {
+    fn getpid(&self) -> i32 {
+        unsafe { getpid() }
+    }
+    fn getpagesize(&self) -> i32 {
+        unsafe { getpagesize() }
+    }
+    fn open_nvidiactl(&mut self) -> i32 {
+        raw_open_node(b"/dev/nvidiactl\0")
+    }
+    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
+        raw_open_node(path)
+    }
+    fn close_fd(&mut self, fd: i32) {
+        unsafe { close(fd) };
+    }
+    fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32) {
+        let mut arg = 0u32;
+        let mut a = Alloc {
+            client: 0,
+            parent: 0,
+            object: 0,
+            class: 0x41,
+            params: if with_params {
+                &mut arg as *mut _ as u64
+            } else {
+                0
+            },
+            len: if with_params { 4 } else { 0 },
+            status: u32::MAX,
+        };
+        let root = Rm {
+            fd,
+            client: 0,
+            parent: 0,
+            object: 0,
+        };
+        let rc = root.io(0xc020462b, &mut a, |p| p.status);
+        (rc, a.object)
+    }
+    fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
+        let mut ids = [u32::MAX; 32];
+        let rc = rm_from_ids(root).cmd(0x201, &mut ids);
+        (rc, ids)
+    }
+    fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]) {
+        let mut info = [0u32; 8];
+        info[0] = id;
+        let rc = rm_from_ids(root).cmd(0x205, &mut info);
+        (rc, info)
+    }
+    fn rm_alloc_dev(&mut self, root: RmIds, dev_obj: u32, instance: u64) -> i32 {
+        let dev = Rm {
+            parent: root.client,
+            object: dev_obj,
+            ..rm_from_ids(root)
+        };
+        let mut args = [0u64; 7];
+        args[0] = instance;
+        dev.alloc(0x80, &mut args)
+    }
+    fn rm_alloc_sub(&mut self, root: RmIds, dev_obj: u32, sub_obj: u32, mut sub_idx: u32) -> i32 {
+        let sub = Rm {
+            parent: dev_obj,
+            object: sub_obj,
+            ..rm_from_ids(root)
+        };
+        sub.alloc(0x2080, &mut sub_idx)
+    }
+    fn rm_alloc_mem(
+        &mut self,
+        root: RmIds,
+        dev_obj: u32,
+        obj: u32,
+        size: u64,
+        page: u64,
+        attr2: u64,
+    ) -> i32 {
+        let mut mem = [0u64; 16];
+        mem[0] = dev_obj as u64;
+        mem[1] = 0xc000;
+        mem[3] = 0x2b000000 | (attr2 << 32);
+        mem[8] = size;
+        mem[9] = page;
+        Rm {
+            parent: dev_obj,
+            object: obj,
+            ..rm_from_ids(root)
+        }
+        .alloc(0x3e, &mut mem)
+    }
+    fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology) {
+        let mut top = Topology::default();
+        let rc = unsafe { rupti_rm_topology(&rm_from_ids(sub), &mut top) };
+        (rc, top)
+    }
+    fn pm_open(&mut self, prof: RmIds) -> i32 {
+        unsafe { rupti_pm_open(&rm_from_ids(prof), 0, 0, 0) }
+    }
+    fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32 {
+        unsafe { rupti_pm_start(&rm_from_ids(prof), stream, 0) }
+    }
+    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32 {
+        unsafe { rupti_pm_stop(&rm_from_ids(prof), channel, 0) }
+    }
+    fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32 {
+        set_stream_credits(&rm_from_ids(prof), channel, top)
+    }
+    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]) {
+        let mut profile = [0u32; 9];
+        let rc = unsafe { rupti_pm_program(&rm_from_ids(prof), bounds, top, &mut profile) };
+        (rc, profile)
+    }
+    fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32 {
+        unsafe { rupti_pm_stream_enable(&rm_from_ids(prof), bounds, top) }
+    }
+    fn pm_exec(&mut self, prof: RmIds, bounds: &ChipProfile, batch: &mut Batch) -> i32 {
+        unsafe { rupti_pm_exec(&rm_from_ids(prof), bounds, batch) }
+    }
+    fn pm_update(&mut self, prof: RmIds, cur: &mut Cursor) -> i32 {
+        unsafe { rupti_pm_update(&rm_from_ids(prof), cur) }
+    }
+    fn rm_map(&mut self, root: RmIds, fd: i32, map: &mut MapState) -> i32 {
+        let mut m = Mapping {
+            device: map.device,
+            memory: map.memory,
+            size: map.size,
+            linear: map.linear,
+            address: map.address as *mut u8,
+        };
+        let rc = unsafe { rupti_rm_map(&rm_from_ids(root), fd, &mut m) };
+        map.linear = m.linear;
+        map.address = m.address as usize;
+        rc
+    }
+    fn rm_unmap(&mut self, root: RmIds, map: &mut MapState) -> i32 {
+        let mut m = Mapping {
+            device: map.device,
+            memory: map.memory,
+            size: map.size,
+            linear: map.linear,
+            address: map.address as *mut u8,
+        };
+        let rc = unsafe { rupti_rm_unmap(&rm_from_ids(root), &mut m) };
+        map.linear = m.linear;
+        map.address = m.address as usize;
+        rc
+    }
+    fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32 {
+        release_domains(&rm_from_ids(prof), v, bounds)
+    }
+    fn rm_free(&mut self, root: RmIds) -> i32 {
+        unsafe { rupti_rm_free(&rm_from_ids(root)) }
+    }
+    fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
+        let mut time = Sample::default();
+        let mut width = 0u64;
+        let rc = unsafe { rupti_rm_sample(fd, client, subdevice, self.now, &mut time, &mut width) };
+        (rc, time.gpu)
+    }
+    fn acquire_fence(&mut self) {
+        core::sync::atomic::fence(Ordering::Acquire);
+    }
+    fn read_pma_packet(&self, base: usize, offset: u64) -> [u32; 8] {
+        let mut words = [0u32; 8];
+        let src = unsafe { (base as *const u8).add(offset as usize) as *const u32 };
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = unsafe { src.add(i).read_volatile() };
+        }
+        words
+    }
+}
+
+fn access(ordinal: u32, f: impl FnOnce(&mut Option<ActiveState>) -> i32) -> i32 {
+    let Some(slot) = SLOTS.get(ordinal as usize) else {
+        return -22;
+    };
+    let _saved = SavedErrno::new();
+    if slot.busy.swap(true, Ordering::Acquire) {
+        return -16;
+    }
+    let state = unsafe { &mut *slot.active.get() };
+    let rc = if !slot_pid_matches(state, unsafe { getpid() }) {
+        -19
+    } else {
+        f(state)
+    };
+    slot.busy.store(false, Ordering::Release);
+    rc
+}
+
+fn attach(source: Source, extra: [u32; 15], peak: u32) -> i32 {
+    if !validate_source(&source, &extra) {
+        return -22;
+    }
+    access(source.ordinal, |state| {
+        attach_slot_ops(state, unsafe { getpid() }, source, extra, peak)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_detach(ordinal: u32) -> i32 {
+    access(ordinal, detach_slot_ops)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_attach(source: *const Source) -> i32 {
+    if source.is_null() {
+        for ordinal in 0..MAX_GPUS as u32 {
+            let rc = rupti_pm_detach(ordinal);
+            if rc != 0 {
+                return rc;
+            }
+        }
+        return 0;
+    }
+    if !valid(source, 1) {
+        return -22;
+    }
+    attach(unsafe { *source }, [0; 15], 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_attach_full(
+    source: *const Source,
+    extra: *const [u32; 15],
+    peak: u32,
+) -> i32 {
+    if !valid(source, 1) || !valid(extra, 1) || peak == 0 {
+        return -22;
+    }
+    attach(unsafe { *source }, unsafe { *extra }, peak)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_snapshot_full(
+    ordinal: u32,
+    now: Option<extern "C" fn() -> u64>,
+    out: *mut FullSnapshot,
+) -> i32 {
+    if now.is_none() || !valid(out, 1) {
+        return -22;
+    }
+    let mut os = SysCounterOs { now };
+    access(ordinal, |state| match state {
+        Some(active) => {
+            let (rc, snap) = read_snapshot_ops(&mut os, active);
+            if rc == 0 {
+                if let Some(full) = snap {
+                    unsafe { out.write(full) };
+                }
+            }
+            rc
+        }
+        None => -19,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_snapshot(
+    ordinal: u32,
+    now: Option<extern "C" fn() -> u64>,
+    out: *mut Snapshot,
+) -> i32 {
+    if !valid(out, 1) {
+        return -22;
+    }
+    let mut full = FullSnapshot::default();
+    let rc = unsafe { rupti_pm_snapshot_full(ordinal, now, &mut full) };
+    if rc == 0 {
+        unsafe { out.write(truncate_snapshot(&full)) };
+    }
+    rc
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_auto_open(ordinal: u32) -> i32 {
+    let mut os = SysCounterOs { now: None };
+    access(ordinal, |slot| auto_open_slot_ops(&mut os, slot, ordinal))
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
+    let mut os = SysCounterOs { now: None };
+    access(ordinal, |slot| auto_close_slot_ops(&mut os, slot))
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
+    let mut os = SysCounterOs { now: None };
+    access(ordinal, |state| {
+        stream_start_slot_ops(&mut os, state, interval_ns)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_stop(ordinal: u32) -> i32 {
+    let mut os = SysCounterOs { now: None };
+    access(ordinal, |state| stream_stop_slot_ops(&mut os, state))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_drain(
+    ordinal: u32,
+    out: *mut FullSnapshot,
+    max_out: usize,
+    count_out: *mut usize,
+    overflow_out: *mut i32,
+) -> i32 {
+    if !valid(count_out, 1) || !valid(overflow_out, 1) || (max_out > 0 && !valid(out, max_out)) {
+        return -22;
+    }
+    let slice = if max_out == 0 {
+        &mut [][..]
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(out, max_out) }
+    };
+    let mut os = SysCounterOs { now: None };
+    access(ordinal, |state| {
+        let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice);
+        if rc == 0 {
+            unsafe {
+                *count_out = count;
+                *overflow_out = i32::from(overflow);
+            }
+        }
+        rc
+    })
+}
