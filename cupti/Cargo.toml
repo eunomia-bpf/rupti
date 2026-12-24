@@ -13,6 +13,7 @@ doctest = false
 
 [features]
 cuda12 = []
+kernel10 = []
 kernel11 = []
 
 [dependencies]

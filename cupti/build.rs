@@ -69,7 +69,7 @@ fn generate(out: &std::path::Path) {
         stamp_plan stamp_shift stamp_decode \
         configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush gpu_break_chain emit_api emit_work next_handle lookup_handle buffer_bound \
         intern_slot intern_action chip_id_from_rm chip_id_from_cc \
-        graph_work route counter_delta copy_detail user_gate fork_gen gate_operand fork_event \
+        graph_work route counter_delta copy_detail copy_detail_mem runtime_memcpy_dir sm_shared_memory_executed sanitize_shared_memory_config resolve_stream_id kernel_local_memory_total user_gate fork_gen gate_operand fork_event \
         callback_open hw_slot_index hw_slot_va hw_normalize_cbid hw_pushbuf_engine         hw_map_domain hw_sync_action hw_scan_limit hw_graph_offset hw_clock_calibrate         hw_emit_pair hw_emit_raw hw_qmd_arch hw_qmd_cb0_va hw_qmd_cb0_ts_offset hw_qmd_cb0_pc_offset hw_qmd_decode_prog hw_qmd_patch_prog hw_qmd_patch_rel hw_emit_qmd_pair hw_dom3_calibrate hw_dom3_decode_dims capture_should_remove_stream etbl_stream_arg_slot buffer_probe_count buffer_probe_slot sync_mem_op_kind alloc_extent_bytes channel_elem_bytes hw_retire_wait_action hw_qmd_disarm_can_clear marker_detail start_should_shift rust_eh_personality"
         .split_whitespace()
         .map(|n| format!("__asm__(\".hidden {n}\");\n"))

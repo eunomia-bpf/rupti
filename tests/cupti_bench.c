@@ -57,7 +57,7 @@ int main(void) {
       int (*get_context)(Handle *) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
       Handle current;
       assert(set_context && get_context && !set_context((Handle)12));
-      assert(!cuptiActivityFlushAll(0) && bytes == 8 * 216);
+      assert(!cuptiActivityFlushAll(0) && bytes == 8 * 224);
       assert(!get_context(&current) && current == (Handle)12);
       assert(!set_context((Handle)8));
       bytes = 0;
@@ -69,7 +69,7 @@ int main(void) {
     }
     assert(!cuptiActivityFlushAll(1));
     double average = (double)(ns() - start) / steps;
-    assert(bytes == (size_t)steps * 8 * 216);
+    assert(bytes == (size_t)steps * 8 * 224);
     assert(!cuGraphExecDestroy(exec) && !cuptiFinalize());
     printf("Mock 8-node chain, %s banks, %u records, %.2f ns/replay\n",
            banks, steps * 8, average);
@@ -95,7 +95,7 @@ int main(void) {
   assert(!cuptiActivityEnable(5) && !cuptiActivityEnable(10));
   double active = measure(cudaLaunchKernel, n);
   assert(!cuptiActivityFlushAll(1));
-  assert(bytes == (size_t)n * (40 + 216));
+  assert(bytes == (size_t)n * (40 + 224));
   assert(!cuptiFinalize());
   printf("CPU %d, ns per call: direct %.2f, idle %.2f (delta %.2f), active "
          "%.2f, push + pop %.2f\n",
