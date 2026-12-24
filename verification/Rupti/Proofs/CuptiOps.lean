@@ -1,4 +1,5 @@
 import Rupti.Extraction
+import Rupti.Proofs.Storage
 import Rupti.Proofs.Activity
 
 open Aeneas Aeneas.Std RustM WP rupti
@@ -547,5 +548,235 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
     fnv1a_bytes bytes ⦃ _ => True ⦄ := by
   unfold fnv1a_bytes
   step*
+
+
+@[step] theorem pm_all_metrics_spec :
+    PM_ALL_METRICS ⦃ r => r = 2097151#u32 ⦄ := by
+  unfold PM_ALL_METRICS PM_METRIC_COUNT
+  step*
+
+@[step] theorem profiler_valid_plan_spec (signature mask : U32) :
+    profiler_valid_plan signature mask ⦃ b =>
+      b = true ↔ signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 2097151 ⦄ := by
+  unfold profiler_valid_plan
+  step*
+
+@[step] theorem profiler_image_capacity_spec (bytes : Usize) :
+    profiler_image_capacity bytes ⦃ r =>
+      (∀ cap, r = .Some cap →
+        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 16 + cap.val * 104) ∧
+      (r = .None ↔
+        bytes.val < 16 ∨ (bytes.val - 16) / 104 = 0 ∨
+        (bytes.val - 16) / 104 > 65536 ∨ (bytes.val - 16) % 104 ≠ 0) ⦄ := by
+  unfold profiler_image_capacity PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+  refine ⟨fun cap hc => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
+  cases hc
+  exact ⟨by scalar_tac, by scalar_tac, by scalar_tac⟩
+
+@[step] theorem profiler_image_header_valid_spec
+    (signature mask : U32) (count capacity : Usize) :
+    profiler_image_header_valid signature mask count capacity ⦃ b =>
+      b = true ↔
+        signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 2097151 ∧
+        count.val ≤ capacity.val ⦄ := by
+  unfold profiler_image_header_valid
+  step*
+
+@[step] theorem profiler_data_size_spec (max_samples : U32) :
+    profiler_data_size max_samples ⦃ r =>
+      (∀ sz, r = .Some sz →
+        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 16 + max_samples.val * 104) ∧
+      (r = .None ↔ max_samples.val = 0 ∨ max_samples.val > 65536) ⦄ := by
+  unfold profiler_data_size PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  have hc := cast_usize_u32 max_samples
+  step*
+  refine ⟨fun sz h => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
+  cases h
+  exact ⟨by scalar_tac, by scalar_tac, by scalar_tac⟩
+
+@[step] theorem profiler_sample_offset_spec (index : Usize) :
+    profiler_sample_offset index ⦃ r =>
+      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 16 + index.val * 104) ∧
+      (r = .None ↔ index.val ≥ 65536) ⦄ := by
+  unfold profiler_sample_offset PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+
+@[step] theorem profiler_pm_status_spec (rc : I32) :
+    profiler_pm_status rc ⦃ r =>
+      r =
+        if rc = (-13)#i32 ∨ rc = (-1)#i32 ∨ rc = 27#i32 ∨ rc = 107#i32 then 35#i32
+        else if rc = 0#i32 then 0#i32
+        else if rc = (-16)#i32 then 12#i32
+        else 27#i32 ⦄ := by
+  unfold profiler_pm_status
+  step*
+
+@[step] private theorem pm_interval_valid_local (ns : U64) :
+    pma.pm_interval_valid ns ⦃ b => b = true ↔ 50000 ≤ ns.val ∧ ns.val ≤ 1000000 ⦄ := by
+  unfold pma.pm_interval_valid
+  step*
+
+@[step] theorem profiler_configure_check_spec
+    (running stopped : Bool) (sampling_interval : U64) (hw_buf_bytes : Usize)
+    (plan_sig plan_mask trigger_mode available : U32) :
+    profiler_configure_check running stopped sampling_interval hw_buf_bytes
+      plan_sig plan_mask trigger_mode available ⦃ r =>
+      (r.1 = 0#i32 ∨ r.1 = 1#i32 ∨ r.1 = 27#i32) ∧
+      (r.1 ≠ 0#i32 → r.2 = 0#u64) ∧
+      (r.1 = 0#i32 ↔
+        running = false ∧ stopped = false ∧ sampling_interval.val > 0 ∧ hw_buf_bytes.val > 0 ∧
+        plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 ∧
+        trigger_mode.val ≤ 1 ∧ (plan_mask &&& (~~~available)) = 0#u32 ∧
+        (trigger_mode = 0#u32 →
+          50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 ∧
+          hw_buf_bytes.val / 104 > 0)) ∧
+      (r.1 = 0#i32 →
+        1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
+        (trigger_mode = 0#u32 → r.2.val = min (hw_buf_bytes.val / 104) 65536) ∧
+        (trigger_mode = 1#u32 → r.2.val = 1)) ⦄ := by
+  unfold profiler_configure_check PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+  · by_cases hgt : cap > 65536#usize
+    · simp only [hgt, ite_true, bind_ok]
+      step*
+      have hval : i2.val = 65536 := by
+        rw [i2_post, UScalar.cast_val_eq]; simp [UScalarTy.numBits]
+      have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
+        have hi0 : i1 = 0#u32 := by scalar_tac
+        apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
+      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+        b_post.mp ‹b = true›
+      have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
+        b1_post.mp ‹b1 = true›
+      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
+          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
+        fun _ => ⟨by omega, by omega, by scalar_tac, fun h => by cases h⟩⟩
+    · simp only [hgt, ite_false, bind_ok]
+      step*
+      have hlt : cap.val < 2 ^ UScalarTy.U64.numBits := by simp [UScalarTy.numBits]; scalar_tac
+      have hval : i2.val = cap.val := by
+        rw [i2_post, UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt hlt
+      have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
+        have hi0 : i1 = 0#u32 := by scalar_tac
+        apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
+      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+        b_post.mp ‹b = true›
+      have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
+        b1_post.mp ‹b1 = true›
+      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
+          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
+        fun _ => ⟨by scalar_tac, by scalar_tac, by scalar_tac, fun h => by cases h⟩⟩
+  · simp only [show ¬(1#usize = 0#usize) by decide, show ¬(1#usize > 65536#usize) by decide,
+      ite_false, bind_ok]
+    step*
+    have hval : i2.val = 1 := by
+      rw [i2_post, UScalar.cast_val_eq]; simp [UScalarTy.numBits]
+    have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
+      have hi0 : i1 = 0#u32 := by scalar_tac
+      apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
+    have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+      b_post.mp ‹b = true›
+    refine ⟨Or.inl trivial, fun h => (h rfl).elim,
+      ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by scalar_tac, hmask0,
+        fun h => h.elim⟩, fun _ => trivial⟩,
+      fun _ => ⟨by omega, by omega, fun h => h.elim, fun _ => hval⟩⟩
+
+@[step] theorem profiler_decode_stop_reason_spec (count capacity : Usize) :
+    profiler_decode_stop_reason count capacity ⦃ r =>
+      r = if count = capacity then 1#u32 else 2#u32 ⦄ := by
+  unfold profiler_decode_stop_reason
+  step*
+
+private theorem repeat_u32_spec (n : Usize) (x : U32) :
+    CoreModels.core.array.repeat n CoreModels.core.U32.Insts.CoreCloneClone x ⦃ a =>
+      a = Array.repeat n x ⦄ := by
+  apply StorageProof.triple
+  apply CoreModels.core.array.repeat_spec
+  intro y
+  simp [CoreModels.core.U32.Insts.CoreCloneClone.clone,
+    Std.Do.Triple, Std.Do.WP.wp, Std.Do.PredTrans.apply]
+
+@[step] theorem profiler_sample_deltas_loop_spec
+    (prev cur out : Array U32 20#usize) (i : Usize) (hi : i.val ≤ 20)
+    (hinv : ∀ j (hj : j < 20), j < i.val →
+      (out.val[j]'(by simp [hj])).val =
+        ((cur.val[j]'(by simp [hj])).val + 4294967296 - (prev.val[j]'(by simp [hj])).val) % 4294967296) :
+    profiler_sample_deltas_loop prev cur out i ⦃ r =>
+      ∀ j (hj : j < 20),
+        (r.val[j]'(by simp [hj])).val =
+          ((cur.val[j]'(by simp [hj])).val + 4294967296 - (prev.val[j]'(by simp [hj])).val) % 4294967296 ⦄ := by
+  unfold profiler_sample_deltas_loop
+  apply loop.spec_decr_nat
+    (fun s => 20 - s.2.val)
+    (fun s => s.2.val ≤ 20 ∧
+      ∀ j (hj : j < 20), j < s.2.val →
+        (s.1.val[j]'(by simp [hj])).val =
+          ((cur.val[j]'(by simp [hj])).val + 4294967296 - (prev.val[j]'(by simp [hj])).val) % 4294967296)
+  · rintro ⟨out1, idx⟩ ⟨hi1, ho1⟩
+    dsimp only at hi1 ho1
+    unfold profiler_sample_deltas_loop.body
+      CoreModels.core.num.U32.wrapping_sub
+      CoreModels.rust_primitives.arithmetic.wrapping_sub_u32
+    step*
+    refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+    intro j hj hjlt
+    by_cases hji : j = idx.val
+    · subst hji
+      have hget : (a.val[idx.val]'(by simp [hj])) = U32.wrapping_sub i1 i2 := by
+        simp [a_post]
+      rw [hget]
+      have hsub : (U32.wrapping_sub i1 i2).val = (i1.val + 4294967296 - i2.val) % 4294967296 := by
+        simp [U32.wrapping_sub_val_eq, U32.size_eq]
+        have h1 := i1.hBounds
+        have h2 := i2.hBounds
+        simp [UScalarTy.numBits] at h1 h2
+        omega
+      rw [hsub, i1_post1, i2_post1]
+    · have hjold : j < idx.val := by scalar_tac
+      have hne : idx.val ≠ j := Ne.symm hji
+      have hget : (a.val[j]'(by simp [hj])) = (out1.val[j]'(by simp [hj])) := by
+        simp [a_post, List.getElem_set_ne hne]
+      rw [hget]
+      exact ho1 j hj hjold
+  · exact ⟨hi, hinv⟩
+
+@[step] theorem profiler_sample_deltas_spec (prev cur : Array U32 20#usize) :
+    profiler_sample_deltas prev cur ⦃ r =>
+      ∀ j (hj : j < 20),
+        (r.val[j]'(by simp [hj])).val =
+          ((cur.val[j]'(by simp [hj])).val + 4294967296 - (prev.val[j]'(by simp [hj])).val) % 4294967296 ⦄ := by
+  unfold profiler_sample_deltas
+  apply spec_bind (repeat_u32_spec 20#usize 0#u32)
+  intro out _
+  exact profiler_sample_deltas_loop_spec prev cur out 0#usize (by decide) (fun _ _ h => by simp at h)
+
+@[step] theorem profiler_deadline_catchup_spec (deadline now interval : U64) :
+    profiler_deadline_catchup deadline now interval ⦃ r =>
+      if interval.val ≠ 0 ∧ now.val > deadline.val then
+        deadline.val ≤ r.val ∧ r.val ≤ now.val ∧
+        r.val = deadline.val + (now.val - deadline.val) / interval.val * interval.val
+      else r = deadline ⦄ := by
+  unfold profiler_deadline_catchup
+    CoreModels.core.num.U64.wrapping_mul CoreModels.rust_primitives.arithmetic.wrapping_mul_u64
+    CoreModels.core.num.U64.wrapping_add CoreModels.rust_primitives.arithmetic.wrapping_add_u64
+  step*
+  have hmul_le : (now.val - deadline.val) / interval.val * interval.val ≤ now.val - deadline.val :=
+    Nat.div_mul_le_self (now.val - deadline.val) interval.val
+  have hnow := now.hBounds
+  have hdl := deadline.hBounds
+  simp [UScalarTy.numBits] at hnow hdl
+  have hm : (i1.wrapping_mul interval).val = (now.val - deadline.val) / interval.val * interval.val := by
+    simp [U64.wrapping_mul_val_eq, U64.size_eq, i1_post, i_post]
+    omega
+  have ha : (deadline.wrapping_add (i1.wrapping_mul interval)).val =
+      deadline.val + (now.val - deadline.val) / interval.val * interval.val := by
+    simp [U64.wrapping_add_val_eq, U64.size_eq, hm]
+    omega
+  split_ifs with hif
+  · rw [ha]; omega
+  · exfalso; exact hif (by scalar_tac)
 
 end CuptiOpsProof

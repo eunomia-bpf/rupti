@@ -2515,7 +2515,14 @@ void *shim_nvtx_tls(uint32_t **d, uint32_t **g, uint32_t **e) {
     *d = &nvtx_depth; *g = &nvtx_range_gen; *e = &nvtx_range_ep;
     return tls_page() + TLS_OFF_NVTX;
 }
-#include "profiler.h"
+void *shim_load_rupti_sym(_Atomic(void *) *cache, const char *name) {
+    return load_symbol(cache, name, "librupti.so");
+}
+uintptr_t shim_next_serial(void) { return atomic_fetch_add(&serial, 1) + 1; }
+extern int profiler_cleanup(void);
+__attribute__((destructor)) static void pm_unload(void) {
+    if (!in_fork_child()) profiler_cleanup();
+}
 
 typedef struct {
     Site *site;
