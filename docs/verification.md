@@ -8,10 +8,10 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package uses dual-layer verification with **927
-theorems** across **16,117** audited declarations:
-- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **443/443 extracted production functions** (633/633 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 17 safe modules under `src/`.
-- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **1,240 distinct MIR bodies across all 31/31 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **213 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/{common,rm,lib,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler}.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the remaining C CUPTI shim files remain in the trust boundary).
+All proof obligations use Lean 4. The package uses dual-layer verification with **999
+theorems** across **16,647** audited declarations:
+- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **453/453 extracted production functions** (643/643 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 17 safe modules under `src/`.
+- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **1,342 distinct MIR bodies across all 32/32 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **275 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/{common,rm,lib,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler,qmd}.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the remaining C CUPTI shim files remain in the trust boundary).
 
 ## Production source
 
@@ -21,14 +21,14 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/`) | 7,846 |
+| Verified safe Rust modules (`src/`) | 7,916 |
 | Native atomic adapter (`src/atomic.rs`) | 107 |
 | Thin C ABI/OS/ioctl boundary & build script | 1,504 |
-| CUPTI layer, wrapper inputs and build script | 12,682 |
+| CUPTI layer, wrapper inputs and build script | 13,250 |
 | Public headers | 199 |
-| Total | 22,338 |
+| Total | 22,976 |
 
-The verified Rust modules account for 35.12% of production SLOC (370 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 13, `PT_TLS` 112 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler state machines (`src/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler}.rs`, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
+The verified Rust modules account for 34.45% of production SLOC (470 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 19, `PT_TLS` 112 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler state machines (`src/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler,qmd}.rs`, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by

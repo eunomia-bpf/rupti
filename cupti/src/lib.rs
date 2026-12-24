@@ -46,6 +46,7 @@ mod cbid_names;
 mod metadata;
 mod nvtx;
 mod profiler;
+mod qmd;
 mod scopes;
 mod timing;
 
@@ -93,6 +94,12 @@ pub(crate) mod ffi {
             arg: *mut c_void,
         ) -> c_int;
         fn pthread_join(thread: usize, retval: *mut *mut c_void) -> c_int;
+        fn pthread_key_create(
+            key: *mut u32,
+            destructor: unsafe extern "C" fn(*mut c_void),
+        ) -> c_int;
+        fn pthread_once(once: *mut i32, init: unsafe extern "C" fn()) -> c_int;
+        fn pthread_setspecific(key: u32, val: *const c_void) -> c_int;
 
         fn shim_in_fork_child() -> bool;
         fn shim_foreign_pid() -> bool;
@@ -133,6 +140,27 @@ pub(crate) mod ffi {
             rgen: *mut *mut u32,
             repoch: *mut *mut u32,
         ) -> *mut NvtxFrame;
+        fn shim_qmd_acquire_ring(ctx: *mut c_void) -> c_int;
+        fn shim_qmd_release_ring(ridx: c_int);
+        fn shim_qmd_stream_capturing(strm: *mut c_void) -> bool;
+        fn shim_qmd_valid_pb(pb: *mut *mut c_void) -> bool;
+        fn shim_qmd_fast_mask(ctx: *mut c_void) -> u64;
+        fn shim_qmd_ring_info(
+            ridx: c_int,
+            out_gpu_va: *mut u64,
+            out_dev: *mut c_int,
+            out_ctx_uid: *mut u32,
+        );
+        fn shim_qmd_reserve_slot(ridx: c_int, out_slot: *mut u32) -> c_int;
+        fn shim_qmd_commit_slot(ridx: c_int, slot: u32, work: *const crate::Work, state: u8);
+        fn shim_qmd_kernel_info(func: *mut c_void, out_shared: *mut u32) -> *const c_char;
+        fn shim_qmd_next_corr_id() -> u32;
+        fn shim_qmd_match_graph_node(
+            tpl: *mut crate::Work,
+            fn_va: u64,
+            ordinal: u32,
+            m: *mut crate::qmd::QmdNodeMatch,
+        ) -> bool;
     }
 
     macro_rules! safe_shims {
@@ -167,6 +195,12 @@ pub(crate) mod ffi {
         pub fn remember_stream_prio(sid: u32, prio: c_int) => shim_remember_stream_prio;
         pub fn etbl_set_in_alloc(v: bool) -> bool => shim_etbl_set_in_alloc;
         pub fn next_serial() -> usize => shim_next_serial;
+        pub fn qmd_acquire_ring(ctx: *mut c_void) -> c_int => shim_qmd_acquire_ring;
+        pub fn qmd_release_ring(ridx: c_int) => shim_qmd_release_ring;
+        pub fn qmd_stream_capturing(strm: *mut c_void) -> bool => shim_qmd_stream_capturing;
+        pub fn qmd_valid_pb(pb: *mut *mut c_void) -> bool => shim_qmd_valid_pb;
+        pub fn qmd_fast_mask(ctx: *mut c_void) -> u64 => shim_qmd_fast_mask;
+        pub fn qmd_next_corr_id() -> u32 => shim_qmd_next_corr_id;
     }
 
     #[inline]
@@ -316,6 +350,64 @@ pub(crate) mod ffi {
         repoch: *mut *mut u32,
     ) -> *mut NvtxFrame {
         unsafe { shim_nvtx_tls(depth, rgen, repoch) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn tls_key_create(
+        key: *mut u32,
+        destructor: unsafe extern "C" fn(*mut c_void),
+    ) -> c_int {
+        unsafe { pthread_key_create(key, destructor) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn call_once(once: *mut i32, init: unsafe extern "C" fn()) {
+        let _ = unsafe { pthread_once(once, init) };
+    }
+
+    #[inline]
+    pub(crate) unsafe fn tls_set_specific(key: u32, val: *const c_void) -> c_int {
+        unsafe { pthread_setspecific(key, val) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn qmd_ring_info(
+        ridx: c_int,
+        out_gpu_va: *mut u64,
+        out_dev: *mut c_int,
+        out_ctx_uid: *mut u32,
+    ) {
+        unsafe { shim_qmd_ring_info(ridx, out_gpu_va, out_dev, out_ctx_uid) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn qmd_reserve_slot(ridx: c_int, out_slot: *mut u32) -> c_int {
+        unsafe { shim_qmd_reserve_slot(ridx, out_slot) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn qmd_commit_slot(
+        ridx: c_int,
+        slot: u32,
+        work: *const crate::Work,
+        state: u8,
+    ) {
+        unsafe { shim_qmd_commit_slot(ridx, slot, work, state) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn qmd_kernel_info(func: *mut c_void, out_shared: *mut u32) -> *const c_char {
+        unsafe { shim_qmd_kernel_info(func, out_shared) }
+    }
+
+    #[inline]
+    pub(crate) unsafe fn qmd_match_graph_node(
+        tpl: *mut crate::Work,
+        fn_va: u64,
+        ordinal: u32,
+        m: *mut crate::qmd::QmdNodeMatch,
+    ) -> bool {
+        unsafe { shim_qmd_match_graph_node(tpl, fn_va, ordinal, m) }
     }
 }
 #[inline]
@@ -665,15 +757,6 @@ extern "C" fn channel_elem_bytes(x: i32, y: i32, z: i32, w: i32) -> u64 {
 #[no_mangle]
 extern "C" fn hw_retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
     rupti::hw_stamp::retire_wait_action(active, elapsed_ns, limit_ns)
-}
-#[no_mangle]
-extern "C" fn hw_qmd_disarm_can_clear(
-    active: bool,
-    seq_before: u32,
-    seq_now: u32,
-    err: i32,
-) -> bool {
-    rupti::hw_stamp::qmd_disarm_can_clear(active, seq_before, seq_now, err)
 }
 #[no_mangle]
 unsafe extern "C" fn emit_api(api: &[u64; 5], stack: Option<&Stack>) {
