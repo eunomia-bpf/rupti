@@ -304,7 +304,7 @@ static void timeline(Handle driver) {
   assert(!drops);
   OK(cuptiFinalize());
 }
-#include "../cupti/src/profiler_params.h"
+#include "profiler_params.h"
 
 static void sampling(void) {
     ProfilerInitialize init = {sizeof init, NULL};
