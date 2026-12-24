@@ -1373,12 +1373,12 @@ static void etbl_update_end(uint32_t id, const void *params, int rc, EtblTls *tl
 static uint32_t dispatch_transfer_detail(void);
 static bool etbl_is_ptsz_api(uint32_t domain, uint32_t id) {
     if (domain == 7) {
-        return id == 225 || id == 228 || id == 235 || id == 236 || id == 239 || id == 242 ||
-               id == 244 || id == 246 || id == 247 || id == 250 || id == 269 || id == 270 ||
-               id == 431 || id == 506;
+        return id == 214 || id == 225 || id == 228 || id == 235 || id == 236 || id == 239 ||
+               id == 242 || id == 244 || id == 246 || id == 247 || id == 250 || id == 270 ||
+               id == 371 || id == 431 || id == 442 || id == 506;
     }
-    return (id >= 418 && id <= 430) || id == 436 || id == 440 || id == 441 || id == 442 ||
-           id == 478 || id == 588 || id == 653;
+    return (id >= 418 && id <= 442) || id == 478 || id == 588 || id == 653 || id == 777 ||
+           id == 779 || id == 797 || id == 799;
 }
 
 static bool etbl_api_stream(uint32_t domain, uint32_t id, const void *params, void **out) {

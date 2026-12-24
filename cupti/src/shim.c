@@ -1719,7 +1719,7 @@ static void query_cga_occupancy(uint32_t dev, Dimensions grid, Dimensions block,
                                 void *cu_func, Dimensions cl, uint32_t *pot_out,
                                 uint32_t *act_out) {
     uint64_t csz = (uint64_t)cl.x * (uint64_t)cl.y * (uint64_t)cl.z;
-    if (!cu_func || csz <= 1) return;
+    if (!cu_func || csz <= 1 || in_fork_child()) return;
     uint64_t bsz = (uint64_t)block.x * (uint64_t)block.y * (uint64_t)block.z;
     uint64_t key = (uintptr_t)cu_func ^ ((uint64_t)dev * UINT64_C(0x9e3779b97f4a7c15)) ^
                    (bsz << 17) ^ ((uint64_t)dyn << 33) ^ (csz << 50);
@@ -1734,7 +1734,7 @@ static void query_cga_occupancy(uint32_t dev, Dimensions grid, Dimensions block,
         if (act_out) *act_out = (uint32_t)(cached >> 32);
         return;
     }
-    if (in_fork_child() || etbl_in_hw_cb()) return;
+    if (etbl_in_hw_cb()) return;
     static _Atomic(void *) pot_fn, act_fn;
     int (*get_pot)(int *, void *, const DriverLaunchConfig *) =
         load_symbol(&pot_fn, "cuOccupancyMaxPotentialClusterSize", DRIVER);
@@ -2159,7 +2159,7 @@ static void collect_metadata_bits(uint64_t want[2][16], uint64_t k) {
 static void driver_metadata(uint32_t id, const uintptr_t *p) {
     if (!p) return;
     switch (id) {
-    case 11: case 322: forget_context((void *)p[0]); forget_id((void *)((uintptr_t)p[0] | 1u)); break;
+    case 11: case 322: forget_context((void *)p[0]); if (p[0]) forget_id((void *)((uintptr_t)p[0] | 1u)); break;
     case 22: case 680: invalidate_symbols((void *)p[0]); break;
     case 122: case 127: case 325: case 326: case 516: case 517:
         forget_id((void *)p[0]); break;
