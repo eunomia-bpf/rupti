@@ -21,14 +21,14 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/`) | 6,922 |
+| Verified safe Rust modules (`src/`) | 6,766 |
 | Native atomic adapter (`src/atomic.rs`) | 107 |
-| Thin C ABI/OS/ioctl boundary & build script | 1,347 |
+| Thin C ABI/OS/ioctl boundary & build script | 1,503 |
 | CUPTI layer, wrapper inputs and build script | 10,348 |
 | Public headers | 199 |
 | Total | 18,923 |
 
-The verified Rust modules account for 36.58% of production SLOC (115 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 17, `PT_TLS` 104 bytes). Non-trivial Rust orchestration in the unified root `rupti` crate—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/lifecycle, and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
+The verified Rust modules account for 35.76% of production SLOC (115 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 17, `PT_TLS` 112 bytes). Non-trivial Rust orchestration in the unified root `rupti` crate—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/lifecycle, and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by
