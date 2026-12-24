@@ -24,6 +24,7 @@ int cuDeviceGetAttribute(int *out, int attr, int dev) {
   switch (attr) {
   case 75: *out = sm() / 10; return 0;
   case 76: *out = sm() % 10; return 0;
+  case 8: *out = 49152; return 0;
   case 16: *out = 132; return 0;
   case 39: *out = 2048; return 0;
   case 97: *out = (sm() == 90 || sm() == 100 || sm() == 103) ? 232448 : 101376; return 0;
@@ -73,10 +74,12 @@ int cuFuncGetAttribute(int *out, int attr, Handle f) {
   if (f == (Handle)45) {
     if (attr == 1) { *out = 0; return 0; }
     if (attr == 4) { *out = 64; return 0; }
+    if (attr == 8) { *out = 98304; return 0; }
     if (attr == 9) { *out = 100; return 0; }
     return 1;
   }
   assert(f == FUNC || f == (Handle)44);
+  if (attr == 8) { *out = 49152; return 0; }
   if (attr != 1) return 1;
   ++queries;
   *out = 2048;
@@ -1210,6 +1213,19 @@ int main(void) {
     fire(3, 5, kw_prio);
     api(6, 652, 1, pex_params);
 
+    // 2b. Default-limit kernel launch (FUNC: max_dyn_smem=49152, smem=0 -> shmemLimitConfig=0)
+    rupti_launch_config dcfg = {
+        .grid = {1, 1, 1}, .block = {32, 1, 1}, .smem = 0,
+        .stream = (Handle)0x8888ULL, .attrs = NULL, .count = 0,
+    };
+    Q dex_params[4] = {(Q)(uintptr_t)&dcfg, (Q)FUNC, 0, 0};
+    Q kw_dflt[9] = {[1] = 8, [2] = (Q)(Handle)0x8888ULL, [4] = (Q)FUNC, [6] = (Q)&pb};
+    api(6, 652, 0, dex_params);
+    fire(3, 1, kw_dflt);
+    fire(3, 4, kw_dflt);
+    fire(3, 5, kw_dflt);
+    api(6, 652, 1, dex_params);
+
     // 3. Runtime D2D memcpy (rt_kind=3) on compute engine (dom 3) -> MUST emit DTOD=8 (NOT H2A=3!), channelType=1
     Q d2d_args[5] = {0x3000ULL, 0x3000ULL, 4096, 3, 0};
     api(7, 41, 0, d2d_args);
@@ -1256,17 +1272,18 @@ int main(void) {
     assert(!cuptiActivityFlushAll(1));
     atomic_store(&i55_log_on, 0);
 
-    U def_sid = 0, drv_sid = 0, prio_sid = 0, ver = 0;
+    U def_sid = 0, drv_sid = 0, prio_sid = 0, dflt_sid = 0, ver = 0;
     assert(!cuptiGetStreamId((Handle)8, NULL, &def_sid));
     assert(!cuptiGetStreamId((Handle)8, drv_def, &drv_sid));
     assert(!cuptiGetStreamId((Handle)8, (Handle)0x7777ULL, &prio_sid));
+    assert(!cuptiGetStreamId((Handle)8, (Handle)0x8888ULL, &dflt_sid));
     assert(!cuptiGetVersion(&ver));
-    assert(def_sid > 0 && def_sid == drv_sid && prio_sid != def_sid);
+    assert(def_sid > 0 && def_sid == drv_sid && prio_sid != def_sid && dflt_sid != def_sid && dflt_sid != prio_sid);
 
     U n = atomic_load(&i55_log_n);
-    assert(n == 8);
+    assert(n == 9);
     // Find each record type (sync may be emitted inline before flush of HW ring)
-    U saw_k_def = 0, saw_k_prio = 0, saw_d2d = 0, saw_h2d_pin = 0, saw_d2h_page = 0, saw_ms = 0, saw_sync = 0, saw_ctx_sync = 0;
+    U saw_k_def = 0, saw_k_prio = 0, saw_k_dflt = 0, saw_d2d = 0, saw_h2d_pin = 0, saw_d2h_page = 0, saw_ms = 0, saw_sync = 0, saw_ctx_sync = 0;
     for (U i = 0; i < n; ++i) {
       I55Rec *r = &i55_log[i];
       if (r->kind == 10 && r->stream == def_sid) {
@@ -1280,9 +1297,12 @@ int main(void) {
         if (ver >= 130000) assert(r->prio == 0);
         ++saw_k_def;
       } else if (r->kind == 10 && r->stream == prio_sid) {
-        assert(r->a == 2 && r->e == 1);
+        assert(r->a == 2 && r->e == 1 && r->h == 1);
         if (ver >= 130000) assert(r->prio == -3);
         ++saw_k_prio;
+      } else if (r->kind == 10 && r->stream == dflt_sid) {
+        assert(r->a == 2 && r->e == 1 && r->h == 0);
+        ++saw_k_dflt;
       } else if (r->kind == 1 && r->a == 8) {
         assert(r->stream == def_sid && r->b == 3 && r->c == 3 && r->e == 1);
         ++saw_d2d;
@@ -1305,7 +1325,7 @@ int main(void) {
         assert(0);
       }
     }
-    assert(saw_k_def == 1 && saw_k_prio == 1 && saw_d2d == 1 && saw_h2d_pin == 1 &&
+    assert(saw_k_def == 1 && saw_k_prio == 1 && saw_k_dflt == 1 && saw_d2d == 1 && saw_h2d_pin == 1 &&
            saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1 && saw_ctx_sync == 1);
     assert(!cuptiFinalize());
   }

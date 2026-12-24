@@ -1381,7 +1381,9 @@ typedef struct {
     void *cu_func;
     uint32_t dev, max_dyn_smem;
     uint8_t carveout_req, is_carveout_req, has_attrs, pad;
+    uint32_t pad2;
 } SymbolExtra;
+_Static_assert(sizeof(SymbolExtra) == 24 && offsetof(SymbolExtra, pad2) == 20, "symbol extra");
 
 typedef struct {
     atomic_uint static_bytes_plus_one;
@@ -1484,7 +1486,11 @@ static Symbol *kernel_snapshot(const char *name, KernelResources resources, Symb
         }
         s = &snapshots[*index - 1];
         if (!memcmp(&s->resources, &resources, sizeof resources) &&
-            !memcmp(&s->extra, &extra, sizeof extra) &&
+            s->extra.cu_func == extra.cu_func && s->extra.dev == extra.dev &&
+            s->extra.max_dyn_smem == extra.max_dyn_smem &&
+            s->extra.carveout_req == extra.carveout_req &&
+            s->extra.is_carveout_req == extra.is_carveout_req &&
+            s->extra.has_attrs == extra.has_attrs &&
             !strncmp(s->name, name, len) && !s->name[len]) return s;
     }
     return NULL;

@@ -488,6 +488,7 @@ theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : acti
     activity.encode_work w a b rc ext ⦃ r =>
       ((w.kind = 3#u32 ∨ w.kind = 10#u32) →
         (r.val[19]'(by simp)).val % 4294967296 = (ext.shmem_limit_config &&& 1#u8).val ∧
+        (r.val[19]'(by simp)).val / 4294967296 = w.graph.val ∧
         (r.val[21]'(by simp)).val % 4294967296 = ext.channel_id.val ∧
         (r.val[21]'(by simp)).val / 4294967296 = ext.channel_type.val ∧
         (r.val[25]'(by simp)).val % 4294967296 = ext.max_potential_cluster_size.val ∧
@@ -503,20 +504,39 @@ theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : acti
       (w.kind ≠ 3#u32 ∧ w.kind ≠ 10#u32 ∧ w.kind ≠ 1#u32 ∧ w.kind ≠ 2#u32 →
         (r.val[0]'(by simp)).val % 4294967296 = w.kind.val) ⦄ := by
   unfold activity.encode_work
-  apply spec_bind (encode w a b rc)
+  apply spec_bind (encode_exact w a b rc)
   intro words hwords
+  have h19_graph : (w.kind = 3#u32 ∨ w.kind = 10#u32) → (words.val[19]'(by simp)).val / 4294967296 = w.graph.val := by
+    intro hk
+    have hk' : w.kind.val = 3 ∨ w.kind.val = 10 := hk.imp (congrArg UScalar.val) (congrArg UScalar.val)
+    have at19 := congrArg (fun xs => xs[19]?) hwords
+    simp [layout, hk'] at at19
+    rw [at19]
+    have hg := w.graph.hBounds; simp [packed, Nat.shiftLeft_eq, U64.size_eq]; simp [UScalarTy.numBits] at hg; omega
+  have h0_kind : (words.val[0]'(by simp)).val % 4294967296 = w.kind.val := by
+    have at0 := congrArg (fun xs => xs[0]?) hwords
+    simp at at0
+    have first_word : ((layout w a b rc)[0]?).map (· % 4294967296) = some w.kind.val := by
+      simp only [layout, List.cons_append]
+      by_cases k : w.kind.val = 3 ∨ w.kind.val = 10
+      · simp [k, packed_low]
+      rw [ite_eq_right k]
+      repeat' split
+      all_goals first | exact congrArg some (packed_low _ _) | exact congrArg some (Nat.mod_eq_of_lt (by scalar_tac))
+    rw [← at0] at first_word
+    exact Option.some.inj first_word
   by_cases h3 : w.kind = 3#u32
   · simp only [h3, ite_true]
     apply spec_mono (apply_kernel_extra_exact words ext)
     intro r hr
-    refine ⟨fun _ => ⟨hr.1, hr.2.2⟩, fun hm => ?_, fun ho => (ho.1 rfl).elim⟩
+    refine ⟨fun _ => ⟨hr.1, hr.2.1.trans (h19_graph (Or.inl h3)), hr.2.2⟩, fun hm => ?_, fun ho => (ho.1 rfl).elim⟩
     rcases hm with h | h <;> cases h
   · simp only [h3, ite_false]
     by_cases h10 : w.kind = 10#u32
     · simp only [h10, ite_true]
       apply spec_mono (apply_kernel_extra_exact words ext)
       intro r hr
-      refine ⟨fun _ => ⟨hr.1, hr.2.2⟩, fun hm => ?_, fun ho => (ho.2.1 rfl).elim⟩
+      refine ⟨fun _ => ⟨hr.1, hr.2.1.trans (h19_graph (Or.inr h10)), hr.2.2⟩, fun hm => ?_, fun ho => (ho.2.1 rfl).elim⟩
       rcases hm with h | h <;> cases h
     · simp only [h10, ite_false]
       by_cases h1 : w.kind = 1#u32
@@ -539,7 +559,7 @@ theorem encode_work_exact (w : activity.Work) (a b : U64) (rc : I32) (ext : acti
           refine ⟨fun hk => ?_, fun _ => ⟨hr.1, hr.2.1, hr.2.2.1, by simp [hr.2.2.2]⟩, fun ho => (ho.2.2.2 rfl).elim⟩
           rcases hk with h | h <;> cases h
         · simp only [h2, ite_false, spec_ok]
-          exact ⟨by simp, by simp, fun _ => hwords.1⟩
+          exact ⟨by simp, by simp, fun _ => h0_kind⟩
 
 private theorem stack_peek_total (s : correlation.Stack) (k : Usize) :
     s.peek k ⦃ _ => True ⦄ := by
