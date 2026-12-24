@@ -2430,8 +2430,7 @@ static void etbl_dispatch(void *ud, uint32_t domain, uint32_t id, const void *da
             *state = (DispatchState){.epoch = LOAD(dispatch_epoch)};
         }
         if (state->symbols != LOAD(symbol_epoch)) {
-            if (etbl_tls.qmd_cache)
-                memset(etbl_tls.qmd_cache, 0, QMD_NODE_CACHE_CAP * sizeof(QmdNodeCache));
+            qmd_reset_cache(etbl_tls.qmd_cache);
             state->symbols = LOAD(symbol_epoch);
         }
         if (!tid) { tid = gettid(); pid = LOAD(owner); }
@@ -2449,7 +2448,7 @@ static void detach_driver(void) {
     EtblUnsubscribeFn drop = (EtblUnsubscribeFn)etbl_tc[4];
     if (drop && !drop(etbl_handle)) {
         etbl_state = 0;
-        etbl_qmd_ready = false;
+        qmd_set_ready(false);
     }
     detaching = false;
 }

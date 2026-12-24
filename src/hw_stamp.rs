@@ -550,3 +550,98 @@ pub fn retire_wait_action(active: u32, elapsed_ns: u64, limit_ns: u64) -> u32 {
         1
     }
 }
+
+/// Classify legacy QMD versions (Volta/Turing v2 and Ampere/Ada v3).
+pub fn qmd_is_legacy(ver: u16) -> bool {
+    ver == 2 || ver == 0x202 || ver == 0x302 || ver == 3
+}
+
+/// Whether `ver` is a supported QMD hardware descriptor version (v2, v3, v4, v5).
+pub fn qmd_ver_supported(ver: u16) -> bool {
+    qmd_is_legacy(ver) || ver == 4 || ver == 0x104 || ver == 5
+}
+
+/// Byte offsets `[cb0, grid, block, prog, rel, ctrl]` inside a QMD descriptor for `ver`.
+/// Returns `None` for unsupported QMD versions; `ctrl == 0` means no separate control word.
+pub fn qmd_layout_offsets(ver: u16) -> Option<[u16; 6]> {
+    if ver == 2 || ver == 0x202 || ver == 0x302 {
+        Some([0x80, 0x30, 0x48, 0xc0, 0x68, 0x10])
+    } else if ver == 3 {
+        Some([0x80, 0x30, 0x48, 0xc0, 0x70, 0])
+    } else if ver == 5 {
+        Some([0xa8, 0x9c, 0x88, 0x80, 0x60, 0x24])
+    } else if ver == 4 || ver == 0x104 {
+        Some([0xc0, 0x80, 0x90, 0x98, 0x60, 0x28])
+    } else {
+        None
+    }
+}
+
+/// Clamp a non-zero dimension into `[1, hi]` (returns `1` for `0`).
+pub fn qmd_clamp(v: u32, hi: u32) -> u32 {
+    if v == 0 {
+        1
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+/// Clamp extracted QMD grid and block dimensions into legal CUDA launch bounds
+/// (`gx <= 2^31 - 1`, `gy, gz <= 65535`, `bx * by * bz <= 1024`, `bz <= 64`).
+pub fn qmd_clamp_dims(grid: [u32; 3], block: [u32; 3]) -> ([u32; 3], [u32; 3]) {
+    let gx = qmd_clamp(grid[0], 0x7fff_ffff);
+    let gy = qmd_clamp(grid[1], 65535);
+    let gz = qmd_clamp(grid[2], 65535);
+    let bx = qmd_clamp(block[0], 1024);
+    let by = qmd_clamp(block[1], 1024 / bx);
+    let max_z = 1024 / (bx * by);
+    let bz = qmd_clamp(block[2], if max_z < 64 { max_z } else { 64 });
+    ([gx, gy, gz], [bx, by, bz])
+}
+
+/// Validate that a hardware timestamp ring GPU VA is non-zero, 16-byte aligned,
+/// and fits within the 40-bit Release-1 address range on legacy QMD 2/3 (`arch >= 4`).
+pub fn qmd_ring_va_valid(arch: u32, gpu_va: u64, ring_bytes: u64) -> bool {
+    let limit: u64 = 1u64 << 40;
+    arch != 0
+        && gpu_va != 0
+        && (gpu_va & 15) == 0
+        && (arch < 4 || (ring_bytes <= limit && gpu_va <= limit - ring_bytes))
+}
+
+/// Validate that a loaded QMD start-timestamp trampoline code VA is non-zero,
+/// 16-byte aligned, and fits inside the architecture's QMD program VA width.
+pub fn qmd_tramp_va_valid(arch: u32, va: u64) -> bool {
+    let limit: u64 = if arch >= 4 { 1u64 << 49 } else { 1u64 << 57 };
+    va != 0 && (va & 15) == 0 && va < limit
+}
+
+/// Map a QMD trampoline architecture code (`1..=6`) to `(sm_code, e_flags, isa_variant)`.
+/// `isa_variant`: `0` = sm100/120, `1` = sm90, `2` = sm80/89, `3` = sm70/75.
+pub fn qmd_cubin_params(arch: u32) -> Option<(u16, u32, u8)> {
+    match arch {
+        1 => Some((0x78, 0x0600_7804, 0)),
+        2 => Some((0x64, 0x0600_6404, 0)),
+        3 => Some((0x5a, 0x0600_5a04, 1)),
+        4 => Some((0x59, 0x0500_5904, 2)),
+        5 => Some((0x50, 0x0500_5004, 2)),
+        6 => Some((0x46, 0x0500_4604, 3)),
+        _ => None,
+    }
+}
+
+/// Compute a masked hash table slot from a pointer address (`shift_hi < 32`).
+pub fn qmd_hash_slot(addr: usize, shift_hi: u32, mask: usize) -> usize {
+    if shift_hi >= 32 {
+        0
+    } else {
+        ((addr >> 8) ^ (addr >> shift_hi)) & mask
+    }
+}
+
+/// Whether a dirty QMD program pointer requires recording an original entry PC.
+pub fn qmd_orig_need_record(prog_dirty: bool, orig_pc: u64, tramp_va: u64) -> bool {
+    prog_dirty && orig_pc != tramp_va
+}

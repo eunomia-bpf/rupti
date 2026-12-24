@@ -12271,6 +12271,207 @@ def hw_stamp.retire_wait_action
        then ok 2#u32
        else ok 1#u32
 
+/-- [rupti::hw_stamp::qmd_is_legacy]:
+    Source: 'src/hw_stamp.rs', lines 555:0-557:1
+    Visibility: public -/
+def hw_stamp.qmd_is_legacy (ver : Std.U16) : RustM Bool := do
+  if ver = 2#u16
+  then ok true
+  else
+    if ver = 514#u16
+    then ok true
+    else if ver = 770#u16
+         then ok true
+         else ok (ver = 3#u16)
+
+/-- [rupti::hw_stamp::qmd_ver_supported]:
+    Source: 'src/hw_stamp.rs', lines 560:0-562:1
+    Visibility: public -/
+def hw_stamp.qmd_ver_supported (ver : Std.U16) : RustM Bool := do
+  let b ← hw_stamp.qmd_is_legacy ver
+  if b
+  then ok true
+  else
+    if ver = 4#u16
+    then ok true
+    else if ver = 260#u16
+         then ok true
+         else ok (ver = 5#u16)
+
+/-- [rupti::hw_stamp::qmd_layout_offsets]:
+    Source: 'src/hw_stamp.rs', lines 566:0-578:1
+    Visibility: public -/
+def hw_stamp.qmd_layout_offsets
+  (ver : Std.U16) : RustM (core.option.Option (Array Std.U16 6#usize)) := do
+  if ver = 2#u16
+  then
+    ok (core.option.Option.Some
+      (Array.make 6#usize [
+        128#u16, 48#u16, 72#u16, 192#u16, 104#u16, 16#u16
+        ]))
+  else
+    if ver = 514#u16
+    then
+      ok (core.option.Option.Some
+        (Array.make 6#usize [
+          128#u16, 48#u16, 72#u16, 192#u16, 104#u16, 16#u16
+          ]))
+    else
+      if ver = 770#u16
+      then
+        ok (core.option.Option.Some
+          (Array.make 6#usize [
+            128#u16, 48#u16, 72#u16, 192#u16, 104#u16, 16#u16
+            ]))
+      else
+        if ver = 3#u16
+        then
+          ok (core.option.Option.Some
+            (Array.make 6#usize [
+              128#u16, 48#u16, 72#u16, 192#u16, 112#u16, 0#u16
+              ]))
+        else
+          if ver = 5#u16
+          then
+            ok (core.option.Option.Some
+              (Array.make 6#usize [
+                168#u16, 156#u16, 136#u16, 128#u16, 96#u16, 36#u16
+                ]))
+          else
+            if ver = 4#u16
+            then
+              ok (core.option.Option.Some
+                (Array.make 6#usize [
+                  192#u16, 128#u16, 144#u16, 152#u16, 96#u16, 40#u16
+                  ]))
+            else
+              if ver = 260#u16
+              then
+                ok (core.option.Option.Some
+                  (Array.make 6#usize [
+                    192#u16, 128#u16, 144#u16, 152#u16, 96#u16, 40#u16
+                    ]))
+              else ok core.option.Option.None
+
+/-- [rupti::hw_stamp::qmd_clamp]:
+    Source: 'src/hw_stamp.rs', lines 581:0-589:1
+    Visibility: public -/
+def hw_stamp.qmd_clamp (v : Std.U32) (hi : Std.U32) : RustM Std.U32 := do
+  if v = 0#u32
+  then ok 1#u32
+  else if v > hi
+       then ok hi
+       else ok v
+
+/-- [rupti::hw_stamp::qmd_clamp_dims]:
+    Source: 'src/hw_stamp.rs', lines 593:0-602:1
+    Visibility: public -/
+def hw_stamp.qmd_clamp_dims
+  (grid : Array Std.U32 3#usize) (block : Array Std.U32 3#usize) :
+  RustM ((Array Std.U32 3#usize) × (Array Std.U32 3#usize))
+  := do
+  let i ← Array.index_usize grid 0#usize
+  let gx ← hw_stamp.qmd_clamp i 2147483647#u32
+  let i1 ← Array.index_usize grid 1#usize
+  let gy ← hw_stamp.qmd_clamp i1 65535#u32
+  let i2 ← Array.index_usize grid 2#usize
+  let gz ← hw_stamp.qmd_clamp i2 65535#u32
+  let i3 ← Array.index_usize block 0#usize
+  let bx ← hw_stamp.qmd_clamp i3 1024#u32
+  let i4 ← Array.index_usize block 1#usize
+  let i5 ← 1024#u32 / bx
+  let «by» ← hw_stamp.qmd_clamp i4 i5
+  let i6 ← bx * «by»
+  let max_z ← 1024#u32 / i6
+  let i7 ← Array.index_usize block 2#usize
+  let max_z1 ← if max_z < 64#u32
+                 then ok max_z
+                 else ok 64#u32
+  let bz ← hw_stamp.qmd_clamp i7 max_z1
+  ok (Array.make 3#usize [ gx, gy, gz ], Array.make 3#usize [ bx, «by», bz ])
+
+/-- [rupti::hw_stamp::qmd_ring_va_valid]:
+    Source: 'src/hw_stamp.rs', lines 606:0-612:1
+    Visibility: public -/
+def hw_stamp.qmd_ring_va_valid
+  (arch : Std.U32) (gpu_va : Std.U64) (ring_bytes : Std.U64) : RustM Bool := do
+  let limit ← 1#u64 <<< 40#i32
+  if arch != 0#u32
+  then
+    if gpu_va != 0#u64
+    then
+      let i ← lift (gpu_va &&& 15#u64)
+      if i = 0#u64
+      then
+        if arch < 4#u32
+        then ok true
+        else
+          if ring_bytes <= limit
+          then let i1 ← limit - ring_bytes
+               ok (gpu_va <= i1)
+          else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [rupti::hw_stamp::qmd_tramp_va_valid]:
+    Source: 'src/hw_stamp.rs', lines 616:0-619:1
+    Visibility: public -/
+def hw_stamp.qmd_tramp_va_valid
+  (arch : Std.U32) (va : Std.U64) : RustM Bool := do
+  let limit ← if arch >= 4#u32
+                then 1#u64 <<< 49#i32
+                else 1#u64 <<< 57#i32
+  if va != 0#u64
+  then
+    let i ← lift (va &&& 15#u64)
+    if i = 0#u64
+    then ok (va < limit)
+    else ok false
+  else ok false
+
+/-- [rupti::hw_stamp::qmd_cubin_params]:
+    Source: 'src/hw_stamp.rs', lines 623:0-633:1
+    Visibility: public -/
+def hw_stamp.qmd_cubin_params
+  (arch : Std.U32) :
+  RustM (core.option.Option (Std.U16 × Std.U32 × Std.U8))
+  := do
+  match arch with
+  | 1#uscalar => ok (core.option.Option.Some (120#u16, 100694020#u32, 0#u8))
+  | 2#uscalar => ok (core.option.Option.Some (100#u16, 100688900#u32, 0#u8))
+  | 3#uscalar => ok (core.option.Option.Some (90#u16, 100686340#u32, 1#u8))
+  | 4#uscalar => ok (core.option.Option.Some (89#u16, 83908868#u32, 2#u8))
+  | 5#uscalar => ok (core.option.Option.Some (80#u16, 83906564#u32, 2#u8))
+  | 6#uscalar => ok (core.option.Option.Some (70#u16, 83904004#u32, 3#u8))
+  | _ => ok core.option.Option.None
+
+/-- [rupti::hw_stamp::qmd_hash_slot]:
+    Source: 'src/hw_stamp.rs', lines 636:0-642:1
+    Visibility: public -/
+def hw_stamp.qmd_hash_slot
+  (addr : Std.Usize) (shift_hi : Std.U32) (mask : Std.Usize) :
+  RustM Std.Usize
+  := do
+  if shift_hi >= 32#u32
+  then ok 0#usize
+  else
+    let i ← addr >>> 8#i32
+    let i1 ← addr >>> shift_hi
+    let i2 ← lift (i ^^^ i1)
+    ok (i2 &&& mask)
+
+/-- [rupti::hw_stamp::qmd_orig_need_record]:
+    Source: 'src/hw_stamp.rs', lines 645:0-647:1
+    Visibility: public -/
+def hw_stamp.qmd_orig_need_record
+  (prog_dirty : Bool) (orig_pc : Std.U64) (tramp_va : Std.U64) :
+  RustM Bool
+  := do
+  if prog_dirty
+  then ok (orig_pc != tramp_va)
+  else ok false
+
 /-- [rupti::pc::{impl core::clone::Clone for rupti::pc::Header}::clone]:
     Source: 'src/pc.rs', lines 3:9-3:14
     Visibility: public -/
