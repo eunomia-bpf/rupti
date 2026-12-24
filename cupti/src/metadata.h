@@ -33,11 +33,18 @@ int cuptiGetDeviceId(void *context, uint32_t *out) {
 }
 
 int cuptiGetStreamIdEx(void *context, void *stream, uint8_t thread_default, uint32_t *out) {
-    (void)context;
     if (in_fork_child() || INVALID_POINTER(out) || thread_default > 1)
         return 1;
-    *out = stream == (void *)2 || (!stream && thread_default) ? (uint32_t)gettid() : uid(stream);
-    return stream && !*out ? 12 : 0;
+    if (stream == (void *)2 || (!stream && thread_default)) {
+        *out = (uint32_t)gettid();
+        return 0;
+    }
+    if ((uintptr_t)stream <= 1 || etbl_is_default_stream(context, stream)) {
+        *out = context ? ctx_default_stream_id(context) : (uint32_t)(uintptr_t)stream;
+        return 0;
+    }
+    *out = uid(stream);
+    return !*out ? 12 : 0;
 }
 
 int cuptiGetStreamId(void *context, void *stream, uint32_t *out) {

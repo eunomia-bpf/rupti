@@ -23,7 +23,7 @@ wheels = {
 }
 
 encoder = """
-use rupti::activity::{copy_detail, encode, external, size, Work, KernelResources};
+use rupti::activity::{apply_kernel_extra, apply_mem_extra, copy_detail, copy_detail_mem, encode, external, runtime_memcpy_dir, size, sm_shared_memory_executed, KernelExtra, KernelResources, Work};
 use rupti::activity::{chip_id_from_rm, chip_id_from_cc, next_handle, lookup_handle};
 use std::io::{self,Write};
 fn main() {
@@ -45,6 +45,30 @@ fn main() {
     }
     for word in external(2,34,12) {
         out.write_all(&word.to_le_bytes()).unwrap();
+    }
+    if profile == 14 {
+        let mut wk = Work {kind:10, id:12, device:13, context:14, stream:15,
+            detail:0, bytes:0, name:20, grid:[4,1,1], block:[128,1,1], dynamic:232448,
+            graph:28, node:29, event:0, runtime:1, sequence:0};
+        let exec = sm_shared_memory_executed(9, 0, 232448, 0, 232448, 100);
+        wk.set_kernel(&KernelResources {registers_per_thread:64, shared_memory_config:2,
+            static_shared_memory:0, local_memory_per_thread:0, shared_memory_executed:exec,
+            cluster:[4,1,1], cache_config:0, padding:0});
+        let ext = KernelExtra {channel_id:7, channel_type:1, max_potential_cluster_size:8,
+            max_active_clusters:4, local_memory_total:270_336_000, priority:-3,
+            is_carveout_requested:1, carveout_requested:100, pad:0};
+        let words = apply_kernel_extra(encode(&wk, 100, 200, 0), &ext);
+        for word in &words[..size(10, 14)/8] {
+            out.write_all(&word.to_le_bytes()).unwrap();
+        }
+        let dir = runtime_memcpy_dir(3, 0, 0);
+        let wm = Work {kind:1, id:12, device:13, context:14, stream:15,
+            detail:copy_detail_mem(dir, 0, 0), bytes:4096, name:0, grid:[0;3], block:[0;3],
+            dynamic:0, graph:77, node:99, event:1, runtime:1, sequence:0};
+        let mwords = apply_mem_extra(encode(&wm, 100, 200, 0), 99, 77, 5, 1);
+        for word in &mwords[..size(1, 14)/8] {
+            out.write_all(&word.to_le_bytes()).unwrap();
+        }
     }
     for (i,code) in [0x130,0x132,0x134,0x136,0x137,0x138,0x140,0x14b,
         0x162,0x164,0x166,0x168,0x167,0x170,0x172,0x173,0x174,0x176,0x177,

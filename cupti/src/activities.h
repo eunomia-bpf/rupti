@@ -71,8 +71,23 @@ static void cloned(void *graph, void *original) {
 }
 
 static void stream_event(Call *call, void *stream, uint32_t flags, int priority, bool create) {
-    if (create)
+    if (create) {
+        if ((uintptr_t)stream > 2) {
+            int eff_prio = priority;
+            if (priority != 0 && !in_fork_child()) {
+                static _Atomic(void *) prio_fn;
+                int (*get_prio)(void *, int *) = load_symbol(&prio_fn, "cuStreamGetPriority", DRIVER);
+                int clamped = 0;
+                if (get_prio) {
+                    bool prev = etbl_set_in_alloc(true);
+                    if (!get_prio(stream, &clamped)) eff_prio = clamped;
+                    etbl_set_in_alloc(prev);
+                }
+            }
+            remember_stream_prio(uid(stream), eff_prio);
+        }
         resource(3, call->context, stream);
+    }
     if (!(call->mask & ACTIVITY_BIT(37)))
         return;
     Work work = {.kind = 37,
