@@ -26,7 +26,7 @@ if [ "${1:-}" = fmt ]; then
 fi
 
 prefix=
-python3 tests/check_abi_provenance.py
+python3 tests/abi/check_abi_provenance.py
 out=target/release
 run() { "$@"; }
 case ${1:-native} in
@@ -49,26 +49,26 @@ aarch64)
 esac
 cc=${prefix}gcc
 so=$out/librupti.so
-python3 tests/check_abi_provenance.py "$so"
+python3 tests/abi/check_abi_provenance.py "$so"
 archive=$out/librupti.a
 ${prefix}nm -D --defined-only "$so" | awk '{print $3}' | sort > "$out/exports"
 grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
   cut -d' ' -f2 | tr -d '(' | sort > "$out/header"
 diff -u "$out/header" "$out/exports"
 test "$(wc -l < "$out/exports")" -eq 48
-diff -u tests/rupti.abi "$out/exports"
-python3 tests/abi.py > "$out/layout.c"
+diff -u tests/abi/rupti.abi "$out/exports"
+python3 tests/abi/abi.py > "$out/layout.c"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude "$out/layout.c" -o "$out/layout"
 run "$out/layout" > "$out/layout.abi"
-diff -u tests/layout.abi "$out/layout.abi"
+diff -u tests/abi/layout.abi "$out/layout.abi"
 CC="$cc" benchmarks/build_probe.sh "$out/openrm_probe" "${triple:-}"
 # Force every archive member into the link.
 echo 'int main(void){return 0;}' | "$cc" -x c - -x none -Wl,--whole-archive "$archive" -Wl,--no-whole-archive,-z,defs -pthread -o "$out/link"
 run "$out/link"
-"$cc" -O2 -fPIC -shared -Iinclude tests/mock_cuda.c -Wl,-soname,libcuda.so.1 -o "$out/libcuda.so.1"
-"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/integration.c -L"$out" -lrupti -l:libcuda.so.1 -pthread -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/integration"
+"$cc" -O2 -fPIC -shared -Iinclude tests/c/mock_cuda.c -Wl,-soname,libcuda.so.1 -o "$out/libcuda.so.1"
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/c/integration.c -L"$out" -lrupti -l:libcuda.so.1 -pthread -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/integration"
 run "$out/integration"
-"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/hardware.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/hardware"
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/c/hardware.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/hardware"
 run "$out/hardware"
-"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude tests/negative_security.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/negative"
+"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -Itests/cupti tests/c/negative_security.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/negative"
 run "$out/negative"

@@ -14,35 +14,57 @@ macro_rules! wire {
     };
 }
 
+#[path = "core/activity.rs"]
 pub mod activity;
+#[path = "core/clock.rs"]
 pub mod clock;
+#[path = "core/correlation.rs"]
 pub mod correlation;
+#[path = "core/counter_ops.rs"]
 pub mod counter_ops;
+#[path = "core/cupti_ops.rs"]
 pub mod cupti_ops;
+#[path = "core/event.rs"]
 pub mod event;
+#[path = "core/fecs.rs"]
 pub mod fecs;
+#[path = "core/graph.rs"]
 pub mod graph;
+#[path = "core/hw_stamp.rs"]
 pub mod hw_stamp;
+#[path = "core/pc.rs"]
 pub mod pc;
+#[path = "core/pma.rs"]
 pub mod pma;
+#[path = "core/profiler_ops.rs"]
 pub mod profiler_ops;
+#[path = "core/report.rs"]
 pub mod report;
+#[path = "core/ring.rs"]
 pub mod ring;
+#[path = "core/rm_proto.rs"]
 pub mod rm_proto;
+#[path = "core/timeline.rs"]
 pub mod timeline;
 
 #[cfg(not(charon))]
+#[path = "ffi/atomic.rs"]
 mod atomic;
 
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/common.rs"]
 mod common;
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/counters.rs"]
 mod counters;
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/graph_ffi.rs"]
 mod graph_ffi;
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/profiler.rs"]
 mod profiler;
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/rm.rs"]
 mod rm;
 
 #[cfg(all(feature = "c-abi", not(charon)))]

@@ -611,7 +611,7 @@ theorem cupti_nvtx_init_validates_before_slots_2 :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 36, 37, 38] (by decide +kernel) (by decide +kernel)
 
 
--- Batch 2 (PR D): Verified CUPTI Profiler & PM Sampling (`cupti/src/profiler.rs`, 62 theorems)
+-- Batch 2 (PR D): Verified CUPTI Profiler & PM Sampling (`cupti/src/domains/profiler.rs`, 62 theorems)
 
 theorem profiler_check_header_fork_before_span :
     Requires «cupti_profiler_check_params_header» 2 "rupti::ring::valid_span" "rupti_cupti::ffi::in_fork_child" :=
@@ -862,7 +862,7 @@ theorem profiler_stop_worker_quit_before_join :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16] (by decide +kernel) (by decide +kernel)
 
 
--- Batch 3 (PR E1): Verified QMD Hardware Graph-Kernel Timestamping (`cupti/src/qmd.rs`, 62 theorems)
+-- Batch 3 (PR E1): Verified QMD Hardware Graph-Kernel Timestamping (`cupti/src/graph/qmd.rs`, 62 theorems)
 
 theorem qmd_build_cubin_params_before_put_bytes :
     Requires «cupti_qmd_build_cubin» 7 "rupti_cupti::qmd::put_bytes" "rupti::hw_stamp::qmd_cubin_params" :=
@@ -1113,7 +1113,7 @@ theorem qmd_entry_acquire_before_release_main :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 81, 82, 83, 84, 85, 86, 87] (by decide +kernel) (by decide +kernel)
 
 
--- PR E2a: cupti/src/dyn_graph.rs (dynamic 64-bank PTX shadow-marker graph backend)
+-- PR E2a: cupti/src/graph/dyn_graph.rs (dynamic 64-bank PTX shadow-marker graph backend)
 
 theorem dyn_load_fn_sym_before_cast :
     Requires «cupti_dyn_graph_load_fn» 1 "rupti_cupti::fn_from_ptr" "rupti_cupti::ffi::load_driver_sym" :=

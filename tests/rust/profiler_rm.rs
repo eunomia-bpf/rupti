@@ -1,9 +1,9 @@
 // Drive the production setup, programming and rollback paths through RM frames.
 #![allow(dead_code)]
-#[path = "../src/common.rs"]
+#[path = "../../src/ffi/common.rs"]
 mod common;
 mod counters {
-    include!("../src/counters.rs");
+    include!("../../src/ffi/counters.rs");
 
     extern "C" fn now() -> u64 {
         1
@@ -54,7 +54,7 @@ mod counters {
         assert_eq!(rupti_pm_auto_open(16), -22);
     }
 }
-#[path = "../src/profiler.rs"]
+#[path = "../../src/ffi/profiler.rs"]
 mod profiler;
 use common::{__errno_location, SavedErrno};
 use rupti::ring;
