@@ -83,13 +83,13 @@ pub(crate) struct EtblApiCbData {
     res0: u64,
     res1: u64,
     correlation_data: *mut u64,
-    function_return_value: *mut c_void,
+    pub(crate) function_return_value: *mut c_void,
     function_name: *const c_char,
-    function_params: *const c_void,
-    context: *mut c_void,
+    pub(crate) function_params: *const c_void,
+    pub(crate) context: *mut c_void,
     res2: u64,
     cbid: u32,
-    callback_site: u32,
+    pub(crate) callback_site: u32,
     symbol_name: *const c_char,
     res3: u64,
 }
@@ -107,18 +107,7 @@ const _: () = assert!(
         && size_of::<EtblApiCbData>() == 0x68
 );
 
-#[repr(C)]
-pub(crate) struct CallbackInfo {
-    pub(crate) site: u32,
-    pub(crate) name: *const c_char,
-    pub(crate) params: *const c_void,
-    pub(crate) result: *mut c_int,
-    pub(crate) kernel_name: *const c_char,
-    pub(crate) context: *mut c_void,
-    pub(crate) uid: u32,
-    pub(crate) data: *mut u64,
-    pub(crate) id: u32,
-}
+pub(crate) use crate::state::CallbackInfo;
 
 const _: () = assert!(
     size_of::<CallbackInfo>() == 72
@@ -421,7 +410,7 @@ fn set_bit_with_alias(bits: &[[AtomicU64; 16]; 2], pub_dom: u32, id: u32, on: bo
     ETBL_BITS_GEN.fetch_add(1, Ordering::Release);
 }
 
-fn want_bit(bits: &mut [[u64; 16]; 2], pub_dom: u32, id: u32) {
+pub(crate) fn want_bit(bits: &mut [[u64; 16]; 2], pub_dom: u32, id: u32) {
     if id == 0 {
         return;
     }
@@ -434,19 +423,17 @@ fn want_bit(bits: &mut [[u64; 16]; 2], pub_dom: u32, id: u32) {
     }
 }
 
-fn want_bits_slice(bits: &mut [[u64; 16]; 2], pub_dom: u32, ids: &[u32]) {
+pub(crate) fn want_bits_slice(bits: &mut [[u64; 16]; 2], pub_dom: u32, ids: &[u32]) {
     for &id in ids {
         want_bit(bits, pub_dom, id);
     }
 }
 
-#[no_mangle]
-extern "C" fn etbl_set_api_bit(pub_dom: u32, id: u32, on: bool) {
+pub(crate) fn etbl_set_api_bit(pub_dom: u32, id: u32, on: bool) {
     set_bit_with_alias(&ETBL_API_BITS, pub_dom, id, on);
 }
 
-#[no_mangle]
-extern "C" fn etbl_set_api_all(pub_dom: u32, on: bool) {
+pub(crate) fn etbl_set_api_all(pub_dom: u32, on: bool) {
     if !(1..=2).contains(&pub_dom) {
         return;
     }
@@ -457,13 +444,11 @@ extern "C" fn etbl_set_api_all(pub_dom: u32, on: bool) {
     ETBL_BITS_GEN.fetch_add(1, Ordering::Release);
 }
 
-#[no_mangle]
-extern "C" fn etbl_set_cb_bit(pub_dom: u32, id: u32, on: bool) {
+pub(crate) fn etbl_set_cb_bit(pub_dom: u32, id: u32, on: bool) {
     set_bit_with_alias(&ETBL_CB_BITS, pub_dom, id, on);
 }
 
-#[no_mangle]
-extern "C" fn etbl_set_cb_all(pub_dom: u32, on: bool) {
+pub(crate) fn etbl_set_cb_all(pub_dom: u32, on: bool) {
     let val = if on { u64::MAX } else { 0 };
     for d in 1u32..=2 {
         if pub_dom != 0 && pub_dom != d {
@@ -476,15 +461,13 @@ extern "C" fn etbl_set_cb_all(pub_dom: u32, on: bool) {
     ETBL_BITS_GEN.fetch_add(1, Ordering::Release);
 }
 
-#[no_mangle]
-extern "C" fn etbl_reset_bits() {
+pub(crate) fn etbl_reset_bits() {
     etbl_set_api_all(1, false);
     etbl_set_api_all(2, false);
     etbl_set_cb_all(0, false);
 }
 
-#[no_mangle]
-extern "C" fn etbl_cached_cb_name(domain: u32, id: u32) -> *const c_char {
+pub(crate) fn etbl_cached_cb_name(domain: u32, id: u32) -> *const c_char {
     if !(1..=2).contains(&domain) || id >= 1024 {
         return null();
     }
@@ -509,36 +492,55 @@ pub(crate) extern "C" fn etbl_active() -> bool {
     ETBL_STATE.load(Ordering::Acquire) == 2
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn etbl_in_internal_cb() -> bool {
+pub(crate) fn etbl_in_internal_cb() -> bool {
     unsafe { (*tls_ptr()).in_alloc }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn etbl_set_in_alloc(v: bool) -> bool {
+pub(crate) fn etbl_set_in_alloc(v: bool) -> bool {
     let tls = tls_ptr();
     let prev = unsafe { (*tls).in_alloc };
     unsafe { (*tls).in_alloc = v };
     prev
 }
 
-#[no_mangle]
-extern "C" fn etbl_in_hw_cb() -> bool {
+pub(crate) struct InAllocGuard {
+    prev: bool,
+}
+
+impl InAllocGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        Self {
+            prev: etbl_set_in_alloc(true),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn leave(self) {
+        drop(self);
+    }
+}
+
+impl Drop for InAllocGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let _ = etbl_set_in_alloc(self.prev);
+    }
+}
+
+pub(crate) fn etbl_in_hw_cb() -> bool {
     unsafe { (*tls_ptr()).in_hw_cb }
 }
 
-#[no_mangle]
-extern "C" fn etbl_tls_depth() -> u32 {
+pub(crate) fn etbl_tls_depth() -> u32 {
     unsafe { (*tls_ptr()).depth }
 }
 
-#[no_mangle]
-extern "C" fn etbl_tls_corr_id() -> u32 {
+pub(crate) fn etbl_tls_corr_id() -> u32 {
     unsafe { (*tls_ptr()).corr_id }
 }
 
-#[no_mangle]
-extern "C" fn etbl_tls_reset_epoch() {
+pub(crate) fn etbl_tls_reset_epoch() {
     let tls = tls_ptr();
     unsafe {
         abort_held_rings(tls);
@@ -547,8 +549,7 @@ extern "C" fn etbl_tls_reset_epoch() {
     }
 }
 
-#[no_mangle]
-extern "C" fn etbl_tls_reset_qmd_cache() {
+pub(crate) fn etbl_tls_reset_qmd_cache() {
     let cache = unsafe { (*tls_ptr()).qmd_cache };
     unsafe { qmd::qmd_reset_cache(cache) };
 }
@@ -622,8 +623,7 @@ fn find_ring(ctx: *mut c_void) -> c_int {
     -1
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool {
+pub(crate) fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool {
     if ctx.is_null() || (stream as usize) <= 2 {
         return false;
     }
@@ -748,8 +748,7 @@ fn cap_stream_has(stream: *mut c_void) -> bool {
     false
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn etbl_stream_capturing(stream: *mut c_void) -> bool {
+pub(crate) fn etbl_stream_capturing(stream: *mut c_void) -> bool {
     if ffi::capture_depth() == 0 {
         return false;
     }
@@ -1097,8 +1096,7 @@ fn drain_ring(idx: usize, flush: bool) {
     r.active.fetch_sub(1, Ordering::Release);
 }
 
-#[no_mangle]
-extern "C" fn etbl_drain(flush: bool) {
+pub(crate) fn etbl_drain(flush: bool) {
     if !etbl_active() || ffi::in_fork_child() {
         return;
     }
@@ -1109,8 +1107,7 @@ extern "C" fn etbl_drain(flush: bool) {
     }
 }
 
-#[no_mangle]
-extern "C" fn etbl_recalibrate_all() {
+pub(crate) fn etbl_recalibrate_all() {
     if !etbl_active() || ffi::in_fork_child() {
         return;
     }
@@ -1233,8 +1230,7 @@ fn retire_one_ring(
     clear_tls_ring_cache(i);
 }
 
-#[no_mangle]
-extern "C" fn etbl_retire_ctx(ctx: *mut c_void, dev_ord: c_int) {
+pub(crate) fn etbl_retire_ctx(ctx: *mut c_void, dev_ord: c_int) {
     if !etbl_active() || ffi::in_fork_child() {
         return;
     }
@@ -1358,8 +1354,7 @@ pub(crate) unsafe fn match_graph_node(
     }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn etbl_fast_mask(ctx: *mut c_void) -> u64 {
+pub(crate) fn etbl_fast_mask(ctx: *mut c_void) -> u64 {
     let k = ffi::kinds();
     if !scopes::scope_is_scoped() {
         k
@@ -2895,8 +2890,7 @@ unsafe fn on_aux_domain(domain: u32, cbid: u32, cbdata: *const c_void) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn etbl_on_callback(
+pub(crate) unsafe fn etbl_on_callback(
     _ud: *mut c_void,
     domain: u32,
     cbid: u32,
@@ -3040,8 +3034,7 @@ fn fetch_core_tables(
     ))
 }
 
-#[no_mangle]
-extern "C" fn etbl_ensure_init() -> bool {
+pub(crate) fn etbl_ensure_init() -> bool {
     let st = ETBL_STATE.load(Ordering::Acquire);
     if st == 2 {
         return true;
@@ -3380,8 +3373,7 @@ fn sync_domains_once(en_dom: EtblEnableDomFn, en_cb: EtblEnableCbFn, handle: u32
     true
 }
 
-#[no_mangle]
-extern "C" fn etbl_sync_domains() {
+pub(crate) fn etbl_sync_domains() {
     let tls = tls_ptr();
     if !etbl_active() || ffi::in_fork_child() || ffi::users_exiting() || unsafe { (*tls).in_sync } {
         return;
@@ -3405,8 +3397,7 @@ extern "C" fn etbl_sync_domains() {
     unsafe { (*tls).in_sync = false };
 }
 
-#[no_mangle]
-extern "C" fn etbl_finalize() {
+pub(crate) fn etbl_finalize() {
     cap_stream_clear();
     ETBL_DOM3_LAYOUT.store(0, Ordering::Release);
     if !etbl_active() || ffi::in_fork_child() {
@@ -3425,8 +3416,7 @@ extern "C" fn etbl_finalize() {
     ffi::detach_driver();
 }
 
-#[no_mangle]
-extern "C" fn etbl_unsubscribe_driver() {
+pub(crate) fn etbl_unsubscribe_driver() {
     if let Some(drop_fn) = unsafe { table_fn::<EtblUnsubscribeFn>(&ETBL_TC, 4) } {
         if unsafe { drop_fn(ETBL_HANDLE.load(Ordering::Acquire)) } == 0 {
             ETBL_STATE.store(0, Ordering::Release);
