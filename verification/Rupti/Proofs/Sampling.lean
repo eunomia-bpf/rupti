@@ -379,6 +379,68 @@ theorem wrap (i n : U64) (positive : 0 < n.val) :
   step*
   simp_all [global_simps]; omega
 
+@[local step] theorem avg_rate_per_second_spec (a : U32) (ns : U64) (p : U32) :
+    pma.avg_rate_per_second a ns p ⦃ r =>
+      0 < r.2.val ∧ r.1.val < 2^62 ∧
+      (ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (0 < ns.val ∧ ns.val * max 1 p.val < 2^64 →
+        r.1.val = a.val * 1000000000 ∧ r.2.val = ns.val * max 1 p.val) ⦄ := by
+  have ha : a.val ≤ 4294967295 := by scalar_tac
+  unfold pma.avg_rate_per_second
+  by_cases hns : ns = 0#u64
+  · simp only [hns, ite_true]
+    step*
+  · simp only [hns, ite_false]
+    have hns_pos : 0 < ns.val := by scalar_tac
+    have hparts : (if p = 0#u32 then ok 1#u64 else ok (UScalar.cast .U64 p)) ⦃ parts =>
+        parts.val = max 1 p.val ∧ 1 ≤ parts.val ⦄ := by
+      split
+      · step*
+      · step*
+        simp_all [global_simps]
+        omega
+    apply spec_bind hparts
+    intro parts ⟨hparts_eq, hparts_pos⟩
+    have hdiv : (core.num.U64.MAX / parts) ⦃ q => q.val = (2^64 - 1) / parts.val ⦄ := by
+      step*
+      rw [q_post]; rfl
+    apply spec_bind hdiv
+    intro q hq
+    by_cases hle : ns <= q
+    · simp only [hle, ite_true]
+      have hmul_lt : ns.val * parts.val < 2^64 := by
+        have h1 : ns.val ≤ (2^64 - 1) / parts.val := by
+          have : ns.val ≤ q.val := by scalar_tac
+          omega
+        have h2 : ns.val * parts.val ≤ ((2^64 - 1) / parts.val) * parts.val :=
+          Nat.mul_le_mul_right parts.val h1
+        have h3 : ((2^64 - 1) / parts.val) * parts.val ≤ 2^64 - 1 :=
+          Nat.div_mul_le_self (2^64 - 1) parts.val
+        omega
+      have hmul_pos : 0 < ns.val * parts.val := Nat.mul_pos hns_pos (by omega)
+      have hprod : a.val * 1000000000 < 2^62 := by omega
+      step*
+      simp_all [global_simps]
+      omega
+    · simp only [hle, ite_false]
+      have hnot_lt : ¬(ns.val * parts.val < 2^64) := by
+        have hgt : (2^64 - 1) / parts.val < ns.val := by
+          have : q.val < ns.val := by scalar_tac
+          omega
+        have hdiv_lt : (2^64 - 1) < ((2^64 - 1) / parts.val + 1) * parts.val := by
+          have hmod := Nat.div_add_mod (2^64 - 1) parts.val
+          have hlt := Nat.mod_lt (2^64 - 1) (by omega : 0 < parts.val)
+          rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm ((2^64 - 1) / parts.val) parts.val]
+          omega
+        have hle' : ((2^64 - 1) / parts.val + 1) * parts.val ≤ ns.val * parts.val :=
+          Nat.mul_le_mul_right parts.val hgt
+        omega
+      have hquot_le : a.val / parts.val ≤ a.val := Nat.div_le_self a.val parts.val
+      have hprod : (a.val / parts.val) * 1000000000 < 2^62 := by omega
+      step*
+      simp_all [global_simps]
+      omega
+
 def expectedSlotMask (n : Nat) : Nat :=
   match n with
   | 0 => 1 <<< 0
@@ -393,24 +455,20 @@ def expectedSlotMask (n : Nat) : Nat :=
   | 9 => 1 <<< 3
   | 21 => (1 <<< 0) ||| (1 <<< 4)
   | 22 => (1 <<< 4) ||| (1 <<< 5)
-  | 23 => (1 <<< 2) ||| (1 <<< 4)
-  | 24 => (1 <<< 4) ||| (1 <<< 9)
-  | 25 => (1 <<< 4) ||| (1 <<< 10)
-  | 26 => (1 <<< 3) ||| (1 <<< 4)
-  | 27 => 1 <<< 4
-  | 28 => 1 <<< 3
-  | 29 => 1 <<< 9
-  | 30 => 1 <<< 10
-  | 31 => 1 <<< 11
-  | 32 => 1 <<< 12
-  | 33 => 1 <<< 13
-  | 34 => 1 <<< 14
+  | 23 => 1 <<< 4
+  | 24 => 1 <<< 3
+  | 25 => 1 <<< 9
+  | 26 => 1 <<< 10
+  | 27 => 1 <<< 11
+  | 28 => 1 <<< 12
+  | 29 => 1 <<< 13
+  | 30 => 1 <<< 14
   | k =>
     if 10 ≤ k ∧ k ≤ 15 then 1 <<< (k - 1)
     else if 16 ≤ k ∧ k ≤ 20 then (1 <<< 6) ||| (1 <<< (k - 1))
     else 0
 
-private theorem expectedSlotMask_ge35 (n : Nat) (h : 35 ≤ n) : expectedSlotMask n = 0 := by
+private theorem expectedSlotMask_ge31 (n : Nat) (h : 31 ≤ n) : expectedSlotMask n = 0 := by
   unfold expectedSlotMask
   split
   all_goals first | omega | (split_ifs <;> first | rfl | omega)
@@ -419,31 +477,30 @@ theorem metric_slot_mask_eq (i : U32) :
     pma.metric_slot_mask i ⦃ r => r.val = expectedSlotMask i.val ⦄ := by
   unfold pma.metric_slot_mask
   split
-  case h_25 _ h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34 =>
+  case h_21 _ h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 =>
     by_cases h10 : 10#u32 <= i
     · by_cases h15 : i <= 15#u32
-      · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34
+      · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30
         have hvals : i = 10#u32 ∨ i = 11#u32 ∨ i = 12#u32 ∨
             i = 13#u32 ∨ i = 14#u32 ∨ i = 15#u32 := by scalar_tac
         rcases hvals with rfl | rfl | rfl | rfl | rfl | rfl <;>
           (simp only [h10, h15, ite_true]; step*; simp_all [expectedSlotMask, global_simps, U32.size, U32.numBits])
       · by_cases h16 : 16#u32 <= i
         · by_cases h20 : i <= 20#u32
-          · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34
+          · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30
             have hvals : i = 16#u32 ∨ i = 17#u32 ∨ i = 18#u32 ∨
                 i = 19#u32 ∨ i = 20#u32 := by scalar_tac
             rcases hvals with rfl | rfl | rfl | rfl | rfl <;>
               (simp only [h10, h15, h16, h20, ite_true, ite_false]; step*; simp_all [expectedSlotMask, global_simps, U32.size, U32.numBits])
-          · have hge35 : 35 ≤ i.val := by
+          · have hge31 : 31 ≤ i.val := by
               have hcases : i = 21#u32 ∨ i = 22#u32 ∨ i = 23#u32 ∨ i = 24#u32 ∨ i = 25#u32 ∨
                   i = 26#u32 ∨ i = 27#u32 ∨ i = 28#u32 ∨ i = 29#u32 ∨ i = 30#u32 ∨
-                  i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 ∨ 35 ≤ i.val := by scalar_tac
-              rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-                  rfl | rfl | rfl | rfl | hge
+                  31 ≤ i.val := by scalar_tac
+              rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hge
               all_goals first | exact hge | exact absurd rfl (by assumption)
             simp only [h10, h15, h16, h20, ite_true, ite_false]
             step*
-            simp [expectedSlotMask_ge35 i.val hge35]
+            simp [expectedSlotMask_ge31 i.val hge31]
         · exfalso; scalar_tac
     · have hcases : i = 0#u32 ∨ i = 1#u32 ∨ i = 2#u32 ∨ i = 3#u32 ∨ i = 4#u32 ∨
           i = 5#u32 ∨ i = 6#u32 ∨ i = 7#u32 ∨ i = 8#u32 ∨ i = 9#u32 := by scalar_tac
@@ -456,29 +513,29 @@ theorem metric_slot_mask_eq (i : U32) :
 
 theorem metric_slot_mask_spec (i : U32) :
     pma.metric_slot_mask i ⦃ r =>
-      (i.val < 35 → 0 < r.val ∧ r.val ≤ 1048575) ∧
-      (35 ≤ i.val → r.val = 0) ⦄ := by
+      (i.val < 31 → 0 < r.val ∧ r.val ≤ 1048575) ∧
+      (31 ≤ i.val → r.val = 0) ⦄ := by
   apply spec_mono (metric_slot_mask_eq i)
   intro r hr
   rw [hr]
-  have hfin : ∀ n : Fin 35, 0 < expectedSlotMask n.val ∧ expectedSlotMask n.val ≤ 1048575 := by
+  have hfin : ∀ n : Fin 31, 0 < expectedSlotMask n.val ∧ expectedSlotMask n.val ≤ 1048575 := by
     decide
-  exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge35 i.val⟩
+  exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge31 i.val⟩
 
-theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64) :
-    pma.eval_metric i d peak elapsed_ns ⦃ r =>
+theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64)
+    (sm0_parts : U32) :
+    pma.eval_metric i d peak elapsed_ns sm0_parts ⦃ r =>
       0 < r.2.val ∧ r.1.val < 2^62 ∧
-      (i.val < 27 ∨ 35 ≤ i.val → r.1.val < 2^40) ∧
-      (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 26) → r.1.val ≤ 100 * r.2.val) ∧
-      (27 ≤ i.val ∧ i.val < 35 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ⦄ := by
+      (i.val < 23 ∨ 31 ≤ i.val → r.1.val < 2^40) ∧
+      (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) → r.1.val ≤ 100 * r.2.val) ∧
+      (23 ≤ i.val ∧ i.val < 31 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (i.val = 23 ∧ 0 < elapsed_ns.val ∧ elapsed_ns.val * max 1 sm0_parts.val < 2^64 →
+        r.1.val = d.val[4]!.val * 1000000000 ∧ r.2.val = elapsed_ns.val * max 1 sm0_parts.val) ⦄ := by
   have product (x y : U32) : x.val * y.val < 2^64 := by
     have h := Nat.mul_le_mul (show x.val ≤ 4294967295 by scalar_tac)
       (show y.val ≤ 4294967295 by scalar_tac)
     omega
   have mul4 (x : U32) : x.val * 4 < 2^64 := by
-    have hx : x.val ≤ 4294967295 := by scalar_tac
-    omega
-  have mul2 (x : U32) : x.val * 2 < 2^64 := by
     have hx : x.val ≤ 4294967295 := by scalar_tac
     omega
   unfold pma.eval_metric
@@ -503,21 +560,18 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
     show (27#32#uscalar : U32).val = 27 by rfl,
     show (28#32#uscalar : U32).val = 28 by rfl,
     show (29#32#uscalar : U32).val = 29 by rfl,
-    show (30#32#uscalar : U32).val = 30 by rfl,
-    show (31#32#uscalar : U32).val = 31 by rfl,
-    show (32#32#uscalar : U32).val = 32 by rfl,
-    show (33#32#uscalar : U32).val = 33 by rfl,
-    show (34#32#uscalar : U32).val = 34 by rfl]
+    show (30#32#uscalar : U32).val = 30 by rfl]
   all_goals try omega
   all_goals scalar_tac
 
 /-- Soundness of hardware counter-slot decoupling: `eval_metric` never depends on
     any counter word outside `metric_slot_mask`. -/
 theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
-    (peak : U32) (elapsed_ns : U64)
+    (peak : U32) (elapsed_ns : U64) (sm0_parts : U32)
     (agree : ∀ mask : U32, pma.metric_slot_mask i = ok mask →
       ∀ k : Nat, k < 20 → (mask.val >>> k) % 2 = 1 → d1.val[k]! = d2.val[k]!) :
-    pma.eval_metric i d1 peak elapsed_ns = pma.eval_metric i d2 peak elapsed_ns := by
+    pma.eval_metric i d1 peak elapsed_ns sm0_parts =
+      pma.eval_metric i d2 peak elapsed_ns sm0_parts := by
   have idx_eq (j : Usize) (hj : j.val < 20) (heq : d1.val[j.val]! = d2.val[j.val]!) :
       Array.index_usize d1 j = Array.index_usize d2 j := by
     have h1 : Array.index_usize d1 j ⦃ x => x = d1.val[j.val]! ⦄ := by
@@ -545,7 +599,7 @@ theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
     exact hbit_fin ⟨i.val, by omega⟩ hlo
   unfold pma.eval_metric
   split
-  case h_25 =>
+  case h_21 =>
     by_cases h10 : 10#u32 <= i
     · by_cases h15 : i <= 15#u32
       · simp only [h10, h15, ite_true]

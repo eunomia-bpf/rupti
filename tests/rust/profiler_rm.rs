@@ -365,6 +365,9 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(out[0].words[18], 32);
     assert_eq!(out[0].words[19], 36);
     assert!(out[0].peak_warps > 0);
+    // Two PMA_TAG_SM0 partition packets accumulated into words[4] -> reserved == 2.
+    assert_eq!(out[0].reserved, 2);
+    let snap1 = out[0];
 
     // Stop flushes the final pending sample (Sample 2) on next drain!
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
@@ -382,6 +385,21 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(out[0].words[4], 72_000);  // 36_000 + 36_000
     assert_eq!(out[0].words[6], 375);     // 250 + 50 + 75
     assert_eq!(out[0].words[14], 160);    // 140 + 20
+    assert_eq!(out[0].reserved, 2);
+    // Per-partition GPC/SM clock Hz must divide by sm0_partitions (2):
+    // delta[4] = 72_000 - 36_000 = 36_000 cycles across 2 partitions over 100_000 ns -> 180 MHz!
+    let mut delta = [0u32; 20];
+    for w in 0..20 {
+        delta[w] = out[0].words[w].wrapping_sub(snap1.words[w]);
+    }
+    let (clk_num, clk_den) = eval_metric(
+        23,
+        &delta,
+        out[0].peak_warps,
+        out[0].time - snap1.time,
+        out[0].reserved,
+    );
+    assert_eq!((clk_num, clk_den), (36_000_000_000_000, 200_000));
 
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
@@ -653,20 +671,24 @@ fn ring_and_metrics() {
     assert_eq!((r.read, r.overflow), (4, true));
     assert!(r.catch_up(7, 3).overflow);
     assert_eq!(SampleRing::index(u64::MAX, 4), 3);
-    for metric in 0..35 {
+    for metric in 0..31 {
         let mask = rupti::pma::metric_slot_mask(metric);
         assert!(mask > 0 && mask <= rupti::cupti_ops::PM_ALL_METRICS);
-        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, 100_000);
-        assert!(den > 0 && num < 1 << 62);
-        if metric < 27 {
-            assert!(num < 1 << 40);
+        for parts in [0u32, 1, 2, u32::MAX] {
+            let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, 100_000, parts);
+            assert!(den > 0 && num < 1 << 62);
+            if metric < 23 {
+                assert!(num < 1 << 40);
+            }
+            let (onum, oden) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, u64::MAX, parts);
+            assert!(oden > 0 && onum < 1 << 62);
         }
-        let (znum, zden) = eval_metric(metric, &[0; 20], 64, 100_000);
+        let (znum, zden) = eval_metric(metric, &[0; 20], 64, 100_000, 2);
         assert!(znum == 0 && zden > 0);
-        if metric >= 27 {
-            assert_eq!(eval_metric(metric, &[u32::MAX; 20], 64, 0), (0, 1));
+        if metric >= 23 {
+            assert_eq!(eval_metric(metric, &[u32::MAX; 20], 64, 0, 2), (0, 1));
         }
     }
-    assert_eq!(rupti::pma::metric_slot_mask(35), 0);
-    assert_eq!(eval_metric(35, &[u32::MAX; 20], 64, 100_000), (0, 1));
+    assert_eq!(rupti::pma::metric_slot_mask(31), 0);
+    assert_eq!(eval_metric(31, &[u32::MAX; 20], 64, 100_000, 1), (0, 1));
 }
