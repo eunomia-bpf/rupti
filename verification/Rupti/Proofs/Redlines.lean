@@ -179,7 +179,7 @@ structure Binary where
   noStd : Bool
   forbiddenImports : Nat
 
--- tests/check_abi_provenance.py reconstructs these declarations for each ELF.
+-- tests/abi/check_abi_provenance.py reconstructs these declarations for each ELF.
 def hostFacts : Binary := ⟨48, true, true, true, true, 0⟩
 def cuptiFacts : Binary := ⟨51, true, true, true, true, 0⟩
 def shimFacts : Bool × Nat := (true, 1536)

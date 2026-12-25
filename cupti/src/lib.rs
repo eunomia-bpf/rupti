@@ -15,9 +15,9 @@ use rupti::activity::{self, Work};
 use rupti::correlation::Stack;
 use rupti::graph;
 use rupti::ring::{self, Record, Ring};
-#[path = "../../src/common.rs"]
+#[path = "../../src/ffi/common.rs"]
 mod common;
-#[path = "../../src/graph_ffi.rs"]
+#[path = "../../src/ffi/graph_ffi.rs"]
 mod graph_ffi;
 use common::SavedErrno;
 
@@ -41,24 +41,43 @@ macro_rules! export_cupti {
         ));
     };
 }
+#[path = "domains/activities.rs"]
 mod activities;
+#[path = "runtime/api.rs"]
 mod api;
+#[path = "runtime/buffers.rs"]
 mod buffers;
+#[path = "domains/cbid_names.rs"]
 mod cbid_names;
+#[path = "runtime/dispatch.rs"]
 mod dispatch;
+#[path = "graph/dyn_graph.rs"]
 mod dyn_graph;
+#[path = "runtime/etbl.rs"]
 mod etbl;
+#[path = "graph/graphs.rs"]
 mod graphs;
+#[path = "runtime/loader.rs"]
 mod loader;
+#[path = "domains/metadata.rs"]
 mod metadata;
+#[path = "domains/nvtx.rs"]
 mod nvtx;
+#[path = "domains/profiler.rs"]
 mod profiler;
+#[path = "graph/ptx_graph.rs"]
 mod ptx_graph;
+#[path = "graph/qmd.rs"]
 mod qmd;
+#[path = "runtime/registries.rs"]
 mod registries;
+#[path = "domains/scopes.rs"]
 mod scopes;
+#[path = "runtime/state.rs"]
 mod state;
+#[path = "runtime/symbols.rs"]
 mod symbols;
+#[path = "runtime/timing.rs"]
 mod timing;
 
 pub(crate) mod ffi {

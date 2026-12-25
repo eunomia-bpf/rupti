@@ -2,8 +2,8 @@
 //! covering kernel, memcpy, memset, and child-graph nodes).
 //!
 //! Coalesced fan-out and fan-in markers stay strictly off the critical path; topology
-//! readiness, bridge ordering, and bank/slot bounds are verified in `src/graph.rs` and
-//! `src/hw_stamp.rs`.
+//! readiness, bridge ordering, and bank/slot bounds are verified in `src/core/graph.rs` and
+//! `src/core/hw_stamp.rs`.
 
 use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};

@@ -10,8 +10,8 @@ atomic instructions. Extraction does not translate C, assembly or driver calls.
 
 All proof obligations use Lean 4. The package uses dual-layer verification with **1,710
 theorems** across **21,384** audited declarations:
-- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **495/495 extracted production functions** (693/693 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 17 safe modules under `src/`.
-- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **2,286 distinct MIR bodies across all 43/43 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **944 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/{common,rm,lib,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler,qmd,dyn_graph,ptx_graph,graphs,etbl,state,buffers,registries,symbols,loader,dispatch,api}.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the 215-line C ABI/TLS/wrapper glue in `cupti/src/shim.c` remain in the trust boundary).
+- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **495/495 extracted production functions** (693/693 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/core/` and `src/ffi/atomic.rs`.
+- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **2,286 distinct MIR bodies across all 43/43 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **944 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/lib.rs`, `src/ffi/{common,rm,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the 215-line C ABI/TLS/wrapper glue in `cupti/c/shim.c` remain in the trust boundary).
 
 ## Production source
 
@@ -21,19 +21,19 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/`) | 8,446 |
-| Native atomic adapter (`src/atomic.rs`) | 107 |
-| Thin C ABI/OS/ioctl boundary & build script | 1,612 |
-| CUPTI layer, wrapper inputs and build script | 19,319 |
+| Verified safe Rust modules (`src/core/`) | 8,446 |
+| Native atomic adapter (`src/ffi/atomic.rs`) | 107 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 1,634 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,339 |
 | Public headers | 199 |
-| Total | 29,683 |
+| Total | 29,725 |
 
-The verified Rust modules account for 28.45% of production SLOC (1,744 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 20, `PT_TLS` 66 bytes, `.data` 22,528 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler/shim helpers (`src/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/{lib,timing,cbid_names,scopes,metadata,activities,nvtx,profiler,qmd,dyn_graph,ptx_graph,graphs,etbl,state,buffers,registries,symbols,loader,dispatch,api}.rs`, 215 lines of C ABI/TLS/wrapper glue in `cupti/src/shim.c`, and `src/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
+The verified Rust modules account for 28.41% of production SLOC (1,744 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 20, `PT_TLS` 66 bytes, `.data` 22,528 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler/shim helpers (`src/core/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs`, 215 lines of C ABI/TLS/wrapper glue in `cupti/c/shim.c`, and `src/ffi/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/ffi/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by
 extracted function. The count includes the wrapper generator and its
-`cupti/src/apis` input once each. Generated output, tests, benchmarks,
+`cupti/c/apis` input once each. Generated output, tests, benchmarks,
 external libraries and the toolchain are outside this source metric.
 
 [Validator completeness](../verification/Rupti/Proofs/Completeness.lean)
@@ -220,7 +220,7 @@ device cache maintenance are outside the proof.
 * `Issued` records an actual successful `ring.claim` return. The proof
   derives the cursor increment, stamp and wrap guard from that call.
   `Tagged` connects the extracted order numbers to native event labels.
-  The excluded `src/atomic.rs` adapter must issue the CAS, word
+  The excluded `src/ffi/atomic.rs` adapter must issue the CAS, word
   transfers and sequence operations at the indicated addresses. It maps
   0, 1 and 2 to relaxed, acquire and release. Rust and C compiler lowering
   and the CPU implementation of each ordering remain trusted. A successful cursor CAS reads its immediate predecessor. Induction on
@@ -370,7 +370,7 @@ global signal safety of host code or progress of external callbacks.
 ### ABI evidence for `Redlines.Accepted`
 
 For each ELF file, `tests/run.sh` and `tests/cupti.sh` invoke
-`tests/check_abi_provenance.py`. It reconstructs the declarations used by
+`tests/abi/check_abi_provenance.py`. It reconstructs the declarations used by
 `Redlines.checkedArtifacts`, compares them with the Lean source and writes
 a sibling `.checked.json` receipt with the SHA-256 digest, export names
 and GLIBC versions. The host and two toolkit builds are checked separately.
@@ -384,7 +384,7 @@ and the relative order of the cursor, fence, data and credit operations.
 Lean does not parse binaries or prove that the toolchain preserved these
 operations. The evidence applies only to the builds named by the receipts.
 
-`tests/headers.json` pins each input by revision and SHA-256. OpenRM supplies
+`tests/abi/headers.json` pins each input by revision and SHA-256. OpenRM supplies
 the control and allocation declarations and the C56F channel fields. QMD
 V03 and V05 come from the separate NVIDIA open-gpu-doc repository. The
 layout probe compiles the relevant C declarations and compares native
@@ -392,8 +392,8 @@ sizes and offsets with the Rust types. Report checks perturb each input
 bit in both slots. The cache is under `target/vendor-headers`. A cold run
 needs access to the pinned upstream files and PyPI.
 
-`tests/check_cupti_layout.py` verifies wheel digests before compiling the
-assertions in `tests/cupti_layout.c` against NVIDIA CUDA 12.9 and 13.5
+`tests/abi/check_cupti_layout.py` verifies wheel digests before compiling the
+assertions in `tests/abi/cupti_layout.c` against NVIDIA CUDA 12.9 and 13.5
 headers. Both contain the 56-byte CudaEvent2 layout. The test reads bytes
 produced by the Rust encoder into the declared types, including the
 deprecated record versions used by each profile. It also checks the optional

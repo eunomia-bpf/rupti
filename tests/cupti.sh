@@ -17,8 +17,8 @@ aarch64)
   ;;
 *) exit 2 ;;
 esac
-CC="$cc" python3 tests/check_cupti_layout.py
-python3 tests/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
+CC="$cc" python3 tests/abi/check_cupti_layout.py
+python3 tests/abi/check_abi_provenance.py "$out/librupti_cupti.so" "$out/librupti_cupti.so.12"
 # Verify static PT_TLS stays <= 256 bytes so late dlopen("libcupti.so.13") never exhausts glibc static TLS surplus.
 python3 - "$out/librupti_cupti.so" "$out/librupti_cupti.so.12" <<'PY'
 import re, subprocess, sys
@@ -39,28 +39,28 @@ PY
 unset NVTX_INJECTION64_PATH RUPTI_GRAPH_TIMING RUPTI_TEST_SM RUPTI_TEST_HIGH_VA RUPTI_FORCE_PTX_GRAPH RUPTI_GRAPH_NODE_BUDGET RUPTI_GRAPH_BANKS EXPECT_NODES EXPECT_BANKS
 dir=$out/cupti-tests
 mkdir -p "$dir"
-compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude "$@"; }
+compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
 mkdir -p "$dir/pm"
-compile -DPM_PROVIDER -shared -fPIC tests/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
 for major in 12 13; do
-  compile tests/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
+  compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
 done
-compile -DPARITY_DRIVER -fPIC -shared tests/cupti_parity_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
-compile tests/cupti_parity_test.c -ldl -pthread -o "$dir/parity"
+compile -DPARITY_DRIVER -fPIC -shared tests/cupti/cupti_parity_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+compile tests/cupti/cupti_parity_test.c -ldl -pthread -o "$dir/parity"
 for major in 12 13; do
   runtime=libcudart.so.$major
-  compile -DPARITY_RUNTIME -fPIC -shared tests/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
+  compile -DPARITY_RUNTIME -fPIC -shared tests/cupti/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
   (unset LD_PRELOAD
    run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
    (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err"
    grep -Fq "[rupti] backend=events" "$dir/debug_events.err"
    grep -Fq "[rupti] finalize backend=events drops_total=0" "$dir/debug_events.err")
 done
-compile -DETBL_DRIVER -fPIC -shared tests/cupti_etbl_test.c tests/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+compile -DETBL_DRIVER -fPIC -shared tests/cupti/cupti_etbl_test.c tests/cupti/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
-  compile tests/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
+  compile tests/cupti/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err"
   grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl.err"
@@ -68,7 +68,7 @@ for major in 12 13; do
   (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err"
   grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl_preload.err"
   grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl_preload.err"
-  compile tests/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
+  compile tests/cupti/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"
   run RUPTI_GRAPH_TIMING=whole "$dir/scale" 120
   run RUPTI_TEST_SM=75 "$dir/scale" 75 high
@@ -76,21 +76,21 @@ for major in 12 13; do
     run RUPTI_TEST_SM=$sm "$dir/scale" "$sm"
   done
 done
-compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+compile -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   lib=libcupti.so.$major
   runtime=libcudart.so.$major
   readelf -d "$out/$lib" | grep -F "Library soname: [$lib]"
   nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"
-  sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti_test.h | sort > "$dir/expected"
+  sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti/cupti_test.h | sort > "$dir/expected"
   diff -u "$dir/expected" "$dir/symbols"
-  sed "s/MAJOR/$major/" tests/cupti.abi | diff -u - "$dir/symbols"
+  sed "s/MAJOR/$major/" tests/abi/cupti.abi | diff -u - "$dir/symbols"
   test "$(wc -l < "$dir/symbols")" -eq 51
   nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjection(Nvtx2)?)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
   echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
-  compile -DRUNTIME -fPIC -shared tests/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
+  compile -DRUNTIME -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"
   caller() {
-    compile -DPROFILE=$major -Itests tests/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
+    compile -DPROFILE=$major tests/cupti/cupti_kineto_test.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed "$@" -l:"$lib" -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -ldl -pthread -o "$dir/kineto"
   }
   caller
   run LAZY_TEST=1 "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1"
@@ -102,7 +102,7 @@ for major in 12 13; do
   (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1; run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
   (export RUPTI_GRAPH_NODE_BUDGET=32 EXPECT_NODES=1 RUPTI_GRAPH_BANKS=8 EXPECT_BANKS=1
    run LD_PRELOAD="$out/$lib" "$dir/kineto" "$dir/$runtime" "$dir/libcuda.so.1")
-  compile -DPROFILE=$major tests/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
+  compile -DPROFILE=$major tests/c/negative_security.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed \
     -l:"$lib" -l:"$runtime" -l:libcuda.so.1 -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/negative-$major"
   (export RUPTI_GRAPH_NODE_BUDGET=32; run LD_PRELOAD="$out/$lib" "$dir/negative-$major")
   # Verify late dlopen after consuming 1,000 B of initial-exec TLS (PyTorch/libgomp drop-in scenario).
@@ -167,7 +167,7 @@ EOF
   run LATE_DLOPEN=1 "$dir/late_dlopen-$major" "$(readlink -f "$out/$lib")"
 done
 if [ "${1:-native}" = native ]; then
-  compile tests/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
+  compile tests/cupti/cupti_bench.c -L"$out" -L"$dir" -Wl,-z,now,--no-as-needed -l:libcupti.so.13 \
     -l:libcudart.so.13 -l:libcuda.so.1 -ldl -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/bench"
   "$dir/bench"
   (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
@@ -175,11 +175,11 @@ if [ "${1:-native}" = native ]; then
    MOCK_STAMP_FAILURE=1 "$dir/bench"
    RUPTI_GRAPH_TIMING=events "$dir/bench")
   # Exercise device rows and the mapped fallback with the same wrap/loss oracle.
-  compile -DDEVICE_STAMPS -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+  compile -DDEVICE_STAMPS -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
   (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
    "$dir/bench"
    MOCK_STAMP_FAILURE=1 "$dir/bench")
-  compile -fPIC -shared tests/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+  compile -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
   for banks in 1 8; do
     RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=$banks "$dir/bench"
   done

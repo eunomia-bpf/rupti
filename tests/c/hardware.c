@@ -1,5 +1,5 @@
 #include "rupti.h"
-#include "../benchmarks/cuda_context.h"
+#include "../../benchmarks/probe/cuda_context.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>

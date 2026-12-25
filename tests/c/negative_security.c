@@ -20,7 +20,7 @@ static unsigned cases, rejected;
 static void *bad[] = {NULL, (void *)1, (void *)(UINTPTR_MAX - 7)};
 #define EACH_BAD for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i)
 #ifndef PROFILE
-#include "../benchmarks/pma_packet.h"
+#include "../../benchmarks/probe/pma_packet.h"
 extern void mock_graph(rupti_graph *, int);
 static rupti_partial states[2048];
 static rupti_graph graph;
