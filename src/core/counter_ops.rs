@@ -53,6 +53,7 @@ pub struct StreamAcc {
     pub has_pending: bool,
     pub cur_ts: u64,
     pub cur_words: [u32; 20],
+    pub cur_sm0_parts: u32,
 }
 
 pub struct ClientState {
@@ -935,10 +936,11 @@ pub fn drain_span_ops<O: CounterOs>(
                         time: acc.cur_ts,
                         words: acc.cur_words,
                         peak_warps: peak,
-                        reserved: 0,
+                        reserved: acc.cur_sm0_parts,
                     };
                     *emitted = emitted.saturating_add(1);
                     acc.cur_words[4] = 0;
+                    acc.cur_sm0_parts = 0;
                     acc.cur_ts = rec.timestamp_ns;
                     acc.has_pending = true;
                     off = off.saturating_add(32);
@@ -947,6 +949,7 @@ pub fn drain_span_ops<O: CounterOs>(
                 }
             } else {
                 acc.cur_words[4] = 0;
+                acc.cur_sm0_parts = 0;
                 acc.cur_ts = rec.timestamp_ns;
                 acc.has_pending = true;
                 off = off.saturating_add(32);
@@ -954,6 +957,9 @@ pub fn drain_span_ops<O: CounterOs>(
         } else {
             if rec.kind == 2 {
                 pma::pma_record_apply(&mut acc.cur_words, &rec);
+                if rec.tag == pma::PMA_TAG_SM0 {
+                    acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
+                }
             }
             off = off.saturating_add(32);
         }
@@ -994,6 +1000,7 @@ pub fn drain_client_ops<O: CounterOs>(
         };
         client.stream.has_pending = false;
         client.stream.cur_words = [0; 20];
+        client.stream.cur_sm0_parts = 0;
         return (0, 0, true);
     }
     let avail = cur.available & !31;
@@ -1048,10 +1055,11 @@ pub fn drain_client_ops<O: CounterOs>(
                 time: client.stream.cur_ts,
                 words: client.stream.cur_words,
                 peak_warps: peak,
-                reserved: 0,
+                reserved: client.stream.cur_sm0_parts,
             };
             emitted = emitted.saturating_add(1);
             client.stream.has_pending = false;
+            client.stream.cur_sm0_parts = 0;
         }
     }
     (0, emitted, false)
@@ -1095,6 +1103,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.has_pending = false;
         client.stream.cur_ts = 0;
         client.stream.cur_words = [0; 20];
+        client.stream.cur_sm0_parts = 0;
         client.stream.streaming = true;
     }
     rc

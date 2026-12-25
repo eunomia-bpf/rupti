@@ -92,7 +92,8 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
         U seq = atomic_fetch_add(&dma_seq, 1) + 1;
         out[n].time = (Q)seq * 100000;
         out[n].peak_warps = 20;
-        out[n].reserved = 0;
+        // Simulate 2 PMA_TAG_SM0 partitions aggregated into words[4] (Issue #72).
+        out[n].reserved = 2;
         for (U w = 0; w < 20; ++w)
             out[n].words[w] = seq * inc[w];
         ++n;
@@ -273,23 +274,15 @@ int main(void) {
     for (unsigned i = 0; i < 21; ++i)
         assert(res4[i] == exp4[i]);
 
-    // Verify all 32 derived spellings, aliases, and >=65-byte names (Issue #70).
+    // Verify all 23 derived spellings, aliases, and >=65-byte names (Issues #70, #72).
     // CounterSample delta = {10, 5, 80, 90, 20, 15, 100, 50, 60, 40, 50, 11, 12, 13, 14, ...},
-    // elapsed_ns = 100_000 (1e-4 s -> rate = delta * 1e4).
-    static const char *derived_names[32] = {
+    // elapsed_ns = 100_000 (1e-4 s -> sum rate = delta * 1e4), reserved = 2 SM0 partitions
+    // (so {gpc,sm}__cycles_elapsed.avg.per_second = 20 / 2 / 1e-4 = 100_000 Hz, NOT 200_000 Hz).
+    static const char *derived_names[23] = {
         "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
         "sm__pipe_tensor_cycles_active_realtime.sum",
         "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
         "sm__issue_active.avg.pct_of_peak_sustained_elapsed",
-        "lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
-        "lts__throughput.avg.pct_of_peak_sustained_elapsed",
-        "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
         "dramc__bytes.sum",
         "dramc__bytes_read.sum",
         "dramc__bytes_write.sum",
@@ -310,37 +303,75 @@ int main(void) {
         "PCI.TriageCompute.pcie__write_bytes.sum",
         "PCI.TriageCompute.pcie__write_bytes.sum.per_second",
     };
-    double derived_exp[32] = {
-        50.0, 5.0, 25.0, 18.75, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0,
-        100.0, 100.0, 100.0, 90.0, 40.0, 50.0, 200000.0, 200000.0, 900000.0,
+    double derived_exp[23] = {
+        50.0, 5.0, 25.0, 18.75, 90.0, 40.0, 50.0, 100000.0, 100000.0, 900000.0,
         900000.0, 400000.0, 400000.0, 500000.0, 500000.0, 110000.0, 120000.0,
         130000.0, 13.0, 130000.0, 140000.0, 14.0, 140000.0,
     };
-    double derived_res[32] = {0};
-    ProfilerHostConfigAddMetrics md = {sizeof md, NULL, h4, derived_names, 32};
+    double derived_res[23] = {0};
+    ProfilerHostConfigAddMetrics md = {sizeof md, NULL, h4, derived_names, 23};
     assert(!cuptiProfilerHostConfigAddMetrics(&md));
-    PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 32, 2, 0};
+    PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 23, 2, 0};
     assert(!cuptiPmSamplingGetCounterDataSize(&szd));
     ProfilerHostEvaluateToGpuValues evd = {sizeof evd, NULL, h4, data4, sizeof data4,
-                                           0, derived_names, 32, derived_res};
+                                           0, derived_names, 23, derived_res};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&evd));
-    for (unsigned i = 0; i < 32; ++i)
+    for (unsigned i = 0; i < 23; ++i)
         assert(derived_res[i] == derived_exp[i]);
 
-    // Verify all 53 spellings can be requested together in a single batch (decoupled from 20-bit slot mask).
-    const char *all53[53];
-    double all53_res[53] = {0};
+    // Verify reserved == 0 (legacy/polled single-partition sample) defaults to 1 partition (200_000 Hz).
+    uint8_t single_part[sizeof(ImageHeader) + sizeof(CounterSample)];
+    memcpy(single_part, data4, sizeof single_part);
+    ((ImageHeader *)single_part)->count = 1;
+    ((CounterSample *)(single_part + sizeof(ImageHeader)))->reserved = 0;
+    const char *clk_only[2] = {
+        "gpc__cycles_elapsed.avg.per_second",
+        "sm__cycles_elapsed.avg.per_second",
+    };
+    double clk_vals[2] = {0};
+    ProfilerHostEvaluateToGpuValues ev_clk = {sizeof ev_clk, NULL, h4, single_part,
+                                              sizeof single_part, 0, clk_only, 2, clk_vals};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev_clk));
+    assert(clk_vals[0] == 200000.0 && clk_vals[1] == 200000.0);
+
+    // Verify dimensionally-unsupported DRAM/L2 throughput % metrics cleanly return
+    // CUPTI_ERROR_NOT_SUPPORTED (27) so clients fall back to exact .sum.per_second rates (Issue #72).
+    static const char *unsupported_pct[9] = {
+        "lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
+        "lts__throughput.avg.pct_of_peak_sustained_elapsed",
+        "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
+    };
+    for (unsigned i = 0; i < 9; ++i) {
+        const char *one[1] = {unsupported_pct[i]};
+        ProfilerHostConfigAddMetrics bad_add = {sizeof bad_add, NULL, h4, one, 1};
+        assert(cuptiProfilerHostConfigAddMetrics(&bad_add) == 27);
+        double bad_out = -3.0;
+        ProfilerHostEvaluateToGpuValues bad_ev = {sizeof bad_ev, NULL, h4, data4,
+                                                  sizeof data4, 0, one, 1, &bad_out};
+        assert(cuptiProfilerHostEvaluateToGpuValues(&bad_ev) == 27);
+        assert(bad_out == -3.0);
+    }
+
+    // Verify all 44 spellings can be requested together in a single batch (decoupled from 20-bit slot mask).
+    const char *all44[44];
+    double all44_res[44] = {0};
     for (unsigned i = 0; i < 21; ++i)
-        all53[i] = names[i];
-    for (unsigned i = 0; i < 32; ++i)
-        all53[21 + i] = derived_names[i];
-    ProfilerHostEvaluateToGpuValues ev53 = {sizeof ev53, NULL, h4, data4, sizeof data4,
-                                            0, all53, 53, all53_res};
-    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev53));
+        all44[i] = names[i];
+    for (unsigned i = 0; i < 23; ++i)
+        all44[21 + i] = derived_names[i];
+    ProfilerHostEvaluateToGpuValues ev44 = {sizeof ev44, NULL, h4, data4, sizeof data4,
+                                            0, all44, 44, all44_res};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev44));
     for (unsigned i = 0; i < 21; ++i)
-        assert(all53_res[i] == exp4[i]);
-    for (unsigned i = 0; i < 32; ++i)
-        assert(all53_res[21 + i] == derived_exp[i]);
+        assert(all44_res[i] == exp4[i]);
+    for (unsigned i = 0; i < 23; ++i)
+        assert(all44_res[21 + i] == derived_exp[i]);
 
     // Overlong (>=128 byte) metric name must fail cleanly with CUPTI_ERROR_NOT_SUPPORTED (27).
     const char *overlong[1] = {
