@@ -28,7 +28,7 @@ const EINTR: c_int = 4;
 const EACCES: c_int = 13;
 const ENODEV: c_int = 19;
 
-const METRIC_SPECS: [(&[u8], u32); 53] = [
+const METRIC_SPECS: [(&[u8], u32); 44] = [
     (b"sm__cycles_active.sum", 0),
     (b"sm__cycles_elapsed.sum", 1),
     (b"sm__inst_issued.sum", 2),
@@ -69,49 +69,25 @@ const METRIC_SPECS: [(&[u8], u32); 53] = [
         5,
     ),
     (b"sm__issue_active.avg.pct_of_peak_sustained_elapsed", 22),
-    (b"lts__t_sectors.avg.pct_of_peak_sustained_elapsed", 23),
-    (b"lts__throughput.avg.pct_of_peak_sustained_elapsed", 23),
-    (
-        b"lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
-        23,
-    ),
-    (
-        b"dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        24,
-    ),
-    (
-        b"dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        25,
-    ),
-    (b"dram__throughput.avg.pct_of_peak_sustained_elapsed", 26),
-    (
-        b"dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        24,
-    ),
-    (
-        b"dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        25,
-    ),
-    (b"dramc__throughput.avg.pct_of_peak_sustained_elapsed", 26),
     (b"dramc__bytes.sum", 9),
     (b"dramc__bytes_read.sum", 10),
     (b"dramc__bytes_write.sum", 11),
-    (b"gpc__cycles_elapsed.avg.per_second", 27),
-    (b"sm__cycles_elapsed.avg.per_second", 27),
-    (b"dram__bytes.sum.per_second", 28),
-    (b"dramc__bytes.sum.per_second", 28),
-    (b"dram__bytes_read.sum.per_second", 29),
-    (b"dramc__bytes_read.sum.per_second", 29),
-    (b"dram__bytes_write.sum.per_second", 30),
-    (b"dramc__bytes_write.sum.per_second", 30),
-    (b"nvlrx__bytes.sum.per_second", 31),
-    (b"nvltx__bytes.sum.per_second", 32),
-    (b"pcie__read_bytes.sum.per_second", 33),
+    (b"gpc__cycles_elapsed.avg.per_second", 23),
+    (b"sm__cycles_elapsed.avg.per_second", 23),
+    (b"dram__bytes.sum.per_second", 24),
+    (b"dramc__bytes.sum.per_second", 24),
+    (b"dram__bytes_read.sum.per_second", 25),
+    (b"dramc__bytes_read.sum.per_second", 25),
+    (b"dram__bytes_write.sum.per_second", 26),
+    (b"dramc__bytes_write.sum.per_second", 26),
+    (b"nvlrx__bytes.sum.per_second", 27),
+    (b"nvltx__bytes.sum.per_second", 28),
+    (b"pcie__read_bytes.sum.per_second", 29),
     (b"PCI.TriageCompute.pcie__read_bytes.sum", 14),
-    (b"PCI.TriageCompute.pcie__read_bytes.sum.per_second", 33),
-    (b"pcie__write_bytes.sum.per_second", 34),
+    (b"PCI.TriageCompute.pcie__read_bytes.sum.per_second", 29),
+    (b"pcie__write_bytes.sum.per_second", 30),
     (b"PCI.TriageCompute.pcie__write_bytes.sum", 15),
-    (b"PCI.TriageCompute.pcie__write_bytes.sum.per_second", 34),
+    (b"PCI.TriageCompute.pcie__write_bytes.sum.per_second", 30),
 ];
 
 #[repr(C)]
@@ -511,7 +487,7 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some(s) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns);
+            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns, s.reserved);
             if let Some(dst) = result.get_mut(i) {
                 *dst = num as f64 / den as f64;
             }
@@ -734,7 +710,7 @@ unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
         end: current.time,
         delta: profiler_sample_deltas(&prev.words, &current.words),
         peak_warps: current.peak_warps,
-        reserved: 0,
+        reserved: current.reserved,
     };
     unsafe { publish_sample(slot, &sample) };
     *prev = current;
@@ -835,7 +811,7 @@ unsafe fn drain_dma_samples(slot: &ProfilerSlot, overflow_out: &mut bool) -> c_i
                     end: item.time,
                     delta: profiler_sample_deltas(&prev.words, &item.words),
                     peak_warps: item.peak_warps,
-                    reserved: 0,
+                    reserved: item.reserved,
                 };
                 unsafe { publish_sample(slot, &sample) };
                 *prev = item;

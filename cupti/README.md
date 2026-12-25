@@ -160,23 +160,25 @@ periodic background snapshot worker otherwise. In host-trigger mode
 caller provides space for up to 65,536 samples. Use the same implementation to
 produce and read config and counter images; vendor images are incompatible.
 
-Supported metric groups (53 standard CUPTI/NVPW spellings across 35 verified
+Supported metric groups (44 standard CUPTI/NVPW spellings across 31 verified
 formulas, up to 127-byte names):
 
 * SM compute & issue: `sm__cycles_active.sum`,
   `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
   `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
-  `gpc__cycles_elapsed.avg.per_second`, `sm__inst_issued.sum`,
+  `gpc__cycles_elapsed.avg.per_second` (normalized by the number of `SM0`
+  partitions aggregated in each sample), `sm__inst_issued.sum`,
   `sm__issue_active.avg.pct_of_peak_sustained_elapsed`,
   `sm__warps_active.avg.pct_of_peak_sustained_active`,
   `sm__pipe_tensor_cycles_active{.sum,.avg.pct_of_peak_sustained_elapsed}` and
   `sm__pipe_tensor_cycles_active_realtime{.sum,.avg.pct_of_peak_sustained_elapsed}`.
 * Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
-  `lts__t_sector_hit_rate.pct`,
-  `lts__{t_sectors,throughput,t_sector_throughput}.avg.pct_of_peak_sustained_elapsed`,
-  `dram__` and `dramc__` `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`,
-  and `dram__`/`dramc__`
-  `{throughput,read_throughput,write_throughput}.avg.pct_of_peak_sustained_elapsed`.
+  `lts__t_sector_hit_rate.pct`, and `dram__`/`dramc__`
+  `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}` (DRAM/L2
+  `%_of_peak_sustained_elapsed` throughput percentages intentionally return
+  `CUPTI_ERROR_NOT_SUPPORTED` until chip-wide OpenRM FBP/LTS peak-sustained
+  denominators are wired, so callers fall back cleanly to exact `.sum.per_second`
+  byte rates instead of clamped percentages).
 * Interconnect & warp stalls: `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`,
   `[PCI.TriageCompute.]pcie__{read,write}_bytes{.sum,.sum.per_second}`, and the
   five `smsp__warp_issue_stalled_*_per_warp_active.pct` reasons

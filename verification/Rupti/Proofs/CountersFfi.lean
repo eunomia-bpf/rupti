@@ -771,4 +771,136 @@ theorem stream_drain_slot_ops_requires_slot {O : Type} (inst : counter_ops.Count
   unfold counter_ops.stream_drain_slot_ops
   simp [CoreModels.core.option.Option.as_mut]
 
+/-- Each `PMA_TAG_SM0` counter packet (`kind = 2`) increments `StreamAcc.cur_sm0_parts`
+    (saturating at `u32::MAX`) so multi-partition elapsed cycles normalize accurately. -/
+theorem drain_span_ops_sm0_increments_parts {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+    (base : Usize) (peak : U32) (start len off : U64)
+    (acc : counter_ops.StreamAcc) (out : Slice counter_ops.FullSnapshot) (emitted : Usize)
+    (words : Array U32 8#usize) (rec : pma.PmaRecord) (okFlag : Bool) (a : Array U32 20#usize)
+    (hrem : 32 ≤ len.val - off.val)
+    (hread : ∀ addr : U64, inst.read_pma_packet os base addr = ok words)
+    (hdec : pma.decode_pma_packet words = ok rec)
+    (hkind : rec.kind = 2#u8)
+    (htag : rec.tag = pma.PMA_TAG_SM0)
+    (happly : pma.pma_record_apply acc.cur_words rec = ok (okFlag, a)) :
+    counter_ops.drain_span_ops_loop.body inst os base peak start len acc out emitted off false
+      ⦃ r => ∃ acc' off', r = .cont (acc', out, emitted, off', false) ∧
+        acc'.cur_words = a ∧
+        acc'.cur_sm0_parts.val = min 4294967295 (acc.cur_sm0_parts.val + 1) ⦄ := by
+  unfold counter_ops.drain_span_ops_loop.body
+  simp only [Bool.false_eq_true, ite_false]
+  have hsub : CoreModels.core.num.U64.saturating_sub len off ⦃ d => 32 ≤ d.val ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_sub rust_primitives.arithmetic.saturating_sub_u64
+    step*
+    have hlt : len.bv.toNat - off.bv.toNat < 2 ^ 64 := by scalar_tac
+    simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, UScalarTy.numBits,
+      Nat.max_eq_right (Nat.zero_le _)]
+    rw [Nat.mod_eq_of_lt hlt]
+    exact hrem
+  apply spec_bind hsub; intro d hd
+  have hge : d >= 32#u64 := by scalar_tac
+  simp only [hge, ite_true]
+  have hadd : CoreModels.core.num.U64.wrapping_add start off ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.wrapping_add rust_primitives.arithmetic.wrapping_add_u64
+    step*
+  apply spec_bind hadd; intro addr _
+  simp only [hread addr, bind_ok, hdec, hkind, htag, happly, ite_true]
+  have hne1 : ¬((2#u8 : U8) = 1#u8) := by decide
+  simp only [hne1, ite_false]
+  have hsat : CoreModels.core.num.U32.saturating_add acc.cur_sm0_parts 1#u32
+      ⦃ p => p.val = min 4294967295 (acc.cur_sm0_parts.val + 1) ⦄ := by
+    unfold CoreModels.core.num.U32.saturating_add rust_primitives.arithmetic.saturating_add_u32
+    step*
+    have hmax32 : UScalar.max UScalarTy.U32 = 4294967295 := by scalar_tac
+    have hlt : min 4294967295 (acc.cur_sm0_parts.bv.toNat + 1) < 2 ^ 32 := by
+      have : acc.cur_sm0_parts.bv.toNat < 2 ^ 32 := acc.cur_sm0_parts.bv.isLt
+      omega
+    simp only [UScalar.saturating_add, UScalar.val, hmax32, BitVec.toNat_ofNat,
+      UScalarTy.numBits, show (1#u32 : U32).bv.toNat = 1 by rfl]
+    rw [Nat.mod_eq_of_lt hlt]
+  have hacc1 :
+      (let (_, a) := (okFlag, a)
+       do
+         let i2 ← CoreModels.core.num.U32.saturating_add acc.cur_sm0_parts 1#u32
+         ok { acc with cur_words := a, cur_sm0_parts := i2 })
+      ⦃ acc1 => acc1.cur_words = a ∧
+        acc1.cur_sm0_parts.val = min 4294967295 (acc.cur_sm0_parts.val + 1) ⦄ := by
+    apply spec_bind hsat; intro p hp
+    exact (spec_ok _).mpr ⟨rfl, hp⟩
+  apply spec_bind hacc1; intro acc1 ⟨hw, hp⟩
+  have hoff : CoreModels.core.num.U64.saturating_add off 32#u64 ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
+    step*
+  apply spec_bind hoff; intro off' _
+  apply (spec_ok _).mpr
+  exact ⟨acc1, off', rfl, hw, hp⟩
+
+/-- On a sample trigger (`kind = 1`) with a pending snapshot and space in `out`,
+    `drain_span_ops_loop.body` emits `FullSnapshot.reserved = acc.cur_sm0_parts`
+    and resets both `cur_words[4]` and `cur_sm0_parts` to zero for the next interval. -/
+theorem drain_span_ops_trigger_emits_sm0_parts {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+    (base : Usize) (peak : U32) (start len off : U64)
+    (acc : counter_ops.StreamAcc) (out : Slice counter_ops.FullSnapshot) (emitted : Usize)
+    (words : Array U32 8#usize) (rec : pma.PmaRecord)
+    (hrem : 32 ≤ len.val - off.val)
+    (hpending : acc.has_pending = true)
+    (hbound : emitted.val < out.val.length)
+    (hread : ∀ addr : U64, inst.read_pma_packet os base addr = ok words)
+    (hdec : pma.decode_pma_packet words = ok rec)
+    (hkind : rec.kind = 1#u8) :
+    counter_ops.drain_span_ops_loop.body inst os base peak start len acc out emitted off false
+      ⦃ r => ∃ acc' out' emitted' off' snap, r = .cont (acc', out', emitted', off', false) ∧
+        out'.val[emitted.val]? = some snap ∧
+        snap.reserved = acc.cur_sm0_parts ∧
+        acc'.cur_sm0_parts = 0#u32 ∧
+        acc'.cur_words.val[4]! = 0#u32 ∧
+        acc'.cur_ts = rec.timestamp_ns ⦄ := by
+  unfold counter_ops.drain_span_ops_loop.body
+  simp only [Bool.false_eq_true, ite_false]
+  have hsub : CoreModels.core.num.U64.saturating_sub len off ⦃ d => 32 ≤ d.val ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_sub rust_primitives.arithmetic.saturating_sub_u64
+    step*
+    have hlt : len.bv.toNat - off.bv.toNat < 2 ^ 64 := by scalar_tac
+    simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, UScalarTy.numBits,
+      Nat.max_eq_right (Nat.zero_le _)]
+    rw [Nat.mod_eq_of_lt hlt]
+    exact hrem
+  apply spec_bind hsub; intro d hd
+  have hge : d >= 32#u64 := by scalar_tac
+  simp only [hge, ite_true]
+  have hadd : CoreModels.core.num.U64.wrapping_add start off ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.wrapping_add rust_primitives.arithmetic.wrapping_add_u64
+    step*
+  apply spec_bind hadd; intro addr _
+  simp only [hread addr, bind_ok, hdec, hkind, hpending, ite_true]
+  have hgm : CoreModels.core.slice.Slice.get_mut
+      (CoreModels.core.Usize.Insts.CoreSliceIndexSliceIndexSliceT counter_ops.FullSnapshot) out emitted
+      ⦃ p => ∃ cur, p.1 = .Some cur ∧ ∀ v, (p.2 (.Some v)).val = out.val.set emitted.val v ⦄ := by
+    unfold CoreModels.core.slice.Slice.get_mut
+      CoreModels.core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+      CoreModels.core.Usize.Insts.CoreSliceIndexSliceIndexSliceT.get_mut
+      rust_primitives.slice.slice_length rust_primitives.slice.slice_index_mut
+    step*
+    simp_all [global_simps]
+  apply spec_bind hgm; rintro ⟨o, back⟩ ⟨cur, ho, hback⟩; dsimp only at ho hback; subst ho
+  have hemit : CoreModels.core.num.Usize.saturating_add emitted 1#usize ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.Usize.saturating_add rust_primitives.arithmetic.saturating_add_usize
+    step*
+  apply spec_bind hemit; intro emitted' _
+  have hupd : Array.update acc.cur_words 4#usize 0#u32 ⦃ a => a.val[4]! = 0#u32 ⦄ := by
+    step*; simp_all [global_simps]
+  apply spec_bind hupd; intro a ha
+  have hoff : CoreModels.core.num.U64.saturating_add off 32#u64 ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
+    step*
+  apply spec_bind hoff; intro off' _
+  apply (spec_ok _).mpr
+  let snap : counter_ops.FullSnapshot :=
+    { time := acc.cur_ts, words := acc.cur_words, peak_warps := peak, reserved := acc.cur_sm0_parts }
+  refine ⟨{ acc with has_pending := true, cur_ts := rec.timestamp_ns, cur_words := a, cur_sm0_parts := 0#u32 },
+    back (.Some snap), emitted', off', snap, ?_, ?_, rfl, rfl, ha, rfl⟩
+  · simp [snap]
+  · rw [hback]
+    simp [List.getElem?_set_self hbound]
+
 end CountersFfiProof
