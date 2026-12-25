@@ -492,15 +492,40 @@ pub(crate) extern "C" fn etbl_active() -> bool {
     ETBL_STATE.load(Ordering::Acquire) == 2
 }
 
-pub(crate) extern "C" fn etbl_in_internal_cb() -> bool {
+pub(crate) fn etbl_in_internal_cb() -> bool {
     unsafe { (*tls_ptr()).in_alloc }
 }
 
-pub(crate) extern "C" fn etbl_set_in_alloc(v: bool) -> bool {
+pub(crate) fn etbl_set_in_alloc(v: bool) -> bool {
     let tls = tls_ptr();
     let prev = unsafe { (*tls).in_alloc };
     unsafe { (*tls).in_alloc = v };
     prev
+}
+
+pub(crate) struct InAllocGuard {
+    prev: bool,
+}
+
+impl InAllocGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        Self {
+            prev: etbl_set_in_alloc(true),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn leave(self) {
+        drop(self);
+    }
+}
+
+impl Drop for InAllocGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let _ = etbl_set_in_alloc(self.prev);
+    }
 }
 
 pub(crate) fn etbl_in_hw_cb() -> bool {
@@ -598,7 +623,7 @@ fn find_ring(ctx: *mut c_void) -> c_int {
     -1
 }
 
-pub(crate) extern "C" fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool {
+pub(crate) fn etbl_is_default_stream(ctx: *mut c_void, stream: *mut c_void) -> bool {
     if ctx.is_null() || (stream as usize) <= 2 {
         return false;
     }
@@ -723,7 +748,7 @@ fn cap_stream_has(stream: *mut c_void) -> bool {
     false
 }
 
-pub(crate) extern "C" fn etbl_stream_capturing(stream: *mut c_void) -> bool {
+pub(crate) fn etbl_stream_capturing(stream: *mut c_void) -> bool {
     if ffi::capture_depth() == 0 {
         return false;
     }
@@ -1329,7 +1354,7 @@ pub(crate) unsafe fn match_graph_node(
     }
 }
 
-pub(crate) extern "C" fn etbl_fast_mask(ctx: *mut c_void) -> u64 {
+pub(crate) fn etbl_fast_mask(ctx: *mut c_void) -> u64 {
     let k = ffi::kinds();
     if !scopes::scope_is_scoped() {
         k

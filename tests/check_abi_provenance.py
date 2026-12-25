@@ -39,18 +39,32 @@ def adapters():
         return re.sub(r",(?=\))", "", re.sub(r"\s+", "", (ROOT / path).read_text()))
 
     cupti_rs = "".join(compact(p) for p in (
-        "cupti/src/state.rs", "cupti/src/buffers.rs", "cupti/src/dispatch.rs", "cupti/src/api.rs",
+        "cupti/src/state.rs", "cupti/src/buffers.rs", "cupti/src/loader.rs",
+        "cupti/src/dispatch.rs", "cupti/src/api.rs",
     ))
-    calls = re.findall(r"USERS\.(?:load|compare_exchange_weak|fetch_sub|fetch_and|fetch_or)\([^;]*?Ordering::\w+\)", cupti_rs)
-    expected_calls = [
+    methods = set(re.findall(r"USERS\.(\w+)\(", cupti_rs))
+    check(
+        methods,
+        {"load", "compare_exchange_weak", "fetch_sub", "fetch_and", "fetch_or"},
+        "unexpected USERS atomic methods",
+    )
+    calls = set(re.findall(r"USERS\.(?:load|compare_exchange_weak|fetch_sub|fetch_and|fetch_or)\([^;]*?Ordering::\w+\)", cupti_rs))
+    expected_calls = {
+        "USERS.load(Ordering::Relaxed)",
         "USERS.load(Ordering::Acquire)",
         "USERS.compare_exchange_weak(old,next,Ordering::AcqRel,Ordering::Relaxed)",
         "USERS.fetch_sub(ring::gate_operand(FINISH),Ordering::Release)",
         "USERS.fetch_and(ring::gate_operand(REOPEN),Ordering::AcqRel)",
         "USERS.fetch_or(ring::gate_operand(SHUTDOWN),Ordering::AcqRel)",
-    ]
-    for c in expected_calls:
-        check(c in calls, True, f"missing users atomic op: {c}")
+    }
+    check(calls, expected_calls, "USERS atomic op set")
+    for constant in (
+        "constFINISH:u32=0;",
+        "constREOPEN:u32=1;",
+        "constSHUTDOWN:u32=2;",
+        "constEXITING:u32=1u32<<31;",
+    ):
+        check(cupti_rs.count(constant), 1, constant)
     for statement in (
         "ring::callback_open(USERS.load(Ordering::Acquire),GENERATION.load(Ordering::Relaxed))",
         "ifletSome(cb)=c.callback{ifstate::can_call()",

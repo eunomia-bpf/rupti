@@ -288,8 +288,7 @@ export_cupti!(cuptiEnableDomain => rs_cupti_enable_domain);
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_unsubscribe(subscription: *mut c_void) -> c_int {
-    if unsafe { (*state::tls_core()).callback_depth } != 0
-        || state::inside_atomic().load(Ordering::Relaxed)
+    if unsafe { (*state::tls_core()).callback_depth } != 0 || state::inside_load(Ordering::Relaxed)
     {
         return 12;
     }
@@ -419,7 +418,7 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
         return 12;
     }
     let _errno = SavedErrno::new();
-    state::inside_atomic().store(true, Ordering::Relaxed);
+    state::inside_store(true, Ordering::Relaxed);
     KINDS.store(0, Ordering::SeqCst);
     scopes::reset_scopes();
     activities::reset_allocations();
@@ -443,7 +442,7 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     let _ = buffers::flush_buffers();
     reset_finalize_state();
     USERS.fetch_and(ring::gate_operand(REOPEN), Ordering::AcqRel);
-    state::inside_atomic().store(false, Ordering::Release);
+    state::inside_store(false, Ordering::Release);
     0
 }
 export_cupti!(cuptiFinalize => rs_cupti_finalize);

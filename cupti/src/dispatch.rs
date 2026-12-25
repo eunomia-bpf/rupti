@@ -248,11 +248,19 @@ pub(crate) unsafe extern "C" fn rectangular_copy(
     copy_op(0, sz[0].wrapping_mul(sz[1]).wrapping_mul(sz[2]), stream)
 }
 
+type PtrAttrFn = unsafe extern "C" fn(*mut c_void, c_int, u64) -> c_int;
+
+fn query_ptr_managed_and_type(get_attr: PtrAttrFn, ptr: u64) -> (c_int, u32, c_int, u32) {
+    let (mut is_managed, mut mtype) = (0u32, 0u32);
+    let rc_m = unsafe { get_attr(core::ptr::addr_of_mut!(is_managed).cast(), 8, ptr) };
+    let rc_t = unsafe { get_attr(core::ptr::addr_of_mut!(mtype).cast(), 2, ptr) };
+    (rc_m, is_managed, rc_t, mtype)
+}
+
 fn etbl_ptr_mem_kind(ptr: *const c_void) -> u32 {
     if ptr.is_null() || state::in_fork_child() {
         return 0;
     }
-    type PtrAttrFn = unsafe extern "C" fn(*mut c_void, c_int, u64) -> c_int;
     let Some(get_attr) = (unsafe {
         crate::fn_from_ptr::<PtrAttrFn>(loader::load_driver_sym(
             &SYM_PTR_GET_ATTR,
@@ -261,23 +269,9 @@ fn etbl_ptr_mem_kind(ptr: *const c_void) -> u32 {
     }) else {
         return 0;
     };
-    let prev = etbl::etbl_set_in_alloc(true);
-    let (mut is_managed, mut mtype) = (0u32, 0u32);
-    let rc_m = unsafe {
-        get_attr(
-            core::ptr::addr_of_mut!(is_managed).cast(),
-            8,
-            ptr as usize as u64,
-        )
-    };
-    let rc_t = unsafe {
-        get_attr(
-            core::ptr::addr_of_mut!(mtype).cast(),
-            2,
-            ptr as usize as u64,
-        )
-    };
-    let _ = etbl::etbl_set_in_alloc(prev);
+    let guard = etbl::InAllocGuard::enter();
+    let (rc_m, is_managed, rc_t, mtype) = query_ptr_managed_and_type(get_attr, ptr as usize as u64);
+    guard.leave();
     cupti_ops::ptr_mem_kind(rc_m, is_managed, rc_t, mtype)
 }
 

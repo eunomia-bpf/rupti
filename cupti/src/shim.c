@@ -121,12 +121,16 @@ _Static_assert(sizeof(Work) == 96 && offsetof(Work, node) == 72 && sizeof(ApiRec
 _Static_assert(sizeof(Operation) == 128, "operation");
 _Static_assert(sizeof(Site) == 64 && offsetof(Site, target) == 48, "site");
 _Static_assert(sizeof(DriverHook) == 24, "driver hook");
+_Static_assert(sizeof(Call) == 280 && offsetof(Call, info) == 40 &&
+                   offsetof(Call, api) == 128 && offsetof(Call, work) == 168 &&
+                   offsetof(Call, ticket) == 264 && offsetof(Call, event_record) == 272,
+               "call");
 _Static_assert(sizeof(ShimTlsCore) == 64 && offsetof(ShimTlsCore, device) == 44, "tls core");
 _Static_assert(RTLD_LAZY == 1 && RTLD_NOLOAD == 4 && RTLD_NODELETE == 0x1000 &&
                    RTLD_DI_LINKMAP == 2 && offsetof(struct link_map, l_addr) == 0,
                "glibc rtld constants");
 
-// Keep static PT_TLS at 72 bytes (`initial-exec`) so late dlopen("libcupti.so.13")
+// Keep static PT_TLS at 66 bytes (`initial-exec`) so late dlopen("libcupti.so.13")
 // never exhausts glibc static TLS surplus and never imports __tls_get_addr.
 THREAD_LOCAL atomic_bool inside, in_resolve;
 THREAD_LOCAL ShimTlsCore tls_core;

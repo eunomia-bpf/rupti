@@ -29,7 +29,7 @@ static SCOPES: [ScopeSlot; SCOPE_CAP] = [const { ScopeSlot::empty() }; SCOPE_CAP
 static SCOPED: AtomicBool = AtomicBool::new(false);
 static DOMAINS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-pub(crate) extern "C" fn scope_is_scoped() -> bool {
+pub(crate) fn scope_is_scoped() -> bool {
     SCOPED.load(Ordering::Relaxed)
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn scope_domain_update(domain: u32, id: u32, on: bool) {
     }
 }
 
-pub(crate) extern "C" fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
+pub(crate) fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
     if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }

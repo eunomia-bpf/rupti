@@ -5,12 +5,10 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 use rupti::cupti_ops;
 
 use crate::common::{self, SavedErrno};
-use crate::state::{self, DriverHook, Site, EXITING, KINDS, USERS};
+use crate::state::{self, DriverHook, Site, KINDS, RTLD_LAZY, RTLD_NOLOAD};
 use crate::{registries, scopes};
 
 const RTLD_NEXT: *mut c_void = (-1isize) as *mut c_void;
-const RTLD_LAZY: c_int = 1;
-const RTLD_NOLOAD: c_int = 4;
 const RTLD_NODELETE: c_int = 0x1000;
 
 pub(crate) const DRIVER_LIB: &CStr = c"libcuda.so.1";
@@ -86,13 +84,13 @@ pub(crate) unsafe extern "C" fn resolve(
     name: *const c_char,
     library: *const c_char,
 ) -> *mut c_void {
-    if cache.is_null() || name.is_null() || state::in_resolve_atomic().load(Ordering::Relaxed) {
+    if cache.is_null() || name.is_null() || state::in_resolve_load(Ordering::Relaxed) {
         return null_mut();
     }
     let Some(real_dlsym) = real_dlsym_fn() else {
         return null_mut();
     };
-    state::in_resolve_atomic().store(true, Ordering::Relaxed);
+    state::in_resolve_store(true, Ordering::Relaxed);
     let _errno = SavedErrno::new();
     let mut addr = unsafe { real_dlsym(RTLD_NEXT, name) };
     if addr.is_null() {
@@ -134,7 +132,7 @@ pub(crate) unsafe extern "C" fn resolve(
             (*cache).compare_exchange(null_mut(), addr, Ordering::AcqRel, Ordering::Acquire)
         };
     }
-    state::in_resolve_atomic().store(false, Ordering::Relaxed);
+    state::in_resolve_store(false, Ordering::Relaxed);
     unsafe { (*cache).load(Ordering::Acquire) }
 }
 
@@ -193,6 +191,25 @@ pub(crate) fn resolve_nvtx(cache: &'static AtomicPtr<c_void>, name: &'static CSt
     }
 }
 
+fn query_ctx_device(ctx: *mut c_void, cur_epoch: u32, core: *mut state::ShimTlsCore) {
+    type GetDevFn = unsafe extern "C" fn(*mut c_int) -> c_int;
+    let Some(get_dev) = (unsafe {
+        crate::fn_from_ptr::<GetDevFn>(load_driver_sym(&SYM_GET_DEV, c"cuCtxGetDevice"))
+    }) else {
+        return;
+    };
+    let mut ordinal: c_int = 0;
+    if unsafe { get_dev(&mut ordinal) } != 0 {
+        return;
+    }
+    registries::remember_context(ctx, ordinal as u32);
+    unsafe {
+        (*core).device = ordinal as u32;
+        (*core).ctx_epoch = cur_epoch;
+        (*core).cached_ctx = ctx;
+    }
+}
+
 #[no_mangle]
 pub(crate) extern "C" fn current_context() -> *mut c_void {
     if state::in_fork_child() {
@@ -217,22 +234,7 @@ pub(crate) extern "C" fn current_context() -> *mut c_void {
     if unsafe { get_ctx(&mut ctx) } != 0 || ctx.is_null() {
         return ctx;
     }
-    type GetDevFn = unsafe extern "C" fn(*mut c_int) -> c_int;
-    let Some(get_dev) = (unsafe {
-        crate::fn_from_ptr::<GetDevFn>(load_driver_sym(&SYM_GET_DEV, c"cuCtxGetDevice"))
-    }) else {
-        return ctx;
-    };
-    let mut ordinal: c_int = 0;
-    if unsafe { get_dev(&mut ordinal) } != 0 {
-        return ctx;
-    }
-    registries::remember_context(ctx, ordinal as u32);
-    unsafe {
-        (*core).device = ordinal as u32;
-        (*core).ctx_epoch = cur_epoch;
-        (*core).cached_ctx = ctx;
-    }
+    query_ctx_device(ctx, cur_epoch, core);
     ctx
 }
 
@@ -367,7 +369,7 @@ unsafe fn redirect_admissible(
     (unsafe { !(*out).is_null() })
         && !state::foreign_pid()
         && !state::in_fork_child()
-        && (USERS.load(Ordering::Relaxed) & EXITING) == 0
+        && !state::users_exiting()
 }
 
 unsafe fn match_driver_hook(

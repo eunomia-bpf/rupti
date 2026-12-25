@@ -17,6 +17,10 @@ use crate::{activities, buffers, etbl, graphs, loader, nvtx, profiler, timing};
 pub(crate) const CLOCK_MONOTONIC: c_int = 1;
 pub(crate) const CLOCK_MONOTONIC_RAW: c_int = 4;
 
+pub(crate) const RTLD_LAZY: c_int = 1;
+pub(crate) const RTLD_NOLOAD: c_int = 4;
+const RTLD_DI_LINKMAP: c_int = 2;
+
 pub(crate) const ACTIVITY_BIT_CALLBACK: u64 = 1u64 << 63;
 pub(crate) const ACTIVITY_BIT_EXTRA: u64 = 1u64 << 61;
 
@@ -156,6 +160,15 @@ pub(crate) struct Call {
     pub(crate) event_record: bool,
 }
 
+const _: () = assert!(
+    size_of::<Call>() == 280
+        && offset_of!(Call, info) == 40
+        && offset_of!(Call, api) == 128
+        && offset_of!(Call, work) == 168
+        && offset_of!(Call, ticket) == 264
+        && offset_of!(Call, event_record) == 272
+);
+
 #[repr(C)]
 pub(crate) struct ShimTlsCore {
     pub(crate) tls_page_ptr: *mut u8,
@@ -232,7 +245,6 @@ pub(crate) static KINDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 pub(crate) static EVENT_TIME: AtomicBool = AtomicBool::new(false);
 pub(crate) static PER_THREAD: AtomicBool = AtomicBool::new(false);
-pub(crate) static GRAPH_BUDGET_EXPLICIT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static SUBSCRIBED: AtomicBool = AtomicBool::new(false);
 pub(crate) static ACTIVE_CALLBACKS: AtomicU32 = AtomicU32::new(0);
@@ -252,13 +264,23 @@ pub(crate) fn tls_core() -> *mut ShimTlsCore {
 }
 
 #[inline]
-pub(crate) fn inside_atomic() -> &'static AtomicBool {
-    unsafe { &*shim_tls_inside_ptr() }
+pub(crate) fn inside_load(ord: Ordering) -> bool {
+    unsafe { (*shim_tls_inside_ptr()).load(ord) }
 }
 
 #[inline]
-pub(crate) fn in_resolve_atomic() -> &'static AtomicBool {
-    unsafe { &*shim_tls_in_resolve_ptr() }
+pub(crate) fn inside_store(v: bool, ord: Ordering) {
+    unsafe { (*shim_tls_inside_ptr()).store(v, ord) };
+}
+
+#[inline]
+pub(crate) fn in_resolve_load(ord: Ordering) -> bool {
+    unsafe { (*shim_tls_in_resolve_ptr()).load(ord) }
+}
+
+#[inline]
+pub(crate) fn in_resolve_store(v: bool, ord: Ordering) {
+    unsafe { (*shim_tls_in_resolve_ptr()).store(v, ord) };
 }
 
 #[inline]
@@ -338,7 +360,7 @@ pub(crate) fn in_fork_child() -> bool {
 
 #[inline]
 pub(crate) fn inside_or_resolve() -> bool {
-    inside_atomic().load(Ordering::Relaxed) || in_resolve_atomic().load(Ordering::Relaxed)
+    inside_load(Ordering::Relaxed) || in_resolve_load(Ordering::Relaxed)
 }
 
 #[inline]
@@ -420,18 +442,18 @@ pub(crate) extern "C" fn begin() -> bool {
     if inside_or_resolve() || in_fork_child() {
         return false;
     }
-    inside_atomic().store(true, Ordering::Relaxed);
+    inside_store(true, Ordering::Relaxed);
     if claim_user(false) {
         return true;
     }
-    inside_atomic().store(false, Ordering::Relaxed);
+    inside_store(false, Ordering::Relaxed);
     false
 }
 
 #[no_mangle]
 pub(crate) extern "C" fn finish() {
     USERS.fetch_sub(ring::gate_operand(FINISH), Ordering::Release);
-    inside_atomic().store(false, Ordering::Release);
+    inside_store(false, Ordering::Release);
 }
 
 pub(crate) fn callback_enter() -> bool {
@@ -485,9 +507,9 @@ unsafe extern "C" fn tls_page_dtor(ptr: *mut c_void) {
 
 #[inline(never)]
 fn tls_page_alloc() -> *mut u8 {
-    if TLS_KEY_STATE.load(Ordering::Relaxed) == 0
+    if TLS_KEY_STATE.load(Ordering::Acquire) == 0
         && TLS_KEY_STATE
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     {
         let mut key: u32 = 0;
@@ -495,13 +517,23 @@ fn tls_page_alloc() -> *mut u8 {
         TLS_KEY.store(key, Ordering::Release);
         TLS_KEY_STATE.store(if rc == 0 { 2 } else { -1 }, Ordering::Release);
     }
+    while TLS_KEY_STATE.load(Ordering::Acquire) == 1 {
+        crate::ffi::yield_now();
+    }
     let mut slot: *mut u8 = null_mut();
     let start = TLS_HINT.fetch_add(1, Ordering::Relaxed);
     for i in 0..TLS_POOL_SLOTS {
         let idx = (start as usize).wrapping_add(i) & (TLS_POOL_SLOTS - 1);
         if let Some(used) = TLS_POOL_USED.get(idx) {
             if used.load(Ordering::Relaxed) == 0 && used.swap(1, Ordering::AcqRel) == 0 {
-                slot = unsafe { (*TLS_POOL.0.get()).as_mut_ptr().add(idx).cast::<u8>() };
+                slot = unsafe {
+                    TLS_POOL
+                        .0
+                        .get()
+                        .cast::<[u8; TLS_PAGE_BYTES]>()
+                        .add(idx)
+                        .cast::<u8>()
+                };
                 break;
             }
         }
@@ -652,10 +684,10 @@ fn configure_nvtx_injection_env() {
         c"libcupti.so.13"
     };
     let mut chosen = info.dli_fname;
-    let h = unsafe { dlopen(soname.as_ptr(), 4 | 1) };
+    let h = unsafe { dlopen(soname.as_ptr(), RTLD_NOLOAD | RTLD_LAZY) };
     if !h.is_null() {
         let mut map: *mut LinkMap = null_mut();
-        if unsafe { dlinfo(h, 2, core::ptr::addr_of_mut!(map).cast()) } == 0
+        if unsafe { dlinfo(h, RTLD_DI_LINKMAP, core::ptr::addr_of_mut!(map).cast()) } == 0
             && !map.is_null()
             && unsafe { (*map).l_addr } == info.dli_fbase as usize
         {
@@ -685,7 +717,6 @@ pub(crate) extern "C" fn rust_cupti_init() {
     if let Some(bytes) = env_bytes(c"RUPTI_GRAPH_NODE_BUDGET") {
         if let Some(val) = cupti_ops::parse_env_u32(bytes, 0, 2048) {
             budget = val;
-            GRAPH_BUDGET_EXPLICIT.store(true, Ordering::Release);
         }
     }
     graphs::graph_configure(limit, banks, budget);

@@ -226,13 +226,13 @@ unsafe fn deliver(buffer: *mut BufferData) {
     }
 }
 
-fn acquire_buffer_timed(slot: &BufferSlot) -> bool {
-    let mut deadline: u64 = 0;
+fn acquire_buffer_timed(slot: &BufferSlot, deadline: &mut u64) -> bool {
     while slot.busy.swap(true, Ordering::Acquire) {
-        if deadline == 0 {
-            deadline = crate::ffi::clock_ns(CLOCK_MONOTONIC).wrapping_add(1_000_000_000);
+        let now = crate::ffi::clock_ns(CLOCK_MONOTONIC);
+        if *deadline == 0 {
+            *deadline = now.saturating_add(1_000_000_000);
         }
-        if crate::ffi::clock_ns(CLOCK_MONOTONIC) >= deadline {
+        if now >= *deadline {
             return false;
         }
         crate::ffi::yield_now();
@@ -241,16 +241,12 @@ fn acquire_buffer_timed(slot: &BufferSlot) -> bool {
 }
 
 pub(crate) fn flush_buffers() -> bool {
-    let core = state::tls_core();
-    let tid = unsafe {
-        if (*core).tid == 0 {
-            (*core).tid = state::gettid_u32();
-        }
-        (*core).tid
-    };
+    let (mut _pid, mut tid) = (0u32, 0u32);
+    state::ensure_tid_pid(&mut _pid, &mut tid);
     let mut flushed = true;
+    let mut deadline: u64 = 0;
     for (idx, slot) in BUFFERS.iter().enumerate() {
-        if !acquire_buffer_timed(slot) {
+        if !acquire_buffer_timed(slot, &mut deadline) {
             flushed = false;
             continue;
         }
@@ -346,13 +342,8 @@ pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usiz
         count_drops(count);
         return;
     };
-    let core = state::tls_core();
-    let tid = unsafe {
-        if (*core).tid == 0 {
-            (*core).tid = state::gettid_u32();
-        }
-        (*core).tid
-    };
+    let (mut _pid, mut tid) = (0u32, 0u32);
+    state::ensure_tid_pid(&mut _pid, &mut tid);
     let pool = POOL_LIMIT.load(Ordering::Relaxed);
     let reserve_ordered = (KINDS.load(Ordering::Relaxed) & (1u64 << 12)) != 0;
     let tries = activity::buffer_probe_count(pool, ordered, reserve_ordered);
@@ -371,7 +362,8 @@ pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usiz
             count_drops(count);
             return;
         };
-        if !acquire_buffer_timed(slot) {
+        let mut deadline: u64 = 0;
+        if !acquire_buffer_timed(slot, &mut deadline) {
             count_drops(count);
             return;
         }

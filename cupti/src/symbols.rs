@@ -76,25 +76,17 @@ impl Symbol {
     }
 }
 
-struct Binding {
-    key: AtomicUsize,
-    symbol: AtomicPtr<Symbol>,
+struct BindingMeta {
     owner: *mut c_void,
-    domain: AtomicU32,
-    ordinal: AtomicU32,
     library: bool,
     pending: u64,
     given: *const c_char,
 }
 
-impl Binding {
+impl BindingMeta {
     const fn empty() -> Self {
         Self {
-            key: AtomicUsize::new(0),
-            symbol: AtomicPtr::new(null_mut()),
             owner: null_mut(),
-            domain: AtomicU32::new(0),
-            ordinal: AtomicU32::new(0),
             library: false,
             pending: 0,
             given: null(),
@@ -102,8 +94,26 @@ impl Binding {
     }
 }
 
-struct SyncNames(UnsafeCell<[Binding; NAME_CAP]>);
-unsafe impl Sync for SyncNames {}
+struct Binding {
+    key: AtomicUsize,
+    symbol: AtomicPtr<Symbol>,
+    domain: AtomicU32,
+    ordinal: AtomicU32,
+    meta: UnsafeCell<BindingMeta>,
+}
+unsafe impl Sync for Binding {}
+
+impl Binding {
+    const fn empty() -> Self {
+        Self {
+            key: AtomicUsize::new(0),
+            symbol: AtomicPtr::new(null_mut()),
+            domain: AtomicU32::new(0),
+            ordinal: AtomicU32::new(0),
+            meta: UnsafeCell::new(BindingMeta::empty()),
+        }
+    }
+}
 
 struct SyncSnapshots(UnsafeCell<[Symbol; SNAPSHOT_CAP]>);
 unsafe impl Sync for SyncSnapshots {}
@@ -111,7 +121,7 @@ unsafe impl Sync for SyncSnapshots {}
 struct SyncSnapIndex(UnsafeCell<[u32; SNAPSHOT_CAP]>);
 unsafe impl Sync for SyncSnapIndex {}
 
-static NAMES: SyncNames = SyncNames(UnsafeCell::new([const { Binding::empty() }; NAME_CAP]));
+static NAMES: [Binding; NAME_CAP] = [const { Binding::empty() }; NAME_CAP];
 static SNAPSHOTS: SyncSnapshots =
     SyncSnapshots(UnsafeCell::new([const { Symbol::empty() }; SNAPSHOT_CAP]));
 static SNAPSHOT_INDEX: SyncSnapIndex = SyncSnapIndex(UnsafeCell::new([0u32; SNAPSHOT_CAP]));
@@ -209,6 +219,7 @@ unsafe impl Sync for SyncGraphClusters {}
 
 static GRAPH_CLUSTERS: SyncGraphClusters =
     SyncGraphClusters(UnsafeCell::new([ClusterEntry::empty(); GRAPH_CLUSTER_CAP]));
+static GRAPH_CLUSTERS_LOCK: AtomicBool = AtomicBool::new(false);
 
 static SYM_CTX_GET_LIMIT: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_DEV_GET_ATTR: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -242,6 +253,16 @@ fn unlock_symbols() {
     SYMBOL_LOCK.store(false, Ordering::Release);
 }
 
+fn lock_graph_clusters() {
+    while GRAPH_CLUSTERS_LOCK.swap(true, Ordering::Acquire) {
+        crate::ffi::yield_now();
+    }
+}
+
+fn unlock_graph_clusters() {
+    GRAPH_CLUSTERS_LOCK.store(false, Ordering::Release);
+}
+
 fn query_stack_limit(slot: &DevPropsSlot) -> u64 {
     let mut cur = slot.stack_limit.load(Ordering::Relaxed);
     if cur != 0 || state::in_fork_child() || etbl::etbl_in_hw_cb() {
@@ -256,13 +277,13 @@ fn query_stack_limit(slot: &DevPropsSlot) -> u64 {
     }) else {
         return 0;
     };
-    let prev = etbl::etbl_set_in_alloc(true);
+    let guard = etbl::InAllocGuard::enter();
     let mut slim: usize = 0;
     if unsafe { get_lim(&mut slim, 0) } == 0 && slim > 0 {
         cur = slim as u64;
         slot.stack_limit.store(cur, Ordering::Relaxed);
     }
-    let _ = etbl::etbl_set_in_alloc(prev);
+    guard.leave();
     cur
 }
 
@@ -289,7 +310,7 @@ pub(crate) fn get_dev_props(dev: u32) -> Option<&'static DevPropsSlot> {
         };
     }
     let fptr = loader::load_driver_sym(&SYM_DEV_GET_ATTR, c"cuDeviceGetAttribute");
-    let prev = etbl::etbl_set_in_alloc(true);
+    let guard = etbl::InAllocGuard::enter();
     let mut d = DevPropsData::empty();
     type GetAttrFn = unsafe extern "C" fn(*mut c_int, c_int, c_int) -> c_int;
     if let Some(get_attr) = unsafe { crate::fn_from_ptr::<GetAttrFn>(fptr) } {
@@ -311,7 +332,7 @@ pub(crate) fn get_dev_props(dev: u32) -> Option<&'static DevPropsSlot> {
         d.max_smem_per_block = q(8, false);
     }
     unsafe { *slot.data.get() = d };
-    let _ = etbl::etbl_set_in_alloc(prev);
+    guard.leave();
     let _ = query_stack_limit(slot);
     slot.state.store(2, Ordering::Release);
     Some(slot)
@@ -354,7 +375,7 @@ unsafe fn kernel_snapshot_locked(
     let slice = unsafe { core::slice::from_raw_parts(raw.cast::<u8>(), len) };
     let hash = cupti_ops::fnv1a_bytes(slice) as usize;
     let index = unsafe { &mut *SNAPSHOT_INDEX.0.get() };
-    let snaps = unsafe { &mut *SNAPSHOTS.0.get() };
+    let snaps_base = SNAPSHOTS.0.get().cast::<Symbol>();
     for i in 0..SNAPSHOT_CAP {
         let pos = (hash.wrapping_add(i)) % SNAPSHOT_CAP;
         let Some(slot_ref) = index.get_mut(pos) else {
@@ -363,32 +384,37 @@ unsafe fn kernel_snapshot_locked(
         let idx_val = *slot_ref;
         if idx_val == 0 {
             let count = SNAPSHOT_COUNT.load(Ordering::Relaxed) as usize;
-            let Some(sym) = snaps.get_mut(count) else {
+            if count >= SNAPSHOT_CAP {
                 return null_mut();
-            };
+            }
+            let sym_ptr = unsafe { snaps_base.add(count) };
+            unsafe {
+                let name_ptr = core::ptr::addr_of_mut!((*sym_ptr).name).cast::<u8>();
+                if len > 0 {
+                    core::ptr::copy_nonoverlapping(slice.as_ptr(), name_ptr, len);
+                }
+                *name_ptr.add(len) = 0;
+                core::ptr::addr_of_mut!((*sym_ptr).resources).write(resources);
+                core::ptr::addr_of_mut!((*sym_ptr).extra).write(extra);
+                (*sym_ptr).static_bytes_plus_one.store(
+                    resources.static_shared_memory.wrapping_add(1),
+                    Ordering::Relaxed,
+                );
+            }
             let new_count = (count + 1) as u32;
-            SNAPSHOT_COUNT.store(new_count, Ordering::Relaxed);
+            SNAPSHOT_COUNT.store(new_count, Ordering::Release);
             *slot_ref = new_count;
-            if let Some(dst) = sym.name.get_mut(..len) {
-                dst.copy_from_slice(slice);
-            }
-            if let Some(nul) = sym.name.get_mut(len) {
-                *nul = 0;
-            }
-            sym.resources = resources;
-            sym.extra = extra;
-            sym.static_bytes_plus_one.store(
-                resources.static_shared_memory.wrapping_add(1),
-                Ordering::Release,
-            );
-            return sym as *mut Symbol;
+            return sym_ptr;
         }
-        let Some(sym) = snaps.get_mut((idx_val - 1) as usize) else {
+        let idx = (idx_val - 1) as usize;
+        if idx >= SNAPSHOT_CAP {
             return null_mut();
-        };
+        }
+        let sym_ptr = unsafe { snaps_base.add(idx) };
+        let sym = unsafe { &*sym_ptr };
         let same_name = sym.name.get(..len) == Some(slice) && sym.name.get(len) == Some(&0);
         if resources_eq(&sym.resources, &resources) && extra_eq(&sym.extra, &extra) && same_name {
-            return sym as *mut Symbol;
+            return sym_ptr;
         }
     }
     null_mut()
@@ -398,7 +424,7 @@ pub(crate) fn refresh_ctx_cache_cfg() -> c_int {
     let cache_p = loader::load_driver_sym(&SYM_CTX_CACHE, c"cuCtxGetCacheConfig");
     let shmem_p = loader::load_driver_sym(&SYM_CTX_SHMEM, c"cuCtxGetSharedMemConfig");
     type GetIntFn = unsafe extern "C" fn(*mut c_int) -> c_int;
-    let prev = etbl::etbl_set_in_alloc(true);
+    let guard = etbl::InAllocGuard::enter();
     if let Some(get_shmem) = unsafe { crate::fn_from_ptr::<GetIntFn>(shmem_p) } {
         let mut sc: c_int = -1;
         if unsafe { get_shmem(&mut sc) } == 0 {
@@ -414,42 +440,66 @@ pub(crate) fn refresh_ctx_cache_cfg() -> c_int {
             out = cc;
         }
     }
-    let _ = etbl::etbl_set_in_alloc(prev);
+    guard.leave();
     out
 }
 
-fn query_func_attrs(fn_ptr: *mut c_void, library: bool, dev: u32) -> ([c_int; 6], u32) {
+const FUNC_ATTR_IDS: [c_int; 6] = [1, 3, 4, 7, 8, 9];
+
+fn query_attrs_by_func(func_p: *mut c_void, fn_ptr: *mut c_void, values: &mut [c_int; 6]) -> u32 {
     type FuncAttrFn = unsafe extern "C" fn(*mut c_int, c_int, *mut c_void) -> c_int;
-    type KernAttrFn = unsafe extern "C" fn(*mut c_int, c_int, *mut c_void, c_int) -> c_int;
-    let func_p = if library {
-        null_mut()
-    } else {
-        loader::load_driver_sym(&SYM_FUNC_ATTR, c"cuFuncGetAttribute")
+    let Some(f) = (unsafe { crate::fn_from_ptr::<FuncAttrFn>(func_p) }) else {
+        return 0;
     };
-    let kern_p = if library || func_p.is_null() {
-        loader::load_driver_sym(&SYM_KERNEL_ATTR, c"cuKernelGetAttribute")
-    } else {
-        null_mut()
-    };
-    let mut values = [0, 0, 0, 0, 0, -1];
-    let attrs = [1, 3, 4, 7, 8, 9];
     let mut got = 0u32;
     for i in 0..6usize {
         let mut v: c_int = 0;
-        let rc = if let Some(f) = unsafe { crate::fn_from_ptr::<FuncAttrFn>(func_p) } {
-            unsafe { f(&mut v, attrs[i], fn_ptr) }
-        } else if let Some(k) = unsafe { crate::fn_from_ptr::<KernAttrFn>(kern_p) } {
-            unsafe { k(&mut v, attrs[i], fn_ptr, dev as c_int) }
-        } else {
-            1
-        };
-        if rc == 0 {
+        if unsafe { f(&mut v, FUNC_ATTR_IDS[i], fn_ptr) } == 0 {
             got += 1;
             if v >= 0 {
                 values[i] = v;
             }
         }
     }
+    got
+}
+
+fn query_attrs_by_kern(
+    kern_p: *mut c_void,
+    fn_ptr: *mut c_void,
+    dev: u32,
+    values: &mut [c_int; 6],
+) -> u32 {
+    type KernAttrFn = unsafe extern "C" fn(*mut c_int, c_int, *mut c_void, c_int) -> c_int;
+    let Some(k) = (unsafe { crate::fn_from_ptr::<KernAttrFn>(kern_p) }) else {
+        return 0;
+    };
+    let mut got = 0u32;
+    for i in 0..6usize {
+        let mut v: c_int = 0;
+        if unsafe { k(&mut v, FUNC_ATTR_IDS[i], fn_ptr, dev as c_int) } == 0 {
+            got += 1;
+            if v >= 0 {
+                values[i] = v;
+            }
+        }
+    }
+    got
+}
+
+fn query_func_attrs(fn_ptr: *mut c_void, library: bool, dev: u32) -> ([c_int; 6], u32) {
+    let mut values = [0, 0, 0, 0, 0, -1];
+    let func_p = if library {
+        null_mut()
+    } else {
+        loader::load_driver_sym(&SYM_FUNC_ATTR, c"cuFuncGetAttribute")
+    };
+    let got = if !func_p.is_null() {
+        query_attrs_by_func(func_p, fn_ptr, &mut values)
+    } else {
+        let kern_p = loader::load_driver_sym(&SYM_KERNEL_ATTR, c"cuKernelGetAttribute");
+        query_attrs_by_kern(kern_p, fn_ptr, dev, &mut values)
+    };
     (values, got)
 }
 
@@ -565,11 +615,10 @@ fn lookup_name(fn_ptr: *mut c_void, domain: u32, library: &mut bool) -> *const c
 
 fn find_binding(key: usize, domain: u32, dev: u32, insert: bool) -> Option<usize> {
     let hash = (registries::handle_hash(key) ^ domain ^ (dev << 3)) as usize;
-    let table = unsafe { &*NAMES.0.get() };
     let mut empty: Option<usize> = None;
     for i in 0..NAME_CAP {
         let pos = (hash.wrapping_add(i)) % NAME_CAP;
-        let Some(b) = table.get(pos) else {
+        let Some(b) = NAMES.get(pos) else {
             break;
         };
         let old = b.key.load(Ordering::Acquire);
@@ -589,7 +638,7 @@ fn find_binding(key: usize, domain: u32, dev: u32, insert: bool) -> Option<usize
         }
     }
     let pos = if insert { empty? } else { return None };
-    let b = table.get(pos)?;
+    let b = NAMES.get(pos)?;
     b.domain.store(domain, Ordering::Release);
     b.ordinal.store(dev, Ordering::Release);
     b.key.store(key, Ordering::Release);
@@ -609,14 +658,14 @@ pub(crate) extern "C" fn bind_symbol(
     let dev = unsafe { (*state::tls_core()).device };
     lock_symbols();
     if let Some(pos) = find_binding(function as usize, 1, dev, true) {
-        let table = unsafe { &mut *NAMES.0.get() };
-        if let Some(b) = table.get_mut(pos) {
-            b.owner = owner;
-            b.library = library;
+        if let Some(b) = NAMES.get(pos) {
+            let meta = unsafe { &mut *b.meta.get() };
+            meta.owner = owner;
+            meta.library = library;
             let text = unsafe {
                 kernel_snapshot_locked(given, Symbol::empty().resources, SymbolExtra::empty())
             };
-            b.given = if text.is_null() {
+            meta.given = if text.is_null() {
                 null()
             } else {
                 unsafe { (*text).name.as_ptr().cast() }
@@ -632,10 +681,12 @@ pub(crate) extern "C" fn invalidate_symbols(owner: *mut c_void) {
         return;
     }
     lock_symbols();
-    let table = unsafe { &mut *NAMES.0.get() };
-    for b in table.iter_mut() {
+    for b in &NAMES {
         let k = b.key.load(Ordering::Relaxed);
-        if k == 0 || k == usize::MAX || (!owner.is_null() && !b.owner.is_null() && b.owner != owner)
+        let meta = unsafe { &mut *b.meta.get() };
+        if k == 0
+            || k == usize::MAX
+            || (!owner.is_null() && !meta.owner.is_null() && meta.owner != owner)
         {
             continue;
         }
@@ -643,11 +694,11 @@ pub(crate) extern "C" fn invalidate_symbols(owner: *mut c_void) {
             if owner.is_null() { 0 } else { usize::MAX },
             Ordering::Release,
         );
-        b.pending = 0;
+        meta.pending = 0;
         b.symbol.store(null_mut(), Ordering::Release);
-        b.owner = null_mut();
-        b.given = null();
-        b.library = false;
+        meta.owner = null_mut();
+        meta.given = null();
+        meta.library = false;
     }
     SYMBOL_EPOCH.fetch_add(1, Ordering::SeqCst);
     unlock_symbols();
@@ -664,6 +715,27 @@ pub(crate) fn reset_snapshots_if_no_live_graphs() {
     }
 }
 
+fn commit_kernel_snapshot(
+    pos: usize,
+    ticket: u64,
+    given: *const c_char,
+    resources: KernelResources,
+    extra: SymbolExtra,
+) -> *mut Symbol {
+    lock_symbols();
+    let mut out = null_mut();
+    if let Some(b) = NAMES.get(pos) {
+        let meta = unsafe { &mut *b.meta.get() };
+        if meta.pending == ticket {
+            meta.pending = 0;
+            out = unsafe { kernel_snapshot_locked(given, resources, extra) };
+            b.symbol.store(out, Ordering::Release);
+        }
+    }
+    unlock_symbols();
+    out
+}
+
 pub(crate) fn kernel_symbol(
     function: *mut c_void,
     domain: u32,
@@ -675,8 +747,7 @@ pub(crate) fn kernel_symbol(
     }
     let dev = unsafe { (*state::tls_core()).device };
     if let Some(pos) = find_binding(key, domain, dev, false) {
-        let table = unsafe { &*NAMES.0.get() };
-        if let Some(b) = table.get(pos) {
+        if let Some(b) = NAMES.get(pos) {
             let s = b.symbol.load(Ordering::Acquire);
             if !s.is_null()
                 && b.key.load(Ordering::Acquire) == key
@@ -692,16 +763,16 @@ pub(crate) fn kernel_symbol(
         unlock_symbols();
         return null_mut();
     };
-    let table = unsafe { &mut *NAMES.0.get() };
-    let Some(b) = table.get_mut(pos) else {
+    let Some(b) = NAMES.get(pos) else {
         unlock_symbols();
         return null_mut();
     };
+    let meta = unsafe { &mut *b.meta.get() };
     let existing = b.symbol.load(Ordering::Acquire);
-    if !existing.is_null() || b.pending != 0 {
-        let s = if existing.is_null() && !b.given.is_null() {
+    if !existing.is_null() || meta.pending != 0 {
+        let s = if existing.is_null() && !meta.given.is_null() {
             unsafe {
-                kernel_snapshot_locked(b.given, Symbol::empty().resources, SymbolExtra::empty())
+                kernel_snapshot_locked(meta.given, Symbol::empty().resources, SymbolExtra::empty())
             }
         } else {
             existing
@@ -709,11 +780,14 @@ pub(crate) fn kernel_symbol(
         unlock_symbols();
         return s;
     }
-    let ticket = BINDING_SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
-    b.pending = ticket;
-    let mut library = b.library;
+    let raw_ticket = BINDING_SERIAL
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1);
+    let ticket = if raw_ticket == 0 { 1 } else { raw_ticket };
+    meta.pending = ticket;
+    let mut library = meta.library;
     if given.is_null() {
-        given = b.given;
+        given = meta.given;
     }
     unlock_symbols();
 
@@ -721,19 +795,7 @@ pub(crate) fn kernel_symbol(
         given = lookup_name(function, domain, &mut library);
     }
     let (resources, extra) = query_resources(function, library, domain, dev);
-
-    lock_symbols();
-    let table2 = unsafe { &mut *NAMES.0.get() };
-    let mut out = null_mut();
-    if let Some(b2) = table2.get_mut(pos) {
-        if b2.pending == ticket {
-            b2.pending = 0;
-            out = unsafe { kernel_snapshot_locked(given, resources, extra) };
-            b2.symbol.store(out, Ordering::Release);
-        }
-    }
-    unlock_symbols();
-    out
+    commit_kernel_snapshot(pos, ticket, given, resources, extra)
 }
 
 pub(crate) fn kernel_name(
@@ -788,13 +850,15 @@ pub(crate) fn set_cluster(w: &mut Work, d: Dimensions) {
 }
 
 fn symbol_from_name(name_addr: usize) -> Option<&'static Symbol> {
-    let base_sym = SNAPSHOTS.0.get().cast::<Symbol>() as usize;
+    let base = SNAPSHOTS.0.get().cast::<Symbol>();
+    let base_sym = base as usize;
     let first_name = base_sym + offset_of!(Symbol, name);
     let offset = name_addr.wrapping_sub(first_name);
-    let total = SNAPSHOT_CAP * size_of::<Symbol>();
+    let published = (SNAPSHOT_COUNT.load(Ordering::Acquire) as usize).min(SNAPSHOT_CAP);
+    let total = published * size_of::<Symbol>();
     if offset < total && offset.is_multiple_of(size_of::<Symbol>()) {
         let idx = offset / size_of::<Symbol>();
-        unsafe { (*SNAPSHOTS.0.get()).get(idx) }
+        Some(unsafe { &*base.add(idx) })
     } else {
         None
     }
@@ -861,14 +925,14 @@ fn probe_cga_driver(
         count: 1,
     };
     let (mut pot, mut act, mut rc_pot, mut rc_act) = (0, 0, 1, 1);
-    let prev = etbl::etbl_set_in_alloc(true);
+    let guard = etbl::InAllocGuard::enter();
     if let Some(f) = pot_fn {
         rc_pot = unsafe { f(&mut pot, cu_func, &cfg) };
     }
     if let Some(f) = act_fn {
         rc_act = unsafe { f(&mut act, cu_func, &cfg) };
     }
-    let _ = etbl::etbl_set_in_alloc(prev);
+    guard.leave();
     if rc_pot != 0 && rc_act != 0 {
         return None;
     }
@@ -1023,30 +1087,41 @@ pub(crate) fn graph_cluster_rs(w: &mut Work) {
     }
     let idx = (registries::handle_hash((w.node ^ ((w.graph as u64) << 32)) as usize) as usize)
         % GRAPH_CLUSTER_CAP;
-    let entries = unsafe { &mut *GRAPH_CLUSTERS.0.get() };
-    let Some(entry) = entries.get_mut(idx) else {
+    lock_graph_clusters();
+    let cached = unsafe { *GRAPH_CLUSTERS.0.get().cast::<ClusterEntry>().add(idx) };
+    unlock_graph_clusters();
+    if cached.node == w.node && cached.graph == w.graph {
+        set_cluster(w, cached.dims);
         return;
-    };
-    if entry.node != w.node || entry.graph != w.graph {
-        let fptr = loader::load_driver_sym(&SYM_GRAPH_KNODE_ATTR, c"cuGraphKernelNodeGetAttribute");
-        let mut value = [0u64; 8];
-        *entry = ClusterEntry {
-            node: w.node,
-            graph: w.graph,
-            dims: Dimensions::default(),
-        };
-        type GetAttrFn = unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> c_int;
-        if let Some(get) = unsafe { crate::fn_from_ptr::<GetAttrFn>(fptr) } {
-            if unsafe { get(w.node as usize as *mut c_void, 4, value.as_mut_ptr().cast()) } == 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        value.as_ptr().cast::<u8>(),
-                        core::ptr::addr_of_mut!(entry.dims).cast::<u8>(),
-                        size_of::<Dimensions>(),
-                    );
-                }
+    }
+    let mut dims = Dimensions::default();
+    let fptr = loader::load_driver_sym(&SYM_GRAPH_KNODE_ATTR, c"cuGraphKernelNodeGetAttribute");
+    let mut value = [0u64; 8];
+    type GetAttrFn = unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> c_int;
+    if let Some(get) = unsafe { crate::fn_from_ptr::<GetAttrFn>(fptr) } {
+        if unsafe { get(w.node as usize as *mut c_void, 4, value.as_mut_ptr().cast()) } == 0 {
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    value.as_ptr().cast::<u8>(),
+                    core::ptr::addr_of_mut!(dims).cast::<u8>(),
+                    size_of::<Dimensions>(),
+                );
             }
         }
     }
-    set_cluster(w, entry.dims);
+    lock_graph_clusters();
+    unsafe {
+        GRAPH_CLUSTERS
+            .0
+            .get()
+            .cast::<ClusterEntry>()
+            .add(idx)
+            .write(ClusterEntry {
+                node: w.node,
+                graph: w.graph,
+                dims,
+            });
+    }
+    unlock_graph_clusters();
+    set_cluster(w, dims);
 }

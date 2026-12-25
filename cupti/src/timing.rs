@@ -112,7 +112,7 @@ pub(crate) fn configure_limits(graphs: usize, lanes: usize) -> usize {
 
 // Borrow a context's calibration for graph replay. Finalization drains
 // graph records before retiring the timelines that own their anchors.
-pub(crate) unsafe extern "C" fn gpu_anchor(
+pub(crate) unsafe fn gpu_anchor(
     context: usize,
     stream: u64,
     anchor: &mut u64,
@@ -144,12 +144,7 @@ pub(crate) unsafe extern "C" fn gpu_anchor(
     false
 }
 
-pub(crate) unsafe extern "C" fn gpu_begin(
-    context: usize,
-    stream: u64,
-    w: &Work,
-    hint: &mut usize,
-) -> usize {
+pub(crate) unsafe fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut usize) -> usize {
     let limit = LIMIT.load(Relaxed);
     let mut os = CuptiTimelineOs;
     for step in 0..limit {

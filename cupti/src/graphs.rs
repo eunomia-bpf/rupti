@@ -1525,7 +1525,7 @@ pub(crate) fn graph_set_budget(budget: u32) {
     GRAPH_BUDGET.store(budget, Ordering::Relaxed);
 }
 
-pub(crate) extern "C" fn graph_has_live() -> bool {
+pub(crate) fn graph_has_live() -> bool {
     LIVE_GRAPHS.load(Ordering::Relaxed)
 }
 

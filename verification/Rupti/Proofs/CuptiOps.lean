@@ -1052,6 +1052,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
 @[step] theorem async_alloc_flags_spec (domain id : U32) :
     async_alloc_flags domain id ⦃ r =>
       r.val ≤ 15 ∧
+      (r = 0#u8 ∨ r = 1#u8 ∨ r = 3#u8 ∨ r = 7#u8 ∨ r = 9#u8 ∨ r = 11#u8 ∨ r = 15#u8) ∧
       (r ≠ 0#u8 → r.val % 2 = 1) ∧
       (domain ≠ 1#u32 ∧ domain ≠ 2#u32 → r = 0#u8) ∧
       (r = 3#u8 ↔ (domain = 1#u32 ∧ id = 598#u32) ∨ (domain = 2#u32 ∧ id = 373#u32)) ∧
@@ -1067,7 +1068,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
     all_goals first
       | decide
       | (rename_i _ h598 h599 h600 h601 h611 h612
-         refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl,
+         refine ⟨by decide, by decide, fun h => absurd rfl h, fun _ => rfl,
            ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h598; exact absurd h (by decide)⟩,
            ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h599; exact absurd h (by decide)⟩,
            ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h600; exact absurd h (by decide)⟩,
@@ -1081,7 +1082,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
       all_goals first
         | decide
         | (rename_i _ h373 h374 h375 h376 h391 h392
-           refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl,
+           refine ⟨by decide, by decide, fun h => absurd rfl h, fun _ => rfl,
              ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h373⟩,
              ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h374⟩,
              ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h375⟩,
@@ -1090,7 +1091,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
              ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h392⟩⟩)
     · simp only [hd2, ↓reduceIte]
       apply ok_spec
-      refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl, ?_⟩
+      refine ⟨by decide, by decide, fun h => absurd rfl h, fun _ => rfl, ?_⟩
       repeat' (first | constructor | (intro h; exact absurd h (by decide)) | (intro h; rcases h with ⟨h, _⟩ | ⟨h, _⟩ <;> exact h.elim))
 
 @[step] theorem sync_transfer_id_spec (domain id : U32) :
@@ -1278,10 +1279,32 @@ private lemma ptr_mem_kind_tail (rc_m : I32) (is_managed : U32) (rc_t : I32) (mt
 
 @[step] theorem cga_cache_key_spec
     (cu_func : U64) (dev : U32) (bsz : U64) (dyn_smem : U32) (csz : U64) :
-    cga_cache_key cu_func dev bsz dyn_smem csz ⦃ r => r ≠ 0#u64 ⦄ := by
+    cga_cache_key cu_func dev bsz dyn_smem csz ⦃ r =>
+      let d : U64 := UScalar.cast .U64 dev
+      let m : U64 := d.wrapping_mul 11400714819323198485#u64
+      let s : U64 := UScalar.cast .U64 dyn_smem
+      let k : U64 := ⟨cu_func.bv ^^^ m.bv ^^^ bsz.bv <<< 17 ^^^ s.bv <<< 33 ^^^ csz.bv <<< 50⟩
+      r = (if k = 0#u64 then 1#u64 else k) ∧ r ≠ 0#u64 ⦄ := by
   unfold cga_cache_key CoreModels.core.num.U64.wrapping_mul
     CoreModels.rust_primitives.arithmetic.wrapping_mul_u64
-  step*
+  step; step; step; step; step; step; step; step; step
+  let d : U64 := UScalar.cast .U64 dev
+  let m : U64 := d.wrapping_mul 11400714819323198485#u64
+  let s : U64 := UScalar.cast .U64 dyn_smem
+  have hk : k = (⟨cu_func.bv ^^^ m.bv ^^^ bsz.bv <<< 17 ^^^ s.bv <<< 33 ^^^ csz.bv <<< 50⟩ : U64) := by
+    cases k
+    exact congrArg UScalar.mk (by
+      simpa only [i7_post1, i8_post1, i4_post1, i6_post1, i2_post1, i3_post1, i_post, i5_post] using k_post1)
+  change (if k = 0#u64 then ok 1#u64 else ok k) ⦃ r =>
+    let k0 : U64 := ⟨cu_func.bv ^^^ m.bv ^^^ bsz.bv <<< 17 ^^^ s.bv <<< 33 ^^^ csz.bv <<< 50⟩
+    r = (if k0 = 0#u64 then 1#u64 else k0) ∧ r ≠ 0#u64 ⦄
+  by_cases h0 : k = 0#u64
+  · simp only [h0, ↓reduceIte]
+    apply ok_spec
+    exact ⟨by simp only [← hk, h0, ↓reduceIte], by decide⟩
+  · simp only [h0, ↓reduceIte]
+    apply ok_spec
+    exact ⟨by simp only [← hk, h0, ↓reduceIte], h0⟩
 
 @[step] theorem hook_suffix_valid_spec (suffix : Slice U8) :
     hook_suffix_valid suffix ⦃ b =>
