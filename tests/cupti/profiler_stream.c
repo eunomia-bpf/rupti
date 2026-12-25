@@ -263,7 +263,7 @@ int main(void) {
     PmSamplingGetCounterDataInfo info4 = {sizeof info4, NULL, data4, sizeof data4, 0, 0, 0};
     assert(!cuptiPmSamplingGetCounterDataInfo(&info4));
     assert(info4.numCompletedSamples == 299);
-    // Verify all 21 metrics evaluate cleanly from the DMA samples.
+    // Verify all 21 original metrics evaluate cleanly from the DMA samples.
     double res4[21] = {0};
     double exp4[21] = {10, 20, 15, 50, 5, 25, 50, 80, 75, 90, 40,
                        50, 11, 12, 13, 14, 15, 16, 17, 18, 19};
@@ -272,6 +272,106 @@ int main(void) {
     assert(!cuptiProfilerHostEvaluateToGpuValues(&ev4));
     for (unsigned i = 0; i < 21; ++i)
         assert(res4[i] == exp4[i]);
+
+    // Verify all 32 derived spellings, aliases, and >=65-byte names (Issue #70).
+    // CounterSample delta = {10, 5, 80, 90, 20, 15, 100, 50, 60, 40, 50, 11, 12, 13, 14, ...},
+    // elapsed_ns = 100_000 (1e-4 s -> rate = delta * 1e4).
+    static const char *derived_names[32] = {
+        "sm__cycles_active.avg.pct_of_peak_sustained_elapsed",
+        "sm__pipe_tensor_cycles_active_realtime.sum",
+        "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
+        "sm__issue_active.avg.pct_of_peak_sustained_elapsed",
+        "lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
+        "lts__throughput.avg.pct_of_peak_sustained_elapsed",
+        "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
+        "dramc__bytes.sum",
+        "dramc__bytes_read.sum",
+        "dramc__bytes_write.sum",
+        "gpc__cycles_elapsed.avg.per_second",
+        "sm__cycles_elapsed.avg.per_second",
+        "dram__bytes.sum.per_second",
+        "dramc__bytes.sum.per_second",
+        "dram__bytes_read.sum.per_second",
+        "dramc__bytes_read.sum.per_second",
+        "dram__bytes_write.sum.per_second",
+        "dramc__bytes_write.sum.per_second",
+        "nvlrx__bytes.sum.per_second",
+        "nvltx__bytes.sum.per_second",
+        "pcie__read_bytes.sum.per_second",
+        "PCI.TriageCompute.pcie__read_bytes.sum",
+        "PCI.TriageCompute.pcie__read_bytes.sum.per_second",
+        "pcie__write_bytes.sum.per_second",
+        "PCI.TriageCompute.pcie__write_bytes.sum",
+        "PCI.TriageCompute.pcie__write_bytes.sum.per_second",
+    };
+    double derived_exp[32] = {
+        50.0, 5.0, 25.0, 18.75, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0,
+        100.0, 100.0, 100.0, 90.0, 40.0, 50.0, 200000.0, 200000.0, 900000.0,
+        900000.0, 400000.0, 400000.0, 500000.0, 500000.0, 110000.0, 120000.0,
+        130000.0, 13.0, 130000.0, 140000.0, 14.0, 140000.0,
+    };
+    double derived_res[32] = {0};
+    ProfilerHostConfigAddMetrics md = {sizeof md, NULL, h4, derived_names, 32};
+    assert(!cuptiProfilerHostConfigAddMetrics(&md));
+    PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 32, 2, 0};
+    assert(!cuptiPmSamplingGetCounterDataSize(&szd));
+    ProfilerHostEvaluateToGpuValues evd = {sizeof evd, NULL, h4, data4, sizeof data4,
+                                           0, derived_names, 32, derived_res};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&evd));
+    for (unsigned i = 0; i < 32; ++i)
+        assert(derived_res[i] == derived_exp[i]);
+
+    // Verify all 53 spellings can be requested together in a single batch (decoupled from 20-bit slot mask).
+    const char *all53[53];
+    double all53_res[53] = {0};
+    for (unsigned i = 0; i < 21; ++i)
+        all53[i] = names[i];
+    for (unsigned i = 0; i < 32; ++i)
+        all53[21 + i] = derived_names[i];
+    ProfilerHostEvaluateToGpuValues ev53 = {sizeof ev53, NULL, h4, data4, sizeof data4,
+                                            0, all53, 53, all53_res};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev53));
+    for (unsigned i = 0; i < 21; ++i)
+        assert(all53_res[i] == exp4[i]);
+    for (unsigned i = 0; i < 32; ++i)
+        assert(all53_res[21 + i] == derived_exp[i]);
+
+    // Overlong (>=128 byte) metric name must fail cleanly with CUPTI_ERROR_NOT_SUPPORTED (27).
+    const char *overlong[1] = {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    };
+    double sentinel = -1.0;
+    ProfilerHostEvaluateToGpuValues ev_bad = {sizeof ev_bad, NULL, h4, data4, sizeof data4,
+                                              0, overlong, 1, &sentinel};
+    assert(cuptiProfilerHostEvaluateToGpuValues(&ev_bad) == 27);
+    assert(sentinel == -1.0);
+
+    // Narrow slot-mask enforcement: plan with only slot 0 rejects evaluating slot 1 (tensor) cleanly.
+    uint8_t narrow_data[sizeof(ImageHeader) + sizeof(CounterSample)];
+    memcpy(narrow_data, data4, sizeof narrow_data);
+    ((ImageHeader *)narrow_data)->plan.mask = 1u;
+    ((ImageHeader *)narrow_data)->count = 1;
+    const char *only_active[1] = {"sm__cycles_active.sum"};
+    double active_val = 0.0;
+    ProfilerHostEvaluateToGpuValues ev_ok = {sizeof ev_ok, NULL, h4, narrow_data,
+                                             sizeof narrow_data, 0, only_active, 1, &active_val};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev_ok));
+    assert(active_val == 10.0);
+    const char *need_tensor[1] = {
+        "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed"
+    };
+    double untouched = -2.0;
+    ProfilerHostEvaluateToGpuValues ev_deny = {sizeof ev_deny, NULL, h4, narrow_data,
+                                               sizeof narrow_data, 0, need_tensor, 1, &untouched};
+    assert(cuptiProfilerHostEvaluateToGpuValues(&ev_deny) == 27);
+    assert(untouched == -2.0);
     // Stop triggers a hardware PMA overflow during stop_pm(); the next decode() MUST report it!
     PmSamplingStop stop4 = {sizeof stop4, NULL, obj4};
     assert(!cuptiPmSamplingStop(&stop4));

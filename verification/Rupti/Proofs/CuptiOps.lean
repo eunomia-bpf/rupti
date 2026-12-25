@@ -551,13 +551,18 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 
 
 @[step] theorem pm_all_metrics_spec :
-    PM_ALL_METRICS ⦃ r => r = 2097151#u32 ⦄ := by
-  unfold PM_ALL_METRICS PM_METRIC_COUNT
+    PM_ALL_METRICS ⦃ r => r = 1048575#u32 ⦄ := by
+  unfold PM_ALL_METRICS PM_COUNTER_SLOTS
+  step*
+
+@[step] theorem pm_basic_metrics_spec :
+    PM_BASIC_METRICS ⦃ r => r = 31#u32 ⦄ := by
+  unfold PM_BASIC_METRICS
   step*
 
 @[step] theorem profiler_valid_plan_spec (signature mask : U32) :
     profiler_valid_plan signature mask ⦃ b =>
-      b = true ↔ signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 2097151 ⦄ := by
+      b = true ↔ signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ⦄ := by
   unfold profiler_valid_plan
   step*
 
@@ -578,7 +583,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
     (signature mask : U32) (count capacity : Usize) :
     profiler_image_header_valid signature mask count capacity ⦃ b =>
       b = true ↔
-        signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 2097151 ∧
+        signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ∧
         count.val ≤ capacity.val ⦄ := by
   unfold profiler_image_header_valid
   step*
@@ -626,7 +631,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       (r.1 ≠ 0#i32 → r.2 = 0#u64) ∧
       (r.1 = 0#i32 ↔
         running = false ∧ stopped = false ∧ sampling_interval.val > 0 ∧ hw_buf_bytes.val > 0 ∧
-        plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 ∧
+        plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 ∧
         trigger_mode.val ≤ 1 ∧ (plan_mask &&& (~~~available)) = 0#u32 ∧
         (trigger_mode = 0#u32 →
           50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 ∧
@@ -645,7 +650,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
         have hi0 : i1 = 0#u32 := by scalar_tac
         apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
         b_post.mp ‹b = true›
       have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
         b1_post.mp ‹b1 = true›
@@ -661,7 +666,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
         have hi0 : i1 = 0#u32 := by scalar_tac
         apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
         b_post.mp ‹b = true›
       have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
         b1_post.mp ‹b1 = true›
@@ -677,7 +682,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
     have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
       have hi0 : i1 = 0#u32 := by scalar_tac
       apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-    have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 2097151 :=
+    have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
       b_post.mp ‹b = true›
     refine ⟨Or.inl trivial, fun h => (h rfl).elim,
       ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by scalar_tac, hmask0,

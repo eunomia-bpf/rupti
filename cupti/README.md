@@ -144,19 +144,47 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-The host API builds a one-pass plan for a single attached counter source.
-The collector must load librupti.so globally, program the counters and call
-`rupti_pm_attach` with the session and five global offsets in metric order.
-Keep the session alive until detached. The supported raw deltas are
-sm__cycles_active.sum, sm__pipe_tensor_cycles_active.sum, lts__t_sectors.sum,
-dram__bytes.sum and sm__cycles_elapsed.sum. Use the same implementation to
-produce and read config and counter images. Vendor images are incompatible.
+The host API builds a one-pass plan backed by a 20-bit hardware counter-slot
+mask (`MetricPlan.mask`), decoupling metric spellings and derived rollups from
+the underlying counter slots. When an external collector is not already
+attached via `rupti_pm_attach`, `cuptiPmSamplingEnable` opens `librupti.so`
+and programs hardware counters automatically via `rupti_pm_auto_open` (falling
+back to the 5-word basic snapshot interface when only `rupti_pm_snapshot` is
+present).
 
-Start and stop read hardware snapshots. Decoding while running takes
-another snapshot after the minimum interval. There is no background
-sampling thread or automatic chip selector programming. The caller provides
-space for up to 65,536 samples. Unsupported sources and denied access
-return errors. FECS collection remains a separate collector operation.
+In continuous trigger mode (`triggerMode == 0`, 50 µs to 1 ms intervals),
+`cuptiPmSamplingStart` arms autonomous hardware periodic PMA DMA streaming
+when supported (`rupti_pm_stream_start`/`rupti_pm_stream_drain`), or spawns a
+periodic background snapshot worker otherwise. In host-trigger mode
+(`triggerMode == 1`), start, decode and stop capture direct snapshots. The
+caller provides space for up to 65,536 samples. Use the same implementation to
+produce and read config and counter images; vendor images are incompatible.
+
+Supported metric groups (53 standard CUPTI/NVPW spellings across 35 verified
+formulas, up to 127-byte names):
+
+* SM compute & issue: `sm__cycles_active.sum`,
+  `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
+  `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
+  `gpc__cycles_elapsed.avg.per_second`, `sm__inst_issued.sum`,
+  `sm__issue_active.avg.pct_of_peak_sustained_elapsed`,
+  `sm__warps_active.avg.pct_of_peak_sustained_active`,
+  `sm__pipe_tensor_cycles_active{.sum,.avg.pct_of_peak_sustained_elapsed}` and
+  `sm__pipe_tensor_cycles_active_realtime{.sum,.avg.pct_of_peak_sustained_elapsed}`.
+* Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
+  `lts__t_sector_hit_rate.pct`,
+  `lts__{t_sectors,throughput,t_sector_throughput}.avg.pct_of_peak_sustained_elapsed`,
+  `dram__` and `dramc__` `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`,
+  and `dram__`/`dramc__`
+  `{throughput,read_throughput,write_throughput}.avg.pct_of_peak_sustained_elapsed`.
+* Interconnect & warp stalls: `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`,
+  `[PCI.TriageCompute.]pcie__{read,write}_bytes{.sum,.sum.per_second}`, and the
+  five `smsp__warp_issue_stalled_*_per_warp_active.pct` reasons
+  (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
+  `math_pipe_throttle`).
+
+Unsupported sources and denied access return errors. FECS collection remains a
+separate collector operation.
 The [dual-layer Lean 4 proofs](../docs/verification.md) cover 100% of safe
 Rust functions in `src/core/` (Layer 1 Aeneas/Hax) and MIR CFG call-ordering
 dominance across all 43/43 Rust files in `src/` and `cupti/src/` (Layer 2

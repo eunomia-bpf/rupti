@@ -679,15 +679,26 @@ theorem profiler_read_sample_offset_before_read :
 
 theorem profiler_select_metrics_valid_before_read_cstr :
     Requires «cupti_profiler_select_metrics» 19 "rupti_cupti::profiler::read_cstr_bounded" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 47, 48] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_select_metrics_valid_before_slot_mask :
+    Requires «cupti_profiler_select_metrics» 24 "rupti::pma::metric_slot_mask" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_select_metrics_slot_mask_before_eval :
+    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric" "rupti::pma::metric_slot_mask" :=
+  requires_of_cut _ _ _ _
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54]
+    (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_eval :
-    Requires «cupti_profiler_select_metrics» 25 "rupti::pma::eval_metric" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 47, 48] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_copy_out :
-    Requires «cupti_profiler_select_metrics» 42 "core::ptr::copy_nonoverlapping" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 47, 48] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_select_metrics» 47 "core::ptr::copy_nonoverlapping" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_host_init_valid_before_serial :
     Requires «cupti_profiler_op_host_init» 11 "rupti_cupti::ffi::next_serial" "rupti_cupti::common::valid" :=
