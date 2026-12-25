@@ -331,8 +331,7 @@ const RUNTIME_BYTES: &[u8] = concat!(
 static DRIVER_OFFSETS: [u16; DRIVER_CBID_COUNT] = build_offsets(DRIVER_BYTES);
 static RUNTIME_OFFSETS: [u16; RUNTIME_CBID_COUNT] = build_offsets(RUNTIME_BYTES);
 
-#[no_mangle]
-extern "C" fn cbid_static_name(domain: u32, cbid: u32) -> *const c_char {
+pub(crate) fn cbid_static_name(domain: u32, cbid: u32) -> *const c_char {
     match cbid_table_index(domain, cbid) {
         Some((1, idx)) => cstr_at(DRIVER_BYTES, &DRIVER_OFFSETS, idx),
         Some((2, idx)) => cstr_at(RUNTIME_BYTES, &RUNTIME_OFFSETS, idx),

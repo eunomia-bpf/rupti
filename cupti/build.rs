@@ -64,37 +64,14 @@ fn main() {
 
 fn generate(out: &std::path::Path) {
     let private = "rupti_graph_release rupti_graph_poll rupti_graph_launch rupti_graph_instantiate rupti_graph_destroy \
-        depth_after site_mask select_work stack_reset stack_push stack_pop reserve next_record \
-        configure_limits gpu_anchor record_size gpu_begin gpu_end gpu_flush gpu_break_chain emit_api \
-        emit_work next_handle lookup_handle buffer_bound profiler_cleanup copy_detail copy_detail_mem \
-        runtime_memcpy_dir sm_shared_memory_executed sanitize_shared_memory_config \
-        kernel_shmem_limit_config kernel_local_memory_total user_gate fork_gen gate_operand fork_event \
-        callback_open hw_normalize_cbid buffer_probe_count buffer_probe_slot sync_mem_op_kind \
-        alloc_extent_bytes channel_elem_bytes rust_eh_personality cbid_static_name scope_is_scoped \
-        scope_domain_bits scope_domain_update scoped_mask report_callback reset_scopes resource graph_notice \
-        dependencies created_node cloned stream_event_rs flush_overhead reset_allocations \
-        allocation_event_rs peer_copy_fill reset_markers nvtx_advance_start_epoch nvtx_shutdown \
-        shim_in_fork_child shim_foreign_pid shim_uid shim_handle_hash shim_timestamp shim_gettid \
-        shim_owner_pid shim_tls_pid shim_refresh shim_callback_enter shim_callback_leave shim_dispatch_cb \
-        shim_ctx_default_stream_id shim_context_device shim_query_current_device shim_clear_cached_ctx \
-        shim_remember_context shim_inside_or_resolve shim_begin shim_finish shim_load_driver_sym shim_lost \
-        shim_lost_pool shim_remember_stream_prio shim_current_mask shim_generation shim_resolve_nvtx \
-        shim_nvtx_tls shim_load_rupti_sym shim_next_serial shim_qmd_kernel_info shim_qmd_next_corr_id \
-        shim_dyn_current_context shim_dyn_capturing shim_dyn_clock_fn shim_dyn_count_drops \
-        shim_dyn_lost_graph shim_dyn_kernel_name shim_ticks_per_ns shim_tls_device shim_lost_etbl \
-        graph_configure graph_has_live poll_graphs retire_modules context_gone graph_instantiate \
-        graph_instantiate_flags graph_instantiate_params graph_replay graph_destroy_exec etbl_set_api_bit \
-        etbl_set_api_all etbl_set_cb_bit etbl_set_cb_all etbl_reset_bits etbl_cached_cb_name etbl_active \
-        etbl_in_internal_cb etbl_set_in_alloc etbl_in_hw_cb etbl_tls_depth etbl_tls_corr_id \
-        etbl_tls_reset_epoch etbl_tls_reset_qmd_cache etbl_is_default_stream etbl_stream_capturing \
-        etbl_drain etbl_recalibrate_all etbl_retire_ctx etbl_fast_mask etbl_on_callback etbl_ensure_init \
-        etbl_sync_domains etbl_finalize etbl_unsubscribe_driver shim_etbl_tls_page shim_users_exiting \
-        shim_kinds shim_capture_depth shim_capture_change shim_subscriber_ptr shim_invoke_subscriber \
-        shim_can_call shim_ensure_tid_pid shim_lookup_stream_prio shim_refresh_ctx_cache_cfg \
-        shim_get_dev_props shim_lane_ptr shim_event_seq_store shim_event_seq_load \
-        shim_ext_stack_reset_and_get shim_dispatch_transfer_detail shim_dispatch_shared_bytes \
-        shim_dispatch_launch_dims shim_resolve_rt_memcpy_detail shim_stamp_metadata \
-        shim_collect_metadata_bits shim_etbl_dispatch_fn shim_detach_driver shim_debug_log_backend"
+        rust_eh_personality rust_cupti_init rust_cupti_shutdown rust_intercept_dlsym \
+        shim_tls_core_ptr shim_tls_inside_ptr shim_tls_in_resolve_ptr shim_sites_ptr shim_hooks_ptr shim_write_stderr \
+        begin finish etbl_active resolve current_context forget_id remember_context remember_primary \
+        forget_context forget_primary context_gone bind_symbol invalidate_symbols capture_change \
+        resource graph_notice dependencies created_node cloned kernel runtime_launch driver_launch \
+        copy_op batch_copy rectangular_copy direction fill_op sync_transfer sync_op graph_op peer_copy \
+        stream_event memory_event async_memory instantiate with_flags with_params replay destroy_exec \
+        enter leave redirect"
         .split_whitespace()
         .map(|n| format!("__asm__(\".hidden {n}\");\n"))
         .collect::<String>();

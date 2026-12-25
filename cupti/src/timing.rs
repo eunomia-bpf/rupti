@@ -1,4 +1,4 @@
-use super::{emit_work, Work};
+use super::{emit_work_rs as emit_work, Work};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, Ordering::*},
@@ -8,14 +8,33 @@ use rupti::graph::{self, StampRing};
 use rupti::hw_stamp;
 use rupti::timeline::{self, Slot, TimelineCore, TimelineOs, N};
 
-extern "C" {
-    pub(crate) fn make_event(out: &mut u64) -> i32;
-    pub(crate) fn drop_event(handle: u64) -> i32;
-    pub(crate) fn put_event(handle: u64, stream: u64) -> i32;
-    pub(crate) fn ready_event(handle: u64) -> i32;
-    pub(crate) fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32;
-    pub(crate) fn timestamp() -> u64;
-    fn lost();
+#[inline]
+pub(crate) unsafe fn make_event(out: &mut u64) -> i32 {
+    crate::loader::make_event_rs(out)
+}
+#[inline]
+pub(crate) unsafe fn drop_event(handle: u64) -> i32 {
+    crate::loader::drop_event_rs(handle)
+}
+#[inline]
+pub(crate) unsafe fn put_event(handle: u64, stream: u64) -> i32 {
+    crate::loader::put_event_rs(handle, stream)
+}
+#[inline]
+pub(crate) unsafe fn ready_event(handle: u64) -> i32 {
+    crate::loader::ready_event_rs(handle)
+}
+#[inline]
+pub(crate) unsafe fn elapsed(ms: &mut f32, a: u64, b: u64) -> i32 {
+    crate::loader::elapsed_rs(ms, a, b)
+}
+#[inline]
+pub(crate) unsafe fn timestamp() -> u64 {
+    crate::state::timestamp()
+}
+#[inline]
+unsafe fn lost() {
+    crate::buffers::lost()
 }
 
 struct CuptiTimelineOs;
@@ -86,15 +105,13 @@ static LIMIT: core::sync::atomic::AtomicUsize =
 // Mark even a busy lane: its owner observes this generation on the next begin.
 static CHAIN_EPOCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-#[no_mangle]
-extern "C" fn configure_limits(graphs: usize, lanes: usize) -> usize {
+pub(crate) fn configure_limits(graphs: usize, lanes: usize) -> usize {
     LIMIT.store(timeline::lane_limit(lanes), Relaxed);
     rupti::graph::capacity(graphs)
 }
 
 // Borrow a context's calibration for graph replay. Finalization drains
 // graph records before retiring the timelines that own their anchors.
-#[no_mangle]
 pub(crate) unsafe extern "C" fn gpu_anchor(
     context: usize,
     stream: u64,
@@ -127,7 +144,6 @@ pub(crate) unsafe extern "C" fn gpu_anchor(
     false
 }
 
-#[no_mangle]
 pub(crate) unsafe extern "C" fn gpu_begin(
     context: usize,
     stream: u64,
@@ -172,18 +188,11 @@ pub(crate) unsafe fn gpu_end_rs(ticket: usize, success: bool) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn gpu_end(ticket: usize, success: bool) {
-    unsafe { gpu_end_rs(ticket, success) };
-}
-
-#[no_mangle]
-extern "C" fn gpu_break_chain(_context: usize) {
+pub(crate) fn gpu_break_chain(_context: usize) {
     CHAIN_EPOCH.fetch_add(1, Release);
 }
 
-#[no_mangle]
-unsafe extern "C" fn gpu_flush(release: bool) {
+pub(crate) unsafe fn gpu_flush(release: bool) {
     let mut os = CuptiTimelineOs;
     for lane in &LANES {
         if lane
@@ -246,11 +255,6 @@ fn acquire_hw_clock(slot: &HwClock) {
     {
         core::hint::spin_loop();
     }
-}
-
-#[no_mangle]
-extern "C" fn hw_normalize_cbid(cbid: u32) -> u32 {
-    hw_stamp::normalize_runtime_cbid(cbid)
 }
 
 pub(crate) fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {

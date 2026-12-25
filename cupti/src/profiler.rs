@@ -815,8 +815,7 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     close_rc
 }
 
-#[no_mangle]
-extern "C" fn profiler_cleanup() -> c_int {
+pub(crate) fn profiler_cleanup() -> c_int {
     let mut rc = 0 as c_int;
     PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
     let mut i = 0usize;

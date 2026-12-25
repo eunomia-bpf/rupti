@@ -779,4 +779,534 @@ private theorem repeat_u32_spec (n : Usize) (x : U32) :
   · rw [ha]; omega
   · exfalso; exact hif (by scalar_tac)
 
+
+private lemma ok_spec {α : Type} {v : α} {P : α → Prop} (h : P v) : ok v ⦃ r => P r ⦄ := by
+  simpa using h
+
+private def parseEnvModel (bs : List U8) (pre_limit clamp_max acc : U32) (i : Nat) :
+    CoreModels.core.option.Option U32 :=
+  if h : i < bs.length then
+    let b := bs[i]
+    if b < 48#u8 then .None
+    else if b > 57#u8 then .None
+    else
+      let digit : U32 := UScalar.cast .U32 (b.wrapping_sub 48#u8)
+      if clamp_max = 0#u32 then
+        if acc > pre_limit then .None
+        else
+          let next := (CoreModels.usaturating_mul acc 10#u32).saturating_add digit
+          parseEnvModel bs pre_limit clamp_max next (i + 1)
+      else
+        let next := (CoreModels.usaturating_mul acc 10#u32).saturating_add digit
+        let acc1 := if next > clamp_max then clamp_max else next
+        parseEnvModel bs pre_limit clamp_max acc1 (i + 1)
+  else .Some acc
+termination_by bs.length - i
+
+private lemma parseEnvModel_clamp_le (bs : List U8) (pre_limit clamp_max acc : U32) (i : Nat)
+    (hc : clamp_max ≠ 0#u32) (hacc : acc.val ≤ clamp_max.val)
+    {v : U32} (hv : parseEnvModel bs pre_limit clamp_max acc i = .Some v) :
+    v.val ≤ clamp_max.val := by
+  unfold parseEnvModel at hv
+  by_cases hlt : i < bs.length
+  · simp only [hlt, ↓reduceDIte] at hv
+    by_cases hlo : bs[i] < 48#u8
+    · simp [hlo] at hv
+    · simp only [hlo, ↓reduceIte] at hv
+      by_cases hhi : bs[i] > 57#u8
+      · simp [hhi] at hv
+      · simp only [hhi, ↓reduceIte, hc] at hv
+        apply parseEnvModel_clamp_le bs pre_limit clamp_max _ (i + 1) hc _ hv
+        split_ifs with hgt
+        · exact le_refl _
+        · scalar_tac
+  · simp only [hlt, ↓reduceDIte] at hv
+    cases hv
+    exact hacc
+termination_by bs.length - i
+
+private lemma parseEnvModel_digits (bs : List U8) (pre_limit clamp_max acc : U32) (i : Nat)
+    {v : U32} (hv : parseEnvModel bs pre_limit clamp_max acc i = .Some v) :
+    ∀ j (hj : j < bs.length), i ≤ j → 48 ≤ (bs[j]'hj).val ∧ (bs[j]'hj).val ≤ 57 := by
+  unfold parseEnvModel at hv
+  by_cases hlt : i < bs.length
+  · simp only [hlt, ↓reduceDIte] at hv
+    by_cases hlo : bs[i] < 48#u8
+    · simp [hlo] at hv
+    · simp only [hlo, ↓reduceIte] at hv
+      by_cases hhi : bs[i] > 57#u8
+      · simp [hhi] at hv
+      · simp only [hhi, ↓reduceIte] at hv
+        intro j hj hij
+        by_cases hji : j = i
+        · subst hji; scalar_tac
+        · by_cases hc : clamp_max = 0#u32
+          · subst hc
+            simp only [↓reduceIte] at hv
+            by_cases hpre : acc > pre_limit
+            · simp [hpre] at hv
+            · simp only [hpre, ↓reduceIte] at hv
+              exact parseEnvModel_digits bs pre_limit 0#u32 _ (i + 1) hv j hj (by omega)
+          · simp only [hc, ↓reduceIte] at hv
+            exact parseEnvModel_digits bs pre_limit clamp_max _ (i + 1) hv j hj (by omega)
+  · intro j hj hij; omega
+termination_by bs.length - i
+
+private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val = b.val - 48) :
+    i2 = b.wrapping_sub 48#u8 := by
+  apply UScalar.eq_of_val_eq
+  rw [hval]
+  simp only [U8.wrapping_sub_val_eq, UScalar.size, UScalarTy.numBits]
+  have hb := b.hBounds
+  simp only [UScalarTy.numBits] at hb
+  have h48 : (48#u8).val = 48 := rfl
+  rw [h48]
+  omega
+
+@[step] theorem parse_env_u32_loop_spec
+    (bytes : Slice U8) (pre_limit clamp_max result : U32) (i : Usize)
+    (hi : i.val ≤ bytes.val.length) :
+    parse_env_u32_loop bytes pre_limit clamp_max result i ⦃ r =>
+      r = parseEnvModel bytes.val pre_limit clamp_max result i.val ⦄ := by
+  unfold parse_env_u32_loop
+  apply loop.spec_decr_nat
+    (fun s => bytes.val.length - s.2.val)
+    (fun s => s.2.val ≤ bytes.val.length ∧
+      parseEnvModel bytes.val pre_limit clamp_max s.1 s.2.val =
+        parseEnvModel bytes.val pre_limit clamp_max result i.val)
+  · rintro ⟨acc, idx⟩ ⟨hidx, heq⟩
+    dsimp only at hidx heq
+    unfold parse_env_u32_loop.body
+      CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+      CoreModels.core.num.U32.saturating_mul CoreModels.rust_primitives.arithmetic.saturating_mul_u32
+      CoreModels.core.num.U32.saturating_add CoreModels.rust_primitives.arithmetic.saturating_add_u32
+    step*
+    · rw [← heq]; conv_rhs => unfold parseEnvModel
+      have hlt : idx.val < bytes.val.length := by scalar_tac
+      simp [hlt, ← b_post1, ‹b < 48#u8›]
+    · rw [← heq]; conv_rhs => unfold parseEnvModel
+      have hlt : idx.val < bytes.val.length := by scalar_tac
+      have h1 : ¬(b < 48#u8) := by assumption
+      simp [hlt, ← b_post1, h1, ‹b > 57#u8›]
+    · have hcz : clamp_max = 0#u32 := by assumption
+      rw [hcz] at heq; rw [← heq]; conv_rhs => unfold parseEnvModel
+      have hlt : idx.val < bytes.val.length := by scalar_tac
+      have h1 : ¬(b < 48#u8) := by assumption
+      have h2 : ¬(b > 57#u8) := by assumption
+      simp [hlt, ← b_post1, h1, h2, ‹acc > pre_limit›]
+    · refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+      have hcz : clamp_max = 0#u32 := by assumption
+      rw [hcz] at heq; rw [← heq]; conv_rhs => unfold parseEnvModel
+      have hlt : idx.val < bytes.val.length := by scalar_tac
+      have h1 : ¬(b < 48#u8) := by assumption
+      have h2 : ¬(b > 57#u8) := by assumption
+      have h3 : ¬(acc > pre_limit) := by assumption
+      have hdig : digit = UScalar.cast .U32 (b.wrapping_sub 48#u8) := by
+        rw [digit_post, u8_sub_eq_wrapping b i2 i2_post1 i2_post]
+      have hi4 : i4.val = idx.val + 1 := by scalar_tac
+      simp only [hlt, ↓reduceDIte, ← b_post1, h1, h2, ↓reduceIte, h3, hi4, hdig]
+    · by_cases hgt : (CoreModels.usaturating_mul acc 10#u32).saturating_add digit > clamp_max
+      · simp only [hgt, ↓reduceIte]
+        step*
+        refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+        rw [← heq]; conv_rhs => unfold parseEnvModel
+        have hlt : idx.val < bytes.val.length := by scalar_tac
+        have h1 : ¬(b < 48#u8) := by assumption
+        have h2 : ¬(b > 57#u8) := by assumption
+        have h3 : ¬(clamp_max = 0#u32) := by assumption
+        have hdig : digit = UScalar.cast .U32 (b.wrapping_sub 48#u8) := by
+          rw [digit_post, u8_sub_eq_wrapping b i2 i2_post1 i2_post]
+        have hi4 : i4.val = idx.val + 1 := by scalar_tac
+        simp only [hlt, ↓reduceDIte, ← b_post1, h1, h2, h3, ↓reduceIte, hi4, ← hdig, hgt]
+      · simp only [hgt, ↓reduceIte]
+        step*
+        refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+        rw [← heq]; conv_rhs => unfold parseEnvModel
+        have hlt : idx.val < bytes.val.length := by scalar_tac
+        have h1 : ¬(b < 48#u8) := by assumption
+        have h2 : ¬(b > 57#u8) := by assumption
+        have h3 : ¬(clamp_max = 0#u32) := by assumption
+        have hdig : digit = UScalar.cast .U32 (b.wrapping_sub 48#u8) := by
+          rw [digit_post, u8_sub_eq_wrapping b i2 i2_post1 i2_post]
+        have hi4 : i4.val = idx.val + 1 := by scalar_tac
+        simp only [hlt, ↓reduceDIte, ← b_post1, h1, h2, h3, ↓reduceIte, hi4, ← hdig, hgt]
+    · rw [← heq]; conv_rhs => unfold parseEnvModel
+      have hnlt : ¬(idx.val < bytes.val.length) := by scalar_tac
+      simp [hnlt]
+  · exact ⟨hi, rfl⟩
+
+@[step] theorem parse_env_u32_spec
+    (bytes : Slice U8) (pre_limit clamp_max : U32) :
+    parse_env_u32 bytes pre_limit clamp_max ⦃ r =>
+      r = parseEnvModel bytes.val pre_limit clamp_max 0#u32 0 ∧
+      (∀ v, r = .Some v →
+        (clamp_max ≠ 0#u32 → v.val ≤ clamp_max.val) ∧
+        (∀ j (hj : j < bytes.val.length), 48 ≤ (bytes.val[j]'hj).val ∧ (bytes.val[j]'hj).val ≤ 57)) ⦄ := by
+  unfold parse_env_u32
+  step with parse_env_u32_loop_spec
+  refine ⟨by assumption, fun v hv => ⟨?_, ?_⟩⟩
+  · intro hc
+    exact parseEnvModel_clamp_le bytes.val pre_limit clamp_max 0#u32 0 hc (Nat.zero_le _)
+      (by subst_vars; exact hv)
+  · intro j hj
+    exact parseEnvModel_digits bytes.val pre_limit clamp_max 0#u32 0
+      (by subst_vars; exact hv) j hj (Nat.zero_le _)
+
+@[step] theorem handle_hash_spec (key : U64) :
+    handle_hash key ⦃ r =>
+      let k1 : U64 := ⟨key.bv ^^^ (key.bv >>> 33)⟩
+      let k2 : U64 := k1.wrapping_mul 18397679294719823053#u64
+      r = UScalar.cast .U32 (⟨k2.bv ^^^ (k2.bv >>> 33)⟩ : U64) ⦄ := by
+  unfold handle_hash CoreModels.core.num.U64.wrapping_mul
+    CoreModels.rust_primitives.arithmetic.wrapping_mul_u64
+  step*
+  have hk1 : k1 = ⟨key.bv ^^^ (key.bv >>> 33)⟩ := by
+    cases k1
+    exact congrArg UScalar.mk (by simpa [i_post1] using k1_post1)
+  have hi2 : i2 = ⟨(k1.wrapping_mul 18397679294719823053#u64).bv ^^^
+      ((k1.wrapping_mul 18397679294719823053#u64).bv >>> 33)⟩ := by
+    cases i2
+    exact congrArg UScalar.mk (by simpa [i1_post1] using i2_post1)
+  rw [hi2, hk1]
+
+@[step] theorem cupti_result_index_spec (rc : I32) :
+    cupti_result_index rc ⦃ r =>
+      (∀ idx, r = .Some idx → idx.val < 10) ∧
+      (r = .Some 0#usize ↔ rc = 0#i32) ∧
+      (r = .Some 1#usize ↔ rc = 1#i32) ∧
+      (r = .Some 2#usize ↔ rc = 3#i32) ∧
+      (r = .Some 3#usize ↔ rc = 12#i32) ∧
+      (r = .Some 4#usize ↔ rc = 18#i32) ∧
+      (r = .Some 5#usize ↔ rc = 19#i32) ∧
+      (r = .Some 6#usize ↔ rc = 21#i32) ∧
+      (r = .Some 7#usize ↔ rc = 27#i32) ∧
+      (r = .Some 8#usize ↔ rc = 35#i32) ∧
+      (r = .Some 9#usize ↔ rc = 39#i32) ⦄ := by
+  unfold cupti_result_index
+  split <;> apply ok_spec
+  all_goals first
+    | (refine ⟨(fun idx h => by cases h; decide), ?_⟩; decide)
+    | (rename_i _ h0 h1 h3 h12 h18 h19 h21 h27 h35 h39
+       refine ⟨(fun idx h => by cases h),
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h0⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h1⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h3⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h12⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h18⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h19⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h21⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h27⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h35⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h39⟩⟩)
+
+@[step] theorem stream_lifecycle_kind_spec (domain id : U32) :
+    stream_lifecycle_kind domain id ⦃ r =>
+      r.val ≤ 2 ∧
+      (r = 1#u8 ↔ (domain = 1#u32 ∧ (id = 124#u32 ∨ id = 367#u32)) ∨
+                   (domain = 2#u32 ∧ (id = 129#u32 ∨ id = 198#u32 ∨ id = 202#u32))) ∧
+      (r = 2#u8 ↔ (domain = 1#u32 ∧ (id = 127#u32 ∨ id = 326#u32)) ∨
+                   (domain = 2#u32 ∧ (id = 130#u32 ∨ id = 201#u32))) ⦄ := by
+  unfold stream_lifecycle_kind
+  by_cases hd1 : domain = 1#u32
+  · subst hd1; simp only [↓reduceIte]
+    split <;> apply ok_spec
+    all_goals first
+      | decide
+      | (rename_i _ h124 h367 h127 h326
+         refine ⟨by decide,
+           ⟨fun h => absurd h (by decide), fun h => by
+             rcases h with ⟨_, rfl | rfl⟩ | ⟨h, _⟩
+             · exact absurd (by decide) h124
+             · exact absurd (by decide) h367
+             · exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by
+             rcases h with ⟨_, rfl | rfl⟩ | ⟨h, _⟩
+             · exact absurd (by decide) h127
+             · exact absurd (by decide) h326
+             · exact absurd h (by decide)⟩⟩)
+  · simp only [hd1, ↓reduceIte]
+    by_cases hd2 : domain = 2#u32
+    · subst hd2; simp only [↓reduceIte]; clear hd1
+      split <;> apply ok_spec
+      all_goals first
+        | decide
+        | (rename_i _ h129 h198 h202 h130 h201
+           refine ⟨by decide,
+             ⟨fun h => absurd h (by decide), fun h => by
+               rcases h with ⟨h, _⟩ | ⟨_, rfl | rfl | rfl⟩
+               · exact absurd h (by decide)
+               · exact absurd (by decide) h129
+               · exact absurd (by decide) h198
+               · exact absurd (by decide) h202⟩,
+             ⟨fun h => absurd h (by decide), fun h => by
+               rcases h with ⟨h, _⟩ | ⟨_, rfl | rfl⟩
+               · exact absurd h (by decide)
+               · exact absurd (by decide) h130
+               · exact absurd (by decide) h201⟩⟩)
+    · simp only [hd2, ↓reduceIte]
+      apply ok_spec
+      refine ⟨by decide,
+        ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨h, _⟩ <;> exact h.elim⟩,
+        ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨h, _⟩ <;> exact h.elim⟩⟩
+
+@[step] theorem async_alloc_flags_spec (domain id : U32) :
+    async_alloc_flags domain id ⦃ r =>
+      r.val ≤ 15 ∧
+      (r ≠ 0#u8 → r.val % 2 = 1) ∧
+      (domain ≠ 1#u32 ∧ domain ≠ 2#u32 → r = 0#u8) ∧
+      (r = 3#u8 ↔ (domain = 1#u32 ∧ id = 598#u32) ∨ (domain = 2#u32 ∧ id = 373#u32)) ∧
+      (r = 11#u8 ↔ (domain = 1#u32 ∧ id = 599#u32) ∨ (domain = 2#u32 ∧ id = 374#u32)) ∧
+      (r = 1#u8 ↔ (domain = 1#u32 ∧ id = 600#u32) ∨ (domain = 2#u32 ∧ id = 375#u32)) ∧
+      (r = 9#u8 ↔ (domain = 1#u32 ∧ id = 601#u32) ∨ (domain = 2#u32 ∧ id = 376#u32)) ∧
+      (r = 7#u8 ↔ (domain = 1#u32 ∧ id = 611#u32) ∨ (domain = 2#u32 ∧ id = 391#u32)) ∧
+      (r = 15#u8 ↔ (domain = 1#u32 ∧ id = 612#u32) ∨ (domain = 2#u32 ∧ id = 392#u32)) ⦄ := by
+  unfold async_alloc_flags
+  by_cases hd1 : domain = 1#u32
+  · subst hd1; simp only [↓reduceIte]
+    split <;> apply ok_spec
+    all_goals first
+      | decide
+      | (rename_i _ h598 h599 h600 h601 h611 h612
+         refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h598; exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h599; exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h600; exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h601; exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h611; exact absurd h (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl⟩ | ⟨h, _⟩; exact absurd (by decide) h612; exact absurd h (by decide)⟩⟩)
+  · simp only [hd1, ↓reduceIte]
+    by_cases hd2 : domain = 2#u32
+    · subst hd2; simp only [↓reduceIte]; clear hd1
+      split <;> apply ok_spec
+      all_goals first
+        | decide
+        | (rename_i _ h373 h374 h375 h376 h391 h392
+           refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h373⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h374⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h375⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h376⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h391⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨h, _⟩ | ⟨_, rfl⟩; exact absurd h (by decide); exact absurd (by decide) h392⟩⟩)
+    · simp only [hd2, ↓reduceIte]
+      apply ok_spec
+      refine ⟨by decide, fun h => absurd rfl h, fun _ => rfl, ?_⟩
+      repeat' (first | constructor | (intro h; exact absurd h (by decide)) | (intro h; rcases h with ⟨h, _⟩ | ⟨h, _⟩ <;> exact h.elim))
+
+@[step] theorem sync_transfer_id_spec (domain id : U32) :
+    sync_transfer_id domain id ⦃ b =>
+      b = true ↔
+        (domain = 1#u32 ∧
+          ((249 ≤ id.val ∧ id.val ≤ 251) ∨
+           id.val = 276 ∨ id.val = 278 ∨ id.val = 280 ∨
+           (397 ≤ id.val ∧ id.val ≤ 399) ∨
+           (411 ≤ id.val ∧ id.val ≤ 413))) ∨
+        (domain = 2#u32 ∧ (id.val = 31 ∨ id.val = 49 ∨ id.val = 215 ∨ id.val = 233)) ⦄ := by
+  unfold sync_transfer_id
+  step*
+
+@[step] theorem launch_dims_kind_spec (domain id : U32) :
+    launch_dims_kind domain id ⦃ r =>
+      r.val ≤ 4 ∧
+      (r = 1#u8 ↔ domain = 6#u32 ∧ (id = 652#u32 ∨ id = 653#u32)) ∧
+      (r = 2#u8 ↔ domain = 7#u32 ∧ (id = 430#u32 ∨ id = 431#u32)) ∧
+      (r = 3#u8 ↔ domain = 6#u32 ∧ (id = 307#u32 ∨ id = 442#u32 ∨ id = 477#u32 ∨ id = 478#u32)) ∧
+      (r = 4#u8 ↔ domain = 7#u32 ∧ (id = 211#u32 ∨ id = 214#u32 ∨ id = 269#u32 ∨ id = 270#u32 ∨ id = 505#u32 ∨ id = 506#u32)) ⦄ := by
+  unfold launch_dims_kind
+  by_cases hd6 : domain = 6#u32
+  · subst hd6; simp only [↓reduceIte]
+    split <;> apply ok_spec
+    all_goals first
+      | decide
+      | (rename_i _ h652 h653 h307 h442 h477 h478
+         refine ⟨by decide,
+           ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl | rfl⟩; exact absurd (by decide) h652; exact absurd (by decide) h653⟩,
+           ⟨fun h => absurd h (by decide), fun h => absurd h.1 (by decide)⟩,
+           ⟨fun h => absurd h (by decide), fun h => by
+             rcases h with ⟨_, rfl | rfl | rfl | rfl⟩
+             · exact absurd (by decide) h307
+             · exact absurd (by decide) h442
+             · exact absurd (by decide) h477
+             · exact absurd (by decide) h478⟩,
+           ⟨fun h => absurd h (by decide), fun h => absurd h.1 (by decide)⟩⟩)
+  · simp only [hd6, ↓reduceIte]
+    by_cases hd7 : domain = 7#u32
+    · subst hd7; simp only [↓reduceIte]; clear hd6
+      split <;> apply ok_spec
+      all_goals first
+        | decide
+        | (rename_i _ h430 h431 h211 h214 h269 h270 h505 h506
+           refine ⟨by decide,
+             ⟨fun h => absurd h (by decide), fun h => absurd h.1 (by decide)⟩,
+             ⟨fun h => absurd h (by decide), fun h => by rcases h with ⟨_, rfl | rfl⟩; exact absurd (by decide) h430; exact absurd (by decide) h431⟩,
+             ⟨fun h => absurd h (by decide), fun h => absurd h.1 (by decide)⟩,
+             ⟨fun h => absurd h (by decide), fun h => by
+               rcases h with ⟨_, rfl | rfl | rfl | rfl | rfl | rfl⟩
+               · exact absurd (by decide) h211
+               · exact absurd (by decide) h214
+               · exact absurd (by decide) h269
+               · exact absurd (by decide) h270
+               · exact absurd (by decide) h505
+               · exact absurd (by decide) h506⟩⟩)
+    · simp only [hd7, ↓reduceIte]
+      apply ok_spec
+      refine ⟨by decide, ?_⟩
+      repeat' (first | constructor | (intro h; exact absurd h (by decide)) | (intro h; exact h.1.elim))
+
+@[step] theorem driver_meta_action_spec (id : U32) :
+    driver_meta_action id ⦃ r =>
+      r.val ≤ 6 ∧
+      (r = 1#u8 ↔ id = 11#u32 ∨ id = 322#u32) ∧
+      (r = 2#u8 ↔ id = 22#u32 ∨ id = 680#u32) ∧
+      (r = 3#u8 ↔ id = 122#u32 ∨ id = 127#u32 ∨ id = 325#u32 ∨ id = 326#u32 ∨ id = 516#u32 ∨ id = 517#u32) ∧
+      (r = 4#u8 ↔ id = 389#u32 ∨ id = 545#u32) ∧
+      (r = 5#u8 ↔ id = 386#u32) ∧
+      (r = 6#u8 ↔ id = 10#u32 ∨ id = 14#u32 ∨ id = 15#u32 ∨ id = 235#u32 ∨ id = 303#u32 ∨
+                  id = 323#u32 ∨ id = 324#u32 ∨ id = 645#u32 ∨ id = 757#u32) ⦄ := by
+  unfold driver_meta_action
+  split <;> apply ok_spec
+  all_goals first
+    | decide
+    | (rename_i _ h11 h322 h22 h680 h122 h127 h325 h326 h516 h517 h389 h545 h386 h10 h14 h15 h235 h303 h323 h324 h645 h757
+       refine ⟨by decide,
+         ⟨fun h => absurd h (by decide), fun h => by rcases h with rfl | rfl; exact absurd (by decide) h11; exact absurd (by decide) h322⟩,
+         ⟨fun h => absurd h (by decide), fun h => by rcases h with rfl | rfl; exact absurd (by decide) h22; exact absurd (by decide) h680⟩,
+         ⟨fun h => absurd h (by decide), fun h => by
+           rcases h with rfl | rfl | rfl | rfl | rfl | rfl
+           · exact absurd (by decide) h122
+           · exact absurd (by decide) h127
+           · exact absurd (by decide) h325
+           · exact absurd (by decide) h326
+           · exact absurd (by decide) h516
+           · exact absurd (by decide) h517⟩,
+         ⟨fun h => absurd h (by decide), fun h => by rcases h with rfl | rfl; exact absurd (by decide) h389; exact absurd (by decide) h545⟩,
+         ⟨fun h => absurd h (by decide), fun h => by subst h; exact absurd (by decide) h386⟩,
+         ⟨fun h => absurd h (by decide), fun h => by
+           rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+           · exact absurd (by decide) h10
+           · exact absurd (by decide) h14
+           · exact absurd (by decide) h15
+           · exact absurd (by decide) h235
+           · exact absurd (by decide) h303
+           · exact absurd (by decide) h323
+           · exact absurd (by decide) h324
+           · exact absurd (by decide) h645
+           · exact absurd (by decide) h757⟩⟩)
+
+private def ptrMemTail (rc_t : I32) (mtype : U32) : RustM U32 :=
+  if rc_t = 1#i32 then ok 1#u32
+  else if rc_t != 0#i32 then ok 0#u32
+  else match mtype with
+    | 1#uscalar => ok 2#u32
+    | 2#uscalar => ok 3#u32
+    | 3#uscalar => ok 4#u32
+    | 4#uscalar => ok 5#u32
+    | _ => ok 0#u32
+
+private lemma ptr_mem_kind_tail (rc_m : I32) (is_managed : U32) (rc_t : I32) (mtype : U32)
+    (hm : ¬(rc_m = 0#i32 ∧ is_managed ≠ 0#u32)) :
+    ptrMemTail rc_t mtype ⦃ r =>
+      r.val ≤ 5 ∧
+      (rc_m = 0#i32 ∧ is_managed ≠ 0#u32 → r = 5#u32) ∧
+      (¬(rc_m = 0#i32 ∧ is_managed ≠ 0#u32) →
+        (rc_t = 1#i32 → r = 1#u32) ∧
+        (rc_t ≠ 0#i32 ∧ rc_t ≠ 1#i32 → r = 0#u32) ∧
+        (rc_t = 0#i32 →
+          (mtype = 1#u32 → r = 2#u32) ∧
+          (mtype = 2#u32 → r = 3#u32) ∧
+          (mtype = 3#u32 → r = 4#u32) ∧
+          (mtype = 4#u32 → r = 5#u32) ∧
+          (mtype ≠ 1#u32 ∧ mtype ≠ 2#u32 ∧ mtype ≠ 3#u32 ∧ mtype ≠ 4#u32 → r = 0#u32))) ⦄ := by
+  unfold ptrMemTail
+  by_cases ht1 : rc_t = 1#i32
+  · subst ht1; simp only [↓reduceIte]; apply ok_spec
+    refine ⟨by decide, fun h => absurd h hm, fun _ => ⟨fun _ => rfl, fun h => absurd rfl h.2, fun h => absurd h (by decide)⟩⟩
+  · by_cases ht0 : rc_t = 0#i32
+    · subst ht0
+      have hne1 : ¬(0#i32 = 1#i32) := by decide
+      simp only [hne1, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+      clear ht1 hne1
+      split <;> apply ok_spec
+      all_goals first
+        | (refine ⟨by decide, fun h => absurd h hm, fun _ => ⟨fun h => h.elim, fun h => absurd rfl h.1, fun _ => ?_⟩⟩; decide)
+        | (rename_i _ hm1 hm2 hm3 hm4
+           refine ⟨by decide, fun h => absurd h hm, fun _ => ⟨fun h => h.elim, fun h => absurd rfl h.1, fun _ =>
+            ⟨fun h => absurd (h ▸ by decide) hm1,
+             fun h => absurd (h ▸ by decide) hm2,
+             fun h => absurd (h ▸ by decide) hm3,
+             fun h => absurd (h ▸ by decide) hm4,
+             fun _ => rfl⟩⟩⟩)
+    · have hne : (rc_t != 0#i32) = true := by simp [ht0]
+      simp only [ht1, hne, ↓reduceIte]; apply ok_spec
+      refine ⟨by decide, fun h => absurd h hm, fun _ => ⟨fun h => h.elim, fun _ => rfl, fun h => absurd h ht0⟩⟩
+
+@[step] theorem ptr_mem_kind_spec (rc_m : I32) (is_managed : U32) (rc_t : I32) (mtype : U32) :
+    ptr_mem_kind rc_m is_managed rc_t mtype ⦃ r =>
+      r.val ≤ 5 ∧
+      (rc_m = 0#i32 ∧ is_managed ≠ 0#u32 → r = 5#u32) ∧
+      (¬(rc_m = 0#i32 ∧ is_managed ≠ 0#u32) →
+        (rc_t = 1#i32 → r = 1#u32) ∧
+        (rc_t ≠ 0#i32 ∧ rc_t ≠ 1#i32 → r = 0#u32) ∧
+        (rc_t = 0#i32 →
+          (mtype = 1#u32 → r = 2#u32) ∧
+          (mtype = 2#u32 → r = 3#u32) ∧
+          (mtype = 3#u32 → r = 4#u32) ∧
+          (mtype = 4#u32 → r = 5#u32) ∧
+          (mtype ≠ 1#u32 ∧ mtype ≠ 2#u32 ∧ mtype ≠ 3#u32 ∧ mtype ≠ 4#u32 → r = 0#u32))) ⦄ := by
+  unfold ptr_mem_kind
+  by_cases h1 : rc_m = 0#i32
+  · by_cases h2 : is_managed = 0#u32
+    · have hm : ¬(rc_m = 0#i32 ∧ is_managed ≠ 0#u32) := fun h => h.2 h2
+      have h2f : (is_managed != 0#u32) = false := by simp [h2]
+      have h_eq : (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) = ptrMemTail rc_t mtype := by
+        simp [h1, h2f]
+      change (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) ⦃ _ ⦄
+      rw [h_eq]
+      exact ptr_mem_kind_tail rc_m is_managed rc_t mtype hm
+    · have h2t : (is_managed != 0#u32) = true := by simp [h2]
+      have h_eq : (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) = ok 5#u32 := by
+        simp [h1, h2t]
+      change (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) ⦃ _ ⦄
+      rw [h_eq]
+      apply ok_spec
+      refine ⟨by decide, fun _ => rfl, fun hn => absurd ⟨h1, h2⟩ hn⟩
+  · have h_eq : (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) = ptrMemTail rc_t mtype := by
+      simp [h1]
+    change (if rc_m = 0#i32 then if (is_managed != 0#u32) = true then ok 5#u32 else ptrMemTail rc_t mtype else ptrMemTail rc_t mtype) ⦃ _ ⦄
+    rw [h_eq]
+    exact ptr_mem_kind_tail rc_m is_managed rc_t mtype (fun h => h1 h.1)
+
+@[step] theorem cga_cache_key_spec
+    (cu_func : U64) (dev : U32) (bsz : U64) (dyn_smem : U32) (csz : U64) :
+    cga_cache_key cu_func dev bsz dyn_smem csz ⦃ r => r ≠ 0#u64 ⦄ := by
+  unfold cga_cache_key CoreModels.core.num.U64.wrapping_mul
+    CoreModels.rust_primitives.arithmetic.wrapping_mul_u64
+  step*
+
+@[step] theorem hook_suffix_valid_spec (suffix : Slice U8) :
+    hook_suffix_valid suffix ⦃ b =>
+      b = true ↔
+        suffix.val = [] ∨
+        suffix.val = [95#u8, 118#u8, 50#u8] ∨
+        suffix.val = [95#u8, 118#u8, 51#u8] ∨
+        suffix.val = [95#u8, 118#u8, 52#u8] ∨
+        suffix.val = [95#u8, 112#u8, 116#u8, 115#u8, 122#u8] ∨
+        suffix.val = [95#u8, 118#u8, 50#u8, 95#u8, 112#u8, 116#u8, 115#u8, 122#u8] ⦄ := by
+  unfold hook_suffix_valid
+    CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+  rcases h : suffix.val with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨a3, _ | ⟨a4, _ | ⟨a5, _ | ⟨a6, _ | ⟨a7, _ | ⟨a8, t9⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals step* <;> simp_all
+
+@[step] theorem sync_callback_event_spec (detail site_id : U32) :
+    sync_callback_event detail site_id ⦃ r =>
+      r.val ≤ 2 ∧
+      (r = 1#u32 ↔ detail = 3#u32 ∧
+        (site_id = 17#u32 ∨ site_id = 800#u32 ∨ site_id = 126#u32 ∨
+         site_id = 440#u32 ∨ site_id = 131#u32 ∨ site_id = 239#u32 ∨ site_id = 165#u32)) ∧
+      (r = 2#u32 ↔ detail = 4#u32 ∧
+        (site_id = 17#u32 ∨ site_id = 800#u32 ∨ site_id = 126#u32 ∨
+         site_id = 440#u32 ∨ site_id = 131#u32 ∨ site_id = 239#u32 ∨ site_id = 165#u32)) ⦄ := by
+  unfold sync_callback_event
+  step*
+
 end CuptiOpsProof

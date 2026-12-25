@@ -85,7 +85,7 @@ type CloneFindFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut c_vo
 type StreamPrioFn = unsafe extern "C" fn(*mut c_void, *mut c_int) -> c_int;
 
 #[no_mangle]
-extern "C" fn resource(id: u32, ctx: *mut c_void, stream: *mut c_void) {
+pub(crate) extern "C" fn resource(id: u32, ctx: *mut c_void, stream: *mut c_void) {
     let info = ResourceInfo {
         context: ctx,
         stream,
@@ -229,8 +229,7 @@ fn query_stream_priority(stream: *mut c_void, priority: c_int) -> c_int {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[no_mangle]
-extern "C" fn stream_event_rs(
+pub(crate) fn stream_event_rs(
     mask: u64,
     api_id: u32,
     work_ctx: u32,
@@ -262,8 +261,7 @@ extern "C" fn stream_event_rs(
     crate::emit_work_rs(&work, 0, 0, 0);
 }
 
-#[no_mangle]
-extern "C" fn flush_overhead(start: u64) {
+pub(crate) fn flush_overhead(start: u64) {
     let work = Work {
         kind: 17,
         dynamic: ffi::owner_pid(),
@@ -273,8 +271,7 @@ extern "C" fn flush_overhead(start: u64) {
     crate::emit_work_rs(&work, start, ffi::timestamp(), 0);
 }
 
-#[no_mangle]
-extern "C" fn reset_allocations() {
+pub(crate) fn reset_allocations() {
     for slot in &ALLOCATIONS {
         while slot.busy.swap(true, Ordering::Acquire) {
             ffi::yield_now();
@@ -331,8 +328,7 @@ fn probe_allocation(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[no_mangle]
-extern "C" fn allocation_event_rs(
+pub(crate) fn allocation_event_rs(
     mask: u64,
     api_id: u32,
     context: u32,
@@ -380,8 +376,7 @@ extern "C" fn allocation_event_rs(
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn peer_copy_fill(
+pub(crate) unsafe fn peer_copy_fill(
     w: *mut Work,
     src: u32,
     dst: u32,
