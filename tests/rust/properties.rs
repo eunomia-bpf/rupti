@@ -523,7 +523,7 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(partial[0], 10);
     assert_eq!(partial[4], 18_000);
     assert_eq!(partial[6], 240);
-    assert_eq!(eval_metric(3, &partial, 48), (24_000, 480)); // exact 50% occupancy on 1 active TPC!
+    assert_eq!(eval_metric(3, &partial, 48, 100_000), (24_000, 480)); // exact 50% occupancy on 1 active TPC!
 
     // Feed all metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
     let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 200, 0, 0);
@@ -1592,6 +1592,52 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_deadline_catchup(1000, 900, 100), 1000);
     assert_eq!(profiler_deadline_catchup(1000, 1250, 100), 1200);
     assert_eq!(profiler_deadline_catchup(1000, 1250, 0), 1000);
+
+    // Hardware counter-slot mask decoupling and derived metric formulas (Issue #70).
+    use rupti::pma::{eval_metric, metric_slot_mask, rate_per_second};
+    assert_eq!(PM_ALL_METRICS, 0x000f_ffff);
+    assert_eq!(PM_BASIC_METRICS, 0x1f);
+    assert_eq!(rate_per_second(42, 0), (0, 1));
+    assert_eq!(rate_per_second(20, 100_000), (20_000_000_000, 100_000));
+    assert_eq!(
+        rate_per_second(u32::MAX, 1).0,
+        u32::MAX as u64 * 1_000_000_000
+    );
+
+    let d: [u32; 20] = [
+        10, 5, 30, 18, 20, 40, 100, 50, 15, 10, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    ];
+    assert_eq!(eval_metric(21, &d, 48, 100_000), (1_000, 20)); // sm__cycles_active 50%
+    assert_eq!(eval_metric(22, &d, 48, 100_000), (4_000, 80)); // sm__issue_active 50%
+    assert_eq!(eval_metric(23, &d, 48, 100_000), (3_000, 40)); // lts__t_sectors 75%
+    assert_eq!(eval_metric(24, &d, 48, 100_000), (1_000, 20)); // dram__read_throughput 50%
+    assert_eq!(eval_metric(25, &d, 48, 100_000), (800, 20)); // dram__write_throughput 40%
+    assert_eq!(eval_metric(26, &d, 48, 100_000), (1_800, 20)); // dram__throughput 90%
+    assert_eq!(eval_metric(27, &d, 48, 100_000), (20_000_000_000, 100_000)); // gpc clock 200 kHz
+    assert_eq!(eval_metric(28, &d, 48, 100_000), (18_000_000_000, 100_000)); // dram bytes/s
+    assert_eq!(eval_metric(29, &d, 48, 100_000), (10_000_000_000, 100_000)); // dram read B/s
+    assert_eq!(eval_metric(30, &d, 48, 100_000), (8_000_000_000, 100_000)); // dram write B/s
+    assert_eq!(eval_metric(31, &d, 48, 100_000), (11_000_000_000, 100_000)); // nvlrx B/s
+    assert_eq!(eval_metric(32, &d, 48, 100_000), (12_000_000_000, 100_000)); // nvltx B/s
+    assert_eq!(eval_metric(33, &d, 48, 100_000), (13_000_000_000, 100_000)); // pcie read B/s
+    assert_eq!(eval_metric(34, &d, 48, 100_000), (14_000_000_000, 100_000)); // pcie write B/s
+
+    // Non-interference: changing any counter slot outside metric_slot_mask(m) leaves eval_metric invariant.
+    for m in 0..35u32 {
+        let mask = metric_slot_mask(m);
+        assert!(mask != 0 && (mask & !PM_ALL_METRICS) == 0);
+        let mut alt = d;
+        for (bit, slot) in alt.iter_mut().enumerate() {
+            if (mask & (1u32 << bit)) == 0 {
+                *slot = slot.wrapping_add(777);
+            }
+        }
+        assert_eq!(
+            eval_metric(m, &d, 48, 100_000),
+            eval_metric(m, &alt, 48, 100_000),
+            "metric {m} read a slot outside its mask {mask:#x}"
+        );
+    }
 }
 
 #[test]

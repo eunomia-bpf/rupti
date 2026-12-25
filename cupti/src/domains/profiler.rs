@@ -9,10 +9,9 @@ use rupti::cupti_ops::{
     profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
     profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
     profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
-    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_METRIC_COUNT,
-    PM_SAMPLE_SIZE,
+    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
-use rupti::pma::{eval_metric, SampleRing};
+use rupti::pma::{eval_metric, metric_slot_mask, SampleRing};
 
 use crate::common::{self, SavedErrno};
 use crate::{ffi, fn_from_ptr};
@@ -20,7 +19,8 @@ use crate::{ffi, fn_from_ptr};
 const DMA_DRAIN_BATCH: usize = 256;
 const DMA_DRAIN_ROUNDS: usize = 16;
 const SAMPLE_WORDS: usize = PM_SAMPLE_SIZE / 8;
-const MAX_METRIC_NAME_LEN: usize = 65;
+const MAX_METRIC_NAME_LEN: usize = 128;
+const MAX_EVAL_METRICS: usize = 64;
 const CLOCK_MONOTONIC: c_int = 1;
 const CLOCK_MONOTONIC_RAW: c_int = 4;
 const TIMER_ABSTIME: c_int = 1;
@@ -28,28 +28,90 @@ const EINTR: c_int = 4;
 const EACCES: c_int = 13;
 const ENODEV: c_int = 19;
 
-const METRICS: [&[u8]; PM_METRIC_COUNT] = [
-    b"sm__cycles_active.sum",
-    b"sm__cycles_elapsed.sum",
-    b"sm__inst_issued.sum",
-    b"sm__warps_active.avg.pct_of_peak_sustained_active",
-    b"sm__pipe_tensor_cycles_active.sum",
-    b"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
-    b"l1tex__t_sectors.sum",
-    b"lts__t_sectors.sum",
-    b"lts__t_sector_hit_rate.pct",
-    b"dram__bytes.sum",
-    b"dram__bytes_read.sum",
-    b"dram__bytes_write.sum",
-    b"nvlrx__bytes.sum",
-    b"nvltx__bytes.sum",
-    b"pcie__read_bytes.sum",
-    b"pcie__write_bytes.sum",
-    b"smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
-    b"smsp__warp_issue_stalled_wait_per_warp_active.pct",
-    b"smsp__warp_issue_stalled_barrier_per_warp_active.pct",
-    b"smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct",
-    b"smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct",
+const METRIC_SPECS: [(&[u8], u32); 53] = [
+    (b"sm__cycles_active.sum", 0),
+    (b"sm__cycles_elapsed.sum", 1),
+    (b"sm__inst_issued.sum", 2),
+    (b"sm__warps_active.avg.pct_of_peak_sustained_active", 3),
+    (b"sm__pipe_tensor_cycles_active.sum", 4),
+    (
+        b"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
+        5,
+    ),
+    (b"l1tex__t_sectors.sum", 6),
+    (b"lts__t_sectors.sum", 7),
+    (b"lts__t_sector_hit_rate.pct", 8),
+    (b"dram__bytes.sum", 9),
+    (b"dram__bytes_read.sum", 10),
+    (b"dram__bytes_write.sum", 11),
+    (b"nvlrx__bytes.sum", 12),
+    (b"nvltx__bytes.sum", 13),
+    (b"pcie__read_bytes.sum", 14),
+    (b"pcie__write_bytes.sum", 15),
+    (
+        b"smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
+        16,
+    ),
+    (b"smsp__warp_issue_stalled_wait_per_warp_active.pct", 17),
+    (b"smsp__warp_issue_stalled_barrier_per_warp_active.pct", 18),
+    (
+        b"smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct",
+        19,
+    ),
+    (
+        b"smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct",
+        20,
+    ),
+    (b"sm__cycles_active.avg.pct_of_peak_sustained_elapsed", 21),
+    (b"sm__pipe_tensor_cycles_active_realtime.sum", 4),
+    (
+        b"sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
+        5,
+    ),
+    (b"sm__issue_active.avg.pct_of_peak_sustained_elapsed", 22),
+    (b"lts__t_sectors.avg.pct_of_peak_sustained_elapsed", 23),
+    (b"lts__throughput.avg.pct_of_peak_sustained_elapsed", 23),
+    (
+        b"lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+        23,
+    ),
+    (
+        b"dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        24,
+    ),
+    (
+        b"dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        25,
+    ),
+    (b"dram__throughput.avg.pct_of_peak_sustained_elapsed", 26),
+    (
+        b"dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        24,
+    ),
+    (
+        b"dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        25,
+    ),
+    (b"dramc__throughput.avg.pct_of_peak_sustained_elapsed", 26),
+    (b"dramc__bytes.sum", 9),
+    (b"dramc__bytes_read.sum", 10),
+    (b"dramc__bytes_write.sum", 11),
+    (b"gpc__cycles_elapsed.avg.per_second", 27),
+    (b"sm__cycles_elapsed.avg.per_second", 27),
+    (b"dram__bytes.sum.per_second", 28),
+    (b"dramc__bytes.sum.per_second", 28),
+    (b"dram__bytes_read.sum.per_second", 29),
+    (b"dramc__bytes_read.sum.per_second", 29),
+    (b"dram__bytes_write.sum.per_second", 30),
+    (b"dramc__bytes_write.sum.per_second", 30),
+    (b"nvlrx__bytes.sum.per_second", 31),
+    (b"nvltx__bytes.sum.per_second", 32),
+    (b"pcie__read_bytes.sum.per_second", 33),
+    (b"PCI.TriageCompute.pcie__read_bytes.sum", 14),
+    (b"PCI.TriageCompute.pcie__read_bytes.sum.per_second", 33),
+    (b"pcie__write_bytes.sum.per_second", 34),
+    (b"PCI.TriageCompute.pcie__write_bytes.sum", 15),
+    (b"PCI.TriageCompute.pcie__write_bytes.sum.per_second", 34),
 ];
 
 #[repr(C)]
@@ -403,11 +465,13 @@ unsafe fn read_cstr_bounded(
     None
 }
 
-fn find_metric(name: &[u8]) -> Option<usize> {
+fn find_metric(name: &[u8]) -> Option<u32> {
     let mut idx = 0usize;
-    while idx < PM_METRIC_COUNT {
-        if METRICS.get(idx).copied() == Some(name) {
-            return Some(idx);
+    while idx < METRIC_SPECS.len() {
+        if let Some(&(spec, id)) = METRIC_SPECS.get(idx) {
+            if spec == name {
+                return Some(id);
+            }
         }
         idx += 1;
     }
@@ -421,13 +485,13 @@ unsafe fn select_metrics(
     sample: Option<&CounterSample>,
     values: *mut f64,
 ) -> c_int {
-    if count == 0 || count > PM_METRIC_COUNT || !common::valid::<*const c_char>(names, count) {
+    if count == 0 || count > MAX_EVAL_METRICS || !common::valid::<*const c_char>(names, count) {
         return 1;
     }
     if sample.is_some() && !common::valid::<f64>(values, count) {
         return 1;
     }
-    let (mut selected, mut result, mut i) = (0u32, [0.0f64; PM_METRIC_COUNT], 0usize);
+    let (mut selected, mut result, mut i) = (0u32, [0.0f64; MAX_EVAL_METRICS], 0usize);
     while i < count {
         let ptr = unsafe { *names.add(i) };
         if !common::valid::<u8>(ptr.cast(), 1) {
@@ -437,12 +501,17 @@ unsafe fn select_metrics(
         let Some(len) = (unsafe { read_cstr_bounded(ptr, &mut buf) }) else {
             return 27;
         };
-        let Some(idx) = buf.get(..len).and_then(find_metric) else {
+        let Some(id) = buf.get(..len).and_then(find_metric) else {
             return 27;
         };
-        selected |= 1u32 << (idx as u32);
+        let slot_mask = metric_slot_mask(id);
+        if slot_mask == 0 {
+            return 27;
+        }
+        selected |= slot_mask;
         if let Some(s) = sample {
-            let (num, den) = eval_metric(idx as u32, &s.delta, s.peak_warps);
+            let elapsed_ns = s.end.saturating_sub(s.start);
+            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns);
             if let Some(dst) = result.get_mut(i) {
                 *dst = num as f64 / den as f64;
             }

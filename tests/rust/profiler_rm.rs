@@ -653,9 +653,20 @@ fn ring_and_metrics() {
     assert_eq!((r.read, r.overflow), (4, true));
     assert!(r.catch_up(7, 3).overflow);
     assert_eq!(SampleRing::index(u64::MAX, 4), 3);
-    for metric in 0..21 {
-        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX);
-        assert!(den > 0 && num < 1 << 40);
-        assert_eq!(eval_metric(metric, &[0; 20], 64), (0, 1));
+    for metric in 0..35 {
+        let mask = rupti::pma::metric_slot_mask(metric);
+        assert!(mask > 0 && mask <= rupti::cupti_ops::PM_ALL_METRICS);
+        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, 100_000);
+        assert!(den > 0 && num < 1 << 62);
+        if metric < 27 {
+            assert!(num < 1 << 40);
+        }
+        let (znum, zden) = eval_metric(metric, &[0; 20], 64, 100_000);
+        assert!(znum == 0 && zden > 0);
+        if metric >= 27 {
+            assert_eq!(eval_metric(metric, &[u32::MAX; 20], 64, 0), (0, 1));
+        }
     }
+    assert_eq!(rupti::pma::metric_slot_mask(35), 0);
+    assert_eq!(eval_metric(35, &[u32::MAX; 20], 64, 100_000), (0, 1));
 }
