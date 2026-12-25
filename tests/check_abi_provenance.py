@@ -36,32 +36,49 @@ def check(value, expected, label):
 def adapters():
     # Source correspondence only. These checks do not establish instruction lowering.
     def compact(path):
-        return re.sub(r"\s+", "", (ROOT / path).read_text())
+        return re.sub(r",(?=\))", "", re.sub(r"\s+", "", (ROOT / path).read_text()))
 
-    shim = compact("cupti/src/shim.c")
-    calls = re.findall(r"atomic_\w+\(&users,[^;]*?memory_order_\w+\)", shim)
-    check(sorted(calls), sorted([
-        "atomic_load_explicit(&users,memory_order_acquire)",
-        "atomic_compare_exchange_weak_explicit(&users,&old,next,memory_order_acq_rel,memory_order_relaxed)",
-        "atomic_fetch_sub_explicit(&users,gate_operand(FINISH),memory_order_release)",
-        "atomic_fetch_and_explicit(&users,gate_operand(REOPEN),memory_order_acq_rel)",
-        "atomic_fetch_or_explicit(&users,gate_operand(SHUTDOWN),memory_order_acq_rel)",
-    ]), "users atomic operations")
-    for statement in (
-        "returncallback_open(atomic_load_explicit(&users,memory_order_acquire),LOAD(generation));",
-        "if(call->callback&&can_call())",
-        "if(call->callback&&call->callback==subscriber&&can_call())",
-        "if(buffer->data&&can_call()){buffer->done(",
-        "if(buffer->done&&can_call()){request_buffer(",
-        "enum{FINISH,REOPEN,SHUTDOWN,EXITING=1u<<31}",
-        "next=user_gate(old,close,LOAD(generation));if(next==old){returnfalse;}",
-        "registered=!foreign_pid()&&!pthread_atfork(NULL,NULL,on_fork);",
-        "if(!registered){generation=fork_event(LOAD(generation),false,false);}",
-        "on_fork(void){generation=fork_event(LOAD(generation),true,true);}",
-        "generation=fork_gen(LOAD(generation),false);",
-        "if(LOAD(inside)||LOAD(in_resolve)||in_fork_child()){returnfalse;}",
+    cupti_rs = "".join(compact(p) for p in (
+        "cupti/src/state.rs", "cupti/src/buffers.rs", "cupti/src/loader.rs",
+        "cupti/src/dispatch.rs", "cupti/src/api.rs",
+    ))
+    methods = set(re.findall(r"USERS\.(\w+)\(", cupti_rs))
+    check(
+        methods,
+        {"load", "compare_exchange_weak", "fetch_sub", "fetch_and", "fetch_or"},
+        "unexpected USERS atomic methods",
+    )
+    calls = set(re.findall(r"USERS\.(?:load|compare_exchange_weak|fetch_sub|fetch_and|fetch_or)\([^;]*?Ordering::\w+\)", cupti_rs))
+    expected_calls = {
+        "USERS.load(Ordering::Relaxed)",
+        "USERS.load(Ordering::Acquire)",
+        "USERS.compare_exchange_weak(old,next,Ordering::AcqRel,Ordering::Relaxed)",
+        "USERS.fetch_sub(ring::gate_operand(FINISH),Ordering::Release)",
+        "USERS.fetch_and(ring::gate_operand(REOPEN),Ordering::AcqRel)",
+        "USERS.fetch_or(ring::gate_operand(SHUTDOWN),Ordering::AcqRel)",
+    }
+    check(calls, expected_calls, "USERS atomic op set")
+    for constant in (
+        "constFINISH:u32=0;",
+        "constREOPEN:u32=1;",
+        "constSHUTDOWN:u32=2;",
+        "constEXITING:u32=1u32<<31;",
     ):
-        check(shim.count(statement), 1, statement)
+        check(cupti_rs.count(constant), 1, constant)
+    for statement in (
+        "ring::callback_open(USERS.load(Ordering::Acquire),GENERATION.load(Ordering::Relaxed))",
+        "ifletSome(cb)=c.callback{ifstate::can_call()",
+        "ifcur_sub.is_some_and(|cur|curasusize==cbasusize)&&state::can_call()",
+        "if!data.is_null()&&state::can_call(){ifletSome(cb)=unsafe{crate::fn_from_ptr::<BufferComplete>(done)}",
+        "if!done.is_null()&&state::can_call()",
+        "letnext=ring::gate(old,close,GENERATION.load(Ordering::Relaxed));ifnext==old{returnfalse;}",
+        "letregistered=!foreign_pid()&&unsafe{pthread_atfork(None,None,Some(on_fork))}==0;",
+        "if!registered{letg=ring::fork_event(GENERATION.load(Ordering::Relaxed),false,false);",
+        "on_fork(){letg=ring::fork_event(GENERATION.load(Ordering::Relaxed),true,true);",
+        "letg=ring::fork_gen(GENERATION.load(Ordering::Relaxed),false);",
+        "ifinside_or_resolve()||in_fork_child(){returnfalse;}",
+    ):
+        check(cupti_rs.count(statement), 1, statement)
     profiler = compact("src/profiler.rs")
     for name, sequence in (
         ("rupti_fecs_pop", ["(*h).get).read_volatile()", "(*h).put).read_volatile()",

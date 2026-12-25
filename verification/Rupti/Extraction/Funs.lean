@@ -7615,6 +7615,496 @@ def cupti_ops.profiler_deadline_catchup
     else ok deadline
   else ok deadline
 
+/-- [rupti::cupti_ops::parse_env_u32]: loop body 0:
+    Source: 'src/cupti_ops.rs', lines 558:4-576:1
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.parse_env_u32_loop.body
+  (bytes : Slice Std.U8) (pre_limit : Std.U32) (clamp_max : Std.U32)
+  (result : Std.U32) (i : Std.Usize) :
+  RustM (ControlFlow (Std.U32 × Std.Usize) (core.option.Option Std.U32))
+  := do
+  let i1 ← core.slice.Slice.len bytes
+  if i < i1
+  then
+    let b ← Slice.index_usize bytes i
+    if b < 48#u8
+    then ok (done core.option.Option.None)
+    else
+      if b > 57#u8
+      then ok (done core.option.Option.None)
+      else
+        let i2 ← b - 48#u8
+        let digit ← lift (UScalar.cast .U32 i2)
+        if clamp_max = 0#u32
+        then
+          if result > pre_limit
+          then ok (done core.option.Option.None)
+          else
+            let i3 ← core.num.U32.saturating_mul result 10#u32
+            let result1 ← core.num.U32.saturating_add i3 digit
+            let i4 ← i + 1#usize
+            ok (cont (result1, i4))
+        else
+          let i3 ← core.num.U32.saturating_mul result 10#u32
+          let next ← core.num.U32.saturating_add i3 digit
+          let result1 ← if next > clamp_max
+                          then ok clamp_max
+                          else ok next
+          let i4 ← i + 1#usize
+          ok (cont (result1, i4))
+  else ok (done (core.option.Option.Some result))
+
+/-- [rupti::cupti_ops::parse_env_u32]: loop 0:
+    Source: 'src/cupti_ops.rs', lines 558:4-576:1
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.parse_env_u32_loop
+  (bytes : Slice Std.U8) (pre_limit : Std.U32) (clamp_max : Std.U32)
+  (result : Std.U32) (i : Std.Usize) :
+  RustM (core.option.Option Std.U32)
+  := do
+  loop
+    (fun (result1, i1) => cupti_ops.parse_env_u32_loop.body bytes pre_limit
+      clamp_max result1 i1)
+    (result, i)
+
+/-- [rupti::cupti_ops::parse_env_u32]:
+    Source: 'src/cupti_ops.rs', lines 555:0-576:1
+    Visibility: public -/
+@[reducible]
+def cupti_ops.parse_env_u32
+  (bytes : Slice Std.U8) (pre_limit : Std.U32) (clamp_max : Std.U32) :
+  RustM (core.option.Option Std.U32)
+  := do
+  cupti_ops.parse_env_u32_loop bytes pre_limit clamp_max 0#u32 0#usize
+
+/-- [rupti::cupti_ops::handle_hash]:
+    Source: 'src/cupti_ops.rs', lines 580:0-584:1
+    Visibility: public -/
+def cupti_ops.handle_hash (key : Std.U64) : RustM Std.U32 := do
+  let i ← key >>> 33#i32
+  let k1 ← lift (key ^^^ i)
+  let k2 ← core.num.U64.wrapping_mul k1 18397679294719823053#u64
+  let i1 ← k2 >>> 33#i32
+  let i2 ← lift (k2 ^^^ i1)
+  ok (UScalar.cast .U32 i2)
+
+/-- [rupti::cupti_ops::cupti_result_index]:
+    Source: 'src/cupti_ops.rs', lines 587:0-601:1
+    Visibility: public -/
+def cupti_ops.cupti_result_index
+  (rc : Std.I32) : RustM (core.option.Option Std.Usize) := do
+  match rc with
+  | 0#iscalar => ok (core.option.Option.Some 0#usize)
+  | 1#iscalar => ok (core.option.Option.Some 1#usize)
+  | 3#iscalar => ok (core.option.Option.Some 2#usize)
+  | 12#iscalar => ok (core.option.Option.Some 3#usize)
+  | 18#iscalar => ok (core.option.Option.Some 4#usize)
+  | 19#iscalar => ok (core.option.Option.Some 5#usize)
+  | 21#iscalar => ok (core.option.Option.Some 6#usize)
+  | 27#iscalar => ok (core.option.Option.Some 7#usize)
+  | 35#iscalar => ok (core.option.Option.Some 8#usize)
+  | 39#iscalar => ok (core.option.Option.Some 9#usize)
+  | _ => ok core.option.Option.None
+
+/-- [rupti::cupti_ops::stream_lifecycle_kind]:
+    Source: 'src/cupti_ops.rs', lines 604:0-620:1
+    Visibility: public -/
+def cupti_ops.stream_lifecycle_kind
+  (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
+  if domain = 1#u32
+  then
+    match id with
+    | 124#uscalar => ok 1#u8
+    | 367#uscalar => ok 1#u8
+    | 127#uscalar => ok 2#u8
+    | 326#uscalar => ok 2#u8
+    | _ => ok 0#u8
+  else
+    if domain = 2#u32
+    then
+      match id with
+      | 129#uscalar => ok 1#u8
+      | 198#uscalar => ok 1#u8
+      | 202#uscalar => ok 1#u8
+      | 130#uscalar => ok 2#u8
+      | 201#uscalar => ok 2#u8
+      | _ => ok 0#u8
+    else ok 0#u8
+
+/-- [rupti::cupti_ops::async_alloc_flags]:
+    Source: 'src/cupti_ops.rs', lines 625:0-649:1
+    Visibility: public -/
+def cupti_ops.async_alloc_flags
+  (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
+  if domain = 1#u32
+  then
+    match id with
+    | 598#uscalar => ok 3#u8
+    | 599#uscalar => ok 11#u8
+    | 600#uscalar => ok 1#u8
+    | 601#uscalar => ok 9#u8
+    | 611#uscalar => ok 7#u8
+    | 612#uscalar => ok 15#u8
+    | _ => ok 0#u8
+  else
+    if domain = 2#u32
+    then
+      match id with
+      | 373#uscalar => ok 3#u8
+      | 374#uscalar => ok 11#u8
+      | 375#uscalar => ok 1#u8
+      | 376#uscalar => ok 9#u8
+      | 391#uscalar => ok 7#u8
+      | 392#uscalar => ok 15#u8
+      | _ => ok 0#u8
+    else ok 0#u8
+
+/-- [rupti::cupti_ops::sync_transfer_id]:
+    Source: 'src/cupti_ops.rs', lines 653:0-666:1
+    Visibility: public -/
+def cupti_ops.sync_transfer_id
+  (domain : Std.U32) (id : Std.U32) : RustM Bool := do
+  if domain = 1#u32
+  then
+    if id >= 249#u32
+    then
+      if id <= 251#u32
+      then ok true
+      else
+        if id = 276#u32
+        then ok true
+        else
+          if id = 278#u32
+          then ok true
+          else
+            if id = 280#u32
+            then ok true
+            else
+              if id >= 397#u32
+              then
+                if id <= 399#u32
+                then ok true
+                else if id >= 411#u32
+                     then ok (id <= 413#u32)
+                     else ok false
+              else if id >= 411#u32
+                   then ok (id <= 413#u32)
+                   else ok false
+    else
+      if id = 276#u32
+      then ok true
+      else
+        if id = 278#u32
+        then ok true
+        else
+          if id = 280#u32
+          then ok true
+          else
+            if id >= 397#u32
+            then
+              if id <= 399#u32
+              then ok true
+              else if id >= 411#u32
+                   then ok (id <= 413#u32)
+                   else ok false
+            else if id >= 411#u32
+                 then ok (id <= 413#u32)
+                 else ok false
+  else
+    if domain = 2#u32
+    then
+      if id = 31#u32
+      then ok true
+      else
+        if id = 49#u32
+        then ok true
+        else if id = 215#u32
+             then ok true
+             else ok (id = 233#u32)
+    else ok false
+
+/-- [rupti::cupti_ops::launch_dims_kind]:
+    Source: 'src/cupti_ops.rs', lines 670:0-686:1
+    Visibility: public -/
+def cupti_ops.launch_dims_kind
+  (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
+  if domain = 6#u32
+  then
+    match id with
+    | 652#uscalar => ok 1#u8
+    | 653#uscalar => ok 1#u8
+    | 307#uscalar => ok 3#u8
+    | 442#uscalar => ok 3#u8
+    | 477#uscalar => ok 3#u8
+    | 478#uscalar => ok 3#u8
+    | _ => ok 0#u8
+  else
+    if domain = 7#u32
+    then
+      match id with
+      | 430#uscalar => ok 2#u8
+      | 431#uscalar => ok 2#u8
+      | 211#uscalar => ok 4#u8
+      | 214#uscalar => ok 4#u8
+      | 269#uscalar => ok 4#u8
+      | 270#uscalar => ok 4#u8
+      | 505#uscalar => ok 4#u8
+      | 506#uscalar => ok 4#u8
+      | _ => ok 0#u8
+    else ok 0#u8
+
+/-- [rupti::cupti_ops::driver_meta_action]:
+    Source: 'src/cupti_ops.rs', lines 691:0-701:1
+    Visibility: public -/
+def cupti_ops.driver_meta_action (id : Std.U32) : RustM Std.U8 := do
+  match id with
+  | 11#uscalar => ok 1#u8
+  | 322#uscalar => ok 1#u8
+  | 22#uscalar => ok 2#u8
+  | 680#uscalar => ok 2#u8
+  | 122#uscalar => ok 3#u8
+  | 127#uscalar => ok 3#u8
+  | 325#uscalar => ok 3#u8
+  | 326#uscalar => ok 3#u8
+  | 516#uscalar => ok 3#u8
+  | 517#uscalar => ok 3#u8
+  | 389#uscalar => ok 4#u8
+  | 545#uscalar => ok 4#u8
+  | 386#uscalar => ok 5#u8
+  | 10#uscalar => ok 6#u8
+  | 14#uscalar => ok 6#u8
+  | 15#uscalar => ok 6#u8
+  | 235#uscalar => ok 6#u8
+  | 303#uscalar => ok 6#u8
+  | 323#uscalar => ok 6#u8
+  | 324#uscalar => ok 6#u8
+  | 645#uscalar => ok 6#u8
+  | 757#uscalar => ok 6#u8
+  | _ => ok 0#u8
+
+/-- [rupti::cupti_ops::ptr_mem_kind]:
+    Source: 'src/cupti_ops.rs', lines 704:0-720:1
+    Visibility: public -/
+def cupti_ops.ptr_mem_kind
+  (rc_m : Std.I32) (is_managed : Std.U32) (rc_t : Std.I32) (mtype : Std.U32) :
+  RustM Std.U32
+  := do
+  if rc_m = 0#i32
+  then
+    if is_managed != 0#u32
+    then ok 5#u32
+    else
+      if rc_t = 1#i32
+      then ok 1#u32
+      else
+        if rc_t != 0#i32
+        then ok 0#u32
+        else
+          match mtype with
+          | 1#uscalar => ok 2#u32
+          | 2#uscalar => ok 3#u32
+          | 3#uscalar => ok 4#u32
+          | 4#uscalar => ok 5#u32
+          | _ => ok 0#u32
+  else
+    if rc_t = 1#i32
+    then ok 1#u32
+    else
+      if rc_t != 0#i32
+      then ok 0#u32
+      else
+        match mtype with
+        | 1#uscalar => ok 2#u32
+        | 2#uscalar => ok 3#u32
+        | 3#uscalar => ok 4#u32
+        | 4#uscalar => ok 5#u32
+        | _ => ok 0#u32
+
+/-- [rupti::cupti_ops::cga_cache_key]:
+    Source: 'src/cupti_ops.rs', lines 723:0-734:1
+    Visibility: public -/
+def cupti_ops.cga_cache_key
+  (cu_func : Std.U64) (dev : Std.U32) (bsz : Std.U64) (dyn_smem : Std.U32)
+  (csz : Std.U64) :
+  RustM Std.U64
+  := do
+  let i ← lift (UScalar.cast .U64 dev)
+  let i1 ← core.num.U64.wrapping_mul i 11400714819323198485#u64
+  let i2 ← lift (cu_func ^^^ i1)
+  let i3 ← bsz <<< 17#i32
+  let i4 ← lift (i2 ^^^ i3)
+  let i5 ← lift (UScalar.cast .U64 dyn_smem)
+  let i6 ← i5 <<< 33#i32
+  let i7 ← lift (i4 ^^^ i6)
+  let i8 ← csz <<< 50#i32
+  let k ← lift (i7 ^^^ i8)
+  if k = 0#u64
+  then ok 1#u64
+  else ok k
+
+/-- [rupti::cupti_ops::hook_suffix_valid]:
+    Source: 'src/cupti_ops.rs', lines 737:0-763:1
+    Visibility: public -/
+def cupti_ops.hook_suffix_valid (suffix : Slice Std.U8) : RustM Bool := do
+  let n ← core.slice.Slice.len suffix
+  if n = 0#usize
+  then ok true
+  else
+    if n = 3#usize
+    then
+      let i ← Slice.index_usize suffix 0#usize
+      if i = 95#u8
+      then
+        let i1 ← Slice.index_usize suffix 1#usize
+        if i1 = 118#u8
+        then
+          let i2 ← Slice.index_usize suffix 2#usize
+          if i2 = 50#u8
+          then ok true
+          else if i2 = 51#u8
+               then ok true
+               else ok (i2 = 52#u8)
+        else ok false
+      else ok false
+    else
+      if n = 5#usize
+      then
+        let i ← Slice.index_usize suffix 0#usize
+        if i = 95#u8
+        then
+          let i1 ← Slice.index_usize suffix 1#usize
+          if i1 = 112#u8
+          then
+            let i2 ← Slice.index_usize suffix 2#usize
+            if i2 = 116#u8
+            then
+              let i3 ← Slice.index_usize suffix 3#usize
+              if i3 = 115#u8
+              then let i4 ← Slice.index_usize suffix 4#usize
+                   ok (i4 = 122#u8)
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else
+        if n = 8#usize
+        then
+          let i ← Slice.index_usize suffix 0#usize
+          if i = 95#u8
+          then
+            let i1 ← Slice.index_usize suffix 1#usize
+            if i1 = 118#u8
+            then
+              let i2 ← Slice.index_usize suffix 2#usize
+              if i2 = 50#u8
+              then
+                let i3 ← Slice.index_usize suffix 3#usize
+                if i3 = 95#u8
+                then
+                  let i4 ← Slice.index_usize suffix 4#usize
+                  if i4 = 112#u8
+                  then
+                    let i5 ← Slice.index_usize suffix 5#usize
+                    if i5 = 116#u8
+                    then
+                      let i6 ← Slice.index_usize suffix 6#usize
+                      if i6 = 115#u8
+                      then
+                        let i7 ← Slice.index_usize suffix 7#usize
+                        ok (i7 = 122#u8)
+                      else ok false
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+
+/-- [rupti::cupti_ops::sync_callback_event]:
+    Source: 'src/cupti_ops.rs', lines 766:0-784:1
+    Visibility: public -/
+def cupti_ops.sync_callback_event
+  (detail : Std.U32) (site_id : Std.U32) : RustM Std.U32 := do
+  if detail = 3#u32
+  then
+    if site_id = 17#u32
+    then if detail = 3#u32
+         then ok 1#u32
+         else ok 2#u32
+    else
+      if site_id = 800#u32
+      then if detail = 3#u32
+           then ok 1#u32
+           else ok 2#u32
+      else
+        if site_id = 126#u32
+        then if detail = 3#u32
+             then ok 1#u32
+             else ok 2#u32
+        else
+          if site_id = 440#u32
+          then if detail = 3#u32
+               then ok 1#u32
+               else ok 2#u32
+          else
+            if site_id = 131#u32
+            then if detail = 3#u32
+                 then ok 1#u32
+                 else ok 2#u32
+            else
+              if site_id = 239#u32
+              then if detail = 3#u32
+                   then ok 1#u32
+                   else ok 2#u32
+              else
+                if site_id = 165#u32
+                then if detail = 3#u32
+                     then ok 1#u32
+                     else ok 2#u32
+                else ok 0#u32
+  else
+    if detail = 4#u32
+    then
+      if site_id = 17#u32
+      then if detail = 3#u32
+           then ok 1#u32
+           else ok 2#u32
+      else
+        if site_id = 800#u32
+        then if detail = 3#u32
+             then ok 1#u32
+             else ok 2#u32
+        else
+          if site_id = 126#u32
+          then if detail = 3#u32
+               then ok 1#u32
+               else ok 2#u32
+          else
+            if site_id = 440#u32
+            then if detail = 3#u32
+                 then ok 1#u32
+                 else ok 2#u32
+            else
+              if site_id = 131#u32
+              then if detail = 3#u32
+                   then ok 1#u32
+                   else ok 2#u32
+              else
+                if site_id = 239#u32
+                then if detail = 3#u32
+                     then ok 1#u32
+                     else ok 2#u32
+                else
+                  if site_id = 165#u32
+                  then if detail = 3#u32
+                       then ok 1#u32
+                       else ok 2#u32
+                  else ok 0#u32
+    else ok 0#u32
+
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/event.rs', lines 2:9-2:14
     Visibility: public -/

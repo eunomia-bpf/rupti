@@ -546,3 +546,239 @@ pub fn profiler_deadline_catchup(deadline: u64, now: u64, interval: u64) -> u64 
         deadline
     }
 }
+
+/// Parse an unsigned decimal environment variable value.
+/// When `clamp_max == 0`, returns `None` if any non-digit is seen or if the
+/// accumulator already exceeds `pre_limit` before a digit.
+/// When `clamp_max > 0`, returns `None` on any non-digit and clamps to `clamp_max`.
+#[allow(clippy::manual_range_contains)]
+pub fn parse_env_u32(bytes: &[u8], pre_limit: u32, clamp_max: u32) -> Option<u32> {
+    let mut result = 0u32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        let digit = (b - b'0') as u32;
+        if clamp_max == 0 {
+            if result > pre_limit {
+                return None;
+            }
+            result = result.saturating_mul(10).saturating_add(digit);
+        } else {
+            let next = result.saturating_mul(10).saturating_add(digit);
+            result = if next > clamp_max { clamp_max } else { next };
+        }
+        i += 1;
+    }
+    Some(result)
+}
+
+/// 64-bit SplitMix/Murmur3 pointer/handle hash reduced to 32 bits.
+#[inline]
+pub fn handle_hash(key: u64) -> u32 {
+    let k1 = key ^ (key >> 33);
+    let k2 = k1.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    (k2 ^ (k2 >> 33)) as u32
+}
+
+/// Map a CUPTI result code to its static name table index (`None` => unknown).
+pub fn cupti_result_index(rc: i32) -> Option<usize> {
+    match rc {
+        0 => Some(0),
+        1 => Some(1),
+        3 => Some(2),
+        12 => Some(3),
+        18 => Some(4),
+        19 => Some(5),
+        21 => Some(6),
+        27 => Some(7),
+        35 => Some(8),
+        39 => Some(9),
+        _ => None,
+    }
+}
+
+/// Classify CUDA stream lifecycle APIs: `0` = none, `1` = create, `2` = destroy.
+pub fn stream_lifecycle_kind(domain: u32, id: u32) -> u8 {
+    if domain == 1 {
+        match id {
+            124 | 367 => 1,
+            127 | 326 => 2,
+            _ => 0,
+        }
+    } else if domain == 2 {
+        match id {
+            129 | 198 | 202 => 1,
+            130 | 201 => 2,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
+/// Classify CUDA stream-ordered async allocator APIs.
+/// Bit 0 (`1`): valid async allocator, bit 1 (`2`): alloc (else free),
+/// bit 2 (`4`): pool allocator, bit 3 (`8`): per-thread default stream (`_ptsz`).
+pub fn async_alloc_flags(domain: u32, id: u32) -> u8 {
+    if domain == 1 {
+        match id {
+            598 => 3,
+            599 => 11,
+            600 => 1,
+            601 => 9,
+            611 => 7,
+            612 => 15,
+            _ => 0,
+        }
+    } else if domain == 2 {
+        match id {
+            373 => 3,
+            374 => 11,
+            375 => 1,
+            376 => 9,
+            391 => 7,
+            392 => 15,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
+/// Whether `(domain, id)` is a synchronous memcpy/memset API tracked by metadata dispatch.
+#[allow(clippy::manual_range_contains)]
+pub fn sync_transfer_id(domain: u32, id: u32) -> bool {
+    if domain == 1 {
+        (id >= 249 && id <= 251)
+            || id == 276
+            || id == 278
+            || id == 280
+            || (id >= 397 && id <= 399)
+            || (id >= 411 && id <= 413)
+    } else if domain == 2 {
+        id == 31 || id == 49 || id == 215 || id == 233
+    } else {
+        false
+    }
+}
+
+/// Classify driver/runtime kernel launch APIs carrying launch geometry in export-table callbacks.
+/// `1` = driver Ex, `2` = runtime Ex, `3` = driver standard, `4` = runtime standard, `0` = none.
+pub fn launch_dims_kind(domain: u32, id: u32) -> u8 {
+    if domain == 6 {
+        match id {
+            652 | 653 => 1,
+            307 | 442 | 477 | 478 => 3,
+            _ => 0,
+        }
+    } else if domain == 7 {
+        match id {
+            430 | 431 => 2,
+            211 | 214 | 269 | 270 | 505 | 506 => 4,
+            _ => 0,
+        }
+    } else {
+        0
+    }
+}
+
+/// Classify driver lifecycle metadata exit actions:
+/// `1` = forget context, `2` = invalidate symbols, `3` = forget id,
+/// `4` = forget primary ctx, `5` = remember primary ctx, `6` = refresh current ctx.
+pub fn driver_meta_action(id: u32) -> u8 {
+    match id {
+        11 | 322 => 1,
+        22 | 680 => 2,
+        122 | 127 | 325 | 326 | 516 | 517 => 3,
+        389 | 545 => 4,
+        386 => 5,
+        10 | 14 | 15 | 235 | 303 | 323 | 324 | 645 | 757 => 6,
+        _ => 0,
+    }
+}
+
+/// Classify CUDA pointer memory kind from `cuPointerGetAttribute` return codes and values.
+pub fn ptr_mem_kind(rc_m: i32, is_managed: u32, rc_t: i32, mtype: u32) -> u32 {
+    if rc_m == 0 && is_managed != 0 {
+        5
+    } else if rc_t == 1 {
+        1
+    } else if rc_t != 0 {
+        0
+    } else {
+        match mtype {
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 5,
+            _ => 0,
+        }
+    }
+}
+
+/// Compute a non-zero cache key for CGA occupancy lookups.
+pub fn cga_cache_key(cu_func: u64, dev: u32, bsz: u64, dyn_smem: u32, csz: u64) -> u64 {
+    let k = cu_func
+        ^ (dev as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (bsz << 17)
+        ^ ((dyn_smem as u64) << 33)
+        ^ (csz << 50);
+    if k == 0 {
+        1
+    } else {
+        k
+    }
+}
+
+/// Whether a driver hook symbol suffix matches an allowed versioned/per-thread variant.
+pub fn hook_suffix_valid(suffix: &[u8]) -> bool {
+    let n = suffix.len();
+    if n == 0 {
+        true
+    } else if n == 3 {
+        suffix[0] == b'_'
+            && suffix[1] == b'v'
+            && (suffix[2] == b'2' || suffix[2] == b'3' || suffix[2] == b'4')
+    } else if n == 5 {
+        suffix[0] == b'_'
+            && suffix[1] == b'p'
+            && suffix[2] == b't'
+            && suffix[3] == b's'
+            && suffix[4] == b'z'
+    } else if n == 8 {
+        suffix[0] == b'_'
+            && suffix[1] == b'v'
+            && suffix[2] == b'2'
+            && suffix[3] == b'_'
+            && suffix[4] == b'p'
+            && suffix[5] == b't'
+            && suffix[6] == b's'
+            && suffix[7] == b'z'
+    } else {
+        false
+    }
+}
+
+/// Determine synchronization callback ID (`1` = stream sync, `2` = context sync, `0` = none).
+pub fn sync_callback_event(detail: u32, site_id: u32) -> u32 {
+    if (detail == 3 || detail == 4)
+        && (site_id == 17
+            || site_id == 800
+            || site_id == 126
+            || site_id == 440
+            || site_id == 131
+            || site_id == 239
+            || site_id == 165)
+    {
+        if detail == 3 {
+            1
+        } else {
+            2
+        }
+    } else {
+        0
+    }
+}
