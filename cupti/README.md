@@ -67,7 +67,11 @@ need their own calling convention and argument forwarding.
   library measures its tick rate against a monotonic clock. Each device
   timeline anchors a CUDA event to a host midpoint and converts elapsed
   intervals into callback ticks. Queueing at the anchor can shift absolute
-  times. Kernel resource attributes that require hardware queries remain zero.
+  times. Kernel resource and occupancy attributes (`registersPerThread`,
+  `sharedMemoryConfig`, `cacheConfig`, `staticSharedMemory`,
+  `sharedMemoryExecuted`, `shmemLimitConfig`, `localMemoryPerThread`,
+  `localMemoryTotal`, `clusterX/Y/Z`, `maxPotentialClusterSize`,
+  `maxActiveClusters`) are queried and populated automatically.
 * Each of up to 64 timelines (`RUPTI_TIMELINES`) has a 16,384-slot FIFO. One slot protects the oldest
   shared boundary. Consecutive kernels on the same context and stream share
   an end/start event. Their durations can include idle time or unobserved
@@ -81,13 +85,16 @@ need their own calling convention and argument forwarding.
   after a forced flush. Synchronize the workload before the final flush for
   a complete trace. Finalization releases pool events and discards unfinished
   samples. Buffer allocation and completion execute on the calling thread.
-* Whole-replay timing is the default for every graph. Set
-  `RUPTI_GRAPH_NODE_BUDGET=32` before loading the library to request per-node
-  timing. A decimal value caps the number of instrumented kernels at 32.
-  Missing, invalid or zero values select whole replays. The registry tracks
-  up to 256 graph executables (`RUPTI_GRAPH_CAPACITY`). Per-node timing
-  supports up to 32 nodes and 128 edges. The C API retains its explicit budget.
-  For a kernel-only graph within budget, the shim instruments a private
+* Per-node QMD hardware timestamping is the default for CUDA Graphs on
+  Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including
+  pre-captured and multi-stream graphs). On `sm_61` and future architectures
+  (or when `RUPTI_FORCE_PTX_GRAPH=1` is set with `RUPTI_GRAPH_NODE_BUDGET=N`,
+  clamped to `0..=2048`), the shim falls back to device-memory PTX
+  `%globaltimer` shadow stamps. Set `RUPTI_GRAPH_TIMING=whole` to emit a
+  single correlated interval per graph replay. The registry tracks up to
+  256 graph executables by default (`RUPTI_GRAPH_CAPACITY`). The C API
+  retains its explicit node budget. For the PTX shadow-stamp backend, the
+  shim instruments a private
   clone with single-thread PTX `%globaltimer` kernels. Eight kernels in a
   chain use nine stamps. Original edges remain intact. Only roots and
   fresh starts at branches gate kernels. A shadow boundary can run after
@@ -128,8 +135,9 @@ need their own calling convention and argument forwarding.
   changes and finalization should run with producers quiescent. Keep all
   callbacks valid until outstanding calls return.
 * Context overrides use a fixed table of 64 entries. The device query
-  resolves the current context. Chip names describe compute capability
-  (`sm_XY`). Resource and NVTX notifications require intercepted calls.
+  resolves the current context. `cuptiDeviceGetChipName` returns official
+  chip names via OpenRM lookup (e.g. `GB202`), falling back to compute
+  capability (`sm_XY`) when unavailable. Resource and NVTX notifications require intercepted calls.
   The memory lifetime record is emitted on free. MEMORY2 reports individual
   operations. Peer copies, streams, markers and flush overhead have separate
   activity kinds. Numeric IDs follow the installed profile headers.
@@ -149,8 +157,10 @@ another snapshot after the minimum interval. There is no background
 sampling thread or automatic chip selector programming. The caller provides
 space for up to 65,536 samples. Unsupported sources and denied access
 return errors. FECS collection remains a separate collector operation.
-The [core proofs](../docs/verification.md) cover safe Rust. Native calls,
-driver behavior and hardware timing require separate validation.
+The [dual-layer Lean 4 proofs](../docs/verification.md) cover 100% of safe
+Rust functions in `src/core/` (Layer 1 Aeneas/Hax) and MIR CFG call-ordering
+dominance across all 43/43 Rust files in `src/` and `cupti/src/` (Layer 2
+Charon ULLBC). Driver behavior and hardware timing are validated on live GPUs.
 
 ## Checks
 

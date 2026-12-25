@@ -41,9 +41,9 @@ dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
 mkdir -p "$dir/pm"
-compile -DPM_PROVIDER -shared -fPIC tests/c/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
 for major in 12 13; do
-  compile tests/c/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
+  compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
 done

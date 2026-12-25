@@ -74,7 +74,7 @@ Build the standalone collector with
 The probe queries architecture, GPC and TPC masks and SM geometry.
 It selects register families for Ampere, Ada, Hopper and Blackwell and
 rejects unsupported geometry. Each mode needs profiling permission and
-a mapped PMA buffer. Real-device validation of these paths is pending.
+a mapped PMA buffer. Earlier simulated validation of these paths preceded the live four-GPU runs below.
 
 * `target/openrm_probe --cuda-pc-stream` creates its own CUDA workload,
   observes successful RM allocations in the probe and borrows the live
@@ -121,10 +121,9 @@ readable, configured 32-bit global counters on the target chip. The probe
 reads two register snapshots and prints their differences modulo 2^32.
 There are no default counter addresses.
 
-The streaming path was exercised with simulated updates on x86-64 and
-AArch64, including a split read across the buffer end, a counter wrap,
-overflow and a denied register operation. Live streaming and counter
-values remain unmeasured.
+The streaming path was first exercised with simulated updates on x86-64 and
+AArch64 (split read across buffer end, counter wrap, overflow, and denied
+register op), and subsequently validated on live GPUs below.
 
 ### Live four-GPU OpenRM and multi-architecture validation (`1ada63c`)
 
@@ -284,7 +283,7 @@ LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 benchmarks/pytorch/soak_
 
 ## Four-GPU Blackwell OpenRM, Device-Memory PTX Stamps, and PyTorch Validation
 
-The current PR branch validates three major capabilities across four distinct Linux GPUs
+The repository validates three major capabilities across four distinct Linux GPUs
 (x86-64 and AArch64, 4 KiB and 64 KiB host pages, Pascal `sm_61` through Blackwell
 `sm_103`/`sm_120`/`sm_121`, OpenRM `580.x` and `610.x`, CUDA 12 and 13):
 

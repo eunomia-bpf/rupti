@@ -46,7 +46,6 @@ fn main() {
         .unwrap()
         .success());
     println!("cargo:rerun-if-changed=c");
-    println!("cargo:rerun-if-changed=c");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../include/rupti.h");
     println!(

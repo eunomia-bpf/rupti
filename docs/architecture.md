@@ -17,7 +17,7 @@ Record sizes in bytes follow the target reader.
 
 | Kind | CUDA 12 | CUDA 13.0 |
 | --- | ---: | ---: |
-| Kernel or concurrent kernel | 208 | 216 |
+| Kernel or concurrent kernel | 208 | 224 (216 with `kernel10`) |
 | Copy | 88 | 96 |
 | Fill | 88 | 88 |
 | API | 40 | 40 |
@@ -25,7 +25,8 @@ Record sizes in bytes follow the target reader.
 | Synchronization | 40 | 56 |
 | External ID | 24 | 24 |
 
-Each of eight lanes owns a context, an anchor event and a 16,384-slot FIFO. Adjacent
+Each of up to 64 lanes (`RUPTI_TIMELINES`, `MAX_LANES = 64`) owns a context,
+an anchor event and a 16,384-slot FIFO. Adjacent
 same-stream kernels can borrow the previous end event as their start.
 The spare slot behind the head protects that handle across wraparound.
 A flush, disabled range or stream change breaks the chain. Normal submission

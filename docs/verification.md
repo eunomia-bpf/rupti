@@ -24,9 +24,9 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 8,446 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 107 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 1,634 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,340 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,339 |
 | Public headers | 199 |
-| Total | 29,726 |
+| Total | 29,725 |
 
 The verified Rust modules account for 28.41% of production SLOC (1,744 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 20, `PT_TLS` 66 bytes, `.data` 22,528 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler/shim helpers (`src/core/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs`, 215 lines of C ABI/TLS/wrapper glue in `cupti/c/shim.c`, and `src/ffi/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/ffi/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
 
