@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-#[path = "../src/common.rs"]
+#[path = "../../src/ffi/common.rs"]
 mod common;
 use common::{__errno_location, SavedErrno};
 use rupti::{
@@ -78,7 +78,7 @@ mod rm {
 }
 
 mod profiler {
-    include!("../src/profiler.rs");
+    include!("../../src/ffi/profiler.rs");
 
     #[test]
     fn sparse_topology() {

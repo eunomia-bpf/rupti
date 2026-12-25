@@ -44,12 +44,12 @@ def tree(root):
     return sum(sloc(p) for p in Path(root).rglob("*") if p.is_file())
 
 
-# Unified root src/ layout (no core/ vs ffi/ split).
-boundary_files = ("src/common.rs", "src/counters.rs", "src/graph_ffi.rs", "src/lib.rs", "src/profiler.rs", "src/rm.rs")
-atomic = sloc(Path("src/atomic.rs"))
-ffi = sum(sloc(Path(f)) for f in boundary_files) + sloc(Path("build.rs"))
-core = tree("src") - atomic - sum(sloc(Path(f)) for f in boundary_files)
-cupti = tree("cupti/src") + sloc(Path("cupti/build.rs"))
+# Verified safe core (src/core/) vs native OS/FFI boundary (src/ffi/ + src/lib.rs).
+atomic_path = Path("src/ffi/atomic.rs")
+atomic = sloc(atomic_path)
+core = tree("src/core")
+ffi = tree("src/ffi") - atomic + sloc(Path("src/lib.rs")) + sloc(Path("build.rs"))
+cupti = tree("cupti/src") + tree("cupti/c") + sloc(Path("cupti/build.rs"))
 headers = tree("include")
 boundary = ffi + cupti + headers
 tcb = boundary + atomic
@@ -61,9 +61,8 @@ print(f"Verified core : FFI/C = {core}:{boundary} ({core / boundary:.3f})")
 print(f"Native TCB: {tcb} ({tcb / total:.2%}, including {atomic} atomic adapter SLOC)")
 
 # Unsafe surface and cyclomatic-complexity guardrails for Rust FFI/CUPTI crates.
-for rs in sorted(Path("src").glob("*.rs")):
-    if str(rs) not in boundary_files:
-        assert "#![forbid(unsafe_code)]" in rs.read_text(), f"{rs} must forbid unsafe_code" 
+for rs in sorted(Path("src/core").rglob("*.rs")) + [atomic_path]:
+    assert "#![forbid(unsafe_code)]" in rs.read_text(), f"{rs} must forbid unsafe_code"
 for crate_lib in ("src/lib.rs", "cupti/src/lib.rs"):
     assert "#![deny(unsafe_op_in_unsafe_fn)]" in Path(crate_lib).read_text(), f"{crate_lib} must deny unsafe_op_in_unsafe_fn"
 
@@ -95,9 +94,13 @@ def rust_fn_cc(path: Path):
 max_cc = (0, "")
 unsafe_blocks = 0
 transmutes = 0
-cc_targets = {Path(f) for f in boundary_files} | set(Path("cupti/src").glob("*.rs"))
+cc_targets = (
+    {Path("src/lib.rs")}
+    | {p for p in Path("src/ffi").rglob("*.rs") if p != atomic_path}
+    | set(Path("cupti/src").rglob("*.rs"))
+)
 for d in ("src", "cupti/src"):
-    for rs in sorted(Path(d).glob("*.rs")):
+    for rs in sorted(Path(d).rglob("*.rs")):
         raw = rs.read_text()
         unsafe_blocks += len(re.findall(r"\bunsafe\s*\{", raw))
         transmutes += len(re.findall(r"\btransmute\b", raw))

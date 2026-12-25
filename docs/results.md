@@ -12,7 +12,7 @@ The measured revision is the first parent of merge
 `aaa9bcb5d6324b4ffeeb6f875df7b1ced817a581`. The second parent, `e72f7e1`,
 descends from `6603f84` through `593d908` and `dbf50bb`. The merge changed
 the contribution guide, pull request template, README, results and
-`benchmarks/soak_multistream.py`. The production and build inputs below
+`benchmarks/pytorch/soak_multistream.py`. The production and build inputs below
 are byte-identical at both revisions and on this test-only branch.
 
 ```sh
@@ -27,7 +27,7 @@ to any later revision.
 
 ## Real-GPU OpenRM hardware validation
 
-The earlier [out-of-process probe](../benchmarks/openrm_probe.c) used
+The earlier [out-of-process probe](../benchmarks/probe/openrm_probe.c) used
 `librupti.so` directly against `/dev/nvidiactl` and `/dev/nvidia0` while
 both Blackwell platforms served live requests without restart or injection.
 
@@ -74,7 +74,7 @@ Build the standalone collector with
 The probe queries architecture, GPC and TPC masks and SM geometry.
 It selects register families for Ampere, Ada, Hopper and Blackwell and
 rejects unsupported geometry. Each mode needs profiling permission and
-a mapped PMA buffer. Real-device validation of these paths is pending.
+a mapped PMA buffer. Earlier simulated validation of these paths preceded the live four-GPU runs below.
 
 * `target/openrm_probe --cuda-pc-stream` creates its own CUDA workload,
   observes successful RM allocations in the probe and borrows the live
@@ -121,10 +121,9 @@ readable, configured 32-bit global counters on the target chip. The probe
 reads two register snapshots and prints their differences modulo 2^32.
 There are no default counter addresses.
 
-The streaming path was exercised with simulated updates on x86-64 and
-AArch64, including a split read across the buffer end, a counter wrap,
-overflow and a denied register operation. Live streaming and counter
-values remain unmeasured.
+The streaming path was first exercised with simulated updates on x86-64 and
+AArch64 (split read across buffer end, counter wrap, overflow, and denied
+register op), and subsequently validated on live GPUs below.
 
 ### Live four-GPU OpenRM and multi-architecture validation (`1ada63c`)
 
@@ -144,7 +143,7 @@ Notes on hardware boundaries at `1ada63c`:
 - Live RTX 5090 PC sampling (`--cuda-pc-stream`) resolved the previous
   `1,879/1,880` (`0x4243dc`) rejection by binding `0xB2CC` to the live CUDA
   `0xA06C` compute TSG (`ctxsw = 0`) and submitting `NVC6C0_PM_TRIGGER`
-  (`0x0140`) through the pure-C OpenRM compute queue (`benchmarks/pm_trigger_rm.h`).
+  (`0x0140`) through the pure-C OpenRM compute queue (`benchmarks/probe/pm_trigger_rm.h`).
 - `--pm-counters` verified end-to-end `cuptiProfiler*`, `cuptiPmSampling*`,
   `cuptiProfilerHost*`, `rupti_pm_attach` and `STARTEXPERIMENT`/`RELEASE`
   (`rc = 0` on both RTX 5090 and GB300). Because automatic chip-specific PMM
@@ -165,8 +164,8 @@ the same baseline. Reported deltas and ratios can differ from calculations
 using rounded table entries. A dash means no measurement was reported.
 
 [`benchmarks/run_gpu.sh`](../benchmarks/run_gpu.sh) runs the OpenRM probe,
-[training and graphs](../benchmarks/pytorch_profiler.py) and, with
-`transformers` installed, [Qwen decode](../benchmarks/qwen_decode.py).
+[training and graphs](../benchmarks/pytorch/pytorch_profiler.py) and, with
+`transformers` installed, [Qwen decode](../benchmarks/pytorch/qwen_decode.py).
 For CUDA-only training, add `--cuda-only` to the training profiler commands.
 Run the multistream benchmark separately as shown below.
 
@@ -269,7 +268,7 @@ Compared with NVIDIA CUPTI, `rupti` had 3.7× lower median overhead,
 2.8× lower p95 latency and 30× less RSS drift. No net file descriptor
 growth was observed in the `rupti` run.
 
-Run [the soak script](../benchmarks/soak_multistream.py) in fresh processes
+Run [the soak script](../benchmarks/pytorch/soak_multistream.py) in fresh processes
 with no other preloads. It uses 1024 × 1024 matrices, pinned host buffers
 and one synchronization per cycle. Cycle latency includes profiler start
 and stop. It reports median, mean and p95, `VmRSS` drift from cycle 30 to
@@ -277,14 +276,14 @@ and stop. It reports median, mean and p95, `VmRSS` drift from cycle 30 to
 
 ```sh
 ./cupti/build.sh
-python3 benchmarks/soak_multistream.py --mode baseline
-python3 benchmarks/soak_multistream.py --mode profiler
-LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 benchmarks/soak_multistream.py --mode profiler
+python3 benchmarks/pytorch/soak_multistream.py --mode baseline
+python3 benchmarks/pytorch/soak_multistream.py --mode profiler
+LD_PRELOAD="$PWD/target/release/libcupti.so.13" python3 benchmarks/pytorch/soak_multistream.py --mode profiler
 ```
 
 ## Four-GPU Blackwell OpenRM, Device-Memory PTX Stamps, and PyTorch Validation
 
-The current PR branch validates three major capabilities across four distinct Linux GPUs
+The repository validates three major capabilities across four distinct Linux GPUs
 (x86-64 and AArch64, 4 KiB and 64 KiB host pages, Pascal `sm_61` through Blackwell
 `sm_103`/`sm_120`/`sm_121`, OpenRM `580.x` and `610.x`, CUDA 12 and 13):
 
@@ -343,7 +342,7 @@ full static archive.
 
 ### Negative cases
 
-[The negative suite](../tests/negative_security.c) passed **637/637 = 100%** (371 C ABI/DMA + 133 CUDA 12 + 133 CUDA 13)
+[The negative suite](../tests/c/negative_security.c) passed **637/637 = 100%** (371 C ABI/DMA + 133 CUDA 12 + 133 CUDA 13)
 on each of native x86-64, QEMU x86-64 and QEMU AArch64.
 
 | Suite | Rejected or safely suppressed per run |
@@ -383,7 +382,7 @@ These checks measure host overhead and driver call counts.
 
 ### Simulated Kineto check
 
-`tests/torch_kineto.sh` uses the installed PyTorch profiler and simulated
+`tests/cupti/torch_kineto.sh` uses the installed PyTorch profiler and simulated
 driver intervals. PyTorch 2.13.0 with CUDA 13.0 exported correlated kernel,
 host-to-device copy, fill and 150-node replay records. A one-node graph
 produced a whole-replay label by default and a named kernel with node ID

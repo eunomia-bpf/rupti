@@ -205,11 +205,11 @@ def check_sync_mem_layouts(major, includes, out, compiler):
 def records(major, includes):
     compiler = os.environ.get("CC", "cc")
     subprocess.run(["c++", "-std=c++17", "-fsyntax-only", *["-I"+d for d in includes],
-                    "tests/profiler_layout.cpp"], check=True)
+                    "tests/abi/profiler_layout.cpp"], check=True)
     with tempfile.TemporaryDirectory() as directory:
         out = Path(directory)
         subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", f"-DPROFILE={major}",
-                        *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
+                        *["-I"+d for d in includes], "tests/abi/cupti_layout.c", "-o", out/"read"], check=True)
         subprocess.run(["rustc", "--edition=2021", "--crate-name=rupti", "--crate-type=rlib",
                         "src/lib.rs", "-o", out/"librupti.rlib"], check=True)
         check_stream_offsets(major, includes, out, out/"librupti.rlib", compiler)
@@ -221,7 +221,7 @@ def records(major, includes):
         subprocess.run([*run, out/"read"], input=data, check=True)
         if major == 13:
             subprocess.run([compiler, "-std=c11", "-DCHECK_RECORDS", "-DPROFILE=13", "-DKERNEL11",
-                            *["-I"+d for d in includes], "tests/cupti_layout.c", "-o", out/"read"], check=True)
+                            *["-I"+d for d in includes], "tests/abi/cupti_layout.c", "-o", out/"read"], check=True)
             data = subprocess.check_output([out/"encode", "14"])
             subprocess.run([*run, out/"read"], input=data, check=True)
 

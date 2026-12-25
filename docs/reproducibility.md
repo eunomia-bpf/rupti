@@ -97,10 +97,10 @@ versioned CUPTI names. Incompatible changes require a new minor before
 objects usable by old callers. Use new types or entry points for larger
 records. Document migrations and review any baseline changes explicitly.
 
-[The layout reader](../tests/abi.py) checks each public struct's size and
-alignment and each member's offset and size against [layout.abi](../tests/layout.abi).
-[rupti.abi](../tests/rupti.abi) fixes the 36 C exports.
-[cupti.abi](../tests/cupti.abi) fixes 51 CUPTI names and their default
+[The layout reader](../tests/abi/abi.py) checks each public struct's size and
+alignment and each member's offset and size against [layout.abi](../tests/abi/layout.abi).
+[rupti.abi](../tests/abi/rupti.abi) fixes the 48 C exports.
+[cupti.abi](../tests/abi/cupti.abi) fixes 51 CUPTI names and their default
 versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
 interposition hooks are separate. The tests compare real binaries and
 headers on each architecture. Symbol names alone cannot detect changed

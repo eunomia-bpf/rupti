@@ -34,7 +34,7 @@ tests/cupti.sh
 ```
 
 `tests/run.sh` and `tests/cupti.sh` build the libraries, check the ABI and
-run [negative cases](tests/negative_security.c) for the C API and both
+run [negative cases](tests/c/negative_security.c) for the C API and both
 CUDA profiles. For cross testing, install the AArch64 GNU C compiler,
 libc development files, QEMU user emulation and the Rust
 `aarch64-unknown-linux-gnu` target. Run `tests/run.sh aarch64` and
@@ -44,7 +44,7 @@ For the simulated Kineto check, install PyTorch with CUDA 13 support and
 set `CUDA_INCLUDE_DIR` to the CUDA 13.0 headers. After `tests/cupti.sh` run
 
 ```sh
-TRACE_OUTPUT="$PWD/target/kineto.json" tests/torch_kineto.sh
+TRACE_OUTPUT="$PWD/target/kineto.json" tests/cupti/torch_kineto.sh
 ```
 
 ## Engineering limits

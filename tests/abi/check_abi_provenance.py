@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "target" / "vendor-headers"
 LOCK = json.loads(Path(__file__).with_name("headers.json").read_text())
 
@@ -39,8 +39,8 @@ def adapters():
         return re.sub(r",(?=\))", "", re.sub(r"\s+", "", (ROOT / path).read_text()))
 
     cupti_rs = "".join(compact(p) for p in (
-        "cupti/src/state.rs", "cupti/src/buffers.rs", "cupti/src/loader.rs",
-        "cupti/src/dispatch.rs", "cupti/src/api.rs",
+        "cupti/src/runtime/state.rs", "cupti/src/runtime/buffers.rs", "cupti/src/runtime/loader.rs",
+        "cupti/src/runtime/dispatch.rs", "cupti/src/runtime/api.rs",
     ))
     methods = set(re.findall(r"USERS\.(\w+)\(", cupti_rs))
     check(
@@ -79,7 +79,7 @@ def adapters():
         "ifinside_or_resolve()||in_fork_child(){returnfalse;}",
     ):
         check(cupti_rs.count(statement), 1, statement)
-    profiler = compact("src/profiler.rs")
+    profiler = compact("src/ffi/profiler.rs")
     for name, sequence in (
         ("rupti_fecs_pop", ["(*h).get).read_volatile()", "(*h).put).read_volatile()",
                             "profiler_poll_step(snapshot.get,snapshot.put,n)", "fence(core::sync::atomic::Ordering::Acquire)",
@@ -237,8 +237,8 @@ def number(text, key):
 
 
 def commands(headers):
-    src = (ROOT / "src/rm_proto.rs").read_text()
-    ffi = (ROOT / "src/profiler.rs").read_text()
+    src = (ROOT / "src/core/rm_proto.rs").read_text()
+    ffi = (ROOT / "src/ffi/profiler.rs").read_text()
     names = ["MAXWELL_PROFILER_CONTEXT", "MAXWELL_PROFILER_DEVICE", "NV_EVENT_BUFFER",
              "NV2080_CTRL_CMD_TIMER_GET_TIME", "NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO",
              "NV2080_CTRL_CMD_GR_FECS_BIND_EVTBUF_FOR_UID_V2", "NV_EVENT_BUFFER_CTRL_CMD_ENABLE_EVENTS",
@@ -264,7 +264,7 @@ def commands(headers):
         value = number(headers,cmd)
         check(int(re.search(label+r" = (0x\w+)", src)[1],0),value,label)
         check(int(re.search("Self::"+label+r" => \(\d+, (0x\w+)", src)[1],0),value,label)
-    fecs = (ROOT / "src/fecs.rs").read_text()
+    fecs = (ROOT / "src/core/fecs.rs").read_text()
     for suffix in ["", "_V2"]:
         kind = number(headers, "NV_EVENT_BUFFER_RECORD_TYPE_FECS_CTX_SWITCH"+suffix)
         if f"{kind} => Some" not in fecs or f"r.kind != {kind}" not in fecs:
@@ -376,7 +376,7 @@ if __name__ == "__main__":
             layouts_check(headers, Path(directory))
             fields(headers, Path(directory))
             temp = Path(directory)
-            subprocess.run(["rustc", "--edition=2021", "--test", "tests/profiler_rm.rs",
+            subprocess.run(["rustc", "--edition=2021", "--test", "tests/rust/profiler_rm.rs",
                             "--extern", f"rupti={temp/'librupti.rlib'}",
                             "-o", temp/"profiler_rm"], check=True)
             subprocess.run([temp/"profiler_rm"], check=True)

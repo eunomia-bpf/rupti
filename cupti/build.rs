@@ -36,7 +36,7 @@ fn main() {
     assert!(Command::new(cc)
         .args(["-std=c11", "-O3", "-fPIC", "-I../include"])
         .args(["-Wall", "-Wextra", "-Wframe-larger-than=1536", "-Werror"])
-        .args(["-c", "src/shim.c", "-o"])
+        .args(["-c", "c/shim.c", "-o"])
         .args([
             obj.display().to_string(),
             format!("-DPROFILE={major}"),
@@ -45,6 +45,7 @@ fn main() {
         .status()
         .unwrap()
         .success());
+    println!("cargo:rerun-if-changed=c");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../include/rupti.h");
     println!(
@@ -82,7 +83,7 @@ fn generate(out: &std::path::Path) {
         String::from("static DriverHook hooks[]={\n"),
     );
     let mut index = 0;
-    for line in include_str!("src/apis")
+    for line in include_str!("c/apis")
         .lines()
         .filter(|s| !s.starts_with('#'))
     {

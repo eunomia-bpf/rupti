@@ -2,9 +2,10 @@
 
 ## Activity collection
 
-The versioned libraries share one [API list](../cupti/src/apis). The C
-boundary resolves and pins driver and runtime symbols, maintains thread-local
-storage, calls the original ABI and invokes subscribers. A warmed idle call
+The versioned libraries share one [API list](../cupti/c/apis). The `no_std`
+Rust runtime (`cupti/src/runtime/`) resolves and pins driver and runtime
+symbols, manages thread-local storage, and invokes subscribers behind a
+215-line C11 ABI/TLS/wrapper shim (`cupti/c/shim.c`). A warmed idle call
 loads a cached function pointer and tail-calls it. Collection invalidates
 that pointer. Capture and driver-entry lookups also run outside collection.
 
@@ -16,7 +17,7 @@ Record sizes in bytes follow the target reader.
 
 | Kind | CUDA 12 | CUDA 13.0 |
 | --- | ---: | ---: |
-| Kernel or concurrent kernel | 208 | 216 |
+| Kernel or concurrent kernel | 208 | 224 (216 with `kernel10`) |
 | Copy | 88 | 96 |
 | Fill | 88 | 88 |
 | API | 40 | 40 |
@@ -24,7 +25,8 @@ Record sizes in bytes follow the target reader.
 | Synchronization | 40 | 56 |
 | External ID | 24 | 24 |
 
-Each of eight lanes owns a context, an anchor event and a 16,384-slot FIFO. Adjacent
+Each of up to 64 lanes (`RUPTI_TIMELINES`, `MAX_LANES = 64`) owns a context,
+an anchor event and a 16,384-slot FIFO. Adjacent
 same-stream kernels can borrow the previous end event as their start.
 The spare slot behind the head protects that handle across wraparound.
 A flush, disabled range or stream change breaks the chain. Normal submission
@@ -49,7 +51,7 @@ and outputs above 64 bits. A clamp preserves the last successful value across
 recalibration. Drift and reset detection belong to the calibration caller.
 
 Cold RM reads use raw Linux syscalls on x86-64 and AArch64. The fixed
-[RM definitions](../src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
+[RM definitions](../src/core/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
 correlation response contains two byte fields, six padding bytes and 16
 samples. Verify the platform clock domain before using its timestamps.
 `rupti_rm_sample` brackets a timer read with a caller clock and returns the
