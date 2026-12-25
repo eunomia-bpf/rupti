@@ -349,6 +349,7 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(out[0].words[2], 800);
     assert_eq!(out[0].words[3], 700);
     assert_eq!(out[0].words[4], 36_000);
+    assert_eq!(out[0].reserved, 2); // two SM0 partitions averaged by formula 27
     assert_eq!(out[0].words[5], 100);
     assert_eq!(out[0].words[6], 250);
     assert_eq!(out[0].words[7], 77);
@@ -656,17 +657,17 @@ fn ring_and_metrics() {
     for metric in 0..35 {
         let mask = rupti::pma::metric_slot_mask(metric);
         assert!(mask > 0 && mask <= rupti::cupti_ops::PM_ALL_METRICS);
-        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, 100_000);
+        let (num, den) = eval_metric(metric, &[u32::MAX; 20], u32::MAX, 100_000, 1);
         assert!(den > 0 && num < 1 << 62);
         if metric < 27 {
             assert!(num < 1 << 40);
         }
-        let (znum, zden) = eval_metric(metric, &[0; 20], 64, 100_000);
+        let (znum, zden) = eval_metric(metric, &[0; 20], 64, 100_000, 1);
         assert!(znum == 0 && zden > 0);
         if metric >= 27 {
-            assert_eq!(eval_metric(metric, &[u32::MAX; 20], 64, 0), (0, 1));
+            assert_eq!(eval_metric(metric, &[u32::MAX; 20], 64, 0, 1), (0, 1));
         }
     }
     assert_eq!(rupti::pma::metric_slot_mask(35), 0);
-    assert_eq!(eval_metric(35, &[u32::MAX; 20], 64, 100_000), (0, 1));
+    assert_eq!(eval_metric(35, &[u32::MAX; 20], 64, 100_000, 1), (0, 1));
 }

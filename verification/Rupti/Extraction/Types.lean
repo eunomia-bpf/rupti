@@ -162,7 +162,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-56:1
+    Source: 'src/core/counter_ops.rs', lines 49:0-57:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
@@ -171,6 +171,7 @@ structure counter_ops.StreamAcc where
   has_pending : Bool
   cur_ts : Std.U64
   cur_words : Array Std.U32 20#usize
+  sm0_partitions : Std.U32
 
 /-- [rupti::profiler_ops::MapState]
     Source: 'src/core/profiler_ops.rs', lines 19:0-25:1
@@ -198,7 +199,7 @@ inductive pma.Variant where
 | Gb20b : pma.Variant
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 58:0-71:1
+    Source: 'src/core/counter_ops.rs', lines 59:0-72:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -215,7 +216,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 73:0-79:1
+    Source: 'src/core/counter_ops.rs', lines 74:0-80:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -290,7 +291,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 81:0-117:1
+    Source: 'src/core/counter_ops.rs', lines 82:0-118:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   getpid : Self → RustM Std.I32
@@ -341,7 +342,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 999:0-1009:1
+    Source: 'src/core/pma.rs', lines 1010:0-1020:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

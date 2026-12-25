@@ -465,8 +465,31 @@ theorem metric_slot_mask_spec (i : U32) :
     decide
   exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge35 i.val⟩
 
-theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64) :
-    pma.eval_metric i d peak elapsed_ns ⦃ r =>
+@[local step] theorem avg_cycles_spec (c parts : U32) :
+    pma.avg_cycles c parts ⦃ q => q.val ≤ c.val ⦄ := by
+  unfold pma.avg_cycles
+  by_cases h : parts = 0#u32
+  · simp only [h, ite_true, bind_ok]
+    step as ⟨q, hq⟩
+    simp_all [global_simps]
+  · simp only [h, ite_false, bind_ok]
+    step as ⟨q, hq⟩
+    rw [hq]
+    exact Nat.div_le_self _ _
+
+@[local step] theorem avg_clock (a parts : U32) (ns : U64) :
+    (do
+      let q ← pma.avg_cycles a parts
+      pma.rate_per_second q ns) ⦃ r =>
+      0 < r.2.val ∧ r.1.val < 2^62 ∧ (ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ⦄ := by
+  apply spec_bind (avg_cycles_spec a parts)
+  intro q _
+  have h := rate_per_second_spec q ns
+  exact spec_mono h (fun r hr => ⟨hr.1, hr.2.1, hr.2.2.1⟩)
+
+theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64)
+    (sm0_partitions : U32) :
+    pma.eval_metric i d peak elapsed_ns sm0_partitions ⦃ r =>
       0 < r.2.val ∧ r.1.val < 2^62 ∧
       (i.val < 27 ∨ 35 ≤ i.val → r.1.val < 2^40) ∧
       (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 26) → r.1.val ≤ 100 * r.2.val) ∧
@@ -514,10 +537,10 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
 /-- Soundness of hardware counter-slot decoupling: `eval_metric` never depends on
     any counter word outside `metric_slot_mask`. -/
 theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
-    (peak : U32) (elapsed_ns : U64)
+    (peak : U32) (elapsed_ns : U64) (sm0_partitions : U32)
     (agree : ∀ mask : U32, pma.metric_slot_mask i = ok mask →
       ∀ k : Nat, k < 20 → (mask.val >>> k) % 2 = 1 → d1.val[k]! = d2.val[k]!) :
-    pma.eval_metric i d1 peak elapsed_ns = pma.eval_metric i d2 peak elapsed_ns := by
+    pma.eval_metric i d1 peak elapsed_ns sm0_partitions = pma.eval_metric i d2 peak elapsed_ns sm0_partitions := by
   have idx_eq (j : Usize) (hj : j.val < 20) (heq : d1.val[j.val]! = d2.val[j.val]!) :
       Array.index_usize d1 j = Array.index_usize d2 j := by
     have h1 : Array.index_usize d1 j ⦃ x => x = d1.val[j.val]! ⦄ := by

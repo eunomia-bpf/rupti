@@ -511,7 +511,7 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some(s) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns);
+            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns, s.reserved);
             if let Some(dst) = result.get_mut(i) {
                 *dst = num as f64 / den as f64;
             }
@@ -734,7 +734,7 @@ unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
         end: current.time,
         delta: profiler_sample_deltas(&prev.words, &current.words),
         peak_warps: current.peak_warps,
-        reserved: 0,
+        reserved: current.reserved,
     };
     unsafe { publish_sample(slot, &sample) };
     *prev = current;
@@ -835,7 +835,7 @@ unsafe fn drain_dma_samples(slot: &ProfilerSlot, overflow_out: &mut bool) -> c_i
                     end: item.time,
                     delta: profiler_sample_deltas(&prev.words, &item.words),
                     peak_warps: item.peak_warps,
-                    reserved: 0,
+                    reserved: item.reserved,
                 };
                 unsafe { publish_sample(slot, &sample) };
                 *prev = item;

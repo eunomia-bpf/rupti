@@ -491,7 +491,18 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
 /// PCIe reads/writes and five warp stall reasons, in that order.
 /// Canonical IDs 0..21 are raw/percentage counters, 21..27 are derived
 /// `%_of_peak_sustained_elapsed` percentages, and 27..35 are `.per_second` rates.
-pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32, elapsed_ns: u64) -> (u64, u64) {
+/// Average per-partition elapsed cycles from the summed SM0 elapsed counter.
+pub fn avg_cycles(cycles: u32, partitions: u32) -> u32 {
+    cycles / if partitions == 0 { 1 } else { partitions }
+}
+
+pub fn eval_metric(
+    metric: u32,
+    d: &[u32; 20],
+    peak_warps: u32,
+    elapsed_ns: u64,
+    sm0_partitions: u32,
+) -> (u64, u64) {
     match metric {
         0 => (d[0] as u64, 1),
         1 => (d[4] as u64, 1),
@@ -511,7 +522,7 @@ pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32, elapsed_ns: u64)
         24 => percentage(d[9], d[4] as u64),
         25 => percentage(d[10], d[4] as u64),
         26 => percentage(d[3], d[4] as u64),
-        27 => rate_per_second(d[4], elapsed_ns),
+        27 => rate_per_second(avg_cycles(d[4], sm0_partitions), elapsed_ns),
         28 => rate_per_second(d[3], elapsed_ns),
         29 => rate_per_second(d[9], elapsed_ns),
         30 => rate_per_second(d[10], elapsed_ns),
