@@ -55,17 +55,18 @@ type CloneGraphFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void) -> c_int
 type FindInCloneFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut c_void) -> c_int;
 pub(crate) type DestroyGraphFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type RetargetEventFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int;
-type InstStdFn = unsafe extern "C" fn(
+pub(crate) type InstStdFn = unsafe extern "C" fn(
     *mut *mut c_void,
     *mut c_void,
     *mut *mut c_void,
     *mut c_char,
     usize,
 ) -> c_int;
-type InstFlagsFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, u64) -> c_int;
-type InstParamsFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut c_void) -> c_int;
-type LaunchExecFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
-type DestroyExecFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type InstFlagsFn = unsafe extern "C" fn(*mut *mut c_void, *mut c_void, u64) -> c_int;
+pub(crate) type InstParamsFn =
+    unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut c_void) -> c_int;
+pub(crate) type LaunchExecFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
+pub(crate) type DestroyExecFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 
 static SYM_NODES: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_NODE_TYPE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -1511,8 +1512,7 @@ fn refresh_live_graphs() {
 // ---------------------------------------------------------------------------
 // Public C entry points called by shim.c & etbl.h
 // ---------------------------------------------------------------------------
-#[no_mangle]
-extern "C" fn graph_configure(limit: usize, banks: usize, budget: u32) {
+pub(crate) fn graph_configure(limit: usize, banks: usize, budget: u32) {
     GRAPH_LIMIT.store(limit.min(GRAPH_CAP), Ordering::Relaxed);
     GRAPH_BANKS.store(
         if banks == 0 || banks > 8 { 1 } else { banks },
@@ -1525,8 +1525,7 @@ pub(crate) fn graph_set_budget(budget: u32) {
     GRAPH_BUDGET.store(budget, Ordering::Relaxed);
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn graph_has_live() -> bool {
+pub(crate) fn graph_has_live() -> bool {
     LIVE_GRAPHS.load(Ordering::Relaxed)
 }
 
@@ -1568,8 +1567,7 @@ pub(crate) fn capture_forget(graph_h: *mut c_void) {
     unlock_capture();
 }
 
-#[no_mangle]
-unsafe extern "C" fn poll_graphs(release: bool) {
+pub(crate) unsafe fn poll_graphs(release: bool) {
     if !LIVE_GRAPHS.load(Ordering::Relaxed) || GRAPH_BUSY.swap(true, Ordering::Acquire) {
         return;
     }
@@ -1627,8 +1625,7 @@ unsafe extern "C" fn poll_graphs(release: bool) {
     unlock_graph_busy();
 }
 
-#[no_mangle]
-unsafe extern "C" fn retire_modules() {
+pub(crate) unsafe fn retire_modules() {
     unsafe {
         ptx_graph::retire_stamp_modules();
         dyn_retire_modules();
@@ -1664,8 +1661,7 @@ unsafe extern "C" fn context_gone(context: *mut c_void, ordinal: c_int) {
     unlock_graph_busy();
 }
 
-#[no_mangle]
-unsafe extern "C" fn graph_instantiate(
+pub(crate) unsafe fn graph_instantiate(
     mask: u64,
     real: InstStdFn,
     out: *mut *mut c_void,
@@ -1677,8 +1673,7 @@ unsafe extern "C" fn graph_instantiate(
     unsafe { instantiate_inner(mask, InstKind::Standard(real), out, graph_h, err, log, n) }
 }
 
-#[no_mangle]
-unsafe extern "C" fn graph_instantiate_flags(
+pub(crate) unsafe fn graph_instantiate_flags(
     mask: u64,
     real: InstFlagsFn,
     out: *mut *mut c_void,
@@ -1698,8 +1693,7 @@ unsafe extern "C" fn graph_instantiate_flags(
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn graph_instantiate_params(
+pub(crate) unsafe fn graph_instantiate_params(
     mask: u64,
     real: InstParamsFn,
     out: *mut *mut c_void,
@@ -1719,9 +1713,8 @@ unsafe extern "C" fn graph_instantiate_params(
     }
 }
 
-#[no_mangle]
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn graph_replay(
+pub(crate) unsafe fn graph_replay(
     ctx: *mut c_void,
     site_name: *const c_char,
     ptsz: bool,
@@ -1846,8 +1839,7 @@ unsafe fn replay_whole_fallback(
     unsafe { real(exec, stream) }
 }
 
-#[no_mangle]
-unsafe extern "C" fn graph_destroy_exec(real: DestroyExecFn, exec: *mut c_void) -> c_int {
+pub(crate) unsafe fn graph_destroy_exec(real: DestroyExecFn, exec: *mut c_void) -> c_int {
     crate::activities::exec_destroy_notice(exec);
     if !LIVE_GRAPHS.load(Ordering::Relaxed) || !graph_registered(exec) {
         return unsafe { real(exec) };

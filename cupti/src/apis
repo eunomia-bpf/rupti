@@ -82,7 +82,7 @@
 645 cuCtxCreate_v3 | void **out, void *affinity, int count, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
 757 cuCtxCreate_v4 | void **out, void *params, uint32_t flags, int dev ||| !if (!rc && out) { remember_context(*out, dev); resource(1, *out, NULL); }
 16 cudaSetDevice | int dev ||| !if (!rc) current_context();
-164 cudaDeviceReset | void ||| !if (!rc) { forget_context(call.context); context_gone(call.context, device); }
+164 cudaDeviceReset | void ||| !if (!rc) { forget_context(call.context); context_gone(call.context, tls_core.device); }
 243 cuMemAlloc_v2 | uint64_t *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 3, true);
 371 cuMemAllocManaged | uint64_t *out, size_t bytes, uint32_t flags ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 5, true);
 294 cuMemAllocHost_v2 | void * *out, size_t bytes ||| if (!rc && out) memory_event(&call, (uintptr_t)*out, bytes, 2, true);

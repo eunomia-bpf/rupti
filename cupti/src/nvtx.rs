@@ -120,16 +120,14 @@ fn ensure_mmap(slot: &AtomicPtr<c_void>, bytes: usize) -> *mut c_void {
     }
 }
 
-#[no_mangle]
-extern "C" fn nvtx_advance_start_epoch() {
+pub(crate) fn nvtx_advance_start_epoch() {
     let next_ep = START_EPOCH.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     if next_ep == 0 {
         START_EPOCH.store(1, Ordering::Release);
     }
 }
 
-#[no_mangle]
-extern "C" fn reset_markers() {
+pub(crate) fn reset_markers() {
     let next = INTERN_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     if (next & 0x3fff_ffff) == 0 {
         INTERN_GEN.store(1, Ordering::Release);
@@ -139,8 +137,7 @@ extern "C" fn reset_markers() {
     MARKER_ID.store(0, Ordering::Release);
 }
 
-#[no_mangle]
-extern "C" fn nvtx_shutdown() {
+pub(crate) fn nvtx_shutdown() {
     for (slot, bytes) in [
         (
             &MARKERS_PTR,

@@ -29,14 +29,8 @@ static SCOPES: [ScopeSlot; SCOPE_CAP] = [const { ScopeSlot::empty() }; SCOPE_CAP
 static SCOPED: AtomicBool = AtomicBool::new(false);
 static DOMAINS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-#[no_mangle]
-pub(crate) extern "C" fn scope_is_scoped() -> bool {
+pub(crate) fn scope_is_scoped() -> bool {
     SCOPED.load(Ordering::Relaxed)
-}
-
-#[no_mangle]
-extern "C" fn scope_domain_bits(domain: u32) -> u64 {
-    domain_bits(domain)
 }
 
 pub(crate) fn domain_bits(domain: u32) -> u64 {
@@ -46,8 +40,7 @@ pub(crate) fn domain_bits(domain: u32) -> u64 {
     }
 }
 
-#[no_mangle]
-extern "C" fn scope_domain_update(domain: u32, id: u32, on: bool) {
+pub(crate) fn scope_domain_update(domain: u32, id: u32, on: bool) {
     let Some(slot) = domain_mask_index(domain).and_then(|idx| DOMAINS.get(idx)) else {
         return;
     };
@@ -59,8 +52,7 @@ extern "C" fn scope_domain_update(domain: u32, id: u32, on: bool) {
     }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
+pub(crate) fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
     if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }
@@ -130,8 +122,7 @@ extern "C" fn rs_cupti_disable_ctx(context: *mut c_void, kind: u32) -> i32 {
     set_context(context, kind, false)
 }
 
-#[no_mangle]
-unsafe extern "C" fn report_callback(domain: u32, id: u32, data: *const c_void) {
+pub(crate) unsafe fn report_callback(domain: u32, id: u32, data: *const c_void) {
     unsafe { emit_callback(domain, id, data) };
 }
 
@@ -150,8 +141,7 @@ pub(crate) unsafe fn emit_callback(domain: u32, id: u32, data: *const c_void) {
     }
 }
 
-#[no_mangle]
-extern "C" fn reset_scopes() {
+pub(crate) fn reset_scopes() {
     for slot in &SCOPES {
         slot.enabled.store(0, Ordering::SeqCst);
         slot.disabled.store(0, Ordering::SeqCst);

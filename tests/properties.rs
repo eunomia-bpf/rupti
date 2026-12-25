@@ -1862,3 +1862,85 @@ fn etbl_helpers_match_specs() {
     assert_eq!(etbl_ring_next_state(true), 0);
     assert_eq!(etbl_ring_next_state(false), 3);
 }
+
+#[test]
+fn shim_cupti_ops_helpers_match_specs() {
+    use rupti::cupti_ops::*;
+
+    assert_eq!(parse_env_u32(b"", 256, 0), Some(0));
+    assert_eq!(parse_env_u32(b"256", 256, 0), Some(256));
+    assert_eq!(parse_env_u32(b"2570", 256, 0), None);
+    assert_eq!(parse_env_u32(b"12a", 256, 0), None);
+    assert_eq!(parse_env_u32(b"4096", 0, 2048), Some(2048));
+    assert_eq!(parse_env_u32(b"64", 0, 2048), Some(64));
+    assert_eq!(parse_env_u32(b"64x", 0, 2048), None);
+
+    assert_eq!(handle_hash(0), 0);
+    assert_ne!(handle_hash(0x1234_5678), 0);
+
+    assert_eq!(cupti_result_index(0), Some(0));
+    assert_eq!(cupti_result_index(39), Some(9));
+    assert_eq!(cupti_result_index(2), None);
+    assert_eq!(cupti_result_index(-1), None);
+
+    assert_eq!(stream_lifecycle_kind(1, 124), 1);
+    assert_eq!(stream_lifecycle_kind(1, 326), 2);
+    assert_eq!(stream_lifecycle_kind(2, 202), 1);
+    assert_eq!(stream_lifecycle_kind(2, 130), 2);
+    assert_eq!(stream_lifecycle_kind(3, 124), 0);
+
+    assert_eq!(async_alloc_flags(1, 598), 3);
+    assert_eq!(async_alloc_flags(1, 599), 11);
+    assert_eq!(async_alloc_flags(1, 600), 1);
+    assert_eq!(async_alloc_flags(1, 612), 15);
+    assert_eq!(async_alloc_flags(2, 373), 3);
+    assert_eq!(async_alloc_flags(2, 376), 9);
+    assert_eq!(async_alloc_flags(2, 392), 15);
+    assert_eq!(async_alloc_flags(2, 372), 0);
+
+    assert!(sync_transfer_id(1, 249));
+    assert!(sync_transfer_id(1, 413));
+    assert!(!sync_transfer_id(1, 252));
+    assert!(sync_transfer_id(2, 215));
+    assert!(!sync_transfer_id(2, 41));
+
+    assert_eq!(launch_dims_kind(6, 652), 1);
+    assert_eq!(launch_dims_kind(7, 431), 2);
+    assert_eq!(launch_dims_kind(6, 478), 3);
+    assert_eq!(launch_dims_kind(7, 506), 4);
+    assert_eq!(launch_dims_kind(5, 652), 0);
+
+    assert_eq!(driver_meta_action(322), 1);
+    assert_eq!(driver_meta_action(680), 2);
+    assert_eq!(driver_meta_action(517), 3);
+    assert_eq!(driver_meta_action(545), 4);
+    assert_eq!(driver_meta_action(386), 5);
+    assert_eq!(driver_meta_action(757), 6);
+    assert_eq!(driver_meta_action(1), 0);
+
+    assert_eq!(ptr_mem_kind(0, 1, 0, 2), 5);
+    assert_eq!(ptr_mem_kind(1, 0, 1, 0), 1);
+    assert_eq!(ptr_mem_kind(1, 0, 3, 2), 0);
+    assert_eq!(ptr_mem_kind(1, 0, 0, 1), 2);
+    assert_eq!(ptr_mem_kind(1, 0, 0, 2), 3);
+    assert_eq!(ptr_mem_kind(1, 0, 0, 3), 4);
+    assert_eq!(ptr_mem_kind(1, 0, 0, 4), 5);
+    assert_eq!(ptr_mem_kind(1, 0, 0, 9), 0);
+
+    assert_eq!(cga_cache_key(0, 0, 0, 0, 0), 1);
+    assert_ne!(cga_cache_key(0x1000, 1, 128, 4096, 2), 0);
+
+    assert!(hook_suffix_valid(b""));
+    assert!(hook_suffix_valid(b"_v2"));
+    assert!(hook_suffix_valid(b"_v3"));
+    assert!(hook_suffix_valid(b"_v4"));
+    assert!(hook_suffix_valid(b"_ptsz"));
+    assert!(hook_suffix_valid(b"_v2_ptsz"));
+    assert!(!hook_suffix_valid(b"_v5"));
+    assert!(!hook_suffix_valid(b"_v3_ptsz"));
+
+    assert_eq!(sync_callback_event(3, 131), 1);
+    assert_eq!(sync_callback_event(4, 165), 2);
+    assert_eq!(sync_callback_event(2, 131), 0);
+    assert_eq!(sync_callback_event(3, 999), 0);
+}
