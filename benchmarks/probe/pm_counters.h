@@ -1,6 +1,6 @@
 // Command offsets, values and five configured global counters come from
 // the target's PMM profile. They are not part of the PMA packet format.
-#include "../tests/profiler_params.h"
+#include "../../tests/abi/profiler_params.h"
 
 static int pmm_command(const rupti_rm *rm, const char *name, const uint32_t *pair) {
     rupti_batch b = {.count = 1, .mode = 1};

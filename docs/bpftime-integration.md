@@ -1,6 +1,6 @@
 # GOT and shared memory integration
 
-[The GOT example](../tests/cupti_got.c) loads the versioned activity library
+[The GOT example](../tests/cupti/cupti_got.c) loads the versioned activity library
 and replaces the main executable's bound `cuCtxSynchronize` import using
 bpftime-inline-hook. It checks callback entry and exit, detaches and reclaims
 the site after callers stop. The replacement invokes the shim through its own
@@ -12,7 +12,7 @@ For external collection, create and map a shared object of at least
 publishing its name. Producers call `rupti_observe` and check the return value.
 Run `target/cmake/rupti_reader /name` with the same build. Readers attach
 with the initialization flag cleared and consume records. Keep the mapping
-live for the process lifetime. [The shared memory test](../tests/shm.c)
+live for the process lifetime. [The shared memory test](../tests/c/shm.c)
 demonstrates transfer through a separate executable.
 
 [trace_export](../examples/trace_export.c) accepts two GPU and CPU calibration

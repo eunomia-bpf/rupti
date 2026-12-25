@@ -2,9 +2,10 @@
 
 ## Activity collection
 
-The versioned libraries share one [API list](../cupti/src/apis). The C
-boundary resolves and pins driver and runtime symbols, maintains thread-local
-storage, calls the original ABI and invokes subscribers. A warmed idle call
+The versioned libraries share one [API list](../cupti/c/apis). The `no_std`
+Rust runtime (`cupti/src/runtime/`) resolves and pins driver and runtime
+symbols, manages thread-local storage, and invokes subscribers behind a
+215-line C11 ABI/TLS/wrapper shim (`cupti/c/shim.c`). A warmed idle call
 loads a cached function pointer and tail-calls it. Collection invalidates
 that pointer. Capture and driver-entry lookups also run outside collection.
 
@@ -49,7 +50,7 @@ and outputs above 64 bits. A clamp preserves the last successful value across
 recalibration. Drift and reset detection belong to the calibration caller.
 
 Cold RM reads use raw Linux syscalls on x86-64 and AArch64. The fixed
-[RM definitions](../src/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
+[RM definitions](../src/core/rm_proto.rs) cover TIMER_GET_TIME and correlation using a 32-byte NVOS54 control frame. The 264-byte
 correlation response contains two byte fields, six padding bytes and 16
 samples. Verify the platform clock domain before using its timestamps.
 `rupti_rm_sample` brackets a timer read with a caller clock and returns the

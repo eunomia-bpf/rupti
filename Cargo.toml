@@ -23,19 +23,19 @@ test = false
 
 [[test]]
 name = "concurrency_stress"
-path = "tests/concurrency_stress.rs"
+path = "tests/rust/concurrency_stress.rs"
 
 [[test]]
 name = "hardware"
-path = "tests/hardware.rs"
+path = "tests/rust/hardware.rs"
 
 [[test]]
 name = "properties"
-path = "tests/properties.rs"
+path = "tests/rust/properties.rs"
 
 [[test]]
 name = "pm"
-path = "tests/pm.rs"
+path = "tests/rust/pm.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(charon)', 'cfg(rupti_probe)'] }

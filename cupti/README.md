@@ -33,7 +33,7 @@ those cases. Some wheels explicitly load a second CUPTI file by absolute
 path. Check the symbol bindings when diagnosing a deployment.
 
 The intercepted entry points and callback numbers are listed in
-[src/apis](src/apis). A second number selects a per-thread stream variant.
+[c/apis](c/apis). A second number selects a per-thread stream variant.
 The wrappers for `cuGetProcAddress` and `cudaGetDriverEntryPoint` and their
 versioned forms match returned addresses against driver exports. Launches
 can also use a private dispatch address per stream variant. Ambiguous
@@ -45,7 +45,7 @@ during capture.
 
 ## Attach a GOT import
 
-[The executable example](../tests/cupti_got.c) loads the shim after the driver.
+[The executable example](../tests/cupti/cupti_got.c) loads the shim after the driver.
 Its local `ih_got_attach_symbol` adapter combines `ih_got_find` and
 `ih_got_attach` from bpftime-inline-hook. It attaches to the main executable's
 eagerly bound `cuCtxSynchronize` slot, calls the shim through its own handle,
@@ -171,6 +171,6 @@ integration only.
 
 ```sh
 export CUDA_INCLUDE_DIR=/usr/local/cuda/include
-cc -I"$CUDA_INCLUDE_DIR" -fsyntax-only tests/cupti_layout.c
-TRACE_OUTPUT=/tmp/kineto-trace.json tests/torch_kineto.sh
+cc -I"$CUDA_INCLUDE_DIR" -fsyntax-only tests/abi/cupti_layout.c
+TRACE_OUTPUT=/tmp/kineto-trace.json tests/cupti/torch_kineto.sh
 ```
