@@ -440,10 +440,58 @@ pub fn percentage(events: u32, exposure: u64) -> (u64, u64) {
     }
 }
 
+/// Exact rational rate in events/second over `elapsed_ns`. Zero duration yields
+/// `(0, 1)`. Since `events <= u32::MAX`, `events * 1_000_000_000 < 2^62` and
+/// never overflows `u64`.
+pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u64) {
+    if elapsed_ns == 0 {
+        (0, 1)
+    } else {
+        (events as u64 * 1_000_000_000, elapsed_ns)
+    }
+}
+
+/// Bitmask of hardware counter slots (`delta[0..20]`) required to evaluate
+/// canonical metric `metric`. Returns `0` for unknown metric IDs so metric
+/// spellings and aliases decouple cleanly from the 20-bit counter-slot plan.
+pub fn metric_slot_mask(metric: u32) -> u32 {
+    match metric {
+        0 => 1 << 0,
+        1 => 1 << 4,
+        2 => 1 << 5,
+        3 => (1 << 0) | (1 << 6),
+        4 => 1 << 1,
+        5 => (1 << 1) | (1 << 4),
+        6 => 1 << 7,
+        7 => 1 << 2,
+        8 => (1 << 2) | (1 << 8),
+        9 => 1 << 3,
+        10..=15 => 1u32 << (metric - 1),
+        16..=20 => (1 << 6) | (1u32 << (metric - 1)),
+        21 => (1 << 0) | (1 << 4),
+        22 => (1 << 4) | (1 << 5),
+        23 => (1 << 2) | (1 << 4),
+        24 => (1 << 4) | (1 << 9),
+        25 => (1 << 4) | (1 << 10),
+        26 => (1 << 3) | (1 << 4),
+        27 => 1 << 4,
+        28 => 1 << 3,
+        29 => 1 << 9,
+        30 => 1 << 10,
+        31 => 1 << 11,
+        32 => 1 << 12,
+        33 => 1 << 13,
+        34 => 1 << 14,
+        _ => 0,
+    }
+}
+
 /// Raw words 0..4 retain the original collector ABI. Additional signals are
 /// issued, active warps, L1 sectors, L2 hits, DRAM reads/writes, NVLink RX/TX,
 /// PCIe reads/writes and five warp stall reasons, in that order.
-pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32) -> (u64, u64) {
+/// Canonical IDs 0..21 are raw/percentage counters, 21..27 are derived
+/// `%_of_peak_sustained_elapsed` percentages, and 27..35 are `.per_second` rates.
+pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32, elapsed_ns: u64) -> (u64, u64) {
     match metric {
         0 => (d[0] as u64, 1),
         1 => (d[4] as u64, 1),
@@ -457,6 +505,20 @@ pub fn eval_metric(metric: u32, d: &[u32; 20], peak_warps: u32) -> (u64, u64) {
         9 => (d[3] as u64, 1),
         10..=15 => (d[(metric - 1) as usize] as u64, 1),
         16..=20 => percentage(d[(metric - 1) as usize], d[6] as u64),
+        21 => percentage(d[0], d[4] as u64),
+        22 => percentage(d[5], d[4] as u64 * 4),
+        23 => percentage(d[2], d[4] as u64 * 2),
+        24 => percentage(d[9], d[4] as u64),
+        25 => percentage(d[10], d[4] as u64),
+        26 => percentage(d[3], d[4] as u64),
+        27 => rate_per_second(d[4], elapsed_ns),
+        28 => rate_per_second(d[3], elapsed_ns),
+        29 => rate_per_second(d[9], elapsed_ns),
+        30 => rate_per_second(d[10], elapsed_ns),
+        31 => rate_per_second(d[11], elapsed_ns),
+        32 => rate_per_second(d[12], elapsed_ns),
+        33 => rate_per_second(d[13], elapsed_ns),
+        34 => rate_per_second(d[14], elapsed_ns),
         _ => (0, 1),
     }
 }

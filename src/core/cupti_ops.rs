@@ -420,9 +420,9 @@ pub fn fnv1a_bytes(bytes: &[u8]) -> u32 {
 pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
 pub const PM_MAX_SAMPLES: usize = 65_536;
 pub const PM_MAX_GPUS: usize = 16;
-pub const PM_METRIC_COUNT: usize = 21;
-pub const PM_ALL_METRICS: u32 = (1u32 << PM_METRIC_COUNT) - 1;
-pub const PM_BASIC_METRICS: u32 = 0x2b3;
+pub const PM_COUNTER_SLOTS: usize = 20;
+pub const PM_ALL_METRICS: u32 = (1u32 << PM_COUNTER_SLOTS) - 1;
+pub const PM_BASIC_METRICS: u32 = (1u32 << 5) - 1;
 pub const PM_HEADER_SIZE: usize = 16;
 pub const PM_SAMPLE_SIZE: usize = 104;
 
