@@ -845,6 +845,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
         };
         ctrl.dma_batch = null_mut();
     }
+    ctrl.dma_stream = false;
     ctrl.peak_dram_bps = 0;
     ctrl.peak_lts_sps = 0;
     ctrl.stopped = false;
@@ -931,7 +932,6 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     }
     unsafe { release_ring(slot) };
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    ctrl.dma_stream = false;
     ctrl.dma_primed = false;
     ctrl.dma_overflow = false;
     let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
@@ -1326,11 +1326,12 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let cfg = &*slot.cfg.get();
         (cfg.reader, cfg.device, cfg.interval)
     };
+    let owned = reader.close.is_some();
     let hw_ok = match (reader.stream_start, reader.stream_stop, reader.stream_drain) {
-        (Some(start_fn), Some(_), Some(_)) => unsafe { start_fn(device, interval) == 0 },
+        (Some(start_fn), Some(_), Some(_)) if owned => unsafe { start_fn(device, interval) == 0 },
         _ => false,
     };
-    let status = profiler_backend_status(reader.close.is_some(), hw_ok);
+    let status = profiler_backend_status(owned, hw_ok);
     if status != 0 {
         return status;
     }
@@ -1511,7 +1512,8 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     let end = slot.published.load(Ordering::SeqCst);
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    if running {
+    // Only an owned stream can still supply LTS packets after stop.
+    if running || (ctrl.dma_stream && cfg.reader.close.is_some()) {
         let [_, lts] = image_peaks(cfg.device);
         ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
     }
@@ -1523,10 +1525,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     .catch_up(end, cfg.capacity);
     ctrl.consumed = next.read;
-    if ctrl.consumed < end {
-        header.peak_dram_bps = header.peak_dram_bps.max(ctrl.peak_dram_bps);
-        header.peak_lts_sps = header.peak_lts_sps.max(ctrl.peak_lts_sps);
-    }
+    let start_count = header.count;
     let mut ov = next.overflow || dma_ov || latched_ov;
     while ctrl.consumed < end && header.count < capacity {
         let Some(off) = profiler_sample_offset(header.count) else {
@@ -1537,6 +1536,10 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             break;
         }
         header.count += 1;
+    }
+    if header.count > start_count {
+        header.peak_dram_bps = header.peak_dram_bps.max(ctrl.peak_dram_bps);
+        header.peak_lts_sps = header.peak_lts_sps.max(ctrl.peak_lts_sps);
     }
     let done = stopped && ctrl.consumed == end;
     unsafe {

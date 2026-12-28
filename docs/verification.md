@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,036 theorems** across **24,098 audited declarations**.
+The build checks **2,042 theorems** across **24,114 audited declarations**.
 
 - **Executable value semantics** cover **542/542 production functions**
   (**760/760** including 218 generated loop definitions and bodies). All 16
@@ -16,7 +16,7 @@ The build checks **2,036 theorems** across **24,098 audited declarations**.
 - **Control-flow dominance** covers **2,452 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,081** kernel-checked `Requires` claims in **1,079** theorems.
+  contains **1,083** kernel-checked `Requires` claims in **1,081** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -71,9 +71,12 @@ check the bounded seqlock around peak publication, clearing and LTS updates.
 The reader checks the generation before reading the PID and rates, then
 issues an acquire fence and rechecks the generation before writing the pair.
 Four unsuccessful attempts return `-EBUSY`. The session captures DRAM and
-LTS rates after backend startup. Only LTS can increase during live decode
-and final collection. The stopped decode branch skips the peak query,
-so replacing the collector cannot change the saved denominators.
+LTS rates after backend startup. Every peak query during decode follows
+the DMA drain. A stopped session skips the query if DMA is inactive or
+the collector is borrowed. An owned DMA stream can still raise the LTS
+peak as decode drains packets left after stop. Ring release clears the
+DMA flag. The proofs check the comparison against the initial sample
+count and exclude both header maximum calls when the count did not grow.
 The ordering checks cover the extracted calls and operands. Atomic execution,
 hardware counters, reported topology and clocks, and per-slice sustained
 rates remain outside the arithmetic proofs.
@@ -89,20 +92,22 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,106 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,081 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,584 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,586 |
 | Public headers | 200 |
-| Total | 31,084 |
+| Total | 31,086 |
 
 The verified core accounts for **29.29%** of production SLOC. The native
-TCB accounts for **21,978 SLOC (70.71%)**, including the 113-line atomic
-adapter and 21,865 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
+TCB accounts for **21,980 SLOC (70.71%)**, including the 113-line atomic
+adapter and 21,867 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
 **1,775** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
 The native suites pass 371/371 C ABI and DMA negative cases and 133/133
 negative cases per CUPTI profile. The profiler regressions also exercise
-collector replacement after stop and nonzero OpenRM widths on unified GPUs.
+collector replacement after stop, a higher LTS peak in the 17th DMA batch,
+byte-for-byte preservation of a full 136-byte image and nonzero OpenRM
+widths on unified GPUs.
 
 The extracted code includes ring and clock coordination, RM sampling,
 graph and timeline operations, activity records and counter setup,

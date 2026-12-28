@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,036 theorems across 24,098 audited declarations |
+| Byte-identical extraction and proof audit | 2,042 theorems across 24,114 audited declarations |
 | Executable value semantics | 542/542 functions and 218/218 loop definitions and bodies (760/760 total) |
-| Control flow | 2,452 distinct MIR bodies from 44/44 Rust files, 1,081 `Requires` claims in 1,079 theorems |
-| Production code | 31,084 SLOC, including 9,106 verified core (29.29%) and 21,978 native TCB (70.71%) |
-| Native code | 21,865 FFI/C SLOC (2,081 FFI, 19,584 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,452 distinct MIR bodies from 44/44 Rust files, 1,083 `Requires` claims in 1,081 theorems |
+| Production code | 31,086 SLOC, including 9,106 verified core (29.29%) and 21,980 native TCB (70.71%) |
+| Native code | 21,867 FFI/C SLOC (2,081 FFI, 19,586 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 

@@ -6,11 +6,14 @@
 #include <time.h>
 #include <unistd.h>
 
+enum { FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, BACKLOG = 17 * 256 };
+
 #ifdef PM_PROVIDER
 // GPUs 0 and 1 have borrowed collectors. Higher ordinals require automatic setup.
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 static atomic_uint peak_reads;
+static unsigned backlog_reads;
 static unsigned borrowed_reads;
 static uint64_t borrowed_dram, borrowed_lts;
 
@@ -27,6 +30,18 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
         ++borrowed_reads;
         out[0] = borrowed_dram;
         out[1] = borrowed_lts;
+        return 0;
+    }
+    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
+        assert(opened[ordinal]);
+        if (ordinal == BACKLOG_GPU) {
+            static const unsigned drained[] = {0, 16 * 256, BACKLOG};
+            assert(backlog_reads < 3 && ticks[ordinal] == drained[backlog_reads]);
+            ++backlog_reads;
+        }
+        unsigned low_limit = ordinal == FULL_IMAGE_GPU ? 2 : 16 * 256;
+        out[0] = 1000000;
+        out[1] = ticks[ordinal] > low_limit ? 2000000 : 300000;
         return 0;
     }
     if (ordinal != 4)
@@ -78,6 +93,12 @@ static atomic_int dma_overflow_on_stop;
 static atomic_int dma_started;
 
 int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
+    assert(ordinal >= 2); // Borrowed collectors use the polling worker.
+    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
+        assert(opened[ordinal] && interval_ns == 100000);
+        ticks[ordinal] = 0;
+        return 0;
+    }
     if (ordinal == 5 || ordinal == 6) {
         assert(opened[ordinal]);
         assert(interval_ns == 100000000);
@@ -96,6 +117,11 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     return 0;
 }
 int rupti_pm_stream_stop(uint32_t ordinal) {
+    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
+        assert(opened[ordinal]);
+        assert(ticks[ordinal] == (ordinal == FULL_IMAGE_GPU ? 3 : 0));
+        return 0;
+    }
     if (ordinal == 6) {
         assert(opened[ordinal]);
         return 0;
@@ -112,6 +138,18 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
 }
 int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
                           size_t *count_out, int *overflow_out) {
+    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
+        assert(opened[ordinal] && max_out == 256);
+        unsigned limit = ordinal == BACKLOG_GPU ? BACKLOG : (ticks[ordinal] ? 3 : 2);
+        size_t n = 0;
+        while (n < max_out && ticks[ordinal] < limit) {
+            unsigned seq = ++ticks[ordinal];
+            out[n++] = (rupti_full_snapshot){.time = (Q)seq * 100000, .words = {[2] = seq * 15}};
+        }
+        *count_out = n;
+        *overflow_out = 0;
+        return 0;
+    }
     if (ordinal == 6) {
         assert(opened[ordinal]);
         *count_out = 0;
@@ -284,6 +322,65 @@ static void check_stopped_peaks(void *h, uint8_t *config) {
         assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
     }
     assert(!dlclose(provider));
+}
+
+static void *start_peak_stream(U gpu, uint8_t *config) {
+    PmSamplingEnable enable = {sizeof enable, NULL, gpu, NULL};
+    assert(!cuptiPmSamplingEnable(&enable));
+    void *obj = enable.pPmSamplingObject;
+    PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof(MetricPlan), config,
+                               BACKLOG * sizeof(CounterSample), 100000, 1, 0};
+    assert(!cuptiPmSamplingSetConfig(&set));
+    assert(!cuptiPmSamplingStart(&(PmSamplingStart){sizeof(PmSamplingStart), NULL, obj}));
+    return obj;
+}
+
+static void check_full_image_peaks(void *h, uint8_t *config) {
+    void *obj = start_peak_stream(FULL_IMAGE_GPU, config);
+    struct { ImageHeader header; CounterSample sample; } image;
+    _Static_assert(sizeof image == 136, "one-sample image");
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
+    double value;
+    ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof image,
+                                            0, throughput, 1, &value};
+    // The second drain raises LTS while the first sample still fills the image.
+    uint8_t saved[sizeof image];
+    for (unsigned i = 0; i < 2; ++i) {
+        decode.decodeStopReason = 0;
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(decode.decodeStopReason == 1 && !decode.overflow);
+        assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
+        if (i == 0)
+            memcpy(saved, data, sizeof image);
+        else
+            assert(!memcmp(saved, data, sizeof image));
+        value = -1;
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval) && value == 50);
+    }
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(image.header.count == 1 && image.header.peak_lts_sps == 2000000);
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_stopped_dma_peaks(uint8_t *config) {
+    void *obj = start_peak_stream(BACKLOG_GPU, config);
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    // Stop drains 16 batches. Only the last batch raises the LTS peak.
+    static struct { ImageHeader header; CounterSample samples[BACKLOG]; } image;
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!decode.overflow && image.header.count == BACKLOG - 1);
+    assert(image.header.peak_lts_sps == 2000000);
+    assert(!cuptiPmSamplingDecodeData(&decode)); // No further query after ring release.
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
 static pthread_barrier_t barrier;
@@ -522,6 +619,8 @@ int main(void) {
     ProfilerHostGetConfigImage img4 = {sizeof img4, NULL, h4, sizeof cfg4, cfg4};
     assert(!cuptiProfilerHostGetConfigImage(&img4));
     check_stopped_peaks(h4, cfg4);
+    check_stopped_dma_peaks(cfg4);
+    check_full_image_peaks(h4, cfg4);
     enable.deviceIndex = 4;
     assert(!cuptiPmSamplingEnable(&enable));
     void *obj4 = enable.pPmSamplingObject;

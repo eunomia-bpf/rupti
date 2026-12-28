@@ -152,13 +152,12 @@ and programs hardware counters automatically via `rupti_pm_auto_open` (falling
 back to the 5-word basic snapshot interface when only `rupti_pm_snapshot` is
 present).
 
-In continuous trigger mode (`triggerMode == 0`, 50 µs to 1 ms intervals),
-`cuptiPmSamplingStart` arms autonomous hardware periodic PMA DMA streaming
-when supported (`rupti_pm_stream_start`/`rupti_pm_stream_drain`), or spawns a
-periodic background snapshot worker otherwise. In host-trigger mode
-(`triggerMode == 1`), start, decode and stop capture direct snapshots. The
-caller provides space for up to 65,536 samples. Recalculate the buffer
-size before initializing or decoding a new image.
+Both trigger modes sample periodically. Mode 0 takes an interval in SYSCLK
+cycles and mode 1 takes nanoseconds. The converted interval must be between
+50 µs and 100 ms inclusive. `cuptiPmSamplingStart` requires PMA DMA streaming
+for an automatically opened collector. A borrowed collector uses a periodic
+snapshot worker. The caller provides space for up to 65,536 samples.
+Recalculate the buffer size before initializing or decoding a new image.
 
 New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
 (`0x52555033`) followed by 104-byte samples. Configuration plans and
@@ -197,10 +196,11 @@ formulas, up to 127-byte names):
 
 Sampling captures the DRAM peak once at start, including a zero rate.
 The session retains the highest LTS peak seen at start, during live
-decodes and at stop. Decoding buffered samples after stop uses these
-saved rates even if another collector takes the same device ordinal.
-Each decode with pending samples keeps the larger of the image and
-session rates for each metric.
+decodes and at stop. After stop, a borrowed session uses its saved rates
+even if another collector takes the same device ordinal. An owned DMA
+session refreshes LTS after draining remaining packets until ring release.
+Only a decode that appends a sample merges the session peaks into the
+image. Retrying a full image leaves its percentages unchanged.
 
 `rupti_pm_peaks` reads both rates together using a bounded seqlock.
 It makes at most four attempts without taking the snapshot lock.
@@ -247,11 +247,11 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 542/542 core
 functions (760/760 including 218 loop definitions and bodies), with
-2,036 theorems across 24,098 audited declarations.
+2,042 theorems across 24,114 audited declarations.
 Control-flow checks span 2,452 MIR bodies in 44/44
-Rust files, with 1,081 `Requires` claims in 1,079 theorems.
-The [source budget](../tests/budget.sh) counts 31,084 production
-SLOC, including 9,106 in the verified core and 19,584 in the CUPTI layer.
+Rust files, with 1,083 `Requires` claims in 1,081 theorems.
+The [source budget](../tests/budget.sh) counts 31,086 production
+SLOC, including 9,106 in the verified core and 19,586 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
