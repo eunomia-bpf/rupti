@@ -602,15 +602,6 @@ theorem profiler_image_sizes_disjoint (a b : Nat) :
   unfold profiler_sample_offset_in PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
 
-@[step] theorem profiler_image_header_valid_spec
-    (signature mask : U32) (count capacity : Usize) :
-    profiler_image_header_valid signature mask count capacity ⦃ b =>
-      b = true ↔
-        signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ∧
-        count.val ≤ capacity.val ⦄ := by
-  unfold profiler_image_header_valid
-  step*
-
 @[step] theorem profiler_image_header_valid_for_spec
     (size : Usize) (signature mask : U32) (count capacity : Usize) :
     profiler_image_header_valid_for size signature mask count capacity ⦃ b =>
@@ -619,6 +610,17 @@ theorem profiler_image_sizes_disjoint (a b : Nat) :
          (size = PM_HEADER_SIZE_V1 ∧ signature = PLAN_SIGNATURE)) ⦄ := by
   unfold profiler_image_header_valid_for
   step*
+
+@[step] theorem profiler_image_header_valid_spec
+    (signature mask : U32) (count capacity : Usize) :
+    profiler_image_header_valid signature mask count capacity ⦃ b =>
+      b = true ↔
+        signature = IMAGE_SIGNATURE_V2 ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ∧
+        count.val ≤ capacity.val ⦄ := by
+  unfold profiler_image_header_valid
+  apply spec_mono (profiler_image_header_valid_for_spec _ _ _ _ _)
+  intro b hb
+  simpa [PM_HEADER_SIZE, PM_HEADER_SIZE_V1, global_simps, and_comm, and_left_comm, and_assoc] using hb
 
 theorem truncated_v2_rejected (mask : U32) (count capacity : Usize) :
     profiler_image_header_valid_for PM_HEADER_SIZE_V1 IMAGE_SIGNATURE_V2 mask count capacity

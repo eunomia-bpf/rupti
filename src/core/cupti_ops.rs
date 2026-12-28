@@ -472,7 +472,7 @@ pub fn profiler_image_header_valid(
     count: usize,
     capacity: usize,
 ) -> bool {
-    profiler_valid_plan(signature, mask) && count <= capacity
+    profiler_image_header_valid_for(PM_HEADER_SIZE, signature, mask, count, capacity)
 }
 
 pub fn profiler_image_header_valid_for(

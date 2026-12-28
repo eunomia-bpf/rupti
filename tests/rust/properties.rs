@@ -1520,8 +1520,8 @@ fn pr_d_verified_profiler_ops() {
         profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
         profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
         profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
-        PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_SAMPLES,
-        PM_SAMPLE_SIZE,
+        IMAGE_SIGNATURE_V2, PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE,
+        PM_MAX_SAMPLES, PM_SAMPLE_SIZE,
     };
 
     assert!(profiler_valid_plan(PLAN_SIGNATURE, 1));
@@ -1549,9 +1549,10 @@ fn pr_d_verified_profiler_ops() {
         None
     );
 
-    assert!(profiler_image_header_valid(PLAN_SIGNATURE, 1, 0, 1));
-    assert!(profiler_image_header_valid(PLAN_SIGNATURE, 1, 1, 1));
-    assert!(!profiler_image_header_valid(PLAN_SIGNATURE, 1, 2, 1));
+    assert!(profiler_image_header_valid(IMAGE_SIGNATURE_V2, 1, 0, 1));
+    assert!(profiler_image_header_valid(IMAGE_SIGNATURE_V2, 1, 1, 1));
+    assert!(!profiler_image_header_valid(IMAGE_SIGNATURE_V2, 1, 2, 1));
+    assert!(!profiler_image_header_valid(PLAN_SIGNATURE, 1, 0, 1));
     assert!(!profiler_image_header_valid(0, 1, 0, 1));
 
     assert_eq!(profiler_data_size(0), None);
@@ -2637,6 +2638,53 @@ fn visibility_requires_distinct_numeric_prefixes() {
             assert_eq!(parse(mask.as_bytes(), 2, 64), None);
         }
     }
+}
+
+#[test]
+fn dram_clock_units() {
+    use rupti::pma::{is_discrete_dram_device as discrete, peak_dram_bytes_per_sec, Variant::*};
+    for integrated in [None, Some(0), Some(1), Some(2)] {
+        assert_eq!(discrete(None, integrated), integrated == Some(0));
+        for v in [
+            Legacy, Volta, Turing, Ampere, Ga10x, Hopper, Ada, Gb202, Gb100,
+        ] {
+            assert_eq!(discrete(Some(v), integrated), integrated != Some(1));
+        }
+        // An RM width of 256 bits cannot make an LPDDR data rate a DDR clock.
+        for v in [Ga10b, Gb20b] {
+            let is_discrete = discrete(Some(v), integrated);
+            assert!(!is_discrete);
+            let width = if is_discrete { 256 } else { 0 };
+            assert_eq!(peak_dram_bytes_per_sec(width, 8_533_000), 0);
+        }
+    }
+}
+
+#[test]
+fn gb110_fractional_clock_wrap() {
+    use rupti::counter_ops::lts_clock_khz;
+    use rupti::pma::{
+        eval_metric_with_peaks, peak_lts_sectors_per_sec, throughput_window_representable as fits,
+        variant, Variant,
+    };
+    let gb110 = variant(0x1a0, 3).unwrap();
+    assert!(matches!(gb110, Variant::Gb100));
+    let cycles = 7_615_191;
+    let dt = 4_000_000;
+    let khz = lts_clock_khz(cycles, 1_000_000, 1_000_000 + dt);
+    assert_eq!(khz, 1_903_798);
+    assert!(fits(peak_lts_sectors_per_sec(gb110, 188, khz - 1), dt));
+    let peak = peak_lts_sectors_per_sec(gb110, 188, khz);
+    assert!(!fits(peak, dt));
+    let mut delta = [0; 20];
+    delta[2] = cycles.wrapping_mul(564);
+    assert_eq!(delta[2], 428);
+    assert_eq!(
+        eval_metric_with_peaks(31, &delta, 64, dt, 1, 0, peak),
+        (0, 1)
+    );
+    // Overflow in the peak itself also prevents certification of the window.
+    assert!(!fits(peak_lts_sectors_per_sec(gb110, u32::MAX, khz), dt));
 }
 
 #[test]

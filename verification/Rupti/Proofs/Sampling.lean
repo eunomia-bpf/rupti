@@ -1,4 +1,5 @@
 import Rupti.Proofs.Pc
+import Rupti.Proofs.Pma
 open Aeneas Aeneas.Std RustM WP rupti CoreModels
 set_option maxHeartbeats 2000000
 namespace SamplingProof
@@ -497,19 +498,20 @@ theorem peak_lts_exact (v : pma.Variant) (n khz : U32) :
 
 @[local step] theorem throughput_window_representable_exact (peak ns : U64) :
     pma.throughput_window_representable peak ns ⦃ b =>
-      b = true ↔ peak.val * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
+      b = true ↔ peak.val ≠ 0 ∧ peak.val * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
   have bound := Nat.mul_le_mul (show peak.val ≤ 18446744073709551615 by scalar_tac)
     (show ns.val ≤ 18446744073709551615 by scalar_tac)
   unfold pma.throughput_window_representable
   rw [show core.num.U32.MAX = 4294967295#u32 by rfl]
   step*
+  simp_all [global_simps]
 
 theorem throughput_window_representable_sound (peak ns : U64) (c : Nat)
     (subpeak : c * 1000000000 ≤ peak.val * ns.val) :
     pma.throughput_window_representable peak ns ⦃ b => b = true → c < 2^32 ⦄ := by
   apply spec_mono (throughput_window_representable_exact peak ns)
   intro b hb fits
-  have := hb.mp fits
+  have := (hb.mp fits).2
   omega
 
 def throughput (count exposure : Nat) : Nat × Nat :=
@@ -674,7 +676,7 @@ theorem metric_slot_mask_spec (i : U32) :
 
 theorem sampled_throughput_exact (a : U32) (peak ns : U64) :
     pma.sampled_throughput a peak ns ⦃ r =>
-      (r.1.val, r.2.val) = if peak.val * ns.val ≤ (2^32 - 1) * 1000000000
+      (r.1.val, r.2.val) = if peak.val ≠ 0 ∧ peak.val * ns.val ≤ (2^32 - 1) * 1000000000
         then throughput a.val (peak.val * ns.val) else (0, 1) ⦄ := by
   unfold pma.sampled_throughput
   step
@@ -697,8 +699,9 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     (peak parts : U32) (ns dram lts : U64) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
     pma.eval_metric_with_peaks i d peak ns parts dram lts ⦃ r =>
       let slot := if i.val = 31 then 2 else if i.val = 32 then 3 else if i.val = 33 then 9 else 10
-      let exposure := (if i.val = 31 then lts.val else dram.val) * ns.val
-      (r.1.val, r.2.val) = if exposure ≤ (2^32 - 1) * 1000000000
+      let rate := if i.val = 31 then lts.val else dram.val
+      let exposure := rate * ns.val
+      (r.1.val, r.2.val) = if rate ≠ 0 ∧ exposure ≤ (2^32 - 1) * 1000000000
         then throughput d.val[slot]!.val exposure else (0, 1) ⦄ := by
   have ids : i = (31#32#uscalar : U32) ∨ i = (32#32#uscalar : U32) ∨ i = (33#32#uscalar : U32) ∨ i = (34#32#uscalar : U32) := by
     have h : i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 := by scalar_tac

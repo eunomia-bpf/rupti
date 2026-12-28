@@ -11,17 +11,33 @@
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 static atomic_uint peak_reads;
+static unsigned borrowed_reads;
+static uint64_t borrowed_dram, borrowed_lts;
+
+unsigned pm_replace_borrowed(uint64_t dram, uint64_t lts) {
+    unsigned reads = borrowed_reads;
+    borrowed_reads = 0;
+    borrowed_dram = dram;
+    borrowed_lts = lts;
+    return reads;
+}
 
 int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
+    if (ordinal == 0 && borrowed_lts) {
+        ++borrowed_reads;
+        out[0] = borrowed_dram;
+        out[1] = borrowed_lts;
+        return 0;
+    }
     if (ordinal != 4)
         return -ENODEV;
     assert(opened[ordinal]);
     // The third decode must retain both earlier peaks on contention.
     unsigned batch = atomic_fetch_add(&peak_reads, 1);
-    if (batch == 2)
+    if (batch == 3)
         return -EBUSY;
-    out[0] = batch == 1 ? 1000000 : 0;
-    out[1] = batch == 0 ? 300000 : 2000000;
+    out[0] = batch == 0 ? 1000000 : 4000000;
+    out[1] = batch < 2 ? 300000 : 2000000;
     return 0;
 }
 int rupti_pm_auto_open(uint32_t ordinal) {
@@ -88,7 +104,7 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
         return -ENOTSUP;
     // Two initial drains followed by two single-sample updates.
     assert(atomic_load(&dma_drain_calls) == 4);
-    assert(atomic_load(&peak_reads) == 3);
+    assert(atomic_load(&peak_reads) == 4);
     atomic_store(&dma_started, 0);
     // Trigger a hardware PMA overflow right as stop_pm() drains!
     atomic_store(&dma_overflow_on_stop, 1);
@@ -195,6 +211,12 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     assert(image.sample.delta[2] == 705032704);
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
+    image.header.peak_lts_sps = 564ULL * 1903798 * 1000;
+    image.sample.end = 4000000;
+    image.sample.delta[2] = 428;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.header.peak_lts_sps = 1081188000000ULL;
     image.sample.end = 1000000;
     image.sample.delta[3] = (uint32_t)4294967296ULL;
     assert(image.sample.delta[3] == 0);
@@ -223,6 +245,45 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 1);
     assert(values[0] == -1 && values[1] == -1);
     assert(cuptiPmSamplingGetCounterDataInfo(&info) == 1);
+}
+
+static void check_stopped_peaks(void *h, uint8_t *config) {
+    void *provider = dlopen("librupti.so", RTLD_NOW);
+    assert(provider);
+    unsigned (*replace)(uint64_t, uint64_t) = dlsym(provider, "pm_replace_borrowed");
+    assert(replace);
+    for (unsigned unified = 0; unified <= 1; ++unified) {
+        uint64_t dram = unified ? 0 : 1800000;
+        assert(!replace(dram, 800000));
+        PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
+        assert(!cuptiPmSamplingEnable(&enable));
+        void *obj = enable.pPmSamplingObject;
+        PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof(MetricPlan), config,
+                                   4096, 100000000, 1, 0};
+        assert(!cuptiPmSamplingSetConfig(&set));
+        PmSamplingStart start = {sizeof start, NULL, obj};
+        assert(!cuptiPmSamplingStart(&start));
+        // Stop takes a final sample if the worker has not yet published.
+        assert(replace(3600000, 1600000) == 1);
+        PmSamplingStop stop = {sizeof stop, NULL, obj};
+        assert(!cuptiPmSamplingStop(&stop));
+        assert(replace(0, 0) == 1);
+        assert(!replace(3600000, 3200000));
+        uint8_t data[sizeof(ImageHeader) + sizeof(CounterSample)];
+        PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
+        assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+        PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof data, 0, 0};
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(!replace(0, 0)); // No query of the replacement collector.
+        const char *metrics[] = {throughput[5], throughput[0]};
+        double values[] = {-1, -1};
+        ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof data,
+                                                0, metrics, 2, values};
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+        assert(values[0] == (unified ? 0 : 50) && values[1] == 50);
+        assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    }
+    assert(!dlclose(provider));
 }
 
 static pthread_barrier_t barrier;
@@ -460,6 +521,7 @@ int main(void) {
     uint8_t cfg4[sizeof(MetricPlan)];
     ProfilerHostGetConfigImage img4 = {sizeof img4, NULL, h4, sizeof cfg4, cfg4};
     assert(!cuptiProfilerHostGetConfigImage(&img4));
+    check_stopped_peaks(h4, cfg4);
     enable.deviceIndex = 4;
     assert(!cuptiPmSamplingEnable(&enable));
     void *obj4 = enable.pPmSamplingObject;
@@ -481,7 +543,7 @@ int main(void) {
     ImageHeader current;
     memcpy(&current, data4, sizeof current);
     check_gb110_windows(h4, current.plan);
-    assert(current.peak_dram_bps == 0 && current.peak_lts_sps == 300000);
+    assert(current.peak_dram_bps == 1000000 && current.peak_lts_sps == 300000);
     for (size_t n = 300; n <= 301; ++n) {
         assert(!cuptiPmSamplingDecodeData(&dec4));
         memcpy(&current, data4, sizeof current);

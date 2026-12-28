@@ -1,6 +1,7 @@
 import Rupti.Extraction
 import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.Storage
+import Rupti.Proofs.Sampling
 
 open CoreModels Aeneas Aeneas.Std RustM WP rupti
 set_option maxHeartbeats 3000000
@@ -881,14 +882,51 @@ theorem stream_drain_slot_ops_requires_slot {O : Type} (inst : counter_ops.Count
   unfold counter_ops.stream_drain_slot_ops
   simp [CoreModels.core.option.Option.as_mut]
 
-theorem lts_clock_exact (cycles : U32) (prev now : U64) :
+theorem lts_clock_khz_spec (cycles : U32) (prev now : U64) :
     counter_ops.lts_clock_khz cycles prev now ⦃ r =>
-      let k := cycles.val * 1000000 / (now.val - prev.val)
+      let dt := now.val - prev.val
+      let k := (cycles.val * 1000000 + dt - 1) / dt
       r.val = if prev.val = 0 ∨ now.val ≤ prev.val ∨ k ≥ 2^32 then 0 else k ⦄ := by
   unfold counter_ops.lts_clock_khz
   step*
   all_goals simp_all [global_simps, show U32.rMax = 4294967295 by rfl]
   all_goals (try split_ifs) <;> omega
+
+open SamplingProof in
+theorem lts_clock_khz_wrap_guard_sound (v : pma.Variant) (lts_count cycles khz : U32)
+    (prev now dt peak : U64) (hp : 0 < prev.val) (hn : prev.val < now.val)
+    (hd : dt.val = now.val - prev.val)
+    (clock : counter_ops.lts_clock_khz cycles prev now = ok khz) (hk : 0 < khz.val)
+    (rate : pma.peak_lts_sectors_per_sec v lts_count khz = ok peak)
+    (fits : pma.throughput_window_representable peak dt = ok true) :
+    lts_count.val * ltsSectors v * cycles.val ≤ U32.max := by
+  have hcval := lts_clock_khz_spec cycles prev now
+  have hrval := peak_lts_exact v lts_count khz
+  have hfval := throughput_window_representable_exact peak dt
+  rw [clock, spec_ok] at hcval
+  rw [rate, spec_ok] at hrval
+  rw [fits, spec_ok] at hfval
+  obtain ⟨nonzero, bound⟩ := hfval.mp rfl
+  unfold rate64 at hrval
+  split at hrval <;> [skip; contradiction]
+  dsimp only at hcval
+  rw [← hd] at hcval
+  split at hcval <;> [omega; skip]
+  have ceil : cycles.val * 1000000 ≤ khz.val * dt.val := by
+    rw [Nat.mul_comm khz.val dt.val, hcval]
+    have rem := Nat.mod_lt (cycles.val * 1000000 + dt.val - 1) (show dt.val > 0 by omega)
+    have div := Nat.div_add_mod (cycles.val * 1000000 + dt.val - 1) dt.val
+    omega
+  have exposure : lts_count.val * ltsSectors v * cycles.val * 1000000000 ≤
+      peak.val * dt.val := by
+    rw [hrval, show 1000000000 = 1000000 * 1000 by rfl]
+    calc
+      _ = lts_count.val * ltsSectors v * (cycles.val * 1000000) * 1000 := by ac_rfl
+      _ ≤ lts_count.val * ltsSectors v * (khz.val * dt.val) * 1000 :=
+        Nat.mul_le_mul_right _ (Nat.mul_le_mul_left _ ceil)
+      _ = _ := by ac_rfl
+  rw [U32.max_eq]
+  omega
 
 /-- Only the LTS record supplies the clock, using the last two trigger times. -/
 theorem drain_span_ops_lts_clock {O : Type} (inst : counter_ops.CounterOs O) (os : O)
@@ -930,7 +968,7 @@ theorem drain_span_ops_lts_clock {O : Type} (inst : counter_ops.CounterOs O) (os
   have distinct : pma.PMA_TAG_FBP_LTS ≠ pma.PMA_TAG_SM0 := by
     unfold pma.PMA_TAG_FBP_LTS pma.PMA_TAG_SM0
     decide
-  obtain ⟨k, hk, _⟩ := spec_imp_exists (lts_clock_exact rec.elapsed acc.prev_ts acc.cur_ts)
+  obtain ⟨k, hk, _⟩ := spec_imp_exists (lts_clock_khz_spec rec.elapsed acc.prev_ts acc.cur_ts)
   simp only [distinct, ite_false, hk, bind_ok]
   have hoff : CoreModels.core.num.U64.saturating_add off 32#u64 ⦃ _ => True ⦄ := by
     unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64

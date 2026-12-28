@@ -518,6 +518,17 @@ fn peak_rate(units: u32, khz: u32, scale: u32) -> u64 {
     }
 }
 
+/// Discrete devices report a half-rate DDR clock in MEMORY_CLOCK_RATE.
+/// Unified LPDDR variants and integrated GPUs report an effective transfer
+/// rate and have no discrete dram__bytes metric, even with a known bus width.
+pub fn is_discrete_dram_device(variant: Option<Variant>, integrated: Option<u32>) -> bool {
+    match variant {
+        Some(Variant::Ga10b | Variant::Gb20b) => false,
+        Some(_) => !matches!(integrated, Some(1)),
+        None => matches!(integrated, Some(0)),
+    }
+}
+
 /// DDR transfers two bus widths per memory clock.
 pub fn peak_dram_bytes_per_sec(bus_width_bits: u32, mclk_khz: u32) -> u64 {
     if bus_width_bits & 7 != 0 {
@@ -538,9 +549,11 @@ pub fn peak_lts_sectors_per_sec(variant: Variant, lts_count: u32, ltc_clk_khz: u
     peak_rate(lts_count, ltc_clk_khz, sectors * 1_000)
 }
 
+/// Zero denotes an unavailable or overflowing peak and cannot certify a window.
 /// True when the window's peak count fits in a 32-bit counter without modulo-2^32 wrap.
 pub fn throughput_window_representable(peak_per_sec: u64, elapsed_ns: u64) -> bool {
-    (peak_per_sec as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 1_000_000_000
+    peak_per_sec != 0
+        && (peak_per_sec as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 1_000_000_000
 }
 
 fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {

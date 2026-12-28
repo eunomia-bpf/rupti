@@ -545,7 +545,7 @@ fn memory_attributes(cuda: CudaDevice, width: u32, variant: Option<pma::Variant>
     const MEMORY_CLOCK_RATE: i32 = 36;
     const GLOBAL_MEMORY_BUS_WIDTH: i32 = 37;
     let Ok((attr, dev)) = cuda else {
-        return (width, 0);
+        return (0, 0);
     };
     let read = |key| {
         let mut value = 0;
@@ -555,21 +555,14 @@ fn memory_attributes(cuda: CudaDevice, width: u32, variant: Option<pma::Variant>
             None
         }
     };
-    let khz = read(MEMORY_CLOCK_RATE).unwrap_or(0);
-    if width != 0 {
-        return (width, khz);
+    if !pma::is_discrete_dram_device(variant, read(INTEGRATED)) {
+        return (0, 0);
     }
-    // Unified LPDDR reports a data rate. Borrowed sources lack a programmed
-    // variant, so require a discrete device before using the CUDA width.
-    let discrete = match variant {
-        Some(pma::Variant::Ga10b | pma::Variant::Gb20b) => false,
-        Some(_) => true,
-        None => read(INTEGRATED) == Some(0),
-    };
-    let bits = if discrete {
-        read(GLOBAL_MEMORY_BUS_WIDTH).unwrap_or(0)
+    let khz = read(MEMORY_CLOCK_RATE).unwrap_or(0);
+    let bits = if width != 0 {
+        width
     } else {
-        0
+        read(GLOBAL_MEMORY_BUS_WIDTH).unwrap_or(0)
     };
     (bits, khz)
 }

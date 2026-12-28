@@ -195,28 +195,35 @@ formulas, up to 127-byte names):
 
 ### Interpreting memory throughput
 
-Each decode with pending samples updates the image with the highest peak
-rates observed so far. Opening or attaching a collector caches the static
-topology and memory clock. A bounded seqlock keeps the two rates together
-even when the same process replaces a session. `rupti_pm_peaks` makes at
-most four attempts without taking the snapshot lock. On contention it
-returns `-EBUSY` and decode retains the peaks already in the image.
+Sampling captures the DRAM peak once at start, including a zero rate.
+The session retains the highest LTS peak seen at start, during live
+decodes and at stop. Decoding buffered samples after stop uses these
+saved rates even if another collector takes the same device ordinal.
+Each decode with pending samples keeps the larger of the image and
+session rates for each metric.
+
+`rupti_pm_peaks` reads both rates together using a bounded seqlock.
+It makes at most four attempts without taking the snapshot lock.
+On contention it returns `-EBUSY`. A failed refresh preserves the
+session's previous LTS peak.
 
 * `dram__throughput` and `dramc__throughput` measure `dram__bytes` against
   active DRAM peak bandwidth, matching the single `dram__cycles_active`
   constituent. Read and write percentages use the same denominator.
   Peak bandwidth is the active OpenRM bus width in bytes times twice the
   memory clock in Hz. Discrete devices can fall back to the CUDA bus width.
-  With zero OpenRM width on GA10B and GB20B, DRAM peak stays unavailable
-  because unified LPDDR reports a data rate and lacks a discrete
-  `dram__bytes` metric.
+  On GA10B, GB20B and integrated GPUs the DRAM peak stays unavailable
+  even when OpenRM reports a bus width. Unified LPDDR reports an effective
+  data rate and lacks a discrete `dram__bytes` metric. A borrowed collector
+  requires CUDA to identify the device as discrete.
 * `lts__t_sector_throughput` and `lts__throughput` both measure
   `lts__t_sectors` against chip-wide LTS tag-stage peak. Nsight Compute
   takes the maximum across several constituents for `lts__throughput`,
   including additional internal LTS stages. The denominator here uses
   the active slice count and the highest clock observed from LTS packet
-  cycles between GPU timestamps. An overflow breaks the timestamp pair
-  and preserves the peak until the next stream starts.
+  cycles between GPU timestamps. Rounding up to the next whole kHz keeps
+  the wrap check conservative. An overflow breaks the timestamp pair and
+  preserves the peak until the next stream starts.
 * Per-slice `lts__t_sectors.avg.peak_sustained` is 1 sector per cycle on
   Volta, Turing and discrete GA10x, 2 on GA10B, Ada, GB202 and GB20B,
   and 3 on GA100, Hopper, GB100 and GB110. The measured GB300 (GB110)
@@ -238,15 +245,19 @@ exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 541/541 core
-functions (759/759 including loops), with 2,020 theorems across 24,045
-audited declarations. Control-flow checks span 2,452 bodies in 44 Rust
-files. The [source budget](../tests/budget.sh) counts 31,059 production
-SLOC, including 9,092 in the verified core and 19,568 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 542/542 core
+functions (760/760 including 218 loop definitions and bodies), with
+2,036 theorems across 24,098 audited declarations.
+Control-flow checks span 2,452 MIR bodies in 44/44
+Rust files, with 1,081 `Requires` claims in 1,079 theorems.
+The [source budget](../tests/budget.sh) counts 31,084 production
+SLOC, including 9,106 in the verified core and 19,584 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
+The native suites pass 371/371 C ABI and DMA negative cases and 133/133
+negative cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned
 million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.

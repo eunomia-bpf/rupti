@@ -386,6 +386,8 @@ struct CtrlState {
     dma_overflow: bool,
     available: u32,
     consumed: u64,
+    peak_dram_bps: u64,
+    peak_lts_sps: u64,
     worker: usize,
     dma_batch: *mut FullSnapshot,
 }
@@ -438,6 +440,8 @@ impl ProfilerSlot {
                 dma_overflow: false,
                 available: 0,
                 consumed: 0,
+                peak_dram_bps: 0,
+                peak_lts_sps: 0,
                 worker: 0,
                 dma_batch: null_mut(),
             }),
@@ -529,8 +533,8 @@ unsafe fn select_metrics(
                 32..=34 => header.peak_dram_bps,
                 _ => 0,
             };
-            // A zero rate or duration always fits, including metrics without a peak.
-            if !throughput_window_representable(peak, elapsed_ns) {
+            // Missing peaks retain the zero result for legacy images.
+            if !throughput_window_representable(peak, elapsed_ns) && peak != 0 {
                 return 27;
             }
             let (num, den) = eval_metric_with_peaks(
@@ -841,6 +845,8 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
         };
         ctrl.dma_batch = null_mut();
     }
+    ctrl.peak_dram_bps = 0;
+    ctrl.peak_lts_sps = 0;
     ctrl.stopped = false;
 }
 
@@ -1353,7 +1359,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
 
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    {
+    let device = {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         if ctrl.running
             || ctrl.stopped
@@ -1393,19 +1399,27 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         }
         cfg.ring = ring;
         ctrl.consumed = 0;
+        ctrl.peak_dram_bps = 0;
+        ctrl.peak_lts_sps = 0;
         ctrl.dma_stream = false;
         ctrl.dma_primed = false;
         ctrl.dma_overflow = false;
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
         slot.error.store(0, Ordering::SeqCst);
-    }
+        cfg.device
+    };
     let start_rc = unsafe { start_continuous_backend(slot) };
     if start_rc != 0 {
         unsafe { release_ring(slot) };
         return start_rc;
     }
-    unsafe { (*slot.ctrl.get()).running = true };
+    // The DRAM rate belongs to this collector, including a zero rate on unified memory.
+    let [dram, lts] = image_peaks(device);
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.peak_dram_bps = dram;
+    ctrl.peak_lts_sps = lts;
+    ctrl.running = true;
     0
 }
 
@@ -1431,16 +1445,20 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
             slot.error.store(drc, Ordering::SeqCst);
         }
     }
-    let err = slot.error.load(Ordering::SeqCst);
-    if err != 0 {
-        return err;
+    let mut err = slot.error.load(Ordering::SeqCst);
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    if err == 0
+        && profiler_stop_snapshot(
+            cfg.reader.close.is_some(),
+            dma_stream,
+            slot.published.load(Ordering::SeqCst),
+        )
+    {
+        err = unsafe { collect_sample(slot) };
     }
-    let owned = unsafe { (*slot.cfg.get()).reader.close.is_some() };
-    if profiler_stop_snapshot(owned, dma_stream, slot.published.load(Ordering::SeqCst)) {
-        unsafe { collect_sample(slot) }
-    } else {
-        0
-    }
+    let [_, lts] = image_peaks(cfg.device);
+    ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    err
 }
 
 unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
@@ -1492,23 +1510,22 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return pull_rc;
     }
     let end = slot.published.load(Ordering::SeqCst);
-    let (cap, ctrl) = unsafe { ((*slot.cfg.get()).capacity, &mut *slot.ctrl.get()) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    if running {
+        let [_, lts] = image_peaks(cfg.device);
+        ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    }
     let latched_ov = ctrl.dma_overflow;
     ctrl.dma_overflow = false;
     let next = SampleRing {
         read: ctrl.consumed,
         overflow: false,
     }
-    .catch_up(end, cap);
+    .catch_up(end, cfg.capacity);
     ctrl.consumed = next.read;
     if ctrl.consumed < end {
-        let [dram, lts] = image_peaks(unsafe { (*slot.cfg.get()).device });
-        if dram > header.peak_dram_bps {
-            header.peak_dram_bps = dram;
-        }
-        if lts > header.peak_lts_sps {
-            header.peak_lts_sps = lts;
-        }
+        header.peak_dram_bps = header.peak_dram_bps.max(ctrl.peak_dram_bps);
+        header.peak_lts_sps = header.peak_lts_sps.max(ctrl.peak_lts_sps);
     }
     let mut ov = next.overflow || dma_ov || latched_ov;
     while ctrl.consumed < end && header.count < capacity {

@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,020 theorems** across **24,045 audited declarations**.
+The build checks **2,036 theorems** across **24,098 audited declarations**.
 
-- **Executable value semantics** cover **541/541 production functions**
-  (**759/759** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **542/542 production functions**
+  (**760/760** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,452 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,072** kernel-checked `Requires` claims in **1,070** theorems.
+  contains **1,081** kernel-checked `Requires` claims in **1,079** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -27,10 +27,12 @@ The build checks **2,020 theorems** across **24,045 audited declarations**.
 
 The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover
 DRAM and LTS peak rates, counter selection and percentage arithmetic.
-`throughput_window_representable_exact` proves the test
-`peak_per_sec × elapsed_ns ≤ (2³² − 1) × 10⁹` for all 64-bit inputs.
+`throughput_window_representable_exact` proves that a window passes exactly
+when `peak_per_sec > 0` and `peak_per_sec × elapsed_ns ≤ (2³² − 1) × 10⁹`.
 Its soundness corollary proves that every count at or below peak in an
-accepted window is less than 2³². The 96-byte snapshot and 104-byte
+accepted window is less than 2³². Zero can signal overflow in the peak
+calculation, so it cannot certify a window. Missing peaks still yield 0%
+in CUPTI, including for v1 images. The 96-byte snapshot and 104-byte
 sample retain 32-bit counters, so DRAM byte counts wrap at 4 GiB.
 
 For a window above that bound, `eval_metric_with_peaks` returns `(0, 1)`
@@ -42,6 +44,12 @@ is 100% at or above peak. Below peak, it rounds down by less than 10⁻⁸
 percentage points and stays strictly below 100%. The five-argument
 evaluator supplies zero peaks.
 
+The [device classification proof](../verification/Rupti/Proofs/Pma.lean)
+excludes GA10B, GB20B and integrated devices from DDR clock conversion.
+An unknown variant requires an explicit discrete CUDA attribute. The
+control-flow proofs check that this decision precedes the memory clock
+query and the OpenRM width check.
+
 The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) pair the
 32-byte v2 header with `IMAGE_SIGNATURE_V2` (`0x52555033`) and the 16-byte
 v1 header with `PLAN_SIGNATURE` (`0x52555032`), also used for configuration.
@@ -51,11 +59,21 @@ and the 65,536-sample limit.
 
 The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) show that
 an LTS packet retains the maximum of the previous clock and the clock from
-elapsed cycles and two trigger timestamps. The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
+elapsed cycles and two trigger timestamps. `lts_clock_khz_wrap_guard_sound`
+proves that rounding the clock up to whole kHz bounds the actual elapsed
+cycles. In an accepted window, the maximum sector count across all
+slices fits in 32 bits. On GB110, 7,615,191 cycles
+in 4 ms round up to 1,903,798 kHz. The 188 slices permit 4,294,967,724
+sectors, so the guard rejects this window.
+
+The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
 check the bounded seqlock around peak publication, clearing and LTS updates.
 The reader checks the generation before reading the PID and rates, then
 issues an acquire fence and rechecks the generation before writing the pair.
-Four unsuccessful attempts return `-EBUSY` and decode preserves prior peaks.
+Four unsuccessful attempts return `-EBUSY`. The session captures DRAM and
+LTS rates after backend startup. Only LTS can increase during live decode
+and final collection. The stopped decode branch skips the peak query,
+so replacing the collector cannot change the saved denominators.
 The ordering checks cover the extracted calls and operands. Atomic execution,
 hardware counters, reported topology and clocks, and per-slice sustained
 rates remain outside the arithmetic proofs.
@@ -68,19 +86,23 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,092 |
+| Verified safe Rust modules (`src/core/`) | 9,106 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,086 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,568 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,081 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,584 |
 | Public headers | 200 |
-| Total | 31,059 |
+| Total | 31,084 |
 
-The verified core accounts for **29.27%** of production SLOC. The native
-TCB accounts for **21,967 SLOC (70.73%)**, including the 113-line atomic
-adapter and 21,854 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
-**1,776** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **29.29%** of production SLOC. The native
+TCB accounts for **21,978 SLOC (70.71%)**, including the 113-line atomic
+adapter and 21,865 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
+**1,775** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
+
+The native suites pass 371/371 C ABI and DMA negative cases and 133/133
+negative cases per CUPTI profile. The profiler regressions also exercise
+collector replacement after stop and nonzero OpenRM widths on unified GPUs.
 
 The extracted code includes ring and clock coordination, RM sampling,
 graph and timeline operations, activity records and counter setup,

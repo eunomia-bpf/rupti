@@ -262,14 +262,18 @@ mod counters {
                         registers: [ordinal * 4; 5],
                         read_end: 4096,
                     };
-                    super::DRIVER.with_borrow_mut(|d| d.cuda_reply = Some((36, 0, 3_996_000)));
+                    super::DRIVER.with_borrow_mut(|d| {
+                        d.cuda_reply = Some((36, 0, 3_996_000));
+                        d.integrated = ordinal == 15;
+                    });
                     let extra = [ordinal * 8; 15];
                     assert_eq!(unsafe { rupti_pm_attach_full(&source, &extra, 64) }, 0);
                     assert_eq!(unsafe { rupti_pm_attach(&source) }, -16);
                     gate.wait();
                     assert_eq!(rupti_pm_auto_open(ordinal), 0);
                     assert_eq!(rupti_pm_auto_close(ordinal), 0);
-                    check_busy_peaks(ordinal, [7_928_064_000_000, 0]);
+                    let dram = if ordinal == 15 { 0 } else { 7_928_064_000_000 };
+                    check_busy_peaks(ordinal, [dram, 0]);
                     let mut sample = FullSnapshot::default();
                     assert_eq!(
                         unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
@@ -285,7 +289,6 @@ mod counters {
                     super::DRIVER.with_borrow_mut(|d| {
                         d.fb_width = Some(0);
                         d.memory_width = 8192;
-                        d.integrated = ordinal == 15;
                     });
                     assert_eq!(unsafe { rupti_pm_attach(&source) }, 0);
                     assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, 0);
@@ -295,9 +298,9 @@ mod counters {
                     let d = super::DRIVER.take();
                     assert_eq!((d.lib_opens, d.lib_closes), (2, 2));
                     if d.integrated {
-                        assert_eq!(d.attributes, [36, 36, 18]);
+                        assert_eq!(d.attributes, [18, 18]);
                     } else {
-                        assert_eq!(d.attributes, [36, 36, 18, 37]);
+                        assert_eq!(d.attributes, [18, 36, 18, 36, 37]);
                     }
                     assert_eq!(
                         unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
@@ -936,7 +939,7 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
     assert_eq!((d.lib_opens, d.lib_closes), (1, 1));
-    assert_eq!(d.attributes, [50, 33, 34, 36]);
+    assert_eq!(d.attributes, [50, 33, 34, 18, 36]);
     assert_eq!(d.calls.iter().filter(|&&cmd| cmd == FB_GET_INFO_V2).count(), 2);
     assert_eq!(d.opened.len(), d.closed.len());
     assert!(!d.handles.device && !d.handles.subdevice);
@@ -1083,13 +1086,14 @@ fn memory_width_fallback() {
         (0x1a0, 7936, true, 1, 0),
         (0x170, 0, false, 0, 0),
         (0x1b0, 0, false, 0, 0),
-        (0x1b0, 256, false, 0, 255_744_000_000),
+        (0x170, 256, false, 0, 0),
+        (0x1b0, 256, false, 0, 0),
     ] {
         DRIVER.replace(Driver {
             card_info: true, mode: 1, arch, impl_id: 0xb,
             gpc_mask: 0xf, tpc_mask: 0x3f, max_tpc_val: 6,
             fb_error: error, fb_width: Some(width), memory_width: 8192,
-            cuda_reply: Some((36, rc, 3_996_000)),
+            cuda_reply: Some((36, rc, if arch == 0x1a0 { 3_996_000 } else { 8_533_000 })),
             ..Default::default()
         });
         assert_eq!(counters::rupti_pm_auto_open(0), 0);
@@ -1098,6 +1102,7 @@ fn memory_width_fallback() {
         assert_eq!(peaks, [expected, 0]);
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
         let d = DRIVER.take();
+        assert_eq!(d.attributes.contains(&36), arch == 0x1a0);
         assert_eq!(d.attributes.contains(&37), arch == 0x1a0 && (width == 0 || error));
         assert_eq!((d.lib_opens, d.lib_closes), (1, 1));
     }
@@ -1114,7 +1119,7 @@ fn gb20b_lts_and_fbpa_unit_muxes() {
         gpc_mask: 0xf,
         tpc_mask: 0x3f,
         max_tpc_val: 6,
-        fb_width: Some(0),
+        fb_width: Some(256),
         lts_count: 16,
         memory_width: 256,
         cuda_reply: Some((36, 0, 8_533_000)),

@@ -1184,12 +1184,19 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
 
 /// The elapsed word of an LTS record counts local cycles since the previous
 /// trigger. Replicated FBP records share this clock and must not be summed.
+/// Round up so the window guard covers every elapsed cycle.
+#[expect(
+    clippy::manual_div_ceil,
+    reason = "keep the integer operations explicit for extraction"
+)]
 pub fn lts_clock_khz(cycles: u32, prev: u64, now: u64) -> u32 {
     if prev == 0 || now <= prev {
         return 0;
     }
-    let khz = cycles as u64 * 1_000_000 / (now - prev);
-    if khz > u32::MAX as u64 {
+    let dt = (now - prev) as u128;
+    let num = cycles as u128 * 1_000_000;
+    let khz = (num + dt - 1) / dt;
+    if khz > u32::MAX as u128 {
         0
     } else {
         khz as u32
