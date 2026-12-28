@@ -109,6 +109,8 @@ struct Driver {
     visible: Option<&'static std::ffi::CStr>,
     order: Option<&'static std::ffi::CStr>,
     probes: Vec<u32>,
+    probe_error: i32,
+    pci_error: u32,
     minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
@@ -153,7 +155,7 @@ mod rm {
             .map_or(core::ptr::null(), CStr::as_ptr)
         })
     }
-    pub(super) fn minor_exists(path: &[u8; 15]) -> bool {
+    pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
         let m = CStr::from_bytes_until_nul(path)
             .unwrap()
             .to_str()
@@ -162,9 +164,16 @@ mod rm {
             .unwrap()
             .parse()
             .unwrap();
-        DRIVER.with_borrow_mut(|d| d.probes.push(m));
-        assert!(matches!(m, 17 | 18));
-        true
+        gpu::probe_minor(|| {
+            DRIVER.with_borrow_mut(|d| {
+                d.probes.push(m);
+                if m == 0 && d.probes.len() == 1 {
+                    return Err(d.probe_error);
+                }
+                assert!(matches!(m, 0 | 1 | 17 | 18));
+                Ok(true)
+            })
+        })
     }
 
     pub(super) unsafe fn close(fd: i32) -> i32 {
@@ -219,7 +228,7 @@ mod rm {
             if path != "/dev/nvidiactl" {
                 let m = path.strip_prefix("/dev/nvidia").unwrap().parse().unwrap();
                 DRIVER.with_borrow_mut(|d| d.minors.push(m));
-                assert!(matches!(m, 17 | 18));
+                assert!(matches!(m, 0 | 1 | 17 | 18));
             }
             // Use a sparse temp file so rupti_rm_map's mmap(MAP_SHARED, fd, 0) succeeds cleanly!
             let tmp = std::env::temp_dir().join(format!(
@@ -260,13 +269,14 @@ mod rm {
             let cards = &mut *(arg as *mut [CardInfo; 32]);
             cards[0].valid = 1;
             cards[0].gpu_id = 3;
-            cards[0].minor_number = 17;
+            let first = DRIVER.with_borrow(|d| if d.probe_error == 0 { 17 } else { 0 });
+            cards[0].minor_number = first;
             // A failed CUDA call must not look like a successful PCI (0, 0, 0) match.
             cards[0].pci_info.bus = 42;
             if DRIVER.with_borrow(|d| d.two_gpus) {
                 cards[5].valid = 1;
                 cards[5].gpu_id = 4;
-                cards[5].minor_number = 18;
+                cards[5].minor_number = first + 1;
                 cards[5].pci_info.bus = 2;
             }
             return 0;
@@ -332,13 +342,27 @@ mod rm {
                     *(p as *mut u32).add(1) = 4;
                 }
             }
+            0x21b => {
+                let pci = &mut *(p as *mut PciInfo);
+                assert!(!d.card_info && d.minors.is_empty());
+                assert_eq!(d.probes, [17, 18]);
+                pci.bus = match pci.id {
+                    3 => 42,
+                    4 => {
+                        c.status = d.pci_error;
+                        2
+                    }
+                    _ => panic!("unexpected GPU ID"),
+                };
+            }
             0x205 => {
                 let id = *(p as *const u32);
                 assert!(id == 3 || (id == 4 && d.two_gpus));
+                let minor = if d.probe_error == 0 { id + 14 } else { id - 3 };
                 if d.card_info {
-                    assert_eq!(d.minors, [id + 14]);
+                    assert_eq!(d.minors, [minor]);
                 }
-                let instance = if d.card_info { 0 } else { id + 14 };
+                let instance = if d.card_info { 0 } else { minor };
                 *(p as *mut [u32; 8]) = [id, 0, 0, 0, 0, 0, instance, 0];
             }
             0x20801701 => {
@@ -1029,24 +1053,41 @@ fn ring_and_metrics() {
 fn counter_discovery_before_init() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     for card_info in [true, false] {
+        for probe_error in [13, 5, 4] {
+            DRIVER.replace(Driver {
+                card_info,
+                two_gpus: true,
+                probe_error,
+                ..Default::default()
+            });
+            let rc = counters::rupti_pm_auto_open(0);
+            if probe_error == 4 {
+                assert_eq!(rc, 0);
+                assert_eq!(counters::rupti_pm_auto_close(0), 0);
+            } else {
+                assert_eq!(rc, -probe_error);
+            }
+            let d = DRIVER.take();
+            if probe_error == 4 {
+                assert_eq!(d.probes, [0, 0, 1]);
+                assert_eq!(d.minors, [0]);
+            } else {
+                assert_eq!(d.probes, [0]);
+                assert!(d.minors.is_empty());
+            }
+            assert_eq!(d.opened.len(), d.closed.len());
+        }
         for (ordinal, visible, order, expected) in [
+            (0, Some(c"0,0"), None, Some(17)),
+            (1, Some(c"0,0"), None, None),
+            (2, Some(c"1,0,1"), None, None),
             (1, None, None, Some(18)),
             (0, Some(c"1"), None, Some(18)),
             (0, Some(c""), None, None),
             (0, Some(c"2,0"), None, None),
             (1, Some(c"2,0"), None, None),
-            (
-                0,
-                None,
-                Some(c"PCI_BUS_ID"),
-                Some(if card_info { 18 } else { 17 }),
-            ),
-            (
-                0,
-                Some(c"1"),
-                Some(c"PCI_BUS_ID"),
-                Some(if card_info { 17 } else { 18 }),
-            ),
+            (0, None, Some(c"PCI_BUS_ID"), Some(18)),
+            (0, Some(c"1"), Some(c"PCI_BUS_ID"), Some(17)),
         ] {
             DRIVER.replace(Driver {
                 card_info,
@@ -1065,11 +1106,26 @@ fn counter_discovery_before_init() {
             }
             let d = DRIVER.take();
             assert_eq!(d.probes, [17, 18]);
+            assert_eq!(
+                d.calls.iter().filter(|&&c| c == 0x21b).count(),
+                if !card_info && order.is_some() { 2 } else { 0 }
+            );
             assert_eq!(d.minors, expected.as_slice());
             assert_eq!(d.opened.len(), d.closed.len());
             assert_eq!(d.freed, 1);
         }
     }
+    DRIVER.replace(Driver {
+        two_gpus: true,
+        order: Some(c"PCI_BUS_ID"),
+        pci_error: 0x56,
+        ..Default::default()
+    });
+    assert_ne!(counters::rupti_pm_auto_open(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.calls.iter().filter(|&&c| c == 0x21b).count(), 2);
+    assert!(d.minors.is_empty());
+    assert_eq!(d.opened.len(), d.closed.len());
     DRIVER.replace(Driver {
         card_info: true,
         two_gpus: true,

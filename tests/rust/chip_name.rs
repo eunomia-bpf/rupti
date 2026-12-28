@@ -19,6 +19,9 @@ enum Mode {
     BeforeInit,
     Reverse,
     LegacyBeforeInit,
+    LegacyReverse,
+    ProbeError(i32),
+    ProbeRetry,
     Deinitialized,
     InvalidDevice,
     Empty,
@@ -43,7 +46,11 @@ impl Mode {
     fn legacy_ids(self) -> bool {
         matches!(
             self,
-            Self::NoPci | Self::NoPciWithCc | Self::LegacyPci | Self::LegacyBeforeInit
+            Self::NoPci
+                | Self::NoPciWithCc
+                | Self::LegacyPci
+                | Self::LegacyBeforeInit
+                | Self::LegacyReverse
         )
     }
 }
@@ -72,7 +79,7 @@ fn live(fd: i32) -> bool {
     unsafe { fcntl(fd, 1) >= 0 }
 }
 
-pub(super) fn minor_exists(path: &[u8; 15]) -> bool {
+pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
     let m = CStr::from_bytes_until_nul(path)
         .unwrap()
         .to_str()
@@ -81,8 +88,18 @@ pub(super) fn minor_exists(path: &[u8; 15]) -> bool {
         .unwrap()
         .parse::<u32>()
         .unwrap();
-    DRIVER.with_borrow_mut(|d| d.probes.push(m));
-    (6..8).contains(&m)
+    gpu::probe_minor(|| {
+        DRIVER.with_borrow_mut(|d| {
+            d.probes.push(m);
+            match (d.mode, m) {
+                (Mode::ProbeError(e), 0) => Err(e),
+                (Mode::ProbeRetry, 0) if d.probes.len() == 1 => Err(4),
+                (Mode::ProbeError(_) | Mode::ProbeRetry, 0 | 1) => Ok(true),
+                _ if (6..8).contains(&m) => Ok(true),
+                _ => Err(2),
+            }
+        })
+    })
 }
 
 pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) -> isize {
@@ -101,7 +118,9 @@ pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) 
         if let Some(m) = minor {
             d.minors.push(m);
             assert!(m < 8);
-            if m < 6 || (m == 6 && d.mode == Mode::Denied) {
+            if (m < 6 && !matches!(d.mode, Mode::ProbeError(_) | Mode::ProbeRetry))
+                || (m == 6 && d.mode == Mode::Denied)
+            {
                 unsafe { *__errno_location() = if m < 6 { 2 } else { 13 } };
                 return -1;
             }
@@ -224,7 +243,12 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         assert_eq!(c.size, 12);
                         let p = unsafe { &mut *(c.params as *mut PciInfo) };
                         p.domain = 1;
-                        p.bus = 32 + p.id as u16;
+                        p.bus = if d.mode == Mode::LegacyReverse {
+                            assert_eq!(p.id, 5 + d.pci_queries as u32);
+                            40 - p.id as u16
+                        } else {
+                            32 + p.id as u16
+                        };
                         p.slot = 3;
                     }
                     0x205 => {
@@ -270,7 +294,8 @@ unsafe extern "C" fn attr(out: *mut i32, key: i32, index: i32) -> i32 {
     let has_pci = matches!(
         mode,
         Mode::Pci | Mode::PciMissing | Mode::PciWithCc | Mode::InvalidDevice | Mode::RetryCard
-    ) || (mode.legacy_ids() && mode != Mode::LegacyBeforeInit);
+    ) || (mode.legacy_ids()
+        && !matches!(mode, Mode::LegacyBeforeInit | Mode::LegacyReverse));
     let val = match (mode, key) {
         (_, 50) if has_pci => 1,
         // Reverse the two visible GPUs so PCI success cannot be faked by ordinal selection.
@@ -365,6 +390,19 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
             d.pci_queries > 0,
             mode.legacy_ids() && mode != Mode::LegacyBeforeInit
         );
+        if let Mode::ProbeError(e) = mode {
+            assert_eq!(d.probes, std::vec![0; if e == 4 { 64 } else { 1 }]);
+            assert!(d.minors.is_empty());
+        }
+        if mode == Mode::ProbeRetry {
+            assert_eq!(d.probes, [0, 0, 1, 2, 3, 4, 5, 6, 7]);
+        }
+        if mode == Mode::LegacyReverse {
+            assert_eq!(d.pci_queries, 2);
+        }
+        if mode == Mode::NoPci && expected_minor.is_none() {
+            assert!(d.minors.is_empty());
+        }
         assert!(d.minors.len() <= 1);
         if let Some(m) = expected_minor {
             assert_eq!(d.minors, [m]);
@@ -441,6 +479,15 @@ fn masked_out(index: usize) {
 }
 
 fn visibility_before_init() {
+    std::env::remove_var(ORDER);
+    std::env::set_var(VISIBLE, "0,0");
+    for mode in [Mode::BeforeInit, Mode::LegacyBeforeInit] {
+        check(mode, 0, Some(6));
+        check(mode, 1, None);
+    }
+    std::env::set_var(VISIBLE, "1,0,1");
+    masked_out(2);
+    check(Mode::LegacyBeforeInit, 2, None);
     std::env::set_var(VISIBLE, "2,0");
     masked_out(0);
     masked_out(1);
@@ -450,8 +497,13 @@ fn visibility_before_init() {
     check(Mode::Reverse, 0, Some(6));
     std::env::set_var(ORDER, "PCI_BUS_ID");
     check(Mode::Reverse, 0, Some(7));
+    check(Mode::LegacyReverse, 0, Some(7));
+    check(Mode::NoPci, 0, None);
     std::env::set_var(VISIBLE, "1");
     check(Mode::Reverse, 0, Some(6));
+    check(Mode::LegacyReverse, 0, Some(6));
+    check(Mode::LegacyPci, 0, Some(7));
+    check(Mode::NoPci, 0, None);
     std::env::remove_var(ORDER);
     check(Mode::LegacyBeforeInit, 0, Some(7));
     for mode in [Mode::BeforeInit, Mode::Deinitialized, Mode::NoCuda] {
@@ -500,6 +552,10 @@ fn fractional_chip_name() {
     let _order = RestoreVisibility(ORDER, std::env::var_os(ORDER));
     visibility_before_init();
     std::env::remove_var(VISIBLE);
+    for e in [13, 5, 4, 0, -1, i32::MIN] {
+        check(Mode::ProbeError(e), 0, None);
+    }
+    check(Mode::ProbeRetry, 0, Some(0));
     idle_attachment();
     for mode in [
         Mode::NoCuda,
@@ -577,8 +633,8 @@ fn chip_low_fd() {
             .success());
         return;
     }
-    assert!(gpu::minor_exists(b"/dev/null\0\0\0\0\0\0"));
-    assert!(!gpu::minor_exists(b"/proc/version\0\0"));
+    assert_eq!(gpu::minor_exists(b"/dev/null\0\0\0\0\0\0"), 1);
+    assert_eq!(gpu::minor_exists(b"/proc/version\0\0"), 0);
     for low in [0, 1, 2] {
         let saved = unsafe { fcntl(low, F_DUPFD_CLOEXEC, 3) };
         assert!(saved >= 3);

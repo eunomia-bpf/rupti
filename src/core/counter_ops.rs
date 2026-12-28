@@ -83,7 +83,8 @@ pub trait GpuOs {
     fn open_nvidiactl(&mut self) -> i32;
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
     /// Probe a character device without attaching the GPU, even when open would be denied.
-    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool;
+    /// Return 1 for present, 0 for absent, or negative errno on failure.
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32;
     /// Zero maps a mask entry, positive means unset, negative rejects the prefix.
     fn cuda_visible_ordinal(&mut self, ordinal: u32, _device_count: u32) -> (i32, u32) {
         (1, ordinal)
@@ -433,10 +434,10 @@ pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
     (true, 0, gpu_fd, info)
 }
 
-fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> bool {
+fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
     match format_nvidia_path(minor) {
         Some(path) => os.nvidia_minor_exists(&path),
-        None => false,
+        None => -19,
     }
 }
 
@@ -466,24 +467,44 @@ pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
     ordinal: u32,
 ) -> (i32, i32, [u32; 8]) {
     let mut present = [[0u32; 8]; 32];
+    let mut present_ids = [0u32; 32];
+    let mut order = [0usize; 32];
     let mut count = 0usize;
     let mut i = 0usize;
     while i < 32 {
         let id = ids[i];
         if id != u32::MAX {
             let (rc, info) = os.rm_gpu_info(root, id);
-            if rc == 0 && minor_present(os, info[6]) && count < 32 {
-                present[count] = info;
-                count += 1;
+            if rc == 0 {
+                let probe = minor_present(os, info[6]);
+                if probe < 0 {
+                    return (probe, -1, [0; 8]);
+                }
+                if probe == 1 && count < 32 {
+                    present[count] = info;
+                    present_ids[count] = id;
+                    order[count] = count;
+                    count += 1;
+                }
             }
         }
         i += 1;
+    }
+    if os.cuda_pci_bus_order() {
+        let rc = legacy_pci_order(os, root, &present_ids, &mut order, count);
+        if rc != 0 {
+            return (rc, -1, [0; 8]);
+        }
     }
     let (rc, target) = visible_target(os, ordinal, count);
     if rc != 0 {
         return (rc, -1, [0; 8]);
     }
-    let info = present[target];
+    let selected = order[target];
+    if selected >= 32 {
+        return (-19, -1, [0; 8]);
+    }
+    let info = present[selected];
     let fd = open_gpu_info_ops(os, &info);
     if fd < 0 {
         return (fd, -1, [0; 8]);
@@ -491,13 +512,48 @@ pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
     (0, fd, info)
 }
 
-fn pci_key(card: &CardInfo) -> u64 {
-    let p = card.pci_info;
-    ((p.domain as u64) << 24) | ((p.bus as u64) << 16) | ((p.slot as u64) << 8) | p.function as u64
+fn legacy_pci_order<O: GpuOs>(
+    os: &mut O,
+    root: RmIds,
+    ids: &[u32; 32],
+    order: &mut [usize; 32],
+    count: usize,
+) -> i32 {
+    let mut keys = [0u64; 32];
+    let mut i = 0;
+    while i < count && i < 32 {
+        let (rc, dom, bus, slot) = os.rm_gpu_pci_info(root, ids[i]);
+        if rc != 0 {
+            return rc;
+        }
+        keys[i] = pci_key_parts(dom, bus, slot, 0);
+        i += 1;
+    }
+    sort_indices_by_key(&keys, order, count);
+    0
 }
 
-/// Stable insertion sort of the first `count` valid card indices.
+fn pci_key_parts(domain: u32, bus: u16, slot: u16, function: u8) -> u64 {
+    ((domain as u64) << 24) | ((bus as u64) << 16) | ((slot as u64) << 8) | function as u64
+}
+
+fn pci_key(card: &CardInfo) -> u64 {
+    let p = card.pci_info;
+    pci_key_parts(p.domain, p.bus as u16, p.slot as u16, p.function)
+}
+
 pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], count: usize) {
+    let mut keys = [0u64; 32];
+    let mut i = 0;
+    while i < 32 {
+        keys[i] = pci_key(&cards[i]);
+        i += 1;
+    }
+    sort_indices_by_key(&keys, indices, count);
+}
+
+/// Stable insertion sort, touching only the live prefix.
+fn sort_indices_by_key(keys: &[u64; 32], indices: &mut [usize; 32], count: usize) {
     let mut i = 1usize;
     while i < count && i < 32 {
         let mut j = i;
@@ -507,7 +563,7 @@ pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], coun
             if left >= 32 || right >= 32 {
                 break;
             }
-            if pci_key(&cards[left]) <= pci_key(&cards[right]) {
+            if keys[left] <= keys[right] {
                 break;
             }
             indices[j - 1] = right;
@@ -556,7 +612,11 @@ fn resolve_card_ops<O: GpuOs>(
             if pci.0 {
                 return open_card(os, root, card);
             }
-            if minor_present(os, card.minor_number) && count < 32 {
+            let probe = minor_present(os, card.minor_number);
+            if probe < 0 {
+                return (probe, -1, [0; 8]);
+            }
+            if probe == 1 && count < 32 {
                 present[count] = i;
                 count += 1;
             }

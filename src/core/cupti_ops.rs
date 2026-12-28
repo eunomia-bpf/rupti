@@ -865,6 +865,15 @@ pub fn format_sibling_path(self_path: &[u8], sibling: &[u8], out: &mut [u8]) -> 
     }
 }
 
+// OpenRM supplies at most 32 devices. Reject unrepresentable ordinals
+// before shifting, even for callers with a larger device count.
+fn mark_visible(seen: u64, value: u32) -> Option<u64> {
+    if value >= 64 || (seen >> value) & 1 != 0 {
+        return None;
+    }
+    Some(seen | (1u64 << value))
+}
+
 /// Resolve the requested prefix only. Unsupported identifiers cannot safely
 /// be translated to present-minor ordinals before CUDA initialization.
 pub fn parse_cuda_visible_ordinal(
@@ -873,6 +882,7 @@ pub fn parse_cuda_visible_ordinal(
     device_count: u32,
 ) -> Option<u32> {
     let mut remaining = logical_index;
+    let mut seen = 0u64;
     let mut value = 0u32;
     const LEADING: u8 = 0;
     const DIGITS: u8 = 1;
@@ -885,6 +895,7 @@ pub fn parse_cuda_visible_ordinal(
             if phase == LEADING || value >= device_count {
                 return None;
             }
+            seen = mark_visible(seen, value)?;
             if remaining == 0 {
                 return Some(value);
             }
@@ -913,6 +924,7 @@ pub fn parse_cuda_visible_ordinal(
         i += 1;
     }
     if phase != LEADING && remaining == 0 && value < device_count {
+        mark_visible(seen, value)?;
         Some(value)
     } else {
         None

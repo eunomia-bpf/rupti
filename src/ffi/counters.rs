@@ -135,7 +135,7 @@ impl GpuOs for SysCounterOs {
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
         raw_open_node(path)
     }
-    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool {
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32 {
         super::rm::minor_exists(path)
     }
     fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {

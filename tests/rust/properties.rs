@@ -2144,6 +2144,8 @@ fn issue_76_hopper_container_and_sibling_path() {
     //    0x21b unsupported fallback, non-contiguous {1,6} & {2,3,4,5} mounts, -EACCES preservation).
     struct ContainerMock {
         mounted: Vec<u32>,
+        probe_rc: i32,
+        pci_order: bool,
         denied: Vec<u32>,
         cuda_pci: Vec<(u32, u16, u16)>,
         rm_pci: Vec<(u32, u16, u16)>,
@@ -2157,6 +2159,8 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn new(mounted: &[u32], denied: &[u32], cuda_pci: &[(u32, u16, u16)]) -> Self {
             Self {
                 mounted: mounted.to_vec(),
+                probe_rc: 0,
+                pci_order: false,
                 denied: denied.to_vec(),
                 cuda_pci: cuda_pci.to_vec(),
                 rm_pci: (0..8u16).map(|b| (0u32, 0x10 + b, 0u16)).collect(),
@@ -2172,11 +2176,18 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn open_nvidiactl(&mut self) -> i32 {
             3
         }
-        fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool {
+        fn cuda_pci_bus_order(&mut self) -> bool {
+            self.pci_order
+        }
+        fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32 {
+            if self.probe_rc < 0 && path.starts_with(b"/dev/nvidia0\0") {
+                return self.probe_rc;
+            }
             self.mounted
                 .iter()
                 .chain(&self.denied)
                 .any(|&m| rupti::counter_ops::format_nvidia_path(m).as_ref() == Some(path))
+                as i32
         }
         fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
             let nul = path.iter().position(|&b| b == 0).unwrap_or(15);
@@ -2298,6 +2309,24 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
     }
 
+    for rc in [-13, -5, -4] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[]);
+        os.probe_rc = rc;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, rc);
+        assert!(os.opened_fds.is_empty() && os.selected_instance.is_none());
+    }
+    for rc in [0, -5, 0x56] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[]);
+        os.pci_order = true;
+        os.rm_pci.swap(0, 1);
+        os.pci_rc = rc;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, rc);
+        assert_eq!(os.opened_fds.len(), usize::from(rc == 0));
+        assert_eq!(os.selected_instance, (rc == 0).then_some(1));
+    }
+
     // 3a. Tier 1 PCI BDF match with CUDA_VISIBLE_DEVICES reordering (ord 0 -> host GPU 7, ord 1 -> host GPU 6).
     let mut os = ContainerMock::new(&[6, 7], &[], &[(0, 0x17, 0), (0, 0x16, 0)]);
     let mut c = client_create_ops(&mut os).1.unwrap();
@@ -2400,5 +2429,24 @@ fn pci_order_sorts_only_the_present_prefix() {
         });
         sort_cards_by_pci(&cards, &mut indices, n);
         assert_eq!(indices, expected);
+    }
+}
+
+#[test]
+fn visibility_requires_distinct_numeric_prefixes() {
+    use rupti::cupti_ops::parse_cuda_visible_ordinal as parse;
+    assert_eq!(parse(b"0,0", 0, 1), Some(0));
+    assert_eq!(parse(b"0,0", 1, 1), None);
+    assert_eq!(parse(b"1,0,1", 2, 2), None);
+    assert_eq!(parse(b"0,1,0", 2, 2), None);
+    assert_eq!(parse(b"01, 1 ,0", 2, 2), None);
+    assert_eq!(parse(b"64", 0, u32::MAX), None);
+    for x in 0..64 {
+        for y in 0..64 {
+            let mask = format!("{x}, {y:02}, {x}");
+            assert_eq!(parse(mask.as_bytes(), 0, 64), Some(x));
+            assert_eq!(parse(mask.as_bytes(), 1, 64), (x != y).then_some(y));
+            assert_eq!(parse(mask.as_bytes(), 2, 64), None);
+        }
     }
 }

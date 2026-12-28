@@ -56,13 +56,31 @@ extern "C" {
     fn fstatat(dir: i32, path: *const c_char, buf: *mut LinuxStat, flags: i32) -> i32;
 }
 
-pub(crate) fn minor_exists(path: &[u8; 15]) -> bool {
-    let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
-    path[14] == 0
-        && unsafe {
-            fstatat(-100, path.as_ptr().cast(), st.as_mut_ptr(), 0) == 0
-                && st.assume_init().is_char()
+/// Only a missing node or a successful non-character stat may remove a slot.
+pub(crate) fn probe_minor(mut stat: impl FnMut() -> Result<bool, i32>) -> i32 {
+    for _ in 0..64 {
+        match stat() {
+            Ok(is_char) => return i32::from(is_char),
+            Err(2) => return 0,
+            Err(4) => continue,
+            Err(e) => return if e > 0 { -e } else { -5 },
         }
+    }
+    -4
+}
+
+pub(crate) fn minor_exists(path: &[u8; 15]) -> i32 {
+    if path[14] != 0 {
+        return -22;
+    }
+    let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
+    probe_minor(|| unsafe {
+        if fstatat(-100, path.as_ptr().cast(), st.as_mut_ptr(), 0) == 0 {
+            Ok(st.assume_init_ref().is_char())
+        } else {
+            Err(*crate::common::__errno_location())
+        }
+    })
 }
 
 /// The pointer must be null or a live getenv result. Never read beyond its NUL.
