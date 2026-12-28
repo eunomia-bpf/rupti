@@ -3,6 +3,7 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef PM_PROVIDER
@@ -50,7 +51,7 @@ static atomic_int dma_started;
 int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     if (ordinal == 5 || ordinal == 6) {
         assert(opened[ordinal]);
-        assert(interval_ns == 1000000000);
+        assert(interval_ns == 100000000);
         ++ticks[ordinal];
         return ordinal == 5 ? -ENOTSUP : 0;
     }
@@ -121,9 +122,9 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
 }
 
 int cuDeviceGetAttribute(int *out, int attr, int device) {
-    if (device < 5 || attr != 13)
+    if (attr != 13 || device == 7)
         return 1;
-    *out = 2000000;
+    *out = device == 8 ? 0 : device == 9 ? -1 : 2000000;
     return 0;
 }
 
@@ -166,7 +167,7 @@ static void *stream(void *arg) {
     PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof config, config,
                                2 * sizeof(CounterSample), 49999, 1, 0};
     assert(cuptiPmSamplingSetConfig(&set) == 1);
-    set.samplingInterval = 1000000001;
+    set.samplingInterval = 100000001;
     assert(cuptiPmSamplingSetConfig(&set) == 1);
     set.samplingInterval = gpu ? 50000 : 1000000;
     assert(!cuptiPmSamplingSetConfig(&set));
@@ -235,12 +236,53 @@ static void *stream(void *arg) {
     return NULL;
 }
 
+static uint64_t monotonic_ns(void) {
+    struct timespec t;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &t));
+    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static void check_missing_clock(U gpu) {
+    PmSamplingEnable enable = {sizeof enable, NULL, gpu, NULL};
+    assert(!cuptiPmSamplingEnable(&enable));
+    void *obj = enable.pPmSamplingObject;
+    MetricPlan plan = {0x52555032, 1};
+    PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof plan, (uint8_t *)&plan,
+                               4096, 100000000, 0, 0};
+    assert(cuptiPmSamplingSetConfig(&set) == 27);
+    set.triggerMode = 1;
+    assert(!cuptiPmSamplingSetConfig(&set));
+    if (gpu == 0) {
+        // A borrowed collector sleeps in the polling worker until Stop.
+        PmSamplingStart start = {sizeof start, NULL, obj};
+        PmSamplingStop stop = {sizeof stop, NULL, obj};
+        assert(!cuptiPmSamplingStart(&start));
+        usleep(10000);
+        uint64_t before = monotonic_ns();
+        assert(!cuptiPmSamplingStop(&stop));
+        assert(monotonic_ns() - before < 50000000);
+        uint8_t data[sizeof(ImageHeader) + sizeof(CounterSample)];
+        PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
+        assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+        PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof data, 0, 0};
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, sizeof data, 0, 0, 0};
+        assert(!cuptiPmSamplingGetCounterDataInfo(&info));
+        assert(!decode.overflow && info.numCompletedSamples == 1);
+    }
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
 static void check_auto_dma(void) {
     void *provider = dlopen("librupti.so", RTLD_NOW | RTLD_GLOBAL);
     assert(provider);
     int (*state)(U, U) = dlsym(provider, "pm_state");
     assert(state);
+    // Attribute query failure, zero rate and negative rate.
+    for (U gpu = 7; gpu <= 9; ++gpu)
+        check_missing_clock(gpu);
     for (U gpu = 5; gpu <= 6; ++gpu) {
+        U starts = 0;
         for (U mode = 0; mode <= 1; ++mode) {
             PmSamplingEnable enable = {sizeof enable, NULL, gpu, NULL};
             assert(!cuptiPmSamplingEnable(&enable));
@@ -250,20 +292,22 @@ static void check_auto_dma(void) {
                                        4096, 100000, 2, 0};
             assert(cuptiPmSamplingSetConfig(&set) == 1);
             set.triggerMode = mode;
-            set.samplingInterval = mode ? 1000000001 : 2000000002;
+            set.samplingInterval = mode ? 100000001 : 200000002;
             assert(cuptiPmSamplingSetConfig(&set) == 1);
-            // A one-second period at 2 GHz, or one second in nanoseconds.
-            set.samplingInterval = mode ? 1000000000 : 2000000000;
+            // 100 ms in nanoseconds or cycles at 2 GHz.
+            set.samplingInterval = mode ? 100000000 : 200000000;
             assert(!cuptiPmSamplingSetConfig(&set));
             PmSamplingStart start = {sizeof start, NULL, obj};
             PmSamplingStop stop = {sizeof stop, NULL, obj};
             if (gpu == 5) {
                 assert(cuptiPmSamplingStart(&start) == 27);
-                assert(!state(gpu, mode + 1));
+                assert(state(gpu, ++starts));
                 assert(cuptiPmSamplingStop(&stop) == 1);
+                assert(cuptiPmSamplingStart(&start) == 27);
+                assert(state(gpu, ++starts));
             } else {
                 assert(!cuptiPmSamplingStart(&start));
-                assert(state(gpu, mode + 1));
+                assert(state(gpu, ++starts));
                 assert(!cuptiPmSamplingStop(&stop));
                 uint8_t data[sizeof(ImageHeader) + sizeof(CounterSample)];
                 PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
@@ -276,7 +320,7 @@ static void check_auto_dma(void) {
             }
             PmSamplingDisable disable = {sizeof disable, NULL, obj};
             assert(!cuptiPmSamplingDisable(&disable));
-            assert(!state(gpu, mode + 1));
+            assert(!state(gpu, starts));
         }
     }
     assert(!dlclose(provider));
@@ -297,6 +341,9 @@ int main(void) {
     stream(NULL);
     assert(!pthread_join(thread, NULL));
     pthread_barrier_destroy(&barrier);
+    // The provider's clock symbol is still local until check_auto_dma opens it globally.
+    check_missing_clock(0);
+    check_auto_dma();
     ProfilerDeInitialize end = {sizeof end, NULL};
     enable.deviceIndex = 1;
     for (int round = 0; round < 2; ++round) {
@@ -315,7 +362,6 @@ int main(void) {
 
     // DMA mode test on GPU 4: 256-sample batching + stop_pm() overflow latch + all 21 metrics!
     assert(!cuptiProfilerInitialize(&init));
-    check_auto_dma();
     ProfilerHostInitialize host4 = {sizeof host4, NULL, 1, "GH100", NULL, NULL};
     assert(!cuptiProfilerHostInitialize(&host4));
     void *h4 = host4.pHostObject;
@@ -328,7 +374,7 @@ int main(void) {
     assert(!cuptiPmSamplingEnable(&enable));
     void *obj4 = enable.pPmSamplingObject;
     PmSamplingSetConfig set4 = {sizeof set4, NULL, obj4, sizeof cfg4, cfg4,
-                                512 * sizeof(CounterSample), 100000, 0, 0};
+                                512 * sizeof(CounterSample), 200000, 0, 0};
     assert(!cuptiPmSamplingSetConfig(&set4));
     PmSamplingStart start4 = {sizeof start4, NULL, obj4};
     assert(!cuptiPmSamplingStart(&start4));

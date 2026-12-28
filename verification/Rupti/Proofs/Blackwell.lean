@@ -259,22 +259,22 @@ theorem sm_gb202 (g t sm i : U32) :
   simp [pma.sm_write_for,pma.sm_write]
   simp_all [global_simps]
 
-/-- At one second the low timer word is exact and the high word is zero. -/
-theorem periodic_registers_one_second :
-    (pma.pm_periodic_setup_write .Gb100 1000000000#u64 (16#32#uscalar)
-      ⦃ r => r = .Some (0x2b1120#u32, 108000000#u32, 0xffffffff#u32) ⦄) ∧
-    (pma.pm_periodic_setup_write .Gb100 1000000000#u64 (17#32#uscalar)
+/-- At 100 ms the low timer word is exact and the high word is zero. -/
+theorem periodic_registers_100ms :
+    (pma.pm_periodic_setup_write .Gb100 100000000#u64 (16#32#uscalar)
+      ⦃ r => r = .Some (0x2b1120#u32, 10800000#u32, 0xffffffff#u32) ⦄) ∧
+    (pma.pm_periodic_setup_write .Gb100 100000000#u64 (17#32#uscalar)
       ⦃ r => r = .Some (0x2b1124#u32, 0#u32, 0xffffffff#u32) ⦄) ∧
-    (pma.pm_periodic_setup_write .Hopper 1000000000#u64 (21#32#uscalar)
-      ⦃ r => r = .Some (0x24a698#u32, 108000000#u32, 0xffffffff#u32) ⦄) ∧
-    (pma.pm_periodic_setup_write .Ada 1000000000#u64 (21#32#uscalar)
-      ⦃ r => r = .Some (0x24a698#u32, 108000000#u32, 0xffffffff#u32) ⦄) := by
+    (pma.pm_periodic_setup_write .Hopper 100000000#u64 (21#32#uscalar)
+      ⦃ r => r = .Some (0x24a698#u32, 10800000#u32, 0xffffffff#u32) ⦄) ∧
+    (pma.pm_periodic_setup_write .Ada 100000000#u64 (21#32#uscalar)
+      ⦃ r => r = .Some (0x24a698#u32, 10800000#u32, 0xffffffff#u32) ⦄) := by
   refine ⟨?_, ?_, ?_, ?_⟩
   all_goals
     simp [pma.pm_periodic_setup_write, pma.pm_periodic_ticks, pma.pm_interval_valid,
       core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, global_simps]
     step*
-    have hx : x = 108000000#u64 := by scalar_tac
+    have hx : x = 10800000#u64 := by scalar_tac
     subst_vars
     try rfl
   have hz : i1 = 0#u64 := by apply UScalar.eq_of_val_eq; rw [i1_post]; rfl

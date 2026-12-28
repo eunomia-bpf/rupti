@@ -711,26 +711,29 @@ unsafe fn collect_sample(slot: &ProfilerSlot) -> c_int {
 }
 
 unsafe extern "C" fn sample_worker(arg: *mut c_void) -> *mut c_void {
+    const STOP_POLL_NS: u64 = 2_000_000;
     let slot = unsafe { &*arg.cast::<ProfilerSlot>() };
     let interval = unsafe { (*slot.cfg.get()).interval };
     let mut deadline = ffi::clock_ns(CLOCK_MONOTONIC);
     while !slot.quit.load(Ordering::SeqCst) && !ffi::in_fork_child() {
         deadline = deadline.wrapping_add(interval);
-        let wake = ffi::Timespec {
-            tv_sec: (deadline / 1_000_000_000) as i64,
-            tv_nsec: (deadline % 1_000_000_000) as i64,
-        };
-        let mut rc;
-        loop {
-            rc = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
-            if rc != EINTR || slot.quit.load(Ordering::SeqCst) {
-                break;
+        // Poll for Stop without moving the absolute sampling deadline.
+        let rc = loop {
+            let now = ffi::clock_ns(CLOCK_MONOTONIC);
+            let until = deadline.min(now.saturating_add(STOP_POLL_NS));
+            let wake = ffi::Timespec {
+                tv_sec: (until / 1_000_000_000) as i64,
+                tv_nsec: (until % 1_000_000_000) as i64,
+            };
+            let rc = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
+            if slot.quit.load(Ordering::SeqCst) || ffi::in_fork_child() {
+                return null_mut();
             }
-        }
-        if slot.quit.load(Ordering::SeqCst) || ffi::in_fork_child() {
-            break;
-        }
-        rc = if rc != 0 {
+            if rc != EINTR && (rc != 0 || until == deadline) {
+                break rc;
+            }
+        };
+        let rc = if rc != 0 {
             27
         } else {
             unsafe { collect_sample(slot) }
@@ -1197,7 +1200,10 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     let plan = unsafe { p_cfg.cast::<MetricPlan>().read_unaligned() };
     let interval = if trigger == 0 {
         let device = unsafe { (*(*slot).cfg.get()).device };
-        let Some(ns) = sysclk_cycles_to_ns(interval, crate::metadata::sysclk_khz(device)) else {
+        let Some(khz) = crate::metadata::sysclk_khz(device) else {
+            return 27;
+        };
+        let Some(ns) = sysclk_cycles_to_ns(interval, khz) else {
             return 1;
         };
         ns
@@ -1313,11 +1319,6 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let start_rc = unsafe { start_continuous_backend(slot) };
     if start_rc != 0 {
         unsafe { release_ring(slot) };
-        let cfg = unsafe { &mut *slot.cfg.get() };
-        if cfg.reader.close.is_some() {
-            let _ = unsafe { close_reader(&cfg.reader, cfg.device) };
-            cfg.reader = Reader::empty();
-        }
         return start_rc;
     }
     unsafe { (*slot.ctrl.get()).running = true };

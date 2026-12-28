@@ -618,7 +618,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
   step*
 
 @[step] private theorem pm_interval_valid_local (ns : U64) :
-    pma.pm_interval_valid ns ⦃ b => b = true ↔ 50000 ≤ ns.val ∧ ns.val ≤ 1000000000 ⦄ := by
+    pma.pm_interval_valid ns ⦃ b => b = true ↔ 50000 ≤ ns.val ∧ ns.val ≤ 100000000 ⦄ := by
   unfold pma.pm_interval_valid
   step*
 
@@ -654,7 +654,7 @@ theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Us
         running = false ∧ stopped = false ∧ sampling_interval.val > 0 ∧ hw_buf_bytes.val > 0 ∧
         plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 ∧
         trigger_mode.val ≤ 1 ∧ (plan_mask &&& (~~~available)) = 0#u32 ∧
-        50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000000 ∧
+        50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 100000000 ∧
         hw_buf_bytes.val / 104 > 0) ∧
       (r.1 = 0#i32 →
         1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧

@@ -408,7 +408,7 @@ pub fn pm_stream_enable_write(v: Variant, i: u32) -> Option<(u32, u32)> {
 
 #[allow(clippy::manual_range_contains)]
 pub fn pm_interval_valid(interval_ns: u64) -> bool {
-    interval_ns >= 50_000 && interval_ns <= 1_000_000_000
+    interval_ns >= 50_000 && interval_ns <= 100_000_000
 }
 
 /// Convert cycles to whole nanoseconds, rounding down only after scaling.

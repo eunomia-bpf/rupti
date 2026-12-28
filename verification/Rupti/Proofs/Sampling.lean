@@ -344,7 +344,7 @@ end SamplingProof
 namespace SamplingProof
 
 theorem interval (t : U64) :
-    pma.pm_interval_valid t ⦃ b => b = true ↔ 50000 ≤ t.val ∧ t.val ≤ 1000000000 ⦄ := by
+    pma.pm_interval_valid t ⦃ b => b = true ↔ 50000 ≤ t.val ∧ t.val ≤ 100000000 ⦄ := by
   unfold pma.pm_interval_valid
   step*
 

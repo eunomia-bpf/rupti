@@ -5101,7 +5101,7 @@ def pma.pm_periodic_start_index
     Visibility: public -/
 def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
   if interval_ns >= 50000#u64
-  then ok (interval_ns <= 1000000000#u64)
+  then ok (interval_ns <= 100000000#u64)
   else ok false
 
 /-- [rupti::pma::pm_periodic_ticks]:

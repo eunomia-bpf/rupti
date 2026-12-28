@@ -366,8 +366,24 @@ fn pma_extra_and_periodic_stream_contract() {
     ] {
         assert_eq!(pm_periodic_ticks(v, 100_000), Some(10_800));
         assert!(pm_periodic_ticks(v, 49_999).is_none());
-        assert_eq!(pm_periodic_ticks(v, 1_000_000_000), Some(108_000_000));
-        assert!(pm_periodic_ticks(v, 1_000_000_001).is_none());
+        assert_eq!(pm_periodic_ticks(v, 50_000), Some(5_400));
+        assert_eq!(pm_periodic_ticks(v, 100_000_000), Some(10_800_000));
+        assert!(pm_periodic_ticks(v, 100_000_001).is_none());
+        if matches!(v, Variant::Hopper | Variant::Ada) {
+            assert_eq!(
+                pm_periodic_setup_write(v, 100_000_000, 21),
+                Some((0x24a698, 10_800_000, u32::MAX))
+            );
+        } else {
+            assert_eq!(
+                pm_periodic_setup_write(v, 100_000_000, 16),
+                Some((0x2b1120, 10_800_000, u32::MAX))
+            );
+            assert_eq!(
+                pm_periodic_setup_write(v, 100_000_000, 17),
+                Some((0x2b1124, 0, u32::MAX))
+            );
+        }
         let expected_len = match v {
             Variant::Hopper | Variant::Ada => 27,
             _ => 23,
