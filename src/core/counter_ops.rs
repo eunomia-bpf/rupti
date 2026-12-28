@@ -754,7 +754,8 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
         return -95;
     };
     let profiler = client_profiler(client.root);
-    let mut batch = Batch::empty(1);
+    // ALL_OR_NONE keeps the triggers and units armed together on rejection.
+    let mut batch = Batch::empty(0);
     let mut i = 0u32;
     while i < 2 {
         if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
@@ -1083,7 +1084,6 @@ pub fn program_stream_units_ops<O: CounterOs>(
     masks: &[u32; 32],
     armed: &mut [u32; 13],
 ) -> usize {
-    let mut batch = Batch::empty(1);
     let mut armed_count = 0usize;
     let mut slot = 0u32;
     while slot < 13 {
@@ -1100,6 +1100,8 @@ pub fn program_stream_units_ops<O: CounterOs>(
         }
         if have_tpc {
             if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) {
+                // Each optional unit is programmed all-or-none, independently of its peers.
+                let mut batch = Batch::empty(0);
                 let mut step = 0u32;
                 let mut more = true;
                 while more {
@@ -1112,8 +1114,7 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                if armed_count < 13 {
+                if exec_batch_ops(os, profiler, &mut batch, true) == 0 && armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
                 }

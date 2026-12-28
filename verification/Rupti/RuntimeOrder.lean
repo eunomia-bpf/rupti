@@ -739,15 +739,15 @@ theorem profiler_init_data_cap_before_write :
 
 theorem profiler_availability_open_before_close :
     Requires «cupti_profiler_op_availability» 8 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::open_reader" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 7 ++ List.range' 15 20) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_availability_valid_before_write :
-    Requires «cupti_profiler_op_availability» 25 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_availability» 26 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ (List.range 24 ++ List.range' 28 7) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_enable_open_before_serial :
-    Requires «cupti_profiler_op_enable_pm» 11 "rupti_cupti::ffi::next_serial" "rupti_cupti::profiler::open_reader" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_enable_pm» 18 "rupti_cupti::ffi::next_serial" "rupti_cupti::profiler::open_reader" :=
+  requires_of_cut _ _ _ _ (List.range 9 ++ List.range' 21 5) (by decide +kernel) (by decide +kernel)
 
 -- Check every successor from a selected branch, including unwind paths.
 private def regionAll (f : Body) (region : List Nat) (test : Block → Bool) : Bool :=
@@ -1825,7 +1825,7 @@ theorem profiler_owned_start_no_snapshot {trace k}
     (path : Walk «cupti_profiler_op_start_pm»
       (branchTarget «cupti_profiler_op_start_pm» 8 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::take_snapshot" :=
-  excludes_walk (List.range' 9 9 ++ [26] ++ List.range' 30 36) (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range' 9 11 ++ [28] ++ List.range' 32 36) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_failed_backend_no_worker {trace k}
     (path : Walk «cupti_profiler_start_continuous_backend»
@@ -1900,17 +1900,53 @@ theorem profiler_failed_dma_stop_keeps_running {trace k}
     ∀ b ∈ trace, returnsStatusUnchanged b = true :=
   regionAll_walk [15, 22, 26] (by decide +kernel) path (by decide +kernel)
 
+theorem counter_stop_strict_batch :
+    let f := counter_ops_client_stop_periodic_ops
+    (f.code[3]?).map (chipCall "rupti::rm_proto::empty" "batch = rupti::rm_proto::{Batch}::empty(const 0u32)") = some true ∧
+    (f.code[16]?).map (chipCall "rupti::counter_ops::append_disarm_writes" "_30 = &mut batch") = some true ∧
+    (f.code[17]?).map (chipCall "rupti::counter_ops::exec_batch_ops" "move _37, const true) -> bb18") = some true ∧
+    (f.code[18]?).map (chipCall "Switch" "copy rc; _39 = move _40 != const 0i32; if move _39 -> bb19 else -> bb21") = some true ∧
+    (f.code[19]?).map (containsOperand "_0 = copy rc") = some true ∧
+    (f.code[21]?).map (containsOperand "(*client).armed_count = const 0usize; (*client).stream.streaming = const false") = some true := by
+  decide +kernel
+
+theorem counter_stop_disarm_before_exec :
+    Requires counter_ops_client_stop_periodic_ops 17 "rupti::counter_ops::exec_batch_ops" "rupti::counter_ops::append_disarm_writes" :=
+  requires_of_cut _ _ _ _ (List.range 17 ++ [20] ++ List.range' 22 4) (by decide +kernel) (by decide +kernel)
+
+theorem counter_unit_strict_batch :
+    let f := counter_ops_program_stream_units_ops
+    (f.code[12]?).map (chipCall "rupti::rm_proto::empty" "batch = rupti::rm_proto::{Batch}::empty(const 0u32)") = some true ∧
+    (f.code[22]?).map (chipCall "rupti::counter_ops::exec_batch_ops" "move _62, const true) -> bb23") = some true ∧
+    (f.code[23]?).map (chipCall "Switch" "_58 = move _59 == const 0i32; if move _58 -> bb24 else -> bb31") = some true ∧
+    (f.code[24]?).map (chipCall "Switch" "copy armed_count; _64 = move _65 < const 13usize; if move _64 -> bb25 else -> bb30") = some true ∧
+    (f.code[25]?).map (containsOperand "_66 = copy base; storage_live(_67); _67 = copy armed_count") = some true ∧
+    (f.code[26]?).map (containsOperand "(*armed)[copy _67] = move _66") = some true ∧
+    (f.code[28]?).map (containsOperand "armed_count = move _69._0") = some true := by
+  decide +kernel
+
+theorem counter_unit_exec_before_record :
+    Requires counter_ops_program_stream_units_ops 26 "core::intrinsics::add_with_overflow" "rupti::counter_ops::exec_batch_ops" :=
+  requires_of_cut _ _ _ _ (List.range 23 ++ List.range' 30 10) (by decide +kernel) (by decide +kernel)
+
 theorem profiler_stop_and_disable_status :
     let f := cupti_profiler_op_stop_pm
     let d := cupti_profiler_disable_pm_slot
-    (f.code[2]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'47>(move _8, const false) -> bb3") = some true ∧
+    (f.code[2]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'45>(move _8, const false) -> bb3") = some true ∧
     (f.code[3]?).map (chipCall "Switch" "copy rc; _9 = move _10 != const 0i32; if move _9 -> bb4 else -> bb6") = some true ∧
     (f.code[4]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy rc; _0 = profiler_pm_status(move _11)") = some true ∧
-    (d.code[0]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'37>(move _3, const true) -> bb1") = some true ∧
-    (d.code[1]?).map (chipCall "Switch" "copy rc; _4 = move _5 != const 0i32; if move _4 -> bb2 else -> bb6") = some true ∧
-    (d.code[2]?).map (chipCall "Switch" "copy rc; storage_live(_8); _8 = wrap.-(read ENODEV); _6 = move _7 != move _8; if move _6 -> bb3 else -> bb5") = some true ∧
-    (d.code[3]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy rc; _0 = profiler_pm_status(move _9)") = some true := by
+    (d.code[0]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'42>(move _3, const true) -> bb1") = some true ∧
+    (d.code[1]?).map (chipCall "Switch" "copy rc; _4 = move _5 != const 0i32; if move _4 -> bb2 else -> bb9") = some true ∧
+    (d.code[4]?).map (chipCall "rupti_cupti::profiler::collector_lost" "copy (*_12).device; _6 = collector_lost") = some true ∧
+    (d.code[5]?).map (chipCall "Switch" "if move _6 -> bb6 else -> bb7") = some true ∧
+    (d.code[7]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy rc; _0 = profiler_pm_status(move _14)") = some true := by
   decide +kernel
+
+-- Every stop error, including an ioctl ENODEV, must pass the ownership test.
+theorem profiler_disable_failed_stop_checks_loss {trace}
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot 1 true) trace 10) :
+    ∃ b ∈ trace, b.event = "rupti_cupti::profiler::collector_lost" :=
+  Flow.precedes _ _ _ [2, 3, 4, 36] (by decide +kernel) path
 
 private def onlyMapStatus (b : Block) : Bool :=
   !containsOperand "(*" b && (b.event == "rupti::cupti_ops::profiler_pm_status" ||
@@ -1919,71 +1955,87 @@ private def onlyMapStatus (b : Block) : Bool :=
 theorem profiler_failed_stop_no_mark_or_drain {trace k}
     (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 3 true) trace k) :
     ∀ b ∈ trace, onlyMapStatus b = true :=
-  regionAll_walk [4, 5, 35, 36, 37] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [4, 5, 29, 30, 31] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_failed_disable_no_release_or_close {trace k}
-    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot 2 true) trace k) :
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot 5 false) trace k) :
     ∀ b ∈ trace, onlyMapStatus b = true :=
-  regionAll_walk [3, 4, 22, 23] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [7, 8, 27, 35, 36] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_disable_loss_dispatch :
     let d := cupti_profiler_disable_pm_slot
-    (d.code[5]?).map Block.next = some [7] ∧
-    (d.code[6]?).map Block.next = some [7] ∧
-    (d.code[7]?).map Block.event = some "rupti_cupti::profiler::release_ring" ∧
-    (d.code[10]?).map (chipCall "Switch" "copy rc; storage_live(_24); _24 = wrap.-(read ENODEV); _22 = move _23 == move _24; if move _22 -> bb11 else -> bb12") = some true ∧
-    (d.code[12]?).map (chipCall "rupti_cupti::profiler::collector_lost" "copy (*cfg).device; _25 = collector_lost") = some true ∧
-    (d.code[12]?).map Block.next = some [13, 23] ∧
-    (d.code[13]?).map (chipCall "Switch" "if move _25 -> bb14 else -> bb16") = some true ∧
-    (d.code[15]?).map (containsOperand "close_rc = const 0i32; goto bb18") = some true := by
+    (d.code[6]?).map Block.next = some [10] ∧
+    (d.code[9]?).map Block.next = some [10] ∧
+    (d.code[10]?).map Block.event = some "rupti_cupti::profiler::release_ring" ∧
+    (d.code[13]?).map (chipCall "Switch" "copy rc; _26 = move _27 == const 0i32; if move _26 -> bb14 else -> bb30") = some true ∧
+    (d.code[14]?).map (chipCall "rupti_cupti::profiler::collector_lost" "copy (*cfg).device; _28 = collector_lost") = some true ∧
+    (d.code[14]?).map Block.next = some [15, 36] ∧
+    (d.code[15]?).map (chipCall "Switch" "if move _28 -> bb16 else -> bb17") = some true := by
   decide +kernel
 
-theorem profiler_disable_lost_no_close {pc trace k} (loss : pc = 10 ∨ pc = 13)
-    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot pc true) trace k) :
+theorem profiler_disable_close_status :
+    let d := cupti_profiler_disable_pm_slot
+    (cupti_profiler_close_reader.code[2]?).map (chipCall "Indirect" "copy ordinal; _0 = (move _5)(move _6)") = some true ∧
+    (d.code[17]?).map (chipCall "rupti_cupti::profiler::close_reader" "close_rc = close_reader") = some true ∧
+    (d.code[18]?).map (chipCall "Switch" "copy close_rc; _35 = move _36 != const 0i32; if move _35 -> bb19 else -> bb28") = some true ∧
+    (d.code[19]?).map (chipCall "Switch" "copy close_rc; storage_live(_39); _39 = wrap.-(read ENODEV); _37 = move _38 == move _39; if move _37 -> bb20 else -> bb24") = some true ∧
+    (d.code[20]?).map (chipCall "rupti_cupti::profiler::collector_lost" "copy (*cfg).device; _40 = collector_lost") = some true ∧
+    (d.code[21]?).map (chipCall "Switch" "if move _40 -> bb22 else -> bb23") = some true ∧
+    (d.code[25]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy close_rc; _0 = profiler_pm_status(move _43)") = some true := by
+  decide +kernel
+
+theorem profiler_close_retry_keeps_handle {pc trace k} (retry : pc = 19 ∨ pc = 21)
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot pc false) trace k) :
+    ∀ b ∈ trace, onlyMapStatus b = true := by
+  rcases retry with rfl | rfl <;>
+    exact regionAll_walk [23, 24, 25, 26, 27, 35, 36] (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_disable_lost_no_close {pc trace k} (loss : pc = 13 ∨ pc = 15)
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot pc (pc == 15)) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::close_reader" := by
   rcases loss with rfl | rfl <;>
-    exact excludes_walk [11, 14, 15, 18, 19, 20, 21, 22, 23] (by decide +kernel) path (by decide +kernel)
+    exact excludes_walk [16, 30, 31, 32, 33, 34, 35, 36] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_disable_resets_local_state :
     let d := cupti_profiler_disable_pm_slot
     (cupti_profiler_new.code[1]?).map (containsOperand "running: const false, stopped: const false, dma_stream: const false") = some true ∧
-    (d.code[18]?).map (containsOperand "_31 = rupti_cupti::profiler::{CtrlState}::new() -> bb19") = some true ∧
-    (d.code[19]?).map (chipCall "core::ptr::null_mut" "(*ctrl) = move _31; storage_dead(_31); storage_live(_32); storage_live(_33); _33 = &(*slot).object; storage_live(_34); _34 = null_mut") = some true ∧
-    (d.code[20]?).map (chipCall "core::sync::atomic::store" "move _33, move _34, move _35") = some true ∧
-    (d.code[21]?).map (containsOperand "_0 = copy close_rc") = some true := by
+    (d.code[31]?).map (containsOperand "_44 = rupti_cupti::profiler::{CtrlState}::new() -> bb32") = some true ∧
+    (d.code[32]?).map (chipCall "core::ptr::null_mut" "(*ctrl) = move _44; storage_dead(_44); storage_live(_45); storage_live(_46); _46 = &(*slot).object; storage_live(_47); _47 = null_mut") = some true ∧
+    (d.code[33]?).map (chipCall "core::sync::atomic::store" "move _46, move _47, move _48") = some true ∧
+    (d.code[34]?).map (containsOperand "_0 = const 0i32") = some true := by
   decide +kernel
 
 theorem profiler_disable_loss_releases_ring {trace}
-    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot 2 false) trace 22) :
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot 5 true) trace 35) :
     ∃ b ∈ trace, b.event = "rupti_cupti::profiler::release_ring" :=
-  Flow.precedes _ _ _ [5, 7] (by decide +kernel) path
+  Flow.precedes _ _ _ [6, 10] (by decide +kernel) path
 
-theorem profiler_disable_loss_frees_slot {pc trace} (loss : pc = 10 ∨ pc = 13)
-    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot pc true) trace 22) :
+theorem profiler_disable_loss_frees_slot {pc trace} (loss : pc = 13 ∨ pc = 15 ∨ pc = 21)
+    (path : Walk cupti_profiler_disable_pm_slot (branchTarget cupti_profiler_disable_pm_slot pc (pc != 13)) trace 35) :
     ∃ b ∈ trace, b.event = "core::sync::atomic::store" := by
-  rcases loss with rfl | rfl <;>
-    exact Flow.precedes _ _ _ [11, 14, 15, 18, 19, 20, 23] (by decide +kernel) path
+  rcases loss with rfl | rfl | rfl <;>
+    exact Flow.precedes _ _ _ [16, 22, 29, 30, 31, 32, 33, 36] (by decide +kernel) path
 
 theorem profiler_stop_skip_no_collect {trace k}
     (path : Walk «cupti_profiler_op_stop_pm»
-      (branchTarget «cupti_profiler_op_stop_pm» 25 false) trace k) :
+      (branchTarget «cupti_profiler_op_stop_pm» 19 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::collect_sample" :=
-  excludes_walk ([28] ++ List.range' 30 8) (by decide +kernel) path (by decide +kernel)
+  excludes_walk ([22] ++ List.range' 24 8) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_stop_pending_no_drain {trace k}
     (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 8 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::pull_dma_samples" :=
-  excludes_walk (List.range' 18 20) (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range' 11 21) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_stop_dma_before_peaks {trace}
-    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 8 false) trace 31) :
+    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 8 false) trace 25) :
     ∃ b ∈ trace, b.event = "rupti_cupti::profiler::pull_dma_samples" :=
   Flow.precedes _ _ _ [9] (by decide +kernel) path
 
 theorem profiler_stop_snapshot_before_peaks {trace}
-    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 25 true) trace 31) :
+    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 19 true) trace 25) :
     ∃ b ∈ trace, b.event = "rupti_cupti::profiler::collect_sample" :=
-  Flow.precedes _ _ _ [26] (by decide +kernel) path
+  Flow.precedes _ _ _ [20] (by decide +kernel) path
 
 theorem profiler_release_clears_dma :
     (cupti_profiler_release_ring.code[19]?).map (chipCall "Return"
@@ -1995,30 +2047,30 @@ theorem profiler_stop_drain_dispatch :
     (f.code[7]?).map (containsOperand "(*ctrl_15).stopped = const true") = some true ∧
     (f.code[7]?).map (containsOperand "copy (*ctrl_15).dma_stream; (*ctrl_15).dma_more = move _18") = some true ∧
     (f.code[7]?).map (containsOperand "_20 = copy (*ctrl_15).peak_pending; _14 = (move _19, move _20)") = some true ∧
-    (f.code[7]?).map (chipCall "Switch" "copy dma_stream; if move _21 -> bb8") = some true ∧
-    (f.code[8]?).map (chipCall "Switch" "copy peak_pending; if move _22 -> bb18 else -> bb9") = some true ∧
+    (f.code[7]?).map (chipCall "Switch" "copy dma_stream; if move _22 -> bb8") = some true ∧
+    (f.code[8]?).map (chipCall "Switch" "copy peak_pending; if move _23 -> bb11 else -> bb9") = some true ∧
     (f.code[9]?).map Block.event = some "rupti_cupti::profiler::pull_dma_samples" := by
   decide +kernel
 
 -- Both the skipped and the completed pull join at the same pending test.
 theorem profiler_stop_peak_dispatch :
     let f := cupti_profiler_op_stop_pm
-    (f.code[30]?).map (chipCall "Switch" "copy (*ctrl_39).peak_pending; if move _58 -> bb31 else -> bb33") = some true ∧
-    (f.code[31]?).map (chipCall "rupti_cupti::profiler::refresh_lts_peak"
-      "(*ctrl_39); storage_live(_61); _61 = copy (*cfg).device; _59 = refresh_lts_peak") = some true ∧
-    (f.code[31]?).map Block.next = some [32, 37] ∧
-    (f.code[33]?).map (containsOperand "_0 = copy err") = some true := by
+    (f.code[24]?).map (chipCall "Switch" "copy (*ctrl_28).peak_pending; if move _47 -> bb25 else -> bb27") = some true ∧
+    (f.code[25]?).map (chipCall "rupti_cupti::profiler::refresh_lts_peak"
+      "(*ctrl_28); storage_live(_50); _50 = copy (*cfg).device; _48 = refresh_lts_peak") = some true ∧
+    (f.code[25]?).map Block.next = some [26, 31] ∧
+    (f.code[27]?).map (containsOperand "_0 = copy err") = some true := by
   decide +kernel
 
 theorem profiler_stop_no_peaks {trace k}
-    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 30 false) trace k) :
+    (path : Walk cupti_profiler_op_stop_pm (branchTarget cupti_profiler_op_stop_pm 24 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::refresh_lts_peak" :=
-  excludes_walk [33, 36] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [27, 30] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_stop_after_refresh_preserves_pending {trace k}
-    (path : Walk cupti_profiler_op_stop_pm 32 trace k) :
+    (path : Walk cupti_profiler_op_stop_pm 26 trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true :=
-  regionAll_walk [32, 33, 36] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [26, 27, 30] (by decide +kernel) path (by decide +kernel)
 
 -- Stop and Decode use the same identity guard. Check the returned array indices
 -- independently of the branch tests and the writes they dominate.
@@ -2102,22 +2154,55 @@ theorem profiler_session_tag_layout :
     (f.code[15]?).map (containsOperand "_0 = copy id") = some true := by
   decide +kernel
 
+theorem profiler_enable_latches_owned_identity :
+    let f := cupti_profiler_op_enable_pm
+    (f.code[11]?).map (chipCall "core::option::is_some" "&(*cfg).reader.close; _37 = is_some") = some true ∧
+    (f.code[12]?).map (chipCall "Switch" "if move _37 -> bb13 else -> bb17") = some true ∧
+    (f.code[13]?).map (chipCall "rupti_cupti::profiler::image_peaks" "copy dev; _39 = image_peaks") = some true ∧
+    (f.code[14]?).map (chipCall "Switch" "@discriminant(_39); switch move _41 -> 0isize: bb15, otherwise: bb16") = some true ∧
+    (f.code[15]?).map (containsOperand "dram = copy (_39 as variant Result::Ok)._0[const 0usize]") = some true ∧
+    (f.code[15]?).map (containsOperand "generation = copy (_39 as variant Result::Ok)._0[const 2usize]") = some true ∧
+    (f.code[15]?).map (containsOperand "copy generation; (*ctrl).peak_gen = move _44") = some true ∧
+    (f.code[15]?).map (containsOperand "copy dram; (*ctrl).peak_dram_bps = move _45") = some true ∧
+    (f.code[15]?).map (containsOperand "(*ctrl).peaks_ok = const true") = some true := by
+  decide +kernel
+
+theorem profiler_checked_peaks_identity :
+    let f := cupti_profiler_checked_peaks
+    (f.code[0]?).map (chipCall "rupti_cupti::profiler::image_peaks" "copy device; _3 = image_peaks") = some true ∧
+    (f.code[1]?).map (chipCall "Switch" "@discriminant(_3); switch move _6 -> 0isize: bb2, otherwise: bb11") = some true ∧
+    (f.code[2]?).map (containsOperand "dram_8 = &(_3 as variant Result::Ok)._0[const 0usize]") = some true ∧
+    (f.code[2]?).map (containsOperand "generation_10 = &(_3 as variant Result::Ok)._0[const 2usize]") = some true ∧
+    (f.code[2]?).map (chipCall "Switch" "copy (*ctrl).peaks_ok; if move _11 -> bb3 else -> bb9") = some true ∧
+    (f.code[3]?).map (chipCall "Switch" "copy (*generation_10); storage_live(_14); _14 = copy (*ctrl).peak_gen; _12 = move _13 != move _14; if move _12 -> bb4 else -> bb5") = some true ∧
+    (f.code[5]?).map (chipCall "Switch" "copy (*dram_8); storage_live(_17); _17 = copy (*ctrl).peak_dram_bps; _15 = move _16 != move _17; if move _15 -> bb6 else -> bb8") = some true := by
+  decide +kernel
+
+theorem profiler_checked_peaks_result :
+    let f := cupti_profiler_checked_peaks
+    (f.code[4]?).map Block.next = some [7] ∧ (f.code[6]?).map Block.next = some [7] ∧
+    (f.code[7]?).map (containsOperand "_18 = wrap.-(read ENODEV); _0 = Result::Err { _0: move _18 }") = some true ∧
+    (f.code[8]?).map Block.next = some [10] ∧ (f.code[9]?).map Block.next = some [10] ∧
+    (f.code[10]?).map Block.next = some [11] ∧
+    (f.code[11]?).map (containsOperand "result = copy _3; _0 = copy result") = some true := by
+  decide +kernel
+
 theorem profiler_start_ownership_dispatch :
     let f := cupti_profiler_op_start_pm
     (f.code[7]?).map (chipCall "core::option::is_some" "&(*cfg).reader.close; _27 = is_some") = some true ∧
-    (f.code[8]?).map (chipCall "Switch" "if move _27 -> bb9 else -> bb18") = some true ∧
+    (f.code[8]?).map (chipCall "Switch" "if move _27 -> bb9 else -> bb20") = some true ∧
     (f.code[11]?).map (containsOperand "copy (_29 as variant Result::Ok)._0[const 0usize]") = some true ∧
-    (f.code[11]?).map (containsOperand "generation_33 = copy (_29 as variant Result::Ok)._0[const 2usize]") = some true ∧
-    (f.code[11]?).map (containsOperand "copy dram_32; storage_live(_35); _35 = copy generation_33; peaks = (move _34, move _35, const true)") = some true ∧
-    (f.code[15]?).map (containsOperand "peaks = (const 0u64, const 0u64, const false)") = some true ∧
-    (f.code[29]?).map (containsOperand "peaks = (const 0u64, const 0u64, const false)") = some true ∧
-    (f.code[32]?).map Block.event = some "rupti_cupti::ffi::mmap_anon" := by
+    (f.code[11]?).map (containsOperand "generation_36 = copy (_29 as variant Result::Ok)._0[const 2usize]") = some true ∧
+    (f.code[11]?).map (containsOperand "copy dram_35; storage_live(_38); _38 = copy generation_36; peaks = (move _37, move _38, const true)") = some true ∧
+    (f.code[17]?).map (containsOperand "peaks = (const 0u64, const 0u64, const false)") = some true ∧
+    (f.code[31]?).map (containsOperand "peaks = (const 0u64, const 0u64, const false)") = some true ∧
+    (f.code[34]?).map Block.event = some "rupti_cupti::ffi::mmap_anon" := by
   decide +kernel
 
 theorem profiler_borrowed_start_no_peaks {trace k}
     (path : Walk cupti_profiler_op_start_pm (branchTarget cupti_profiler_op_start_pm 8 false) trace k) :
-    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::image_peaks" :=
-  excludes_walk (List.range' 18 48) (by decide +kernel) path (by decide +kernel)
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::checked_peaks" :=
+  excludes_walk (List.range' 20 48) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_peak_busy_status :
     let f := cupti_ops_profiler_pm_status
@@ -2145,40 +2230,44 @@ theorem profiler_missing_symbol_disables_peaks :
     (f.code[branchTarget f 2 false]?).map (containsOperand "_0 = Result::Err { _0: const -38i32 }; goto bb12") = some true ∧
     (f.code[12]?).map Block.next = some [13] ∧
     (f.code[13]?).map Block.event = some "Return" ∧
-    (start.code[12]?).map (chipCall "Switch" "(_29 as variant Result::Err)._0 -> -16i32: bb13, otherwise: bb15") = some true ∧
-    (start.code[branchTarget start 12 (decide ((-38 : Int) = -16))]?).map
-      (containsOperand "peaks = (const 0u64, const 0u64, const false); goto bb16") = some true := by
+    (start.code[12]?).map (chipCall "Switch" "(_29 as variant Result::Err)._0 -> -16i32: bb13, otherwise: bb14") = some true ∧
+    (start.code[14]?).map (chipCall "Switch" "copy (*ctrl_8).peaks_ok; if move _39 -> bb15 else -> bb17") = some true ∧
+    (start.code[15]?).map (containsOperand "_0 = const 27i32; goto bb16") = some true ∧
+    (start.code[branchTarget start 14 false]?).map
+      (containsOperand "peaks = (const 0u64, const 0u64, const false); goto bb18") = some true := by
   decide +kernel
 
 theorem profiler_start_busy_status :
     let f := cupti_profiler_op_start_pm
-    (f.code[9]?).map (containsOperand "_29 = image_peaks(move _30) -> bb10") = some true ∧
-    (f.code[10]?).map (chipCall "Switch" "@discriminant(_29); switch move _31 -> 0isize: bb11, 1isize: bb12") = some true ∧
+    (f.code[9]?).map (containsOperand "copy (*cfg).device; _29 = checked_peaks") = some true ∧
+    (f.code[10]?).map (chipCall "Switch" "@discriminant(_29); switch move _34 -> 0isize: bb11, 1isize: bb12") = some true ∧
     (f.code[12]?).map (chipCall "Switch" "(_29 as variant Result::Err)._0 -> -16i32: bb13") = some true ∧
     (f.code[13]?).map (chipCall "rupti::cupti_ops::profiler_pm_status"
       "_0 = profiler_pm_status(const -16i32)") = some true := by
   decide +kernel
 
-theorem profiler_start_busy_no_ring_or_backend {trace k}
-    (path : Walk cupti_profiler_op_start_pm (branchTarget cupti_profiler_op_start_pm 12 true) trace k) :
-    ∀ b ∈ trace, (b.event != "rupti_cupti::ffi::mmap_anon" &&
-      b.event != "rupti_cupti::profiler::start_continuous_backend") = true :=
-  regionAll_walk [13, 14, 26, 37, 62, 63, 64, 65] (by decide +kernel) path (by decide +kernel)
+-- Both error exits leave the identity intact and skip allocation and startup.
+theorem profiler_start_rejected_no_ring_or_backend {pc trace k} (err : pc = 12 ∨ pc = 14)
+    (path : Walk cupti_profiler_op_start_pm (branchTarget cupti_profiler_op_start_pm pc true) trace k) :
+    ∀ b ∈ trace, (!containsOperand "(*" b && b.event != "rupti_cupti::ffi::mmap_anon" &&
+      b.event != "rupti_cupti::profiler::start_continuous_backend") = true := by
+  rcases err with rfl | rfl <;>
+    exact regionAll_walk [13, 15, 16, 28, 39, 64, 65, 66, 67] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_start_session_peaks :
     let f := cupti_profiler_op_start_pm
-    (f.code[50]?).map (containsOperand "(*ctrl_8).peak_lts_sps = const 0u64") = some true ∧
-    (f.code[50]?).map (containsOperand "(*ctrl_8).peak_pending = const false") = some true ∧
-    (f.code[50]?).map (containsOperand "(*ctrl_8).dma_more = const false") = some true ∧
-    (f.code[53]?).map (containsOperand "_7 = copy peaks") = some true ∧
-    (f.code[53]?).map (containsOperand "dram_4 = copy _7._0; storage_live(generation_5); generation_5 = copy _7._1; storage_live(peaks_ok); peaks_ok = copy _7._2") = some true ∧
-    (f.code[58]?).map (chipCall "rupti_cupti::profiler::next_session_id"
-      "copy (*ctrl_98).dma_stream; _103 = ~(move _104); storage_dead(_104); _102 = next_session_id(move _103)") = some true ∧
-    (f.code[59]?).map (containsOperand "(*ctrl_98).session = move _102") = some true ∧
-    (f.code[59]?).map (containsOperand "copy dram_4; (*ctrl_98).peak_dram_bps = move _105") = some true ∧
-    (f.code[59]?).map (containsOperand "copy generation_5; (*ctrl_98).peak_gen = move _106") = some true ∧
-    (f.code[59]?).map (containsOperand "copy peaks_ok; (*ctrl_98).peaks_ok = move _107") = some true ∧
-    (f.code[59]?).map (containsOperand "(*ctrl_98).running = const true") = some true ∧
+    (f.code[52]?).map (containsOperand "(*ctrl_8).peak_lts_sps = const 0u64") = some true ∧
+    (f.code[52]?).map (containsOperand "(*ctrl_8).peak_pending = const false") = some true ∧
+    (f.code[52]?).map (containsOperand "(*ctrl_8).dma_more = const false") = some true ∧
+    (f.code[55]?).map (containsOperand "_7 = copy peaks") = some true ∧
+    (f.code[55]?).map (containsOperand "dram_4 = copy _7._0; storage_live(generation_5); generation_5 = copy _7._1; storage_live(peaks_ok); peaks_ok = copy _7._2") = some true ∧
+    (f.code[60]?).map (chipCall "rupti_cupti::profiler::next_session_id"
+      "copy (*ctrl_102).dma_stream; _107 = ~(move _108); storage_dead(_108); _106 = next_session_id(move _107)") = some true ∧
+    (f.code[61]?).map (containsOperand "(*ctrl_102).session = move _106") = some true ∧
+    (f.code[61]?).map (containsOperand "copy dram_4; (*ctrl_102).peak_dram_bps = move _109") = some true ∧
+    (f.code[61]?).map (containsOperand "copy generation_5; (*ctrl_102).peak_gen = move _110") = some true ∧
+    (f.code[61]?).map (containsOperand "copy peaks_ok; (*ctrl_102).peaks_ok = move _111") = some true ∧
+    (f.code[61]?).map (containsOperand "(*ctrl_102).running = const true") = some true ∧
     (cupti_profiler_release_ring.code[19]?).map (containsOperand "(*ctrl).peak_pending = const false; (*ctrl).session = const 0u32") = some true := by
   decide +kernel
 
@@ -2251,29 +2340,82 @@ theorem profiler_dma_error_preserves_rounds {trace k}
     ∀ b ∈ trace, (!containsOperand "(*" b) = true :=
   regionAll_walk [18, 19, 44, 46, 47, 48] (by decide +kernel) path (by decide +kernel)
 
-theorem profiler_pull_drain_before_latch :
-    Requires cupti_profiler_pull_dma_samples 3 "Switch" "rupti_cupti::profiler::drain_dma_samples" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
-
-theorem profiler_pull_latch_before_return {trace}
-    (path : Walk cupti_profiler_pull_dma_samples 0 trace 12) :
-    ∃ b ∈ trace, (chipCall "Switch"
-      "copy overflow; (*ctrl).dma_overflow = copy (*ctrl).dma_overflow | move _23" b &&
-      containsOperand "copy more; (*ctrl).dma_more = move _24" b &&
-      containsOperand "copy drained; if move _25 -> bb4 else -> bb12" b) = true :=
-  Flow.precedesBy _ _ _ [0, 1, 2, 3, 13] (by decide +kernel) path
-
 theorem profiler_pull_peak_guards :
     let f := cupti_profiler_pull_dma_samples
-    (f.code[0]?).map (containsOperand "_13 = &mut drained; _12 = &two-phase-mut (*_13); rc = drain_dma_samples") = some true ∧
-    (f.code[0]?).map (containsOperand "(move _7, move _8, move _10, move _12) -> bb1") = some true ∧
-    (f.code[4]?).map (chipCall "Switch" "copy (*ctrl).dma_stream; if move _26 -> bb5") = some true ∧
-    (f.code[5]?).map (chipCall "core::option::is_some" "&(*cfg).reader.close; _27 = is_some") = some true ∧
-    (f.code[6]?).map (chipCall "Switch" "if move _27 -> bb7") = some true ∧
-    (f.code[7]?).map (chipCall "Switch" "copy (*ctrl).peaks_ok; if move _29 -> bb8") = some true ∧
-    (f.code[8]?).map (chipCall "Switch"
-      "copy (*ctrl).config.mask; _31 = move _32 & read PM_PEAK_SLOT_MASK; storage_dead(_32); _30 = move _31 != const 0u32; if move _30 -> bb9 else -> bb10") = some true ∧
-    (f.code[12]?).map (chipCall "Return" "_0 = copy rc") = some true := by
+    (f.code[2]?).map (chipCall "Switch" "copy (*ctrl_4).stopped; if move _12 -> bb3 else -> bb5") = some true ∧
+    (f.code[3]?).map (chipCall "Switch" "copy (*ctrl_4).dma_more; if move _13 -> bb5 else -> bb4") = some true ∧
+    (f.code[4]?).map (containsOperand "_0 = const 0i32") = some true ∧
+    (f.code[5]?).map (containsOperand "copy (*ctrl_4).config.mask; _15 = move _16 & read PM_PEAK_SLOT_MASK; storage_dead(_16); refresh = move _15 != const 0u32") = some true ∧
+    (f.code[5]?).map (chipCall "Switch" "copy (*ctrl_4).dma_stream; if move _18 -> bb6 else -> bb10") = some true ∧
+    (f.code[6]?).map (chipCall "core::option::is_some" "&(*cfg).reader.close; _19 = is_some") = some true ∧
+    (f.code[7]?).map (chipCall "Switch" "if move _19 -> bb8 else -> bb9") = some true ∧
+    (f.code[8]?).map (containsOperand "tracked = copy (*ctrl_4).peaks_ok") = some true ∧
+    (f.code[10]?).map (containsOperand "tracked = const false") = some true := by
+  decide +kernel
+
+theorem profiler_pull_ownership_dispatch :
+    let f := cupti_profiler_pull_dma_samples
+    (cupti_profiler_op_stop_pm.code[9]?).map (containsOperand "move _24, const false) -> bb10") = some true ∧
+    (cupti_profiler_op_decode.code[20]?).map (containsOperand "move _61, const true) -> bb21") = some true ∧
+    (f.code[11]?).map (chipCall "Switch" "copy tracked; if move _21 -> bb12 else -> bb24") = some true ∧
+    (f.code[12]?).map (chipCall "Switch" "copy refresh; if move _22 -> bb15 else -> bb13") = some true ∧
+    (f.code[13]?).map (chipCall "Switch" "copy decoding; if move _23 -> bb14 else -> bb24") = some true ∧
+    (f.code[14]?).map (chipCall "Switch" "copy (*ctrl_4).stopped; if move _24 -> bb15 else -> bb24") = some true ∧
+    (f.code[15]?).map (chipCall "rupti_cupti::profiler::checked_peaks" "copy (*cfg).device; _25 = checked_peaks") = some true ∧
+    (f.code[24]?).map Block.event = some "rupti_cupti::profiler::drain_dma_samples" := by
+  decide +kernel
+
+theorem profiler_pull_check_before_drain {pc trace} (eligible : pc = 12 ∨ pc = 14)
+    (path : Walk cupti_profiler_pull_dma_samples (branchTarget cupti_profiler_pull_dma_samples pc true) trace 24) :
+    ∃ b ∈ trace, b.event = "rupti_cupti::profiler::checked_peaks" := by
+  rcases eligible with rfl | rfl <;> exact Flow.precedes _ _ _ [15] (by decide +kernel) path
+
+theorem profiler_pull_ownership_status :
+    let f := cupti_profiler_pull_dma_samples
+    (f.code[16]?).map (chipCall "Switch" "@discriminant(_25); switch move _28 -> 0isize: bb17, 1isize: bb18") = some true ∧
+    (f.code[17]?).map Block.next = some [24] ∧
+    (f.code[18]?).map (chipCall "Switch" "(_25 as variant Result::Err)._0 -> -16i32: bb19, otherwise: bb20") = some true ∧
+    (f.code[19]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "_0 = profiler_pm_status(const -16i32)") = some true ∧
+    (f.code[20]?).map (containsOperand "_0 = const 27i32") = some true := by
+  decide +kernel
+
+theorem profiler_pull_rejection_no_drain_or_mutation {busy trace k}
+    (path : Walk cupti_profiler_pull_dma_samples (branchTarget cupti_profiler_pull_dma_samples 18 busy) trace k) :
+    ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_dma_samples" && !containsOperand "(*" b) = true := by
+  cases busy <;> exact regionAll_walk [19, 20, 21, 22, 31, 32] (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_stop_returns_pull_status :
+    let f := cupti_profiler_op_stop_pm
+    (f.code[9]?).map (chipCall "rupti_cupti::profiler::pull_dma_samples" "err = pull_dma_samples") = some true ∧
+    (f.code[15]?).map (chipCall "Switch" "copy err; _36 = move _37 == const 0i32; if move _36 -> bb16 else -> bb23") = some true ∧
+    (f.code[27]?).map (containsOperand "_0 = copy err") = some true ∧
+    f.code.all (fun b => b.event != "core::sync::atomic::store") = true := by
+  decide +kernel
+
+theorem profiler_pull_error_skips_decode_completion {trace k}
+    (path : Walk cupti_profiler_op_decode (branchTarget cupti_profiler_op_decode 21 true) trace k) :
+    ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::decode_completion" && !containsOperand "(*" b) = true :=
+  regionAll_walk [22, 68, 70, 71] (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_pull_drain_before_latch :
+    Requires cupti_profiler_pull_dma_samples 26 "Switch" "rupti_cupti::profiler::drain_dma_samples" :=
+  requires_of_cut _ _ _ _ (List.range 25 ++ [31, 32]) (by decide +kernel) (by decide +kernel)
+
+theorem profiler_pull_latch_before_return {trace}
+    (path : Walk cupti_profiler_pull_dma_samples 24 trace 31) :
+    ∃ b ∈ trace, (chipCall "Switch"
+      "copy overflow; (*ctrl_41).dma_overflow = copy (*ctrl_41).dma_overflow | move _45" b &&
+      containsOperand "copy more; (*ctrl_41).dma_more = move _46" b &&
+      containsOperand "copy drained; if move _47 -> bb27 else -> bb30" b) = true :=
+  Flow.precedesBy _ _ _ [24, 25, 26, 32] (by decide +kernel) path
+
+theorem profiler_pull_pending_dispatch :
+    let f := cupti_profiler_pull_dma_samples
+    (f.code[24]?).map (containsOperand "_40 = &mut drained; _39 = &two-phase-mut (*_40); rc = drain_dma_samples") = some true ∧
+    (f.code[24]?).map (containsOperand "(move _34, move _35, move _37, move _39) -> bb25") = some true ∧
+    (f.code[27]?).map (chipCall "Switch" "copy tracked; if move _48 -> bb28 else -> bb30") = some true ∧
+    (f.code[28]?).map (chipCall "Switch" "copy refresh; if move _49 -> bb29 else -> bb30") = some true ∧
+    (f.code[30]?).map (containsOperand "_0 = copy rc") = some true := by
   decide +kernel
 
 private def peakSlots : UInt32 :=
@@ -2295,16 +2437,16 @@ theorem profiler_peak_slots :
 theorem profiler_peak_refresh_dispatch (mask : UInt32) :
     let f := cupti_profiler_pull_dma_samples
     let selected := mask &&& peakSlots != 0
-    (f.code[branchTarget f 8 selected]?).map (containsOperand "(*ctrl).peak_pending = const true; goto bb12") =
+    (f.code[branchTarget f 28 selected]?).map (containsOperand "(*ctrl_41).peak_pending = const true; goto bb30") =
       some selected := by
   dsimp only
   cases (mask &&& peakSlots != 0) <;> decide +kernel
 
-theorem profiler_pull_no_new_peak {pc trace k} (gate : pc = 3 ∨ pc = 4 ∨ pc = 6 ∨ pc = 7 ∨ pc = 8)
+theorem profiler_pull_no_new_peak {pc trace k} (gate : pc = 26 ∨ pc = 27 ∨ pc = 28)
     (path : Walk cupti_profiler_pull_dma_samples (branchTarget cupti_profiler_pull_dma_samples pc false) trace k) :
     ∀ b ∈ trace, (!containsOperand "peak_pending" b) = true := by
-  rcases gate with rfl | rfl | rfl | rfl | rfl <;>
-    exact regionAll_walk [10, 11, 12] (by decide +kernel) path (by decide +kernel)
+  rcases gate with rfl | rfl | rfl <;>
+    exact regionAll_walk [30, 31] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_decode_peak_guards :
     let f := cupti_profiler_op_decode
@@ -2315,7 +2457,7 @@ theorem profiler_decode_peak_guards :
     (f.code[26]?).map (chipCall "Switch" "copy (*ctrl_65).peak_pending; if move _73 -> bb27 else -> bb31") = some true := by
   decide +kernel
 
--- A stopped short read returns drained=false, so the pull leaves a clear bit clear.
+-- After a stopped short read the next pull skips hardware and leaves a clear bit clear.
 -- Every suffix from that edge skips both the provider and its retry status.
 theorem profiler_decode_confirmed_no_peaks {trace k}
     (path : Walk cupti_profiler_op_decode (branchTarget cupti_profiler_op_decode 26 false) trace k) :
@@ -2403,48 +2545,48 @@ theorem profiler_configure_check_before_cfg_borrow :
 
 theorem profiler_start_valid_plan_before_cfg_borrow :
     Requires «cupti_profiler_op_start_pm» 5 "core::cell::get" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 61, 62, 63, 64, 65] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 63, 64, 65, 66, 67] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_valid_plan_before_prev_borrow :
     Requires «cupti_profiler_op_start_pm» 6 "core::cell::get" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 61, 62, 63, 64, 65] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 63, 64, 65, 66, 67] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_valid_plan_before_snapshot :
-    Requires «cupti_profiler_op_start_pm» 18 "rupti_cupti::profiler::take_snapshot" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 61, 62, 63, 64, 65] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 20 "rupti_cupti::profiler::take_snapshot" "rupti::cupti_ops::profiler_valid_plan" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 63, 64, 65, 66, 67] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_ownership_before_snapshot :
-    Requires «cupti_profiler_op_start_pm» 18 "rupti_cupti::profiler::take_snapshot" "core::option::is_some" :=
-  requires_of_cut _ _ _ _ (List.range 8 ++ List.range' 60 6) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 20 "rupti_cupti::profiler::take_snapshot" "core::option::is_some" :=
+  requires_of_cut _ _ _ _ (List.range 8 ++ List.range' 62 6) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_mmap_before_continuous :
-    Requires «cupti_profiler_op_start_pm» 53 "rupti_cupti::profiler::start_continuous_backend" "rupti_cupti::ffi::mmap_anon" :=
-  requires_of_cut _ _ _ _ (List.range 33 ++ [37] ++ List.range' 60 6) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 55 "rupti_cupti::profiler::start_continuous_backend" "rupti_cupti::ffi::mmap_anon" :=
+  requires_of_cut _ _ _ _ (List.range 35 ++ [39] ++ List.range' 62 6) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_ownership_before_peaks :
-    Requires cupti_profiler_op_start_pm 9 "rupti_cupti::profiler::image_peaks" "core::option::is_some" :=
-  requires_of_cut _ _ _ _ (List.range 8 ++ List.range' 60 6) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_op_start_pm 9 "rupti_cupti::profiler::checked_peaks" "core::option::is_some" :=
+  requires_of_cut _ _ _ _ (List.range 8 ++ List.range' 62 6) (by decide +kernel) (by decide +kernel)
 
 -- Only the owned branch requires a peak query before allocation and startup.
 theorem profiler_owned_start_peaks_before_setup {pc trace}
-    (site : pc = 32 ∨ pc = 53 ∨ pc = 57)
+    (site : pc = 34 ∨ pc = 55 ∨ pc = 59)
     (path : Walk cupti_profiler_op_start_pm (branchTarget cupti_profiler_op_start_pm 8 true) trace pc) :
-    ∃ b ∈ trace, b.event = "rupti_cupti::profiler::image_peaks" := by
+    ∃ b ∈ trace, b.event = "rupti_cupti::profiler::checked_peaks" := by
   rcases site with rfl | rfl | rfl <;>
     exact Flow.precedes _ _ _ [9] (by decide +kernel) path
 
 theorem profiler_start_backend_before_running :
-    Requires «cupti_profiler_op_start_pm» 57 "core::cell::get" "rupti_cupti::profiler::start_continuous_backend" :=
-  requires_of_cut _ _ _ _ (List.range 54 ++ List.range' 60 6) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 59 "core::cell::get" "rupti_cupti::profiler::start_continuous_backend" :=
+  requires_of_cut _ _ _ _ (List.range 56 ++ List.range' 62 6) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_backend_before_release_on_failure :
-    Requires «cupti_profiler_op_start_pm» 55 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::start_continuous_backend" :=
-  requires_of_cut _ _ _ _ (List.range 54 ++ List.range' 60 6) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 57 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::start_continuous_backend" :=
+  requires_of_cut _ _ _ _ (List.range 56 ++ List.range' 62 6) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_no_reader_close {trace k}
     (path : Walk «cupti_profiler_op_start_pm» 0 trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::close_reader" :=
-  excludes_walk (List.range 66) (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range 68) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_continuous_ownership_before_start :
     Requires «cupti_profiler_start_continuous_backend» 6 "Indirect" "core::option::is_some" :=
@@ -2464,39 +2606,39 @@ theorem profiler_continuous_mmap_before_stop_on_oom :
 
 theorem profiler_stop_worker_before_drain :
     Requires «cupti_profiler_op_stop_pm» 9 "rupti_cupti::profiler::pull_dma_samples" "rupti_cupti::profiler::stop_worker" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 28, 29, 30, 31] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_before_collect :
-    Requires «cupti_profiler_op_stop_pm» 26 "rupti_cupti::profiler::collect_sample" "rupti_cupti::profiler::stop_worker" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_stop_pm» 20 "rupti_cupti::profiler::collect_sample" "rupti_cupti::profiler::stop_worker" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 28, 29, 30, 31] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_ownership_before_decision :
-    Requires «cupti_profiler_op_stop_pm» 24 "rupti::cupti_ops::profiler_stop_snapshot" "core::option::is_some" :=
-  requires_of_cut _ _ _ _ (List.range 23 ++ [29, 30, 31, 32, 33, 34, 35, 36, 37]) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_stop_pm» 18 "rupti::cupti_ops::profiler_stop_snapshot" "core::option::is_some" :=
+  requires_of_cut _ _ _ _ (List.range 17 ++ [23, 24, 25, 26, 27, 28, 29, 30, 31]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_decision_before_collect :
-    Requires «cupti_profiler_op_stop_pm» 26 "rupti_cupti::profiler::collect_sample" "rupti::cupti_ops::profiler_stop_snapshot" :=
-  requires_of_cut _ _ _ _ (List.range 25 ++ [29, 30, 31, 32, 33, 34, 35, 36, 37]) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_stop_pm» 20 "rupti_cupti::profiler::collect_sample" "rupti::cupti_ops::profiler_stop_snapshot" :=
+  requires_of_cut _ _ _ _ (List.range 19 ++ [23, 24, 25, 26, 27, 28, 29, 30, 31]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_before_peaks :
-    Requires «cupti_profiler_op_stop_pm» 31 "rupti_cupti::profiler::refresh_lts_peak" "rupti_cupti::profiler::stop_worker" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_stop_pm» 25 "rupti_cupti::profiler::refresh_lts_peak" "rupti_cupti::profiler::stop_worker" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 28, 29, 30, 31] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_refresh_peaks_before_lts_max :
     Requires cupti_profiler_refresh_lts_peak 7 "core::cmp::impls::max" "rupti_cupti::profiler::image_peaks" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_disable_stop_before_release :
-    Requires «cupti_profiler_disable_pm_slot» 7 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::stop_worker" :=
+    Requires «cupti_profiler_disable_pm_slot» 10 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::stop_worker" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_disable_release_before_close :
-    Requires «cupti_profiler_disable_pm_slot» 16 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::release_ring" :=
-  requires_of_cut _ _ _ _ (List.range 8 ++ [22, 23]) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_disable_pm_slot» 17 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::release_ring" :=
+  requires_of_cut _ _ _ _ (List.range 11 ++ [27, 35, 36]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_disable_check_before_close :
-    Requires cupti_profiler_disable_pm_slot 16 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::collector_lost" :=
-  requires_of_cut _ _ _ _ (List.range 13 ++ [15, 18, 19, 20, 21, 22, 23]) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_disable_pm_slot 17 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::collector_lost" :=
+  requires_of_cut _ _ _ _ (List.range 15 ++ List.range' 27 10) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_release_local_mappings :
     let f := cupti_profiler_release_ring
@@ -2515,8 +2657,8 @@ theorem profiler_release_keeps_identity :
   decide +kernel
 
 theorem profiler_disable_reset_before_release_object :
-    Requires «cupti_profiler_disable_pm_slot» 20 "core::sync::atomic::store" "rupti_cupti::profiler::new" :=
-  requires_of_cut _ _ _ _ (List.range 19 ++ [22, 23]) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_disable_pm_slot» 33 "core::sync::atomic::store" "rupti_cupti::profiler::new" :=
+  requires_of_cut _ _ _ _ (List.range 32 ++ [35, 36]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_info_before_pull :
     Requires «cupti_profiler_op_decode» 20 "rupti_cupti::profiler::pull_dma_samples" "rupti_cupti::profiler::image_info" :=

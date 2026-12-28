@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,145 theorems across 24,513 audited declarations |
+| Byte-identical extraction and proof audit | 2,164 theorems across 24,622 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,467 distinct MIR bodies from 44/44 Rust files, 1,099 `Requires` claims in 1,097 theorems |
-| Production code | 31,291 SLOC, including 9,142 verified core (29.22%) and 22,149 native TCB (70.78%) |
-| Native code | 22,036 FFI/C SLOC (2,099 FFI, 19,737 CUPTI, 200 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,776 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,468 distinct MIR bodies from 44/44 Rust files, 1,101 `Requires` claims in 1,099 theorems |
+| Production code | 31,315 SLOC, including 9,141 verified core (29.19%) and 22,174 native TCB (70.81%) |
+| Native code | 22,061 FFI/C SLOC (2,099 FFI, 19,762 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,778 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -111,10 +111,12 @@ generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI still exports
 49 symbols.
 
-The 23 OpenRM tests include an ioctl failure followed by a failure on
-the last shutdown register. Each attempt retains streaming and the armed
-count. Drains return zero samples until the third attempt succeeds,
-then return the pending snapshot once.
+The 24 OpenRM tests include an ioctl failure and separate rejections of
+a trigger write and a unit-disarm write. Each failed shutdown retains the
+register contents, streaming flag and armed bases. The fourth attempt
+succeeds and the pending snapshot drains once. Rejecting either
+`+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
+untouched and absent from shutdown. The other units start and stop normally.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
@@ -141,7 +143,7 @@ images in separate runs. When Stop confirms the pending live peak before
 the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
-An SM-only plan makes one peak query from Start through the final Decode.
+An SM-only plan with no deferred tail queries peaks only at Enable and Start.
 With subsequent queries set to fail with either `-ENODEV` or `-EBUSY`,
 the second Decode delivers 10 active cycles. A collector missing `rupti_pm_peaks` starts with both rates
 at zero. Loading a provider after Start yields zero calls through Stop
@@ -174,13 +176,22 @@ Disable frees the ordinal without closing the replacement. The tests
 also cover disappearance during stop, replacement before close and
 after final Decode, and Finalize with a replacement still live.
 
-Another test makes the final peak query return `-EBUSY` at Stop. The
-collector generation advances from 1 to 2 while DRAM stays at 1,000,000
-bytes/s and LTS rises from 300,000 to 2,000,000 sectors/s. Two Decode
-retries return 27 without another drain or any change to the image, stop
-reason or overflow flag. The same holds when replacement occurs during
-the backend stop call. Separate cases reject a changed DRAM rate and
-generation zero.
+Replacement between Enable and first Start or after the final Decode
+returns 27 without starting DMA. Removal after the final Decode also
+returns 27. With a one-interval ring, Stop leaves the hardware tail
+unknown. After replacement, two Decode attempts return 27 without
+draining either an empty or a nonempty replacement. The image, stop
+reason and overflow flag stay unchanged. The same check covers a
+deferred SM-only tail.
+
+Replacement during the stop call returns 27 before the first drain.
+A busy check there returns 12, and Decode can resume when the original
+collector is available. Replacement during the drain is caught by the
+subsequent refresh. An ioctl returning `-ENODEV` with the original
+collector still present leaves live samples readable until Disable
+succeeds on retry. A one-shot busy close returns 12 from Disable or
+Finalize. Retrying completes the close without a second stop. A
+replacement before retry is left untouched.
 
 After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
 the provider leaves Decode able to copy the interval from 100,000 to

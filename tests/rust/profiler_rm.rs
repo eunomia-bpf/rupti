@@ -20,6 +20,17 @@ mod counters {
         result
     }
 
+    pub(super) fn armed_bases() -> Vec<u32> {
+        let mut bases = Vec::new();
+        let rc = access(0, |_, state| {
+            let client = state.as_ref().unwrap().owned.as_ref().unwrap();
+            bases.extend_from_slice(&client.armed_bases[..client.armed_count]);
+            0
+        });
+        assert_eq!(rc, 0);
+        bases
+    }
+
     #[test]
     fn counter_low_fd() {
         if std::env::var_os("RUPTI_TEST_LOW_FD").is_none() {
@@ -383,7 +394,9 @@ struct Driver {
     integrated: bool,
     dma_overflow: bool,
     batch_error: isize,
-    fail_last_op: bool,
+    reject_write: Option<u32>,
+    rejected_batches: usize,
+    registers: std::collections::BTreeMap<u32, u32>,
     stop_batches: usize,
     fb_error: bool,
     lts_count: u32,
@@ -784,11 +797,26 @@ mod rm {
             }
             0xb0cc010a => {
                 let b = &mut *(p as *mut Batch);
-                if std::mem::take(&mut d.fail_last_op) {
-                    b.ops[b.count as usize - 1].status = 1;
+                let ops = &mut b.ops[..b.count as usize];
+                for op in ops.iter_mut() {
+                    if op.op == 1 && Some(op.offset) == d.reject_write {
+                        op.status = 1;
+                    }
                 }
-                for op in &mut b.ops[..b.count as usize] {
+                // ALL_OR_NONE validates the entire request before applying any writes.
+                if ops.iter().any(|op| op.status != 0) {
+                    d.rejected_batches += 1;
+                    if b.mode == 0 {
+                        return;
+                    }
+                }
+                for op in ops {
+                    if op.status != 0 {
+                        continue;
+                    }
                     if op.op == 1 {
+                        let reg = d.registers.entry(op.offset).or_default();
+                        *reg = (*reg & !op.mask) | op.value;
                         d.writes.push((op.offset, op.value));
                     } else {
                         op.value = op.offset;
@@ -1044,28 +1072,74 @@ fn dma_stop_retries_ioctl_and_register_failures() {
     let mut out = counters::FullSnapshot::default();
     let mut drain = || {
         let (mut count, mut overflow) = (0, 0);
-        let rc = unsafe {
-            counters::rupti_pm_stream_drain(0, &mut out, 1, &mut count, &mut overflow)
-        };
+        let rc =
+            unsafe { counters::rupti_pm_stream_drain(0, &mut out, 1, &mut count, &mut overflow) };
         assert_eq!(rc, 0);
         count
     };
-    for (attempt, error) in [(1, -16), (2, -5)] {
+    let armed = counters::armed_bases();
+    let unit = armed[0] + 0x108;
+    let before = DRIVER.with_borrow(|d| d.registers.clone());
+    assert_ne!(before[&unit], 0);
+    assert_eq!(before[&0x24a694] & 1, 1);
+    for (attempt, reject, error) in [(1, None, -16), (2, Some(0x24a694), -5), (3, Some(unit), -5)] {
         DRIVER.with_borrow_mut(|d| {
             d.batch_error = if attempt == 1 { -16 } else { 0 };
-            d.fail_last_op = attempt == 2;
+            d.reject_write = reject;
         });
         assert_eq!(counters::rupti_pm_stream_stop(0), error);
-        DRIVER.with_borrow(|d| assert_eq!(d.stop_batches, attempt));
+        DRIVER.with_borrow(|d| {
+            assert_eq!(d.stop_batches, attempt);
+            assert_eq!(d.registers, before);
+        });
         assert_eq!(counters::stream_state(), active);
+        assert_eq!(counters::armed_bases(), armed);
         assert_eq!(drain(), 0); // The pending interval cannot be flushed yet.
     }
+    DRIVER.with_borrow_mut(|d| d.reject_write = None);
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
     assert_eq!(counters::stream_state(), (false, 0));
     assert_eq!(drain(), 1);
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
-    DRIVER.with_borrow(|d| assert_eq!(d.stop_batches, 3));
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.stop_batches, 4);
+        assert_eq!(d.registers[&0x24a694], before[&0x24a694] & !1);
+        assert_eq!(d.registers[&unit], 0);
+    });
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn optional_unit_rejection_leaves_no_disarm_obligation() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let base = 0x20_0e00; // Hopper's second LTS unit.
+    for offset in [base + 0x9c, base + 0x108] {
+        DRIVER.replace(Driver {
+            card_info: true,
+            arch: 0x180,
+            extra_pools: true,
+            ..Default::default()
+        });
+        assert_eq!(counters::rupti_pm_auto_open(0), 0);
+        DRIVER.with_borrow_mut(|d| {
+            d.reject_write = Some(offset);
+            d.writes.clear();
+        });
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+        let armed = counters::armed_bases();
+        assert!(!armed.contains(&base));
+        assert!(armed.contains(&(base - 0x200)) && armed.contains(&0x24_4000));
+        // Keep rejecting the register throughout shutdown.
+        assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+        DRIVER.with_borrow(|d| {
+            assert_eq!(d.rejected_batches, 1);
+            assert!(!d
+                .writes
+                .iter()
+                .any(|(reg, _)| (base..base + 0x200).contains(reg)));
+        });
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
 }
 
 #[test]

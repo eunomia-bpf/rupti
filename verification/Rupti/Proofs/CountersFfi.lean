@@ -1,5 +1,6 @@
 import Rupti.Extraction
 import Rupti.Proofs.ProfilerFfi
+import Rupti.Proofs.PmStream
 import Rupti.Proofs.Storage
 import Rupti.Proofs.Sampling
 
@@ -647,6 +648,187 @@ theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' 
   · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
     simp [hn]
 
+private theorem increment_saturating (i : U32) :
+    CoreModels.core.num.U32.saturating_add i 1#u32 ⦃ p => p.val = min 4294967295 (i.val + 1) ⦄ := by
+    unfold CoreModels.core.num.U32.saturating_add rust_primitives.arithmetic.saturating_add_u32
+    step*
+    have hmax32 : UScalar.max UScalarTy.U32 = 4294967295 := by scalar_tac
+    have hlt : min 4294967295 (i.bv.toNat + 1) < 2 ^ 32 := by
+      have : i.bv.toNat < 2 ^ 32 := i.bv.isLt
+      omega
+    simp only [UScalar.saturating_add, UScalar.val, hmax32, BitVec.toNat_ofNat,
+      UScalarTy.numBits, show (1#u32 : U32).bv.toNat = 1 by rfl]
+    rw [Nat.mod_eq_of_lt hlt]
+
+private theorem push_preserves_mode (b : rm_proto.Batch) (off val mask : U32) :
+    counter_ops.push_write_ops b off val mask ⦃ r => r.2.mode = b.mode ⦄ := by
+  unfold counter_ops.push_write_ops
+  simp only [lift, bind_ok]
+  split
+  · simp
+  · apply spec_bind (show pma.RegOp.Insts.CoreDefaultDefault.default ⦃ _ => True ⦄ by
+      unfold pma.RegOp.Insts.CoreDefaultDefault.default
+      simp [core.U32.Insts.CoreDefaultDefault.default, core.U8.Insts.CoreDefaultDefault.default])
+    intro ro _
+    step
+    apply spec_bind (increment_saturating b.count)
+    intro _ _
+    simp
+
+private theorem trigger_batch_mode (v : pma.Variant) (b : rm_proto.Batch) :
+    counter_ops.client_stop_periodic_ops_loop v b 0#u32 ⦃ r => r.mode = b.mode ⦄ := by
+  unfold counter_ops.client_stop_periodic_ops_loop
+  apply loop.spec_decr_nat (fun s => 2 - s.2.val) (fun s => s.1.mode = b.mode)
+  · rintro ⟨batch, i⟩ h
+    dsimp only at h
+    dsimp only [counter_ops.client_stop_periodic_ops_loop.body]
+    split
+    · apply spec_bind (PmStreamProof.pm_periodic_stop_write_spec v i)
+      rintro (_ | ⟨off, val, mask⟩) _
+      · dsimp only
+        step*
+      · apply spec_bind (show (do
+            let (_, x) ← counter_ops.push_write_ops batch off val mask
+            ok x) ⦃ r => r.mode = batch.mode ⦄ from by
+          apply spec_bind (push_preserves_mode batch off val mask)
+          rintro ⟨_, next⟩ hm
+          exact (spec_ok _).mpr hm)
+        intro next hm
+        step*
+    · exact (spec_ok _).mpr h
+  · rfl
+
+private theorem unit_batch_mode (base profile tag : U32) (b : rm_proto.Batch) :
+    counter_ops.program_stream_units_ops_loop0_loop0 base profile tag b 0#u32 true
+      ⦃ r => r.mode = b.mode ⦄ := by
+  unfold counter_ops.program_stream_units_ops_loop0_loop0
+  apply loop.spec_decr_nat (fun s => if s.2.2 then 30 - s.2.1.val else 0)
+    (fun s => s.1.mode = b.mode ∧ s.2.1.val ≤ 29)
+  · rintro ⟨batch, i, more⟩ ⟨hm, hi⟩
+    dsimp only at hm hi
+    unfold counter_ops.program_stream_units_ops_loop0_loop0.body
+    cases more
+    · exact (spec_ok _).mpr hm
+    simp only [ite_true]
+    apply spec_bind (PmStreamProof.pmm_metric_program_write_spec base profile tag i)
+    rintro (_ | ⟨off, val⟩) hw
+    · simp [hm, hi]
+      omega
+    · have bound := (hw off val rfl).2.2.2.2.1
+      apply spec_bind (push_preserves_mode batch off val core.num.U32.MAX)
+      rintro ⟨_, next⟩ hn
+      dsimp only at hn
+      apply spec_bind (increment_saturating i)
+      intro j hj
+      refine (spec_ok _).mpr ⟨⟨hn.trans hm, ?_⟩, ?_⟩
+      · change j.val ≤ 29
+        omega
+      · change 30 - j.val < 30 - i.val
+        omega
+  · exact ⟨rfl, by simp⟩
+
+private theorem bind_success {α β : Type} {x : RustM α} {k : α → RustM β} {z : β}
+    (h : (x >>= k) = ok z) : ∃ y, x = ok y ∧ k y = ok z := by
+  cases x with
+  | ret a => exact ⟨a, rfl, by simpa using h⟩
+  | vis i k => simp at h
+  | div => simp at h
+
+private theorem disarm_batch_mode (armed : Array U32 13#usize) (count i : Usize)
+    (b out : rm_proto.Batch)
+    (run : counter_ops.append_disarm_writes_loop b armed count i = ok out) :
+    out.mode = b.mode := by
+  unfold counter_ops.append_disarm_writes_loop at run
+  rw [loop.eq_def] at run
+  obtain ⟨stepResult, body, tail⟩ := bind_success run
+  dsimp only [counter_ops.append_disarm_writes_loop.body] at body
+  split at body
+  · split at body
+    · obtain ⟨base, _, body⟩ := bind_success body
+      obtain ⟨first, _, body⟩ := bind_success body
+      obtain ⟨⟨_, b1⟩, w1, body⟩ := bind_success body
+      obtain ⟨second, _, body⟩ := bind_success body
+      obtain ⟨⟨_, b2⟩, w2, body⟩ := bind_success body
+      obtain ⟨j, hj, body⟩ := bind_success body
+      have h1 := push_preserves_mode b first 0#u32 core.num.U32.MAX
+      have h2 := push_preserves_mode b1 second 0#u32 core.num.U32.MAX
+      rw [w1, spec_ok] at h1
+      rw [w2, spec_ok] at h2
+      have inc := @UScalar.add_equiv .Usize i 1#usize
+      have decrease : 13 - j.val < 13 - i.val := by
+        simp only [hj, RustM.match.ok] at inc
+        scalar_tac
+      simp only [RustM.ok.injEq] at body
+      subst stepResult
+      exact (disarm_batch_mode armed count j b2 out tail).trans (h2.trans h1)
+    · simp at body; subst stepResult; simp at tail; rw [tail]
+  · simp at body; subst stepResult; simp at tail; rw [tail]
+termination_by 13 - i.val
+decreasing_by exact decrease
+
+theorem shutdown_all_or_none (v : pma.Variant) (armed : Array U32 13#usize) (count : Usize)
+    (empty triggers batch : rm_proto.Batch)
+    (init : rm_proto.Batch.empty 0#u32 = ok empty)
+    (writes : counter_ops.client_stop_periodic_ops_loop v empty 0#u32 = ok triggers)
+    (units : counter_ops.append_disarm_writes triggers armed count = ok batch) :
+    batch.mode = 0#u32 := by
+  have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
+  have t := trigger_batch_mode v empty
+  rw [init, spec_ok] at h
+  rw [writes, spec_ok] at t
+  exact (disarm_batch_mode armed count 0#usize triggers batch units).trans (t.trans h.2)
+
+-- A selected slot has space because each earlier slot contributes at most one base.
+theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
+    (os os' : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
+    (masks : Array U32 32#usize) (armed : Array U32 13#usize) (n : Usize)
+    (slot gpc tpc base profile tag : U32) (empty batch reply : rm_proto.Batch) (rc : I32)
+    (inRange : slot < 13#u32) (room : n.val ≤ slot.val)
+    (selected : (do
+      let group ← pma.pmm_stream_slot_tpc slot
+      match group with
+      | .None => ok (true, 0#u32, 0#u32)
+      | .Some index =>
+        let unit ← pma.pmm_stream_tpc_slot gpcs maxTpc masks index
+        match unit with
+        | .None => ok (false, 0#u32, 0#u32)
+        | .Some triple => let (g, _, t) := triple; ok (true, g, t)) = ok (true, gpc, tpc))
+    (unit : pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base, profile, tag)))
+    (init : rm_proto.Batch.empty 0#u32 = ok empty)
+    (writes : counter_ops.program_stream_units_ops_loop0_loop0 base profile tag empty 0#u32 true = ok batch)
+    (exec : counter_ops.exec_batch_ops inst os p batch true = ok (rc, os', reply)) :
+    counter_ops.program_stream_units_ops_loop0.body inst p v gpcs maxTpc masks os armed n slot
+      ⦃ r => batch.mode = 0#u32 ∧ match r with
+        | .done _ => False
+        | .cont (state, bases, count, next) =>
+          state = os' ∧ next.val = slot.val + 1 ∧ count.val ≤ next.val ∧
+          (count.val = n.val + 1 ↔ rc = 0#i32) ∧
+          (rc = 0#i32 → bases = armed.set n base) ∧
+          (rc ≠ 0#i32 → bases = armed ∧ count = n) ⦄ := by
+  have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
+  have m := unit_batch_mode base profile tag empty
+  rw [init, spec_ok] at h
+  rw [writes, spec_ok] at m
+  have mode := m.trans h.2
+  have hn : n < 13#usize := by scalar_tac
+  unfold counter_ops.program_stream_units_ops_loop0.body
+  rw [ite_eq_left inRange]
+  obtain ⟨group, hg, rest⟩ := bind_success selected
+  cases group with
+  | none =>
+    simp at rest
+    obtain ⟨rfl, rfl⟩ := rest
+    simp only [hg, bind_ok, ite_true, init, hn]
+    by_cases good : rc = 0#i32 <;> simp [good, unit, writes, exec] <;> step*
+  | some index =>
+    obtain ⟨result, ht, rest⟩ := bind_success rest
+    rcases result with _ | ⟨g, _, t⟩
+    · simp at rest
+    simp at rest
+    obtain ⟨rfl, rfl⟩ := rest
+    simp only [hg, ht, bind_ok, ite_true, init, hn]
+    by_cases good : rc = 0#i32 <;> simp [good, unit, writes, exec] <;> step*
+
 -- Parameterize the hardware response by the exact trigger and disarm batch issued.
 -- No success assumption is made about the ioctl or any register status.
 theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterOs O)
@@ -654,19 +836,20 @@ theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterO
     (p : profiler_ops.RmIds) (empty triggers batch reply : rm_proto.Batch) (rc : I32)
     (active : client.stream.streaming = true) (programmed : client.programmed = .Some v)
     (prof : counter_ops.client_profiler client.root = ok p)
-    (init : rm_proto.Batch.empty 1#u32 = ok empty)
+    (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.client_stop_periodic_ops_loop v empty 0#u32 = ok triggers)
     (supported : triggers.count ≠ 0#u32)
     (units : counter_ops.append_disarm_writes triggers client.armed_bases client.armed_count = ok batch)
     (nonempty : batch.count ≠ 0#u32)
     (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
     counter_ops.client_stop_periodic_ops inst os client ⦃ r =>
-      r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
+      batch.mode = 0#u32 ∧ r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
       (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-5)#i32) ∧
       (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
       (r.1 ≠ 0#i32 → r.2.2 = client) ∧
       (r.2.2.stream.streaming = false ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
       (r.1 = 0#i32 → r.2.2.armed_count = 0#usize) ⦄ := by
+  have mode := shutdown_all_or_none v client.armed_bases client.armed_count empty triggers batch init writes units
   simp only [counter_ops.client_stop_periodic_ops, active, ite_true, programmed, prof, init,
     writes, supported, ite_false, units, bind_ok]
   apply spec_bind (strict_batch_status inst os os' p batch reply rc nonempty issued)
@@ -674,11 +857,11 @@ theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterO
   dsimp only at ioctl failure success
   by_cases hz : status = 0#i32
   · subst status
-    exact (spec_ok _).mpr ⟨rfl, ioctl, failure, success, by simp, ⟨fun _ => success.mp rfl, fun _ => rfl⟩, by simp⟩
+    exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, by simp, ⟨fun _ => success.mp rfl, fun _ => rfl⟩, by simp⟩
   · change (if status != 0#i32 then ok (status, state, client) else _) ⦃ _ ⦄
     have bad : ¬ (rc = 0#i32 ∧ cleanRegisters reply) := mt success.mpr hz
     rw [ite_eq_left (bne_iff_ne.mpr hz)]
-    exact (spec_ok _).mpr ⟨rfl, ioctl, failure, success, fun _ => rfl,
+    exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, fun _ => rfl,
       ⟨fun h => by simp [active] at h, fun h => absurd h bad⟩, fun h => absurd h hz⟩
 
 -- 3. REAL FULL ACTIVE TEARDOWN proof for client_release_ops:
@@ -1104,17 +1287,7 @@ theorem drain_span_ops_sm0_increments_parts {O : Type} (inst : counter_ops.Count
   simp only [hread addr, bind_ok, hdec, hkind, htag, happly, ite_true]
   have hne1 : ¬((2#u8 : U8) = 1#u8) := by decide
   simp only [hne1, ite_false]
-  have hsat : CoreModels.core.num.U32.saturating_add acc.cur_sm0_parts 1#u32
-      ⦃ p => p.val = min 4294967295 (acc.cur_sm0_parts.val + 1) ⦄ := by
-    unfold CoreModels.core.num.U32.saturating_add rust_primitives.arithmetic.saturating_add_u32
-    step*
-    have hmax32 : UScalar.max UScalarTy.U32 = 4294967295 := by scalar_tac
-    have hlt : min 4294967295 (acc.cur_sm0_parts.bv.toNat + 1) < 2 ^ 32 := by
-      have : acc.cur_sm0_parts.bv.toNat < 2 ^ 32 := acc.cur_sm0_parts.bv.isLt
-      omega
-    simp only [UScalar.saturating_add, UScalar.val, hmax32, BitVec.toNat_ofNat,
-      UScalarTy.numBits, show (1#u32 : U32).bv.toNat = 1 by rfl]
-    rw [Nat.mod_eq_of_lt hlt]
+  have hsat := increment_saturating acc.cur_sm0_parts
   have hacc1 :
       (let (_, a) := (okFlag, a)
        do

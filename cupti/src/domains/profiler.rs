@@ -668,7 +668,7 @@ unsafe fn take_snapshot(reader: &Reader, ordinal: u32, out: &mut FullSnapshot) -
 
 unsafe fn close_reader(reader: &Reader, ordinal: u32) -> c_int {
     match reader.close {
-        Some(f) => profiler_pm_status(unsafe { f(ordinal) }),
+        Some(f) => unsafe { f(ordinal) },
         None => 0,
     }
 }
@@ -951,20 +951,41 @@ unsafe fn drain_dma_samples(
     0
 }
 
+// An owned ordinal may have been closed and reopened since Enable.
+fn checked_peaks(ctrl: &CtrlState, device: u32) -> Result<[u64; 3], i32> {
+    match image_peaks(device) {
+        Ok([dram, _, generation])
+            if ctrl.peaks_ok && (generation != ctrl.peak_gen || dram != ctrl.peak_dram_bps) =>
+        {
+            Err(-ENODEV)
+        }
+        result => result,
+    }
+}
+
 // Stop and Decode only pull when no earlier batch is awaiting a peak.
-// Commit successful rounds even if a later read failed.
-unsafe fn pull_dma_samples(slot: &ProfilerSlot) -> c_int {
+unsafe fn pull_dma_samples(slot: &ProfilerSlot, decoding: bool) -> c_int {
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
+    if ctrl.stopped && !ctrl.dma_more {
+        return 0;
+    }
+    let refresh = ctrl.config.mask & PM_PEAK_SLOT_MASK != 0;
+    // SM-only plans need ownership checks only for a deferred hardware tail.
+    let tracked = ctrl.dma_stream && cfg.reader.close.is_some() && ctrl.peaks_ok;
+    if tracked && (refresh || (decoding && ctrl.stopped)) {
+        match checked_peaks(ctrl, cfg.device) {
+            Ok(_) => {}
+            Err(-16) => return profiler_pm_status(-16),
+            Err(_) => return 27,
+        }
+    }
+    // Commit successful rounds even if a later read failed.
     let (mut overflow, mut more, mut drained) = (false, false, false);
     let rc = unsafe { drain_dma_samples(slot, &mut overflow, &mut more, &mut drained) };
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
     ctrl.dma_overflow |= overflow;
     ctrl.dma_more = more;
-    if drained
-        && ctrl.dma_stream
-        && cfg.reader.close.is_some()
-        && ctrl.peaks_ok
-        && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0
-    {
+    if drained && tracked && refresh {
         ctrl.peak_pending = true;
     }
     rc
@@ -1012,20 +1033,21 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
 
 unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     let rc = unsafe { stop_worker(slot, true) };
-    if rc != 0 && rc != -ENODEV {
+    // Even ENODEV can come from the ioctl while the original client is live.
+    if rc != 0 && !unsafe { collector_lost(&*slot.ctrl.get(), (*slot.cfg.get()).device) } {
         return profiler_pm_status(rc);
     }
-    // No local worker remains, including when the DMA collector disappeared.
     unsafe { release_ring(slot) };
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    let close_rc = if rc == -ENODEV || collector_lost(ctrl, cfg.device) {
-        0
-    } else {
-        unsafe { close_reader(&cfg.reader, cfg.device) }
-    };
+    if rc == 0 && !collector_lost(ctrl, cfg.device) {
+        let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
+        if close_rc != 0 && !(close_rc == -ENODEV && collector_lost(ctrl, cfg.device)) {
+            return profiler_pm_status(close_rc);
+        }
+    }
     *ctrl = CtrlState::new();
     slot.object.store(null_mut(), Ordering::Release);
-    close_rc
+    0
 }
 
 pub(crate) fn profiler_cleanup() -> c_int {
@@ -1314,7 +1336,7 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
         let mut temp = Reader::empty();
         let mut rc = unsafe { open_reader(dev, &mut temp, &mut avail.mask) };
         if rc == 0 {
-            rc = unsafe { close_reader(&temp, dev) };
+            rc = profiler_pm_status(unsafe { close_reader(&temp, dev) });
         }
         if rc != 0 {
             return rc;
@@ -1349,6 +1371,13 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available) };
     if rc != 0 {
         return rc;
+    }
+    if cfg.reader.close.is_some() {
+        if let Ok([dram, _, generation]) = image_peaks(dev) {
+            ctrl.peak_gen = generation;
+            ctrl.peak_dram_bps = dram;
+            ctrl.peaks_ok = true;
+        }
     }
     let obj = ffi::next_serial() as *mut c_void;
     cfg.device = dev;
@@ -1477,9 +1506,10 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
         // DMA primes from its first packet. Only borrowed collectors need a baseline.
         let peaks = if cfg.reader.close.is_some() {
-            match image_peaks(cfg.device) {
+            match checked_peaks(ctrl, cfg.device) {
                 Ok([dram, _, generation]) => (dram, generation, true),
                 Err(-16) => return profiler_pm_status(-16),
+                Err(_) if ctrl.peaks_ok => return 27,
                 Err(_) => (0, 0, false),
             }
         } else {
@@ -1554,13 +1584,12 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         ctrl.dma_more = ctrl.dma_stream;
         (ctrl.dma_stream, ctrl.peak_pending)
     };
-    if dma_stream && !peak_pending {
-        let drc = unsafe { pull_dma_samples(slot) };
-        if drc != 0 && slot.error.load(Ordering::SeqCst) == 0 {
-            slot.error.store(drc, Ordering::SeqCst);
-        }
-    }
-    let mut err = slot.error.load(Ordering::SeqCst);
+    // A failed pull can be retried by Decode. Do not latch it as a worker error.
+    let mut err = if dma_stream && !peak_pending {
+        unsafe { pull_dma_samples(slot, false) }
+    } else {
+        slot.error.load(Ordering::SeqCst)
+    };
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if err == 0
         && profiler_stop_snapshot(
@@ -1666,7 +1695,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     // A second drain could overwrite the batch awaiting its LTS bound.
     if !peak_pending {
-        let pull_rc = unsafe { pull_dma_samples(slot) };
+        let pull_rc = unsafe { pull_dma_samples(slot, true) };
         if pull_rc != 0 {
             return pull_rc;
         }
