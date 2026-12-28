@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,087 theorems across 24,293 audited declarations |
+| Byte-identical extraction and proof audit | 2,095 theorems across 24,328 audited declarations |
 | Executable value semantics | 544/544 functions and 218/218 loop definitions and bodies (762/762 total) |
-| Control flow | 2,460 distinct MIR bodies from 44/44 Rust files, 1,084 `Requires` claims in 1,082 theorems |
-| Production code | 31,226 SLOC, including 9,132 verified core (29.24%) and 22,094 native TCB (70.76%) |
-| Native code | 21,981 FFI/C SLOC (2,081 FFI, 19,700 CUPTI, 200 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,461 distinct MIR bodies from 44/44 Rust files, 1,085 `Requires` claims in 1,083 theorems |
+| Production code | 31,223 SLOC, including 9,132 verified core (29.25%) and 22,091 native TCB (70.75%) |
+| Native code | 21,978 FFI/C SLOC (2,081 FFI, 19,697 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,776 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -114,7 +114,8 @@ sample 300 ending at 30,100,000 ns and reports `END_OF_RECORDS` (2).
 Neither call reports overflow. After Stop, a new Start succeeds immediately
 after the third Decode.
 
-When Stop skips the drain with 17 full batches queued, the retry copies
+When the provider stays busy through Stop with 17 full batches queued,
+Stop skips the drain and the next Decode retries the peak. It copies
 one buffered interval. The next Decode appends 4,096 more. Both report
 `OTHER` and keep the ring. The fourth Decode reads the final 256 snapshots,
 raises the LTS rate from 300,000 to 2,000,000 sectors/s and reports
@@ -124,7 +125,9 @@ With a 4,096-sample ring and a two-sample first image, the next image
 receives 4,096 intervals and then the remaining 255. The test checks
 all 4,353 timestamp pairs, zero overflow and restart after release. It
 stops before the retry, after filling the first image and after switching
-images in separate runs.
+images in separate runs. When Stop confirms the pending live peak before
+the retry, the next Decode immediately reads 4,095 more intervals and fills
+the first image.
 
 An SM-only plan queries peaks once at Start. With subsequent queries set
 to fail with either `-ENODEV` or `-EBUSY`, the second Decode delivers 10
@@ -135,7 +138,17 @@ and final Decode, then one call at the next Start.
 For a plan that includes LTS, a refresh returning `-ENODEV` makes Decode
 return 27 and preserves the entire one-sample image at 300,000 sectors/s.
 The retry appends the second interval at 2,000,000 sectors/s without
-another DMA drain.
+another DMA drain. If the second read fails after 256 snapshots, Decode
+returns 12. A failed peak retry returns 27. The successful retry delivers
+all 255 intervals with no additional DMA reads.
+
+After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
+the provider leaves Decode able to copy the interval from 100,000 to
+200,000 ns with zero further peak queries. If the refresh fails at Stop
+and again at Decode, the image and output fields survive status 12 or 27.
+Once the provider recovers, the retry reports `END_OF_RECORDS` (2) with
+space left or `COUNTER_DATA_FULL` (1) for an exact fit. Start succeeds
+immediately in both cases.
 
 A separate busy Decode leaves a 300-sample image unchanged. The retry
 skips the DMA drain, reports the latched overflow and appends sample 301

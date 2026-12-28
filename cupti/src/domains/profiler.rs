@@ -388,7 +388,7 @@ struct CtrlState {
     dma_primed: bool,
     dma_overflow: bool,
     dma_more: bool,
-    peak_pending: bool,
+    peak_pending: bool, // Eligible DMA snapshots have arrived since the last confirmed LTS peak.
     peaks_ok: bool,
     available: u32,
     consumed: u64,
@@ -879,8 +879,10 @@ unsafe fn drain_dma_samples(
     slot: &ProfilerSlot,
     overflow_out: &mut bool,
     more_out: &mut bool,
+    drained_out: &mut bool,
 ) -> c_int {
     *more_out = false;
+    *drained_out = false;
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     let Some(drain) = cfg.reader.stream_drain else {
         return 0;
@@ -907,6 +909,7 @@ unsafe fn drain_dma_samples(
         if rc != 0 {
             return profiler_pm_status(rc);
         }
+        *drained_out |= count != 0;
         if ov != 0 {
             *overflow_out = true;
             ctrl.dma_primed = false;
@@ -938,6 +941,25 @@ unsafe fn drain_dma_samples(
         round += 1;
     }
     0
+}
+
+// Stop and Decode only pull when no earlier batch is awaiting a peak.
+// Commit successful rounds even if a later read failed.
+unsafe fn pull_dma_samples(slot: &ProfilerSlot) -> c_int {
+    let (mut overflow, mut more, mut drained) = (false, false, false);
+    let rc = unsafe { drain_dma_samples(slot, &mut overflow, &mut more, &mut drained) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    ctrl.dma_overflow |= overflow;
+    ctrl.dma_more = more;
+    if drained
+        && ctrl.dma_stream
+        && cfg.reader.close.is_some()
+        && ctrl.peaks_ok
+        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
+    {
+        ctrl.peak_pending = true;
+    }
+    rc
 }
 
 unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
@@ -1499,12 +1521,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         (ctrl.dma_stream, ctrl.peak_pending)
     };
     if dma_stream && !peak_pending {
-        let mut dma_ov = false;
-        let mut dma_more = false;
-        let drc = unsafe { drain_dma_samples(slot, &mut dma_ov, &mut dma_more) };
-        let ctrl = unsafe { &mut *slot.ctrl.get() };
-        ctrl.dma_overflow |= dma_ov;
-        ctrl.dma_more = dma_more;
+        let drc = unsafe { pull_dma_samples(slot) };
         if drc != 0 && slot.error.load(Ordering::SeqCst) == 0 {
             slot.error.store(drc, Ordering::SeqCst);
         }
@@ -1520,13 +1537,11 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     {
         err = unsafe { collect_sample(slot) };
     }
-    if dma_stream
-        && cfg.reader.close.is_some()
-        && ctrl.peaks_ok
-        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
-    {
+    // Also retry a live batch whose peak was still pending when Stop began.
+    if ctrl.peak_pending {
         if let Ok([_, lts]) = image_peaks(cfg.device) {
             ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+            ctrl.peak_pending = false;
         }
     }
     err
@@ -1554,13 +1569,13 @@ fn image_peaks(device: u32) -> Result<[u64; 2], i32> {
 
 fn decode_completion(
     ctrl: &CtrlState,
-    peak_pending: bool,
+    skipped_drain: bool,
     end: u64,
     count: usize,
     capacity: usize,
 ) -> (bool, u32) {
-    // A retry skipped the drain, and a full drain budget leaves the tail unknown.
-    let more_hw = peak_pending || ctrl.dma_more;
+    // A short read remains conclusive across peak retries only after Stop.
+    let more_hw = ctrl.dma_more || (!ctrl.stopped && skipped_drain);
     let done = ctrl.stopped && !more_hw && ctrl.consumed == end;
     let stop_reason = if count < capacity && more_hw {
         0 // CUPTI_PM_SAMPLING_DECODE_STOP_REASON_OTHER
@@ -1604,34 +1619,20 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     // A second drain could overwrite the batch awaiting its LTS bound.
     if !peak_pending {
-        let mut dma_ov = false;
-        let mut dma_more = false;
-        let (pull_rc, ctrl) = unsafe {
-            let rc = drain_dma_samples(slot, &mut dma_ov, &mut dma_more);
-            (rc, &mut *slot.ctrl.get())
-        };
-        ctrl.dma_overflow |= dma_ov;
-        ctrl.dma_more = dma_more;
+        let pull_rc = unsafe { pull_dma_samples(slot) };
         if pull_rc != 0 {
             return pull_rc;
         }
     }
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     // Leave drained samples and overflow pending until their LTS bound is available.
-    if ctrl.dma_stream
-        && cfg.reader.close.is_some()
-        && ctrl.peaks_ok
-        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
-    {
+    if ctrl.peak_pending {
         match image_peaks(cfg.device) {
             Ok([_, lts]) => {
                 ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
                 ctrl.peak_pending = false;
             }
-            Err(rc) => {
-                ctrl.peak_pending = true;
-                return profiler_pm_status(rc);
-            }
+            Err(rc) => return profiler_pm_status(rc),
         }
     }
     let end = slot.published.load(Ordering::SeqCst);

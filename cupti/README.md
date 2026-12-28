@@ -205,13 +205,18 @@ Start on the same object. Other query errors at Start leave both rates at
 zero for the entire session. This includes a missing `rupti_pm_peaks` symbol.
 A provider loaded later becomes eligible at the next Start.
 
-After a successful initial query, Stop and Decode track the highest LTS
-rate only for plans that include slot 2. An SM-only plan can keep decoding
-if the provider becomes unavailable. If a Decode refresh fails, it returns
-the mapped status, including 12 for `-EBUSY` and 27 for `-ENODEV`. The image
-stays unchanged. Retry Decode on the same object once the provider is
-available. The retry refreshes LTS and reads the buffered samples and
-overflow flag without draining DMA again.
+After a successful initial query, plans that include slot 2 track the highest
+LTS rate. Each nonempty DMA pull requires a fresh peak before Decode can
+copy samples. Empty reads need no refresh. An SM-only plan can keep decoding
+if the provider becomes unavailable.
+
+If a refresh fails, Decode returns the mapped status, including 12 for
+`-EBUSY` and 27 for `-ENODEV`. The image, read cursor and overflow flag
+stay unchanged. Retry Decode on the same object. While a peak is pending,
+both Stop and Decode retry it before any further DMA pull. If Stop confirms
+a pending live peak, the next Decode can pull the remaining hardware data.
+After a stopped short read and a successful refresh, all remaining buffered
+samples use the confirmed peak even if the provider changes or disappears.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -222,13 +227,16 @@ After Stop, use the stop reason from each successful Decode to decide
 what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
-  pending. Call Decode again. A retry skips the drain. Filling
-  the ring or reading 16 full batches also leaves the tail unconfirmed.
+  pending. Call Decode again. Stop can skip a drain to retry a peak.
+  Filling the ring or reading 16 full batches also leaves the tail unconfirmed.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
-* `END_OF_RECORDS` (2) means decoding is complete. The stopped ring is
-  released once a short read confirms the hardware buffer is empty and
-  all buffered samples have been consumed.
+* `END_OF_RECORDS` (2) means decoding is complete.
+
+Decode releases the stopped ring once a short read confirms the hardware
+buffer is empty and all buffered samples have been consumed. A successful
+final peak retry can release the ring on that same call, even if the
+image fills exactly.
 
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
@@ -292,12 +300,12 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 544/544 core
 functions (762/762 including 218 loop definitions and bodies), with
-2,087 theorems across 24,293 audited declarations.
-Control-flow checks span 2,460 MIR bodies in 44/44
-Rust files, with 1,084 `Requires` claims in 1,082 theorems.
-The [source budget](../tests/budget.sh) counts 31,226 production
-SLOC, including 9,132 in the verified core and 19,700 in the CUPTI layer.
-Rust FFI and CUPTI contain 1,775 `unsafe` blocks and zero `transmute` uses.
+2,095 theorems across 24,328 audited declarations.
+Control-flow checks span 2,461 MIR bodies in 44/44
+Rust files, with 1,085 `Requires` claims in 1,083 theorems.
+The [source budget](../tests/budget.sh) counts 31,223 production
+SLOC, including 9,132 in the verified core and 19,697 in the CUPTI layer.
+Rust FFI and CUPTI contain 1,776 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

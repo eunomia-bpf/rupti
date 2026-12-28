@@ -9,6 +9,11 @@
 enum { REFRESH_GPU = 9, FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, DISCRETE_GPU = 12, UNIFIED_GPU = 13,
        RETRY_GPU = 14, STOPPED_BACKLOG_GPU = 15, BACKLOG = 17 * 256 };
 
+struct refresh_control {
+    unsigned queries, drains;
+    int error, fail_second_read;
+};
+
 #ifdef PM_LATE_PEAKS
 unsigned peak_queries;
 
@@ -24,17 +29,11 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 static atomic_uint peak_reads;
-static unsigned backlog_reads, full_reads, refresh_reads, missing_reads;
-static int retry_busy, refresh_error;
+static unsigned backlog_reads, full_reads, missing_reads;
+int retry_busy;
+struct refresh_control pm_refresh;
 static unsigned borrowed_reads;
 static uint64_t borrowed_dram, borrowed_lts;
-
-unsigned pm_refresh_failure(int error) {
-    unsigned reads = refresh_reads;
-    refresh_reads = 0;
-    refresh_error = error;
-    return reads;
-}
 
 unsigned pm_replace_borrowed(uint64_t dram, uint64_t lts) {
     unsigned reads = borrowed_reads;
@@ -61,13 +60,9 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
     if (ordinal == STOPPED_BACKLOG_GPU || ordinal == REFRESH_GPU) {
         assert(opened[ordinal]);
         if (ordinal == REFRESH_GPU) {
-            ++refresh_reads;
-            if (refresh_error && refresh_reads > 1)
-                return refresh_error;
-            if (refresh_reads == 3) {
-                assert(ticks[ordinal] == 3);
-                return -ENODEV;
-            }
+            ++pm_refresh.queries;
+            if (pm_refresh.error)
+                return pm_refresh.error;
         }
         unsigned low_limit = ordinal == REFRESH_GPU ? 2 : 2 + 16 * 256;
         out[0] = 1000000;
@@ -210,8 +205,15 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
         assert(opened[ordinal] && max_out > 0 && max_out <= 256);
         if (ordinal == RETRY_GPU && ticks[ordinal] == 256)
             assert(max_out == 44); // 255 unread intervals and one priming snapshot.
-        assert(ordinal != REFRESH_GPU || refresh_reads != 3); // Retry must skip the drain.
         unsigned limit = ordinal == BACKLOG_GPU ? BACKLOG : (ticks[ordinal] ? 3 : 2);
+        if (ordinal == REFRESH_GPU) {
+            ++pm_refresh.drains;
+            if (pm_refresh.fail_second_read) {
+                if (pm_refresh.drains == 2)
+                    return -EBUSY;
+                limit = 256;
+            }
+        }
         if ((ordinal == RETRY_GPU || ordinal == STOPPED_BACKLOG_GPU) && !ticks[ordinal])
             retry_busy = 1;
         if (ordinal == RETRY_GPU)
@@ -532,7 +534,14 @@ static void check_stopped_backlog(uint8_t *config) {
     PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 2, 0};
     PmSamplingStart start = {sizeof start, NULL, obj};
     assert(cuptiPmSamplingDecodeData(&decode) == 12 && !image.header.count);
+    // Keep the provider busy for Stop too. Decode must retry before pulling.
+    void *provider = dlopen("librupti.so", RTLD_NOW);
+    assert(provider);
+    int *busy = dlsym(provider, "retry_busy");
+    assert(busy && !*busy);
+    *busy = 1;
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(!*busy && !dlclose(provider));
     // The retry copies only the buffered interval. All 17 batches remain in hardware.
     assert(!cuptiPmSamplingDecodeData(&decode));
     assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 1);
@@ -564,13 +573,16 @@ static void check_backlog_images(uint8_t *config, enum stop_point when) {
     PmSamplingStop stop = {sizeof stop, NULL, obj};
     PmSamplingStart start = {sizeof start, NULL, obj};
     assert(cuptiPmSamplingDecodeData(&decode) == 12 && !first.header.count);
-    if (when == BEFORE_RETRY)
+    if (when == BEFORE_RETRY) {
+        // Stop confirms the pending peak. Decode can pull 4,095 new intervals immediately.
         assert(!cuptiPmSamplingStop(&stop));
-    assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(!decode.overflow && decode.decodeStopReason == 0 && first.header.count == 1);
+    } else {
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(!decode.overflow && decode.decodeStopReason == 0 && first.header.count == 1);
+    }
     assert(!cuptiPmSamplingDecodeData(&decode));
     assert(!decode.overflow && decode.decodeStopReason == 1 && first.header.count == 2);
-    // 4,095 unread intervals leave room for one more, even during Stop.
+    // On the live path 4,095 unread intervals leave room for one more, even during Stop.
     if (when == AFTER_FIRST_IMAGE)
         assert(!cuptiPmSamplingStop(&stop));
     if (when == AFTER_SWITCH) {
@@ -598,14 +610,11 @@ static void check_backlog_images(uint8_t *config, enum stop_point when) {
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
-static void check_sm_only(void *host, int error) {
-    void *provider = dlopen("librupti.so", RTLD_NOW);
-    assert(provider);
-    unsigned (*failure)(int) = dlsym(provider, "pm_refresh_failure");
-    assert(failure);
-    failure(error);
+static void check_sm_only(void *host, int error, struct refresh_control *provider) {
+    *provider = (struct refresh_control){0};
     MetricPlan plan = {0x52555032, 1};
     void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
+    provider->error = error;
     struct { ImageHeader header; CounterSample samples[3]; } image = {0};
     uint8_t *data = (uint8_t *)&image;
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
@@ -620,9 +629,8 @@ static void check_sm_only(void *host, int error) {
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval) && value == 10);
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
     assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2);
-    assert(failure(0) == 1); // Only Start queried the provider.
+    assert(provider->queries == 1); // Only Start queried the provider.
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
-    assert(!dlclose(provider));
 }
 
 static void check_late_peaks(const char *path) {
@@ -648,7 +656,44 @@ static void check_late_peaks(const char *path) {
     assert(!dlclose(provider));
 }
 
-static void check_failed_refresh(uint8_t *config) {
+static void check_final_peak(uint8_t *config, int error, int full, struct refresh_control *provider) {
+    *provider = (struct refresh_control){0};
+    void *obj = start_peak_stream(REFRESH_GPU, config);
+    struct { ImageHeader header; CounterSample samples[2]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 1};
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    if (full)
+        decode.counterDataImageSize -= sizeof(CounterSample);
+    assert(provider->queries == 1);
+    provider->error = error;
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    // A short read yielded one interval. A confirmed peak survives provider loss.
+    assert(provider->queries == 2 && provider->drains == 1);
+    provider->error = error ? error : -ENODEV;
+    if (error) {
+        uint8_t saved[sizeof image];
+        memcpy(saved, data, sizeof saved);
+        assert(cuptiPmSamplingDecodeData(&decode) == (error == -EBUSY ? 12 : 27));
+        assert(!memcmp(saved, data, sizeof saved));
+        assert(decode.decodeStopReason == 7 && decode.overflow == 1);
+        assert(cuptiPmSamplingStart(&start) == 1);
+        assert(provider->queries == 3 && provider->drains == 1);
+        provider->error = 0;
+    }
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(provider->queries == (error ? 4u : 2u) && provider->drains == 1);
+    assert(!decode.overflow && decode.decodeStopReason == (full ? 1u : 2u));
+    assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
+    assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    assert(!cuptiPmSamplingStart(&start));
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_failed_refresh(uint8_t *config, struct refresh_control *provider) {
+    *provider = (struct refresh_control){0};
     void *obj = start_peak_stream(REFRESH_GPU, config);
     struct { ImageHeader header; CounterSample samples[3]; } image = {0};
     uint8_t *data = (uint8_t *)&image;
@@ -659,14 +704,57 @@ static void check_failed_refresh(uint8_t *config) {
     assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
     uint8_t saved[sizeof image];
     memcpy(saved, data, sizeof saved);
+    provider->error = -ENODEV;
     assert(cuptiPmSamplingDecodeData(&decode) == 27);
     assert(!memcmp(saved, data, sizeof saved));
+    provider->error = 0;
     assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(provider->queries == 4 && provider->drains == 2);
     assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 2);
     assert(image.header.peak_lts_sps == 2000000);
     assert(image.samples[1].start == 200000 && image.samples[1].end == 300000);
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    assert(provider->queries == 4 && provider->drains == 3); // Empty Stop drain.
+}
+
+static void check_partial_drain(uint8_t *config, struct refresh_control *provider) {
+    *provider = (struct refresh_control){.fail_second_read = 1};
+    void *obj = start_peak_stream(REFRESH_GPU, config);
+    struct { ImageHeader header; CounterSample samples[256]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 1};
+    // The second read fails after 256 snapshots. Retry the first batch's peak before another read.
+    assert(cuptiPmSamplingDecodeData(&decode) == 12 && !image.header.count);
+    assert(provider->queries == 1 && provider->drains == 2);
+    provider->error = -ENODEV;
+    assert(cuptiPmSamplingDecodeData(&decode) == 27 && !image.header.count);
+    assert(decode.decodeStopReason == 7 && decode.overflow == 1);
+    provider->error = 0;
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(provider->queries == 3 && provider->drains == 2);
+    assert(!decode.overflow && decode.decodeStopReason == 0);
+    assert(image.header.count == 255 && image.header.peak_lts_sps == 2000000);
+    assert(image.samples[0].start == 100000 && image.samples[254].end == 25600000);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_refreshes(void *host, uint8_t *config) {
+    void *provider = dlopen("librupti.so", RTLD_NOW);
+    assert(provider);
+    struct refresh_control *state = dlsym(provider, "pm_refresh");
+    assert(state);
+    check_final_peak(config, 0, 0, state);
+    check_final_peak(config, -EBUSY, 0, state);
+    check_final_peak(config, -ENODEV, 0, state);
+    check_final_peak(config, -EBUSY, 1, state);
+    check_partial_drain(config, state);
+    check_failed_refresh(config, state);
+    check_sm_only(host, -ENODEV, state);
+    check_sm_only(host, -EBUSY, state);
+    assert(!dlclose(provider));
 }
 
 static void check_session_peaks(void *h, uint8_t *config) {
@@ -998,6 +1086,7 @@ int main(int argc, char **argv) {
     uint8_t cfg4[sizeof(MetricPlan)];
     ProfilerHostGetConfigImage img4 = {sizeof img4, NULL, h4, sizeof cfg4, cfg4};
     assert(!cuptiProfilerHostGetConfigImage(&img4));
+    check_refreshes(h4, cfg4);
     check_stopped_peaks(h4, cfg4);
     check_session_peaks(h4, cfg4);
     check_busy_ring(cfg4, 0);
@@ -1006,9 +1095,6 @@ int main(int argc, char **argv) {
     check_backlog_images(cfg4, BEFORE_RETRY);
     check_backlog_images(cfg4, AFTER_FIRST_IMAGE);
     check_backlog_images(cfg4, AFTER_SWITCH);
-    check_failed_refresh(cfg4);
-    check_sm_only(h4, -ENODEV);
-    check_sm_only(h4, -EBUSY);
     check_stopped_dma_peaks(cfg4);
     check_full_image_peaks(h4, cfg4);
     enable.deviceIndex = 4;
