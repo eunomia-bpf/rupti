@@ -741,23 +741,29 @@ theorem profiler_enable_open_before_serial :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
 
 -- Check every successor from a selected branch, including unwind paths.
-private def excludes (f : Body) (region : List Nat) (event : String) : Bool :=
+private def regionAll (f : Body) (region : List Nat) (test : Block → Bool) : Bool :=
   region.all fun i =>
     match f.code[i]? with
     | none => false
-    | some b => b.event != event && b.next.all region.contains
+    | some b => test b && b.next.all region.contains
 
-private theorem excludes_walk {f : Body} {event : String} (region : List Nat)
-    (checked : excludes f region event = true) {i trace k}
+private theorem regionAll_walk {f : Body} {test : Block → Bool} (region : List Nat)
+    (checked : regionAll f region test = true) {i trace k}
     (path : Walk f i trace k) (start : i ∈ region) :
-    ∀ b ∈ trace, b.event ≠ event := by
-  simp only [excludes, List.all_eq_true] at checked
+    ∀ b ∈ trace, test b = true := by
+  simp only [regionAll, List.all_eq_true] at checked
   induction path with
   | nil => simp
   | @step i j k b t atBlock edge _ ih =>
     have h := checked i start
     simp [atBlock] at h
     exact List.forall_mem_cons.mpr ⟨h.1, ih (h.2 j edge)⟩
+
+private theorem excludes_walk {f : Body} {event : String} (region : List Nat)
+    (checked : regionAll f region (fun b => b.event != event) = true) {i trace k}
+    (path : Walk f i trace k) (start : i ∈ region) :
+    ∀ b ∈ trace, b.event ≠ event := by
+  simpa using regionAll_walk region checked path start
 
 theorem profiler_auto_open_no_snapshot {trace k}
     (path : Walk «cupti_profiler_try_auto_open» 0 trace k) :
@@ -784,12 +790,12 @@ theorem chip_driver_lookup_before_rm :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_pci_error_before_cc :
-    Requires «cupti_metadata_query_chip» 27 "rupti_cupti::metadata::cuda_chip" "rupti_cupti::metadata::cuda_pci" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 31, 32, 34, 35] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_query_chip» 25 "rupti_cupti::metadata::cuda_chip" "rupti_cupti::metadata::cuda_pci" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 29, 30, 32, 33] (by decide +kernel) (by decide +kernel)
 
 theorem chip_rm_before_pci_cc_fallback :
     Requires «cupti_metadata_query_chip» 19 "core::option::map" "rupti_cupti::metadata::probe_nvidiactl_chip" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 27, 28, 29, 30, 31, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 25, 26, 27, 28, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
 
 theorem chip_attribute_before_conversion :
     Requires «cupti_metadata_attribute» 3 "core::convert::num::try_from" "Indirect" :=
@@ -824,24 +830,28 @@ theorem chip_root_before_selection :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_cuda_pci_before_cards :
-    Requires «counter_ops_resolve_gpu_ops» 1 "Trait::rm_card_info" "Trait::cuda_device_pci" :=
+    Requires «counter_ops_resolve_gpu_ops» 3 "Trait::rm_card_info" "Trait::cuda_device_pci" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_cards_before_match :
-    Requires «counter_ops_resolve_gpu_ops» 3 "rupti::counter_ops::resolve_card_ops" "Trait::rm_card_info" :=
-  requires_of_cut _ _ _ _ [0, 1, 18] (by decide +kernel) (by decide +kernel)
+    Requires «counter_ops_resolve_gpu_ops» 5 "rupti::counter_ops::resolve_card_ops" "Trait::rm_card_info" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 22, 23, 24] (by decide +kernel) (by decide +kernel)
 
 theorem chip_cards_before_legacy_ids :
-    Requires «counter_ops_resolve_gpu_ops» 5 "Trait::rm_gpu_ids" "Trait::rm_card_info" :=
-  requires_of_cut _ _ _ _ [0, 1, 18] (by decide +kernel) (by decide +kernel)
+    Requires «counter_ops_resolve_gpu_ops» 9 "Trait::rm_gpu_ids" "Trait::rm_card_info" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 22, 23, 24] (by decide +kernel) (by decide +kernel)
+
+theorem chip_legacy_ids_require_unsupported_check :
+    Requires «counter_ops_resolve_gpu_ops» 9 "Trait::rm_gpu_ids" "rupti::counter_ops::card_info_unsupported" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 21, 22, 23, 24] (by decide +kernel) (by decide +kernel)
 
 theorem chip_cuda_pci_before_match :
-    Requires «counter_ops_resolve_gpu_ops» 9 "rupti::counter_ops::resolve_gpu_by_pci_ops" "Trait::cuda_device_pci" :=
+    Requires «counter_ops_resolve_gpu_ops» 13 "rupti::counter_ops::resolve_gpu_by_pci_ops" "Trait::cuda_device_pci" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_legacy_ids_before_ordinal :
-    Requires «counter_ops_resolve_gpu_ops» 15 "rupti::counter_ops::resolve_gpu_by_ordinal_ops" "Trait::rm_gpu_ids" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 13, 17, 18] (by decide +kernel) (by decide +kernel)
+    Requires «counter_ops_resolve_gpu_ops» 18 "rupti::counter_ops::resolve_gpu_by_ordinal_ops" "Trait::rm_gpu_ids" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21, 22, 23, 24] (by decide +kernel) (by decide +kernel)
 
 theorem chip_card_match_before_open :
     Requires «counter_ops_resolve_card_ops» 10 "rupti::counter_ops::open_gpu_minor_ops" "rupti::counter_ops::card_matches" :=
@@ -860,12 +870,12 @@ theorem chip_open_before_skipped_close :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 32, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
 
 theorem chip_card_ioctl_before_result :
-    Requires «cupti_metadata_rm_card_info» 3 "core::bool::then_some" "rupti_cupti::metadata::ioctl" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 5] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_rm_card_info» 9 "Switch" "rupti_cupti::metadata::ioctl" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 25, 26, 27] (by decide +kernel) (by decide +kernel)
 
 theorem counter_card_ioctl_before_result :
-    Requires «counters_rm_card_info» 3 "core::bool::then_some" "rupti::rm::syscall" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 5] (by decide +kernel) (by decide +kernel)
+    Requires «counters_rm_card_info» 9 "Switch" "rupti::rm::syscall" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 17, 19, 20] (by decide +kernel) (by decide +kernel)
 
 theorem chip_resolve_before_device :
     Requires «counter_ops_client_subdevice_ops» 4 "Trait::rm_alloc_dev" "rupti::counter_ops::resolve_gpu_ops" :=
@@ -940,30 +950,51 @@ theorem chip_null_root_closes_control {trace}
     ∃ b ∈ trace, b.event = "Trait::close_fd" :=
   Flow.precedes _ _ _ [13] (by decide +kernel) path
 
-theorem chip_card_success_uses_cards {trace}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 2 true) trace 17) :
-    ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_card_ops" :=
-  Flow.precedes _ _ _ [3] (by decide +kernel) path
+-- These branches contain only jumps to the return block. No discovery,
+-- allocation, close or other call can follow either rejection.
+theorem counter_invalid_cuda_no_rm {trace k}
+    (path : Walk counter_ops_resolve_gpu_ops
+      (branchTarget counter_ops_resolve_gpu_ops 1 true) trace k) :
+    ∀ b ∈ trace, (b.event == "Goto" || b.event == "Return") = true :=
+  regionAll_walk (test := fun b => b.event == "Goto" || b.event == "Return")
+    [2, 22, 23] (by decide +kernel) path (by decide +kernel)
 
-theorem chip_legacy_uses_attached_ids {trace}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 2 false) trace 17) :
-    ∃ b ∈ trace, b.event = "Trait::rm_gpu_ids" :=
+theorem counter_operational_card_error_no_fallback {trace k}
+    (path : Walk counter_ops_resolve_gpu_ops
+      (branchTarget counter_ops_resolve_gpu_ops 8 false) trace k) :
+    ∀ b ∈ trace, (b.event == "Goto" || b.event == "Return") = true :=
+  regionAll_walk (test := fun b => b.event == "Goto" || b.event == "Return")
+    [20, 21, 22, 23] (by decide +kernel) path (by decide +kernel)
+
+theorem counter_cuda_library_closed {trace}
+    (path : Walk counters_cuda_device_pci (branchTarget counters_cuda_device_pci 5 false) trace 20) :
+    ∃ b ∈ trace, b.event = "rupti::counters::dlclose" :=
+  Flow.precedes _ _ _ [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21] (by decide +kernel) path
+
+theorem chip_card_success_uses_cards {trace}
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 4 true) trace 23) :
+    ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_card_ops" :=
   Flow.precedes _ _ _ [5] (by decide +kernel) path
 
-theorem chip_cuda_pci_selection_before_return {trace}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 8 true) trace 17) :
-    ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_gpu_by_pci_ops" :=
+theorem chip_legacy_uses_attached_ids {trace}
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 8 true) trace 23) :
+    ∃ b ∈ trace, b.event = "Trait::rm_gpu_ids" :=
   Flow.precedes _ _ _ [9] (by decide +kernel) path
 
+theorem chip_cuda_pci_selection_before_return {trace}
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 12 true) trace 23) :
+    ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_gpu_by_pci_ops" :=
+  Flow.precedes _ _ _ [13] (by decide +kernel) path
+
 theorem chip_no_cuda_selects_present_minor {trace}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 8 false) trace 17) :
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 12 false) trace 23) :
     ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_gpu_by_ordinal_ops" :=
-  Flow.precedes _ _ _ [15] (by decide +kernel) path
+  Flow.precedes _ _ _ [18] (by decide +kernel) path
 
 theorem chip_unsupported_pci_selects_present_minor {trace}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 10 false) trace 17) :
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 14 false) trace 23) :
     ∃ b ∈ trace, b.event = "rupti::counter_ops::resolve_gpu_by_ordinal_ops" :=
-  Flow.precedes _ _ _ [14, 15] (by decide +kernel) path
+  Flow.precedes _ _ _ [17, 18] (by decide +kernel) path
 
 theorem chip_failed_info_closes_minor {trace}
     (path : Walk «counter_ops_resolve_card_ops» (branchTarget «counter_ops_resolve_card_ops» 19 true) trace 37) :
@@ -981,14 +1012,14 @@ theorem chip_matched_pci_opens_minor {trace}
   Flow.precedes _ _ _ [28] (by decide +kernel) path
 
 theorem chip_available_pci_never_reselects_by_ordinal {trace k}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 10 true) trace k) :
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 14 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::resolve_gpu_by_ordinal_ops" :=
-  excludes_walk [11, 12, 13, 17] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [15, 16, 21, 22, 23] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_cards_never_fall_back_to_ids {trace k}
-    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 2 true) trace k) :
+    (path : Walk «counter_ops_resolve_gpu_ops» (branchTarget «counter_ops_resolve_gpu_ops» 4 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "Trait::rm_gpu_ids" :=
-  excludes_walk [3, 4, 13, 17, 18] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [5, 6, 21, 22, 23, 24] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_failed_resolution_no_device_alloc {trace k}
     (path : Walk «counter_ops_client_subdevice_ops» (branchTarget «counter_ops_client_subdevice_ops» 1 true) trace k) :
@@ -1021,18 +1052,61 @@ private def chipCall (event operand : String) (b : Block) : Bool :=
 -- Bind the three-way CUDA error dispatch to its actual discriminants.
 theorem chip_pci_error_dispatch :
     (cupti_metadata_query_chip.code[6]?).map (fun b =>
-      (b.next, chipCall "Switch" "101i32: bb7, 3i32: bb8, 4i32: bb8, otherwise: bb27" b)) =
-      some ([7, 8, 27], true) := by decide +kernel
+      (b.next, chipCall "Switch" "101i32: bb7, 3i32: bb8, 4i32: bb8, otherwise: bb25" b)) =
+      some ([7, 8, 25], true) := by decide +kernel
 
 theorem chip_invalid_device_no_probe {trace k}
     (path : Walk cupti_metadata_query_chip 7 trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::metadata::probe_nvidiactl_chip" :=
-  excludes_walk [7, 30, 31, 32] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [7, 28, 29, 30] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_unsupported_pci_no_probe {trace k}
-    (path : Walk cupti_metadata_query_chip 27 trace k) :
+    (path : Walk cupti_metadata_query_chip 25 trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::metadata::probe_nvidiactl_chip" :=
-  excludes_walk [27, 28, 29, 30, 31, 32, 35] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [25, 26, 27, 28, 29, 30, 33] (by decide +kernel) path (by decide +kernel)
+
+-- With CUDA PCI identity, either a missing chip or unverified RM PCI
+-- requires the compute capability fallback before any normal return.
+theorem chip_unverified_rm_requires_cc {trace} (pc : Nat) (h : pc = 14 ∨ pc = 15)
+    (path : Walk cupti_metadata_query_chip (branchTarget cupti_metadata_query_chip pc false) trace 30) :
+    ∃ b ∈ trace, b.event = "core::option::map" := by
+  rcases h with rfl | rfl <;> exact Flow.precedes _ _ _ [18, 19] (by decide +kernel) path
+
+theorem chip_cc_dispatch :
+    (cupti_metadata_query_chip.code[15]?).map
+      (chipCall "Switch" "copy os.rm_has_pci") = some true ∧
+    (cupti_metadata_query_chip_call_once.code[0]?).map Block.event =
+      some "rupti_cupti::metadata::cuda_chip" ∧
+    (cupti_metadata_query_chip.code[20]?).map
+      (chipCall "Switch" "1isize: bb21, otherwise: bb23") = some true ∧
+    (cupti_metadata_query_chip.code[21]?).map
+      (chipCall "Switch" "0isize: bb22, otherwise: bb23") = some true := by decide +kernel
+
+-- Missing or failed CUDA lookup discards the physical guess. No later
+-- block can overwrite the zero or enable caching.
+theorem chip_cc_failure_returns_zero {trace} (pc : Nat) (h : pc = 20 ∨ pc = 21)
+    (path : Walk cupti_metadata_query_chip (branchTarget cupti_metadata_query_chip pc false) trace 30) :
+    (∃ b ∈ trace, chipCall "Goto" "_0 = (const 0u32, const false)" b = true) ∧
+    ∀ b ∈ trace, hasOperand "_0 =".toList b.operations.toList = true →
+      chipCall "Goto" "_0 = (const 0u32, const false)" b = true := by
+  have start : branchTarget cupti_metadata_query_chip pc false = 23 := by
+    rcases h with rfl | rfl <;> decide +kernel
+  rw [start] at path
+  refine ⟨Flow.precedesBy _ _ _ [23] (by decide +kernel) path, ?_⟩
+  have valid := regionAll_walk (test := fun b =>
+      !hasOperand "_0 =".toList b.operations.toList ||
+      chipCall "Goto" "_0 = (const 0u32, const false)" b)
+    [23, 24, 30] (by decide +kernel) path (by decide +kernel)
+  intro b hb hw
+  simpa only [hw, Bool.not_true, Bool.false_or] using valid b hb
+
+theorem counter_cuda_invalid_device_dispatch :
+    (counters_cuda_pci.code[1]?).map (chipCall "Switch" "101i32: bb20") = some true ∧
+    (counters_cuda_pci.code[20]?).map (chipCall "Goto" "_0 = (const -19i32,") = some true ∧
+    (counters_cuda_pci.code[5]?).map
+      (chipCall "core::slice::contains" "status = [move _15, move _20, move _25]") = some true ∧
+    (counters_cuda_pci.code[branchTarget counters_cuda_pci 6 true]?).map
+      (chipCall "Goto" "_0 = (const -19i32,") = some true := by decide +kernel
 
 theorem chip_card_operands :
     (counter_ops_resolve_card_ops.code[10]?).map

@@ -345,17 +345,28 @@ impl GpuOs for ChipOs {
             len,
         )
     }
-    fn cuda_device_pci(&mut self, _: u32) -> (bool, u32, u16, u16) {
+    fn cuda_device_pci(&mut self, _: u32) -> (i32, u32, u16, u16) {
         match self.pci {
-            Some((d, b, s)) => (true, d, b, s),
-            None => (false, 0, 0, 0),
+            Some((d, b, s)) => (0, d, b, s),
+            None => (1, 0, 0, 0),
         }
     }
-    fn rm_card_info(&mut self, fd: i32) -> Option<[CardInfo; 32]> {
-        let mut cards = [CardInfo::default(); 32];
-        let rc = unsafe { ioctl(fd, NV_ESC_CARD_INFO as c_ulong, cards.as_mut_ptr()) };
-        self.rm_has_pci = rc == 0;
-        (rc == 0).then_some(cards)
+    fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
+        self.rm_has_pci = false;
+        for _ in 0..64 {
+            let mut cards = [CardInfo::default(); 32];
+            let rc = unsafe { ioctl(fd, NV_ESC_CARD_INFO as c_ulong, cards.as_mut_ptr()) };
+            if rc == 0 {
+                self.rm_has_pci = true;
+                return (0, cards);
+            }
+            let e = unsafe { *__errno_location() };
+            if rc < 0 && e == 4 {
+                continue;
+            }
+            return (if rc < 0 && e > 0 { -e } else { -5 }, cards);
+        }
+        (-4, [CardInfo::default(); 32])
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];
@@ -478,8 +489,7 @@ fn query_chip(index: i32) -> (u32, bool) {
     }
     match get.map(|get| cuda_chip(get, index)) {
         Some(Ok(id)) => (id, true),
-        Some(Err(CUDA_ERROR_INVALID_DEVICE)) => (0, false),
-        _ => (chip, false),
+        _ => (0, false),
     }
 }
 

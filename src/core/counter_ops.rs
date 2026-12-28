@@ -84,10 +84,11 @@ pub trait GpuOs {
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
     fn close_fd(&mut self, fd: i32);
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32);
-    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16);
-    /// None denotes an unavailable ioctl. An empty table is authoritative.
-    fn rm_card_info(&mut self, _fd: i32) -> Option<[CardInfo; 32]> {
-        None
+    /// Zero identifies a CUDA device, positive means unavailable, negative rejects the ordinal.
+    fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16);
+    /// Only unsupported ioctl errors permit legacy enumeration. An empty table is authoritative.
+    fn rm_card_info(&mut self, _fd: i32) -> (i32, [CardInfo; 32]) {
+        (-25, [CardInfo::default(); 32])
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]);
     fn rm_gpu_pci_info(&mut self, root: RmIds, id: u32) -> (i32, u32, u16, u16);
@@ -523,16 +524,28 @@ fn resolve_card_ops<O: GpuOs>(
     (-19, -1, [0; 8])
 }
 
+/// ENOTTY, EINVAL, ENOSYS or EOPNOTSUPP from NV_ESC_CARD_INFO.
+pub fn card_info_unsupported(rc: i32) -> bool {
+    matches!(rc, -25 | -22 | -38 | -95)
+}
+
 fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32, [u32; 8]) {
-    let pci = os.cuda_device_pci(ordinal);
-    if let Some(cards) = os.rm_card_info(root.fd) {
-        return resolve_card_ops(os, root, &cards, ordinal, pci);
+    let (pci_rc, dom, bus, slot) = os.cuda_device_pci(ordinal);
+    if pci_rc < 0 {
+        return (pci_rc, -1, [0; 8]);
+    }
+    let has_pci = pci_rc == 0;
+    let (card_rc, cards) = os.rm_card_info(root.fd);
+    if card_rc == 0 {
+        return resolve_card_ops(os, root, &cards, ordinal, (has_pci, dom, bus, slot));
+    }
+    if !card_info_unsupported(card_rc) {
+        return (card_rc, -1, [0; 8]);
     }
     let (rc, ids) = os.rm_gpu_ids(root);
     if rc != 0 {
         return (rc, -1, [0; 8]);
     }
-    let (has_pci, dom, bus, slot) = pci;
     if has_pci {
         let (pci_ok, prc, pfd, pinfo) = resolve_gpu_by_pci_ops(os, root, &ids, dom, bus, slot);
         if pci_ok {

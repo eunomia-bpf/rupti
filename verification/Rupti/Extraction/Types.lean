@@ -252,7 +252,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 82:0-97:1
+    Source: 'src/core/counter_ops.rs', lines 82:0-98:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -261,9 +261,9 @@ structure counter_ops.GpuOs (Self : Type _) where
   close_fd : Self → Std.I32 → RustM Self
   rm_alloc_root : Self → Std.I32 → Bool → RustM ((Std.I32 × Std.U32) ×
     Self)
-  cuda_device_pci : Self → Std.U32 → RustM ((Bool × Std.U32 × Std.U16 ×
-    Std.U16) × Self)
-  rm_card_info : Self → Std.I32 → RustM ((core.option.Option (Array
+  cuda_device_pci : Self → Std.U32 → RustM ((Std.I32 × Std.U32 × Std.U16
+    × Std.U16) × Self)
+  rm_card_info : Self → Std.I32 → RustM ((Std.I32 × (Array
     rm_proto.CardInfo 32#usize)) × Self)
   rm_gpu_ids : Self → profiler_ops.RmIds → RustM ((Std.I32 × (Array
     Std.U32 32#usize)) × Self)
@@ -342,7 +342,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 99:0-127:1
+    Source: 'src/core/counter_ops.rs', lines 100:0-128:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self

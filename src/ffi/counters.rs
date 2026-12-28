@@ -48,6 +48,10 @@ type GetDevAttrFn = unsafe extern "C" fn(*mut i32, i32, i32) -> i32;
 extern "C" {
     fn getpid() -> i32;
     fn getpagesize() -> i32;
+}
+
+#[cfg(not(test))]
+extern "C" {
     fn close(fd: i32) -> i32;
     fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
     fn dlsym(
@@ -102,6 +106,36 @@ struct SysCounterOs {
     now: Option<extern "C" fn() -> u64>,
 }
 
+fn cuda_pci(get_dev: DevGetFn, get_attr: GetDevAttrFn, ordinal: i32) -> (i32, u32, u16, u16) {
+    const CUDA_ERROR_INVALID_DEVICE: i32 = 101;
+    let mut dev = 0;
+    match unsafe { get_dev(&mut dev, ordinal) } {
+        0 => {}
+        CUDA_ERROR_INVALID_DEVICE => return (-19, 0, 0, 0),
+        _ => return (1, 0, 0, 0),
+    }
+    let (mut dom, mut bus, mut slot) = (0, 0, 0);
+    let status = unsafe {
+        [
+            get_attr(&mut dom, 50, dev),
+            get_attr(&mut bus, 33, dev),
+            get_attr(&mut slot, 34, dev),
+        ]
+    };
+    if status.contains(&CUDA_ERROR_INVALID_DEVICE) {
+        return (-19, 0, 0, 0);
+    }
+    match (
+        status,
+        u32::try_from(dom),
+        u16::try_from(bus),
+        u16::try_from(slot),
+    ) {
+        ([0, 0, 0], Ok(d), Ok(b), Ok(s)) => (0, d, b, s),
+        _ => (1, 0, 0, 0),
+    }
+}
+
 impl GpuOs for SysCounterOs {
     fn open_nvidiactl(&mut self) -> i32 {
         raw_open_node(b"/dev/nvidiactl\0")
@@ -136,55 +170,45 @@ impl GpuOs for SysCounterOs {
         let rc = root.io(0xc020462b, &mut a, |p| p.status);
         (rc, a.object)
     }
-    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
+    fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
         if ordinal > i32::MAX as u32 {
-            return (false, 0, 0, 0);
+            return (1, 0, 0, 0);
         }
         // RTLD_LAZY (1) | RTLD_NOLOAD (4) = 5: only query an already-loaded CUDA driver.
         let lib = unsafe { dlopen(c"libcuda.so.1".as_ptr(), 5) };
         if lib.is_null() {
-            return (false, 0, 0, 0);
+            return (1, 0, 0, 0);
         }
         let dev_sym = unsafe { dlsym(lib, c"cuDeviceGet".as_ptr()) };
         let attr_sym = unsafe { dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
         let res = match (unsafe { fn_from_ptr::<DevGetFn>(dev_sym) }, unsafe {
             fn_from_ptr::<GetDevAttrFn>(attr_sym)
         }) {
-            (Some(get_dev), Some(get_attr)) => {
-                let mut dev = 0i32;
-                let (mut dom, mut bus, mut slot) = (0i32, 0i32, 0i32);
-                let ok = unsafe {
-                    get_dev(&mut dev, ordinal as i32) == 0
-                        && get_attr(&mut dom, 50, dev) == 0
-                        && get_attr(&mut bus, 33, dev) == 0
-                        && get_attr(&mut slot, 34, dev) == 0
-                };
-                if ok
-                    && dom >= 0
-                    && (0..=u16::MAX as i32).contains(&bus)
-                    && (0..=u16::MAX as i32).contains(&slot)
-                {
-                    (true, dom as u32, bus as u16, slot as u16)
-                } else {
-                    (false, 0, 0, 0)
-                }
-            }
-            _ => (false, 0, 0, 0),
+            (Some(get_dev), Some(get_attr)) => cuda_pci(get_dev, get_attr, ordinal as i32),
+            _ => (1, 0, 0, 0),
         };
         let _ = unsafe { dlclose(lib) };
         res
     }
-    fn rm_card_info(&mut self, fd: i32) -> Option<[CardInfo; 32]> {
-        let mut cards = [CardInfo::default(); 32];
-        let rc = unsafe {
-            super::rm::syscall(
-                super::rm::IOCTL,
-                fd as usize,
-                NV_ESC_CARD_INFO,
-                cards.as_mut_ptr() as usize,
-            )
-        };
-        (rc == 0).then_some(cards)
+    fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
+        for _ in 0..64 {
+            let mut cards = [CardInfo::default(); 32];
+            let rc = unsafe {
+                super::rm::syscall(
+                    super::rm::IOCTL,
+                    fd as usize,
+                    NV_ESC_CARD_INFO,
+                    cards.as_mut_ptr() as usize,
+                )
+            };
+            if rc == 0 {
+                return (0, cards);
+            }
+            if rc != -4 {
+                return (if rc < 0 { rc as i32 } else { -5 }, cards);
+            }
+        }
+        (-4, [CardInfo::default(); 32])
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];

@@ -16,7 +16,7 @@ structure CntLog where
   gpuFd : I32
   allocRootRc : I32
   allocRootObj : U32
-  cudaPci : Bool × U32 × U16 × U16
+  cudaPci : I32 × U32 × U16 × U16
   gpuIdsRc : I32
   gpuIds : Array U32 32#usize
   gpuPciRc : I32
@@ -53,8 +53,33 @@ structure CntLog where
   execs : Nat
 
 theorem legacy_card_info_unavailable {O : Type} (os : O) (fd : I32) :
-    counter_ops.GpuOs.rm_card_info.default os fd ⦃ r => r = (.None, os) ⦄ := by
-  simp [counter_ops.GpuOs.rm_card_info.default]
+    counter_ops.GpuOs.rm_card_info.default os fd ⦃ r => r.1.1 = (-25)#i32 ∧ r.2 = os ⦄ := by
+  have hcard : rm_proto.CardInfo.Insts.CoreDefaultDefault.default ⦃ _ => True ⦄ := by
+    simp [rm_proto.CardInfo.Insts.CoreDefaultDefault.default,
+      rm_proto.CardPciInfo.Insts.CoreDefaultDefault.default,
+      core.U8.Insts.CoreDefaultDefault.default, core.U16.Insts.CoreDefaultDefault.default,
+      core.U32.Insts.CoreDefaultDefault.default, core.U64.Insts.CoreDefaultDefault.default]
+    apply spec_bind (StorageProof.defaults 10#usize core.U8.Insts.CoreDefaultDefault 0#u8 rfl)
+    intros; simp
+  unfold counter_ops.GpuOs.rm_card_info.default
+  apply spec_bind hcard
+  intro card _
+  have hrepeat : core.array.repeat 32#usize rm_proto.CardInfo.Insts.CoreCloneClone card
+      ⦃ a => a = Array.repeat 32#usize card ⦄ := by
+    apply StorageProof.triple
+    apply core.array.repeat_spec
+    intro y
+    simp [rm_proto.CardInfo.Insts.CoreCloneClone.clone,
+      Std.Do.Triple, Std.Do.WP.wp, Std.Do.PredTrans.apply]
+  apply spec_bind hrepeat
+  intros; simp
+
+theorem card_info_unsupported_iff (rc : I32) :
+    counter_ops.card_info_unsupported rc ⦃ b => b = true ↔
+      rc = (-25)#i32 ∨ rc = (-22)#i32 ∨ rc = (-38)#i32 ∨ rc = (-95)#i32 ⦄ := by
+  unfold counter_ops.card_info_unsupported
+  split <;> simp_all
+  all_goals first | decide | exact ⟨by assumption, by assumption, by assumption, by assumption⟩
 
 def cntGpuInst : counter_ops.GpuOs CntLog where
   open_nvidiactl s := ok (s.ctlFd, s)
@@ -485,13 +510,19 @@ private theorem repeat_u32 (n : Usize) (x : U32) :
     Std.Do.Triple, Std.Do.WP.wp, Std.Do.PredTrans.apply]
 
 theorem client_device_ops_propagates_ids_err (s : CntLog) (client : counter_ops.ClientState)
-    (ord : U32) (herr : s.gpuIdsRc ≠ 0#i32) :
+    (ord : U32) (hpci : ¬ s.cudaPci.1.val < 0) (herr : s.gpuIdsRc ≠ 0#i32) :
     counter_ops.client_device_ops cntLogInst s client ord ⦃ res =>
       res = ((s.gpuIdsRc, .None), s, client) ⦄ := by
   unfold counter_ops.client_device_ops counter_ops.client_subdevice_ops counter_ops.resolve_gpu_ops
   have hne : s.gpuIdsRc.val ≠ 0 := i32_val_ne_zero herr
   obtain ⟨_, hz, _⟩ := spec_imp_exists (repeat_u32 8#usize 0#u32)
-  simp [cntLogInst, cntGpuInst, counter_ops.GpuOs.rm_card_info.default, hne, hz]
+  obtain ⟨⟨⟨rc, cards⟩, os⟩, hcard, hrc, hos⟩ := spec_imp_exists (legacy_card_info_unavailable s client.root.fd)
+  dsimp only at hrc hos
+  subst rc os
+  rcases hcuda : s.cudaPci with ⟨pciRc, dom, bus, slot⟩
+  rw [hcuda] at hpci
+  have hlegacy : counter_ops.card_info_unsupported (-25)#i32 = ok true := by rfl
+  simp [cntLogInst, cntGpuInst, hcuda, hpci, hcard, hlegacy, hne, hz]
 
 theorem push_write_ops_rejects_full (b : rm_proto.Batch) (off val mask : U32)
     (hfull : 124 ≤ b.count.val) :
@@ -648,11 +679,11 @@ theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.Client
   simp [hidle, haddr, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst, cntGpuInst]
 
 private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client : counter_ops.ClientState)
-    (ord : U32) (herr : s.gpuIdsRc ≠ 0#i32) :
+    (ord : U32) (hpci : ¬ s.cudaPci.1.val < 0) (herr : s.gpuIdsRc ≠ 0#i32) :
     counter_ops.client_setup_inner_ops cntLogInst s client ord ⦃ res =>
       res.1.1 = s.gpuIdsRc ∧ res.2.1 = s ∧ res.2.2 = client ⦄ := by
   unfold counter_ops.client_setup_inner_ops
-  apply spec_bind (client_device_ops_propagates_ids_err s client ord herr)
+  apply spec_bind (client_device_ops_propagates_ids_err s client ord hpci herr)
   rintro ⟨⟨rc, top⟩, os1, c1⟩ heq
   rcases heq with ⟨⟨rfl, rfl⟩, rfl, rfl⟩
   apply spec_bind (repeat_u32 5#usize 0#u32)
@@ -662,7 +693,7 @@ private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client :
   simp
 
 theorem client_setup_ops_drops_on_ids_fail (s : CntLog) (client : counter_ops.ClientState)
-    (ord : U32) (herr : s.gpuIdsRc ≠ 0#i32)
+    (ord : U32) (hpci : ¬ s.cudaPci.1.val < 0) (herr : s.gpuIdsRc ≠ 0#i32)
     (hidle : client.stream.streaming = false) (haddr : client.mapping.address = 0#usize)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
     (hroot : client.root.client = 0#u32)
@@ -670,7 +701,7 @@ theorem client_setup_ops_drops_on_ids_fail (s : CntLog) (client : counter_ops.Cl
     counter_ops.client_setup_ops cntLogInst s client ord ⦃ res =>
       res.1 = (s.gpuIdsRc, .None) ∧ res.2.closes = s.closes + 3 ⦄ := by
   unfold counter_ops.client_setup_ops
-  apply spec_bind (client_setup_inner_ops_propagates_ids_err s client ord herr)
+  apply spec_bind (client_setup_inner_ops_propagates_ids_err s client ord hpci herr)
   rintro ⟨⟨rc, _, _, _⟩, os1, c1⟩ ⟨hrc, hos, hc⟩
   dsimp only at hrc hos hc
   rw [hrc, hos, hc]
@@ -941,8 +972,9 @@ theorem drain_span_ops_trigger_emits_sm0_parts {O : Type} (inst : counter_ops.Co
 --    fallback, injective fractional-GPU ordinal resolution, -EACCES fail-closed preservation,
 --    non-vacuous post-acquire error paths, and universal zero-FD-leak invariants.
 structure ContainerOs where
-  cards : core.option.Option (Array rm_proto.CardInfo 32#usize)
-  cudaPci : U32 → Bool × U32 × U16 × U16
+  cardRc : I32
+  cards : Array rm_proto.CardInfo 32#usize
+  cudaPci : U32 → I32 × U32 × U16 × U16
   gpuIdsRc : I32
   gpuIds : Array U32 32#usize
   gpuPci : U32 → I32 × U32 × U16 × U16
@@ -963,7 +995,7 @@ def containerGpuInst : counter_ops.GpuOs ContainerOs where
   close_fd s _ := ok { s with closes := s.closes + 1 }
   rm_alloc_root s _ _ := ok ((0#i32, 1#u32), s)
   cuda_device_pci s ord := ok (s.cudaPci ord, s)
-  rm_card_info s _ := ok (s.cards, s)
+  rm_card_info s _ := ok ((s.cardRc, s.cards), s)
   rm_gpu_ids s _ := ok ((s.gpuIdsRc, s.gpuIds), s)
   rm_gpu_pci_info s _ id := ok (s.gpuPci id, s)
   rm_gpu_info s _ id := ok (s.gpuInfo id, s)
@@ -2147,26 +2179,82 @@ theorem resolve_card_ops_fd_conservation (os : ContainerOs) (root : profiler_ops
     apply spec_bind (card_loop_spec root cards _ d bus slot _ 32 os 0#u32 0#usize (by decide) (by decide)) <;>
     rintro ⟨rc, fd, info, s⟩ h <;> exact (spec_ok _).mpr h
 
+/-- A rejected CUDA ordinal returns immediately, for any implementation of the remaining calls. -/
+theorem resolve_gpu_invalid_cuda {O : Type} (inst : counter_ops.GpuOs O)
+    (os after : O) (root : profiler_ops.RmIds) (ordinal : U32) (rc : I32)
+    (pci : U32 × U16 × U16)
+    (hcuda : inst.cuda_device_pci os ordinal = ok ((rc, pci), after)) (hneg : rc < 0#i32) :
+    counter_ops.resolve_gpu_ops inst os root ordinal ⦃ r =>
+      r = ((rc, (-1)#i32, Array.repeat 8#usize 0#u32), after) ⦄ := by
+  unfold counter_ops.resolve_gpu_ops
+  rw [hcuda]
+  apply cnt_spec_bind_ok
+  apply cnt_spec_ite_pos hneg
+  apply spec_bind (repeat_u32 _ _)
+  rintro _ rfl
+  exact (spec_ok _).mpr rfl
+
+theorem resolve_gpu_card_error {O : Type} (inst : counter_ops.GpuOs O)
+    (os checked after : O) (root : profiler_ops.RmIds) (ordinal : U32) (pciRc rc : I32)
+    (pci : U32 × U16 × U16) (cards : Array rm_proto.CardInfo 32#usize)
+    (hcuda : inst.cuda_device_pci os ordinal = ok ((pciRc, pci), checked)) (hpci : ¬ pciRc < 0#i32)
+    (hcard : inst.rm_card_info checked root.fd = ok ((rc, cards), after))
+    (herr : rc ≠ 0#i32) (hop : ¬ (rc = (-25)#i32 ∨ rc = (-22)#i32 ∨
+      rc = (-38)#i32 ∨ rc = (-95)#i32)) :
+    counter_ops.resolve_gpu_ops inst os root ordinal ⦃ r =>
+      r = ((rc, (-1)#i32, Array.repeat 8#usize 0#u32), after) ⦄ := by
+  unfold counter_ops.resolve_gpu_ops
+  rw [hcuda]
+  apply cnt_spec_bind_ok
+  apply cnt_spec_ite_neg hpci
+  rw [hcard]
+  apply cnt_spec_bind_ok
+  apply cnt_spec_ite_neg herr
+  apply spec_bind (card_info_unsupported_iff rc)
+  intro b hb
+  apply cnt_spec_ite_neg (mt hb.mp hop)
+  apply spec_bind (repeat_u32 _ _)
+  rintro _ rfl
+  exact (spec_ok _).mpr rfl
+
 theorem resolve_gpu_ops_fd_conservation (os : ContainerOs) (root : profiler_ops.RmIds)
     (ordinal : U32) :
     counter_ops.resolve_gpu_ops containerGpuInst os root ordinal
       ⦃ r => resolved os r.2 r.1.1 r.1.2.1 ⦄ := by
   unfold counter_ops.resolve_gpu_ops
   apply cnt_spec_bind_ok
+  by_cases hp : (os.cudaPci ordinal).1 < 0#i32
+  · apply cnt_spec_ite_pos hp
+    apply spec_bind (repeat_u32 _ _)
+    intro _ _
+    exact (spec_ok _).mpr (failed_resolved ⟨le_rfl, le_rfl, by simp⟩ (ne_of_lt hp))
+  apply cnt_spec_ite_neg hp
   apply cnt_spec_bind_ok
-  cases os.cards with
-  | some cards => exact resolve_card_ops_fd_conservation os root cards ordinal _
-  | none =>
+  by_cases hc : os.cardRc = 0#i32
+  · apply cnt_spec_ite_pos hc
+    exact resolve_card_ops_fd_conservation os root os.cards ordinal _
+  apply cnt_spec_ite_neg hc
+  apply spec_bind (card_info_unsupported_iff os.cardRc)
+  intro unsupported _
+  cases unsupported with
+  | false =>
+    apply cnt_spec_ite_neg (c := false = true) (by decide)
+    apply spec_bind (repeat_u32 _ _)
+    intro _ _
+    exact (spec_ok _).mpr (failed_resolved ⟨le_rfl, le_rfl, by simp⟩ hc)
+  | true =>
+    apply cnt_spec_ite_pos (c := true = true) rfl
     apply cnt_spec_bind_ok
     by_cases hids : os.gpuIdsRc = 0#i32
     · apply cnt_spec_ite_neg (c := (os.gpuIdsRc != 0#i32) = true) (by simp [hids])
-      generalize os.cudaPci ordinal = cp
-      rcases cp with ⟨has_pci, dom, bus, slot⟩
-      cases has_pci
-      · apply spec_mono (resolve_gpu_by_ordinal_ops_fd_conservation os root os.gpuIds ordinal)
+      by_cases unavailable : (os.cudaPci ordinal).1 ≠ 0#i32
+      · apply cnt_spec_ite_neg unavailable
+        apply spec_mono (resolve_gpu_by_ordinal_ops_fd_conservation os root os.gpuIds ordinal)
         rintro _ ⟨_, _, _, _, hop, hcl, ht, hf⟩
         exact ⟨hop, hcl, ht, hf⟩
-      · apply spec_bind (resolve_gpu_by_pci_ops_spec os root os.gpuIds dom bus slot)
+      · apply cnt_spec_ite_pos (not_not.mp unavailable)
+        apply spec_bind (resolve_gpu_by_pci_ops_spec os root os.gpuIds
+          (os.cudaPci ordinal).2.1 (os.cudaPci ordinal).2.2.1 (os.cudaPci ordinal).2.2.2)
         rintro ⟨⟨pci_ok, prc, pfd, pinfo⟩, s⟩ ⟨_, _, _, _, hop, hcl, ht, hf, _⟩
         dsimp only at hop hcl ht hf
         cases pci_ok

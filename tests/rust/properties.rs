@@ -2194,11 +2194,11 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn rm_alloc_root(&mut self, _: i32, _: bool) -> (i32, u32) {
             (0, 1)
         }
-        fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
+        fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
             if let Some(&(d, b, s)) = self.cuda_pci.get(ordinal as usize) {
-                (true, d, b, s)
+                (0, d, b, s)
             } else {
-                (false, 0, 0, 0)
+                (1, 0, 0, 0)
             }
         }
         fn rm_gpu_ids(&mut self, _: RmIds) -> (i32, [u32; 32]) {
