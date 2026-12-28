@@ -18,6 +18,7 @@ enum Mode {
     NoCuda,
     BeforeInit,
     Reverse,
+    TiedKeys,
     LegacyBeforeInit,
     DuplicatePci,
     LegacyDuplicatePci,
@@ -100,7 +101,7 @@ pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
                 (Mode::ProbeError(e), 0) => Err(e),
                 (Mode::ProbeRetry, 0) if d.probes.len() == 1 => Err(4),
                 (Mode::ProbeError(_) | Mode::ProbeRetry, 0 | 1) => Ok(true),
-                (Mode::Single, 7) => Err(2),
+                (Mode::Single | Mode::LegacyPci, 7) => Err(2),
                 _ if (6..8).contains(&m) => Ok(true),
                 _ => Err(2),
             }
@@ -125,6 +126,7 @@ pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) 
             d.minors.push(m);
             assert!(m < 8);
             if (m < 6 && !matches!(d.mode, Mode::ProbeError(_) | Mode::ProbeRetry))
+                || (d.mode == Mode::LegacyPci && m != 6)
                 || (m == 6 && d.mode == Mode::Denied)
             {
                 unsafe { *__errno_location() = if m < 6 { 2 } else { 13 } };
@@ -185,6 +187,9 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         };
                         card.pci_info.slot = 3;
                     }
+                    if d.mode == Mode::TiedKeys {
+                        cards[15].pci_info = cards[13].pci_info;
+                    }
                     if d.mode == Mode::DuplicatePci {
                         cards[31] = cards[15];
                         cards[31].pci_info.function = 1;
@@ -207,15 +212,16 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                     }
                     0x80 => {
                         assert_eq!((a.client, a.parent, a.object, a.len), (42, 42, DEVICE, 56));
-                        let (minor, gpu) = d.gpu.unwrap();
-                        assert!(live(gpu));
-                        let instance = if d.mode.legacy_ids() {
-                            100 + minor as u64
+                        let instance = unsafe { *(a.params as *const u64) };
+                        if d.mode == Mode::LegacyPci {
+                            assert!(d.gpu.is_none());
+                            assert_eq!(instance, 100 + d.selected.unwrap() as u64);
                         } else {
-                            0
-                        };
-                        assert_eq!(unsafe { *(a.params as *const u64) }, instance);
-                        d.selected = Some(minor);
+                            let (minor, gpu) = d.gpu.unwrap();
+                            assert!(live(gpu));
+                            assert_eq!(instance, 0);
+                            d.selected = Some(minor);
+                        }
                     }
                     0x2080 => {
                         assert_eq!((a.client, a.parent, a.object, a.len), (42, DEVICE, SUB, 4));
@@ -269,7 +275,8 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         if d.mode.legacy_ids() {
                             assert!(d.mode == Mode::LegacyPci);
                             i[2] = 100 + i[0];
-                            i[6] = i[0];
+                            i[6] = 0;
+                            d.selected = Some(i[0]);
                         } else {
                             let (m, gpu) = d.gpu.expect("idle GPU must be opened first");
                             assert!(live(gpu));
@@ -280,7 +287,8 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         i[3] = 9;
                     }
                     0x2080_1701 => {
-                        assert!(d.subdevice && live(d.gpu.unwrap().1));
+                        assert!(d.subdevice);
+                        assert!(d.mode == Mode::LegacyPci || live(d.gpu.unwrap().1));
                         assert_eq!((c.object, c.size), (SUB, 16));
                         let arch = if d.selected == Some(7) { 0x1a0 } else { 0x180 };
                         unsafe { *(c.params as *mut [u32; 4]) = [arch, 0, 0, 0] };
@@ -291,7 +299,7 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
             }
             RM_FREE => {
                 assert_eq!(unsafe { *data.cast::<[u32; 4]>() }, [42, 0, 42, u32::MAX]);
-                if d.selected.is_some() {
+                if d.selected.is_some() && d.mode != Mode::LegacyPci {
                     assert!(live(d.gpu.unwrap().1));
                 }
                 d.freed += 1;
@@ -316,6 +324,7 @@ unsafe extern "C" fn attr(out: *mut i32, key: i32, index: i32) -> i32 {
     let val = match (mode, key) {
         (_, 50) if has_pci => 1,
         // Reverse the two visible GPUs so PCI success cannot be faked by ordinal selection.
+        (Mode::LegacyPci, 33) if index >= 2 => 99,
         (Mode::PciMissing, 33) => 32 + 5,
         (_, 33) if has_pci => 32 + 7 - index,
         (Mode::InvalidDevice, 34) => return 101,
@@ -413,9 +422,7 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
         assert_eq!(d.pci_queries, queries);
         if mode.legacy_ids() || mode == Mode::DuplicatePci {
             assert!(d.probes.is_empty());
-            if mode != Mode::LegacyPci {
-                assert!(d.minors.is_empty());
-            }
+            assert!(d.minors.is_empty());
         }
         if let Mode::ProbeError(e) = mode {
             assert_eq!(d.probes, std::vec![0; if e == 4 { 64 } else { 1 }]);
@@ -425,7 +432,7 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
             assert_eq!(d.probes, [0, 0, 1, 2, 3, 4, 5, 6, 7]);
         }
         assert!(d.minors.len() <= 1);
-        if let Some(m) = expected_minor {
+        if let Some(m) = expected_minor.filter(|_| mode != Mode::LegacyPci) {
             assert_eq!(d.minors, [m]);
         }
         if matches!(
@@ -434,7 +441,7 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
         ) {
             assert!(d.probes.is_empty());
         }
-        if matches!(mode, Mode::BeforeInit | Mode::Reverse) {
+        if matches!(mode, Mode::BeforeInit | Mode::Reverse | Mode::TiedKeys) {
             assert_eq!(d.probes, [0, 1, 2, 3, 4, 5, 6, 7]);
             assert_eq!(d.minors, expected_minor.as_slice());
         }
@@ -506,12 +513,21 @@ fn visibility_before_init() {
     check(Mode::Single, 0, None);
     std::env::set_var(ORDER, "PCI_BUS_ID");
     std::env::set_var(VISIBLE, "0,0");
-    check(Mode::BeforeInit, 0, Some(6));
-    check(Mode::BeforeInit, 1, None);
+    masked_out(0);
+    masked_out(1);
     check(Mode::LegacyBeforeInit, 0, None);
     std::env::set_var(VISIBLE, "1,0,1");
-    masked_out(2);
+    for ordinal in 0..3 {
+        masked_out(ordinal);
+    }
     check(Mode::LegacyBeforeInit, 2, None);
+    std::env::set_var(VISIBLE, "0,0,foo");
+    masked_out(0);
+    for mask in ["0,foo", "0,99"] {
+        std::env::set_var(VISIBLE, mask);
+        check(Mode::BeforeInit, 0, Some(6));
+        masked_out(1);
+    }
     std::env::set_var(VISIBLE, "2,0");
     masked_out(0);
     masked_out(1);
@@ -520,6 +536,8 @@ fn visibility_before_init() {
     std::env::set_var(ORDER, "PCI_BUS_IDx");
     check(Mode::Reverse, 0, None);
     std::env::set_var(ORDER, "PCI_BUS_ID");
+    check(Mode::TiedKeys, 0, None);
+    check(Mode::TiedKeys, 1, None);
     check(Mode::Reverse, 0, Some(7));
     confirm_chip(false);
     for mode in [
@@ -648,6 +666,9 @@ fn confirm_chip(legacy: bool) {
     assert_eq!(query(0), Some(c"GB100"));
     DRIVER.with_borrow(|d| {
         assert_eq!(d.selected, Some(7));
+        if legacy {
+            assert!(d.minors.is_empty());
+        }
         assert_eq!((d.clients, d.freed), (2, 2));
         assert!(d.fds.iter().all(|&fd| !live(fd)));
     });

@@ -379,11 +379,6 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
     )
 }
 
-pub fn open_gpu_info_ops<O: GpuOs>(os: &mut O, info: &[u32; 8]) -> i32 {
-    // Legacy drivers without CARD_INFO only expose gpuInstance here.
-    open_gpu_minor_ops(os, info[6])
-}
-
 fn open_gpu_minor_ops<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
     if minor > 255 {
         return -19;
@@ -427,11 +422,8 @@ pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
     if rc != 0 {
         return (rc, -1, [0; 8]);
     }
-    let fd = open_gpu_info_ops(os, &info);
-    if fd < 0 {
-        return (fd, -1, [0; 8]);
-    }
-    (0, fd, info)
+    // Attached IDs need no extra FD. gpuInstance does not identify a Linux minor.
+    (0, -1, info)
 }
 
 fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
@@ -483,6 +475,20 @@ pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], coun
         }
         i += 1;
     }
+}
+
+// CARD_INFO can omit the PCI function, leaving ties even after sorting.
+fn unique_pci_keys(cards: &[CardInfo; 32], present: &[usize; 32], count: usize) -> bool {
+    let mut k = 1;
+    while k < count && k < 32 {
+        let left = present[k - 1];
+        let right = present[k];
+        if left >= 32 || right >= 32 || pci_key(&cards[left]) == pci_key(&cards[right]) {
+            return false;
+        }
+        k += 1;
+    }
+    true
 }
 
 fn card_matches(card: &CardInfo, domain: u32, bus: u16, slot: u16) -> bool {
@@ -550,6 +556,9 @@ fn resolve_card_ops<O: GpuOs>(
             return (-19, -1, [0; 8]);
         }
         sort_cards_by_pci(cards, &mut present, count);
+        if !unique_pci_keys(cards, &present, count) {
+            return (-19, -1, [0; 8]);
+        }
     }
     let (rc, target) = visible_target(os, ordinal, count);
     if rc != 0 {
@@ -593,7 +602,7 @@ fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32
     (prc, pfd, pinfo, prc == 0)
 }
 
-/// Acquire the GPU FD and RM handles without querying profiling topology.
+/// Acquire any required GPU FD and RM handles without querying profiling topology.
 /// The flag records a successful match against the CUDA PCI identity.
 /// The caller owns the client and any acquired GPU FD even on error.
 pub fn client_subdevice_ops<O: GpuOs>(

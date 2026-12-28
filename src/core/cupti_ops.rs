@@ -874,14 +874,15 @@ fn mark_visible(seen: u64, value: u32) -> Option<u64> {
     Some(seen | (1u64 << value))
 }
 
-/// Resolve the requested prefix only. Unsupported identifiers cannot safely
-/// be translated to present-minor ordinals before CUDA initialization.
+/// Stop at the first invalid entry. A duplicate anywhere in the valid
+/// prefix invalidates even an earlier selection.
 pub fn parse_cuda_visible_ordinal(
     raw: &[u8],
     logical_index: usize,
     device_count: u32,
 ) -> Option<u32> {
     let mut remaining = logical_index;
+    let mut selected = None;
     let mut seen = 0u64;
     let mut value = 0u32;
     const LEADING: u8 = 0;
@@ -893,13 +894,16 @@ pub fn parse_cuda_visible_ordinal(
         let byte = raw[i];
         if byte == b',' {
             if phase == LEADING || value >= device_count {
-                return None;
+                return selected;
             }
             seen = mark_visible(seen, value)?;
-            if remaining == 0 {
-                return Some(value);
+            if selected.is_none() {
+                if remaining == 0 {
+                    selected = Some(value);
+                } else {
+                    remaining -= 1;
+                }
             }
-            remaining -= 1;
             value = 0;
             phase = LEADING;
         } else if byte == b' ' || byte == b'\t' {
@@ -908,25 +912,28 @@ pub fn parse_cuda_visible_ordinal(
             }
         } else {
             if phase == TRAILING || byte < b'0' {
-                return None;
+                return selected;
             }
             let digit = byte - b'0';
             if digit > 9 {
-                return None;
+                return selected;
             }
             let next = value as u64 * 10 + digit as u64;
             if next > u32::MAX as u64 {
-                return None;
+                return selected;
             }
             value = next as u32;
             phase = DIGITS;
         }
         i += 1;
     }
-    if phase != LEADING && remaining == 0 && value < device_count {
-        mark_visible(seen, value)?;
+    if phase == LEADING || value >= device_count {
+        return selected;
+    }
+    mark_visible(seen, value)?;
+    if selected.is_none() && remaining == 0 {
         Some(value)
     } else {
-        None
+        selected
     }
 }

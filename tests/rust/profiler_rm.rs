@@ -107,6 +107,7 @@ struct Driver {
     card_info: bool,
     two_gpus: bool,
     duplicate: bool,
+    tied_keys: bool,
     visible: Option<&'static std::ffi::CStr>,
     order: Option<&'static std::ffi::CStr>,
     probes: Vec<u32>,
@@ -281,6 +282,9 @@ mod rm {
                 cards[31].minor_number = first + 1;
                 cards[31].pci_info.bus = DRIVER.with_borrow(|d| if d.duplicate { 42 } else { 2 });
                 cards[31].pci_info.function = 1;
+                if DRIVER.with_borrow(|d| d.tied_keys) {
+                    cards[31].pci_info = cards[0].pci_info;
+                }
             }
             return 0;
         }
@@ -369,9 +373,10 @@ mod rm {
                 let minor = if d.probe_error == 0 { id + 14 } else { id - 3 };
                 if d.card_info {
                     assert_eq!(d.minors, [minor]);
+                } else {
+                    assert_eq!(d.cuda_reply, Some((33, 0, if id == 3 { 42 } else { 2 })));
                 }
-                let instance = if d.card_info { 0 } else { minor };
-                *(p as *mut [u32; 8]) = [id, 0, 0, 0, 0, 0, instance, 0];
+                *(p as *mut [u32; 8]) = [id, 0, 0, 0, 0, 0, 0, 0];
             }
             0x20801701 => {
                 let arch = if d.arch != 0 { d.arch } else { 0x1a0 };
@@ -1105,8 +1110,15 @@ fn counter_discovery_before_init() {
             (true, 1, None, None, None),
             (true, 0, Some(c"1"), None, None),
             (true, 0, None, Some(c"FASTEST_FIRST"), None),
-            (true, 0, Some(c"0,0"), Some(c"PCI_BUS_ID"), Some(18)),
+            (true, 0, Some(c"0,0"), Some(c"PCI_BUS_ID"), None),
             (true, 1, Some(c"0,0"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c"0,0,foo"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c"0,foo"), Some(c"PCI_BUS_ID"), Some(18)),
+            (true, 1, Some(c"0,foo"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c"0,99"), Some(c"PCI_BUS_ID"), Some(18)),
+            (true, 1, Some(c"0,99"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c"1,0,1"), Some(c"PCI_BUS_ID"), None),
+            (true, 1, Some(c"1,0,1"), Some(c"PCI_BUS_ID"), None),
             (true, 2, Some(c"1,0,1"), Some(c"PCI_BUS_ID"), None),
             (true, 0, Some(c""), Some(c"PCI_BUS_ID"), None),
             (true, 0, Some(c"2,0"), Some(c"PCI_BUS_ID"), None),
@@ -1147,6 +1159,21 @@ fn counter_discovery_before_init() {
 #[test]
 fn counter_requires_unique_pci_match() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for ordinal in 0..2 {
+        DRIVER.replace(Driver {
+            card_info: true,
+            two_gpus: true,
+            tied_keys: true,
+            order: Some(c"PCI_BUS_ID"),
+            cuda_reply: Some((0, 3, 0)),
+            ..Default::default()
+        });
+        assert_eq!(counters::rupti_pm_auto_open(ordinal), -19);
+        let d = DRIVER.take();
+        assert_eq!(d.probes, [17, 18]);
+        assert!(d.minors.is_empty() && d.calls.is_empty());
+        assert_eq!(d.opened, d.closed);
+    }
     for (card_info, duplicate, bus, pci_error_id, info_error, rc) in [
         (true, true, 42, 0, 0, -19),
         (false, true, 42, 0, 0, -19),
@@ -1179,7 +1206,11 @@ fn counter_requires_unique_pci_match() {
             assert!(d.calls.starts_with(&[0x201, 0x21b, 0x21b]));
         }
         assert_eq!(d.calls.contains(&0x205), rc == 0 || info_error != 0);
-        assert_eq!(d.minors, (rc == 0).then_some(18).as_slice());
+        if card_info && rc == 0 {
+            assert_eq!(d.minors, [18]);
+        } else {
+            assert!(d.minors.is_empty());
+        }
         assert_eq!(d.opened.len(), d.closed.len());
         assert_eq!(d.freed, 1);
     }

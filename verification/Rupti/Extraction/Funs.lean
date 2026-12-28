@@ -3171,7 +3171,7 @@ def counter_ops.client_create_ops
           }), os4)
 
 /-- [rupti::counter_ops::open_gpu_minor_ops]:
-    Source: 'src/core/counter_ops.rs', lines 387:0-396:1 -/
+    Source: 'src/core/counter_ops.rs', lines 382:0-391:1 -/
 def counter_ops.open_gpu_minor_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (minor : Std.U32) :
   RustM (Std.I32 × O)
@@ -3186,19 +3186,8 @@ def counter_ops.open_gpu_minor_ops
       let (raw_gpu, os1) ← GpuOsInst.open_nvidia_minor os path
       counter_ops.validate_opened_fd GpuOsInst os1 raw_gpu
 
-/-- [rupti::counter_ops::open_gpu_info_ops]:
-    Source: 'src/core/counter_ops.rs', lines 382:0-385:1
-    Visibility: public -/
-def counter_ops.open_gpu_info_ops
-  {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
-  (info : Array Std.U32 8#usize) :
-  RustM (Std.I32 × O)
-  := do
-  let i ← Array.index_usize info 6#usize
-  counter_ops.open_gpu_minor_ops GpuOsInst os i
-
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 409:4-435:1
+    Source: 'src/core/counter_ops.rs', lines 404:4-427:1
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.resolve_gpu_by_pci_ops_loop.body
@@ -3207,7 +3196,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop.body
   (target_slot : Std.U16) (os : O) («matches» : Std.Usize)
   (matched_id : Std.U32) (i : Std.Usize) :
   RustM (ControlFlow (O × Std.Usize × Std.U32 × Std.Usize) (Std.I32 ×
-    Std.I32 × (Array Std.U32 8#usize) × O))
+    (Array Std.U32 8#usize) × O))
   := do
   if i < 32#usize
   then
@@ -3218,7 +3207,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop.body
       if rc != 0#i32
       then
         let a ← core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-        ok (done (rc, (-1)#i32, a, os1))
+        ok (done (rc, a, os1))
       else
         let (os2, matches1, matched_id1) ←
           if dom = domain
@@ -3244,24 +3233,17 @@ def counter_ops.resolve_gpu_by_pci_ops_loop.body
     if «matches» != 1#usize
     then
       let a ← core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-      ok (done ((-19)#i32, (-1)#i32, a, os))
+      ok (done ((-19)#i32, a, os))
     else
       let ((rc, info), os1) ← GpuOsInst.rm_gpu_info os root matched_id
       if rc != 0#i32
       then
         let a ← core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-        ok (done (rc, (-1)#i32, a, os1))
-      else
-        let (fd, os2) ← counter_ops.open_gpu_info_ops GpuOsInst os1 info
-        if fd < 0#i32
-        then
-          let a ←
-            core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-          ok (done (fd, (-1)#i32, a, os2))
-        else ok (done (0#i32, fd, info, os2))
+        ok (done (rc, a, os1))
+      else ok (done (0#i32, info, os1))
 
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 409:4-435:1
+    Source: 'src/core/counter_ops.rs', lines 404:4-427:1
     Visibility: public -/
 @[rust_loop]
 def counter_ops.resolve_gpu_by_pci_ops_loop
@@ -3269,7 +3251,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop
   (root : profiler_ops.RmIds) (ids : Array Std.U32 32#usize) (domain : Std.U32)
   (target_bus : Std.U16) (target_slot : Std.U16) («matches» : Std.Usize)
   (matched_id : Std.U32) (i : Std.Usize) :
-  RustM (Std.I32 × Std.I32 × (Array Std.U32 8#usize) × O)
+  RustM (Std.I32 × (Array Std.U32 8#usize) × O)
   := do
   loop
     (fun (os1, matches1, matched_id1, i1) =>
@@ -3278,7 +3260,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop
     (os, «matches», matched_id, i)
 
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]:
-    Source: 'src/core/counter_ops.rs', lines 398:0-435:1
+    Source: 'src/core/counter_ops.rs', lines 393:0-427:1
     Visibility: public -/
 def counter_ops.resolve_gpu_by_pci_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3286,13 +3268,13 @@ def counter_ops.resolve_gpu_by_pci_ops
   (target_bus : Std.U16) (target_slot : Std.U16) :
   RustM ((Std.I32 × Std.I32 × (Array Std.U32 8#usize)) × O)
   := do
-  let (i, i1, a, os1) ←
+  let (i, a, os1) ←
     counter_ops.resolve_gpu_by_pci_ops_loop GpuOsInst os root ids domain
       target_bus target_slot 0#usize 0#u32 0#usize
-  ok ((i, i1, a), os1)
+  ok ((i, (-1)#i32, a), os1)
 
 /-- [rupti::counter_ops::minor_present]:
-    Source: 'src/core/counter_ops.rs', lines 437:0-442:1 -/
+    Source: 'src/core/counter_ops.rs', lines 429:0-434:1 -/
 def counter_ops.minor_present
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (minor : Std.U32) :
   RustM (Std.I32 × O)
@@ -3303,7 +3285,7 @@ def counter_ops.minor_present
   | core.option.Option.Some path => GpuOsInst.nvidia_minor_exists os path
 
 /-- [rupti::counter_ops::visible_target]:
-    Source: 'src/core/counter_ops.rs', lines 446:0-459:1 -/
+    Source: 'src/core/counter_ops.rs', lines 438:0-451:1 -/
 def counter_ops.visible_target
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (ordinal : Std.U32)
   (count : Std.Usize) :
@@ -3330,7 +3312,7 @@ def counter_ops.visible_target
              ok ((0#i32, i2), os1)
 
 /-- [rupti::counter_ops::pci_key]:
-    Source: 'src/core/counter_ops.rs', lines 461:0-464:1 -/
+    Source: 'src/core/counter_ops.rs', lines 453:0-456:1 -/
 def counter_ops.pci_key (card : rm_proto.CardInfo) : RustM Std.U64 := do
   let i ← lift (UScalar.cast .U64 card.pci_info.domain)
   let i1 ← i <<< 24#i32
@@ -3344,7 +3326,7 @@ def counter_ops.pci_key (card : rm_proto.CardInfo) : RustM Std.U64 := do
   ok (i7 ||| i8)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 471:8-483:9
+    Source: 'src/core/counter_ops.rs', lines 463:8-475:9
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.sort_cards_by_pci_loop0_loop0.body
@@ -3377,7 +3359,7 @@ def counter_ops.sort_cards_by_pci_loop0_loop0.body
   else ok (done indices)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 471:8-483:9
+    Source: 'src/core/counter_ops.rs', lines 463:8-475:9
     Visibility: public -/
 @[rust_loop]
 def counter_ops.sort_cards_by_pci_loop0_loop0
@@ -3391,7 +3373,7 @@ def counter_ops.sort_cards_by_pci_loop0_loop0
     (indices, j)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 469:4-485:5
+    Source: 'src/core/counter_ops.rs', lines 461:4-477:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.sort_cards_by_pci_loop0.body
@@ -3412,7 +3394,7 @@ def counter_ops.sort_cards_by_pci_loop0.body
   else ok (done indices)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 469:4-485:5
+    Source: 'src/core/counter_ops.rs', lines 461:4-477:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.sort_cards_by_pci_loop0
@@ -3426,7 +3408,7 @@ def counter_ops.sort_cards_by_pci_loop0
     (indices, i)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]:
-    Source: 'src/core/counter_ops.rs', lines 467:0-486:1
+    Source: 'src/core/counter_ops.rs', lines 459:0-478:1
     Visibility: public -/
 @[reducible]
 def counter_ops.sort_cards_by_pci
@@ -3436,8 +3418,62 @@ def counter_ops.sort_cards_by_pci
   := do
   counter_ops.sort_cards_by_pci_loop0 cards indices count 1#usize
 
+/-- [rupti::counter_ops::unique_pci_keys]: loop body 0:
+    Source: 'src/core/counter_ops.rs', lines 483:4-492:1 -/
+@[rust_loop_body]
+def counter_ops.unique_pci_keys_loop.body
+  (cards : Array rm_proto.CardInfo 32#usize)
+  (present : Array Std.Usize 32#usize) (count : Std.Usize) (k : Std.Usize) :
+  RustM (ControlFlow Std.Usize Bool)
+  := do
+  if k < count
+  then
+    if k < 32#usize
+    then
+      let i ← k - 1#usize
+      let left ← Array.index_usize present i
+      let right ← Array.index_usize present k
+      if left >= 32#usize
+      then ok (done false)
+      else
+        if right >= 32#usize
+        then ok (done false)
+        else
+          let ci ← Array.index_usize cards left
+          let i1 ← counter_ops.pci_key ci
+          let ci1 ← Array.index_usize cards right
+          let i2 ← counter_ops.pci_key ci1
+          if i1 = i2
+          then ok (done false)
+          else let k1 ← k + 1#usize
+               ok (cont k1)
+    else ok (done true)
+  else ok (done true)
+
+/-- [rupti::counter_ops::unique_pci_keys]: loop 0:
+    Source: 'src/core/counter_ops.rs', lines 483:4-492:1 -/
+@[rust_loop]
+def counter_ops.unique_pci_keys_loop
+  (cards : Array rm_proto.CardInfo 32#usize)
+  (present : Array Std.Usize 32#usize) (count : Std.Usize) (k : Std.Usize) :
+  RustM Bool
+  := do
+  loop
+    (fun k1 => counter_ops.unique_pci_keys_loop.body cards present count k1)
+    k
+
+/-- [rupti::counter_ops::unique_pci_keys]:
+    Source: 'src/core/counter_ops.rs', lines 481:0-492:1 -/
+@[reducible]
+def counter_ops.unique_pci_keys
+  (cards : Array rm_proto.CardInfo 32#usize)
+  (present : Array Std.Usize 32#usize) (count : Std.Usize) :
+  RustM Bool
+  := do
+  counter_ops.unique_pci_keys_loop cards present count 1#usize
+
 /-- [rupti::counter_ops::card_matches]:
-    Source: 'src/core/counter_ops.rs', lines 488:0-491:1 -/
+    Source: 'src/core/counter_ops.rs', lines 494:0-497:1 -/
 def counter_ops.card_matches
   (card : rm_proto.CardInfo) (domain : Std.U32) (bus : Std.U16)
   (slot : Std.U16) :
@@ -3457,7 +3493,7 @@ def counter_ops.card_matches
   else ok false
 
 /-- [rupti::counter_ops::open_card]:
-    Source: 'src/core/counter_ops.rs', lines 494:0-505:1 -/
+    Source: 'src/core/counter_ops.rs', lines 500:0-511:1 -/
 def counter_ops.open_card
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (card : rm_proto.CardInfo) :
@@ -3479,7 +3515,7 @@ def counter_ops.open_card
     else ok ((0#i32, fd, info), os2)
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 519:8-525:9 -/
+    Source: 'src/core/counter_ops.rs', lines 525:8-531:9 -/
 @[rust_loop_body]
 def counter_ops.resolve_card_ops_loop0.body
   (cards : Array rm_proto.CardInfo 32#usize) (i : Std.U32) (i1 : Std.U16)
@@ -3503,7 +3539,7 @@ def counter_ops.resolve_card_ops_loop0.body
   else ok (done («matches», matched_idx))
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 519:8-525:9 -/
+    Source: 'src/core/counter_ops.rs', lines 525:8-531:9 -/
 @[rust_loop]
 def counter_ops.resolve_card_ops_loop0
   (cards : Array rm_proto.CardInfo 32#usize) (i : Std.U32) (i1 : Std.U16)
@@ -3518,7 +3554,7 @@ def counter_ops.resolve_card_ops_loop0
     («matches», matched_idx, i3)
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 534:4-563:1 -/
+    Source: 'src/core/counter_ops.rs', lines 540:4-572:1 -/
 @[rust_loop_body]
 def counter_ops.resolve_card_ops_loop1.body
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (root : profiler_ops.RmIds)
@@ -3564,24 +3600,31 @@ def counter_ops.resolve_card_ops_loop1.body
       if b
       then
         let present1 ← counter_ops.sort_cards_by_pci cards present count
-        let ((rc, target), os2) ←
-          counter_ops.visible_target GpuOsInst os1 ordinal count
-        if rc != 0#i32
+        let b1 ← counter_ops.unique_pci_keys cards present1 count
+        if b1
         then
-          let a ←
-            core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-          ok (done ((rc, (-1)#i32, a), os2))
-        else
-          let selected ← Array.index_usize present1 target
-          if selected >= 32#usize
+          let ((rc, target), os2) ←
+            counter_ops.visible_target GpuOsInst os1 ordinal count
+          if rc != 0#i32
           then
             let a ←
               core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
-            ok (done (((-19)#i32, (-1)#i32, a), os2))
+            ok (done ((rc, (-1)#i32, a), os2))
           else
-            let ci ← Array.index_usize cards selected
-            let (t, os3) ← counter_ops.open_card GpuOsInst os2 root ci
-            ok (done (t, os3))
+            let selected ← Array.index_usize present1 target
+            if selected >= 32#usize
+            then
+              let a ←
+                core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
+              ok (done (((-19)#i32, (-1)#i32, a), os2))
+            else
+              let ci ← Array.index_usize cards selected
+              let (t, os3) ← counter_ops.open_card GpuOsInst os2 root ci
+              ok (done (t, os3))
+        else
+          let a ←
+            core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
+          ok (done (((-19)#i32, (-1)#i32, a), os1))
       else
         let a ← core.array.repeat 8#usize core.U32.Insts.CoreCloneClone 0#u32
         ok (done (((-19)#i32, (-1)#i32, a), os1))
@@ -3605,7 +3648,7 @@ def counter_ops.resolve_card_ops_loop1.body
           ok (done (t, os2))
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 534:4-563:1 -/
+    Source: 'src/core/counter_ops.rs', lines 540:4-572:1 -/
 @[rust_loop]
 def counter_ops.resolve_card_ops_loop1
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3620,7 +3663,7 @@ def counter_ops.resolve_card_ops_loop1
     (os, present, count, i)
 
 /-- [rupti::counter_ops::resolve_card_ops]:
-    Source: 'src/core/counter_ops.rs', lines 507:0-563:1 -/
+    Source: 'src/core/counter_ops.rs', lines 513:0-572:1 -/
 def counter_ops.resolve_card_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (cards : Array rm_proto.CardInfo 32#usize)
@@ -3651,7 +3694,7 @@ def counter_ops.resolve_card_ops
       0#usize 0#usize
 
 /-- [rupti::counter_ops::card_info_unsupported]:
-    Source: 'src/core/counter_ops.rs', lines 566:0-568:1
+    Source: 'src/core/counter_ops.rs', lines 575:0-577:1
     Visibility: public -/
 def counter_ops.card_info_unsupported (rc : Std.I32) : RustM Bool := do
   match rc with
@@ -3662,7 +3705,7 @@ def counter_ops.card_info_unsupported (rc : Std.I32) : RustM Bool := do
   | _ => ok false
 
 /-- [rupti::counter_ops::resolve_gpu_ops]:
-    Source: 'src/core/counter_ops.rs', lines 570:0-594:1 -/
+    Source: 'src/core/counter_ops.rs', lines 579:0-603:1 -/
 def counter_ops.resolve_gpu_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (ordinal : Std.U32) :
@@ -3709,7 +3752,7 @@ def counter_ops.resolve_gpu_ops
         ok ((card_rc, (-1)#i32, a, false), os2)
 
 /-- [rupti::counter_ops::client_subdevice_ops]:
-    Source: 'src/core/counter_ops.rs', lines 599:0-623:1
+    Source: 'src/core/counter_ops.rs', lines 608:0-632:1
     Visibility: public -/
 def counter_ops.client_subdevice_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3748,7 +3791,7 @@ def counter_ops.client_subdevice_ops
           }, pci_matched), os3, { client with gpu := gpu_fd })
 
 /-- [rupti::counter_ops::client_device_ops]:
-    Source: 'src/core/counter_ops.rs', lines 625:0-639:1
+    Source: 'src/core/counter_ops.rs', lines 634:0-648:1
     Visibility: public -/
 def counter_ops.client_device_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3767,7 +3810,7 @@ def counter_ops.client_device_ops
     else ok ((0#i32, core.option.Option.Some top), os2, client1)
 
 /-- [rupti::counter_ops::push_write_ops]:
-    Source: 'src/core/counter_ops.rs', lines 641:0-655:1
+    Source: 'src/core/counter_ops.rs', lines 650:0-664:1
     Visibility: public -/
 def counter_ops.push_write_ops
   (batch : rm_proto.Batch) (offset : Std.U32) (value : Std.U32)
@@ -3785,7 +3828,7 @@ def counter_ops.push_write_ops
     ok (true, { batch with count := i, ops := a })
 
 /-- [rupti::counter_ops::exec_batch_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 670:4-675:5
+    Source: 'src/core/counter_ops.rs', lines 679:4-684:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_batch_ops_loop.body
@@ -3810,7 +3853,7 @@ def counter_ops.exec_batch_ops_loop.body
   else ok (done ok1)
 
 /-- [rupti::counter_ops::exec_batch_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 670:4-675:5
+    Source: 'src/core/counter_ops.rs', lines 679:4-684:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_batch_ops_loop
@@ -3823,7 +3866,7 @@ def counter_ops.exec_batch_ops_loop
     (i, ok1)
 
 /-- [rupti::counter_ops::exec_batch_ops]:
-    Source: 'src/core/counter_ops.rs', lines 657:0-684:1
+    Source: 'src/core/counter_ops.rs', lines 666:0-693:1
     Visibility: public -/
 def counter_ops.exec_batch_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3848,7 +3891,7 @@ def counter_ops.exec_batch_ops
       else ok (0#i32, os1, { batch1 with count := 0#u32 })
 
 /-- [rupti::counter_ops::disarm_stream_units_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 694:4-699:5
+    Source: 'src/core/counter_ops.rs', lines 703:4-708:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.disarm_stream_units_ops_loop.body
@@ -3873,7 +3916,7 @@ def counter_ops.disarm_stream_units_ops_loop.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::disarm_stream_units_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 694:4-699:5
+    Source: 'src/core/counter_ops.rs', lines 703:4-708:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.disarm_stream_units_ops_loop
@@ -3887,7 +3930,7 @@ def counter_ops.disarm_stream_units_ops_loop
     (batch, i)
 
 /-- [rupti::counter_ops::disarm_stream_units_ops]:
-    Source: 'src/core/counter_ops.rs', lines 686:0-701:1
+    Source: 'src/core/counter_ops.rs', lines 695:0-710:1
     Visibility: public -/
 def counter_ops.disarm_stream_units_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3941,7 +3984,7 @@ def pma.pm_periodic_stop_write
     | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 714:4-719:5
+    Source: 'src/core/counter_ops.rs', lines 723:4-728:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.client_stop_periodic_ops_loop.body
@@ -3964,7 +4007,7 @@ def counter_ops.client_stop_periodic_ops_loop.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 714:4-719:5
+    Source: 'src/core/counter_ops.rs', lines 723:4-728:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.client_stop_periodic_ops_loop
@@ -3977,7 +4020,7 @@ def counter_ops.client_stop_periodic_ops_loop
     (batch, i)
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]:
-    Source: 'src/core/counter_ops.rs', lines 703:0-724:1
+    Source: 'src/core/counter_ops.rs', lines 712:0-733:1
     Visibility: public -/
 def counter_ops.client_stop_periodic_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4006,7 +4049,7 @@ def counter_ops.client_stop_periodic_ops
   else ok (0#i32, os, client)
 
 /-- [rupti::counter_ops::client_release_ops]:
-    Source: 'src/core/counter_ops.rs', lines 726:0-759:1
+    Source: 'src/core/counter_ops.rs', lines 735:0-768:1
     Visibility: public -/
 def counter_ops.client_release_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4094,7 +4137,7 @@ def counter_ops.client_release_ops
       })
 
 /-- [rupti::counter_ops::client_drop_ops]:
-    Source: 'src/core/counter_ops.rs', lines 761:0-776:1
+    Source: 'src/core/counter_ops.rs', lines 770:0-785:1
     Visibility: public -/
 def counter_ops.client_drop_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4129,7 +4172,7 @@ def counter_ops.client_drop_ops
   else ok (rc, os3, { client1 with gpu := i1, map_fd := i })
 
 /-- [rupti::counter_ops::count_topology_sms]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 785:4-788:5 -/
+    Source: 'src/core/counter_ops.rs', lines 794:4-797:5 -/
 @[rust_loop_body]
 def counter_ops.count_topology_sms_loop.body
   (a : Array Std.U16 32#usize) (gpcs : Std.Usize) (acc : Std.U32)
@@ -4150,7 +4193,7 @@ def counter_ops.count_topology_sms_loop.body
   else ok (done acc)
 
 /-- [rupti::counter_ops::count_topology_sms]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 785:4-788:5 -/
+    Source: 'src/core/counter_ops.rs', lines 794:4-797:5 -/
 @[rust_loop]
 def counter_ops.count_topology_sms_loop
   (a : Array Std.U16 32#usize) (acc : Std.U32) (i : Std.Usize)
@@ -4162,7 +4205,7 @@ def counter_ops.count_topology_sms_loop
     (acc, i)
 
 /-- [rupti::counter_ops::count_topology_sms]:
-    Source: 'src/core/counter_ops.rs', lines 778:0-790:1 -/
+    Source: 'src/core/counter_ops.rs', lines 787:0-799:1 -/
 def counter_ops.count_topology_sms
   (top : rm_proto.Topology) : RustM Std.U32 := do
   if top.sms != 0#u32
@@ -4188,7 +4231,7 @@ def rm_proto.Stream.empty : RustM rm_proto.Stream := do
     }
 
 /-- [rupti::counter_ops::client_setup_stream_ops]:
-    Source: 'src/core/counter_ops.rs', lines 792:0-843:1 -/
+    Source: 'src/core/counter_ops.rs', lines 801:0-852:1 -/
 def counter_ops.client_setup_stream_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (top : rm_proto.Topology)
@@ -4383,7 +4426,7 @@ def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
   else ok (UScalar.cast .U32 total)
 
 /-- [rupti::counter_ops::client_setup_program_map_ops]:
-    Source: 'src/core/counter_ops.rs', lines 845:0-894:1 -/
+    Source: 'src/core/counter_ops.rs', lines 854:0-903:1 -/
 def counter_ops.client_setup_program_map_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (top : rm_proto.Topology)
@@ -4509,7 +4552,7 @@ def pma.variant
   | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::client_setup_inner_ops]:
-    Source: 'src/core/counter_ops.rs', lines 896:0-913:1 -/
+    Source: 'src/core/counter_ops.rs', lines 905:0-922:1 -/
 def counter_ops.client_setup_inner_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (ordinal : Std.U32) :
@@ -4544,7 +4587,7 @@ def counter_ops.client_setup_inner_ops
           v buf_size
 
 /-- [rupti::counter_ops::client_setup_ops]:
-    Source: 'src/core/counter_ops.rs', lines 915:0-942:1
+    Source: 'src/core/counter_ops.rs', lines 924:0-951:1
     Visibility: public -/
 def counter_ops.client_setup_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4577,7 +4620,7 @@ def counter_ops.client_setup_ops
       }), os1)
 
 /-- [rupti::counter_ops::auto_open_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 944:0-963:1
+    Source: 'src/core/counter_ops.rs', lines 953:0-972:1
     Visibility: public -/
 def counter_ops.auto_open_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4600,7 +4643,7 @@ def counter_ops.auto_open_slot_ops
       | core.option.Option.Some _ => ok (0#i32, os2, active_opt)
 
 /-- [rupti::counter_ops::auto_close_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 965:0-980:1
+    Source: 'src/core/counter_ops.rs', lines 974:0-989:1
     Visibility: public -/
 def counter_ops.auto_close_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4867,7 +4910,7 @@ def pma.pmm_unit_mux_write
     | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 993:4-1003:5
+    Source: 'src/core/counter_ops.rs', lines 1002:4-1012:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_muxes_ops_loop0.body
@@ -4899,7 +4942,7 @@ def counter_ops.program_stream_muxes_ops_loop0.body
   else ok (done (os, batch))
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 993:4-1003:5
+    Source: 'src/core/counter_ops.rs', lines 1002:4-1012:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_muxes_ops_loop0
@@ -4915,7 +4958,7 @@ def counter_ops.program_stream_muxes_ops_loop0
     (os, batch, i, more)
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1006:4-1020:5
+    Source: 'src/core/counter_ops.rs', lines 1015:4-1029:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_muxes_ops_loop1.body
@@ -4961,7 +5004,7 @@ def counter_ops.program_stream_muxes_ops_loop1.body
   else ok (done (os, batch))
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1006:4-1020:5
+    Source: 'src/core/counter_ops.rs', lines 1015:4-1029:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_muxes_ops_loop1
@@ -4978,7 +5021,7 @@ def counter_ops.program_stream_muxes_ops_loop1
     (os, batch, group, ok1)
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]:
-    Source: 'src/core/counter_ops.rs', lines 982:0-1022:1
+    Source: 'src/core/counter_ops.rs', lines 991:0-1031:1
     Visibility: public -/
 def counter_ops.program_stream_muxes_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -5383,7 +5426,7 @@ def pma.pmm_stream_unit
         | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1052:16-1061:17
+    Source: 'src/core/counter_ops.rs', lines 1061:16-1070:17
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_units_ops_loop0_loop0.body
@@ -5405,7 +5448,7 @@ def counter_ops.program_stream_units_ops_loop0_loop0.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1052:16-1061:17
+    Source: 'src/core/counter_ops.rs', lines 1061:16-1070:17
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_units_ops_loop0_loop0
@@ -5420,7 +5463,7 @@ def counter_ops.program_stream_units_ops_loop0_loop0
     (batch, step, more)
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1036:4-1070:5
+    Source: 'src/core/counter_ops.rs', lines 1045:4-1079:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_units_ops_loop0.body
@@ -5476,7 +5519,7 @@ def counter_ops.program_stream_units_ops_loop0.body
   else ok (done (armed_count, os, armed))
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1036:4-1070:5
+    Source: 'src/core/counter_ops.rs', lines 1045:4-1079:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_units_ops_loop0
@@ -5494,7 +5537,7 @@ def counter_ops.program_stream_units_ops_loop0
     (os, armed, batch, armed_count, slot)
 
 /-- [rupti::counter_ops::program_stream_units_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1024:0-1072:1
+    Source: 'src/core/counter_ops.rs', lines 1033:0-1081:1
     Visibility: public -/
 def counter_ops.program_stream_units_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -5872,7 +5915,7 @@ def pma.pm_periodic_setup_write
       (Std.U32 × Std.U32 × Std.U32) residual
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1100:4-1110:5
+    Source: 'src/core/counter_ops.rs', lines 1109:4-1119:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_periodic_setup_ops_loop0.body
@@ -5904,7 +5947,7 @@ def counter_ops.exec_periodic_setup_ops_loop0.body
   else ok (done (batch, idx, err))
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1100:4-1110:5
+    Source: 'src/core/counter_ops.rs', lines 1109:4-1119:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_periodic_setup_ops_loop0
@@ -5919,7 +5962,7 @@ def counter_ops.exec_periodic_setup_ops_loop0
     (batch, idx, err, more)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1121:4-1131:5
+    Source: 'src/core/counter_ops.rs', lines 1130:4-1140:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_periodic_setup_ops_loop1.body
@@ -5947,7 +5990,7 @@ def counter_ops.exec_periodic_setup_ops_loop1.body
   else ok (done (batch, err))
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1121:4-1131:5
+    Source: 'src/core/counter_ops.rs', lines 1130:4-1140:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_periodic_setup_ops_loop1
@@ -5962,7 +6005,7 @@ def counter_ops.exec_periodic_setup_ops_loop1
     (batch, idx, err, more2)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1074:0-1142:1
+    Source: 'src/core/counter_ops.rs', lines 1083:0-1151:1
     Visibility: public -/
 def counter_ops.exec_periodic_setup_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6383,7 +6426,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti::counter_ops::drain_span_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1156:4-1193:5
+    Source: 'src/core/counter_ops.rs', lines 1165:4-1202:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.drain_span_ops_loop.body
@@ -6465,7 +6508,7 @@ def counter_ops.drain_span_ops_loop.body
     else ok (done (off, acc, out, emitted))
 
 /-- [rupti::counter_ops::drain_span_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1156:4-1193:5
+    Source: 'src/core/counter_ops.rs', lines 1165:4-1202:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.drain_span_ops_loop
@@ -6483,7 +6526,7 @@ def counter_ops.drain_span_ops_loop
     (acc, out, emitted, off, full)
 
 /-- [rupti::counter_ops::drain_span_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1144:0-1195:1
+    Source: 'src/core/counter_ops.rs', lines 1153:0-1204:1
     Visibility: public -/
 def counter_ops.drain_span_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6539,7 +6582,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1197:0-1293:1
+    Source: 'src/core/counter_ops.rs', lines 1206:0-1302:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6906,7 +6949,7 @@ def counter_ops.drain_client_ops
                         { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1295:0-1337:1
+    Source: 'src/core/counter_ops.rs', lines 1304:0-1346:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6993,7 +7036,7 @@ def counter_ops.stream_start_slot_ops
             ok (rc, os2, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1339:0-1347:1
+    Source: 'src/core/counter_ops.rs', lines 1348:0-1356:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7022,7 +7065,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1349:0-1358:1
+    Source: 'src/core/counter_ops.rs', lines 1358:0-1367:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7043,7 +7086,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1361:0-1372:1
+    Source: 'src/core/counter_ops.rs', lines 1370:0-1381:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -7055,22 +7098,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1362:4-1362:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1371:4-1371:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1363:4-1363:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1372:4-1372:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1364:4-1364:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1373:4-1373:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1365:4-1365:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1374:4-1374:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 
@@ -8994,29 +9037,30 @@ def cupti_ops.mark_visible
       ok (core.option.Option.Some i3)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::TRAILING]
-    Source: 'src/core/cupti_ops.rs', lines 889:4-889:27 -/
+    Source: 'src/core/cupti_ops.rs', lines 890:4-890:27 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.TRAILING : Std.U8 := 2#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::DIGITS]
-    Source: 'src/core/cupti_ops.rs', lines 888:4-888:25 -/
+    Source: 'src/core/cupti_ops.rs', lines 889:4-889:25 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.DIGITS : Std.U8 := 1#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::LEADING]
-    Source: 'src/core/cupti_ops.rs', lines 887:4-887:26 -/
+    Source: 'src/core/cupti_ops.rs', lines 888:4-888:26 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.LEADING : Std.U8 := 0#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 892:4-932:1
+    Source: 'src/core/cupti_ops.rs', lines 893:4-939:1
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.parse_cuda_visible_ordinal_loop.body
   (raw : Slice Std.U8) (device_count : Std.U32) (remaining : Std.Usize)
-  (seen : Std.U64) (value : Std.U32) (phase : Std.U8) (i : Std.Usize) :
-  RustM (ControlFlow (Std.Usize × Std.U64 × Std.U32 × Std.U8 × Std.Usize)
-    (core.option.Option Std.U32))
+  (selected : core.option.Option Std.U32) (seen : Std.U64) (value : Std.U32)
+  (phase : Std.U8) (i : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × (core.option.Option Std.U32) × Std.U64 ×
+    Std.U32 × Std.U8 × Std.Usize) (core.option.Option Std.U32))
   := do
   let i1 ← core.slice.Slice.len raw
   if i < i1
@@ -9025,27 +9069,34 @@ def cupti_ops.parse_cuda_visible_ordinal_loop.body
     if byte = 44#u8
     then
       if phase = cupti_ops.parse_cuda_visible_ordinal.LEADING
-      then ok (done core.option.Option.None)
+      then ok (done selected)
       else
         if value >= device_count
-        then ok (done core.option.Option.None)
+        then ok (done selected)
         else
           let o ← cupti_ops.mark_visible seen value
           let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
           match cf with
           | core.ops.control_flow.ControlFlow.Continue val =>
-            if remaining = 0#usize
-            then ok (done (core.option.Option.Some value))
-            else
-              let remaining1 ← remaining - 1#usize
-              let i2 ← i + 1#usize
-              ok (cont (remaining1, val, 0#u32,
-                cupti_ops.parse_cuda_visible_ordinal.LEADING, i2))
+            let b ← core.option.Option.is_none selected
+            let (remaining1, selected1) ←
+              if b
+              then
+                if remaining = 0#usize
+                then ok (remaining, core.option.Option.Some value)
+                else
+                  do
+                  let remaining2 ← remaining - 1#usize
+                  ok (remaining2, selected)
+              else ok (remaining, selected)
+            let i2 ← i + 1#usize
+            ok (cont (remaining1, selected1, val, 0#u32,
+              cupti_ops.parse_cuda_visible_ordinal.LEADING, i2))
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let o1 ←
+            let selected1 ←
               core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
                 Std.U32 residual
-            ok (done o1)
+            ok (done selected1)
     else
       if byte = 32#u8
       then
@@ -9054,7 +9105,7 @@ def cupti_ops.parse_cuda_visible_ordinal_loop.body
           then ok cupti_ops.parse_cuda_visible_ordinal.TRAILING
           else ok phase
         let i2 ← i + 1#usize
-        ok (cont (remaining, seen, value, phase1, i2))
+        ok (cont (remaining, selected, seen, value, phase1, i2))
       else
         if byte = 9#u8
         then
@@ -9063,17 +9114,17 @@ def cupti_ops.parse_cuda_visible_ordinal_loop.body
             then ok cupti_ops.parse_cuda_visible_ordinal.TRAILING
             else ok phase
           let i2 ← i + 1#usize
-          ok (cont (remaining, seen, value, phase1, i2))
+          ok (cont (remaining, selected, seen, value, phase1, i2))
         else
           if phase = cupti_ops.parse_cuda_visible_ordinal.TRAILING
-          then ok (done core.option.Option.None)
+          then ok (done selected)
           else
             if byte < 48#u8
-            then ok (done core.option.Option.None)
+            then ok (done selected)
             else
               let digit ← byte - 48#u8
               if digit > 9#u8
-              then ok (done core.option.Option.None)
+              then ok (done selected)
               else
                 let i2 ← lift (UScalar.cast .U64 value)
                 let i3 ← i2 * 10#u64
@@ -9081,50 +9132,54 @@ def cupti_ops.parse_cuda_visible_ordinal_loop.body
                 let next ← i3 + i4
                 let i5 ← lift (UScalar.cast .U64 core.num.U32.MAX)
                 if next > i5
-                then ok (done core.option.Option.None)
+                then ok (done selected)
                 else
                   let value1 ← lift (UScalar.cast .U32 next)
                   let i6 ← i + 1#usize
-                  ok (cont (remaining, seen, value1,
+                  ok (cont (remaining, selected, seen, value1,
                     cupti_ops.parse_cuda_visible_ordinal.DIGITS, i6))
   else
-    if phase != cupti_ops.parse_cuda_visible_ordinal.LEADING
-    then
-      if remaining = 0#usize
-      then
-        if value < device_count
-        then
-          let o ← cupti_ops.mark_visible seen value
-          let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            ok (done (core.option.Option.Some value))
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let o1 ←
-              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                Std.U32 residual
-            ok (done o1)
-        else ok (done core.option.Option.None)
-      else ok (done core.option.Option.None)
-    else ok (done core.option.Option.None)
+    if phase = cupti_ops.parse_cuda_visible_ordinal.LEADING
+    then ok (done selected)
+    else
+      if value >= device_count
+      then ok (done selected)
+      else
+        let o ← cupti_ops.mark_visible seen value
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let b ← core.option.Option.is_none selected
+          if b
+          then
+            if remaining = 0#usize
+            then ok (done (core.option.Option.Some value))
+            else ok (done selected)
+          else ok (done selected)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let selected1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              Std.U32 residual
+          ok (done selected1)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 892:4-932:1
+    Source: 'src/core/cupti_ops.rs', lines 893:4-939:1
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.parse_cuda_visible_ordinal_loop
   (raw : Slice Std.U8) (device_count : Std.U32) (remaining : Std.Usize)
-  (seen : Std.U64) (value : Std.U32) (phase : Std.U8) (i : Std.Usize) :
+  (selected : core.option.Option Std.U32) (seen : Std.U64) (value : Std.U32)
+  (phase : Std.U8) (i : Std.Usize) :
   RustM (core.option.Option Std.U32)
   := do
   loop
-    (fun (remaining1, seen1, value1, phase1, i1) =>
+    (fun (remaining1, selected1, seen1, value1, phase1, i1) =>
       cupti_ops.parse_cuda_visible_ordinal_loop.body raw device_count
-      remaining1 seen1 value1 phase1 i1)
-    (remaining, seen, value, phase, i)
+      remaining1 selected1 seen1 value1 phase1 i1)
+    (remaining, selected, seen, value, phase, i)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]:
-    Source: 'src/core/cupti_ops.rs', lines 879:0-932:1
+    Source: 'src/core/cupti_ops.rs', lines 879:0-939:1
     Visibility: public -/
 @[reducible]
 def cupti_ops.parse_cuda_visible_ordinal
@@ -9132,7 +9187,8 @@ def cupti_ops.parse_cuda_visible_ordinal
   RustM (core.option.Option Std.U32)
   := do
   cupti_ops.parse_cuda_visible_ordinal_loop raw device_count logical_index
-    0#u64 0#u32 cupti_ops.parse_cuda_visible_ordinal.LEADING 0#usize
+    core.option.Option.None 0#u64 0#u32
+    cupti_ops.parse_cuda_visible_ordinal.LEADING 0#usize
 
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/core/event.rs', lines 2:9-2:14

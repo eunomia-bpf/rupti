@@ -683,6 +683,19 @@ theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.Client
   unfold CoreModels.core.option.Option.take
   simp [hidle, haddr, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst, cntGpuInst]
 
+theorem client_drop_attached_gpu (s : CntLog) (client : counter_ops.ClientState)
+    (hidle : client.stream.streaming = false) (haddr : client.mapping.address = 0#usize)
+    (hprog : client.programmed = .None) (hchan : client.channel = .None)
+    (hroot : client.root.client.val ≠ 0) (hrfd : 0 ≤ client.root.fd.val)
+    (hmap : client.map_fd = (-1)#i32) (hgpu : client.gpu = (-1)#i32) :
+    counter_ops.client_drop_ops cntLogInst s client ⦃ res =>
+      res.2.1.frees = s.frees + 1 ∧ res.2.1.closes = s.closes + 1 ∧
+      res.2.2.gpu = (-1)#i32 ∧ res.2.2.root.fd = (-1)#i32 ⦄ := by
+  unfold counter_ops.client_drop_ops counter_ops.client_release_ops
+    counter_ops.client_stop_periodic_ops counter_ops.client_profiler
+  unfold CoreModels.core.option.Option.take
+  simp [hidle, haddr, hprog, hchan, hroot, hmap, hgpu, hrfd, cntLogInst, cntGpuInst]
+
 private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client : counter_ops.ClientState)
     (ord : U32) (hpci : s.cudaPci.1 = 0#i32) (herr : s.gpuIdsRc ≠ 0#i32) :
     counter_ops.client_setup_inner_ops cntLogInst s client ord ⦃ res =>
@@ -1110,39 +1123,20 @@ theorem open_gpu_minor_ops_fd_conservation (os : ContainerOs) (minor : U32) :
             fun h => absurd h hneg,
             fun h' => absurd h' hgt⟩
 
-/-- The legacy gpuInstance path uses the same checked minor open. -/
-theorem open_gpu_info_ops_fd_conservation (os : ContainerOs) (info : Array U32 8#usize) :
-    counter_ops.open_gpu_info_ops containerGpuInst os info ⦃ res =>
-      res.2.cudaPci = os.cudaPci ∧
-      res.2.gpuIdsRc = os.gpuIdsRc ∧
-      res.2.gpuIds = os.gpuIds ∧
-      res.2.gpuPci = os.gpuPci ∧
-      res.2.gpuInfo = os.gpuInfo ∧
-      res.2.openMinor = os.openMinor ∧
-      res.2.allocDevRc = os.allocDevRc ∧
-      res.2.allocSubRc = os.allocSubRc ∧
-      res.2.topoRc = os.topoRc ∧
-      res.2.topo = os.topo ∧
-      (res.1 >= 0#i32 → res.1 >= 3#i32 ∧ res.2.opens = os.opens + 1 ∧ res.2.closes = os.closes) ∧
-      (res.1 < 0#i32 →
-        os.opens ≤ res.2.opens ∧ os.closes ≤ res.2.closes ∧
-        res.2.opens - os.opens = res.2.closes - os.closes) ∧
-      ((info.val[6]'(by scalar_tac)) > 255#u32 → res = ((-19)#i32, os)) ⦄ := by
-  unfold counter_ops.open_gpu_info_ops
-  step as ⟨minor, _, hminor⟩
-  subst minor
-  exact open_gpu_minor_ops_fd_conservation os _
-
 private def balanced (s t : ContainerOs) : Prop :=
   s.opens ≤ t.opens ∧ s.closes ≤ t.closes ∧ t.opens - s.opens = t.closes - s.closes
 
-private def resolved (s t : ContainerOs) (rc fd : I32) : Prop :=
+private def acquired (s t : ContainerOs) (fd : I32) (attached : Bool) : Prop :=
+  if attached then fd = (-1)#i32 ∧ t = s
+  else fd >= 3#i32 ∧ t.opens - s.opens = t.closes - s.closes + 1
+
+private def resolved (s t : ContainerOs) (rc fd : I32) (attached := false) : Prop :=
   s.opens ≤ t.opens ∧ s.closes ≤ t.closes ∧
-  (rc = 0#i32 → fd >= 3#i32 ∧ t.opens - s.opens = t.closes - s.closes + 1) ∧
+  (rc = 0#i32 → acquired s t fd attached) ∧
   (rc ≠ 0#i32 → fd = (-1)#i32 ∧ t.opens - s.opens = t.closes - s.closes)
 
-private theorem failed_resolved {s t : ContainerOs} {rc : I32} (h : balanced s t)
-    (hne : rc ≠ 0#i32) : resolved s t rc (-1)#i32 :=
+private theorem failed_resolved {attached : Bool} {s t : ContainerOs} {rc : I32} (h : balanced s t)
+    (hne : rc ≠ 0#i32) : resolved s t rc (-1)#i32 attached :=
   ⟨h.1, h.2.1, fun he => absurd he hne, fun _ => ⟨rfl, h.2.2⟩⟩
 
 theorem default_visibility {O : Type} (os : O) (ordinal count : U32) :
@@ -1316,6 +1310,51 @@ theorem sort_cards_by_pci_spec (cards : Cards) (a : Indices) (n : Usize) (hn : n
     · rw [ite_eq_right hi]
       exact (spec_ok _).mpr ⟨ht, hd, hs, fun h p q h1 h2 => ho h p q h1 (by scalar_tac)⟩
   · exact ⟨⟨.refl _, rfl, .refl _⟩, fun _ p q h1 h2 => by scalar_tac⟩
+
+private def strictOrder (cards : Cards) (a : Indices) (n : Nat) :=
+  ∀ p q, p < q → q < n → rankAt cards a p < rankAt cards a q
+
+/-- On a sorted live prefix, adjacent comparisons exclude every tied pair. -/
+theorem unique_pci_keys_spec (cards : Cards) (a : Indices) (n : Usize)
+    (hn : n.val ≤ 32) (hv : validIndices n.val a) (ho : ordered cards a n.val) :
+    counter_ops.unique_pci_keys cards a n ⦃ ok => ok = true ↔ strictOrder cards a n.val ⦄ := by
+  unfold counter_ops.unique_pci_keys counter_ops.unique_pci_keys_loop
+  apply loop.spec_decr_nat (fun k => n.val - k.val)
+    (fun k => 1 ≤ k.val ∧ strictOrder cards a k.val)
+  · intro k inv
+    obtain ⟨hk, prev⟩ := inv
+    dsimp only [counter_ops.unique_pci_keys_loop.body]
+    by_cases lt : k < n
+    · rw [ite_eq_left lt, ite_eq_left (show k < 32#usize by scalar_tac)]
+      have valid (j : Usize) (hj : j.val < n.val) (h : j.val < a.val.length) :
+          a.val[j.val].val < 32 := by
+        apply hv
+        exact List.mem_of_getElem? (by rw [List.getElem?_take_of_lt hj, List.getElem?_eq_getElem h])
+      step*
+      all_goals try (have hl := valid i (by scalar_tac) left_post; rw [← left_post1] at hl; scalar_tac)
+      all_goals try (have hr := valid k (by scalar_tac) right_post; rw [← right_post1] at hr; scalar_tac)
+      all_goals
+        have hl := rank_eq (cards := cards) left_post1 ci_post1
+        have hr := rank_eq (cards := cards) right_post1 ci1_post1
+      · refine ⟨by simp, fun h => ?_⟩
+        have hlt := h i.val k.val (by omega) (by scalar_tac)
+        rw [hl, hr, ← i1_post, ← i2_post] at hlt
+        scalar_tac
+      · refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+        intro p q hp hq
+        by_cases eq : q = k.val
+        · subst q
+          have last : rankAt cards a i.val < rankAt cards a k.val := by
+            have le := ho i.val k.val (by omega) (by scalar_tac)
+            rw [hl, hr, ← i1_post, ← i2_post] at le ⊢
+            scalar_tac
+          by_cases he : p = i.val
+          · exact he ▸ last
+          exact lt_trans (prev p i.val (by omega) (by omega)) last
+        exact prev p q hp (by scalar_tac)
+    · rw [ite_eq_right lt]
+      exact (spec_ok _).mpr ⟨fun _ p q hp hq => prev p q hp (by scalar_tac), fun _ => rfl⟩
+  · exact ⟨by decide, fun p q hp hq => by scalar_tac⟩
 
 private abbrev IdTable := Array U32 32#usize
 private abbrev Info := Array U32 8#usize
@@ -1532,9 +1571,7 @@ private def pciSelection (os : ContainerOs) (ids : List U32) (pci : Pci)
   ∃ id ∈ ids, pciHit os pci id = true ∧
     if (os.gpuInfo id).1 ≠ 0#i32 then
       (rc, fd, info, t) = ((os.gpuInfo id).1, (-1)#i32, Array.repeat 8#usize 0#u32, os)
-    else ∃ opened, counter_ops.open_gpu_info_ops containerGpuInst os (os.gpuInfo id).2 = ok (opened, t) ∧
-      if opened < 0#i32 then (rc, fd, info) = (opened, (-1)#i32, Array.repeat 8#usize 0#u32)
-      else (rc, fd, info) = (0#i32, opened, (os.gpuInfo id).2)
+    else (rc, fd, info, t) = (0#i32, (-1)#i32, (os.gpuInfo id).2, os)
 
 private def pciResult (os : ContainerOs) (ids : List U32) (pci : Pci)
     (rc fd : I32) (info : Info) (t : ContainerOs) :=
@@ -1547,8 +1584,8 @@ private def pciResult (os : ContainerOs) (ids : List U32) (pci : Pci)
 private theorem pci_scan (os : ContainerOs) (root : profiler_ops.RmIds)
     (ids : IdTable) (d : U32) (bus slot : U16) :
     counter_ops.resolve_gpu_by_pci_ops_loop containerGpuInst os root ids d bus slot 0#usize 0#u32 0#usize
-      ⦃ r => resolved os r.2.2.2 r.1 r.2.1 ∧
-        pciResult os ids.val (d, bus, slot) r.1 r.2.1 r.2.2.1 r.2.2.2 ⦄ := by
+      ⦃ r => r.2.2 = os ∧
+        pciResult os ids.val (d, bus, slot) r.1 (-1)#i32 r.2.1 r.2.2 ⦄ := by
   obtain ⟨_, hz, he⟩ := spec_imp_exists (repeat_u32 8#usize 0#u32)
   rw [he] at hz
   unfold counter_ops.resolve_gpu_by_pci_ops_loop
@@ -1578,7 +1615,7 @@ private theorem pci_scan (os : ContainerOs) (root : profiler_ops.RmIds)
             exact first_hit _ _ _ idx prev (by rw [← atId]; simp [pciFailed, live, reply, err])
           rw [hz, bind_ok]
           apply (spec_ok _).mpr
-          exact ⟨failed_resolved ⟨le_rfl, le_rfl, by simp⟩ err, by simp [pciResult, first, reply]⟩
+          exact ⟨rfl, by simp [pciResult, first, reply]⟩
         apply cnt_spec_ite_neg (by simp [not_not.mp err])
         have good : pciFailed os id = false := by simp [pciFailed, reply, not_not.mp err]
         clear atId
@@ -1611,37 +1648,19 @@ private theorem pci_scan (os : ContainerOs) (root : profiler_ops.RmIds)
         · apply cnt_spec_ite_pos (bne_iff_ne.mpr err)
           rw [hz, bind_ok]
           apply (spec_ok _).mpr
-          refine ⟨failed_resolved ⟨le_rfl, le_rfl, by simp⟩ err, ?_⟩
+          refine ⟨rfl, ?_⟩
           simp only [pciResult, prev, unique, ite_true]
           exact ⟨matched, mem, hit, by simp [reply, err]⟩
-        obtain ⟨⟨fd, t⟩, hop, _, _, _, _, _, _, _, _, _, _, opened, failed, _⟩ :=
-          spec_imp_exists (open_gpu_info_ops_fd_conservation os info)
-        dsimp only at hop opened failed
         apply cnt_spec_ite_neg (by simp [not_not.mp err])
-        rw [hop, bind_ok]
-        by_cases neg : fd < 0#i32
-        · apply cnt_spec_ite_pos neg
-          rw [hz, bind_ok]
-          apply (spec_ok _).mpr
-          refine ⟨failed_resolved (failed neg) (ne_of_lt neg), ?_⟩
-          simp only [pciResult, prev, unique, ite_true]
-          refine ⟨matched, mem, hit, ?_⟩
-          simp only [reply, not_not.mp err, ne_eq, not_true_eq_false, ite_false]
-          exact ⟨fd, hop, by simp [neg]⟩
-        · apply cnt_spec_ite_neg neg
-          obtain ⟨hfd, ho, hc⟩ := opened (by scalar_tac)
-          apply (spec_ok _).mpr
-          refine ⟨⟨by dsimp only; omega, by dsimp only; omega,
-            fun _ => ⟨hfd, by dsimp only; omega⟩, fun h => absurd rfl h⟩, ?_⟩
-          simp only [pciResult, prev, unique, ite_true]
-          refine ⟨matched, mem, hit, ?_⟩
-          simp only [reply, not_not.mp err, ne_eq, not_true_eq_false, ite_false]
-          exact ⟨fd, hop, by simp [neg]⟩
+        apply (spec_ok _).mpr
+        refine ⟨rfl, ?_⟩
+        simp only [pciResult, prev, unique, ite_true]
+        exact ⟨matched, mem, hit, by simp [reply, not_not.mp err]⟩
       · apply cnt_spec_ite_pos (bne_iff_ne.mpr one)
         rw [hz, bind_ok]
         apply (spec_ok _).mpr
         have h : pciMatchCount os ids.val (d, bus, slot) ≠ 1 := by scalar_tac
-        exact ⟨failed_resolved ⟨le_rfl, le_rfl, by simp⟩ (show (-19)#i32 ≠ 0#i32 by decide),
+        exact ⟨rfl,
           by simp [pciResult, prev, h]⟩
   · simp [pciMatchCount]
 
@@ -1650,12 +1669,12 @@ scan must identify exactly one attached ID before querying its instance. -/
 theorem resolve_gpu_by_pci_ops_spec (os : ContainerOs) (root : profiler_ops.RmIds)
     (ids : IdTable) (d : U32) (bus slot : U16) :
     counter_ops.resolve_gpu_by_pci_ops containerGpuInst os root ids d bus slot
-      ⦃ r => resolved os r.2 r.1.1 r.1.2.1 ∧
+      ⦃ r => r.2 = os ∧ r.1.2.1 = (-1)#i32 ∧
         pciResult os ids.val (d, bus, slot) r.1.1 r.1.2.1 r.1.2.2 r.2 ⦄ := by
   unfold counter_ops.resolve_gpu_by_pci_ops
   apply spec_bind (pci_scan os root ids d bus slot)
-  rintro ⟨rc, fd, info, t⟩ post
-  exact (spec_ok _).mpr post
+  rintro ⟨rc, info, t⟩ ⟨ht, post⟩
+  exact (spec_ok _).mpr ⟨ht, rfl, post⟩
 
 private theorem ordinal_fd_conservation (os : ContainerOs) (root : profiler_ops.RmIds)
     (cards : Cards) (ordinal d : U32) (bus slot : U16) :
@@ -1669,9 +1688,9 @@ private theorem ordinal_fd_conservation (os : ContainerOs) (root : profiler_ops.
         Std.Do.PredTrans.apply]) 0#usize))
   intro initial _
   apply loop.spec_decr_nat (fun s => 32 - s.2.2.2.val)
-    (fun s => s.1 = os ∧ s.2.2.1.val ≤ s.2.2.2.val ∧ s.2.2.2.val ≤ 32)
-  · rintro ⟨s, a, n, i⟩ ⟨hs, hn, hi⟩
-    dsimp only at hs hn hi
+    (fun s => s.1 = os ∧ s.2.2.1.val ≤ s.2.2.2.val ∧ s.2.2.2.val ≤ 32 ∧ validIndices s.2.2.1.val s.2.1)
+  · rintro ⟨s, a, n, i⟩ ⟨hs, hn, hi, hv⟩
+    dsimp only at hs hn hi hv
     subst s
     dsimp only [counter_ops.resolve_card_ops_loop1.body]
     by_cases lt : i < 32#usize
@@ -1691,6 +1710,15 @@ private theorem ordinal_fd_conservation (os : ContainerOs) (root : profiler_ops.
         simp only [hn', ite_true]
         step*
         split <;> step*
+        refine ⟨by scalar_tac, by scalar_tac, ?_, by scalar_tac⟩
+        subst_vars
+        intro y hy
+        rw [x_post, Array.set_val_eq, List.take_succ_eq_append_getElem (by simp; scalar_tac),
+          List.take_set_of_le (by omega), List.getElem_set_self] at hy
+        simp only [List.mem_append, List.mem_singleton] at hy
+        rcases hy with mem | rfl
+        · exact hv y mem
+        · scalar_tac
       · apply cnt_spec_ite_neg valid
         step*
     · rw [ite_eq_right lt]
@@ -1705,7 +1733,16 @@ private theorem ordinal_fd_conservation (os : ContainerOs) (root : profiler_ops.
           exact (spec_ok _).mpr (failed_resolved ⟨le_rfl, le_rfl, by simp⟩ (show (-19)#i32 ≠ 0#i32 by decide))
         apply cnt_spec_ite_pos mode
         apply spec_bind (sort_cards_by_pci_spec cards a n (hn.trans hi))
-        intro table _
+        rintro table ⟨perm, _, _, sorted⟩
+        apply spec_bind (unique_pci_keys_spec cards table n (hn.trans hi)
+          (fun x hx => hv x (perm.mem_iff.mp hx)) (sorted hv))
+        intro unique strict
+        by_cases orderedKeys : strictOrder cards table n.val
+        case neg =>
+          apply cnt_spec_ite_neg (mt strict.mp orderedKeys)
+          rw [hz, bind_ok]
+          exact (spec_ok _).mpr (failed_resolved ⟨le_rfl, le_rfl, by simp⟩ (show (-19)#i32 ≠ 0#i32 by decide))
+        apply cnt_spec_ite_pos (strict.mpr orderedKeys)
       case' neg =>
         apply cnt_spec_ite_neg multi
         let table := a
@@ -1732,7 +1769,7 @@ private theorem ordinal_fd_conservation (os : ContainerOs) (root : profiler_ops.
         apply spec_bind (open_card_spec os root card)
         rintro ⟨res, s⟩ hr
         exact (spec_ok _).mpr hr
-  · simp
+  · simp [validIndices]
 
 theorem cuda_pci_status_spec (rc : I32) :
     counter_ops.cuda_pci_status rc ⦃ r =>
@@ -1826,7 +1863,7 @@ private def matchedPci (os : ContainerOs) (root : profiler_ops.RmIds) (ordinal :
 theorem resolve_gpu_ops_fd_conservation (os : ContainerOs) (root : profiler_ops.RmIds)
     (ordinal : U32) :
     counter_ops.resolve_gpu_ops containerGpuInst os root ordinal
-      ⦃ r => resolved os r.2 r.1.1 r.1.2.1 ∧
+      ⦃ r => resolved os r.2 r.1.1 r.1.2.1 (os.cardRc != 0#i32) ∧
         (r.1.2.2.2 = true ↔ r.1.1 = 0#i32 ∧ (os.cudaPci ordinal).1 = 0#i32) ∧
         (r.1.2.2.2 = true → matchedPci os root ordinal r.1.2.1 r.1.2.2.1 r.2) ⦄ := by
   unfold counter_ops.resolve_gpu_ops
@@ -1840,6 +1877,7 @@ theorem resolve_gpu_ops_fd_conservation (os : ContainerOs) (root : profiler_ops.
   apply cnt_spec_bind_ok
   by_cases hc : os.cardRc = 0#i32
   · apply cnt_spec_ite_pos hc
+    simp only [hc, bne_self_eq_false]
     by_cases has : (os.cudaPci ordinal).1 = 0#i32
     · rw [decide_eq_true has]
       apply spec_bind (resolve_card_ops_pci_spec os root os.cards ordinal _)
@@ -1882,9 +1920,12 @@ theorem resolve_gpu_ops_fd_conservation (os : ContainerOs) (root : profiler_ops.
     · apply cnt_spec_ite_neg (c := (os.gpuIdsRc != 0#i32) = true) (by simp [hids])
       apply spec_bind (resolve_gpu_by_pci_ops_spec os root os.gpuIds
         (os.cudaPci ordinal).2.1 (os.cudaPci ordinal).2.2.1 (os.cudaPci ordinal).2.2.2)
-      rintro ⟨⟨rc, fd, info⟩, s⟩ ⟨hr, selection⟩
+      rintro ⟨⟨rc, fd, info⟩, s⟩ ⟨hs, hf, selection⟩
+      dsimp only at hs hf
+      subst s fd
       apply (spec_ok _).mpr
-      refine ⟨hr, by simp [has], ?_⟩
+      refine ⟨⟨le_rfl, le_rfl, ?_, fun _ => ⟨rfl, by simp⟩⟩, by simp [has], ?_⟩
+      · simp [acquired, hc]
       simp only [decide_eq_true_eq, matchedPci, has, hc, ite_false, true_and]
       intro success
       subst rc
@@ -1915,10 +1956,10 @@ theorem client_subdevice_ops_fd_conservation
           matchedPci os client.root ordinal res.2.2.gpu info res.2.1) ∧
       (res.1.2.1 ≠ .None → res.1.1 = 0#i32) ∧
       (res.1.1 = 0#i32 →
-        res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1) ∧
+        acquired os res.2.1 res.2.2.gpu (os.cardRc != 0#i32)) ∧
       (res.1.1 ≠ 0#i32 →
         (res.2.2 = client ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes) ∨
-        (res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1)) ⦄ := by
+        (acquired os res.2.1 res.2.2.gpu (os.cardRc != 0#i32))) ⦄ := by
   unfold counter_ops.client_subdevice_ops
   obtain ⟨⟨⟨res_rc, gpu_fd, info, matched⟩, os3⟩, selected, ⟨hop, hcl, ht, hf'⟩, flag, confirmed⟩ :=
     spec_imp_exists (resolve_gpu_ops_fd_conservation os client.root ordinal)
@@ -1929,7 +1970,7 @@ theorem client_subdevice_ops_fd_conservation
     ⟨fun h => ⟨(flag.mp h).1, confirmed h⟩, fun h => flag.mpr ⟨h.1, h.2.1⟩⟩
   by_cases hrc : res_rc = 0#i32
   · apply cnt_spec_ite_neg (c := (res_rc != 0#i32) = true) (by simp [hrc])
-    have ⟨hge3, hbal⟩ := ht hrc
+    have held := ht hrc
     step as ⟨_, _, _⟩
     apply cnt_spec_bind_ok
     apply cnt_spec_bind_ok
@@ -1940,16 +1981,16 @@ theorem client_subdevice_ops_fd_conservation
       by_cases hsrc : os3.allocSubRc = 0#i32
       · apply cnt_spec_ite_neg (c := (os3.allocSubRc != 0#i32) = true) (by simp [hsrc])
         apply (spec_ok _).mpr
-        refine ⟨hop, hcl, ?_, fun _ => rfl, (fun _ => ⟨hge3, hbal⟩), (fun h => absurd rfl h)⟩
+        refine ⟨hop, hcl, ?_, fun _ => rfl, (fun _ => held), (fun h => absurd rfl h)⟩
         subst res_rc
         dsimp only
         simpa using hmatch
       · apply cnt_spec_ite_pos (c := (os3.allocSubRc != 0#i32) = true) (bne_iff_ne.mpr hsrc)
         apply (spec_ok _).mpr
-        exact ⟨hop, hcl, by simp [hsrc], fun h => absurd rfl h, (fun h => absurd h hsrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
+        exact ⟨hop, hcl, by simp [hsrc], fun h => absurd rfl h, (fun h => absurd h hsrc), (fun _ => Or.inr held)⟩
     · apply cnt_spec_ite_pos (c := (os3.allocDevRc != 0#i32) = true) (bne_iff_ne.mpr hdrc)
       apply (spec_ok _).mpr
-      exact ⟨hop, hcl, by simp [hdrc], fun h => absurd rfl h, (fun h => absurd h hdrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
+      exact ⟨hop, hcl, by simp [hdrc], fun h => absurd rfl h, (fun h => absurd h hdrc), (fun _ => Or.inr held)⟩
   · apply cnt_spec_ite_pos (c := (res_rc != 0#i32) = true) (bne_iff_ne.mpr hrc)
     have ⟨_, hbal⟩ := hf' hrc
     apply (spec_ok _).mpr
@@ -1963,10 +2004,10 @@ theorem client_device_ops_fd_conservation
     counter_ops.client_device_ops containerOsInst os client ordinal ⦃ res =>
       os.opens ≤ res.2.1.opens ∧ os.closes ≤ res.2.1.closes ∧
       (res.1.1 = 0#i32 →
-        res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1) ∧
+        acquired os res.2.1 res.2.2.gpu (os.cardRc != 0#i32)) ∧
       (res.1.1 ≠ 0#i32 →
         (res.2.2 = client ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes) ∨
-        (res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1)) ⦄ := by
+        (acquired os res.2.1 res.2.2.gpu (os.cardRc != 0#i32))) ⦄ := by
   unfold counter_ops.client_device_ops
   apply spec_bind (client_subdevice_ops_fd_conservation os client ordinal)
   rintro ⟨⟨rc, sub, matched⟩, os1, client1⟩ ⟨hop, hcl, _, hsome, hok, herr⟩

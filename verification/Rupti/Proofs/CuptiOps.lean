@@ -1738,20 +1738,18 @@ def visibleResult : CoreModels.core.option.Option U32 → Option Nat
   | .None => none
   | .Some v => some v.val
 
-/-- Decimal prefix semantics on unbounded naturals. The phase distinguishes
-leading space, a nonempty number, and padding after that number. -/
-def visibleSpec (limit : Nat) : List U8 → Nat → Nat → U8 → Option Nat
-  | [], n, v, p => if p ≠ 0#u8 ∧ n = 0 ∧ v < limit then some v else none
-  | c :: cs, n, v, p =>
+/-- Decimal entries through the first malformed or out-of-range token, exclusive. -/
+def visiblePrefix (limit : Nat) : List U8 → Nat → U8 → List Nat
+  | [], v, p => if p = 0#u8 ∨ v ≥ limit then [] else [v]
+  | c :: cs, v, p =>
     if c = 44#u8 then
-      if p = 0#u8 ∨ v ≥ limit then none
-      else if n = 0 then some v else visibleSpec limit cs (n - 1) 0 0#u8
+      if p = 0#u8 ∨ v ≥ limit then [] else v :: visiblePrefix limit cs 0 0#u8
     else if c = 32#u8 ∨ c = 9#u8 then
-      visibleSpec limit cs n v (if p = 1#u8 then 2#u8 else p)
-    else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then none
+      visiblePrefix limit cs v (if p = 1#u8 then 2#u8 else p)
+    else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then []
     else
       let next := 10 * v + (c.val - 48)
-      if next > 4294967295 then none else visibleSpec limit cs n next 1#u8
+      if next > 4294967295 then [] else visiblePrefix limit cs next 1#u8
 
 @[step] theorem mark_visible_spec (seen : U64) (v : U32) :
     mark_visible seen v ⦃ o => match o with
@@ -1769,30 +1767,37 @@ def visibleSpec (limit : Nat) : List U8 → Nat → Nat → U8 → Option Nat
     rw [Nat.mod_eq_of_lt (show 2^v.val < U64.size by
       rw [U64.size_eq]; exact Nat.pow_lt_pow_right (by decide : 1 < 2) i_post2)]
 
-def uniqueSpec (limit seen : Nat) : List U8 → Nat → Nat → U8 → Option Nat
-  | [], n, v, p => if p ≠ 0#u8 ∧ n = 0 ∧ v < limit ∧ v < 64 ∧ seen.testBit v = false then some v else none
-  | c :: cs, n, v, p =>
-    if c = 44#u8 then
-      if p = 0#u8 ∨ v ≥ limit ∨ v ≥ 64 ∨ seen.testBit v then none
-      else if n = 0 then some v else uniqueSpec limit (seen ||| 2^v) cs (n - 1) 0 0#u8
-    else if c = 32#u8 ∨ c = 9#u8 then
-      uniqueSpec limit seen cs n v (if p = 1#u8 then 2#u8 else p)
-    else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then none
-    else
-      let next := 10 * v + (c.val - 48)
-      if next > 4294967295 then none else uniqueSpec limit seen cs n next 1#u8
+private def chooseVisible (seen : Nat) (saved : Option Nat) (n : Nat) (xs : List Nat) :=
+  if xs.Nodup ∧ ∀ y ∈ xs, y < 64 ∧ seen.testBit y = false then saved.or xs[n]? else none
+
+private theorem choose_nil (seen n : Nat) (saved : Option Nat) :
+    chooseVisible seen saved n [] = saved := by
+  cases saved <;> simp [chooseVisible]
+
+private theorem choose_cons (seen n v : Nat) (saved : Option Nat) (xs : List Nat) :
+    chooseVisible seen saved n (v :: xs) =
+      if v ≥ 64 ∨ seen.testBit v then none
+      else if saved = none then
+        if n = 0 then chooseVisible (seen ||| 2^v) (some v) 0 xs
+        else chooseVisible (seen ||| 2^v) none (n-1) xs
+      else chooseVisible (seen ||| 2^v) saved n xs := by
+  have fresh : (∀ y ∈ xs, y < 64 ∧ (seen ||| 2^v).testBit y = false) ↔
+      v ∉ xs ∧ ∀ y ∈ xs, y < 64 ∧ seen.testBit y = false := by
+    simp only [Nat.testBit_or, Nat.testBit_two_pow, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    grind
+  cases saved <;> cases n <;>
+    simp [chooseVisible, List.nodup_cons, Option.or] <;> split_ifs <;> grind
 
 theorem parse_visible_exact (raw : Slice U8) (index : Usize) (count : U32) :
     parse_cuda_visible_ordinal raw index count ⦃ out =>
-      visibleResult out = uniqueSpec count.val 0 raw.val index.val 0 0#u8 ⦄ := by
+      visibleResult out = chooseVisible 0 none index.val (visiblePrefix count.val raw.val 0 0#u8) ⦄ := by
   unfold parse_cuda_visible_ordinal parse_cuda_visible_ordinal_loop
   apply loop.spec_decr_nat
-    (fun s => raw.val.length - s.2.2.2.2.val)
-    (fun s => s.2.2.2.2.val ≤ raw.val.length ∧
-      uniqueSpec count.val s.2.1.val (raw.val.drop s.2.2.2.2.val) s.1.val s.2.2.1.val s.2.2.2.1 =
-        uniqueSpec count.val 0 raw.val index.val 0 0#u8)
-  · rintro ⟨n, seen, v, p, i⟩ ⟨hi, he⟩
-    dsimp only at hi he
+    (fun s => raw.val.length - s.2.2.2.2.2.val)
+    (fun ⟨n, saved, seen, v, p, i⟩ => i.val ≤ raw.val.length ∧
+      chooseVisible seen.val (visibleResult saved) n.val (visiblePrefix count.val (raw.val.drop i.val) v.val p) =
+        chooseVisible 0 none index.val (visiblePrefix count.val raw.val 0 0#u8))
+  · rintro ⟨n, saved, seen, v, p, i⟩ ⟨hi, he⟩
     unfold parse_cuda_visible_ordinal_loop.body
       CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
       parse_cuda_visible_ordinal.LEADING parse_cuda_visible_ordinal.DIGITS
@@ -1804,6 +1809,9 @@ theorem parse_visible_exact (raw : Slice U8) (index : Usize) (count : U32) :
         CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
         CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
         bind_ok] at * <;> step*)
+    all_goals try (cases saved <;>
+      simp only [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+        bind_ok, decide_true, Bool.true_eq_false, decide_false, ite_true] <;> step*)
     all_goals try (split <;> step*)
     all_goals
       rw [← he]
@@ -1812,108 +1820,30 @@ theorem parse_visible_exact (raw : Slice U8) (index : Usize) (count : U32) :
         clear byte_post1
       | rw [List.drop_eq_nil_of_le (by scalar_tac)]
     all_goals try refine ⟨by scalar_tac, ?_, by scalar_tac⟩
-    all_goals try (rcases o_post with h | h <;> simp [visibleResult, uniqueSpec, *])
+    all_goals try have bound : ¬ count.val ≤ v.val := by scalar_tac
+    all_goals try have past : count.val ≤ v.val := by scalar_tac
+    all_goals try (rcases o_post with h | h)
     all_goals try (obtain ⟨hv,hb,hw⟩ := o_post)
-    all_goals simp [visibleResult, uniqueSpec, *]
+    all_goals simp [visibleResult, visiblePrefix, choose_cons, choose_nil, *]
     all_goals try grind
-    all_goals try (intros; scalar_tac)
-    all_goals try (split_ifs <;> scalar_tac)
+    all_goals try rw [ite_eq_left (by scalar_tac), choose_nil]
     all_goals
       have hnext : next.val = 10 * v.val + (byte.val - 48) := by
         simp [next_post, i3_post, i2_post, i4_post, digit_post, Nat.mul_comm]
       have hmax : i5.val = 4294967295 := by rw [i5_post]; decide
-    · intros; scalar_tac
+    · rw [ite_eq_right (by scalar_tac), ite_eq_left (by scalar_tac), choose_nil]
     · rw [ite_eq_right (by scalar_tac), ite_eq_right (by scalar_tac), Nat.mod_eq_of_lt (by scalar_tac),
           Nat.mul_comm v.val]
-  · simp [parse_cuda_visible_ordinal.LEADING]
+  · simp [parse_cuda_visible_ordinal.LEADING, visibleResult]
 
-/-- Comparing with a syntax-only u32 parser exposes the bound on *each*
-entry up to and including the requested ordinal, independently of the suffix. -/
-private theorem visible_prefix (cs : List U8) (n v : Nat) (p : U8) (limit x : Nat)
-    (hlim : limit ≤ 4294967296) :
-    visibleSpec limit cs n v p = some x ↔
-      visibleSpec 4294967296 cs n v p = some x ∧
-      ∀ k ≤ n, ∃ y, visibleSpec 4294967296 cs k v p = some y ∧ y < limit := by
-  induction cs generalizing n v p with
-  | nil =>
-    cases n with
-    | zero => simp [visibleSpec]; intro hp; simp [hp]; omega
-    | succ => simp [visibleSpec]
-  | cons c cs ih =>
-    by_cases comma : c = 44#u8
-    · simp only [visibleSpec, comma, ite_true]
-      by_cases bad : p = 0#u8 ∨ v ≥ 4294967296
-      · have bad' : p = 0#u8 ∨ v ≥ limit := bad.imp_right (le_trans hlim)
-        simp [bad, bad']
-      simp only [bad, ite_false]
-      by_cases hv : v < limit
-      · have hp : ¬(p = 0#u8 ∨ v ≥ limit) := not_or.mpr ⟨(not_or.mp bad).1, not_le.mpr hv⟩
-        simp only [hp, ite_false]
-        cases n with
-        | zero => simp [hv]
-        | succ n =>
-          simp only [Nat.succ_ne_zero, ite_false, Nat.add_sub_cancel, ih]
-          apply and_congr_right
-          intro _
-          constructor
-          · intro h k hk
-            cases k with
-            | zero => exact ⟨v, rfl, hv⟩
-            | succ k => exact h k (by omega)
-          · intro h k hk
-            exact h (k+1) (by omega)
-      · simp only [show p = 0#u8 ∨ v ≥ limit from Or.inr (by omega), ite_true]
-        exact iff_of_false (by simp) (fun h => by simpa [hv] using h.2 0 (Nat.zero_le n))
-    · simp only [visibleSpec, comma, ite_false]
-      split_ifs <;> first | exact ih _ _ _ | simp
-
-/-- Each element is the decimal value at the corresponding logical index.
-On a successful parse, every entry exists by visible_prefix. -/
-def prefixValues (limit : Nat) (cs : List U8) (n v : Nat) (p : U8) :=
-  (List.range (n+1)).map fun k => (visibleSpec limit cs k v p).getD 0
-
-private theorem unique_prefix (cs : List U8) (n v : Nat) (p : U8) (limit seen x : Nat) :
-    uniqueSpec limit seen cs n v p = some x ↔
-      visibleSpec (min limit 64) cs n v p = some x ∧
-      (prefixValues (min limit 64) cs n v p).Nodup ∧
-      ∀ y ∈ prefixValues (min limit 64) cs n v p, seen.testBit y = false := by
-  induction cs generalizing seen n v p with
-  | nil =>
-    cases n <;> simp [uniqueSpec, visibleSpec, prefixValues, lt_min_iff]
-    split_ifs <;> simp_all; grind
-  | cons c cs ih =>
-    by_cases comma : c = 44#u8
-    · by_cases bad : p = 0#u8 ∨ v ≥ limit ∨ v ≥ 64
-      · rcases bad with bad | bad | bad <;> simp [uniqueSpec, visibleSpec, comma, bad]
-      obtain ⟨hp,hv,hm⟩ := not_or.mp bad |>.imp_right not_or.mp
-      cases n with
-      | zero => simp [uniqueSpec, visibleSpec, comma, hp, hv, hm, prefixValues]; tauto
-      | succ n =>
-        have pref : prefixValues (min limit 64) (c :: cs) (n+1) v p =
-            v :: prefixValues (min limit 64) cs n 0 0#u8 := by
-          unfold prefixValues
-          rw [List.range_succ_eq_map, List.map_cons, List.map_map]
-          simp [Function.comp_def, visibleSpec, comma, hp, hv, hm]
-        rw [pref]
-        simp only [uniqueSpec, visibleSpec, comma, ge_iff_le, min_le_iff, hp, hv, hm, ite_true, ite_false,
-          false_or, Nat.succ_ne_zero, Nat.add_sub_cancel, List.nodup_cons, List.forall_mem_cons]
-        cases hs : seen.testBit v
-        · simp only [Bool.false_eq_true, ite_false, ih, Nat.testBit_or, Nat.testBit_two_pow,
-            Bool.or_eq_false_iff, decide_eq_false_iff_not]
-          grind
-        · simp
-    · simp only [prefixValues, uniqueSpec, visibleSpec, comma, ite_false]
-      split_ifs <;> first | exact ih _ _ _ _ | simp
-
+/-- Every in-range entry before the first invalid token participates in the
+duplicate check, including entries after the requested index. -/
 theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) (count : U32) :
     parse_cuda_visible_ordinal raw index count ⦃ out => ∀ x, visibleResult out = some x ↔
-      visibleSpec 4294967296 raw.val index.val 0 0#u8 = some x ∧
-      (∀ k ≤ index.val, ∃ y, visibleSpec 4294967296 raw.val k 0 0#u8 = some y ∧
-        y < count.val ∧ y < 64) ∧
-      (prefixValues (min count.val 64) raw.val index.val 0 0#u8).Nodup ⦄ := by
+      let xs := visiblePrefix count.val raw.val 0 0#u8
+      xs.Nodup ∧ (∀ y ∈ xs, y < 64) ∧ xs[index.val]? = some x ⦄ := by
   apply spec_mono (parse_visible_exact raw index count)
   intro out h x
-  rw [h, unique_prefix, visible_prefix _ _ _ _ _ _ (by omega)]
-  simp [lt_min_iff, and_assoc]
+  simp [h, chooseVisible, Option.or, and_assoc]
 
 end CuptiOpsProof

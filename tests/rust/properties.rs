@@ -2074,7 +2074,8 @@ fn shim_cupti_ops_helpers_match_specs() {
 #[test]
 fn issue_76_hopper_container_and_sibling_path() {
     use rupti::counter_ops::{
-        client_create_ops, client_device_ops, client_subdevice_ops, CounterOs, GpuOs,
+        client_create_ops, client_device_ops, client_drop_ops, client_subdevice_ops, CounterOs,
+        GpuOs,
     };
     use rupti::cupti_ops::format_sibling_path;
     use rupti::pma::{pmm_domains, pmm_stream_unit, sm_base_for, ChipProfile, Variant};
@@ -2196,6 +2197,7 @@ fn issue_76_hopper_container_and_sibling_path() {
                 as i32
         }
         fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
+            assert!(!self.legacy);
             let nul = path.iter().position(|&b| b == 0).unwrap_or(15);
             let s = core::str::from_utf8(&path[..nul]).unwrap();
             let minor: u32 = s.strip_prefix("/dev/nvidia").unwrap().parse().unwrap();
@@ -2262,7 +2264,7 @@ fn issue_76_hopper_container_and_sibling_path() {
             info[0] = gpu_id;
             info[2] = inst; // host instance
             info[3] = 0; // subdevice
-            info[6] = inst; // /dev/nvidia<minor>
+            info[6] = 0; // gpuInstance
             (if inst == 0 { self.info_rc } else { 0 }, info)
         }
         fn rm_alloc_dev(&mut self, _: RmIds, _: u32, inst: u64) -> i32 {
@@ -2374,19 +2376,27 @@ fn issue_76_hopper_container_and_sibling_path() {
         os.pci_rc = rc;
         let mut c = client_create_ops(&mut os).1.unwrap();
         assert_eq!(client_device_ops(&mut os, &mut c, 0).0, rc);
-        assert_eq!(os.opened_fds.len(), usize::from(rc == 0));
+        assert!(os.opened_fds.is_empty());
         assert_eq!(os.selected_instance, (rc == 0).then_some(1));
     }
 
     // 3a. Tier 1 PCI BDF match with CUDA_VISIBLE_DEVICES reordering (ord 0 -> host GPU 7, ord 1 -> host GPU 6).
-    let mut os = ContainerMock::new(&[6, 7], &[], &[(0, 0x17, 0), (0, 0x16, 0)]);
+    let mut os = ContainerMock::new(&[6], &[], &[(0, 0x17, 0), (0, 0x16, 0)]);
     let mut c = client_create_ops(&mut os).1.unwrap();
     let (rc, top) = client_device_ops(&mut os, &mut c, 0);
     assert_eq!(rc, 0);
     assert!(top.is_some());
     assert_eq!(os.selected_instance, Some(7));
-    assert_eq!(os.opened_fds.len(), 1);
-    assert!(os.closed_fds.is_empty());
+    assert_eq!(c.gpu, -1);
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+    assert_eq!(os.closed_fds, [3]);
+    let mut c = client_create_ops(&mut os).1.unwrap();
+    let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 1);
+    assert_eq!((rc, sub.is_some(), matched, c.gpu), (0, true, true, -1));
+    assert_eq!(os.selected_instance, Some(6));
+    assert!(os.opened_fds.is_empty());
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+    assert_eq!(os.closed_fds, [3, 3]);
 
     // 3b. Tier 1 PCI BDF with shared bus & distinct non-zero 16-bit slots (KVM/VFIO passthrough VMs).
     let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0, 5), (0, 0, 4)]);
@@ -2486,17 +2496,26 @@ fn pci_order_sorts_only_the_present_prefix() {
 #[test]
 fn visibility_requires_distinct_numeric_prefixes() {
     use rupti::cupti_ops::parse_cuda_visible_ordinal as parse;
-    assert_eq!(parse(b"0,0", 0, 1), Some(0));
-    assert_eq!(parse(b"0,0", 1, 1), None);
-    assert_eq!(parse(b"1,0,1", 2, 2), None);
-    assert_eq!(parse(b"0,1,0", 2, 2), None);
-    assert_eq!(parse(b"01, 1 ,0", 2, 2), None);
+    for mask in ["0,0", "1,0,1", "0,1,0", "01, 1 ,0", "0,0,foo", "2,0"] {
+        for ordinal in 0..3 {
+            assert_eq!(parse(mask.as_bytes(), ordinal, 2), None);
+        }
+    }
+    for mask in ["0,foo", "0,99", "0,,0", "0,1x,0", "0,4294967296", "0,1 0"] {
+        assert_eq!(parse(mask.as_bytes(), 0, 2), Some(0));
+        assert_eq!(parse(mask.as_bytes(), 1, 2), None);
+    }
+    assert_eq!(parse(b"0,1", 0, 2), Some(0));
+    assert_eq!(parse(b"0,1", 1, 2), Some(1));
     assert_eq!(parse(b"64", 0, u32::MAX), None);
     for x in 0..64 {
         for y in 0..64 {
-            let mask = format!("{x}, {y:02}, {x}");
-            assert_eq!(parse(mask.as_bytes(), 0, 64), Some(x));
-            assert_eq!(parse(mask.as_bytes(), 1, 64), (x != y).then_some(y));
+            let pair = format!("{x}, {y:02}");
+            assert_eq!(parse(pair.as_bytes(), 0, 64), (x != y).then_some(x));
+            assert_eq!(parse(pair.as_bytes(), 1, 64), (x != y).then_some(y));
+            let mask = format!("{pair}, {x}");
+            assert_eq!(parse(mask.as_bytes(), 0, 64), None);
+            assert_eq!(parse(mask.as_bytes(), 1, 64), None);
             assert_eq!(parse(mask.as_bytes(), 2, 64), None);
         }
     }
