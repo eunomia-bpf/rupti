@@ -974,3 +974,20 @@ pub fn parse_cuda_visible_ordinal(
         selected
     }
 }
+
+pub const DMA_DRAIN_BATCH: usize = 256;
+
+/// Bound one read by unused sample cells. The first snapshot only primes the clock.
+pub fn profiler_dma_limit(capacity: u64, published: u64, consumed: u64, primed: bool) -> usize {
+    if published < consumed || published - consumed >= capacity {
+        return 0;
+    }
+    let free = capacity - (published - consumed);
+    if free >= DMA_DRAIN_BATCH as u64 {
+        DMA_DRAIN_BATCH
+    } else if primed {
+        free as usize
+    } else {
+        free as usize + 1
+    }
+}

@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,074 theorems across 24,229 audited declarations |
-| Executable value semantics | 543/543 functions and 218/218 loop definitions and bodies (761/761 total) |
-| Control flow | 2,458 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
-| Production code | 31,202 SLOC, including 9,118 verified core (29.22%) and 22,084 native TCB (70.78%) |
-| Native code | 21,971 FFI/C SLOC (2,081 FFI, 19,690 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,087 theorems across 24,293 audited declarations |
+| Executable value semantics | 544/544 functions and 218/218 loop definitions and bodies (762/762 total) |
+| Control flow | 2,460 distinct MIR bodies from 44/44 Rust files, 1,084 `Requires` claims in 1,082 theorems |
+| Production code | 31,226 SLOC, including 9,132 verified core (29.24%) and 22,094 native TCB (70.76%) |
+| Native code | 21,981 FFI/C SLOC (2,081 FFI, 19,700 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -120,9 +120,22 @@ one buffered interval. The next Decode appends 4,096 more. Both report
 raises the LTS rate from 300,000 to 2,000,000 sectors/s and reports
 `END_OF_RECORDS`. The test checks both timestamps of all 4,353 intervals.
 
-A peak refresh returning `-ENODEV` makes Decode return 27 and preserves
-the entire one-sample image at 300,000 sectors/s. The retry appends the
-second interval at 2,000,000 sectors/s without another DMA drain.
+With a 4,096-sample ring and a two-sample first image, the next image
+receives 4,096 intervals and then the remaining 255. The test checks
+all 4,353 timestamp pairs, zero overflow and restart after release. It
+stops before the retry, after filling the first image and after switching
+images in separate runs.
+
+An SM-only plan queries peaks once at Start. With subsequent queries set
+to fail with either `-ENODEV` or `-EBUSY`, the second Decode delivers 10
+active cycles. A collector missing `rupti_pm_peaks` starts with both rates
+at zero. Loading a provider after Start yields zero calls through Stop
+and final Decode, then one call at the next Start.
+
+For a plan that includes LTS, a refresh returning `-ENODEV` makes Decode
+return 27 and preserves the entire one-sample image at 300,000 sectors/s.
+The retry appends the second interval at 2,000,000 sectors/s without
+another DMA drain.
 
 A separate busy Decode leaves a 300-sample image unchanged. The retry
 skips the DMA drain, reports the latched overflow and appends sample 301

@@ -43,7 +43,10 @@ unset NVTX_INJECTION64_PATH RUPTI_GRAPH_TIMING RUPTI_TEST_SM RUPTI_TEST_HIGH_VA 
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
-mkdir -p "$dir/pm"
+mkdir -p "$dir/pm" "$dir/legacy"
+compile -DPM_PROVIDER -Drupti_pm_peaks=legacy_unused -shared -fPIC tests/cupti/profiler_stream.c \
+  -Wl,-soname,librupti.so -o "$dir/legacy/librupti.so"
+compile -DPM_LATE_PEAKS -shared -fPIC tests/cupti/profiler_stream.c -o "$dir/late_peaks.so"
 compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
 compile -DPM_CROSS_PROFILE tests/cupti/profiler_stream.c -ldl -o "$dir/cross_profile"
 run LD_LIBRARY_PATH="$dir/pm" "$dir/cross_profile" "$out/libcupti.so.12" "$out/libcupti.so.13"
@@ -79,6 +82,7 @@ for major in 12 13; do
   compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
+  run LD_LIBRARY_PATH="$dir/legacy" "$dir/profiler" "$dir/late_peaks.so"
   readelf -d "$out/libcupti.so.$major" | grep -F 'Library runpath: [$ORIGIN]'
   rm -rf "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"
   mkdir -p "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"

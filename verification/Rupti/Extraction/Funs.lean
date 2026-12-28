@@ -9456,6 +9456,37 @@ def cupti_ops.parse_cuda_visible_ordinal
     core.option.Option.None 0#u64 0#u32
     cupti_ops.parse_cuda_visible_ordinal.LEADING 0#usize
 
+/-- [rupti::cupti_ops::DMA_DRAIN_BATCH]
+    Source: 'src/core/cupti_ops.rs', lines 978:0-978:39
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.DMA_DRAIN_BATCH : Std.Usize := 256#usize
+
+/-- [rupti::cupti_ops::profiler_dma_limit]:
+    Source: 'src/core/cupti_ops.rs', lines 981:0-993:1
+    Visibility: public -/
+def cupti_ops.profiler_dma_limit
+  (capacity : Std.U64) (published : Std.U64) (consumed : Std.U64)
+  (primed : Bool) :
+  RustM Std.Usize
+  := do
+  if published < consumed
+  then ok 0#usize
+  else
+    let i ← published - consumed
+    if i >= capacity
+    then ok 0#usize
+    else
+      let free ← capacity - i
+      let i1 ← lift (UScalar.cast .U64 cupti_ops.DMA_DRAIN_BATCH)
+      if free >= i1
+      then ok cupti_ops.DMA_DRAIN_BATCH
+      else
+        if primed
+        then ok (UScalar.cast .Usize free)
+        else let i2 ← lift (UScalar.cast .Usize free)
+             i2 + 1#usize
+
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/core/event.rs', lines 2:9-2:14
     Visibility: public -/

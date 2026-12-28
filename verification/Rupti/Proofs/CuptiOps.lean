@@ -715,6 +715,34 @@ theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Us
     simp [UScalarTy.numBits, hmask, hplan.1]
     scalar_tac
 
+theorem profiler_dma_limit_spec (capacity published consumed : U64) (primed : Bool) :
+    profiler_dma_limit capacity published consumed primed ⦃ limit =>
+      let unread := published.val - consumed.val
+      let free := capacity.val - unread
+      limit.val = if published.val < consumed.val ∨ free = 0 then 0
+                  else min 256 (free + (!primed).toNat) ⦄ := by
+  unfold profiler_dma_limit DMA_DRAIN_BATCH
+  have hsize : 256 < 2 ^ System.Platform.numBits := by
+    cases System.Platform.numBits_eq with
+    | inl h => rw [h]; decide
+    | inr h => rw [h]; decide
+  have hmax : 256 < Usize.max := by scalar_tac
+  cases primed <;> step* <;> simp_all [global_simps]
+  all_goals try rw [Nat.mod_eq_of_lt (by omega)]
+  all_goals try split_ifs
+  all_goals omega
+
+-- Re-priming on overflow can only reduce the number of intervals published.
+theorem profiler_dma_preserves_unread (capacity published consumed : U64) (primed : Bool)
+    (fits : published.val - consumed.val ≤ capacity.val) :
+    profiler_dma_limit capacity published consumed primed ⦃ limit =>
+      limit.val ≤ 256 ∧ ∀ count : Nat,
+        published.val + (min count limit.val - (!primed).toNat) ≤ consumed.val + capacity.val ⦄ := by
+  apply spec_mono (profiler_dma_limit_spec capacity published consumed primed)
+  intro limit h
+  simp only [h]
+  split <;> constructor <;> omega
+
 @[step] theorem profiler_decode_stop_reason_spec (count capacity : Usize) :
     profiler_decode_stop_reason count capacity ⦃ r =>
       r = if count = capacity then 1#u32 else 2#u32 ⦄ := by

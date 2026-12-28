@@ -7,12 +7,12 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use rupti::counter_ops::{FullSnapshot, Snapshot};
 use rupti::cupti_ops::{
     fnv1a_bytes, profiler_backend_status, profiler_configure_check, profiler_data_size,
-    profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
-    profiler_image_header_valid_for, profiler_image_layout, profiler_pm_status,
-    profiler_sample_deltas, profiler_sample_offset, profiler_sample_offset_in,
-    profiler_stop_snapshot, profiler_valid_plan, IMAGE_SIGNATURE_V2, PLAN_SIGNATURE,
-    PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS,
-    PM_SAMPLE_SIZE,
+    profiler_deadline_catchup, profiler_decode_stop_reason, profiler_dma_limit,
+    profiler_image_capacity, profiler_image_header_valid_for, profiler_image_layout,
+    profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_sample_offset_in,
+    profiler_stop_snapshot, profiler_valid_plan, DMA_DRAIN_BATCH, IMAGE_SIGNATURE_V2,
+    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_HEADER_SIZE_V1,
+    PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
     eval_metric_with_peaks, lts_window_representable, metric_slot_mask, sysclk_cycles_to_ns,
@@ -24,7 +24,7 @@ use crate::{ffi, fn_from_ptr};
 
 const SESSION_UNBOUNDED: u32 = 1 << 31;
 const SESSION_ID_MASK: u32 = !SESSION_UNBOUNDED;
-const DMA_DRAIN_BATCH: usize = 256;
+const PM_LTS_SLOT_MASK: u32 = 1 << 2;
 const DMA_DRAIN_ROUNDS: usize = 16;
 const SAMPLE_WORDS: usize = PM_SAMPLE_SIZE / 8;
 const MAX_METRIC_NAME_LEN: usize = 128;
@@ -885,22 +885,25 @@ unsafe fn drain_dma_samples(
     let Some(drain) = cfg.reader.stream_drain else {
         return 0;
     };
-    if !ctrl.dma_stream || ctrl.dma_batch.is_null() {
+    if !ctrl.dma_stream || ctrl.dma_batch.is_null() || (ctrl.stopped && !ctrl.dma_more) {
         return 0;
     }
     let prev = unsafe { &mut *slot.previous.get() };
+    // Only a short read confirms the tail. A full ring or a spent budget defers it.
+    *more_out = true;
     let mut round = 0usize;
     while round < DMA_DRAIN_ROUNDS {
+        let limit = profiler_dma_limit(
+            cfg.capacity,
+            slot.published.load(Ordering::SeqCst),
+            ctrl.consumed,
+            ctrl.dma_primed,
+        );
+        if limit == 0 {
+            break;
+        }
         let (mut count, mut ov) = (0usize, 0 as c_int);
-        let rc = unsafe {
-            drain(
-                cfg.device,
-                ctrl.dma_batch,
-                DMA_DRAIN_BATCH,
-                &mut count,
-                &mut ov,
-            )
-        };
+        let rc = unsafe { drain(cfg.device, ctrl.dma_batch, limit, &mut count, &mut ov) };
         if rc != 0 {
             return profiler_pm_status(rc);
         }
@@ -908,7 +911,7 @@ unsafe fn drain_dma_samples(
             *overflow_out = true;
             ctrl.dma_primed = false;
         }
-        let capped = count.min(DMA_DRAIN_BATCH);
+        let capped = count.min(limit);
         let mut i = 0usize;
         while i < capped {
             let item = unsafe { ctrl.dma_batch.add(i).read() };
@@ -928,13 +931,12 @@ unsafe fn drain_dma_samples(
             }
             i += 1;
         }
-        if count < DMA_DRAIN_BATCH {
+        if count < limit {
+            *more_out = false;
             break;
         }
         round += 1;
     }
-    // Only a short read confirms that the hardware buffer is empty.
-    *more_out = round == DMA_DRAIN_ROUNDS;
     0
 }
 
@@ -1492,7 +1494,8 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let (dma_stream, peak_pending) = unsafe {
         let ctrl = &mut *slot.ctrl.get();
         ctrl.stopped = true;
-        ctrl.dma_more = ctrl.dma_stream && ctrl.peak_pending;
+        // A live short read cannot establish where the stopped stream ends.
+        ctrl.dma_more = ctrl.dma_stream;
         (ctrl.dma_stream, ctrl.peak_pending)
     };
     if dma_stream && !peak_pending {
@@ -1517,7 +1520,11 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     {
         err = unsafe { collect_sample(slot) };
     }
-    if dma_stream && cfg.reader.close.is_some() && ctrl.peaks_ok {
+    if dma_stream
+        && cfg.reader.close.is_some()
+        && ctrl.peaks_ok
+        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
+    {
         if let Ok([_, lts]) = image_peaks(cfg.device) {
             ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
         }
@@ -1535,7 +1542,7 @@ fn image_peaks(device: u32) -> Result<[u64; 2], i32> {
     let mut peaks = [0; 2];
     let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
     let Some(query) = (unsafe { fn_from_ptr::<PeaksFn>(sym) }) else {
-        return Ok([0; 2]);
+        return Err(-38);
     };
     let rc = unsafe { query(device, &mut peaks) };
     if rc == 0 {
@@ -1611,7 +1618,11 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     // Leave drained samples and overflow pending until their LTS bound is available.
-    if ctrl.dma_stream && cfg.reader.close.is_some() && ctrl.peaks_ok {
+    if ctrl.dma_stream
+        && cfg.reader.close.is_some()
+        && ctrl.peaks_ok
+        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
+    {
         match image_peaks(cfg.device) {
             Ok([_, lts]) => {
                 ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);

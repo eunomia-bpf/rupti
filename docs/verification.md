@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,074 theorems** across **24,229 audited declarations**.
+The build checks **2,087 theorems** across **24,293 audited declarations**.
 
-- **Executable value semantics** cover **543/543 production functions**
-  (**761/761** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **544/544 production functions**
+  (**762/762** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,458 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,460 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,082** kernel-checked `Requires` claims in **1,080** theorems.
+  contains **1,084** kernel-checked `Requires` claims in **1,082** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -80,8 +80,11 @@ On the owned branch, Start queries peaks before ring allocation and
 backend startup. The busy branch skips both operations. A successful
 start latches DRAM and begins with zero LTS. If the initial query fails
 with an error other than `-EBUSY`, both rates stay zero for the session.
-Stop and Decode query LTS only for an owned DMA stream whose initial
-query succeeded.
+A missing `rupti_pm_peaks` symbol returns `-ENOSYS` internally and takes
+that same zero-rate path. Stop and Decode query LTS only for an owned DMA
+stream whose initial query succeeded and whose plan includes slot 2.
+The control-flow proofs check both branches of the mask test. Without
+slot 2, a refresh cannot set the retry flag.
 
 The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
 24-byte input to `fnv1a_bytes` and the nonzero 31-bit ID. Serial allocation
@@ -102,11 +105,22 @@ error sets `peak_pending` and returns the mapped status before ring catch-up,
 sample copying or image writes. This preserves overflow and the read cursor.
 A retry and an intervening Stop both skip the drain.
 
-The proofs check the 16-round budget and the short-read branch for
-256-snapshot batches. Decode uses the retry flag saved on entry and the
-drain result to decide when to release the ring. If either indicates a
-pending drain, Decode keeps the stopped ring and reports `OTHER` (0) with
-space left or `COUNTER_DATA_FULL` (1) for a full image. Release requires
+The [DMA limit proofs](../verification/Rupti/Proofs/CuptiOps.lean) bound
+each read by 256 snapshots and the free cells in the ring. An unprimed
+stream can read one extra snapshot because the first snapshot only sets
+the baseline. For a ring within capacity, `profiler_dma_preserves_unread`
+proves that the unread intervals plus the maximum new intervals still fit.
+The control-flow proofs check the cursor load, the limit passed to the
+reader, the capped publication loop and re-priming on hardware overflow.
+
+A full ring or 16 full reads leave the hardware tail unknown. Only a
+read shorter than the requested limit confirms the tail. Stop requires
+a fresh check even if a live read was short. Once a stopped read confirms
+the tail, subsequent calls skip hardware and consume the buffered samples.
+Decode uses the retry flag saved on entry and the drain result to decide
+when to release the ring. If either indicates a pending drain, Decode keeps
+the stopped ring and reports `OTHER` (0) with space left or
+`COUNTER_DATA_FULL` (1) for a full image. Release requires
 a stopped stream, no pending drain and a reader at the published end.
 Start and release clear the pending state.
 
@@ -124,16 +138,16 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,118 |
+| Verified safe Rust modules (`src/core/`) | 9,132 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,081 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,690 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,700 |
 | Public headers | 200 |
-| Total | 31,202 |
+| Total | 31,226 |
 
-The verified core accounts for **29.22%** of production SLOC. The native
-TCB accounts for **22,084 SLOC (70.78%)**, including the 113-line atomic
-adapter and 21,971 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.24%** of production SLOC. The native
+TCB accounts for **22,094 SLOC (70.76%)**, including the 113-line atomic
+adapter and 21,981 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.415. Rust FFI and CUPTI contain
 **1,775** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
@@ -145,8 +159,10 @@ session rejection across profiles and library reloads, busy Start,
 a full 299-sample ring on retry with and without an intervening Stop,
 GB110 bursts at 102%, borrowed collector replacement,
 a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
-recovery from `-ENODEV` during a refresh, byte-for-byte preservation of a
-full 136-byte image and nonzero OpenRM widths on unified GPUs.
+a two-sample first image with a 4,096-cell ring, SM-only decoding during
+provider failures, a provider loaded after Start, recovery from `-ENODEV`
+during a refresh, byte-for-byte preservation of a full 136-byte image
+and nonzero OpenRM widths on unified GPUs.
 
 The extracted code includes ring and clock coordination, RM sampling,
 graph and timeline operations, activity records and counter setup,
