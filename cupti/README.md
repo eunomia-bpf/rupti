@@ -206,7 +206,9 @@ If Start or Decode returns 12, retry that call on the same object.
 
 * Start returns 12 before allocating the ring or starting DMA.
 * Decode returns 12 before consuming samples or writing the image. The ring
-  retains drained samples and the overflow flag for the next attempt.
+  retains drained samples and the overflow flag. The retry refreshes LTS
+  and reads the ring without draining DMA again. If you call Stop before
+  retrying, call Decode again after the retry to drain the remaining packets.
 
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
@@ -217,10 +219,12 @@ short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
 
 The v2 header holds a 32-bit count and a 32-bit session tag. Bit 31 marks
 unbounded timing. The nonzero low 31 bits come from FNV-1a over the library's
-profiler table address and a local serial number. Tags can collide. Decode
-also compares the saved DRAM rate independently. A mismatch in either field
-on a nonempty image returns `CUPTI_ERROR_INVALID_PARAMETER` (1) before
-draining samples. Decode into a fresh image to recover the pending samples.
+profiler table address, a local serial number and a monotonic timestamp.
+The timestamp distinguishes reloads that reuse the same address and serial.
+Tags can collide, so Decode also checks the saved DRAM rate. A mismatch
+in either field on a nonempty image returns `CUPTI_ERROR_INVALID_PARAMETER`
+(1) before draining samples. Decode into a fresh image to recover the
+pending samples.
 The first append sets the tag and both rates. Only an append can raise
 the image's LTS peak. A full image stays unchanged, and decode after ring
 release succeeds as a no-op.
@@ -268,11 +272,11 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 543/543 core
 functions (761/761 including 218 loop definitions and bodies), with
-2,064 theorems across 24,201 audited declarations.
+2,067 theorems across 24,209 audited declarations.
 Control-flow checks span 2,457 MIR bodies in 44/44
-Rust files, with 1,082 `Requires` claims in 1,080 theorems.
-The [source budget](../tests/budget.sh) counts 31,149 production
-SLOC, including 9,118 in the verified core and 19,637 in the CUPTI layer.
+Rust files, with 1,081 `Requires` claims in 1,079 theorems.
+The [source budget](../tests/budget.sh) counts 31,163 production
+SLOC, including 9,118 in the verified core and 19,651 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks

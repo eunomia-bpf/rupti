@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,064 theorems across 24,201 audited declarations |
+| Byte-identical extraction and proof audit | 2,067 theorems across 24,209 audited declarations |
 | Executable value semantics | 543/543 functions and 218/218 loop definitions and bodies (761/761 total) |
-| Control flow | 2,457 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
-| Production code | 31,149 SLOC, including 9,118 verified core (29.27%) and 22,031 native TCB (70.73%) |
-| Native code | 21,918 FFI/C SLOC (2,081 FFI, 19,637 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,457 distinct MIR bodies from 44/44 Rust files, 1,081 `Requires` claims in 1,079 theorems |
+| Production code | 31,163 SLOC, including 9,118 verified core (29.26%) and 22,045 native TCB (70.74%) |
+| Native code | 21,932 FFI/C SLOC (2,081 FFI, 19,651 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -106,17 +106,23 @@ regressions.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
-throughput. A busy Decode leaves the 300-sample image unchanged. An
-immediate retry with an empty DMA drain reports overflow and appends
-sample 301 with the new LTS peak of 2,000,000 sectors/s. Borrowed sessions
+throughput. With a 299-sample ring, the first Decode returns 12. The retry
+copies all 299 intervals from 100,000 to 30,000,000 ns. The third Decode
+appends sample 300 ending at 30,100,000 ns. Neither call reports overflow,
+including when Stop runs before the retry.
+
+A separate busy Decode leaves a 300-sample image unchanged. The retry
+skips the DMA drain, reports the latched overflow and appends sample 301
+with the new LTS peak of 2,000,000 sectors/s. Borrowed sessions
 make zero peak queries and reject all nine throughput spellings with 27
 while raw metrics remain readable.
 
-A separate run loads CUPTI 12 and 13 together with the same device and
-DRAM rate. Appending to the first library's one-sample image returns 1
-and leaves every byte intact. The second library can decode its sample
-into a fresh image. The discrete-to-unified DMA test also checks that
-the fresh image evaluates to 0% DRAM. The Rust replacement test checks
+One run loads CUPTI 12 and 13 together. Another closes and reloads
+CUPTI 13 between sessions. Both use the same device, plan and DRAM rate.
+Appending to the first session's one-sample image returns 1 and leaves
+every byte intact. The second session decodes into a fresh image.
+The discrete-to-unified DMA test also checks that the fresh image
+evaluates to 0% DRAM. The Rust replacement test checks
 a known pair before racing 100,000 reads against 4,096 replacements.
 Every racing read must return a consistent pair or leave output
 unchanged with `-EBUSY` or `-ENODEV`.
