@@ -76,7 +76,7 @@ def exit_edges(term, names, ops):
             elif "Trait" in callee:
                 # Charon stores a trait reference and method index here. Its
                 # pretty-printer resolves the method name on generic calls.
-                method = re.search(r"= TraitClause[0-9]+::(\w+)", ops)
+                method = re.search(r"= TraitClause[0-9]+(?:::ImpliedClause[0-9]+)*::(\w+)", ops)
                 kind = f"Trait::{method[1]}" if method else "Indirect"
             elif "TraitMethod" in callee:
                 kind = f"Trait::{callee['TraitMethod'].get('method_name', 'call')}"

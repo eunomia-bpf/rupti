@@ -1,4 +1,3 @@
-use crate::rm_proto::PciInfo;
 // Borrowed sources and independent OpenRM clients share the same snapshot path.
 pub use super::counter_ops::{FullSnapshot, Snapshot, Source};
 use super::{
@@ -20,7 +19,9 @@ use super::{
 };
 use crate::{
     pma::{self, ChipProfile},
-    rm_proto::{Alloc, Batch, Cursor, Sample, Stream, Topology},
+    rm_proto::{
+        Alloc, Batch, CardInfo, Cursor, PciInfo, Sample, Stream, Topology, NV_ESC_CARD_INFO,
+    },
 };
 use core::{
     cell::UnsafeCell,
@@ -172,6 +173,18 @@ impl GpuOs for SysCounterOs {
         };
         let _ = unsafe { dlclose(lib) };
         res
+    }
+    fn rm_card_info(&mut self, fd: i32) -> Option<[CardInfo; 32]> {
+        let mut cards = [CardInfo::default(); 32];
+        let rc = unsafe {
+            super::rm::syscall(
+                super::rm::IOCTL,
+                fd as usize,
+                NV_ESC_CARD_INFO,
+                cards.as_mut_ptr() as usize,
+            )
+        };
+        (rc == 0).then_some(cards)
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];

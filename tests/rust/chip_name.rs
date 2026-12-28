@@ -17,6 +17,11 @@ enum Mode {
     #[default]
     NoCuda,
     BeforeInit,
+    Deinitialized,
+    InvalidDevice,
+    Empty,
+    BadErrno(i32),
+    LegacyPci,
     Pci,
     PciMissing,
     RetryRoot,
@@ -26,6 +31,7 @@ enum Mode {
     BadGpu,
     Fail(u32),
     ComputeCapability,
+    PciWithCc,
 }
 
 #[derive(Default)]
@@ -36,6 +42,8 @@ struct Driver {
     gpu: Option<(u32, i32)>,
     selected: Option<u32>,
     pci_queries: usize,
+    opens: usize,
+    card_queries: usize,
     clients: usize,
     freed: usize,
     subdevice: bool,
@@ -51,6 +59,11 @@ pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) 
     assert_eq!((n, dir, flags), (OPENAT, -100, 0x80002));
     let path = unsafe { CStr::from_ptr(path.cast()) }.to_str().unwrap();
     DRIVER.with_borrow_mut(|d| {
+        d.opens += 1;
+        if let Mode::BadErrno(e) = d.mode {
+            unsafe { *__errno_location() = e };
+            return -1;
+        }
         let minor = match path.strip_prefix("/dev/nvidia").unwrap() {
             "ctl" => None,
             s => Some(s.parse::<u32>().unwrap()),
@@ -88,6 +101,25 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
         assert_eq!(Some(fd), d.ctl);
         assert!(live(fd));
         match req {
+            0xc900_46c8 => {
+                d.card_queries += 1;
+                if matches!(d.mode, Mode::NoPci | Mode::LegacyPci | Mode::Fail(0x201)) {
+                    return -1;
+                }
+                let cards = unsafe { &mut *data.cast::<[CardInfo; 32]>() };
+                if d.mode != Mode::Empty {
+                    // Leave holes in the table. GPU IDs, instances and minors are distinct.
+                    for m in 0..8 {
+                        let card = &mut cards[2 * m + 1];
+                        card.valid = 1;
+                        card.gpu_id = 0x100 + m as u32;
+                        card.minor_number = m as u32;
+                        card.pci_info.domain = 1;
+                        card.pci_info.bus = 32 + m as u8;
+                        card.pci_info.slot = 3;
+                    }
+                }
+            }
             RM_ALLOC => {
                 let a = unsafe { &mut *data.cast::<Alloc>() };
                 if d.mode == Mode::Fail(a.class)
@@ -104,7 +136,12 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         assert_eq!((a.client, a.parent, a.object, a.len), (42, 42, DEVICE, 56));
                         let (minor, gpu) = d.gpu.unwrap();
                         assert!(live(gpu));
-                        assert_eq!(unsafe { *(a.params as *const u64) }, 100 + minor as u64);
+                        let instance = if matches!(d.mode, Mode::NoPci | Mode::LegacyPci) {
+                            100 + minor as u64
+                        } else {
+                            0
+                        };
+                        assert_eq!(unsafe { *(a.params as *const u64) }, instance);
                         d.selected = Some(minor);
                     }
                     0x2080 => {
@@ -121,7 +158,7 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                 assert_eq!(c.client, 42);
                 c.status = 1;
                 if d.mode == Mode::Fail(c.cmd)
-                    || (d.mode == Mode::ComputeCapability && c.cmd == 0x2080_1701)
+                    || (d.mode == Mode::PciWithCc && c.cmd == 0x2080_1701)
                 {
                     return 0;
                 }
@@ -129,7 +166,12 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                     0x201 => {
                         assert_eq!(c.size, 128);
                         let ids = unsafe { &mut *(c.params as *mut [u32; 32]) };
-                        ids[..8].copy_from_slice(&[0, 1, 2, 3, 4, 5, 6, 7]);
+                        if matches!(d.mode, Mode::NoPci | Mode::LegacyPci) {
+                            ids[..8].copy_from_slice(&[0, 1, 2, 3, 4, 5, 6, 7]);
+                        } else if let Some((m, gpu)) = d.gpu {
+                            assert!(live(gpu));
+                            ids[0] = 0x100 + m;
+                        }
                     }
                     0x21b => {
                         d.pci_queries += 1;
@@ -145,14 +187,23 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                     0x205 => {
                         assert_eq!(c.size, 32);
                         let i = unsafe { &mut *(c.params as *mut [u32; 8]) };
-                        i[2] = 100 + i[0];
+                        if matches!(d.mode, Mode::NoPci | Mode::LegacyPci) {
+                            i[2] = 100 + i[0];
+                            i[6] = i[0];
+                        } else {
+                            let (m, gpu) = d.gpu.expect("idle GPU must be opened first");
+                            assert!(live(gpu));
+                            assert_eq!(i[0], 0x100 + m);
+                            i[2] = 0;
+                            i[6] = 0;
+                        }
                         i[3] = 9;
-                        i[6] = i[0];
                     }
                     0x2080_1701 => {
                         assert!(d.subdevice && live(d.gpu.unwrap().1));
                         assert_eq!((c.object, c.size), (SUB, 16));
-                        unsafe { *(c.params as *mut [u32; 4]) = [0x180, 0, 0, 0] };
+                        let arch = if d.selected == Some(7) { 0x1a0 } else { 0x180 };
+                        unsafe { *(c.params as *mut [u32; 4]) = [arch, 0, 0, 0] };
                     }
                     _ => panic!("unexpected control"),
                 }
@@ -174,17 +225,42 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
 unsafe extern "C" fn attr(out: *mut i32, key: i32, index: i32) -> i32 {
     let mode = DRIVER.with_borrow(|d| d.mode);
     let val = match (mode, key) {
-        (Mode::Pci | Mode::PciMissing | Mode::NoPci, 50) => 1,
+        (Mode::Pci | Mode::LegacyPci | Mode::PciMissing | Mode::NoPci, 50) => 1,
         // Reverse the two visible GPUs so PCI success cannot be faked by ordinal selection.
         (Mode::PciMissing, 33) => 32 + 5,
-        (Mode::Pci | Mode::NoPci, 33) => 32 + 7 - index,
-        (Mode::Pci | Mode::PciMissing | Mode::NoPci, 34) => 3,
-        (Mode::ComputeCapability, 75) => 8,
-        (Mode::ComputeCapability, 76) => 0,
+        (Mode::Pci | Mode::LegacyPci | Mode::NoPci, 33) => 32 + 7 - index,
+        (Mode::Pci | Mode::LegacyPci | Mode::PciMissing | Mode::NoPci, 34) => 3,
+        (Mode::InvalidDevice | Mode::PciWithCc, 50) => 1,
+        (Mode::InvalidDevice | Mode::PciWithCc, 33) => 39,
+        (Mode::InvalidDevice, 34) => return 101,
+        (Mode::PciWithCc, 34) => 3,
+        (Mode::Deinitialized, _) => return 4,
+        (Mode::ComputeCapability, 50 | 33 | 34) => return 1,
+        (Mode::ComputeCapability | Mode::PciWithCc, 75) => 8,
+        (Mode::ComputeCapability | Mode::PciWithCc, 76) => 0,
         _ => return 3,
     };
     unsafe { *out = val };
     0
+}
+
+fn query(index: usize) -> Option<&'static CStr> {
+    let mut params = ChipParams {
+        size: size_of::<ChipParams>(),
+        reserved: null_mut(),
+        index,
+        name: core::ptr::null(),
+    };
+    unsafe { *__errno_location() = 88 };
+    let rc = unsafe { cuptiDeviceGetChipName(&mut params) };
+    assert_eq!(unsafe { *__errno_location() }, 88);
+    if rc == 27 {
+        assert!(params.name.is_null());
+        return None;
+    }
+    assert_eq!(rc, 0);
+    assert!(!params.name.is_null());
+    Some(unsafe { CStr::from_ptr(params.name) })
 }
 
 fn check(mode: Mode, index: usize, expected: Option<u32>) {
@@ -201,38 +277,36 @@ fn check(mode: Mode, index: usize, expected: Option<u32>) {
         },
         Ordering::Relaxed,
     );
-    let mut params = ChipParams {
-        size: size_of::<ChipParams>(),
-        reserved: null_mut(),
-        index,
-        name: core::ptr::null(),
-    };
-    unsafe { *__errno_location() = 88 };
-    let rc = unsafe { cuptiDeviceGetChipName(&mut params) };
-    assert_eq!(unsafe { *__errno_location() }, 88);
-    if expected.is_some() {
-        assert_eq!(rc, 0);
-        let chip = if mode == Mode::ComputeCapability {
-            c"GA100"
-        } else {
-            c"GH100"
-        };
-        assert!(!params.name.is_null());
-        assert_eq!(unsafe { CStr::from_ptr(params.name) }, chip);
+    let name = if matches!(mode, Mode::ComputeCapability | Mode::PciWithCc) {
+        Some(c"GA100")
     } else {
-        assert_eq!(rc, 27);
-        assert!(params.name.is_null());
-    }
+        expected.map(|minor| if minor == 7 { c"GB100" } else { c"GH100" })
+    };
+    assert_eq!(query(index), name);
+    let cached = CHIPS[index].load(Ordering::Relaxed);
+    assert_eq!(
+        cached != 0,
+        name.is_some()
+            && matches!(
+                mode,
+                Mode::Pci | Mode::LegacyPci | Mode::ComputeCapability | Mode::PciWithCc
+            )
+    );
     DRIVER.with_borrow(|d| {
-        assert!(!d.fds.is_empty() && d.fds.iter().all(|&fd| !live(fd)));
+        assert!(d.fds.iter().all(|&fd| !live(fd)));
         assert_eq!(d.clients, d.freed);
+        if matches!(mode, Mode::InvalidDevice | Mode::ComputeCapability) {
+            assert_eq!(d.opens, 0);
+            return;
+        }
         assert_eq!(
             d.clients,
             usize::from(!matches!(mode, Mode::BadCtl | Mode::Fail(0x41)))
         );
+        assert_eq!(d.card_queries, d.clients);
         assert_eq!(
             d.pci_queries > 0,
-            matches!(mode, Mode::Pci | Mode::PciMissing | Mode::NoPci)
+            matches!(mode, Mode::LegacyPci | Mode::NoPci)
         );
         if !matches!(mode, Mode::Fail(_)) {
             assert_eq!(d.selected, expected);
@@ -240,14 +314,49 @@ fn check(mode: Mode, index: usize, expected: Option<u32>) {
     });
 }
 
+fn idle_attachment() {
+    DRIVER.set(Driver {
+        mode: Mode::BeforeInit,
+        ..Driver::default()
+    });
+    let mut os = ChipOs {
+        pci: None,
+        rm_has_pci: false,
+    };
+    let mut client = client_create_ops(&mut os).1.unwrap();
+    let root = client.root;
+    assert_eq!(os.rm_gpu_ids(root), (0, [u32::MAX; 32]));
+    assert_eq!(client_subdevice_ops(&mut os, &mut client, 0).0, 0);
+    assert_eq!(os.rm_gpu_ids(root).1[0], 0x106);
+    DRIVER.with_borrow(|d| assert_eq!(d.gpu, Some((6, client.gpu))));
+    let mut release = [root.client, 0, root.client, u32::MAX];
+    unsafe { ioctl(root.fd, RM_FREE, release.as_mut_ptr()) };
+    os.close_fd(client.gpu);
+    os.close_fd(root.fd);
+}
+
+// Serialize all scenarios using the process-global driver symbol and chip cache.
 #[test]
 fn fractional_chip_name() {
-    for mode in [Mode::NoCuda, Mode::BeforeInit, Mode::NoPci, Mode::Pci] {
-        let (first, second) = if mode == Mode::Pci { (7, 6) } else { (6, 7) };
+    idle_attachment();
+    for mode in [
+        Mode::NoCuda,
+        Mode::BeforeInit,
+        Mode::Deinitialized,
+        Mode::NoPci,
+        Mode::LegacyPci,
+        Mode::Pci,
+    ] {
+        let (first, second) = if matches!(mode, Mode::Pci | Mode::LegacyPci) {
+            (7, 6)
+        } else {
+            (6, 7)
+        };
         check(mode, 0, Some(first));
         check(mode, 1, Some(second));
         check(mode, 2, None);
     }
+    check(Mode::Empty, 0, None);
     check(Mode::PciMissing, 0, None);
     check(Mode::RetryRoot, 0, Some(6));
     check(Mode::Denied, 0, None);
@@ -257,5 +366,25 @@ fn fractional_chip_name() {
     for cmd in [0x41, 0x201, 0x205, 0x80, 0x2080, 0x2080_1701] {
         check(Mode::Fail(cmd), 0, None);
     }
-    check(Mode::ComputeCapability, 0, Some(6));
+    for e in [0, -1, i32::MIN] {
+        DRIVER.with_borrow_mut(|d| d.mode = Mode::BadErrno(e));
+        assert_eq!(open_node(b"/dev/nvidiactl\0"), -5);
+    }
+    check(Mode::InvalidDevice, 0, None);
+    check(Mode::PciWithCc, 0, Some(7));
+    check(Mode::ComputeCapability, 0, None);
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), chip_id_from_cc(8, 0));
+
+    // Before cuInit physical order is provisional. CUDA later reverses it.
+    check(Mode::BeforeInit, 0, Some(6));
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), 0);
+    DRIVER.with_borrow_mut(|d| d.mode = Mode::Pci);
+    assert_eq!(query(0), Some(c"GB100"));
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), chip_id_from_rm(0x1a0, 0));
+    assert_eq!(query(0), Some(c"GB100"));
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.selected, Some(7));
+        assert_eq!((d.clients, d.freed), (2, 2));
+        assert!(d.fds.iter().all(|&fd| !live(fd)));
+    });
 }

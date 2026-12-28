@@ -12,7 +12,7 @@ use rupti::cupti_ops::{
     chip_name_index, chip_query_valid, metadata_handle_status, stream_id_route, CHIP_NAME_COUNT,
 };
 use rupti::profiler_ops::RmIds;
-use rupti::rm_proto::{command, status, Alloc, PciInfo, RM_CONTROL};
+use rupti::rm_proto::{command, status, Alloc, CardInfo, PciInfo, NV_ESC_CARD_INFO, RM_CONTROL};
 
 const RM_ALLOC: c_ulong = 0xc020_462b;
 const RM_FREE: c_ulong = 0xc010_4629;
@@ -299,7 +299,8 @@ fn open_node(path: &[u8; 15]) -> i32 {
     // AT_FDCWD, O_RDWR | O_CLOEXEC. Return negative errno to the resolver.
     let fd = unsafe { syscall(OPENAT, -100, path.as_ptr(), 2 | 0x80000) } as i32;
     if fd < 0 {
-        return unsafe { -*__errno_location() };
+        let e = unsafe { *__errno_location() };
+        return if e > 0 { -e } else { -5 };
     }
     let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
     if unsafe { fstat(fd, st.as_mut_ptr()) == 0 && st.assume_init().st_mode & S_IFMT == S_IFCHR } {
@@ -309,7 +310,11 @@ fn open_node(path: &[u8; 15]) -> i32 {
     -19
 }
 
-struct ChipOs;
+struct ChipOs {
+    pci: Option<(u32, u16, u16)>,
+    // A legacy driver may reject every PCI query and use physical order.
+    rm_has_pci: bool,
+}
 
 impl GpuOs for ChipOs {
     fn open_nvidiactl(&mut self) -> i32 {
@@ -340,20 +345,17 @@ impl GpuOs for ChipOs {
             len,
         )
     }
-    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
-        let Some(get) = load_dev_attr() else {
-            return (false, 0, 0, 0);
-        };
-        let (mut dom, mut bus, mut slot) = (0, 0, 0);
-        let ok = unsafe {
-            get(&mut dom, 50, ordinal as i32) == 0
-                && get(&mut bus, 33, ordinal as i32) == 0
-                && get(&mut slot, 34, ordinal as i32) == 0
-        };
-        match (u32::try_from(dom), u16::try_from(bus), u16::try_from(slot)) {
-            (Ok(d), Ok(b), Ok(s)) => (ok, d, b, s),
-            _ => (false, 0, 0, 0),
+    fn cuda_device_pci(&mut self, _: u32) -> (bool, u32, u16, u16) {
+        match self.pci {
+            Some((d, b, s)) => (true, d, b, s),
+            None => (false, 0, 0, 0),
         }
+    }
+    fn rm_card_info(&mut self, fd: i32) -> Option<[CardInfo; 32]> {
+        let mut cards = [CardInfo::default(); 32];
+        let rc = unsafe { ioctl(fd, NV_ESC_CARD_INFO as c_ulong, cards.as_mut_ptr()) };
+        self.rm_has_pci = rc == 0;
+        (rc == 0).then_some(cards)
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];
@@ -365,6 +367,7 @@ impl GpuOs for ChipOs {
             ..PciInfo::default()
         };
         let rc = rm_control(root, 0x21b, &mut pci);
+        self.rm_has_pci |= rc == 0;
         (rc, pci.domain, pci.bus, pci.slot)
     }
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]) {
@@ -402,13 +405,12 @@ impl GpuOs for ChipOs {
     }
 }
 
-fn probe_nvidiactl_chip(index: u32) -> u32 {
-    let mut os = ChipOs;
-    let (_, Some(mut client)) = client_create_ops(&mut os) else {
+fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> u32 {
+    let (_, Some(mut client)) = client_create_ops(os) else {
         return 0;
     };
     let mut arch = [0u32; 4];
-    let chip = match client_subdevice_ops(&mut os, &mut client, index) {
+    let chip = match client_subdevice_ops(os, &mut client, index) {
         (_, Some(sub)) if rm_control(sub, 0x2080_1701, &mut arch) == 0 => {
             chip_id_from_rm(arch[0], arch[1])
         }
@@ -424,21 +426,60 @@ fn probe_nvidiactl_chip(index: u32) -> u32 {
     chip
 }
 
-fn query_chip(index: usize) -> u32 {
-    let chip = probe_nvidiactl_chip(index as u32);
-    if chip != 0 {
-        return chip;
+const CUDA_ERROR_INVALID_VALUE: i32 = 1;
+const CUDA_ERROR_NOT_INITIALIZED: i32 = 3;
+const CUDA_ERROR_DEINITIALIZED: i32 = 4;
+const CUDA_ERROR_INVALID_DEVICE: i32 = 101;
+
+fn attribute(get: GetAttrFn, index: i32, key: i32) -> Result<u32, i32> {
+    let mut value = 0;
+    let rc = unsafe { get(&mut value, key, index) };
+    if rc != 0 {
+        return Err(rc);
     }
-    let Some(get) = load_dev_attr() else {
-        return 0;
+    u32::try_from(value).map_err(|_| CUDA_ERROR_INVALID_VALUE)
+}
+
+fn cuda_pci(get: GetAttrFn, index: i32) -> Result<(u32, u16, u16), i32> {
+    let domain = attribute(get, index, 50)?;
+    let bus = u16::try_from(attribute(get, index, 33)?).map_err(|_| CUDA_ERROR_INVALID_VALUE)?;
+    let slot = u16::try_from(attribute(get, index, 34)?).map_err(|_| CUDA_ERROR_INVALID_VALUE)?;
+    Ok((domain, bus, slot))
+}
+
+fn cuda_chip(get: GetAttrFn, index: i32) -> Result<u32, i32> {
+    let major = attribute(get, index, 75)?;
+    let minor = attribute(get, index, 76)?;
+    Ok(chip_id_from_cc(major, minor))
+}
+
+// Only CUDA can establish which physical GPU a logical ordinal denotes.
+fn query_chip(index: i32) -> (u32, bool) {
+    let get = load_dev_attr();
+    let pci = match get {
+        None => None,
+        Some(get) => match cuda_pci(get, index) {
+            Ok(pci) => Some(pci),
+            Err(CUDA_ERROR_INVALID_DEVICE) => return (0, false),
+            Err(CUDA_ERROR_NOT_INITIALIZED | CUDA_ERROR_DEINITIALIZED) => None,
+            Err(_) => return (cuda_chip(get, index).unwrap_or(0), true),
+        },
     };
-    let (mut major, mut minor) = (0, 0);
-    if unsafe {
-        get(&mut major, 75, index as c_int) == 0 && get(&mut minor, 76, index as c_int) == 0
-    } {
-        chip_id_from_cc(major as u32, minor as u32)
-    } else {
-        0
+    let mut os = ChipOs {
+        pci,
+        rm_has_pci: false,
+    };
+    let chip = probe_nvidiactl_chip(&mut os, index as u32);
+    if pci.is_none() {
+        return (chip, false);
+    }
+    if chip != 0 && os.rm_has_pci {
+        return (chip, true);
+    }
+    match get.map(|get| cuda_chip(get, index)) {
+        Some(Ok(id)) => (id, true),
+        Some(Err(CUDA_ERROR_INVALID_DEVICE)) => (0, false),
+        _ => (chip, false),
     }
 }
 
@@ -467,11 +508,14 @@ unsafe extern "C" fn rs_cupti_device_get_chip_name(params: *mut ChipParams) -> c
     let mut id = cache.load(Ordering::Relaxed);
     if id == 0 {
         let _errno = SavedErrno::new();
-        id = query_chip(index);
+        let authoritative;
+        (id, authoritative) = query_chip(index as i32);
         if chip_name_index(id).is_none() {
             return 27;
         }
-        cache.store(id, Ordering::Relaxed);
+        if authoritative {
+            cache.store(id, Ordering::Relaxed);
+        }
     }
     let Some(slot) = chip_name_index(id) else {
         return 27;

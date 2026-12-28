@@ -3,7 +3,7 @@
 use crate::{
     pma::{self, ChipProfile},
     profiler_ops::{MapState, RmIds},
-    rm_proto::{Batch, Cursor, Stream, Topology},
+    rm_proto::{Batch, CardInfo, Cursor, Stream, Topology},
 };
 
 pub const MAX_GPUS: usize = 16;
@@ -85,6 +85,10 @@ pub trait GpuOs {
     fn close_fd(&mut self, fd: i32);
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32);
     fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16);
+    /// None denotes an unavailable ioctl. An empty table is authoritative.
+    fn rm_card_info(&mut self, _fd: i32) -> Option<[CardInfo; 32]> {
+        None
+    }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]);
     fn rm_gpu_pci_info(&mut self, root: RmIds, id: u32) -> (i32, u32, u16, u16);
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]);
@@ -365,10 +369,15 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
 }
 
 pub fn open_gpu_info_ops<O: GpuOs>(os: &mut O, info: &[u32; 8]) -> i32 {
-    if info[6] > 255 {
+    // Legacy drivers without CARD_INFO only expose gpuInstance here.
+    open_gpu_minor_ops(os, info[6])
+}
+
+fn open_gpu_minor_ops<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
+    if minor > 255 {
         return -19;
     }
-    let Some(path) = format_nvidia_path(info[6]) else {
+    let Some(path) = format_nvidia_path(minor) else {
         return -22;
     };
     let raw_gpu = os.open_nvidia_minor(&path);
@@ -461,6 +470,78 @@ pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
     (res_rc, res_fd, info)
 }
 
+fn card_matches(card: &CardInfo, pci: (bool, u32, u16, u16)) -> bool {
+    let (has_pci, domain, bus, slot) = pci;
+    let p = card.pci_info;
+    card.valid != 0
+        && (!has_pci || (p.domain == domain && p.bus as u16 == bus && p.slot as u16 == slot))
+}
+
+/// CARD_INFO includes idle GPUs. Only opening the Linux minor attaches a
+/// selected GPU, so GET_ID_INFO_V2 must run while that descriptor is live.
+fn resolve_card_ops<O: GpuOs>(
+    os: &mut O,
+    root: RmIds,
+    cards: &[CardInfo; 32],
+    ordinal: u32,
+    pci: (bool, u32, u16, u16),
+) -> (i32, i32, [u32; 8]) {
+    // With CUDA PCI identity, only the matching card is eligible.
+    let target = if pci.0 { 0 } else { ordinal };
+    let mut present = 0u32;
+    let mut i = 0usize;
+    while i < 32 {
+        let card = cards[i];
+        i += 1;
+        if !card_matches(&card, pci) {
+            continue;
+        }
+        let fd = open_gpu_minor_ops(os, card.minor_number);
+        if fd == -2 {
+            if pci.0 {
+                return (fd, -1, [0; 8]);
+            }
+            continue;
+        }
+        if present == target {
+            if fd < 0 {
+                return (fd, -1, [0; 8]);
+            }
+            let (rc, info) = os.rm_gpu_info(root, card.gpu_id);
+            if rc != 0 {
+                os.close_fd(fd);
+                return (rc, -1, [0; 8]);
+            }
+            return (0, fd, info);
+        }
+        // A denied node occupies its ordinal just like an accessible node.
+        if fd >= 0 {
+            os.close_fd(fd);
+        }
+        present = present.saturating_add(1);
+    }
+    (-19, -1, [0; 8])
+}
+
+fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32, [u32; 8]) {
+    let pci = os.cuda_device_pci(ordinal);
+    if let Some(cards) = os.rm_card_info(root.fd) {
+        return resolve_card_ops(os, root, &cards, ordinal, pci);
+    }
+    let (rc, ids) = os.rm_gpu_ids(root);
+    if rc != 0 {
+        return (rc, -1, [0; 8]);
+    }
+    let (has_pci, dom, bus, slot) = pci;
+    if has_pci {
+        let (pci_ok, prc, pfd, pinfo) = resolve_gpu_by_pci_ops(os, root, &ids, dom, bus, slot);
+        if pci_ok {
+            return (prc, pfd, pinfo);
+        }
+    }
+    resolve_gpu_by_ordinal_ops(os, root, &ids, ordinal)
+}
+
 /// Acquire the GPU FD and RM handles without querying profiling topology.
 /// The caller owns the client and any acquired GPU FD even on error.
 pub fn client_subdevice_ops<O: GpuOs>(
@@ -468,22 +549,7 @@ pub fn client_subdevice_ops<O: GpuOs>(
     client: &mut ClientState,
     ordinal: u32,
 ) -> (i32, Option<RmIds>) {
-    let (rc, ids) = os.rm_gpu_ids(client.root);
-    if rc != 0 {
-        return (rc, None);
-    }
-    let (has_pci, dom, bus, slot) = os.cuda_device_pci(ordinal);
-    let (res_rc, gpu_fd, info) = if has_pci {
-        let (pci_ok, prc, pfd, pinfo) =
-            resolve_gpu_by_pci_ops(os, client.root, &ids, dom, bus, slot);
-        if pci_ok {
-            (prc, pfd, pinfo)
-        } else {
-            resolve_gpu_by_ordinal_ops(os, client.root, &ids, ordinal)
-        }
-    } else {
-        resolve_gpu_by_ordinal_ops(os, client.root, &ids, ordinal)
-    };
+    let (res_rc, gpu_fd, info) = resolve_gpu_ops(os, client.root, ordinal);
     if res_rc != 0 {
         return (res_rc, None);
     }

@@ -65,6 +65,7 @@ use std::cell::RefCell;
 struct Driver {
     mode: u32,
     calls: Vec<u32>,
+    card_info: bool,
     credits: Vec<u16>,
     writes: Vec<(u32, u32)>,
     freed: usize,
@@ -110,6 +111,16 @@ mod rm {
             let _ = std::fs::remove_file(&tmp);
             f.set_len(64 << 20).unwrap();
             return f.into_raw_fd() as isize;
+        }
+        if request == NV_ESC_CARD_INFO {
+            if !DRIVER.with_borrow(|d| d.card_info) {
+                return -25; // Legacy driver without CARD_INFO (ENOTTY).
+            }
+            let cards = &mut *(arg as *mut [CardInfo; 32]);
+            cards[0].valid = 1;
+            cards[0].gpu_id = 3;
+            cards[0].minor_number = 17;
+            return 0;
         }
         DRIVER.with_borrow_mut(|d| match request {
             0xc020462b => {
@@ -167,7 +178,11 @@ mod rm {
         let p = c.params;
         match c.cmd {
             0x201 => *(p as *mut u32) = 3,
-            0x205 => *(p as *mut [u32; 8]) = [3, 0, 0, 0, 0, 0, 17, 0],
+            0x205 => {
+                assert_eq!(*(p as *const u32), 3);
+                let instance = if d.card_info { 0 } else { 17 };
+                *(p as *mut [u32; 8]) = [3, 0, 0, 0, 0, 0, instance, 0];
+            }
             0x20801701 => {
                 let arch = if d.arch != 0 { d.arch } else { 0x1a0 };
                 let imp = if d.impl_id != 0 { d.impl_id } else { 3 };
@@ -553,6 +568,21 @@ fn gb20b_lts_and_fbpa_unit_muxes() {
     assert!(d.writes.contains(&(0x0014_0350, 0x0000_0021)));
     assert!(d.writes.contains(&(0x0014_0550, 0x0000_0001)));
     assert!(!d.writes.iter().any(|&(off, _)| off == 0x0008_79e0));
+}
+
+#[test]
+fn auto_open_card_minor_differs_from_instance() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    assert!(!d.calls.contains(&0x201));
+    assert!(d.calls.contains(&0x205));
+    assert_eq!(d.freed, 1);
 }
 
 #[test]
