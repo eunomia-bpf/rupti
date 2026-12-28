@@ -495,6 +495,23 @@ theorem peak_lts_exact (v : pma.Variant) (n khz : U32) :
   unfold pma.peak_lts_sectors_per_sec
   cases v <;> step* <;> simp_all [global_simps, ltsSectors]
 
+@[local step] theorem throughput_window_representable_exact (peak ns : U64) :
+    pma.throughput_window_representable peak ns ⦃ b =>
+      b = true ↔ peak.val * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
+  have bound := Nat.mul_le_mul (show peak.val ≤ 18446744073709551615 by scalar_tac)
+    (show ns.val ≤ 18446744073709551615 by scalar_tac)
+  unfold pma.throughput_window_representable
+  rw [show core.num.U32.MAX = 4294967295#u32 by rfl]
+  step*
+
+theorem throughput_window_representable_sound (peak ns : U64) (c : Nat)
+    (subpeak : c * 1000000000 ≤ peak.val * ns.val) :
+    pma.throughput_window_representable peak ns ⦃ b => b = true → c < 2^32 ⦄ := by
+  apply spec_mono (throughput_window_representable_exact peak ns)
+  intro b hb fits
+  have := hb.mp fits
+  omega
+
 def throughput (count exposure : Nat) : Nat × Nat :=
   let q := count * 10000000000000000000 / exposure
   if exposure = 0 then (0, 1)
@@ -655,12 +672,34 @@ theorem metric_slot_mask_spec (i : U32) :
     decide
   exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge35 i.val⟩
 
+theorem sampled_throughput_exact (a : U32) (peak ns : U64) :
+    pma.sampled_throughput a peak ns ⦃ r =>
+      (r.1.val, r.2.val) = if peak.val * ns.val ≤ (2^32 - 1) * 1000000000
+        then throughput a.val (peak.val * ns.val) else (0, 1) ⦄ := by
+  unfold pma.sampled_throughput
+  step
+  split
+  · step
+    apply spec_mono (throughput_exact _ _ _)
+    intro r hr
+    simp_all [global_simps]
+  · step*
+
+@[local step] theorem sampled_throughput_bounds (a : U32) (peak ns : U64) :
+    pma.sampled_throughput a peak ns ⦃ r =>
+      0 < r.2.val ∧ r.1.val < 2^40 ∧ r.1.val ≤ 100 * r.2.val ∧
+      (peak.val = 0 ∨ ns.val = 0 ∨ (2^32 - 1) * 1000000000 < peak.val * ns.val →
+        r.1.val = 0 ∧ r.2.val = 1) ⦄ := by
+  unfold pma.sampled_throughput
+  step*
+
 theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     (peak parts : U32) (ns dram lts : U64) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
     pma.eval_metric_with_peaks i d peak ns parts dram lts ⦃ r =>
       let slot := if i.val = 31 then 2 else if i.val = 32 then 3 else if i.val = 33 then 9 else 10
-      (r.1.val, r.2.val) = throughput d.val[slot]!.val
-        ((if i.val = 31 then lts.val else dram.val) * ns.val) ⦄ := by
+      let exposure := (if i.val = 31 then lts.val else dram.val) * ns.val
+      (r.1.val, r.2.val) = if exposure ≤ (2^32 - 1) * 1000000000
+        then throughput d.val[slot]!.val exposure else (0, 1) ⦄ := by
   have ids : i = (31#32#uscalar : U32) ∨ i = (32#32#uscalar : U32) ∨ i = (33#32#uscalar : U32) ∨ i = (34#32#uscalar : U32) := by
     have h : i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 := by scalar_tac
     exact h
@@ -669,8 +708,7 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     unfold pma.eval_metric_with_peaks
     simp only [global_simps]
     step
-    step
-    apply spec_mono (throughput_exact _ _ _)
+    apply spec_mono (sampled_throughput_exact _ _ _)
     intro r hr
     simp_all [global_simps,
       show (31#32#uscalar : U32).val = 31 by rfl,
@@ -685,6 +723,9 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
       (i.val < 23 ∨ 31 ≤ i.val → r.1.val < 2^40) ∧
       (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) ∨ 31 ≤ i.val → r.1.val ≤ 100 * r.2.val) ∧
       (23 ≤ i.val ∧ i.val < 35 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (31 ≤ i.val ∧ i.val ≤ 34 ∧ (2^32 - 1) * 1000000000 <
+        (if i.val = 31 then lts.val else dram.val) * elapsed_ns.val →
+        r.1.val = 0 ∧ r.2.val = 1) ∧
       (i.val = 23 ∧ 0 < elapsed_ns.val ∧ elapsed_ns.val * max 1 sm0_parts.val < 2^64 →
         r.1.val = d.val[4]!.val * 1000000000 ∧ r.2.val = elapsed_ns.val * max 1 sm0_parts.val) ⦄ := by
   have product (x y : U32) : x.val * y.val < 2^64 := by

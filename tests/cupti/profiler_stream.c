@@ -16,10 +16,12 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
     if (ordinal != 4)
         return -ENODEV;
     assert(opened[ordinal]);
-    // An idle first batch, a busy second batch and a missing observation.
+    // The third decode must retain both earlier peaks on contention.
     unsigned batch = atomic_fetch_add(&peak_reads, 1);
+    if (batch == 2)
+        return -EBUSY;
     out[0] = batch == 1 ? 1000000 : 0;
-    out[1] = batch == 0 ? 300000 : batch == 1 ? 2000000 : 0;
+    out[1] = batch == 0 ? 300000 : 2000000;
     return 0;
 }
 int rupti_pm_auto_open(uint32_t ordinal) {
@@ -173,6 +175,55 @@ static const char *throughput[9] = {
     "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
     "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
 };
+
+typedef struct { MetricPlan plan; size_t count; } ImageHeaderV1;
+
+static void check_gb110_windows(void *h, MetricPlan plan) {
+    assert(plan.signature == 0x52555033);
+    struct { ImageHeader header; CounterSample sample; } image = {
+        {plan, 1, 7928064000000ULL, 1081188000000ULL}, {0}
+    };
+    _Static_assert(sizeof image == 136, "v2 layout");
+    uint8_t *data = (uint8_t *)&image;
+    const char *metrics[] = {names[0], throughput[0]};
+    double values[2] = {-1, -2};
+    ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof image,
+                                            0, metrics, 2, values};
+    image.sample.delta[0] = 17;
+    image.sample.end = 10000000;
+    image.sample.delta[2] = (uint32_t)5000000000ULL;
+    assert(image.sample.delta[2] == 705032704);
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.sample.end = 1000000;
+    image.sample.delta[3] = (uint32_t)4294967296ULL;
+    assert(image.sample.delta[3] == 0);
+    for (unsigned i = 3; i < 9; ++i) {
+        metrics[1] = throughput[i];
+        assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+        assert(values[0] == -1 && values[1] == -2);
+    }
+
+    // Half of peak at 500 us for DRAM and 3.9 ms for LTS.
+    image.sample.end = 500000;
+    image.sample.delta[3] = 1982016000;
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+    assert(values[0] == 17 && values[1] == 50);
+    metrics[1] = throughput[0];
+    image.sample.end = 3900000;
+    image.sample.delta[2] = 2108316600;
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+    assert(values[0] == 17 && values[1] == 50);
+
+    PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, sizeof image, 0, 0, 0};
+    assert(!cuptiPmSamplingGetCounterDataInfo(&info));
+    assert(info.numCompletedSamples == 1);
+    eval.counterDataImageSize = info.counterDataImageSize = sizeof(ImageHeaderV1) + sizeof(CounterSample);
+    values[0] = values[1] = -1;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 1);
+    assert(values[0] == -1 && values[1] == -1);
+    assert(cuptiPmSamplingGetCounterDataInfo(&info) == 1);
+}
 
 static pthread_barrier_t barrier;
 
@@ -429,6 +480,7 @@ int main(void) {
     assert(info4.numCompletedSamples == 299);
     ImageHeader current;
     memcpy(&current, data4, sizeof current);
+    check_gb110_windows(h4, current.plan);
     assert(current.peak_dram_bps == 0 && current.peak_lts_sps == 300000);
     for (size_t n = 300; n <= 301; ++n) {
         assert(!cuptiPmSamplingDecodeData(&dec4));
@@ -534,8 +586,10 @@ int main(void) {
         assert(results[44 + i] == expected_pct[i]);
 
     // Legacy samples start immediately after the plan and count.
-    typedef struct { MetricPlan plan; size_t count; } ImageHeaderV1;
-    struct { ImageHeaderV1 header; CounterSample sample; } legacy = {{current.plan, 1}, {0}};
+    MetricPlan config;
+    memcpy(&config, cfg4, sizeof config);
+    assert(config.signature == 0x52555032 && config.mask == current.plan.mask);
+    struct { ImageHeaderV1 header; CounterSample sample; } legacy = {{config, 1}, {0}};
     _Static_assert(sizeof(ImageHeaderV1) == 16 && sizeof legacy == 120, "legacy layout");
     memcpy(&legacy.sample, data4 + sizeof current, sizeof legacy.sample);
     uint8_t *old = (uint8_t *)&legacy;

@@ -8,12 +8,16 @@ use rupti::counter_ops::{FullSnapshot, Snapshot};
 use rupti::cupti_ops::{
     profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
-    profiler_image_header_valid, profiler_image_layout, profiler_pm_status, profiler_sample_deltas,
-    profiler_sample_offset, profiler_sample_offset_in, profiler_stop_snapshot, profiler_valid_plan,
-    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_HEADER_SIZE_V1,
-    PM_MAX_GPUS, PM_SAMPLE_SIZE,
+    profiler_image_header_valid_for, profiler_image_layout, profiler_pm_status,
+    profiler_sample_deltas, profiler_sample_offset, profiler_sample_offset_in,
+    profiler_stop_snapshot, profiler_valid_plan, IMAGE_SIGNATURE_V2, PLAN_SIGNATURE,
+    PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS,
+    PM_SAMPLE_SIZE,
 };
-use rupti::pma::{eval_metric_with_peaks, metric_slot_mask, sysclk_cycles_to_ns, SampleRing};
+use rupti::pma::{
+    eval_metric_with_peaks, metric_slot_mask, sysclk_cycles_to_ns, throughput_window_representable,
+    SampleRing,
+};
 
 use crate::common::{self, SavedErrno};
 use crate::{ffi, fn_from_ptr};
@@ -520,6 +524,15 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
+            let peak = match id {
+                31 => header.peak_lts_sps,
+                32..=34 => header.peak_dram_bps,
+                _ => 0,
+            };
+            // A zero rate or duration always fits, including metrics without a peak.
+            if !throughput_window_representable(peak, elapsed_ns) {
+                return 27;
+            }
             let (num, den) = eval_metric_with_peaks(
                 id,
                 &s.delta,
@@ -567,8 +580,14 @@ unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usiz
     } else {
         unsafe { data.cast::<ImageHeader>().read_unaligned() }
     };
-    profiler_image_header_valid(header.plan.signature, header.plan.mask, header.count, cap)
-        .then_some((header, cap, size))
+    profiler_image_header_valid_for(
+        size,
+        header.plan.signature,
+        header.plan.mask,
+        header.count,
+        cap,
+    )
+    .then_some((header, cap, size))
 }
 
 unsafe fn read_sample(
@@ -1142,7 +1161,10 @@ unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return 1;
     }
     let header = ImageHeader {
-        plan: ctrl.config,
+        plan: MetricPlan {
+            signature: IMAGE_SIGNATURE_V2,
+            mask: ctrl.config.mask,
+        },
         count: 0,
         peak_dram_bps: 0,
         peak_lts_sps: 0,

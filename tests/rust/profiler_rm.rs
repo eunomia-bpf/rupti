@@ -122,6 +122,81 @@ mod counters {
         }
     }
 
+    #[test]
+    fn odd_peak_generation_is_busy() {
+        let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
+        assert_eq!(access(14, |slot, _| {
+            let mut out = [11, 12];
+            slot.peak_seq.fetch_add(1, Ordering::AcqRel);
+            let rc = unsafe { rupti_pm_peaks(14, &mut out) };
+            slot.peak_seq.fetch_add(1, Ordering::Release);
+            assert_eq!(rc, -16);
+            assert_eq!(out, [11, 12]);
+            0
+        }), 0);
+    }
+
+    #[test]
+    fn same_pid_peak_replacement() {
+        let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
+        let source = Source {
+            profiler: RmIds { fd: 4, client: 10, parent: 11, object: 12 },
+            subdevice: 11,
+            ordinal: 14,
+            registers: [4; 5],
+            read_end: 4096,
+        };
+        let attaching = AtomicU32::new(0);
+        let attach_session = |clock| {
+            attaching.fetch_add(1, Ordering::AcqRel);
+            super::DRIVER.with_borrow_mut(|d| d.cuda_reply = Some((36, 0, clock)));
+            assert_eq!(unsafe { rupti_pm_attach(&source) }, 0);
+            // Supply a distinct first LTS observation for each memory clock.
+            assert_eq!(access(14, |slot, _| {
+                update_lts_peak(slot, clock as u64 * 1000);
+                0
+            }), 0);
+            attaching.fetch_add(1, Ordering::Release);
+        };
+        attach_session(1_000_000);
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut successes = 0;
+                start.wait();
+                for _ in 0..100_000 {
+                    let mut out = [u64::MAX; 2];
+                    let before = attaching.load(Ordering::Acquire);
+                    match unsafe { rupti_pm_peaks(14, &mut out) } {
+                        0 => {
+                            successes += 1;
+                            // Only a fresh attachment can have no LTS observation.
+                            match out {
+                                [1_984_000_000_000, 1_000_000_000] |
+                                [3_968_000_000_000, 2_000_000_000] => {}
+                                [1_984_000_000_000 | 3_968_000_000_000, 0] => {
+                                    assert!(before & 1 != 0 || before != attaching.load(Ordering::Acquire));
+                                }
+                                _ => panic!("mixed peaks {out:?}"),
+                            }
+                        }
+                        -16 | -19 => assert_eq!(out, [u64::MAX; 2]),
+                        rc => panic!("unexpected peak status {rc}"),
+                    }
+                }
+                successes
+            });
+            start.wait();
+            for i in 0..4096 {
+                assert_eq!(rupti_pm_detach(14), 0);
+                attach_session(if i % 2 == 0 { 2_000_000 } else { 1_000_000 });
+            }
+            assert!(reader.join().unwrap() > 0);
+        });
+        assert_eq!(rupti_pm_detach(14), 0);
+        super::DRIVER.take();
+    }
+
     pub(super) fn check_busy_peaks(ordinal: u32, expected: [u64; 2]) {
         assert_eq!(access(ordinal, |_, _| {
             assert_eq!(rupti_pm_auto_open(ordinal), -16);

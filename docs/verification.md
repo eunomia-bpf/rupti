@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **1,995 theorems** across **23,918 audited declarations**.
+The build checks **2,020 theorems** across **24,045 audited declarations**.
 
-- **Executable value semantics** cover **538/538 production functions**
-  (**756/756** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **541/541 production functions**
+  (**759/759** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,447 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,452 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,058** kernel-checked `Requires` claims in **1,056** theorems.
+  contains **1,072** kernel-checked `Requires` claims in **1,070** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -25,21 +25,40 @@ The build checks **1,995 theorems** across **23,918 audited declarations**.
 
 ## Memory throughput
 
-The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover DRAM
-and LTS peak rates, counter selection and the percentage for each new
-formula. Zero exposure gives zero. With positive exposure, the result is
-100% at or above peak. Below peak, it rounds down by less than
-10⁻⁸ percentage points and stays strictly below 100%.
+The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover
+DRAM and LTS peak rates, counter selection and percentage arithmetic.
+`throughput_window_representable_exact` proves the test
+`peak_per_sec × elapsed_ns ≤ (2³² − 1) × 10⁹` for all 64-bit inputs.
+Its soundness corollary proves that every count at or below peak in an
+accepted window is less than 2³². The 96-byte snapshot and 104-byte
+sample retain 32-bit counters, so DRAM byte counts wrap at 4 GiB.
 
-The five-argument evaluator supplies zero peaks and returns zero for all
-four memory throughput formulas. The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean)
-show that an LTS packet retains the maximum of the previous clock and the
-clock computed from elapsed cycles and two trigger timestamps. The
-[image proofs](../verification/Rupti/Proofs/CuptiOps.lean) cover disjoint
-16-byte and 32-byte header layouts, 104-byte sample offsets and the
-65,536-sample limit. Readers accept both layouts. Writers use 32 bytes. Hardware
-counter semantics, the device's reported topology and clock, and the
-per-slice sustained rates are external inputs to the arithmetic proofs.
+For a window above that bound, `eval_metric_with_peaks` returns `(0, 1)`
+for the affected throughput metrics. CUPTI checks the window before
+evaluation and returns `CUPTI_ERROR_NOT_SUPPORTED` (27) without copying
+any results. The general 64-bit percentage calculation still accepts
+wide counts. Zero exposure gives zero. With positive exposure, the result
+is 100% at or above peak. Below peak, it rounds down by less than 10⁻⁸
+percentage points and stays strictly below 100%. The five-argument
+evaluator supplies zero peaks.
+
+The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) pair the
+32-byte v2 header with `IMAGE_SIGNATURE_V2` (`0x52555033`) and the 16-byte
+v1 header with `PLAN_SIGNATURE` (`0x52555032`), also used for configuration.
+A v2 prefix truncated to a v1 size cannot validate. Readers accept both
+matching layouts and writers use v2. The proofs also cover sample offsets
+and the 65,536-sample limit.
+
+The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) show that
+an LTS packet retains the maximum of the previous clock and the clock from
+elapsed cycles and two trigger timestamps. The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
+check the bounded seqlock around peak publication, clearing and LTS updates.
+The reader checks the generation before reading the PID and rates, then
+issues an acquire fence and rechecks the generation before writing the pair.
+Four unsuccessful attempts return `-EBUSY` and decode preserves prior peaks.
+The ordering checks cover the extracted calls and operands. Atomic execution,
+hardware counters, reported topology and clocks, and per-slice sustained
+rates remain outside the arithmetic proofs.
 
 ## Production source
 
@@ -49,16 +68,16 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,069 |
+| Verified safe Rust modules (`src/core/`) | 9,092 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,066 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,547 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,086 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,568 |
 | Public headers | 200 |
-| Total | 30,995 |
+| Total | 31,059 |
 
-The verified core accounts for **29.26%** of production SLOC. The native
-TCB accounts for **21,926 SLOC (70.74%)**, including the 113-line atomic
-adapter and 21,813 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
+The verified core accounts for **29.27%** of production SLOC. The native
+TCB accounts for **21,967 SLOC (70.73%)**, including the 113-line atomic
+adapter and 21,854 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
 **1,776** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.

@@ -157,12 +157,17 @@ In continuous trigger mode (`triggerMode == 0`, 50 µs to 1 ms intervals),
 when supported (`rupti_pm_stream_start`/`rupti_pm_stream_drain`), or spawns a
 periodic background snapshot worker otherwise. In host-trigger mode
 (`triggerMode == 1`), start, decode and stop capture direct snapshots. The
-caller provides space for up to 65,536 samples. New buffers use a 32-byte
-header followed by 104-byte samples. Recalculate the buffer size before
-initializing or decoding a new image. Readers also accept existing rupti
-images with 16-byte headers. Raw counters, SM metrics and rates retain
-their values. Legacy headers lack peak rates, so DRAM and LTS throughput
-percentages evaluate to 0%. Vendor images remain incompatible.
+caller provides space for up to 65,536 samples. Recalculate the buffer
+size before initializing or decoding a new image.
+
+New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
+(`0x52555033`) followed by 104-byte samples. Configuration plans and
+16-byte v1 headers retain `PLAN_SIGNATURE` (`0x52555032`). Readers check
+both header size and signature. Passing the first 120 bytes of a 136-byte
+v2 image to evaluation or counter data info returns `CUPTI_ERROR_INVALID_PARAMETER`
+(1). A genuine 120-byte v1 image remains readable. Raw counters, SM metrics
+and rates retain their values. Legacy headers lack peak rates, so DRAM and
+LTS throughput percentages evaluate to 0%. Vendor images remain incompatible.
 
 Supported metric groups (53 standard CUPTI/NVPW spellings across 35 verified
 formulas, up to 127-byte names):
@@ -192,8 +197,10 @@ formulas, up to 127-byte names):
 
 Each decode with pending samples updates the image with the highest peak
 rates observed so far. Opening or attaching a collector caches the static
-topology and memory clock. Reading these rates leaves the snapshot worker
-free to collect samples.
+topology and memory clock. A bounded seqlock keeps the two rates together
+even when the same process replaces a session. `rupti_pm_peaks` makes at
+most four attempts without taking the snapshot lock. On contention it
+returns `-EBUSY` and decode retains the peaks already in the image.
 
 * `dram__throughput` and `dramc__throughput` measure `dram__bytes` against
   active DRAM peak bandwidth, matching the single `dram__cycles_active`
@@ -216,17 +223,27 @@ free to collect samples.
   configuration has 188 slices and 564 sectors per cycle. GB10 (GB20B)
   has 16 slices and 32 sectors per cycle.
 
+**Choose a window that fits the 32-bit counters.** For each requested
+DRAM or LTS percentage, the peak count over the actual sample duration
+must be at most `u32::MAX` bytes or sectors. DRAM wraps at 4 GiB. If
+`peak_per_sec × elapsed_ns > (2³² − 1) × 10⁹`, evaluation returns
+`CUPTI_ERROR_NOT_SUPPORTED` (27) and leaves the entire output array
+unchanged. Shorten the interval and collect again. On the GB110 configuration
+above, 500 µs fits DRAM at 7,928,064,000,000 bytes/s and 3.9 ms fits LTS
+at 1,081,188,000,000 sectors/s.
+
 Missing peaks or zero elapsed time give 0%. Percentages are clamped to
 [0, 100] and rounded down to eight decimal places. Nsight Compute can
-exceed 100% on mixed-port L2 microbenchmarks. Byte deltas are 32-bit
-and wrap at 4 GiB per sample window. Keep intervals at or below 500 µs
-on 8 TB/s HBM3e.
+exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover the safe core
-and check call order across 44 production Rust files. Hardware timing
-and driver behavior require separate checks on live GPUs.
+The [verification results](../docs/verification.md) cover 541/541 core
+functions (759/759 including loops), with 2,020 theorems across 24,045
+audited declarations. Control-flow checks span 2,452 bodies in 44 Rust
+files. The [source budget](../tests/budget.sh) counts 31,059 production
+SLOC, including 9,092 in the verified core and 19,568 in the CUPTI layer.
+Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 

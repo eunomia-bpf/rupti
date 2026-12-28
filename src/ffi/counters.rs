@@ -30,6 +30,8 @@ use core::{
 
 struct Slot {
     busy: AtomicBool,
+    // Writers hold busy. Odd generations cover changes to the PID or either peak.
+    peak_seq: AtomicU64,
     peak_pid: AtomicI32,
     peak_dram_bps: AtomicU64,
     peak_lts_sps: AtomicU64,
@@ -42,6 +44,7 @@ unsafe impl Sync for Slot {}
 static SLOTS: [Slot; MAX_GPUS] = [const {
     Slot {
         busy: AtomicBool::new(false),
+        peak_seq: AtomicU64::new(0),
         peak_pid: AtomicI32::new(0),
         peak_dram_bps: AtomicU64::new(0),
         peak_lts_sps: AtomicU64::new(0),
@@ -580,15 +583,27 @@ fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
     let dram = pma::peak_dram_bytes_per_sec(bits, khz);
     // Only the drainer uses the slice count, under the same slot lock.
     slot.lts_count.store(count, Ordering::Relaxed);
+    slot.peak_seq.fetch_add(1, Ordering::AcqRel);
     slot.peak_dram_bps.store(dram, Ordering::Release);
     slot.peak_lts_sps.store(0, Ordering::Release);
     slot.peak_pid.store(active.pid, Ordering::Release);
+    slot.peak_seq.fetch_add(1, Ordering::Release);
 }
 
 fn clear_peaks(slot: &Slot) {
+    slot.peak_seq.fetch_add(1, Ordering::AcqRel);
     slot.peak_pid.store(0, Ordering::Release);
     slot.peak_dram_bps.store(0, Ordering::Release);
     slot.peak_lts_sps.store(0, Ordering::Release);
+    slot.peak_seq.fetch_add(1, Ordering::Release);
+}
+
+fn update_lts_peak(slot: &Slot, lts: u64) {
+    if slot.peak_lts_sps.load(Ordering::Relaxed) != lts {
+        slot.peak_seq.fetch_add(1, Ordering::AcqRel);
+        slot.peak_lts_sps.store(lts, Ordering::Release);
+        slot.peak_seq.fetch_add(1, Ordering::Release);
+    }
 }
 
 /// Read published peaks without contending with snapshot collection.
@@ -601,16 +616,23 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 2]) -> i32
         return -22;
     };
     let pid = unsafe { getpid() };
-    if slot.peak_pid.load(Ordering::Acquire) != pid {
-        return -19;
+    for _ in 0..4 {
+        let seq1 = slot.peak_seq.load(Ordering::Acquire);
+        if seq1 & 1 != 0 {
+            continue;
+        }
+        if slot.peak_pid.load(Ordering::Acquire) != pid {
+            return -19;
+        }
+        let dram = slot.peak_dram_bps.load(Ordering::Acquire);
+        let lts = slot.peak_lts_sps.load(Ordering::Acquire);
+        core::sync::atomic::fence(Ordering::Acquire);
+        if slot.peak_seq.load(Ordering::Acquire) == seq1 {
+            unsafe { out.write([dram, lts]) };
+            return 0;
+        }
     }
-    let dram = slot.peak_dram_bps.load(Ordering::Acquire);
-    let lts = slot.peak_lts_sps.load(Ordering::Acquire);
-    if slot.peak_pid.load(Ordering::Acquire) != pid {
-        return -19;
-    }
-    unsafe { out.write([dram, lts]) };
-    0
+    -16
 }
 
 #[no_mangle]
@@ -654,7 +676,7 @@ pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
     access(ordinal, |slot, state| {
         let rc = stream_start_slot_ops(&mut os, state, interval_ns);
         if rc == 0 {
-            slot.peak_lts_sps.store(0, Ordering::Release);
+            update_lts_peak(slot, 0);
         }
         rc
     })
@@ -698,7 +720,7 @@ pub unsafe extern "C" fn rupti_pm_stream_drain(
                     if khz > 0 {
                         let slices = slot.lts_count.load(Ordering::Relaxed);
                         let lts = pma::peak_lts_sectors_per_sec(v, slices, khz);
-                        slot.peak_lts_sps.store(lts, Ordering::Release);
+                        update_lts_peak(slot, lts);
                     }
                 }
             }

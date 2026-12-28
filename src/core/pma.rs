@@ -538,6 +538,18 @@ pub fn peak_lts_sectors_per_sec(variant: Variant, lts_count: u32, ltc_clk_khz: u
     peak_rate(lts_count, ltc_clk_khz, sectors * 1_000)
 }
 
+/// True when the window's peak count fits in a 32-bit counter without modulo-2^32 wrap.
+pub fn throughput_window_representable(peak_per_sec: u64, elapsed_ns: u64) -> bool {
+    (peak_per_sec as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 1_000_000_000
+}
+
+fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+    if !throughput_window_representable(peak_per_sec, elapsed_ns) {
+        return (0, 1);
+    }
+    throughput_pct_of_peak(count as u64, peak_per_sec, elapsed_ns)
+}
+
 /// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
 /// Comparing before narrowing preserves strict sub-peak results.
 pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
@@ -638,10 +650,10 @@ pub fn eval_metric_with_peaks(
         28 => rate_per_second(d[12], elapsed_ns),
         29 => rate_per_second(d[13], elapsed_ns),
         30 => rate_per_second(d[14], elapsed_ns),
-        31 => throughput_pct_of_peak(d[2] as u64, peak_lts_sps, elapsed_ns),
-        32 => throughput_pct_of_peak(d[3] as u64, peak_dram_bps, elapsed_ns),
-        33 => throughput_pct_of_peak(d[9] as u64, peak_dram_bps, elapsed_ns),
-        34 => throughput_pct_of_peak(d[10] as u64, peak_dram_bps, elapsed_ns),
+        31 => sampled_throughput(d[2], peak_lts_sps, elapsed_ns),
+        32 => sampled_throughput(d[3], peak_dram_bps, elapsed_ns),
+        33 => sampled_throughput(d[9], peak_dram_bps, elapsed_ns),
+        34 => sampled_throughput(d[10], peak_dram_bps, elapsed_ns),
         _ => (0, 1),
     }
 }

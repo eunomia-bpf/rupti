@@ -1468,6 +1468,24 @@ fn issue_59_shmem_limit_config_and_memset_channel() {
 fn counter_image_layouts() {
     use rupti::cupti_ops::*;
     for size in [PM_HEADER_SIZE_V1, PM_HEADER_SIZE] {
+        for (signature, expected_size) in [
+            (PLAN_SIGNATURE, PM_HEADER_SIZE_V1),
+            (IMAGE_SIGNATURE_V2, PM_HEADER_SIZE),
+        ] {
+            assert_eq!(
+                profiler_image_header_valid_for(size, signature, PM_ALL_METRICS, 1, 1),
+                size == expected_size
+            );
+            assert!(!profiler_image_header_valid_for(size, signature, 0, 1, 1));
+            assert!(!profiler_image_header_valid_for(
+                size,
+                signature,
+                PM_ALL_METRICS + 1,
+                1,
+                1
+            ));
+            assert!(!profiler_image_header_valid_for(size, signature, 1, 2, 1));
+        }
         for cap in 1..=PM_MAX_SAMPLES {
             let bytes = size + cap * PM_SAMPLE_SIZE;
             assert_eq!(profiler_image_layout(bytes), Some((size, cap)));
@@ -2703,4 +2721,49 @@ fn memory_peak_reference_and_limits() {
             count as u128 * 100_000_000_000 * q as u128 / (peak as u128 * ns as u128)
         );
     }
+}
+
+#[test]
+fn gb110_throughput_windows() {
+    use rupti::pma::{
+        eval_metric_with_peaks, throughput_pct_of_peak, throughput_window_representable as fits,
+    };
+    let (dram, lts) = (7_928_064_000_000u64, 1_081_188_000_000u64);
+    let mut d = [0; 20];
+    d[2] = 5_000_000_000u64 as u32;
+    d[3] = 4_294_967_296u64 as u32;
+    assert_eq!((d[2], d[3]), (705_032_704, 0));
+    assert!(!fits(lts, 10_000_000));
+    assert!(!fits(dram, 1_000_000));
+    assert_eq!(
+        eval_metric_with_peaks(31, &d, 64, 10_000_000, 1, dram, lts),
+        (0, 1)
+    );
+    let (n, q) = throughput_pct_of_peak(5_000_000_000, lts, 10_000_000);
+    assert_eq!(
+        n,
+        (5_000_000_000u128 * 100 * q as u128 / 10_811_880_000) as u64
+    );
+    for id in 32..=34 {
+        assert_eq!(
+            eval_metric_with_peaks(id, &d, 64, 1_000_000, 1, dram, lts),
+            (0, 1)
+        );
+    }
+    for (id, slot, peak, ns) in [
+        (31, 2, lts, 3_900_000),
+        (32, 3, dram, 500_000),
+        (33, 9, dram, 500_000),
+        (34, 10, dram, 500_000),
+    ] {
+        assert!(fits(peak, ns));
+        d[slot] = (peak * ns / 2_000_000_000) as u32;
+        assert_eq!(
+            eval_metric_with_peaks(id, &d, 64, ns, 1, dram, lts),
+            (5_000_000_000, 100_000_000)
+        );
+    }
+    assert!(fits(u32::MAX as u64, 1_000_000_000));
+    assert!(!fits(u32::MAX as u64, 1_000_000_001));
+    assert!(!fits(u64::MAX, u64::MAX));
 }

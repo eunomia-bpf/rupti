@@ -418,6 +418,7 @@ pub fn fnv1a_bytes(bytes: &[u8]) -> u32 {
 }
 
 pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
+pub const IMAGE_SIGNATURE_V2: u32 = 0x5255_5033;
 pub const PM_MAX_SAMPLES: usize = 65_536;
 pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
@@ -444,7 +445,7 @@ pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
     Some(cap)
 }
 
-/// Both headers are shorter than one sample, so the remainder identifies the format.
+/// The remainder selects a candidate header size. Its signature must also match.
 pub fn profiler_image_layout(bytes: usize) -> Option<(usize, usize)> {
     let header = bytes % PM_SAMPLE_SIZE;
     let cap = bytes / PM_SAMPLE_SIZE;
@@ -472,6 +473,20 @@ pub fn profiler_image_header_valid(
     capacity: usize,
 ) -> bool {
     profiler_valid_plan(signature, mask) && count <= capacity
+}
+
+pub fn profiler_image_header_valid_for(
+    header_size: usize,
+    signature: u32,
+    mask: u32,
+    count: usize,
+    capacity: usize,
+) -> bool {
+    mask > 0
+        && mask <= PM_ALL_METRICS
+        && count <= capacity
+        && ((header_size == PM_HEADER_SIZE && signature == IMAGE_SIGNATURE_V2)
+            || (header_size == PM_HEADER_SIZE_V1 && signature == PLAN_SIGNATURE))
 }
 
 pub fn profiler_data_size(max_samples: u32) -> Option<usize> {
