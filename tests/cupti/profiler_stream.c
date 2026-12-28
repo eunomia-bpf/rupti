@@ -6,15 +6,15 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, DISCRETE_GPU = 12, UNIFIED_GPU = 13,
-       RETRY_GPU = 14, BACKLOG = 17 * 256 };
+enum { REFRESH_GPU = 9, FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, DISCRETE_GPU = 12, UNIFIED_GPU = 13,
+       RETRY_GPU = 14, STOPPED_BACKLOG_GPU = 15, BACKLOG = 17 * 256 };
 
 #ifdef PM_PROVIDER
 // GPUs 0 and 1 have borrowed collectors. Higher ordinals require automatic setup.
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 static atomic_uint peak_reads;
-static unsigned backlog_reads, full_reads;
+static unsigned backlog_reads, full_reads, refresh_reads, missing_reads;
 static int retry_busy;
 static unsigned borrowed_reads;
 static uint64_t borrowed_dram, borrowed_lts;
@@ -36,10 +36,21 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
         out[1] = borrowed_lts;
         return 0;
     }
-    if (ordinal == RETRY_GPU && retry_busy) {
-        assert(ticks[ordinal] == 300);
+    if ((ordinal == RETRY_GPU || ordinal == STOPPED_BACKLOG_GPU) && retry_busy) {
+        assert(ticks[ordinal] == (ordinal == RETRY_GPU ? 300 : 2));
         retry_busy = 0;
         return -EBUSY;
+    }
+    if (ordinal == STOPPED_BACKLOG_GPU || ordinal == REFRESH_GPU) {
+        assert(opened[ordinal]);
+        if (ordinal == REFRESH_GPU && ++refresh_reads == 3) {
+            assert(ticks[ordinal] == 3);
+            return -ENODEV;
+        }
+        unsigned low_limit = ordinal == REFRESH_GPU ? 2 : 2 + 16 * 256;
+        out[0] = 1000000;
+        out[1] = ticks[ordinal] > low_limit ? 2000000 : 300000;
+        return 0;
     }
     if (ordinal == DISCRETE_GPU || ordinal == UNIFIED_GPU || ordinal == RETRY_GPU) {
         assert(opened[ordinal]);
@@ -63,6 +74,8 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
                      ? 2000000 : 300000;
         return 0;
     }
+    if (ordinal == 6)
+        assert(missing_reads++ == ticks[ordinal]); // Only Start may query an unavailable provider.
     if (ordinal != 4)
         return -ENODEV;
     assert(opened[ordinal]);
@@ -113,12 +126,10 @@ static atomic_int dma_started;
 
 int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     assert(ordinal >= 2); // Borrowed collectors use the polling worker.
-    if (ordinal >= FULL_IMAGE_GPU && ordinal <= RETRY_GPU) {
+    if (ordinal >= REFRESH_GPU && ordinal <= STOPPED_BACKLOG_GPU) {
         assert(opened[ordinal] && interval_ns == 100000);
         if (ordinal == FULL_IMAGE_GPU)
             assert(full_reads == 2); // The busy attempt must not start DMA.
-        if (ordinal == RETRY_GPU)
-            retry_busy = 1;
         ticks[ordinal] = 0;
         return 0;
     }
@@ -145,7 +156,8 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
         assert(ticks[ordinal] == (ordinal == FULL_IMAGE_GPU ? 3 : 0));
         return 0;
     }
-    if (ordinal == 6 || ordinal == DISCRETE_GPU || ordinal == UNIFIED_GPU || ordinal == RETRY_GPU) {
+    if (ordinal == 6 || ordinal == DISCRETE_GPU || ordinal == UNIFIED_GPU || ordinal == RETRY_GPU ||
+        ordinal == STOPPED_BACKLOG_GPU || ordinal == REFRESH_GPU) {
         assert(opened[ordinal]);
         return 0;
     }
@@ -171,11 +183,17 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
         }
         return 0;
     }
-    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU || ordinal == RETRY_GPU) {
+    if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU || ordinal == RETRY_GPU ||
+        ordinal == STOPPED_BACKLOG_GPU || ordinal == REFRESH_GPU) {
         assert(opened[ordinal] && max_out == 256);
+        assert(ordinal != REFRESH_GPU || refresh_reads != 3); // Retry must skip the drain.
         unsigned limit = ordinal == BACKLOG_GPU ? BACKLOG : (ticks[ordinal] ? 3 : 2);
+        if ((ordinal == RETRY_GPU || ordinal == STOPPED_BACKLOG_GPU) && !ticks[ordinal])
+            retry_busy = 1;
         if (ordinal == RETRY_GPU)
             limit = ticks[ordinal] < 300 ? 300 : 301;
+        if (ordinal == STOPPED_BACKLOG_GPU)
+            limit = ticks[ordinal] ? 2 + BACKLOG : 2;
         size_t n = 0;
         while (n < max_out && ticks[ordinal] < limit) {
             unsigned seq = ++ticks[ordinal];
@@ -450,7 +468,7 @@ static void *start_peak_stream(U gpu, uint8_t *config) {
 static void check_busy_ring(uint8_t *config, int stop_before_retry) {
     _Static_assert(sizeof(CounterSample) == 104, "DMA sample size");
     void *obj = start_peak_stream(RETRY_GPU, config);
-    struct { ImageHeader header; CounterSample samples[300]; } image = {0};
+    struct { ImageHeader header; CounterSample samples[512]; } image = {0};
     uint8_t *data = (uint8_t *)&image;
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
@@ -459,14 +477,71 @@ static void check_busy_ring(uint8_t *config, int stop_before_retry) {
     assert(cuptiPmSamplingDecodeData(&decode) == 12 && !image.header.count);
     if (stop_before_retry)
         assert(!cuptiPmSamplingStop(&stop));
+    else
+        decode.counterDataImageSize = sizeof(ImageHeader) + 299 * sizeof(CounterSample);
+    decode.decodeStopReason = 2;
     assert(!cuptiPmSamplingDecodeData(&decode));
     assert(!decode.overflow && image.header.count == 299);
+    assert(decode.decodeStopReason == (stop_before_retry ? 0u : 1u));
+    decode.counterDataImageSize = sizeof image;
     assert(image.samples[0].start == 100000 && image.samples[298].end == 30000000);
     assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(!decode.overflow && image.header.count == 300);
+    assert(!decode.overflow && image.header.count == 300 && decode.decodeStopReason == 2);
     assert(image.samples[299].start == 30000000 && image.samples[299].end == 30100000);
-    if (!stop_before_retry)
+    if (stop_before_retry)
+        assert(!cuptiPmSamplingStart(&(PmSamplingStart){sizeof(PmSamplingStart), NULL, obj}));
+    else
         assert(!cuptiPmSamplingStop(&stop));
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_stopped_backlog(uint8_t *config) {
+    void *obj = start_peak_stream(STOPPED_BACKLOG_GPU, config);
+    static struct { ImageHeader header; CounterSample samples[BACKLOG + 2]; } image;
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 2, 0};
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(cuptiPmSamplingDecodeData(&decode) == 12 && !image.header.count);
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    // The retry copies only the buffered interval. All 17 batches remain in hardware.
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 1);
+    assert(cuptiPmSamplingStart(&start) == 1);
+    decode.decodeStopReason = 2;
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 1 + 16 * 256);
+    assert(image.header.peak_lts_sps == 300000 && cuptiPmSamplingStart(&start) == 1);
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!decode.overflow && decode.decodeStopReason == 2 && image.header.count == 1 + BACKLOG);
+    assert(image.header.peak_lts_sps == 2000000);
+    for (unsigned i = 0; i < image.header.count; ++i) {
+        assert(image.samples[i].start == (Q)(i + 1) * 100000);
+        assert(image.samples[i].end == (Q)(i + 2) * 100000);
+    }
+    assert(!cuptiPmSamplingStart(&start));
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_failed_refresh(uint8_t *config) {
+    void *obj = start_peak_stream(REFRESH_GPU, config);
+    struct { ImageHeader header; CounterSample samples[3]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
+    uint8_t saved[sizeof image];
+    memcpy(saved, data, sizeof saved);
+    assert(cuptiPmSamplingDecodeData(&decode) == 27);
+    assert(!memcmp(saved, data, sizeof saved));
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 2);
+    assert(image.header.peak_lts_sps == 2000000);
+    assert(image.samples[1].start == 200000 && image.samples[1].end == 300000);
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
@@ -799,6 +874,8 @@ int main(void) {
     check_session_peaks(h4, cfg4);
     check_busy_ring(cfg4, 0);
     check_busy_ring(cfg4, 1);
+    check_stopped_backlog(cfg4);
+    check_failed_refresh(cfg4);
     check_stopped_dma_peaks(cfg4);
     check_full_image_peaks(h4, cfg4);
     enable.deviceIndex = 4;

@@ -200,15 +200,29 @@ after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
 packet. Start saves the DRAM rate, including zero on unified memory, and
-resets LTS to zero. An unavailable peak gives zero. Stop and Decode retain
-the highest LTS rate seen in the run, including packets drained after Stop.
-If Start or Decode returns 12, retry that call on the same object.
+resets LTS to zero. A busy query returns 12 before ring allocation. Retry
+Start on the same object. Other query errors at Start leave both rates at
+zero for the entire session.
 
-* Start returns 12 before allocating the ring or starting DMA.
-* Decode returns 12 before consuming samples or writing the image. The ring
-  retains drained samples and the overflow flag. The retry refreshes LTS
-  and reads the ring without draining DMA again. If you call Stop before
-  retrying, call Decode again after the retry to drain the remaining packets.
+After a successful initial query, Stop and Decode retain the highest LTS
+rate observed in the stream. If a Decode refresh fails, it returns the
+mapped status, including 12 for `-EBUSY` and 27 for `-ENODEV`. The image
+stays unchanged. Retry Decode on the same object once the provider is
+available. The retry refreshes LTS and reads the buffered samples and
+overflow flag without draining DMA again.
+
+After Stop, use the stop reason from each successful Decode to decide
+what to do next.
+
+* `OTHER` (0) means the image has space and a hardware drain is still
+  pending. Call Decode again. A retry skips the drain, and a drain that
+  reads 16 full batches of 256 snapshots needs another call to check
+  for more packets.
+* `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
+  Continue with a fresh image.
+* `END_OF_RECORDS` (2) means decoding is complete. The stopped ring is
+  released once a short read confirms the hardware buffer is empty and
+  all buffered samples have been consumed.
 
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
@@ -272,11 +286,11 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 543/543 core
 functions (761/761 including 218 loop definitions and bodies), with
-2,067 theorems across 24,209 audited declarations.
-Control-flow checks span 2,457 MIR bodies in 44/44
-Rust files, with 1,081 `Requires` claims in 1,079 theorems.
-The [source budget](../tests/budget.sh) counts 31,163 production
-SLOC, including 9,118 in the verified core and 19,651 in the CUPTI layer.
+2,074 theorems across 24,229 audited declarations.
+Control-flow checks span 2,458 MIR bodies in 44/44
+Rust files, with 1,082 `Requires` claims in 1,080 theorems.
+The [source budget](../tests/budget.sh) counts 31,202 production
+SLOC, including 9,118 in the verified core and 19,690 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks

@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,067 theorems** across **24,209 audited declarations**.
+The build checks **2,074 theorems** across **24,229 audited declarations**.
 
 - **Executable value semantics** cover **543/543 production functions**
   (**761/761** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,457 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,458 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,081** kernel-checked `Requires` claims in **1,079** theorems.
+  contains **1,082** kernel-checked `Requires` claims in **1,080** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -78,8 +78,10 @@ issues an acquire fence and rechecks the generation before writing the pair.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
 On the owned branch, Start queries peaks before ring allocation and
 backend startup. The busy branch skips both operations. A successful
-start latches DRAM and begins with zero LTS. Only owned DMA streams
-refresh LTS during Stop and Decode, including drains after Stop.
+start latches DRAM and begins with zero LTS. If the initial query fails
+with an error other than `-EBUSY`, both rates stay zero for the session.
+Stop and Decode query LTS only for an owned DMA stream whose initial
+query succeeded.
 
 The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
 24-byte input to `fnv1a_bytes` and the nonzero 31-bit ID. Serial allocation
@@ -95,13 +97,19 @@ metric or copying any results. Legacy v1 readers supply a zero tag.
 Decode handles a released ring as a no-op. For a nonempty image, a tag
 or DRAM rate mismatch returns 1 before DMA drain, ring catch-up or sample
 copy. The independent rate check also applies if two tags collide. Decode
-latches overflow after the drain and before the LTS query. On contention
-it returns 12 without clearing overflow, advancing the reader or writing
-the image. The proofs check both branches of `peak_pending`. A normal
-Decode drains DMA before querying LTS. A retry skips the drain, as does
-Stop while a retry is pending. After Stop the retry keeps the ring for
-the next Decode to drain the remaining packets. Start and ring release
-both clear the flag.
+latches overflow and the drain result before the LTS query. Every refresh
+error sets `peak_pending` and returns the mapped status before ring catch-up,
+sample copying or image writes. This preserves overflow and the read cursor.
+A retry and an intervening Stop both skip the drain.
+
+The proofs check the 16-round budget and the short-read branch for
+256-snapshot batches. Decode uses the retry flag saved on entry and the
+drain result to decide when to release the ring. If either indicates a
+pending drain, Decode keeps the stopped ring and reports `OTHER` (0) with
+space left or `COUNTER_DATA_FULL` (1) for a full image. Release requires
+a stopped stream, no pending drain and a reader at the published end.
+Start and release clear the pending state.
+
 The first append replaces both peaks. Later appends retain the larger LTS
 rate. A full image keeps its original peaks.
 The ordering checks cover the extracted calls and operands. Atomic execution,
@@ -119,14 +127,14 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,118 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,081 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,651 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,690 |
 | Public headers | 200 |
-| Total | 31,163 |
+| Total | 31,202 |
 
-The verified core accounts for **29.26%** of production SLOC. The native
-TCB accounts for **22,045 SLOC (70.74%)**, including the 113-line atomic
-adapter and 21,932 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.416. Rust FFI and CUPTI contain
+The verified core accounts for **29.22%** of production SLOC. The native
+TCB accounts for **22,084 SLOC (70.78%)**, including the 113-line atomic
+adapter and 21,971 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.415. Rust FFI and CUPTI contain
 **1,775** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
@@ -136,7 +144,8 @@ negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Start,
 a full 299-sample ring on retry with and without an intervening Stop,
 GB110 bursts at 102%, borrowed collector replacement,
-a higher LTS peak in the 17th DMA batch, byte-for-byte preservation of a
+a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
+recovery from `-ENODEV` during a refresh, byte-for-byte preservation of a
 full 136-byte image and nonzero OpenRM widths on unified GPUs.
 
 The extracted code includes ring and clock coordination, RM sampling,

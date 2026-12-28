@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,067 theorems across 24,209 audited declarations |
+| Byte-identical extraction and proof audit | 2,074 theorems across 24,229 audited declarations |
 | Executable value semantics | 543/543 functions and 218/218 loop definitions and bodies (761/761 total) |
-| Control flow | 2,457 distinct MIR bodies from 44/44 Rust files, 1,081 `Requires` claims in 1,079 theorems |
-| Production code | 31,163 SLOC, including 9,118 verified core (29.26%) and 22,045 native TCB (70.74%) |
-| Native code | 21,932 FFI/C SLOC (2,081 FFI, 19,651 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,458 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
+| Production code | 31,202 SLOC, including 9,118 verified core (29.22%) and 22,084 native TCB (70.78%) |
+| Native code | 21,971 FFI/C SLOC (2,081 FFI, 19,690 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -107,9 +107,22 @@ regressions.
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
 throughput. With a 299-sample ring, the first Decode returns 12. The retry
-copies all 299 intervals from 100,000 to 30,000,000 ns. The third Decode
-appends sample 300 ending at 30,100,000 ns. Neither call reports overflow,
-including when Stop runs before the retry.
+copies all 299 intervals from 100,000 to 30,000,000 ns. With an intervening
+Stop it reports `OTHER` (0) in a 512-sample image. With a 299-sample
+image it reports `COUNTER_DATA_FULL` (1). The third Decode has space for
+sample 300 ending at 30,100,000 ns and reports `END_OF_RECORDS` (2).
+Neither call reports overflow. After Stop, a new Start succeeds immediately
+after the third Decode.
+
+When Stop skips the drain with 17 full batches queued, the retry copies
+one buffered interval. The next Decode appends 4,096 more. Both report
+`OTHER` and keep the ring. The fourth Decode reads the final 256 snapshots,
+raises the LTS rate from 300,000 to 2,000,000 sectors/s and reports
+`END_OF_RECORDS`. The test checks both timestamps of all 4,353 intervals.
+
+A peak refresh returning `-ENODEV` makes Decode return 27 and preserves
+the entire one-sample image at 300,000 sectors/s. The retry appends the
+second interval at 2,000,000 sectors/s without another DMA drain.
 
 A separate busy Decode leaves a 300-sample image unchanged. The retry
 skips the DMA drain, reports the latched overflow and appends sample 301
