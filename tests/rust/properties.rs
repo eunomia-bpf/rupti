@@ -2159,6 +2159,7 @@ fn issue_76_hopper_container_and_sibling_path() {
         opened_fds: Vec<i32>,
         closed_fds: Vec<i32>,
         selected_instance: Option<u64>,
+        alloc_rc: (i32, i32),
     }
     impl ContainerMock {
         fn new(mounted: &[u32], denied: &[u32], cuda_pci: &[(u32, u16, u16)]) -> Self {
@@ -2176,6 +2177,7 @@ fn issue_76_hopper_container_and_sibling_path() {
                 opened_fds: Vec::new(),
                 closed_fds: Vec::new(),
                 selected_instance: None,
+                alloc_rc: (0, 0),
             }
         }
     }
@@ -2269,10 +2271,10 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
         fn rm_alloc_dev(&mut self, _: RmIds, _: u32, inst: u64) -> i32 {
             self.selected_instance = Some(inst);
-            0
+            self.alloc_rc.0
         }
         fn rm_alloc_sub(&mut self, _: RmIds, _: u32, _: u32, _: u32) -> i32 {
-            0
+            self.alloc_rc.1
         }
     }
 
@@ -2334,6 +2336,25 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
     }
 
+    for failure in [(-5, 0), (0, -5)] {
+        let mut os = ContainerMock::new(&[6], &[], &[]);
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        os.alloc_rc = failure;
+        let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_none(), matched, c.gpu), (-5, true, false, -1));
+        assert_eq!(os.opened_fds, [10]);
+        assert_eq!(os.closed_fds, [10]);
+
+        os.alloc_rc = (0, 0);
+        let (rc, sub, _) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_some(), c.gpu), (0, true, 11));
+        let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_none(), matched, c.gpu), (-16, true, false, 11));
+        assert_eq!(os.opened_fds, [10, 11]);
+        assert_eq!(os.closed_fds, [10]);
+        assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+        assert_eq!(os.closed_fds, [10, 11, 3]);
+    }
     for legacy in [false, true] {
         let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
         os.legacy = legacy;

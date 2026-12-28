@@ -898,8 +898,8 @@ theorem counter_card_ioctl_before_result :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 20, 21] (by decide +kernel) (by decide +kernel)
 
 theorem chip_resolve_before_device :
-    Requires «counter_ops_client_subdevice_ops» 4 "Trait::rm_alloc_dev" "rupti::counter_ops::resolve_gpu_ops" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+    Requires «counter_ops_client_subdevice_ops» 6 "Trait::rm_alloc_dev" "rupti::counter_ops::resolve_gpu_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 24] (by decide +kernel) (by decide +kernel)
 
 theorem chip_format_before_minor_open :
     Requires «counter_ops_open_gpu_minor_ops» 4 "Trait::open_nvidia_minor" "rupti::counter_ops::format_nvidia_path" :=
@@ -910,8 +910,8 @@ theorem chip_minor_open_before_validation :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 7, 8, 9] (by decide +kernel) (by decide +kernel)
 
 theorem chip_device_before_subdevice :
-    Requires «counter_ops_client_subdevice_ops» 8 "Trait::rm_alloc_sub" "Trait::rm_alloc_dev" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 12, 14, 15] (by decide +kernel) (by decide +kernel)
+    Requires «counter_ops_client_subdevice_ops» 14 "Trait::rm_alloc_sub" "Trait::rm_alloc_dev" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 22, 24, 25] (by decide +kernel) (by decide +kernel)
 
 theorem chip_subdevice_before_arch_control :
     Requires «cupti_metadata_probe_nvidiactl_chip» 4 "rupti_cupti::metadata::rm_control" "rupti::counter_ops::client_subdevice_ops" :=
@@ -1121,10 +1121,23 @@ theorem chip_cards_never_fall_back_to_ids {trace k}
     ∀ b ∈ trace, b.event ≠ "Trait::rm_gpu_ids" :=
   excludes_walk [5, 6, 7, 8, 9, 20, 21, 22, 23] (by decide +kernel) path (by decide +kernel)
 
+theorem chip_busy_client_no_calls {trace k}
+    (path : Walk counter_ops_client_subdevice_ops (branchTarget counter_ops_client_subdevice_ops 0 true) trace k) :
+    ∀ b ∈ trace, (b.event == "Goto" || b.event == "Return") = true :=
+  regionAll_walk (test := fun b => b.event == "Goto" || b.event == "Return")
+    [1, 24] (by decide +kernel) path (by decide +kernel)
+
+theorem chip_failed_alloc_closes_gpu {trace} (pc : Nat) (h : pc = 8 ∨ pc = 16)
+    (path : Walk counter_ops_client_subdevice_ops (branchTarget counter_ops_client_subdevice_ops pc true) trace 24) :
+    ∃ b ∈ trace, b.event = "Trait::close_fd" := by
+  rcases h with rfl | rfl
+  · exact Flow.precedes _ _ _ [9] (by decide +kernel) path
+  · exact Flow.precedes _ _ _ [17] (by decide +kernel) path
+
 theorem chip_failed_resolution_no_device_alloc {trace k}
-    (path : Walk «counter_ops_client_subdevice_ops» (branchTarget «counter_ops_client_subdevice_ops» 1 true) trace k) :
+    (path : Walk «counter_ops_client_subdevice_ops» (branchTarget «counter_ops_client_subdevice_ops» 3 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "Trait::rm_alloc_dev" :=
-  excludes_walk [2, 12, 14] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [4, 22, 24] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_denied_minor_no_info {trace k}
     (path : Walk counter_ops_open_card (branchTarget counter_ops_open_card 1 true) trace k) :
@@ -1580,11 +1593,31 @@ theorem chip_legacy_pci_reply :
       (containsOperand "_0 = (move _11, move _12, move _13, move _14)") = some true :=
   ⟨requires_of_cut _ _ _ _ [0, 1, 3] (by decide +kernel) (by decide +kernel), by decide +kernel⟩
 
-theorem chip_subdevice_match_flag :
+theorem chip_subdevice_fd_ownership :
+    (counter_ops_client_subdevice_ops.code[0]?).map
+      (chipCall "Switch" "copy (*client).gpu; _4 = move _5 >= const 0i32") = some true ∧
     (counter_ops_client_subdevice_ops.code[1]?).map
-      (chipCall "Switch" "pci_matched = copy _8._3") = some true ∧
-    (counter_ops_client_subdevice_ops.code[13]?).map
-      (chipCall "Goto" "_41 = copy pci_matched; _0 = (const 0i32, move _39, move _41)") = some true := by decide +kernel
+      (chipCall "Goto" "_0 = (const -16i32, move _6, const false)") = some true ∧
+    (counter_ops_client_subdevice_ops.code[7]?).map
+      (chipCall "Switch" "copy drc; _26 = move _27 != const 0i32; if move _26 -> bb8") = some true ∧
+    (counter_ops_client_subdevice_ops.code[8]?).map
+      (chipCall "Switch" "copy gpu_fd; _28 = move _29 >= const 0i32") = some true ∧
+    (counter_ops_client_subdevice_ops.code[9]?).map
+      (chipCall "Trait::close_fd" "_32 = copy gpu_fd; _30 = TraitClause1::close_fd<'16>(move _31, move _32)") = some true ∧
+    (counter_ops_client_subdevice_ops.code[15]?).map
+      (chipCall "Switch" "copy src; _41 = move _42 != const 0i32; if move _41 -> bb16 else -> bb23") = some true ∧
+    (counter_ops_client_subdevice_ops.code[16]?).map
+      (chipCall "Switch" "copy gpu_fd; _43 = move _44 >= const 0i32") = some true ∧
+    (counter_ops_client_subdevice_ops.code[17]?).map
+      (chipCall "Trait::close_fd" "_47 = copy gpu_fd; _45 = TraitClause1::close_fd<'20>(move _46, move _47)") = some true ∧
+    (counter_ops_client_subdevice_ops.code[23]?).map
+      (chipCall "Goto" "_50 = copy gpu_fd; (*client).gpu = move _50") = some true := by decide +kernel
+
+theorem chip_subdevice_match_flag :
+    (counter_ops_client_subdevice_ops.code[3]?).map
+      (chipCall "Switch" "pci_matched = copy _11._3") = some true ∧
+    (counter_ops_client_subdevice_ops.code[23]?).map
+      (chipCall "Goto" "_54 = copy pci_matched; _0 = (const 0i32, move _52, move _54)") = some true := by decide +kernel
 
 theorem chip_probe_match_flag :
     (cupti_metadata_probe_nvidiactl_chip.code[3]?).map

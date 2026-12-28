@@ -43,6 +43,51 @@ mod counters {
     }
 
     #[test]
+    fn subdevice_allocation_retry_preserves_fd_ownership() {
+        use super::counter_ops::{client_create_ops, client_drop_ops, client_subdevice_ops};
+        use super::{Driver, DRIVER};
+
+        for fail_class in [0x80, 0x2080] {
+            DRIVER.replace(Driver {
+                card_info: true,
+                fail_class,
+                ..Default::default()
+            });
+            let mut os = SysCounterOs { now: None };
+            let mut client = client_create_ops(&mut os).1.unwrap();
+            let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut client, 0);
+            assert_eq!(
+                (rc, sub.is_none(), matched, client.gpu),
+                (0x56, true, false, -1)
+            );
+            DRIVER.with_borrow_mut(|d| {
+                assert_eq!(d.opened.len(), 2);
+                assert_eq!(d.closed, [d.opened[1]]);
+                d.minors.clear();
+                d.fail_class = 0;
+            });
+
+            let (rc, sub, _) = client_subdevice_ops(&mut os, &mut client, 0);
+            assert_eq!((rc, sub.is_some()), (0, true));
+            let gpu = client.gpu;
+            assert!(gpu >= 3);
+            let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut client, 0);
+            assert_eq!(
+                (rc, sub.is_none(), matched, client.gpu),
+                (-16, true, false, gpu)
+            );
+            DRIVER.with_borrow(|d| {
+                assert_eq!(d.card_queries, 2);
+                assert_eq!(d.opened, [client.root.fd, d.opened[1], gpu]);
+                assert_eq!(d.closed, [d.opened[1]]);
+            });
+            assert_eq!(client_drop_ops(&mut os, &mut client), 0);
+            let d = DRIVER.take();
+            assert_eq!(d.closed, [d.opened[1], gpu, d.opened[0]]);
+        }
+    }
+
+    #[test]
     fn borrowed_devices() {
         let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
         let barrier = std::sync::Barrier::new(2);
@@ -114,6 +159,7 @@ struct Driver {
     probe_error: i32,
     pci_error_id: u32,
     info_error: u32,
+    fail_class: u32,
     minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
@@ -303,7 +349,7 @@ mod rm {
                     }
                     _ => panic!("unexpected class"),
                 }
-                a.status = 0;
+                a.status = if a.class == d.fail_class { 0x56 } else { 0 };
             }
             0xc0104629 => {
                 (*(arg as *mut [u32; 4]))[3] = 0;

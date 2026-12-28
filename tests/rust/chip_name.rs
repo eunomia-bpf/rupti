@@ -299,7 +299,9 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
             }
             RM_FREE => {
                 assert_eq!(unsafe { *data.cast::<[u32; 4]>() }, [42, 0, 42, u32::MAX]);
-                if d.selected.is_some() && d.mode != Mode::LegacyPci {
+                if matches!(d.mode, Mode::Fail(0x80 | 0x2080)) {
+                    assert!(!live(d.gpu.unwrap().1));
+                } else if d.selected.is_some() && d.mode != Mode::LegacyPci {
                     assert!(live(d.gpu.unwrap().1));
                 }
                 d.freed += 1;

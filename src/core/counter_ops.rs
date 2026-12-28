@@ -604,25 +604,36 @@ fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32
 
 /// Acquire any required GPU FD and RM handles without querying profiling topology.
 /// The flag records a successful match against the CUDA PCI identity.
-/// The caller owns the client and any acquired GPU FD even on error.
+/// If the client already owns a GPU FD, return (-16, None, false) without
+/// opening or replacing any FD. On failure, close any newly opened GPU FD
+/// and leave the unbound client's GPU field unchanged at -1.
 pub fn client_subdevice_ops<O: GpuOs>(
     os: &mut O,
     client: &mut ClientState,
     ordinal: u32,
 ) -> (i32, Option<RmIds>, bool) {
+    if client.gpu >= 0 {
+        return (-16, None, false);
+    }
     let (res_rc, gpu_fd, info, pci_matched) = resolve_gpu_ops(os, client.root, ordinal);
     if res_rc != 0 {
         return (res_rc, None, false);
     }
-    client.gpu = gpu_fd;
     let drc = os.rm_alloc_dev(client.root, DEVICE, info[2] as u64);
     if drc != 0 {
+        if gpu_fd >= 0 {
+            os.close_fd(gpu_fd);
+        }
         return (drc, None, false);
     }
     let src = os.rm_alloc_sub(client.root, DEVICE, SUB, info[3]);
     if src != 0 {
+        if gpu_fd >= 0 {
+            os.close_fd(gpu_fd);
+        }
         return (src, None, false);
     }
+    client.gpu = gpu_fd;
     let sub = RmIds {
         parent: DEVICE,
         object: SUB,
