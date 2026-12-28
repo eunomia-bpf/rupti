@@ -864,3 +864,76 @@ pub fn format_sibling_path(self_path: &[u8], sibling: &[u8], out: &mut [u8]) -> 
         None
     }
 }
+
+// OpenRM supplies at most 32 devices. Reject unrepresentable ordinals
+// before shifting, even for callers with a larger device count.
+fn mark_visible(seen: u64, value: u32) -> Option<u64> {
+    if value >= 64 || (seen >> value) & 1 != 0 {
+        return None;
+    }
+    Some(seen | (1u64 << value))
+}
+
+/// Stop at the first invalid entry. A duplicate anywhere in the valid
+/// prefix invalidates even an earlier selection.
+pub fn parse_cuda_visible_ordinal(
+    raw: &[u8],
+    logical_index: usize,
+    device_count: u32,
+) -> Option<u32> {
+    let mut remaining = logical_index;
+    let mut selected = None;
+    let mut seen = 0u64;
+    let mut value = 0u32;
+    const LEADING: u8 = 0;
+    const DIGITS: u8 = 1;
+    const TRAILING: u8 = 2;
+    let mut phase = LEADING;
+    let mut i = 0;
+    while i < raw.len() {
+        let byte = raw[i];
+        if byte == b',' {
+            if phase == LEADING || value >= device_count {
+                return selected;
+            }
+            seen = mark_visible(seen, value)?;
+            if selected.is_none() {
+                if remaining == 0 {
+                    selected = Some(value);
+                } else {
+                    remaining -= 1;
+                }
+            }
+            value = 0;
+            phase = LEADING;
+        } else if byte == b' ' || byte == b'\t' {
+            if phase == DIGITS {
+                phase = TRAILING;
+            }
+        } else {
+            if phase == TRAILING || byte < b'0' {
+                return selected;
+            }
+            let digit = byte - b'0';
+            if digit > 9 {
+                return selected;
+            }
+            let next = value as u64 * 10 + digit as u64;
+            if next > u32::MAX as u64 {
+                return selected;
+            }
+            value = next as u32;
+            phase = DIGITS;
+        }
+        i += 1;
+    }
+    if phase == LEADING || value >= device_count {
+        return selected;
+    }
+    mark_visible(seen, value)?;
+    if selected.is_none() && remaining == 0 {
+        Some(value)
+    } else {
+        selected
+    }
+}

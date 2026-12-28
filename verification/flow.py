@@ -54,7 +54,7 @@ def symbol(meta):
     return "::".join(parts)
 
 
-def exit_edges(term, names):
+def exit_edges(term, names, ops):
     if isinstance(term, str):
         return term, []
     [(kind, data)] = term.items()
@@ -73,6 +73,11 @@ def exit_edges(term, names):
             callee = fn.get("Regular", {}).get("kind", {})
             if "Fun" in callee:
                 kind = names[callee["Fun"]]
+            elif "Trait" in callee:
+                # Charon stores a trait reference and method index here. Its
+                # pretty-printer resolves the method name on generic calls.
+                method = re.search(r"= TraitClause[0-9]+(?:::ImpliedClause[0-9]+)*::(\w+)", ops)
+                kind = f"Trait::{method[1]}" if method else "Indirect"
             elif "TraitMethod" in callee:
                 kind = f"Trait::{callee['TraitMethod'].get('method_name', 'call')}"
             else:
@@ -135,7 +140,7 @@ def extract_crate(charon: str, work: Path, tag: str, cargo_args: list[str], pref
             index, ops = next(printed)
             if int(index) != i:
                 raise ValueError((meta["name"], index, i))
-            event, edges = exit_edges(b["terminator"]["kind"], names)
+            event, edges = exit_edges(b["terminator"]["kind"], names, ops)
             blocks.append((event, tuple(edges), " ".join(l.strip() for l in ops.splitlines())))
         sym = names[f["def_id"]]
         base = prefix_add + sym.removeprefix(prefix_strip).replace("::", "_")

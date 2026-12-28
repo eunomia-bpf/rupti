@@ -3,6 +3,20 @@ use crate::rm_proto::{
     RmCorrOs, RmSampleOs, Sample, RM_CONTROL,
 };
 use core::arch::asm;
+
+pub(super) use super::gpu::{fd_stat, minor_exists};
+
+extern "C" {
+    pub(super) fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
+    pub(super) fn close(fd: i32) -> i32;
+    pub(super) fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
+    pub(super) fn dlsym(
+        handle: *mut core::ffi::c_void,
+        symbol: *const core::ffi::c_char,
+    ) -> *mut core::ffi::c_void;
+    pub(super) fn dlclose(handle: *mut core::ffi::c_void) -> i32;
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(super) const IOCTL: usize = 16;
 #[cfg(target_arch = "aarch64")]

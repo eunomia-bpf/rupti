@@ -1,79 +1,32 @@
 //! Public CUPTI identifier queries and OpenRM/CUDA chip-name resolution.
 
 use crate::cbid_names::{build_offsets, cstr_at};
-use crate::common::{valid, SavedErrno};
+use crate::common::{__errno_location, valid, SavedErrno};
+use crate::gpu::{self, F_DUPFD_CLOEXEC};
 use crate::{ffi, fn_from_ptr};
 use core::ffi::{c_char, c_int, c_ulong, c_void};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use rupti::activity::{chip_id_from_cc, chip_id_from_rm};
+use rupti::counter_ops::{client_create_ops, client_subdevice_ops, GpuOs};
 use rupti::cupti_ops::{
     chip_name_index, chip_query_valid, metadata_handle_status, stream_id_route, CHIP_NAME_COUNT,
 };
-use rupti::rm_proto::{command, Alloc, RM_CONTROL};
+use rupti::profiler_ops::RmIds;
+use rupti::rm_proto::{command, status, Alloc, CardInfo, PciInfo, NV_ESC_CARD_INFO, RM_CONTROL};
 
 const RM_ALLOC: c_ulong = 0xc020_462b;
 const RM_FREE: c_ulong = 0xc010_4629;
-const F_GETFD: c_int = 1;
-const FD_CLOEXEC: c_int = 1;
-const S_IFMT: u32 = 0o170000;
-const S_IFCHR: u32 = 0o020000;
-
 #[cfg(target_arch = "x86_64")]
-#[repr(C)]
-struct LinuxStat {
-    st_dev: u64,
-    st_ino: u64,
-    st_nlink: u64,
-    st_mode: u32,
-    st_uid: u32,
-    st_gid: u32,
-    _pad0: u32,
-    st_rdev: u64,
-    _tail: [u64; 12],
-}
-
+const OPENAT: c_ulong = 257;
 #[cfg(target_arch = "aarch64")]
-#[repr(C)]
-struct LinuxStat {
-    st_dev: u64,
-    st_ino: u64,
-    st_mode: u32,
-    st_nlink: u32,
-    st_uid: u32,
-    st_gid: u32,
-    st_rdev: u64,
-    _tail: [u64; 11],
-}
-
-#[cfg(target_arch = "x86_64")]
-const _: () = assert!(
-    core::mem::size_of::<LinuxStat>() == 144
-        && core::mem::offset_of!(LinuxStat, st_mode) == 24
-        && core::mem::offset_of!(LinuxStat, st_rdev) == 40
-);
-
-#[cfg(target_arch = "aarch64")]
-const _: () = assert!(
-    core::mem::size_of::<LinuxStat>() == 128
-        && core::mem::offset_of!(LinuxStat, st_mode) == 16
-        && core::mem::offset_of!(LinuxStat, st_rdev) == 32
-);
-
+const OPENAT: c_ulong = 56;
 #[repr(C)]
 pub struct ChipParams {
     size: usize,
     reserved: *mut c_void,
     index: usize,
     name: *const c_char,
-}
-
-#[repr(C)]
-struct PciInfo {
-    id: u32,
-    domain: u32,
-    bus: u16,
-    slot: u16,
 }
 
 const CHIP_BYTES: &[u8] = concat!(
@@ -92,11 +45,21 @@ static DEV_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static ATTR_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 extern "C" {
-    fn stat(path: *const c_char, buf: *mut LinuxStat) -> c_int;
-    fn fstat(fd: c_int, buf: *mut LinuxStat) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn close(fd: c_int) -> c_int;
+    #[cfg(not(test))]
+    fn syscall(number: c_ulong, ...) -> isize;
+    #[cfg(not(test))]
     fn ioctl(fd: c_int, req: c_ulong, ...) -> c_int;
 }
+
+#[cfg(test)]
+#[path = "../../../tests/rust/chip_name.rs"]
+mod tests;
+#[cfg(not(test))]
+use gpu::{fd_stat, minor_exists};
+#[cfg(test)]
+use tests::{fd_stat, ioctl, minor_exists, syscall};
 
 type PushFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type PopFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
@@ -251,34 +214,30 @@ unsafe extern "C" fn rs_cupti_get_timestamp(out: *mut u64) -> c_int {
     0
 }
 
-fn rm_control(fd: c_int, client: u32, object: u32, cmd: u32, data: *mut c_void, size: u32) -> bool {
-    let mut ctl = command(client, object, cmd, data as usize as u64, size);
-    unsafe { ioctl(fd, RM_CONTROL as c_ulong, &mut ctl) == 0 && ctl.status == 0 }
+fn rm_control<T>(id: RmIds, cmd: u32, data: &mut T) -> i32 {
+    let mut ctl = command(
+        id.client,
+        id.object,
+        cmd,
+        data as *mut T as u64,
+        size_of::<T>() as u32,
+    );
+    let rc = unsafe { ioctl(id.fd, RM_CONTROL as c_ulong, &mut ctl) };
+    status(rc as i64, ctl.status)
 }
 
-fn rm_alloc(
-    fd: c_int,
-    client: u32,
-    parent: u32,
-    object: u32,
-    class: u32,
-    data: *mut c_void,
-    len: u32,
-) -> u32 {
+fn rm_alloc(id: RmIds, class: u32, data: *mut c_void, len: u32) -> (i32, u32) {
     let mut req = Alloc {
-        client,
-        parent,
-        object,
+        client: id.client,
+        parent: id.parent,
+        object: id.object,
         class,
-        params: data as usize as u64,
+        params: data as u64,
         len,
         status: u32::MAX,
     };
-    if unsafe { ioctl(fd, RM_ALLOC, &mut req) == 0 && req.status == 0 } {
-        req.object
-    } else {
-        0
-    }
+    let rc = unsafe { ioctl(id.fd, RM_ALLOC, &mut req) };
+    (status(rc as i64, req.status), req.object)
 }
 
 fn load_dev_attr() -> Option<GetAttrFn> {
@@ -293,136 +252,220 @@ pub(crate) fn sysclk_khz(ordinal: u32) -> Option<u32> {
     (rc == 0 && khz > 0).then_some(khz as u32)
 }
 
-fn rm_query_device_arch(fd: c_int, client: u32, info: &[u32; 8]) -> u32 {
-    let mut dev = [0u32; 14];
-    dev[0] = info[2];
-    let parent = rm_alloc(
-        fd,
-        client,
-        client,
-        0x1000_0001,
-        0x80,
-        dev.as_mut_ptr().cast(),
-        56,
-    );
-    if parent == 0 {
-        return 0;
+// Own the control FD even when CUDA is active. Borrowing a descriptor found
+// by scanning the process races with close/reuse, and fails before cuInit.
+fn open_node(path: &[u8; 15]) -> i32 {
+    // AT_FDCWD, O_RDWR | O_CLOEXEC. Return negative errno to the resolver.
+    let fd = unsafe { syscall(OPENAT, -100, path.as_ptr(), 2 | 0x80000) } as i32;
+    if fd < 0 {
+        let e = unsafe { *__errno_location() };
+        return if e > 0 { -e } else { -5 };
     }
-    let mut sub_arg = info[3];
-    let sub = rm_alloc(
-        fd,
-        client,
-        parent,
-        0x1000_0002,
-        0x2080,
-        (&raw mut sub_arg).cast(),
-        4,
-    );
-    let mut arch = [0u32; 4];
-    if sub != 0 && rm_control(fd, client, sub, 0x2080_1701, arch.as_mut_ptr().cast(), 16) {
-        chip_id_from_rm(arch[0], arch[1])
+    if fd < 3 {
+        let dup = unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3) };
+        let e = unsafe { *__errno_location() };
+        unsafe { close(fd) };
+        if dup < 0 {
+            return if e > 0 { -e } else { -5 };
+        }
+        dup
     } else {
-        0
+        fd
     }
 }
 
-fn rm_chip(fd: c_int, client: u32, ordinal: c_int) -> u32 {
-    let Some(get) = load_dev_attr() else {
-        return 0;
-    };
-    let (mut dom, mut bus, mut slot) = (0, 0, 0);
-    if unsafe {
-        get(&mut dom, 50, ordinal) != 0
-            || get(&mut bus, 33, ordinal) != 0
-            || get(&mut slot, 34, ordinal) != 0
-    } {
-        return 0;
-    }
-    let mut ids = [0u32; 32];
-    if client == 0 || !rm_control(fd, client, client, 0x201, ids.as_mut_ptr().cast(), 128) {
-        return 0;
-    }
-    for id in ids {
-        if id == u32::MAX {
-            continue;
+struct ChipOs {
+    pci: Option<(u32, u16, u16)>,
+}
+
+impl GpuOs for ChipOs {
+    fn open_nvidiactl(&mut self) -> i32 {
+        let fd = open_node(b"/dev/nvidiactl\0");
+        if fd < 0 || matches!(gpu::fd_stat(fd), Ok((mode, _)) if mode & 0o170000 == 0o020000) {
+            return fd;
         }
+        self.close_fd(fd);
+        -19
+    }
+    fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        gpu::open_nvidia_minor(self, open_node(path), minor, fd_stat)
+    }
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        minor_exists(path, minor)
+    }
+    fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
+        let env = ffi::getenv_raw(c"CUDA_VISIBLE_DEVICES");
+        unsafe { gpu::visible_ordinal(env, ordinal, count) }
+    }
+    fn cuda_pci_bus_order(&mut self) -> bool {
+        let env = ffi::getenv_raw(c"CUDA_DEVICE_ORDER");
+        unsafe { gpu::pci_bus_order(env) }
+    }
+    fn close_fd(&mut self, fd: i32) {
+        unsafe { close(fd) };
+    }
+    fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32) {
+        let mut arg = 0u32;
+        let (p, len) = if with_params {
+            ((&raw mut arg).cast(), 4)
+        } else {
+            (null_mut(), 0)
+        };
+        rm_alloc(
+            RmIds {
+                fd,
+                client: 0,
+                parent: 0,
+                object: 0,
+            },
+            0x41,
+            p,
+            len,
+        )
+    }
+    fn cuda_device_pci(&mut self, _: u32) -> (i32, u32, u16, u16) {
+        match self.pci {
+            Some((d, b, s)) => (0, d, b, s),
+            None => (1, 0, 0, 0),
+        }
+    }
+    fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
+        for _ in 0..64 {
+            let mut cards = [CardInfo::default(); 32];
+            let rc = unsafe { ioctl(fd, NV_ESC_CARD_INFO as c_ulong, cards.as_mut_ptr()) };
+            if rc == 0 {
+                return (0, cards);
+            }
+            let e = unsafe { *__errno_location() };
+            if rc < 0 && e == 4 {
+                continue;
+            }
+            return (if rc < 0 && e > 0 { -e } else { -5 }, cards);
+        }
+        (-4, [CardInfo::default(); 32])
+    }
+    fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
+        let mut ids = [u32::MAX; 32];
+        (rm_control(root, 0x201, &mut ids), ids)
+    }
+    fn rm_gpu_pci_info(&mut self, root: RmIds, id: u32) -> (i32, u32, u16, u16) {
         let mut pci = PciInfo {
             id,
-            domain: 0,
-            bus: 0,
-            slot: 0,
+            ..PciInfo::default()
         };
-        let ok = rm_control(fd, client, client, 0x21b, (&raw mut pci).cast(), 12);
-        if !ok
-            || pci.domain != dom as u32
-            || c_int::from(pci.bus) != bus
-            || c_int::from(pci.slot) != slot
-        {
-            continue;
-        }
+        let rc = rm_control(root, 0x21b, &mut pci);
+        (rc, pci.domain, pci.bus, pci.slot)
+    }
+    fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]) {
         let mut info = [0u32; 8];
         info[0] = id;
-        if rm_control(fd, client, client, 0x205, info.as_mut_ptr().cast(), 32) {
-            return rm_query_device_arch(fd, client, &info);
-        }
+        (rm_control(root, 0x205, &mut info), info)
     }
-    0
+    fn rm_alloc_dev(&mut self, root: RmIds, object: u32, instance: u64) -> i32 {
+        let mut args = [0u64; 7];
+        args[0] = instance;
+        rm_alloc(
+            RmIds {
+                parent: root.client,
+                object,
+                ..root
+            },
+            0x80,
+            args.as_mut_ptr().cast(),
+            56,
+        )
+        .0
+    }
+    fn rm_alloc_sub(&mut self, root: RmIds, parent: u32, object: u32, mut idx: u32) -> i32 {
+        rm_alloc(
+            RmIds {
+                parent,
+                object,
+                ..root
+            },
+            0x2080,
+            (&raw mut idx).cast(),
+            4,
+        )
+        .0
+    }
+    fn rm_free(&mut self, id: RmIds) -> i32 {
+        let mut release = [id.client, id.parent, id.object, u32::MAX];
+        let rc = unsafe { ioctl(id.fd, RM_FREE, release.as_mut_ptr()) };
+        status(rc as i64, release[3])
+    }
 }
 
-fn probe_nvidiactl_chip(ctl_rdev: u64, index: c_int) -> u32 {
-    for fd in 3..4096 {
-        let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
-        let st = match unsafe { fstat(fd, st.as_mut_ptr()) } {
-            0 => unsafe { st.assume_init() },
-            _ => continue,
-        };
-        if (st.st_mode & S_IFMT) != S_IFCHR || st.st_rdev != ctl_rdev {
-            continue;
-        }
-        let fl = unsafe { fcntl(fd, F_GETFD) };
-        if fl < 0 || (fl & FD_CLOEXEC) == 0 {
-            continue;
-        }
-        let mut root = 0u32;
-        let mut client = rm_alloc(fd, 0, 0, 0, 0x41, (&raw mut root).cast(), 4);
-        if client == 0 {
-            client = rm_alloc(fd, 0, 0, 0, 0x41, null_mut(), 0);
-        }
-        if client == 0 {
-            continue;
-        }
-        let chip = rm_chip(fd, client, index);
-        let mut release = [client, 0, client, u32::MAX];
-        let _ = unsafe { ioctl(fd, RM_FREE, release.as_mut_ptr()) };
-        if chip != 0 {
-            return chip;
-        }
-        break;
-    }
-    0
-}
-
-fn query_chip(index: usize) -> u32 {
-    let mut ctl = core::mem::MaybeUninit::<LinuxStat>::zeroed();
-    if unsafe { stat(c"/dev/nvidiactl".as_ptr(), ctl.as_mut_ptr()) } == 0 {
-        let ctl = unsafe { ctl.assume_init() };
-        if (ctl.st_mode & S_IFMT) == S_IFCHR {
-            let chip = probe_nvidiactl_chip(ctl.st_rdev, index as c_int);
-            if chip != 0 {
-                return chip;
-            }
-        }
-    }
-    let Some(get) = load_dev_attr() else {
-        return 0;
+fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> (u32, bool) {
+    let (_, Some(mut client)) = client_create_ops(os) else {
+        return (0, false);
     };
-    let (mut major, mut minor) = (0, 0);
-    if unsafe {
-        get(&mut major, 75, index as c_int) == 0 && get(&mut minor, 76, index as c_int) == 0
-    } {
-        chip_id_from_cc(major as u32, minor as u32)
-    } else {
-        0
+    let mut arch = [0u32; 4];
+    let (_, sub, pci_matched) = client_subdevice_ops(os, &mut client, index);
+    let chip = match sub {
+        Some(sub) if rm_control(sub, 0x2080_1701, &mut arch) == 0 => {
+            chip_id_from_rm(arch[0], arch[1])
+        }
+        _ => 0,
+    };
+    let root = client.root;
+    let _ = os.rm_free(root);
+    if client.gpu >= 0 {
+        os.close_fd(client.gpu);
+    }
+    os.close_fd(root.fd);
+    (chip, pci_matched)
+}
+
+const CUDA_ERROR_INVALID_VALUE: i32 = 1;
+const CUDA_ERROR_NOT_INITIALIZED: i32 = 3;
+const CUDA_ERROR_DEINITIALIZED: i32 = 4;
+const CUDA_ERROR_INVALID_DEVICE: i32 = 101;
+
+fn attribute(get: GetAttrFn, index: i32, key: i32) -> Result<u32, i32> {
+    let mut value = 0;
+    let rc = unsafe { get(&mut value, key, index) };
+    if rc != 0 {
+        return Err(rc);
+    }
+    u32::try_from(value).map_err(|_| CUDA_ERROR_INVALID_VALUE)
+}
+
+fn cuda_pci(get: GetAttrFn, index: i32) -> Result<(u32, u16, u16), i32> {
+    let domain = attribute(get, index, 50)?;
+    let bus = u16::try_from(attribute(get, index, 33)?).map_err(|_| CUDA_ERROR_INVALID_VALUE)?;
+    let slot = u16::try_from(attribute(get, index, 34)?).map_err(|_| CUDA_ERROR_INVALID_VALUE)?;
+    Ok((domain, bus, slot))
+}
+
+fn cuda_chip(get: GetAttrFn, index: i32) -> Result<u32, i32> {
+    let major = attribute(get, index, 75)?;
+    let minor = attribute(get, index, 76)?;
+    Ok(chip_id_from_cc(major, minor))
+}
+
+// Only a CUDA PCI match and a successful RM chip query identify the exact SKU.
+fn query_chip(index: i32) -> (u32, bool) {
+    let get = load_dev_attr();
+    let pci = match get {
+        None => None,
+        Some(get) => match cuda_pci(get, index) {
+            Ok(pci) => Some(pci),
+            Err(CUDA_ERROR_INVALID_DEVICE) => return (0, false),
+            Err(CUDA_ERROR_NOT_INITIALIZED | CUDA_ERROR_DEINITIALIZED) => None,
+            Err(_) => return (cuda_chip(get, index).unwrap_or(0), false),
+        },
+    };
+    let (chip, pci_matched) = probe_nvidiactl_chip(&mut ChipOs { pci }, index as u32);
+    if pci.is_none() {
+        return (chip, false);
+    }
+    if chip != 0 && pci_matched {
+        return (chip, pci_matched);
+    }
+    match get.map(|get| cuda_chip(get, index)) {
+        Some(Ok(id)) => (id, false),
+        _ => (0, false),
     }
 }
 
@@ -451,11 +494,14 @@ unsafe extern "C" fn rs_cupti_device_get_chip_name(params: *mut ChipParams) -> c
     let mut id = cache.load(Ordering::Relaxed);
     if id == 0 {
         let _errno = SavedErrno::new();
-        id = query_chip(index);
+        let authoritative;
+        (id, authoritative) = query_chip(index as i32);
         if chip_name_index(id).is_none() {
             return 27;
         }
-        cache.store(id, Ordering::Relaxed);
+        if authoritative {
+            cache.store(id, Ordering::Relaxed);
+        }
     }
     let Some(slot) = chip_name_index(id) else {
         return 27;

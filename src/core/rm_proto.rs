@@ -1,6 +1,24 @@
 //! OpenRM allocation, control and response frames. Addresses are opaque wire values.
 
 #![forbid(unsafe_code)]
+// NVIDIA kernel-open/common/inc/{nv-ioctl,nv-ioctl-numbers}.h.
+// _IOWR('F', NV_IOCTL_BASE + 0, nv_ioctl_card_info_t[32])
+pub const NV_ESC_CARD_INFO: usize = 0xc900_46c8;
+#[cfg(not(charon))]
+const _: () = assert!(core::mem::size_of::<[CardInfo; 32]>() == 0x900);
+
+wire!(#[derive(Clone, Copy, Default)]
+CardPciInfo 12 {
+    domain: u32 = 0, bus: u8 = 4, slot: u8 = 5, function: u8 = 6,
+    vendor_id: u16 = 8, device_id: u16 = 10
+});
+wire!(#[derive(Clone, Copy, Default)]
+CardInfo 72 {
+    valid: u8 = 0, pci_info: CardPciInfo = 4, gpu_id: u32 = 16, interrupt_line: u16 = 20,
+    reg_address: u64 = 24, reg_size: u64 = 32, fb_address: u64 = 40, fb_size: u64 = 48,
+    minor_number: u32 = 56, dev_name: [u8; 10] = 60
+});
+
 pub const RM_CONTROL: usize = 0xc020462a;
 #[derive(Clone, Copy)]
 #[repr(u32)]
