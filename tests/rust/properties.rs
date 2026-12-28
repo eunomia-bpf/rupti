@@ -2073,7 +2073,7 @@ fn shim_cupti_ops_helpers_match_specs() {
 
 #[test]
 fn issue_76_hopper_container_and_sibling_path() {
-    use rupti::counter_ops::{client_create_ops, client_device_ops, CounterOs};
+    use rupti::counter_ops::{client_create_ops, client_device_ops, CounterOs, GpuOs};
     use rupti::cupti_ops::format_sibling_path;
     use rupti::pma::{pmm_domains, pmm_stream_unit, sm_base_for, ChipProfile, Variant};
     use rupti::profiler_ops::{MapState, RmIds};
@@ -2168,13 +2168,7 @@ fn issue_76_hopper_container_and_sibling_path() {
             }
         }
     }
-    impl CounterOs for ContainerMock {
-        fn getpid(&self) -> i32 {
-            1
-        }
-        fn getpagesize(&self) -> i32 {
-            4096
-        }
+    impl GpuOs for ContainerMock {
         fn open_nvidiactl(&mut self) -> i32 {
             3
         }
@@ -2237,6 +2231,15 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
         fn rm_alloc_sub(&mut self, _: RmIds, _: u32, _: u32, _: u32) -> i32 {
             0
+        }
+    }
+
+    impl CounterOs for ContainerMock {
+        fn getpid(&self) -> i32 {
+            1
+        }
+        fn getpagesize(&self) -> i32 {
+            4096
         }
         fn rm_alloc_mem(&mut self, _: RmIds, _: u32, _: u32, _: u64, _: u64, _: u64) -> i32 {
             0

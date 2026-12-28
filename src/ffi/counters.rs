@@ -6,7 +6,8 @@ use super::{
     counter_ops::{
         attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, detach_slot_ops,
         read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops, stream_start_slot_ops,
-        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, MAX_GPUS,
+        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, GpuOs,
+        MAX_GPUS,
     },
     profiler::{
         release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
@@ -100,13 +101,7 @@ struct SysCounterOs {
     now: Option<extern "C" fn() -> u64>,
 }
 
-impl CounterOs for SysCounterOs {
-    fn getpid(&self) -> i32 {
-        unsafe { getpid() }
-    }
-    fn getpagesize(&self) -> i32 {
-        unsafe { getpagesize() }
-    }
+impl GpuOs for SysCounterOs {
     fn open_nvidiactl(&mut self) -> i32 {
         raw_open_node(b"/dev/nvidiactl\0")
     }
@@ -216,6 +211,15 @@ impl CounterOs for SysCounterOs {
             ..rm_from_ids(root)
         };
         sub.alloc(0x2080, &mut sub_idx)
+    }
+}
+
+impl CounterOs for SysCounterOs {
+    fn getpid(&self) -> i32 {
+        unsafe { getpid() }
+    }
+    fn getpagesize(&self) -> i32 {
+        unsafe { getpagesize() }
     }
     fn rm_alloc_mem(
         &mut self,

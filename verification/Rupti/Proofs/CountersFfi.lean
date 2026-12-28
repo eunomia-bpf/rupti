@@ -52,9 +52,7 @@ structure CntLog where
   relDoms : Nat
   execs : Nat
 
-def cntLogInst : counter_ops.CounterOs CntLog where
-  getpid s := ok s.curPid
-  getpagesize s := ok s.pageSz
+def cntGpuInst : counter_ops.GpuOs CntLog where
   open_nvidiactl s := ok (s.ctlFd, s)
   open_nvidia_minor s _ := ok (s.gpuFd, s)
   close_fd s _ := ok { s with closes := s.closes + 1 }
@@ -65,6 +63,11 @@ def cntLogInst : counter_ops.CounterOs CntLog where
   rm_gpu_info s _ _ := ok ((s.gpuInfoRc, s.gpuInfo), s)
   rm_alloc_dev s _ _ _ := ok (s.allocDevRc, s)
   rm_alloc_sub s _ _ _ _ := ok (s.allocSubRc, s)
+
+def cntLogInst : counter_ops.CounterOs CntLog where
+  GpuOsInst := cntGpuInst
+  getpid s := ok s.curPid
+  getpagesize s := ok s.pageSz
   rm_alloc_mem s _ _ _ _ _ _ := ok (s.allocMemRc, s)
   rm_topology s _ := ok ((s.topoRc, s.topoVal), s)
   pm_open s _ := ok (s.pmOpenRc, s)
@@ -440,7 +443,7 @@ theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_
 
 -- Zero FD leak: validate_opened_fd closes any stdio fd (0, 1, 2) and returns -EBADF (-9).
 theorem validate_opened_fd_closes_stdio (s : CntLog) (fd : I32) :
-    counter_ops.validate_opened_fd cntLogInst s fd ⦃ res =>
+    counter_ops.validate_opened_fd cntGpuInst s fd ⦃ res =>
       (fd < 0#i32 → res = (fd, s)) ∧
       (¬ fd < 0#i32 → fd < 3#i32 → res.1 = (-9)#i32 ∧ res.2.closes = s.closes + 1) ∧
       (¬ fd < 3#i32 → res = (fd, s)) ⦄ := by
@@ -449,7 +452,7 @@ theorem validate_opened_fd_closes_stdio (s : CntLog) (fd : I32) :
   · have h3 : fd < 3#i32 := by scalar_tac
     simp [h0, h3]
   · by_cases h3 : fd < 3#i32
-    · simp [h0, h3, cntLogInst]
+    · simp [h0, h3, cntGpuInst]
     · simp [h0, h3]
 
 theorem client_profiler_ids (root : profiler_ops.RmIds) :
@@ -460,21 +463,21 @@ theorem client_profiler_ids (root : profiler_ops.RmIds) :
 
 theorem client_create_ops_closes_fd_on_alloc_fail (s : CntLog)
     (hfd : 3 ≤ s.ctlFd.val) (hrc : s.allocRootRc ≠ 0#i32) :
-    counter_ops.client_create_ops cntLogInst s ⦃ res =>
+    counter_ops.client_create_ops cntGpuInst s ⦃ res =>
       res.1 = (s.allocRootRc, .None) ∧ res.2.closes = s.closes + 1 ⦄ := by
   unfold counter_ops.client_create_ops counter_ops.validate_opened_fd
   have hneg : ¬ s.ctlFd.val < 0 := by omega
   have h3 : ¬ s.ctlFd.val < 3 := by omega
   have hne : s.allocRootRc.val ≠ 0 := i32_val_ne_zero hrc
-  simp [cntLogInst, hneg, h3, hrc, hne]
+  simp [cntGpuInst, hneg, h3, hrc, hne]
 
 theorem client_device_ops_propagates_ids_err (s : CntLog) (client : counter_ops.ClientState)
     (ord : U32) (herr : s.gpuIdsRc ≠ 0#i32) :
     counter_ops.client_device_ops cntLogInst s client ord ⦃ res =>
       res = ((s.gpuIdsRc, .None), s, client) ⦄ := by
-  unfold counter_ops.client_device_ops
+  unfold counter_ops.client_device_ops counter_ops.client_subdevice_ops
   have hne : s.gpuIdsRc.val ≠ 0 := i32_val_ne_zero herr
-  simp [cntLogInst, hne]
+  simp [cntLogInst, cntGpuInst, hne]
 
 theorem push_write_ops_rejects_full (b : rm_proto.Batch) (off val mask : U32)
     (hfull : 124 ≤ b.count.val) :
@@ -628,7 +631,7 @@ theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.Client
   unfold counter_ops.client_drop_ops counter_ops.client_release_ops
     counter_ops.client_stop_periodic_ops counter_ops.client_profiler
   unfold CoreModels.core.option.Option.take
-  simp [hidle, haddr, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst]
+  simp [hidle, haddr, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst, cntGpuInst]
 
 private theorem repeat_u32 (n : Usize) (x : U32) :
     CoreModels.core.array.repeat n CoreModels.core.U32.Insts.CoreCloneClone x ⦃ a => a = Array.repeat n x ⦄ := by
@@ -945,9 +948,7 @@ structure ContainerOs where
   opens : Nat
   closes : Nat
 
-def containerOsInst : counter_ops.CounterOs ContainerOs where
-  getpid _ := ok 1#i32
-  getpagesize _ := ok 4096#i32
+def containerGpuInst : counter_ops.GpuOs ContainerOs where
   open_nvidiactl s := ok (3#i32, s)
   open_nvidia_minor s p :=
     let fd := s.openMinor p
@@ -960,6 +961,11 @@ def containerOsInst : counter_ops.CounterOs ContainerOs where
   rm_gpu_info s _ id := ok (s.gpuInfo id, s)
   rm_alloc_dev s _ _ _ := ok (s.allocDevRc, s)
   rm_alloc_sub s _ _ _ _ := ok (s.allocSubRc, s)
+
+def containerOsInst : counter_ops.CounterOs ContainerOs where
+  GpuOsInst := containerGpuInst
+  getpid _ := ok 1#i32
+  getpagesize _ := ok 4096#i32
   rm_alloc_mem s _ _ _ _ _ _ := ok (0#i32, s)
   rm_topology s _ := ok ((s.topoRc, s.topo), s)
   pm_open s _ := ok (0#i32, s)
@@ -1004,7 +1010,7 @@ private theorem subst_opt {α : Type} {o1 o2 : Option α} (P : Option α → Pro
 
 /-- `open_gpu_info_ops` never leaks an FD and preserves all non-FD-counter fields of `ContainerOs`. -/
 theorem open_gpu_info_ops_fd_conservation (os : ContainerOs) (info : Array U32 8#usize) :
-    counter_ops.open_gpu_info_ops containerOsInst os info ⦃ res =>
+    counter_ops.open_gpu_info_ops containerGpuInst os info ⦃ res =>
       res.2.cudaPci = os.cudaPci ∧
       res.2.gpuIdsRc = os.gpuIdsRc ∧
       res.2.gpuIds = os.gpuIds ∧
@@ -1181,7 +1187,7 @@ def SlotOracle (os : ContainerOs) (ids : Array U32 32#usize)
     (id = core.num.U32.MAX ∨ (os.gpuInfo id).1 ≠ 0#i32 → slotFd j = none) ∧
     (id ≠ core.num.U32.MAX → (os.gpuInfo id).1 = 0#i32 →
       ∀ os', os'.openMinor = os.openMinor →
-        counter_ops.open_gpu_info_ops containerOsInst os' (os.gpuInfo id).2
+        counter_ops.open_gpu_info_ops containerGpuInst os' (os.gpuInfo id).2
           ⦃ p => (p.1 = (-2)#i32 → slotFd j = none) ∧
                  (p.1 ≠ (-2)#i32 → slotFd j = some (p.1, (os.gpuInfo id).2)) ⦄)
 
@@ -1193,7 +1199,7 @@ private theorem resolve_gpu_by_ordinal_ops_loop_spec
       i.val ≤ 32 → 32 - i.val = k →
       (done1 = false → res_rc = (-19)#i32 ∧ res_fd = (-1)#i32) →
       (done1 = true → (res_rc = 0#i32 → res_fd >= 3#i32) ∧ (res_rc ≠ 0#i32 → res_fd = (-1)#i32)) →
-      counter_ops.resolve_gpu_by_ordinal_ops_loop containerOsInst os root ids ordinal
+      counter_ops.resolve_gpu_by_ordinal_ops_loop containerGpuInst os root ids ordinal
         info done1 res_rc res_fd present i ⦃ res =>
           res.1.allocDevRc = os.allocDevRc ∧
           res.1.allocSubRc = os.allocSubRc ∧
@@ -1244,7 +1250,7 @@ private theorem resolve_gpu_by_ordinal_ops_loop_spec
     cases done1
     · have hlt : i < 32#usize := by scalar_tac
       have ⟨hrc19, hfdm1⟩ := hnd rfl
-      have hbody : counter_ops.resolve_gpu_by_ordinal_ops_loop.body containerOsInst root ids ordinal
+      have hbody : counter_ops.resolve_gpu_by_ordinal_ops_loop.body containerGpuInst root ids ordinal
             os info false res_rc res_fd present i ⦃ cf =>
           ∃ os1 info1 done2 rc1 fd1 pres1 i1,
             cf = .cont (os1, info1, done2, rc1, fd1, pres1, i1) ∧
@@ -1274,15 +1280,15 @@ private theorem resolve_gpu_by_ordinal_ops_loop_spec
         step as ⟨id, _, hid⟩
         have hstep :
             (if (id != core.num.U32.MAX) = true then do
-                let ((irc, cur), os2) ← containerOsInst.rm_gpu_info os root id
+                let ((irc, cur), os2) ← containerGpuInst.rm_gpu_info os root id
                 if irc = 0#i32 then do
-                  let (fd, os3) ← counter_ops.open_gpu_info_ops containerOsInst os2 cur
+                  let (fd, os3) ← counter_ops.open_gpu_info_ops containerGpuInst os2 cur
                   if (fd != (-2)#i32) = true then
                     if present = ordinal then do
                       let (a, i1, i2) ← if fd >= 0#i32 then ok (cur, 0#i32, fd) else ok (info, fd, res_fd)
                       ok (os3, a, true, i1, i2, present)
                     else do
-                      let os4 ← if fd >= 0#i32 then containerOsInst.close_fd os3 fd else ok os3
+                      let os4 ← if fd >= 0#i32 then containerGpuInst.close_fd os3 fd else ok os3
                       let present2 ← CoreModels.core.num.U32.saturating_add present 1#u32
                       ok (os4, info, false, res_rc, res_fd, present2)
                   else ok (os3, info, false, res_rc, res_fd, present)
@@ -1322,7 +1328,7 @@ private theorem resolve_gpu_by_ordinal_ops_loop_spec
             rcases hgi : os.gpuInfo id with ⟨irc, cur⟩
             by_cases hirc : irc = 0#i32
             · apply cnt_spec_ite_pos hirc
-              have hopen_comb : counter_ops.open_gpu_info_ops containerOsInst os cur ⦃ p =>
+              have hopen_comb : counter_ops.open_gpu_info_ops containerGpuInst os cur ⦃ p =>
                   p.2.gpuInfo = os.gpuInfo ∧ p.2.openMinor = os.openMinor ∧
                   p.2.allocDevRc = os.allocDevRc ∧ p.2.allocSubRc = os.allocSubRc ∧
                   p.2.topoRc = os.topoRc ∧ p.2.topo = os.topo ∧
@@ -1388,7 +1394,7 @@ private theorem resolve_gpu_by_ordinal_ops_loop_spec
                     exact ⟨(fun _ => ⟨rfl, (fun hp => absurd hp hfd0), (fun _ => ⟨hrc, hfd'.trans hfdm1⟩)⟩),
                            (fun hne => absurd hord hne)⟩
                 · apply cnt_spec_ite_neg hord
-                  have hcl_step : (if fd >= 0#i32 then containerOsInst.close_fd os3 fd else ok os3) ⦃ os4 =>
+                  have hcl_step : (if fd >= 0#i32 then containerGpuInst.close_fd os3 fd else ok os3) ⦃ os4 =>
                       os4.gpuInfo = os.gpuInfo ∧ os4.openMinor = os.openMinor ∧
                       os4.allocDevRc = os.allocDevRc ∧ os4.allocSubRc = os.allocSubRc ∧
                       os4.topoRc = os.topoRc ∧ os4.topo = os.topo ∧
@@ -1549,7 +1555,7 @@ theorem resolve_gpu_by_ordinal_ops_spec
     (os : ContainerOs) (root : profiler_ops.RmIds) (ids : Array U32 32#usize) (ordinal : U32)
     (slotFd : Nat → Option (I32 × Array U32 8#usize))
     (horacle : SlotOracle os ids slotFd) :
-    counter_ops.resolve_gpu_by_ordinal_ops containerOsInst os root ids ordinal ⦃ res =>
+    counter_ops.resolve_gpu_by_ordinal_ops containerGpuInst os root ids ordinal ⦃ res =>
       res.2.allocDevRc = os.allocDevRc ∧
       res.2.allocSubRc = os.allocSubRc ∧
       res.2.topoRc = os.topoRc ∧
@@ -1612,7 +1618,7 @@ theorem resolve_gpu_by_ordinal_ops_spec
 /-- Universal FD conservation for `resolve_gpu_by_ordinal_ops` without requiring an external oracle. -/
 theorem resolve_gpu_by_ordinal_ops_fd_conservation
     (os : ContainerOs) (root : profiler_ops.RmIds) (ids : Array U32 32#usize) (ordinal : U32) :
-    counter_ops.resolve_gpu_by_ordinal_ops containerOsInst os root ids ordinal ⦃ res =>
+    counter_ops.resolve_gpu_by_ordinal_ops containerGpuInst os root ids ordinal ⦃ res =>
       res.2.allocDevRc = os.allocDevRc ∧
       res.2.allocSubRc = os.allocSubRc ∧
       res.2.topoRc = os.topoRc ∧
@@ -1680,7 +1686,7 @@ private theorem resolve_gpu_by_pci_ops_loop_spec
     (root : profiler_ops.RmIds) (ids : Array U32 32#usize) (dom : U32) (bus slot : U16) :
     ∀ k (os : ContainerOs) (info : Array U32 8#usize) (found any_ok : Bool) (i : Usize),
       i.val ≤ 32 → 32 - i.val = k →
-      counter_ops.resolve_gpu_by_pci_ops_loop containerOsInst os root ids dom bus slot info found any_ok i ⦃ res =>
+      counter_ops.resolve_gpu_by_pci_ops_loop containerGpuInst os root ids dom bus slot info found any_ok i ⦃ res =>
         res.1 = os ∧
         (found = true → res.2 = (info, true, any_ok)) ∧
         (found = false →
@@ -1718,7 +1724,7 @@ private theorem resolve_gpu_by_pci_ops_loop_spec
     unfold counter_ops.resolve_gpu_by_pci_ops_loop; rw [loop.eq_def]
     cases found
     · have hlt : i < 32#usize := by scalar_tac
-      have hbody : counter_ops.resolve_gpu_by_pci_ops_loop.body containerOsInst root ids dom bus slot
+      have hbody : counter_ops.resolve_gpu_by_pci_ops_loop.body containerGpuInst root ids dom bus slot
             os info false any_ok i ⦃ cf =>
           let id := ids.val[i.val]'(by scalar_tac)
           ∃ info1 found1 any1 i1,
@@ -1735,13 +1741,13 @@ private theorem resolve_gpu_by_pci_ops_loop_spec
         step as ⟨id, _, hid⟩
         have hstep :
             (if (id != core.num.U32.MAX) = true then do
-                let ((prc, pdom, pbus, pslot), os2) ← containerOsInst.rm_gpu_pci_info os root id
+                let ((prc, pdom, pbus, pslot), os2) ← containerGpuInst.rm_gpu_pci_info os root id
                 if prc = 0#i32 then do
                   let (t, a, b) ←
                     if pdom = dom then
                       if pbus = bus then
                         if pslot = slot then do
-                          let ((irc, cur), os3) ← containerOsInst.rm_gpu_info os2 root id
+                          let ((irc, cur), os3) ← containerGpuInst.rm_gpu_info os2 root id
                           let (a1, b1) ← if irc = 0#i32 then ok (cur, true) else ok (info, false)
                           ok (os3, a1, b1)
                         else ok (os2, info, false)
@@ -1772,7 +1778,7 @@ private theorem resolve_gpu_by_pci_ops_loop_spec
                   (if pdom = dom then
                       if pbus = bus then
                         if pslot = slot then do
-                          let ((irc, cur), os3) ← containerOsInst.rm_gpu_info os root id
+                          let ((irc, cur), os3) ← containerGpuInst.rm_gpu_info os root id
                           let (a1, b1) ← if irc = 0#i32 then ok (cur, true) else ok (info, false)
                           ok (os3, a1, b1)
                         else ok (os, info, false)
@@ -1902,7 +1908,7 @@ private theorem resolve_gpu_by_pci_ops_loop_spec
 theorem resolve_gpu_by_pci_ops_spec
     (os : ContainerOs) (root : profiler_ops.RmIds) (ids : Array U32 32#usize)
     (dom : U32) (bus slot : U16) :
-    counter_ops.resolve_gpu_by_pci_ops containerOsInst os root ids dom bus slot ⦃ res =>
+    counter_ops.resolve_gpu_by_pci_ops containerGpuInst os root ids dom bus slot ⦃ res =>
       res.2.allocDevRc = os.allocDevRc ∧
       res.2.allocSubRc = os.allocSubRc ∧
       res.2.topoRc = os.topoRc ∧
@@ -1983,19 +1989,20 @@ theorem resolve_gpu_by_pci_ops_spec
       exact ⟨had, has, htr, ht, by dsimp only; omega, by dsimp only; omega,
         (fun _ => ⟨rfl, hge3, by dsimp only; omega⟩), (fun h => absurd rfl h), rfl, (fun _ => rfl)⟩
 
-/-- Universal FD conservation for `client_device_ops` with fully parameterized
-    `allocDevRc`, `allocSubRc`, `topoRc` (exercising all post-acquire error branches
+/-- Universal FD conservation for `client_subdevice_ops` with fully parameterized
+    `allocDevRc` and `allocSubRc` (exercising all post-acquire error branches
     non-vacuously, plus both Tier-1 PCI and Tier-2 fallback paths). -/
-theorem client_device_ops_fd_conservation
+theorem client_subdevice_ops_fd_conservation
     (os : ContainerOs) (client : counter_ops.ClientState) (ordinal : U32) :
-    counter_ops.client_device_ops containerOsInst os client ordinal ⦃ res =>
+    counter_ops.client_subdevice_ops containerGpuInst os client ordinal ⦃ res =>
       os.opens ≤ res.2.1.opens ∧ os.closes ≤ res.2.1.closes ∧
+      (res.1.2 ≠ .None → res.1.1 = 0#i32) ∧
       (res.1.1 = 0#i32 →
         res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1) ∧
       (res.1.1 ≠ 0#i32 →
         (res.2.2 = client ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes) ∨
         (res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1)) ⦄ := by
-  unfold counter_ops.client_device_ops
+  unfold counter_ops.client_subdevice_ops
   apply cnt_spec_bind_ok
   by_cases hids : os.gpuIdsRc = 0#i32
   · apply cnt_spec_ite_neg (c := (os.gpuIdsRc != 0#i32) = true) (by simp [hids])
@@ -2005,13 +2012,13 @@ theorem client_device_ops_fd_conservation
     have hres :
         (if has_pci = true then do
             let ((pci_ok, prc, pfd, pinfo), os4) ←
-              counter_ops.resolve_gpu_by_pci_ops containerOsInst os client.root os.gpuIds dom bus slot
+              counter_ops.resolve_gpu_by_pci_ops containerGpuInst os client.root os.gpuIds dom bus slot
             if pci_ok = true then ok (os4, (prc, pfd, pinfo))
             else do
-              let (t, os5) ← counter_ops.resolve_gpu_by_ordinal_ops containerOsInst os4 client.root os.gpuIds ordinal
+              let (t, os5) ← counter_ops.resolve_gpu_by_ordinal_ops containerGpuInst os4 client.root os.gpuIds ordinal
               ok (os5, t)
           else do
-            let (t, os4) ← counter_ops.resolve_gpu_by_ordinal_ops containerOsInst os client.root os.gpuIds ordinal
+            let (t, os4) ← counter_ops.resolve_gpu_by_ordinal_ops containerGpuInst os client.root os.gpuIds ordinal
             ok (os4, t)) ⦃ p =>
           p.1.allocDevRc = os.allocDevRc ∧
           p.1.allocSubRc = os.allocSubRc ∧
@@ -2053,26 +2060,47 @@ theorem client_device_ops_fd_conservation
         apply cnt_spec_bind_ok
         by_cases hsrc : os3.allocSubRc = 0#i32
         · apply cnt_spec_ite_neg (c := (os3.allocSubRc != 0#i32) = true) (by simp [hsrc])
-          apply cnt_spec_bind_ok
-          by_cases htrc : os3.topoRc = 0#i32
-          · apply cnt_spec_ite_neg (c := (os3.topoRc != 0#i32) = true) (by simp [htrc])
-            apply (spec_ok _).mpr
-            exact ⟨hop, hcl, (fun _ => ⟨hge3, hbal⟩), (fun h => absurd rfl h)⟩
-          · apply cnt_spec_ite_pos (c := (os3.topoRc != 0#i32) = true) (bne_iff_ne.mpr htrc)
-            apply (spec_ok _).mpr
-            exact ⟨hop, hcl, (fun h => absurd h htrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
+          apply (spec_ok _).mpr
+          exact ⟨hop, hcl, fun _ => rfl, (fun _ => ⟨hge3, hbal⟩), (fun h => absurd rfl h)⟩
         · apply cnt_spec_ite_pos (c := (os3.allocSubRc != 0#i32) = true) (bne_iff_ne.mpr hsrc)
           apply (spec_ok _).mpr
-          exact ⟨hop, hcl, (fun h => absurd h hsrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
+          exact ⟨hop, hcl, fun h => absurd rfl h, (fun h => absurd h hsrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
       · apply cnt_spec_ite_pos (c := (os3.allocDevRc != 0#i32) = true) (bne_iff_ne.mpr hdrc)
         apply (spec_ok _).mpr
-        exact ⟨hop, hcl, (fun h => absurd h hdrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
+        exact ⟨hop, hcl, fun h => absurd rfl h, (fun h => absurd h hdrc), (fun _ => Or.inr ⟨hge3, hbal⟩)⟩
     · apply cnt_spec_ite_pos (c := (res_rc != 0#i32) = true) (bne_iff_ne.mpr hrc)
       have ⟨_, hbal⟩ := hf' hrc
       apply (spec_ok _).mpr
-      exact ⟨hop, hcl, (fun h => absurd h hrc), (fun _ => Or.inl ⟨rfl, hbal⟩)⟩
+      exact ⟨hop, hcl, fun h => absurd rfl h, (fun h => absurd h hrc), (fun _ => Or.inl ⟨rfl, hbal⟩)⟩
   · apply cnt_spec_ite_pos (c := (os.gpuIdsRc != 0#i32) = true) (bne_iff_ne.mpr hids)
     apply (spec_ok _).mpr
-    exact ⟨Nat.le_refl _, Nat.le_refl _, (fun h => absurd h hids), (fun _ => Or.inl ⟨rfl, by dsimp only; omega⟩)⟩
+    exact ⟨Nat.le_refl _, Nat.le_refl _, fun h => absurd rfl h, (fun h => absurd h hids), (fun _ => Or.inl ⟨rfl, by dsimp only; omega⟩)⟩
+
+/-- Universal FD conservation for `client_device_ops` with fully parameterized
+    `allocDevRc`, `allocSubRc`, `topoRc` (exercising all post-acquire error branches
+    non-vacuously, plus both Tier-1 PCI and Tier-2 fallback paths). -/
+theorem client_device_ops_fd_conservation
+    (os : ContainerOs) (client : counter_ops.ClientState) (ordinal : U32) :
+    counter_ops.client_device_ops containerOsInst os client ordinal ⦃ res =>
+      os.opens ≤ res.2.1.opens ∧ os.closes ≤ res.2.1.closes ∧
+      (res.1.1 = 0#i32 →
+        res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1) ∧
+      (res.1.1 ≠ 0#i32 →
+        (res.2.2 = client ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes) ∨
+        (res.2.2.gpu >= 3#i32 ∧ res.2.1.opens - os.opens = res.2.1.closes - os.closes + 1)) ⦄ := by
+  unfold counter_ops.client_device_ops
+  apply spec_bind (client_subdevice_ops_fd_conservation os client ordinal)
+  rintro ⟨⟨rc, sub⟩, os1, client1⟩ ⟨hop, hcl, hsome, hok, herr⟩
+  dsimp only at hsome hok herr
+  cases sub with
+  | none => exact (spec_ok _).mpr ⟨hop, hcl, hok, herr⟩
+  | some sub =>
+    have hgpu := hok (hsome (by simp))
+    apply cnt_spec_bind_ok
+    by_cases htrc : os1.topoRc = 0#i32
+    · apply cnt_spec_ite_neg (c := (os1.topoRc != 0#i32) = true) (by simp [htrc])
+      exact (spec_ok _).mpr ⟨hop, hcl, (fun _ => hgpu), (fun h => absurd rfl h)⟩
+    · apply cnt_spec_ite_pos (c := (os1.topoRc != 0#i32) = true) (bne_iff_ne.mpr htrc)
+      exact (spec_ok _).mpr ⟨hop, hcl, (fun h => absurd h htrc), (fun _ => Or.inr hgpu)⟩
 
 end CountersFfiProof

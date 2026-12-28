@@ -79,9 +79,7 @@ pub struct ActiveState {
     pub owned: Option<ClientState>,
 }
 
-pub trait CounterOs {
-    fn getpid(&self) -> i32;
-    fn getpagesize(&self) -> i32;
+pub trait GpuOs {
     fn open_nvidiactl(&mut self) -> i32;
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
     fn close_fd(&mut self, fd: i32);
@@ -92,6 +90,11 @@ pub trait CounterOs {
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]);
     fn rm_alloc_dev(&mut self, root: RmIds, dev_obj: u32, instance: u64) -> i32;
     fn rm_alloc_sub(&mut self, root: RmIds, dev_obj: u32, sub_obj: u32, sub_idx: u32) -> i32;
+}
+
+pub trait CounterOs: GpuOs {
+    fn getpid(&self) -> i32;
+    fn getpagesize(&self) -> i32;
     fn rm_alloc_mem(
         &mut self,
         root: RmIds,
@@ -267,7 +270,7 @@ pub fn read_snapshot_ops<O: CounterOs>(
     )
 }
 
-pub fn validate_opened_fd<O: CounterOs>(os: &mut O, fd: i32) -> i32 {
+pub fn validate_opened_fd<O: GpuOs>(os: &mut O, fd: i32) -> i32 {
     if fd < 0 {
         fd
     } else if fd < 3 {
@@ -311,7 +314,7 @@ pub fn client_profiler(root: RmIds) -> RmIds {
     }
 }
 
-pub fn client_create_ops<O: CounterOs>(os: &mut O) -> (i32, Option<ClientState>) {
+pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
     let raw_fd = os.open_nvidiactl();
     let fd = validate_opened_fd(os, raw_fd);
     if fd < 0 {
@@ -361,7 +364,7 @@ pub fn client_create_ops<O: CounterOs>(os: &mut O) -> (i32, Option<ClientState>)
     )
 }
 
-pub fn open_gpu_info_ops<O: CounterOs>(os: &mut O, info: &[u32; 8]) -> i32 {
+pub fn open_gpu_info_ops<O: GpuOs>(os: &mut O, info: &[u32; 8]) -> i32 {
     if info[6] > 255 {
         return -19;
     }
@@ -372,7 +375,7 @@ pub fn open_gpu_info_ops<O: CounterOs>(os: &mut O, info: &[u32; 8]) -> i32 {
     validate_opened_fd(os, raw_gpu)
 }
 
-pub fn resolve_gpu_by_pci_ops<O: CounterOs>(
+pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
     os: &mut O,
     root: RmIds,
     ids: &[u32; 32],
@@ -416,7 +419,7 @@ pub fn resolve_gpu_by_pci_ops<O: CounterOs>(
 /// fractional-GPU containers map visible ordinals `0, 1, ...` injectively without
 /// collisions, while present-but-denied nodes (`-EACCES`, etc.) occupy their slot
 /// and fail closed with their exact negative errno rather than skipping to another GPU.
-pub fn resolve_gpu_by_ordinal_ops<O: CounterOs>(
+pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
     os: &mut O,
     root: RmIds,
     ids: &[u32; 32],
@@ -458,11 +461,13 @@ pub fn resolve_gpu_by_ordinal_ops<O: CounterOs>(
     (res_rc, res_fd, info)
 }
 
-pub fn client_device_ops<O: CounterOs>(
+/// Acquire the GPU FD and RM handles without querying profiling topology.
+/// The caller owns the client and any acquired GPU FD even on error.
+pub fn client_subdevice_ops<O: GpuOs>(
     os: &mut O,
     client: &mut ClientState,
     ordinal: u32,
-) -> (i32, Option<Topology>) {
+) -> (i32, Option<RmIds>) {
     let (rc, ids) = os.rm_gpu_ids(client.root);
     if rc != 0 {
         return (rc, None);
@@ -495,6 +500,18 @@ pub fn client_device_ops<O: CounterOs>(
         parent: DEVICE,
         object: SUB,
         ..client.root
+    };
+    (0, Some(sub))
+}
+
+pub fn client_device_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    ordinal: u32,
+) -> (i32, Option<Topology>) {
+    let (rc, sub) = client_subdevice_ops(os, client, ordinal);
+    let Some(sub) = sub else {
+        return (rc, None);
     };
     let (trc, top) = os.rm_topology(sub);
     if trc != 0 {

@@ -225,6 +225,29 @@ structure counter_ops.ActiveState where
   peak : Std.U32
   owned : core.option.Option counter_ops.ClientState
 
+/-- Trait declaration: [rupti::counter_ops::GpuOs]
+    Source: 'src/core/counter_ops.rs', lines 82:0-93:1
+    Visibility: public -/
+structure counter_ops.GpuOs (Self : Type _) where
+  open_nvidiactl : Self → RustM (Std.I32 × Self)
+  open_nvidia_minor : Self → Array Std.U8 15#usize → RustM (Std.I32 ×
+    Self)
+  close_fd : Self → Std.I32 → RustM Self
+  rm_alloc_root : Self → Std.I32 → Bool → RustM ((Std.I32 × Std.U32) ×
+    Self)
+  cuda_device_pci : Self → Std.U32 → RustM ((Bool × Std.U32 × Std.U16 ×
+    Std.U16) × Self)
+  rm_gpu_ids : Self → profiler_ops.RmIds → RustM ((Std.I32 × (Array
+    Std.U32 32#usize)) × Self)
+  rm_gpu_pci_info : Self → profiler_ops.RmIds → Std.U32 → RustM ((Std.I32
+    × Std.U32 × Std.U16 × Std.U16) × Self)
+  rm_gpu_info : Self → profiler_ops.RmIds → Std.U32 → RustM ((Std.I32 ×
+    (Array Std.U32 8#usize)) × Self)
+  rm_alloc_dev : Self → profiler_ops.RmIds → Std.U32 → Std.U64 → RustM
+    (Std.I32 × Self)
+  rm_alloc_sub : Self → profiler_ops.RmIds → Std.U32 → Std.U32 →
+    Std.U32 → RustM (Std.I32 × Self)
+
 /-- [rupti::rm_proto::Topology]
     Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 293:0-303:2
     Visibility: public -/
@@ -291,29 +314,12 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 82:0-120:1
+    Source: 'src/core/counter_ops.rs', lines 95:0-123:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
+  GpuOsInst : counter_ops.GpuOs Self
   getpid : Self → RustM Std.I32
   getpagesize : Self → RustM Std.I32
-  open_nvidiactl : Self → RustM (Std.I32 × Self)
-  open_nvidia_minor : Self → Array Std.U8 15#usize → RustM (Std.I32 ×
-    Self)
-  close_fd : Self → Std.I32 → RustM Self
-  rm_alloc_root : Self → Std.I32 → Bool → RustM ((Std.I32 × Std.U32) ×
-    Self)
-  cuda_device_pci : Self → Std.U32 → RustM ((Bool × Std.U32 × Std.U16 ×
-    Std.U16) × Self)
-  rm_gpu_ids : Self → profiler_ops.RmIds → RustM ((Std.I32 × (Array
-    Std.U32 32#usize)) × Self)
-  rm_gpu_pci_info : Self → profiler_ops.RmIds → Std.U32 → RustM ((Std.I32
-    × Std.U32 × Std.U16 × Std.U16) × Self)
-  rm_gpu_info : Self → profiler_ops.RmIds → Std.U32 → RustM ((Std.I32 ×
-    (Array Std.U32 8#usize)) × Self)
-  rm_alloc_dev : Self → profiler_ops.RmIds → Std.U32 → Std.U64 → RustM
-    (Std.I32 × Self)
-  rm_alloc_sub : Self → profiler_ops.RmIds → Std.U32 → Std.U32 →
-    Std.U32 → RustM (Std.I32 × Self)
   rm_alloc_mem : Self → profiler_ops.RmIds → Std.U32 → Std.U32 →
     Std.U64 → Std.U64 → Std.U64 → RustM (Std.I32 × Self)
   rm_topology : Self → profiler_ops.RmIds → RustM ((Std.I32 ×
