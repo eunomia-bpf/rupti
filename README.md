@@ -47,7 +47,7 @@ cargo add rupti
 ```
 
 - **Default (`#![no_std]`)**: pure `#![forbid(unsafe_code)]` verified modules under `src/core/` (MPMC record ring, 128-bit affine PTIMER calibration, OpenRM register/batch validator, PMA ring & Blackwell PC packet decoder, Space-Saving hot-PC tracker, FECS context-switch tracker, timeline & graph planners, and CUPTI helpers).
-- **C11 ABI (`--no-default-features --features c-abi`)**: builds `librupti.so` / `librupti.a` exporting all 48 functions declared in [include/rupti.h](include/rupti.h) via `cargo rustc --release --no-default-features --features c-abi --crate-type staticlib,cdylib`.
+- **C11 ABI** — Build with `--release --no-default-features --features c-abi --crate-type staticlib,cdylib` for `librupti.so` and `librupti.a`. The 49 functions in [include/rupti.h](include/rupti.h) include `rupti_pm_peaks`, which reports DRAM bytes/s and LTS sectors/s without changing either snapshot layout.
 
 ### 3. Direct OpenRM Hardware Sampling (`openrm_probe`)
 
@@ -114,7 +114,7 @@ Every production Rust source file in the workspace is modeled and verified in Le
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and checks that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
 - **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent MPMC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
 - **Source budget (`tests/budget.sh`)**: **29,844** production SLOC total — **8,520** verified core SLOC (`28.55%`) and **21,324** native TCB SLOC (FFI 1,634, CUPTI 19,384, headers 199, atomic adapter 107; `1,744` Rust FFI/CUPTI `unsafe` blocks, `0` `transmute`, `max CC = 20`, `PT_TLS = 66 B`, `.data = 22,528 B`).
-- **Negative & ABI hardening**: **371/371** C ABI & DMA negative cases + **133/133** CUPTI 12 & 13 negative cases (including 128-signal reentry storms and `fork()` safety), 48 pinned `librupti.so` exports, and 51 pinned versioned `libcupti.so.{12,13}` exports validated on native `x86_64` and QEMU `aarch64`.
+- **Negative and ABI tests** — 371/371 C ABI and DMA cases and 133/133 cases for each of CUPTI 12 and 13, including 128-signal reentry storms and `fork()` safety. The export lists pin 49 `librupti.so` functions and 51 versioned functions per CUPTI profile.
 
 See [docs/verification.md](docs/verification.md) for the theorem index and trust boundaries.
 
@@ -125,7 +125,7 @@ See [docs/verification.md](docs/verification.md) for the theorem index and trust
 ```text
 rupti/
 ├── src/
-│   ├── lib.rs                 # Crate root & C11 ABI exports (48 symbols)
+│   ├── lib.rs                 # Crate root & C11 ABI exports (49 symbols)
 │   ├── core/                  # 16 #![forbid(unsafe_code)] Lean-extracted state machines
 │   └── ffi/                   # Thin OS/ioctl/DMA/atomic boundary (6 files)
 ├── cupti/

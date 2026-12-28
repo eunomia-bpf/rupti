@@ -52,6 +52,8 @@ pub struct StreamAcc {
     pub streaming: bool,
     pub has_pending: bool,
     pub cur_ts: u64,
+    pub prev_ts: u64,
+    pub lts_clk_khz: u32,
     pub cur_words: [u32; 20],
     pub cur_sm0_parts: u32,
 }
@@ -1180,6 +1182,20 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     (0, armed_count)
 }
 
+/// The elapsed word of an LTS record counts local cycles since the previous
+/// trigger. Replicated FBP records share this clock and must not be summed.
+pub fn lts_clock_khz(cycles: u32, prev: u64, now: u64) -> u32 {
+    if prev == 0 || now <= prev {
+        return 0;
+    }
+    let khz = cycles as u64 * 1_000_000 / (now - prev);
+    if khz > u32::MAX as u64 {
+        0
+    } else {
+        khz as u32
+    }
+}
+
 pub fn drain_span_ops<O: CounterOs>(
     os: &O,
     base: usize,
@@ -1207,6 +1223,7 @@ pub fn drain_span_ops<O: CounterOs>(
                     *emitted = emitted.saturating_add(1);
                     acc.cur_words[4] = 0;
                     acc.cur_sm0_parts = 0;
+                    acc.prev_ts = acc.cur_ts;
                     acc.cur_ts = rec.timestamp_ns;
                     acc.has_pending = true;
                     off = off.saturating_add(32);
@@ -1216,6 +1233,7 @@ pub fn drain_span_ops<O: CounterOs>(
             } else {
                 acc.cur_words[4] = 0;
                 acc.cur_sm0_parts = 0;
+                acc.prev_ts = 0;
                 acc.cur_ts = rec.timestamp_ns;
                 acc.has_pending = true;
                 off = off.saturating_add(32);
@@ -1225,6 +1243,8 @@ pub fn drain_span_ops<O: CounterOs>(
                 pma::pma_record_apply(&mut acc.cur_words, &rec);
                 if rec.tag == pma::PMA_TAG_SM0 {
                     acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
+                } else if rec.tag == pma::PMA_TAG_FBP_LTS {
+                    acc.lts_clk_khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
                 }
             }
             off = off.saturating_add(32);
@@ -1265,6 +1285,8 @@ pub fn drain_client_ops<O: CounterOs>(
             None => 0,
         };
         client.stream.has_pending = false;
+        client.stream.lts_clk_khz = 0;
+        client.stream.prev_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
         return (0, 0, true);
@@ -1367,6 +1389,8 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.armed_count = armed_count;
         client.stream.get = 0;
         client.stream.has_pending = false;
+        client.stream.lts_clk_khz = 0;
+        client.stream.prev_ts = 0;
         client.stream.cur_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;

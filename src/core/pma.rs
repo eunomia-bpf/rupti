@@ -161,7 +161,9 @@ pub enum Variant {
     Legacy,
     Volta,
     Turing,
-    Ampere,
+    Ampere, // GA100
+    Ga10x,
+    Ga10b,
     Hopper,
     Ada,
     Gb202,
@@ -173,7 +175,9 @@ pub fn variant(arch: u32, implementation: u32) -> Option<Variant> {
     match arch {
         0x140 => Some(Variant::Volta),
         0x160 => Some(Variant::Turing),
-        0x170 => Some(Variant::Ampere),
+        0x170 if implementation == 0 => Some(Variant::Ampere),
+        0x170 if implementation == 0xb => Some(Variant::Ga10b),
+        0x170 => Some(Variant::Ga10x),
         0x180 => Some(Variant::Hopper),
         0x190 => Some(Variant::Ada),
         0x1a0 => Some(Variant::Gb100),
@@ -205,9 +209,13 @@ pub fn sm_base_for(
         return None;
     }
     match v {
-        Variant::Legacy | Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada => {
-            sm_base(false, g, phys_tpc, sm, count, max)
-        }
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
+        | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
         Variant::Hopper => {
             if phys_tpc >= count {
                 return None;
@@ -238,6 +246,8 @@ pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
         | Variant::Volta
         | Variant::Turing
         | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
         | Variant::Hopper
         | Variant::Ada => return global_write(false, i, n),
         Variant::Gb202 => return global_write(true, i, n),
@@ -274,6 +284,8 @@ pub fn sm_write_for(v: Variant, g: u32, logical_tpc: u32, sm: u32, i: u32) -> Op
         | Variant::Volta
         | Variant::Turing
         | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
         | Variant::Hopper
         | Variant::Ada => return sm_write(false, g, logical_tpc, sm, i),
         Variant::Gb202 => return sm_write(true, g, logical_tpc, sm, i),
@@ -345,9 +357,13 @@ pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
         Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
         Variant::Hopper => Some([0x180400, 0x181600, 0x200800, 0x244000]),
-        Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada | Variant::Gb20b => {
-            Some([0x180400, 0x181000, 0x200200, 0x240000])
-        }
+        Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
+        | Variant::Ada
+        | Variant::Gb20b => Some([0x180400, 0x181000, 0x200200, 0x240000]),
     }
 }
 
@@ -492,6 +508,51 @@ pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u6
     }
 }
 
+/// Values outside the representable range are unavailable.
+fn peak_rate(units: u32, khz: u32, scale: u32) -> u64 {
+    let rate = units as u128 * khz as u128 * scale as u128;
+    if rate > u64::MAX as u128 {
+        0
+    } else {
+        rate as u64
+    }
+}
+
+/// DDR transfers two bus widths per memory clock.
+pub fn peak_dram_bytes_per_sec(bus_width_bits: u32, mclk_khz: u32) -> u64 {
+    if bus_width_bits & 7 != 0 {
+        return 0;
+    }
+    peak_rate(bus_width_bits / 8, mclk_khz, 2_000)
+}
+
+/// Per-slice lts__t_sectors.avg.peak_sustained, in sectors per LTS clock.
+/// GA100, discrete GA10x and GA10B have different tag throughput.
+pub fn peak_lts_sectors_per_sec(variant: Variant, lts_count: u32, ltc_clk_khz: u32) -> u64 {
+    let sectors = match variant {
+        Variant::Legacy => 0,
+        Variant::Volta | Variant::Turing | Variant::Ga10x => 1,
+        Variant::Ga10b | Variant::Ada | Variant::Gb202 | Variant::Gb20b => 2,
+        Variant::Ampere | Variant::Hopper | Variant::Gb100 => 3,
+    };
+    peak_rate(lts_count, ltc_clk_khz, sectors * 1_000)
+}
+
+/// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
+/// Comparing before narrowing preserves strict sub-peak results.
+pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+    let exposure = peak_per_sec as u128 * elapsed_ns as u128;
+    if exposure == 0 {
+        return (0, 1);
+    }
+    let scaled = count as u128 * 10_000_000_000_000_000_000 / exposure;
+    if scaled >= 10_000_000_000 {
+        (100, 1)
+    } else {
+        (scaled as u64, 100_000_000)
+    }
+}
+
 /// Bitmask of hardware counter slots (`delta[0..20]`) required to evaluate
 /// canonical metric `metric`. Returns `0` for unknown metric IDs so metric
 /// spellings and aliases decouple cleanly from the 20-bit counter-slot plan.
@@ -519,6 +580,10 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
         28 => 1 << 12,
         29 => 1 << 13,
         30 => 1 << 14,
+        31 => 1 << 2,
+        32 => 1 << 3,
+        33 => 1 << 9,
+        34 => 1 << 10,
         _ => 0,
     }
 }
@@ -529,13 +594,15 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
 /// Canonical IDs 0..21 are raw/percentage counters, 21..23 are derived SM
 /// `%_of_peak_sustained_elapsed` percentages, 23 is per-partition GPC/SM clock
 /// Hz normalized by `sm0_partitions.max(1)`, and 24..31 are `.sum.per_second`
-/// rates.
+/// rates. IDs 31..35 normalize LTS sectors and DRAM total/read/write bytes.
 pub fn eval_metric(
     metric: u32,
     d: &[u32; 20],
     peak_warps: u32,
     elapsed_ns: u64,
     sm0_partitions: u32,
+    peak_dram_bps: u64,
+    peak_lts_sps: u64,
 ) -> (u64, u64) {
     match metric {
         0 => (d[0] as u64, 1),
@@ -560,6 +627,10 @@ pub fn eval_metric(
         28 => rate_per_second(d[12], elapsed_ns),
         29 => rate_per_second(d[13], elapsed_ns),
         30 => rate_per_second(d[14], elapsed_ns),
+        31 => throughput_pct_of_peak(d[2] as u64, peak_lts_sps, elapsed_ns),
+        32 => throughput_pct_of_peak(d[3] as u64, peak_dram_bps, elapsed_ns),
+        33 => throughput_pct_of_peak(d[9] as u64, peak_dram_bps, elapsed_ns),
+        34 => throughput_pct_of_peak(d[10] as u64, peak_dram_bps, elapsed_ns),
         _ => (0, 1),
     }
 }
@@ -570,7 +641,12 @@ pub fn max_warps_per_sm(v: Variant) -> u32 {
         Variant::Legacy => 0,
         Variant::Turing => 32,
         Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
-        Variant::Volta | Variant::Ampere | Variant::Hopper | Variant::Gb100 => 64,
+        Variant::Volta
+        | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
+        | Variant::Hopper
+        | Variant::Gb100 => 64,
     }
 }
 
@@ -723,16 +799,18 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
             _ => None,
         },
-        Variant::Hopper | Variant::Ada | Variant::Ampere => match i {
-            0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
-            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
-            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
-            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
-            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
-            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
-            _ => None,
-        },
+        Variant::Hopper | Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => {
+            match i {
+                0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
+                1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+                2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+                3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+                4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+                5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+                6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

@@ -881,6 +881,63 @@ theorem stream_drain_slot_ops_requires_slot {O : Type} (inst : counter_ops.Count
   unfold counter_ops.stream_drain_slot_ops
   simp [CoreModels.core.option.Option.as_mut]
 
+theorem lts_clock_exact (cycles : U32) (prev now : U64) :
+    counter_ops.lts_clock_khz cycles prev now ⦃ r =>
+      let k := cycles.val * 1000000 / (now.val - prev.val)
+      r.val = if prev.val = 0 ∨ now.val ≤ prev.val ∨ k ≥ 2^32 then 0 else k ⦄ := by
+  unfold counter_ops.lts_clock_khz
+  step*
+  all_goals simp_all [global_simps, show U32.rMax = 4294967295 by rfl]
+  all_goals (try split_ifs) <;> omega
+
+/-- Only the LTS record supplies the clock, using the last two trigger times. -/
+theorem drain_span_ops_lts_clock {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+    (base : Usize) (peak : U32) (start len off : U64)
+    (acc : counter_ops.StreamAcc) (out : Slice counter_ops.FullSnapshot) (emitted : Usize)
+    (words : Array U32 8#usize) (rec : pma.PmaRecord) (okFlag : Bool) (a : Array U32 20#usize)
+    (hrem : 32 ≤ len.val - off.val)
+    (hread : ∀ addr : U64, inst.read_pma_packet os base addr = ok words)
+    (hdec : pma.decode_pma_packet words = ok rec)
+    (hkind : rec.kind = 2#u8)
+    (htag : rec.tag = pma.PMA_TAG_FBP_LTS)
+    (happly : pma.pma_record_apply acc.cur_words rec = ok (okFlag, a)) :
+    counter_ops.drain_span_ops_loop.body inst os base peak start len acc out emitted off false
+      ⦃ r => ∃ acc' off', r = .cont (acc', out, emitted, off', false) ∧
+        acc'.cur_words = a ∧
+        acc'.cur_sm0_parts = acc.cur_sm0_parts ∧
+        counter_ops.lts_clock_khz rec.elapsed acc.prev_ts acc.cur_ts = ok acc'.lts_clk_khz ⦄ := by
+  unfold counter_ops.drain_span_ops_loop.body
+  simp only [Bool.false_eq_true, ite_false]
+  have hsub : CoreModels.core.num.U64.saturating_sub len off ⦃ d => 32 ≤ d.val ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_sub rust_primitives.arithmetic.saturating_sub_u64
+    step*
+    have hlt : len.bv.toNat - off.bv.toNat < 2 ^ 64 := by scalar_tac
+    simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, UScalarTy.numBits,
+      Nat.max_eq_right (Nat.zero_le _)]
+    rw [Nat.mod_eq_of_lt hlt]
+    exact hrem
+  apply spec_bind hsub; intro d hd
+  have hge : d >= 32#u64 := by scalar_tac
+  simp only [hge, ite_true]
+  have hadd : CoreModels.core.num.U64.wrapping_add start off ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.wrapping_add rust_primitives.arithmetic.wrapping_add_u64
+    step*
+  apply spec_bind hadd; intro addr _
+  simp only [hread addr, bind_ok, hdec, hkind, htag, happly, ite_true]
+  have hne1 : ¬((2#u8 : U8) = 1#u8) := by decide
+  simp only [hne1, ite_false]
+  have distinct : pma.PMA_TAG_FBP_LTS ≠ pma.PMA_TAG_SM0 := by
+    unfold pma.PMA_TAG_FBP_LTS pma.PMA_TAG_SM0
+    decide
+  obtain ⟨k, hk, _⟩ := spec_imp_exists (lts_clock_exact rec.elapsed acc.prev_ts acc.cur_ts)
+  simp only [distinct, ite_false, hk, bind_ok]
+  have hoff : CoreModels.core.num.U64.saturating_add off 32#u64 ⦃ _ => True ⦄ := by
+    unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
+    step*
+  obtain ⟨off2, ho, _⟩ := spec_imp_exists hoff
+  simp only [ho, bind_ok]
+  simp [global_simps]
+
 /-- Each `PMA_TAG_SM0` counter packet (`kind = 2`) increments `StreamAcc.cur_sm0_parts`
     (saturating at `u32::MAX`) so multi-partition elapsed cycles normalize accurately. -/
 theorem drain_span_ops_sm0_increments_parts {O : Type} (inst : counter_ops.CounterOs O) (os : O)
@@ -931,12 +988,15 @@ theorem drain_span_ops_sm0_increments_parts {O : Type} (inst : counter_ops.Count
   have hacc1 :
       (let (_, a) := (okFlag, a)
        do
-         let i2 ← CoreModels.core.num.U32.saturating_add acc.cur_sm0_parts 1#u32
-         ok { acc with cur_words := a, cur_sm0_parts := i2 })
+         let (k, words, parts) ← (do
+           let i2 ← CoreModels.core.num.U32.saturating_add acc.cur_sm0_parts 1#u32
+           ok (acc.lts_clk_khz, a, i2))
+         ok { acc with lts_clk_khz := k, cur_words := words, cur_sm0_parts := parts })
       ⦃ acc1 => acc1.cur_words = a ∧
         acc1.cur_sm0_parts.val = min 4294967295 (acc.cur_sm0_parts.val + 1) ⦄ := by
-    apply spec_bind hsat; intro p hp
-    exact (spec_ok _).mpr ⟨rfl, hp⟩
+    obtain ⟨p, hp, hv⟩ := spec_imp_exists hsat
+    simp only [hp, bind_ok]
+    exact (spec_ok _).mpr ⟨rfl, hv⟩
   apply spec_bind hacc1; intro acc1 ⟨hw, hp⟩
   have hoff : CoreModels.core.num.U64.saturating_add off 32#u64 ⦃ _ => True ⦄ := by
     unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
@@ -964,6 +1024,7 @@ theorem drain_span_ops_trigger_emits_sm0_parts {O : Type} (inst : counter_ops.Co
         snap.reserved = acc.cur_sm0_parts ∧
         acc'.cur_sm0_parts = 0#u32 ∧
         acc'.cur_words.val[4]! = 0#u32 ∧
+        acc'.prev_ts = acc.cur_ts ∧
         acc'.cur_ts = rec.timestamp_ns ⦄ := by
   unfold counter_ops.drain_span_ops_loop.body
   simp only [Bool.false_eq_true, ite_false]
@@ -1007,8 +1068,8 @@ theorem drain_span_ops_trigger_emits_sm0_parts {O : Type} (inst : counter_ops.Co
   apply (spec_ok _).mpr
   let snap : counter_ops.FullSnapshot :=
     { time := acc.cur_ts, words := acc.cur_words, peak_warps := peak, reserved := acc.cur_sm0_parts }
-  refine ⟨{ acc with has_pending := true, cur_ts := rec.timestamp_ns, cur_words := a, cur_sm0_parts := 0#u32 },
-    back (.Some snap), emitted', off', snap, ?_, ?_, rfl, rfl, ha, rfl⟩
+  refine ⟨{ acc with has_pending := true, cur_ts := rec.timestamp_ns, prev_ts := acc.cur_ts, cur_words := a, cur_sm0_parts := 0#u32 },
+    back (.Some snap), emitted', off', snap, ?_, ?_, rfl, rfl, ha, rfl, rfl⟩
   · simp [snap]
   · rw [hback]
     simp [List.getElem?_set_self hbound]

@@ -157,10 +157,12 @@ In continuous trigger mode (`triggerMode == 0`, 50 µs to 1 ms intervals),
 when supported (`rupti_pm_stream_start`/`rupti_pm_stream_drain`), or spawns a
 periodic background snapshot worker otherwise. In host-trigger mode
 (`triggerMode == 1`), start, decode and stop capture direct snapshots. The
-caller provides space for up to 65,536 samples. Use the same implementation to
-produce and read config and counter images; vendor images are incompatible.
+caller provides space for up to 65,536 samples. Recalculate the buffer size
+when upgrading. Each counter image now has a 32-byte header followed by
+104-byte samples. Older images with a 16-byte header and vendor images
+are incompatible.
 
-Supported metric groups (44 standard CUPTI/NVPW spellings across 31 verified
+Supported metric groups (53 standard CUPTI/NVPW spellings across 35 verified
 formulas, up to 127-byte names):
 
 * SM compute & issue: `sm__cycles_active.sum`,
@@ -174,11 +176,21 @@ formulas, up to 127-byte names):
   `sm__pipe_tensor_cycles_active_realtime{.sum,.avg.pct_of_peak_sustained_elapsed}`.
 * Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
   `lts__t_sector_hit_rate.pct`, and `dram__`/`dramc__`
-  `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}` (DRAM/L2
-  `%_of_peak_sustained_elapsed` throughput percentages intentionally return
-  `CUPTI_ERROR_NOT_SUPPORTED` until chip-wide OpenRM FBP/LTS peak-sustained
-  denominators are wired, so callers fall back cleanly to exact `.sum.per_second`
-  byte rates instead of clamped percentages).
+  `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`.
+  The suffix `.avg.pct_of_peak_sustained_elapsed` also applies to
+  `lts__{t_sectors,throughput,t_sector_throughput}` and to
+  `{dram,dramc}__{throughput,read_throughput,write_throughput}`.
+  The first decoded batch supplies the image's peak rates. DRAM uses the
+  active bus width from OpenRM and the memory clock in kHz from the
+  loaded CUDA driver, with CUDA bus width as a fallback. Each memory
+  clock transfers two bus widths. LTS uses the active slice count from
+  OpenRM and the clock measured from LTS packet cycles between GPU
+  timestamps. Without LTS packets the built-in collector has no LTS peak.
+  The per-slice `lts__t_sectors.avg.peak_sustained` rates in sectors per
+  cycle are 1 on Volta, Turing and discrete GA10x, 2 on GA10B, Ada and
+  GB20x, and 3 on GA100, Hopper, GB100 and GB110.
+  Missing peaks or zero elapsed time give 0%. Percentages are capped at
+  100% and rounded down to eight decimal places.
 * Interconnect & warp stalls: `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`,
   `[PCI.TriageCompute.]pcie__{read,write}_bytes{.sum,.sum.per_second}`, and the
   five `smsp__warp_issue_stalled_*_per_warp_active.pct` reasons
@@ -187,10 +199,9 @@ formulas, up to 127-byte names):
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [dual-layer Lean 4 proofs](../docs/verification.md) cover 100% of safe
-Rust functions in `src/core/` (Layer 1 Aeneas/Hax) and MIR CFG call-ordering
-dominance across all 43/43 Rust files in `src/` and `cupti/src/` (Layer 2
-Charon ULLBC). Driver behavior and hardware timing are validated on live GPUs.
+The [verification results](../docs/verification.md) cover the safe core
+and check call order across 44 production Rust files. Hardware timing
+and driver behavior require separate checks on live GPUs.
 
 ## Checks
 

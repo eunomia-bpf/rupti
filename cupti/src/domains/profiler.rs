@@ -29,7 +29,7 @@ const EINTR: c_int = 4;
 const EACCES: c_int = 13;
 const ENODEV: c_int = 19;
 
-const METRIC_SPECS: [(&[u8], u32); 44] = [
+const METRIC_SPECS: [(&[u8], u32); 53] = [
     (b"sm__cycles_active.sum", 0),
     (b"sm__cycles_elapsed.sum", 1),
     (b"sm__inst_issued.sum", 2),
@@ -89,6 +89,30 @@ const METRIC_SPECS: [(&[u8], u32); 44] = [
     (b"pcie__write_bytes.sum.per_second", 30),
     (b"PCI.TriageCompute.pcie__write_bytes.sum", 15),
     (b"PCI.TriageCompute.pcie__write_bytes.sum.per_second", 30),
+    (b"lts__t_sectors.avg.pct_of_peak_sustained_elapsed", 31),
+    (b"lts__throughput.avg.pct_of_peak_sustained_elapsed", 31),
+    (
+        b"lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+        31,
+    ),
+    (b"dram__throughput.avg.pct_of_peak_sustained_elapsed", 32),
+    (
+        b"dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        33,
+    ),
+    (
+        b"dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        34,
+    ),
+    (b"dramc__throughput.avg.pct_of_peak_sustained_elapsed", 32),
+    (
+        b"dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
+        33,
+    ),
+    (
+        b"dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
+        34,
+    ),
 ];
 
 #[repr(C)]
@@ -250,6 +274,8 @@ struct CounterSample {
 struct ImageHeader {
     plan: MetricPlan,
     count: usize,
+    peak_dram_bps: u64,
+    peak_lts_sps: u64,
 }
 #[repr(C)]
 struct SampleCell {
@@ -457,7 +483,7 @@ unsafe fn select_metrics(
     names: *const *const c_char,
     count: usize,
     mask: &mut u32,
-    sample: Option<&CounterSample>,
+    sample: Option<(&CounterSample, &ImageHeader)>,
     values: *mut f64,
 ) -> c_int {
     if count == 0 || count > MAX_EVAL_METRICS || !common::valid::<*const c_char>(names, count) {
@@ -484,9 +510,17 @@ unsafe fn select_metrics(
             return 27;
         }
         selected |= slot_mask;
-        if let Some(s) = sample {
+        if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            let (num, den) = eval_metric(id, &s.delta, s.peak_warps, elapsed_ns, s.reserved);
+            let (num, den) = eval_metric(
+                id,
+                &s.delta,
+                s.peak_warps,
+                elapsed_ns,
+                s.reserved,
+                header.peak_dram_bps,
+                header.peak_lts_sps,
+            );
             if let Some(dst) = result.get_mut(i) {
                 *dst = num as f64 / den as f64;
             }
@@ -516,14 +550,18 @@ unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usiz
         .then_some((header, cap))
 }
 
-unsafe fn read_sample(data: *const u8, bytes: usize, index: usize) -> Option<(CounterSample, u32)> {
+unsafe fn read_sample(
+    data: *const u8,
+    bytes: usize,
+    index: usize,
+) -> Option<(CounterSample, ImageHeader)> {
     let (header, _) = unsafe { image_info(data, bytes) }?;
     if index >= header.count {
         return None;
     }
     let off = profiler_sample_offset(index)?;
     let sample = unsafe { data.add(off).cast::<CounterSample>().read_unaligned() };
-    Some((sample, header.plan.mask))
+    Some((sample, header))
 }
 
 unsafe extern "C" fn pm_clock() -> u64 {
@@ -1026,7 +1064,7 @@ unsafe fn op_passes(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
 
 unsafe fn op_evaluate(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let p = unsafe { &*raw.cast::<ProfilerHostEvaluateToGpuValues>() };
-    let Some((sample, mut mask)) = (unsafe {
+    let Some((sample, header)) = (unsafe {
         read_sample(
             p.p_counter_data_image,
             p.counter_data_image_size,
@@ -1035,12 +1073,13 @@ unsafe fn op_evaluate(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }) else {
         return 1;
     };
+    let mut mask = header.plan.mask;
     unsafe {
         select_metrics(
             p.pp_metric_names,
             p.num_metrics,
             &mut mask,
-            Some(&sample),
+            Some((&sample, &header)),
             p.p_metric_values,
         )
     }
@@ -1084,6 +1123,8 @@ unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let header = ImageHeader {
         plan: ctrl.config,
         count: 0,
+        peak_dram_bps: 0,
+        peak_lts_sps: 0,
     };
     unsafe {
         p.p_counter_data
@@ -1363,6 +1404,19 @@ unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     unsafe { disable_pm_slot(&*slot) }
 }
 
+fn image_peaks(device: u32) -> [u64; 2] {
+    type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 2]) -> i32;
+    static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+    let mut peaks = [0; 2];
+    let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
+    if let Some(query) = unsafe { fn_from_ptr::<PeaksFn>(sym) } {
+        if unsafe { query(device, &mut peaks) } == 0 {
+            return peaks;
+        }
+    }
+    [0; 2]
+}
+
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
     let (data, size, cfg_mask, running, stopped) = unsafe {
@@ -1404,6 +1458,11 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     .catch_up(end, cap);
     ctrl.consumed = next.read;
+    // Freeze denominators with the first decoded batch, after observing the LTS clock.
+    if header.count == 0 && ctrl.consumed < end {
+        [header.peak_dram_bps, header.peak_lts_sps] =
+            image_peaks(unsafe { (*slot.cfg.get()).device });
+    }
     let mut ov = next.overflow || dma_ov || latched_ov;
     while ctrl.consumed < end && header.count < capacity {
         let Some(off) = profiler_sample_offset(header.count) else {

@@ -94,6 +94,8 @@ theorem pm_periodic_ticks_spec (v : Variant) (interval_ns : U64) :
       · simp [global_simps]
       · simp [global_simps]
       · simp [global_simps]
+      · simp [global_simps]
+      · simp [global_simps]
       · step*; intro t ht; cases ht
         exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
       · step*; intro t ht; cases ht
@@ -242,6 +244,8 @@ theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32)
     · simp [global_simps]
     · simp [global_simps]
     · simp [global_simps]
+    · simp [global_simps]
+    · simp [global_simps]
     · exact setup_hopper_arm t i
     · exact setup_hopper_arm t i
     · exact setup_blackwell_arm t i
@@ -250,7 +254,7 @@ theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32)
 
 theorem pm_periodic_start_index_spec (v : Variant) :
     pm_periodic_start_index v ⦃ r =>
-      (r = .None ↔ v = .Legacy ∨ v = .Volta ∨ v = .Turing ∨ v = .Ampere) ∧
+      (r = .None ↔ v = .Legacy ∨ v = .Volta ∨ v = .Turing ∨ v = .Ampere ∨ v = .Ga10x ∨ v = .Ga10b) ∧
       ∀ idx, r = .Some idx →
         ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ∧ idx = 21#u32) ∨
         ((v = .Hopper ∨ v = .Ada) ∧ idx = 26#u32) ⦄ := by
@@ -264,6 +268,8 @@ theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
         (v = .Hopper ∨ v = .Ada ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ⦄ := by
   unfold pm_periodic_stop_write
   cases v <;> dsimp only
+  · simp [global_simps]
+  · simp [global_simps]
   · simp [global_simps]
   · simp [global_simps]
   · simp [global_simps]
@@ -284,6 +290,8 @@ theorem pmm_unit_mux_write_spec (v : Variant) (i : U32) :
   · simp [global_simps]
   · simp [global_simps]
   · simp [global_simps]
+  · split <;> simp [global_simps] <;> decide
+  · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
@@ -325,6 +333,8 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
         apply spec_bind hval
         intro val hval_ok
         cases v
+        · simp [global_simps]
+        · simp [global_simps]
         · simp [global_simps]
         · simp [global_simps]
         · simp [global_simps]
@@ -441,6 +451,8 @@ theorem pmm_stream_unit_spec (v : Variant) (gpc local_tpc slot : U32) :
       have hglt : gpc.val < 63 := by scalar_tac
       have htlt : local_tpc.val < 16 := by scalar_tac
       cases v <;> dsimp only
+      · simp [global_simps]
+      · simp [global_simps]
       · simp [global_simps]
       · simp [global_simps]
       · simp [global_simps]

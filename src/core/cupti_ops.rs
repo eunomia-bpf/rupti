@@ -423,7 +423,7 @@ pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
 pub const PM_ALL_METRICS: u32 = (1u32 << PM_COUNTER_SLOTS) - 1;
 pub const PM_BASIC_METRICS: u32 = (1u32 << 5) - 1;
-pub const PM_HEADER_SIZE: usize = 16;
+pub const PM_HEADER_SIZE: usize = 32;
 pub const PM_SAMPLE_SIZE: usize = 104;
 
 pub fn profiler_valid_plan(signature: u32, mask: u32) -> bool {

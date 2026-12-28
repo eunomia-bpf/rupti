@@ -47,6 +47,10 @@
     "sha256": "d5e4c50d04cdb155a91976947995565bcc8a34ea366604975bf38029b29354c9",
     "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl0080/ctrl0080gr.h"
   },
+  "ctrl2080fb.h": {
+    "sha256": "e931c88093790f59aead181c853602e6701ddc70fc0758797aba944d046b5fee",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080fb.h"
+  },
   "ctrl2080gpu.h": {
     "sha256": "e105b58db73b1f87f0d281899547c6bdbfb9565a29ffd10161b4a127758debbd",
     "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gpu.h"
@@ -74,6 +78,10 @@
   "ctrlb0ccprofiler.h": {
     "sha256": "9ad6642df0d322d057c806be310c9a5754ca3fea55e3b037ddb62e5e34fa578f",
     "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h"
+  },
+  "ctrlxxxx.h": {
+    "sha256": "3c34cab9ddee358b3480a96795ec5068eae1c3f2328921a8d0a83d0d3f751db7",
+    "url": "https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/f6913565e860631c94879f463d0f3e0a7e7da9e2/src/common/sdk/nvidia/inc/ctrl/ctrlxxxx.h"
   },
   "decode.py": {
     "sha256": "a526c41ead84b97110e883dbe09f895dc179a8ce8173c2d669cba0f5d2966a5f",

@@ -174,4 +174,5 @@ typedef struct {
 typedef struct {
     MetricPlan plan;
     size_t count;
+    uint64_t peak_dram_bps, peak_lts_sps;
 } ImageHeader;

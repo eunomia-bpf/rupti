@@ -11,6 +11,14 @@
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 
+int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
+    if (ordinal != 4)
+        return -ENODEV;
+    assert(opened[ordinal]);
+    out[0] = 1000000;
+    out[1] = 2000000;
+    return 0;
+}
 int rupti_pm_auto_open(uint32_t ordinal) {
     assert(ordinal >= 2 && ordinal < 16);
     if (ordinal == 2)
@@ -148,6 +156,18 @@ static const char *names[] = {
     "smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct",
 };
 
+static const char *throughput[9] = {
+    "lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
+    "lts__throughput.avg.pct_of_peak_sustained_elapsed",
+    "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
+    "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
+    "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
+    "dram__throughput.avg.pct_of_peak_sustained_elapsed",
+    "dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
+    "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
+    "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
+};
+
 static pthread_barrier_t barrier;
 
 static void *stream(void *arg) {
@@ -157,6 +177,8 @@ static void *stream(void *arg) {
     void *h = host.pHostObject;
     ProfilerHostConfigAddMetrics metrics = {sizeof metrics, NULL, h, names, 21};
     assert(!cuptiProfilerHostConfigAddMetrics(&metrics));
+    ProfilerHostConfigAddMetrics peaks = {sizeof peaks, NULL, h, throughput, 9};
+    assert(!cuptiProfilerHostConfigAddMetrics(&peaks));
     uint8_t config[sizeof(MetricPlan)];
     ProfilerHostGetConfigImage image = {sizeof image, NULL, h, sizeof config, config};
     assert(!cuptiProfilerHostGetConfigImage(&image));
@@ -218,6 +240,15 @@ static void *stream(void *arg) {
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
     for (unsigned i = 0; i < 21; ++i)
         assert(result[i] == expected[i]);
+    // Borrowed collectors return -ENODEV for the peak query.
+    double values[9];
+    for (unsigned i = 0; i < 9; ++i)
+        values[i] = -1;
+    ProfilerHostEvaluateToGpuValues pct = {sizeof pct, NULL, h, data, sizeof data,
+                                          0, throughput, 9, values};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&pct));
+    for (unsigned i = 0; i < 9; ++i)
+        assert(values[i] == 0);
     // Disable must join a live producer even without Stop.
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
     assert(!cuptiPmSamplingEnable(&enable));
@@ -367,6 +398,8 @@ int main(void) {
     void *h4 = host4.pHostObject;
     ProfilerHostConfigAddMetrics m4 = {sizeof m4, NULL, h4, names, 21};
     assert(!cuptiProfilerHostConfigAddMetrics(&m4));
+    ProfilerHostConfigAddMetrics peaks = {sizeof peaks, NULL, h4, throughput, 9};
+    assert(!cuptiProfilerHostConfigAddMetrics(&peaks));
     uint8_t cfg4[sizeof(MetricPlan)];
     ProfilerHostGetConfigImage img4 = {sizeof img4, NULL, h4, sizeof cfg4, cfg4};
     assert(!cuptiProfilerHostGetConfigImage(&img4));
@@ -458,44 +491,32 @@ int main(void) {
     assert(!cuptiProfilerHostEvaluateToGpuValues(&ev_clk));
     assert(clk_vals[0] == 200000.0 && clk_vals[1] == 200000.0);
 
-    // Verify dimensionally-unsupported DRAM/L2 throughput % metrics cleanly return
-    // CUPTI_ERROR_NOT_SUPPORTED (27) so clients fall back to exact .sum.per_second rates (Issue #72).
-    static const char *unsupported_pct[9] = {
-        "lts__t_sectors.avg.pct_of_peak_sustained_elapsed",
-        "lts__throughput.avg.pct_of_peak_sustained_elapsed",
-        "lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dram__throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__read_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__write_throughput.avg.pct_of_peak_sustained_elapsed",
-        "dramc__throughput.avg.pct_of_peak_sustained_elapsed",
-    };
-    for (unsigned i = 0; i < 9; ++i) {
-        const char *one[1] = {unsupported_pct[i]};
-        ProfilerHostConfigAddMetrics bad_add = {sizeof bad_add, NULL, h4, one, 1};
-        assert(cuptiProfilerHostConfigAddMetrics(&bad_add) == 27);
-        double bad_out = -3.0;
-        ProfilerHostEvaluateToGpuValues bad_ev = {sizeof bad_ev, NULL, h4, data4,
-                                                  sizeof data4, 0, one, 1, &bad_out};
-        assert(cuptiProfilerHostEvaluateToGpuValues(&bad_ev) == 27);
-        assert(bad_out == -3.0);
-    }
+    double expected_pct[9] = {40, 40, 40, 40, 50, 90, 40, 50, 90};
+    double values[9] = {0};
+    ProfilerHostEvaluateToGpuValues pct = {sizeof pct, NULL, h4, data4,
+                                          sizeof data4, 0, throughput, 9, values};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&pct));
+    for (unsigned i = 0; i < 9; ++i)
+        assert(values[i] == expected_pct[i]);
 
-    // Verify all 44 spellings can be requested together in a single batch (decoupled from 20-bit slot mask).
-    const char *all44[44];
-    double all44_res[44] = {0};
+    // All 53 names fit in one request and share the same 20 counter slots.
+    const char *all[53];
+    double results[53] = {0};
     for (unsigned i = 0; i < 21; ++i)
-        all44[i] = names[i];
+        all[i] = names[i];
     for (unsigned i = 0; i < 23; ++i)
-        all44[21 + i] = derived_names[i];
-    ProfilerHostEvaluateToGpuValues ev44 = {sizeof ev44, NULL, h4, data4, sizeof data4,
-                                            0, all44, 44, all44_res};
-    assert(!cuptiProfilerHostEvaluateToGpuValues(&ev44));
+        all[21 + i] = derived_names[i];
+    for (unsigned i = 0; i < 9; ++i)
+        all[44 + i] = throughput[i];
+    ProfilerHostEvaluateToGpuValues batch = {sizeof batch, NULL, h4, data4, sizeof data4,
+                                             0, all, 53, results};
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
     for (unsigned i = 0; i < 21; ++i)
-        assert(all44_res[i] == exp4[i]);
+        assert(results[i] == exp4[i]);
     for (unsigned i = 0; i < 23; ++i)
-        assert(all44_res[21 + i] == derived_exp[i]);
+        assert(results[21 + i] == derived_exp[i]);
+    for (unsigned i = 0; i < 9; ++i)
+        assert(results[44 + i] == expected_pct[i]);
 
     // Overlong (>=128 byte) metric name must fail cleanly with CUPTI_ERROR_NOT_SUPPORTED (27).
     const char *overlong[1] = {
@@ -536,6 +557,11 @@ int main(void) {
     assert(!cuptiPmSamplingDecodeData(&dec4));
     assert(dec4.overflow == 0);
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj4}));
+    // The saved image must still be sufficient after the collector has closed.
+    memset(values, 0, sizeof values);
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&pct));
+    for (unsigned i = 0; i < 9; ++i)
+        assert(values[i] == expected_pct[i]);
     assert(!cuptiProfilerHostDeinitialize(&(ProfilerHostDeinitialize){sizeof(ProfilerHostDeinitialize), NULL, h4}));
     assert(!cuptiProfilerDeInitialize(&end));
     return 0;

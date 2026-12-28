@@ -474,6 +474,86 @@ pub unsafe extern "C" fn rupti_pm_snapshot(
     rc
 }
 
+fn fb_info(src: &Source, index: u32) -> u32 {
+    use crate::rm_proto::{FbInfoEntry, FbInfoV2, FB_GET_INFO_V2};
+    let sub = Rm {
+        object: src.subdevice,
+        ..rm_from_ids(src.profiler)
+    };
+    // Request independently so an unsupported index cannot hide the other result.
+    let mut frame = FbInfoV2 {
+        list_size: 1,
+        entries: [FbInfoEntry::default(); 128],
+    };
+    frame.entries[0].index = index;
+    if sub.cmd(FB_GET_INFO_V2, &mut frame) == 0
+        && frame.list_size == 1
+        && frame.entries[0].index == index
+    {
+        frame.entries[0].data
+    } else {
+        0
+    }
+}
+
+fn memory_attributes(ordinal: u32, width: u32) -> (u32, u32) {
+    const MEMORY_CLOCK_RATE: i32 = 36;
+    const GLOBAL_MEMORY_BUS_WIDTH: i32 = 37;
+    let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
+    if lib.is_null() {
+        return (width, 0);
+    }
+    let get = unsafe { fn_from_ptr::<DevGetFn>(super::rm::dlsym(lib, c"cuDeviceGet".as_ptr())) };
+    let attr = unsafe {
+        fn_from_ptr::<GetDevAttrFn>(super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()))
+    };
+    let mut dev = 0;
+    let mut bits = width;
+    let mut khz = 0;
+    if let (Some(get), Some(attr)) = (get, attr) {
+        if unsafe { get(&mut dev, ordinal as i32) } == 0 {
+            let read = |key| {
+                let mut value = 0;
+                if unsafe { attr(&mut value, key, dev) } == 0 && value > 0 {
+                    value as u32
+                } else {
+                    0
+                }
+            };
+            khz = read(MEMORY_CLOCK_RATE);
+            if bits == 0 {
+                bits = read(GLOBAL_MEMORY_BUS_WIDTH);
+            }
+        }
+    }
+    unsafe { super::rm::dlclose(lib) };
+    (bits, khz)
+}
+
+/// Query the current session without acquiring another RM client.
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 2]) -> i32 {
+    if !valid(out, 1) {
+        return -22;
+    }
+    access(ordinal, |state| {
+        let Some(active) = state else { return -19 };
+        let src = &active.source;
+        let width = fb_info(src, crate::rm_proto::FB_BUS_WIDTH);
+        let (bits, khz) = memory_attributes(ordinal, width);
+        let dram = pma::peak_dram_bytes_per_sec(bits, khz);
+        let mut lts = 0;
+        if let Some(client) = &active.owned {
+            if let Some(v) = client.programmed {
+                let count = fb_info(src, crate::rm_proto::FB_LTS_COUNT);
+                lts = pma::peak_lts_sectors_per_sec(v, count, client.stream.lts_clk_khz);
+            }
+        }
+        unsafe { out.write([dram, lts]) };
+        0
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_open(ordinal: u32) -> i32 {
     let mut os = SysCounterOs { now: None };

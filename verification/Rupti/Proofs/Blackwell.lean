@@ -36,7 +36,7 @@ def registers (r : core.option.Option (U32 × U32)) : Option (Nat × Nat) :=
 def chip (a i : U32) : core.option.Option pma.Variant :=
   if a.val = 0x140 then .Some .Volta
   else if a.val = 0x160 then .Some .Turing
-  else if a.val = 0x170 then .Some .Ampere
+  else if a.val = 0x170 then .Some (if i.val = 0 then .Ampere else if i.val = 11 then .Ga10b else .Ga10x)
   else if a.val = 0x180 then .Some .Hopper
   else if a.val = 0x190 then .Some .Ada
   else if a.val = 0x1a0 then .Some .Gb100
@@ -53,11 +53,11 @@ theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
     show (400#32#uscalar : U32).val = 400 by rfl,
     show (416#32#uscalar : U32).val = 416 by rfl,
     show (432#32#uscalar : U32).val = 432 by rfl]
-  split_ifs <;> simp_all [global_simps]
+  all_goals split_ifs <;> simp_all [global_simps]
 
 def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
   match v with
-  | .Legacy | .Volta | .Turing | .Ampere | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
+  | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
   | .Hopper => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1600
   | .Gb202 => 0x200000 + g*0x4000 + 0x800 + (t*2+s)*0x200
   | .Gb100 => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1e00) + t*0x200
@@ -65,7 +65,7 @@ def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
 
 -- The planner rejects limits above a bank's capacity before writing any SM.
 def bankCapacity : pma.Variant → Nat
-  | .Legacy | .Volta | .Turing | .Ampere | .Ada => 6
+  | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada => 6
   | .Hopper => 9
   | .Gb202 => 16
   | .Gb100 => 10
@@ -112,7 +112,7 @@ def domainList : pma.Variant → List U32
   | .Hopper => [0x180400#u32,0x181600#u32,0x200800#u32,0x244000#u32]
   | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
   | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
-  | .Volta | .Turing | .Ampere | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
+  | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
 
 theorem domains (v : pma.Variant) :
     pma.pmm_domains v ⦃ r => (r = .None ↔ v = .Legacy) ∧
@@ -131,7 +131,7 @@ def profileList : pma.Variant → List U32
       0x180478#u32,0x200078#u32,0x2008bc#u32]
   | .Gb100 => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181e78#u32,
       0x201878#u32,0x24c078#u32,0x180abc#u32]
-  | .Volta | .Turing | .Ampere | .Ada | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
+  | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
       0x200278#u32,0x240078#u32,0x1804bc#u32]
 
 theorem profile (v : pma.Variant) :

@@ -13,6 +13,21 @@ theorems** across **21,610** audited declarations:
 - **Layer 1 (Aeneas/Hax executable value semantics)**: checks **499/499 extracted production functions** (697/697 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/core/` and `src/ffi/atomic.rs`.
 - **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **2,291 distinct MIR bodies across all 43/43 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **946 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/lib.rs`, `src/ffi/{common,rm,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the 215-line C ABI/TLS/wrapper glue in `cupti/c/shim.c` remain in the trust boundary).
 
+## Memory throughput
+
+The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover DRAM
+and LTS peak rates, counter selection and the percentage for each new
+formula. Zero exposure gives zero. With positive exposure, the result is
+100% at or above peak. Below peak, it rounds down by less than
+10⁻⁸ percentage points and stays strictly below 100%.
+
+The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) relate
+the LTS clock to the elapsed word and the two preceding trigger timestamps.
+The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) cover the
+32-byte header, 104-byte samples and the 65,536-sample limit. Hardware
+counter semantics, the device's reported topology and clock, and the
+per-slice sustained rates are external inputs to the arithmetic proofs.
+
 ## Production source
 
 [Run the count](../tests/budget.sh) with `tests/budget.sh`. Each physical
@@ -359,7 +374,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 48 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 49 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

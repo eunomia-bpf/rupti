@@ -19,6 +19,14 @@ CardInfo 72 {
     minor_number: u32 = 56, dev_name: [u8; 10] = 60
 });
 
+// ctrl2080fb.h, NV2080_CTRL_FB_GET_INFO_V2_PARAMS
+pub const FB_GET_INFO_V2: u32 = 0x2080_1303;
+pub const FB_BUS_WIDTH: u32 = 0x0b;
+pub const FB_LTS_COUNT: u32 = 0x23;
+wire!(#[derive(Clone, Copy, Default)]
+FbInfoEntry 8 {index:u32=0, data:u32=4});
+wire!(FbInfoV2 1028 {list_size:u32=0, entries:[FbInfoEntry;128]=4});
+
 pub const RM_CONTROL: usize = 0xc020462a;
 #[derive(Clone, Copy)]
 #[repr(u32)]

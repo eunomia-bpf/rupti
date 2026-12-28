@@ -453,7 +453,7 @@ theorem rm_topology_ops_propagates_arch_err (s : ProfLog) (r : profiler_ops.RmId
 private theorem pma_variant_total (arch impl : U32) :
     pma.variant arch impl ⦃ _ => True ⦄ := by
   unfold pma.variant
-  split <;> first | simp | (split <;> simp)
+  split <;> (try split_ifs) <;> simp
 
 theorem topology_variant_rejects_zero_gpcs (top : rm_proto.Topology)
     (h0 : top.gpcs = 0#u32) :

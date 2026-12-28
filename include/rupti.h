@@ -126,6 +126,8 @@ int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_s
 int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
 int rupti_pm_auto_close(uint32_t ordinal);
+/* Per-session DRAM bytes/s and LTS sectors/s, respectively. Zero means unavailable. */
+int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]);
 int rupti_pm_snapshot(uint32_t ordinal, uint64_t (*now)(void), rupti_counter_snapshot *);
 int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns);
 int rupti_pm_stream_stop(uint32_t ordinal);

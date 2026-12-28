@@ -550,7 +550,10 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(partial[0], 10);
     assert_eq!(partial[4], 18_000);
     assert_eq!(partial[6], 240);
-    assert_eq!(eval_metric(3, &partial, 48, 100_000, 1), (24_000, 480)); // exact 50% occupancy on 1 active TPC!
+    assert_eq!(
+        eval_metric(3, &partial, 48, 100_000, 1, 10_000_000, 20_000_000),
+        (24_000, 480)
+    ); // exact 50% occupancy on 1 active TPC!
 
     // Feed all metric tags (including FBP hdr=0x0a) and verify all 20 words are populated!
     let sm0_a = mk_pkt(0x06, PMA_TAG_SM0, 18_000, 100, 200, 0, 0);
@@ -1664,47 +1667,53 @@ fn pr_d_verified_profiler_ops() {
     let d: [u32; 20] = [
         10, 5, 30, 18, 20, 40, 100, 50, 15, 10, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19,
     ];
-    assert_eq!(eval_metric(21, &d, 48, 100_000, 2), (1_000, 20)); // sm__cycles_active 50%
-    assert_eq!(eval_metric(22, &d, 48, 100_000, 2), (4_000, 80)); // sm__issue_active 50%
     assert_eq!(
-        eval_metric(23, &d, 48, 100_000, 0),
+        eval_metric(21, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        (1_000, 20)
+    ); // sm__cycles_active 50%
+    assert_eq!(
+        eval_metric(22, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        (4_000, 80)
+    ); // sm__issue_active 50%
+    assert_eq!(
+        eval_metric(23, &d, 48, 100_000, 0, 10_000_000, 20_000_000),
         (20_000_000_000, 100_000)
     ); // gpc clock (1 part default)
     assert_eq!(
-        eval_metric(23, &d, 48, 100_000, 2),
+        eval_metric(23, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (20_000_000_000, 200_000)
     ); // gpc clock (2 SM0 parts -> 100 kHz)
     assert_eq!(
-        eval_metric(24, &d, 48, 100_000, 2),
+        eval_metric(24, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (18_000_000_000, 100_000)
     ); // dram bytes/s
     assert_eq!(
-        eval_metric(25, &d, 48, 100_000, 2),
+        eval_metric(25, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (10_000_000_000, 100_000)
     ); // dram read B/s
     assert_eq!(
-        eval_metric(26, &d, 48, 100_000, 2),
+        eval_metric(26, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (8_000_000_000, 100_000)
     ); // dram write B/s
     assert_eq!(
-        eval_metric(27, &d, 48, 100_000, 2),
+        eval_metric(27, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (11_000_000_000, 100_000)
     ); // nvlrx B/s
     assert_eq!(
-        eval_metric(28, &d, 48, 100_000, 2),
+        eval_metric(28, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (12_000_000_000, 100_000)
     ); // nvltx B/s
     assert_eq!(
-        eval_metric(29, &d, 48, 100_000, 2),
+        eval_metric(29, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (13_000_000_000, 100_000)
     ); // pcie read B/s
     assert_eq!(
-        eval_metric(30, &d, 48, 100_000, 2),
+        eval_metric(30, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (14_000_000_000, 100_000)
     ); // pcie write B/s
 
     // Non-interference: changing any counter slot outside metric_slot_mask(m) leaves eval_metric invariant.
-    for m in 0..31u32 {
+    for m in 0..35u32 {
         let mask = metric_slot_mask(m);
         assert!(mask != 0 && (mask & !PM_ALL_METRICS) == 0);
         let mut alt = d;
@@ -1714,8 +1723,8 @@ fn pr_d_verified_profiler_ops() {
             }
         }
         assert_eq!(
-            eval_metric(m, &d, 48, 100_000, 2),
-            eval_metric(m, &alt, 48, 100_000, 2),
+            eval_metric(m, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+            eval_metric(m, &alt, 48, 100_000, 2, 10_000_000, 20_000_000),
             "metric {m} read a slot outside its mask {mask:#x}"
         );
     }
@@ -2573,5 +2582,85 @@ fn visibility_requires_distinct_numeric_prefixes() {
             assert_eq!(parse(mask.as_bytes(), 1, 64), None);
             assert_eq!(parse(mask.as_bytes(), 2, 64), None);
         }
+    }
+}
+
+#[test]
+fn memory_peak_reference_and_limits() {
+    use rupti::counter_ops::lts_clock_khz;
+    use rupti::pma::{
+        eval_metric, peak_dram_bytes_per_sec as dram, peak_lts_sectors_per_sec as lts,
+        throughput_pct_of_peak as pct, variant, Variant::*,
+    };
+    assert_eq!(lts_clock_khz(191_700, 1_000_000, 1_100_000), 1_917_000);
+    for (cycles, prev, now) in [
+        (0, 1, 2),
+        (100, 0, 100),
+        (100, 100, 100),
+        (100, 100, 99),
+        (u32::MAX, 1, 2),
+    ] {
+        assert_eq!(lts_clock_khz(cycles, prev, now), 0);
+    }
+    let bps = dram(7936, 3_996_000);
+    assert_eq!(bps, 7_928_064_000_000);
+    // The reported 1,213.3 Gsector/s at 1.917 GHz implies about 211 slices
+    // at three sectors per cycle. This is an inferred test input.
+    let sps = lts(Gb100, 211, 1_917_000);
+    assert_eq!(sps, 1_213_461_000_000);
+    assert!(sps.abs_diff(1_213_300_000_000) < 200_000_000);
+    let mut d = [0; 20];
+    d[2] = 37_402_000;
+    d[3] = 695_890_000;
+    d[9] = 357_600_000;
+    d[10] = d[3] - d[9];
+    for (id, reference, tolerance) in [
+        (31, 30.826, 0.01),
+        (32, 87.775, 0.001),
+        (32, 87.877, 0.12),
+        (33, 45.106, 0.001),
+        (33, 45.001, 0.24),
+        (34, 42.67, 0.001),
+    ] {
+        let (n, q) = eval_metric(id, &d, 64, 100_000, 2, bps, sps);
+        assert!((n as f64 / q as f64 - reference).abs() < tolerance);
+        assert_eq!(eval_metric(id, &d, 64, 100_000, 2, 0, 0), (0, 1));
+    }
+    for (v, rate) in [
+        (Legacy, 0),
+        (Volta, 1),
+        (Turing, 1),
+        (variant(0x170, 0).unwrap(), 3),
+        (variant(0x170, 2).unwrap(), 1),
+        (variant(0x170, 11).unwrap(), 2),
+        (Ada, 2),
+        (Hopper, 3),
+        (Gb100, 3),
+        (Gb202, 2),
+        (Gb20b, 2),
+    ] {
+        assert_eq!(lts(v, 7, 123), 7 * 123_000 * rate);
+        assert_eq!(lts(v, 0, 123), 0);
+        assert_eq!(lts(v, 7, 0), 0);
+        assert_eq!(lts(v, u32::MAX, u32::MAX), 0);
+    }
+    for (width, clk) in [(0, 1000), (7935, 1000), (7936, 0), (u32::MAX - 7, u32::MAX)] {
+        assert_eq!(dram(width, clk), 0);
+    }
+    assert_eq!(pct(1, 0, 1), (0, 1));
+    assert_eq!(pct(1, 1, 0), (0, 1));
+    assert_eq!(pct(u64::MAX, 1, 1), (100, 1));
+    assert_eq!(pct(1, 1, 1_000_000_000), (100, 1));
+    for (count, peak, ns) in [
+        (500_000_000_000_000, 10_000_000_000_000, 100_000_000_000),
+        (u64::MAX - 1, u64::MAX, 1_000_000_000),
+        (u64::MAX, u64::MAX, u64::MAX),
+    ] {
+        let (n, q) = pct(count, peak, ns);
+        assert!(n < 100 * q);
+        assert_eq!(
+            n as u128,
+            count as u128 * 100_000_000_000 * q as u128 / (peak as u128 * ns as u128)
+        );
     }
 }

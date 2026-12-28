@@ -569,10 +569,10 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 @[step] theorem profiler_image_capacity_spec (bytes : Usize) :
     profiler_image_capacity bytes ⦃ r =>
       (∀ cap, r = .Some cap →
-        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 16 + cap.val * 104) ∧
+        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 32 + cap.val * 104) ∧
       (r = .None ↔
-        bytes.val < 16 ∨ (bytes.val - 16) / 104 = 0 ∨
-        (bytes.val - 16) / 104 > 65536 ∨ (bytes.val - 16) % 104 ≠ 0) ⦄ := by
+        bytes.val < 32 ∨ (bytes.val - 32) / 104 = 0 ∨
+        (bytes.val - 32) / 104 > 65536 ∨ (bytes.val - 32) % 104 ≠ 0) ⦄ := by
   unfold profiler_image_capacity PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
   refine ⟨fun cap hc => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
@@ -591,7 +591,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 @[step] theorem profiler_data_size_spec (max_samples : U32) :
     profiler_data_size max_samples ⦃ r =>
       (∀ sz, r = .Some sz →
-        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 16 + max_samples.val * 104) ∧
+        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 32 + max_samples.val * 104) ∧
       (r = .None ↔ max_samples.val = 0 ∨ max_samples.val > 65536) ⦄ := by
   unfold profiler_data_size PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   have hc := cast_usize_u32 max_samples
@@ -602,7 +602,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 
 @[step] theorem profiler_sample_offset_spec (index : Usize) :
     profiler_sample_offset index ⦃ r =>
-      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 16 + index.val * 104) ∧
+      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 32 + index.val * 104) ∧
       (r = .None ↔ index.val ≥ 65536) ⦄ := by
   unfold profiler_sample_offset PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
