@@ -620,7 +620,7 @@ fn profiles_and_writes() {
             assert_eq!(
                 bases,
                 if arch == 0x180 {
-                    [0x180400, 0x181000, 0x200800, 0x244000]
+                    [0x180400, 0x181600, 0x200800, 0x244000]
                 } else {
                     [0x180400, 0x181000, 0x200200, 0x240000]
                 }
@@ -659,6 +659,49 @@ fn profiles_and_writes() {
         assert_eq!(DRIVER.take().writes.len(), if arch < 0x1a0 { 1 } else { 3 });
     }
     assert!(register_family(0x150).is_none());
+}
+
+#[test]
+fn hopper_gh100_max_tpc_9_pc_program() {
+    let r = profiler::Rm {
+        fd: 4,
+        client: 1,
+        parent: 2,
+        object: 3,
+    };
+    let p = ChipProfile {
+        first: 0,
+        read_end: 0x500000,
+        write_end: 0x500000,
+    };
+    // Live GH100 topology: arch=0x180, impl=0, max_tpc=9, 7 GPCs (mask 0xbf).
+    let mut top = Topology {
+        architecture: 0x180,
+        implementation: 0,
+        max_tpc: 9,
+        gpcs: 7,
+        sms: 126,
+        ..Default::default()
+    };
+    top.counts[..7].fill(9);
+    top.masks[..7].fill(0x1ff);
+    assert_eq!(
+        unsafe { profiler::rupti_pc_program_topology(&r, &p, &top) },
+        0
+    );
+    let ops = DRIVER.take().writes;
+    assert_eq!(ops.last(), Some(&(0x419bdc, 1)));
+    // Verify SM0 and SM1 bases across all 9 TPCs of GPC 0 are disjoint (0x180400..0x181400 vs 0x181600..0x182600).
+    for t in 0..9u32 {
+        let sm0 = sm_base_for(Variant::Hopper, 0, t, 0, 9, 9).unwrap();
+        let sm1 = sm_base_for(Variant::Hopper, 0, t, 1, 9, 9).unwrap();
+        assert_eq!(sm0, 0x180400 + t * 0x200);
+        assert_eq!(sm1, 0x181600 + t * 0x200);
+        assert!(ops.iter().any(|&(off, _)| off == sm0 + 0x128));
+        assert!(ops.iter().any(|&(off, _)| off == sm1 + 0x128));
+    }
+    // Hopper capacity is 9; max_tpc=10 must be rejected.
+    assert!(sm_base_for(Variant::Hopper, 0, 0, 0, 1, 10).is_none());
 }
 
 #[test]

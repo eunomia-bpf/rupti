@@ -782,3 +782,75 @@ pub fn sync_callback_event(detail: u32, site_id: u32) -> u32 {
         0
     }
 }
+
+fn is_dot_entry(sibling: &[u8]) -> bool {
+    if sibling.len() == 1 {
+        sibling[0] == b'.'
+    } else if sibling.len() == 2 {
+        sibling[0] == b'.' && sibling[1] == b'.'
+    } else {
+        false
+    }
+}
+
+fn valid_sibling_name(sibling: &[u8]) -> bool {
+    if sibling.is_empty() || is_dot_entry(sibling) {
+        return false;
+    }
+    let mut ok = true;
+    let mut i = 0usize;
+    while ok && i < sibling.len() {
+        if sibling[i] == 0 || sibling[i] == b'/' {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn sibling_dir_len(self_path: &[u8]) -> Option<usize> {
+    let mut dir_len = 0usize;
+    let mut i = 0usize;
+    while i < self_path.len() && self_path[i] != 0 {
+        if self_path[i] == b'/' {
+            dir_len = i + 1;
+        }
+        i += 1;
+    }
+    if dir_len == 0 {
+        None
+    } else {
+        Some(dir_len)
+    }
+}
+
+/// Join the directory prefix of `self_path` (up to and including its last `/`)
+/// with `sibling` and a trailing NUL byte into `out`.
+pub fn format_sibling_path(self_path: &[u8], sibling: &[u8], out: &mut [u8]) -> Option<usize> {
+    if !valid_sibling_name(sibling) {
+        return None;
+    }
+    let dir_len = sibling_dir_len(self_path)?;
+    let sib_len = sibling.len();
+    let out_len = out.len();
+    if dir_len > self_path.len() || dir_len > out_len || sib_len >= out_len - dir_len {
+        return None;
+    }
+    let total = dir_len + sib_len;
+    let mut j = 0usize;
+    while j < dir_len && j < self_path.len() && j < out_len {
+        out[j] = self_path[j];
+        j += 1;
+    }
+    let mut k = 0usize;
+    while k < sib_len && dir_len + k < out_len {
+        out[dir_len + k] = sibling[k];
+        k += 1;
+    }
+    if total < out_len {
+        out[total] = 0;
+        Some(total)
+    } else {
+        None
+    }
+}

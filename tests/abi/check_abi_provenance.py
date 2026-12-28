@@ -146,6 +146,7 @@ def binary(path):
 # Field order here names corresponding Rust fields, including explicit padding.
 # The compiler computes each layout independently.
 layouts = {
+    "NV0000_CTRL_GPU_GET_PCI_INFO_PARAMS": ("rm_proto::PciInfo", "id domain bus slot"),
     "NVB0CC_CTRL_CREDIT_POOL_INFO": ("rm_proto::CreditPool", "total id kind"),
     "NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL": ("rm_proto::CreditPools", "pools count"),
     "NVOS54_PARAMETERS": ("rm_proto::Control", "client object cmd flags params size status"),

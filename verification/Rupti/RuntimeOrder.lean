@@ -3416,15 +3416,47 @@ theorem loader_real_dlsym_dlvsym_before_cas :
 
 theorem loader_resolve_real_dlsym_before_indirect :
     Requires «cupti_loader_resolve» 15 "Indirect" "rupti_cupti::loader::real_dlsym_fn" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 73, 74] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 81, 82] (by decide +kernel) (by decide +kernel)
 
 theorem loader_resolve_in_resolve_before_indirect :
     Requires «cupti_loader_resolve» 15 "Indirect" "rupti_cupti::state::in_resolve_store" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 72, 73, 74] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 80, 81, 82] (by decide +kernel) (by decide +kernel)
 
 theorem loader_resolve_indirect_before_cas :
-    Requires «cupti_loader_resolve» 64 "core::sync::atomic::compare_exchange" "Indirect" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 72, 73, 74] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_loader_resolve» 72 "core::sync::atomic::compare_exchange" "Indirect" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 80, 81, 82] (by decide +kernel) (by decide +kernel)
+
+theorem loader_resolve_dlopen_before_sibling :
+    Requires «cupti_loader_resolve» 36 "rupti_cupti::loader::dlopen_sibling" "rupti_cupti::loader::dlopen" :=
+  requires_of_cut _ _ _ _
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66,
+     67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82]
+    (by decide +kernel) (by decide +kernel)
+
+theorem loader_dlopen_local_nodelete_dlopen_before_sibling :
+    Requires «cupti_loader_dlopen_local_nodelete» 5 "rupti_cupti::loader::dlopen_sibling" "rupti_cupti::loader::dlopen" :=
+  requires_of_cut _ _ _ _ [0, 1, 9] (by decide +kernel) (by decide +kernel)
+
+theorem loader_dlopen_sibling_null_check_before_dladdr :
+    Requires «cupti_loader_dlopen_sibling» 8 "rupti_cupti::loader::dladdr" "core::ptr::const_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 40] (by decide +kernel) (by decide +kernel)
+
+theorem loader_dlopen_sibling_dladdr_before_format :
+    Requires «cupti_loader_dlopen_sibling» 28 "rupti::cupti_ops::format_sibling_path" "rupti_cupti::loader::dladdr" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 39, 40] (by decide +kernel) (by decide +kernel)
+
+theorem loader_dlopen_sibling_cstr_len_before_format :
+    Requires «cupti_loader_dlopen_sibling» 28 "rupti::cupti_ops::format_sibling_path" "rupti_cupti::loader::cstr_len_bounded" :=
+  requires_of_cut _ _ _ _
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 34, 39, 40]
+    (by decide +kernel) (by decide +kernel)
+
+theorem loader_dlopen_sibling_format_before_dlopen :
+    Requires «cupti_loader_dlopen_sibling» 37 "rupti_cupti::loader::dlopen" "rupti::cupti_ops::format_sibling_path" :=
+  requires_of_cut _ _ _ _
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 33, 34, 39, 40]
+    (by decide +kernel) (by decide +kernel)
 
 theorem loader_current_ctx_fork_before_load :
     Requires «cupti_loader_current_context» 13 "rupti_cupti::loader::load_driver_sym" "rupti_cupti::state::in_fork_child" :=
