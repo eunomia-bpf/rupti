@@ -1740,28 +1740,28 @@ def visibleResult : CoreModels.core.option.Option U32 → Option Nat
 
 /-- Decimal prefix semantics on unbounded naturals. The phase distinguishes
 leading space, a nonempty number, and padding after that number. -/
-def visibleSpec : List U8 → Nat → Nat → U8 → Option Nat
-  | [], n, v, p => if p ≠ 0#u8 ∧ n = 0 then some v else none
+def visibleSpec (limit : Nat) : List U8 → Nat → Nat → U8 → Option Nat
+  | [], n, v, p => if p ≠ 0#u8 ∧ n = 0 ∧ v < limit then some v else none
   | c :: cs, n, v, p =>
     if c = 44#u8 then
-      if p = 0#u8 then none
-      else if n = 0 then some v else visibleSpec cs (n - 1) 0 0#u8
+      if p = 0#u8 ∨ v ≥ limit then none
+      else if n = 0 then some v else visibleSpec limit cs (n - 1) 0 0#u8
     else if c = 32#u8 ∨ c = 9#u8 then
-      visibleSpec cs n v (if p = 1#u8 then 2#u8 else p)
+      visibleSpec limit cs n v (if p = 1#u8 then 2#u8 else p)
     else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then none
     else
       let next := 10 * v + (c.val - 48)
-      if next > 4294967295 then none else visibleSpec cs n next 1#u8
+      if next > 4294967295 then none else visibleSpec limit cs n next 1#u8
 
-theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) :
-    parse_cuda_visible_ordinal raw index ⦃ out =>
-      visibleResult out = visibleSpec raw.val index.val 0 0#u8 ⦄ := by
+theorem parse_visible_exact (raw : Slice U8) (index : Usize) (count : U32) :
+    parse_cuda_visible_ordinal raw index count ⦃ out =>
+      visibleResult out = visibleSpec count.val raw.val index.val 0 0#u8 ⦄ := by
   unfold parse_cuda_visible_ordinal parse_cuda_visible_ordinal_loop
   apply loop.spec_decr_nat
     (fun s => raw.val.length - s.2.2.2.val)
     (fun s => s.2.2.2.val ≤ raw.val.length ∧
-      visibleSpec (raw.val.drop s.2.2.2.val) s.1.val s.2.1.val s.2.2.1 =
-        visibleSpec raw.val index.val 0 0#u8)
+      visibleSpec count.val (raw.val.drop s.2.2.2.val) s.1.val s.2.1.val s.2.2.1 =
+        visibleSpec count.val raw.val index.val 0 0#u8)
   · rintro ⟨n, v, p, i⟩ ⟨hi, he⟩
     dsimp only at hi he
     unfold parse_cuda_visible_ordinal_loop.body
@@ -1779,6 +1779,7 @@ theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) :
     all_goals try refine ⟨by scalar_tac, ?_, by scalar_tac⟩
     all_goals simp [visibleResult, visibleSpec, *]
     all_goals try (intros; scalar_tac)
+    all_goals try (split_ifs <;> first | rfl | scalar_tac)
     all_goals
       have hnext : next.val = 10 * v.val + (byte.val - 48) := by
         simp [next_post, i3_post, i2_post, i4_post, digit_post, Nat.mul_comm]
@@ -1787,5 +1788,54 @@ theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) :
     · rw [ite_eq_right (by scalar_tac), ite_eq_right (by scalar_tac), Nat.mod_eq_of_lt (by scalar_tac),
           Nat.mul_comm v.val]
   · simp [parse_cuda_visible_ordinal.LEADING]
+
+/-- Comparing with a syntax-only u32 parser exposes the bound on *each*
+entry up to and including the requested ordinal, independently of the suffix. -/
+private theorem visible_prefix (cs : List U8) (n v : Nat) (p : U8) (limit x : Nat)
+    (hlim : limit ≤ 4294967296) :
+    visibleSpec limit cs n v p = some x ↔
+      visibleSpec 4294967296 cs n v p = some x ∧
+      ∀ k ≤ n, ∃ y, visibleSpec 4294967296 cs k v p = some y ∧ y < limit := by
+  induction cs generalizing n v p with
+  | nil =>
+    cases n with
+    | zero => simp [visibleSpec]; intro hp; simp [hp]; omega
+    | succ => simp [visibleSpec]
+  | cons c cs ih =>
+    by_cases comma : c = 44#u8
+    · simp only [visibleSpec, comma, ite_true]
+      by_cases bad : p = 0#u8 ∨ v ≥ 4294967296
+      · have bad' : p = 0#u8 ∨ v ≥ limit := bad.imp_right (le_trans hlim)
+        simp [bad, bad']
+      simp only [bad, ite_false]
+      by_cases hv : v < limit
+      · have hp : ¬(p = 0#u8 ∨ v ≥ limit) := not_or.mpr ⟨(not_or.mp bad).1, not_le.mpr hv⟩
+        simp only [hp, ite_false]
+        cases n with
+        | zero => simp [hv]
+        | succ n =>
+          simp only [Nat.succ_ne_zero, ite_false, Nat.add_sub_cancel, ih]
+          apply and_congr_right
+          intro _
+          constructor
+          · intro h k hk
+            cases k with
+            | zero => exact ⟨v, rfl, hv⟩
+            | succ k => exact h k (by omega)
+          · intro h k hk
+            exact h (k+1) (by omega)
+      · simp only [show p = 0#u8 ∨ v ≥ limit from Or.inr (by omega), ite_true]
+        exact iff_of_false (by simp) (fun h => by simpa [hv] using h.2 0 (Nat.zero_le n))
+    · simp only [visibleSpec, comma, ite_false]
+      split_ifs <;> first | exact ih _ _ _ | simp
+
+theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) (count : U32) :
+    parse_cuda_visible_ordinal raw index count ⦃ out => ∀ x, visibleResult out = some x ↔
+      visibleSpec 4294967296 raw.val index.val 0 0#u8 = some x ∧
+      ∀ k ≤ index.val, ∃ y, visibleSpec 4294967296 raw.val k 0 0#u8 = some y ∧ y < count.val ⦄ := by
+  apply spec_mono (parse_visible_exact raw index count)
+  intro out h x
+  rw [h]
+  exact visible_prefix _ _ _ _ _ _ (by scalar_tac)
 
 end CuptiOpsProof

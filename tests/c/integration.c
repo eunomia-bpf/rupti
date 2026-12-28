@@ -17,6 +17,17 @@ static void *worker(void *p) {
 }
 int main(void) {
   assert(rupti_ring_bytes() == 24 + 1024 * 72);
+  // Exercise all cold local slots, then reuse each after a complete lap.
+  rupti_record local;
+  for (unsigned lap = 0; lap < 2; ++lap) {
+    assert(!rupti_ring_pop(&local));
+    for (unsigned i = 0; i < 1024; ++i)
+      assert(rupti_observe((rupti_record){.kind = lap, .a = i}));
+    assert(!rupti_observe((rupti_record){0}));
+    for (unsigned i = 0; i < 1024; ++i)
+      assert(rupti_ring_pop(&local) && local.kind == lap && local.a == i);
+  }
+  assert(!rupti_ring_pop(&local));
   _Alignas(8) unsigned char bad[sizeof(rupti_record) + 1] = {0};
   assert(rupti_ring_pop((void *)(bad + 1)) == -1);
   assert(rupti_ring_attach((void *)(UINTPTR_MAX - 7), rupti_ring_bytes(), 1) == -1);

@@ -2172,6 +2172,12 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn open_nvidiactl(&mut self) -> i32 {
             3
         }
+        fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool {
+            self.mounted
+                .iter()
+                .chain(&self.denied)
+                .any(|&m| rupti::counter_ops::format_nvidia_path(m).as_ref() == Some(path))
+        }
         fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
             let nul = path.iter().position(|&b| b == 0).unwrap_or(15);
             let s = core::str::from_utf8(&path[..nul]).unwrap();
@@ -2331,8 +2337,8 @@ fn issue_76_hopper_container_and_sibling_path() {
     let mut c1 = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c1, 1).0, 0);
     assert_eq!(os.selected_instance, Some(7));
-    assert_eq!(os.opened_fds.len(), 2);
-    assert_eq!(os.closed_fds.len(), 1); // GPU 6 FD closed immediately
+    assert_eq!(os.opened_fds.len(), 1);
+    assert!(os.closed_fds.is_empty());
 
     let mut os = ContainerMock::new(&[6, 7], &[], &[]);
     let mut c2 = client_create_ops(&mut os).1.unwrap();
@@ -2372,4 +2378,27 @@ fn issue_76_hopper_container_and_sibling_path() {
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 2).0, 0);
     assert_eq!(os.selected_instance, Some(2));
+}
+
+#[test]
+fn pci_order_sorts_only_the_present_prefix() {
+    use rupti::{counter_ops::sort_cards_by_pci, rm_proto::CardInfo};
+    let mut cards = [CardInfo::default(); 32];
+    for (i, card) in cards.iter_mut().enumerate() {
+        let p = &mut card.pci_info;
+        p.domain = if i & 8 != 0 { u32::MAX } else { 0 };
+        p.bus = ((i >> 2) & 1) as u8;
+        p.slot = ((i >> 1) & 1) as u8;
+        p.function = (i & 1) as u8;
+    }
+    for n in 0..=32 {
+        let mut indices = core::array::from_fn(|i| 31 - i);
+        let mut expected = indices;
+        expected[..n].sort_by_key(|&i| {
+            let p = cards[i].pci_info;
+            (p.domain, p.bus, p.slot, p.function)
+        });
+        sort_cards_by_pci(&cards, &mut indices, n);
+        assert_eq!(indices, expected);
+    }
 }

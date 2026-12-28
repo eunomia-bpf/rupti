@@ -2,8 +2,41 @@
 #![allow(dead_code)]
 #[path = "../../src/ffi/common.rs"]
 mod common;
+#[path = "../../src/ffi/gpu.rs"]
+mod gpu;
+use rupti::cupti_ops;
 mod counters {
     include!("../../src/ffi/counters.rs");
+
+    #[test]
+    fn counter_low_fd() {
+        if std::env::var_os("RUPTI_TEST_LOW_FD").is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("counter_low_fd")
+                .env("RUPTI_TEST_LOW_FD", "1")
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        use super::{rm, DRIVER};
+        for low in [0, 1, 2] {
+            let saved = unsafe { rm::fcntl(low, 1030, 3) };
+            assert!(saved >= 3);
+            unsafe { rm::close(low) };
+            DRIVER.take();
+            let fd = raw_open_node(b"/dev/nvidiactl\0");
+            let d = DRIVER.take();
+            assert_eq!(d.opened, [low]);
+            assert_eq!(d.closed, [low]);
+            assert_eq!(unsafe { rm::fcntl(low, 1) }, -1);
+            assert!(fd >= 3);
+            assert_eq!(unsafe { rm::fcntl(fd, 1) }, 1);
+            unsafe { rm::close(fd) };
+            assert_eq!(unsafe { rm::fcntl(saved, 1030, low) }, low);
+            unsafe { rm::close(saved) };
+        }
+    }
 
     extern "C" fn now() -> u64 {
         1
@@ -11,7 +44,7 @@ mod counters {
 
     #[test]
     fn borrowed_devices() {
-        // Keep ordinal zero free for the automatic-client test.
+        let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             for ordinal in [1, 15] {
@@ -58,7 +91,13 @@ mod counters {
 mod profiler;
 use common::{__errno_location, SavedErrno};
 use rupti::ring;
-use rupti::{counter_ops, profiler_ops, fecs, pc, pma::{self, *}, report, ring::Record, rm_proto::{self, *}};
+use rupti::{
+    counter_ops, fecs, pc,
+    pma::{self, *},
+    profiler_ops, report,
+    ring::Record,
+    rm_proto::{self, *},
+};
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -66,6 +105,11 @@ struct Driver {
     mode: u32,
     calls: Vec<u32>,
     card_info: bool,
+    two_gpus: bool,
+    visible: Option<&'static std::ffi::CStr>,
+    order: Option<&'static std::ffi::CStr>,
+    probes: Vec<u32>,
+    minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
     opened: Vec<i32>,
@@ -95,6 +139,33 @@ mod rm {
     use std::ffi::{c_char, c_void, CStr};
     use std::fs::File;
     use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
+
+    extern "C" {
+        pub(super) fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    pub(super) unsafe fn getenv(name: *const c_char) -> *const c_char {
+        DRIVER.with_borrow(|d| {
+            match CStr::from_ptr(name).to_bytes() {
+                b"CUDA_VISIBLE_DEVICES" => d.visible,
+                b"CUDA_DEVICE_ORDER" => d.order,
+                _ => panic!("unexpected variable"),
+            }
+            .map_or(core::ptr::null(), CStr::as_ptr)
+        })
+    }
+    pub(super) fn minor_exists(path: &[u8; 15]) -> bool {
+        let m = CStr::from_bytes_until_nul(path)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .strip_prefix("/dev/nvidia")
+            .unwrap()
+            .parse()
+            .unwrap();
+        DRIVER.with_borrow_mut(|d| d.probes.push(m));
+        assert!(matches!(m, 17 | 18));
+        true
+    }
 
     pub(super) unsafe fn close(fd: i32) -> i32 {
         DRIVER.with_borrow_mut(|d| d.closed.push(fd));
@@ -137,10 +208,19 @@ mod rm {
     }
     pub const IOCTL: usize = 16;
 
-    pub unsafe fn syscall(n: usize, _fd: usize, request: usize, arg: usize) -> isize {
+    pub unsafe fn syscall(n: usize, fd: usize, request: usize, arg: usize) -> isize {
+        if matches!(n, 72 | 25) {
+            assert_eq!((request, arg), (1030, 3));
+            let dup = fcntl(fd as i32, 1030, 3);
+            return if dup < 0 { -(*__errno_location() as isize) } else { dup as isize };
+        }
         if n != IOCTL {
             let path = CStr::from_ptr(request as *const i8).to_str().unwrap();
-            assert!(matches!(path, "/dev/nvidiactl" | "/dev/nvidia17"));
+            if path != "/dev/nvidiactl" {
+                let m = path.strip_prefix("/dev/nvidia").unwrap().parse().unwrap();
+                DRIVER.with_borrow_mut(|d| d.minors.push(m));
+                assert!(matches!(m, 17 | 18));
+            }
             // Use a sparse temp file so rupti_rm_map's mmap(MAP_SHARED, fd, 0) succeeds cleanly!
             let tmp = std::env::temp_dir().join(format!(
                 "rupti_mock_dma_{}_{}.bin",
@@ -183,6 +263,12 @@ mod rm {
             cards[0].minor_number = 17;
             // A failed CUDA call must not look like a successful PCI (0, 0, 0) match.
             cards[0].pci_info.bus = 42;
+            if DRIVER.with_borrow(|d| d.two_gpus) {
+                cards[5].valid = 1;
+                cards[5].gpu_id = 4;
+                cards[5].minor_number = 18;
+                cards[5].pci_info.bus = 2;
+            }
             return 0;
         }
         DRIVER.with_borrow_mut(|d| match request {
@@ -240,11 +326,20 @@ mod rm {
         c.status = 0;
         let p = c.params;
         match c.cmd {
-            0x201 => *(p as *mut u32) = 3,
+            0x201 => {
+                *(p as *mut u32) = 3;
+                if d.two_gpus {
+                    *(p as *mut u32).add(1) = 4;
+                }
+            }
             0x205 => {
-                assert_eq!(*(p as *const u32), 3);
-                let instance = if d.card_info { 0 } else { 17 };
-                *(p as *mut [u32; 8]) = [3, 0, 0, 0, 0, 0, instance, 0];
+                let id = *(p as *const u32);
+                assert!(id == 3 || (id == 4 && d.two_gpus));
+                if d.card_info {
+                    assert_eq!(d.minors, [id + 14]);
+                }
+                let instance = if d.card_info { 0 } else { id + 14 };
+                *(p as *mut [u32; 8]) = [id, 0, 0, 0, 0, 0, instance, 0];
             }
             0x20801701 => {
                 let arch = if d.arch != 0 { d.arch } else { 0x1a0 };
@@ -928,4 +1023,63 @@ fn ring_and_metrics() {
     }
     assert_eq!(rupti::pma::metric_slot_mask(31), 0);
     assert_eq!(eval_metric(31, &[u32::MAX; 20], 64, 100_000, 1), (0, 1));
+}
+
+#[test]
+fn counter_discovery_before_init() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for card_info in [true, false] {
+        for (ordinal, visible, order, expected) in [
+            (1, None, None, Some(18)),
+            (0, Some(c"1"), None, Some(18)),
+            (0, Some(c""), None, None),
+            (0, Some(c"2,0"), None, None),
+            (1, Some(c"2,0"), None, None),
+            (
+                0,
+                None,
+                Some(c"PCI_BUS_ID"),
+                Some(if card_info { 18 } else { 17 }),
+            ),
+            (
+                0,
+                Some(c"1"),
+                Some(c"PCI_BUS_ID"),
+                Some(if card_info { 17 } else { 18 }),
+            ),
+        ] {
+            DRIVER.replace(Driver {
+                card_info,
+                two_gpus: true,
+                visible,
+                order,
+                cuda_reply: Some((0, 3, 0)),
+                ..Default::default()
+            });
+            assert_eq!(
+                counters::rupti_pm_auto_open(ordinal),
+                if expected.is_some() { 0 } else { -19 }
+            );
+            if expected.is_some() {
+                assert_eq!(counters::rupti_pm_auto_close(ordinal), 0);
+            }
+            let d = DRIVER.take();
+            assert_eq!(d.probes, [17, 18]);
+            assert_eq!(d.minors, expected.as_slice());
+            assert_eq!(d.opened.len(), d.closed.len());
+            assert_eq!(d.freed, 1);
+        }
+    }
+    DRIVER.replace(Driver {
+        card_info: true,
+        two_gpus: true,
+        visible: Some(c""),
+        cuda_reply: Some((33, 0, 2)),
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    assert!(d.probes.is_empty());
+    assert_eq!(d.minors, [18]);
 }

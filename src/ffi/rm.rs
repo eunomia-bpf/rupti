@@ -4,7 +4,10 @@ use crate::rm_proto::{
 };
 use core::arch::asm;
 
+pub(super) use super::gpu::minor_exists;
+
 extern "C" {
+    pub(super) fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
     pub(super) fn close(fd: i32) -> i32;
     pub(super) fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
     pub(super) fn dlsym(

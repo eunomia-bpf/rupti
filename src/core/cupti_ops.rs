@@ -867,7 +867,11 @@ pub fn format_sibling_path(self_path: &[u8], sibling: &[u8], out: &mut [u8]) -> 
 
 /// Resolve the requested prefix only. Unsupported identifiers cannot safely
 /// be translated to present-minor ordinals before CUDA initialization.
-pub fn parse_cuda_visible_ordinal(raw: &[u8], logical_index: usize) -> Option<u32> {
+pub fn parse_cuda_visible_ordinal(
+    raw: &[u8],
+    logical_index: usize,
+    device_count: u32,
+) -> Option<u32> {
     let mut remaining = logical_index;
     let mut value = 0u32;
     const LEADING: u8 = 0;
@@ -878,7 +882,7 @@ pub fn parse_cuda_visible_ordinal(raw: &[u8], logical_index: usize) -> Option<u3
     while i < raw.len() {
         let byte = raw[i];
         if byte == b',' {
-            if phase == LEADING {
+            if phase == LEADING || value >= device_count {
                 return None;
             }
             if remaining == 0 {
@@ -908,7 +912,7 @@ pub fn parse_cuda_visible_ordinal(raw: &[u8], logical_index: usize) -> Option<u3
         }
         i += 1;
     }
-    if phase != LEADING && remaining == 0 {
+    if phase != LEADING && remaining == 0 && value < device_count {
         Some(value)
     } else {
         None

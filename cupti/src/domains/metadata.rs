@@ -2,6 +2,7 @@
 
 use crate::cbid_names::{build_offsets, cstr_at};
 use crate::common::{__errno_location, valid, SavedErrno};
+use crate::gpu::{self, LinuxStat, F_DUPFD_CLOEXEC};
 use crate::{ffi, fn_from_ptr};
 use core::ffi::{c_char, c_int, c_ulong, c_void};
 use core::ptr::null_mut;
@@ -9,8 +10,7 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use rupti::activity::{chip_id_from_cc, chip_id_from_rm};
 use rupti::counter_ops::{client_create_ops, client_subdevice_ops, GpuOs};
 use rupti::cupti_ops::{
-    chip_name_index, chip_query_valid, metadata_handle_status, parse_cuda_visible_ordinal,
-    stream_id_route, CHIP_NAME_COUNT,
+    chip_name_index, chip_query_valid, metadata_handle_status, stream_id_route, CHIP_NAME_COUNT,
 };
 use rupti::profiler_ops::RmIds;
 use rupti::rm_proto::{command, status, Alloc, CardInfo, PciInfo, NV_ESC_CARD_INFO, RM_CONTROL};
@@ -21,50 +21,6 @@ const RM_FREE: c_ulong = 0xc010_4629;
 const OPENAT: c_ulong = 257;
 #[cfg(target_arch = "aarch64")]
 const OPENAT: c_ulong = 56;
-const S_IFMT: u32 = 0o170000;
-const S_IFCHR: u32 = 0o020000;
-
-#[cfg(target_arch = "x86_64")]
-#[repr(C)]
-struct LinuxStat {
-    st_dev: u64,
-    st_ino: u64,
-    st_nlink: u64,
-    st_mode: u32,
-    st_uid: u32,
-    st_gid: u32,
-    _pad0: u32,
-    st_rdev: u64,
-    _tail: [u64; 12],
-}
-
-#[cfg(target_arch = "aarch64")]
-#[repr(C)]
-struct LinuxStat {
-    st_dev: u64,
-    st_ino: u64,
-    st_mode: u32,
-    st_nlink: u32,
-    st_uid: u32,
-    st_gid: u32,
-    st_rdev: u64,
-    _tail: [u64; 11],
-}
-
-#[cfg(target_arch = "x86_64")]
-const _: () = assert!(
-    core::mem::size_of::<LinuxStat>() == 144
-        && core::mem::offset_of!(LinuxStat, st_mode) == 24
-        && core::mem::offset_of!(LinuxStat, st_rdev) == 40
-);
-
-#[cfg(target_arch = "aarch64")]
-const _: () = assert!(
-    core::mem::size_of::<LinuxStat>() == 128
-        && core::mem::offset_of!(LinuxStat, st_mode) == 16
-        && core::mem::offset_of!(LinuxStat, st_rdev) == 32
-);
-
 #[repr(C)]
 pub struct ChipParams {
     size: usize,
@@ -89,6 +45,7 @@ static DEV_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static ATTR_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 extern "C" {
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     fn fstat(fd: c_int, buf: *mut LinuxStat) -> c_int;
     fn close(fd: c_int) -> c_int;
     #[cfg(not(test))]
@@ -100,8 +57,10 @@ extern "C" {
 #[cfg(test)]
 #[path = "../../../tests/rust/chip_name.rs"]
 mod tests;
+#[cfg(not(test))]
+use gpu::minor_exists;
 #[cfg(test)]
-use tests::{ioctl, syscall};
+use tests::{ioctl, minor_exists, syscall};
 
 type PushFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type PopFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
@@ -303,8 +262,19 @@ fn open_node(path: &[u8; 15]) -> i32 {
         let e = unsafe { *__errno_location() };
         return if e > 0 { -e } else { -5 };
     }
+    let fd = if fd < 3 {
+        let dup = unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3) };
+        let e = unsafe { *__errno_location() };
+        unsafe { close(fd) };
+        if dup < 0 {
+            return if e > 0 { -e } else { -5 };
+        }
+        dup
+    } else {
+        fd
+    };
     let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
-    if unsafe { fstat(fd, st.as_mut_ptr()) == 0 && st.assume_init().st_mode & S_IFMT == S_IFCHR } {
+    if unsafe { fstat(fd, st.as_mut_ptr()) == 0 && st.assume_init().is_char() } {
         return fd;
     }
     unsafe { close(fd) };
@@ -323,6 +293,17 @@ impl GpuOs for ChipOs {
     }
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
         open_node(path)
+    }
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool {
+        minor_exists(path)
+    }
+    fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
+        let env = ffi::getenv_raw(c"CUDA_VISIBLE_DEVICES");
+        unsafe { gpu::visible_ordinal(env, ordinal, count) }
+    }
+    fn cuda_pci_bus_order(&mut self) -> bool {
+        let env = ffi::getenv_raw(c"CUDA_DEVICE_ORDER");
+        unsafe { gpu::pci_bus_order(env) }
     }
     fn close_fd(&mut self, fd: i32) {
         unsafe { close(fd) };
@@ -465,21 +446,6 @@ fn cuda_chip(get: GetAttrFn, index: i32) -> Result<u32, i32> {
     Ok(chip_id_from_cc(major, minor))
 }
 
-// Read only through the first NUL. A truncated mask cannot establish visibility.
-fn visible_ordinal(index: u32) -> Option<u32> {
-    let env = ffi::getenv_raw(c"CUDA_VISIBLE_DEVICES");
-    if env.is_null() {
-        return Some(index);
-    }
-    for len in 0..256 {
-        if unsafe { *env.add(len) } == 0 {
-            let bytes = unsafe { core::slice::from_raw_parts(env.cast::<u8>(), len) };
-            return parse_cuda_visible_ordinal(bytes, index as usize);
-        }
-    }
-    None
-}
-
 // Only a CUDA PCI match and a successful RM chip query identify the exact SKU.
 fn query_chip(index: i32) -> (u32, bool) {
     let get = load_dev_attr();
@@ -496,15 +462,7 @@ fn query_chip(index: i32) -> (u32, bool) {
         pci,
         rm_has_pci: false,
     };
-    let probe_index = if pci.is_none() {
-        let Some(mapped) = visible_ordinal(index as u32) else {
-            return (0, false);
-        };
-        mapped
-    } else {
-        index as u32
-    };
-    let chip = probe_nvidiactl_chip(&mut os, probe_index);
+    let chip = probe_nvidiactl_chip(&mut os, index as u32);
     if pci.is_none() {
         return (chip, false);
     }

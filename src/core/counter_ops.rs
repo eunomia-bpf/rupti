@@ -82,6 +82,15 @@ pub struct ActiveState {
 pub trait GpuOs {
     fn open_nvidiactl(&mut self) -> i32;
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
+    /// Probe a character device without attaching the GPU, even when open would be denied.
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool;
+    /// Zero maps a mask entry, positive means unset, negative rejects the prefix.
+    fn cuda_visible_ordinal(&mut self, ordinal: u32, _device_count: u32) -> (i32, u32) {
+        (1, ordinal)
+    }
+    fn cuda_pci_bus_order(&mut self) -> bool {
+        false
+    }
     fn close_fd(&mut self, fd: i32);
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32);
     /// Zero identifies a CUDA device, positive means unavailable, negative rejects the ordinal.
@@ -424,51 +433,89 @@ pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
     (true, 0, gpu_fd, info)
 }
 
-/// Resolve CUDA device `ordinal` to the `ordinal`-th present `/dev/nvidia<minor>`
-/// across RM-attached GPUs. Missing device nodes (`-ENOENT`) are skipped so
-/// fractional-GPU containers map visible ordinals `0, 1, ...` injectively without
-/// collisions, while present-but-denied nodes (`-EACCES`, etc.) occupy their slot
-/// and fail closed with their exact negative errno rather than skipping to another GPU.
+fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> bool {
+    match format_nvidia_path(minor) {
+        Some(path) => os.nvidia_minor_exists(&path),
+        None => false,
+    }
+}
+
+/// Translate only after counting mounted GPUs. An unset mask still requires a valid index.
+#[inline(always)]
+fn visible_target<O: GpuOs>(os: &mut O, ordinal: u32, count: usize) -> (i32, usize) {
+    if count == 0 {
+        return (-19, 0);
+    }
+    let (rc, mapped) = os.cuda_visible_ordinal(ordinal, count as u32);
+    if rc < 0 {
+        return (rc, 0);
+    }
+    let target = if rc == 0 { mapped } else { ordinal };
+    if target as usize >= count || target >= 32 {
+        return (-19, 0);
+    }
+    (0, target as usize)
+}
+
+/// Legacy RM exposes only attached IDs. Retain each present response so we
+/// need neither a second query nor a speculative open of any skipped GPU.
 pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
     os: &mut O,
     root: RmIds,
     ids: &[u32; 32],
     ordinal: u32,
 ) -> (i32, i32, [u32; 8]) {
-    let mut info = [0u32; 8];
-    let mut done = false;
-    let mut res_rc = -19i32;
-    let mut res_fd = -1i32;
-    let mut present = 0u32;
+    let mut present = [[0u32; 8]; 32];
+    let mut count = 0usize;
     let mut i = 0usize;
-    while !done && i < 32 {
+    while i < 32 {
         let id = ids[i];
         if id != u32::MAX {
-            let (irc, cur) = os.rm_gpu_info(root, id);
-            if irc == 0 {
-                let fd = open_gpu_info_ops(os, &cur);
-                if fd != -2 {
-                    if present == ordinal {
-                        done = true;
-                        if fd >= 0 {
-                            res_rc = 0;
-                            res_fd = fd;
-                            info = cur;
-                        } else {
-                            res_rc = fd;
-                        }
-                    } else {
-                        if fd >= 0 {
-                            os.close_fd(fd);
-                        }
-                        present = present.saturating_add(1);
-                    }
-                }
+            let (rc, info) = os.rm_gpu_info(root, id);
+            if rc == 0 && minor_present(os, info[6]) && count < 32 {
+                present[count] = info;
+                count += 1;
             }
         }
         i += 1;
     }
-    (res_rc, res_fd, info)
+    let (rc, target) = visible_target(os, ordinal, count);
+    if rc != 0 {
+        return (rc, -1, [0; 8]);
+    }
+    let info = present[target];
+    let fd = open_gpu_info_ops(os, &info);
+    if fd < 0 {
+        return (fd, -1, [0; 8]);
+    }
+    (0, fd, info)
+}
+
+fn pci_key(card: &CardInfo) -> u64 {
+    let p = card.pci_info;
+    ((p.domain as u64) << 24) | ((p.bus as u64) << 16) | ((p.slot as u64) << 8) | p.function as u64
+}
+
+/// Stable insertion sort of the first `count` valid card indices.
+pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], count: usize) {
+    let mut i = 1usize;
+    while i < count && i < 32 {
+        let mut j = i;
+        while j > 0 {
+            let left = indices[j - 1];
+            let right = indices[j];
+            if left >= 32 || right >= 32 {
+                break;
+            }
+            if pci_key(&cards[left]) <= pci_key(&cards[right]) {
+                break;
+            }
+            indices[j - 1] = right;
+            indices[j] = left;
+            j -= 1;
+        }
+        i += 1;
+    }
 }
 
 fn card_matches(card: &CardInfo, pci: (bool, u32, u16, u16)) -> bool {
@@ -478,8 +525,20 @@ fn card_matches(card: &CardInfo, pci: (bool, u32, u16, u16)) -> bool {
         && (!has_pci || (p.domain == domain && p.bus as u16 == bus && p.slot as u16 == slot))
 }
 
-/// CARD_INFO includes idle GPUs. Only opening the Linux minor attaches a
-/// selected GPU, so GET_ID_INFO_V2 must run while that descriptor is live.
+/// GET_ID_INFO_V2 requires the selected GPU to be attached.
+fn open_card<O: GpuOs>(os: &mut O, root: RmIds, card: &CardInfo) -> (i32, i32, [u32; 8]) {
+    let fd = open_gpu_minor_ops(os, card.minor_number);
+    if fd < 0 {
+        return (fd, -1, [0; 8]);
+    }
+    let (rc, info) = os.rm_gpu_info(root, card.gpu_id);
+    if rc != 0 {
+        os.close_fd(fd);
+        return (rc, -1, [0; 8]);
+    }
+    (0, fd, info)
+}
+
 fn resolve_card_ops<O: GpuOs>(
     os: &mut O,
     root: RmIds,
@@ -487,41 +546,35 @@ fn resolve_card_ops<O: GpuOs>(
     ordinal: u32,
     pci: (bool, u32, u16, u16),
 ) -> (i32, i32, [u32; 8]) {
-    // With CUDA PCI identity, only the matching card is eligible.
-    let target = if pci.0 { 0 } else { ordinal };
-    let mut present = 0u32;
+    let mut present = [0usize; 32];
+    let mut count = 0usize;
     let mut i = 0usize;
     while i < 32 {
-        let card = cards[i];
-        i += 1;
-        if !card_matches(&card, pci) {
-            continue;
-        }
-        let fd = open_gpu_minor_ops(os, card.minor_number);
-        if fd == -2 {
+        let card = &cards[i];
+        if card_matches(card, pci) {
+            // CUDA has already applied device order and visibility.
             if pci.0 {
-                return (fd, -1, [0; 8]);
+                return open_card(os, root, card);
             }
-            continue;
-        }
-        if present == target {
-            if fd < 0 {
-                return (fd, -1, [0; 8]);
+            if minor_present(os, card.minor_number) && count < 32 {
+                present[count] = i;
+                count += 1;
             }
-            let (rc, info) = os.rm_gpu_info(root, card.gpu_id);
-            if rc != 0 {
-                os.close_fd(fd);
-                return (rc, -1, [0; 8]);
-            }
-            return (0, fd, info);
         }
-        // A denied node occupies its ordinal just like an accessible node.
-        if fd >= 0 {
-            os.close_fd(fd);
-        }
-        present = present.saturating_add(1);
+        i += 1;
     }
-    (-19, -1, [0; 8])
+    let (rc, target) = visible_target(os, ordinal, count);
+    if rc != 0 {
+        return (rc, -1, [0; 8]);
+    }
+    if os.cuda_pci_bus_order() {
+        sort_cards_by_pci(cards, &mut present, count);
+    }
+    let selected = present[target];
+    if selected >= 32 {
+        return (-19, -1, [0; 8]);
+    }
+    open_card(os, root, &cards[selected])
 }
 
 /// ENOTTY, EINVAL, ENOSYS or EOPNOTSUPP from NV_ESC_CARD_INFO.

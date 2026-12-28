@@ -60,4 +60,35 @@ theorem conservation (n : U64) (xs : List Action) (h t : U64) (p d : Nat)
       unfold valid
       omega
 
+theorem decode_sequence_spec (raw : U64) :
+    ring.decode_sequence raw ⦃ stamp =>
+      stamp = if raw = 0#u64 then CoreModels.core.num.U64.MAX else raw ⦄ := by
+  unfold ring.decode_sequence
+  split <;> simp_all
+
+/-- Neither a publication nor a recycling operation can store the BSS sentinel. -/
+theorem claim_stamp_positive (push : Bool) (h t n seq : U64) :
+    ring.claim push h t n seq ⦃ r => ∀ next stamp, r = .Some (next, stamp) → 0 < stamp.val ⦄ := by
+  cases push <;> simp only [ring.claim, Bool.false_eq_true, ite_false, ite_true]
+  · have ht : ring.take h t n ⦃ r => r.1 = t ∨ 0 < r.2.val ⦄ := by
+      unfold ring.take
+      step* <;> simp_all [global_simps, U64.rMax] <;> scalar_tac
+    apply spec_bind ht
+    rintro ⟨next, free⟩ hs
+    dsimp only at hs
+    rcases hs with rfl | hp
+    · simp
+    · by_cases eq : next.val = t.val <;> by_cases hit : seq = next <;> simp [eq, hit, hp]
+  · have ho : ring.offer h t n ⦃ r => r.2 = true ∨ 0 < r.1.val ⦄ := by
+      unfold ring.offer
+      step* <;> simp_all [global_simps, U64.rMax] <;> scalar_tac
+    apply spec_bind ho
+    rintro ⟨next, lost⟩ hs
+    dsimp only at hs
+    cases lost
+    · have hp : 0 < next.val := hs.resolve_left Bool.false_ne_true
+      simp only [ring.writable]
+      split_ifs <;> simp [hp]; split <;> simp [hp]
+    · simp
+
 end RingProof

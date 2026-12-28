@@ -58,6 +58,9 @@ mod common;
 #[path = "ffi/counters.rs"]
 mod counters;
 #[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/gpu.rs"]
+mod gpu;
+#[cfg(all(feature = "c-abi", not(charon)))]
 #[path = "ffi/graph_ffi.rs"]
 mod graph_ffi;
 #[cfg(all(feature = "c-abi", not(charon)))]
@@ -82,7 +85,8 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 #[cfg(all(feature = "c-abi", not(charon)))]
-static LOCAL: ring::Ring<1024> = ring::Ring::new();
+// Keep the private ring in BSS. Shared mappings retain the original MAX sentinel.
+static LOCAL: ring::Ring<1024> = ring::Ring::with_empty_sequence::<0>();
 #[cfg(all(feature = "c-abi", not(charon)))]
 static RING: core::sync::atomic::AtomicPtr<ring::Ring<1024>> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

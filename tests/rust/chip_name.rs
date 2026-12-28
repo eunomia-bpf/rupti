@@ -4,12 +4,12 @@ extern crate std;
 use super::*;
 use core::ffi::CStr;
 use rupti::counter_ops::{DEVICE, SUB};
+use rupti::cupti_ops::parse_cuda_visible_ordinal;
 use rupti::rm_proto::Control;
 use std::{cell::RefCell, fs::File, os::fd::IntoRawFd, vec::Vec};
 
 extern "C" {
     fn cuptiDeviceGetChipName(params: *mut ChipParams) -> i32;
-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -17,6 +17,8 @@ enum Mode {
     #[default]
     NoCuda,
     BeforeInit,
+    Reverse,
+    LegacyBeforeInit,
     Deinitialized,
     InvalidDevice,
     Empty,
@@ -39,7 +41,10 @@ enum Mode {
 
 impl Mode {
     fn legacy_ids(self) -> bool {
-        matches!(self, Self::NoPci | Self::NoPciWithCc | Self::LegacyPci)
+        matches!(
+            self,
+            Self::NoPci | Self::NoPciWithCc | Self::LegacyPci | Self::LegacyBeforeInit
+        )
     }
 }
 
@@ -53,6 +58,8 @@ struct Driver {
     pci_queries: usize,
     id_queries: usize,
     opens: usize,
+    probes: Vec<u32>,
+    minors: Vec<u32>,
     card_queries: usize,
     clients: usize,
     freed: usize,
@@ -63,6 +70,19 @@ std::thread_local! {static DRIVER: RefCell<Driver> = RefCell::new(Driver::defaul
 
 fn live(fd: i32) -> bool {
     unsafe { fcntl(fd, 1) >= 0 }
+}
+
+pub(super) fn minor_exists(path: &[u8; 15]) -> bool {
+    let m = CStr::from_bytes_until_nul(path)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix("/dev/nvidia")
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    DRIVER.with_borrow_mut(|d| d.probes.push(m));
+    (6..8).contains(&m)
 }
 
 pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) -> isize {
@@ -79,6 +99,7 @@ pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) 
             s => Some(s.parse::<u32>().unwrap()),
         };
         if let Some(m) = minor {
+            d.minors.push(m);
             assert!(m < 8);
             if m < 6 || (m == 6 && d.mode == Mode::Denied) {
                 unsafe { *__errno_location() = if m < 6 { 2 } else { 13 } };
@@ -132,7 +153,11 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         card.gpu_id = 0x100 + m as u32;
                         card.minor_number = m as u32;
                         card.pci_info.domain = 1;
-                        card.pci_info.bus = 32 + m as u8;
+                        card.pci_info.bus = if d.mode == Mode::Reverse {
+                            40 - m as u8
+                        } else {
+                            32 + m as u8
+                        };
                         card.pci_info.slot = 3;
                     }
                 }
@@ -245,7 +270,7 @@ unsafe extern "C" fn attr(out: *mut i32, key: i32, index: i32) -> i32 {
     let has_pci = matches!(
         mode,
         Mode::Pci | Mode::PciMissing | Mode::PciWithCc | Mode::InvalidDevice | Mode::RetryCard
-    ) || mode.legacy_ids();
+    ) || (mode.legacy_ids() && mode != Mode::LegacyBeforeInit);
     let val = match (mode, key) {
         (_, 50) if has_pci => 1,
         // Reverse the two visible GPUs so PCI success cannot be faked by ordinal selection.
@@ -336,7 +361,27 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
         if matches!(mode, Mode::CardError(_)) {
             assert_eq!(d.opens, 1);
         }
-        assert_eq!(d.pci_queries > 0, mode.legacy_ids());
+        assert_eq!(
+            d.pci_queries > 0,
+            mode.legacy_ids() && mode != Mode::LegacyBeforeInit
+        );
+        assert!(d.minors.len() <= 1);
+        if let Some(m) = expected_minor {
+            assert_eq!(d.minors, [m]);
+        }
+        if matches!(
+            mode,
+            Mode::Pci | Mode::PciMissing | Mode::RetryCard | Mode::LegacyPci
+        ) {
+            assert!(d.probes.is_empty());
+        }
+        if matches!(
+            mode,
+            Mode::BeforeInit | Mode::Reverse | Mode::LegacyBeforeInit
+        ) {
+            assert_eq!(d.probes, [0, 1, 2, 3, 4, 5, 6, 7]);
+            assert_eq!(d.minors, expected_minor.as_slice());
+        }
         if !matches!(mode, Mode::Fail(_)) {
             assert_eq!(d.selected, expected_minor);
         }
@@ -366,13 +411,14 @@ fn idle_attachment() {
 
 const VISIBLE: &str = "CUDA_VISIBLE_DEVICES";
 
-struct RestoreVisibility(Option<std::ffi::OsString>);
+const ORDER: &str = "CUDA_DEVICE_ORDER";
+struct RestoreVisibility(&'static str, Option<std::ffi::OsString>);
 
 impl Drop for RestoreVisibility {
     fn drop(&mut self) {
-        match &self.0 {
-            Some(value) => std::env::set_var(VISIBLE, value),
-            None => std::env::remove_var(VISIBLE),
+        match &self.1 {
+            Some(value) => std::env::set_var(self.0, value),
+            None => std::env::remove_var(self.0),
         }
     }
 }
@@ -386,11 +432,28 @@ fn masked_out(index: usize) {
     CHIPS[index].store(0, Ordering::Relaxed);
     assert_eq!(query(index), None);
     assert_eq!(CHIPS[index].load(Ordering::Relaxed), 0);
-    DRIVER.with_borrow(|d| assert_eq!(d.opens, 0));
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.opens, 1);
+        assert!(d.minors.is_empty());
+        assert_eq!((d.clients, d.freed), (1, 1));
+        assert!(d.fds.iter().all(|&fd| !live(fd)));
+    });
 }
 
 fn visibility_before_init() {
+    std::env::set_var(VISIBLE, "2,0");
+    masked_out(0);
+    masked_out(1);
+    check(Mode::LegacyBeforeInit, 1, None);
+    std::env::remove_var(VISIBLE);
+    std::env::set_var(ORDER, "PCI_BUS_IDx");
+    check(Mode::Reverse, 0, Some(6));
+    std::env::set_var(ORDER, "PCI_BUS_ID");
+    check(Mode::Reverse, 0, Some(7));
     std::env::set_var(VISIBLE, "1");
+    check(Mode::Reverse, 0, Some(6));
+    std::env::remove_var(ORDER);
+    check(Mode::LegacyBeforeInit, 0, Some(7));
     for mode in [Mode::BeforeInit, Mode::Deinitialized, Mode::NoCuda] {
         check(mode, 0, Some(7));
     }
@@ -423,15 +486,18 @@ fn visibility_before_init() {
     masked_out(0);
     // An initialized driver has already resolved the mask.
     check(Mode::Pci, 0, Some(7));
-    assert_eq!(parse_cuda_visible_ordinal(b"4294967295", 0), Some(u32::MAX));
-    assert_eq!(parse_cuda_visible_ordinal(b"1", usize::MAX), None);
-    assert_eq!(parse_cuda_visible_ordinal(b"1,\xff", 1), None);
+    assert_eq!(parse_cuda_visible_ordinal(b"4294967295", 0, u32::MAX), None);
+    assert_eq!(parse_cuda_visible_ordinal(b"1", usize::MAX, 2), None);
+    assert_eq!(parse_cuda_visible_ordinal(b"1,\xff", 1, 2), None);
 }
 
-// Serialize all scenarios using the process-global driver symbol and chip cache.
+// Serialize environment changes and FD liveness checks with spawning the child.
+static CHIP_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn fractional_chip_name() {
-    let _restore = RestoreVisibility(std::env::var_os(VISIBLE));
+    let _guard = CHIP_TEST.lock().unwrap();
+    let _restore = RestoreVisibility(VISIBLE, std::env::var_os(VISIBLE));
+    let _order = RestoreVisibility(ORDER, std::env::var_os(ORDER));
     visibility_before_init();
     std::env::remove_var(VISIBLE);
     idle_attachment();
@@ -496,4 +562,34 @@ fn fractional_chip_name() {
         assert_eq!((d.clients, d.freed), (2, 2));
         assert!(d.fds.iter().all(|&fd| !live(fd)));
     });
+}
+
+// Close standard descriptors only in a child with no other tests running.
+#[test]
+fn chip_low_fd() {
+    let _guard = CHIP_TEST.lock().unwrap();
+    if std::env::var_os("RUPTI_TEST_LOW_FD").is_none() {
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("chip_low_fd")
+            .env("RUPTI_TEST_LOW_FD", "1")
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+    assert!(gpu::minor_exists(b"/dev/null\0\0\0\0\0\0"));
+    assert!(!gpu::minor_exists(b"/proc/version\0\0"));
+    for low in [0, 1, 2] {
+        let saved = unsafe { fcntl(low, F_DUPFD_CLOEXEC, 3) };
+        assert!(saved >= 3);
+        unsafe { close(low) };
+        let fd = open_node(b"/dev/nvidiactl\0");
+        assert_eq!(DRIVER.with_borrow(|d| d.ctl), Some(low));
+        assert!(!live(low));
+        assert!(fd >= 3);
+        assert_eq!(unsafe { fcntl(fd, 1) }, 1);
+        unsafe { close(fd) };
+        assert_eq!(unsafe { fcntl(saved, F_DUPFD_CLOEXEC, low) }, low);
+        unsafe { close(saved) };
+    }
 }

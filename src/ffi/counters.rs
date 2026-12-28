@@ -80,15 +80,29 @@ fn raw_open_node(path: &[u8]) -> i32 {
     const OPENAT: usize = 257;
     #[cfg(target_arch = "aarch64")]
     const OPENAT: usize = 56;
+    #[cfg(target_arch = "x86_64")]
+    const FCNTL: usize = 72;
+    #[cfg(target_arch = "aarch64")]
+    const FCNTL: usize = 25;
     // Absolute path, O_RDWR | O_CLOEXEC, no creation mode.
-    unsafe {
+    let fd = unsafe {
         super::rm::syscall(
             OPENAT,
             (-100isize) as usize,
             path.as_ptr() as usize,
             2 | 0x80000,
         ) as i32
+    };
+    if (0..3).contains(&fd) {
+        // Raw syscalls already return negative errno on failure.
+        unsafe {
+            let dup =
+                super::rm::syscall(FCNTL, fd as usize, super::gpu::F_DUPFD_CLOEXEC as usize, 3);
+            super::rm::close(fd);
+            return dup as i32;
+        }
     }
+    fd
 }
 
 struct SysCounterOs {
@@ -120,6 +134,21 @@ impl GpuOs for SysCounterOs {
     }
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
         raw_open_node(path)
+    }
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> bool {
+        super::rm::minor_exists(path)
+    }
+    fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
+        unsafe {
+            let env = super::rm::getenv(c"CUDA_VISIBLE_DEVICES".as_ptr());
+            super::gpu::visible_ordinal(env, ordinal, count)
+        }
+    }
+    fn cuda_pci_bus_order(&mut self) -> bool {
+        unsafe {
+            let env = super::rm::getenv(c"CUDA_DEVICE_ORDER".as_ptr());
+            super::gpu::pci_bus_order(env)
+        }
     }
     fn close_fd(&mut self, fd: i32) {
         unsafe { super::rm::close(fd) };
