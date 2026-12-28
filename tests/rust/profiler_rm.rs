@@ -111,6 +111,7 @@ struct Driver {
     probes: Vec<u32>,
     probe_error: i32,
     pci_error: u32,
+    info_error: u32,
     minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
@@ -358,6 +359,9 @@ mod rm {
             0x205 => {
                 let id = *(p as *const u32);
                 assert!(id == 3 || (id == 4 && d.two_gpus));
+                if id == 3 {
+                    c.status = d.info_error;
+                }
                 let minor = if d.probe_error == 0 { id + 14 } else { id - 3 };
                 if d.card_info {
                     assert_eq!(d.minors, [minor]);
@@ -1056,7 +1060,7 @@ fn counter_discovery_before_init() {
         for probe_error in [13, 5, 4] {
             DRIVER.replace(Driver {
                 card_info,
-                two_gpus: true,
+                two_gpus: probe_error != 4,
                 probe_error,
                 ..Default::default()
             });
@@ -1069,7 +1073,7 @@ fn counter_discovery_before_init() {
             }
             let d = DRIVER.take();
             if probe_error == 4 {
-                assert_eq!(d.probes, [0, 0, 1]);
+                assert_eq!(d.probes, [0, 0]);
                 assert_eq!(d.minors, [0]);
             } else {
                 assert_eq!(d.probes, [0]);
@@ -1077,21 +1081,26 @@ fn counter_discovery_before_init() {
             }
             assert_eq!(d.opened.len(), d.closed.len());
         }
-        for (ordinal, visible, order, expected) in [
-            (0, Some(c"0,0"), None, Some(17)),
-            (1, Some(c"0,0"), None, None),
-            (2, Some(c"1,0,1"), None, None),
-            (1, None, None, Some(18)),
-            (0, Some(c"1"), None, Some(18)),
-            (0, Some(c""), None, None),
-            (0, Some(c"2,0"), None, None),
-            (1, Some(c"2,0"), None, None),
-            (0, None, Some(c"PCI_BUS_ID"), Some(18)),
-            (0, Some(c"1"), Some(c"PCI_BUS_ID"), Some(17)),
+        for (two_gpus, ordinal, visible, order, expected) in [
+            (false, 0, None, None, Some(17)),
+            (false, 0, Some(c"1"), None, None),
+            (false, 0, None, Some(c"PCI_BUS_ID"), Some(17)),
+            (true, 0, None, None, None),
+            (true, 1, None, None, None),
+            (true, 0, Some(c"1"), None, None),
+            (true, 0, None, Some(c"FASTEST_FIRST"), None),
+            (true, 0, Some(c"0,0"), Some(c"PCI_BUS_ID"), Some(18)),
+            (true, 1, Some(c"0,0"), Some(c"PCI_BUS_ID"), None),
+            (true, 2, Some(c"1,0,1"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c""), Some(c"PCI_BUS_ID"), None),
+            (true, 0, Some(c"2,0"), Some(c"PCI_BUS_ID"), None),
+            (true, 1, Some(c"2,0"), Some(c"PCI_BUS_ID"), None),
+            (true, 0, None, Some(c"PCI_BUS_ID"), Some(18)),
+            (true, 0, Some(c"1"), Some(c"PCI_BUS_ID"), Some(17)),
         ] {
             DRIVER.replace(Driver {
                 card_info,
-                two_gpus: true,
+                two_gpus,
                 visible,
                 order,
                 cuda_reply: Some((0, 3, 0)),
@@ -1105,16 +1114,30 @@ fn counter_discovery_before_init() {
                 assert_eq!(counters::rupti_pm_auto_close(ordinal), 0);
             }
             let d = DRIVER.take();
-            assert_eq!(d.probes, [17, 18]);
+            assert_eq!(d.probes, &[17, 18][..if two_gpus { 2 } else { 1 }]);
             assert_eq!(
                 d.calls.iter().filter(|&&c| c == 0x21b).count(),
-                if !card_info && order.is_some() { 2 } else { 0 }
+                if !card_info && two_gpus && order == Some(c"PCI_BUS_ID") {
+                    2
+                } else {
+                    0
+                }
             );
             assert_eq!(d.minors, expected.as_slice());
             assert_eq!(d.opened.len(), d.closed.len());
             assert_eq!(d.freed, 1);
         }
     }
+    DRIVER.replace(Driver {
+        two_gpus: true,
+        info_error: 0x42,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0x42);
+    let d = DRIVER.take();
+    assert_eq!(d.calls, [0x201, 0x205]);
+    assert!(d.probes.is_empty() && d.minors.is_empty());
+    assert_eq!(d.opened.len(), d.closed.len());
     DRIVER.replace(Driver {
         two_gpus: true,
         order: Some(c"PCI_BUS_ID"),

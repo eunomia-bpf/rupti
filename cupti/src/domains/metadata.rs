@@ -283,8 +283,6 @@ fn open_node(path: &[u8; 15]) -> i32 {
 
 struct ChipOs {
     pci: Option<(u32, u16, u16)>,
-    // A legacy driver may reject every PCI query and use physical order.
-    rm_has_pci: bool,
 }
 
 impl GpuOs for ChipOs {
@@ -334,12 +332,10 @@ impl GpuOs for ChipOs {
         }
     }
     fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
-        self.rm_has_pci = false;
         for _ in 0..64 {
             let mut cards = [CardInfo::default(); 32];
             let rc = unsafe { ioctl(fd, NV_ESC_CARD_INFO as c_ulong, cards.as_mut_ptr()) };
             if rc == 0 {
-                self.rm_has_pci = true;
                 return (0, cards);
             }
             let e = unsafe { *__errno_location() };
@@ -360,7 +356,6 @@ impl GpuOs for ChipOs {
             ..PciInfo::default()
         };
         let rc = rm_control(root, 0x21b, &mut pci);
-        self.rm_has_pci |= rc == 0;
         (rc, pci.domain, pci.bus, pci.slot)
     }
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]) {
@@ -398,13 +393,14 @@ impl GpuOs for ChipOs {
     }
 }
 
-fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> u32 {
+fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> (u32, bool) {
     let (_, Some(mut client)) = client_create_ops(os) else {
-        return 0;
+        return (0, false);
     };
     let mut arch = [0u32; 4];
-    let chip = match client_subdevice_ops(os, &mut client, index) {
-        (_, Some(sub)) if rm_control(sub, 0x2080_1701, &mut arch) == 0 => {
+    let (_, sub, pci_matched) = client_subdevice_ops(os, &mut client, index);
+    let chip = match sub {
+        Some(sub) if rm_control(sub, 0x2080_1701, &mut arch) == 0 => {
             chip_id_from_rm(arch[0], arch[1])
         }
         _ => 0,
@@ -416,7 +412,7 @@ fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> u32 {
         os.close_fd(client.gpu);
     }
     os.close_fd(root.fd);
-    chip
+    (chip, pci_matched)
 }
 
 const CUDA_ERROR_INVALID_VALUE: i32 = 1;
@@ -458,16 +454,12 @@ fn query_chip(index: i32) -> (u32, bool) {
             Err(_) => return (cuda_chip(get, index).unwrap_or(0), false),
         },
     };
-    let mut os = ChipOs {
-        pci,
-        rm_has_pci: false,
-    };
-    let chip = probe_nvidiactl_chip(&mut os, index as u32);
+    let (chip, pci_matched) = probe_nvidiactl_chip(&mut ChipOs { pci }, index as u32);
     if pci.is_none() {
         return (chip, false);
     }
-    if chip != 0 && os.rm_has_pci {
-        return (chip, true);
+    if chip != 0 && pci_matched {
+        return (chip, pci_matched);
     }
     match get.map(|get| cuda_chip(get, index)) {
         Some(Ok(id)) => (id, false),

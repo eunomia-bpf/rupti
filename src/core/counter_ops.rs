@@ -475,22 +475,27 @@ pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
         let id = ids[i];
         if id != u32::MAX {
             let (rc, info) = os.rm_gpu_info(root, id);
-            if rc == 0 {
-                let probe = minor_present(os, info[6]);
-                if probe < 0 {
-                    return (probe, -1, [0; 8]);
-                }
-                if probe == 1 && count < 32 {
-                    present[count] = info;
-                    present_ids[count] = id;
-                    order[count] = count;
-                    count += 1;
-                }
+            if rc != 0 {
+                return (rc, -1, [0; 8]);
+            }
+            let probe = minor_present(os, info[6]);
+            if probe < 0 {
+                return (probe, -1, [0; 8]);
+            }
+            if probe == 1 && count < 32 {
+                present[count] = info;
+                present_ids[count] = id;
+                order[count] = count;
+                count += 1;
             }
         }
         i += 1;
     }
-    if os.cuda_pci_bus_order() {
+    // RM enumeration cannot predict CUDA FASTEST_FIRST.
+    if count > 1 {
+        if !os.cuda_pci_bus_order() {
+            return (-19, -1, [0; 8]);
+        }
         let rc = legacy_pci_order(os, root, &present_ids, &mut order, count);
         if rc != 0 {
             return (rc, -1, [0; 8]);
@@ -623,12 +628,15 @@ fn resolve_card_ops<O: GpuOs>(
         }
         i += 1;
     }
+    if count > 1 {
+        if !os.cuda_pci_bus_order() {
+            return (-19, -1, [0; 8]);
+        }
+        sort_cards_by_pci(cards, &mut present, count);
+    }
     let (rc, target) = visible_target(os, ordinal, count);
     if rc != 0 {
         return (rc, -1, [0; 8]);
-    }
-    if os.cuda_pci_bus_order() {
-        sort_cards_by_pci(cards, &mut present, count);
     }
     let selected = present[target];
     if selected >= 32 {
@@ -642,58 +650,61 @@ pub fn card_info_unsupported(rc: i32) -> bool {
     matches!(rc, -25 | -22 | -38 | -95)
 }
 
-fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32, [u32; 8]) {
+fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32, [u32; 8], bool) {
     let (pci_rc, dom, bus, slot) = os.cuda_device_pci(ordinal);
     if pci_rc < 0 {
-        return (pci_rc, -1, [0; 8]);
+        return (pci_rc, -1, [0; 8], false);
     }
     let has_pci = pci_rc == 0;
     let (card_rc, cards) = os.rm_card_info(root.fd);
     if card_rc == 0 {
-        return resolve_card_ops(os, root, &cards, ordinal, (has_pci, dom, bus, slot));
+        let (rc, fd, info) = resolve_card_ops(os, root, &cards, ordinal, (has_pci, dom, bus, slot));
+        return (rc, fd, info, has_pci && rc == 0);
     }
     if !card_info_unsupported(card_rc) {
-        return (card_rc, -1, [0; 8]);
+        return (card_rc, -1, [0; 8], false);
     }
     let (rc, ids) = os.rm_gpu_ids(root);
     if rc != 0 {
-        return (rc, -1, [0; 8]);
+        return (rc, -1, [0; 8], false);
     }
     if has_pci {
         let (pci_ok, prc, pfd, pinfo) = resolve_gpu_by_pci_ops(os, root, &ids, dom, bus, slot);
         if pci_ok {
-            return (prc, pfd, pinfo);
+            return (prc, pfd, pinfo, prc == 0);
         }
     }
-    resolve_gpu_by_ordinal_ops(os, root, &ids, ordinal)
+    let (rc, fd, info) = resolve_gpu_by_ordinal_ops(os, root, &ids, ordinal);
+    (rc, fd, info, false)
 }
 
 /// Acquire the GPU FD and RM handles without querying profiling topology.
+/// The flag records a successful match against the CUDA PCI identity.
 /// The caller owns the client and any acquired GPU FD even on error.
 pub fn client_subdevice_ops<O: GpuOs>(
     os: &mut O,
     client: &mut ClientState,
     ordinal: u32,
-) -> (i32, Option<RmIds>) {
-    let (res_rc, gpu_fd, info) = resolve_gpu_ops(os, client.root, ordinal);
+) -> (i32, Option<RmIds>, bool) {
+    let (res_rc, gpu_fd, info, pci_matched) = resolve_gpu_ops(os, client.root, ordinal);
     if res_rc != 0 {
-        return (res_rc, None);
+        return (res_rc, None, false);
     }
     client.gpu = gpu_fd;
     let drc = os.rm_alloc_dev(client.root, DEVICE, info[2] as u64);
     if drc != 0 {
-        return (drc, None);
+        return (drc, None, false);
     }
     let src = os.rm_alloc_sub(client.root, DEVICE, SUB, info[3]);
     if src != 0 {
-        return (src, None);
+        return (src, None, false);
     }
     let sub = RmIds {
         parent: DEVICE,
         object: SUB,
         ..client.root
     };
-    (0, Some(sub))
+    (0, Some(sub), pci_matched)
 }
 
 pub fn client_device_ops<O: CounterOs>(
@@ -701,7 +712,7 @@ pub fn client_device_ops<O: CounterOs>(
     client: &mut ClientState,
     ordinal: u32,
 ) -> (i32, Option<Topology>) {
-    let (rc, sub) = client_subdevice_ops(os, client, ordinal);
+    let (rc, sub, _) = client_subdevice_ops(os, client, ordinal);
     let Some(sub) = sub else {
         return (rc, None);
     };
