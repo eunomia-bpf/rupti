@@ -285,6 +285,19 @@ fn load_dev_attr() -> Option<GetAttrFn> {
     unsafe { fn_from_ptr(ffi::load_driver_sym(&ATTR_FN, c"cuDeviceGetAttribute")) }
 }
 
+pub(crate) fn sysclk_khz(ordinal: u32) -> u32 {
+    const CU_DEVICE_ATTRIBUTE_CLOCK_RATE: c_int = 13;
+    if let Some(get) = load_dev_attr() {
+        let mut khz = 0;
+        if unsafe { get(&mut khz, CU_DEVICE_ATTRIBUTE_CLOCK_RATE, ordinal as c_int) } == 0
+            && khz > 0
+        {
+            return khz as u32;
+        }
+    }
+    1_000_000
+}
+
 fn rm_query_device_arch(fd: c_int, client: u32, info: &[u32; 8]) -> u32 {
     let mut dev = [0u32; 14];
     dev[0] = info[2];

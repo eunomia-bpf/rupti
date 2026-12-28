@@ -346,7 +346,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1027:0-1037:1
+    Source: 'src/core/pma.rs', lines 1040:0-1050:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -605,7 +605,7 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pma::SampleRing]
-    Source: 'src/core/pma.rs', lines 416:0-419:1
+    Source: 'src/core/pma.rs', lines 429:0-432:1
     Visibility: public -/
 structure pma.SampleRing where
   read : Std.U64

@@ -618,9 +618,30 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
   step*
 
 @[step] private theorem pm_interval_valid_local (ns : U64) :
-    pma.pm_interval_valid ns ⦃ b => b = true ↔ 50000 ≤ ns.val ∧ ns.val ≤ 1000000 ⦄ := by
+    pma.pm_interval_valid ns ⦃ b => b = true ↔ 50000 ≤ ns.val ∧ ns.val ≤ 1000000000 ⦄ := by
   unfold pma.pm_interval_valid
   step*
+
+theorem profiler_continuous_iff (mode : U32) :
+    profiler_continuous mode ⦃ b => b = true ↔ mode.val = 0 ∨ mode.val = 1 ⦄ := by
+  unfold profiler_continuous
+  step*
+
+theorem profiler_backend_status_spec (owned dma : Bool) :
+    profiler_backend_status owned dma = ok (if owned && !dma then 27#i32 else 0#i32) := by
+  cases owned <;> cases dma <;> rfl
+
+theorem profiler_stop_snapshot_spec (owned dma : Bool) (published : U64) :
+    profiler_stop_snapshot owned dma published ⦃ b =>
+      b = true ↔ owned = false ∧ dma = false ∧ published = 0#u64 ⦄ := by
+  cases owned <;> cases dma <;> simp [profiler_stop_snapshot, global_simps]
+
+theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Usize)
+    (sig mask mode available : U32) (invalid : mode.val > 1) :
+    profiler_configure_check running stopped ns bytes sig mask mode available =
+      ok (1#i32, 0#u64) := by
+  have h : ¬mode ≤ 1#u32 := by scalar_tac
+  simp [profiler_configure_check, profiler_continuous, h]
 
 @[step] theorem profiler_configure_check_spec
     (running stopped : Bool) (sampling_interval : U64) (hw_buf_bytes : Usize)
@@ -633,61 +654,24 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
         running = false ∧ stopped = false ∧ sampling_interval.val > 0 ∧ hw_buf_bytes.val > 0 ∧
         plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 ∧
         trigger_mode.val ≤ 1 ∧ (plan_mask &&& (~~~available)) = 0#u32 ∧
-        (trigger_mode = 0#u32 →
-          50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 ∧
-          hw_buf_bytes.val / 104 > 0)) ∧
+        50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000000 ∧
+        hw_buf_bytes.val / 104 > 0) ∧
       (r.1 = 0#i32 →
         1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
-        (trigger_mode = 0#u32 → r.2.val = min (hw_buf_bytes.val / 104) 65536) ∧
-        (trigger_mode = 1#u32 → r.2.val = 1)) ⦄ := by
-  unfold profiler_configure_check PM_SAMPLE_SIZE PM_MAX_SAMPLES
+        r.2.val = min (hw_buf_bytes.val / 104) 65536) ⦄ := by
+  unfold profiler_configure_check profiler_continuous PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
-  · by_cases hgt : cap > 65536#usize
-    · simp only [hgt, ite_true, bind_ok]
-      step*
-      have hval : i2.val = 65536 := by
-        rw [i2_post, UScalar.cast_val_eq]; simp [UScalarTy.numBits]
-      have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
-        have hi0 : i1 = 0#u32 := by scalar_tac
-        apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
-        b_post.mp ‹b = true›
-      have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
-        b1_post.mp ‹b1 = true›
-      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
-        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
-          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
-        fun _ => ⟨by omega, by omega, by scalar_tac, fun h => by cases h⟩⟩
-    · simp only [hgt, ite_false, bind_ok]
-      step*
-      have hlt : cap.val < 2 ^ UScalarTy.U64.numBits := by simp [UScalarTy.numBits]; scalar_tac
-      have hval : i2.val = cap.val := by
-        rw [i2_post, UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt hlt
-      have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
-        have hi0 : i1 = 0#u32 := by scalar_tac
-        apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-      have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
-        b_post.mp ‹b = true›
-      have hns : 50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 1000000 :=
-        b1_post.mp ‹b1 = true›
-      refine ⟨Or.inl trivial, fun h => (h rfl).elim,
-        ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by decide, hmask0,
-          hns.1, hns.2, by scalar_tac⟩, fun _ => trivial⟩,
-        fun _ => ⟨by scalar_tac, by scalar_tac, by scalar_tac, fun h => by cases h⟩⟩
-  · simp only [show ¬(1#usize = 0#usize) by decide, show ¬(1#usize > 65536#usize) by decide,
-      ite_false, bind_ok]
-    step*
-    have hval : i2.val = 1 := by
-      rw [i2_post, UScalar.cast_val_eq]; simp [UScalarTy.numBits]
-    have hmask0 : plan_mask &&& ~~~available = 0#u32 := by
-      have hi0 : i1 = 0#u32 := by scalar_tac
-      apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
-    have hplan : plan_sig = PLAN_SIGNATURE ∧ 0 < plan_mask.val ∧ plan_mask.val ≤ 1048575 :=
-      b_post.mp ‹b = true›
-    refine ⟨Or.inl trivial, fun h => (h rfl).elim,
-      ⟨fun _ => ⟨by scalar_tac, by scalar_tac, hplan.1, hplan.2.1, hplan.2.2, by scalar_tac, hmask0,
-        fun h => h.elim⟩, fun _ => trivial⟩,
-      fun _ => ⟨by omega, by omega, fun h => h.elim, fun _ => hval⟩⟩
+  have hmask : plan_mask &&& ~~~available = 0#u32 := by
+    have hi0 : i1 = 0#u32 := by scalar_tac
+    apply UScalar.eq_of_val_eq; rw [← i_post, ← i1_post, hi0]
+  have hplan := b2_post.mp ‹b2 = true›
+  have hns := b1_post.mp ‹b1 = true›
+  have hmode := of_decide_eq_true ‹decide (trigger_mode ≤ 1#u32) = true›
+  split <;> step*
+  all_goals
+    rw [i2_post, UScalar.cast_val_eq]
+    simp [UScalarTy.numBits, hmask, hplan.1]
+    scalar_tac
 
 @[step] theorem profiler_decode_stop_reason_spec (count capacity : Usize) :
     profiler_decode_stop_reason count capacity ⦃ r =>

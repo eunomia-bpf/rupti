@@ -344,9 +344,28 @@ end SamplingProof
 namespace SamplingProof
 
 theorem interval (t : U64) :
-    pma.pm_interval_valid t ⦃ b => b = true ↔ 50000 ≤ t.val ∧ t.val ≤ 1000000 ⦄ := by
+    pma.pm_interval_valid t ⦃ b => b = true ↔ 50000 ≤ t.val ∧ t.val ≤ 1000000000 ⦄ := by
   unfold pma.pm_interval_valid
   step*
+
+theorem sysclk_cycles_to_ns_exact (cycles : U64) (khz : U32) :
+    pma.sysclk_cycles_to_ns cycles khz ⦃ r =>
+      cycles.val * 1000000 < 2^128 ∧
+      (r = .None ↔ khz.val = 0 ∨ 2^64 ≤ cycles.val * 1000000 / khz.val) ∧
+      ∀ ns, r = .Some ns → ns.val = cycles.val * 1000000 / khz.val ⦄ := by
+  unfold pma.sysclk_cycles_to_ns
+  step*
+  all_goals
+    have hi : i.val = cycles.val := by scalar_tac
+    have hk : i2.val = khz.val := by scalar_tac
+    have hmax : i3.val = 2^64 - 1 := by
+      rw [i3_post, UScalar.cast_val_eq]; rfl
+    rw [i1_post, hi, hk] at ns_post
+    simp
+  · scalar_tac
+  · have hlt : ns.val < 2^UScalarTy.U64.numBits := by simp [UScalarTy.numBits]; scalar_tac
+    rw [i4_post, UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
+    scalar_tac
 
 theorem catch_up (s : pma.SampleRing) (p n : U64) :
     s.catch_up p n ⦃ t =>

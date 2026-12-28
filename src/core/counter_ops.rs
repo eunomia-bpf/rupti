@@ -200,6 +200,10 @@ pub fn read_snapshot_ops<O: CounterOs>(
     os: &mut O,
     active: &ActiveState,
 ) -> (i32, Option<FullSnapshot>) {
+    // Owned PMM profiles expose domain clocks at +0x78. Only DMA carries events.
+    if active.owned.is_some() {
+        return (-95, None);
+    }
     let src = &active.source;
     let bounds = ChipProfile {
         first: 0,

@@ -309,6 +309,15 @@ fn qmd_rel0_external_guard() {
 }
 
 #[test]
+fn sysclk_conversion() {
+    use rupti::pma::sysclk_cycles_to_ns;
+    assert_eq!(sysclk_cycles_to_ns(100_001, 2_000_000), Some(50_000));
+    assert_eq!(sysclk_cycles_to_ns(1, 0), None);
+    assert_eq!(sysclk_cycles_to_ns(u64::MAX, 1_000_000), Some(u64::MAX));
+    assert_eq!(sysclk_cycles_to_ns(u64::MAX, 999_999), None);
+}
+
+#[test]
 fn pma_extra_and_periodic_stream_contract() {
     use rupti::pma::{
         decode_pma_packet, eval_metric, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
@@ -357,7 +366,8 @@ fn pma_extra_and_periodic_stream_contract() {
     ] {
         assert_eq!(pm_periodic_ticks(v, 100_000), Some(10_800));
         assert!(pm_periodic_ticks(v, 49_999).is_none());
-        assert!(pm_periodic_ticks(v, 1_000_001).is_none());
+        assert_eq!(pm_periodic_ticks(v, 1_000_000_000), Some(108_000_000));
+        assert!(pm_periodic_ticks(v, 1_000_000_001).is_none());
         let expected_len = match v {
             Variant::Hopper | Variant::Ada => 27,
             _ => 23,
@@ -1532,7 +1542,7 @@ fn pr_d_verified_profiler_ops() {
             2,
             PM_ALL_METRICS
         ),
-        (27, 0)
+        (1, 0)
     );
     assert_eq!(
         profiler_configure_check(false, false, 50, 4096, PLAN_SIGNATURE, 1, 0, PM_ALL_METRICS),
@@ -1579,7 +1589,20 @@ fn pr_d_verified_profiler_ops() {
     );
     assert_eq!(
         profiler_configure_check(false, false, 50, 1, PLAN_SIGNATURE, 1, 1, PM_ALL_METRICS),
-        (0, 1)
+        (1, 0)
+    );
+    assert_eq!(
+        profiler_configure_check(
+            false,
+            false,
+            50_000,
+            4096,
+            PLAN_SIGNATURE,
+            1,
+            1,
+            PM_ALL_METRICS
+        ),
+        (0, 39)
     );
 
     assert_eq!(profiler_decode_stop_reason(5, 5), 1);

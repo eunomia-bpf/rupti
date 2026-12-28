@@ -740,53 +740,134 @@ theorem profiler_enable_open_before_serial :
     Requires «cupti_profiler_op_enable_pm» 11 "rupti_cupti::ffi::next_serial" "rupti_cupti::profiler::open_reader" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
 
+-- Check every successor from a selected branch, including unwind paths.
+private def excludes (f : Body) (region : List Nat) (event : String) : Bool :=
+  region.all fun i =>
+    match f.code[i]? with
+    | none => false
+    | some b => b.event != event && b.next.all region.contains
+
+private theorem excludes_walk {f : Body} {event : String} (region : List Nat)
+    (checked : excludes f region event = true) {i trace k}
+    (path : Walk f i trace k) (start : i ∈ region) :
+    ∀ b ∈ trace, b.event ≠ event := by
+  simp only [excludes, List.all_eq_true] at checked
+  induction path with
+  | nil => simp
+  | @step i j k b t atBlock edge _ ih =>
+    have h := checked i start
+    simp [atBlock] at h
+    exact List.forall_mem_cons.mpr ⟨h.1, ih (h.2 j edge)⟩
+
+theorem profiler_auto_open_no_snapshot {trace k}
+    (path : Walk «cupti_profiler_try_auto_open» 0 trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::take_snapshot" :=
+  excludes_walk (List.range 14) (by decide +kernel) path (by decide +kernel)
+
+-- MIR Switch successors are ordered true, false.
+private def branchTarget (f : Body) (pc : Nat) (condition : Bool) : Nat :=
+  match f.code[pc]? with
+  | some ⟨"Switch", [yes, no], _⟩ => if condition then yes else no
+  | _ => f.code.length
+
+theorem profiler_owned_start_no_snapshot {trace k}
+    (path : Walk «cupti_profiler_op_start_pm»
+      (branchTarget «cupti_profiler_op_start_pm» 8 false) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::take_snapshot" :=
+  excludes_walk (List.range' 20 43) (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_failed_backend_no_worker {trace k}
+    (path : Walk «cupti_profiler_start_continuous_backend»
+      (branchTarget «cupti_profiler_start_continuous_backend» 9 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::ffi::thread_create" :=
+  excludes_walk [10, 29, 32] (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_stop_skip_no_collect {trace k}
+    (path : Walk «cupti_profiler_op_stop_pm»
+      (branchTarget «cupti_profiler_op_stop_pm» 25 false) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::collect_sample" :=
+  excludes_walk [28, 29, 32] (by decide +kernel) path (by decide +kernel)
+
+theorem profiler_decode_no_collect {trace k}
+    (path : Walk «cupti_profiler_op_decode» 0 trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::collect_sample" :=
+  excludes_walk (List.range 57) (by decide +kernel) path (by decide +kernel)
+
 theorem profiler_configure_valid_before_read :
     Requires «cupti_profiler_op_configure_pm» 20 "core::ptr::const_ptr::read_unaligned" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_configure_clock_before_conversion :
+    Requires «cupti_profiler_op_configure_pm» 24 "rupti::pma::sysclk_cycles_to_ns" "rupti_cupti::metadata::sysclk_khz" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_configure_read_before_check :
-    Requires «cupti_profiler_op_configure_pm» 21 "rupti::cupti_ops::profiler_configure_check" "core::ptr::const_ptr::read_unaligned" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 26, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_configure_pm» 29 "rupti::cupti_ops::profiler_configure_check" "core::ptr::const_ptr::read_unaligned" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 35, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_configure_check_before_cfg_borrow :
-    Requires «cupti_profiler_op_configure_pm» 24 "core::cell::get" "rupti::cupti_ops::profiler_configure_check" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 26, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_configure_pm» 33 "core::cell::get" "rupti::cupti_ops::profiler_configure_check" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 32, 35, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_valid_plan_before_cfg_borrow :
     Requires «cupti_profiler_op_start_pm» 5 "core::cell::get" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_valid_plan_before_prev_borrow :
     Requires «cupti_profiler_op_start_pm» 6 "core::cell::get" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_valid_plan_before_snapshot :
-    Requires «cupti_profiler_op_start_pm» 7 "rupti_cupti::profiler::take_snapshot" "rupti::cupti_ops::profiler_valid_plan" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 9 "rupti_cupti::profiler::take_snapshot" "rupti::cupti_ops::profiler_valid_plan" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
-theorem profiler_start_snapshot_before_mmap :
-    Requires «cupti_profiler_op_start_pm» 18 "rupti_cupti::ffi::mmap_anon" "rupti_cupti::profiler::take_snapshot" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+theorem profiler_start_ownership_before_snapshot :
+    Requires «cupti_profiler_op_start_pm» 9 "rupti_cupti::profiler::take_snapshot" "core::option::is_none" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 57, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_start_mmap_before_continuous :
-    Requires «cupti_profiler_op_start_pm» 40 "rupti_cupti::profiler::start_continuous_backend" "rupti_cupti::ffi::mmap_anon" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 23, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_start_pm» 44 "rupti_cupti::profiler::start_continuous_backend" "rupti_cupti::ffi::mmap_anon" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 28, 57, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
-theorem profiler_continuous_mmap_before_release_on_oom :
-    Requires «cupti_profiler_start_continuous_backend» 16 "rupti_cupti::profiler::release_ring" "rupti_cupti::ffi::mmap_anon" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31] (by decide +kernel) (by decide +kernel)
+theorem profiler_start_backend_before_running :
+    Requires «cupti_profiler_op_start_pm» 55 "core::cell::get" "rupti_cupti::profiler::start_continuous_backend" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 57, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
 
-theorem profiler_continuous_thread_before_release_on_fail :
-    Requires «cupti_profiler_start_continuous_backend» 25 "rupti_cupti::profiler::release_ring" "rupti_cupti::ffi::thread_create" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 27, 30, 31] (by decide +kernel) (by decide +kernel)
+theorem profiler_start_backend_before_release_on_failure :
+    Requires «cupti_profiler_op_start_pm» 46 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::start_continuous_backend" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 57, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_start_release_before_close_on_failure :
+    Requires «cupti_profiler_op_start_pm» 50 "rupti_cupti::profiler::close_reader" "rupti_cupti::profiler::release_ring" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 55, 56, 57, 58, 59, 60, 61, 62] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_continuous_ownership_before_status :
+    Requires «cupti_profiler_start_continuous_backend» 8 "rupti::cupti_ops::profiler_backend_status" "core::option::is_some" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 33] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_continuous_status_before_worker :
+    Requires «cupti_profiler_start_continuous_backend» 26 "rupti_cupti::ffi::thread_create" "rupti::cupti_ops::profiler_backend_status" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 33] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_continuous_mmap_before_stop_on_oom :
+    Requires «cupti_profiler_start_continuous_backend» 18 "Indirect" "rupti_cupti::ffi::mmap_anon" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_before_drain :
     Requires «cupti_profiler_op_stop_pm» 7 "rupti_cupti::profiler::drain_dma_samples" "rupti_cupti::profiler::stop_worker" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 31, 32, 33, 34] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_before_collect :
-    Requires «cupti_profiler_op_stop_pm» 28 "rupti_cupti::profiler::collect_sample" "rupti_cupti::profiler::stop_worker" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 31, 32, 33, 34] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_stop_pm» 26 "rupti_cupti::profiler::collect_sample" "rupti_cupti::profiler::stop_worker" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_stop_ownership_before_decision :
+    Requires «cupti_profiler_op_stop_pm» 24 "rupti::cupti_ops::profiler_stop_snapshot" "core::option::is_some" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_stop_decision_before_collect :
+    Requires «cupti_profiler_op_stop_pm» 26 "rupti_cupti::profiler::collect_sample" "rupti::cupti_ops::profiler_stop_snapshot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_disable_stop_before_release :
     Requires «cupti_profiler_disable_pm_slot» 3 "rupti_cupti::profiler::release_ring" "rupti_cupti::profiler::stop_worker" :=
@@ -801,11 +882,11 @@ theorem profiler_disable_clear_config_before_release_object :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 11, 12] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_info_before_pull :
-    Requires «cupti_profiler_op_decode» 13 "rupti_cupti::profiler::decode_pull_source" "rupti_cupti::profiler::image_info" :=
+    Requires «cupti_profiler_op_decode» 13 "rupti_cupti::profiler::drain_dma_samples" "rupti_cupti::profiler::image_info" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 56] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_pull_before_catchup :
-    Requires «cupti_profiler_op_decode» 19 "rupti::pma::catch_up" "rupti_cupti::profiler::decode_pull_source" :=
+    Requires «cupti_profiler_op_decode» 19 "rupti::pma::catch_up" "rupti_cupti::profiler::drain_dma_samples" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 51, 52, 53, 54, 55, 56] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_catchup_before_copy :
@@ -834,7 +915,11 @@ theorem profiler_cleanup_null_checks_before_disable :
 
 theorem profiler_open_reader_dlopen_before_dlclose :
     Requires «cupti_profiler_open_reader» 19 "rupti_cupti::ffi::dlclose_handle" "rupti_cupti::ffi::dlopen_local_nodelete" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_probe_before_auto_open :
+    Requires «cupti_profiler_open_reader» 40 "rupti_cupti::profiler::try_auto_open" "rupti_cupti::profiler::take_snapshot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 52, 53] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_publish_index_before_seq_store :
     Requires «cupti_profiler_publish_sample» 14 "core::sync::atomic::store" "rupti::pma::index" :=
@@ -845,12 +930,12 @@ theorem profiler_copy_index_before_copy_out :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 26, 31, 32] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_collect_snapshot_before_deltas :
-    Requires «cupti_profiler_collect_sample» 20 "rupti::cupti_ops::profiler_sample_deltas" "rupti_cupti::profiler::take_snapshot" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 24] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_collect_sample» 15 "rupti::cupti_ops::profiler_sample_deltas" "rupti_cupti::profiler::take_snapshot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 19] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_collect_deltas_before_publish :
-    Requires «cupti_profiler_collect_sample» 21 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 23, 24] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_collect_sample» 16 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 19] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_drain_null_check_before_prev_borrow :
     Requires «cupti_profiler_drain_dma_samples» 7 "core::cell::get" "core::ptr::mut_ptr::is_null" :=
@@ -869,8 +954,8 @@ theorem profiler_worker_sleep_before_catchup :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 33, 34, 39] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_quit_before_join :
-    Requires «cupti_profiler_stop_worker» 9 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_stop_worker» 8 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15] (by decide +kernel) (by decide +kernel)
 
 
 -- Batch 3 (PR E1): Verified QMD Hardware Graph-Kernel Timestamping (`cupti/src/graph/qmd.rs`, 62 theorems)

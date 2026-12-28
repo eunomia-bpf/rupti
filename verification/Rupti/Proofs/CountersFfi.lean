@@ -387,9 +387,15 @@ private theorem array_index_mut_ok {T : Type} {n : Usize} (a : Array T n) (i : U
   unfold Array.index_mut_usize
   step*
 
--- Updated for safe Option<FullSnapshot> return signature (no uninitialized &mut FullSnapshot UB!)
+theorem owned_snapshot_unsupported {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (owned : active.owned = .Some client) :
+    counter_ops.read_snapshot_ops inst os active = ok (((-95)#i32, .None), os) := by
+  simp [counter_ops.read_snapshot_ops, owned, CoreModels.core.option.Option.is_some]
+
+
 theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_ops.ActiveState)
-    (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
+    (borrowed : active.owned = .None) (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
     counter_ops.read_snapshot_ops cntLogInst s active ⦃ res =>
       res.1 = (s.pmExecRc, .None) ∧ res.2.execs = s.execs + 1 ⦄ := by
   have hloop : ∀ (ops : Array pma.RegOp 124#usize) (i : Usize), i.val ≤ 5 →
@@ -422,7 +428,8 @@ theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_
         rintro _ ⟨ops', i2, rfl, hi2⟩
         exact ih ops' i2 (by omega)
     exact hk (5 - i.val) ops i rfl
-  unfold counter_ops.read_snapshot_ops
+  simp only [counter_ops.read_snapshot_ops, borrowed, CoreModels.core.option.Option.is_some,
+    bind_ok, Bool.false_eq_true, ite_false]
   apply spec_bind (RmGraphFfiProof.batch_empty_zero_count 1#u32)
   intro batch _
   simp only [hpeak, ite_true, bind_ok]
