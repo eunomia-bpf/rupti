@@ -2079,7 +2079,7 @@ fn issue_76_hopper_container_and_sibling_path() {
     use rupti::cupti_ops::format_sibling_path;
     use rupti::pma::{pmm_domains, pmm_stream_unit, sm_base_for, ChipProfile, Variant};
     use rupti::profiler_ops::{MapState, RmIds};
-    use rupti::rm_proto::{Batch, Cursor, Stream, Topology};
+    use rupti::rm_proto::{Batch, CardInfo, Cursor, Stream, Topology};
 
     // 1. Hopper GH100 max_tpc=9 pairwise disjointness across 7 GPCs x 9 TPCs x 2 SMs
     //    plus cross-consistency with pmm_domains and pmm_stream_unit.
@@ -2143,8 +2143,9 @@ fn issue_76_hopper_container_and_sibling_path() {
     assert!(format_sibling_path(b"/a/libcupti.so", b"a\0b", &mut out).is_none());
 
     // 3. Fractional-GPU container ordinal resolution (PCI BDF with non-zero slots,
-    //    0x21b unsupported fallback, non-contiguous {1,6} & {2,3,4,5} mounts, -EACCES preservation).
+    //    legacy PCI errors, non-contiguous {1,6} & {2,3,4,5} mounts, -EACCES preservation).
     struct ContainerMock {
+        legacy: bool,
         mounted: Vec<u32>,
         probe_rc: i32,
         pci_order: bool,
@@ -2161,6 +2162,7 @@ fn issue_76_hopper_container_and_sibling_path() {
     impl ContainerMock {
         fn new(mounted: &[u32], denied: &[u32], cuda_pci: &[(u32, u16, u16)]) -> Self {
             Self {
+                legacy: !cuda_pci.is_empty(),
                 mounted: mounted.to_vec(),
                 probe_rc: 0,
                 pci_order: false,
@@ -2222,7 +2224,24 @@ fn issue_76_hopper_container_and_sibling_path() {
                 (1, 0, 0, 0)
             }
         }
+        fn rm_card_info(&mut self, _: i32) -> (i32, [CardInfo; 32]) {
+            let mut cards = [CardInfo::default(); 32];
+            if self.legacy {
+                return (-25, cards);
+            }
+            for (i, &(domain, bus, slot)) in self.rm_pci.iter().enumerate() {
+                let c = &mut cards[i];
+                c.valid = 1;
+                c.gpu_id = 0x100 + i as u32;
+                c.minor_number = i as u32;
+                c.pci_info.domain = domain;
+                c.pci_info.bus = bus as u8;
+                c.pci_info.slot = slot as u8;
+            }
+            (0, cards)
+        }
         fn rm_gpu_ids(&mut self, _: RmIds) -> (i32, [u32; 32]) {
+            assert!(!self.cuda_pci.is_empty());
             let mut ids = [u32::MAX; 32];
             for (i, slot) in ids.iter_mut().enumerate().take(8) {
                 *slot = 0x100 + i as u32;
@@ -2313,16 +2332,29 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
     }
 
+    for legacy in [false, true] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
+        os.legacy = legacy;
+        os.rm_pci[7] = os.rm_pci[0];
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, -19);
+        assert!(os.opened_fds.is_empty());
+    }
     for rc in [-5, 1, 0x56] {
-        let mut os = ContainerMock::new(&[0, 1], &[], &[]);
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
         os.info_rc = rc;
         let mut c = client_create_ops(&mut os).1.unwrap();
         let (status, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
         assert_eq!((status, sub.is_none(), matched), (rc, true, false));
         assert!(os.opened_fds.is_empty() && os.selected_instance.is_none());
     }
-    for (mounted, rc) in [(&[6][..], 0), (&[6, 7][..], -19)] {
+    for (legacy, mounted, rc) in [
+        (true, &[6][..], -19),
+        (false, &[6][..], 0),
+        (false, &[6, 7][..], -19),
+    ] {
         let mut os = ContainerMock::new(mounted, &[], &[]);
+        os.legacy = legacy;
         let mut c = client_create_ops(&mut os).1.unwrap();
         let (status, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
         assert_eq!((status, sub.is_some(), matched), (rc, rc == 0, false));
@@ -2336,7 +2368,7 @@ fn issue_76_hopper_container_and_sibling_path() {
         assert!(os.opened_fds.is_empty() && os.selected_instance.is_none());
     }
     for rc in [0, -5, 0x56] {
-        let mut os = ContainerMock::new(&[0, 1], &[], &[]);
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
         os.pci_order = true;
         os.rm_pci.swap(0, 1);
         os.pci_rc = rc;
@@ -2366,13 +2398,6 @@ fn issue_76_hopper_container_and_sibling_path() {
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 1).0, 0);
     assert_eq!(os.selected_instance, Some(0));
-
-    // An unavailable RM PCI identity cannot justify guessing CUDA order.
-    let mut os = ContainerMock::new(&[6, 7], &[], &[(0, 0x17, 0)]);
-    os.pci_rc = 0x56;
-    let mut c = client_create_ops(&mut os).1.unwrap();
-    assert_eq!(client_device_ops(&mut os, &mut c, 0).0, -19);
-    assert!(os.opened_fds.is_empty());
 
     // 3d. Tier 2 fractional container {6, 7} without CUDA loaded: ord 0 -> 6, ord 1 -> 7, ord 2 -> -19.
     let mut os = ContainerMock::new(&[6, 7], &[], &[]);

@@ -399,39 +399,39 @@ pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
     os: &mut O,
     root: RmIds,
     ids: &[u32; 32],
-    dom: u32,
-    bus: u16,
-    slot: u16,
-) -> (bool, i32, i32, [u32; 8]) {
-    let mut info = [0u32; 8];
-    let mut found = false;
-    let mut any_pci_ok = false;
+    domain: u32,
+    target_bus: u16,
+    target_slot: u16,
+) -> (i32, i32, [u32; 8]) {
+    let mut matches = 0usize;
+    let mut matched_id = 0;
     let mut i = 0usize;
-    while !found && i < 32 {
+    while i < 32 {
         let id = ids[i];
         if id != u32::MAX {
-            let (prc, pdom, pbus, pslot) = os.rm_gpu_pci_info(root, id);
-            if prc == 0 {
-                any_pci_ok = true;
-                if pdom == dom && pbus == bus && pslot == slot {
-                    let (irc, cur) = os.rm_gpu_info(root, id);
-                    if irc == 0 {
-                        info = cur;
-                        found = true;
-                    }
-                }
+            let (rc, dom, bus, slot) = os.rm_gpu_pci_info(root, id);
+            if rc != 0 {
+                return (rc, -1, [0; 8]);
+            }
+            if dom == domain && bus == target_bus && slot == target_slot {
+                matches += 1;
+                matched_id = id;
             }
         }
         i += 1;
     }
-    if !found {
-        return (any_pci_ok, -19, -1, [0; 8]);
+    if matches != 1 {
+        return (-19, -1, [0; 8]);
     }
-    let gpu_fd = open_gpu_info_ops(os, &info);
-    if gpu_fd < 0 {
-        return (true, gpu_fd, -1, [0; 8]);
+    let (rc, info) = os.rm_gpu_info(root, matched_id);
+    if rc != 0 {
+        return (rc, -1, [0; 8]);
     }
-    (true, 0, gpu_fd, info)
+    let fd = open_gpu_info_ops(os, &info);
+    if fd < 0 {
+        return (fd, -1, [0; 8]);
+    }
+    (0, fd, info)
 }
 
 fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
@@ -458,107 +458,13 @@ fn visible_target<O: GpuOs>(os: &mut O, ordinal: u32, count: usize) -> (i32, usi
     (0, target as usize)
 }
 
-/// Legacy RM exposes only attached IDs. Retain each present response so we
-/// need neither a second query nor a speculative open of any skipped GPU.
-pub fn resolve_gpu_by_ordinal_ops<O: GpuOs>(
-    os: &mut O,
-    root: RmIds,
-    ids: &[u32; 32],
-    ordinal: u32,
-) -> (i32, i32, [u32; 8]) {
-    let mut present = [[0u32; 8]; 32];
-    let mut present_ids = [0u32; 32];
-    let mut order = [0usize; 32];
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i < 32 {
-        let id = ids[i];
-        if id != u32::MAX {
-            let (rc, info) = os.rm_gpu_info(root, id);
-            if rc != 0 {
-                return (rc, -1, [0; 8]);
-            }
-            let probe = minor_present(os, info[6]);
-            if probe < 0 {
-                return (probe, -1, [0; 8]);
-            }
-            if probe == 1 && count < 32 {
-                present[count] = info;
-                present_ids[count] = id;
-                order[count] = count;
-                count += 1;
-            }
-        }
-        i += 1;
-    }
-    // RM enumeration cannot predict CUDA FASTEST_FIRST.
-    if count > 1 {
-        if !os.cuda_pci_bus_order() {
-            return (-19, -1, [0; 8]);
-        }
-        let rc = legacy_pci_order(os, root, &present_ids, &mut order, count);
-        if rc != 0 {
-            return (rc, -1, [0; 8]);
-        }
-    }
-    let (rc, target) = visible_target(os, ordinal, count);
-    if rc != 0 {
-        return (rc, -1, [0; 8]);
-    }
-    let selected = order[target];
-    if selected >= 32 {
-        return (-19, -1, [0; 8]);
-    }
-    let info = present[selected];
-    let fd = open_gpu_info_ops(os, &info);
-    if fd < 0 {
-        return (fd, -1, [0; 8]);
-    }
-    (0, fd, info)
-}
-
-fn legacy_pci_order<O: GpuOs>(
-    os: &mut O,
-    root: RmIds,
-    ids: &[u32; 32],
-    order: &mut [usize; 32],
-    count: usize,
-) -> i32 {
-    let mut keys = [0u64; 32];
-    let mut i = 0;
-    while i < count && i < 32 {
-        let (rc, dom, bus, slot) = os.rm_gpu_pci_info(root, ids[i]);
-        if rc != 0 {
-            return rc;
-        }
-        keys[i] = pci_key_parts(dom, bus, slot, 0);
-        i += 1;
-    }
-    sort_indices_by_key(&keys, order, count);
-    0
-}
-
-fn pci_key_parts(domain: u32, bus: u16, slot: u16, function: u8) -> u64 {
-    ((domain as u64) << 24) | ((bus as u64) << 16) | ((slot as u64) << 8) | function as u64
-}
-
 fn pci_key(card: &CardInfo) -> u64 {
     let p = card.pci_info;
-    pci_key_parts(p.domain, p.bus as u16, p.slot as u16, p.function)
-}
-
-pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], count: usize) {
-    let mut keys = [0u64; 32];
-    let mut i = 0;
-    while i < 32 {
-        keys[i] = pci_key(&cards[i]);
-        i += 1;
-    }
-    sort_indices_by_key(&keys, indices, count);
+    ((p.domain as u64) << 24) | ((p.bus as u64) << 16) | ((p.slot as u64) << 8) | p.function as u64
 }
 
 /// Stable insertion sort, touching only the live prefix.
-fn sort_indices_by_key(keys: &[u64; 32], indices: &mut [usize; 32], count: usize) {
+pub fn sort_cards_by_pci(cards: &[CardInfo; 32], indices: &mut [usize; 32], count: usize) {
     let mut i = 1usize;
     while i < count && i < 32 {
         let mut j = i;
@@ -568,7 +474,7 @@ fn sort_indices_by_key(keys: &[u64; 32], indices: &mut [usize; 32], count: usize
             if left >= 32 || right >= 32 {
                 break;
             }
-            if keys[left] <= keys[right] {
+            if pci_key(&cards[left]) <= pci_key(&cards[right]) {
                 break;
             }
             indices[j - 1] = right;
@@ -579,11 +485,9 @@ fn sort_indices_by_key(keys: &[u64; 32], indices: &mut [usize; 32], count: usize
     }
 }
 
-fn card_matches(card: &CardInfo, pci: (bool, u32, u16, u16)) -> bool {
-    let (has_pci, domain, bus, slot) = pci;
+fn card_matches(card: &CardInfo, domain: u32, bus: u16, slot: u16) -> bool {
     let p = card.pci_info;
-    card.valid != 0
-        && (!has_pci || (p.domain == domain && p.bus as u16 == bus && p.slot as u16 == slot))
+    card.valid != 0 && p.domain == domain && p.bus as u16 == bus && p.slot as u16 == slot
 }
 
 /// GET_ID_INFO_V2 requires the selected GPU to be attached.
@@ -607,16 +511,29 @@ fn resolve_card_ops<O: GpuOs>(
     ordinal: u32,
     pci: (bool, u32, u16, u16),
 ) -> (i32, i32, [u32; 8]) {
+    // CUDA omits the PCI function, so the entire table must agree on one card.
+    if pci.0 {
+        let mut matches = 0usize;
+        let mut matched_idx = 32;
+        let mut i = 0usize;
+        while i < 32 {
+            if card_matches(&cards[i], pci.1, pci.2, pci.3) {
+                matches += 1;
+                matched_idx = i;
+            }
+            i += 1;
+        }
+        if matches != 1 || matched_idx >= 32 {
+            return (-19, -1, [0; 8]);
+        }
+        return open_card(os, root, &cards[matched_idx]);
+    }
     let mut present = [0usize; 32];
     let mut count = 0usize;
     let mut i = 0usize;
     while i < 32 {
         let card = &cards[i];
-        if card_matches(card, pci) {
-            // CUDA has already applied device order and visibility.
-            if pci.0 {
-                return open_card(os, root, card);
-            }
+        if card.valid != 0 {
             let probe = minor_present(os, card.minor_number);
             if probe < 0 {
                 return (probe, -1, [0; 8]);
@@ -664,18 +581,16 @@ fn resolve_gpu_ops<O: GpuOs>(os: &mut O, root: RmIds, ordinal: u32) -> (i32, i32
     if !card_info_unsupported(card_rc) {
         return (card_rc, -1, [0; 8], false);
     }
+    // GET_ATTACHED_IDS omits idle GPUs and cannot establish CUDA ordinals.
+    if !has_pci {
+        return (-19, -1, [0; 8], false);
+    }
     let (rc, ids) = os.rm_gpu_ids(root);
     if rc != 0 {
         return (rc, -1, [0; 8], false);
     }
-    if has_pci {
-        let (pci_ok, prc, pfd, pinfo) = resolve_gpu_by_pci_ops(os, root, &ids, dom, bus, slot);
-        if pci_ok {
-            return (prc, pfd, pinfo, prc == 0);
-        }
-    }
-    let (rc, fd, info) = resolve_gpu_by_ordinal_ops(os, root, &ids, ordinal);
-    (rc, fd, info, false)
+    let (prc, pfd, pinfo) = resolve_gpu_by_pci_ops(os, root, &ids, dom, bus, slot);
+    (prc, pfd, pinfo, prc == 0)
 }
 
 /// Acquire the GPU FD and RM handles without querying profiling topology.
