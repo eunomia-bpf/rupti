@@ -18,7 +18,11 @@ private lemma pmm_domains_bounds (v : Variant) :
 
 theorem max_warps_per_sm_spec (v : Variant) :
     max_warps_per_sm v ⦃ w =>
-      (v = .Legacy → w = 0#u32) ∧ (v ≠ .Legacy → 32 ≤ w.val ∧ w.val ≤ 64) ⦄ := by
+      w.val = match v with
+        | .Legacy => 0
+        | .Turing => 32
+        | .Ga10x | .Ga10b | .Ada | .Gb202 | .Gb20b => 48
+        | .Volta | .Ampere | .Hopper | .Gb100 => 64 ⦄ := by
   cases v <;> simp [max_warps_per_sm, global_simps]
 
 private lemma u32_max_val : (CoreModels.core.num.U32.MAX).val = 4294967295 := by

@@ -8,10 +8,20 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package uses dual-layer verification with **1,720
-theorems** across **21,610** audited declarations:
-- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **499/499 extracted production functions** (697/697 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/core/` and `src/ffi/atomic.rs`.
-- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **2,291 distinct MIR bodies across all 43/43 production `.rs` files** under `src/` and `cupti/src/` (0 unmodeled Rust files), and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) proves **946 kernel-checked control-flow dominance (`Requires`) theorems** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/lib.rs`, `src/ffi/{common,rm,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the 215-line C ABI/TLS/wrapper glue in `cupti/c/shim.c` remain in the trust boundary).
+The build checks **1,995 theorems** across **23,918 audited declarations**.
+
+- **Executable value semantics** cover **538/538 production functions**
+  (**756/756** including 218 generated loop definitions and bodies). All 16
+  modules under `src/core/` and the native atomic adapter forbid unsafe code.
+- **Control-flow dominance** covers **2,447 distinct MIR bodies** across
+  **44/44 production Rust files** under `src/` and `cupti/src/`, including all
+  **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
+  contains **1,058** kernel-checked `Requires` claims in **1,056** theorems.
+  Two theorems each cover two device identity checks. These proofs establish
+  call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
+  on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
+  assembly, remaining FFI internals and the 215-line C shim stay in the
+  trust boundary.
 
 ## Memory throughput
 
@@ -21,10 +31,13 @@ formula. Zero exposure gives zero. With positive exposure, the result is
 100% at or above peak. Below peak, it rounds down by less than
 10⁻⁸ percentage points and stays strictly below 100%.
 
-The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) relate
-the LTS clock to the elapsed word and the two preceding trigger timestamps.
-The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) cover the
-32-byte header, 104-byte samples and the 65,536-sample limit. Hardware
+The five-argument evaluator supplies zero peaks and returns zero for all
+four memory throughput formulas. The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean)
+show that an LTS packet retains the maximum of the previous clock and the
+clock computed from elapsed cycles and two trigger timestamps. The
+[image proofs](../verification/Rupti/Proofs/CuptiOps.lean) cover disjoint
+16-byte and 32-byte header layouts, 104-byte sample offsets and the
+65,536-sample limit. Readers accept both layouts. Writers use 32 bytes. Hardware
 counter semantics, the device's reported topology and clock, and the
 per-slice sustained rates are external inputs to the arithmetic proofs.
 
@@ -36,14 +49,32 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 8,520 |
-| Native atomic adapter (`src/ffi/atomic.rs`) | 107 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 1,634 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,384 |
-| Public headers | 199 |
-| Total | 29,844 |
+| Verified safe Rust modules (`src/core/`) | 9,069 |
+| Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,066 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,547 |
+| Public headers | 200 |
+| Total | 30,995 |
 
-The verified Rust modules account for 28.55% of production SLOC (1,744 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 20, `PT_TLS` 66 bytes, `.data` 22,528 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler/shim helpers (`src/core/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs`, 215 lines of C ABI/TLS/wrapper glue in `cupti/c/shim.c`, and `src/ffi/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/ffi/atomic.rs` (107 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
+The verified core accounts for **29.26%** of production SLOC. The native
+TCB accounts for **21,926 SLOC (70.74%)**, including the 113-line atomic
+adapter and 21,813 SLOC at the FFI/C boundary. Rust FFI and CUPTI contain
+**1,776** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
+`PT_TLS` and **22,528 bytes** of `.data`.
+
+The extracted code includes ring and clock coordination, RM sampling,
+graph and timeline operations, activity records and counter setup,
+rollback, teardown and DMA draining. The proofs cover
+[ring operations](../verification/Rupti/Proofs/RingAtomicFfi.lean),
+[RM and graph operations](../verification/Rupti/Proofs/RmGraphFfi.lean),
+[timelines](../verification/Rupti/Proofs/TimelineProof.lean),
+[records](../verification/Rupti/Proofs/Records.lean),
+[CUPTI helpers](../verification/Rupti/Proofs/CuptiOps.lean),
+[profiler operations](../verification/Rupti/Proofs/ProfilerFfi.lean) and
+[counters](../verification/Rupti/Proofs/CountersFfi.lean). Volatile
+reads, fences, system calls and C ABI wrappers remain native. The safe
+atomic adapter in `src/ffi/atomic.rs` is excluded from extraction.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by

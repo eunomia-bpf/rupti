@@ -321,32 +321,34 @@ fn sysclk_conversion() {
 #[test]
 fn pma_extra_and_periodic_stream_contract() {
     use rupti::pma::{
-        decode_pma_packet, eval_metric, max_warps_per_sm, peak_warps, pm_periodic_setup_write,
-        pm_periodic_start_index, pm_periodic_stop_write, pm_periodic_ticks, pma_record_apply,
-        pmm_domains, pmm_extra_registers, pmm_metric_program_write, pmm_stream_slot_tpc,
-        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, valid,
-        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT,
-        PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE, PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR,
-        PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT,
-        PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
+        decode_pma_packet, eval_metric_with_peaks, max_warps_per_sm, peak_warps,
+        pm_periodic_setup_write, pm_periodic_start_index, pm_periodic_stop_write,
+        pm_periodic_ticks, pma_record_apply, pmm_domains, pmm_extra_registers,
+        pmm_metric_program_write, pmm_stream_slot_tpc, pmm_stream_tpc_slot, pmm_stream_unit,
+        pmm_tpc_mux_write, pmm_unit_mux_write, valid, ChipProfile, RegOp, Variant, PMA_TAG_FBP,
+        PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE,
+        PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR, PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH,
+        PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT, PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
     };
     let bounds = ChipProfile {
         first: 0,
         read_end: 0x2000000,
         write_end: 0x2000000,
     };
-    for v in [
-        Variant::Volta,
-        Variant::Turing,
-        Variant::Ampere,
-        Variant::Ada,
-        Variant::Hopper,
-        Variant::Gb100,
-        Variant::Gb202,
-        Variant::Gb20b,
+    for (v, warps) in [
+        (Variant::Volta, 64),
+        (Variant::Turing, 32),
+        (Variant::Ampere, 64),
+        (Variant::Ga10x, 48),
+        (Variant::Ga10b, 48),
+        (Variant::Ada, 48),
+        (Variant::Hopper, 64),
+        (Variant::Gb100, 64),
+        (Variant::Gb202, 48),
+        (Variant::Gb20b, 48),
     ] {
-        assert!(max_warps_per_sm(v) >= 32);
-        assert!(peak_warps(v, 170) > 0);
+        assert_eq!(max_warps_per_sm(v), warps);
+        assert_eq!(peak_warps(v, 170), 170 * warps);
         let extra = pmm_extra_registers(v).unwrap();
         for r in extra {
             assert_eq!(r & 3, 0);
@@ -551,7 +553,7 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(partial[4], 18_000);
     assert_eq!(partial[6], 240);
     assert_eq!(
-        eval_metric(3, &partial, 48, 100_000, 1, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(3, &partial, 48, 100_000, 1, 10_000_000, 20_000_000),
         (24_000, 480)
     ); // exact 50% occupancy on 1 active TPC!
 
@@ -1463,6 +1465,38 @@ fn issue_59_shmem_limit_config_and_memset_channel() {
 }
 
 #[test]
+fn counter_image_layouts() {
+    use rupti::cupti_ops::*;
+    for size in [PM_HEADER_SIZE_V1, PM_HEADER_SIZE] {
+        for cap in 1..=PM_MAX_SAMPLES {
+            let bytes = size + cap * PM_SAMPLE_SIZE;
+            assert_eq!(profiler_image_layout(bytes), Some((size, cap)));
+            assert_eq!(
+                profiler_image_capacity(bytes),
+                (size == PM_HEADER_SIZE).then_some(cap)
+            );
+            assert_eq!(
+                profiler_sample_offset_in(size, cap - 1),
+                Some(bytes - PM_SAMPLE_SIZE)
+            );
+        }
+        assert_eq!(profiler_image_layout(size), None);
+        assert_eq!(
+            profiler_image_layout(size + (PM_MAX_SAMPLES + 1) * PM_SAMPLE_SIZE),
+            None
+        );
+        assert_eq!(profiler_sample_offset_in(size, PM_MAX_SAMPLES), None);
+    }
+    for invalid in [0, 15, 17, 31, 33, usize::MAX] {
+        assert_eq!(
+            profiler_image_layout(invalid.saturating_add(PM_SAMPLE_SIZE)),
+            None
+        );
+        assert_eq!(profiler_sample_offset_in(invalid, 0), None);
+    }
+}
+
+#[test]
 fn pr_d_verified_profiler_ops() {
     use rupti::cupti_ops::{
         profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
@@ -1637,7 +1671,9 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_deadline_catchup(1000, 1250, 0), 1000);
 
     // Hardware counter-slot mask decoupling and derived metric formulas (Issues #70, #72).
-    use rupti::pma::{avg_rate_per_second, eval_metric, metric_slot_mask, rate_per_second};
+    use rupti::pma::{
+        avg_rate_per_second, eval_metric_with_peaks, metric_slot_mask, rate_per_second,
+    };
     assert_eq!(PM_ALL_METRICS, 0x000f_ffff);
     assert_eq!(PM_BASIC_METRICS, 0x1f);
     assert_eq!(rate_per_second(42, 0), (0, 1));
@@ -1668,51 +1704,51 @@ fn pr_d_verified_profiler_ops() {
         10, 5, 30, 18, 20, 40, 100, 50, 15, 10, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19,
     ];
     assert_eq!(
-        eval_metric(21, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(21, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (1_000, 20)
     ); // sm__cycles_active 50%
     assert_eq!(
-        eval_metric(22, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(22, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (4_000, 80)
     ); // sm__issue_active 50%
     assert_eq!(
-        eval_metric(23, &d, 48, 100_000, 0, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(23, &d, 48, 100_000, 0, 10_000_000, 20_000_000),
         (20_000_000_000, 100_000)
     ); // gpc clock (1 part default)
     assert_eq!(
-        eval_metric(23, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(23, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (20_000_000_000, 200_000)
     ); // gpc clock (2 SM0 parts -> 100 kHz)
     assert_eq!(
-        eval_metric(24, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(24, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (18_000_000_000, 100_000)
     ); // dram bytes/s
     assert_eq!(
-        eval_metric(25, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(25, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (10_000_000_000, 100_000)
     ); // dram read B/s
     assert_eq!(
-        eval_metric(26, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(26, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (8_000_000_000, 100_000)
     ); // dram write B/s
     assert_eq!(
-        eval_metric(27, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(27, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (11_000_000_000, 100_000)
     ); // nvlrx B/s
     assert_eq!(
-        eval_metric(28, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(28, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (12_000_000_000, 100_000)
     ); // nvltx B/s
     assert_eq!(
-        eval_metric(29, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(29, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (13_000_000_000, 100_000)
     ); // pcie read B/s
     assert_eq!(
-        eval_metric(30, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+        eval_metric_with_peaks(30, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (14_000_000_000, 100_000)
     ); // pcie write B/s
 
-    // Non-interference: changing any counter slot outside metric_slot_mask(m) leaves eval_metric invariant.
+    // Non-interference: changing any counter slot outside metric_slot_mask(m) leaves eval_metric_with_peaks invariant.
     for m in 0..35u32 {
         let mask = metric_slot_mask(m);
         assert!(mask != 0 && (mask & !PM_ALL_METRICS) == 0);
@@ -1723,8 +1759,8 @@ fn pr_d_verified_profiler_ops() {
             }
         }
         assert_eq!(
-            eval_metric(m, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
-            eval_metric(m, &alt, 48, 100_000, 2, 10_000_000, 20_000_000),
+            eval_metric_with_peaks(m, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
+            eval_metric_with_peaks(m, &alt, 48, 100_000, 2, 10_000_000, 20_000_000),
             "metric {m} read a slot outside its mask {mask:#x}"
         );
     }
@@ -2589,7 +2625,7 @@ fn visibility_requires_distinct_numeric_prefixes() {
 fn memory_peak_reference_and_limits() {
     use rupti::counter_ops::lts_clock_khz;
     use rupti::pma::{
-        eval_metric, peak_dram_bytes_per_sec as dram, peak_lts_sectors_per_sec as lts,
+        eval_metric_with_peaks, peak_dram_bytes_per_sec as dram, peak_lts_sectors_per_sec as lts,
         throughput_pct_of_peak as pct, variant, Variant::*,
     };
     assert_eq!(lts_clock_khz(191_700, 1_000_000, 1_100_000), 1_917_000);
@@ -2604,27 +2640,31 @@ fn memory_peak_reference_and_limits() {
     }
     let bps = dram(7936, 3_996_000);
     assert_eq!(bps, 7_928_064_000_000);
-    // The reported 1,213.3 Gsector/s at 1.917 GHz implies about 211 slices
-    // at three sectors per cycle. This is an inferred test input.
-    let sps = lts(Gb100, 211, 1_917_000);
-    assert_eq!(sps, 1_213_461_000_000);
-    assert!(sps.abs_diff(1_213_300_000_000) < 200_000_000);
+    // GB300 (GB110) has 188 active slices, GB10 (GB20B) has 16.
+    let sps = lts(Gb100, 188, 1_917_000);
+    assert_eq!(sps, 1_081_188_000_000);
+    assert_eq!(sps, 564 * 1_917_000_000);
+    assert_eq!(lts(Gb20b, 16, 1_917_000), 32 * 1_917_000_000);
     let mut d = [0; 20];
     d[2] = 37_402_000;
     d[3] = 695_890_000;
     d[9] = 357_600_000;
     d[10] = d[3] - d[9];
+    for id in 0..31 {
+        assert_eq!(
+            rupti::pma::eval_metric(id, &d, 64, 100_000, 2),
+            eval_metric_with_peaks(id, &d, 64, 100_000, 2, bps, sps)
+        );
+    }
     for (id, reference, tolerance) in [
-        (31, 30.826, 0.01),
+        (31, 34.59343, 0.00001),
         (32, 87.775, 0.001),
-        (32, 87.877, 0.12),
         (33, 45.106, 0.001),
-        (33, 45.001, 0.24),
         (34, 42.67, 0.001),
     ] {
-        let (n, q) = eval_metric(id, &d, 64, 100_000, 2, bps, sps);
+        let (n, q) = eval_metric_with_peaks(id, &d, 64, 100_000, 2, bps, sps);
         assert!((n as f64 / q as f64 - reference).abs() < tolerance);
-        assert_eq!(eval_metric(id, &d, 64, 100_000, 2, 0, 0), (0, 1));
+        assert_eq!(rupti::pma::eval_metric(id, &d, 64, 100_000, 2), (0, 1));
     }
     for (v, rate) in [
         (Legacy, 0),

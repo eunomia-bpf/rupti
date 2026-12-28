@@ -588,6 +588,17 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
     }
 }
 
+/// Evaluate a sample without device peaks. Throughput percentages default to zero.
+pub fn eval_metric(
+    metric: u32,
+    d: &[u32; 20],
+    peak_warps: u32,
+    elapsed_ns: u64,
+    sm0_partitions: u32,
+) -> (u64, u64) {
+    eval_metric_with_peaks(metric, d, peak_warps, elapsed_ns, sm0_partitions, 0, 0)
+}
+
 /// Raw words 0..4 retain the original collector ABI. Additional signals are
 /// issued, active warps, L1 sectors, L2 hits, DRAM reads/writes, NVLink RX/TX,
 /// PCIe reads/writes and five warp stall reasons, in that order.
@@ -595,7 +606,7 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
 /// `%_of_peak_sustained_elapsed` percentages, 23 is per-partition GPC/SM clock
 /// Hz normalized by `sm0_partitions.max(1)`, and 24..31 are `.sum.per_second`
 /// rates. IDs 31..35 normalize LTS sectors and DRAM total/read/write bytes.
-pub fn eval_metric(
+pub fn eval_metric_with_peaks(
     metric: u32,
     d: &[u32; 20],
     peak_warps: u32,
@@ -640,13 +651,8 @@ pub fn max_warps_per_sm(v: Variant) -> u32 {
     match v {
         Variant::Legacy => 0,
         Variant::Turing => 32,
-        Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
-        Variant::Volta
-        | Variant::Ampere
-        | Variant::Ga10x
-        | Variant::Ga10b
-        | Variant::Hopper
-        | Variant::Gb100 => 64,
+        Variant::Ga10x | Variant::Ga10b | Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
+        Variant::Volta | Variant::Ampere | Variant::Hopper | Variant::Gb100 => 64,
     }
 }
 

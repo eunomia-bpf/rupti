@@ -905,7 +905,8 @@ theorem drain_span_ops_lts_clock {O : Type} (inst : counter_ops.CounterOs O) (os
       ⦃ r => ∃ acc' off', r = .cont (acc', out, emitted, off', false) ∧
         acc'.cur_words = a ∧
         acc'.cur_sm0_parts = acc.cur_sm0_parts ∧
-        counter_ops.lts_clock_khz rec.elapsed acc.prev_ts acc.cur_ts = ok acc'.lts_clk_khz ⦄ := by
+        ∃ khz, counter_ops.lts_clock_khz rec.elapsed acc.prev_ts acc.cur_ts = ok khz ∧
+          acc'.lts_clk_khz.val = max acc.lts_clk_khz.val khz.val ⦄ := by
   unfold counter_ops.drain_span_ops_loop.body
   simp only [Bool.false_eq_true, ite_false]
   have hsub : CoreModels.core.num.U64.saturating_sub len off ⦃ d => 32 ≤ d.val ⦄ := by
@@ -935,8 +936,7 @@ theorem drain_span_ops_lts_clock {O : Type} (inst : counter_ops.CounterOs O) (os
     unfold CoreModels.core.num.U64.saturating_add rust_primitives.arithmetic.saturating_add_u64
     step*
   obtain ⟨off2, ho, _⟩ := spec_imp_exists hoff
-  simp only [ho, bind_ok]
-  simp [global_simps]
+  split <;> simp [ho, global_simps] <;> scalar_tac
 
 /-- Each `PMA_TAG_SM0` counter packet (`kind = 2`) increments `StreamAcc.cur_sm0_parts`
     (saturating at `u32::MAX`) so multi-partition elapsed cycles normalize accurately. -/

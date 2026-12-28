@@ -657,7 +657,7 @@ theorem metric_slot_mask_spec (i : U32) :
 
 theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     (peak parts : U32) (ns dram lts : U64) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
-    pma.eval_metric i d peak ns parts dram lts ⦃ r =>
+    pma.eval_metric_with_peaks i d peak ns parts dram lts ⦃ r =>
       let slot := if i.val = 31 then 2 else if i.val = 32 then 3 else if i.val = 33 then 9 else 10
       (r.1.val, r.2.val) = throughput d.val[slot]!.val
         ((if i.val = 31 then lts.val else dram.val) * ns.val) ⦄ := by
@@ -666,7 +666,7 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     exact h
   rcases ids with rfl | rfl | rfl | rfl
   all_goals
-    unfold pma.eval_metric
+    unfold pma.eval_metric_with_peaks
     simp only [global_simps]
     step
     step
@@ -680,7 +680,7 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
 
 theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64)
     (sm0_parts : U32) (dram lts : U64) :
-    pma.eval_metric i d peak elapsed_ns sm0_parts dram lts ⦃ r =>
+    pma.eval_metric_with_peaks i d peak elapsed_ns sm0_parts dram lts ⦃ r =>
       0 < r.2.val ∧ r.1.val < 2^62 ∧
       (i.val < 23 ∨ 31 ≤ i.val → r.1.val < 2^40) ∧
       (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) ∨ 31 ≤ i.val → r.1.val ≤ 100 * r.2.val) ∧
@@ -694,7 +694,7 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
   have mul4 (x : U32) : x.val * 4 < 2^64 := by
     have hx : x.val ≤ 4294967295 := by scalar_tac
     omega
-  unfold pma.eval_metric
+  unfold pma.eval_metric_with_peaks
   split <;> step*
   all_goals simp_all [global_simps,
     show (0#32#uscalar : U32).val = 0 by rfl,
@@ -724,14 +724,28 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
   all_goals try omega
   all_goals scalar_tac
 
-/-- Soundness of hardware counter-slot decoupling: `eval_metric` never depends on
+theorem eval_metric_spec (i : U32) (d : Array U32 20#usize)
+    (peak : U32) (ns : U64) (parts : U32) :
+    pma.eval_metric i d peak ns parts =
+      pma.eval_metric_with_peaks i d peak ns parts 0#u64 0#u64 := by
+  rfl
+
+theorem eval_metric_missing_peaks (i : U32) (d : Array U32 20#usize)
+    (peak : U32) (ns : U64) (parts : U32) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
+    pma.eval_metric i d peak ns parts ⦃ r => (r.1.val, r.2.val) = (0, 1) ⦄ := by
+  rw [eval_metric_spec]
+  apply spec_mono (evaluate_throughput_exact _ _ _ _ _ _ _ range)
+  intro r hr
+  simpa [throughput, global_simps] using hr
+
+/-- `eval_metric_with_peaks` never depends on
     any counter word outside `metric_slot_mask`. -/
 theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
     (peak : U32) (elapsed_ns : U64) (sm0_parts : U32) (dram lts : U64)
     (agree : ∀ mask : U32, pma.metric_slot_mask i = ok mask →
       ∀ k : Nat, k < 20 → (mask.val >>> k) % 2 = 1 → d1.val[k]! = d2.val[k]!) :
-    pma.eval_metric i d1 peak elapsed_ns sm0_parts dram lts =
-      pma.eval_metric i d2 peak elapsed_ns sm0_parts dram lts := by
+    pma.eval_metric_with_peaks i d1 peak elapsed_ns sm0_parts dram lts =
+      pma.eval_metric_with_peaks i d2 peak elapsed_ns sm0_parts dram lts := by
   have idx_eq (j : Usize) (hj : j.val < 20) (heq : d1.val[j.val]! = d2.val[j.val]!) :
       Array.index_usize d1 j = Array.index_usize d2 j := by
     have h1 : Array.index_usize d1 j ⦃ x => x = d1.val[j.val]! ⦄ := by
@@ -757,7 +771,7 @@ theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
     refine ⟨x, hx, hit (UScalar.cast .Usize x) (by omega) ?_⟩
     rw [hcast]
     exact hbit_fin ⟨i.val, by omega⟩ hlo
-  unfold pma.eval_metric
+  unfold pma.eval_metric_with_peaks
   split
   case h_25 =>
     by_cases h10 : 10#u32 <= i

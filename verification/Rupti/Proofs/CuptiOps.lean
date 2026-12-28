@@ -579,6 +579,29 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
   cases hc
   exact ⟨by scalar_tac, by scalar_tac, by scalar_tac⟩
 
+theorem profiler_image_sizes_disjoint (a b : Nat) :
+    32 + a * 104 ≠ 16 + b * 104 := by omega
+
+@[step] theorem profiler_image_layout_spec (bytes : Usize) :
+    profiler_image_layout bytes ⦃ r =>
+      (∀ h c, r = .Some (h, c) →
+        (h.val = 32 ∨ h.val = 16) ∧ 1 ≤ c.val ∧ c.val ≤ 65536 ∧
+        bytes.val = h.val + c.val * 104) ∧
+      (r = .None ↔ bytes.val / 104 = 0 ∨ bytes.val / 104 > 65536 ∨
+        (bytes.val % 104 ≠ 32 ∧ bytes.val % 104 ≠ 16)) ∧
+      (∀ a b : Nat, bytes.val = 32 + a * 104 → bytes.val ≠ 16 + b * 104) ⦄ := by
+  unfold profiler_image_layout PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+  all_goals simp_all [global_simps, profiler_image_sizes_disjoint]
+  all_goals omega
+
+@[step] theorem profiler_sample_offset_in_spec (header index : Usize) :
+    profiler_sample_offset_in header index ⦃ r =>
+      (∀ off, r = .Some off → off.val = header.val + index.val * 104) ∧
+      (r ≠ .None ↔ (header.val = 32 ∨ header.val = 16) ∧ index.val < 65536) ⦄ := by
+  unfold profiler_sample_offset_in PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+
 @[step] theorem profiler_image_header_valid_spec
     (signature mask : U32) (count capacity : Usize) :
     profiler_image_header_valid signature mask count capacity ⦃ b =>

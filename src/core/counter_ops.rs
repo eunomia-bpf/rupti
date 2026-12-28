@@ -1244,7 +1244,10 @@ pub fn drain_span_ops<O: CounterOs>(
                 if rec.tag == pma::PMA_TAG_SM0 {
                     acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
                 } else if rec.tag == pma::PMA_TAG_FBP_LTS {
-                    acc.lts_clk_khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
+                    let khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
+                    if khz > acc.lts_clk_khz {
+                        acc.lts_clk_khz = khz;
+                    }
                 }
             }
             off = off.saturating_add(32);
@@ -1285,7 +1288,7 @@ pub fn drain_client_ops<O: CounterOs>(
             None => 0,
         };
         client.stream.has_pending = false;
-        client.stream.lts_clk_khz = 0;
+        // Break the timestamp pair across the gap, retaining the observed peak.
         client.stream.prev_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;

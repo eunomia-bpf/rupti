@@ -54,7 +54,7 @@ mod counters {
                 fail_class,
                 ..Default::default()
             });
-            let mut os = SysCounterOs { now: None };
+            let mut os = SysCounterOs { now: None, cuda: Err(1) };
             let mut client = client_create_ops(&mut os).1.unwrap();
             let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut client, 0);
             assert_eq!(
@@ -94,7 +94,7 @@ mod counters {
     fn minor_identity_and_stat_retries() {
         use super::{Driver, DRIVER};
         let path = b"/dev/nvidia0\0\0\0";
-        let mut os = SysCounterOs { now: None };
+        let mut os = SysCounterOs { now: None, cuda: Err(1) };
         for rdev in [0x103, 0xc301] {
             DRIVER.replace(Driver::default());
             assert_eq!(os.nvidia_minor_exists(path, 0), 1);
@@ -122,6 +122,51 @@ mod counters {
         }
     }
 
+    pub(super) fn check_busy_peaks(ordinal: u32, expected: [u64; 2]) {
+        assert_eq!(access(ordinal, |_, _| {
+            assert_eq!(rupti_pm_auto_open(ordinal), -16);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        for _ in 0..256 {
+                            let mut peaks = [u64::MAX; 2];
+                            assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, 0);
+                            assert_eq!(peaks, expected);
+                        }
+                    });
+                }
+            });
+            0
+        }), 0);
+    }
+
+    pub(super) fn check_stream_clock(prev_ts: u64, khz: u32) {
+        let rc = access(0, |_, state| {
+            let stream = &state.as_ref().unwrap().owned.as_ref().unwrap().stream;
+            assert_eq!((stream.prev_ts, stream.lts_clk_khz), (prev_ts, khz));
+            0
+        });
+        assert_eq!(rc, 0);
+    }
+
+    pub(super) fn check_fork() {
+        extern "C" {
+            fn fork() -> i32;
+            fn waitpid(pid: i32, status: *mut i32, flags: i32) -> i32;
+            fn _exit(code: i32) -> !;
+        }
+        let mut peaks = [1, 2];
+        let child = unsafe { fork() };
+        assert!(child >= 0);
+        if child == 0 {
+            let rc = unsafe { rupti_pm_peaks(0, &mut peaks) };
+            unsafe { _exit(i32::from(rc != -19 || peaks != [1, 2])) };
+        }
+        let mut status = -1;
+        assert_eq!(unsafe { waitpid(child, &mut status, 0) }, child);
+        assert_eq!(status, 0);
+    }
+
     #[test]
     fn borrowed_devices() {
         let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
@@ -142,12 +187,14 @@ mod counters {
                         registers: [ordinal * 4; 5],
                         read_end: 4096,
                     };
+                    super::DRIVER.with_borrow_mut(|d| d.cuda_reply = Some((36, 0, 3_996_000)));
                     let extra = [ordinal * 8; 15];
                     assert_eq!(unsafe { rupti_pm_attach_full(&source, &extra, 64) }, 0);
                     assert_eq!(unsafe { rupti_pm_attach(&source) }, -16);
                     gate.wait();
                     assert_eq!(rupti_pm_auto_open(ordinal), 0);
                     assert_eq!(rupti_pm_auto_close(ordinal), 0);
+                    check_busy_peaks(ordinal, [7_928_064_000_000, 0]);
                     let mut sample = FullSnapshot::default();
                     assert_eq!(
                         unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
@@ -157,6 +204,26 @@ mod counters {
                     assert_eq!(sample.words[5..], extra);
                     assert_eq!(sample.peak_warps, 64);
                     assert_eq!(rupti_pm_detach(ordinal), 0);
+                    let mut peaks = [0; 2];
+                    assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, -19);
+                    // Without RM width, borrowed sources need a discrete CUDA device.
+                    super::DRIVER.with_borrow_mut(|d| {
+                        d.fb_width = Some(0);
+                        d.memory_width = 8192;
+                        d.integrated = ordinal == 15;
+                    });
+                    assert_eq!(unsafe { rupti_pm_attach(&source) }, 0);
+                    assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, 0);
+                    let dram = if ordinal == 15 { 0 } else { 8_183_808_000_000 };
+                    assert_eq!(peaks, [dram, 0]);
+                    assert_eq!(rupti_pm_detach(ordinal), 0);
+                    let d = super::DRIVER.take();
+                    assert_eq!((d.lib_opens, d.lib_closes), (2, 2));
+                    if d.integrated {
+                        assert_eq!(d.attributes, [36, 36, 18]);
+                    } else {
+                        assert_eq!(d.attributes, [36, 36, 18, 37]);
+                    }
                     assert_eq!(
                         unsafe { rupti_pm_snapshot_full(ordinal, Some(now), &mut sample) },
                         -19
@@ -201,7 +268,12 @@ struct Driver {
     stat_calls: usize,
     minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
+    lib_opens: usize,
     lib_closes: usize,
+    attributes: Vec<i32>,
+    fb_width: Option<u32>,
+    integrated: bool,
+    dma_overflow: bool,
     fb_error: bool,
     lts_count: u32,
     memory_width: i32,
@@ -293,6 +365,7 @@ mod rm {
     }
 
     pub(super) unsafe fn dlopen(_: *const c_char, _: i32) -> *mut c_void {
+        DRIVER.with_borrow_mut(|d| d.lib_opens += 1);
         if DRIVER.with_borrow(|d| d.cuda_reply.is_some()) {
             core::ptr::dangling_mut()
         } else {
@@ -318,8 +391,11 @@ mod rm {
         })
     }
     unsafe extern "C" fn attribute(out: *mut i32, key: i32, _: i32) -> i32 {
+        DRIVER.with_borrow_mut(|d| d.attributes.push(key));
         let (rc, value) = DRIVER.with_borrow(|d| match d.cuda_reply {
             Some((attr, rc, value)) if attr == key => (rc, value),
+            Some((36, _, _)) if key == 33 => (0, 42),
+            _ if key == 18 => (0, i32::from(d.integrated)),
             _ if key == 37 => (0, d.memory_width),
             _ => (0, 0),
         });
@@ -498,12 +574,12 @@ mod rm {
                 *(p as *mut [u32; 8]) = [id, 0, 0, 0, 0, 0, 0, 0];
             }
             0x20801303 => {
-                assert_eq!(c.object, counter_ops::SUB);
+                assert!(c.object == counter_ops::SUB || c.object == 11);
                 assert_eq!(c.size, 1028);
                 let frame = &mut *(p as *mut FbInfoV2);
                 assert_eq!(frame.list_size, 1);
                 frame.entries[0].data = match frame.entries[0].index {
-                    11 => 7936,
+                    11 => d.fb_width.unwrap_or(7936),
                     35 => d.lts_count,
                     _ => panic!("unexpected FB index"),
                 };
@@ -594,7 +670,7 @@ mod rm {
                 if cur.update != 0 {
                     cur.available = d.dma_avail;
                     cur.put = d.dma_consumed + d.dma_avail;
-                    cur.overflow = 0;
+                    cur.overflow = u8::from(d.dma_overflow);
                 }
             }
             _ => {}
@@ -644,9 +720,12 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         pkt(0x06, 0x1f5, 36_000, 50, 80, 0, 0, 2),
         pkt(0x06, 0x1f5, 36_000, 75, 120, 0, 0, 2),
         pkt(0x0a, 0x14f, 0, 50, 60, 0, 0, 2),
-        // Two FBP records share the clock. Only sector counts are additive.
+        // Start at idle, then keep the faster clock through idle and empty packets.
+        pkt(0x0a, 0x151, 30_000, 0, 0, 0, 0, 2),
         pkt(0x0a, 0x151, 191_700, 19_000_000, 0, 0, 0, 2),
         pkt(0x0a, 0x151, 191_700, 18_402_000, 0, 0, 0, 2),
+        pkt(0x0a, 0x151, 30_000, 0, 0, 0, 0, 2),
+        pkt(0x0a, 0x151, 0, 0, 0, 0, 0, 2),
         pkt(0x06, 0x1f4, 0, 10, 20, 0, 0, 2),
     ];
     let avail = (packets.len() * 32) as u64;
@@ -654,16 +733,21 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         card_info: true,
         mode: 0,
         extra_pools: true,
+        cuda_reply: Some((36, 0, 3_996_000)),
+        lts_count: 188,
         dma_avail: avail,
         dma_packets: packets,
         ..Default::default()
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
 
-    // No clock observations yet and no loaded CUDA library.
+    // Opening again leaves the same session and its cached topology intact.
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
     let mut peaks = [u64::MAX; 2];
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-    assert_eq!(peaks, [0, 0]);
+    assert_eq!(peaks, [7_928_064_000_000, 0]);
+    assert_eq!(unsafe { counters::rupti_pm_peaks(16, &mut peaks) }, -22);
+    counters::check_fork();
 
     // Auto-open exposes event counts only through DMA, never as clock snapshots.
     extern "C" fn now_fn() -> u64 {
@@ -749,8 +833,6 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         out[0].peak_warps,
         out[0].time - snap1.time,
         out[0].reserved,
-        0,
-        0,
     );
     assert_eq!((clk_num, clk_den), (36_000_000_000_000, 200_000));
 
@@ -759,26 +841,28 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
         -22
     );
     assert_eq!(delta[2], 37_402_000);
-    for (error, rc, slices, expected) in [
-        (false, 0, 211, [7_928_064_000_000, 1_213_461_000_000]),
-        (false, 0, 128, [7_928_064_000_000, 736_128_000_000]),
-        (false, 0, 0, [7_928_064_000_000, 0]),
-        (true, 0, 211, [8_183_808_000_000, 0]),
-        (false, 1, 211, [0, 1_213_461_000_000]),
-        (true, 1, 211, [0, 0]),
-    ] {
-        DRIVER.with_borrow_mut(|d| {
-            d.fb_error = error;
-            d.lts_count = slices;
-            d.cuda_reply = Some((36, rc, 3_996_000));
-            d.memory_width = 8192;
-        });
-        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-        assert_eq!(peaks, expected);
-    }
+    let expected = [7_928_064_000_000, 1_081_188_000_000];
+    counters::check_busy_peaks(0, expected);
+    counters::check_stream_clock(1_000_000, 1_917_000);
+    assert_eq!(counters::rupti_pm_detach(0), 0);
+    DRIVER.with_borrow_mut(|d| d.dma_overflow = true);
+    assert_eq!(unsafe {
+        counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+    }, 0);
+    assert_eq!((count, overflow), (0, 1));
+    counters::check_stream_clock(0, 1_917_000);
+    assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
+    assert_eq!(peaks, expected);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
+    assert_eq!(peaks, [expected[0], 0]);
+    counters::check_stream_clock(0, 0);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
-    assert_eq!(d.lib_closes, 6);
+    assert_eq!((d.lib_opens, d.lib_closes), (1, 1));
+    assert_eq!(d.attributes, [50, 33, 34, 36]);
+    assert_eq!(d.calls.iter().filter(|&&cmd| cmd == FB_GET_INFO_V2).count(), 2);
     assert_eq!(d.opened.len(), d.closed.len());
     assert!(!d.handles.device && !d.handles.subdevice);
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, -19);
@@ -822,6 +906,7 @@ fn hopper_gh100_periodic_pma_dma_stream() {
         ..Default::default()
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    counters::check_busy_peaks(0, [0, 0]);
     // Hopper must start hardware periodic PMA DMA directly (0, not -95)!
     assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
     let mut out = [
@@ -914,6 +999,36 @@ fn gb202_no_sys_collision_and_gpc1_spill() {
 }
 
 #[test]
+fn memory_width_fallback() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for (arch, width, error, rc, expected) in [
+        (0x1a0, 0, false, 0, 8_183_808_000_000),
+        (0x1a0, 7936, true, 0, 8_183_808_000_000),
+        (0x1a0, 7936, false, 1, 0),
+        (0x1a0, 7936, true, 1, 0),
+        (0x170, 0, false, 0, 0),
+        (0x1b0, 0, false, 0, 0),
+        (0x1b0, 256, false, 0, 255_744_000_000),
+    ] {
+        DRIVER.replace(Driver {
+            card_info: true, mode: 1, arch, impl_id: 0xb,
+            gpc_mask: 0xf, tpc_mask: 0x3f, max_tpc_val: 6,
+            fb_error: error, fb_width: Some(width), memory_width: 8192,
+            cuda_reply: Some((36, rc, 3_996_000)),
+            ..Default::default()
+        });
+        assert_eq!(counters::rupti_pm_auto_open(0), 0);
+        let mut peaks = [u64::MAX; 2];
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
+        assert_eq!(peaks, [expected, 0]);
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+        let d = DRIVER.take();
+        assert_eq!(d.attributes.contains(&37), arch == 0x1a0 && (width == 0 || error));
+        assert_eq!((d.lib_opens, d.lib_closes), (1, 1));
+    }
+}
+
+#[test]
 fn gb20b_lts_and_fbpa_unit_muxes() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     DRIVER.replace(Driver {
@@ -924,10 +1039,28 @@ fn gb20b_lts_and_fbpa_unit_muxes() {
         gpc_mask: 0xf,
         tpc_mask: 0x3f,
         max_tpc_val: 6,
+        fb_width: Some(0),
+        lts_count: 16,
+        memory_width: 256,
+        cuda_reply: Some((36, 0, 8_533_000)),
+        dma_avail: 96,
+        dma_packets: vec![
+            [0, 0x0e00_ff00, 0, 0, 1, 0, 1_000_000, 0],
+            [0, 0x0e00_ff00, 0, 0, 2, 0, 1_100_000, 0],
+            [191_700, 0x0a01_5100, 100, 0, 0, 0, 2, 0],
+        ],
         ..Default::default()
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
     assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let mut out = [counters::FullSnapshot::default(); 2];
+    let (mut count, mut overflow) = (0, 0);
+    assert_eq!(unsafe {
+        counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+    }, 0);
+    assert_eq!((count, overflow), (1, 0));
+    counters::check_busy_peaks(0, [0, 32 * 1_917_000_000]);
+    DRIVER.with_borrow(|d| assert!(!d.attributes.contains(&37)));
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
     let d = DRIVER.take();
@@ -1215,7 +1348,7 @@ fn ring_and_metrics() {
     assert!(r.catch_up(7, 3).overflow);
     assert_eq!(SampleRing::index(u64::MAX, 4), 3);
     let evaluate = |metric, d: &[u32; 20], warps, ns, parts| {
-        eval_metric(metric, d, warps, ns, parts, 10_000_000, 20_000_000)
+        eval_metric_with_peaks(metric, d, warps, ns, parts, 10_000_000, 20_000_000)
     };
     for metric in 0..35 {
         let mask = rupti::pma::metric_slot_mask(metric);

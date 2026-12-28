@@ -423,6 +423,7 @@ pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
 pub const PM_ALL_METRICS: u32 = (1u32 << PM_COUNTER_SLOTS) - 1;
 pub const PM_BASIC_METRICS: u32 = (1u32 << 5) - 1;
+pub const PM_HEADER_SIZE_V1: usize = 16;
 pub const PM_HEADER_SIZE: usize = 32;
 pub const PM_SAMPLE_SIZE: usize = 104;
 
@@ -441,6 +442,27 @@ pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
         return None;
     }
     Some(cap)
+}
+
+/// Both headers are shorter than one sample, so the remainder identifies the format.
+pub fn profiler_image_layout(bytes: usize) -> Option<(usize, usize)> {
+    let header = bytes % PM_SAMPLE_SIZE;
+    let cap = bytes / PM_SAMPLE_SIZE;
+    if (header == PM_HEADER_SIZE || header == PM_HEADER_SIZE_V1) && cap > 0 && cap <= PM_MAX_SAMPLES
+    {
+        Some((header, cap))
+    } else {
+        None
+    }
+}
+
+pub fn profiler_sample_offset_in(header_size: usize, index: usize) -> Option<usize> {
+    if (header_size == PM_HEADER_SIZE || header_size == PM_HEADER_SIZE_V1) && index < PM_MAX_SAMPLES
+    {
+        Some(header_size + index * PM_SAMPLE_SIZE)
+    } else {
+        None
+    }
 }
 
 pub fn profiler_image_header_valid(

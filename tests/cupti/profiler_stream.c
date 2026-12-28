@@ -10,13 +10,16 @@
 // GPUs 0 and 1 have borrowed collectors. Higher ordinals require automatic setup.
 static atomic_uint ticks[16];
 static atomic_int opened[16];
+static atomic_uint peak_reads;
 
 int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
     if (ordinal != 4)
         return -ENODEV;
     assert(opened[ordinal]);
-    out[0] = 1000000;
-    out[1] = 2000000;
+    // An idle first batch, a busy second batch and a missing observation.
+    unsigned batch = atomic_fetch_add(&peak_reads, 1);
+    out[0] = batch == 1 ? 1000000 : 0;
+    out[1] = batch == 0 ? 300000 : batch == 1 ? 2000000 : 0;
     return 0;
 }
 int rupti_pm_auto_open(uint32_t ordinal) {
@@ -81,8 +84,9 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
     }
     if (ordinal != 4)
         return -ENOTSUP;
-    // 300 queued snapshots must have drained in exactly 2 calls (256 + 44), not 38 calls at batch=8!
-    assert(atomic_load(&dma_drain_calls) == 2);
+    // Two initial drains followed by two single-sample updates.
+    assert(atomic_load(&dma_drain_calls) == 4);
+    assert(atomic_load(&peak_reads) == 3);
     atomic_store(&dma_started, 0);
     // Trigger a hardware PMA overflow right as stop_pm() drains!
     atomic_store(&dma_overflow_on_stop, 1);
@@ -100,7 +104,9 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
         return -ENOTSUP;
     // Verify drain batch size was increased to 256 (not 8)!
     assert(max_out == 256);
-    atomic_fetch_add(&dma_drain_calls, 1);
+    unsigned call = atomic_fetch_add(&dma_drain_calls, 1);
+    if (call == 2 || call == 3)
+        atomic_store(&dma_pending, 1);
     if (atomic_exchange(&dma_overflow_on_stop, 0)) {
         *count_out = 0;
         *overflow_out = 1;
@@ -421,6 +427,15 @@ int main(void) {
     PmSamplingGetCounterDataInfo info4 = {sizeof info4, NULL, data4, sizeof data4, 0, 0, 0};
     assert(!cuptiPmSamplingGetCounterDataInfo(&info4));
     assert(info4.numCompletedSamples == 299);
+    ImageHeader current;
+    memcpy(&current, data4, sizeof current);
+    assert(current.peak_dram_bps == 0 && current.peak_lts_sps == 300000);
+    for (size_t n = 300; n <= 301; ++n) {
+        assert(!cuptiPmSamplingDecodeData(&dec4));
+        memcpy(&current, data4, sizeof current);
+        assert(current.count == n && !dec4.overflow);
+        assert(current.peak_dram_bps == 1000000 && current.peak_lts_sps == 2000000);
+    }
     // Verify all 21 original metrics evaluate cleanly from the DMA samples.
     double res4[21] = {0};
     double exp4[21] = {10, 20, 15, 50, 5, 25, 50, 80, 75, 90, 40,
@@ -517,6 +532,37 @@ int main(void) {
         assert(results[21 + i] == derived_exp[i]);
     for (unsigned i = 0; i < 9; ++i)
         assert(results[44 + i] == expected_pct[i]);
+
+    // Legacy samples start immediately after the plan and count.
+    typedef struct { MetricPlan plan; size_t count; } ImageHeaderV1;
+    struct { ImageHeaderV1 header; CounterSample sample; } legacy = {{current.plan, 1}, {0}};
+    _Static_assert(sizeof(ImageHeaderV1) == 16 && sizeof legacy == 120, "legacy layout");
+    memcpy(&legacy.sample, data4 + sizeof current, sizeof legacy.sample);
+    uint8_t *old = (uint8_t *)&legacy;
+    PmSamplingGetCounterDataInfo old_info = {sizeof old_info, NULL, old, sizeof legacy, 0, 0, 0};
+    assert(!cuptiPmSamplingGetCounterDataInfo(&old_info));
+    assert(old_info.numTotalSamples == 1 && old_info.numCompletedSamples == 1);
+    PmSamplingCounterDataGetSampleInfo old_sample = {sizeof old_sample, NULL, obj4, old,
+                                                     sizeof legacy, 0, 0, 0};
+    assert(!cuptiPmSamplingCounterDataGetSampleInfo(&old_sample));
+    assert(old_sample.startTimestamp == 100000 && old_sample.endTimestamp == 200000);
+    batch.pCounterDataImage = old;
+    batch.counterDataImageSize = sizeof legacy;
+    for (unsigned i = 0; i < 53; ++i)
+        results[i] = -1;
+    assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
+    for (unsigned i = 0; i < 21; ++i)
+        assert(results[i] == exp4[i]);
+    for (unsigned i = 0; i < 23; ++i)
+        assert(results[21 + i] == derived_exp[i]);
+    for (unsigned i = 44; i < 53; ++i)
+        assert(results[i] == 0.0);
+    PmSamplingCounterDataImageInitialize old_init = {sizeof old_init, NULL, obj4, sizeof legacy, old};
+    PmSamplingDecodeData old_decode = {sizeof old_decode, NULL, obj4, old, sizeof legacy, 0, 0};
+    assert(cuptiPmSamplingCounterDataImageInitialize(&old_init) == 1);
+    assert(cuptiPmSamplingDecodeData(&old_decode) == 1);
+    legacy.header.count = 2;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&batch) == 1);
 
     // Overlong (>=128 byte) metric name must fail cleanly with CUPTI_ERROR_NOT_SUPPORTED (27).
     const char *overlong[1] = {

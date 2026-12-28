@@ -661,20 +661,28 @@ theorem profiler_run_entry_begin_before_finish :
     Requires «cupti_profiler_run_entry» 36 "rupti_cupti::ffi::finish" "rupti_cupti::ffi::begin" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
-theorem profiler_image_info_cap_before_read :
-    Requires «cupti_profiler_image_info» 4 "core::ptr::const_ptr::read_unaligned" "rupti_cupti::profiler::capacity_of" :=
+theorem profiler_image_valid_before_layout :
+    Requires «cupti_profiler_image_info» 2 "rupti::cupti_ops::profiler_image_layout" "rupti_cupti::common::valid" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
+theorem profiler_layout_before_v1_read :
+    Requires «cupti_profiler_image_info» 7 "core::ptr::const_ptr::read_unaligned" "rupti::cupti_ops::profiler_image_layout" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 18, 19, 20] (by decide +kernel) (by decide +kernel)
+
+theorem profiler_layout_before_v2_read :
+    Requires «cupti_profiler_image_info» 10 "core::ptr::const_ptr::read_unaligned" "rupti::cupti_ops::profiler_image_layout" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 18, 19, 20] (by decide +kernel) (by decide +kernel)
+
 theorem profiler_image_info_read_before_valid :
-    Requires «cupti_profiler_image_info» 5 "rupti::cupti_ops::profiler_image_header_valid" "core::ptr::const_ptr::read_unaligned" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 8, 9, 10, 11, 12] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_image_info» 12 "rupti::cupti_ops::profiler_image_header_valid" "core::ptr::const_ptr::read_unaligned" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 15, 16, 17, 18, 19, 20] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_read_sample_info_before_offset :
-    Requires «cupti_profiler_read_sample» 5 "rupti::cupti_ops::profiler_sample_offset" "rupti_cupti::profiler::image_info" :=
+    Requires «cupti_profiler_read_sample» 5 "rupti::cupti_ops::profiler_sample_offset_in" "rupti_cupti::profiler::image_info" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_read_sample_offset_before_read :
-    Requires «cupti_profiler_read_sample» 10 "core::ptr::const_ptr::read_unaligned" "rupti::cupti_ops::profiler_sample_offset" :=
+    Requires «cupti_profiler_read_sample» 10 "core::ptr::const_ptr::read_unaligned" "rupti::cupti_ops::profiler_sample_offset_in" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 14, 16, 17, 18, 19, 20] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_read_cstr :
@@ -686,14 +694,14 @@ theorem profiler_select_metrics_valid_before_slot_mask :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_slot_mask_before_eval :
-    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric" "rupti::pma::metric_slot_mask" :=
+    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric_with_peaks" "rupti::pma::metric_slot_mask" :=
   requires_of_cut _ _ _ _
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
      35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54]
     (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_eval :
-    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric" "rupti_cupti::common::valid" :=
+    Requires «cupti_profiler_select_metrics» 29 "rupti::pma::eval_metric_with_peaks" "rupti_cupti::common::valid" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 52, 53] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_copy_out :
@@ -992,9 +1000,9 @@ theorem counter_operational_card_error_no_fallback {trace k}
     [19, 20, 21, 22] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_cuda_library_closed {trace}
-    (path : Walk counters_cuda_device_pci (branchTarget counters_cuda_device_pci 5 false) trace 20) :
+    (path : Walk counters_with_cuda (branchTarget counters_with_cuda 3 false) trace 12) :
     ∃ b ∈ trace, b.event = "rupti::rm::dlclose" :=
-  Flow.precedes _ _ _ [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21] (by decide +kernel) path
+  Flow.precedes _ _ _ [8, 9, 10, 13, 14, 15, 16, 17] (by decide +kernel) path
 
 theorem chip_card_success_uses_cards {trace}
     (path : Walk counter_ops_resolve_gpu_ops (branchTarget counter_ops_resolve_gpu_ops 4 true) trace 22) :
@@ -1752,24 +1760,24 @@ theorem counter_cuda_invalid_device_dispatch :
   by decide +kernel
 
 theorem counter_cuda_device_status :
-    (counters_cuda_pci.code[1]?).map
-      (chipCall "rupti::counter_ops::cuda_pci_status" "rc_5 = cuda_pci_status(move _6)") = some true ∧
-    (counters_cuda_pci.code[2]?).map (chipCall "Switch" "copy rc_5; _11 = move _12 != const 0i32") =
+    (counters_cuda_device.code[9]?).map
+      (chipCall "rupti::counter_ops::cuda_pci_status" "rc = cuda_pci_status(move _24)") = some true ∧
+    (counters_cuda_device.code[10]?).map (chipCall "Switch" "copy rc; _30 = move _31 != const 0i32") =
       some true ∧
-    (counters_cuda_pci.code[branchTarget counters_cuda_pci 2 true]?).map
-      (chipCall "Goto" "copy rc_5; _0 = (move _13, const 0u32, const 0u16, const 0u16)") = some true :=
+    (counters_cuda_device.code[branchTarget counters_cuda_device 10 true]?).map
+      (chipCall "Goto" "copy rc; _0 = Result::Err { _0: move _32 }") = some true :=
   by decide +kernel
 
 theorem counter_cuda_attribute_status :
-    (counters_cuda_pci.code[20]?).map
-      (chipCall "rupti::counter_ops::cuda_pci_status" "rc_35 = cuda_pci_status(move _36)") = some true ∧
-    (counters_cuda_pci.code[21]?).map (chipCall "Switch" "copy rc_35; _41 = move _42 != const 0i32") =
+    (counters_cuda_pci.code[16]?).map
+      (chipCall "rupti::counter_ops::cuda_pci_status" "rc = cuda_pci_status(move _25)") = some true ∧
+    (counters_cuda_pci.code[17]?).map (chipCall "Switch" "copy rc; _30 = move _31 != const 0i32") =
       some true ∧
-    (counters_cuda_pci.code[branchTarget counters_cuda_pci 21 true]?).map
-      (chipCall "Drop" "copy rc_35; _0 = (move _43, const 0u32, const 0u16, const 0u16)") = some true :=
+    (counters_cuda_pci.code[branchTarget counters_cuda_pci 17 true]?).map
+      (chipCall "Drop" "copy rc; _0 = (move _32, const 0u32, const 0u16, const 0u16)") = some true :=
   by decide +kernel
 
-theorem counter_cuda_conversion_error (pc : Nat) (h : pc = 13 ∨ pc = 14 ∨ pc = 15) :
+theorem counter_cuda_conversion_error (pc : Nat) (h : pc = 9 ∨ pc = 10 ∨ pc = 11) :
     (counters_cuda_pci.code[branchTarget counters_cuda_pci pc false]?).map
       (chipCall "Goto" "_0 = (const -5i32, const 0u32, const 0u16, const 0u16)") = some true := by
   rcases h with rfl | rfl | rfl <;> decide +kernel
@@ -1833,7 +1841,7 @@ theorem profiler_stop_skip_no_collect {trace k}
 theorem profiler_decode_no_collect {trace k}
     (path : Walk «cupti_profiler_op_decode» 0 trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::collect_sample" :=
-  excludes_walk (List.range 64) (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range cupti_profiler_op_decode.code.length) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_time_trigger_no_clock_query {trace k}
     (path : Walk «cupti_profiler_op_configure_pm»
@@ -1937,76 +1945,200 @@ theorem profiler_disable_clear_config_before_release_object :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 11, 12] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_info_before_pull :
-    Requires «cupti_profiler_op_decode» 13 "rupti_cupti::profiler::drain_dma_samples" "rupti_cupti::profiler::image_info" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 14 "rupti_cupti::profiler::drain_dma_samples" "rupti_cupti::profiler::image_info" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_pull_before_catchup :
-    Requires «cupti_profiler_op_decode» 19 "rupti::pma::catch_up" "rupti_cupti::profiler::drain_dma_samples" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 20 "rupti::pma::catch_up" "rupti_cupti::profiler::drain_dma_samples" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_pull_before_peaks :
     Requires «cupti_profiler_op_decode» 23 "rupti_cupti::profiler::image_peaks" "rupti_cupti::profiler::drain_dma_samples" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_catchup_before_copy :
-    Requires «cupti_profiler_op_decode» 37 "rupti_cupti::profiler::copy_sample" "rupti::pma::catch_up" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 42 "rupti_cupti::profiler::copy_sample" "rupti::pma::catch_up" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_offset_before_copy :
-    Requires «cupti_profiler_op_decode» 37 "rupti_cupti::profiler::copy_sample" "rupti::cupti_ops::profiler_sample_offset" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 42 "rupti_cupti::profiler::copy_sample" "rupti::cupti_ops::profiler_sample_offset" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_catchup_before_write_hdr :
-    Requires «cupti_profiler_op_decode» 48 "core::ptr::mut_ptr::write_unaligned" "rupti::pma::catch_up" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 53 "core::ptr::mut_ptr::write_unaligned" "rupti::pma::catch_up" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_decode_write_hdr_before_release :
-    Requires «cupti_profiler_op_decode» 54 "rupti_cupti::profiler::release_ring" "core::ptr::mut_ptr::write_unaligned" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 58, 59, 60, 61, 62, 63] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_decode» 59 "rupti_cupti::profiler::release_ring" "core::ptr::mut_ptr::write_unaligned" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem fb_subdevice_before_control :
     Requires «counters_fb_info» 3 "rupti::profiler::cmd" "rupti::counters::rm_from_ids" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
+-- Repeated calls with the same event must cross the specified block.
+private def siteCut (f : Body) (site pc : Nat) (region : List Nat) : Bool :=
+  region.contains 0 && region.all fun i =>
+    match f.code[i]? with
+    | none => false
+    | some b => i != pc && (i == site || b.next.all region.contains)
+
+private theorem requires_of_site (f : Body) (pc : Nat) (ev req : String)
+    (site : Nat) (operand : String) (region : List Nat)
+    (hev : (f.code[pc]?).map Block.event = some ev)
+    (hsite : (f.code[site]?).map (chipCall req operand) = some true)
+    (hcut : siteCut f site pc region = true) : Requires f pc ev req := by
+  refine ⟨hev, ?_⟩
+  simp only [siteCut, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hcut
+  intro trace path
+  suffices ∀ i, Walk f i trace pc → i ∈ region → ∃ b ∈ trace, b.event = req from
+    this 0 path hcut.1
+  clear path
+  intro i walk
+  generalize eq : pc = k at walk
+  induction walk with
+  | nil i =>
+    intro mem
+    have h := hcut.2 i mem
+    subst i
+    cases hx : f.code[pc]? <;> simp [hx] at h
+  | @step i j k b t block edge _ ih =>
+    intro mem
+    by_cases found : i = site
+    · subst i
+      simp [block, chipCall] at hsite
+      exact ⟨b, by simp, hsite.1⟩
+    have h := hcut.2 i mem
+    simp [block, found] at h
+    obtain ⟨x, hx, he⟩ := ih eq (h.2 _ edge)
+    exact ⟨x, List.mem_cons_of_mem _ hx, he⟩
+
+theorem peaks_fb_indices :
+    (counters_fb_bus_width.code[0]?).map
+      (chipCall "rupti::counters::fb_info" "read FB_BUS_WIDTH") = some true ∧
+    (counters_fb_lts_count.code[0]?).map
+      (chipCall "rupti::counters::fb_info" "read FB_LTS_COUNT") = some true :=
+  by decide +kernel
+
+theorem peaks_reader_calls :
+    counters_rupti_pm_peaks.code.map Block.event =
+      ["rupti::common::valid", "Switch", "core::slice::get", "Switch",
+       "rupti::counters::getpid", "core::sync::atomic::load", "Switch", "Goto",
+       "core::sync::atomic::load", "core::sync::atomic::load", "core::sync::atomic::load",
+       "Switch", "Goto", "Goto", "core::ptr::mut_ptr::write", "Goto", "Goto", "Goto",
+       "Return", "UnwindResume"] := by decide +kernel
+
 theorem memory_driver_before_lookup :
-    Requires «counters_memory_attributes» 6 "rupti::rm::dlsym" "rupti::rm::dlopen" :=
-  requires_of_cut _ _ _ _ [0, 1, 26] (by decide +kernel) (by decide +kernel)
+    Requires «counters_with_cuda» 8 "rupti::counters::cuda_device" "rupti::rm::dlopen" :=
+  requires_of_cut _ _ _ _ [0, 1, 15, 16, 17] (by decide +kernel) (by decide +kernel)
 
-theorem memory_lookup_before_device :
-    Requires «counters_memory_attributes» 13 "Indirect" "rupti::rm::dlsym" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 25, 26] (by decide +kernel) (by decide +kernel)
-
-theorem memory_device_before_clock :
-    Requires «counters_memory_attributes» 15 "rupti::counters::memory_attributes::call" "Indirect" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 23, 24, 25, 26] (by decide +kernel) (by decide +kernel)
-
-theorem memory_device_before_width :
-    Requires «counters_memory_attributes» 17 "rupti::counters::memory_attributes::call" "Indirect" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 23, 24, 25, 26] (by decide +kernel) (by decide +kernel)
+theorem memory_device_before_dispatch :
+    Requires «counters_with_cuda» 9 "Trait::call_once" "rupti::counters::cuda_device" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 15, 16, 17] (by decide +kernel) (by decide +kernel)
 
 theorem memory_open_before_close :
-    Requires «counters_memory_attributes» 23 "rupti::rm::dlclose" "rupti::rm::dlopen" :=
-  requires_of_cut _ _ _ _ [0, 1, 26] (by decide +kernel) (by decide +kernel)
+    Requires «counters_with_cuda» 10 "rupti::rm::dlclose" "rupti::rm::dlopen" :=
+  requires_of_cut _ _ _ _ [0, 1, 15, 16, 17] (by decide +kernel) (by decide +kernel)
 
-theorem peaks_valid_before_access :
-    Requires «counters_rupti_pm_peaks» 2 "rupti::counters::access" "rupti::common::valid" :=
+theorem memory_lookup_before_device :
+    Requires «counters_cuda_device» 8 "Indirect" "rupti::rm::dlsym" :=
+  requires_of_site _ _ _ _ 4 "dlsym(move _11" [0, 1, 2, 3, 4, 16] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem memory_clock_before_width :
+    Requires «counters_memory_attributes» 13 "rupti::counters::memory_attributes::call" "rupti::counters::memory_attributes::call" :=
+  requires_of_site _ _ _ _ 1 "read MEMORY_CLOCK_RATE" [0, 1, 20, 21] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_attach_before_cuda :
+    Requires «counters_attach_call_once» 4 "rupti::counters::with_cuda" "rupti::counter_ops::attach_slot_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 7] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_open_before_publish :
+    Requires «counters_rupti_pm_auto_open_Closure_call_once» 2 "rupti::counters::publish_peaks" "rupti::counter_ops::auto_open_slot_ops" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_width_before_attributes :
-    Requires «counters_rupti_pm_peaks_call_once» 2 "rupti::counters::memory_attributes" "rupti::counters::fb_info" :=
+    Requires «counters_publish_peaks» 5 "rupti::counters::memory_attributes" "rupti::counters::fb_bus_width" :=
   requires_of_cut _ _ _ _ [0, 1, 13, 14] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_attributes_before_dram :
-    Requires «counters_rupti_pm_peaks_call_once» 3 "rupti::pma::peak_dram_bytes_per_sec" "rupti::counters::memory_attributes" :=
+    Requires «counters_publish_peaks» 6 "rupti::pma::peak_dram_bytes_per_sec" "rupti::counters::memory_attributes" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 12, 13, 14] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_topology_before_slice_store :
+    Requires «counters_publish_peaks» 7 "core::sync::atomic::store" "rupti::counters::fb_lts_count" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 12, 13, 14] (by decide +kernel) (by decide +kernel)
 
-theorem peaks_topology_before_lts :
-    Requires «counters_rupti_pm_peaks_call_once» 7 "rupti::pma::peak_lts_sectors_per_sec" "rupti::counters::fb_info" :=
-  requires_of_cut _ _ _ _ [0, 1, 13, 14] (by decide +kernel) (by decide +kernel)
+theorem peaks_dram_before_store :
+    Requires «counters_publish_peaks» 8 "core::sync::atomic::store" "rupti::pma::peak_dram_bytes_per_sec" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 12, 13, 14] (by decide +kernel) (by decide +kernel)
 
-theorem peaks_dram_before_write :
-    Requires «counters_rupti_pm_peaks_call_once» 10 "core::ptr::mut_ptr::write" "rupti::pma::peak_dram_bytes_per_sec" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 12, 13, 14] (by decide +kernel) (by decide +kernel)
+theorem peaks_dram_store_before_pid :
+    Requires «counters_publish_peaks» 10 "core::sync::atomic::store" "core::sync::atomic::store" :=
+  requires_of_site _ _ _ _ 8 ".peak_dram_bps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_lts_reset_before_pid :
+    Requires «counters_publish_peaks» 10 "core::sync::atomic::store" "core::sync::atomic::store" :=
+  requires_of_site _ _ _ _ 9 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_start_before_reset :
+    Requires «counters_rupti_pm_stream_start_call_once» 2 "core::sync::atomic::store" "rupti::counter_ops::stream_start_slot_ops" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_drain_before_lts :
+    Requires «counters_rupti_pm_stream_drain_call_once» 8 "rupti::pma::peak_lts_sectors_per_sec" "rupti::counter_ops::stream_drain_slot_ops" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_slices_before_lts :
+    Requires «counters_rupti_pm_stream_drain_call_once» 8 "rupti::pma::peak_lts_sectors_per_sec" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 7 ".lts_count" [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_lts_before_store :
+    Requires «counters_rupti_pm_stream_drain_call_once» 9 "core::sync::atomic::store" "rupti::pma::peak_lts_sectors_per_sec" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_detach_before_clear :
+    Requires «counters_rupti_pm_detach_call_once» 3 "rupti::counters::clear_peaks" "rupti::counter_ops::detach_slot_ops" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_close_before_clear :
+    Requires «counters_rupti_pm_auto_close_call_once» 3 "rupti::counters::clear_peaks" "rupti::counter_ops::auto_close_slot_ops" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_unpublish_before_clear_dram :
+    Requires «counters_clear_peaks» 1 "core::sync::atomic::store" "core::sync::atomic::store" :=
+  requires_of_site _ _ _ _ 0 ".peak_pid" [0] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_unpublish_before_clear_lts :
+    Requires «counters_clear_peaks» 2 "core::sync::atomic::store" "core::sync::atomic::store" :=
+  requires_of_site _ _ _ _ 0 ".peak_pid" [0] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_valid_before_slot :
+    Requires «counters_rupti_pm_peaks» 2 "core::slice::get" "rupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_slot_before_pid :
+    Requires «counters_rupti_pm_peaks» 4 "rupti::counters::getpid" "core::slice::get" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 17, 18, 19] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_pid_before_check :
+    Requires «counters_rupti_pm_peaks» 5 "core::sync::atomic::load" "rupti::counters::getpid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 16, 17, 18, 19] (by decide +kernel) (by decide +kernel)
+
+theorem peaks_check_before_dram :
+    Requires «counters_rupti_pm_peaks» 8 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 5 ".peak_pid" [0, 1, 2, 3, 4, 5, 16, 17, 18, 19] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_dram_before_lts :
+    Requires «counters_rupti_pm_peaks» 9 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 8 ".peak_dram_bps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 16, 17, 18, 19] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_lts_before_recheck :
+    Requires «counters_rupti_pm_peaks» 10 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 9 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 17, 18, 19] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem peaks_recheck_before_write :
+    Requires «counters_rupti_pm_peaks» 14 "core::ptr::mut_ptr::write" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 10 ".peak_pid" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 16, 17, 18, 19] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_resolve_before_query :
     Requires «cupti_profiler_image_peaks» 3 "Indirect" "rupti_cupti::fn_from_ptr" :=
@@ -2022,7 +2154,7 @@ theorem peaks_header_before_sample :
 
 theorem peaks_packet_before_clock :
     Requires «counter_ops_drain_span_ops» 27 "rupti::counter_ops::lts_clock_khz" "rupti::pma::decode_pma_packet" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 36, 37, 38] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 39, 40, 41] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_deinit_null_checks_before_unlock :
     Requires «cupti_profiler_op_deinitialize» 33 "core::sync::atomic::store" "core::ptr::const_ptr::is_null" :=

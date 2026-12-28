@@ -4004,7 +4004,7 @@ def counter_ops.disarm_stream_units_ops
   ok os1
 
 /-- [rupti::pma::pm_periodic_stop_write]:
-    Source: 'src/core/pma.rs', lines 765:0-779:1
+    Source: 'src/core/pma.rs', lines 771:0-785:1
     Visibility: public -/
 def pma.pm_periodic_stop_write
   (v : pma.Variant) (i : Std.U32) :
@@ -4434,7 +4434,7 @@ def pma.pmm_domains
         ]))
 
 /-- [rupti::pma::pmm_extra_registers]:
-    Source: 'src/core/pma.rs', lines 666:0-685:1
+    Source: 'src/core/pma.rs', lines 672:0-691:1
     Visibility: public -/
 def pma.pmm_extra_registers
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 15#usize)) := do
@@ -4470,7 +4470,7 @@ def pma.pmm_extra_registers
       (Array Std.U32 15#usize) residual
 
 /-- [rupti::pma::max_warps_per_sm]:
-    Source: 'src/core/pma.rs', lines 639:0-651:1
+    Source: 'src/core/pma.rs', lines 650:0-657:1
     Visibility: public -/
 def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
   match v with
@@ -4478,8 +4478,8 @@ def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
   | pma.Variant.Volta => ok 64#u32
   | pma.Variant.Turing => ok 32#u32
   | pma.Variant.Ampere => ok 64#u32
-  | pma.Variant.Ga10x => ok 64#u32
-  | pma.Variant.Ga10b => ok 64#u32
+  | pma.Variant.Ga10x => ok 48#u32
+  | pma.Variant.Ga10b => ok 48#u32
   | pma.Variant.Hopper => ok 64#u32
   | pma.Variant.Ada => ok 48#u32
   | pma.Variant.Gb202 => ok 48#u32
@@ -4487,7 +4487,7 @@ def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
   | pma.Variant.Gb20b => ok 48#u32
 
 /-- [rupti::pma::peak_warps]:
-    Source: 'src/core/pma.rs', lines 654:0-661:1
+    Source: 'src/core/pma.rs', lines 660:0-667:1
     Visibility: public -/
 def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
   let i ← lift (UScalar.cast .U64 sm_count)
@@ -4752,7 +4752,7 @@ def counter_ops.auto_close_slot_ops
   else ok (0#i32, os, slot1)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]: loop body 0:
-    Source: 'src/core/pma.rs', lines 873:4-890:1
+    Source: 'src/core/pma.rs', lines 879:4-896:1
     Visibility: public -/
 @[rust_loop_body]
 def pma.pmm_stream_tpc_slot_loop.body
@@ -4793,7 +4793,7 @@ def pma.pmm_stream_tpc_slot_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]: loop 0:
-    Source: 'src/core/pma.rs', lines 873:4-890:1
+    Source: 'src/core/pma.rs', lines 879:4-896:1
     Visibility: public -/
 @[rust_loop]
 def pma.pmm_stream_tpc_slot_loop
@@ -4808,7 +4808,7 @@ def pma.pmm_stream_tpc_slot_loop
     (g, phys, «local», seen)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]:
-    Source: 'src/core/pma.rs', lines 860:0-890:1
+    Source: 'src/core/pma.rs', lines 866:0-896:1
     Visibility: public -/
 def pma.pmm_stream_tpc_slot
   (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
@@ -4834,7 +4834,7 @@ def pma.pmm_stream_tpc_slot
               0#u32 0#u32
 
 /-- [rupti::pma::pmm_tpc_mux_write]:
-    Source: 'src/core/pma.rs', lines 825:0-855:1
+    Source: 'src/core/pma.rs', lines 831:0-861:1
     Visibility: public -/
 def pma.pmm_tpc_mux_write
   (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
@@ -4896,7 +4896,7 @@ def pma.pmm_tpc_mux_write
           ok (core.option.Option.Some (i3, val, 16777215#u32))
 
 /-- [rupti::pma::pmm_unit_mux_write]:
-    Source: 'src/core/pma.rs', lines 783:0-816:1
+    Source: 'src/core/pma.rs', lines 789:0-822:1
     Visibility: public -/
 def pma.pmm_unit_mux_write
   (v : pma.Variant) (i : Std.U32) :
@@ -5153,7 +5153,7 @@ def counter_ops.program_stream_muxes_ops
   ok os3
 
 /-- [rupti::pma::pmm_metric_program_write]:
-    Source: 'src/core/pma.rs', lines 950:0-1094:1
+    Source: 'src/core/pma.rs', lines 956:0-1100:1
     Visibility: public -/
 def pma.pmm_metric_program_write
   (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
@@ -5367,7 +5367,7 @@ def pma.pmm_metric_program_write
             ok (core.option.Option.Some (i3, value))
 
 /-- [rupti::pma::pmm_stream_slot_tpc]:
-    Source: 'src/core/pma.rs', lines 936:0-946:1
+    Source: 'src/core/pma.rs', lines 942:0-952:1
     Visibility: public -/
 def pma.pmm_stream_slot_tpc
   (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -5384,7 +5384,7 @@ def pma.pmm_stream_slot_tpc
   | _ => ok core.option.Option.None
 
 /-- [rupti::pma::pmm_stream_unit]:
-    Source: 'src/core/pma.rs', lines 895:0-932:1
+    Source: 'src/core/pma.rs', lines 901:0-938:1
     Visibility: public -/
 def pma.pmm_stream_unit
   (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
@@ -5665,7 +5665,7 @@ def counter_ops.program_stream_units_ops
     max_tpc masks armed batch 0#usize 0#u32
 
 /-- [rupti::pma::pm_periodic_start_index]:
-    Source: 'src/core/pma.rs', lines 755:0-761:1
+    Source: 'src/core/pma.rs', lines 761:0-767:1
     Visibility: public -/
 def pma.pm_periodic_start_index
   (v : pma.Variant) : RustM (core.option.Option Std.U32) := do
@@ -5691,7 +5691,7 @@ def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
   else ok false
 
 /-- [rupti::pma::pm_periodic_ticks]:
-    Source: 'src/core/pma.rs', lines 689:0-699:1
+    Source: 'src/core/pma.rs', lines 695:0-705:1
     Visibility: public -/
 def pma.pm_periodic_ticks
   (v : pma.Variant) (interval_ns : Std.U64) :
@@ -5730,7 +5730,7 @@ def pma.pm_periodic_ticks
   else ok core.option.Option.None
 
 /-- [rupti::pma::pm_periodic_setup_write]:
-    Source: 'src/core/pma.rs', lines 706:0-752:1
+    Source: 'src/core/pma.rs', lines 712:0-758:1
     Visibility: public -/
 def pma.pm_periodic_setup_write
   (v : pma.Variant) (interval_ns : Std.U64) (i : Std.U32) :
@@ -6207,77 +6207,77 @@ def counter_ops.lts_clock_khz
       else ok (UScalar.cast .U32 khz)
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS_HIT]
-    Source: 'src/core/pma.rs', lines 1109:0-1109:43
+    Source: 'src/core/pma.rs', lines 1115:0-1115:43
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS]
-    Source: 'src/core/pma.rs', lines 1108:0-1108:39
+    Source: 'src/core/pma.rs', lines 1114:0-1114:39
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
 
 /-- [rupti::pma::PMA_TAG_FBP]
-    Source: 'src/core/pma.rs', lines 1107:0-1107:35
+    Source: 'src/core/pma.rs', lines 1113:0-1113:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_MATH]
-    Source: 'src/core/pma.rs', lines 1106:0-1106:45
+    Source: 'src/core/pma.rs', lines 1112:0-1112:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_SSB]
-    Source: 'src/core/pma.rs', lines 1105:0-1105:44
+    Source: 'src/core/pma.rs', lines 1111:0-1111:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_BAR]
-    Source: 'src/core/pma.rs', lines 1104:0-1104:44
+    Source: 'src/core/pma.rs', lines 1110:0-1110:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_WAIT]
-    Source: 'src/core/pma.rs', lines 1103:0-1103:45
+    Source: 'src/core/pma.rs', lines 1109:0-1109:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_LSB]
-    Source: 'src/core/pma.rs', lines 1102:0-1102:44
+    Source: 'src/core/pma.rs', lines 1108:0-1108:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
 
 /-- [rupti::pma::PMA_TAG_SM_ACTIVE]
-    Source: 'src/core/pma.rs', lines 1101:0-1101:41
+    Source: 'src/core/pma.rs', lines 1107:0-1107:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
 
 /-- [rupti::pma::PMA_TAG_SM_TENSOR]
-    Source: 'src/core/pma.rs', lines 1100:0-1100:41
+    Source: 'src/core/pma.rs', lines 1106:0-1106:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
 
 /-- [rupti::pma::PMA_TAG_SM_L1]
-    Source: 'src/core/pma.rs', lines 1099:0-1099:37
+    Source: 'src/core/pma.rs', lines 1105:0-1105:37
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
 
 /-- [rupti::pma::PMA_TAG_SM1]
-    Source: 'src/core/pma.rs', lines 1098:0-1098:35
+    Source: 'src/core/pma.rs', lines 1104:0-1104:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
 
 /-- [rupti::pma::PMA_TAG_SM0]
-    Source: 'src/core/pma.rs', lines 1097:0-1097:35
+    Source: 'src/core/pma.rs', lines 1103:0-1103:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
 
 /-- [rupti::pma::PMA_TAG_SYS]
-    Source: 'src/core/pma.rs', lines 1096:0-1096:35
+    Source: 'src/core/pma.rs', lines 1102:0-1102:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
 
 /-- [rupti::pma::pma_record_apply]:
-    Source: 'src/core/pma.rs', lines 1175:0-1237:1
+    Source: 'src/core/pma.rs', lines 1181:0-1243:1
     Visibility: public -/
 def pma.pma_record_apply
   (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
@@ -6414,7 +6414,7 @@ def pma.pma_record_apply
                               else ok (false, acc)
 
 /-- [rupti::pma::decode_pma_packet]:
-    Source: 'src/core/pma.rs', lines 1131:0-1170:1
+    Source: 'src/core/pma.rs', lines 1137:0-1176:1
     Visibility: public -/
 def pma.decode_pma_packet
   (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
@@ -6566,7 +6566,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti::counter_ops::drain_span_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1211:4-1252:5
+    Source: 'src/core/counter_ops.rs', lines 1211:4-1255:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.drain_span_ops_loop.body
@@ -6647,13 +6647,20 @@ def counter_ops.drain_span_ops_loop.body
                 ok (acc.lts_clk_khz, a, i4)
               else
                 do
-                let i4 ←
+                let (i4, a2) ←
                   if rec.tag = pma.PMA_TAG_FBP_LTS
                   then
-                    counter_ops.lts_clock_khz rec.elapsed acc.prev_ts
-                      acc.cur_ts
-                  else ok acc.lts_clk_khz
-                ok (i4, a, acc.cur_sm0_parts)
+                    do
+                    let khz ←
+                      counter_ops.lts_clock_khz rec.elapsed acc.prev_ts
+                        acc.cur_ts
+                    let i5 ←
+                      if khz > acc.lts_clk_khz
+                      then ok khz
+                      else ok acc.lts_clk_khz
+                    ok (i5, a)
+                  else ok (acc.lts_clk_khz, a)
+                ok (i4, a2, acc.cur_sm0_parts)
             ok
               {
                 acc
@@ -6666,7 +6673,7 @@ def counter_ops.drain_span_ops_loop.body
     else ok (done (off, acc, out, emitted))
 
 /-- [rupti::counter_ops::drain_span_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1211:4-1252:5
+    Source: 'src/core/counter_ops.rs', lines 1211:4-1255:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.drain_span_ops_loop
@@ -6684,7 +6691,7 @@ def counter_ops.drain_span_ops_loop
     (acc, out, emitted, off, full)
 
 /-- [rupti::counter_ops::drain_span_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1199:0-1254:1
+    Source: 'src/core/counter_ops.rs', lines 1199:0-1257:1
     Visibility: public -/
 def counter_ops.drain_span_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6740,7 +6747,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1256:0-1354:1
+    Source: 'src/core/counter_ops.rs', lines 1259:0-1357:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6806,7 +6813,6 @@ def counter_ops.drain_client_ops
                             get := i,
                             has_pending := false,
                             prev_ts := 0#u64,
-                            lts_clk_khz := 0#u32,
                             cur_words := a,
                             cur_sm0_parts := 0#u32
                         }
@@ -7109,7 +7115,7 @@ def counter_ops.drain_client_ops
                         { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1356:0-1400:1
+    Source: 'src/core/counter_ops.rs', lines 1359:0-1403:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7198,7 +7204,7 @@ def counter_ops.stream_start_slot_ops
             ok (rc, os2, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1402:0-1410:1
+    Source: 'src/core/counter_ops.rs', lines 1405:0-1413:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7227,7 +7233,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1412:0-1421:1
+    Source: 'src/core/counter_ops.rs', lines 1415:0-1424:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7248,7 +7254,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1424:0-1435:1
+    Source: 'src/core/counter_ops.rs', lines 1427:0-1438:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -7260,22 +7266,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1425:4-1425:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1428:4-1428:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1426:4-1426:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1429:4-1429:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1427:4-1427:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1430:4-1430:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1428:4-1428:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1431:4-1431:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 
@@ -8212,20 +8218,26 @@ def cupti_ops.PM_BASIC_METRICS : RustM Std.U32 := do
   let i ← 1#u32 <<< 5#i32
   i - 1#u32
 
+/-- [rupti::cupti_ops::PM_HEADER_SIZE_V1]
+    Source: 'src/core/cupti_ops.rs', lines 426:0-426:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def cupti_ops.PM_HEADER_SIZE_V1 : Std.Usize := 16#usize
+
 /-- [rupti::cupti_ops::PM_HEADER_SIZE]
-    Source: 'src/core/cupti_ops.rs', lines 426:0-426:37
+    Source: 'src/core/cupti_ops.rs', lines 427:0-427:37
     Visibility: public -/
 @[global_simps, irreducible]
 def cupti_ops.PM_HEADER_SIZE : Std.Usize := 32#usize
 
 /-- [rupti::cupti_ops::PM_SAMPLE_SIZE]
-    Source: 'src/core/cupti_ops.rs', lines 427:0-427:38
+    Source: 'src/core/cupti_ops.rs', lines 428:0-428:38
     Visibility: public -/
 @[global_simps, irreducible]
 def cupti_ops.PM_SAMPLE_SIZE : Std.Usize := 104#usize
 
 /-- [rupti::cupti_ops::profiler_valid_plan]:
-    Source: 'src/core/cupti_ops.rs', lines 429:0-431:1
+    Source: 'src/core/cupti_ops.rs', lines 430:0-432:1
     Visibility: public -/
 def cupti_ops.profiler_valid_plan
   (signature : Std.U32) (mask : Std.U32) : RustM Bool := do
@@ -8238,7 +8250,7 @@ def cupti_ops.profiler_valid_plan
   else ok false
 
 /-- [rupti::cupti_ops::profiler_image_capacity]:
-    Source: 'src/core/cupti_ops.rs', lines 434:0-444:1
+    Source: 'src/core/cupti_ops.rs', lines 435:0-445:1
     Visibility: public -/
 def cupti_ops.profiler_image_capacity
   (bytes : Std.Usize) : RustM (core.option.Option Std.Usize) := do
@@ -8258,8 +8270,62 @@ def cupti_ops.profiler_image_capacity
         then ok core.option.Option.None
         else ok (core.option.Option.Some cap)
 
+/-- [rupti::cupti_ops::profiler_image_layout]:
+    Source: 'src/core/cupti_ops.rs', lines 448:0-457:1
+    Visibility: public -/
+def cupti_ops.profiler_image_layout
+  (bytes : Std.Usize) :
+  RustM (core.option.Option (Std.Usize × Std.Usize))
+  := do
+  let header ← bytes % cupti_ops.PM_SAMPLE_SIZE
+  let cap ← bytes / cupti_ops.PM_SAMPLE_SIZE
+  if header = cupti_ops.PM_HEADER_SIZE
+  then
+    if cap > 0#usize
+    then
+      if cap <= cupti_ops.PM_MAX_SAMPLES
+      then ok (core.option.Option.Some (header, cap))
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+  else
+    if header = cupti_ops.PM_HEADER_SIZE_V1
+    then
+      if cap > 0#usize
+      then
+        if cap <= cupti_ops.PM_MAX_SAMPLES
+        then ok (core.option.Option.Some (header, cap))
+        else ok core.option.Option.None
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+
+/-- [rupti::cupti_ops::profiler_sample_offset_in]:
+    Source: 'src/core/cupti_ops.rs', lines 459:0-466:1
+    Visibility: public -/
+def cupti_ops.profiler_sample_offset_in
+  (header_size : Std.Usize) (index : Std.Usize) :
+  RustM (core.option.Option Std.Usize)
+  := do
+  if header_size = cupti_ops.PM_HEADER_SIZE
+  then
+    if index < cupti_ops.PM_MAX_SAMPLES
+    then
+      let i ← index * cupti_ops.PM_SAMPLE_SIZE
+      let i1 ← header_size + i
+      ok (core.option.Option.Some i1)
+    else ok core.option.Option.None
+  else
+    if header_size = cupti_ops.PM_HEADER_SIZE_V1
+    then
+      if index < cupti_ops.PM_MAX_SAMPLES
+      then
+        let i ← index * cupti_ops.PM_SAMPLE_SIZE
+        let i1 ← header_size + i
+        ok (core.option.Option.Some i1)
+      else ok core.option.Option.None
+    else ok core.option.Option.None
+
 /-- [rupti::cupti_ops::profiler_image_header_valid]:
-    Source: 'src/core/cupti_ops.rs', lines 446:0-453:1
+    Source: 'src/core/cupti_ops.rs', lines 468:0-475:1
     Visibility: public -/
 def cupti_ops.profiler_image_header_valid
   (signature : Std.U32) (mask : Std.U32) (count : Std.Usize)
@@ -8272,7 +8338,7 @@ def cupti_ops.profiler_image_header_valid
   else ok false
 
 /-- [rupti::cupti_ops::profiler_data_size]:
-    Source: 'src/core/cupti_ops.rs', lines 455:0-462:1
+    Source: 'src/core/cupti_ops.rs', lines 477:0-484:1
     Visibility: public -/
 def cupti_ops.profiler_data_size
   (max_samples : Std.U32) : RustM (core.option.Option Std.Usize) := do
@@ -8288,7 +8354,7 @@ def cupti_ops.profiler_data_size
       ok (core.option.Option.Some i1)
 
 /-- [rupti::cupti_ops::profiler_sample_offset]:
-    Source: 'src/core/cupti_ops.rs', lines 464:0-470:1
+    Source: 'src/core/cupti_ops.rs', lines 486:0-492:1
     Visibility: public -/
 def cupti_ops.profiler_sample_offset
   (index : Std.Usize) : RustM (core.option.Option Std.Usize) := do
@@ -8300,7 +8366,7 @@ def cupti_ops.profiler_sample_offset
   else ok core.option.Option.None
 
 /-- [rupti::cupti_ops::profiler_pm_status]:
-    Source: 'src/core/cupti_ops.rs', lines 472:0-482:1
+    Source: 'src/core/cupti_ops.rs', lines 494:0-504:1
     Visibility: public -/
 def cupti_ops.profiler_pm_status (rc : Std.I32) : RustM Std.I32 := do
   if rc = (-13)#i32
@@ -8322,13 +8388,13 @@ def cupti_ops.profiler_pm_status (rc : Std.I32) : RustM Std.I32 := do
                else ok 27#i32
 
 /-- [rupti::cupti_ops::profiler_continuous]:
-    Source: 'src/core/cupti_ops.rs', lines 484:0-486:1
+    Source: 'src/core/cupti_ops.rs', lines 506:0-508:1
     Visibility: public -/
 def cupti_ops.profiler_continuous (trigger_mode : Std.U32) : RustM Bool := do
   ok (trigger_mode <= 1#u32)
 
 /-- [rupti::cupti_ops::profiler_backend_status]:
-    Source: 'src/core/cupti_ops.rs', lines 489:0-495:1
+    Source: 'src/core/cupti_ops.rs', lines 511:0-517:1
     Visibility: public -/
 def cupti_ops.profiler_backend_status
   (owned : Bool) (dma : Bool) : RustM Std.I32 := do
@@ -8339,7 +8405,7 @@ def cupti_ops.profiler_backend_status
   else ok 0#i32
 
 /-- [rupti::cupti_ops::profiler_stop_snapshot]:
-    Source: 'src/core/cupti_ops.rs', lines 497:0-499:1
+    Source: 'src/core/cupti_ops.rs', lines 519:0-521:1
     Visibility: public -/
 def cupti_ops.profiler_stop_snapshot
   (owned : Bool) (dma : Bool) (published : Std.U64) : RustM Bool := do
@@ -8350,7 +8416,7 @@ def cupti_ops.profiler_stop_snapshot
        else ok (published = 0#u64)
 
 /-- [rupti::cupti_ops::profiler_configure_check]:
-    Source: 'src/core/cupti_ops.rs', lines 503:0-532:1
+    Source: 'src/core/cupti_ops.rs', lines 525:0-554:1
     Visibility: public -/
 def cupti_ops.profiler_configure_check
   (running : Bool) (stopped : Bool) (sampling_interval : Std.U64)
@@ -8399,7 +8465,7 @@ def cupti_ops.profiler_configure_check
           else ok (1#i32, 0#u64)
 
 /-- [rupti::cupti_ops::profiler_decode_stop_reason]:
-    Source: 'src/core/cupti_ops.rs', lines 534:0-540:1
+    Source: 'src/core/cupti_ops.rs', lines 556:0-562:1
     Visibility: public -/
 def cupti_ops.profiler_decode_stop_reason
   (count : Std.Usize) (capacity : Std.Usize) : RustM Std.U32 := do
@@ -8408,7 +8474,7 @@ def cupti_ops.profiler_decode_stop_reason
   else ok 2#u32
 
 /-- [rupti::cupti_ops::profiler_sample_deltas]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 545:4-548:5
+    Source: 'src/core/cupti_ops.rs', lines 567:4-570:5
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.profiler_sample_deltas_loop.body
@@ -8428,7 +8494,7 @@ def cupti_ops.profiler_sample_deltas_loop.body
   else ok (done out)
 
 /-- [rupti::cupti_ops::profiler_sample_deltas]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 545:4-548:5
+    Source: 'src/core/cupti_ops.rs', lines 567:4-570:5
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.profiler_sample_deltas_loop
@@ -8442,7 +8508,7 @@ def cupti_ops.profiler_sample_deltas_loop
     (out, i)
 
 /-- [rupti::cupti_ops::profiler_sample_deltas]:
-    Source: 'src/core/cupti_ops.rs', lines 542:0-550:1
+    Source: 'src/core/cupti_ops.rs', lines 564:0-572:1
     Visibility: public -/
 def cupti_ops.profiler_sample_deltas
   (prev : Array Std.U32 20#usize) (cur : Array Std.U32 20#usize) :
@@ -8452,7 +8518,7 @@ def cupti_ops.profiler_sample_deltas
   cupti_ops.profiler_sample_deltas_loop prev cur out 0#usize
 
 /-- [rupti::cupti_ops::profiler_deadline_catchup]:
-    Source: 'src/core/cupti_ops.rs', lines 552:0-558:1
+    Source: 'src/core/cupti_ops.rs', lines 574:0-580:1
     Visibility: public -/
 def cupti_ops.profiler_deadline_catchup
   (deadline : Std.U64) (now : Std.U64) (interval : Std.U64) :
@@ -8470,7 +8536,7 @@ def cupti_ops.profiler_deadline_catchup
   else ok deadline
 
 /-- [rupti::cupti_ops::parse_env_u32]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 568:4-586:1
+    Source: 'src/core/cupti_ops.rs', lines 590:4-608:1
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.parse_env_u32_loop.body
@@ -8510,7 +8576,7 @@ def cupti_ops.parse_env_u32_loop.body
   else ok (done (core.option.Option.Some result))
 
 /-- [rupti::cupti_ops::parse_env_u32]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 568:4-586:1
+    Source: 'src/core/cupti_ops.rs', lines 590:4-608:1
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.parse_env_u32_loop
@@ -8524,7 +8590,7 @@ def cupti_ops.parse_env_u32_loop
     (result, i)
 
 /-- [rupti::cupti_ops::parse_env_u32]:
-    Source: 'src/core/cupti_ops.rs', lines 565:0-586:1
+    Source: 'src/core/cupti_ops.rs', lines 587:0-608:1
     Visibility: public -/
 @[reducible]
 def cupti_ops.parse_env_u32
@@ -8534,7 +8600,7 @@ def cupti_ops.parse_env_u32
   cupti_ops.parse_env_u32_loop bytes pre_limit clamp_max 0#u32 0#usize
 
 /-- [rupti::cupti_ops::handle_hash]:
-    Source: 'src/core/cupti_ops.rs', lines 590:0-594:1
+    Source: 'src/core/cupti_ops.rs', lines 612:0-616:1
     Visibility: public -/
 def cupti_ops.handle_hash (key : Std.U64) : RustM Std.U32 := do
   let i ← key >>> 33#i32
@@ -8545,7 +8611,7 @@ def cupti_ops.handle_hash (key : Std.U64) : RustM Std.U32 := do
   ok (UScalar.cast .U32 i2)
 
 /-- [rupti::cupti_ops::cupti_result_index]:
-    Source: 'src/core/cupti_ops.rs', lines 597:0-611:1
+    Source: 'src/core/cupti_ops.rs', lines 619:0-633:1
     Visibility: public -/
 def cupti_ops.cupti_result_index
   (rc : Std.I32) : RustM (core.option.Option Std.Usize) := do
@@ -8563,7 +8629,7 @@ def cupti_ops.cupti_result_index
   | _ => ok core.option.Option.None
 
 /-- [rupti::cupti_ops::stream_lifecycle_kind]:
-    Source: 'src/core/cupti_ops.rs', lines 614:0-630:1
+    Source: 'src/core/cupti_ops.rs', lines 636:0-652:1
     Visibility: public -/
 def cupti_ops.stream_lifecycle_kind
   (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
@@ -8588,7 +8654,7 @@ def cupti_ops.stream_lifecycle_kind
     else ok 0#u8
 
 /-- [rupti::cupti_ops::async_alloc_flags]:
-    Source: 'src/core/cupti_ops.rs', lines 635:0-659:1
+    Source: 'src/core/cupti_ops.rs', lines 657:0-681:1
     Visibility: public -/
 def cupti_ops.async_alloc_flags
   (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
@@ -8616,7 +8682,7 @@ def cupti_ops.async_alloc_flags
     else ok 0#u8
 
 /-- [rupti::cupti_ops::sync_transfer_id]:
-    Source: 'src/core/cupti_ops.rs', lines 663:0-676:1
+    Source: 'src/core/cupti_ops.rs', lines 685:0-698:1
     Visibility: public -/
 def cupti_ops.sync_transfer_id
   (domain : Std.U32) (id : Std.U32) : RustM Bool := do
@@ -8680,7 +8746,7 @@ def cupti_ops.sync_transfer_id
     else ok false
 
 /-- [rupti::cupti_ops::launch_dims_kind]:
-    Source: 'src/core/cupti_ops.rs', lines 680:0-696:1
+    Source: 'src/core/cupti_ops.rs', lines 702:0-718:1
     Visibility: public -/
 def cupti_ops.launch_dims_kind
   (domain : Std.U32) (id : Std.U32) : RustM Std.U8 := do
@@ -8710,7 +8776,7 @@ def cupti_ops.launch_dims_kind
     else ok 0#u8
 
 /-- [rupti::cupti_ops::driver_meta_action]:
-    Source: 'src/core/cupti_ops.rs', lines 701:0-711:1
+    Source: 'src/core/cupti_ops.rs', lines 723:0-733:1
     Visibility: public -/
 def cupti_ops.driver_meta_action (id : Std.U32) : RustM Std.U8 := do
   match id with
@@ -8739,7 +8805,7 @@ def cupti_ops.driver_meta_action (id : Std.U32) : RustM Std.U8 := do
   | _ => ok 0#u8
 
 /-- [rupti::cupti_ops::ptr_mem_kind]:
-    Source: 'src/core/cupti_ops.rs', lines 714:0-730:1
+    Source: 'src/core/cupti_ops.rs', lines 736:0-752:1
     Visibility: public -/
 def cupti_ops.ptr_mem_kind
   (rc_m : Std.I32) (is_managed : Std.U32) (rc_t : Std.I32) (mtype : Std.U32) :
@@ -8777,7 +8843,7 @@ def cupti_ops.ptr_mem_kind
         | _ => ok 0#u32
 
 /-- [rupti::cupti_ops::cga_cache_key]:
-    Source: 'src/core/cupti_ops.rs', lines 733:0-744:1
+    Source: 'src/core/cupti_ops.rs', lines 755:0-766:1
     Visibility: public -/
 def cupti_ops.cga_cache_key
   (cu_func : Std.U64) (dev : Std.U32) (bsz : Std.U64) (dyn_smem : Std.U32)
@@ -8799,7 +8865,7 @@ def cupti_ops.cga_cache_key
   else ok k
 
 /-- [rupti::cupti_ops::hook_suffix_valid]:
-    Source: 'src/core/cupti_ops.rs', lines 747:0-773:1
+    Source: 'src/core/cupti_ops.rs', lines 769:0-795:1
     Visibility: public -/
 def cupti_ops.hook_suffix_valid (suffix : Slice Std.U8) : RustM Bool := do
   let n ← core.slice.Slice.len suffix
@@ -8878,7 +8944,7 @@ def cupti_ops.hook_suffix_valid (suffix : Slice Std.U8) : RustM Bool := do
         else ok false
 
 /-- [rupti::cupti_ops::sync_callback_event]:
-    Source: 'src/core/cupti_ops.rs', lines 776:0-794:1
+    Source: 'src/core/cupti_ops.rs', lines 798:0-816:1
     Visibility: public -/
 def cupti_ops.sync_callback_event
   (detail : Std.U32) (site_id : Std.U32) : RustM Std.U32 := do
@@ -8960,7 +9026,7 @@ def cupti_ops.sync_callback_event
     else ok 0#u32
 
 /-- [rupti::cupti_ops::is_dot_entry]:
-    Source: 'src/core/cupti_ops.rs', lines 796:0-804:1 -/
+    Source: 'src/core/cupti_ops.rs', lines 818:0-826:1 -/
 def cupti_ops.is_dot_entry (sibling : Slice Std.U8) : RustM Bool := do
   let i ← core.slice.Slice.len sibling
   if i = 1#usize
@@ -8977,7 +9043,7 @@ def cupti_ops.is_dot_entry (sibling : Slice Std.U8) : RustM Bool := do
     else ok false
 
 /-- [rupti::cupti_ops::valid_sibling_name]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 812:4-817:5 -/
+    Source: 'src/core/cupti_ops.rs', lines 834:4-839:5 -/
 @[rust_loop_body]
 def cupti_ops.valid_sibling_name_loop.body
   (sibling : Slice Std.U8) (ok1 : Bool) (i : Std.Usize) :
@@ -9001,7 +9067,7 @@ def cupti_ops.valid_sibling_name_loop.body
   else ok (done ok1)
 
 /-- [rupti::cupti_ops::valid_sibling_name]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 812:4-817:5 -/
+    Source: 'src/core/cupti_ops.rs', lines 834:4-839:5 -/
 @[rust_loop]
 def cupti_ops.valid_sibling_name_loop
   (sibling : Slice Std.U8) (ok1 : Bool) (i : Std.Usize) : RustM Bool := do
@@ -9010,7 +9076,7 @@ def cupti_ops.valid_sibling_name_loop
     (ok1, i)
 
 /-- [rupti::cupti_ops::valid_sibling_name]:
-    Source: 'src/core/cupti_ops.rs', lines 806:0-819:1 -/
+    Source: 'src/core/cupti_ops.rs', lines 828:0-841:1 -/
 def cupti_ops.valid_sibling_name (sibling : Slice Std.U8) : RustM Bool := do
   let b ← core.slice.Slice.is_empty sibling
   if b
@@ -9022,7 +9088,7 @@ def cupti_ops.valid_sibling_name (sibling : Slice Std.U8) : RustM Bool := do
     else cupti_ops.valid_sibling_name_loop sibling true 0#usize
 
 /-- [rupti::cupti_ops::sibling_dir_len]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 824:4-829:5 -/
+    Source: 'src/core/cupti_ops.rs', lines 846:4-851:5 -/
 @[rust_loop_body]
 def cupti_ops.sibling_dir_len_loop.body
   (self_path : Slice Std.U8) (dir_len : Std.Usize) (i : Std.Usize) :
@@ -9043,7 +9109,7 @@ def cupti_ops.sibling_dir_len_loop.body
   else ok (done dir_len)
 
 /-- [rupti::cupti_ops::sibling_dir_len]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 824:4-829:5 -/
+    Source: 'src/core/cupti_ops.rs', lines 846:4-851:5 -/
 @[rust_loop]
 def cupti_ops.sibling_dir_len_loop
   (self_path : Slice Std.U8) (dir_len : Std.Usize) (i : Std.Usize) :
@@ -9055,7 +9121,7 @@ def cupti_ops.sibling_dir_len_loop
     (dir_len, i)
 
 /-- [rupti::cupti_ops::sibling_dir_len]:
-    Source: 'src/core/cupti_ops.rs', lines 821:0-835:1 -/
+    Source: 'src/core/cupti_ops.rs', lines 843:0-857:1 -/
 def cupti_ops.sibling_dir_len
   (self_path : Slice Std.U8) : RustM (core.option.Option Std.Usize) := do
   let dir_len ← cupti_ops.sibling_dir_len_loop self_path 0#usize 0#usize
@@ -9064,7 +9130,7 @@ def cupti_ops.sibling_dir_len
   else ok (core.option.Option.Some dir_len)
 
 /-- [rupti::cupti_ops::format_sibling_path]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 851:4-854:5
+    Source: 'src/core/cupti_ops.rs', lines 873:4-876:5
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.format_sibling_path_loop0.body
@@ -9088,7 +9154,7 @@ def cupti_ops.format_sibling_path_loop0.body
   else ok (done out)
 
 /-- [rupti::cupti_ops::format_sibling_path]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 851:4-854:5
+    Source: 'src/core/cupti_ops.rs', lines 873:4-876:5
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.format_sibling_path_loop0
@@ -9102,7 +9168,7 @@ def cupti_ops.format_sibling_path_loop0
     (out, j)
 
 /-- [rupti::cupti_ops::format_sibling_path]: loop body 1:
-    Source: 'src/core/cupti_ops.rs', lines 856:4-859:5
+    Source: 'src/core/cupti_ops.rs', lines 878:4-881:5
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.format_sibling_path_loop1.body
@@ -9123,7 +9189,7 @@ def cupti_ops.format_sibling_path_loop1.body
   else ok (done out)
 
 /-- [rupti::cupti_ops::format_sibling_path]: loop 1:
-    Source: 'src/core/cupti_ops.rs', lines 856:4-859:5
+    Source: 'src/core/cupti_ops.rs', lines 878:4-881:5
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.format_sibling_path_loop1
@@ -9137,7 +9203,7 @@ def cupti_ops.format_sibling_path_loop1
     (out, k)
 
 /-- [rupti::cupti_ops::format_sibling_path]:
-    Source: 'src/core/cupti_ops.rs', lines 839:0-866:1
+    Source: 'src/core/cupti_ops.rs', lines 861:0-888:1
     Visibility: public -/
 def cupti_ops.format_sibling_path
   (self_path : Slice Std.U8) (sibling : Slice Std.U8) (out : Slice Std.U8) :
@@ -9183,7 +9249,7 @@ def cupti_ops.format_sibling_path
   else ok (core.option.Option.None, out)
 
 /-- [rupti::cupti_ops::mark_visible]:
-    Source: 'src/core/cupti_ops.rs', lines 870:0-875:1 -/
+    Source: 'src/core/cupti_ops.rs', lines 892:0-897:1 -/
 def cupti_ops.mark_visible
   (seen : Std.U64) (value : Std.U32) : RustM (core.option.Option Std.U64) := do
   if value >= 64#u32
@@ -9199,22 +9265,22 @@ def cupti_ops.mark_visible
       ok (core.option.Option.Some i3)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::TRAILING]
-    Source: 'src/core/cupti_ops.rs', lines 890:4-890:27 -/
+    Source: 'src/core/cupti_ops.rs', lines 912:4-912:27 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.TRAILING : Std.U8 := 2#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::DIGITS]
-    Source: 'src/core/cupti_ops.rs', lines 889:4-889:25 -/
+    Source: 'src/core/cupti_ops.rs', lines 911:4-911:25 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.DIGITS : Std.U8 := 1#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal::LEADING]
-    Source: 'src/core/cupti_ops.rs', lines 888:4-888:26 -/
+    Source: 'src/core/cupti_ops.rs', lines 910:4-910:26 -/
 @[global_simps, irreducible]
 def cupti_ops.parse_cuda_visible_ordinal.LEADING : Std.U8 := 0#u8
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop body 0:
-    Source: 'src/core/cupti_ops.rs', lines 893:4-939:1
+    Source: 'src/core/cupti_ops.rs', lines 915:4-961:1
     Visibility: public -/
 @[rust_loop_body]
 def cupti_ops.parse_cuda_visible_ordinal_loop.body
@@ -9325,7 +9391,7 @@ def cupti_ops.parse_cuda_visible_ordinal_loop.body
           ok (done selected1)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop 0:
-    Source: 'src/core/cupti_ops.rs', lines 893:4-939:1
+    Source: 'src/core/cupti_ops.rs', lines 915:4-961:1
     Visibility: public -/
 @[rust_loop]
 def cupti_ops.parse_cuda_visible_ordinal_loop
@@ -9341,7 +9407,7 @@ def cupti_ops.parse_cuda_visible_ordinal_loop
     (remaining, selected, seen, value, phase, i)
 
 /-- [rupti::cupti_ops::parse_cuda_visible_ordinal]:
-    Source: 'src/core/cupti_ops.rs', lines 879:0-939:1
+    Source: 'src/core/cupti_ops.rs', lines 901:0-961:1
     Visibility: public -/
 @[reducible]
 def cupti_ops.parse_cuda_visible_ordinal
@@ -16764,10 +16830,10 @@ def pma.metric_slot_mask (metric : Std.U32) : RustM Std.U32 := do
         else ok 0#u32
       else ok 0#u32
 
-/-- [rupti::pma::eval_metric]:
-    Source: 'src/core/pma.rs', lines 598:0-636:1
+/-- [rupti::pma::eval_metric_with_peaks]:
+    Source: 'src/core/pma.rs', lines 609:0-647:1
     Visibility: public -/
-def pma.eval_metric
+def pma.eval_metric_with_peaks
   (metric : Std.U32) (d : Array Std.U32 20#usize) (peak_warps : Std.U32)
   (elapsed_ns : Std.U64) (sm0_partitions : Std.U32) (peak_dram_bps : Std.U64)
   (peak_lts_sps : Std.U64) :
@@ -16906,6 +16972,17 @@ def pma.eval_metric
           pma.percentage i2 i4
         else ok (0#u64, 1#u64)
       else ok (0#u64, 1#u64)
+
+/-- [rupti::pma::eval_metric]:
+    Source: 'src/core/pma.rs', lines 592:0-600:1
+    Visibility: public -/
+def pma.eval_metric
+  (metric : Std.U32) (d : Array Std.U32 20#usize) (peak_warps : Std.U32)
+  (elapsed_ns : Std.U64) (sm0_partitions : Std.U32) :
+  RustM (Std.U64 × Std.U64)
+  := do
+  pma.eval_metric_with_peaks metric d peak_warps elapsed_ns sm0_partitions
+    0#u64 0#u64
 
 /-- [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::RmIds}::clone]:
     Source: 'src/core/profiler_ops.rs', lines 10:9-10:14

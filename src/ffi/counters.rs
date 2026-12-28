@@ -25,11 +25,15 @@ use crate::{
 };
 use core::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
 struct Slot {
     busy: AtomicBool,
+    peak_pid: AtomicI32,
+    peak_dram_bps: AtomicU64,
+    peak_lts_sps: AtomicU64,
+    lts_count: AtomicU32,
     active: UnsafeCell<Option<ActiveState>>,
 }
 // Only a successful claimant can touch the cell. A child cannot inherit
@@ -38,6 +42,10 @@ unsafe impl Sync for Slot {}
 static SLOTS: [Slot; MAX_GPUS] = [const {
     Slot {
         busy: AtomicBool::new(false),
+        peak_pid: AtomicI32::new(0),
+        peak_dram_bps: AtomicU64::new(0),
+        peak_lts_sps: AtomicU64::new(0),
+        lts_count: AtomicU32::new(0),
         active: UnsafeCell::new(None),
     }
 }; MAX_GPUS];
@@ -105,16 +113,42 @@ fn raw_open_node(path: &[u8]) -> i32 {
     fd
 }
 
+type CudaDevice = Result<(GetDevAttrFn, i32), i32>;
+
 struct SysCounterOs {
     now: Option<extern "C" fn() -> u64>,
+    cuda: CudaDevice,
 }
 
-fn cuda_pci(get_dev: DevGetFn, get_attr: GetDevAttrFn, ordinal: i32) -> (i32, u32, u16, u16) {
+fn cuda_device(lib: *mut core::ffi::c_void, ordinal: u32) -> CudaDevice {
+    let get = unsafe { fn_from_ptr::<DevGetFn>(super::rm::dlsym(lib, c"cuDeviceGet".as_ptr())) };
+    let attr = unsafe {
+        fn_from_ptr::<GetDevAttrFn>(super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()))
+    };
+    let (Some(get_dev), Some(get_attr)) = (get, attr) else {
+        return Err(1);
+    };
     let mut dev = 0;
-    let rc = cuda_pci_status(unsafe { get_dev(&mut dev, ordinal) });
+    let rc = cuda_pci_status(unsafe { get_dev(&mut dev, ordinal as i32) });
     if rc != 0 {
-        return (rc, 0, 0, 0);
+        return Err(rc);
     }
+    Ok((get_attr, dev))
+}
+
+// Keep one driver reference across PCI discovery and the memory queries.
+fn with_cuda(ordinal: u32, f: impl FnOnce(CudaDevice) -> i32) -> i32 {
+    // RTLD_LAZY | RTLD_NOLOAD
+    let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
+    if lib.is_null() {
+        return f(Err(1));
+    }
+    let rc = f(cuda_device(lib, ordinal));
+    unsafe { super::rm::dlclose(lib) };
+    rc
+}
+
+fn cuda_pci(get_attr: GetDevAttrFn, dev: i32) -> (i32, u32, u16, u16) {
     let (mut dom, mut bus, mut slot) = (0, 0, 0);
     for (out, key) in [(&mut dom, 50), (&mut bus, 33), (&mut slot, 34)] {
         let rc = cuda_pci_status(unsafe { get_attr(out, key, dev) });
@@ -177,25 +211,11 @@ impl GpuOs for SysCounterOs {
         let rc = root.io(0xc020462b, &mut a, |p| p.status);
         (rc, a.object)
     }
-    fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
-        if ordinal > i32::MAX as u32 {
-            return (-19, 0, 0, 0);
+    fn cuda_device_pci(&mut self, _ordinal: u32) -> (i32, u32, u16, u16) {
+        match self.cuda {
+            Ok((attr, dev)) => cuda_pci(attr, dev),
+            Err(rc) => (rc, 0, 0, 0),
         }
-        // RTLD_LAZY (1) | RTLD_NOLOAD (4) = 5: only query an already-loaded CUDA driver.
-        let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
-        if lib.is_null() {
-            return (1, 0, 0, 0);
-        }
-        let dev_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGet".as_ptr()) };
-        let attr_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
-        let res = match (unsafe { fn_from_ptr::<DevGetFn>(dev_sym) }, unsafe {
-            fn_from_ptr::<GetDevAttrFn>(attr_sym)
-        }) {
-            (Some(get_dev), Some(get_attr)) => cuda_pci(get_dev, get_attr, ordinal as i32),
-            _ => (1, 0, 0, 0),
-        };
-        let _ = unsafe { super::rm::dlclose(lib) };
-        res
     }
     fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
         for _ in 0..64 {
@@ -372,7 +392,7 @@ impl CounterOs for SysCounterOs {
     }
 }
 
-fn access(ordinal: u32, f: impl FnOnce(&mut Option<ActiveState>) -> i32) -> i32 {
+fn access(ordinal: u32, f: impl FnOnce(&Slot, &mut Option<ActiveState>) -> i32) -> i32 {
     let Some(slot) = SLOTS.get(ordinal as usize) else {
         return -22;
     };
@@ -384,7 +404,7 @@ fn access(ordinal: u32, f: impl FnOnce(&mut Option<ActiveState>) -> i32) -> i32 
     let rc = if !slot_pid_matches(state, unsafe { getpid() }) {
         -19
     } else {
-        f(state)
+        f(slot, state)
     };
     slot.busy.store(false, Ordering::Release);
     rc
@@ -394,14 +414,27 @@ fn attach(source: Source, extra: [u32; 15], peak: u32) -> i32 {
     if !validate_source(&source, &extra) {
         return -22;
     }
-    access(source.ordinal, |state| {
-        attach_slot_ops(state, unsafe { getpid() }, source, extra, peak)
+    access(source.ordinal, |slot, state| {
+        let rc = attach_slot_ops(state, unsafe { getpid() }, source, extra, peak);
+        if rc != 0 {
+            return rc;
+        }
+        with_cuda(source.ordinal, |cuda| {
+            publish_peaks(slot, state, cuda);
+            0
+        })
     })
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_detach(ordinal: u32) -> i32 {
-    access(ordinal, detach_slot_ops)
+    access(ordinal, |slot, state| {
+        let rc = detach_slot_ops(state);
+        if state.is_none() {
+            clear_peaks(slot);
+        }
+        rc
+    })
 }
 
 #[no_mangle]
@@ -442,8 +475,8 @@ pub unsafe extern "C" fn rupti_pm_snapshot_full(
     if now.is_none() || !valid(out, 1) {
         return -22;
     }
-    let mut os = SysCounterOs { now };
-    access(ordinal, |state| match state {
+    let mut os = SysCounterOs { now, cuda: Err(1) };
+    access(ordinal, |_, state| match state {
         Some(active) => {
             let (rc, snap) = read_snapshot_ops(&mut os, active);
             if rc == 0 {
@@ -496,88 +529,144 @@ fn fb_info(src: &Source, index: u32) -> u32 {
     }
 }
 
-fn memory_attributes(ordinal: u32, width: u32) -> (u32, u32) {
+fn fb_bus_width(src: &Source) -> u32 {
+    fb_info(src, crate::rm_proto::FB_BUS_WIDTH)
+}
+
+fn fb_lts_count(src: &Source) -> u32 {
+    fb_info(src, crate::rm_proto::FB_LTS_COUNT)
+}
+
+fn memory_attributes(cuda: CudaDevice, width: u32, variant: Option<pma::Variant>) -> (u32, u32) {
+    const INTEGRATED: i32 = 18;
     const MEMORY_CLOCK_RATE: i32 = 36;
     const GLOBAL_MEMORY_BUS_WIDTH: i32 = 37;
-    let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
-    if lib.is_null() {
+    let Ok((attr, dev)) = cuda else {
         return (width, 0);
-    }
-    let get = unsafe { fn_from_ptr::<DevGetFn>(super::rm::dlsym(lib, c"cuDeviceGet".as_ptr())) };
-    let attr = unsafe {
-        fn_from_ptr::<GetDevAttrFn>(super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()))
     };
-    let mut dev = 0;
-    let mut bits = width;
-    let mut khz = 0;
-    if let (Some(get), Some(attr)) = (get, attr) {
-        if unsafe { get(&mut dev, ordinal as i32) } == 0 {
-            let read = |key| {
-                let mut value = 0;
-                if unsafe { attr(&mut value, key, dev) } == 0 && value > 0 {
-                    value as u32
-                } else {
-                    0
-                }
-            };
-            khz = read(MEMORY_CLOCK_RATE);
-            if bits == 0 {
-                bits = read(GLOBAL_MEMORY_BUS_WIDTH);
-            }
+    let read = |key| {
+        let mut value = 0;
+        if unsafe { attr(&mut value, key, dev) } == 0 && value >= 0 {
+            Some(value as u32)
+        } else {
+            None
         }
+    };
+    let khz = read(MEMORY_CLOCK_RATE).unwrap_or(0);
+    if width != 0 {
+        return (width, khz);
     }
-    unsafe { super::rm::dlclose(lib) };
+    // Unified LPDDR reports a data rate. Borrowed sources lack a programmed
+    // variant, so require a discrete device before using the CUDA width.
+    let discrete = match variant {
+        Some(pma::Variant::Ga10b | pma::Variant::Gb20b) => false,
+        Some(_) => true,
+        None => read(INTEGRATED) == Some(0),
+    };
+    let bits = if discrete {
+        read(GLOBAL_MEMORY_BUS_WIDTH).unwrap_or(0)
+    } else {
+        0
+    };
     (bits, khz)
 }
 
-/// Query the current session without acquiring another RM client.
+fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
+    let Some(active) = state else { return };
+    let width = fb_bus_width(&active.source);
+    let count = fb_lts_count(&active.source);
+    let variant = active.owned.as_ref().and_then(|client| client.programmed);
+    let (bits, khz) = memory_attributes(cuda, width, variant);
+    let dram = pma::peak_dram_bytes_per_sec(bits, khz);
+    // Only the drainer uses the slice count, under the same slot lock.
+    slot.lts_count.store(count, Ordering::Relaxed);
+    slot.peak_dram_bps.store(dram, Ordering::Release);
+    slot.peak_lts_sps.store(0, Ordering::Release);
+    slot.peak_pid.store(active.pid, Ordering::Release);
+}
+
+fn clear_peaks(slot: &Slot) {
+    slot.peak_pid.store(0, Ordering::Release);
+    slot.peak_dram_bps.store(0, Ordering::Release);
+    slot.peak_lts_sps.store(0, Ordering::Release);
+}
+
+/// Read published peaks without contending with snapshot collection.
 #[no_mangle]
 pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 2]) -> i32 {
     if !valid(out, 1) {
         return -22;
     }
-    access(ordinal, |state| {
-        let Some(active) = state else { return -19 };
-        let src = &active.source;
-        let width = fb_info(src, crate::rm_proto::FB_BUS_WIDTH);
-        let (bits, khz) = memory_attributes(ordinal, width);
-        let dram = pma::peak_dram_bytes_per_sec(bits, khz);
-        let mut lts = 0;
-        if let Some(client) = &active.owned {
-            if let Some(v) = client.programmed {
-                let count = fb_info(src, crate::rm_proto::FB_LTS_COUNT);
-                lts = pma::peak_lts_sectors_per_sec(v, count, client.stream.lts_clk_khz);
-            }
-        }
-        unsafe { out.write([dram, lts]) };
-        0
-    })
+    let Some(slot) = SLOTS.get(ordinal as usize) else {
+        return -22;
+    };
+    let pid = unsafe { getpid() };
+    if slot.peak_pid.load(Ordering::Acquire) != pid {
+        return -19;
+    }
+    let dram = slot.peak_dram_bps.load(Ordering::Acquire);
+    let lts = slot.peak_lts_sps.load(Ordering::Acquire);
+    if slot.peak_pid.load(Ordering::Acquire) != pid {
+        return -19;
+    }
+    unsafe { out.write([dram, lts]) };
+    0
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_open(ordinal: u32) -> i32 {
-    let mut os = SysCounterOs { now: None };
-    access(ordinal, |slot| auto_open_slot_ops(&mut os, slot, ordinal))
+    access(ordinal, |slot, state| {
+        if state.is_some() {
+            return 0;
+        }
+        with_cuda(ordinal, |cuda| {
+            let mut os = SysCounterOs { now: None, cuda };
+            let rc = auto_open_slot_ops(&mut os, state, ordinal);
+            if rc == 0 {
+                publish_peaks(slot, state, cuda);
+            }
+            rc
+        })
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
-    let mut os = SysCounterOs { now: None };
-    access(ordinal, |slot| auto_close_slot_ops(&mut os, slot))
+    let mut os = SysCounterOs {
+        now: None,
+        cuda: Err(1),
+    };
+    access(ordinal, |slot, state| {
+        let rc = auto_close_slot_ops(&mut os, state);
+        if state.is_none() {
+            clear_peaks(slot);
+        }
+        rc
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
-    let mut os = SysCounterOs { now: None };
-    access(ordinal, |state| {
-        stream_start_slot_ops(&mut os, state, interval_ns)
+    let mut os = SysCounterOs {
+        now: None,
+        cuda: Err(1),
+    };
+    access(ordinal, |slot, state| {
+        let rc = stream_start_slot_ops(&mut os, state, interval_ns);
+        if rc == 0 {
+            slot.peak_lts_sps.store(0, Ordering::Release);
+        }
+        rc
     })
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_stream_stop(ordinal: u32) -> i32 {
-    let mut os = SysCounterOs { now: None };
-    access(ordinal, |state| stream_stop_slot_ops(&mut os, state))
+    let mut os = SysCounterOs {
+        now: None,
+        cuda: Err(1),
+    };
+    access(ordinal, |_, state| stream_stop_slot_ops(&mut os, state))
 }
 
 #[no_mangle]
@@ -596,10 +685,23 @@ pub unsafe extern "C" fn rupti_pm_stream_drain(
     } else {
         unsafe { core::slice::from_raw_parts_mut(out, max_out) }
     };
-    let mut os = SysCounterOs { now: None };
-    access(ordinal, |state| {
+    let mut os = SysCounterOs {
+        now: None,
+        cuda: Err(1),
+    };
+    access(ordinal, |slot, state| {
         let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice);
         if rc == 0 {
+            if let Some(client) = state.as_ref().and_then(|a| a.owned.as_ref()) {
+                if let Some(v) = client.programmed {
+                    let khz = client.stream.lts_clk_khz;
+                    if khz > 0 {
+                        let slices = slot.lts_count.load(Ordering::Relaxed);
+                        let lts = pma::peak_lts_sectors_per_sec(v, slices, khz);
+                        slot.peak_lts_sps.store(lts, Ordering::Release);
+                    }
+                }
+            }
             unsafe {
                 *count_out = count;
                 *overflow_out = i32::from(overflow);

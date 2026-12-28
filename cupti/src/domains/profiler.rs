@@ -8,11 +8,12 @@ use rupti::counter_ops::{FullSnapshot, Snapshot};
 use rupti::cupti_ops::{
     profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
-    profiler_image_header_valid, profiler_pm_status, profiler_sample_deltas,
-    profiler_sample_offset, profiler_stop_snapshot, profiler_valid_plan, PLAN_SIGNATURE,
-    PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_SAMPLE_SIZE,
+    profiler_image_header_valid, profiler_image_layout, profiler_pm_status, profiler_sample_deltas,
+    profiler_sample_offset, profiler_sample_offset_in, profiler_stop_snapshot, profiler_valid_plan,
+    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_HEADER_SIZE_V1,
+    PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
-use rupti::pma::{eval_metric, metric_slot_mask, sysclk_cycles_to_ns, SampleRing};
+use rupti::pma::{eval_metric_with_peaks, metric_slot_mask, sysclk_cycles_to_ns, SampleRing};
 
 use crate::common::{self, SavedErrno};
 use crate::{ffi, fn_from_ptr};
@@ -271,6 +272,12 @@ struct CounterSample {
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct ImageHeaderV1 {
+    plan: MetricPlan,
+    count: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct ImageHeader {
     plan: MetricPlan,
     count: usize,
@@ -284,6 +291,7 @@ struct SampleCell {
 }
 
 const _: () = {
+    assert!(size_of::<ImageHeaderV1>() == PM_HEADER_SIZE_V1);
     assert!(size_of::<MetricPlan>() == 8 && size_of::<ImageHeader>() == PM_HEADER_SIZE);
     assert!(size_of::<CounterSample>() == PM_SAMPLE_SIZE && PM_SAMPLE_SIZE == SAMPLE_WORDS * 8);
     assert!(size_of::<SampleCell>() == (SAMPLE_WORDS + 1) * 8);
@@ -512,7 +520,7 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            let (num, den) = eval_metric(
+            let (num, den) = eval_metric_with_peaks(
                 id,
                 &s.delta,
                 s.peak_warps,
@@ -543,11 +551,24 @@ fn capacity_of(image: *const u8, bytes: usize) -> Option<usize> {
         .flatten()
 }
 
-unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usize)> {
-    let cap = capacity_of(data, bytes)?;
-    let header = unsafe { data.cast::<ImageHeader>().read_unaligned() };
+unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usize, usize)> {
+    if !common::valid(data, bytes) {
+        return None;
+    }
+    let (size, cap) = profiler_image_layout(bytes)?;
+    let header = if size == PM_HEADER_SIZE_V1 {
+        let old = unsafe { data.cast::<ImageHeaderV1>().read_unaligned() };
+        ImageHeader {
+            plan: old.plan,
+            count: old.count,
+            peak_dram_bps: 0,
+            peak_lts_sps: 0,
+        }
+    } else {
+        unsafe { data.cast::<ImageHeader>().read_unaligned() }
+    };
     profiler_image_header_valid(header.plan.signature, header.plan.mask, header.count, cap)
-        .then_some((header, cap))
+        .then_some((header, cap, size))
 }
 
 unsafe fn read_sample(
@@ -555,11 +576,11 @@ unsafe fn read_sample(
     bytes: usize,
     index: usize,
 ) -> Option<(CounterSample, ImageHeader)> {
-    let (header, _) = unsafe { image_info(data, bytes) }?;
+    let (header, _, size) = unsafe { image_info(data, bytes) }?;
     if index >= header.count {
         return None;
     }
-    let off = profiler_sample_offset(index)?;
+    let off = profiler_sample_offset_in(size, index)?;
     let sample = unsafe { data.add(off).cast::<CounterSample>().read_unaligned() };
     Some((sample, header))
 }
@@ -1136,7 +1157,7 @@ unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
 
 unsafe fn op_data_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let p = unsafe { &mut *raw.cast::<PmSamplingGetCounterDataInfo>() };
-    let Some((header, cap)) =
+    let Some((header, cap, _)) =
         (unsafe { image_info(p.p_counter_data_image, p.counter_data_image_size) })
     else {
         return 1;
@@ -1429,7 +1450,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             ctrl.stopped,
         )
     };
-    let Some((mut header, capacity)) = (unsafe { image_info(data, size) }) else {
+    let Some((mut header, capacity, PM_HEADER_SIZE)) = (unsafe { image_info(data, size) }) else {
         return 1;
     };
     if header.plan.mask != cfg_mask {
@@ -1458,10 +1479,14 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     .catch_up(end, cap);
     ctrl.consumed = next.read;
-    // Freeze denominators with the first decoded batch, after observing the LTS clock.
-    if header.count == 0 && ctrl.consumed < end {
-        [header.peak_dram_bps, header.peak_lts_sps] =
-            image_peaks(unsafe { (*slot.cfg.get()).device });
+    if ctrl.consumed < end {
+        let [dram, lts] = image_peaks(unsafe { (*slot.cfg.get()).device });
+        if dram > header.peak_dram_bps {
+            header.peak_dram_bps = dram;
+        }
+        if lts > header.peak_lts_sps {
+            header.peak_lts_sps = lts;
+        }
     }
     let mut ov = next.overflow || dma_ov || latched_ov;
     while ctrl.consumed < end && header.count < capacity {
