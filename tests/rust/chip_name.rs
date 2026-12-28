@@ -310,16 +310,7 @@ fn check(mode: Mode, index: usize, expected_minor: Option<u32>) {
     let cached = CHIPS[index].load(Ordering::Relaxed);
     assert_eq!(
         cached != 0,
-        name.is_some()
-            && matches!(
-                mode,
-                Mode::Pci
-                    | Mode::RetryCard
-                    | Mode::LegacyPci
-                    | Mode::ComputeCapability
-                    | Mode::PciWithCc
-                    | Mode::NoPciWithCc
-            )
+        name.is_some() && matches!(mode, Mode::Pci | Mode::RetryCard | Mode::LegacyPci)
     );
     DRIVER.with_borrow(|d| {
         assert!(d.fds.iter().all(|&fd| !live(fd)));
@@ -373,9 +364,76 @@ fn idle_attachment() {
     os.close_fd(root.fd);
 }
 
+const VISIBLE: &str = "CUDA_VISIBLE_DEVICES";
+
+struct RestoreVisibility(Option<std::ffi::OsString>);
+
+impl Drop for RestoreVisibility {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(value) => std::env::set_var(VISIBLE, value),
+            None => std::env::remove_var(VISIBLE),
+        }
+    }
+}
+
+fn masked_out(index: usize) {
+    DRIVER.set(Driver {
+        mode: Mode::BeforeInit,
+        ..Driver::default()
+    });
+    ATTR_FN.store(attr as *mut c_void, Ordering::Relaxed);
+    CHIPS[index].store(0, Ordering::Relaxed);
+    assert_eq!(query(index), None);
+    assert_eq!(CHIPS[index].load(Ordering::Relaxed), 0);
+    DRIVER.with_borrow(|d| assert_eq!(d.opens, 0));
+}
+
+fn visibility_before_init() {
+    std::env::set_var(VISIBLE, "1");
+    for mode in [Mode::BeforeInit, Mode::Deinitialized, Mode::NoCuda] {
+        check(mode, 0, Some(7));
+    }
+    masked_out(1);
+    for mask in ["1,0", " \t01 ,\t0 ", "1,0,GPU-abcd"] {
+        std::env::set_var(VISIBLE, mask);
+        check(Mode::BeforeInit, 0, Some(7));
+        check(Mode::BeforeInit, 1, Some(6));
+    }
+    for mask in [
+        "",
+        "NoDevFiles",
+        "-1",
+        "GPU-abcd",
+        "MIG-x",
+        "1 0",
+        "+1",
+        "4294967296",
+    ] {
+        std::env::set_var(VISIBLE, mask);
+        masked_out(0);
+        std::env::set_var(VISIBLE, std::format!("{mask},0"));
+        masked_out(1);
+    }
+    std::env::set_var(VISIBLE, "1,,0");
+    masked_out(2);
+    std::env::set_var(VISIBLE, std::format!("1{}", " ".repeat(254)));
+    check(Mode::BeforeInit, 0, Some(7));
+    std::env::set_var(VISIBLE, std::format!("1{}", " ".repeat(255)));
+    masked_out(0);
+    // An initialized driver has already resolved the mask.
+    check(Mode::Pci, 0, Some(7));
+    assert_eq!(parse_cuda_visible_ordinal(b"4294967295", 0), Some(u32::MAX));
+    assert_eq!(parse_cuda_visible_ordinal(b"1", usize::MAX), None);
+    assert_eq!(parse_cuda_visible_ordinal(b"1,\xff", 1), None);
+}
+
 // Serialize all scenarios using the process-global driver symbol and chip cache.
 #[test]
 fn fractional_chip_name() {
+    let _restore = RestoreVisibility(std::env::var_os(VISIBLE));
+    visibility_before_init();
+    std::env::remove_var(VISIBLE);
     idle_attachment();
     for mode in [
         Mode::NoCuda,
@@ -396,7 +454,7 @@ fn fractional_chip_name() {
     }
     // Legacy RM selects physical GPU 6, while CUDA maps ordinal 0 to GPU 7.
     check(Mode::NoPciWithCc, 0, Some(6));
-    assert_eq!(CHIPS[0].load(Ordering::Relaxed), chip_id_from_cc(8, 0));
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), 0);
     check(Mode::RetryCard, 0, Some(7));
     for errno in [12, 13, 5, 4, 0, -1, i32::MIN] {
         check(Mode::CardError(errno), 0, None);
@@ -417,8 +475,14 @@ fn fractional_chip_name() {
     }
     check(Mode::InvalidDevice, 0, None);
     check(Mode::PciWithCc, 0, Some(7));
+    // A failed RM query yields only a family name. Retry without resetting CHIPS.
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), 0);
+    DRIVER.with_borrow_mut(|d| d.mode = Mode::Pci);
+    assert_eq!(query(0), Some(c"GB100"));
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), chip_id_from_rm(0x1a0, 0));
+    DRIVER.with_borrow(|d| assert_eq!((d.clients, d.freed), (2, 2)));
     check(Mode::ComputeCapability, 0, None);
-    assert_eq!(CHIPS[0].load(Ordering::Relaxed), chip_id_from_cc(8, 0));
+    assert_eq!(CHIPS[0].load(Ordering::Relaxed), 0);
 
     // Before cuInit physical order is provisional. CUDA later reverses it.
     check(Mode::BeforeInit, 0, Some(6));

@@ -1317,3 +1317,17 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
     };
     drain_client_ops(os, active, out)
 }
+
+/// Only driver lifecycle errors permit physical enumeration after a CUDA call.
+pub fn cuda_pci_status(rc: i32) -> i32 {
+    const CUDA_ERROR_NOT_INITIALIZED: i32 = 3;
+    const CUDA_ERROR_DEINITIALIZED: i32 = 4;
+    const CUDA_ERROR_NO_DEVICE: i32 = 100;
+    const CUDA_ERROR_INVALID_DEVICE: i32 = 101;
+    match rc {
+        0 => 0,
+        CUDA_ERROR_NOT_INITIALIZED | CUDA_ERROR_DEINITIALIZED => 1,
+        CUDA_ERROR_NO_DEVICE | CUDA_ERROR_INVALID_DEVICE => -19,
+        _ => -5,
+    }
+}

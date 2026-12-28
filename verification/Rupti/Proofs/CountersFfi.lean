@@ -2179,6 +2179,19 @@ theorem resolve_card_ops_fd_conservation (os : ContainerOs) (root : profiler_ops
     apply spec_bind (card_loop_spec root cards _ d bus slot _ 32 os 0#u32 0#usize (by decide) (by decide)) <;>
     rintro ⟨rc, fd, info, s⟩ h <;> exact (spec_ok _).mpr h
 
+theorem cuda_pci_status_spec (rc : I32) :
+    counter_ops.cuda_pci_status rc ⦃ r =>
+      (r = 0#i32 ↔ rc = 0#i32) ∧
+      (r = 1#i32 ↔ rc = 3#i32 ∨ rc = 4#i32) ∧
+      (r = (-19)#i32 ↔ rc = 100#i32 ∨ rc = 101#i32) ∧
+      (r = (-5)#i32 ↔ rc ≠ 0#i32 ∧ rc ≠ 3#i32 ∧ rc ≠ 4#i32 ∧
+        rc ≠ 100#i32 ∧ rc ≠ 101#i32) ⦄ := by
+  unfold counter_ops.cuda_pci_status
+  split <;> step* <;> try decide
+  rename_i h0 h3 h4 h100 h101
+  simp [show rc ≠ 0#i32 from h0, show rc ≠ 3#i32 from h3, show rc ≠ 4#i32 from h4,
+    show rc ≠ 100#i32 from h100, show rc ≠ 101#i32 from h101]
+
 /-- A rejected CUDA ordinal returns immediately, for any implementation of the remaining calls. -/
 theorem resolve_gpu_invalid_cuda {O : Type} (inst : counter_ops.GpuOs O)
     (os after : O) (root : profiler_ops.RmIds) (ordinal : U32) (rc : I32)

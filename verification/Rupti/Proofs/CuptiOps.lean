@@ -1734,4 +1734,58 @@ private theorem format_sibling_path_loop1_spec
     apply (spec_ok _).mpr
     exact ⟨rfl, fun _ h => by cases h⟩
 
+def visibleResult : CoreModels.core.option.Option U32 → Option Nat
+  | .None => none
+  | .Some v => some v.val
+
+/-- Decimal prefix semantics on unbounded naturals. The phase distinguishes
+leading space, a nonempty number, and padding after that number. -/
+def visibleSpec : List U8 → Nat → Nat → U8 → Option Nat
+  | [], n, v, p => if p ≠ 0#u8 ∧ n = 0 then some v else none
+  | c :: cs, n, v, p =>
+    if c = 44#u8 then
+      if p = 0#u8 then none
+      else if n = 0 then some v else visibleSpec cs (n - 1) 0 0#u8
+    else if c = 32#u8 ∨ c = 9#u8 then
+      visibleSpec cs n v (if p = 1#u8 then 2#u8 else p)
+    else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then none
+    else
+      let next := 10 * v + (c.val - 48)
+      if next > 4294967295 then none else visibleSpec cs n next 1#u8
+
+theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) :
+    parse_cuda_visible_ordinal raw index ⦃ out =>
+      visibleResult out = visibleSpec raw.val index.val 0 0#u8 ⦄ := by
+  unfold parse_cuda_visible_ordinal parse_cuda_visible_ordinal_loop
+  apply loop.spec_decr_nat
+    (fun s => raw.val.length - s.2.2.2.val)
+    (fun s => s.2.2.2.val ≤ raw.val.length ∧
+      visibleSpec (raw.val.drop s.2.2.2.val) s.1.val s.2.1.val s.2.2.1 =
+        visibleSpec raw.val index.val 0 0#u8)
+  · rintro ⟨n, v, p, i⟩ ⟨hi, he⟩
+    dsimp only at hi he
+    unfold parse_cuda_visible_ordinal_loop.body
+      CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+      parse_cuda_visible_ordinal.LEADING parse_cuda_visible_ordinal.DIGITS
+      parse_cuda_visible_ordinal.TRAILING
+    step*
+    all_goals try (split <;> step*)
+    all_goals
+      rw [← he]
+      first
+      | rw [List.drop_eq_getElem_cons (show i.val < raw.val.length from byte_post), ← byte_post1]
+        clear byte_post1
+      | rw [List.drop_eq_nil_of_le (by scalar_tac)]
+    all_goals try refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+    all_goals simp [visibleResult, visibleSpec, *]
+    all_goals try (intros; scalar_tac)
+    all_goals
+      have hnext : next.val = 10 * v.val + (byte.val - 48) := by
+        simp [next_post, i3_post, i2_post, i4_post, digit_post, Nat.mul_comm]
+      have hmax : i5.val = 4294967295 := by rw [i5_post]; decide
+    · intros; scalar_tac
+    · rw [ite_eq_right (by scalar_tac), ite_eq_right (by scalar_tac), Nat.mod_eq_of_lt (by scalar_tac),
+          Nat.mul_comm v.val]
+  · simp [parse_cuda_visible_ordinal.LEADING]
+
 end CuptiOpsProof

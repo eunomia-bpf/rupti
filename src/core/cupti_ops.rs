@@ -864,3 +864,53 @@ pub fn format_sibling_path(self_path: &[u8], sibling: &[u8], out: &mut [u8]) -> 
         None
     }
 }
+
+/// Resolve the requested prefix only. Unsupported identifiers cannot safely
+/// be translated to present-minor ordinals before CUDA initialization.
+pub fn parse_cuda_visible_ordinal(raw: &[u8], logical_index: usize) -> Option<u32> {
+    let mut remaining = logical_index;
+    let mut value = 0u32;
+    const LEADING: u8 = 0;
+    const DIGITS: u8 = 1;
+    const TRAILING: u8 = 2;
+    let mut phase = LEADING;
+    let mut i = 0;
+    while i < raw.len() {
+        let byte = raw[i];
+        if byte == b',' {
+            if phase == LEADING {
+                return None;
+            }
+            if remaining == 0 {
+                return Some(value);
+            }
+            remaining -= 1;
+            value = 0;
+            phase = LEADING;
+        } else if byte == b' ' || byte == b'\t' {
+            if phase == DIGITS {
+                phase = TRAILING;
+            }
+        } else {
+            if phase == TRAILING || byte < b'0' {
+                return None;
+            }
+            let digit = byte - b'0';
+            if digit > 9 {
+                return None;
+            }
+            let next = value as u64 * 10 + digit as u64;
+            if next > u32::MAX as u64 {
+                return None;
+            }
+            value = next as u32;
+            phase = DIGITS;
+        }
+        i += 1;
+    }
+    if phase != LEADING && remaining == 0 {
+        Some(value)
+    } else {
+        None
+    }
+}

@@ -9,7 +9,8 @@ use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use rupti::activity::{chip_id_from_cc, chip_id_from_rm};
 use rupti::counter_ops::{client_create_ops, client_subdevice_ops, GpuOs};
 use rupti::cupti_ops::{
-    chip_name_index, chip_query_valid, metadata_handle_status, stream_id_route, CHIP_NAME_COUNT,
+    chip_name_index, chip_query_valid, metadata_handle_status, parse_cuda_visible_ordinal,
+    stream_id_route, CHIP_NAME_COUNT,
 };
 use rupti::profiler_ops::RmIds;
 use rupti::rm_proto::{command, status, Alloc, CardInfo, PciInfo, NV_ESC_CARD_INFO, RM_CONTROL};
@@ -464,7 +465,22 @@ fn cuda_chip(get: GetAttrFn, index: i32) -> Result<u32, i32> {
     Ok(chip_id_from_cc(major, minor))
 }
 
-// Only CUDA can establish which physical GPU a logical ordinal denotes.
+// Read only through the first NUL. A truncated mask cannot establish visibility.
+fn visible_ordinal(index: u32) -> Option<u32> {
+    let env = ffi::getenv_raw(c"CUDA_VISIBLE_DEVICES");
+    if env.is_null() {
+        return Some(index);
+    }
+    for len in 0..256 {
+        if unsafe { *env.add(len) } == 0 {
+            let bytes = unsafe { core::slice::from_raw_parts(env.cast::<u8>(), len) };
+            return parse_cuda_visible_ordinal(bytes, index as usize);
+        }
+    }
+    None
+}
+
+// Only a CUDA PCI match and a successful RM chip query identify the exact SKU.
 fn query_chip(index: i32) -> (u32, bool) {
     let get = load_dev_attr();
     let pci = match get {
@@ -473,14 +489,22 @@ fn query_chip(index: i32) -> (u32, bool) {
             Ok(pci) => Some(pci),
             Err(CUDA_ERROR_INVALID_DEVICE) => return (0, false),
             Err(CUDA_ERROR_NOT_INITIALIZED | CUDA_ERROR_DEINITIALIZED) => None,
-            Err(_) => return (cuda_chip(get, index).unwrap_or(0), true),
+            Err(_) => return (cuda_chip(get, index).unwrap_or(0), false),
         },
     };
     let mut os = ChipOs {
         pci,
         rm_has_pci: false,
     };
-    let chip = probe_nvidiactl_chip(&mut os, index as u32);
+    let probe_index = if pci.is_none() {
+        let Some(mapped) = visible_ordinal(index as u32) else {
+            return (0, false);
+        };
+        mapped
+    } else {
+        index as u32
+    };
+    let chip = probe_nvidiactl_chip(&mut os, probe_index);
     if pci.is_none() {
         return (chip, false);
     }
@@ -488,7 +512,7 @@ fn query_chip(index: i32) -> (u32, bool) {
         return (chip, true);
     }
     match get.map(|get| cuda_chip(get, index)) {
-        Some(Ok(id)) => (id, true),
+        Some(Ok(id)) => (id, false),
         _ => (0, false),
     }
 }

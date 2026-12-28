@@ -5,43 +5,6 @@ mod common;
 mod counters {
     include!("../../src/ffi/counters.rs");
 
-    use super::DRIVER;
-    use std::ffi::{c_char, c_void, CStr};
-    use std::os::fd::{FromRawFd, OwnedFd};
-
-    unsafe fn close(fd: i32) -> i32 {
-        DRIVER.with_borrow_mut(|d| d.closed.push(fd));
-        drop(unsafe { OwnedFd::from_raw_fd(fd) });
-        0
-    }
-
-    unsafe fn dlopen(_: *const c_char, _: i32) -> *mut c_void {
-        if DRIVER.with_borrow(|d| d.cuda_failure.is_some()) {
-            core::ptr::dangling_mut()
-        } else {
-            core::ptr::null_mut()
-        }
-    }
-    unsafe fn dlclose(_: *mut c_void) -> i32 {
-        DRIVER.with_borrow_mut(|d| d.lib_closes += 1);
-        0
-    }
-    unsafe fn dlsym(_: *mut c_void, name: *const c_char) -> *mut c_void {
-        match unsafe { CStr::from_ptr(name) }.to_bytes() {
-            b"cuDeviceGet" => device as *mut c_void,
-            b"cuDeviceGetAttribute" => attribute as *mut c_void,
-            _ => panic!("unexpected CUDA symbol"),
-        }
-    }
-    unsafe extern "C" fn device(out: *mut i32, ordinal: i32) -> i32 {
-        unsafe { *out = ordinal };
-        DRIVER.with_borrow(|d| if d.cuda_failure == Some(0) { 101 } else { 0 })
-    }
-    unsafe extern "C" fn attribute(out: *mut i32, key: i32, _: i32) -> i32 {
-        unsafe { *out = 0 };
-        DRIVER.with_borrow(|d| if d.cuda_failure == Some(key) { 101 } else { 0 })
-    }
-
     extern "C" fn now() -> u64 {
         1
     }
@@ -103,7 +66,7 @@ struct Driver {
     mode: u32,
     calls: Vec<u32>,
     card_info: bool,
-    cuda_failure: Option<i32>,
+    cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
     opened: Vec<i32>,
     closed: Vec<i32>,
@@ -129,7 +92,49 @@ thread_local! {static DRIVER:RefCell<Driver>=RefCell::new(Driver::default());}
 
 mod rm {
     use super::*;
-    use std::{ffi::CStr, fs::File, os::fd::IntoRawFd};
+    use std::ffi::{c_char, c_void, CStr};
+    use std::fs::File;
+    use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
+
+    pub(super) unsafe fn close(fd: i32) -> i32 {
+        DRIVER.with_borrow_mut(|d| d.closed.push(fd));
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        0
+    }
+
+    pub(super) unsafe fn dlopen(_: *const c_char, _: i32) -> *mut c_void {
+        if DRIVER.with_borrow(|d| d.cuda_reply.is_some()) {
+            core::ptr::dangling_mut()
+        } else {
+            core::ptr::null_mut()
+        }
+    }
+    pub(super) unsafe fn dlclose(_: *mut c_void) -> i32 {
+        DRIVER.with_borrow_mut(|d| d.lib_closes += 1);
+        0
+    }
+    pub(super) unsafe fn dlsym(_: *mut c_void, name: *const c_char) -> *mut c_void {
+        match unsafe { CStr::from_ptr(name) }.to_bytes() {
+            b"cuDeviceGet" => device as *mut c_void,
+            b"cuDeviceGetAttribute" => attribute as *mut c_void,
+            _ => panic!("unexpected CUDA symbol"),
+        }
+    }
+    unsafe extern "C" fn device(out: *mut i32, ordinal: i32) -> i32 {
+        unsafe { *out = ordinal };
+        DRIVER.with_borrow(|d| match d.cuda_reply {
+            Some((0, rc, _)) => rc,
+            _ => 0,
+        })
+    }
+    unsafe extern "C" fn attribute(out: *mut i32, key: i32, _: i32) -> i32 {
+        let (rc, value) = DRIVER.with_borrow(|d| match d.cuda_reply {
+            Some((attr, rc, value)) if attr == key => (rc, value),
+            _ => (0, 0),
+        });
+        unsafe { *out = value };
+        rc
+    }
     pub const IOCTL: usize = 16;
 
     pub unsafe fn syscall(n: usize, _fd: usize, request: usize, arg: usize) -> isize {
@@ -176,6 +181,8 @@ mod rm {
             cards[0].valid = 1;
             cards[0].gpu_id = 3;
             cards[0].minor_number = 17;
+            // A failed CUDA call must not look like a successful PCI (0, 0, 0) match.
+            cards[0].pci_info.bus = 42;
             return 0;
         }
         DRIVER.with_borrow_mut(|d| match request {
@@ -626,23 +633,74 @@ fn gb20b_lts_and_fbpa_unit_muxes() {
     assert!(!d.writes.iter().any(|&(off, _)| off == 0x0008_79e0));
 }
 
-#[test]
-fn invalid_cuda_device_stops_before_enumeration() {
-    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
-    for key in [0, 50, 33, 34] {
-        DRIVER.replace(Driver {
-            cuda_failure: Some(key),
-            card_info: true,
-            ..Default::default()
-        });
-        assert_eq!(counters::rupti_pm_auto_open(0), -19);
-        let d = DRIVER.take();
-        assert_eq!(d.lib_closes, 1);
+fn check_cuda_reply(key: i32, rc: i32, value: i32, expected: i32) {
+    DRIVER.replace(Driver {
+        cuda_reply: Some((key, rc, value)),
+        card_info: true,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), expected);
+    if expected == 0 {
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
+    let d = DRIVER.take();
+    assert_eq!(d.lib_closes, 1);
+    assert_eq!(d.freed, 1);
+    if expected == 0 {
+        assert_eq!(d.card_queries, 1);
+        assert!(d.calls.contains(&0x205));
+        assert_eq!(d.opened.len(), 3); // control, GPU and mapping control
+    } else {
         assert_eq!(d.card_queries, 0);
         assert!(d.calls.is_empty());
         assert_eq!(d.opened.len(), 1); // control only
         assert_eq!(d.closed, d.opened);
-        assert_eq!(d.freed, 1);
+    }
+}
+
+#[test]
+fn cuda_errors_stop_before_enumeration() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for key in [0, 50, 33, 34] {
+        for rc in [100, 101] {
+            check_cuda_reply(key, rc, 0, -19);
+        }
+        for rc in [1, 2, 999] {
+            check_cuda_reply(key, rc, 0, -5);
+        }
+    }
+    for key in [50, 33, 34] {
+        check_cuda_reply(key, 0, -1, -5);
+    }
+    for key in [33, 34] {
+        check_cuda_reply(key, 0, 65536, -5);
+    }
+}
+
+#[test]
+fn cuda_pci_must_match_when_available() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        cuda_reply: Some((33, 0, 0)),
+        card_info: true,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), -19);
+    let d = DRIVER.take();
+    assert_eq!(d.card_queries, 1);
+    assert!(d.calls.is_empty());
+    assert_eq!(d.opened.len(), 1);
+    assert_eq!(d.closed, d.opened);
+    check_cuda_reply(33, 0, 42, 0);
+}
+
+#[test]
+fn cuda_lifecycle_errors_allow_physical_order() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for key in [0, 50, 33, 34] {
+        for rc in [3, 4] {
+            check_cuda_reply(key, rc, 0, 0);
+        }
     }
 }
 
@@ -654,6 +712,7 @@ fn card_info_operational_errors_stop_before_legacy_ids() {
         (0, -13, -13),
         (0, -5, -5),
         (0, 1, -5),
+        (0, isize::MIN, -5),
         (64, 0, -4),
     ] {
         DRIVER.replace(Driver {

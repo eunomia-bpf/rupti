@@ -6850,6 +6850,38 @@ def counter_ops.stream_drain_slot_ops
     let slot1 := as_mut_back (core.option.Option.Some active1)
     ok (t, os1, slot1, out1)
 
+/-- [rupti::counter_ops::cuda_pci_status]:
+    Source: 'src/core/counter_ops.rs', lines 1322:0-1333:1
+    Visibility: public -/
+def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
+  match rc with
+  | 0#iscalar => ok 0#i32
+  | 3#iscalar => ok 1#i32
+  | 4#iscalar => ok 1#i32
+  | 100#iscalar => ok (-19)#i32
+  | 101#iscalar => ok (-19)#i32
+  | _ => ok (-5)#i32
+
+/-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
+    Source: 'src/core/counter_ops.rs', lines 1323:4-1323:46 -/
+@[global_simps, irreducible]
+def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
+
+/-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
+    Source: 'src/core/counter_ops.rs', lines 1324:4-1324:44 -/
+@[global_simps, irreducible]
+def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
+
+/-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
+    Source: 'src/core/counter_ops.rs', lines 1325:4-1325:42 -/
+@[global_simps, irreducible]
+def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
+
+/-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
+    Source: 'src/core/counter_ops.rs', lines 1326:4-1326:47 -/
+@[global_simps, irreducible]
+def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
+
 /-- [rupti::cupti_ops::SCOPE_CAP]
     Source: 'src/core/cupti_ops.rs', lines 7:0-7:32
     Visibility: public -/
@@ -8752,6 +8784,122 @@ def cupti_ops.format_sibling_path
           Std.Usize residual
       ok (o1, out)
   else ok (core.option.Option.None, out)
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal::TRAILING]
+    Source: 'src/core/cupti_ops.rs', lines 875:4-875:27 -/
+@[global_simps, irreducible]
+def cupti_ops.parse_cuda_visible_ordinal.TRAILING : Std.U8 := 2#u8
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal::DIGITS]
+    Source: 'src/core/cupti_ops.rs', lines 874:4-874:25 -/
+@[global_simps, irreducible]
+def cupti_ops.parse_cuda_visible_ordinal.DIGITS : Std.U8 := 1#u8
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal::LEADING]
+    Source: 'src/core/cupti_ops.rs', lines 873:4-873:26 -/
+@[global_simps, irreducible]
+def cupti_ops.parse_cuda_visible_ordinal.LEADING : Std.U8 := 0#u8
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop body 0:
+    Source: 'src/core/cupti_ops.rs', lines 878:4-916:1
+    Visibility: public -/
+@[rust_loop_body]
+def cupti_ops.parse_cuda_visible_ordinal_loop.body
+  (raw : Slice Std.U8) (remaining : Std.Usize) (value : Std.U32)
+  (phase : Std.U8) (i : Std.Usize) :
+  RustM (ControlFlow (Std.Usize × Std.U32 × Std.U8 × Std.Usize)
+    (core.option.Option Std.U32))
+  := do
+  let i1 ← core.slice.Slice.len raw
+  if i < i1
+  then
+    let byte ← Slice.index_usize raw i
+    if byte = 44#u8
+    then
+      if phase = cupti_ops.parse_cuda_visible_ordinal.LEADING
+      then ok (done core.option.Option.None)
+      else
+        if remaining = 0#usize
+        then ok (done (core.option.Option.Some value))
+        else
+          let remaining1 ← remaining - 1#usize
+          let i2 ← i + 1#usize
+          ok (cont (remaining1, 0#u32,
+            cupti_ops.parse_cuda_visible_ordinal.LEADING, i2))
+    else
+      if byte = 32#u8
+      then
+        let phase1 ←
+          if phase = cupti_ops.parse_cuda_visible_ordinal.DIGITS
+          then ok cupti_ops.parse_cuda_visible_ordinal.TRAILING
+          else ok phase
+        let i2 ← i + 1#usize
+        ok (cont (remaining, value, phase1, i2))
+      else
+        if byte = 9#u8
+        then
+          let phase1 ←
+            if phase = cupti_ops.parse_cuda_visible_ordinal.DIGITS
+            then ok cupti_ops.parse_cuda_visible_ordinal.TRAILING
+            else ok phase
+          let i2 ← i + 1#usize
+          ok (cont (remaining, value, phase1, i2))
+        else
+          if phase = cupti_ops.parse_cuda_visible_ordinal.TRAILING
+          then ok (done core.option.Option.None)
+          else
+            if byte < 48#u8
+            then ok (done core.option.Option.None)
+            else
+              let digit ← byte - 48#u8
+              if digit > 9#u8
+              then ok (done core.option.Option.None)
+              else
+                let i2 ← lift (UScalar.cast .U64 value)
+                let i3 ← i2 * 10#u64
+                let i4 ← lift (UScalar.cast .U64 digit)
+                let next ← i3 + i4
+                let i5 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+                if next > i5
+                then ok (done core.option.Option.None)
+                else
+                  let value1 ← lift (UScalar.cast .U32 next)
+                  let i6 ← i + 1#usize
+                  ok (cont (remaining, value1,
+                    cupti_ops.parse_cuda_visible_ordinal.DIGITS, i6))
+  else
+    if phase != cupti_ops.parse_cuda_visible_ordinal.LEADING
+    then
+      if remaining = 0#usize
+      then ok (done (core.option.Option.Some value))
+      else ok (done core.option.Option.None)
+    else ok (done core.option.Option.None)
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal]: loop 0:
+    Source: 'src/core/cupti_ops.rs', lines 878:4-916:1
+    Visibility: public -/
+@[rust_loop]
+def cupti_ops.parse_cuda_visible_ordinal_loop
+  (raw : Slice Std.U8) (remaining : Std.Usize) (value : Std.U32)
+  (phase : Std.U8) (i : Std.Usize) :
+  RustM (core.option.Option Std.U32)
+  := do
+  loop
+    (fun (remaining1, value1, phase1, i1) =>
+      cupti_ops.parse_cuda_visible_ordinal_loop.body raw remaining1 value1
+      phase1 i1)
+    (remaining, value, phase, i)
+
+/-- [rupti::cupti_ops::parse_cuda_visible_ordinal]:
+    Source: 'src/core/cupti_ops.rs', lines 870:0-916:1
+    Visibility: public -/
+@[reducible]
+def cupti_ops.parse_cuda_visible_ordinal
+  (raw : Slice Std.U8) (logical_index : Std.Usize) :
+  RustM (core.option.Option Std.U32)
+  := do
+  cupti_ops.parse_cuda_visible_ordinal_loop raw logical_index 0#u32
+    cupti_ops.parse_cuda_visible_ordinal.LEADING 0#usize
 
 /-- [rupti::event::{impl core::clone::Clone for rupti::event::State}::clone]:
     Source: 'src/core/event.rs', lines 2:9-2:14

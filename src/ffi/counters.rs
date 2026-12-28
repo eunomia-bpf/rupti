@@ -3,7 +3,7 @@ pub use super::counter_ops::{FullSnapshot, Snapshot, Source};
 use super::{
     common::valid,
     counter_ops::{
-        attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, detach_slot_ops,
+        attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, cuda_pci_status, detach_slot_ops,
         read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops, stream_start_slot_ops,
         stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, GpuOs,
         MAX_GPUS,
@@ -48,17 +48,6 @@ type GetDevAttrFn = unsafe extern "C" fn(*mut i32, i32, i32) -> i32;
 extern "C" {
     fn getpid() -> i32;
     fn getpagesize() -> i32;
-}
-
-#[cfg(not(test))]
-extern "C" {
-    fn close(fd: i32) -> i32;
-    fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
-    fn dlsym(
-        handle: *mut core::ffi::c_void,
-        symbol: *const core::ffi::c_char,
-    ) -> *mut core::ffi::c_void;
-    fn dlclose(handle: *mut core::ffi::c_void) -> i32;
 }
 
 unsafe fn fn_from_ptr<F: Copy>(ptr: *mut core::ffi::c_void) -> Option<F> {
@@ -107,32 +96,21 @@ struct SysCounterOs {
 }
 
 fn cuda_pci(get_dev: DevGetFn, get_attr: GetDevAttrFn, ordinal: i32) -> (i32, u32, u16, u16) {
-    const CUDA_ERROR_INVALID_DEVICE: i32 = 101;
     let mut dev = 0;
-    match unsafe { get_dev(&mut dev, ordinal) } {
-        0 => {}
-        CUDA_ERROR_INVALID_DEVICE => return (-19, 0, 0, 0),
-        _ => return (1, 0, 0, 0),
+    let rc = cuda_pci_status(unsafe { get_dev(&mut dev, ordinal) });
+    if rc != 0 {
+        return (rc, 0, 0, 0);
     }
     let (mut dom, mut bus, mut slot) = (0, 0, 0);
-    let status = unsafe {
-        [
-            get_attr(&mut dom, 50, dev),
-            get_attr(&mut bus, 33, dev),
-            get_attr(&mut slot, 34, dev),
-        ]
-    };
-    if status.contains(&CUDA_ERROR_INVALID_DEVICE) {
-        return (-19, 0, 0, 0);
+    for (out, key) in [(&mut dom, 50), (&mut bus, 33), (&mut slot, 34)] {
+        let rc = cuda_pci_status(unsafe { get_attr(out, key, dev) });
+        if rc != 0 {
+            return (rc, 0, 0, 0);
+        }
     }
-    match (
-        status,
-        u32::try_from(dom),
-        u16::try_from(bus),
-        u16::try_from(slot),
-    ) {
-        ([0, 0, 0], Ok(d), Ok(b), Ok(s)) => (0, d, b, s),
-        _ => (1, 0, 0, 0),
+    match (u32::try_from(dom), u16::try_from(bus), u16::try_from(slot)) {
+        (Ok(d), Ok(b), Ok(s)) => (0, d, b, s),
+        _ => (-5, 0, 0, 0),
     }
 }
 
@@ -144,7 +122,7 @@ impl GpuOs for SysCounterOs {
         raw_open_node(path)
     }
     fn close_fd(&mut self, fd: i32) {
-        unsafe { close(fd) };
+        unsafe { super::rm::close(fd) };
     }
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32) {
         let mut arg = 0u32;
@@ -172,22 +150,22 @@ impl GpuOs for SysCounterOs {
     }
     fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
         if ordinal > i32::MAX as u32 {
-            return (1, 0, 0, 0);
+            return (-19, 0, 0, 0);
         }
         // RTLD_LAZY (1) | RTLD_NOLOAD (4) = 5: only query an already-loaded CUDA driver.
-        let lib = unsafe { dlopen(c"libcuda.so.1".as_ptr(), 5) };
+        let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
         if lib.is_null() {
             return (1, 0, 0, 0);
         }
-        let dev_sym = unsafe { dlsym(lib, c"cuDeviceGet".as_ptr()) };
-        let attr_sym = unsafe { dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
+        let dev_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGet".as_ptr()) };
+        let attr_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
         let res = match (unsafe { fn_from_ptr::<DevGetFn>(dev_sym) }, unsafe {
             fn_from_ptr::<GetDevAttrFn>(attr_sym)
         }) {
             (Some(get_dev), Some(get_attr)) => cuda_pci(get_dev, get_attr, ordinal as i32),
             _ => (1, 0, 0, 0),
         };
-        let _ = unsafe { dlclose(lib) };
+        let _ = unsafe { super::rm::dlclose(lib) };
         res
     }
     fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
@@ -205,7 +183,10 @@ impl GpuOs for SysCounterOs {
                 return (0, cards);
             }
             if rc != -4 {
-                return (if rc < 0 { rc as i32 } else { -5 }, cards);
+                return (
+                    i32::try_from(rc).ok().filter(|&e| e < 0).unwrap_or(-5),
+                    cards,
+                );
             }
         }
         (-4, [CardInfo::default(); 32])
