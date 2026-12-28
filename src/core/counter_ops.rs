@@ -86,7 +86,9 @@ pub trait CounterOs {
     fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
     fn close_fd(&mut self, fd: i32);
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32);
+    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16);
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]);
+    fn rm_gpu_pci_info(&mut self, root: RmIds, id: u32) -> (i32, u32, u16, u16);
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]);
     fn rm_alloc_dev(&mut self, root: RmIds, dev_obj: u32, instance: u64) -> i32;
     fn rm_alloc_sub(&mut self, root: RmIds, dev_obj: u32, sub_obj: u32, sub_idx: u32) -> i32;
@@ -355,6 +357,103 @@ pub fn client_create_ops<O: CounterOs>(os: &mut O) -> (i32, Option<ClientState>)
     )
 }
 
+pub fn open_gpu_info_ops<O: CounterOs>(os: &mut O, info: &[u32; 8]) -> i32 {
+    if info[6] > 255 {
+        return -19;
+    }
+    let Some(path) = format_nvidia_path(info[6]) else {
+        return -22;
+    };
+    let raw_gpu = os.open_nvidia_minor(&path);
+    validate_opened_fd(os, raw_gpu)
+}
+
+pub fn resolve_gpu_by_pci_ops<O: CounterOs>(
+    os: &mut O,
+    root: RmIds,
+    ids: &[u32; 32],
+    dom: u32,
+    bus: u16,
+    slot: u16,
+) -> (bool, i32, i32, [u32; 8]) {
+    let mut info = [0u32; 8];
+    let mut found = false;
+    let mut any_pci_ok = false;
+    let mut i = 0usize;
+    while !found && i < 32 {
+        let id = ids[i];
+        if id != u32::MAX {
+            let (prc, pdom, pbus, pslot) = os.rm_gpu_pci_info(root, id);
+            if prc == 0 {
+                any_pci_ok = true;
+                if pdom == dom && pbus == bus && pslot == slot {
+                    let (irc, cur) = os.rm_gpu_info(root, id);
+                    if irc == 0 {
+                        info = cur;
+                        found = true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    if !found {
+        return (any_pci_ok, -19, -1, [0; 8]);
+    }
+    let gpu_fd = open_gpu_info_ops(os, &info);
+    if gpu_fd < 0 {
+        return (true, gpu_fd, -1, [0; 8]);
+    }
+    (true, 0, gpu_fd, info)
+}
+
+/// Resolve CUDA device `ordinal` to the `ordinal`-th present `/dev/nvidia<minor>`
+/// across RM-attached GPUs. Missing device nodes (`-ENOENT`) are skipped so
+/// fractional-GPU containers map visible ordinals `0, 1, ...` injectively without
+/// collisions, while present-but-denied nodes (`-EACCES`, etc.) occupy their slot
+/// and fail closed with their exact negative errno rather than skipping to another GPU.
+pub fn resolve_gpu_by_ordinal_ops<O: CounterOs>(
+    os: &mut O,
+    root: RmIds,
+    ids: &[u32; 32],
+    ordinal: u32,
+) -> (i32, i32, [u32; 8]) {
+    let mut info = [0u32; 8];
+    let mut done = false;
+    let mut res_rc = -19i32;
+    let mut res_fd = -1i32;
+    let mut present = 0u32;
+    let mut i = 0usize;
+    while !done && i < 32 {
+        let id = ids[i];
+        if id != u32::MAX {
+            let (irc, cur) = os.rm_gpu_info(root, id);
+            if irc == 0 {
+                let fd = open_gpu_info_ops(os, &cur);
+                if fd != -2 {
+                    if present == ordinal {
+                        done = true;
+                        if fd >= 0 {
+                            res_rc = 0;
+                            res_fd = fd;
+                            info = cur;
+                        } else {
+                            res_rc = fd;
+                        }
+                    } else {
+                        if fd >= 0 {
+                            os.close_fd(fd);
+                        }
+                        present = present.saturating_add(1);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    (res_rc, res_fd, info)
+}
+
 pub fn client_device_ops<O: CounterOs>(
     os: &mut O,
     client: &mut ClientState,
@@ -364,30 +463,20 @@ pub fn client_device_ops<O: CounterOs>(
     if rc != 0 {
         return (rc, None);
     }
-    let mut info = [0u32; 8];
-    let mut found = false;
-    let mut i = 0usize;
-    while !found && i < 32 {
-        let id = ids[i];
-        if id != u32::MAX {
-            let (irc, cur) = os.rm_gpu_info(client.root, id);
-            if irc == 0 && cur[2] == ordinal {
-                info = cur;
-                found = true;
-            }
+    let (has_pci, dom, bus, slot) = os.cuda_device_pci(ordinal);
+    let (res_rc, gpu_fd, info) = if has_pci {
+        let (pci_ok, prc, pfd, pinfo) =
+            resolve_gpu_by_pci_ops(os, client.root, &ids, dom, bus, slot);
+        if pci_ok {
+            (prc, pfd, pinfo)
+        } else {
+            resolve_gpu_by_ordinal_ops(os, client.root, &ids, ordinal)
         }
-        i += 1;
-    }
-    if !found || info[6] > 255 {
-        return (-19, None);
-    }
-    let Some(path) = format_nvidia_path(info[6]) else {
-        return (-22, None);
+    } else {
+        resolve_gpu_by_ordinal_ops(os, client.root, &ids, ordinal)
     };
-    let raw_gpu = os.open_nvidia_minor(&path);
-    let gpu_fd = validate_opened_fd(os, raw_gpu);
-    if gpu_fd < 0 {
-        return (gpu_fd, None);
+    if res_rc != 0 {
+        return (res_rc, None);
     }
     client.gpu = gpu_fd;
     let drc = os.rm_alloc_dev(client.root, DEVICE, info[2] as u64);
@@ -399,10 +488,9 @@ pub fn client_device_ops<O: CounterOs>(
         return (src, None);
     }
     let sub = RmIds {
-        fd: client.root.fd,
-        client: client.root.client,
         parent: DEVICE,
         object: SUB,
+        ..client.root
     };
     let (trc, top) = os.rm_topology(sub);
     if trc != 0 {

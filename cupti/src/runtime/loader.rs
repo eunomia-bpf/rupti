@@ -104,6 +104,9 @@ pub(crate) unsafe extern "C" fn resolve(
                     )
                 };
             }
+            if h.is_null() && unsafe { cstr_eq(library, b"librupti.so") } {
+                h = unsafe { dlopen_sibling(library, RTLD_NOLOAD | RTLD_LAZY | RTLD_NODELETE) };
+            }
             if !h.is_null() {
                 addr = unsafe { real_dlsym(h, name) };
                 let _ = unsafe { dlclose(h) };
@@ -170,6 +173,44 @@ pub(crate) fn load_runtime_sym(
     name: &'static CStr,
 ) -> *mut c_void {
     load_symbol(cache, name, RUNTIME_LIB)
+}
+
+unsafe fn dlopen_sibling(name: *const c_char, flags: c_int) -> *mut c_void {
+    if name.is_null() {
+        return null_mut();
+    }
+    let mut info = DlInfo {
+        dli_fname: null(),
+        dli_fbase: null_mut(),
+        dli_sname: null(),
+        dli_saddr: null_mut(),
+    };
+    if unsafe { dladdr(dlopen_sibling as *const c_void, &mut info) } == 0
+        || info.dli_fname.is_null()
+    {
+        return null_mut();
+    }
+    let self_len = unsafe { cstr_len_bounded(info.dli_fname, 512) };
+    let sib_len = unsafe { cstr_len_bounded(name, 128) };
+    if self_len == 512 || sib_len == 128 {
+        return null_mut();
+    }
+    let self_bytes = unsafe { core::slice::from_raw_parts(info.dli_fname.cast::<u8>(), self_len) };
+    let sib_bytes = unsafe { core::slice::from_raw_parts(name.cast::<u8>(), sib_len) };
+    let mut path = [0u8; 640];
+    if cupti_ops::format_sibling_path(self_bytes, sib_bytes, &mut path).is_none() {
+        return null_mut();
+    }
+    unsafe { dlopen(path.as_ptr().cast(), flags) }
+}
+
+pub(crate) fn dlopen_local_nodelete(name: &'static CStr) -> *mut c_void {
+    let h = unsafe { dlopen(name.as_ptr(), 0x1002) };
+    if !h.is_null() {
+        h
+    } else {
+        unsafe { dlopen_sibling(name.as_ptr(), 0x1002) }
+    }
 }
 
 #[inline]

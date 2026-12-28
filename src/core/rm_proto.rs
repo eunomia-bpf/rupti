@@ -93,6 +93,13 @@ pub fn bracket(before: u64, after: u64, gpu: u64) -> Option<(Sample, u64)> {
     ))
 }
 use crate::pma::RegOp;
+wire!(#[derive(Clone, Copy, Default)]
+PciInfo 12 {
+    id: u32 = 0,
+    domain: u32 = 4,
+    bus: u16 = 8,
+    slot: u16 = 10
+});
 wire!(Control 32 {
     client: u32 = 0,
     object: u32 = 4,

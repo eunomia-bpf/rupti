@@ -1,3 +1,4 @@
+use crate::rm_proto::PciInfo;
 // Borrowed sources and independent OpenRM clients share the same snapshot path.
 pub use super::counter_ops::{FullSnapshot, Snapshot, Source};
 use super::{
@@ -39,10 +40,35 @@ static SLOTS: [Slot; MAX_GPUS] = [const {
     }
 }; MAX_GPUS];
 
+type DevGetFn = unsafe extern "C" fn(*mut i32, i32) -> i32;
+type GetDevAttrFn = unsafe extern "C" fn(*mut i32, i32, i32) -> i32;
+
 extern "C" {
     fn getpid() -> i32;
     fn getpagesize() -> i32;
     fn close(fd: i32) -> i32;
+    fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
+    fn dlsym(
+        handle: *mut core::ffi::c_void,
+        symbol: *const core::ffi::c_char,
+    ) -> *mut core::ffi::c_void;
+    fn dlclose(handle: *mut core::ffi::c_void) -> i32;
+}
+
+unsafe fn fn_from_ptr<F: Copy>(ptr: *mut core::ffi::c_void) -> Option<F> {
+    if ptr.is_null() || core::mem::size_of::<F>() != core::mem::size_of::<*mut core::ffi::c_void>()
+    {
+        return None;
+    }
+    let mut out = core::mem::MaybeUninit::<F>::uninit();
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (&ptr as *const *mut core::ffi::c_void).cast::<u8>(),
+            out.as_mut_ptr().cast::<u8>(),
+            core::mem::size_of::<F>(),
+        );
+        Some(out.assume_init())
+    }
 }
 
 fn rm_from_ids(id: RmIds) -> Rm {
@@ -114,10 +140,58 @@ impl CounterOs for SysCounterOs {
         let rc = root.io(0xc020462b, &mut a, |p| p.status);
         (rc, a.object)
     }
+    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
+        if ordinal > i32::MAX as u32 {
+            return (false, 0, 0, 0);
+        }
+        // RTLD_LAZY (1) | RTLD_NOLOAD (4) = 5: only query an already-loaded CUDA driver.
+        let lib = unsafe { dlopen(c"libcuda.so.1".as_ptr(), 5) };
+        if lib.is_null() {
+            return (false, 0, 0, 0);
+        }
+        let dev_sym = unsafe { dlsym(lib, c"cuDeviceGet".as_ptr()) };
+        let attr_sym = unsafe { dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
+        let res = match (unsafe { fn_from_ptr::<DevGetFn>(dev_sym) }, unsafe {
+            fn_from_ptr::<GetDevAttrFn>(attr_sym)
+        }) {
+            (Some(get_dev), Some(get_attr)) => {
+                let mut dev = 0i32;
+                let (mut dom, mut bus, mut slot) = (0i32, 0i32, 0i32);
+                let ok = unsafe {
+                    get_dev(&mut dev, ordinal as i32) == 0
+                        && get_attr(&mut dom, 50, dev) == 0
+                        && get_attr(&mut bus, 33, dev) == 0
+                        && get_attr(&mut slot, 34, dev) == 0
+                };
+                if ok
+                    && dom >= 0
+                    && (0..=u16::MAX as i32).contains(&bus)
+                    && (0..=u16::MAX as i32).contains(&slot)
+                {
+                    (true, dom as u32, bus as u16, slot as u16)
+                } else {
+                    (false, 0, 0, 0)
+                }
+            }
+            _ => (false, 0, 0, 0),
+        };
+        let _ = unsafe { dlclose(lib) };
+        res
+    }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];
         let rc = rm_from_ids(root).cmd(0x201, &mut ids);
         (rc, ids)
+    }
+    fn rm_gpu_pci_info(&mut self, root: RmIds, id: u32) -> (i32, u32, u16, u16) {
+        let mut pci = PciInfo {
+            id,
+            domain: 0,
+            bus: 0,
+            slot: 0,
+        };
+        let rc = rm_from_ids(root).cmd(0x21b, &mut pci);
+        (rc, pci.domain, pci.bus, pci.slot)
     }
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]) {
         let mut info = [0u32; 8];

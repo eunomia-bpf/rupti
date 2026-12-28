@@ -57,14 +57,16 @@ theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
 
 def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
   match v with
-  | .Legacy | .Volta | .Turing | .Ampere | .Hopper | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
+  | .Legacy | .Volta | .Turing | .Ampere | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
+  | .Hopper => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1600
   | .Gb202 => 0x200000 + g*0x4000 + 0x800 + (t*2+s)*0x200
   | .Gb100 => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1e00) + t*0x200
   | .Gb20b => 0x180000 + g*0x4000 + (if s = 0 then 0x400 else 0x1000) + t*0x200
 
 -- The planner rejects limits above a bank's capacity before writing any SM.
 def bankCapacity : pma.Variant → Nat
-  | .Legacy | .Volta | .Turing | .Ampere | .Hopper | .Ada => 6
+  | .Legacy | .Volta | .Turing | .Ampere | .Ada => 6
+  | .Hopper => 9
   | .Gb202 => 16
   | .Gb100 => 10
   | .Gb20b => 6
@@ -107,7 +109,7 @@ theorem gb10_registers (g t s count limit : U32) (topology : g.val < 32) :
 
 def domainList : pma.Variant → List U32
   | .Legacy => []
-  | .Hopper => [0x180400#u32,0x181000#u32,0x200800#u32,0x244000#u32]
+  | .Hopper => [0x180400#u32,0x181600#u32,0x200800#u32,0x244000#u32]
   | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
   | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
   | .Volta | .Turing | .Ampere | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
@@ -123,7 +125,7 @@ theorem domains_disjoint (v : pma.Variant) :
 
 def profileList : pma.Variant → List U32
   | .Legacy => []
-  | .Hopper => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
+  | .Hopper => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181678#u32,
       0x200878#u32,0x244078#u32,0x1804bc#u32]
   | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x200a78#u32,
       0x180478#u32,0x200078#u32,0x2008bc#u32]
@@ -264,5 +266,34 @@ theorem trigger (v : pma.Variant) (i : U32) :
   cases v <;> simp only [pma.pm_stream_enable_write,preBlackwell]
   all_goals split <;> simp_all [global_simps]
   all_goals omega
+
+
+theorem hopper_nine_tpc_accepted (g t s count limit : U32)
+    (hg : g.val < 63) (hs : s.val < 2) (ht : t.val < count.val)
+    (hc : count.val ≤ limit.val) (hl : limit.val ≤ 9) :
+    pma.sm_base_for .Hopper g t s count limit ⦃ r =>
+      ∃ a, r = .Some a ∧ a.val = smAddress .Hopper g.val t.val s.val count.val limit.val ⦄ := by
+  unfold pma.sm_base_for smAddress
+  step*
+  by_cases hs0 : s = 0#u32
+  · simp only [hs0, ite_true, bind_ok]
+    step*
+  · simp only [hs0, ite_false, bind_ok]
+    step*
+    have hne : s.val ≠ 0 := fun h => hs0 (by scalar_tac)
+    exact ⟨_, rfl, by simp_all [global_simps]⟩
+
+theorem hopper_above_nine_rejected (g t s count limit : U32) (hl : 9 < limit.val) :
+    pma.sm_base_for .Hopper g t s count limit ⦃ r => r = .None ⦄ := by
+  unfold pma.sm_base_for
+  step*
+
+
+/-- Cross-consistency: for every supported architecture, `pmm_domains` SM0 and SM1 bases match
+    `sm_base_for` at GPC 0, TPC 0 (at full bank capacity). -/
+theorem domains_match_sm_base (v : pma.Variant) (hne : v ≠ .Legacy) :
+    (domainList v)[0]?.map UScalar.val = some (smAddress v 0 0 0 (bankCapacity v) (bankCapacity v)) ∧
+    (domainList v)[1]?.map UScalar.val = some (smAddress v 0 0 1 (bankCapacity v) (bankCapacity v)) := by
+  cases v <;> simp_all [domainList, smAddress, bankCapacity]
 
 end BlackwellProof
