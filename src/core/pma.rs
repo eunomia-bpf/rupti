@@ -556,6 +556,17 @@ pub fn throughput_window_representable(peak_per_sec: u64, elapsed_ns: u64) -> bo
         && (peak_per_sec as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 1_000_000_000
 }
 
+/// Mixed-port L2 tag bursts can exceed sustained LTS throughput. Reserve
+/// at least four sectors per slice per cycle on every supported SKU.
+pub const LTS_BURST_HEADROOM: u64 = 4;
+
+pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
+    // Scale the limit so even two maximal u64 inputs fit in u128.
+    peak_lts_sps != 0
+        && (peak_lts_sps as u128) * (elapsed_ns as u128)
+            <= (u32::MAX as u128) * 1_000_000_000 / (LTS_BURST_HEADROOM as u128)
+}
+
 fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
     if !throughput_window_representable(peak_per_sec, elapsed_ns) {
         return (0, 1);
@@ -663,7 +674,13 @@ pub fn eval_metric_with_peaks(
         28 => rate_per_second(d[12], elapsed_ns),
         29 => rate_per_second(d[13], elapsed_ns),
         30 => rate_per_second(d[14], elapsed_ns),
-        31 => sampled_throughput(d[2], peak_lts_sps, elapsed_ns),
+        31 => {
+            if lts_window_representable(peak_lts_sps, elapsed_ns) {
+                throughput_pct_of_peak(d[2] as u64, peak_lts_sps, elapsed_ns)
+            } else {
+                (0, 1)
+            }
+        }
         32 => sampled_throughput(d[3], peak_dram_bps, elapsed_ns),
         33 => sampled_throughput(d[9], peak_dram_bps, elapsed_ns),
         34 => sampled_throughput(d[10], peak_dram_bps, elapsed_ns),

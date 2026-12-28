@@ -173,6 +173,6 @@ typedef struct {
 } CounterSample;
 typedef struct {
     MetricPlan plan;
-    size_t count;
+    uint32_t count, session;
     uint64_t peak_dram_bps, peak_lts_sps;
 } ImageHeader;

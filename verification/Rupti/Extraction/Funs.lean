@@ -4004,7 +4004,7 @@ def counter_ops.disarm_stream_units_ops
   ok os1
 
 /-- [rupti::pma::pm_periodic_stop_write]:
-    Source: 'src/core/pma.rs', lines 796:0-810:1
+    Source: 'src/core/pma.rs', lines 813:0-827:1
     Visibility: public -/
 def pma.pm_periodic_stop_write
   (v : pma.Variant) (i : Std.U32) :
@@ -4434,7 +4434,7 @@ def pma.pmm_domains
         ]))
 
 /-- [rupti::pma::pmm_extra_registers]:
-    Source: 'src/core/pma.rs', lines 697:0-716:1
+    Source: 'src/core/pma.rs', lines 714:0-733:1
     Visibility: public -/
 def pma.pmm_extra_registers
   (v : pma.Variant) : RustM (core.option.Option (Array Std.U32 15#usize)) := do
@@ -4470,7 +4470,7 @@ def pma.pmm_extra_registers
       (Array Std.U32 15#usize) residual
 
 /-- [rupti::pma::max_warps_per_sm]:
-    Source: 'src/core/pma.rs', lines 675:0-682:1
+    Source: 'src/core/pma.rs', lines 692:0-699:1
     Visibility: public -/
 def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
   match v with
@@ -4487,7 +4487,7 @@ def pma.max_warps_per_sm (v : pma.Variant) : RustM Std.U32 := do
   | pma.Variant.Gb20b => ok 48#u32
 
 /-- [rupti::pma::peak_warps]:
-    Source: 'src/core/pma.rs', lines 685:0-692:1
+    Source: 'src/core/pma.rs', lines 702:0-709:1
     Visibility: public -/
 def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
   let i ← lift (UScalar.cast .U64 sm_count)
@@ -4752,7 +4752,7 @@ def counter_ops.auto_close_slot_ops
   else ok (0#i32, os, slot1)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]: loop body 0:
-    Source: 'src/core/pma.rs', lines 904:4-921:1
+    Source: 'src/core/pma.rs', lines 921:4-938:1
     Visibility: public -/
 @[rust_loop_body]
 def pma.pmm_stream_tpc_slot_loop.body
@@ -4793,7 +4793,7 @@ def pma.pmm_stream_tpc_slot_loop.body
   else ok (done core.option.Option.None)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]: loop 0:
-    Source: 'src/core/pma.rs', lines 904:4-921:1
+    Source: 'src/core/pma.rs', lines 921:4-938:1
     Visibility: public -/
 @[rust_loop]
 def pma.pmm_stream_tpc_slot_loop
@@ -4808,7 +4808,7 @@ def pma.pmm_stream_tpc_slot_loop
     (g, phys, «local», seen)
 
 /-- [rupti::pma::pmm_stream_tpc_slot]:
-    Source: 'src/core/pma.rs', lines 891:0-921:1
+    Source: 'src/core/pma.rs', lines 908:0-938:1
     Visibility: public -/
 def pma.pmm_stream_tpc_slot
   (gpcs : Std.U32) (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
@@ -4834,7 +4834,7 @@ def pma.pmm_stream_tpc_slot
               0#u32 0#u32
 
 /-- [rupti::pma::pmm_tpc_mux_write]:
-    Source: 'src/core/pma.rs', lines 856:0-886:1
+    Source: 'src/core/pma.rs', lines 873:0-903:1
     Visibility: public -/
 def pma.pmm_tpc_mux_write
   (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
@@ -4896,7 +4896,7 @@ def pma.pmm_tpc_mux_write
           ok (core.option.Option.Some (i3, val, 16777215#u32))
 
 /-- [rupti::pma::pmm_unit_mux_write]:
-    Source: 'src/core/pma.rs', lines 814:0-847:1
+    Source: 'src/core/pma.rs', lines 831:0-864:1
     Visibility: public -/
 def pma.pmm_unit_mux_write
   (v : pma.Variant) (i : Std.U32) :
@@ -5153,7 +5153,7 @@ def counter_ops.program_stream_muxes_ops
   ok os3
 
 /-- [rupti::pma::pmm_metric_program_write]:
-    Source: 'src/core/pma.rs', lines 981:0-1125:1
+    Source: 'src/core/pma.rs', lines 998:0-1142:1
     Visibility: public -/
 def pma.pmm_metric_program_write
   (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
@@ -5367,7 +5367,7 @@ def pma.pmm_metric_program_write
             ok (core.option.Option.Some (i3, value))
 
 /-- [rupti::pma::pmm_stream_slot_tpc]:
-    Source: 'src/core/pma.rs', lines 967:0-977:1
+    Source: 'src/core/pma.rs', lines 984:0-994:1
     Visibility: public -/
 def pma.pmm_stream_slot_tpc
   (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -5384,7 +5384,7 @@ def pma.pmm_stream_slot_tpc
   | _ => ok core.option.Option.None
 
 /-- [rupti::pma::pmm_stream_unit]:
-    Source: 'src/core/pma.rs', lines 926:0-963:1
+    Source: 'src/core/pma.rs', lines 943:0-980:1
     Visibility: public -/
 def pma.pmm_stream_unit
   (v : pma.Variant) (gpc : Std.U32) (local_tpc : Std.U32) (slot : Std.U32) :
@@ -5665,7 +5665,7 @@ def counter_ops.program_stream_units_ops
     max_tpc masks armed batch 0#usize 0#u32
 
 /-- [rupti::pma::pm_periodic_start_index]:
-    Source: 'src/core/pma.rs', lines 786:0-792:1
+    Source: 'src/core/pma.rs', lines 803:0-809:1
     Visibility: public -/
 def pma.pm_periodic_start_index
   (v : pma.Variant) : RustM (core.option.Option Std.U32) := do
@@ -5691,7 +5691,7 @@ def pma.pm_interval_valid (interval_ns : Std.U64) : RustM Bool := do
   else ok false
 
 /-- [rupti::pma::pm_periodic_ticks]:
-    Source: 'src/core/pma.rs', lines 720:0-730:1
+    Source: 'src/core/pma.rs', lines 737:0-747:1
     Visibility: public -/
 def pma.pm_periodic_ticks
   (v : pma.Variant) (interval_ns : Std.U64) :
@@ -5730,7 +5730,7 @@ def pma.pm_periodic_ticks
   else ok core.option.Option.None
 
 /-- [rupti::pma::pm_periodic_setup_write]:
-    Source: 'src/core/pma.rs', lines 737:0-783:1
+    Source: 'src/core/pma.rs', lines 754:0-800:1
     Visibility: public -/
 def pma.pm_periodic_setup_write
   (v : pma.Variant) (interval_ns : Std.U64) (i : Std.U32) :
@@ -6210,77 +6210,77 @@ def counter_ops.lts_clock_khz
       else ok (UScalar.cast .U32 khz)
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS_HIT]
-    Source: 'src/core/pma.rs', lines 1140:0-1140:43
+    Source: 'src/core/pma.rs', lines 1157:0-1157:43
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS]
-    Source: 'src/core/pma.rs', lines 1139:0-1139:39
+    Source: 'src/core/pma.rs', lines 1156:0-1156:39
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
 
 /-- [rupti::pma::PMA_TAG_FBP]
-    Source: 'src/core/pma.rs', lines 1138:0-1138:35
+    Source: 'src/core/pma.rs', lines 1155:0-1155:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_MATH]
-    Source: 'src/core/pma.rs', lines 1137:0-1137:45
+    Source: 'src/core/pma.rs', lines 1154:0-1154:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_SSB]
-    Source: 'src/core/pma.rs', lines 1136:0-1136:44
+    Source: 'src/core/pma.rs', lines 1153:0-1153:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_BAR]
-    Source: 'src/core/pma.rs', lines 1135:0-1135:44
+    Source: 'src/core/pma.rs', lines 1152:0-1152:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_WAIT]
-    Source: 'src/core/pma.rs', lines 1134:0-1134:45
+    Source: 'src/core/pma.rs', lines 1151:0-1151:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_LSB]
-    Source: 'src/core/pma.rs', lines 1133:0-1133:44
+    Source: 'src/core/pma.rs', lines 1150:0-1150:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
 
 /-- [rupti::pma::PMA_TAG_SM_ACTIVE]
-    Source: 'src/core/pma.rs', lines 1132:0-1132:41
+    Source: 'src/core/pma.rs', lines 1149:0-1149:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
 
 /-- [rupti::pma::PMA_TAG_SM_TENSOR]
-    Source: 'src/core/pma.rs', lines 1131:0-1131:41
+    Source: 'src/core/pma.rs', lines 1148:0-1148:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
 
 /-- [rupti::pma::PMA_TAG_SM_L1]
-    Source: 'src/core/pma.rs', lines 1130:0-1130:37
+    Source: 'src/core/pma.rs', lines 1147:0-1147:37
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
 
 /-- [rupti::pma::PMA_TAG_SM1]
-    Source: 'src/core/pma.rs', lines 1129:0-1129:35
+    Source: 'src/core/pma.rs', lines 1146:0-1146:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
 
 /-- [rupti::pma::PMA_TAG_SM0]
-    Source: 'src/core/pma.rs', lines 1128:0-1128:35
+    Source: 'src/core/pma.rs', lines 1145:0-1145:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
 
 /-- [rupti::pma::PMA_TAG_SYS]
-    Source: 'src/core/pma.rs', lines 1127:0-1127:35
+    Source: 'src/core/pma.rs', lines 1144:0-1144:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
 
 /-- [rupti::pma::pma_record_apply]:
-    Source: 'src/core/pma.rs', lines 1206:0-1268:1
+    Source: 'src/core/pma.rs', lines 1223:0-1285:1
     Visibility: public -/
 def pma.pma_record_apply
   (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
@@ -6417,7 +6417,7 @@ def pma.pma_record_apply
                               else ok (false, acc)
 
 /-- [rupti::pma::decode_pma_packet]:
-    Source: 'src/core/pma.rs', lines 1162:0-1201:1
+    Source: 'src/core/pma.rs', lines 1179:0-1218:1
     Visibility: public -/
 def pma.decode_pma_packet
   (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
@@ -16891,8 +16891,30 @@ def pma.throughput_window_representable
     ok (i2 <= i4)
   else ok false
 
+/-- [rupti::pma::LTS_BURST_HEADROOM]
+    Source: 'src/core/pma.rs', lines 561:0-561:38
+    Visibility: public -/
+@[global_simps, irreducible] def pma.LTS_BURST_HEADROOM : Std.U64 := 4#u64
+
+/-- [rupti::pma::lts_window_representable]:
+    Source: 'src/core/pma.rs', lines 563:0-568:1
+    Visibility: public -/
+def pma.lts_window_representable
+  (peak_lts_sps : Std.U64) (elapsed_ns : Std.U64) : RustM Bool := do
+  if peak_lts_sps != 0#u64
+  then
+    let i ← lift (UScalar.cast .U128 peak_lts_sps)
+    let i1 ← lift (UScalar.cast .U128 elapsed_ns)
+    let i2 ← i * i1
+    let i3 ← lift (UScalar.cast .U128 core.num.U32.MAX)
+    let i4 ← i3 * 1000000000#u128
+    let i5 ← lift (UScalar.cast .U128 pma.LTS_BURST_HEADROOM)
+    let i6 ← i4 / i5
+    ok (i2 <= i6)
+  else ok false
+
 /-- [rupti::pma::throughput_pct_of_peak]:
-    Source: 'src/core/pma.rs', lines 568:0-579:1
+    Source: 'src/core/pma.rs', lines 579:0-590:1
     Visibility: public -/
 def pma.throughput_pct_of_peak
   (count : Std.U64) (peak_per_sec : Std.U64) (elapsed_ns : Std.U64) :
@@ -16913,7 +16935,7 @@ def pma.throughput_pct_of_peak
          ok (i4, 100000000#u64)
 
 /-- [rupti::pma::sampled_throughput]:
-    Source: 'src/core/pma.rs', lines 559:0-564:1 -/
+    Source: 'src/core/pma.rs', lines 570:0-575:1 -/
 def pma.sampled_throughput
   (count : Std.U32) (peak_per_sec : Std.U64) (elapsed_ns : Std.U64) :
   RustM (Std.U64 × Std.U64)
@@ -16926,7 +16948,7 @@ def pma.sampled_throughput
   else ok (0#u64, 1#u64)
 
 /-- [rupti::pma::metric_slot_mask]:
-    Source: 'src/core/pma.rs', lines 584:0-614:1
+    Source: 'src/core/pma.rs', lines 595:0-625:1
     Visibility: public -/
 def pma.metric_slot_mask (metric : Std.U32) : RustM Std.U32 := do
   match metric with
@@ -16999,7 +17021,7 @@ def pma.metric_slot_mask (metric : Std.U32) : RustM Std.U32 := do
       else ok 0#u32
 
 /-- [rupti::pma::eval_metric_with_peaks]:
-    Source: 'src/core/pma.rs', lines 634:0-672:1
+    Source: 'src/core/pma.rs', lines 645:0-689:1
     Visibility: public -/
 def pma.eval_metric_with_peaks
   (metric : Std.U32) (d : Array Std.U32 20#usize) (peak_warps : Std.U32)
@@ -17089,8 +17111,13 @@ def pma.eval_metric_with_peaks
     let i ← Array.index_usize d 14#usize
     pma.rate_per_second i elapsed_ns
   | 31#uscalar =>
-    let i ← Array.index_usize d 2#usize
-    pma.sampled_throughput i peak_lts_sps elapsed_ns
+    let b ← pma.lts_window_representable peak_lts_sps elapsed_ns
+    if b
+    then
+      let i ← Array.index_usize d 2#usize
+      let i1 ← lift (UScalar.cast .U64 i)
+      pma.throughput_pct_of_peak i1 peak_lts_sps elapsed_ns
+    else ok (0#u64, 1#u64)
   | 32#uscalar =>
     let i ← Array.index_usize d 3#usize
     pma.sampled_throughput i peak_dram_bps elapsed_ns
@@ -17138,7 +17165,7 @@ def pma.eval_metric_with_peaks
       else ok (0#u64, 1#u64)
 
 /-- [rupti::pma::eval_metric]:
-    Source: 'src/core/pma.rs', lines 617:0-625:1
+    Source: 'src/core/pma.rs', lines 628:0-636:1
     Visibility: public -/
 def pma.eval_metric
   (metric : Std.U32) (d : Array Std.U32 20#usize) (peak_warps : Std.U32)

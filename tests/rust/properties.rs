@@ -2774,14 +2774,15 @@ fn memory_peak_reference_and_limits() {
 #[test]
 fn gb110_throughput_windows() {
     use rupti::pma::{
-        eval_metric_with_peaks, throughput_pct_of_peak, throughput_window_representable as fits,
+        eval_metric_with_peaks, lts_window_representable as lts_fits, throughput_pct_of_peak,
+        throughput_window_representable as fits,
     };
     let (dram, lts) = (7_928_064_000_000u64, 1_081_188_000_000u64);
     let mut d = [0; 20];
     d[2] = 5_000_000_000u64 as u32;
     d[3] = 4_294_967_296u64 as u32;
     assert_eq!((d[2], d[3]), (705_032_704, 0));
-    assert!(!fits(lts, 10_000_000));
+    assert!(!lts_fits(lts, 10_000_000));
     assert!(!fits(dram, 1_000_000));
     assert_eq!(
         eval_metric_with_peaks(31, &d, 64, 10_000_000, 1, dram, lts),
@@ -2798,13 +2799,32 @@ fn gb110_throughput_windows() {
             (0, 1)
         );
     }
+    // A 102% tag burst wraps even though sustained throughput alone fits.
+    assert!(fits(lts, 3_900_000));
+    assert!(!lts_fits(lts, 3_900_000));
+    let burst = lts as u128 * 3_900_000 * 102 / 100_000_000_000;
+    d[2] = burst as u32;
+    assert_eq!(d[2], 5_998_568);
+    assert_eq!(
+        eval_metric_with_peaks(31, &d, 64, 3_900_000, 1, dram, lts),
+        (0, 1)
+    );
+    assert!(!lts_fits(u64::MAX, u64::MAX));
+    assert!(!lts_fits(0, 0));
+    assert!(lts_fits(u32::MAX as u64, 250_000_000));
+    assert!(!lts_fits(u32::MAX as u64, 250_000_001));
     for (id, slot, peak, ns) in [
-        (31, 2, lts, 3_900_000),
+        (31, 2, lts, 100_000),
+        (31, 2, lts, 900_000),
         (32, 3, dram, 500_000),
         (33, 9, dram, 500_000),
         (34, 10, dram, 500_000),
     ] {
-        assert!(fits(peak, ns));
+        assert!(if id == 31 {
+            lts_fits(peak, ns)
+        } else {
+            fits(peak, ns)
+        });
         d[slot] = (peak * ns / 2_000_000_000) as u32;
         assert_eq!(
             eval_metric_with_peaks(id, &d, 64, ns, 1, dram, lts),

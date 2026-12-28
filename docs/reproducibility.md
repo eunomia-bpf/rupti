@@ -92,17 +92,26 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,042 theorems across 24,114 audited declarations |
-| Executable value semantics | 542/542 functions and 218/218 loop definitions and bodies (760/760 total) |
-| Control flow | 2,452 distinct MIR bodies from 44/44 Rust files, 1,083 `Requires` claims in 1,081 theorems |
-| Production code | 31,086 SLOC, including 9,106 verified core (29.29%) and 21,980 native TCB (70.71%) |
-| Native code | 21,867 FFI/C SLOC (2,081 FFI, 19,586 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,053 theorems across 24,165 audited declarations |
+| Executable value semantics | 543/543 functions and 218/218 loop definitions and bodies (761/761 total) |
+| Control flow | 2,455 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
+| Production code | 31,133 SLOC, including 9,118 verified core (29.29%) and 22,015 native TCB (70.71%) |
+| Native code | 21,902 FFI/C SLOC (2,081 FFI, 19,621 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream
 regressions.
+
+The profiler stream test runs under both CUPTI profiles. A busy peak
+query (`-EBUSY`) returns 12 from Start before DMA begins. Retrying yields
+50% DRAM throughput. A cross-session append returns 1, preserves the first
+image byte for byte and leaves the unified-memory sample available for a
+fresh image, where it evaluates to 0% DRAM. The GB110 cases check 1× DRAM
+wire rate and 4× sustained LTS headroom. At 3.9 ms a 102% LTS burst wraps
+to 5,998,568 sectors and evaluation returns 27 without writing output.
+The 100 µs and 900 µs LTS cases both return 50%.
 
 ## SemVer and ABI review
 

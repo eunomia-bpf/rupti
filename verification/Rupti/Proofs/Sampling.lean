@@ -514,6 +514,26 @@ theorem throughput_window_representable_sound (peak ns : U64) (c : Nat)
   have := (hb.mp fits).2
   omega
 
+@[local step] theorem lts_window_representable_exact (peak ns : U64) :
+    pma.lts_window_representable peak ns ⦃ b =>
+      b = true ↔ peak.val ≠ 0 ∧ peak.val * 4 * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
+  have bound := Nat.mul_le_mul (show peak.val ≤ 18446744073709551615 by scalar_tac)
+    (show ns.val ≤ 18446744073709551615 by scalar_tac)
+  unfold pma.lts_window_representable
+  rw [show core.num.U32.MAX = 4294967295#u32 by rfl, pma.LTS_BURST_HEADROOM,
+      Nat.mul_right_comm peak.val 4 ns.val]
+  step*
+  simp_all [global_simps]
+  omega
+
+theorem lts_window_representable_sound (peak ns : U64) (c : Nat)
+    (burst : c * 1000000000 ≤ peak.val * 4 * ns.val)
+    (fits : pma.lts_window_representable peak ns = ok true) : c < 2^32 := by
+  have exactGuard := lts_window_representable_exact peak ns
+  rw [fits, spec_ok] at exactGuard
+  have := (exactGuard.mp rfl).2
+  omega
+
 def throughput (count exposure : Nat) : Nat × Nat :=
   let q := count * 10000000000000000000 / exposure
   if exposure = 0 then (0, 1)
@@ -701,7 +721,8 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
       let slot := if i.val = 31 then 2 else if i.val = 32 then 3 else if i.val = 33 then 9 else 10
       let rate := if i.val = 31 then lts.val else dram.val
       let exposure := rate * ns.val
-      (r.1.val, r.2.val) = if rate ≠ 0 ∧ exposure ≤ (2^32 - 1) * 1000000000
+      let limit := if i.val = 31 then rate * 4 * ns.val else exposure
+      (r.1.val, r.2.val) = if rate ≠ 0 ∧ limit ≤ (2^32 - 1) * 1000000000
         then throughput d.val[slot]!.val exposure else (0, 1) ⦄ := by
   have ids : i = (31#32#uscalar : U32) ∨ i = (32#32#uscalar : U32) ∨ i = (33#32#uscalar : U32) ∨ i = (34#32#uscalar : U32) := by
     have h : i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 := by scalar_tac
@@ -711,10 +732,18 @@ theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
     unfold pma.eval_metric_with_peaks
     simp only [global_simps]
     step
+  · simp only [show (31#32#uscalar : U32).val = 31 by rfl, ite_true]
+    split
+    · step
+      step
+      apply spec_mono (throughput_exact _ _ _)
+      intro r hr
+      simp_all [global_simps]
+    · step*
+  all_goals
     apply spec_mono (sampled_throughput_exact _ _ _)
     intro r hr
     simp_all [global_simps,
-      show (31#32#uscalar : U32).val = 31 by rfl,
       show (32#32#uscalar : U32).val = 32 by rfl,
       show (33#32#uscalar : U32).val = 33 by rfl,
       show (34#32#uscalar : U32).val = 34 by rfl]
@@ -727,7 +756,7 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
       (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) ∨ 31 ≤ i.val → r.1.val ≤ 100 * r.2.val) ∧
       (23 ≤ i.val ∧ i.val < 35 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
       (31 ≤ i.val ∧ i.val ≤ 34 ∧ (2^32 - 1) * 1000000000 <
-        (if i.val = 31 then lts.val else dram.val) * elapsed_ns.val →
+        (if i.val = 31 then lts.val * 4 else dram.val) * elapsed_ns.val →
         r.1.val = 0 ∧ r.2.val = 1) ∧
       (i.val = 23 ∧ 0 < elapsed_ns.val ∧ elapsed_ns.val * max 1 sm0_parts.val < 2^64 →
         r.1.val = d.val[4]!.val * 1000000000 ∧ r.2.val = elapsed_ns.val * max 1 sm0_parts.val) ⦄ := by

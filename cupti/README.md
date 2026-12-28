@@ -194,18 +194,26 @@ formulas, up to 127-byte names):
 
 ### Interpreting memory throughput
 
-Sampling captures the DRAM peak once at start, including a zero rate.
-The session retains the highest LTS peak seen at start, during live
-decodes and at stop. After stop, a borrowed session uses its saved rates
-even if another collector takes the same device ordinal. An owned DMA
-session refreshes LTS after draining remaining packets until ring release.
-Only a decode that appends a sample merges the session peaks into the
-image. Retrying a full image leaves its percentages unchanged.
-
 `rupti_pm_peaks` reads both rates together using a bounded seqlock.
-It makes at most four attempts without taking the snapshot lock.
-On contention it returns `-EBUSY`. A failed refresh preserves the
-session's previous LTS peak.
+After four unsuccessful attempts it returns `-EBUSY`. In that case
+`cuptiPmSamplingStart` returns 12 before allocating the ring or starting
+the backend. Retry Start on the same object. A missing query or unavailable
+device rates leave the initial peaks at zero.
+
+Start saves the DRAM rate for the session, including zero on unified memory.
+A new DMA run starts with a zero LTS peak so it cannot inherit an earlier
+run's clock. A borrowed session uses the initial LTS rate. Decode and Stop
+retain the highest successful LTS reading, even if a later refresh fails.
+After Stop, only owned DMA sessions refresh LTS as they drain remaining packets.
+
+The v2 header stores a 32-bit count and a 32-bit session tag. Tags are
+process-local and repeat after 2³² − 1 serial values. The first append sets
+the tag and both rates. A later append with a different tag
+returns `CUPTI_ERROR_INVALID_PARAMETER` (1) before draining or consuming
+samples, even with an identical metric plan. Decode into a fresh image
+to recover the pending samples. Only an append can raise the image's LTS
+peak. A full image stays unchanged, and decode after ring release succeeds
+as a no-op.
 
 * `dram__throughput` and `dramc__throughput` measure `dram__bytes` against
   active DRAM peak bandwidth, matching the single `dram__cycles_active`
@@ -230,14 +238,17 @@ session's previous LTS peak.
   configuration has 188 slices and 564 sectors per cycle. GB10 (GB20B)
   has 16 slices and 32 sectors per cycle.
 
-**Choose a window that fits the 32-bit counters.** For each requested
-DRAM or LTS percentage, the peak count over the actual sample duration
-must be at most `u32::MAX` bytes or sectors. DRAM wraps at 4 GiB. If
-`peak_per_sec × elapsed_ns > (2³² − 1) × 10⁹`, evaluation returns
-`CUPTI_ERROR_NOT_SUPPORTED` (27) and leaves the entire output array
-unchanged. Shorten the interval and collect again. On the GB110 configuration
-above, 500 µs fits DRAM at 7,928,064,000,000 bytes/s and 3.9 ms fits LTS
-at 1,081,188,000,000 sectors/s.
+**Choose a window that fits the 32-bit counters.** DRAM uses the physical
+DDR wire rate. LTS reserves 4× sustained throughput for mixed-port bursts.
+For each requested percentage, the corresponding bound times the actual
+duration in nanoseconds must fit within `(2³² − 1) × 10⁹`. A failed check
+returns `CUPTI_ERROR_NOT_SUPPORTED` (27) with the entire output unchanged.
+Shorten the interval and collect again.
+
+On GB110, 500 µs fits DRAM at 7,928,064,000,000 bytes/s. At 1,081,188,000,000
+LTS sectors/s, 100 µs and 900 µs pass. At 3.9 ms a 102% burst would wrap
+to 5,998,568 sectors, so evaluation rejects that window. The LTS denominator
+remains the sustained rate.
 
 Missing peaks or zero elapsed time give 0%. Percentages are clamped to
 [0, 100] and rounded down to eight decimal places. Nsight Compute can
@@ -245,13 +256,13 @@ exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 542/542 core
-functions (760/760 including 218 loop definitions and bodies), with
-2,042 theorems across 24,114 audited declarations.
-Control-flow checks span 2,452 MIR bodies in 44/44
-Rust files, with 1,083 `Requires` claims in 1,081 theorems.
-The [source budget](../tests/budget.sh) counts 31,086 production
-SLOC, including 9,106 in the verified core and 19,586 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 543/543 core
+functions (761/761 including 218 loop definitions and bodies), with
+2,053 theorems across 24,165 audited declarations.
+Control-flow checks span 2,455 MIR bodies in 44/44
+Rust files, with 1,082 `Requires` claims in 1,080 theorems.
+The [source budget](../tests/budget.sh) counts 31,133 production
+SLOC, including 9,118 in the verified core and 19,621 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks

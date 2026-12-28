@@ -389,7 +389,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1149:0-1159:1
+    Source: 'src/core/pma.rs', lines 1166:0-1176:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

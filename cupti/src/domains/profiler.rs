@@ -15,8 +15,8 @@ use rupti::cupti_ops::{
     PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_metric_with_peaks, metric_slot_mask, sysclk_cycles_to_ns, throughput_window_representable,
-    SampleRing,
+    eval_metric_with_peaks, lts_window_representable, metric_slot_mask, sysclk_cycles_to_ns,
+    throughput_window_representable, SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -284,7 +284,8 @@ struct ImageHeaderV1 {
 #[derive(Clone, Copy)]
 struct ImageHeader {
     plan: MetricPlan,
-    count: usize,
+    count: u32,
+    session: u32,
     peak_dram_bps: u64,
     peak_lts_sps: u64,
 }
@@ -386,6 +387,7 @@ struct CtrlState {
     dma_overflow: bool,
     available: u32,
     consumed: u64,
+    session: u32,
     peak_dram_bps: u64,
     peak_lts_sps: u64,
     worker: usize,
@@ -440,6 +442,7 @@ impl ProfilerSlot {
                 dma_overflow: false,
                 available: 0,
                 consumed: 0,
+                session: 0,
                 peak_dram_bps: 0,
                 peak_lts_sps: 0,
                 worker: 0,
@@ -528,13 +531,19 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            let peak = match id {
-                31 => header.peak_lts_sps,
-                32..=34 => header.peak_dram_bps,
-                _ => 0,
-            };
             // Missing peaks retain the zero result for legacy images.
-            if !throughput_window_representable(peak, elapsed_ns) && peak != 0 {
+            let wrap_risk = match id {
+                31 => {
+                    header.peak_lts_sps != 0
+                        && !lts_window_representable(header.peak_lts_sps, elapsed_ns)
+                }
+                32..=34 => {
+                    header.peak_dram_bps != 0
+                        && !throughput_window_representable(header.peak_dram_bps, elapsed_ns)
+                }
+                _ => false,
+            };
+            if wrap_risk {
                 return 27;
             }
             let (num, den) = eval_metric_with_peaks(
@@ -577,7 +586,8 @@ unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usiz
         let old = unsafe { data.cast::<ImageHeaderV1>().read_unaligned() };
         ImageHeader {
             plan: old.plan,
-            count: old.count,
+            count: u32::try_from(old.count).ok()?,
+            session: 0,
             peak_dram_bps: 0,
             peak_lts_sps: 0,
         }
@@ -588,7 +598,7 @@ unsafe fn image_info(data: *const u8, bytes: usize) -> Option<(ImageHeader, usiz
         size,
         header.plan.signature,
         header.plan.mask,
-        header.count,
+        header.count as usize,
         cap,
     )
     .then_some((header, cap, size))
@@ -600,7 +610,7 @@ unsafe fn read_sample(
     index: usize,
 ) -> Option<(CounterSample, ImageHeader)> {
     let (header, _, size) = unsafe { image_info(data, bytes) }?;
-    if index >= header.count {
+    if index >= header.count as usize {
         return None;
     }
     let off = profiler_sample_offset_in(size, index)?;
@@ -846,6 +856,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
         ctrl.dma_batch = null_mut();
     }
     ctrl.dma_stream = false;
+    ctrl.session = 0;
     ctrl.peak_dram_bps = 0;
     ctrl.peak_lts_sps = 0;
     ctrl.stopped = false;
@@ -1172,6 +1183,7 @@ unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             mask: ctrl.config.mask,
         },
         count: 0,
+        session: 0,
         peak_dram_bps: 0,
         peak_lts_sps: 0,
     };
@@ -1191,8 +1203,8 @@ unsafe fn op_data_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return 1;
     };
     p.num_total_samples = cap;
-    p.num_populated_samples = header.count;
-    p.num_completed_samples = header.count;
+    p.num_populated_samples = header.count as usize;
+    p.num_completed_samples = header.count as usize;
     0
 }
 
@@ -1358,9 +1370,14 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     0
 }
 
+fn next_session_id() -> u32 {
+    let s = ffi::next_serial();
+    ((s.wrapping_sub(1) % (u32::MAX as usize)) as u32) + 1
+}
+
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    let device = {
+    let [dram, lts] = {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         if ctrl.running
             || ctrl.stopped
@@ -1380,6 +1397,11 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
                 return 27;
             }
         }
+        let peaks = match image_peaks(cfg.device) {
+            Ok(peaks) => peaks,
+            Err(-16) => return profiler_pm_status(-16),
+            Err(_) => [0; 2],
+        };
         let cap = cfg.capacity as usize;
         let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
         if ring.is_null() {
@@ -1408,7 +1430,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
         slot.error.store(0, Ordering::SeqCst);
-        cfg.device
+        peaks
     };
     let start_rc = unsafe { start_continuous_backend(slot) };
     if start_rc != 0 {
@@ -1416,10 +1438,11 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         return start_rc;
     }
     // The DRAM rate belongs to this collector, including a zero rate on unified memory.
-    let [dram, lts] = image_peaks(device);
     let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.session = next_session_id();
     ctrl.peak_dram_bps = dram;
-    ctrl.peak_lts_sps = lts;
+    // Stream start resets the provider's LTS clock for this run.
+    ctrl.peak_lts_sps = if ctrl.dma_stream { 0 } else { lts };
     ctrl.running = true;
     0
 }
@@ -1457,8 +1480,9 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     {
         err = unsafe { collect_sample(slot) };
     }
-    let [_, lts] = image_peaks(cfg.device);
-    ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    if let Ok([_, lts]) = image_peaks(cfg.device) {
+        ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    }
     err
 }
 
@@ -1466,22 +1490,25 @@ unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     unsafe { disable_pm_slot(&*slot) }
 }
 
-fn image_peaks(device: u32) -> [u64; 2] {
+fn image_peaks(device: u32) -> Result<[u64; 2], i32> {
     type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 2]) -> i32;
     static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
     let mut peaks = [0; 2];
     let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
-    if let Some(query) = unsafe { fn_from_ptr::<PeaksFn>(sym) } {
-        if unsafe { query(device, &mut peaks) } == 0 {
-            return peaks;
-        }
+    let Some(query) = (unsafe { fn_from_ptr::<PeaksFn>(sym) }) else {
+        return Ok([0; 2]);
+    };
+    let rc = unsafe { query(device, &mut peaks) };
+    if rc == 0 {
+        Ok(peaks)
+    } else {
+        Err(rc)
     }
-    [0; 2]
 }
 
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
-    let (data, size, cfg_mask, running, stopped) = unsafe {
+    let (data, size, cfg_mask, running, stopped, ctrl_session) = unsafe {
         let ctrl = &*slot.ctrl.get();
         (
             addr_of!((*params).p_counter_data_image).read(),
@@ -1489,6 +1516,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             ctrl.config.mask,
             ctrl.running,
             ctrl.stopped,
+            ctrl.session,
         )
     };
     let Some((mut header, capacity, PM_HEADER_SIZE)) = (unsafe { image_info(data, size) }) else {
@@ -1497,13 +1525,16 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if header.plan.mask != cfg_mask {
         return 1;
     }
-    unsafe {
-        addr_of_mut!((*params).overflow).write(0);
-        addr_of_mut!((*params).decode_stop_reason)
-            .write(profiler_decode_stop_reason(header.count, capacity));
-    }
     if !running && !stopped {
+        unsafe {
+            addr_of_mut!((*params).overflow).write(0);
+            addr_of_mut!((*params).decode_stop_reason)
+                .write(profiler_decode_stop_reason(header.count as usize, capacity));
+        }
         return 0;
+    }
+    if header.count > 0 && header.session != ctrl_session {
+        return 1;
     }
     let mut dma_ov = false;
     let pull_rc = unsafe { drain_dma_samples(slot, &mut dma_ov) };
@@ -1514,8 +1545,9 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     // Only an owned stream can still supply LTS packets after stop.
     if running || (ctrl.dma_stream && cfg.reader.close.is_some()) {
-        let [_, lts] = image_peaks(cfg.device);
-        ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+        if let Ok([_, lts]) = image_peaks(cfg.device) {
+            ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+        }
     }
     let latched_ov = ctrl.dma_overflow;
     ctrl.dma_overflow = false;
@@ -1527,8 +1559,8 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     ctrl.consumed = next.read;
     let start_count = header.count;
     let mut ov = next.overflow || dma_ov || latched_ov;
-    while ctrl.consumed < end && header.count < capacity {
-        let Some(off) = profiler_sample_offset(header.count) else {
+    while ctrl.consumed < end && (header.count as usize) < capacity {
+        let Some(off) = profiler_sample_offset(header.count as usize) else {
             break;
         };
         if !unsafe { copy_sample(slot, ctrl, data.add(off)) } {
@@ -1538,15 +1570,20 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         header.count += 1;
     }
     if header.count > start_count {
-        header.peak_dram_bps = header.peak_dram_bps.max(ctrl.peak_dram_bps);
-        header.peak_lts_sps = header.peak_lts_sps.max(ctrl.peak_lts_sps);
+        header.session = ctrl.session;
+        header.peak_dram_bps = ctrl.peak_dram_bps;
+        header.peak_lts_sps = if start_count == 0 {
+            ctrl.peak_lts_sps
+        } else {
+            header.peak_lts_sps.max(ctrl.peak_lts_sps)
+        };
     }
     let done = stopped && ctrl.consumed == end;
     unsafe {
         data.cast::<ImageHeader>().write_unaligned(header);
         addr_of_mut!((*params).overflow).write(u8::from(ov));
         addr_of_mut!((*params).decode_stop_reason)
-            .write(profiler_decode_stop_reason(header.count, capacity));
+            .write(profiler_decode_stop_reason(header.count as usize, capacity));
     }
     if done {
         unsafe { release_ring(slot) };

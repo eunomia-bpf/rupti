@@ -13,7 +13,7 @@ enum { FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, BACKLOG = 17 * 256 };
 static atomic_uint ticks[16];
 static atomic_int opened[16];
 static atomic_uint peak_reads;
-static unsigned backlog_reads;
+static unsigned backlog_reads, full_reads;
 static unsigned borrowed_reads;
 static uint64_t borrowed_dram, borrowed_lts;
 
@@ -34,6 +34,8 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
     }
     if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
         assert(opened[ordinal]);
+        if (ordinal == FULL_IMAGE_GPU && ++full_reads == 1)
+            return -EBUSY;
         if (ordinal == BACKLOG_GPU) {
             static const unsigned drained[] = {0, 16 * 256, BACKLOG};
             assert(backlog_reads < 3 && ticks[ordinal] == drained[backlog_reads]);
@@ -41,7 +43,9 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[2]) {
         }
         unsigned low_limit = ordinal == FULL_IMAGE_GPU ? 2 : 16 * 256;
         out[0] = 1000000;
-        out[1] = ticks[ordinal] > low_limit ? 2000000 : 300000;
+        // Before stream start the provider may still report an older LTS peak.
+        out[1] = (ordinal == FULL_IMAGE_GPU && !ticks[ordinal]) || ticks[ordinal] > low_limit
+                     ? 2000000 : 300000;
         return 0;
     }
     if (ordinal != 4)
@@ -96,6 +100,8 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     assert(ordinal >= 2); // Borrowed collectors use the polling worker.
     if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
         assert(opened[ordinal] && interval_ns == 100000);
+        if (ordinal == FULL_IMAGE_GPU)
+            assert(full_reads == 2); // The busy attempt must not start DMA.
         ticks[ordinal] = 0;
         return 0;
     }
@@ -144,7 +150,7 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
         size_t n = 0;
         while (n < max_out && ticks[ordinal] < limit) {
             unsigned seq = ++ticks[ordinal];
-            out[n++] = (rupti_full_snapshot){.time = (Q)seq * 100000, .words = {[2] = seq * 15}};
+            out[n++] = (rupti_full_snapshot){.time = (Q)seq * 100000, .words = {[2] = seq * 15, [3] = seq * 50}};
         }
         *count_out = n;
         *overflow_out = 0;
@@ -231,11 +237,12 @@ static const char *throughput[9] = {
 };
 
 typedef struct { MetricPlan plan; size_t count; } ImageHeaderV1;
+_Static_assert(sizeof(ImageHeader) == 32, "v2 header");
 
 static void check_gb110_windows(void *h, MetricPlan plan) {
     assert(plan.signature == 0x52555033);
     struct { ImageHeader header; CounterSample sample; } image = {
-        {plan, 1, 7928064000000ULL, 1081188000000ULL}, {0}
+        {plan, 1, 0, 7928064000000ULL, 1081188000000ULL}, {0}
     };
     _Static_assert(sizeof image == 136, "v2 layout");
     uint8_t *data = (uint8_t *)&image;
@@ -255,6 +262,11 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
     image.header.peak_lts_sps = 1081188000000ULL;
+    image.sample.end = 3900000;
+    image.sample.delta[2] = (uint32_t)4300965864ULL; // 102% of sustained LTS.
+    assert(image.sample.delta[2] == 5998568);
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
     image.sample.end = 1000000;
     image.sample.delta[3] = (uint32_t)4294967296ULL;
     assert(image.sample.delta[3] == 0);
@@ -264,16 +276,18 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
         assert(values[0] == -1 && values[1] == -2);
     }
 
-    // Half of peak at 500 us for DRAM and 3.9 ms for LTS.
+    // Half of peak at 500 us for DRAM and 100/900 us for LTS.
     image.sample.end = 500000;
     image.sample.delta[3] = 1982016000;
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
     assert(values[0] == 17 && values[1] == 50);
     metrics[1] = throughput[0];
-    image.sample.end = 3900000;
-    image.sample.delta[2] = 2108316600;
-    assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
-    assert(values[0] == 17 && values[1] == 50);
+    for (unsigned us = 100; us <= 900; us += 800) {
+        image.sample.end = us * 1000;
+        image.sample.delta[2] = 540594 * us;
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+        assert(values[0] == 17 && values[1] == 50);
+    }
 
     PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, sizeof image, 0, 0, 0};
     assert(!cuptiPmSamplingGetCounterDataInfo(&info));
@@ -290,6 +304,7 @@ static void check_stopped_peaks(void *h, uint8_t *config) {
     assert(provider);
     unsigned (*replace)(uint64_t, uint64_t) = dlsym(provider, "pm_replace_borrowed");
     assert(replace);
+    struct { ImageHeader header; CounterSample samples[2]; } images[2] = {0};
     for (unsigned unified = 0; unified <= 1; ++unified) {
         uint64_t dram = unified ? 0 : 1800000;
         assert(!replace(dram, 800000));
@@ -307,15 +322,33 @@ static void check_stopped_peaks(void *h, uint8_t *config) {
         assert(!cuptiPmSamplingStop(&stop));
         assert(replace(0, 0) == 1);
         assert(!replace(3600000, 3200000));
-        uint8_t data[sizeof(ImageHeader) + sizeof(CounterSample)];
-        PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
+        if (unified) {
+            // Same plan, different session. Preserve the old image and pending sample.
+            uint8_t saved[sizeof images[0]];
+            memcpy(saved, &images[0], sizeof saved);
+            PmSamplingDecodeData mixed = {sizeof mixed, NULL, obj, (uint8_t *)&images[0],
+                                          sizeof images[0], 7, 1};
+            assert(cuptiPmSamplingDecodeData(&mixed) == 1);
+            assert(mixed.decodeStopReason == 7 && mixed.overflow == 1);
+            assert(!memcmp(saved, &images[0], sizeof saved));
+            assert(images[0].header.count == 1 && images[0].header.peak_dram_bps == 1800000);
+        }
+        uint8_t *data = (uint8_t *)&images[unified];
+        PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof images[0], data};
         assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
-        PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof data, 0, 0};
+        ImageHeader *header = &images[unified].header;
+        assert(!header->session && !header->count);
+        header->peak_dram_bps = header->peak_lts_sps = UINT64_MAX;
+        PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof images[0], 0, 0};
         assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(header->count == 1 && header->session && header->peak_dram_bps == dram);
+        if (unified)
+            assert(header->session != images[0].header.session);
+        assert(!cuptiPmSamplingDecodeData(&decode)); // Completed session is a no-op.
         assert(!replace(0, 0)); // No query of the replacement collector.
         const char *metrics[] = {throughput[5], throughput[0]};
         double values[] = {-1, -1};
-        ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof data,
+        ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof images[0],
                                                 0, metrics, 2, values};
         assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
         assert(values[0] == (unified ? 0 : 50) && values[1] == 50);
@@ -331,7 +364,12 @@ static void *start_peak_stream(U gpu, uint8_t *config) {
     PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof(MetricPlan), config,
                                BACKLOG * sizeof(CounterSample), 100000, 1, 0};
     assert(!cuptiPmSamplingSetConfig(&set));
-    assert(!cuptiPmSamplingStart(&(PmSamplingStart){sizeof(PmSamplingStart), NULL, obj}));
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    if (gpu == FULL_IMAGE_GPU) {
+        assert(cuptiPmSamplingStart(&start) == 12);
+        assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}) == 1);
+    }
+    assert(!cuptiPmSamplingStart(&start));
     return obj;
 }
 
@@ -343,9 +381,10 @@ static void check_full_image_peaks(void *h, uint8_t *config) {
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
-    double value;
+    const char *metrics[] = {throughput[0], throughput[5]};
+    double values[2];
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof image,
-                                            0, throughput, 1, &value};
+                                            0, metrics, 2, values};
     // The second drain raises LTS while the first sample still fills the image.
     uint8_t saved[sizeof image];
     for (unsigned i = 0; i < 2; ++i) {
@@ -357,8 +396,9 @@ static void check_full_image_peaks(void *h, uint8_t *config) {
             memcpy(saved, data, sizeof image);
         else
             assert(!memcmp(saved, data, sizeof image));
-        value = -1;
-        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval) && value == 50);
+        values[0] = values[1] = -1;
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+        assert(values[0] == 50 && values[1] == 50);
     }
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     assert(!cuptiPmSamplingDecodeData(&decode));
@@ -776,6 +816,8 @@ int main(void) {
     PmSamplingDecodeData old_decode = {sizeof old_decode, NULL, obj4, old, sizeof legacy, 0, 0};
     assert(cuptiPmSamplingCounterDataImageInitialize(&old_init) == 1);
     assert(cuptiPmSamplingDecodeData(&old_decode) == 1);
+    legacy.header.count = (1ULL << 32) + 1;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&batch) == 1);
     legacy.header.count = 2;
     assert(cuptiProfilerHostEvaluateToGpuValues(&batch) == 1);
 

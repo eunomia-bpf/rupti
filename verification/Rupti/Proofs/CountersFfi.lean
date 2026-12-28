@@ -898,11 +898,11 @@ theorem lts_clock_khz_wrap_guard_sound (v : pma.Variant) (lts_count cycles khz :
     (hd : dt.val = now.val - prev.val)
     (clock : counter_ops.lts_clock_khz cycles prev now = ok khz) (hk : 0 < khz.val)
     (rate : pma.peak_lts_sectors_per_sec v lts_count khz = ok peak)
-    (fits : pma.throughput_window_representable peak dt = ok true) :
-    lts_count.val * ltsSectors v * cycles.val ≤ U32.max := by
+    (fits : pma.lts_window_representable peak dt = ok true) :
+    4 * lts_count.val * ltsSectors v * cycles.val ≤ U32.max := by
   have hcval := lts_clock_khz_spec cycles prev now
   have hrval := peak_lts_exact v lts_count khz
-  have hfval := throughput_window_representable_exact peak dt
+  have hfval := lts_window_representable_exact peak dt
   rw [clock, spec_ok] at hcval
   rw [rate, spec_ok] at hrval
   rw [fits, spec_ok] at hfval
@@ -917,12 +917,12 @@ theorem lts_clock_khz_wrap_guard_sound (v : pma.Variant) (lts_count cycles khz :
     have rem := Nat.mod_lt (cycles.val * 1000000 + dt.val - 1) (show dt.val > 0 by omega)
     have div := Nat.div_add_mod (cycles.val * 1000000 + dt.val - 1) dt.val
     omega
-  have exposure : lts_count.val * ltsSectors v * cycles.val * 1000000000 ≤
-      peak.val * dt.val := by
+  have exposure : 4 * lts_count.val * ltsSectors v * cycles.val * 1000000000 ≤
+      peak.val * 4 * dt.val := by
     rw [hrval, show 1000000000 = 1000000 * 1000 by rfl]
     calc
-      _ = lts_count.val * ltsSectors v * (cycles.val * 1000000) * 1000 := by ac_rfl
-      _ ≤ lts_count.val * ltsSectors v * (khz.val * dt.val) * 1000 :=
+      _ = 4 * lts_count.val * ltsSectors v * (cycles.val * 1000000) * 1000 := by ac_rfl
+      _ ≤ 4 * lts_count.val * ltsSectors v * (khz.val * dt.val) * 1000 :=
         Nat.mul_le_mul_right _ (Nat.mul_le_mul_left _ ceil)
       _ = _ := by ac_rfl
   rw [U32.max_eq]

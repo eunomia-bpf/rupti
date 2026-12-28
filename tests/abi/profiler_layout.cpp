@@ -236,6 +236,8 @@ static_assert(sizeof(CUpti_Profiler_Host_EvaluateToGpuValues_Params) ==
 
 static_assert(sizeof(MetricPlan) == 8);
 static_assert(sizeof(ImageHeader) == 32);
+static_assert(offsetof(ImageHeader, count) == 8);
+static_assert(offsetof(ImageHeader, session) == 12);
 static_assert(offsetof(ImageHeader, peak_dram_bps) == 16);
 static_assert(offsetof(ImageHeader, peak_lts_sps) == 24);
 static_assert(sizeof(CounterSample) == 104);
