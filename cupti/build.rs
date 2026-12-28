@@ -56,7 +56,7 @@ fn main() {
     println!("cargo:rustc-link-arg={}", obj.display());
     println!(
         "cargo:rustc-link-arg=-Wl,--version-script={},-soname,libcupti.so.{major},\
-         -z,defs,-z,now,-z,relro",
+         --enable-new-dtags,-rpath,$ORIGIN,-z,defs,-z,now,-z,relro",
         map.display()
     );
     println!("cargo:rustc-link-lib=dl");

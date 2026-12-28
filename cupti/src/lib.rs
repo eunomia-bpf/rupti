@@ -114,7 +114,6 @@ pub(crate) mod ffi {
             req: *const Timespec,
             rem: *mut Timespec,
         ) -> c_int;
-        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
         fn dlclose(handle: *mut c_void) -> c_int;
         fn access(pathname: *const c_char, mode: c_int) -> c_int;
         fn getenv(name: *const c_char) -> *const c_char;
@@ -408,7 +407,7 @@ pub(crate) mod ffi {
 
     #[inline]
     pub(crate) fn dlopen_local_nodelete(name: &'static CStr) -> *mut c_void {
-        unsafe { dlopen(name.as_ptr(), 0x1002) }
+        crate::loader::dlopen_local_nodelete(name)
     }
 
     #[inline]

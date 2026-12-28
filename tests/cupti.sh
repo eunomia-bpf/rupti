@@ -42,10 +42,47 @@ mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
 mkdir -p "$dir/pm"
 compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+cat > "$dir/sibling_origin.c" <<'EOF'
+#include "profiler_params.h"
+#include <assert.h>
+#include <dlfcn.h>
+#include <stddef.h>
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    assert(h != NULL);
+    int (*init_fn)(void *) = dlsym(h, "cuptiProfilerInitialize");
+    int (*en_fn)(void *) = dlsym(h, "cuptiPmSamplingEnable");
+    int (*dis_fn)(void *) = dlsym(h, "cuptiPmSamplingDisable");
+    int (*deinit_fn)(void *) = dlsym(h, "cuptiProfilerDeInitialize");
+    assert(init_fn && en_fn && dis_fn && deinit_fn);
+    ProfilerInitialize init = {sizeof init, NULL};
+    assert(init_fn(&init) == 0);
+    PmSamplingEnable en = {sizeof en, NULL, 0, NULL};
+    assert(en_fn(&en) == 0 && en.pPmSamplingObject != NULL);
+    PmSamplingDisable dis = {sizeof dis, NULL, en.pPmSamplingObject};
+    assert(dis_fn(&dis) == 0);
+    ProfilerDeInitialize end = {sizeof end, NULL};
+    assert(deinit_fn(&end) == 0);
+    assert(dlclose(h) == 0);
+    return 0;
+}
+EOF
+compile "$dir/sibling_origin.c" -ldl -o "$dir/sibling_origin"
 for major in 12 13; do
   compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
+  readelf -d "$out/libcupti.so.$major" | grep -F 'Library runpath: [$ORIGIN]'
+  rm -rf "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"
+  mkdir -p "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"
+  cp "$out/libcupti.so.$major" "$dir/sib-$major/libcupti.so.$major"
+  cp "$dir/pm/librupti.so" "$dir/sib-$major/librupti.so"
+  (unset LD_LIBRARY_PATH; run RUPTI_SIBLING_TEST=1 "$dir/sibling_origin" "$dir/sib-$major/libcupti.so.$major")
+  cp "$out/libcupti.so.$major" "$dir/sym-target-$major/libcupti.so.$major"
+  ln -s "$dir/sym-target-$major/libcupti.so.$major" "$dir/sym-$major/libcupti.so.$major"
+  cp "$dir/pm/librupti.so" "$dir/sym-$major/librupti.so"
+  (unset LD_LIBRARY_PATH; run RUPTI_SIBLING_TEST=1 "$dir/sibling_origin" "$dir/sym-$major/libcupti.so.$major")
 done
 compile -DPARITY_DRIVER -fPIC -shared tests/cupti/cupti_parity_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 compile tests/cupti/cupti_parity_test.c -ldl -pthread -o "$dir/parity"

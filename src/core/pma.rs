@@ -198,18 +198,27 @@ pub fn sm_base_for(
     let capacity = match v {
         Variant::Gb202 => 16,
         Variant::Gb100 => 10,
+        Variant::Hopper => 9,
         _ => 6,
     };
     if max > capacity {
         return None;
     }
     match v {
-        Variant::Legacy
-        | Variant::Volta
-        | Variant::Turing
-        | Variant::Ampere
-        | Variant::Hopper
-        | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
+        Variant::Legacy | Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada => {
+            sm_base(false, g, phys_tpc, sm, count, max)
+        }
+        Variant::Hopper => {
+            if phys_tpc >= count {
+                return None;
+            }
+            Some(
+                0x180000
+                    + g * 0x4000
+                    + (max - count + phys_tpc) * 0x200
+                    + if sm == 0 { 0x400 } else { 0x1600 },
+            )
+        }
         Variant::Gb202 => Some(0x200000 + g * 0x4000 + 0x800 + (phys_tpc * 2 + sm) * 0x200),
         Variant::Gb100 => {
             Some(0x180000 + g * 0x8000 + (if sm == 0 { 0xa00 } else { 0x1e00 }) + phys_tpc * 0x200)
@@ -335,7 +344,7 @@ pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
         Variant::Legacy => None,
         Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
-        Variant::Hopper => Some([0x180400, 0x181000, 0x200800, 0x244000]),
+        Variant::Hopper => Some([0x180400, 0x181600, 0x200800, 0x244000]),
         Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada | Variant::Gb20b => {
             Some([0x180400, 0x181000, 0x200200, 0x240000])
         }
@@ -804,7 +813,7 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
             0x18_0a00, 0x18_1e00, 0x8000, 0x20_1800, 0x20_1c00, 0x24_c000,
         ),
         Variant::Hopper => (
-            0x18_0400, 0x18_1000, 0x4000, 0x20_0800, 0x20_0c00, 0x24_4000,
+            0x18_0400, 0x18_1600, 0x4000, 0x20_0800, 0x20_0c00, 0x24_4000,
         ),
         Variant::Ada | Variant::Gb20b => (
             0x18_0400, 0x18_1000, 0x4000, 0x20_0200, 0x20_0600, 0x24_0000,

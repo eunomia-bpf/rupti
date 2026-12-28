@@ -1337,4 +1337,417 @@ private lemma ptr_mem_kind_tail (rc_m : I32) (is_managed : U32) (rc_t : I32) (mt
   unfold sync_callback_event
   step*
 
+
+private theorem cupti_spec_ite_pos {α : Type} {c : Prop} [Decidable c] {t e : RustM α} {P : α → Prop}
+    (hc : c) (h : t ⦃ P ⦄) : (if c then t else e) ⦃ P ⦄ := by simp [hc, h]
+
+private theorem cupti_spec_ite_neg {α : Type} {c : Prop} [Decidable c] {t e : RustM α} {P : α → Prop}
+    (hc : ¬ c) (h : e ⦃ P ⦄) : (if c then t else e) ⦃ P ⦄ := by simp [hc, h]
+
+private theorem cupti_spec_bind_ok {α β : Type} {x : α} {f : α → RustM β} {P : β → Prop}
+    (h : f x ⦃ P ⦄) : (ok x >>= f) ⦃ P ⦄ := by simpa using h
+
+private theorem valid_sibling_name_loop_spec (sibling : Slice U8) :
+    ∀ k (ok1 : Bool) (i : Usize), i.val ≤ sibling.val.length → sibling.val.length - i.val = k →
+      valid_sibling_name_loop sibling ok1 i ⦃ b =>
+        b = true ↔ ok1 = true ∧ ∀ j (hj : i.val ≤ j ∧ j < sibling.val.length),
+          let c := sibling.val[j]'(by omega)
+          c ≠ 0#u8 ∧ c ≠ 47#u8 ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro ok1 i hle hk
+    unfold valid_sibling_name_loop; rw [loop.eq_def]
+    cases ok1
+    · simp [valid_sibling_name_loop.body]
+    · have hge : ¬ (i < sibling.len) := by
+        have hlen : sibling.len.val = sibling.val.length := Slice.len_val sibling
+        scalar_tac
+      simp only [valid_sibling_name_loop.body, ite_true,
+        CoreModels.core.slice.Slice.len, CoreModels.rust_primitives.slice.slice_length,
+        bind_ok, hge, ite_false]
+      apply (spec_ok _).mpr
+      exact ⟨fun _ => ⟨trivial, fun j ⟨h1, h2⟩ => by omega⟩, fun _ => rfl⟩
+  | succ k ih =>
+    intro ok1 i hle hk
+    unfold valid_sibling_name_loop; rw [loop.eq_def]
+    cases ok1
+    · simp [valid_sibling_name_loop.body]
+    · have hbody : valid_sibling_name_loop.body sibling true i ⦃ cf =>
+          ∃ ok2 i2, cf = .cont (ok2, i2) ∧ i2.val = i.val + 1 ∧
+            (ok2 = true ↔ (sibling.val[i.val]'(by omega)) ≠ 0#u8 ∧
+              (sibling.val[i.val]'(by omega)) ≠ 47#u8) ⦄ := by
+        have hlt : i < sibling.len := by
+          have hlen : sibling.len.val = sibling.val.length := Slice.len_val sibling
+          scalar_tac
+        simp only [valid_sibling_name_loop.body, ite_true,
+          CoreModels.core.slice.Slice.len, CoreModels.rust_primitives.slice.slice_length,
+          bind_ok, hlt]
+        step as ⟨c, _, hc⟩
+        by_cases h0 : c = 0#u8
+        · simp only [h0, ite_true, bind_ok]
+          step as ⟨i2, hi2⟩
+          exact ⟨false, i2, rfl, by omega, by
+            constructor
+            · intro hf; cases hf
+            · rintro ⟨hneq, _⟩; rw [← hc] at hneq; exact absurd h0 hneq⟩
+        · simp only [h0, ite_false]
+          by_cases h47 : c = 47#u8
+          · simp only [h47, ite_true, bind_ok]
+            step as ⟨i2, hi2⟩
+            exact ⟨false, i2, rfl, by omega, by
+              constructor
+              · intro hf; cases hf
+              · rintro ⟨_, hneq⟩; rw [← hc] at hneq; exact absurd h47 hneq⟩
+          · simp only [h47, ite_false, bind_ok]
+            step as ⟨i2, hi2⟩
+            exact ⟨true, i2, rfl, by omega, by
+              rw [← hc]; exact ⟨fun _ => ⟨h0, h47⟩, fun _ => rfl⟩⟩
+      apply spec_bind hbody
+      rintro _ ⟨ok2, i2, rfl, hi2, hok2⟩
+      apply spec_mono (ih ok2 i2 (by omega) (by omega))
+      intro b hb; rw [hb]
+      constructor
+      · rintro ⟨h2t, hall⟩
+        refine ⟨rfl, fun j ⟨hj1, hj2⟩ => ?_⟩
+        by_cases hji : j = i.val
+        · subst hji; exact hok2.mp h2t
+        · exact hall j ⟨by omega, hj2⟩
+      · rintro ⟨_, hall⟩
+        refine ⟨hok2.mpr (hall i.val ⟨Nat.le_refl _, by omega⟩), fun j ⟨hj1, hj2⟩ => hall j ⟨by omega, hj2⟩⟩
+
+@[step] theorem is_dot_entry_spec (sibling : Slice U8) :
+    is_dot_entry sibling ⦃ b =>
+      b = true ↔ sibling.val = [46#u8] ∨ sibling.val = [46#u8, 46#u8] ⦄ := by
+  unfold is_dot_entry CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+  rcases h : sibling.val with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, t⟩⟩⟩
+  all_goals step* <;> simp_all
+
+@[step] theorem valid_sibling_name_spec (sibling : Slice U8) :
+    valid_sibling_name sibling ⦃ b =>
+      b = true ↔
+        0 < sibling.val.length ∧
+        sibling.val ≠ [46#u8] ∧
+        sibling.val ≠ [46#u8, 46#u8] ∧
+        ∀ j (hj : j < sibling.val.length),
+          let c := sibling.val[j]'hj
+          c ≠ 0#u8 ∧ c ≠ 47#u8 ⦄ := by
+  have hlen : sibling.len.val = sibling.val.length := Slice.len_val sibling
+  unfold valid_sibling_name CoreModels.core.slice.Slice.is_empty
+    CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+  simp only [bind_ok]
+  by_cases hempty : sibling.len = 0#usize
+  · have hl0 : sibling.val.length = 0 := by scalar_tac
+    simp only [hempty, decide_true, ite_true]
+    apply (spec_ok _).mpr
+    constructor
+    · intro hf; cases hf
+    · rintro ⟨hpos, _⟩; omega
+  · have hpos : 0 < sibling.val.length := by scalar_tac
+    simp only [hempty, decide_false, Bool.false_eq_true, ite_false]
+    apply spec_bind (is_dot_entry_spec sibling)
+    intro b1 hb1
+    by_cases hdot : b1 = true
+    · apply cupti_spec_ite_pos hdot
+      have hd := hb1.mp hdot
+      apply (spec_ok _).mpr
+      constructor
+      · intro hf; cases hf
+      · rintro ⟨_, h1, h2, _⟩
+        rcases hd with hd1 | hd2
+        · exact absurd hd1 h1
+        · exact absurd hd2 h2
+    · apply cupti_spec_ite_neg hdot
+      have hnd1 : sibling.val ≠ [46#u8] := fun h => hdot (hb1.mpr (Or.inl h))
+      have hnd2 : sibling.val ≠ [46#u8, 46#u8] := fun h => hdot (hb1.mpr (Or.inr h))
+      apply spec_mono (valid_sibling_name_loop_spec sibling sibling.val.length true 0#usize (by scalar_tac) (by simp))
+      intro b hb; rw [hb]
+      constructor
+      · rintro ⟨_, hall⟩; exact ⟨hpos, hnd1, hnd2, fun j hj => hall j ⟨by scalar_tac, hj⟩⟩
+      · rintro ⟨_, _, _, hall⟩; exact ⟨rfl, fun j ⟨_, hj⟩ => hall j hj⟩
+
+private theorem sibling_dir_len_loop_spec (self_path : Slice U8) :
+    ∀ k (dir_len i : Usize),
+      i.val ≤ self_path.val.length →
+      self_path.val.length - i.val = k →
+      dir_len.val ≤ i.val →
+      (dir_len.val > 0 → self_path.val[dir_len.val - 1]? = some 47#u8) →
+      (∀ m < i.val, self_path.val[m]? ≠ some 0#u8) →
+      sibling_dir_len_loop self_path dir_len i ⦃ d =>
+        d.val ≤ self_path.val.length ∧
+        (d.val > 0 → self_path.val[d.val - 1]? = some 47#u8) ∧
+        (∀ m < d.val, self_path.val[m]? ≠ some 0#u8) ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro dir_len i hle hk hdi hslash hnonul
+    unfold sibling_dir_len_loop; rw [loop.eq_def]
+    have hge : ¬ (i < self_path.len) := by
+      have hlen : self_path.len.val = self_path.val.length := Slice.len_val self_path
+      scalar_tac
+    simp only [sibling_dir_len_loop.body,
+      CoreModels.core.slice.Slice.len, CoreModels.rust_primitives.slice.slice_length,
+      bind_ok, hge, ite_false]
+    apply (spec_ok _).mpr
+    exact ⟨by omega, hslash, fun m hm => hnonul m (by omega)⟩
+  | succ k ih =>
+    intro dir_len i hle hk hdi hslash hnonul
+    unfold sibling_dir_len_loop; rw [loop.eq_def]
+    have hbody : sibling_dir_len_loop.body self_path dir_len i ⦃ cf =>
+        cf = .done dir_len ∨
+        (∃ d' i', cf = .cont (d', i') ∧ i'.val = i.val + 1 ∧ d'.val ≤ i'.val ∧
+          (d'.val > 0 → self_path.val[d'.val - 1]? = some 47#u8) ∧
+          (∀ m < i'.val, self_path.val[m]? ≠ some 0#u8)) ⦄ := by
+      have hlt : i < self_path.len := by
+        have hlen : self_path.len.val = self_path.val.length := Slice.len_val self_path
+        scalar_tac
+      simp only [sibling_dir_len_loop.body,
+        CoreModels.core.slice.Slice.len, CoreModels.rust_primitives.slice.slice_length,
+        bind_ok, hlt, ite_true]
+      step as ⟨c, _, hc⟩
+      by_cases h0 : c = 0#u8
+      · simp only [h0, bne_self_eq_false, Bool.false_eq_true, ite_false]
+        apply (spec_ok _).mpr
+        exact Or.inl rfl
+      · have hne0 : (c != 0#u8) = true := bne_iff_ne.mpr h0
+        simp only [hne0, ite_true]
+        have hnonul' : ∀ m < i.val + 1, self_path.val[m]? ≠ some 0#u8 := by
+          intro m hm
+          by_cases hmi : m = i.val
+          · subst hmi
+            rw [List.getElem?_eq_getElem (by omega)]
+            intro hsome
+            have heq : self_path.val[i.val]'(by omega) = 0#u8 := Option.some.inj hsome
+            exact h0 (hc.trans heq)
+          · exact hnonul m (by omega)
+        by_cases h47 : c = 47#u8
+        · simp only [h47, ite_true]
+          step as ⟨d', hd'⟩
+          step as ⟨i', hi'⟩
+          refine Or.inr ⟨d', i', rfl, by omega, by omega, ?_, by simpa [hi'] using hnonul'⟩
+          intro _
+          have hidx : d'.val - 1 = i.val := by omega
+          rw [hidx, List.getElem?_eq_getElem (by omega)]
+          exact congrArg some (hc.symm.trans h47)
+        · simp only [h47, ite_false, bind_ok]
+          step as ⟨i', hi'⟩
+          exact Or.inr ⟨dir_len, i', rfl, by omega, by omega, hslash, by simpa [hi'] using hnonul'⟩
+    apply spec_bind hbody
+    rintro cf (rfl | ⟨d', i', rfl, hi', hdi', hslash', hnonul'⟩)
+    · apply (spec_ok _).mpr
+      exact ⟨by omega, hslash, fun m hm => hnonul m (by omega)⟩
+    · exact ih d' i' (by omega) (by omega) hdi' hslash' hnonul'
+
+@[step] theorem sibling_dir_len_spec (self_path : Slice U8) :
+    sibling_dir_len self_path ⦃ o =>
+      ∀ d, o = some d →
+        0 < d.val ∧ d.val ≤ self_path.val.length ∧
+        self_path.val[d.val - 1]? = some 47#u8 ∧
+        (∀ m < d.val, self_path.val[m]? ≠ some 0#u8) ⦄ := by
+  unfold sibling_dir_len
+  apply spec_bind (sibling_dir_len_loop_spec self_path self_path.val.length 0#usize 0#usize
+    (by scalar_tac) (by simp) (Nat.le_refl _) (by scalar_tac) (by intro m hm; scalar_tac))
+  intro d ⟨hle, hslash, hnonul⟩
+  by_cases h0 : d = 0#usize
+  · simp only [h0, ite_true]
+    apply (spec_ok _).mpr
+    intro d' hd'; cases hd'
+  · have hpos : 0 < d.val := by scalar_tac
+    simp only [h0, ite_false]
+    apply (spec_ok _).mpr
+    intro d' hd'; cases hd'
+    exact ⟨hpos, hle, hslash hpos, hnonul⟩
+
+private theorem format_sibling_path_loop0_spec
+    (self_path : Slice U8) (dir_len out_len : Usize)
+    (hd_self : dir_len.val ≤ self_path.val.length)
+    (hd_out : dir_len.val ≤ out_len.val) :
+    ∀ k (out : Slice U8) (j : Usize),
+      out.val.length = out_len.val →
+      j.val ≤ dir_len.val →
+      dir_len.val - j.val = k →
+      (∀ m < j.val, out.val[m]? = self_path.val[m]?) →
+      format_sibling_path_loop0 self_path out dir_len out_len j ⦃ out' =>
+        out'.val.length = out_len.val ∧
+        (∀ m < dir_len.val, out'.val[m]? = self_path.val[m]?) ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro out j hlen hj hk hpref
+    unfold format_sibling_path_loop0; rw [loop.eq_def]
+    have hge : ¬ (j < dir_len) := by scalar_tac
+    simp only [format_sibling_path_loop0.body, hge, ite_false, bind_ok]
+    apply (spec_ok _).mpr
+    exact ⟨hlen, fun m hm => hpref m (by omega)⟩
+  | succ k ih =>
+    intro out j hlen hj hk hpref
+    unfold format_sibling_path_loop0; rw [loop.eq_def]
+    have hbody : format_sibling_path_loop0.body self_path dir_len out_len out j ⦃ cf =>
+        ∃ s j1, cf = .cont (s, j1) ∧ s.val.length = out_len.val ∧ j1.val = j.val + 1 ∧
+          (∀ m < j1.val, s.val[m]? = self_path.val[m]?) ⦄ := by
+      have hlt_d : j < dir_len := by scalar_tac
+      have hlt_s : j < self_path.len := by
+        have hsl : self_path.len.val = self_path.val.length := Slice.len_val self_path
+        scalar_tac
+      have hlt_o : j < out_len := by scalar_tac
+      simp only [format_sibling_path_loop0.body, hlt_d, ite_true,
+        CoreModels.core.slice.Slice.len, CoreModels.rust_primitives.slice.slice_length,
+        bind_ok, hlt_s, hlt_o]
+      step as ⟨b, _, hb⟩
+      step as ⟨s, _, hs_eq⟩
+      step as ⟨j1, hj1⟩
+      have hslen : s.val.length = out_len.val := by
+        rw [hs_eq, Slice.set_val_eq, List.length_set, hlen]
+      refine ⟨s, j1, rfl, hslen, by omega, ?_⟩
+      intro m hm
+      rw [hs_eq, Slice.set_val_eq]
+      by_cases hmj : m = j.val
+      · subst hmj
+        rw [List.getElem?_set_self (by omega), List.getElem?_eq_getElem (by omega)]
+        exact congrArg some hb
+      · rw [List.getElem?_set_ne (by omega)]
+        exact hpref m (by omega)
+    apply spec_bind hbody
+    rintro _ ⟨s, j1, rfl, hslen, hj1, hpref1⟩
+    exact ih s j1 hslen (by omega) (by omega) hpref1
+
+private theorem format_sibling_path_loop1_spec
+    (sibling : Slice U8) (dir_len sib_len out_len : Usize)
+    (hsib : sib_len.val = sibling.val.length)
+    (hsum : dir_len.val + sib_len.val < out_len.val) :
+    ∀ k (out : Slice U8) (idx : Usize),
+      out.val.length = out_len.val →
+      idx.val ≤ sib_len.val →
+      sib_len.val - idx.val = k →
+      (∀ m < idx.val, out.val[dir_len.val + m]? = sibling.val[m]?) →
+      format_sibling_path_loop1 sibling out dir_len sib_len out_len idx ⦃ out' =>
+        out'.val.length = out_len.val ∧
+        (∀ m < dir_len.val, out'.val[m]? = out.val[m]?) ∧
+        (∀ m < sib_len.val, out'.val[dir_len.val + m]? = sibling.val[m]?) ⦄ := by
+  intro k
+  induction k with
+  | zero =>
+    intro out idx hlen hidx hk hpref
+    unfold format_sibling_path_loop1; rw [loop.eq_def]
+    have hge : ¬ (idx < sib_len) := by scalar_tac
+    simp only [format_sibling_path_loop1.body, hge, ite_false, bind_ok]
+    apply (spec_ok _).mpr
+    exact ⟨hlen, fun _ _ => rfl, fun m hm => hpref m (by omega)⟩
+  | succ k ih =>
+    intro out idx hlen hidx hk hpref
+    unfold format_sibling_path_loop1; rw [loop.eq_def]
+    have hbody : format_sibling_path_loop1.body sibling dir_len sib_len out_len out idx ⦃ cf =>
+        ∃ s idx1, cf = .cont (s, idx1) ∧ s.val.length = out_len.val ∧ idx1.val = idx.val + 1 ∧
+          (∀ m < dir_len.val, s.val[m]? = out.val[m]?) ∧
+          (∀ m < idx1.val, s.val[dir_len.val + m]? = sibling.val[m]?) ⦄ := by
+      have hlt_k : idx < sib_len := by scalar_tac
+      simp only [format_sibling_path_loop1.body, hlt_k, ite_true]
+      step as ⟨pos, hpos⟩
+      have hlt_o : pos < out_len := by scalar_tac
+      simp only [hlt_o, ite_true]
+      step as ⟨b, _, hb⟩
+      step as ⟨s, _, hs_eq⟩
+      step as ⟨idx1, hidx1⟩
+      have hslen : s.val.length = out_len.val := by
+        rw [hs_eq, Slice.set_val_eq, List.length_set, hlen]
+      refine ⟨s, idx1, rfl, hslen, by omega, ?_, ?_⟩
+      · intro m hm
+        rw [hs_eq, Slice.set_val_eq, List.getElem?_set_ne (by omega)]
+      · intro m hm
+        rw [hs_eq, Slice.set_val_eq]
+        by_cases hmi : m = idx.val
+        · subst hmi
+          have hpeq : pos.val = dir_len.val + idx.val := by omega
+          rw [← hpeq, List.getElem?_set_self (by omega), List.getElem?_eq_getElem (by omega)]
+          exact congrArg some hb
+        · rw [List.getElem?_set_ne (by omega)]
+          exact hpref m (by omega)
+    apply spec_bind hbody
+    rintro _ ⟨s, idx1, rfl, hslen, hidx1, hpres, hpref1⟩
+    apply spec_mono (ih s idx1 hslen (by omega) (by omega) hpref1)
+    intro out' ⟨hlen', hpres', hpref'⟩
+    exact ⟨hlen', fun m hm => (hpres' m hm).trans (hpres m hm), hpref'⟩
+
+@[step] theorem format_sibling_path_spec (self_path sibling out : Slice U8) :
+    format_sibling_path self_path sibling out ⦃ res =>
+      res.2.val.length = out.val.length ∧
+      ∀ total, res.1 = some total →
+        0 < total.val ∧ total.val < res.2.val.length ∧
+        res.2.val[total.val]? = some 0#u8 ∧
+        (∀ m < total.val, res.2.val[m]? ≠ some 0#u8) ∧
+        (∃ dir_len, 0 < dir_len ∧ dir_len + sibling.val.length = total.val ∧
+          self_path.val[dir_len - 1]? = some 47#u8 ∧
+          (∀ m < dir_len, res.2.val[m]? = self_path.val[m]?) ∧
+          (∀ m < sibling.val.length, res.2.val[dir_len + m]? = sibling.val[m]?)) ⦄ := by
+  unfold format_sibling_path
+  apply spec_bind (valid_sibling_name_spec sibling)
+  intro b hb
+  by_cases hbt : b = true
+  · apply cupti_spec_ite_pos hbt
+    have ⟨hsib_pos, _, _, hsib_valid⟩ := hb.mp hbt
+    apply spec_bind (sibling_dir_len_spec self_path)
+    intro o ho
+    cases o with
+    | none =>
+      apply cupti_spec_bind_ok
+      apply cupti_spec_bind_ok
+      apply (spec_ok _).mpr
+      exact ⟨rfl, fun _ h => by cases h⟩
+    | some dir_len =>
+      have ⟨hd_pos, hd_self, hd_slash, hd_nonul⟩ := ho dir_len rfl
+      have hsib_len : sibling.len.val = sibling.val.length := Slice.len_val sibling
+      have hout_len : out.len.val = out.val.length := Slice.len_val out
+      have hself_len : self_path.len.val = self_path.val.length := Slice.len_val self_path
+      apply cupti_spec_bind_ok
+      apply cupti_spec_bind_ok
+      apply cupti_spec_bind_ok
+      apply cupti_spec_bind_ok
+      have hng_self : ¬ (dir_len > self_path.len) := by scalar_tac
+      apply cupti_spec_ite_neg hng_self
+      by_cases hgt_out : dir_len > out.len
+      · apply cupti_spec_ite_pos hgt_out
+        apply (spec_ok _).mpr; exact ⟨rfl, fun _ h => by cases h⟩
+      · apply cupti_spec_ite_neg hgt_out
+        step as ⟨rem, hrem⟩
+        by_cases hfit : sibling.len >= rem
+        · apply cupti_spec_ite_pos hfit
+          apply (spec_ok _).mpr; exact ⟨rfl, fun _ h => by cases h⟩
+        · apply cupti_spec_ite_neg hfit
+          have hsum_lt : dir_len.val + sibling.len.val < out.len.val := by scalar_tac
+          step as ⟨total, htotal⟩
+          apply spec_bind (format_sibling_path_loop0_spec self_path dir_len out.len hd_self (by scalar_tac)
+            dir_len.val out 0#usize hout_len.symm (by scalar_tac) (by simp) (by intro m hm; scalar_tac))
+          intro out1 ⟨hout1_len, hout1_pref⟩
+          apply spec_bind (format_sibling_path_loop1_spec sibling dir_len sibling.len out.len hsib_len hsum_lt
+            sibling.len.val out1 0#usize hout1_len (by scalar_tac) (by simp) (by intro m hm; scalar_tac))
+          intro out2 ⟨hout2_len, hout2_pres, hout2_sib⟩
+          have htot_lt : total < out.len := by scalar_tac
+          apply cupti_spec_ite_pos htot_lt
+          step as ⟨out3, _, hout3_eq⟩
+          have hout3_len : out3.val.length = out.val.length := by
+            rw [hout3_eq, Slice.set_val_eq, List.length_set, hout2_len, hout_len]
+          refine ⟨hout3_len, ?_⟩
+          intro t ht; cases ht
+          have hdir_eq : ∀ m < dir_len.val, out3.val[m]? = self_path.val[m]? := by
+            intro m hm
+            rw [hout3_eq, Slice.set_val_eq, List.getElem?_set_ne (by omega)]
+            exact (hout2_pres m hm).trans (hout1_pref m hm)
+          have hsib_eq : ∀ m < sibling.val.length, out3.val[dir_len.val + m]? = sibling.val[m]? := by
+            intro m hm
+            rw [hout3_eq, Slice.set_val_eq, List.getElem?_set_ne (by omega)]
+            exact hout2_sib m (by omega)
+          refine ⟨by omega, by omega, ?_, ?_, dir_len.val, hd_pos, by omega, hd_slash, hdir_eq, hsib_eq⟩
+          · rw [hout3_eq, Slice.set_val_eq, List.getElem?_set_self (by omega)]
+          · intro m hm
+            by_cases hmd : m < dir_len.val
+            · rw [hdir_eq m hmd]; exact hd_nonul m hmd
+            · have hm_sub : m - dir_len.val < sibling.val.length := by omega
+              have hm_eq : m = dir_len.val + (m - dir_len.val) := by omega
+              rw [hm_eq, hsib_eq (m - dir_len.val) hm_sub, List.getElem?_eq_getElem hm_sub]
+              intro hsome
+              exact (hsib_valid (m - dir_len.val) hm_sub).1 (Option.some.inj hsome)
+  · apply cupti_spec_ite_neg hbt
+    apply (spec_ok _).mpr
+    exact ⟨rfl, fun _ h => by cases h⟩
+
 end CuptiOpsProof
