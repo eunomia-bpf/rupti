@@ -123,15 +123,15 @@ mod counters {
     }
 
     #[test]
-    fn odd_peak_generation_is_busy() {
+    fn odd_peak_sequence_is_busy() {
         let _guard = super::AUTO_ORD0_LOCK.lock().unwrap();
         assert_eq!(access(14, |slot, _| {
-            let mut out = [11, 12];
+            let mut out = [11, 12, 13];
             slot.peak_seq.fetch_add(1, Ordering::AcqRel);
             let rc = unsafe { rupti_pm_peaks(14, &mut out) };
             slot.peak_seq.fetch_add(1, Ordering::Release);
             assert_eq!(rc, -16);
-            assert_eq!(out, [11, 12]);
+            assert_eq!(out, [11, 12, 13]);
             0
         }), 0);
     }
@@ -146,68 +146,85 @@ mod counters {
             registers: [4; 5],
             read_end: 4096,
         };
-        let attaching = AtomicU32::new(0);
+        let read_peaks = |out: &mut [u64; 3]| unsafe { rupti_pm_peaks(14, out) };
+        let initialized = AtomicU64::new(0);
         let attach_session = |clock| {
-            attaching.fetch_add(1, Ordering::AcqRel);
             super::DRIVER.with_borrow_mut(|d| d.cuda_reply = Some((36, 0, clock)));
             assert_eq!(unsafe { rupti_pm_attach(&source) }, 0);
-            // Supply a distinct first LTS observation for each memory clock.
+            let mut peaks = [0; 3];
+            assert_eq!(read_peaks(&mut peaks), 0);
+            let [dram, lts, generation] = peaks;
+            assert_ne!(generation, 0);
+            assert_eq!([dram, lts], [clock as u64 * 1_984_000, 0]);
+            let observed = clock as u64 * 1000;
             assert_eq!(access(14, |slot, _| {
-                update_lts_peak(slot, clock as u64 * 1000);
+                update_lts_peak(slot, observed);
                 0
             }), 0);
-            attaching.fetch_add(1, Ordering::Release);
+            assert_eq!(read_peaks(&mut peaks), 0);
+            assert_eq!(peaks, [dram, observed, generation]);
+            initialized.store(generation, Ordering::Release);
+            peaks
         };
-        let read_peaks = |out: &mut [u64; 2]| unsafe { rupti_pm_peaks(14, out) };
-        attach_session(1_000_000);
-        let mut initial = [0; 2];
-        assert_eq!(read_peaks(&mut initial), 0);
-        assert_eq!(initial, [1_984_000_000_000, 1_000_000_000]);
+        let mut sessions = vec![attach_session(1_000_000)];
         let start = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
+                let mut initial = [0; 3];
+                let rc = read_peaks(&mut initial);
                 start.wait();
+                assert_eq!(rc, 0);
+                let mut reads = vec![initial];
                 for _ in 0..100_000 {
-                    let mut out = [u64::MAX; 2];
-                    let before = attaching.load(Ordering::Acquire);
+                    let mut out = [u64::MAX; 3];
+                    let ready = initialized.load(Ordering::Acquire);
                     match read_peaks(&mut out) {
                         0 => {
-                            // Only a fresh attachment can have no LTS observation.
-                            match out {
-                                [1_984_000_000_000, 1_000_000_000] |
-                                [3_968_000_000_000, 2_000_000_000] => {}
-                                [1_984_000_000_000 | 3_968_000_000_000, 0] => {
-                                    assert!(before & 1 != 0 || before != attaching.load(Ordering::Acquire));
-                                }
-                                _ => panic!("mixed peaks {out:?}"),
-                            }
+                            // A zero LTS rate is valid only before the first observation.
+                            assert!(out[1] != 0 || out[2] > ready);
+                            reads.push(out);
                         }
-                        -16 | -19 => assert_eq!(out, [u64::MAX; 2]),
+                        -16 | -19 => assert_eq!(out, [u64::MAX; 3]),
                         rc => panic!("unexpected peak status {rc}"),
                     }
                 }
+                reads
             });
             start.wait();
             for i in 0..4096 {
                 assert_eq!(rupti_pm_detach(14), 0);
-                attach_session(if i % 2 == 0 { 2_000_000 } else { 1_000_000 });
+                let next = attach_session(if i % 2 == 0 { 2_000_000 } else { 1_000_000 });
+                assert!(next[2] > sessions.last().unwrap()[2]);
+                sessions.push(next);
             }
-            reader.join().unwrap();
+            // Other ordinals may also allocate generations. Match the actual
+            // publication, including the interval before its first LTS update.
+            let reads = reader.join().unwrap();
+            let mut previous = 0;
+            for [dram, lts, generation] in reads {
+                assert!(generation >= previous);
+                previous = generation;
+                let i = sessions.binary_search_by_key(&generation, |p| p[2]).unwrap();
+                assert_eq!(dram, sessions[i][0]);
+                assert!(lts == 0 || lts == sessions[i][1]);
+            }
         });
         assert_eq!(rupti_pm_detach(14), 0);
         super::DRIVER.take();
     }
 
     pub(super) fn check_busy_peaks(ordinal: u32, expected: [u64; 2]) {
-        assert_eq!(access(ordinal, |_, _| {
+        assert_eq!(access(ordinal, |slot, _| {
+            let generation = slot.peak_gen.load(Ordering::Acquire);
+            assert_ne!(generation, 0);
             assert_eq!(rupti_pm_auto_open(ordinal), -16);
             std::thread::scope(|scope| {
                 for _ in 0..4 {
                     scope.spawn(|| {
                         for _ in 0..256 {
-                            let mut peaks = [u64::MAX; 2];
+                            let mut peaks = [u64::MAX; 3];
                             assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, 0);
-                            assert_eq!(peaks, expected);
+                            assert_eq!(peaks, [expected[0], expected[1], generation]);
                         }
                     });
                 }
@@ -231,12 +248,12 @@ mod counters {
             fn waitpid(pid: i32, status: *mut i32, flags: i32) -> i32;
             fn _exit(code: i32) -> !;
         }
-        let mut peaks = [1, 2];
+        let mut peaks = [1, 2, 3];
         let child = unsafe { fork() };
         assert!(child >= 0);
         if child == 0 {
             let rc = unsafe { rupti_pm_peaks(0, &mut peaks) };
-            unsafe { _exit(i32::from(rc != -19 || peaks != [1, 2])) };
+            unsafe { _exit(i32::from(rc != -19 || peaks != [1, 2, 3])) };
         }
         let mut status = -1;
         assert_eq!(unsafe { waitpid(child, &mut status, 0) }, child);
@@ -284,7 +301,7 @@ mod counters {
                     assert_eq!(sample.words[5..], extra);
                     assert_eq!(sample.peak_warps, 64);
                     assert_eq!(rupti_pm_detach(ordinal), 0);
-                    let mut peaks = [0; 2];
+                    let mut peaks = [0; 3];
                     assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, -19);
                     // Without RM width, borrowed sources need a discrete CUDA device.
                     super::DRIVER.with_borrow_mut(|d| {
@@ -294,7 +311,8 @@ mod counters {
                     assert_eq!(unsafe { rupti_pm_attach(&source) }, 0);
                     assert_eq!(unsafe { rupti_pm_peaks(ordinal, &mut peaks) }, 0);
                     let dram = if ordinal == 15 { 0 } else { 8_183_808_000_000 };
-                    assert_eq!(peaks, [dram, 0]);
+                    assert_eq!(peaks[..2], [dram, 0]);
+                    assert_ne!(peaks[2], 0);
                     assert_eq!(rupti_pm_detach(ordinal), 0);
                     let d = super::DRIVER.take();
                     assert_eq!((d.lib_opens, d.lib_closes), (2, 2));
@@ -820,11 +838,14 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
 
+    let mut peaks = [u64::MAX; 3];
+    assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
+    let generation = peaks[2];
+    assert_ne!(generation, 0);
     // Opening again leaves the same session and its cached topology intact.
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
-    let mut peaks = [u64::MAX; 2];
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-    assert_eq!(peaks, [7_928_064_000_000, 0]);
+    assert_eq!(peaks, [7_928_064_000_000, 0, generation]);
     assert_eq!(unsafe { counters::rupti_pm_peaks(16, &mut peaks) }, -22);
     counters::check_fork();
 
@@ -931,10 +952,10 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert_eq!((count, overflow), (0, 1));
     counters::check_stream_clock(0, 1_917_000);
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-    assert_eq!(peaks, expected);
+    assert_eq!(peaks, [expected[0], expected[1], generation]);
     assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-    assert_eq!(peaks, [expected[0], 0]);
+    assert_eq!(peaks, [expected[0], 0, generation]);
     counters::check_stream_clock(0, 0);
     assert_eq!(counters::rupti_pm_stream_stop(0), 0);
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
@@ -1080,6 +1101,7 @@ fn gb202_no_sys_collision_and_gpc1_spill() {
 #[test]
 fn memory_width_fallback() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let mut previous = 0;
     for (arch, width, error, rc, expected) in [
         (0x1a0, 0, false, 0, 8_183_808_000_000),
         (0x1a0, 7936, true, 0, 8_183_808_000_000),
@@ -1098,9 +1120,11 @@ fn memory_width_fallback() {
             ..Default::default()
         });
         assert_eq!(counters::rupti_pm_auto_open(0), 0);
-        let mut peaks = [u64::MAX; 2];
+        let mut peaks = [u64::MAX; 3];
         assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
-        assert_eq!(peaks, [expected, 0]);
+        assert_eq!(peaks[..2], [expected, 0]);
+        assert!(peaks[2] > previous);
+        previous = peaks[2];
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
         let d = DRIVER.take();
         assert_eq!(d.attributes.contains(&36), arch == 0x1a0);

@@ -194,15 +194,18 @@ formulas, up to 127-byte names):
 
 ### Interpreting memory throughput
 
-The C API `rupti_pm_peaks` reads both rates together for attached and
-automatically opened collectors. Its bounded seqlock returns `-EBUSY`
+`int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
+bytes/s in `out[0]`, LTS sectors/s in `out[1]` and a nonzero collector
+generation in `out[2]`. A new attachment or automatic open gets a fresh
+generation, even on the same device. The bounded seqlock returns `-EBUSY`
 after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
-packet. Start saves the DRAM rate, including zero on unified memory, and
-resets LTS to zero. A busy query returns 12 before ring allocation. Retry
-Start on the same object. Other query errors at Start leave both rates at
-zero for the entire session. This includes a missing `rupti_pm_peaks` symbol.
+packet. Start saves the generation and DRAM rate, including a zero rate
+on unified memory, and resets LTS to zero. A busy query returns 12 before
+ring allocation. Retry Start on the same object. Other query errors at Start
+leave both rates at zero for the entire session. This includes a missing
+`rupti_pm_peaks` symbol or a provider returning generation zero.
 A provider loaded later becomes eligible at the next Start.
 
 After a successful initial query, plans that include slot 2 track the highest
@@ -210,10 +213,13 @@ LTS rate. Each nonempty DMA pull requires a fresh peak before Decode can
 copy samples. Empty reads need no refresh. An SM-only plan can keep decoding
 if the provider becomes unavailable.
 
-If a refresh fails, Decode returns the mapped status, including 12 for
-`-EBUSY` and 27 for `-ENODEV`. The image, read cursor and overflow flag
-stay unchanged. Retry Decode on the same object. While a peak is pending,
-both Stop and Decode retry it before any further DMA pull. If Stop confirms
+Stop and Decode accept a refresh only if its generation and DRAM rate
+both match Start. A mismatch leaves the peak pending. Decode returns
+`CUPTI_ERROR_NOT_SUPPORTED` (27) even if the replacement collector reports
+the same DRAM rate. Decode returns 12 for a busy query and 27 for a
+missing collector. In each case it preserves the image, read cursor,
+stop reason and overflow flag. Retry Decode for a transient error. While
+a peak is pending, Stop and Decode retry it before any further DMA pull. If Stop confirms
 a pending live peak, the next Decode can pull the remaining hardware data.
 After a stopped short read and a successful refresh, all remaining buffered
 samples use the confirmed peak even if the provider changes or disappears.
@@ -223,8 +229,13 @@ space in the software ring. The first snapshot sets the baseline without
 using a sample cell. When the ring is full, the next read waits until
 Decode has copied samples out.
 
-After Stop, use the stop reason from each successful Decode to decide
-what to do next.
+If the DMA stop call fails, Stop or Disable returns the mapped error
+(12 for `-EBUSY`). The collector, ring and DMA batch stay live. Retry
+shutdown on the same object. A short read while sampling is active cannot
+release the ring or permit another Start.
+
+After a successful Stop, use the stop reason from each successful Decode
+to decide what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
@@ -300,11 +311,11 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 544/544 core
 functions (762/762 including 218 loop definitions and bodies), with
-2,095 theorems across 24,328 audited declarations.
-Control-flow checks span 2,461 MIR bodies in 44/44
-Rust files, with 1,085 `Requires` claims in 1,083 theorems.
-The [source budget](../tests/budget.sh) counts 31,223 production
-SLOC, including 9,132 in the verified core and 19,697 in the CUPTI layer.
+2,123 theorems across 24,426 audited declarations.
+Control-flow checks span 2,464 MIR bodies in 44/44
+Rust files, with 1,098 `Requires` claims in 1,096 theorems.
+The [source budget](../tests/budget.sh) counts 31,257 production
+SLOC, including 9,132 in the verified core and 19,713 in the CUPTI layer.
 Rust FFI and CUPTI contain 1,776 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.

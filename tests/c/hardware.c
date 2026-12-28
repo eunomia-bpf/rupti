@@ -126,11 +126,11 @@ static void borrowed_memory_clocks(void) {
   // An invalid RM descriptor forces the CUDA attribute fallback.
   rupti_counter_source src = {.profiler.fd = INT32_MAX, .subdevice = 1, .read_end = 4};
   for (src.ordinal = 0; src.ordinal < 3; ++src.ordinal) {
-    uint64_t peaks[2] = {1, 1};
+    uint64_t peaks[3] = {1, 1, 0};
     assert(!rupti_pm_attach(&src));
     assert(!rupti_pm_peaks(src.ordinal, peaks));
     assert(peaks[0] == (src.ordinal == 0 ? 546112000000ULL : 0));
-    assert(peaks[1] == 0);
+    assert(peaks[1] == 0 && peaks[2] != 0);
     assert(!rupti_pm_detach(src.ordinal));
     assert(rupti_pm_peaks(src.ordinal, peaks) == -ENODEV);
   }

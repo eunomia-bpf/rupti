@@ -388,6 +388,7 @@ struct CtrlState {
     dma_primed: bool,
     dma_overflow: bool,
     dma_more: bool,
+    peak_gen: u64,
     peak_pending: bool, // Eligible DMA snapshots have arrived since the last confirmed LTS peak.
     peaks_ok: bool,
     available: u32,
@@ -446,6 +447,7 @@ impl ProfilerSlot {
                 dma_primed: false,
                 dma_overflow: false,
                 dma_more: false,
+                peak_gen: 0,
                 peak_pending: false,
                 peaks_ok: false,
                 available: 0,
@@ -870,6 +872,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     ctrl.peaks_ok = false;
     ctrl.peak_pending = false;
     ctrl.session = 0;
+    ctrl.peak_gen = 0;
     ctrl.peak_dram_bps = 0;
     ctrl.peak_lts_sps = 0;
     ctrl.stopped = false;
@@ -966,8 +969,12 @@ unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            if let Some(stop_fn) = cfg.reader.stream_stop {
-                let _ = unsafe { stop_fn(cfg.device) };
+            let Some(stop_fn) = cfg.reader.stream_stop else {
+                return 27;
+            };
+            let rc = unsafe { stop_fn(cfg.device) };
+            if rc != 0 {
+                return profiler_pm_status(rc);
             }
         } else {
             slot.quit.store(true, Ordering::SeqCst);
@@ -1430,7 +1437,7 @@ fn next_session_id(unbounded: bool) -> u32 {
 
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    let (dram, peaks_ok) = {
+    let (dram, generation, peaks_ok) = {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         if ctrl.running
             || ctrl.stopped
@@ -1443,9 +1450,9 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         // DMA primes from its first packet. Only borrowed collectors need a baseline.
         let peaks = if cfg.reader.close.is_some() {
             match image_peaks(cfg.device) {
-                Ok([dram, _]) => (dram, true),
+                Ok([dram, _, generation]) => (dram, generation, true),
                 Err(-16) => return profiler_pm_status(-16),
-                Err(_) => (0, false),
+                Err(_) => (0, 0, false),
             }
         } else {
             let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
@@ -1455,7 +1462,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
             if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
                 return 27;
             }
-            (0, false)
+            (0, 0, false)
         };
         let cap = cfg.capacity as usize;
         let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
@@ -1499,6 +1506,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let ctrl = unsafe { &mut *slot.ctrl.get() };
     ctrl.session = next_session_id(!ctrl.dma_stream);
     ctrl.peak_dram_bps = dram;
+    ctrl.peak_gen = generation;
     ctrl.peaks_ok = peaks_ok;
     ctrl.running = true;
     0
@@ -1539,10 +1547,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     }
     // Also retry a live batch whose peak was still pending when Stop began.
     if ctrl.peak_pending {
-        if let Ok([_, lts]) = image_peaks(cfg.device) {
-            ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
-            ctrl.peak_pending = false;
-        }
+        refresh_lts_peak(ctrl, cfg.device);
     }
     err
 }
@@ -1551,20 +1556,36 @@ unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     unsafe { disable_pm_slot(&*slot) }
 }
 
-fn image_peaks(device: u32) -> Result<[u64; 2], i32> {
-    type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 2]) -> i32;
+fn image_peaks(device: u32) -> Result<[u64; 3], i32> {
+    type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 3]) -> i32;
     static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-    let mut peaks = [0; 2];
+    let mut peaks = [0; 3];
     let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
     let Some(query) = (unsafe { fn_from_ptr::<PeaksFn>(sym) }) else {
         return Err(-38);
     };
     let rc = unsafe { query(device, &mut peaks) };
-    if rc == 0 {
-        Ok(peaks)
-    } else {
-        Err(rc)
+    if rc != 0 {
+        return Err(rc);
     }
+    if peaks[2] == 0 {
+        return Err(-19);
+    }
+    Ok(peaks)
+}
+
+// An ordinal can be reopened on the same GPU while a batch awaits its peak.
+fn refresh_lts_peak(ctrl: &mut CtrlState, device: u32) -> c_int {
+    let [dram, lts, generation] = match image_peaks(device) {
+        Ok(peaks) => peaks,
+        Err(rc) => return profiler_pm_status(rc),
+    };
+    if generation != ctrl.peak_gen || dram != ctrl.peak_dram_bps {
+        return 27;
+    }
+    ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    ctrl.peak_pending = false;
+    0
 }
 
 fn decode_completion(
@@ -1627,12 +1648,9 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     // Leave drained samples and overflow pending until their LTS bound is available.
     if ctrl.peak_pending {
-        match image_peaks(cfg.device) {
-            Ok([_, lts]) => {
-                ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
-                ctrl.peak_pending = false;
-            }
-            Err(rc) => return profiler_pm_status(rc),
+        let rc = refresh_lts_peak(ctrl, cfg.device);
+        if rc != 0 {
+            return rc;
         }
     }
     let end = slot.published.load(Ordering::SeqCst);

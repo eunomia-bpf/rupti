@@ -92,17 +92,24 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,095 theorems across 24,328 audited declarations |
+| Byte-identical extraction and proof audit | 2,123 theorems across 24,426 audited declarations |
 | Executable value semantics | 544/544 functions and 218/218 loop definitions and bodies (762/762 total) |
-| Control flow | 2,461 distinct MIR bodies from 44/44 Rust files, 1,085 `Requires` claims in 1,083 theorems |
-| Production code | 31,223 SLOC, including 9,132 verified core (29.25%) and 22,091 native TCB (70.75%) |
-| Native code | 21,978 FFI/C SLOC (2,081 FFI, 19,697 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,464 distinct MIR bodies from 44/44 Rust files, 1,098 `Requires` claims in 1,096 theorems |
+| Production code | 31,257 SLOC, including 9,132 verified core (29.22%) and 22,125 native TCB (70.78%) |
+| Native code | 22,012 FFI/C SLOC (2,099 FFI, 19,713 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,776 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream
 regressions.
+
+The OpenRM test exercises `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);`
+with 4,096 detach and attach cycles and 100,000 concurrent read attempts.
+It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
+generation against the writer's observations. Generations increase on
+reattachment and stay fixed across LTS updates. The C ABI still exports
+49 symbols.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
@@ -141,6 +148,19 @@ The retry appends the second interval at 2,000,000 sectors/s without
 another DMA drain. If the second read fails after 256 snapshots, Decode
 returns 12. A failed peak retry returns 27. The successful retry delivers
 all 255 intervals with no additional DMA reads.
+
+A one-time `-EBUSY` from DMA shutdown makes Stop or Disable return 12
+without draining. Decode reads one live interval through 200,000 ns.
+Start still returns 1. The Stop retry drains one more packet and the
+final Decode reaches 300,000 ns, reports `END_OF_RECORDS` (2) and permits
+an immediate Start.
+
+Another test makes the final peak query return `-EBUSY` at Stop. The
+collector generation advances from 1 to 2 while DRAM stays at 1,000,000
+bytes/s and LTS rises from 300,000 to 2,000,000 sectors/s. Two Decode
+retries return 27 without another drain or any change to the image, stop
+reason or overflow flag. The same holds when Stop sees the replacement
+directly. Separate cases reject a changed DRAM rate and generation zero.
 
 After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
 the provider leaves Decode able to copy the interval from 100,000 to

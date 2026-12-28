@@ -28,11 +28,14 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
+static NEXT_PEAK_GEN: AtomicU64 = AtomicU64::new(1);
+
 struct Slot {
     busy: AtomicBool,
-    // Writers hold busy. Odd generations cover changes to the PID or either peak.
+    // Writers hold busy. Odd sequence numbers cover changes to collector identity or rates.
     peak_seq: AtomicU64,
     peak_pid: AtomicI32,
+    peak_gen: AtomicU64,
     peak_dram_bps: AtomicU64,
     peak_lts_sps: AtomicU64,
     lts_count: AtomicU32,
@@ -46,6 +49,7 @@ static SLOTS: [Slot; MAX_GPUS] = [const {
         busy: AtomicBool::new(false),
         peak_seq: AtomicU64::new(0),
         peak_pid: AtomicI32::new(0),
+        peak_gen: AtomicU64::new(0),
         peak_dram_bps: AtomicU64::new(0),
         peak_lts_sps: AtomicU64::new(0),
         lts_count: AtomicU32::new(0),
@@ -567,6 +571,15 @@ fn memory_attributes(cuda: CudaDevice, width: u32, variant: Option<pma::Variant>
     (bits, khz)
 }
 
+fn next_peak_gen() -> u64 {
+    loop {
+        let generation = NEXT_PEAK_GEN.fetch_add(1, Ordering::Relaxed);
+        if generation != 0 {
+            return generation;
+        }
+    }
+}
+
 fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
     let Some(active) = state else { return };
     let width = fb_bus_width(&active.source);
@@ -576,9 +589,11 @@ fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
     let dram = pma::peak_dram_bytes_per_sec(bits, khz);
     // Only the drainer uses the slice count, under the same slot lock.
     slot.lts_count.store(count, Ordering::Relaxed);
+    let generation = next_peak_gen();
     slot.peak_seq.fetch_add(1, Ordering::AcqRel);
     slot.peak_dram_bps.store(dram, Ordering::Release);
     slot.peak_lts_sps.store(0, Ordering::Release);
+    slot.peak_gen.store(generation, Ordering::Release);
     slot.peak_pid.store(active.pid, Ordering::Release);
     slot.peak_seq.fetch_add(1, Ordering::Release);
 }
@@ -586,6 +601,7 @@ fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
 fn clear_peaks(slot: &Slot) {
     slot.peak_seq.fetch_add(1, Ordering::AcqRel);
     slot.peak_pid.store(0, Ordering::Release);
+    slot.peak_gen.store(0, Ordering::Release);
     slot.peak_dram_bps.store(0, Ordering::Release);
     slot.peak_lts_sps.store(0, Ordering::Release);
     slot.peak_seq.fetch_add(1, Ordering::Release);
@@ -599,9 +615,9 @@ fn update_lts_peak(slot: &Slot, lts: u64) {
     }
 }
 
-/// Read published peaks without contending with snapshot collection.
+/// Read both peaks and their collector generation without contending with snapshot collection.
 #[no_mangle]
-pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 2]) -> i32 {
+pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32 {
     if !valid(out, 1) {
         return -22;
     }
@@ -619,9 +635,13 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 2]) -> i32
         }
         let dram = slot.peak_dram_bps.load(Ordering::Acquire);
         let lts = slot.peak_lts_sps.load(Ordering::Acquire);
+        let generation = slot.peak_gen.load(Ordering::Acquire);
         core::sync::atomic::fence(Ordering::Acquire);
         if slot.peak_seq.load(Ordering::Acquire) == seq1 {
-            unsafe { out.write([dram, lts]) };
+            if generation == 0 {
+                return -19;
+            }
+            unsafe { out.write([dram, lts, generation]) };
             return 0;
         }
     }
