@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,053 theorems across 24,165 audited declarations |
+| Byte-identical extraction and proof audit | 2,064 theorems across 24,201 audited declarations |
 | Executable value semantics | 543/543 functions and 218/218 loop definitions and bodies (761/761 total) |
-| Control flow | 2,455 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
-| Production code | 31,133 SLOC, including 9,118 verified core (29.29%) and 22,015 native TCB (70.71%) |
-| Native code | 21,902 FFI/C SLOC (2,081 FFI, 19,621 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,457 distinct MIR bodies from 44/44 Rust files, 1,082 `Requires` claims in 1,080 theorems |
+| Production code | 31,149 SLOC, including 9,118 verified core (29.27%) and 22,031 native TCB (70.73%) |
+| Native code | 21,918 FFI/C SLOC (2,081 FFI, 19,637 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,775 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -105,11 +105,24 @@ The negative case totals exclude the separate OpenRM and profiler stream
 regressions.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
-query (`-EBUSY`) returns 12 from Start before DMA begins. Retrying yields
-50% DRAM throughput. A cross-session append returns 1, preserves the first
-image byte for byte and leaves the unified-memory sample available for a
-fresh image, where it evaluates to 0% DRAM. The GB110 cases check 1× DRAM
-wire rate and 4× sustained LTS headroom. At 3.9 ms a 102% LTS burst wraps
+query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
+throughput. A busy Decode leaves the 300-sample image unchanged. An
+immediate retry with an empty DMA drain reports overflow and appends
+sample 301 with the new LTS peak of 2,000,000 sectors/s. Borrowed sessions
+make zero peak queries and reject all nine throughput spellings with 27
+while raw metrics remain readable.
+
+A separate run loads CUPTI 12 and 13 together with the same device and
+DRAM rate. Appending to the first library's one-sample image returns 1
+and leaves every byte intact. The second library can decode its sample
+into a fresh image. The discrete-to-unified DMA test also checks that
+the fresh image evaluates to 0% DRAM. The Rust replacement test checks
+a known pair before racing 100,000 reads against 4,096 replacements.
+Every racing read must return a consistent pair or leave output
+unchanged with `-EBUSY` or `-ENODEV`.
+
+The GB110 cases check 1× DRAM wire rate and 4× sustained LTS headroom.
+At 3.9 ms a 102% LTS burst wraps
 to 5,998,568 sectors and evaluation returns 27 without writing output.
 The 100 µs and 900 µs LTS cases both return 50%.
 

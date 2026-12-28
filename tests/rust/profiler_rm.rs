@@ -158,18 +158,20 @@ mod counters {
             }), 0);
             attaching.fetch_add(1, Ordering::Release);
         };
+        let read_peaks = |out: &mut [u64; 2]| unsafe { rupti_pm_peaks(14, out) };
         attach_session(1_000_000);
+        let mut initial = [0; 2];
+        assert_eq!(read_peaks(&mut initial), 0);
+        assert_eq!(initial, [1_984_000_000_000, 1_000_000_000]);
         let start = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
-                let mut successes = 0;
                 start.wait();
                 for _ in 0..100_000 {
                     let mut out = [u64::MAX; 2];
                     let before = attaching.load(Ordering::Acquire);
-                    match unsafe { rupti_pm_peaks(14, &mut out) } {
+                    match read_peaks(&mut out) {
                         0 => {
-                            successes += 1;
                             // Only a fresh attachment can have no LTS observation.
                             match out {
                                 [1_984_000_000_000, 1_000_000_000] |
@@ -184,14 +186,13 @@ mod counters {
                         rc => panic!("unexpected peak status {rc}"),
                     }
                 }
-                successes
             });
             start.wait();
             for i in 0..4096 {
                 assert_eq!(rupti_pm_detach(14), 0);
                 attach_session(if i % 2 == 0 { 2_000_000 } else { 1_000_000 });
             }
-            assert!(reader.join().unwrap() > 0);
+            reader.join().unwrap();
         });
         assert_eq!(rupti_pm_detach(14), 0);
         super::DRIVER.take();

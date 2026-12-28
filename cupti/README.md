@@ -194,26 +194,36 @@ formulas, up to 127-byte names):
 
 ### Interpreting memory throughput
 
-`rupti_pm_peaks` reads both rates together using a bounded seqlock.
-After four unsuccessful attempts it returns `-EBUSY`. In that case
-`cuptiPmSamplingStart` returns 12 before allocating the ring or starting
-the backend. Retry Start on the same object. A missing query or unavailable
-device rates leave the initial peaks at zero.
+The C API `rupti_pm_peaks` reads both rates together for attached and
+automatically opened collectors. Its bounded seqlock returns `-EBUSY`
+after four unsuccessful attempts.
 
-Start saves the DRAM rate for the session, including zero on unified memory.
-A new DMA run starts with a zero LTS peak so it cannot inherit an earlier
-run's clock. A borrowed session uses the initial LTS rate. Decode and Stop
-retain the highest successful LTS reading, even if a later refresh fails.
-After Stop, only owned DMA sessions refresh LTS as they drain remaining packets.
+**Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
+packet. Start saves the DRAM rate, including zero on unified memory, and
+resets LTS to zero. An unavailable peak gives zero. Stop and Decode retain
+the highest LTS rate seen in the run, including packets drained after Stop.
+If Start or Decode returns 12, retry that call on the same object.
 
-The v2 header stores a 32-bit count and a 32-bit session tag. Tags are
-process-local and repeat after 2³² − 1 serial values. The first append sets
-the tag and both rates. A later append with a different tag
-returns `CUPTI_ERROR_INVALID_PARAMETER` (1) before draining or consuming
-samples, even with an identical metric plan. Decode into a fresh image
-to recover the pending samples. Only an append can raise the image's LTS
-peak. A full image stays unchanged, and decode after ring release succeeds
-as a no-op.
+* Start returns 12 before allocating the ring or starting DMA.
+* Decode returns 12 before consuming samples or writing the image. The ring
+  retains drained samples and the overflow flag for the next attempt.
+
+**Borrowed collectors** read the counters and then PTIMER in separate
+calls. A delay before the first timestamp can understate the interval
+between counter reads. CUPTI skips peak queries and marks the interval
+as unbounded. All nine DRAM and LTS throughput percentage names return
+`CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
+short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
+
+The v2 header holds a 32-bit count and a 32-bit session tag. Bit 31 marks
+unbounded timing. The nonzero low 31 bits come from FNV-1a over the library's
+profiler table address and a local serial number. Tags can collide. Decode
+also compares the saved DRAM rate independently. A mismatch in either field
+on a nonempty image returns `CUPTI_ERROR_INVALID_PARAMETER` (1) before
+draining samples. Decode into a fresh image to recover the pending samples.
+The first append sets the tag and both rates. Only an append can raise
+the image's LTS peak. A full image stays unchanged, and decode after ring
+release succeeds as a no-op.
 
 * `dram__throughput` and `dramc__throughput` measure `dram__bytes` against
   active DRAM peak bandwidth, matching the single `dram__cycles_active`
@@ -222,8 +232,8 @@ as a no-op.
   memory clock in Hz. Discrete devices can fall back to the CUDA bus width.
   On GA10B, GB20B and integrated GPUs the DRAM peak stays unavailable
   even when OpenRM reports a bus width. Unified LPDDR reports an effective
-  data rate and lacks a discrete `dram__bytes` metric. A borrowed collector
-  requires CUDA to identify the device as discrete.
+  data rate and lacks a discrete `dram__bytes` metric. For direct C queries on
+  attached collectors, CUDA must identify the device as discrete.
 * `lts__t_sector_throughput` and `lts__throughput` both measure
   `lts__t_sectors` against chip-wide LTS tag-stage peak. Nsight Compute
   takes the maximum across several constituents for `lts__throughput`,
@@ -250,19 +260,19 @@ LTS sectors/s, 100 µs and 900 µs pass. At 3.9 ms a 102% burst would wrap
 to 5,998,568 sectors, so evaluation rejects that window. The LTS denominator
 remains the sustained rate.
 
-Missing peaks or zero elapsed time give 0%. Percentages are clamped to
-[0, 100] and rounded down to eight decimal places. Nsight Compute can
-exceed 100% on mixed-port L2 microbenchmarks.
+For DMA images, missing peaks or zero elapsed time give 0%.
+Percentages are clamped to [0, 100] and rounded down to eight decimal
+places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 543/543 core
 functions (761/761 including 218 loop definitions and bodies), with
-2,053 theorems across 24,165 audited declarations.
-Control-flow checks span 2,455 MIR bodies in 44/44
+2,064 theorems across 24,201 audited declarations.
+Control-flow checks span 2,457 MIR bodies in 44/44
 Rust files, with 1,082 `Requires` claims in 1,080 theorems.
-The [source budget](../tests/budget.sh) counts 31,133 production
-SLOC, including 9,118 in the verified core and 19,621 in the CUPTI layer.
+The [source budget](../tests/budget.sh) counts 31,149 production
+SLOC, including 9,118 in the verified core and 19,637 in the CUPTI layer.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks

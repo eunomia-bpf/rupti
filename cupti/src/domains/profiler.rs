@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
 use rupti::counter_ops::{FullSnapshot, Snapshot};
 use rupti::cupti_ops::{
-    profiler_backend_status, profiler_configure_check, profiler_data_size,
+    fnv1a_bytes, profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
     profiler_image_header_valid_for, profiler_image_layout, profiler_pm_status,
     profiler_sample_deltas, profiler_sample_offset, profiler_sample_offset_in,
@@ -22,6 +22,8 @@ use rupti::pma::{
 use crate::common::{self, SavedErrno};
 use crate::{ffi, fn_from_ptr};
 
+const SESSION_UNBOUNDED: u32 = 1 << 31;
+const SESSION_ID_MASK: u32 = !SESSION_UNBOUNDED;
 const DMA_DRAIN_BATCH: usize = 256;
 const DMA_DRAIN_ROUNDS: usize = 16;
 const SAMPLE_WORDS: usize = PM_SAMPLE_SIZE / 8;
@@ -531,8 +533,10 @@ unsafe fn select_metrics(
         selected |= slot_mask;
         if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
-            // Missing peaks retain the zero result for legacy images.
+            // A post-read timestamp cannot bound the interval between polled reads.
             let wrap_risk = match id {
+                31..=34 if header.session & SESSION_UNBOUNDED != 0 => true,
+                // Missing peaks retain the zero result for legacy images.
                 31 => {
                     header.peak_lts_sps != 0
                         && !lts_window_representable(header.peak_lts_sps, elapsed_ns)
@@ -1370,14 +1374,22 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     0
 }
 
-fn next_session_id() -> u32 {
-    let s = ffi::next_serial();
-    ((s.wrapping_sub(1) % (u32::MAX as usize)) as u32) + 1
+// Serial numbers are local to each loaded CUPTI library.
+fn next_session_id(unbounded: bool) -> u32 {
+    let mut buf = [0u8; 16];
+    buf[..8].copy_from_slice(&(&PROFILERS as *const _ as u64).to_le_bytes());
+    buf[8..].copy_from_slice(&(ffi::next_serial() as u64).to_le_bytes());
+    let id = (fnv1a_bytes(&buf) & SESSION_ID_MASK).max(1);
+    if unbounded {
+        id | SESSION_UNBOUNDED
+    } else {
+        id
+    }
 }
 
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    let [dram, lts] = {
+    let dram = {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         if ctrl.running
             || ctrl.stopped
@@ -1388,7 +1400,13 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg` or `previous`.
         let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
         // DMA primes from its first packet. Only borrowed collectors need a baseline.
-        if cfg.reader.close.is_none() {
+        let dram = if cfg.reader.close.is_some() {
+            match image_peaks(cfg.device) {
+                Ok([dram, _]) => dram,
+                Err(-16) => return profiler_pm_status(-16),
+                Err(_) => 0,
+            }
+        } else {
             let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
             if rc != 0 {
                 return profiler_pm_status(rc);
@@ -1396,11 +1414,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
             if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
                 return 27;
             }
-        }
-        let peaks = match image_peaks(cfg.device) {
-            Ok(peaks) => peaks,
-            Err(-16) => return profiler_pm_status(-16),
-            Err(_) => [0; 2],
+            0
         };
         let cap = cfg.capacity as usize;
         let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
@@ -1430,7 +1444,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
         slot.error.store(0, Ordering::SeqCst);
-        peaks
+        dram
     };
     let start_rc = unsafe { start_continuous_backend(slot) };
     if start_rc != 0 {
@@ -1439,10 +1453,8 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     }
     // The DRAM rate belongs to this collector, including a zero rate on unified memory.
     let ctrl = unsafe { &mut *slot.ctrl.get() };
-    ctrl.session = next_session_id();
+    ctrl.session = next_session_id(!ctrl.dma_stream);
     ctrl.peak_dram_bps = dram;
-    // Stream start resets the provider's LTS clock for this run.
-    ctrl.peak_lts_sps = if ctrl.dma_stream { 0 } else { lts };
     ctrl.running = true;
     0
 }
@@ -1480,8 +1492,10 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     {
         err = unsafe { collect_sample(slot) };
     }
-    if let Ok([_, lts]) = image_peaks(cfg.device) {
-        ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    if dma_stream && cfg.reader.close.is_some() {
+        if let Ok([_, lts]) = image_peaks(cfg.device) {
+            ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+        }
     }
     err
 }
@@ -1508,7 +1522,7 @@ fn image_peaks(device: u32) -> Result<[u64; 2], i32> {
 
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
-    let (data, size, cfg_mask, running, stopped, ctrl_session) = unsafe {
+    let (data, size, cfg_mask, running, stopped, ctrl_session, ctrl_dram) = unsafe {
         let ctrl = &*slot.ctrl.get();
         (
             addr_of!((*params).p_counter_data_image).read(),
@@ -1517,6 +1531,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             ctrl.running,
             ctrl.stopped,
             ctrl.session,
+            ctrl.peak_dram_bps,
         )
     };
     let Some((mut header, capacity, PM_HEADER_SIZE)) = (unsafe { image_info(data, size) }) else {
@@ -1533,32 +1548,34 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         }
         return 0;
     }
-    if header.count > 0 && header.session != ctrl_session {
+    if header.count > 0 && (header.session != ctrl_session || header.peak_dram_bps != ctrl_dram) {
         return 1;
     }
     let mut dma_ov = false;
     let pull_rc = unsafe { drain_dma_samples(slot, &mut dma_ov) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    ctrl.dma_overflow |= dma_ov;
     if pull_rc != 0 {
         return pull_rc;
     }
-    let end = slot.published.load(Ordering::SeqCst);
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    // Only an owned stream can still supply LTS packets after stop.
-    if running || (ctrl.dma_stream && cfg.reader.close.is_some()) {
-        if let Ok([_, lts]) = image_peaks(cfg.device) {
-            ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts);
+    // Leave drained samples and overflow pending until their LTS bound is available.
+    if ctrl.dma_stream && cfg.reader.close.is_some() {
+        match image_peaks(cfg.device) {
+            Ok([_, lts]) => ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts),
+            Err(-16) => return profiler_pm_status(-16),
+            Err(_) => {}
         }
     }
-    let latched_ov = ctrl.dma_overflow;
-    ctrl.dma_overflow = false;
+    let end = slot.published.load(Ordering::SeqCst);
     let next = SampleRing {
         read: ctrl.consumed,
-        overflow: false,
+        overflow: ctrl.dma_overflow,
     }
     .catch_up(end, cfg.capacity);
+    ctrl.dma_overflow = false;
     ctrl.consumed = next.read;
     let start_count = header.count;
-    let mut ov = next.overflow || dma_ov || latched_ov;
+    let mut ov = next.overflow;
     while ctrl.consumed < end && (header.count as usize) < capacity {
         let Some(off) = profiler_sample_offset(header.count as usize) else {
             break;

@@ -8,12 +8,12 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,053 theorems** across **24,165 audited declarations**.
+The build checks **2,064 theorems** across **24,201 audited declarations**.
 
 - **Executable value semantics** cover **543/543 production functions**
   (**761/761** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,455 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,457 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,082** kernel-checked `Requires` claims in **1,080** theorems.
@@ -36,7 +36,7 @@ keeps the product within 128 bits for all 64-bit inputs.
 sustained throughput fits in 32 bits in an accepted window. This guarantee
 assumes bursts stay within 4× sustained throughput. Formula 31 uses the sustained
 rate for normalization. Formulas 32–34 use the DRAM rate. Missing peaks
-yield 0% in CUPTI, including for v1 images. The 96-byte full snapshot
+yield 0% for DMA and v1 images. The 96-byte full snapshot
 and 104-byte sample retain 32-bit counters, so DRAM wraps at 4 GiB.
 
 For a window above its bound, `eval_metric_with_peaks` returns `(0, 1)`
@@ -75,18 +75,29 @@ The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
 check the bounded seqlock around peak publication, clearing and LTS updates.
 The reader checks the generation before reading the PID and rates, then
 issues an acquire fence and rechecks the generation before writing the pair.
-Four unsuccessful attempts return `-EBUSY`. Start queries peaks before
-ring allocation and backend startup. The busy branch returns status 12
-without either operation. Successful starts assign a nonzero session tag
-and latch DRAM. DMA starts with zero LTS. A failed refresh at decode or
-stop preserves the previous LTS peak. After stop, only an owned DMA
-stream can raise it as decode drains remaining packets.
+Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
+On the owned branch, Start queries peaks before ring allocation and
+backend startup. The busy branch skips both operations. A successful
+start latches DRAM and begins with zero LTS. Only owned DMA streams
+refresh LTS during Stop and Decode, including drains after Stop.
 
-The v2 header splits the count field into a 32-bit count and 32-bit tag.
-Decode handles a released ring as a no-op. With a live or stopped session,
-a nonempty image with a different tag returns 1 before DMA drain, ring
-catch-up or sample copy. The first append replaces both peaks. Later
-appends retain the larger LTS rate. A full image keeps its original peaks.
+The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
+call to `fnv1a_bytes` after serial allocation, the library-specific
+address input and the nonzero 31-bit ID. Bit 31 marks borrowed polling.
+Separate register and PTIMER reads can understate the counter interval
+if the first timestamp is delayed. Borrowed sessions skip peak queries
+and store zero rates. For IDs 31–34 the flag sets the wrap risk before
+the rate checks. The rejection path returns 27 without evaluating that
+metric or copying any results. Legacy v1 readers supply a zero tag.
+
+Decode handles a released ring as a no-op. For a nonempty image, a tag
+or DRAM rate mismatch returns 1 before DMA drain, ring catch-up or sample
+copy. The independent rate check also applies if two tags collide. Decode
+latches overflow after the drain and before the LTS query. On contention
+it returns 12 without clearing overflow, advancing the reader or writing
+the image. A retry can append the pending samples with the refreshed peak.
+The first append replaces both peaks. Later appends retain the larger LTS
+rate. A full image keeps its original peaks.
 The ordering checks cover the extracted calls and operands. Atomic execution,
 hardware counters, reported topology and clocks, and per-slice sustained
 rates remain outside the arithmetic proofs.
@@ -102,13 +113,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,118 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,081 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,621 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,637 |
 | Public headers | 200 |
-| Total | 31,133 |
+| Total | 31,149 |
 
-The verified core accounts for **29.29%** of production SLOC. The native
-TCB accounts for **22,015 SLOC (70.71%)**, including the 113-line atomic
-adapter and 21,902 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.27%** of production SLOC. The native
+TCB accounts for **22,031 SLOC (70.73%)**, including the 113-line atomic
+adapter and 21,918 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.416. Rust FFI and CUPTI contain
 **1,775** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
@@ -116,10 +127,10 @@ complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 
 The native suites pass 371/371 C ABI and DMA negative cases and 133/133
 negative cases per CUPTI profile. The profiler regressions also exercise
-cross-session rejection and recovery, retry after a busy start, GB110
-bursts at 102%, collector replacement after stop, a higher LTS peak in
-the 17th DMA batch, byte-for-byte preservation of a full 136-byte image
-and nonzero OpenRM widths on unified GPUs.
+cross-library and cross-session rejection, retry after busy Start and
+Decode calls, GB110 bursts at 102%, borrowed collector replacement,
+a higher LTS peak in the 17th DMA batch, byte-for-byte preservation of a
+full 136-byte image and nonzero OpenRM widths on unified GPUs.
 
 The extracted code includes ring and clock coordination, RM sampling,
 graph and timeline operations, activity records and counter setup,

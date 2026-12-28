@@ -45,6 +45,8 @@ mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
 mkdir -p "$dir/pm"
 compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+compile -DPM_CROSS_PROFILE tests/cupti/profiler_stream.c -ldl -o "$dir/cross_profile"
+run LD_LIBRARY_PATH="$dir/pm" "$dir/cross_profile" "$out/libcupti.so.12" "$out/libcupti.so.13"
 cat > "$dir/sibling_origin.c" <<'EOF'
 #include "profiler_params.h"
 #include <assert.h>
