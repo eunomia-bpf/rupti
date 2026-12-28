@@ -1,3 +1,4 @@
+mod rm_handles;
 use rupti::{
     clock::Clock,
     event::{Pool, State},
@@ -2072,12 +2073,35 @@ fn shim_cupti_ops_helpers_match_specs() {
 }
 
 #[test]
+fn linux_device_numbers() {
+    use rupti::counter_ops::{is_nvidia_minor_dev, linux_dev_major, linux_dev_minor};
+
+    for major in [0u32, 1, 195, 256, 4095, 4096, 0x10c3, u32::MAX] {
+        for minor in [0u32, 3, 255, 256, 0xabcdef, u32::MAX] {
+            let (a, b) = (major as u64, minor as u64);
+            let dev = ((a & 0xfffff000) << 32)
+                | ((a & 0xfff) << 8)
+                | ((b & 0xffffff00) << 12)
+                | (b & 0xff);
+            assert_eq!(linux_dev_major(dev), major);
+            assert_eq!(linux_dev_minor(dev), minor);
+            assert_eq!(is_nvidia_minor_dev(0o020660, dev, minor), major == 195);
+            assert!(!is_nvidia_minor_dev(0o020660, dev, minor ^ 256));
+            assert!(!is_nvidia_minor_dev(0o100660, dev, minor));
+        }
+    }
+}
+
+#[test]
 fn issue_76_hopper_container_and_sibling_path() {
-    use rupti::counter_ops::{client_create_ops, client_device_ops, CounterOs};
+    use rupti::counter_ops::{
+        client_create_ops, client_device_ops, client_drop_ops, client_subdevice_ops, CounterOs,
+        GpuOs,
+    };
     use rupti::cupti_ops::format_sibling_path;
     use rupti::pma::{pmm_domains, pmm_stream_unit, sm_base_for, ChipProfile, Variant};
     use rupti::profiler_ops::{MapState, RmIds};
-    use rupti::rm_proto::{Batch, Cursor, Stream, Topology};
+    use rupti::rm_proto::{Batch, CardInfo, Cursor, Stream, Topology};
 
     // 1. Hopper GH100 max_tpc=9 pairwise disjointness across 7 GPCs x 9 TPCs x 2 SMs
     //    plus cross-consistency with pmm_domains and pmm_stream_unit.
@@ -2141,47 +2165,68 @@ fn issue_76_hopper_container_and_sibling_path() {
     assert!(format_sibling_path(b"/a/libcupti.so", b"a\0b", &mut out).is_none());
 
     // 3. Fractional-GPU container ordinal resolution (PCI BDF with non-zero slots,
-    //    0x21b unsupported fallback, non-contiguous {1,6} & {2,3,4,5} mounts, -EACCES preservation).
+    //    legacy PCI errors, non-contiguous {1,6} & {2,3,4,5} mounts, -EACCES preservation).
     struct ContainerMock {
+        legacy: bool,
         mounted: Vec<u32>,
+        probe_rc: i32,
+        pci_order: bool,
         denied: Vec<u32>,
         cuda_pci: Vec<(u32, u16, u16)>,
         rm_pci: Vec<(u32, u16, u16)>,
         pci_rc: i32,
+        info_rc: i32,
         next_fd: i32,
         opened_fds: Vec<i32>,
         closed_fds: Vec<i32>,
         selected_instance: Option<u64>,
+        alloc_rc: (i32, i32),
+        handles: rm_handles::Handles,
     }
     impl ContainerMock {
         fn new(mounted: &[u32], denied: &[u32], cuda_pci: &[(u32, u16, u16)]) -> Self {
             Self {
+                legacy: !cuda_pci.is_empty(),
                 mounted: mounted.to_vec(),
+                probe_rc: 0,
+                pci_order: false,
                 denied: denied.to_vec(),
                 cuda_pci: cuda_pci.to_vec(),
                 rm_pci: (0..8u16).map(|b| (0u32, 0x10 + b, 0u16)).collect(),
                 pci_rc: 0,
+                info_rc: 0,
                 next_fd: 10,
                 opened_fds: Vec::new(),
                 closed_fds: Vec::new(),
                 selected_instance: None,
+                alloc_rc: (0, 0),
+                handles: Default::default(),
             }
         }
     }
-    impl CounterOs for ContainerMock {
-        fn getpid(&self) -> i32 {
-            1
-        }
-        fn getpagesize(&self) -> i32 {
-            4096
-        }
+    impl GpuOs for ContainerMock {
         fn open_nvidiactl(&mut self) -> i32 {
             3
         }
-        fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
-            let nul = path.iter().position(|&b| b == 0).unwrap_or(15);
-            let s = core::str::from_utf8(&path[..nul]).unwrap();
-            let minor: u32 = s.strip_prefix("/dev/nvidia").unwrap().parse().unwrap();
+        fn cuda_pci_bus_order(&mut self) -> bool {
+            self.pci_order
+        }
+        fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+            assert_eq!(
+                rupti::counter_ops::format_nvidia_path(minor).as_ref(),
+                Some(path)
+            );
+            if self.probe_rc < 0 && minor == 0 {
+                return self.probe_rc;
+            }
+            i32::from(self.mounted.contains(&minor) || self.denied.contains(&minor))
+        }
+        fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+            assert!(!self.legacy);
+            assert_eq!(
+                rupti::counter_ops::format_nvidia_path(minor).as_ref(),
+                Some(path)
+            );
             if self.denied.contains(&minor) {
                 return -13; // -EACCES
             }
@@ -2200,14 +2245,31 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn rm_alloc_root(&mut self, _: i32, _: bool) -> (i32, u32) {
             (0, 1)
         }
-        fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
+        fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
             if let Some(&(d, b, s)) = self.cuda_pci.get(ordinal as usize) {
-                (true, d, b, s)
+                (0, d, b, s)
             } else {
-                (false, 0, 0, 0)
+                (1, 0, 0, 0)
             }
         }
+        fn rm_card_info(&mut self, _: i32) -> (i32, [CardInfo; 32]) {
+            let mut cards = [CardInfo::default(); 32];
+            if self.legacy {
+                return (-25, cards);
+            }
+            for (i, &(domain, bus, slot)) in self.rm_pci.iter().enumerate() {
+                let c = &mut cards[i];
+                c.valid = 1;
+                c.gpu_id = 0x100 + i as u32;
+                c.minor_number = i as u32;
+                c.pci_info.domain = domain;
+                c.pci_info.bus = bus as u8;
+                c.pci_info.slot = slot as u8;
+            }
+            (0, cards)
+        }
         fn rm_gpu_ids(&mut self, _: RmIds) -> (i32, [u32; 32]) {
+            assert!(!self.cuda_pci.is_empty());
             let mut ids = [u32::MAX; 32];
             for (i, slot) in ids.iter_mut().enumerate().take(8) {
                 *slot = 0x100 + i as u32;
@@ -2228,15 +2290,34 @@ fn issue_76_hopper_container_and_sibling_path() {
             info[0] = gpu_id;
             info[2] = inst; // host instance
             info[3] = 0; // subdevice
-            info[6] = inst; // /dev/nvidia<minor>
-            (0, info)
+            info[6] = 0; // gpuInstance
+            (if inst == 0 { self.info_rc } else { 0 }, info)
         }
-        fn rm_alloc_dev(&mut self, _: RmIds, _: u32, inst: u64) -> i32 {
+        fn rm_alloc_dev(&mut self, _: RmIds, object: u32, inst: u64) -> i32 {
             self.selected_instance = Some(inst);
+            if self.alloc_rc.0 != 0 {
+                return self.alloc_rc.0;
+            }
+            self.handles.alloc(object) as i32
+        }
+        fn rm_alloc_sub(&mut self, _: RmIds, _: u32, object: u32, _: u32) -> i32 {
+            if self.alloc_rc.1 != 0 {
+                return self.alloc_rc.1;
+            }
+            self.handles.alloc(object) as i32
+        }
+        fn rm_free(&mut self, id: RmIds) -> i32 {
+            self.handles.free(id.client, id.parent, id.object);
             0
         }
-        fn rm_alloc_sub(&mut self, _: RmIds, _: u32, _: u32, _: u32) -> i32 {
-            0
+    }
+
+    impl CounterOs for ContainerMock {
+        fn getpid(&self) -> i32 {
+            1
+        }
+        fn getpagesize(&self) -> i32 {
+            4096
         }
         fn rm_alloc_mem(&mut self, _: RmIds, _: u32, _: u32, _: u64, _: u64, _: u64) -> i32 {
             0
@@ -2277,9 +2358,6 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn release_domains(&mut self, _: RmIds, _: Variant, _: &ChipProfile) -> i32 {
             0
         }
-        fn rm_free(&mut self, _: RmIds) -> i32 {
-            0
-        }
         fn rm_sample_gpu(&mut self, _: i32, _: u32, _: u32) -> (i32, u64) {
             (0, 0)
         }
@@ -2289,15 +2367,90 @@ fn issue_76_hopper_container_and_sibling_path() {
         }
     }
 
+    for failure in [(-5, 0), (0, -5)] {
+        let mut os = ContainerMock::new(&[6], &[], &[]);
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        os.alloc_rc = failure;
+        let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_none(), matched, c.gpu), (-5, true, false, -1));
+        assert_eq!(os.opened_fds, [10]);
+        assert_eq!(os.closed_fds, [10]);
+        assert!(!os.handles.device && !os.handles.subdevice);
+
+        os.alloc_rc = (0, 0);
+        let (rc, sub, _) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_some(), c.gpu), (0, true, 11));
+        assert!(os.handles.device && os.handles.subdevice);
+        let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((rc, sub.is_none(), matched, c.gpu), (-16, true, false, 11));
+        assert_eq!(os.opened_fds, [10, 11]);
+        assert_eq!(os.closed_fds, [10]);
+        assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+        assert_eq!(os.closed_fds, [10, 11, 3]);
+    }
+    for legacy in [false, true] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
+        os.legacy = legacy;
+        os.rm_pci[7] = os.rm_pci[0];
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, -19);
+        assert!(os.opened_fds.is_empty());
+    }
+    for rc in [-5, 1, 0x56] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
+        os.info_rc = rc;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        let (status, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((status, sub.is_none(), matched), (rc, true, false));
+        assert!(os.opened_fds.is_empty() && os.selected_instance.is_none());
+    }
+    for (legacy, mounted, rc) in [
+        (true, &[6][..], -19),
+        (false, &[6][..], 0),
+        (false, &[6, 7][..], -19),
+    ] {
+        let mut os = ContainerMock::new(mounted, &[], &[]);
+        os.legacy = legacy;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        let (status, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
+        assert_eq!((status, sub.is_some(), matched), (rc, rc == 0, false));
+        assert_eq!(os.opened_fds.len(), usize::from(rc == 0));
+    }
+    for rc in [-13, -5, -4] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[]);
+        os.probe_rc = rc;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, rc);
+        assert!(os.opened_fds.is_empty() && os.selected_instance.is_none());
+    }
+    for rc in [0, -5, 0x56] {
+        let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0x10, 0)]);
+        os.pci_order = true;
+        os.rm_pci.swap(0, 1);
+        os.pci_rc = rc;
+        let mut c = client_create_ops(&mut os).1.unwrap();
+        assert_eq!(client_device_ops(&mut os, &mut c, 0).0, rc);
+        assert!(os.opened_fds.is_empty());
+        assert_eq!(os.selected_instance, (rc == 0).then_some(1));
+    }
+
     // 3a. Tier 1 PCI BDF match with CUDA_VISIBLE_DEVICES reordering (ord 0 -> host GPU 7, ord 1 -> host GPU 6).
-    let mut os = ContainerMock::new(&[6, 7], &[], &[(0, 0x17, 0), (0, 0x16, 0)]);
+    let mut os = ContainerMock::new(&[6], &[], &[(0, 0x17, 0), (0, 0x16, 0)]);
     let mut c = client_create_ops(&mut os).1.unwrap();
     let (rc, top) = client_device_ops(&mut os, &mut c, 0);
     assert_eq!(rc, 0);
     assert!(top.is_some());
     assert_eq!(os.selected_instance, Some(7));
-    assert_eq!(os.opened_fds.len(), 1);
-    assert!(os.closed_fds.is_empty());
+    assert_eq!(c.gpu, -1);
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+    assert_eq!(os.closed_fds, [3]);
+    let mut c = client_create_ops(&mut os).1.unwrap();
+    let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 1);
+    assert_eq!((rc, sub.is_some(), matched, c.gpu), (0, true, true, -1));
+    assert_eq!(os.selected_instance, Some(6));
+    assert!(os.opened_fds.is_empty());
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
+    assert_eq!(os.closed_fds, [3, 3]);
 
     // 3b. Tier 1 PCI BDF with shared bus & distinct non-zero 16-bit slots (KVM/VFIO passthrough VMs).
     let mut os = ContainerMock::new(&[0, 1], &[], &[(0, 0, 5), (0, 0, 4)]);
@@ -2306,32 +2459,29 @@ fn issue_76_hopper_container_and_sibling_path() {
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 0).0, 0);
     assert_eq!(os.selected_instance, Some(1));
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 1).0, 0);
     assert_eq!(os.selected_instance, Some(0));
 
-    // 3c. Tier 1 fallback to Tier 2 when RM 0x21b is unsupported (NV_ERR_NOT_SUPPORTED).
-    let mut os = ContainerMock::new(&[6, 7], &[], &[(0, 0x17, 0)]);
-    os.pci_rc = 0x56;
-    let mut c = client_create_ops(&mut os).1.unwrap();
-    assert_eq!(client_device_ops(&mut os, &mut c, 0).0, 0);
-    assert_eq!(os.selected_instance, Some(6));
-
     // 3d. Tier 2 fractional container {6, 7} without CUDA loaded: ord 0 -> 6, ord 1 -> 7, ord 2 -> -19.
     let mut os = ContainerMock::new(&[6, 7], &[], &[]);
+    os.pci_order = true;
     let mut c0 = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c0, 0).0, 0);
     assert_eq!(os.selected_instance, Some(6));
     assert_eq!(os.opened_fds.len() - os.closed_fds.len(), 1);
 
     let mut os = ContainerMock::new(&[6, 7], &[], &[]);
+    os.pci_order = true;
     let mut c1 = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c1, 1).0, 0);
     assert_eq!(os.selected_instance, Some(7));
-    assert_eq!(os.opened_fds.len(), 2);
-    assert_eq!(os.closed_fds.len(), 1); // GPU 6 FD closed immediately
+    assert_eq!(os.opened_fds.len(), 1);
+    assert!(os.closed_fds.is_empty());
 
     let mut os = ContainerMock::new(&[6, 7], &[], &[]);
+    os.pci_order = true;
     let mut c2 = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c2, 2).0, -19);
     assert_eq!(os.opened_fds.len(), os.closed_fds.len());
@@ -2339,6 +2489,7 @@ fn issue_76_hopper_container_and_sibling_path() {
     // 3e. Tier 2 non-contiguous fractional container {1, 6}: injective ord 0 -> 1, ord 1 -> 6, ord 2 -> -19.
     for (ord, expected) in [(0u32, Some(1u64)), (1, Some(6)), (2, None)] {
         let mut os = ContainerMock::new(&[1, 6], &[], &[]);
+        os.pci_order = true;
         let mut c = client_create_ops(&mut os).1.unwrap();
         let (rc, _) = client_device_ops(&mut os, &mut c, ord);
         if let Some(inst) = expected {
@@ -2354,6 +2505,7 @@ fn issue_76_hopper_container_and_sibling_path() {
     // 3f. Tier 2 shifted fractional container {2, 3, 4, 5}: injective ord 0..3 -> 2..5.
     for ord in 0..4u32 {
         let mut os = ContainerMock::new(&[2, 3, 4, 5], &[], &[]);
+        os.pci_order = true;
         let mut c = client_create_ops(&mut os).1.unwrap();
         assert_eq!(client_device_ops(&mut os, &mut c, ord).0, 0);
         assert_eq!(os.selected_instance, Some((ord + 2) as u64));
@@ -2362,11 +2514,64 @@ fn issue_76_hopper_container_and_sibling_path() {
 
     // 3g. Dense host with GPU 1 -EACCES: ord 0 -> 0, ord 1 -> -13 (never skips to GPU 2), ord 2 -> 2.
     let mut os = ContainerMock::new(&[0, 2], &[1], &[]);
+    os.pci_order = true;
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 1).0, -13);
     assert_eq!(os.opened_fds.len(), os.closed_fds.len());
     let mut os = ContainerMock::new(&[0, 2], &[1], &[]);
+    os.pci_order = true;
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 2).0, 0);
     assert_eq!(os.selected_instance, Some(2));
+}
+
+#[test]
+fn pci_order_sorts_only_the_present_prefix() {
+    use rupti::{counter_ops::sort_cards_by_pci, rm_proto::CardInfo};
+    let mut cards = [CardInfo::default(); 32];
+    for (i, card) in cards.iter_mut().enumerate() {
+        let p = &mut card.pci_info;
+        p.domain = if i & 8 != 0 { u32::MAX } else { 0 };
+        p.bus = ((i >> 2) & 1) as u8;
+        p.slot = ((i >> 1) & 1) as u8;
+        p.function = (i & 1) as u8;
+    }
+    for n in 0..=32 {
+        let mut indices = core::array::from_fn(|i| 31 - i);
+        let mut expected = indices;
+        expected[..n].sort_by_key(|&i| {
+            let p = cards[i].pci_info;
+            (p.domain, p.bus, p.slot, p.function)
+        });
+        sort_cards_by_pci(&cards, &mut indices, n);
+        assert_eq!(indices, expected);
+    }
+}
+
+#[test]
+fn visibility_requires_distinct_numeric_prefixes() {
+    use rupti::cupti_ops::parse_cuda_visible_ordinal as parse;
+    for mask in ["0,0", "1,0,1", "0,1,0", "01, 1 ,0", "0,0,foo", "2,0"] {
+        for ordinal in 0..3 {
+            assert_eq!(parse(mask.as_bytes(), ordinal, 2), None);
+        }
+    }
+    for mask in ["0,foo", "0,99", "0,,0", "0,1x,0", "0,4294967296", "0,1 0"] {
+        assert_eq!(parse(mask.as_bytes(), 0, 2), Some(0));
+        assert_eq!(parse(mask.as_bytes(), 1, 2), None);
+    }
+    assert_eq!(parse(b"0,1", 0, 2), Some(0));
+    assert_eq!(parse(b"0,1", 1, 2), Some(1));
+    assert_eq!(parse(b"64", 0, u32::MAX), None);
+    for x in 0..64 {
+        for y in 0..64 {
+            let pair = format!("{x}, {y:02}");
+            assert_eq!(parse(pair.as_bytes(), 0, 64), (x != y).then_some(x));
+            assert_eq!(parse(pair.as_bytes(), 1, 64), (x != y).then_some(y));
+            let mask = format!("{pair}, {x}");
+            assert_eq!(parse(mask.as_bytes(), 0, 64), None);
+            assert_eq!(parse(mask.as_bytes(), 1, 64), None);
+            assert_eq!(parse(mask.as_bytes(), 2, 64), None);
+        }
+    }
 }

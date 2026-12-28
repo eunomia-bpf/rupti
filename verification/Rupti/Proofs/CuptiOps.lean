@@ -1734,4 +1734,116 @@ private theorem format_sibling_path_loop1_spec
     apply (spec_ok _).mpr
     exact ⟨rfl, fun _ h => by cases h⟩
 
+def visibleResult : CoreModels.core.option.Option U32 → Option Nat
+  | .None => none
+  | .Some v => some v.val
+
+/-- Decimal entries through the first malformed or out-of-range token, exclusive. -/
+def visiblePrefix (limit : Nat) : List U8 → Nat → U8 → List Nat
+  | [], v, p => if p = 0#u8 ∨ v ≥ limit then [] else [v]
+  | c :: cs, v, p =>
+    if c = 44#u8 then
+      if p = 0#u8 ∨ v ≥ limit then [] else v :: visiblePrefix limit cs 0 0#u8
+    else if c = 32#u8 ∨ c = 9#u8 then
+      visiblePrefix limit cs v (if p = 1#u8 then 2#u8 else p)
+    else if p = 2#u8 ∨ c.val < 48 ∨ 57 < c.val then []
+    else
+      let next := 10 * v + (c.val - 48)
+      if next > 4294967295 then [] else visiblePrefix limit cs next 1#u8
+
+@[step] theorem mark_visible_spec (seen : U64) (v : U32) :
+    mark_visible seen v ⦃ o => match o with
+      | .None => v.val ≥ 64 ∨ seen.val.testBit v.val
+      | .Some w => v.val < 64 ∧ seen.val.testBit v.val = false ∧ w.val = seen.val ||| 2^v.val ⦄ := by
+  unfold mark_visible
+  step*
+  all_goals
+    have bit : i1.val = seen.val / 2^v.val % 2 := by
+      simp [i1_post, i_post, Nat.and_one_is_mod, Nat.shiftRight_eq_div_pow]
+    rw [Nat.testBit_eq_decide_div_mod_eq]
+  · right; rw [decide_eq_true_eq]; scalar_tac
+  · refine ⟨i_post2, by rw [decide_eq_false_iff_not]; scalar_tac, ?_⟩
+    simp [i3_post, i2_post, Nat.shiftLeft_eq]
+    rw [Nat.mod_eq_of_lt (show 2^v.val < U64.size by
+      rw [U64.size_eq]; exact Nat.pow_lt_pow_right (by decide : 1 < 2) i_post2)]
+
+private def chooseVisible (seen : Nat) (saved : Option Nat) (n : Nat) (xs : List Nat) :=
+  if xs.Nodup ∧ ∀ y ∈ xs, y < 64 ∧ seen.testBit y = false then saved.or xs[n]? else none
+
+private theorem choose_nil (seen n : Nat) (saved : Option Nat) :
+    chooseVisible seen saved n [] = saved := by
+  cases saved <;> simp [chooseVisible]
+
+private theorem choose_cons (seen n v : Nat) (saved : Option Nat) (xs : List Nat) :
+    chooseVisible seen saved n (v :: xs) =
+      if v ≥ 64 ∨ seen.testBit v then none
+      else if saved = none then
+        if n = 0 then chooseVisible (seen ||| 2^v) (some v) 0 xs
+        else chooseVisible (seen ||| 2^v) none (n-1) xs
+      else chooseVisible (seen ||| 2^v) saved n xs := by
+  have fresh : (∀ y ∈ xs, y < 64 ∧ (seen ||| 2^v).testBit y = false) ↔
+      v ∉ xs ∧ ∀ y ∈ xs, y < 64 ∧ seen.testBit y = false := by
+    simp only [Nat.testBit_or, Nat.testBit_two_pow, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    grind
+  cases saved <;> cases n <;>
+    simp [chooseVisible, List.nodup_cons, Option.or] <;> split_ifs <;> grind
+
+theorem parse_visible_exact (raw : Slice U8) (index : Usize) (count : U32) :
+    parse_cuda_visible_ordinal raw index count ⦃ out =>
+      visibleResult out = chooseVisible 0 none index.val (visiblePrefix count.val raw.val 0 0#u8) ⦄ := by
+  unfold parse_cuda_visible_ordinal parse_cuda_visible_ordinal_loop
+  apply loop.spec_decr_nat
+    (fun s => raw.val.length - s.2.2.2.2.2.val)
+    (fun ⟨n, saved, seen, v, p, i⟩ => i.val ≤ raw.val.length ∧
+      chooseVisible seen.val (visibleResult saved) n.val (visiblePrefix count.val (raw.val.drop i.val) v.val p) =
+        chooseVisible 0 none index.val (visiblePrefix count.val raw.val 0 0#u8))
+  · rintro ⟨n, saved, seen, v, p, i⟩ ⟨hi, he⟩
+    unfold parse_cuda_visible_ordinal_loop.body
+      CoreModels.core.slice.Slice.len CoreModels.rust_primitives.slice.slice_length
+      parse_cuda_visible_ordinal.LEADING parse_cuda_visible_ordinal.DIGITS
+      parse_cuda_visible_ordinal.TRAILING
+    step*
+    all_goals try (
+      cases o <;> simp only [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
+        CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
+        bind_ok] at * <;> step*)
+    all_goals try (cases saved <;>
+      simp only [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+        bind_ok, decide_true, Bool.true_eq_false, decide_false, ite_true] <;> step*)
+    all_goals try (split <;> step*)
+    all_goals
+      rw [← he]
+      first
+      | rw [List.drop_eq_getElem_cons (show i.val < raw.val.length from byte_post), ← byte_post1]
+        clear byte_post1
+      | rw [List.drop_eq_nil_of_le (by scalar_tac)]
+    all_goals try refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+    all_goals try have bound : ¬ count.val ≤ v.val := by scalar_tac
+    all_goals try have past : count.val ≤ v.val := by scalar_tac
+    all_goals try (rcases o_post with h | h)
+    all_goals try (obtain ⟨hv,hb,hw⟩ := o_post)
+    all_goals simp [visibleResult, visiblePrefix, choose_cons, choose_nil, *]
+    all_goals try grind
+    all_goals try rw [ite_eq_left (by scalar_tac), choose_nil]
+    all_goals
+      have hnext : next.val = 10 * v.val + (byte.val - 48) := by
+        simp [next_post, i3_post, i2_post, i4_post, digit_post, Nat.mul_comm]
+      have hmax : i5.val = 4294967295 := by rw [i5_post]; decide
+    · rw [ite_eq_right (by scalar_tac), ite_eq_left (by scalar_tac), choose_nil]
+    · rw [ite_eq_right (by scalar_tac), ite_eq_right (by scalar_tac), Nat.mod_eq_of_lt (by scalar_tac),
+          Nat.mul_comm v.val]
+  · simp [parse_cuda_visible_ordinal.LEADING, visibleResult]
+
+/-- Every in-range entry before the first invalid token participates in the
+duplicate check, including entries after the requested index. -/
+theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) (count : U32) :
+    parse_cuda_visible_ordinal raw index count ⦃ out => ∀ x, visibleResult out = some x ↔
+      let xs := visiblePrefix count.val raw.val 0 0#u8
+      xs.Nodup ∧ (∀ y ∈ xs, y < 64) ∧ xs[index.val]? = some x ⦄ := by
+  apply spec_mono (parse_visible_exact raw index count)
+  intro out h x
+  simp [h, chooseVisible, Option.or, and_assoc]
+
 end CuptiOpsProof

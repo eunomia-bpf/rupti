@@ -230,3 +230,14 @@ pub fn ring_attach_ops<O: RingAttachOs>(
     os.publish_ring();
     0
 }
+
+/// Zero is the cold local slot. Both publication (head + 1) and recycling
+/// (tail + capacity) produce strictly positive stamps without wrapping.
+#[inline]
+pub fn decode_sequence(raw: u64) -> u64 {
+    if raw == 0 {
+        u64::MAX
+    } else {
+        raw
+    }
+}

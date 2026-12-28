@@ -6,7 +6,10 @@ out=$PWD/target/release
 cc=gcc
 run() { env "$@"; }
 case ${1:-native} in
-native) cupti/build.sh ;;
+native)
+  cargo test -p rupti-cupti --lib
+  cupti/build.sh
+  ;;
 aarch64)
   triple=aarch64-unknown-linux-gnu
   cc=aarch64-linux-gnu-gcc

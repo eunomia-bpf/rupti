@@ -38,6 +38,9 @@ with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as p:
         assert cuda.cudaMemcpyAsync(dst, src, c.c_size_t(32), 1, 9) == 0
         assert cuda.cudaMemsetAsync(dst, 42, c.c_size_t(32), 9) == 0
         assert cuda.cudaGraphInstantiate(c.byref(graph), c.c_void_p(source), c.c_uint64(0)) == 0
+        assert graph.value == 1000 + source
+        graph_id = c.c_uint()
+        assert cuda.cuptiGetGraphExecId(graph, c.byref(graph_id)) == 0
         torch.ops.rupti_test.replay()
         assert cuda.cudaGraphExecDestroy(graph) == 0
         time.sleep(0.002)  # Keep the simulated device intervals in the trace.
@@ -60,7 +63,8 @@ for kind, api in [("kernel", "cudaLaunchKernel"), ("gpu_memcpy", "cudaMemcpyAsyn
 assert any(r.get("cat") == "gpu_user_annotation" and r["name"] == "simulation" for r in rows)
 
 replay, = [r for r in rows if r.get("cat") == "kernel" and r["args"].get("graph id")]
-assert replay["args"]["graph id"] == 1000 + source and replay["args"]["graph node id"] == (55 if splice else 0)
+assert replay["args"]["graph id"] == graph_id.value
+assert replay["args"]["graph node id"] == (55 if splice else 0)
 count = 1 if source == 18 else source
 assert replay["name"] == ("driver_kernel" if splice else f"<graph:{count}_nodes,{count}_kernels>")
 assert replay["args"]["correlation"] == runtime["cudaGraphLaunch"]

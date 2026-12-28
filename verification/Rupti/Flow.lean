@@ -30,19 +30,20 @@ protected theorem in_bounds (f : Body) {i trace k} (path : Walk f i trace k)
     exact ih (valid.2 _ (List.mem_of_getElem? atBlock) _ edge)
 
 -- A cut is closed under every successor up to the first required event.
-def cut (f : Body) (required : String) (forbidden : Nat) (region : List Nat) : Bool :=
-  region.contains 0 && region.all fun i =>
+def cutBy (f : Body) (required : Block → Bool) (forbidden : Nat) (region : List Nat)
+    (start : Nat := 0) : Bool :=
+  region.contains start && region.all fun i =>
     match f.code[i]? with
     | none => false
     | some b => i != forbidden &&
-        (b.event == required || b.next.all region.contains)
+        (required b || b.next.all region.contains)
 
-protected theorem precedes (f : Body) (required : String) (forbidden : Nat) (region : List Nat)
-    (certificate : cut f required forbidden region = true)
-    {trace} (path : Walk f 0 trace forbidden) : ∃ a ∈ trace, a.event = required := by
-  simp only [cut, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at certificate
-  suffices ∀ i, Walk f i trace forbidden → i ∈ region → ∃ a ∈ trace, a.event = required from
-    this 0 path certificate.1
+protected theorem precedesBy (f : Body) (required : Block → Bool) (forbidden : Nat) (region : List Nat)
+    {start : Nat} (certificate : cutBy f required forbidden region start = true)
+    {trace} (path : Walk f start trace forbidden) : ∃ a ∈ trace, required a = true := by
+  simp only [cutBy, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at certificate
+  suffices ∀ i, Walk f i trace forbidden → i ∈ region → ∃ a ∈ trace, required a = true from
+    this start path certificate.1
   clear path
   intro i walk
   generalize eq : forbidden = k at walk
@@ -54,12 +55,22 @@ protected theorem precedes (f : Body) (required : String) (forbidden : Nat) (reg
     cases hx : f.code[forbidden]? <;> simp [hx] at h
   | @step i j k a t block edge _ ih =>
     intro mem
-    by_cases found : a.event = required
+    by_cases found : required a = true
     · exact ⟨a, by simp, found⟩
     have h := certificate.2 i mem
     simp [block, found] at h
     obtain ⟨x, hx, eq⟩ := ih eq (h.2 _ edge)
     exact ⟨x, List.mem_cons_of_mem _ hx, eq⟩
+
+def cut (f : Body) (required : String) (forbidden : Nat) (region : List Nat)
+    (start : Nat := 0) : Bool :=
+  cutBy f (fun b => b.event == required) forbidden region start
+
+protected theorem precedes (f : Body) (required : String) (forbidden : Nat) (region : List Nat)
+    {start : Nat} (certificate : cut f required forbidden region start = true)
+    {trace} (path : Walk f start trace forbidden) : ∃ a ∈ trace, a.event = required := by
+  obtain ⟨a, ha, he⟩ := Flow.precedesBy f (fun b => b.event == required) forbidden region certificate path
+  exact ⟨a, ha, eq_of_beq he⟩
 
 def Requires (f : Body) (pc : Nat) (event prerequisite : String) : Prop :=
   (f.code[pc]?).map Block.event = some event ∧

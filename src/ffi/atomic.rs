@@ -46,7 +46,10 @@ impl<const N: usize> RingOps for Adapter<'_, N> {
             .is_ok()
     }
     fn load_seq(&self, idx: usize, ord: u8) -> u64 {
-        self.0.slots.get(idx).map_or(0, |s| s.seq.load(order(ord)))
+        self.0
+            .slots
+            .get(idx)
+            .map_or(0, |s| crate::ring::decode_sequence(s.seq.load(order(ord))))
     }
     fn store_seq(&mut self, idx: usize, val: u64, ord: u8) {
         if let Some(s) = self.0.slots.get(idx) {
@@ -79,9 +82,12 @@ impl<const N: usize> RingOps for Adapter<'_, N> {
 }
 impl<const N: usize> Ring<N> {
     pub const fn new() -> Self {
+        Self::with_empty_sequence::<{ u64::MAX }>()
+    }
+    pub(crate) const fn with_empty_sequence<const EMPTY: u64>() -> Self {
         let slots = [const {
             Slot {
-                seq: AtomicU64::new(u64::MAX),
+                seq: AtomicU64::new(EMPTY),
                 words: [const { AtomicU64::new(0) }; 8],
             }
         }; N];

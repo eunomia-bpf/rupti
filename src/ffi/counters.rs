@@ -1,12 +1,12 @@
-use crate::rm_proto::PciInfo;
 // Borrowed sources and independent OpenRM clients share the same snapshot path.
 pub use super::counter_ops::{FullSnapshot, Snapshot, Source};
 use super::{
     common::valid,
     counter_ops::{
-        attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, detach_slot_ops,
+        attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, cuda_pci_status, detach_slot_ops,
         read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops, stream_start_slot_ops,
-        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, MAX_GPUS,
+        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, GpuOs,
+        MAX_GPUS,
     },
     profiler::{
         release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
@@ -19,7 +19,9 @@ use super::{
 };
 use crate::{
     pma::{self, ChipProfile},
-    rm_proto::{Alloc, Batch, Cursor, Sample, Stream, Topology},
+    rm_proto::{
+        Alloc, Batch, CardInfo, Cursor, PciInfo, Sample, Stream, Topology, NV_ESC_CARD_INFO,
+    },
 };
 use core::{
     cell::UnsafeCell,
@@ -46,13 +48,6 @@ type GetDevAttrFn = unsafe extern "C" fn(*mut i32, i32, i32) -> i32;
 extern "C" {
     fn getpid() -> i32;
     fn getpagesize() -> i32;
-    fn close(fd: i32) -> i32;
-    fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
-    fn dlsym(
-        handle: *mut core::ffi::c_void,
-        symbol: *const core::ffi::c_char,
-    ) -> *mut core::ffi::c_void;
-    fn dlclose(handle: *mut core::ffi::c_void) -> i32;
 }
 
 unsafe fn fn_from_ptr<F: Copy>(ptr: *mut core::ffi::c_void) -> Option<F> {
@@ -85,36 +80,78 @@ fn raw_open_node(path: &[u8]) -> i32 {
     const OPENAT: usize = 257;
     #[cfg(target_arch = "aarch64")]
     const OPENAT: usize = 56;
+    #[cfg(target_arch = "x86_64")]
+    const FCNTL: usize = 72;
+    #[cfg(target_arch = "aarch64")]
+    const FCNTL: usize = 25;
     // Absolute path, O_RDWR | O_CLOEXEC, no creation mode.
-    unsafe {
+    let fd = unsafe {
         super::rm::syscall(
             OPENAT,
             (-100isize) as usize,
             path.as_ptr() as usize,
             2 | 0x80000,
         ) as i32
+    };
+    if (0..3).contains(&fd) {
+        // Raw syscalls already return negative errno on failure.
+        unsafe {
+            let dup =
+                super::rm::syscall(FCNTL, fd as usize, super::gpu::F_DUPFD_CLOEXEC as usize, 3);
+            super::rm::close(fd);
+            return dup as i32;
+        }
     }
+    fd
 }
 
 struct SysCounterOs {
     now: Option<extern "C" fn() -> u64>,
 }
 
-impl CounterOs for SysCounterOs {
-    fn getpid(&self) -> i32 {
-        unsafe { getpid() }
+fn cuda_pci(get_dev: DevGetFn, get_attr: GetDevAttrFn, ordinal: i32) -> (i32, u32, u16, u16) {
+    let mut dev = 0;
+    let rc = cuda_pci_status(unsafe { get_dev(&mut dev, ordinal) });
+    if rc != 0 {
+        return (rc, 0, 0, 0);
     }
-    fn getpagesize(&self) -> i32 {
-        unsafe { getpagesize() }
+    let (mut dom, mut bus, mut slot) = (0, 0, 0);
+    for (out, key) in [(&mut dom, 50), (&mut bus, 33), (&mut slot, 34)] {
+        let rc = cuda_pci_status(unsafe { get_attr(out, key, dev) });
+        if rc != 0 {
+            return (rc, 0, 0, 0);
+        }
     }
+    match (u32::try_from(dom), u16::try_from(bus), u16::try_from(slot)) {
+        (Ok(d), Ok(b), Ok(s)) => (0, d, b, s),
+        _ => (-5, 0, 0, 0),
+    }
+}
+
+impl GpuOs for SysCounterOs {
     fn open_nvidiactl(&mut self) -> i32 {
         raw_open_node(b"/dev/nvidiactl\0")
     }
-    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
-        raw_open_node(path)
+    fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        super::gpu::open_nvidia_minor(self, raw_open_node(path), minor, super::rm::fd_stat)
+    }
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        super::rm::minor_exists(path, minor)
+    }
+    fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
+        unsafe {
+            let env = super::rm::getenv(c"CUDA_VISIBLE_DEVICES".as_ptr());
+            super::gpu::visible_ordinal(env, ordinal, count)
+        }
+    }
+    fn cuda_pci_bus_order(&mut self) -> bool {
+        unsafe {
+            let env = super::rm::getenv(c"CUDA_DEVICE_ORDER".as_ptr());
+            super::gpu::pci_bus_order(env)
+        }
     }
     fn close_fd(&mut self, fd: i32) {
-        unsafe { close(fd) };
+        unsafe { super::rm::close(fd) };
     }
     fn rm_alloc_root(&mut self, fd: i32, with_params: bool) -> (i32, u32) {
         let mut arg = 0u32;
@@ -140,43 +177,48 @@ impl CounterOs for SysCounterOs {
         let rc = root.io(0xc020462b, &mut a, |p| p.status);
         (rc, a.object)
     }
-    fn cuda_device_pci(&mut self, ordinal: u32) -> (bool, u32, u16, u16) {
+    fn cuda_device_pci(&mut self, ordinal: u32) -> (i32, u32, u16, u16) {
         if ordinal > i32::MAX as u32 {
-            return (false, 0, 0, 0);
+            return (-19, 0, 0, 0);
         }
         // RTLD_LAZY (1) | RTLD_NOLOAD (4) = 5: only query an already-loaded CUDA driver.
-        let lib = unsafe { dlopen(c"libcuda.so.1".as_ptr(), 5) };
+        let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
         if lib.is_null() {
-            return (false, 0, 0, 0);
+            return (1, 0, 0, 0);
         }
-        let dev_sym = unsafe { dlsym(lib, c"cuDeviceGet".as_ptr()) };
-        let attr_sym = unsafe { dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
+        let dev_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGet".as_ptr()) };
+        let attr_sym = unsafe { super::rm::dlsym(lib, c"cuDeviceGetAttribute".as_ptr()) };
         let res = match (unsafe { fn_from_ptr::<DevGetFn>(dev_sym) }, unsafe {
             fn_from_ptr::<GetDevAttrFn>(attr_sym)
         }) {
-            (Some(get_dev), Some(get_attr)) => {
-                let mut dev = 0i32;
-                let (mut dom, mut bus, mut slot) = (0i32, 0i32, 0i32);
-                let ok = unsafe {
-                    get_dev(&mut dev, ordinal as i32) == 0
-                        && get_attr(&mut dom, 50, dev) == 0
-                        && get_attr(&mut bus, 33, dev) == 0
-                        && get_attr(&mut slot, 34, dev) == 0
-                };
-                if ok
-                    && dom >= 0
-                    && (0..=u16::MAX as i32).contains(&bus)
-                    && (0..=u16::MAX as i32).contains(&slot)
-                {
-                    (true, dom as u32, bus as u16, slot as u16)
-                } else {
-                    (false, 0, 0, 0)
-                }
-            }
-            _ => (false, 0, 0, 0),
+            (Some(get_dev), Some(get_attr)) => cuda_pci(get_dev, get_attr, ordinal as i32),
+            _ => (1, 0, 0, 0),
         };
-        let _ = unsafe { dlclose(lib) };
+        let _ = unsafe { super::rm::dlclose(lib) };
         res
+    }
+    fn rm_card_info(&mut self, fd: i32) -> (i32, [CardInfo; 32]) {
+        for _ in 0..64 {
+            let mut cards = [CardInfo::default(); 32];
+            let rc = unsafe {
+                super::rm::syscall(
+                    super::rm::IOCTL,
+                    fd as usize,
+                    NV_ESC_CARD_INFO,
+                    cards.as_mut_ptr() as usize,
+                )
+            };
+            if rc == 0 {
+                return (0, cards);
+            }
+            if rc != -4 {
+                return (
+                    i32::try_from(rc).ok().filter(|&e| e < 0).unwrap_or(-5),
+                    cards,
+                );
+            }
+        }
+        (-4, [CardInfo::default(); 32])
     }
     fn rm_gpu_ids(&mut self, root: RmIds) -> (i32, [u32; 32]) {
         let mut ids = [u32::MAX; 32];
@@ -216,6 +258,18 @@ impl CounterOs for SysCounterOs {
             ..rm_from_ids(root)
         };
         sub.alloc(0x2080, &mut sub_idx)
+    }
+    fn rm_free(&mut self, id: RmIds) -> i32 {
+        unsafe { rupti_rm_free(&rm_from_ids(id)) }
+    }
+}
+
+impl CounterOs for SysCounterOs {
+    fn getpid(&self) -> i32 {
+        unsafe { getpid() }
+    }
+    fn getpagesize(&self) -> i32 {
+        unsafe { getpagesize() }
     }
     fn rm_alloc_mem(
         &mut self,
@@ -298,9 +352,6 @@ impl CounterOs for SysCounterOs {
     }
     fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32 {
         release_domains(&rm_from_ids(prof), v, bounds)
-    }
-    fn rm_free(&mut self, root: RmIds) -> i32 {
-        unsafe { rupti_rm_free(&rm_from_ids(root)) }
     }
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
         let mut time = Sample::default();
