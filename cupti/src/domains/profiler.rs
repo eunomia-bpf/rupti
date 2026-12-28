@@ -6,12 +6,13 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
 use rupti::counter_ops::{FullSnapshot, Snapshot};
 use rupti::cupti_ops::{
-    profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
-    profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
-    profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
-    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_SAMPLE_SIZE,
+    profiler_backend_status, profiler_configure_check, profiler_data_size,
+    profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
+    profiler_image_header_valid, profiler_pm_status, profiler_sample_deltas,
+    profiler_sample_offset, profiler_stop_snapshot, profiler_valid_plan, PLAN_SIGNATURE,
+    PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
-use rupti::pma::{eval_metric, metric_slot_mask, SampleRing};
+use rupti::pma::{eval_metric, metric_slot_mask, sysclk_cycles_to_ns, SampleRing};
 
 use crate::common::{self, SavedErrno};
 use crate::{ffi, fn_from_ptr};
@@ -342,7 +343,6 @@ struct CtrlState {
     config: MetricPlan,
     running: bool,
     stopped: bool,
-    continuous: bool,
     dma_stream: bool,
     dma_primed: bool,
     dma_overflow: bool,
@@ -395,7 +395,6 @@ impl ProfilerSlot {
                 config: zero_plan,
                 running: false,
                 stopped: false,
-                continuous: false,
                 dma_stream: false,
                 dma_primed: false,
                 dma_overflow: false,
@@ -570,7 +569,7 @@ fn load_snap_fns(r: &mut Reader) {
     }
 }
 
-unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, reading: &mut FullSnapshot) -> c_int {
+unsafe fn try_auto_open(r: &mut Reader, ordinal: u32) -> c_int {
     let (start, stop): (Option<UnitDevFn>, Option<UnitDevFn>) = unsafe {
         (
             fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_OPEN, c"rupti_pm_auto_open")),
@@ -580,14 +579,9 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, reading: &mut FullSnapshot
     let (Some(start_fn), Some(stop_fn)) = (start, stop) else {
         return -ENODEV;
     };
-    let mut rc = unsafe { start_fn(ordinal) };
+    let rc = unsafe { start_fn(ordinal) };
     if rc == 0 {
         r.close = Some(stop_fn);
-        rc = unsafe { take_snapshot(r, ordinal, reading) };
-        if rc != 0 {
-            let _ = unsafe { close_reader(r, ordinal) };
-            r.close = None;
-        }
     }
     rc
 }
@@ -625,10 +619,10 @@ unsafe fn open_reader(ordinal: u32, out_reader: &mut Reader, out_avail: &mut u32
         take_snapshot(&r, ordinal, &mut reading)
     };
     if rc == -ENODEV {
-        rc = unsafe { try_auto_open(&mut r, ordinal, &mut reading) };
+        rc = unsafe { try_auto_open(&mut r, ordinal) };
     }
     *out_reader = r;
-    *out_avail = if reading.peak_warps != 0 {
+    *out_avail = if r.close.is_some() || reading.peak_warps != 0 {
         PM_ALL_METRICS
     } else {
         PM_BASIC_METRICS
@@ -691,7 +685,7 @@ unsafe fn copy_sample(slot: &ProfilerSlot, ctrl: &mut CtrlState, out: *mut u8) -
     true
 }
 
-unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
+unsafe fn collect_sample(slot: &ProfilerSlot) -> c_int {
     let (cfg, prev) = unsafe { (&*slot.cfg.get(), &mut *slot.previous.get()) };
     let mut current = FullSnapshot::default();
     let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, &mut current) };
@@ -701,8 +695,7 @@ unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
     if current.time < prev.time || current.peak_warps != prev.peak_warps {
         return 27;
     }
-    let duration = current.time - prev.time;
-    if duration == 0 || (!partial && duration < cfg.interval) {
+    if current.time == prev.time {
         return 0;
     }
     let sample = CounterSample {
@@ -718,29 +711,32 @@ unsafe fn collect_sample(slot: &ProfilerSlot, partial: bool) -> c_int {
 }
 
 unsafe extern "C" fn sample_worker(arg: *mut c_void) -> *mut c_void {
+    const STOP_POLL_NS: u64 = 2_000_000;
     let slot = unsafe { &*arg.cast::<ProfilerSlot>() };
     let interval = unsafe { (*slot.cfg.get()).interval };
     let mut deadline = ffi::clock_ns(CLOCK_MONOTONIC);
     while !slot.quit.load(Ordering::SeqCst) && !ffi::in_fork_child() {
         deadline = deadline.wrapping_add(interval);
-        let wake = ffi::Timespec {
-            tv_sec: (deadline / 1_000_000_000) as i64,
-            tv_nsec: (deadline % 1_000_000_000) as i64,
-        };
-        let mut rc;
-        loop {
-            rc = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
-            if rc != EINTR || slot.quit.load(Ordering::SeqCst) {
-                break;
+        // Poll for Stop without moving the absolute sampling deadline.
+        let rc = loop {
+            let now = ffi::clock_ns(CLOCK_MONOTONIC);
+            let until = deadline.min(now.saturating_add(STOP_POLL_NS));
+            let wake = ffi::Timespec {
+                tv_sec: (until / 1_000_000_000) as i64,
+                tv_nsec: (until % 1_000_000_000) as i64,
+            };
+            let rc = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
+            if slot.quit.load(Ordering::SeqCst) || ffi::in_fork_child() {
+                return null_mut();
             }
-        }
-        if slot.quit.load(Ordering::SeqCst) || ffi::in_fork_child() {
-            break;
-        }
-        rc = if rc != 0 {
+            if rc != EINTR && (rc != 0 || until == deadline) {
+                break rc;
+            }
+        };
+        let rc = if rc != 0 {
             27
         } else {
-            unsafe { collect_sample(slot, true) }
+            unsafe { collect_sample(slot) }
         };
         if rc != 0 {
             slot.error.store(rc, Ordering::SeqCst);
@@ -828,7 +824,7 @@ unsafe fn drain_dma_samples(slot: &ProfilerSlot, overflow_out: &mut bool) -> c_i
 
 unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    if ctrl.running && ctrl.continuous {
+    if ctrl.running {
         if ctrl.dma_stream {
             if let Some(stop_fn) = cfg.reader.stream_stop {
                 let _ = unsafe { stop_fn(cfg.device) };
@@ -1202,6 +1198,18 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
         return 1;
     }
     let plan = unsafe { p_cfg.cast::<MetricPlan>().read_unaligned() };
+    let interval = if trigger == 0 {
+        let device = unsafe { (*(*slot).cfg.get()).device };
+        let Some(khz) = crate::metadata::sysclk_khz(device) else {
+            return 27;
+        };
+        let Some(ns) = sysclk_cycles_to_ns(interval, khz) else {
+            return 1;
+        };
+        ns
+    } else {
+        interval
+    };
     let (rc, cap) = profiler_configure_check(
         ctrl.running,
         ctrl.stopped,
@@ -1219,7 +1227,6 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     let cfg = unsafe { &mut *(*slot).cfg.get() };
     cfg.capacity = cap;
     cfg.interval = interval;
-    ctrl.continuous = trigger == 0;
     ctrl.config = plan;
     0
 }
@@ -1233,6 +1240,10 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         (Some(start_fn), Some(_), Some(_)) => unsafe { start_fn(device, interval) == 0 },
         _ => false,
     };
+    let status = profiler_backend_status(reader.close.is_some(), hw_ok);
+    if status != 0 {
+        return status;
+    }
     if hw_ok {
         let batch =
             ffi::mmap_anon(DMA_DRAIN_BATCH * size_of::<FullSnapshot>()).cast::<FullSnapshot>();
@@ -1240,7 +1251,6 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
             if let Some(stop_fn) = reader.stream_stop {
                 let _ = unsafe { stop_fn(device) };
             }
-            unsafe { release_ring(slot) };
             return 2;
         }
         let ctrl = unsafe { &mut *slot.ctrl.get() };
@@ -1251,7 +1261,6 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     let arg = (slot as *const ProfilerSlot).cast_mut().cast::<c_void>();
     let mut worker = 0usize;
     if unsafe { ffi::thread_create(&mut worker, sample_worker, arg) } != 0 {
-        unsafe { release_ring(slot) };
         return 2;
     }
     unsafe { (*slot.ctrl.get()).worker = worker };
@@ -1260,7 +1269,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
 
 unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
-    let continuous = {
+    {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         if ctrl.running
             || ctrl.stopped
@@ -1270,12 +1279,15 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         }
         // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg` or `previous`.
         let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
-        let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
-        if rc != 0 {
-            return profiler_pm_status(rc);
-        }
-        if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
-            return 27;
+        // DMA primes from its first packet. Only borrowed collectors need a baseline.
+        if cfg.reader.close.is_none() {
+            let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };
+            if rc != 0 {
+                return profiler_pm_status(rc);
+            }
+            if prev.peak_warps == 0 && (ctrl.config.mask & !PM_BASIC_METRICS) != 0 {
+                return 27;
+            }
         }
         let cap = cfg.capacity as usize;
         let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
@@ -1303,13 +1315,11 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
         slot.error.store(0, Ordering::SeqCst);
-        ctrl.continuous
-    };
-    if continuous {
-        let start_rc = unsafe { start_continuous_backend(slot) };
-        if start_rc != 0 {
-            return start_rc;
-        }
+    }
+    let start_rc = unsafe { start_continuous_backend(slot) };
+    if start_rc != 0 {
+        unsafe { release_ring(slot) };
+        return start_rc;
     }
     unsafe { (*slot.ctrl.get()).running = true };
     0
@@ -1341,8 +1351,9 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     if err != 0 {
         return err;
     }
-    if !unsafe { (*slot.ctrl.get()).continuous } || slot.published.load(Ordering::SeqCst) == 0 {
-        unsafe { collect_sample(slot, true) }
+    let owned = unsafe { (*slot.cfg.get()).reader.close.is_some() };
+    if profiler_stop_snapshot(owned, dma_stream, slot.published.load(Ordering::SeqCst)) {
+        unsafe { collect_sample(slot) }
     } else {
         0
     }
@@ -1350,25 +1361,6 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
 
 unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     unsafe { disable_pm_slot(&*slot) }
-}
-
-unsafe fn decode_pull_source(
-    slot: &ProfilerSlot,
-    count: usize,
-    capacity: usize,
-    dma_ov: &mut bool,
-) -> c_int {
-    let (dma, running, continuous) = unsafe {
-        let ctrl = &*slot.ctrl.get();
-        (ctrl.dma_stream, ctrl.running, ctrl.continuous)
-    };
-    if dma {
-        unsafe { drain_dma_samples(slot, dma_ov) }
-    } else if running && !continuous && count < capacity {
-        unsafe { collect_sample(slot, false) }
-    } else {
-        0
-    }
 }
 
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
@@ -1398,7 +1390,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return 0;
     }
     let mut dma_ov = false;
-    let pull_rc = unsafe { decode_pull_source(slot, header.count, capacity, &mut dma_ov) };
+    let pull_rc = unsafe { drain_dma_samples(slot, &mut dma_ov) };
     if pull_rc != 0 {
         return pull_rc;
     }

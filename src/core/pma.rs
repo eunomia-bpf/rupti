@@ -408,7 +408,20 @@ pub fn pm_stream_enable_write(v: Variant, i: u32) -> Option<(u32, u32)> {
 
 #[allow(clippy::manual_range_contains)]
 pub fn pm_interval_valid(interval_ns: u64) -> bool {
-    interval_ns >= 50_000 && interval_ns <= 1_000_000
+    interval_ns >= 50_000 && interval_ns <= 100_000_000
+}
+
+/// Convert cycles to whole nanoseconds, rounding down only after scaling.
+pub fn sysclk_cycles_to_ns(cycles: u64, sysclk_khz: u32) -> Option<u64> {
+    if sysclk_khz == 0 {
+        return None;
+    }
+    let ns = (cycles as u128 * 1_000_000) / sysclk_khz as u128;
+    if ns > u64::MAX as u128 {
+        None
+    } else {
+        Some(ns as u64)
+    }
 }
 
 /// Monotone producer/consumer cursors. Advance a lagging reader to the

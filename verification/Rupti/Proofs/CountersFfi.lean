@@ -387,9 +387,15 @@ private theorem array_index_mut_ok {T : Type} {n : Usize} (a : Array T n) (i : U
   unfold Array.index_mut_usize
   step*
 
--- Updated for safe Option<FullSnapshot> return signature (no uninitialized &mut FullSnapshot UB!)
+theorem owned_snapshot_unsupported {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (owned : active.owned = .Some client) :
+    counter_ops.read_snapshot_ops inst os active = ok (((-95)#i32, .None), os) := by
+  simp [counter_ops.read_snapshot_ops, owned, CoreModels.core.option.Option.is_some]
+
+
 theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_ops.ActiveState)
-    (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
+    (borrowed : active.owned = .None) (hpeak : active.peak = 0#u32) (herr : s.pmExecRc ≠ 0#i32) :
     counter_ops.read_snapshot_ops cntLogInst s active ⦃ res =>
       res.1 = (s.pmExecRc, .None) ∧ res.2.execs = s.execs + 1 ⦄ := by
   have hloop : ∀ (ops : Array pma.RegOp 124#usize) (i : Usize), i.val ≤ 5 →
@@ -422,7 +428,8 @@ theorem read_snapshot_ops_propagates_pm_exec_err (s : CntLog) (active : counter_
         rintro _ ⟨ops', i2, rfl, hi2⟩
         exact ih ops' i2 (by omega)
     exact hk (5 - i.val) ops i rfl
-  unfold counter_ops.read_snapshot_ops
+  simp only [counter_ops.read_snapshot_ops, borrowed, CoreModels.core.option.Option.is_some,
+    bind_ok, Bool.false_eq_true, ite_false]
   apply spec_bind (RmGraphFfiProof.batch_empty_zero_count 1#u32)
   intro batch _
   simp only [hpeak, ite_true, bind_ok]
@@ -716,19 +723,31 @@ theorem auto_close_slot_ops_empty_noop {O : Type} (inst : counter_ops.CounterOs 
   unfold counter_ops.auto_close_slot_ops
   simp
 
+private theorem interval_out_of_range (ns : U64)
+    (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
+    pma.pm_interval_valid ns = ok false := by
+  unfold pma.pm_interval_valid
+  by_cases lo : ns ≥ 50000#u64
+  · have hi : ¬ ns ≤ 100000000#u64 := by scalar_tac
+    simp [lo, hi]
+  · simp [lo]
+
 theorem exec_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
-    (gpcs max_tpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) :
-    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, max_tpc, masks) 0#u64 armed ⦃ res =>
+    (gpcs max_tpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (ns : U64)
+    (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, max_tpc, masks) ns armed ⦃ res =>
       res.1 = ((-22)#i32, 0#usize) ∧ res.2.1 = os ∧ res.2.2 = armed ⦄ := by
-  unfold counter_ops.exec_periodic_setup_ops pma.pm_periodic_ticks pma.pm_interval_valid
-  simp [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
+  unfold counter_ops.exec_periodic_setup_ops
+  simp [pma.pm_periodic_ticks, interval_out_of_range ns bad,
+    CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
 
--- 5. REAL proof of Medium-4 fix: bad interval_ns rejects with -22 BEFORE disarming active stream units!
+/-- An invalid period leaves the active stream and its armed units unchanged. -/
 theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState) (v : pma.Variant)
-    (hown : active.owned = .Some client) (hprog : client.programmed = .Some v) :
-    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) 0#u64 ⦃ res =>
+    (hown : active.owned = .Some client) (hprog : client.programmed = .Some v) (ns : U64)
+    (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
+    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) ns ⦃ res =>
       res.1 = (-22)#i32 ∧ res.2.1 = s ∧ res.2.2 = .Some active ∧ res.2.1.execs = s.execs ⦄ := by
   cases active with
   | mk pid src ext pk own =>
@@ -746,11 +765,11 @@ theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
     apply spec_bind ham2; rintro ⟨o2, back2⟩ ⟨ho2, hback2⟩; dsimp only at ho2 hback2; subst ho2
     change ((match client.programmed with | .None => _ | .Some v => _) ) ⦃ _ ⦄
     rw [hprog]
-    change ((pma.pm_periodic_ticks v 0#u64) >>= _) ⦃ _ ⦄
-    have hpt : pma.pm_periodic_ticks v 0#u64 ⦃ o => o = .None ⦄ := by
-      unfold pma.pm_periodic_ticks pma.pm_interval_valid; simp
+    change ((pma.pm_periodic_ticks v ns) >>= _) ⦃ _ ⦄
+    have hpt : pma.pm_periodic_ticks v ns ⦃ o => o = .None ⦄ := by
+      simp [pma.pm_periodic_ticks, interval_out_of_range ns bad]
     apply spec_bind hpt; intro o3 ho3; subst ho3
-    have hisn : CoreModels.core.option.Option.is_none (core.option.Option.None : core.option.Option U32) ⦃ b => b = true ⦄ := by
+    have hisn : CoreModels.core.option.Option.is_none (core.option.Option.None : core.option.Option U64) ⦃ b => b = true ⦄ := by
       simp [CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
     apply spec_bind hisn; intro b hb; subst hb
     apply (spec_ok _).mpr

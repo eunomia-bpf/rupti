@@ -39,7 +39,7 @@ static int sample_counters(void *lib, const rupti_rm *rm, const uint32_t *profil
     PM(PmSamplingEnable, enable, 0, NULL);
     obj = enable.pPmSamplingObject;
     enabled = true;
-    PM(PmSamplingSetConfig, setup, obj, image.configImageSize, config, 4096, 1, 1, 0);
+    PM(PmSamplingSetConfig, setup, obj, image.configImageSize, config, 4096, 100000000, 1, 0);
     PM(PmSamplingGetCounterDataSize, required, obj, names, 5, 1, 0);
     size_t n = required.counterDataSize;
     if (n > sizeof data) {

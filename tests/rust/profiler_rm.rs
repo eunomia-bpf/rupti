@@ -313,17 +313,16 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
 
-    // Built-in auto-open must expose all 20 counter registers & non-zero peak_warps (21 metrics!).
+    // Auto-open exposes event counts only through DMA, never as clock snapshots.
     extern "C" fn now_fn() -> u64 {
         1
     }
     let mut snap = counters::FullSnapshot::default();
     assert_eq!(
         unsafe { counters::rupti_pm_snapshot_full(0, Some(now_fn), &mut snap) },
-        0
+        -95
     );
-    assert!(snap.peak_warps > 0);
-    assert!(snap.words.iter().all(|&w| w != 0));
+    assert_eq!(snap.words, [0; 20]);
 
     // Hardware periodic PMA DMA streaming: start -> drain -> stop -> final drain!
     assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
