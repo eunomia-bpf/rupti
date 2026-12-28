@@ -25,6 +25,7 @@ use crate::{ffi, fn_from_ptr};
 const SESSION_UNBOUNDED: u32 = 1 << 31;
 const SESSION_ID_MASK: u32 = !SESSION_UNBOUNDED;
 const PM_LTS_SLOT_MASK: u32 = 1 << 2;
+const PM_PEAK_SLOT_MASK: u32 = PM_LTS_SLOT_MASK | (1 << 3) | (1 << 9) | (1 << 10);
 const DMA_DRAIN_ROUNDS: usize = 16;
 const SAMPLE_WORDS: usize = PM_SAMPLE_SIZE / 8;
 const MAX_METRIC_NAME_LEN: usize = 128;
@@ -389,7 +390,7 @@ struct CtrlState {
     dma_overflow: bool,
     dma_more: bool,
     peak_gen: u64,
-    peak_pending: bool, // Eligible DMA snapshots have arrived since the last confirmed LTS peak.
+    peak_pending: bool, // Eligible DMA snapshots have arrived since the last collector check.
     peaks_ok: bool,
     available: u32,
     consumed: u64,
@@ -398,6 +399,35 @@ struct CtrlState {
     peak_lts_sps: u64,
     worker: usize,
     dma_batch: *mut FullSnapshot,
+}
+
+impl CtrlState {
+    const fn new() -> Self {
+        let zero_plan = MetricPlan {
+            signature: 0,
+            mask: 0,
+        };
+        Self {
+            plan: zero_plan,
+            config: zero_plan,
+            running: false,
+            stopped: false,
+            dma_stream: false,
+            dma_primed: false,
+            dma_overflow: false,
+            dma_more: false,
+            peak_gen: 0,
+            peak_pending: false,
+            peaks_ok: false,
+            available: 0,
+            consumed: 0,
+            session: 0,
+            peak_dram_bps: 0,
+            peak_lts_sps: 0,
+            worker: 0,
+            dma_batch: null_mut(),
+        }
+    }
 }
 
 struct ProfilerSlot {
@@ -415,10 +445,6 @@ unsafe impl Sync for ProfilerSlot {}
 
 impl ProfilerSlot {
     const fn new() -> Self {
-        let zero_plan = MetricPlan {
-            signature: 0,
-            mask: 0,
-        };
         Self {
             busy: AtomicBool::new(false),
             object: AtomicPtr::new(null_mut()),
@@ -438,26 +464,7 @@ impl ProfilerSlot {
                 peak_warps: 0,
                 reserved: 0,
             }),
-            ctrl: UnsafeCell::new(CtrlState {
-                plan: zero_plan,
-                config: zero_plan,
-                running: false,
-                stopped: false,
-                dma_stream: false,
-                dma_primed: false,
-                dma_overflow: false,
-                dma_more: false,
-                peak_gen: 0,
-                peak_pending: false,
-                peaks_ok: false,
-                available: 0,
-                consumed: 0,
-                session: 0,
-                peak_dram_bps: 0,
-                peak_lts_sps: 0,
-                worker: 0,
-                dma_batch: null_mut(),
-            }),
+            ctrl: UnsafeCell::new(CtrlState::new()),
         }
     }
 }
@@ -869,11 +876,9 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     }
     ctrl.dma_stream = false;
     ctrl.dma_more = false;
-    ctrl.peaks_ok = false;
+    // Disable still needs the collector identity after the final Decode.
     ctrl.peak_pending = false;
     ctrl.session = 0;
-    ctrl.peak_gen = 0;
-    ctrl.peak_dram_bps = 0;
     ctrl.peak_lts_sps = 0;
     ctrl.stopped = false;
 }
@@ -958,28 +963,46 @@ unsafe fn pull_dma_samples(slot: &ProfilerSlot) -> c_int {
         && ctrl.dma_stream
         && cfg.reader.close.is_some()
         && ctrl.peaks_ok
-        && ctrl.config.mask & PM_LTS_SLOT_MASK != 0
+        && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0
     {
         ctrl.peak_pending = true;
     }
     rc
 }
 
-unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
+// A busy query gives no evidence of a change in ownership.
+fn collector_lost(ctrl: &CtrlState, device: u32) -> bool {
+    if !ctrl.peaks_ok {
+        return false;
+    }
+    match image_peaks(device) {
+        Ok([dram, _, generation]) => generation != ctrl.peak_gen || dram != ctrl.peak_dram_bps,
+        Err(rc) => rc == -ENODEV,
+    }
+}
+
+// Keep the backend errno until Disable can distinguish loss from a retryable failure.
+unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
+            // Ordinary Stop for SM-only plans needs no peak provider.
+            if (disabling || ctrl.config.mask & PM_PEAK_SLOT_MASK != 0)
+                && collector_lost(ctrl, cfg.device)
+            {
+                return -ENODEV;
+            }
             let Some(stop_fn) = cfg.reader.stream_stop else {
-                return 27;
+                return -38;
             };
             let rc = unsafe { stop_fn(cfg.device) };
             if rc != 0 {
-                return profiler_pm_status(rc);
+                return rc;
             }
         } else {
             slot.quit.store(true, Ordering::SeqCst);
             if unsafe { ffi::thread_join(ctrl.worker) } != 0 {
-                return 12;
+                return -16;
             }
         }
     }
@@ -988,23 +1011,25 @@ unsafe fn stop_worker(slot: &ProfilerSlot) -> c_int {
 }
 
 unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
-    let rc = unsafe { stop_worker(slot) };
-    if rc != 0 {
-        return rc;
+    let rc = unsafe { stop_worker(slot, true) };
+    if rc != 0 && rc != -ENODEV {
+        return profiler_pm_status(rc);
     }
+    // No local worker remains, including when the DMA collector disappeared.
     unsafe { release_ring(slot) };
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    ctrl.dma_primed = false;
-    ctrl.dma_overflow = false;
-    let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
-    ctrl.config = MetricPlan::default();
+    let close_rc = if rc == -ENODEV || collector_lost(ctrl, cfg.device) {
+        0
+    } else {
+        unsafe { close_reader(&cfg.reader, cfg.device) }
+    };
+    *ctrl = CtrlState::new();
     slot.object.store(null_mut(), Ordering::Release);
     close_rc
 }
 
 pub(crate) fn profiler_cleanup() -> c_int {
     let mut rc = 0 as c_int;
-    PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
     let mut i = 0usize;
     while i < PM_MAX_GPUS {
         if let Some(p) = PROFILERS.get(i) {
@@ -1019,6 +1044,9 @@ pub(crate) fn profiler_cleanup() -> c_int {
             h.object.store(null_mut(), Ordering::Release);
         }
         i += 1;
+    }
+    if rc == 0 {
+        PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
     }
     rc
 }
@@ -1484,11 +1512,9 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         }
         cfg.ring = ring;
         ctrl.consumed = 0;
-        ctrl.peak_dram_bps = 0;
         ctrl.peak_lts_sps = 0;
         ctrl.dma_stream = false;
         ctrl.dma_more = false;
-        ctrl.peaks_ok = false;
         ctrl.dma_primed = false;
         ctrl.dma_overflow = false;
         ctrl.peak_pending = false;
@@ -1517,9 +1543,9 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     if !unsafe { (*slot.ctrl.get()).running } {
         return 1;
     }
-    let rc = unsafe { stop_worker(slot) };
+    let rc = unsafe { stop_worker(slot, false) };
     if rc != 0 {
-        return rc;
+        return profiler_pm_status(rc);
     }
     let (dma_stream, peak_pending) = unsafe {
         let ctrl = &mut *slot.ctrl.get();

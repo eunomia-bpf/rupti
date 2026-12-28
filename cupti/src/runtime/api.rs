@@ -419,10 +419,15 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     }
     let _errno = SavedErrno::new();
     state::inside_store(true, Ordering::Relaxed);
+    let rc = profiler::profiler_cleanup();
+    if rc != 0 {
+        USERS.fetch_and(ring::gate_operand(REOPEN), Ordering::AcqRel);
+        state::inside_store(false, Ordering::Release);
+        return rc;
+    }
     KINDS.store(0, Ordering::SeqCst);
     scopes::reset_scopes();
     activities::reset_allocations();
-    let _ = profiler::profiler_cleanup();
     etbl::etbl_reset_bits();
     clear_all_sites();
     refresh();

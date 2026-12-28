@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,123 theorems across 24,426 audited declarations |
-| Executable value semantics | 544/544 functions and 218/218 loop definitions and bodies (762/762 total) |
-| Control flow | 2,464 distinct MIR bodies from 44/44 Rust files, 1,098 `Requires` claims in 1,096 theorems |
-| Production code | 31,257 SLOC, including 9,132 verified core (29.22%) and 22,125 native TCB (70.78%) |
-| Native code | 22,012 FFI/C SLOC (2,099 FFI, 19,713 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,145 theorems across 24,513 audited declarations |
+| Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
+| Control flow | 2,467 distinct MIR bodies from 44/44 Rust files, 1,099 `Requires` claims in 1,097 theorems |
+| Production code | 31,291 SLOC, including 9,142 verified core (29.22%) and 22,149 native TCB (70.78%) |
+| Native code | 22,036 FFI/C SLOC (2,099 FFI, 19,737 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,776 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -110,6 +110,11 @@ It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
 generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI still exports
 49 symbols.
+
+The 23 OpenRM tests include an ioctl failure followed by a failure on
+the last shutdown register. Each attempt retains streaming and the armed
+count. Drains return zero samples until the third attempt succeeds,
+then return the pending snapshot once.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
@@ -136,11 +141,17 @@ images in separate runs. When Stop confirms the pending live peak before
 the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
-An SM-only plan queries peaks once at Start. With subsequent queries set
-to fail with either `-ENODEV` or `-EBUSY`, the second Decode delivers 10
-active cycles. A collector missing `rupti_pm_peaks` starts with both rates
+An SM-only plan makes one peak query from Start through the final Decode.
+With subsequent queries set to fail with either `-ENODEV` or `-EBUSY`,
+the second Decode delivers 10 active cycles. A collector missing `rupti_pm_peaks` starts with both rates
 at zero. Loading a provider after Start yields zero calls through Stop
 and final Decode, then one call at the next Start.
+
+The DRAM total, read and write throughput plans use slots 3, 9 and 10
+individually. After the first Decode, the collector generation changes
+from 1 to 2 and the DRAM rate from 1,000,000 to 5,000,000 bytes/s.
+Both subsequent Decode calls return 27. The image, stop reason and
+overflow flag stay unchanged, and the retry makes no extra drain.
 
 For a plan that includes LTS, a refresh returning `-ENODEV` makes Decode
 return 27 and preserves the entire one-sample image at 300,000 sectors/s.
@@ -155,12 +166,21 @@ Start still returns 1. The Stop retry drains one more packet and the
 final Decode reaches 300,000 ns, reports `END_OF_RECORDS` (2) and permits
 an immediate Start.
 
+With two active slots, Finalize reports 12 for a busy stop and releases
+the later slot. A second Finalize succeeds, followed by successful
+Initialize and Enable calls. If the collector disappears or changes
+generation before Stop, Stop returns 27 without a hardware call.
+Disable frees the ordinal without closing the replacement. The tests
+also cover disappearance during stop, replacement before close and
+after final Decode, and Finalize with a replacement still live.
+
 Another test makes the final peak query return `-EBUSY` at Stop. The
 collector generation advances from 1 to 2 while DRAM stays at 1,000,000
 bytes/s and LTS rises from 300,000 to 2,000,000 sectors/s. Two Decode
 retries return 27 without another drain or any change to the image, stop
-reason or overflow flag. The same holds when Stop sees the replacement
-directly. Separate cases reject a changed DRAM rate and generation zero.
+reason or overflow flag. The same holds when replacement occurs during
+the backend stop call. Separate cases reject a changed DRAM rate and
+generation zero.
 
 After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
 the provider leaves Decode able to copy the interval from 100,000 to

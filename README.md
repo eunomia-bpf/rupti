@@ -3,7 +3,7 @@
 [![CI](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml/badge.svg)](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
-[![Verification of 2,123 theorems](https://img.shields.io/badge/Verification-2%2C123%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
+[![Verification of 2,145 theorems](https://img.shields.io/badge/Verification-2%2C145%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
 **Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 215-line C11 ABI shim and zero C++ runtime dependencies.**
 
@@ -11,7 +11,7 @@
 
 - **2.2×–28× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including pre-captured and multi-stream graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
-- **Formal verification** covers **2,123 theorems** across **24,426 audited declarations**. The proofs cover **544/544** extracted production functions (**762/762** including loops). Control-flow verification spans **2,464** MIR bodies across **44/44** production Rust files, with **1,098** kernel-checked `Requires` claims in **1,096** theorems.
+- **Formal verification** covers **2,145 theorems** across **24,513 audited declarations**. The proofs cover **545/545** extracted production functions (**763/763** including loops). Control-flow verification spans **2,467** MIR bodies across **44/44** production Rust files, with **1,099** kernel-checked `Requires` claims in **1,097** theorems.
 - **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 22,528 B`.
 
 ---
@@ -51,9 +51,11 @@ cargo add rupti
 
 [CUPTI counter images](cupti/README.md#interpreting-memory-throughput) use a 32-byte v2 header with `IMAGE_SIGNATURE_V2` (`0x52555033`), a sample count and a session tag. Readers reject v2 prefixes truncated to a v1 size and accept 16-byte v1 headers (`0x52555032`). The tag combines the profiler table address, a local serial number and monotonic time so that reloading the library at the same address can produce a new tag. Decode rejects a mismatched tag or DRAM rate with status 1 before draining samples.
 
-Owned DMA streams use hardware trigger timestamps. A busy peak query at Start returns 12 before ring allocation. A missing peak provider leaves both rates at zero for the session. Plans using LTS slot 2 refresh the LTS rate after reading new snapshots. Each refresh must match both the collector generation and the DRAM rate saved by Start. A mismatch leaves the refresh pending and Decode returns 27, preserving the image, unread samples and overflow flag.
+Owned DMA streams use hardware trigger timestamps. A busy peak query at Start returns 12 before ring allocation. A missing peak provider leaves both rates at zero for the session. Plans using LTS slot 2 or DRAM slots 3, 9 or 10 refresh the collector identity and LTS rate after reading new snapshots. SM-only plans skip peak queries during Decode and Stop. Each refresh must match both the collector generation and the DRAM rate saved by Start. A mismatch leaves the refresh pending and Decode returns 27, preserving the image, unread samples and overflow flag.
 
-If DMA shutdown fails, Stop and Disable return the mapped error and keep the session running. Retry shutdown on the same object. Only a short read after successful shutdown can confirm the hardware tail. Once the tail and peak are confirmed, Decode reuses that peak without querying the provider. Stop and Decode limit each DMA read to the space available in the ring. With image space left, Decode reports `OTHER` (0) when a drain is still pending. After Stop, keep decoding until `END_OF_RECORDS` (2), switching to a fresh image on `COUNTER_DATA_FULL` (1). A successful final peak retry releases the exhausted ring immediately.
+A transient shutdown failure keeps the session running. Stop, Disable and Finalize return the mapped error, so retry the failed call. If a throughput plan detects a missing or replaced collector before shutdown, Stop returns 27. Disable and Finalize release local resources and leave the replacement alone.
+
+Only a short read after successful shutdown can confirm the hardware tail. Once the tail and peak are confirmed, Decode reuses that peak without querying the provider. Stop and Decode limit each DMA read to the space available in the ring. With image space left, Decode reports `OTHER` (0) when a drain is still pending. After Stop, keep decoding until `END_OF_RECORDS` (2), switching to a fresh image on `COUNTER_DATA_FULL` (1). A successful final peak retry releases the exhausted ring immediately.
 
 The 96-byte full snapshot and 104-byte sample retain 32-bit counters. DMA windows must fit at the DRAM wire rate or **4× sustained LTS throughput** to allow for mixed-port bursts. LTS percentages still use the sustained rate. Borrowed collectors read counters and timestamps separately, so the elapsed time cannot rule out wrap. For these collectors, DRAM and LTS throughput percentages return `CUPTI_ERROR_NOT_SUPPORTED` (27) with the output unchanged, as do DMA windows that fail a bound. Raw counters remain available.
 
@@ -115,13 +117,13 @@ The [verification suite](verification/check.sh) checks extracted functions and c
 
 | Layer | Scope | Coverage & Method |
 | --- | --- | --- |
-| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **544/544** production functions (**762/762** including 218 generated loop definitions and bodies) |
-| **MIR control-flow dominance** | **44/44** Rust files under `src/` and `cupti/src/` | **2,464** MIR bodies. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,098** `Requires` claims in **1,096** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
+| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **545/545** production functions (**763/763** including 218 generated loop definitions and bodies) |
+| **MIR control-flow dominance** | **44/44** Rust files under `src/` and `cupti/src/` | **2,467** MIR bodies. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,099** `Requires` claims in **1,097** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
 | **Native C / ABI glue** | `cupti/c/shim.c` (215 lines) and `src/ffi/atomic.rs` (113 SLOC) | Static ABI checks, 66 B of initial-exec TLS, generated wrappers, symbol versioning and [layout tests](tests/abi/check_cupti_layout.py) |
 
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and checks that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
 - **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent MPMC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
-- The [source budget](tests/budget.sh) counts **31,257 production SLOC**. The verified core accounts for **9,132** (29.22%) and the native TCB for **22,125** (70.78%). The latter includes 2,099 FFI, 19,713 CUPTI, 200 header and 113 atomic adapter SLOC. Rust FFI and CUPTI contain **1,776** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic complexity of 20.
+- The [source budget](tests/budget.sh) counts **31,291 production SLOC**. The verified core accounts for **9,142** (29.22%) and the native TCB for **22,149** (70.78%). The latter includes 2,099 FFI, 19,737 CUPTI, 200 header and 113 atomic adapter SLOC. Rust FFI and CUPTI contain **1,776** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic complexity of 20.
 - **Negative and ABI tests** — 371/371 C ABI and DMA cases and 133/133 cases for each of CUPTI 12 and 13, including 128-signal reentry storms and `fork()` safety. The export lists pin 49 `librupti.so` functions and 51 versioned functions per CUPTI profile.
 
 See [docs/verification.md](docs/verification.md) for the theorem index and trust boundaries.

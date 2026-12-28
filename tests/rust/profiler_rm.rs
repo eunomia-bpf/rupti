@@ -9,6 +9,17 @@ use rupti::cupti_ops;
 mod counters {
     include!("../../src/ffi/counters.rs");
 
+    pub(super) fn stream_state() -> (bool, usize) {
+        let mut result = (false, 0);
+        let rc = access(0, |_, state| {
+            let client = state.as_ref().unwrap().owned.as_ref().unwrap();
+            result = (client.stream.streaming, client.armed_count);
+            0
+        });
+        assert_eq!(rc, 0);
+        result
+    }
+
     #[test]
     fn counter_low_fd() {
         if std::env::var_os("RUPTI_TEST_LOW_FD").is_none() {
@@ -371,6 +382,9 @@ struct Driver {
     fb_width: Option<u32>,
     integrated: bool,
     dma_overflow: bool,
+    batch_error: isize,
+    fail_last_op: bool,
+    stop_batches: usize,
     fb_error: bool,
     lts_count: u32,
     memory_width: i32,
@@ -569,6 +583,26 @@ mod rm {
             }
             return 0;
         }
+        if request == RM_CONTROL {
+            let c = &*(arg as *const Control);
+            if c.cmd == 0xb0cc010a {
+                let batch = &*(c.params as *const Batch);
+                if batch.count >= 2
+                    && batch.ops[0].offset == 0x24a694
+                    && batch.ops[0].value == 0
+                    && batch.ops[1].offset == 0x24a620
+                    && batch.ops[1].value == 0
+                {
+                    let rc = DRIVER.with_borrow_mut(|d| {
+                        d.stop_batches += 1;
+                        std::mem::take(&mut d.batch_error)
+                    });
+                    if rc != 0 {
+                        return rc;
+                    }
+                }
+            }
+        }
         DRIVER.with_borrow_mut(|d| match request {
             0xc020462b => {
                 let a = &mut *(arg as *mut Alloc);
@@ -750,6 +784,9 @@ mod rm {
             }
             0xb0cc010a => {
                 let b = &mut *(p as *mut Batch);
+                if std::mem::take(&mut d.fail_last_op) {
+                    b.ops[b.count as usize - 1].status = 1;
+                }
                 for op in &mut b.ops[..b.count as usize] {
                     if op.op == 1 {
                         d.writes.push((op.offset, op.value));
@@ -982,6 +1019,53 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     assert!(d.writes.contains(&(0x009a_01e0, 0x0000_06c1)));
     assert!(d.writes.contains(&(0x009a_01e4, 0x0000_06c1)));
     assert!(d.writes.contains(&(0x0008_79e0, 0x8000_0000)));
+}
+
+#[test]
+fn dma_stop_retries_ioctl_and_register_failures() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let packets = vec![
+        [0, 0x0e00_ff00, 0, 0, 1, 0, 2_000_000, 0],
+        [18_000, 0x0601_f500, 400, 0, 0, 0, 1, 0],
+    ];
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        dma_avail: (packets.len() * 32) as u64,
+        dma_packets: packets,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let active = counters::stream_state();
+    DRIVER.with_borrow_mut(|d| d.stop_batches = 0); // Setup also disables both triggers.
+    assert!(active.0 && active.1 > 0);
+    let mut out = counters::FullSnapshot::default();
+    let mut drain = || {
+        let (mut count, mut overflow) = (0, 0);
+        let rc = unsafe {
+            counters::rupti_pm_stream_drain(0, &mut out, 1, &mut count, &mut overflow)
+        };
+        assert_eq!(rc, 0);
+        count
+    };
+    for (attempt, error) in [(1, -16), (2, -5)] {
+        DRIVER.with_borrow_mut(|d| {
+            d.batch_error = if attempt == 1 { -16 } else { 0 };
+            d.fail_last_op = attempt == 2;
+        });
+        assert_eq!(counters::rupti_pm_stream_stop(0), error);
+        DRIVER.with_borrow(|d| assert_eq!(d.stop_batches, attempt));
+        assert_eq!(counters::stream_state(), active);
+        assert_eq!(drain(), 0); // The pending interval cannot be flushed yet.
+    }
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(counters::stream_state(), (false, 0));
+    assert_eq!(drain(), 1);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    DRIVER.with_borrow(|d| assert_eq!(d.stop_batches, 3));
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 
 #[test]

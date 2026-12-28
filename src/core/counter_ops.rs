@@ -706,6 +706,10 @@ pub fn exec_batch_ops<O: CounterOs>(
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
     let lim = batch.count as usize;
+    batch.count = 0;
+    if rc != 0 {
+        return rc;
+    }
     let mut i = 0usize;
     let mut ok = true;
     while ok && i < lim && i < 124 {
@@ -714,13 +718,20 @@ pub fn exec_batch_ops<O: CounterOs>(
         }
         i += 1;
     }
-    batch.count = 0;
-    if rc != 0 {
-        rc
-    } else if strict && !ok {
+    if strict && (!ok || lim > 124) {
         -5
     } else {
         0
+    }
+}
+
+fn append_disarm_writes(batch: &mut Batch, armed: &[u32; 13], count: usize) {
+    let mut i = 0usize;
+    while i < count && i < 13 {
+        let base = armed[i];
+        let _ = push_write_ops(batch, base + 0x9c, 0, u32::MAX);
+        let _ = push_write_ops(batch, base + 0x108, 0, u32::MAX);
+        i += 1;
     }
 }
 
@@ -731,13 +742,7 @@ pub fn disarm_stream_units_ops<O: CounterOs>(
     count: usize,
 ) {
     let mut batch = Batch::empty(1);
-    let mut i = 0usize;
-    while i < count && i < 13 {
-        let base = armed[i];
-        let _ = push_write_ops(&mut batch, base + 0x9c, 0, u32::MAX);
-        let _ = push_write_ops(&mut batch, base + 0x108, 0, u32::MAX);
-        i += 1;
-    }
+    append_disarm_writes(&mut batch, armed, count);
     let _ = exec_batch_ops(os, profiler, &mut batch, false);
 }
 
@@ -745,9 +750,8 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
     if !client.stream.streaming {
         return 0;
     }
-    client.stream.streaming = false;
     let Some(v) = client.programmed else {
-        return 0;
+        return -95;
     };
     let profiler = client_profiler(client.root);
     let mut batch = Batch::empty(1);
@@ -759,9 +763,17 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
         i += 1;
     }
     if batch.count == 0 {
-        return 0;
+        return -95;
     }
-    os.pm_exec(profiler, &BOUNDS, &mut batch)
+    // Two trigger writes and at most 26 unit writes fit in one strict batch.
+    append_disarm_writes(&mut batch, &client.armed_bases, client.armed_count);
+    let rc = exec_batch_ops(os, profiler, &mut batch, true);
+    if rc != 0 {
+        return rc;
+    }
+    client.armed_count = 0;
+    client.stream.streaming = false;
+    0
 }
 
 pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {

@@ -575,9 +575,9 @@ theorem disarm_stream_units_ops_zero {O : Type} (inst : counter_ops.CounterOs O)
   unfold counter_ops.disarm_stream_units_ops
   apply spec_bind (RmGraphFfiProof.batch_empty_zero_count 1#u32)
   intro batch ⟨hcnt, _⟩
-  unfold counter_ops.disarm_stream_units_ops_loop
+  unfold counter_ops.append_disarm_writes counter_ops.append_disarm_writes_loop
   rw [loop.eq_def]
-  simp only [counter_ops.disarm_stream_units_ops_loop.body, lt_self_iff_false, ite_false, bind_ok]
+  simp only [counter_ops.append_disarm_writes_loop.body, lt_self_iff_false, ite_false, bind_ok]
   apply spec_bind (exec_batch_ops_empty_noop inst os p batch false hcnt)
   rintro ⟨_, os1, _⟩ heq
   rcases heq with ⟨rfl, rfl, rfl⟩
@@ -588,6 +588,98 @@ theorem client_stop_periodic_ops_idle_noop {O : Type} (inst : counter_ops.Counte
     counter_ops.client_stop_periodic_ops inst os client ⦃ res => res = (0#i32, os, client) ⦄ := by
   unfold counter_ops.client_stop_periodic_ops
   simp [hidle]
+
+private def cleanRegisterPrefix (a : Array pma.RegOp 124#usize) (n : Nat) : Prop :=
+  ∀ j, j < n → ∀ h : j < a.val.length, (a.val[j]'h).status = 0#u8
+
+private theorem batch_status_scan (a : Array pma.RegOp 124#usize) (lim : Usize) :
+    counter_ops.exec_batch_ops_loop a lim 0#usize true ⦃ b =>
+      b = true ↔ cleanRegisterPrefix a (min lim.val 124) ⦄ := by
+  unfold counter_ops.exec_batch_ops_loop
+  apply loop.spec_decr_nat (fun s => 124 - s.1.val)
+    (fun s => s.1.val ≤ min lim.val 124 ∧ (s.2 = true ↔ cleanRegisterPrefix a s.1.val))
+  · rintro ⟨i, good⟩ ⟨bound, inv⟩
+    dsimp only at bound inv
+    unfold counter_ops.exec_batch_ops_loop.body
+    step*
+    · rename_i hg _ _
+      have prior := inv.mp hg
+      by_cases hz : ro.status = 0#u8
+      · simp only [hz, bne_self_eq_false, Bool.false_eq_true, ite_false, bind_ok]
+        step as ⟨next, hn⟩
+        refine ⟨by scalar_tac, ⟨fun _ j hj h => ?_, fun _ => trivial⟩, by scalar_tac⟩
+        by_cases last : j = i.val
+        · subst j; rw [← ro_post1]; exact hz
+        exact prior j (by omega) h
+      · simp only [bne_iff_ne.mpr hz, ite_true, bind_ok]
+        step as ⟨next, hn⟩
+        refine ⟨by scalar_tac, ⟨by simp, fun clean => ?_⟩, by scalar_tac⟩
+        exact absurd (ro_post1 ▸ clean i.val (by omega) ro_post) hz
+    · rename_i bad
+      exact ⟨by simp, fun clean => False.elim (bad (inv.mpr
+        (fun j hj h => clean j (lt_of_lt_of_le hj bound) h)))⟩
+  · exact ⟨by simp, by simp [cleanRegisterPrefix]⟩
+
+def cleanRegisters (reply : rm_proto.Batch) : Prop :=
+  reply.count.val ≤ 124 ∧ cleanRegisterPrefix reply.ops reply.count.val
+
+theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch) (rc : I32)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
+    counter_ops.exec_batch_ops inst os p batch true ⦃ r =>
+      r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
+      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-5)#i32) ∧
+      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ⦄ := by
+  simp only [counter_ops.exec_batch_ops, nonempty, ite_false, issued, bind_ok, lift]
+  by_cases he : rc = 0#i32
+  · subst rc
+    apply spec_bind (batch_status_scan reply.ops (UScalar.cast .Usize reply.count))
+    intro good spec
+    have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
+    rw [hc] at spec
+    by_cases h : reply.count.val ≤ 124
+    · rw [min_eq_left h] at spec
+      have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+      cases good <;> simp [le, cleanRegisters, h, ← spec]
+    · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+      cases good <;> simp [gt, cleanRegisters, h]
+  · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
+    simp [hn]
+
+-- Parameterize the hardware response by the exact trigger and disarm batch issued.
+-- No success assumption is made about the ioctl or any register status.
+theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterOs O)
+    (os os' : O) (client : counter_ops.ClientState) (v : pma.Variant)
+    (p : profiler_ops.RmIds) (empty triggers batch reply : rm_proto.Batch) (rc : I32)
+    (active : client.stream.streaming = true) (programmed : client.programmed = .Some v)
+    (prof : counter_ops.client_profiler client.root = ok p)
+    (init : rm_proto.Batch.empty 1#u32 = ok empty)
+    (writes : counter_ops.client_stop_periodic_ops_loop v empty 0#u32 = ok triggers)
+    (supported : triggers.count ≠ 0#u32)
+    (units : counter_ops.append_disarm_writes triggers client.armed_bases client.armed_count = ok batch)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
+    counter_ops.client_stop_periodic_ops inst os client ⦃ r =>
+      r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
+      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-5)#i32) ∧
+      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
+      (r.1 ≠ 0#i32 → r.2.2 = client) ∧
+      (r.2.2.stream.streaming = false ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
+      (r.1 = 0#i32 → r.2.2.armed_count = 0#usize) ⦄ := by
+  simp only [counter_ops.client_stop_periodic_ops, active, ite_true, programmed, prof, init,
+    writes, supported, ite_false, units, bind_ok]
+  apply spec_bind (strict_batch_status inst os os' p batch reply rc nonempty issued)
+  rintro ⟨status, state, _⟩ ⟨rfl, ioctl, failure, success⟩
+  dsimp only at ioctl failure success
+  by_cases hz : status = 0#i32
+  · subst status
+    exact (spec_ok _).mpr ⟨rfl, ioctl, failure, success, by simp, ⟨fun _ => success.mp rfl, fun _ => rfl⟩, by simp⟩
+  · change (if status != 0#i32 then ok (status, state, client) else _) ⦃ _ ⦄
+    have bad : ¬ (rc = 0#i32 ∧ cleanRegisters reply) := mt success.mpr hz
+    rw [ite_eq_left (bne_iff_ne.mpr hz)]
+    exact (spec_ok _).mpr ⟨rfl, ioctl, failure, success, fun _ => rfl,
+      ⟨fun h => by simp [active] at h, fun h => absurd h bad⟩, fun h => absurd h hz⟩
 
 -- 3. REAL FULL ACTIVE TEARDOWN proof for client_release_ops:
 --    When mapping, programmed domain, channel, and root client are ALL live,

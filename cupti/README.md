@@ -208,10 +208,10 @@ leave both rates at zero for the entire session. This includes a missing
 `rupti_pm_peaks` symbol or a provider returning generation zero.
 A provider loaded later becomes eligible at the next Start.
 
-After a successful initial query, plans that include slot 2 track the highest
-LTS rate. Each nonempty DMA pull requires a fresh peak before Decode can
-copy samples. Empty reads need no refresh. An SM-only plan can keep decoding
-if the provider becomes unavailable.
+After a successful initial query, plans using LTS slot 2 or DRAM slots 3,
+9 or 10 check collector identity after each nonempty DMA pull. Decode can
+copy samples only after a match. Empty reads need no refresh. SM-only
+plans make no peak queries during Decode or Stop.
 
 Stop and Decode accept a refresh only if its generation and DRAM rate
 both match Start. A mismatch leaves the peak pending. Decode returns
@@ -229,10 +229,18 @@ space in the software ring. The first snapshot sets the baseline without
 using a sample cell. When the ring is full, the next read waits until
 Decode has copied samples out.
 
-If the DMA stop call fails, Stop or Disable returns the mapped error
-(12 for `-EBUSY`). The collector, ring and DMA batch stay live. Retry
-shutdown on the same object. A short read while sampling is active cannot
-release the ring or permit another Start.
+Stop checks ownership before stopping DMA for plans using those four
+slots. Disable and Finalize check all owned sessions with a known identity,
+including stopped sessions before close. A different generation or DRAM
+rate, or `-ENODEV`, means the original collector is gone. Stop returns 27
+without certifying completion. Disable and Finalize discard the local
+ring and DMA batch and free the ordinal without closing a replacement.
+
+A busy identity query still permits a shutdown attempt. If the shutdown
+returns `-EBUSY` or `-EIO`, the session and buffers remain live. Retry
+the failed call after status 12 or 27 respectively. Finalize attempts
+every slot and reports the first error. A short live read cannot release
+the ring or permit another Start.
 
 After a successful Stop, use the stop reason from each successful Decode
 to decide what to do next.
@@ -309,13 +317,13 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 544/544 core
-functions (762/762 including 218 loop definitions and bodies), with
-2,123 theorems across 24,426 audited declarations.
-Control-flow checks span 2,464 MIR bodies in 44/44
-Rust files, with 1,098 `Requires` claims in 1,096 theorems.
-The [source budget](../tests/budget.sh) counts 31,257 production
-SLOC, including 9,132 in the verified core and 19,713 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 545/545 core
+functions (763/763 including 218 loop definitions and bodies), with
+2,145 theorems across 24,513 audited declarations.
+Control-flow checks span 2,467 MIR bodies in 44/44
+Rust files, with 1,099 `Requires` claims in 1,097 theorems.
+The [source budget](../tests/budget.sh) counts 31,291 production
+SLOC, including 9,142 in the verified core and 19,737 in the CUPTI layer.
 Rust FFI and CUPTI contain 1,776 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
