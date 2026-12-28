@@ -1,9 +1,11 @@
 // Exercise the exported entry point with real descriptors and mock OpenRM frames.
 extern crate std;
+#[path = "rm_handles.rs"]
+mod rm_handles;
 
 use super::*;
 use core::ffi::CStr;
-use rupti::counter_ops::{DEVICE, SUB};
+use rupti::counter_ops::{is_nvidia_minor_dev, DEVICE, SUB};
 use rupti::cupti_ops::parse_cuda_visible_ordinal;
 use rupti::rm_proto::Control;
 use std::{cell::RefCell, fs::File, os::fd::IntoRawFd, vec::Vec};
@@ -76,7 +78,8 @@ struct Driver {
     card_queries: usize,
     clients: usize,
     freed: usize,
-    subdevice: bool,
+    handles: rm_handles::Handles,
+    rdev: Option<u64>,
 }
 
 std::thread_local! {static DRIVER: RefCell<Driver> = RefCell::new(Driver::default());}
@@ -85,7 +88,7 @@ fn live(fd: i32) -> bool {
     unsafe { fcntl(fd, 1) >= 0 }
 }
 
-pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
+pub(super) fn minor_exists(path: &[u8; 15], minor: u32) -> i32 {
     let m = CStr::from_bytes_until_nul(path)
         .unwrap()
         .to_str()
@@ -94,10 +97,14 @@ pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
         .unwrap()
         .parse::<u32>()
         .unwrap();
+    assert_eq!(m, minor);
     gpu::probe_minor(|| {
         DRIVER.with_borrow_mut(|d| {
             d.probes.push(m);
             match (d.mode, m) {
+                (_, 0) if d.rdev.is_some() => {
+                    Ok(is_nvidia_minor_dev(0o020000, d.rdev.unwrap(), minor))
+                }
                 (Mode::ProbeError(e), 0) => Err(e),
                 (Mode::ProbeRetry, 0) if d.probes.len() == 1 => Err(4),
                 (Mode::ProbeError(_) | Mode::ProbeRetry, 0 | 1) => Ok(true),
@@ -106,6 +113,17 @@ pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
                 _ => Err(2),
             }
         })
+    })
+}
+
+pub(super) fn fd_stat(fd: i32) -> Result<(u32, u64), i32> {
+    DRIVER.with_borrow(|d| {
+        let (minor, gpu) = d.gpu.unwrap();
+        assert_eq!(fd, gpu);
+        if d.mode == Mode::BadGpu || d.rdev == Some(0x103) {
+            return gpu::fd_stat(fd);
+        }
+        Ok((0o020000, d.rdev.unwrap_or(0xc300 | minor as u64)))
     })
 }
 
@@ -125,7 +143,9 @@ pub(super) unsafe fn syscall(n: c_ulong, dir: i32, path: *const u8, flags: i32) 
         if let Some(m) = minor {
             d.minors.push(m);
             assert!(m < 8);
-            if (m < 6 && !matches!(d.mode, Mode::ProbeError(_) | Mode::ProbeRetry))
+            if (m < 6
+                && d.rdev.is_none()
+                && !matches!(d.mode, Mode::ProbeError(_) | Mode::ProbeRetry))
                 || (d.mode == Mode::LegacyPci && m != 6)
                 || (m == 6 && d.mode == Mode::Denied)
             {
@@ -226,11 +246,14 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                     0x2080 => {
                         assert_eq!((a.client, a.parent, a.object, a.len), (42, DEVICE, SUB, 4));
                         assert_eq!(unsafe { *(a.params as *const u32) }, 9);
-                        d.subdevice = true;
                     }
                     _ => panic!("unexpected allocation"),
                 }
-                a.status = 0;
+                a.status = if a.class == 0x41 {
+                    0
+                } else {
+                    d.handles.alloc(a.object)
+                };
             }
             r if r == RM_CONTROL as c_ulong => {
                 let c = unsafe { &mut *data.cast::<Control>() };
@@ -287,7 +310,7 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                         i[3] = 9;
                     }
                     0x2080_1701 => {
-                        assert!(d.subdevice);
+                        assert!(d.handles.subdevice);
                         assert!(d.mode == Mode::LegacyPci || live(d.gpu.unwrap().1));
                         assert_eq!((c.object, c.size), (SUB, 16));
                         let arch = if d.selected == Some(7) { 0x1a0 } else { 0x180 };
@@ -298,12 +321,21 @@ pub(super) unsafe fn ioctl<T>(fd: i32, req: c_ulong, data: *mut T) -> i32 {
                 c.status = 0;
             }
             RM_FREE => {
-                assert_eq!(unsafe { *data.cast::<[u32; 4]>() }, [42, 0, 42, u32::MAX]);
+                let release = unsafe { &mut *data.cast::<[u32; 4]>() };
+                assert_eq!((release[0], release[3]), (42, u32::MAX));
+                release[3] = 0;
+                if release[2] == DEVICE {
+                    assert!(live(d.gpu.unwrap().1));
+                    d.handles.free(42, release[1], DEVICE);
+                    return 0;
+                }
                 if matches!(d.mode, Mode::Fail(0x80 | 0x2080)) {
+                    assert!(!d.handles.device && !d.handles.subdevice);
                     assert!(!live(d.gpu.unwrap().1));
                 } else if d.selected.is_some() && d.mode != Mode::LegacyPci {
                     assert!(live(d.gpu.unwrap().1));
                 }
+                d.handles.free(42, release[1], release[2]);
                 d.freed += 1;
             }
             _ => panic!("unexpected ioctl"),
@@ -465,8 +497,7 @@ fn idle_attachment() {
     assert_eq!(client_subdevice_ops(&mut os, &mut client, 0).0, 0);
     assert_eq!(os.rm_gpu_ids(root).1[0], 0x106);
     DRIVER.with_borrow(|d| assert_eq!(d.gpu, Some((6, client.gpu))));
-    let mut release = [root.client, 0, root.client, u32::MAX];
-    unsafe { ioctl(root.fd, RM_FREE, release.as_mut_ptr()) };
+    assert_eq!(os.rm_free(root), 0);
     os.close_fd(client.gpu);
     os.close_fd(root.fd);
 }
@@ -676,6 +707,22 @@ fn confirm_chip(legacy: bool) {
     });
 }
 
+#[test]
+fn wrong_minor_identity() {
+    let _guard = CHIP_TEST.lock().unwrap();
+    let mut os = ChipOs { pci: None };
+    let path = b"/dev/nvidia0\0\0\0";
+    for rdev in [0x103, 0xc301] {
+        DRIVER.set(Driver {
+            rdev: Some(rdev),
+            ..Default::default()
+        });
+        assert_eq!(os.nvidia_minor_exists(path, 0), 0);
+        assert_eq!(os.open_nvidia_minor(path, 0), -19);
+        DRIVER.with_borrow(|d| assert!(!live(d.gpu.unwrap().1)));
+    }
+}
+
 // Close standard descriptors only in a child with no other tests running.
 #[test]
 fn chip_low_fd() {
@@ -689,8 +736,8 @@ fn chip_low_fd() {
             .success());
         return;
     }
-    assert_eq!(gpu::minor_exists(b"/dev/null\0\0\0\0\0\0"), 1);
-    assert_eq!(gpu::minor_exists(b"/proc/version\0\0"), 0);
+    assert_eq!(gpu::minor_exists(b"/dev/null\0\0\0\0\0\0", 0), 0);
+    assert_eq!(gpu::minor_exists(b"/proc/version\0\0", 0), 0);
     for low in [0, 1, 2] {
         let saved = unsafe { fcntl(low, F_DUPFD_CLOEXEC, 3) };
         assert!(saved >= 3);

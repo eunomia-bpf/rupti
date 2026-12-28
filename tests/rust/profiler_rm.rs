@@ -4,6 +4,7 @@
 mod common;
 #[path = "../../src/ffi/gpu.rs"]
 mod gpu;
+mod rm_handles;
 use rupti::cupti_ops;
 mod counters {
     include!("../../src/ffi/counters.rs");
@@ -63,6 +64,7 @@ mod counters {
             DRIVER.with_borrow_mut(|d| {
                 assert_eq!(d.opened.len(), 2);
                 assert_eq!(d.closed, [d.opened[1]]);
+                assert!(!d.handles.device && !d.handles.subdevice);
                 d.minors.clear();
                 d.fail_class = 0;
             });
@@ -77,6 +79,7 @@ mod counters {
                 (-16, true, false, gpu)
             );
             DRIVER.with_borrow(|d| {
+                assert!(d.handles.device && d.handles.subdevice);
                 assert_eq!(d.card_queries, 2);
                 assert_eq!(d.opened, [client.root.fd, d.opened[1], gpu]);
                 assert_eq!(d.closed, [d.opened[1]]);
@@ -84,6 +87,38 @@ mod counters {
             assert_eq!(client_drop_ops(&mut os, &mut client), 0);
             let d = DRIVER.take();
             assert_eq!(d.closed, [d.opened[1], gpu, d.opened[0]]);
+        }
+    }
+
+    #[test]
+    fn minor_identity_and_stat_retries() {
+        use super::{Driver, DRIVER};
+        let path = b"/dev/nvidia0\0\0\0";
+        let mut os = SysCounterOs { now: None };
+        for rdev in [0x103, 0xc301] {
+            DRIVER.replace(Driver::default());
+            assert_eq!(os.nvidia_minor_exists(path, 0), 1);
+            DRIVER.with_borrow_mut(|d| d.rdev = Some(rdev));
+            assert_eq!(os.nvidia_minor_exists(path, 0), 0);
+            assert_eq!(os.open_nvidia_minor(path, 0), -19);
+            let d = DRIVER.take();
+            assert_eq!(d.closed, d.opened);
+        }
+        for stat_interruptions in [63, 64] {
+            DRIVER.replace(Driver {
+                stat_interruptions,
+                ..Default::default()
+            });
+            let fd = os.open_nvidia_minor(path, 0);
+            if stat_interruptions == 64 {
+                assert_eq!(fd, -4);
+            } else {
+                assert!(fd >= 3);
+                os.close_fd(fd);
+            }
+            let d = DRIVER.take();
+            assert_eq!(d.stat_calls, 64);
+            assert_eq!(d.closed, d.opened);
         }
     }
 
@@ -160,6 +195,10 @@ struct Driver {
     pci_error_id: u32,
     info_error: u32,
     fail_class: u32,
+    handles: rm_handles::Handles,
+    rdev: Option<u64>,
+    stat_interruptions: usize,
+    stat_calls: usize,
     minors: Vec<u32>,
     cuda_reply: Option<(i32, i32, i32)>, // key (0 for device), status, value
     lib_closes: usize,
@@ -204,7 +243,7 @@ mod rm {
             .map_or(core::ptr::null(), CStr::as_ptr)
         })
     }
-    pub(super) fn minor_exists(path: &[u8; 15]) -> i32 {
+    pub(super) fn minor_exists(path: &[u8; 15], minor: u32) -> i32 {
         let m = CStr::from_bytes_until_nul(path)
             .unwrap()
             .to_str()
@@ -213,15 +252,34 @@ mod rm {
             .unwrap()
             .parse()
             .unwrap();
+        assert_eq!(m, minor);
         gpu::probe_minor(|| {
             DRIVER.with_borrow_mut(|d| {
                 d.probes.push(m);
-                if m == 0 && d.probes.len() == 1 {
+                if m == 0 && d.probes.len() == 1 && d.probe_error != 0 {
                     return Err(d.probe_error);
                 }
                 assert!(matches!(m, 0 | 1 | 17 | 18));
-                Ok(true)
+                Ok(counter_ops::is_nvidia_minor_dev(
+                    0o020000,
+                    d.rdev.unwrap_or(0xc300 | m as u64),
+                    minor,
+                ))
             })
+        })
+    }
+
+    pub(super) fn fd_stat(fd: i32) -> Result<(u32, u64), i32> {
+        DRIVER.with_borrow_mut(|d| {
+            assert_eq!(d.opened.last(), Some(&fd));
+            d.stat_calls += 1;
+            if d.stat_calls <= d.stat_interruptions {
+                return Err(4);
+            }
+            Ok((
+                0o020000,
+                d.rdev.unwrap_or(0xc300 | *d.minors.last().unwrap() as u64),
+            ))
         })
     }
 
@@ -349,10 +407,21 @@ mod rm {
                     }
                     _ => panic!("unexpected class"),
                 }
-                a.status = if a.class == d.fail_class { 0x56 } else { 0 };
+                a.status = if a.class == d.fail_class {
+                    0x56
+                } else if matches!(a.class, 0x80 | 0x2080) {
+                    d.handles.alloc(a.object)
+                } else {
+                    0
+                };
             }
             0xc0104629 => {
-                (*(arg as *mut [u32; 4]))[3] = 0;
+                let release = &mut *(arg as *mut [u32; 4]);
+                if release[2] == counter_ops::DEVICE {
+                    assert!(d.closed.is_empty());
+                }
+                d.handles.free(release[0], release[1], release[2]);
+                release[3] = 0;
                 d.freed += 1;
             }
             0xc038464e => {

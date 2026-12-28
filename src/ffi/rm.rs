@@ -4,7 +4,7 @@ use crate::rm_proto::{
 };
 use core::arch::asm;
 
-pub(super) use super::gpu::minor_exists;
+pub(super) use super::gpu::{fd_stat, minor_exists};
 
 extern "C" {
     pub(super) fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;

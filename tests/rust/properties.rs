@@ -1,3 +1,4 @@
+mod rm_handles;
 use rupti::{
     clock::Clock,
     event::{Pool, State},
@@ -2072,6 +2073,26 @@ fn shim_cupti_ops_helpers_match_specs() {
 }
 
 #[test]
+fn linux_device_numbers() {
+    use rupti::counter_ops::{is_nvidia_minor_dev, linux_dev_major, linux_dev_minor};
+
+    for major in [0u32, 1, 195, 256, 4095, 4096, 0x10c3, u32::MAX] {
+        for minor in [0u32, 3, 255, 256, 0xabcdef, u32::MAX] {
+            let (a, b) = (major as u64, minor as u64);
+            let dev = ((a & 0xfffff000) << 32)
+                | ((a & 0xfff) << 8)
+                | ((b & 0xffffff00) << 12)
+                | (b & 0xff);
+            assert_eq!(linux_dev_major(dev), major);
+            assert_eq!(linux_dev_minor(dev), minor);
+            assert_eq!(is_nvidia_minor_dev(0o020660, dev, minor), major == 195);
+            assert!(!is_nvidia_minor_dev(0o020660, dev, minor ^ 256));
+            assert!(!is_nvidia_minor_dev(0o100660, dev, minor));
+        }
+    }
+}
+
+#[test]
 fn issue_76_hopper_container_and_sibling_path() {
     use rupti::counter_ops::{
         client_create_ops, client_device_ops, client_drop_ops, client_subdevice_ops, CounterOs,
@@ -2160,6 +2181,7 @@ fn issue_76_hopper_container_and_sibling_path() {
         closed_fds: Vec<i32>,
         selected_instance: Option<u64>,
         alloc_rc: (i32, i32),
+        handles: rm_handles::Handles,
     }
     impl ContainerMock {
         fn new(mounted: &[u32], denied: &[u32], cuda_pci: &[(u32, u16, u16)]) -> Self {
@@ -2178,6 +2200,7 @@ fn issue_76_hopper_container_and_sibling_path() {
                 closed_fds: Vec::new(),
                 selected_instance: None,
                 alloc_rc: (0, 0),
+                handles: Default::default(),
             }
         }
     }
@@ -2188,21 +2211,22 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn cuda_pci_bus_order(&mut self) -> bool {
             self.pci_order
         }
-        fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32 {
-            if self.probe_rc < 0 && path.starts_with(b"/dev/nvidia0\0") {
+        fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+            assert_eq!(
+                rupti::counter_ops::format_nvidia_path(minor).as_ref(),
+                Some(path)
+            );
+            if self.probe_rc < 0 && minor == 0 {
                 return self.probe_rc;
             }
-            self.mounted
-                .iter()
-                .chain(&self.denied)
-                .any(|&m| rupti::counter_ops::format_nvidia_path(m).as_ref() == Some(path))
-                as i32
+            i32::from(self.mounted.contains(&minor) || self.denied.contains(&minor))
         }
-        fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
+        fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
             assert!(!self.legacy);
-            let nul = path.iter().position(|&b| b == 0).unwrap_or(15);
-            let s = core::str::from_utf8(&path[..nul]).unwrap();
-            let minor: u32 = s.strip_prefix("/dev/nvidia").unwrap().parse().unwrap();
+            assert_eq!(
+                rupti::counter_ops::format_nvidia_path(minor).as_ref(),
+                Some(path)
+            );
             if self.denied.contains(&minor) {
                 return -13; // -EACCES
             }
@@ -2269,12 +2293,22 @@ fn issue_76_hopper_container_and_sibling_path() {
             info[6] = 0; // gpuInstance
             (if inst == 0 { self.info_rc } else { 0 }, info)
         }
-        fn rm_alloc_dev(&mut self, _: RmIds, _: u32, inst: u64) -> i32 {
+        fn rm_alloc_dev(&mut self, _: RmIds, object: u32, inst: u64) -> i32 {
             self.selected_instance = Some(inst);
-            self.alloc_rc.0
+            if self.alloc_rc.0 != 0 {
+                return self.alloc_rc.0;
+            }
+            self.handles.alloc(object) as i32
         }
-        fn rm_alloc_sub(&mut self, _: RmIds, _: u32, _: u32, _: u32) -> i32 {
-            self.alloc_rc.1
+        fn rm_alloc_sub(&mut self, _: RmIds, _: u32, object: u32, _: u32) -> i32 {
+            if self.alloc_rc.1 != 0 {
+                return self.alloc_rc.1;
+            }
+            self.handles.alloc(object) as i32
+        }
+        fn rm_free(&mut self, id: RmIds) -> i32 {
+            self.handles.free(id.client, id.parent, id.object);
+            0
         }
     }
 
@@ -2324,9 +2358,6 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn release_domains(&mut self, _: RmIds, _: Variant, _: &ChipProfile) -> i32 {
             0
         }
-        fn rm_free(&mut self, _: RmIds) -> i32 {
-            0
-        }
         fn rm_sample_gpu(&mut self, _: i32, _: u32, _: u32) -> (i32, u64) {
             (0, 0)
         }
@@ -2344,10 +2375,12 @@ fn issue_76_hopper_container_and_sibling_path() {
         assert_eq!((rc, sub.is_none(), matched, c.gpu), (-5, true, false, -1));
         assert_eq!(os.opened_fds, [10]);
         assert_eq!(os.closed_fds, [10]);
+        assert!(!os.handles.device && !os.handles.subdevice);
 
         os.alloc_rc = (0, 0);
         let (rc, sub, _) = client_subdevice_ops(&mut os, &mut c, 0);
         assert_eq!((rc, sub.is_some(), c.gpu), (0, true, 11));
+        assert!(os.handles.device && os.handles.subdevice);
         let (rc, sub, matched) = client_subdevice_ops(&mut os, &mut c, 0);
         assert_eq!((rc, sub.is_none(), matched, c.gpu), (-16, true, false, 11));
         assert_eq!(os.opened_fds, [10, 11]);
@@ -2426,6 +2459,7 @@ fn issue_76_hopper_container_and_sibling_path() {
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 0).0, 0);
     assert_eq!(os.selected_instance, Some(1));
+    assert_eq!(client_drop_ops(&mut os, &mut c), 0);
     let mut c = client_create_ops(&mut os).1.unwrap();
     assert_eq!(client_device_ops(&mut os, &mut c, 1).0, 0);
     assert_eq!(os.selected_instance, Some(0));

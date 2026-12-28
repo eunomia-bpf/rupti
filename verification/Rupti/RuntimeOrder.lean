@@ -810,16 +810,16 @@ theorem chip_cc_attributes_before_decode :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_open_before_fstat :
-    Requires «cupti_metadata_open_node» 21 "rupti_cupti::metadata::fstat" "rupti_cupti::metadata::syscall" :=
-  requires_of_cut _ _ _ _ [0, 1, 34] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_open_nvidiactl» 3 "rupti_cupti::gpu::fd_stat" "rupti_cupti::metadata::open_node" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_fstat_before_reject_close :
-    Requires «cupti_metadata_open_node» 31 "rupti_cupti::metadata::close" "rupti_cupti::metadata::fstat" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 29, 30, 33, 34] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_open_nvidiactl» 12 "rupti_cupti::metadata::close_fd" "rupti_cupti::gpu::fd_stat" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 11, 14, 15] (by decide +kernel) (by decide +kernel)
 
 theorem chip_duplicate_before_low_close :
     Requires «cupti_metadata_open_node» 11 "rupti_cupti::metadata::close" "rupti_cupti::metadata::fcntl" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 19, 20, 21, 22] (by decide +kernel) (by decide +kernel)
 
 theorem counter_check_before_duplicate :
     Requires «counters_raw_open_node» 4 "rupti::rm::syscall" "core::ops::range::contains" :=
@@ -899,7 +899,7 @@ theorem counter_card_ioctl_before_result :
 
 theorem chip_resolve_before_device :
     Requires «counter_ops_client_subdevice_ops» 6 "Trait::rm_alloc_dev" "rupti::counter_ops::resolve_gpu_ops" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 24] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 25] (by decide +kernel) (by decide +kernel)
 
 theorem chip_format_before_minor_open :
     Requires «counter_ops_open_gpu_minor_ops» 4 "Trait::open_nvidia_minor" "rupti::counter_ops::format_nvidia_path" :=
@@ -911,15 +911,19 @@ theorem chip_minor_open_before_validation :
 
 theorem chip_device_before_subdevice :
     Requires «counter_ops_client_subdevice_ops» 14 "Trait::rm_alloc_sub" "Trait::rm_alloc_dev" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 22, 24, 25] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 23, 25, 26] (by decide +kernel) (by decide +kernel)
+
+theorem chip_device_free_before_failure_close :
+    Requires «counter_ops_client_subdevice_ops» 18 "Trait::close_fd" "Trait::rm_free" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22, 23, 24, 25, 26] (by decide +kernel) (by decide +kernel)
 
 theorem chip_subdevice_before_arch_control :
     Requires «cupti_metadata_probe_nvidiactl_chip» 4 "rupti_cupti::metadata::rm_control" "rupti::counter_ops::client_subdevice_ops" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 20, 21, 22] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 19, 20, 21] (by decide +kernel) (by decide +kernel)
 
 theorem chip_arch_control_before_decode :
     Requires «cupti_metadata_probe_nvidiactl_chip» 8 "rupti::activity::chip_id_from_rm" "rupti_cupti::metadata::rm_control" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] (by decide +kernel) (by decide +kernel)
 
 theorem chip_control_frame_before_ioctl :
     Requires «cupti_metadata_rm_control» 2 "rupti_cupti::metadata::ioctl" "rupti::rm_proto::command" :=
@@ -934,24 +938,24 @@ theorem chip_alloc_ioctl_before_status :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem chip_release_before_gpu_close :
-    Requires «cupti_metadata_probe_nvidiactl_chip» 15 "rupti_cupti::metadata::close_fd" "rupti_cupti::metadata::ioctl" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21, 22] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_probe_nvidiactl_chip» 14 "rupti_cupti::metadata::close_fd" "rupti_cupti::metadata::rm_free" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 19, 20, 21] (by decide +kernel) (by decide +kernel)
 
 theorem chip_release_before_control_close :
-    Requires «cupti_metadata_probe_nvidiactl_chip» 18 "rupti_cupti::metadata::close_fd" "rupti_cupti::metadata::ioctl" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21, 22] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_metadata_probe_nvidiactl_chip» 17 "rupti_cupti::metadata::close_fd" "rupti_cupti::metadata::rm_free" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 19, 20, 21] (by decide +kernel) (by decide +kernel)
 
 -- Every normal return from the indicated arm crosses the cleanup or
 -- resolution call. For Option, Charon tests discriminant 1 (Some) first.
 theorem chip_invalid_node_closed {trace}
-    (path : Walk cupti_metadata_open_node (branchTarget cupti_metadata_open_node 27 false) trace 33) :
-    ∃ b ∈ trace, b.event = "rupti_cupti::metadata::close" :=
-  Flow.precedes _ _ _ [31] (by decide +kernel) path
+    (path : Walk cupti_metadata_open_nvidiactl (branchTarget cupti_metadata_open_nvidiactl 9 false) trace 14) :
+    ∃ b ∈ trace, b.event = "rupti_cupti::metadata::close_fd" :=
+  Flow.precedes _ _ _ [12] (by decide +kernel) path
 
 theorem chip_promote_closes_original {trace}
-    (path : Walk cupti_metadata_open_node (branchTarget cupti_metadata_open_node 8 true) trace 33) :
+    (path : Walk cupti_metadata_open_node (branchTarget cupti_metadata_open_node 8 true) trace 21) :
     ∃ b ∈ trace, b.event = "rupti_cupti::metadata::close" :=
-  Flow.precedes _ _ _ [9, 10, 11, 34] (by decide +kernel) path
+  Flow.precedes _ _ _ [9, 10, 11, 22] (by decide +kernel) path
 
 theorem counter_promote_closes_original {trace}
     (path : Walk counters_raw_open_node (branchTarget counters_raw_open_node 3 true) trace 8) :
@@ -959,9 +963,9 @@ theorem counter_promote_closes_original {trace}
   Flow.precedes _ _ _ [4, 5, 9] (by decide +kernel) path
 
 theorem chip_failed_dup_no_stat {trace k}
-    (path : Walk cupti_metadata_open_node (branchTarget cupti_metadata_open_node 12 true) trace k) :
-    ∀ b ∈ trace, b.event ≠ "rupti_cupti::metadata::fstat" :=
-  excludes_walk [13, 14, 15, 16, 29, 30, 33] (by decide +kernel) path (by decide +kernel)
+    (path : Walk cupti_metadata_open_nvidiactl (branchTarget cupti_metadata_open_nvidiactl 1 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::gpu::fd_stat" :=
+  excludes_walk [2, 11, 14] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_failed_root_closes_control {trace}
     (path : Walk «counter_ops_client_create_ops» (branchTarget «counter_ops_client_create_ops» 9 true) trace 19) :
@@ -1125,19 +1129,25 @@ theorem chip_busy_client_no_calls {trace k}
     (path : Walk counter_ops_client_subdevice_ops (branchTarget counter_ops_client_subdevice_ops 0 true) trace k) :
     ∀ b ∈ trace, (b.event == "Goto" || b.event == "Return") = true :=
   regionAll_walk (test := fun b => b.event == "Goto" || b.event == "Return")
-    [1, 24] (by decide +kernel) path (by decide +kernel)
+    [1, 25] (by decide +kernel) path (by decide +kernel)
 
-theorem chip_failed_alloc_closes_gpu {trace} (pc : Nat) (h : pc = 8 ∨ pc = 16)
-    (path : Walk counter_ops_client_subdevice_ops (branchTarget counter_ops_client_subdevice_ops pc true) trace 24) :
+theorem chip_failed_alloc_closes_gpu {trace} (pc : Nat) (h : pc = 8 ∨ pc = 17)
+    (path : Walk counter_ops_client_subdevice_ops (branchTarget counter_ops_client_subdevice_ops pc true) trace 25) :
     ∃ b ∈ trace, b.event = "Trait::close_fd" := by
   rcases h with rfl | rfl
   · exact Flow.precedes _ _ _ [9] (by decide +kernel) path
-  · exact Flow.precedes _ _ _ [17] (by decide +kernel) path
+  · exact Flow.precedes _ _ _ [18] (by decide +kernel) path
+
+theorem chip_failed_subdevice_frees_device {trace}
+    (path : Walk counter_ops_client_subdevice_ops
+      (branchTarget counter_ops_client_subdevice_ops 15 true) trace 25) :
+    ∃ b ∈ trace, b.event = "Trait::rm_free" :=
+  Flow.precedes _ _ _ [16] (by decide +kernel) path
 
 theorem chip_failed_resolution_no_device_alloc {trace k}
     (path : Walk «counter_ops_client_subdevice_ops» (branchTarget «counter_ops_client_subdevice_ops» 3 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "Trait::rm_alloc_dev" :=
-  excludes_walk [4, 22, 24] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [4, 23, 25] (by decide +kernel) path (by decide +kernel)
 
 theorem chip_denied_minor_no_info {trace k}
     (path : Walk counter_ops_open_card (branchTarget counter_ops_open_card 1 true) trace k) :
@@ -1152,7 +1162,7 @@ theorem chip_provisional_never_cached {trace k}
 theorem chip_failed_open_never_closes {trace k}
     (path : Walk cupti_metadata_open_node (branchTarget cupti_metadata_open_node 2 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::metadata::close" :=
-  excludes_walk [3, 4, 5, 6, 7, 30, 33, 34] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [3, 4, 5, 6, 7, 17, 21, 22] (by decide +kernel) path (by decide +kernel)
 
 -- Match the exact operand bytes, so closing one descriptor cannot certify
 -- the other. MIR operand tokens are ASCII and need no Unicode decoding.
@@ -1393,8 +1403,8 @@ theorem chip_minor_probe :
     (cupti_metadata_nvidia_minor_exists.code[0]?).map
       (chipCall "rupti_cupti::gpu::minor_exists" "&(*path)") = some true := by decide +kernel
 
-theorem chip_stat_before_mode :
-    Requires «cupti_gpu_minor_exists_call_mut» 6 "rupti_cupti::gpu::is_char" "rupti_cupti::gpu::fstatat" :=
+theorem chip_stat_before_identity :
+    Requires «cupti_gpu_minor_exists_call_mut» 6 "rupti::counter_ops::is_nvidia_minor_dev" "rupti_cupti::gpu::fstatat" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 11] (by decide +kernel) (by decide +kernel)
 
 theorem chip_stat_before_errno :
@@ -1427,11 +1437,50 @@ theorem chip_stat_retry :
     (cupti_gpu_probe_minor.code[14]?).map
       (chipCall "Goto" "_0 = const -5i32") = some true := by decide +kernel
 
-theorem chip_char_device :
-    (cupti_gpu_is_char.code[0]?).map
-      (chipCall "Return" "& read S_IFMT") = some true ∧
-    (cupti_gpu_is_char.code[0]?).map
-      (chipCall "Return" "_0 = move _2 == read S_IFCHR") = some true := by decide +kernel
+theorem chip_open_before_minor_check :
+    Requires «cupti_metadata_open_nvidia_minor» 1 "rupti_cupti::gpu::open_nvidia_minor" "rupti_cupti::metadata::open_node" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem chip_fstat_before_fields :
+    Requires «cupti_gpu_fd_stat» 5 "Goto" "rupti_cupti::gpu::fstat" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 9] (by decide +kernel) (by decide +kernel)
+
+theorem chip_fd_stat_before_identity :
+    Requires «cupti_gpu_open_nvidia_minor_call_mut» 3 "rupti::counter_ops::is_nvidia_minor_dev" "Trait::call" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem chip_identity_before_stat_success :
+    Requires cupti_gpu_minor_exists_call_mut 7 "Goto" "rupti::counter_ops::is_nvidia_minor_dev" ∧
+    Requires cupti_gpu_open_nvidia_minor_call_mut 4 "Goto" "rupti::counter_ops::is_nvidia_minor_dev" :=
+  ⟨requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11] (by decide +kernel) (by decide +kernel),
+   requires_of_cut _ _ _ _ [0, 1, 2, 3, 5, 6, 7, 8, 9] (by decide +kernel) (by decide +kernel)⟩
+
+theorem chip_minor_identity :
+    (cupti_gpu_minor_exists.code[4]?).map
+      (chipCall "rupti_cupti::gpu::probe_minor" "&expected_minor") = some true ∧
+    (cupti_gpu_minor_exists_call_mut.code[7]?).map
+      (chipCall "Goto" "Result::Ok { _0: move _13 }") = some true ∧
+    (cupti_gpu_minor_exists_call_mut.code[6]?).map
+      (chipCall "rupti::counter_ops::is_nvidia_minor_dev" "copy (*st).st_rdev") = some true ∧
+    (cupti_metadata_open_nvidia_minor.code[1]?).map
+      (chipCall "rupti_cupti::gpu::open_nvidia_minor" "const fd_stat") = some true ∧
+    (cupti_gpu_fd_stat.code[5]?).map
+      (chipCall "Goto" "copy (*st_8).st_rdev") = some true ∧
+    (cupti_gpu_open_nvidia_minor.code[2]?).map
+      (chipCall "rupti_cupti::gpu::probe_minor" "&minor") = some true ∧
+    (cupti_gpu_open_nvidia_minor_call_mut.code[3]?).map
+      (chipCall "rupti::counter_ops::is_nvidia_minor_dev" "copy rdev") = some true ∧
+    (cupti_gpu_open_nvidia_minor_call_mut.code[4]?).map
+      (chipCall "Goto" "Result::Ok { _0: move _15 }") = some true ∧
+    (cupti_gpu_open_nvidia_minor.code[3]?).map
+      (chipCall "Switch" "== const 1i32") = some true ∧
+    (cupti_gpu_open_nvidia_minor.code[8]?).map
+      (chipCall "Goto" "_0 = const -19i32") = some true := by decide +kernel
+
+theorem chip_invalid_minor_closed {trace}
+    (path : Walk cupti_gpu_open_nvidia_minor (branchTarget cupti_gpu_open_nvidia_minor 3 false) trace 11) :
+    ∃ b ∈ trace, b.event = "Trait::close_fd" :=
+  Flow.precedes _ _ _ [6] (by decide +kernel) path
 
 theorem chip_cloexec :
     (cupti_gpu_F_DUPFD_CLOEXEC.code[0]?).map
@@ -1482,8 +1531,8 @@ theorem counter_minor_probe :
     (counters_nvidia_minor_exists.code[0]?).map
       (chipCall "rupti::gpu::minor_exists" "&(*path)") = some true := by decide +kernel
 
-theorem counter_stat_before_mode :
-    Requires «gpu_minor_exists_call_mut» 6 "rupti::gpu::is_char" "rupti::gpu::fstatat" :=
+theorem counter_stat_before_identity :
+    Requires «gpu_minor_exists_call_mut» 6 "rupti::counter_ops::is_nvidia_minor_dev" "rupti::gpu::fstatat" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 11] (by decide +kernel) (by decide +kernel)
 
 theorem counter_stat_before_errno :
@@ -1516,11 +1565,50 @@ theorem counter_stat_retry :
     (gpu_probe_minor.code[15]?).map
       (chipCall "Goto" "_0 = const -5i32") = some true := by decide +kernel
 
-theorem counter_char_device :
-    (gpu_is_char.code[0]?).map
-      (chipCall "Return" "& read S_IFMT") = some true ∧
-    (gpu_is_char.code[0]?).map
-      (chipCall "Return" "_0 = move _2 == read S_IFCHR") = some true := by decide +kernel
+theorem counter_open_before_minor_check :
+    Requires «counters_open_nvidia_minor» 1 "rupti::gpu::open_nvidia_minor" "rupti::counters::raw_open_node" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem counter_fstat_before_fields :
+    Requires «gpu_fd_stat» 5 "Goto" "rupti::gpu::fstat" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 9] (by decide +kernel) (by decide +kernel)
+
+theorem counter_fd_stat_before_identity :
+    Requires «gpu_open_nvidia_minor_call_mut» 3 "rupti::counter_ops::is_nvidia_minor_dev" "Trait::call" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+theorem counter_identity_before_stat_success :
+    Requires gpu_minor_exists_call_mut 7 "Goto" "rupti::counter_ops::is_nvidia_minor_dev" ∧
+    Requires gpu_open_nvidia_minor_call_mut 4 "Goto" "rupti::counter_ops::is_nvidia_minor_dev" :=
+  ⟨requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11] (by decide +kernel) (by decide +kernel),
+   requires_of_cut _ _ _ _ [0, 1, 2, 3, 5, 6, 7, 8, 9] (by decide +kernel) (by decide +kernel)⟩
+
+theorem counter_minor_identity :
+    (gpu_minor_exists.code[4]?).map
+      (chipCall "rupti::gpu::probe_minor" "&expected_minor") = some true ∧
+    (gpu_minor_exists_call_mut.code[7]?).map
+      (chipCall "Goto" "Result::Ok { _0: move _13 }") = some true ∧
+    (gpu_minor_exists_call_mut.code[6]?).map
+      (chipCall "rupti::counter_ops::is_nvidia_minor_dev" "copy (*st).st_rdev") = some true ∧
+    (counters_open_nvidia_minor.code[1]?).map
+      (chipCall "rupti::gpu::open_nvidia_minor" "const fd_stat") = some true ∧
+    (gpu_fd_stat.code[5]?).map
+      (chipCall "Goto" "copy (*st_8).st_rdev") = some true ∧
+    (gpu_open_nvidia_minor.code[2]?).map
+      (chipCall "rupti::gpu::probe_minor" "&minor") = some true ∧
+    (gpu_open_nvidia_minor_call_mut.code[3]?).map
+      (chipCall "rupti::counter_ops::is_nvidia_minor_dev" "copy rdev") = some true ∧
+    (gpu_open_nvidia_minor_call_mut.code[4]?).map
+      (chipCall "Goto" "Result::Ok { _0: move _15 }") = some true ∧
+    (gpu_open_nvidia_minor.code[3]?).map
+      (chipCall "Switch" "== const 1i32") = some true ∧
+    (gpu_open_nvidia_minor.code[8]?).map
+      (chipCall "Goto" "_0 = const -19i32") = some true := by decide +kernel
+
+theorem counter_invalid_minor_closed {trace}
+    (path : Walk gpu_open_nvidia_minor (branchTarget gpu_open_nvidia_minor 3 false) trace 11) :
+    ∃ b ∈ trace, b.event = "Trait::close_fd" :=
+  Flow.precedes _ _ _ [6] (by decide +kernel) path
 
 theorem counter_cloexec :
     (gpu_F_DUPFD_CLOEXEC.code[0]?).map
@@ -1556,23 +1644,23 @@ theorem chip_low_fd_operands :
     (cupti_metadata_open_node.code[8]?).map
       (chipCall "Switch" "< const 3i32") = some true ∧
     (cupti_metadata_open_node.code[9]?).map
-      (chipCall "rupti_cupti::metadata::fcntl" "copy fd_2; dup = fcntl(move _19, read F_DUPFD_CLOEXEC, const 3i32)") = some true ∧
+      (chipCall "rupti_cupti::metadata::fcntl" "copy fd; dup = fcntl(move _18, read F_DUPFD_CLOEXEC, const 3i32)") = some true ∧
     (cupti_metadata_open_node.code[11]?).map
-      (chipCall "rupti_cupti::metadata::close" "copy fd_2") = some true ∧
+      (chipCall "rupti_cupti::metadata::close" "copy fd") = some true ∧
     (cupti_metadata_open_node.code[12]?).map
       (chipCall "Switch" "copy dup") = some true ∧
     (cupti_metadata_open_node.code[13]?).map
       (chipCall "Switch" "> const 0i32") = some true ∧
     (cupti_metadata_open_node.code[15]?).map
       (chipCall "Goto" "const -5i32") = some true ∧
-    (cupti_metadata_open_node.code[17]?).map
-      (chipCall "Goto" "fd_15 = copy dup") = some true ∧
-    (cupti_metadata_open_node.code[20]?).map
-      (chipCall "core::mem::maybe_uninit::as_mut_ptr" "copy fd_15") = some true ∧
-    (cupti_metadata_open_node.code[28]?).map
-      (chipCall "Goto" "copy fd_15") = some true ∧
-    (cupti_metadata_open_node.code[31]?).map
-      (chipCall "rupti_cupti::metadata::close" "copy fd_15") = some true := by decide +kernel
+    (cupti_metadata_open_node.code[18]?).map
+      (chipCall "Goto" "_0 = copy dup") = some true ∧
+    (cupti_metadata_open_nvidiactl.code[5]?).map
+      (chipCall "Switch" "& const 61440u32") = some true ∧
+    (cupti_metadata_open_nvidiactl.code[5]?).map
+      (chipCall "Switch" "== const 8192u32") = some true ∧
+    (cupti_metadata_open_nvidiactl.code[12]?).map
+      (chipCall "rupti_cupti::metadata::close_fd" "copy fd") = some true := by decide +kernel
 
 theorem counter_dup_before_close {trace}
     (path : Walk counters_raw_open_node 0 trace 5) :
@@ -1603,28 +1691,30 @@ theorem chip_subdevice_fd_ownership :
     (counter_ops_client_subdevice_ops.code[8]?).map
       (chipCall "Switch" "copy gpu_fd; _28 = move _29 >= const 0i32") = some true ∧
     (counter_ops_client_subdevice_ops.code[9]?).map
-      (chipCall "Trait::close_fd" "_32 = copy gpu_fd; _30 = TraitClause1::close_fd<'16>(move _31, move _32)") = some true ∧
+      (chipCall "Trait::close_fd" "_32 = copy gpu_fd; _30 = TraitClause1::close_fd<'17>(move _31, move _32)") = some true ∧
     (counter_ops_client_subdevice_ops.code[15]?).map
-      (chipCall "Switch" "copy src; _41 = move _42 != const 0i32; if move _41 -> bb16 else -> bb23") = some true ∧
+      (chipCall "Switch" "copy src; _41 = move _42 != const 0i32; if move _41 -> bb16 else -> bb24") = some true ∧
     (counter_ops_client_subdevice_ops.code[16]?).map
-      (chipCall "Switch" "copy gpu_fd; _43 = move _44 >= const 0i32") = some true ∧
+      (chipCall "Trait::rm_free" "parent: move _46, object: read DEVICE") = some true ∧
     (counter_ops_client_subdevice_ops.code[17]?).map
-      (chipCall "Trait::close_fd" "_47 = copy gpu_fd; _45 = TraitClause1::close_fd<'20>(move _46, move _47)") = some true ∧
-    (counter_ops_client_subdevice_ops.code[23]?).map
-      (chipCall "Goto" "_50 = copy gpu_fd; (*client).gpu = move _50") = some true := by decide +kernel
+      (chipCall "Switch" "copy gpu_fd; _47 = move _48 >= const 0i32") = some true ∧
+    (counter_ops_client_subdevice_ops.code[18]?).map
+      (chipCall "Trait::close_fd" "_51 = copy gpu_fd; _49 = TraitClause1::close_fd<'23>(move _50, move _51)") = some true ∧
+    (counter_ops_client_subdevice_ops.code[24]?).map
+      (chipCall "Goto" "_54 = copy gpu_fd; (*client).gpu = move _54") = some true := by decide +kernel
 
 theorem chip_subdevice_match_flag :
     (counter_ops_client_subdevice_ops.code[3]?).map
       (chipCall "Switch" "pci_matched = copy _11._3") = some true ∧
-    (counter_ops_client_subdevice_ops.code[23]?).map
-      (chipCall "Goto" "_54 = copy pci_matched; _0 = (const 0i32, move _52, move _54)") = some true := by decide +kernel
+    (counter_ops_client_subdevice_ops.code[24]?).map
+      (chipCall "Goto" "_58 = copy pci_matched; _0 = (const 0i32, move _56, move _58)") = some true := by decide +kernel
 
 theorem chip_probe_match_flag :
     (cupti_metadata_probe_nvidiactl_chip.code[3]?).map
       (chipCall "Switch" "pci_matched = copy _10._2") = some true ∧
+    (cupti_metadata_probe_nvidiactl_chip.code[18]?).map
+      (chipCall "Goto" "_44 = copy pci_matched; _0 = (move _43, move _44)") = some true ∧
     (cupti_metadata_probe_nvidiactl_chip.code[19]?).map
-      (chipCall "Goto" "_49 = copy pci_matched; _0 = (move _48, move _49)") = some true ∧
-    (cupti_metadata_probe_nvidiactl_chip.code[20]?).map
       (chipCall "Goto" "_0 = (const 0u32, const false)") = some true := by decide +kernel
 
 theorem chip_cache_match_flag :
@@ -1703,20 +1793,24 @@ theorem chip_card_operands :
 
 theorem chip_client_always_released {trace}
     (path : Walk «cupti_metadata_probe_nvidiactl_chip»
-      (branchTarget «cupti_metadata_probe_nvidiactl_chip» 1 true) trace 21) :
+      (branchTarget «cupti_metadata_probe_nvidiactl_chip» 1 true) trace 20) :
+    ∃ b ∈ trace, chipCall "rupti_cupti::metadata::rm_free" "copy root" b = true :=
+  Flow.precedesBy _ _ _ [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 21] (by decide +kernel) path
+
+theorem chip_free_ioctl {trace} (path : Walk cupti_metadata_rm_free 0 trace 4) :
     ∃ b ∈ trace, chipCall "rupti_cupti::metadata::ioctl" "read RM_FREE" b = true :=
-  Flow.precedesBy _ _ _ [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 22] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [0, 1, 5] (by decide +kernel) path
 
 theorem chip_control_closed_after_free {trace}
-    (path : Walk «cupti_metadata_probe_nvidiactl_chip» 13 trace 21) :
+    (path : Walk «cupti_metadata_probe_nvidiactl_chip» 12 trace 20) :
     ∃ b ∈ trace, chipCall "rupti_cupti::metadata::close_fd" "copy root.fd" b = true :=
-  Flow.precedesBy _ _ _ [13, 14, 15, 16, 17, 18, 22] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [12, 13, 14, 15, 16, 17, 21] (by decide +kernel) path
 
 theorem chip_owned_gpu_closed_before_control {trace}
     (path : Walk «cupti_metadata_probe_nvidiactl_chip»
-      (branchTarget «cupti_metadata_probe_nvidiactl_chip» 14 true) trace 18) :
+      (branchTarget «cupti_metadata_probe_nvidiactl_chip» 13 true) trace 17) :
     ∃ b ∈ trace, chipCall "rupti_cupti::metadata::close_fd" "copy client.gpu" b = true :=
-  Flow.precedesBy _ _ _ [15] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [14] (by decide +kernel) path
 
 theorem profiler_owned_start_no_snapshot {trace k}
     (path : Walk «cupti_profiler_op_start_pm»

@@ -252,14 +252,14 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 82:0-108:1
+    Source: 'src/core/counter_ops.rs', lines 96:0-123:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
-  open_nvidia_minor : Self → Array Std.U8 15#usize → RustM (Std.I32 ×
-    Self)
-  nvidia_minor_exists : Self → Array Std.U8 15#usize → RustM (Std.I32 ×
-    Self)
+  open_nvidia_minor : Self → Array Std.U8 15#usize → Std.U32 → RustM
+    (Std.I32 × Self)
+  nvidia_minor_exists : Self → Array Std.U8 15#usize → Std.U32 → RustM
+    (Std.I32 × Self)
   cuda_visible_ordinal : Self → Std.U32 → Std.U32 → RustM ((Std.I32 ×
     Std.U32) × Self)
   cuda_pci_bus_order : Self → RustM (Bool × Self)
@@ -280,6 +280,7 @@ structure counter_ops.GpuOs (Self : Type _) where
     (Std.I32 × Self)
   rm_alloc_sub : Self → profiler_ops.RmIds → Std.U32 → Std.U32 →
     Std.U32 → RustM (Std.I32 × Self)
+  rm_free : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
 
 /-- [rupti::rm_proto::Topology]
     Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 311:0-321:2
@@ -347,7 +348,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 110:0-138:1
+    Source: 'src/core/counter_ops.rs', lines 125:0-152:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -377,7 +378,6 @@ structure counter_ops.CounterOs (Self : Type _) where
     (Std.I32 × Self × profiler_ops.MapState)
   release_domains : Self → profiler_ops.RmIds → pma.Variant →
     pma.ChipProfile → RustM (Std.I32 × Self)
-  rm_free : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
   rm_sample_gpu : Self → Std.I32 → Std.U32 → Std.U32 → RustM ((Std.I32
     × Std.U64) × Self)
   acquire_fence : Self → RustM Self

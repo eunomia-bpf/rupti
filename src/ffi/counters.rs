@@ -132,11 +132,11 @@ impl GpuOs for SysCounterOs {
     fn open_nvidiactl(&mut self) -> i32 {
         raw_open_node(b"/dev/nvidiactl\0")
     }
-    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
-        raw_open_node(path)
+    fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        super::gpu::open_nvidia_minor(self, raw_open_node(path), minor, super::rm::fd_stat)
     }
-    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32 {
-        super::rm::minor_exists(path)
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        super::rm::minor_exists(path, minor)
     }
     fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
         unsafe {
@@ -259,6 +259,9 @@ impl GpuOs for SysCounterOs {
         };
         sub.alloc(0x2080, &mut sub_idx)
     }
+    fn rm_free(&mut self, id: RmIds) -> i32 {
+        unsafe { rupti_rm_free(&rm_from_ids(id)) }
+    }
 }
 
 impl CounterOs for SysCounterOs {
@@ -349,9 +352,6 @@ impl CounterOs for SysCounterOs {
     }
     fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32 {
         release_domains(&rm_from_ids(prof), v, bounds)
-    }
-    fn rm_free(&mut self, root: RmIds) -> i32 {
-        unsafe { rupti_rm_free(&rm_from_ids(root)) }
     }
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
         let mut time = Sample::default();

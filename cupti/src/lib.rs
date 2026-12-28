@@ -13,7 +13,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 extern "C" fn rust_eh_personality() {}
 use rupti::activity::{self, Work};
 use rupti::correlation::Stack;
-use rupti::{cupti_ops, graph};
+use rupti::{counter_ops, cupti_ops, graph};
 #[path = "../../src/ffi/gpu.rs"]
 mod gpu;
 use rupti::ring::{self, Record, Ring};

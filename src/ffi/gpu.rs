@@ -1,9 +1,8 @@
 //! Linux device and environment operations shared by both OpenRM clients.
+use crate::counter_ops::{is_nvidia_minor_dev, GpuOs};
 use core::ffi::c_char;
 
 pub(crate) const F_DUPFD_CLOEXEC: i32 = 1030;
-const S_IFMT: u32 = 0o170000;
-const S_IFCHR: u32 = 0o020000;
 
 #[cfg(target_arch = "x86_64")]
 #[repr(C)]
@@ -29,7 +28,8 @@ pub(crate) struct LinuxStat {
     st_uid: u32,
     st_gid: u32,
     st_rdev: u64,
-    _tail: [u64; 11],
+    _pad1: u64,
+    _tail: [u64; 10],
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -44,23 +44,19 @@ const _: () = assert!(
     core::mem::size_of::<LinuxStat>() == 128
         && core::mem::offset_of!(LinuxStat, st_mode) == 16
         && core::mem::offset_of!(LinuxStat, st_rdev) == 32
+        && core::mem::offset_of!(LinuxStat, _pad1) == 40
 );
 
-impl LinuxStat {
-    pub(crate) fn is_char(&self) -> bool {
-        self.st_mode & S_IFMT == S_IFCHR
-    }
-}
-
 extern "C" {
+    fn fstat(fd: i32, buf: *mut LinuxStat) -> i32;
     fn fstatat(dir: i32, path: *const c_char, buf: *mut LinuxStat, flags: i32) -> i32;
 }
 
-/// Only a missing node or a successful non-character stat may remove a slot.
+/// Only a missing node or a successful stat with the wrong identity removes a slot.
 pub(crate) fn probe_minor(mut stat: impl FnMut() -> Result<bool, i32>) -> i32 {
     for _ in 0..64 {
         match stat() {
-            Ok(is_char) => return i32::from(is_char),
+            Ok(matches) => return i32::from(matches),
             Err(2) => return 0,
             Err(4) => continue,
             Err(e) => return if e > 0 { -e } else { -5 },
@@ -69,18 +65,56 @@ pub(crate) fn probe_minor(mut stat: impl FnMut() -> Result<bool, i32>) -> i32 {
     -4
 }
 
-pub(crate) fn minor_exists(path: &[u8; 15]) -> i32 {
+pub(crate) fn minor_exists(path: &[u8; 15], expected_minor: u32) -> i32 {
     if path[14] != 0 {
         return -22;
     }
     let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
     probe_minor(|| unsafe {
         if fstatat(-100, path.as_ptr().cast(), st.as_mut_ptr(), 0) == 0 {
-            Ok(st.assume_init_ref().is_char())
+            let st = st.assume_init_ref();
+            Ok(is_nvidia_minor_dev(st.st_mode, st.st_rdev, expected_minor))
         } else {
             Err(*crate::common::__errno_location())
         }
     })
+}
+
+pub(crate) fn fd_stat(fd: i32) -> Result<(u32, u64), i32> {
+    let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
+    unsafe {
+        if fstat(fd, st.as_mut_ptr()) == 0 {
+            let st = st.assume_init_ref();
+            Ok((st.st_mode, st.st_rdev))
+        } else {
+            Err(*crate::common::__errno_location())
+        }
+    }
+}
+
+/// Recheck the opened descriptor even if discovery saw a matching path.
+pub(crate) fn open_nvidia_minor(
+    os: &mut impl GpuOs,
+    fd: i32,
+    minor: u32,
+    stat: impl Fn(i32) -> Result<(u32, u64), i32>,
+) -> i32 {
+    if fd < 0 {
+        return fd;
+    }
+    let rc = probe_minor(|| {
+        let (mode, rdev) = stat(fd)?;
+        Ok(is_nvidia_minor_dev(mode, rdev, minor))
+    });
+    if rc == 1 {
+        return fd;
+    }
+    os.close_fd(fd);
+    if rc == 0 {
+        -19
+    } else {
+        rc
+    }
 }
 
 /// The pointer must be null or a live getenv result. Never read beyond its NUL.

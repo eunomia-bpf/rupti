@@ -2,7 +2,7 @@
 
 use crate::cbid_names::{build_offsets, cstr_at};
 use crate::common::{__errno_location, valid, SavedErrno};
-use crate::gpu::{self, LinuxStat, F_DUPFD_CLOEXEC};
+use crate::gpu::{self, F_DUPFD_CLOEXEC};
 use crate::{ffi, fn_from_ptr};
 use core::ffi::{c_char, c_int, c_ulong, c_void};
 use core::ptr::null_mut;
@@ -46,7 +46,6 @@ static ATTR_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 extern "C" {
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
-    fn fstat(fd: c_int, buf: *mut LinuxStat) -> c_int;
     fn close(fd: c_int) -> c_int;
     #[cfg(not(test))]
     fn syscall(number: c_ulong, ...) -> isize;
@@ -58,9 +57,9 @@ extern "C" {
 #[path = "../../../tests/rust/chip_name.rs"]
 mod tests;
 #[cfg(not(test))]
-use gpu::minor_exists;
+use gpu::{fd_stat, minor_exists};
 #[cfg(test)]
-use tests::{ioctl, minor_exists, syscall};
+use tests::{fd_stat, ioctl, minor_exists, syscall};
 
 type PushFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type PopFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
@@ -262,7 +261,7 @@ fn open_node(path: &[u8; 15]) -> i32 {
         let e = unsafe { *__errno_location() };
         return if e > 0 { -e } else { -5 };
     }
-    let fd = if fd < 3 {
+    if fd < 3 {
         let dup = unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3) };
         let e = unsafe { *__errno_location() };
         unsafe { close(fd) };
@@ -272,13 +271,7 @@ fn open_node(path: &[u8; 15]) -> i32 {
         dup
     } else {
         fd
-    };
-    let mut st = core::mem::MaybeUninit::<LinuxStat>::zeroed();
-    if unsafe { fstat(fd, st.as_mut_ptr()) == 0 && st.assume_init().is_char() } {
-        return fd;
     }
-    unsafe { close(fd) };
-    -19
 }
 
 struct ChipOs {
@@ -287,13 +280,18 @@ struct ChipOs {
 
 impl GpuOs for ChipOs {
     fn open_nvidiactl(&mut self) -> i32 {
-        open_node(b"/dev/nvidiactl\0")
+        let fd = open_node(b"/dev/nvidiactl\0");
+        if fd < 0 || matches!(gpu::fd_stat(fd), Ok((mode, _)) if mode & 0o170000 == 0o020000) {
+            return fd;
+        }
+        self.close_fd(fd);
+        -19
     }
-    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32 {
-        open_node(path)
+    fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        gpu::open_nvidia_minor(self, open_node(path), minor, fd_stat)
     }
-    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32 {
-        minor_exists(path)
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32 {
+        minor_exists(path, minor)
     }
     fn cuda_visible_ordinal(&mut self, ordinal: u32, count: u32) -> (i32, u32) {
         let env = ffi::getenv_raw(c"CUDA_VISIBLE_DEVICES");
@@ -391,6 +389,11 @@ impl GpuOs for ChipOs {
         )
         .0
     }
+    fn rm_free(&mut self, id: RmIds) -> i32 {
+        let mut release = [id.client, id.parent, id.object, u32::MAX];
+        let rc = unsafe { ioctl(id.fd, RM_FREE, release.as_mut_ptr()) };
+        status(rc as i64, release[3])
+    }
 }
 
 fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> (u32, bool) {
@@ -406,8 +409,7 @@ fn probe_nvidiactl_chip(os: &mut ChipOs, index: u32) -> (u32, bool) {
         _ => 0,
     };
     let root = client.root;
-    let mut release = [root.client, 0, root.client, u32::MAX];
-    unsafe { ioctl(root.fd, RM_FREE, release.as_mut_ptr()) };
+    let _ = os.rm_free(root);
     if client.gpu >= 0 {
         os.close_fd(client.gpu);
     }

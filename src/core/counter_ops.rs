@@ -79,12 +79,26 @@ pub struct ActiveState {
     pub owned: Option<ClientState>,
 }
 
+pub fn linux_dev_major(rdev: u64) -> u32 {
+    (((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff)) as u32
+}
+
+pub fn linux_dev_minor(rdev: u64) -> u32 {
+    ((rdev & 0xff) | ((rdev >> 12) & !0xff)) as u32
+}
+
+pub fn is_nvidia_minor_dev(mode: u32, rdev: u64, expected_minor: u32) -> bool {
+    (mode & 0o170000) == 0o020000
+        && linux_dev_major(rdev) == 195
+        && linux_dev_minor(rdev) == expected_minor
+}
+
 pub trait GpuOs {
     fn open_nvidiactl(&mut self) -> i32;
-    fn open_nvidia_minor(&mut self, path: &[u8; 15]) -> i32;
+    fn open_nvidia_minor(&mut self, path: &[u8; 15], minor: u32) -> i32;
     /// Probe a character device without attaching the GPU, even when open would be denied.
     /// Return 1 for present, 0 for absent, or negative errno on failure.
-    fn nvidia_minor_exists(&mut self, path: &[u8; 15]) -> i32;
+    fn nvidia_minor_exists(&mut self, path: &[u8; 15], minor: u32) -> i32;
     /// Zero maps a mask entry, positive means unset, negative rejects the prefix.
     fn cuda_visible_ordinal(&mut self, ordinal: u32, _device_count: u32) -> (i32, u32) {
         (1, ordinal)
@@ -105,6 +119,7 @@ pub trait GpuOs {
     fn rm_gpu_info(&mut self, root: RmIds, id: u32) -> (i32, [u32; 8]);
     fn rm_alloc_dev(&mut self, root: RmIds, dev_obj: u32, instance: u64) -> i32;
     fn rm_alloc_sub(&mut self, root: RmIds, dev_obj: u32, sub_obj: u32, sub_idx: u32) -> i32;
+    fn rm_free(&mut self, id: RmIds) -> i32;
 }
 
 pub trait CounterOs: GpuOs {
@@ -131,7 +146,6 @@ pub trait CounterOs: GpuOs {
     fn rm_map(&mut self, root: RmIds, fd: i32, map: &mut MapState) -> i32;
     fn rm_unmap(&mut self, root: RmIds, map: &mut MapState) -> i32;
     fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32;
-    fn rm_free(&mut self, root: RmIds) -> i32;
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64);
     fn acquire_fence(&mut self);
     fn read_pma_packet(&self, base: usize, offset: u64) -> [u32; 8];
@@ -386,7 +400,7 @@ fn open_gpu_minor_ops<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
     let Some(path) = format_nvidia_path(minor) else {
         return -22;
     };
-    let raw_gpu = os.open_nvidia_minor(&path);
+    let raw_gpu = os.open_nvidia_minor(&path, minor);
     validate_opened_fd(os, raw_gpu)
 }
 
@@ -428,7 +442,7 @@ pub fn resolve_gpu_by_pci_ops<O: GpuOs>(
 
 fn minor_present<O: GpuOs>(os: &mut O, minor: u32) -> i32 {
     match format_nvidia_path(minor) {
-        Some(path) => os.nvidia_minor_exists(&path),
+        Some(path) => os.nvidia_minor_exists(&path, minor),
         None => -19,
     }
 }
@@ -628,6 +642,11 @@ pub fn client_subdevice_ops<O: GpuOs>(
     }
     let src = os.rm_alloc_sub(client.root, DEVICE, SUB, info[3]);
     if src != 0 {
+        let _ = os.rm_free(RmIds {
+            parent: client.root.client,
+            object: DEVICE,
+            ..client.root
+        });
         if gpu_fd >= 0 {
             os.close_fd(gpu_fd);
         }
