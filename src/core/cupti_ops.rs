@@ -481,6 +481,24 @@ pub fn profiler_pm_status(rc: i32) -> i32 {
     }
 }
 
+pub fn profiler_continuous(trigger_mode: u32) -> bool {
+    trigger_mode <= 1
+}
+
+/// Only an attached collector can supply counter snapshots without DMA.
+pub fn profiler_backend_status(owned: bool, dma: bool) -> i32 {
+    if owned && !dma {
+        27
+    } else {
+        0
+    }
+}
+
+pub fn profiler_stop_snapshot(owned: bool, dma: bool, published: u64) -> bool {
+    !owned && !dma && published == 0
+}
+
+/// Both periodic triggers use the same ring and a normalized nanosecond period.
 #[allow(clippy::too_many_arguments)]
 pub fn profiler_configure_check(
     running: bool,
@@ -495,21 +513,13 @@ pub fn profiler_configure_check(
     if running || stopped || sampling_interval == 0 || hw_buf_bytes == 0 {
         return (1, 0);
     }
-    if !profiler_valid_plan(plan_sig, plan_mask)
-        || trigger_mode > 1
-        || (plan_mask & !available) != 0
-    {
-        return (27, 0);
-    }
-    let continuous = trigger_mode == 0;
-    if continuous && !crate::pma::pm_interval_valid(sampling_interval) {
+    if !profiler_continuous(trigger_mode) || !crate::pma::pm_interval_valid(sampling_interval) {
         return (1, 0);
     }
-    let cap = if continuous {
-        hw_buf_bytes / PM_SAMPLE_SIZE
-    } else {
-        1
-    };
+    if !profiler_valid_plan(plan_sig, plan_mask) || (plan_mask & !available) != 0 {
+        return (27, 0);
+    }
+    let cap = hw_buf_bytes / PM_SAMPLE_SIZE;
     if cap == 0 {
         return (1, 0);
     }

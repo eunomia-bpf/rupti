@@ -82,28 +82,28 @@ theorem pmm_extra_registers_spec (v : Variant) :
 theorem pm_periodic_ticks_spec (v : Variant) (interval_ns : U64) :
     pm_periodic_ticks v interval_ns ⦃ r =>
       ∀ t, r = .Some t →
-        50000 ≤ interval_ns.val ∧ interval_ns.val ≤ 1000000 ∧
+        50000 ≤ interval_ns.val ∧ interval_ns.val ≤ 100000000 ∧
         t.val = interval_ns.val * 108 / 1000 ∧
-        5400 ≤ t.val ∧ t.val ≤ 108000 ∧
+        5400 ≤ t.val ∧ t.val ≤ 10800000 ∧ t.val < 2^32 ∧
         (v = .Hopper ∨ v = .Ada ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ⦄ := by
   unfold pm_periodic_ticks pm_interval_valid
   by_cases hlo : interval_ns ≥ 50000#u64
-  · by_cases hhi : interval_ns ≤ 1000000#u64
+  · by_cases hhi : interval_ns ≤ 100000000#u64
     · cases v <;> simp only [hlo, hhi, decide_true, ↓reduceIte, bind_ok]
       · simp [global_simps]
       · simp [global_simps]
       · simp [global_simps]
       · simp [global_simps]
       · step*; intro t ht; cases ht
-        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
+        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
       · step*; intro t ht; cases ht
-        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
+        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
       · step*; intro t ht; cases ht
-        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
+        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
       · step*; intro t ht; cases ht
-        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
+        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
       · step*; intro t ht; cases ht
-        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
+        exact ⟨by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by scalar_tac, by simp⟩
     · cases v <;> simp [hlo, hhi, global_simps]
   · cases v <;> simp [hlo, global_simps]
 

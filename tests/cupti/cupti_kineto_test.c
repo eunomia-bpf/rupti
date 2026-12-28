@@ -336,7 +336,7 @@ static void sampling(void) {
         OK(cuptiPmSamplingGetCounterAvailability(&available));
         assert(available.counterAvailabilityImageSize != 0);
         PmSamplingSetConfig setup = {
-            sizeof setup, NULL, object, image.configImageSize, config, 4096, 100, 1, 0};
+            sizeof setup, NULL, object, image.configImageSize, config, 4096, 50000, 1, 0};
         OK(cuptiPmSamplingSetConfig(&setup));
         PmSamplingGetCounterDataSize required = {sizeof required, NULL, object, names, 5, 2, 0};
         OK(cuptiPmSamplingGetCounterDataSize(&required));
@@ -348,11 +348,15 @@ static void sampling(void) {
         PmSamplingStart start = {sizeof start, NULL, object};
         PmSamplingStop stop = {sizeof stop, NULL, object};
         PmSamplingDecodeData decode = {sizeof decode, NULL, object, data, n, 0, 0};
+        PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, n, 0, 0, 0};
         OK(cuptiPmSamplingStart(&start));
-        OK(cuptiPmSamplingDecodeData(&decode));
+        for (int i = 0; i < 100 && info.numCompletedSamples < 2; ++i) {
+            usleep(1000);
+            OK(cuptiPmSamplingDecodeData(&decode));
+            OK(cuptiPmSamplingGetCounterDataInfo(&info));
+        }
         OK(cuptiPmSamplingStop(&stop));
         OK(cuptiPmSamplingDecodeData(&decode));
-        PmSamplingGetCounterDataInfo info = {sizeof info, NULL, data, n, 0, 0, 0};
         OK(cuptiPmSamplingGetCounterDataInfo(&info));
         assert(info.numTotalSamples == 2 && info.numCompletedSamples == 2);
         PmSamplingCounterDataGetSampleInfo sample = {sizeof sample, NULL, object, data, n, 0, 0, 0};

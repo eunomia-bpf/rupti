@@ -120,6 +120,8 @@ typedef struct {
     uint32_t words[20], peak_warps, reserved;
 } rupti_full_snapshot;
 int rupti_pm_attach_full(const rupti_counter_source *, const uint32_t extra[15], uint32_t peak_warps);
+/* Both snapshot calls require a borrowed collector. Auto-open sessions
+ * return -ENOTSUP and supply counters only through the DMA stream. */
 int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_snapshot *);
 int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
