@@ -1134,27 +1134,31 @@ unsafe fn op_sub_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
 }
 
 unsafe fn op_metric_properties(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
-    let p = unsafe { &mut *raw.cast::<ProfilerHostGetMetricProperties>() };
-    if p.p_metric_name.is_null() {
+    // CUDA 12.9's STRUCT_SIZE ends at metric_type, before four bytes of padding.
+    let p = raw.cast::<ProfilerHostGetMetricProperties>();
+    let name = unsafe { addr_of!((*p).p_metric_name).read() };
+    if name.is_null() {
         return 1;
     }
     let mut buf = [0u8; MAX_METRIC_NAME_LEN];
-    let Some((kind, metric, variant)) = (unsafe { read_cstr_bounded(p.p_metric_name, &mut buf) })
+    let Some((kind, metric, variant)) = (unsafe { read_cstr_bounded(name, &mut buf) })
         .and_then(|n| buf.get(..n))
         .and_then(|name| lookup_metric(name, true))
     else {
         return 17;
     };
-    p.p_description = metric.description.as_ptr();
-    p.p_hw_unit = metric.unit.as_ptr();
-    p.p_dim_unit = match variant {
+    let dimension = match variant {
         Some(5 | 21) => c"percent",
         Some(23) => c"cycle/second",
         Some(24..=30) => c"byte/second",
         _ => metric.dimension,
+    };
+    unsafe {
+        addr_of_mut!((*p).p_description).write(metric.description.as_ptr());
+        addr_of_mut!((*p).p_hw_unit).write(metric.unit.as_ptr());
+        addr_of_mut!((*p).p_dim_unit).write(dimension.as_ptr());
+        addr_of_mut!((*p).metric_type).write(kind);
     }
-    .as_ptr();
-    p.metric_type = kind;
     0
 }
 
@@ -1162,6 +1166,9 @@ unsafe fn op_max_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let p = unsafe { &mut *raw.cast::<ProfilerHostGetMaxNumHardwareMetricsPerPass>() };
     if !profiler_type_valid(p.profiler_type) {
         return 1;
+    }
+    if p.profiler_type == 0 {
+        return 27;
     }
     if !p.p_chip_name.is_null() {
         let mut buf = [0u8; MAX_METRIC_NAME_LEN];
@@ -2030,7 +2037,7 @@ profiler_entry!(
     cuptiProfilerHostGetMetricProperties,
     rs_host_metric_properties,
     ProfilerHostGetMetricProperties,
-    64,
+    60,
     Host,
     op_metric_properties
 );

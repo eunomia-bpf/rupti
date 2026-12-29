@@ -2603,7 +2603,7 @@ fn cupti_query_boundaries() {
         };
         assert_eq!(activity_attr_size(x), size);
         assert_eq!(thread_id_type_valid(x), x < 2);
-        assert_eq!(profiler_type_valid(x), x < 3);
+        assert_eq!(profiler_type_valid(x), matches!(x, 0 | 1));
         assert_eq!(activity_flag_valid(x as u8), x < 2);
     }
     for major in [i32::MIN, -1, 0, 5, 6, 8, 10, 12, i32::MAX] {

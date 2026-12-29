@@ -615,7 +615,7 @@ pub fn thread_id_type_valid(kind: u32) -> bool {
 }
 
 pub fn profiler_type_valid(kind: u32) -> bool {
-    kind <= 2
+    kind < 2
 }
 
 pub fn activity_flag_valid(enable: u8) -> bool {

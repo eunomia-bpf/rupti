@@ -590,7 +590,7 @@ static void suite(void) {
     {cuptiProfilerHostGetSupportedChips, 32},
     {cuptiProfilerHostGetBaseMetrics, 48},
     {cuptiProfilerHostGetSubMetrics, 56},
-    {cuptiProfilerHostGetMetricProperties, 64},
+    {cuptiProfilerHostGetMetricProperties, 60},
     {cuptiProfilerHostGetMaxNumHardwareMetricsPerPass, 48},
     {cuptiProfilerHostGetRangeName, 56},
   };

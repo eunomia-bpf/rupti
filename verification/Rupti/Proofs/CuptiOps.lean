@@ -990,7 +990,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
   step*
 
 @[step] theorem profiler_type_valid_spec (kind : U32) :
-    profiler_type_valid kind ⦃ b => b = true ↔ kind.val ≤ 2 ⦄ := by
+    profiler_type_valid kind ⦃ b => b = true ↔ kind.val < 2 ⦄ := by
   unfold profiler_type_valid
   step*
 

@@ -165,11 +165,10 @@ need their own calling convention and argument forwarding.
 
 Host discovery lists eight chips and 28 base metrics. Combining the returned
 bases and suffixes yields all 44 accepted metric spellings. Strings and tables
-belong to the library. Set `structSize` to `sizeof(params)` (64 bytes) for
-`cuptiProfilerHostGetMetricProperties`. The CUDA 12.9 size macro omits four
-bytes of trailing padding and reports 60, which the shim rejects. The shim
-returns fields through `metricType`. It leaves the newer CUDA 13.5 collection
-scope field untouched. PM sampling images contain no named ranges,
+belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
+CUDA 12.9 `CUpti_Profiler_Host_GetMetricProperties_Params_STRUCT_SIZE` (60 bytes)
+and the full 64-byte struct. It writes through `metricType` and leaves the
+CUDA 13.5 collection scope field untouched. PM sampling images contain no named ranges,
 so `cuptiProfilerHostGetRangeName` clears the output and returns
 `CUPTI_ERROR_NOT_SUPPORTED`.
 

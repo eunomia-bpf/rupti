@@ -292,6 +292,15 @@ static_assert(offsetof(CUpti_Profiler_Host_GetMetricProperties_Params, metricTyp
               offsetof(ProfilerHostGetMetricProperties, metricType));
 static_assert(sizeof(CUpti_Profiler_Host_GetMetricProperties_Params) == sizeof(ProfilerHostGetMetricProperties));
 static_assert(sizeof(ProfilerHostGetMetricProperties) == 64);
+#if CUDA_VERSION < 13000
+static_assert(CUpti_Profiler_Host_GetMetricProperties_Params_STRUCT_SIZE == 60);
+#else
+// The pinned CUDA 13.5 header adds metricCollectionScope in the former padding.
+static_assert(CUpti_Profiler_Host_GetMetricProperties_Params_STRUCT_SIZE == 64);
+#endif
+static_assert(CUPTI_PROFILER_TYPE_RANGE_PROFILER == 0);
+static_assert(CUPTI_PROFILER_TYPE_PM_SAMPLING == 1);
+static_assert(CUPTI_PROFILER_TYPE_PROFILER_INVALID == 2);
 static_assert(offsetof(CUpti_Profiler_Host_GetMaxNumHardwareMetricsPerPass_Params, structSize) ==
               offsetof(ProfilerHostGetMaxNumHardwareMetricsPerPass, structSize));
 static_assert(offsetof(CUpti_Profiler_Host_GetMaxNumHardwareMetricsPerPass_Params, pPriv) ==

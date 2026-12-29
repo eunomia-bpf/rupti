@@ -8486,7 +8486,7 @@ def cupti_ops.thread_id_type_valid (kind : Std.U32) : RustM Bool := do
     Source: 'src/core/cupti_ops.rs', lines 617:0-619:1
     Visibility: public -/
 def cupti_ops.profiler_type_valid (kind : Std.U32) : RustM Bool := do
-  ok (kind <= 2#u32)
+  ok (kind < 2#u32)
 
 /-- [rupti::cupti_ops::activity_flag_valid]:
     Source: 'src/core/cupti_ops.rs', lines 621:0-623:1

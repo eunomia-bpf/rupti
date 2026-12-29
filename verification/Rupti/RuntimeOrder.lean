@@ -5189,16 +5189,16 @@ theorem sub_metrics_lookup_before_output :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, 20, 21, 22, 23] (by decide +kernel) (by decide +kernel)
 
 theorem metric_properties_bounded_name_before_output :
-    Requires «cupti_profiler_op_metric_properties» 8 "core::ffi::c_str::as_ptr" "rupti_cupti::profiler::read_cstr_bounded" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 21, 22, 23] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_metric_properties» 17 "core::ffi::c_str::as_ptr" "rupti_cupti::profiler::read_cstr_bounded" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 26, 27, 28] (by decide +kernel) (by decide +kernel)
 
 theorem max_metrics_validate_before_chip :
-    Requires «cupti_profiler_op_max_metrics» 6 "rupti_cupti::profiler::read_cstr_bounded" "rupti::cupti_ops::profiler_type_valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 20] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_max_metrics» 8 "rupti_cupti::profiler::read_cstr_bounded" "rupti::cupti_ops::profiler_type_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 22] (by decide +kernel) (by decide +kernel)
 
 theorem max_metrics_bounded_name_before_search :
-    Requires «cupti_profiler_op_max_metrics» 10 "core::slice::iter::any" "rupti_cupti::profiler::read_cstr_bounded" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 13, 17, 18, 19, 20] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_max_metrics» 12 "core::slice::iter::any" "rupti_cupti::profiler::read_cstr_bounded" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 19, 20, 21, 22] (by decide +kernel) (by decide +kernel)
 
 theorem range_check_image_before_null :
     Requires «cupti_profiler_op_range_name» 7 "core::ptr::null" "core::ptr::const_ptr::is_null" :=

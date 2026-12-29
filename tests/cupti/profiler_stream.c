@@ -346,12 +346,16 @@ static void check_discovery(void) {
     ProfilerHostGetSupportedChips chips = {.structSize = sizeof chips};
     assert(!cuptiProfilerHostGetSupportedChips(&chips));
     assert(chips.numChips == sizeof expected / sizeof *expected);
-    ProfilerHostGetMaxNumHardwareMetricsPerPass max = {.structSize = sizeof max};
+    ProfilerHostGetMaxNumHardwareMetricsPerPass max = {.structSize = sizeof max, .profilerType = 2};
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 1);
+    max.profilerType = 0;
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 27);
+    max.profilerType = 1;
     assert(!cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) && max.maxMetricsPerPass == 20);
     for (size_t i = 0; i < chips.numChips; ++i) {
         max.pChipName = chips.ppChipNames[i];
         assert(!strcmp(max.pChipName, expected[i]));
-        max.profilerType = i % 3;
+        max.maxMetricsPerPass = 0;
         assert(!cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) && max.maxMetricsPerPass == 20);
     }
     max.pChipName = "unsupported";
@@ -365,7 +369,14 @@ static void check_discovery(void) {
     void *h = host.pHostObject;
     ProfilerHostGetBaseMetrics bases = {.structSize = sizeof bases, .pHostObject = h};
     ProfilerHostGetSubMetrics sub = {.structSize = sizeof sub, .pHostObject = h};
-    ProfilerHostGetMetricProperties prop = {.structSize = sizeof prop, .pHostObject = h};
+    ProfilerHostGetMetricProperties prop = {
+        .structSize = 59, .pHostObject = h, .pMetricName = "lts__t_sector_hit_rate.pct"
+    };
+    assert(cuptiProfilerHostGetMetricProperties(&prop) == 1);
+    prop.structSize = 60; // CUDA 12.9 STRUCT_SIZE through metricType
+    assert(!cuptiProfilerHostGetMetricProperties(&prop) && prop.metricType == 1);
+    assert(*prop.pDescription && *prop.pHwUnit && *prop.pDimUnit);
+    prop.structSize = sizeof prop;
     size_t total = 0;
     for (U type = 0; type <= 2; ++type) {
         bases.metricType = sub.metricType = type;
