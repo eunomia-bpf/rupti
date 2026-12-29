@@ -271,19 +271,17 @@ Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
 validates an SM-only stop. If the hardware stop is busy, Stop returns 13
 and the session stays running. Retry Stop. Once the hardware stops, Stop
 returns `CUPTI_SUCCESS` (0) even if its first drain fails. Stop defers
-the drain when a peak check is pending or confirmed intervals remain
-unread. This keeps a failed peak check for the tail from blocking
-previously confirmed intervals.
+the drain while a peak check is pending or the ring holds confirmed
+intervals or overflow.
 
-Decode copies confirmed intervals from the ring before reading hardware
+Decode reports confirmed intervals and overflow before reading hardware
 again. With space left, it reports `OTHER` (0) when it skips a live DMA
-read or still needs to read the stopped tail. The next Decode can pull
-once the ring is empty. If a generation-bound read succeeds and the
-next read fails, Decode delivers the confirmed intervals and reports
-`OTHER` (0) when space remains.
-After consuming them, the next Decode retries the read and returns 13 if
-still busy or 27 on replacement. A fallback batch awaiting a peak stays
-unavailable until the peak check succeeds.
+read or still needs to read the stopped tail. If a generation-bound
+read succeeds and a later read fails, Decode still delivers the confirmed
+results. Once those results are consumed, the next Decode retries the
+read. It returns 13 if still busy or 27 on replacement. A fallback batch,
+including an overflow with no samples, stays unavailable until the peak
+check succeeds.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -348,12 +346,15 @@ to decide what to do next.
   Continue with a fresh image.
 * `END_OF_RECORDS` (2) means decoding is complete.
 
-A short read without overflow confirms exhaustion. Two consecutive
-empty overflows after Stop also end the hardware tail with `overflow = 1`.
-Any progress resets this retry count. Decode releases the stopped ring
-once it has copied all buffered samples and confirmed the tail.
-A successful final peak retry can release the ring on that same call,
-even if the image fills exactly.
+If Stop receives a generation-bound overflow with no packets and the ring
+is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
+without another read. The second Decode retries the tail. A replacement
+returns 27 with the image, overflow and stop reason unchanged. A second
+empty overflow reports loss again and ends the tail with `END_OF_RECORDS`.
+A short read without overflow also confirms exhaustion. Progress resets
+the empty-overflow count. Decode releases the stopped ring once it has
+copied all buffered samples and confirmed the tail. A successful final
+peak retry can release it on that same call, even if the image fills exactly.
 
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
@@ -362,17 +363,20 @@ as unbounded. All nine DRAM and LTS throughput percentage names return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
 
-During polling, a busy snapshot (`CUPTI_ERROR_NOT_READY`, 13) skips
-one tick. The worker advances the deadline and tries again without
-latching an error. It limits each sleep to 2 ms between shutdown checks.
-Live Decode reports `END_OF_RECORDS` (2) when it copies all
-published intervals into an image with space left. Later ticks can
+During polling, a busy snapshot (`CUPTI_ERROR_NOT_READY`, 13) invalidates
+the baseline. The next valid snapshot replaces it without emitting an
+interval. This prevents a counter reset during the gap from looking like
+a wrap. The worker keeps the sampling deadline and limits each sleep to
+2 ms between shutdown checks. Live Decode reports `END_OF_RECORDS` (2)
+when it copies all published intervals with space left. Later ticks can
 still publish more intervals.
 
-When Stop joins the worker before the first tick, it tries to take a final
-snapshot. If the snapshot is busy, Stop succeeds and Decode retries it.
-Status 13 leaves the stopped ring intact. On success, Decode copies the
-sample and releases the exhausted ring.
+Stop joins the worker. If no interval was published, it attempts one
+final snapshot only when the baseline remains valid. A busy final read
+or an unresolved polling gap leaves zero samples and Stop succeeds.
+A permanent read error still propagates. Decode never samples the
+collector. It drains the empty stopped ring, reports `END_OF_RECORDS`
+and releases the ring for immediate restart.
 
 The v2 header holds a 32-bit count and a 32-bit session tag. Bit 31 marks
 unbounded timing. The nonzero low 31 bits come from FNV-1a over the library's
@@ -429,16 +433,16 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 555/555 core
 functions (779/779 including 224 loop definitions and bodies), with
-2,389 theorems across 25,553 audited declarations.
-Control-flow checks span 2,520 MIR bodies in 44/44
-Rust files, with 1,129 `Requires` claims in 1,127 theorems.
-The [source budget](../tests/budget.sh) counts 32,149 production
-SLOC. The verified core accounts for 9,446 (29.38%) and the native
-TCB for 22,703 (70.62%). The latter includes 113 atomic adapter SLOC
-and 22,590 FFI/C SLOC (2,288 FFI, 20,095 CUPTI and 207 headers).
+2,393 theorems across 25,568 audited declarations.
+Control-flow checks span 2,519 MIR bodies in 44/44
+Rust files, with 1,128 `Requires` claims in 1,126 theorems.
+The [source budget](../tests/budget.sh) counts 32,145 production
+SLOC. The verified core accounts for 9,446 (29.39%) and the native
+TCB for 22,699 (70.61%). The latter includes 113 atomic adapter SLOC
+and 22,586 FFI/C SLOC (2,288 FFI, 20,091 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,816 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,813 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

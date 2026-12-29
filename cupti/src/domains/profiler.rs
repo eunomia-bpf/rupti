@@ -412,7 +412,6 @@ struct CtrlState {
     dma_more: bool,
     dma_ov_empty: bool,
     peak_gen: u64,
-    final_sample_pending: bool,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
     pending_close: bool, // Unpublished reader still needs closing.
@@ -442,7 +441,6 @@ impl CtrlState {
             dma_more: false,
             dma_ov_empty: false,
             peak_gen: 0,
-            final_sample_pending: false,
             peak_pending: false,
             peaks_ok: false,
             pending_close: false,
@@ -461,6 +459,7 @@ struct ProfilerSlot {
     busy: AtomicBool,
     object: AtomicPtr<c_void>,
     quit: AtomicBool,
+    reprime: AtomicBool,
     error: AtomicI32,
     published: AtomicU64,
     cfg: UnsafeCell<RunConfig>,
@@ -476,6 +475,7 @@ impl ProfilerSlot {
             busy: AtomicBool::new(false),
             object: AtomicPtr::new(null_mut()),
             quit: AtomicBool::new(false),
+            reprime: AtomicBool::new(false),
             error: AtomicI32::new(0),
             published: AtomicU64::new(0),
             cfg: UnsafeCell::new(RunConfig {
@@ -882,7 +882,7 @@ unsafe fn copy_sample(slot: &ProfilerSlot, ctrl: &mut CtrlState, out: *mut u8) -
     true
 }
 
-unsafe fn collect_sample(slot: &ProfilerSlot) -> c_int {
+unsafe fn collect_sample(slot: &ProfilerSlot, reprime: bool) -> c_int {
     let (cfg, prev) = unsafe { (&*slot.cfg.get(), &mut *slot.previous.get()) };
     let mut current = FullSnapshot::default();
     let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, &mut current) };
@@ -891,6 +891,11 @@ unsafe fn collect_sample(slot: &ProfilerSlot) -> c_int {
     }
     if current.time < prev.time || current.peak_warps != prev.peak_warps {
         return 27;
+    }
+    if reprime {
+        // A borrowed collector may have changed during a busy tick.
+        *prev = current;
+        return 0;
     }
     if current.time == prev.time {
         return 0;
@@ -933,11 +938,15 @@ unsafe extern "C" fn sample_worker(arg: *mut c_void) -> *mut c_void {
         let rc = if rc != 0 {
             27
         } else {
-            unsafe { collect_sample(slot) }
+            unsafe { collect_sample(slot, slot.reprime.load(Ordering::SeqCst)) }
         };
-        if rc != 0 && rc != 13 {
+        if rc == 13 {
+            slot.reprime.store(true, Ordering::SeqCst);
+        } else if rc != 0 {
             slot.error.store(rc, Ordering::SeqCst);
             break;
+        } else {
+            slot.reprime.store(false, Ordering::SeqCst);
         }
         deadline = profiler_deadline_catchup(deadline, ffi::clock_ns(CLOCK_MONOTONIC), interval);
     }
@@ -963,7 +972,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     ctrl.dma_stream = false;
     ctrl.dma_more = false;
     ctrl.dma_ov_empty = false;
-    ctrl.final_sample_pending = false;
+    slot.reprime.store(false, Ordering::SeqCst);
     // Disable still needs the collector identity after the final Decode.
     ctrl.peak_pending = false;
     ctrl.session = 0;
@@ -1870,10 +1879,10 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         ctrl.dma_ov_empty = false;
         ctrl.dma_primed = false;
         ctrl.dma_overflow = false;
-        ctrl.final_sample_pending = false;
         ctrl.peak_pending = false;
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
+        slot.reprime.store(false, Ordering::SeqCst);
         slot.error.store(0, Ordering::SeqCst);
     }
     let start_rc = unsafe { start_continuous_backend(slot) };
@@ -1920,12 +1929,11 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
             dma_stream,
             slot.published.load(Ordering::SeqCst),
         )
+        && !slot.reprime.load(Ordering::SeqCst)
     {
-        let snap_rc = unsafe { collect_sample(slot) };
-        if snap_rc == 13 {
-            // The worker has joined. Only the final snapshot needs a retry.
-            ctrl.final_sample_pending = true;
-        } else if snap_rc != 0 {
+        // Stop is the last chance to sample. A busy read leaves no interval.
+        let snap_rc = unsafe { collect_sample(slot, false) };
+        if snap_rc != 0 && snap_rc != 13 {
             err = snap_rc;
         }
     }
@@ -1993,19 +2001,8 @@ fn decode_completion(
 }
 
 fn has_confirmed_samples(slot: &ProfilerSlot, ctrl: &CtrlState) -> bool {
-    !ctrl.peak_pending && slot.published.load(Ordering::SeqCst) > ctrl.consumed
-}
-
-unsafe fn retry_final_sample(slot: &ProfilerSlot) -> c_int {
-    let ctrl = unsafe { &mut *slot.ctrl.get() };
-    if !ctrl.final_sample_pending {
-        return 0;
-    }
-    let snap_rc = unsafe { collect_sample(slot) };
-    if snap_rc != 13 {
-        ctrl.final_sample_pending = false;
-    }
-    snap_rc
+    !ctrl.peak_pending
+        && (ctrl.dma_overflow || slot.published.load(Ordering::SeqCst) > ctrl.consumed)
 }
 
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
@@ -2041,16 +2038,15 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if header.count > 0 && (header.session != ctrl_session || header.peak_dram_bps != ctrl_dram) {
         return 1;
     }
-    let snap_rc = unsafe { retry_final_sample(slot) };
-    if snap_rc != 0 {
-        return snap_rc;
-    }
-    let ctrl_consumed = unsafe { (*slot.ctrl.get()).consumed };
-    let buffered = slot.published.load(Ordering::SeqCst) > ctrl_consumed;
+    let (ctrl_consumed, ctrl_overflow) = unsafe {
+        let ctrl = &*slot.ctrl.get();
+        (ctrl.consumed, ctrl.dma_overflow)
+    };
+    let buffered = (slot.published.load(Ordering::SeqCst) > ctrl_consumed) | ctrl_overflow;
     let skipped_drain = dma_stream & (peak_pending | buffered);
     if dma_stream && !skipped_drain {
         let pull_rc = unsafe { pull_dma_samples(slot, true) };
-        // A later read can fail after a generation-bound round published intervals.
+        // A later read can fail after a generation-bound round published intervals or overflow.
         if pull_rc != 0 && !has_confirmed_samples(slot, unsafe { &*slot.ctrl.get() }) {
             return pull_rc;
         }

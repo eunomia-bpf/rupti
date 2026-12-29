@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,389 theorems across 25,553 audited declarations |
+| Byte-identical extraction and proof audit | 2,393 theorems across 25,568 audited declarations |
 | Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
-| Control flow | 2,520 distinct MIR bodies from 44/44 Rust files, 1,129 `Requires` claims in 1,127 theorems |
-| Production code | 32,149 SLOC, including 9,446 verified core (29.38%) and 22,703 native TCB (70.62%) |
-| Native code | 22,590 FFI/C SLOC (2,288 FFI, 20,095 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,816 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,519 distinct MIR bodies from 44/44 Rust files, 1,128 `Requires` claims in 1,126 theorems |
+| Production code | 32,145 SLOC, including 9,446 verified core (29.39%) and 22,699 native TCB (70.61%) |
+| Native code | 22,586 FFI/C SLOC (2,288 FFI, 20,091 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,813 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -235,18 +235,29 @@ and reports `OTHER` (0) with exactly two read attempts. The next Decode
 returns 13 while busy. After recovery, the fourth read supplies one more
 interval ending at 25,700,000 ns and Decode reports `END_OF_RECORDS` (2).
 
-For borrowed polling, the test waits for at least two published samples,
-injects one `-EBUSY` tick (13) and observes another successful snapshot.
-Stop, Decode and Disable all succeed. The test compares the interval count
-with the successful snapshots since the baseline and checks timestamp
-continuity. A separate live Decode exhausts the published intervals in a
-300-sample image. Both runs report `END_OF_RECORDS` (2) with zero overflow.
+When the generation-bound Stop drain reports overflow with no packets,
+the first Decode makes no new drain attempt. It returns zero samples,
+`overflow = 1` and `OTHER` (0). With persistent loss the second Decode
+reports overflow again, returns `END_OF_RECORDS` (2) and permits immediate
+restart. In a separate run, the test arms `DRAIN_RACE` after Stop. The
+first Decode still reports the loss. The second attempts the drain, gets
+27 and preserves every image byte, the overflow flag and the stop reason.
 
-In the final snapshot test, Stop runs before the first 100 ms tick.
-The full snapshot callback returns `-EBUSY` twice. Stop succeeds and the
-first Decode returns 13 with an empty image. Start still returns 1. The
-next Decode delivers one sample, reports `END_OF_RECORDS` and permits
-an immediate restart.
+The borrowed polling test injects `-EBUSY` after at least two published
+intervals. The provider resets all counter words while advancing the
+timestamp and preserving the warp peak. Excluding the Enable probe, the
+interval count equals the successful snapshot count minus two for the
+Start and replacement baselines. The test checks the single missing
+interval and all 20 deltas in each published sample. A separate live
+Decode exhausts the published intervals in a 300-sample image. Both runs
+report `END_OF_RECORDS` (2) with zero overflow.
+
+Stop before the first 100 ms tick encounters one busy final snapshot and
+succeeds. The test advances the simulated workload by 100 ticks and waits
+110 ms. Decode performs no snapshot, returns zero samples and
+`END_OF_RECORDS`, and permits immediate restart. The same empty result
+holds when the first worker tick is busy and Stop joins before recovery.
+A final `-ENODEV` still makes Stop return 27.
 
 On the fallback provider, live SM-only Decode and Stop return 27 for
 `-ENODEV` and 13 for either `-EBUSY` or `-EAGAIN` before the hardware
@@ -306,13 +317,13 @@ deferred SM-only tail. Replacement during that read also returns 27
 and leaves the one-interval image intact. A busy post-read check returns
 13 and the retry appends the second interval without another read.
 
-The stopped overflow test defers the first drain to Decode. An empty
+The fallback overflow test defers the first drain to Decode. An empty
 overflow response reports overflow and `OTHER` (0). The next two snapshots
 produce one interval from 100,000 to 200,000 ns. Only the following empty
 read without overflow reports `END_OF_RECORDS` (2). A fourth Decode issues
 no read. With persistent overflow, the second empty read reports
 `overflow = 1` and `END_OF_RECORDS`. Another Decode performs no read
-and a fresh Start succeeds. The replacement test still returns 27
+and a fresh Start succeeds. Replacement before confirmation returns 27
 without publishing overflow.
 
 A busy peak query at Enable returns 13 without publishing a handle.

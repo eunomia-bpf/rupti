@@ -18,7 +18,8 @@ struct refresh_control {
     unsigned batch_snapshots;
     int busy_after_batch;
     atomic_uint poll_snapshots;
-    atomic_int snapshot_busy;
+    atomic_int snapshot_busy, snapshot_error;
+    unsigned reset_tick, extra_ticks;
     int missing_on_query, probe_zero;
     unsigned queries, starts, drains, stops, closes, snapshots;
     int start_error, close_error, close_busy, close_removed, after_close, keep_on_error, empty, after_drain, replace_on_drain;
@@ -192,20 +193,28 @@ int rupti_pm_snapshot_full(uint32_t ordinal, Q (*now)(void), rupti_full_snapshot
         assert(!opened[ordinal]); // Never read domain clocks after auto-open.
         return -ENODEV;
     }
+    if (!ordinal && pm_refresh.snapshot_error)
+        return pm_refresh.snapshot_error;
     if (!ordinal && pm_refresh.snapshot_busy) {
+        // A replacement keeps the same clock and warp peak but starts counters at zero.
+        pm_refresh.reset_tick = ticks[0] + pm_refresh.extra_ticks + 1;
         --pm_refresh.snapshot_busy;
         return -EBUSY;
     }
     assert(now());
     static const U increments[20] = {10, 5, 80, 90, 20, 15, 100, 50, 60, 40,
                                      50, 11, 12, 13, 14, 15, 16, 17, 18, 19};
-    U tick = ++ticks[ordinal];
-    if (!ordinal)
+    U tick = ++ticks[ordinal], base = 4;
+    if (!ordinal) {
         ++pm_refresh.poll_snapshots;
+        tick += pm_refresh.extra_ticks;
+        if (pm_refresh.reset_tick)
+            base = pm_refresh.reset_tick;
+    }
     out->time = (Q)tick * 100000 + ordinal;
     out->peak_warps = 20;
     for (U i = 0; i < 20; ++i)
-        out->words[i] = (tick - 4) * increments[i] * (ordinal + 1);
+        out->words[i] = (tick - base) * increments[i] * (ordinal + 1);
     return 0;
 }
 
@@ -2198,6 +2207,48 @@ static void check_confirmed_batch(struct refresh_control *state, int stopped) {
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
+static void check_confirmed_overflow(struct refresh_control *state, int replace) {
+    *state = (struct refresh_control){.overflow_only = 1};
+    MetricPlan plan = {0x52555032, 1u << 2};
+    void *obj = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 1);
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(!cuptiPmSamplingStart(&start));
+    struct { ImageHeader header; CounterSample sample; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(state->gen_drain_attempts == 1 && state->drains == 1);
+    if (replace)
+        state->race = DRAIN_RACE;
+
+    // Report the confirmed loss before attempting any more hardware reads.
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(!image.header.count && decode.overflow == 1 && decode.decodeStopReason == 0);
+    assert(state->gen_drain_attempts == 1 && !state->rejected);
+    assert(cuptiPmSamplingStart(&start) == 1);
+
+    decode.overflow = 0;
+    decode.decodeStopReason = 7;
+    if (replace) {
+        uint8_t saved[sizeof image];
+        memcpy(saved, data, sizeof saved);
+        assert(cuptiPmSamplingDecodeData(&decode) == 27);
+        assert(!memcmp(saved, data, sizeof saved) && !decode.overflow && decode.decodeStopReason == 7);
+        assert(state->gen_drain_attempts == 2 && state->drains == 1 && state->rejected == 1);
+    } else {
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(!image.header.count && decode.overflow == 1 && decode.decodeStopReason == 2);
+        assert(state->gen_drain_attempts == 2 && state->drains == 2);
+        state->overflow_only = 0;
+        assert(!cuptiPmSamplingStart(&start));
+    }
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    if (replace)
+        check_reenable(state);
+}
+
 static void check_borrowed_polling(struct refresh_control *state, int live) {
     *state = (struct refresh_control){0};
     PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
@@ -2213,7 +2264,8 @@ static void check_borrowed_polling(struct refresh_control *state, int live) {
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 1};
     PmSamplingStop stop = {sizeof stop, NULL, obj};
-    unsigned baseline = state->poll_snapshots + 1; // Start takes one synchronous snapshot.
+    state->poll_snapshots = 0; // Exclude the Enable probe.
+    const unsigned baseline = 1; // Start takes one synchronous snapshot.
     assert(!cuptiPmSamplingStart(&(PmSamplingStart){sizeof(PmSamplingStart), NULL, obj}));
     // Entering the third worker snapshot guarantees the first two were published.
     uint64_t deadline = monotonic_ns() + 2000000000;
@@ -2229,23 +2281,32 @@ static void check_borrowed_polling(struct refresh_control *state, int live) {
             usleep(500);
         assert(!state->snapshot_busy);
         unsigned before = state->poll_snapshots;
-        while (state->poll_snapshots <= before && monotonic_ns() < deadline)
+        while (state->poll_snapshots < before + 3 && monotonic_ns() < deadline)
             usleep(500);
-        assert(state->poll_snapshots > before);
+        assert(state->poll_snapshots >= before + 3);
     }
     assert(!cuptiPmSamplingStop(&stop));
     assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(image.header.count == state->poll_snapshots - baseline);
+    assert(image.header.count == state->poll_snapshots - (live ? 1 : 2));
     assert(!decode.overflow && decode.decodeStopReason == 2);
+    const U expected[20] = {10, 5, 80, 90, 20, 15, 100, 50, 60, 40,
+                            50, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+    unsigned gaps = 0;
     for (unsigned i = 0; i < image.header.count; ++i) {
-        assert(image.samples[i].end == image.samples[i].start + 100000);
-        if (i)
-            assert(image.samples[i].start == image.samples[i - 1].end);
+        const CounterSample *sample = &image.samples[i];
+        assert(sample->end == sample->start + 100000);
+        assert(!memcmp(sample->delta, expected, sizeof expected));
+        if (i && sample->start != image.samples[i - 1].end) {
+            assert(sample->start == (Q)state->reset_tick * 100000);
+            assert(sample->start == image.samples[i - 1].end + 100000);
+            ++gaps;
+        }
     }
+    assert(gaps == (unsigned)!live);
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
-static void check_final_snapshot_retry(struct refresh_control *state) {
+static void check_busy_stop_snapshot(struct refresh_control *state) {
     *state = (struct refresh_control){0};
     PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
     assert(!cuptiPmSamplingEnable(&enable));
@@ -2262,14 +2323,34 @@ static void check_final_snapshot_retry(struct refresh_control *state) {
     PmSamplingStart start = {sizeof start, NULL, obj};
     PmSamplingStop stop = {sizeof stop, NULL, obj};
     assert(!cuptiPmSamplingStart(&start));
-    state->snapshot_busy = 2;
-    assert(!cuptiPmSamplingStop(&stop) && state->snapshot_busy == 1);
-    assert(cuptiPmSamplingDecodeData(&decode) == 13 && !state->snapshot_busy);
-    assert(!image.header.count && decode.decodeStopReason == 7 && decode.overflow == 1);
-    assert(cuptiPmSamplingStart(&start) == 1);
+    unsigned before = state->poll_snapshots;
+    state->snapshot_busy = 1;
+    assert(!cuptiPmSamplingStop(&stop) && !state->snapshot_busy);
+    assert(state->poll_snapshots == before);
+    state->extra_ticks = 100; // Unrelated GPU work after Stop.
+    usleep(110000);
     assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(image.header.count == 1 && decode.decodeStopReason == 2 && !decode.overflow);
-    assert(image.samples[0].end - image.samples[0].start == 100000);
+    assert(state->poll_snapshots == before && !image.header.count);
+    assert(decode.decodeStopReason == 2 && !decode.overflow);
+
+    // A busy first worker tick also invalidates the synchronous baseline.
+    assert(!cuptiPmSamplingStart(&start));
+    state->snapshot_busy = 1;
+    uint64_t deadline = monotonic_ns() + 2000000000;
+    while (state->snapshot_busy && monotonic_ns() < deadline)
+        usleep(500);
+    assert(!state->snapshot_busy && !cuptiPmSamplingStop(&stop));
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(state->poll_snapshots == before + 1 && !image.header.count);
+    assert(decode.decodeStopReason == 2 && !decode.overflow);
+
+    assert(!cuptiPmSamplingStart(&start));
+    state->snapshot_error = -ENODEV;
+    assert(cuptiPmSamplingStop(&stop) == 27);
+    state->snapshot_error = 0;
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(state->poll_snapshots == before + 2 && !image.header.count);
+    assert(decode.decodeStopReason == 2 && !decode.overflow);
     assert(!cuptiPmSamplingStart(&start));
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
@@ -2286,9 +2367,11 @@ static void check_generation_dispatch(void) {
     check_stopped_generation(state, 1);
     check_confirmed_batch(state, 1);
     check_confirmed_batch(state, 0);
+    check_confirmed_overflow(state, 0);
+    check_confirmed_overflow(state, 1);
     check_borrowed_polling(state, 0);
     check_borrowed_polling(state, 1);
-    check_final_snapshot_retry(state);
+    check_busy_stop_snapshot(state);
     *state = (struct refresh_control){.zero_generation = 1};
     PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
     assert(cuptiPmSamplingEnable(&enable) == 27 && !enable.pPmSamplingObject);
