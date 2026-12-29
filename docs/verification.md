@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,267 theorems** across **24,964 audited declarations**.
+The build checks **2,281 theorems** across **25,000 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,501 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,504 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,116** kernel-checked `Requires` claims in **1,114** theorems.
+  contains **1,118** kernel-checked `Requires` claims in **1,116** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -153,7 +153,10 @@ releases the ring and preserves the identity for retry.
 The control-flow proofs check the four slot shifts, their union (1548)
 and the ownership dispatch. On identified DMA streams, plans using LTS
 slot 2 or DRAM slots 3, 9 or 10 require checks. Decode also checks any
-deferred hardware tail after Stop. Live SM-only Decode skips the query.
+deferred hardware tail after Stop. `profiler_pull_unchecked_requires_owner`
+covers the fallback path even for SM-only plans. Only a generation-bound
+drain lets these plans skip the query during live Decode or the first
+Stop drain.
 The first read and each path from one read to the next cross the
 ownership guard. Its checked branch queries the collector
 before the read. Busy and mismatch paths exit without another read,
@@ -206,6 +209,14 @@ update. Success appends the base and increments the count. Failure keeps
 the array and count unchanged. Both branches preserve the count bound
 for the next slot.
 
+`exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
+returns `(-5, 0)` with the OS state and base array left by unit programming.
+The control-flow proof follows the zero branch through return without
+building or executing the trigger batch. The allocation proof checks
+that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
+only on status `0x40` or `0x3a`, using the first 15 words (120 bytes)
+for pre-545 drivers.
+
 For an active programmed stream, `client_stop_periodic_ops_checked`
 connects the combined trigger and unit-disarm batch to its hardware
 reply. `shutdown_all_or_none` proves that the writes preserve mode 0.
@@ -251,9 +262,13 @@ before cleanup probes the full or basic snapshot callback. A second
 `-ENODEV` confirms loss. A missing callback or any other result keeps
 the handle for retry.
 
-The cleanup loop disables published slots and retries pending closes
-on unpublished slots. It keeps its first error and continues across ordinals.
-It clears initialization only on success. The Finalize error path
+Finalize and shutdown claim each profiler and host slot with an acquire-release
+swap. Busy branches skip the slot without dereferencing it and report 12
+if no earlier error occurred. The profiler loop disables published slots
+and retries pending closes on unpublished slots. Each loop releases the
+claim before advancing. Deinitialize calls `profiler_cleanup_locked` only
+after claiming both tables and avoids a second swap. Both paths keep the
+first error and clear initialization only on success. The Finalize error path
 reopens the entry gate and returns that status without resetting the
 rest of the runtime.
 
@@ -287,18 +302,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,143 |
+| Verified safe Rust modules (`src/core/`) | 9,146 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,247 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,982 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,253 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,010 |
 | Public headers | 206 |
-| Total | 31,691 |
+| Total | 31,728 |
 
-The verified core accounts for **28.85%** of production SLOC. The native
-TCB accounts for **22,548 SLOC (71.15%)**, including the 113-line atomic
-adapter and 22,435 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.408. Rust FFI and CUPTI contain
-**1,806** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **28.83%** of production SLOC. The native
+TCB accounts for **22,582 SLOC (71.17%)**, including the 113-line atomic
+adapter and 22,469 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.407. Rust FFI and CUPTI contain
+**1,809** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

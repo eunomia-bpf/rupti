@@ -1072,9 +1072,9 @@ unsafe fn pull_dma_samples(slot: &ProfilerSlot, decoding: bool) -> c_int {
         return 0;
     }
     let refresh = ctrl.config.mask & PM_PEAK_SLOT_MASK != 0;
-    // SM-only plans need ownership checks only for a deferred hardware tail.
-    let tracked = ctrl.dma_stream && cfg.reader.close.is_some() && ctrl.peaks_ok;
-    let check_owner = tracked && (refresh || (decoding && ctrl.stopped));
+    // Only a generation-bound drain can validate an SM-only read itself.
+    let check_owner = ctrl.peaks_ok
+        && (cfg.reader.stream_drain_gen.is_none() || refresh || (decoding && ctrl.stopped));
     // Commit successful rounds even if a later read failed.
     let (mut overflow, mut more, mut drained) = (false, false, false);
     let rc =
@@ -1220,25 +1220,58 @@ unsafe fn retry_pending_close(cfg: &mut RunConfig, ctrl: &mut CtrlState) -> c_in
     0
 }
 
-pub(crate) fn profiler_cleanup() -> c_int {
-    let mut rc = 0 as c_int;
-    let mut i = 0usize;
-    while i < PM_MAX_GPUS {
-        if let Some(p) = PROFILERS.get(i) {
-            let status = if !p.object.load(Ordering::Acquire).is_null() {
-                unsafe { disable_pm_slot(p) }
-            } else {
-                unsafe { retry_pending_close(&mut *p.cfg.get(), &mut *p.ctrl.get()) }
-            };
-            if rc == 0 {
-                rc = status;
-            }
-        }
-        if let Some(h) = HOSTS.get(i) {
-            h.object.store(null_mut(), Ordering::Release);
-        }
-        i += 1;
+// The caller holds p.busy, including for unpublished readers.
+unsafe fn cleanup_pm_slot_locked(p: &ProfilerSlot) -> c_int {
+    if !p.object.load(Ordering::Acquire).is_null() {
+        unsafe { disable_pm_slot(p) }
+    } else {
+        unsafe { retry_pending_close(&mut *p.cfg.get(), &mut *p.ctrl.get()) }
     }
+}
+
+// Deinitialize already owns every profiler and host slot.
+unsafe fn profiler_cleanup_locked() -> c_int {
+    let mut rc = 0;
+    for p in &PROFILERS {
+        let status = unsafe { cleanup_pm_slot_locked(p) };
+        if rc == 0 {
+            rc = status;
+        }
+    }
+    for h in &HOSTS {
+        h.object.store(null_mut(), Ordering::Release);
+    }
+    finish_cleanup(rc)
+}
+
+pub(crate) fn profiler_cleanup() -> c_int {
+    let mut rc = 0;
+    for p in &PROFILERS {
+        let status = if p.busy.swap(true, Ordering::AcqRel) {
+            12
+        } else {
+            let status = unsafe { cleanup_pm_slot_locked(p) };
+            p.busy.store(false, Ordering::Release);
+            status
+        };
+        if rc == 0 {
+            rc = status;
+        }
+    }
+    for h in &HOSTS {
+        if h.busy.swap(true, Ordering::AcqRel) {
+            if rc == 0 {
+                rc = 12;
+            }
+        } else {
+            h.object.store(null_mut(), Ordering::Release);
+            h.busy.store(false, Ordering::Release);
+        }
+    }
+    finish_cleanup(rc)
+}
+
+fn finish_cleanup(rc: c_int) -> c_int {
     if rc == 0 {
         PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
     }
@@ -1276,7 +1309,7 @@ unsafe fn op_deinitialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_in
         i += 1;
     }
     let rc = if n == 2 * PM_MAX_GPUS {
-        profiler_cleanup()
+        unsafe { profiler_cleanup_locked() }
     } else {
         12
     };

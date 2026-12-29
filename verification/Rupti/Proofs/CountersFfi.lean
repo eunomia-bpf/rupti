@@ -1104,6 +1104,27 @@ theorem exec_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_
   simp [pma.pm_periodic_ticks, interval_out_of_range ns bad,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
 
+/-- If no unit armed, setup returns the exact state after programming.
+    No trigger batch is needed to establish the result, even for an arbitrary OS. -/
+theorem exec_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops.CounterOs O)
+    (os prepared muxed programmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
+    (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (trigger : pma.pm_periodic_start_index v = ok (.Some start))
+    (init : rm_proto.Batch.empty 1#u32 = ok empty)
+    (build : counter_ops.exec_periodic_setup_ops_loop0 v ns start empty 0#u32 0#i32 true =
+      ok (setup, idx, 0#i32))
+    (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks = ok muxed)
+    (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks armed =
+      ok (0#usize, programmed, bases)) :
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns armed =
+      ok (((-5)#i32, 0#usize), programmed, bases) := by
+  unfold counter_ops.exec_periodic_setup_ops
+  simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    trigger, init, build, exec, mux, units]
+
 /-- An invalid period leaves the active stream and its armed units unchanged. -/
 theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState) (v : pma.Variant)

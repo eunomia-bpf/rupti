@@ -405,6 +405,7 @@ struct Driver {
     dma_overflow: bool,
     batch_error: isize,
     reject_write: Option<u32>,
+    reject_units: bool,
     rejected_batches: usize,
     registers: std::collections::BTreeMap<u32, u32>,
     stop_batches: usize,
@@ -836,7 +837,9 @@ mod rm {
                 let b = &mut *(p as *mut Batch);
                 let ops = &mut b.ops[..b.count as usize];
                 for op in ops.iter_mut() {
-                    if op.op == 1 && Some(op.offset) == d.reject_write {
+                    if op.op == 1
+                        && (Some(op.offset) == d.reject_write || (d.reject_units && b.mode == 0))
+                    {
                         op.status = 1;
                     }
                 }
@@ -1190,6 +1193,31 @@ fn dma_stop_retries_ioctl_and_register_failures() {
         assert_eq!(d.stop_batches, 4);
         assert_eq!(d.registers[&0x24a694], before[&0x24a694] & !1);
         assert_eq!(d.registers[&unit], 0);
+    });
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn no_armed_units_prevents_periodic_trigger() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    DRIVER.with_borrow_mut(|d| {
+        // Only unit batches use ALL_OR_NONE during startup.
+        d.reject_units = true;
+        d.writes.clear();
+    });
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+    assert_eq!(counters::stream_state(), (false, 0));
+    DRIVER.with_borrow(|d| {
+        assert!(d.rejected_batches > 0);
+        assert!(d.writes.contains(&(0x24a694, 0)));
+        assert!(!d.writes.contains(&(0x24a694, 1)));
     });
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }

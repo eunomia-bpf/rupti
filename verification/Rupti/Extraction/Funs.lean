@@ -6128,7 +6128,7 @@ def counter_ops.exec_periodic_setup_ops_loop0
     (batch, idx, err, more)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1175:4-1185:5
+    Source: 'src/core/counter_ops.rs', lines 1178:4-1188:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_periodic_setup_ops_loop1.body
@@ -6156,7 +6156,7 @@ def counter_ops.exec_periodic_setup_ops_loop1.body
   else ok (done (batch, err))
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1175:4-1185:5
+    Source: 'src/core/counter_ops.rs', lines 1178:4-1188:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_periodic_setup_ops_loop1
@@ -6171,7 +6171,7 @@ def counter_ops.exec_periodic_setup_ops_loop1
     (batch, idx, err, more2)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1128:0-1196:1
+    Source: 'src/core/counter_ops.rs', lines 1128:0-1199:1
     Visibility: public -/
 def counter_ops.exec_periodic_setup_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6212,28 +6212,32 @@ def counter_ops.exec_periodic_setup_ops
           let (armed_count, os3, armed1) ←
             counter_ops.program_stream_units_ops CounterOsInst os2 profiler v
               gpcs max_tpc masks armed
-          let (batch3, err1) ←
-            counter_ops.exec_periodic_setup_ops_loop1 v interval_ns batch2 idx
-              err true
-          if err1 != 0#i32
-          then
-            let os4 ←
-              counter_ops.disarm_stream_units_ops CounterOsInst os3 profiler
-                armed1 armed_count
-            ok ((err1, 0#usize), os4, armed1)
+          if armed_count = 0#usize
+          then ok (((-5)#i32, 0#usize), os3, armed1)
           else
-            let (rc2, os4, _) ←
-              counter_ops.exec_batch_ops CounterOsInst os3 profiler batch3 true
-            if rc2 != 0#i32
+            let (batch3, err1) ←
+              counter_ops.exec_periodic_setup_ops_loop1 v interval_ns batch2
+                idx err true
+            if err1 != 0#i32
             then
-              let os5 ←
-                counter_ops.disarm_stream_units_ops CounterOsInst os4 profiler
+              let os4 ←
+                counter_ops.disarm_stream_units_ops CounterOsInst os3 profiler
                   armed1 armed_count
-              ok ((rc2, 0#usize), os5, armed1)
-            else ok ((0#i32, armed_count), os4, armed1)
+              ok ((err1, 0#usize), os4, armed1)
+            else
+              let (rc2, os4, _) ←
+                counter_ops.exec_batch_ops CounterOsInst os3 profiler batch3
+                  true
+              if rc2 != 0#i32
+              then
+                let os5 ←
+                  counter_ops.disarm_stream_units_ops CounterOsInst os4
+                    profiler armed1 armed_count
+                ok ((rc2, 0#usize), os5, armed1)
+              else ok ((0#i32, armed_count), os4, armed1)
 
 /-- [rupti::counter_ops::lts_clock_khz]:
-    Source: 'src/core/counter_ops.rs', lines 1205:0-1217:1
+    Source: 'src/core/counter_ops.rs', lines 1208:0-1220:1
     Visibility: public -/
 def counter_ops.lts_clock_khz
   (cycles : Std.U32) (prev : Std.U64) (now : Std.U64) : RustM Std.U32 := do
@@ -6615,7 +6619,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti::counter_ops::drain_span_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1231:4-1275:5
+    Source: 'src/core/counter_ops.rs', lines 1234:4-1278:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.drain_span_ops_loop.body
@@ -6722,7 +6726,7 @@ def counter_ops.drain_span_ops_loop.body
     else ok (done (off, acc, out, emitted))
 
 /-- [rupti::counter_ops::drain_span_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1231:4-1275:5
+    Source: 'src/core/counter_ops.rs', lines 1234:4-1278:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.drain_span_ops_loop
@@ -6740,7 +6744,7 @@ def counter_ops.drain_span_ops_loop
     (acc, out, emitted, off, full)
 
 /-- [rupti::counter_ops::drain_span_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1219:0-1277:1
+    Source: 'src/core/counter_ops.rs', lines 1222:0-1280:1
     Visibility: public -/
 def counter_ops.drain_span_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6796,7 +6800,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1279:0-1379:1
+    Source: 'src/core/counter_ops.rs', lines 1282:0-1382:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7164,7 +7168,7 @@ def counter_ops.drain_client_ops
                         { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1381:0-1425:1
+    Source: 'src/core/counter_ops.rs', lines 1384:0-1428:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7253,7 +7257,7 @@ def counter_ops.stream_start_slot_ops
             ok (rc, os2, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1427:0-1435:1
+    Source: 'src/core/counter_ops.rs', lines 1430:0-1438:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7282,7 +7286,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1437:0-1446:1
+    Source: 'src/core/counter_ops.rs', lines 1440:0-1449:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7303,7 +7307,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1449:0-1460:1
+    Source: 'src/core/counter_ops.rs', lines 1452:0-1463:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -7315,22 +7319,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1450:4-1450:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1453:4-1453:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1451:4-1451:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1454:4-1454:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1452:4-1452:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1455:4-1455:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1453:4-1453:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1456:4-1456:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

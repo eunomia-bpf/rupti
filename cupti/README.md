@@ -246,11 +246,11 @@ to zero.
 
 With a known identity, plans using LTS slot 2 or DRAM slots 3, 9 or 10
 check ownership before every DMA read, up to 16 per pull. SM-only
-plans skip queries during live Decode. With a saved identity, SM-only
-Stop skips the extra query only when `rupti_pm_stream_stop_gen` checks
-the generation under lock. Otherwise every Stop attempt checks ownership
-before the unchecked callback. If Stop leaves a hardware tail, Decode
-checks ownership before every resumed read, including for SM-only plans.
+plans also query before every read unless `rupti_pm_stream_drain_gen`
+checks the generation under lock. That callback saves the query during
+live Decode and the initial Stop drain. Decode always checks a deferred
+hardware tail. Stop independently checks ownership before each stop
+attempt unless `rupti_pm_stream_stop_gen` validates an SM-only stop.
 A busy check returns 12. A missing or replaced collector returns 27
 before another read or completion. If the backend has
 already stopped and the pre-drain check was busy, retry with Decode.
@@ -271,6 +271,8 @@ Decode has copied samples out. A failed DMA acknowledgement leaves
 the cursor, counters and LTS clock unchanged for retry.
 
 OpenRM programs each optional unit with a strict all-or-none batch.
+If no unit arms, the backend returns `-EIO` before enabling the periodic
+trigger and CUPTI Start returns 27. One successful unit suffices.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check all known identities.
@@ -288,8 +290,10 @@ another Disable or Finalize. A busy close returns 12. A close returning
 `-ENODEV` requires a fresh query to confirm loss. For a legacy collector, a
 stop or close returning `-ENODEV` triggers a snapshot probe. Only a
 snapshot result of `-ENODEV` confirms loss. Other results keep the
-handle available for retry. Finalize attempts every slot and reports
-the first error.
+handle available for retry. Finalize and process shutdown claim each
+profiler and host slot before cleanup, including unpublished readers.
+They skip busy slots and continue. Finalize reports the first error
+(12 for a busy slot) and keeps the profiler initialized on failure.
 
 After a successful Stop, use the stop reason from each successful Decode
 to decide what to do next.
@@ -368,13 +372,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,267 theorems across 24,964 audited declarations.
-Control-flow checks span 2,501 MIR bodies in 44/44
-Rust files, with 1,116 `Requires` claims in 1,114 theorems.
-The [source budget](../tests/budget.sh) counts 31,691 production
-SLOC, including 9,143 in the verified core and 19,982 in the CUPTI layer.
+2,281 theorems across 25,000 audited declarations.
+Control-flow checks span 2,504 MIR bodies in 44/44
+Rust files, with 1,118 `Requires` claims in 1,116 theorems.
+The [source budget](../tests/budget.sh) counts 31,728 production
+SLOC, including 9,146 in the verified core and 20,010 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,806 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,809 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

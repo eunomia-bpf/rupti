@@ -1171,6 +1171,9 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     }
     program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
     let armed_count = program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
+    if armed_count == 0 {
+        return (-5, 0);
+    }
     let mut more2 = true;
     while err == 0 && more2 {
         if let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {

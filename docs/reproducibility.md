@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,267 theorems across 24,964 audited declarations |
+| Byte-identical extraction and proof audit | 2,281 theorems across 25,000 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,501 distinct MIR bodies from 44/44 Rust files, 1,116 `Requires` claims in 1,114 theorems |
-| Production code | 31,691 SLOC, including 9,143 verified core (28.85%) and 22,548 native TCB (71.15%) |
-| Native code | 22,435 FFI/C SLOC (2,247 FFI, 19,982 CUPTI, 206 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,806 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,504 distinct MIR bodies from 44/44 Rust files, 1,118 `Requires` claims in 1,116 theorems |
+| Production code | 31,728 SLOC, including 9,146 verified core (28.83%) and 22,582 native TCB (71.17%) |
+| Native code | 22,469 FFI/C SLOC (2,253 FFI, 20,010 CUPTI, 206 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,809 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -109,8 +109,9 @@ with 4,096 detach and attach cycles and 100,000 concurrent read attempts.
 It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
 generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI preserves all
-49 original exports and adds five, for 54 total. The basic snapshot,
-full snapshot and counter sample remain 32, 96 and 104 bytes respectively.
+49 exports including the peak query and adds five generation-bound
+operations, for 54 total. The basic snapshot, full snapshot and counter
+sample remain 32, 96 and 104 bytes respectively.
 
 [The generation test](../tests/abi/pm_generation.c) checks null and
 misaligned outputs. On an attached ordinal, `rupti_pm_auto_open` succeeds
@@ -131,12 +132,15 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-The 25 OpenRM tests include an ioctl failure and separate rejections of
+The 27 OpenRM tests include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
 register contents, streaming flag and armed bases. The fourth attempt
 succeeds and the pending snapshot drains once. Rejecting either
 `+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
 untouched and absent from shutdown. The other units start and stop normally.
+Rejecting every unit batch returns `-EIO` with streaming off, zero armed
+units and no enable write to `0x24a694`. The R535 mock rejects the
+128-byte memory allocation and accepts the 120-byte retry.
 
 A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
 the two auto-close exports. Both failures preserve the mapping, streaming
@@ -175,12 +179,15 @@ images in separate runs. When Stop confirms the pending live peak before
 the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
-With peak queries set to fail with either `-ENODEV` or `-EBUSY`, the
-second live SM-only Decode delivers 10 active cycles. An unchecked Stop
-returns 27 or 12 before reaching hardware. In a separate run the first
-Stop reaches generation 1 and returns 12. After replacement, Stop returns
-27 with one total stop call and zero drains or closes. With a generation-bound
-callback, SM-only Stop succeeds without an extra query.
+On the fallback provider, a peak query returning `-ENODEV` or `-EBUSY`
+makes live SM-only Decode and Stop return 27 or 12 before the hardware
+call. After recovery, the second decoded interval has 10 active cycles.
+If Stop replaces generation 1 with generation 2 before its first drain,
+Stop and both Decode retries return 27. The drain count stays zero and
+the image, stop reason and overflow flag stay unchanged. A replacement
+after a busy Stop also leaves the new collector untouched. With generation-bound
+callbacks, live SM-only Decode and Stop both drain successfully with
+only the single peak query at Start.
 
 A collector missing `rupti_pm_peaks` starts with both rates
 at zero. Loading a provider after Start yields zero calls through Stop

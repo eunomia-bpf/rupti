@@ -118,8 +118,8 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]) {
     if (ordinal >= 5 && ordinal <= 8) {
         assert(opened[ordinal]);
         if (ordinal == 6) {
-            // This provider needs an ownership check before unchecked Stop.
-            assert(ticks[ordinal] == (sm_reads + 2) / 4);
+            // Enable, Start, Stop, pre-drain check, empty tail confirmation and Disable.
+            assert(ticks[ordinal] == (sm_reads + 4) / 6);
             ++sm_reads;
         }
         return 0;
@@ -797,19 +797,23 @@ static void check_sm_only(void *host, int error, struct refresh_control *provide
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
+    assert(cuptiPmSamplingDecodeData(&decode) == (error == -EBUSY ? 12 : 27));
+    assert(!provider->drains && !image.header.count && provider->queries == 3);
+    provider->error = 0;
     assert(!cuptiPmSamplingDecodeData(&decode) && image.header.count == 1);
     assert(!cuptiPmSamplingDecodeData(&decode) && image.header.count == 2);
-    assert(!decode.overflow && !image.header.peak_lts_sps && image.header.peak_dram_bps == 1000000);
+    assert(!decode.overflow && image.header.peak_lts_sps == 2000000 && image.header.peak_dram_bps == 1000000);
     double value = -1;
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, host, data, sizeof image,
                                             1, names, 1, &value};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval) && value == 10);
-    assert(provider->queries == 2); // Live SM-only Decode needs no peak query.
+    assert(provider->queries == 7); // Check and confirm each unchecked read.
+    provider->error = error;
     PmSamplingStop stop = {sizeof stop, NULL, obj};
     assert(cuptiPmSamplingStop(&stop) == (error == -EBUSY ? 12 : 27));
-    assert(!provider->stops && provider->queries == 3);
+    assert(!provider->stops && provider->queries == 8);
     provider->error = 0;
-    assert(!cuptiPmSamplingStop(&stop) && provider->queries == 4);
+    assert(!cuptiPmSamplingStop(&stop) && provider->queries == 11);
     assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2);
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
@@ -1516,6 +1520,8 @@ static void check_tail_race(uint8_t *config, struct refresh_control *provider, e
     PmSamplingStop stop = {sizeof stop, NULL, obj};
     assert(cuptiPmSamplingStop(&stop) == (busy ? 12 : drained ? 0 : 27));
     assert(provider->drains == drained && provider->queries == 4 + drained);
+    if (event == REPLACE_ON_STOP)
+        assert(provider->generation == 2);
     provider->error = 0;
     if (event == RETRY_AFTER_BUSY) {
         assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 1);
@@ -1570,6 +1576,8 @@ static void check_refreshes(void *host, uint8_t *config) {
     check_dram_only(state, throughput[4], 10);
     check_busy_stop(config, state, 0);
     check_busy_stop(config, state, 1);
+    assert(dlsym(provider, "rupti_pm_peaks") && !dlsym(provider, "rupti_pm_stream_drain_gen"));
+    check_tail_race((uint8_t *)&sm, state, REPLACE_ON_STOP);
     check_tail_race(config, state, REPLACE_ON_STOP);
     check_tail_race(config, state, REPLACE_AFTER_BUSY);
     check_tail_race(config, state, REPLACE_ON_DRAIN);
@@ -1923,7 +1931,13 @@ static void check_generation_dispatch(void) {
     MetricPlan sm = {0x52555032, 1};
     void *sm_obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&sm);
     state->error = -EBUSY;
+    uint8_t data[sizeof(ImageHeader) + 2 * sizeof(CounterSample)];
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, sm_obj, sizeof data, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, sm_obj, data, sizeof data, 0, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode) && state->drains == 1);
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, sm_obj}));
+    assert(state->drains == 2);
     assert(state->queries == 1 && state->stops == 1); // Only Start queried peaks.
     state->error = 0;
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, sm_obj}));
