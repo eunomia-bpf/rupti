@@ -511,7 +511,7 @@ pub fn profiler_pm_status(rc: i32) -> i32 {
         35
     } else if rc == 0 {
         0
-    } else if rc == -16 {
+    } else if rc == -16 || rc == -11 {
         12
     } else {
         27

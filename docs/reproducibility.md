@@ -92,10 +92,10 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,347 theorems across 25,361 audited declarations |
-| Executable value semantics | 552/552 functions and 222/222 loop definitions and bodies (774/774 total) |
-| Control flow | 2,511 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
-| Production code | 31,983 SLOC, including 9,359 verified core (29.26%) and 22,624 native TCB (70.74%) |
+| Byte-identical extraction and proof audit | 2,350 theorems across 25,377 audited declarations |
+| Executable value semantics | 553/553 functions and 224/224 loop definitions and bodies (777/777 total) |
+| Control flow | 2,513 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
+| Production code | 32,007 SLOC, including 9,383 verified core (29.32%) and 22,624 native TCB (70.68%) |
 | Native code | 22,511 FFI/C SLOC (2,259 FFI, 20,045 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,810 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
@@ -132,7 +132,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 35 OpenRM tests compares all 8,192 unit masks with the
+One of the 36 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -161,12 +161,15 @@ short read. With 67 overflowed bytes, a failed acknowledgement preserves
 the cursor for retry. Success consumes 64 bytes and leaves three. The
 first overflow blocks restart and the second permits it.
 
-GB202 fault injection returns `-EBUSY` from the DRAM mux and unit batch,
-`-EAGAIN` from a second DRAM mux and `-ENODEV` from a TPC mux. Required
-plans preserve the error through disarm. Unrelated plans still start.
-When every mux is busy, both a zero mask and a required mask return
-`-EBUSY`. The generation-bound CUPTI test checks that a busy Start
-returns 12, unmaps both allocations and succeeds on retry.
+GB202 tests inject `-EBUSY`, `-EAGAIN` and `-EIO` into both the DRAM mux
+and unit batch. Required plans preserve each ioctl error through disarm.
+Register rejection returns `-EOPNOTSUPP` when SM units arm. An SM-only
+plan still starts in each case. A separate test checks that `-EAGAIN`
+outranks both `-EIO` and register rejection in either slot order.
+A TPC mux failure preserves `-ENODEV`. When every mux is busy, both a zero
+mask and a required mask return `-EBUSY`. The generation-bound CUPTI test
+checks that Start maps both retryable errors to 12, unmaps the ring and
+DMA batch, leaves the handle idle and succeeds on immediate retry.
 
 The R535 mock rejects the 128-byte memory allocation and accepts the
 120-byte retry.
@@ -208,8 +211,8 @@ images in separate runs. When Stop confirms the pending live peak before
 the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
-On the fallback provider, a peak query returning `-ENODEV` or `-EBUSY`
-makes live SM-only Decode and Stop return 27 or 12 before the hardware
+On the fallback provider, live SM-only Decode and Stop return 27 for
+`-ENODEV` and 12 for either `-EBUSY` or `-EAGAIN` before the hardware
 call. After recovery, the second decoded interval has 10 active cycles.
 If Stop replaces generation 1 with generation 2 before its first drain,
 Stop and both Decode retries return 27. The drain count stays zero and

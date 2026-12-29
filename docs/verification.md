@@ -8,12 +8,12 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,347 theorems** across **25,361 audited declarations**.
+The build checks **2,350 theorems** across **25,377 audited declarations**.
 
-- **Executable value semantics** cover **552/552 production functions**
-  (**774/774** including 222 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **553/553 production functions**
+  (**777/777** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,511 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,513 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,120** kernel-checked `Requires` claims in **1,118** theorems.
@@ -151,8 +151,9 @@ status 8. The batch failure path reaches neither start nor stop. The
 result index proof maps 8 to index 10 in the 11-name table, where
 `cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`.
 A failed start unmaps the batch before mapping the exact
-backend errno to a public status, including 12 for `-EBUSY`. Start then
-releases the ring and preserves the identity for retry.
+backend errno to a public status. `profiler_pm_status_spec` maps both
+`-EBUSY` and `-EAGAIN` to 12. Start then releases the ring and preserves
+the identity for retry.
 
 The control-flow proofs check the four slot shifts, their union (1548)
 and the ownership dispatch. On identified DMA streams, plans using LTS
@@ -163,8 +164,9 @@ drain lets these plans skip the query during live Decode or the first
 Stop drain.
 The first read and each path from one read to the next cross the
 ownership guard. Its checked branch queries the collector
-before the read. Busy and mismatch paths exit without another read,
-preserving earlier rounds and leaving the tail unresolved. Stop returns
+before the read. A retryable error returns 12 and an identity mismatch
+returns 27. Both paths exit without another read, preserve earlier
+rounds and leave the tail unresolved. Stop returns
 the pull status without storing it as a worker error.
 
 The pending-bit proof follows the extracted branches for all combinations
@@ -207,6 +209,12 @@ proves that the unread intervals plus the maximum new intervals still fit.
 The control-flow proofs check the cursor load, the limit passed to the
 reader, the capped publication loop and re-priming on hardware overflow.
 
+`exec_stream_batch_ops_empty_noop` proves that an empty batch leaves
+the state unchanged. For mux and unit writes, `exec_stream_batch_ops_status`
+proves that the helper clears the reply count and preserves any nonzero
+ioctl result. After a successful ioctl, a count above 124 or a nonzero
+register status returns `-95`. A clean reply returns zero.
+
 `pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
 the dependent slots for each broadcast write and logical TPC group.
 `program_stream_muxes_ops_exact` starts with all 13 bits set and passes
@@ -236,9 +244,11 @@ including counter bit 8 on both LTS units. `record_stream_error_exact`
 checks the per-slot updates after failed mux or unit writes. Missing TPCs
 leave the error array unchanged. `pmm_programming_error_exact` folds
 over 13 slots. It skips armed units and, for a nonzero plan, ignores
-units unrelated to missing counters. The first `-16` or `-11` wins, followed by
-the first specific nonzero error other than `-5`. The DRAM proofs check
-the result for arbitrary slot errors with and without other armed units.
+units unrelated to missing counters. The first `-16` or `-11` wins,
+followed by the first nonzero error other than `-95`. With other units
+armed, `pmm_dram_ioctl_and_rejection` proves that a DRAM ioctl failure
+of `-5` survives while register rejection returns `-95`. When no units
+arm, register rejection alone falls back to `-5`.
 
 `exec_periodic_setup_ops_missing_required` proves that a nonempty set
 missing a required counter attempts to disarm the recorded bases and
@@ -373,17 +383,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,359 |
+| Verified safe Rust modules (`src/core/`) | 9,383 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,259 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,045 |
 | Public headers | 207 |
-| Total | 31,983 |
+| Total | 32,007 |
 
-The verified core accounts for **29.26%** of production SLOC. The native
-TCB accounts for **22,624 SLOC (70.74%)**, including the 113-line atomic
+The verified core accounts for **29.32%** of production SLOC. The native
+TCB accounts for **22,624 SLOC (70.68%)**, including the 113-line atomic
 adapter and 22,511 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.416. Rust FFI and CUPTI contain
+to FFI/C is 0.417. Rust FFI and CUPTI contain
 **1,810** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
@@ -745,7 +755,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 54 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 54 C exports (all 48 baseline symbols retained) and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

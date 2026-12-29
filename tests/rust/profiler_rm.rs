@@ -1276,6 +1276,12 @@ fn required_programming_errors_survive_rollback() {
     for (offset, required, optional, error) in [
         (0x140550, 3, 0, -16), // DRAM broadcast mux
         (0x180508, 3, 0, -16), // DRAM unit
+        (0x140550, 3, 0, -11),
+        (0x180508, 3, 0, -11),
+        (0x140550, 3, 0, -5),
+        (0x180508, 3, 0, -5),
+        (0x140550, 3, 0, -95), // Register rejection after a successful ioctl
+        (0x180508, 3, 0, -95),
         (0x9a01e4, 9, 0, -11),
         (0x505304, 5, 3, -19), // TPC unicast mux
     ] {
@@ -1293,7 +1299,8 @@ fn required_programming_errors_survive_rollback() {
         assert_eq!(start(0), -16);
         assert_eq!(start(1 << required), -16);
         DRIVER.with_borrow_mut(|d| {
-            d.program_error = Some((offset, error));
+            d.program_error = (error != -95).then_some((offset, error));
+            d.reject_write = (error == -95).then_some(offset);
             d.writes.clear();
         });
         assert_eq!(start(1 << required), error as i32, "{offset:#x}");
@@ -1303,10 +1310,31 @@ fn required_programming_errors_survive_rollback() {
         assert_eq!(start(1 << optional), 0);
         let armed = counters::armed_bases();
         assert!(!armed.is_empty());
+        if required == 3 {
+            let sm = pmm_stream_unit(Variant::Gb202, 0, 0, 0).unwrap().0;
+            assert!(armed.contains(&sm));
+            assert!(!rollback.contains(&(0x2b111c, 1)));
+        }
         let disarms: Vec<_> = armed.iter().flat_map(|b| [(b + 0x9c, 0), (b + 0x108, 0)]).collect();
         assert!(rollback.ends_with(&disarms));
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
     }
+}
+
+#[test]
+fn required_programming_errors_prefer_retry_then_first_ioctl() {
+    let mut errors = [0; 13];
+    // SM and DRAM are missing. Check both orders of the two failures.
+    for (a, b, expected) in [(-5, -95, -5), (-11, -95, -11), (-11, -5, -11)] {
+        for (sm, dram) in [(a, b), (b, a)] {
+            errors[0] = sm;
+            errors[9] = dram;
+            assert_eq!(pmm_programming_error(9, 0x1dfe, &errors, -95), expected);
+        }
+    }
+    assert_eq!(pmm_prefer_error(-5, -19), -5);
+    assert_eq!(pmm_prefer_error(-11, -16), -11);
+    assert_eq!(pmm_prefer_error(-16, -11), -16);
 }
 
 #[test]

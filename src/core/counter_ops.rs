@@ -1066,6 +1066,32 @@ fn record_stream_error(errors: &mut [i32; 13], slots: u32, rc: i32) {
     }
 }
 
+/// Stream programming distinguishes a rejected register from an ioctl failure.
+pub fn exec_stream_batch_ops<O: CounterOs>(os: &mut O, profiler: RmIds, batch: &mut Batch) -> i32 {
+    if batch.count == 0 {
+        return 0;
+    }
+    let rc = os.pm_exec(profiler, &BOUNDS, batch);
+    let lim = batch.count as usize;
+    batch.count = 0;
+    if rc != 0 {
+        return rc;
+    }
+    let mut i = 0usize;
+    let mut ok = true;
+    while ok && i < lim && i < 124 {
+        if batch.ops[i].status != 0 {
+            ok = false;
+        }
+        i += 1;
+    }
+    if !ok || lim > 124 {
+        -95
+    } else {
+        0
+    }
+}
+
 pub fn program_stream_muxes_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1081,7 +1107,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
             let mut batch = Batch::empty(0);
             let _ = push_write_ops(&mut batch, off, val, mask);
-            let rc = exec_batch_ops(os, profiler, &mut batch, true);
+            let rc = exec_stream_batch_ops(os, profiler, &mut batch);
             if rc != 0 {
                 let slots = pma::pmm_unit_mux_slot_mask(i);
                 mux_units &= !slots;
@@ -1097,7 +1123,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
                 let mut batch = Batch::empty(0);
                 let _ = push_write_ops(&mut batch, off, val, mask);
-                let rc = exec_batch_ops(os, profiler, &mut batch, true);
+                let rc = exec_stream_batch_ops(os, profiler, &mut batch);
                 ok = rc == 0;
                 if !ok {
                     record_stream_error(slot_errors, pma::pmm_tpc_mux_slot_mask(group), rc);
@@ -1159,7 +1185,7 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let rc = exec_batch_ops(os, profiler, &mut batch, true);
+                let rc = exec_stream_batch_ops(os, profiler, &mut batch);
                 if rc != 0 {
                     record_stream_error(slot_errors, 1u32 << slot, rc);
                 } else if armed_count < 13 {

@@ -1020,7 +1020,7 @@ unsafe fn drain_dma_samples(
         if check_owner {
             match checked_peaks(ctrl, cfg.device) {
                 Ok(_) => {}
-                Err(-16) => return profiler_pm_status(-16),
+                Err(rc @ (-16 | -11)) => return profiler_pm_status(rc),
                 Err(_) => return 27,
             }
         }

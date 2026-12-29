@@ -651,6 +651,35 @@ theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' 
   · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
     simp [hn]
 
+theorem exec_stream_batch_ops_empty_noop {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+    (p : profiler_ops.RmIds) (b : rm_proto.Batch) (h0 : b.count = 0#u32) :
+    counter_ops.exec_stream_batch_ops inst os p b = ok (0#i32, os, b) := by
+  simp [counter_ops.exec_stream_batch_ops, h0]
+
+theorem exec_stream_batch_ops_status {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch) (rc : I32)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
+    counter_ops.exec_stream_batch_ops inst os p batch ⦃ r =>
+      r.2.1 = os' ∧ r.2.2 = { reply with count := 0#u32 } ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
+      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-95)#i32) ∧
+      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ⦄ := by
+  simp only [counter_ops.exec_stream_batch_ops, nonempty, ite_false, issued, bind_ok, lift]
+  by_cases he : rc = 0#i32
+  · subst rc
+    apply spec_bind (batch_status_scan reply.ops (UScalar.cast .Usize reply.count))
+    intro good spec
+    have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
+    rw [hc] at spec
+    by_cases h : reply.count.val ≤ 124
+    · rw [min_eq_left h] at spec
+      have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+      cases good <;> simp [le, cleanRegisters, h, ← spec]
+    · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+      cases good <;> simp [gt, cleanRegisters, h]
+  · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
+    simp [hn]
+
 private theorem increment_saturating (i : U32) :
     CoreModels.core.num.U32.saturating_add i 1#u32 ⦃ p => p.val = min 4294967295 (i.val + 1) ⦄ := by
     unfold CoreModels.core.num.U32.saturating_add rust_primitives.arithmetic.saturating_add_u32
@@ -866,7 +895,7 @@ theorem broadcast_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
     (write : pma.pmm_unit_mux_write v i = ok (.Some (off, val, mask)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_batch_ops inst os p batch true = ok (rc, final, reply)) :
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok (rc, final, reply)) :
     counter_ops.program_stream_muxes_ops_loop0.body inst p v os es bits i ⦃ r =>
       ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
         if rc = 0#i32 then es else recorded es (PmaProof.broadcastSlots i) rc,
@@ -886,7 +915,7 @@ theorem tpc_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
     (write : pma.pmm_tpc_mux_write v g t i = ok (.Some (off, val, mask)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_batch_ops inst os p batch true = ok (rc, final, reply)) :
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok (rc, final, reply)) :
     counter_ops.program_stream_muxes_ops_loop1.body inst p v gpcs maxTpc masks os es bits i ⦃ r =>
       ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
         if rc = 0#i32 then es else recorded es (PmaProof.tpcSlots i) rc,
@@ -1042,7 +1071,7 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
     (unit : pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base, profile, tag)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.program_stream_units_ops_loop0_loop0 base profile tag empty 0#u32 true = ok batch)
-    (exec : counter_ops.exec_batch_ops inst os p batch true = ok (rc, os', reply)) :
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok (rc, os', reply)) :
     counter_ops.program_stream_units_ops_loop0.body inst p v gpcs maxTpc masks muxBits os armed es n bits slot
       ⦃ r => batch.mode = 0#u32 ∧ match r with
         | .done _ => False

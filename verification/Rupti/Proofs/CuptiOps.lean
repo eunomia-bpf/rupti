@@ -654,7 +654,7 @@ theorem truncated_v2_rejected (mask : U32) (count capacity : Usize) :
       r =
         if rc = (-13)#i32 ∨ rc = (-1)#i32 ∨ rc = 27#i32 ∨ rc = 107#i32 then 35#i32
         else if rc = 0#i32 then 0#i32
-        else if rc = (-16)#i32 then 12#i32
+        else if rc = (-16)#i32 ∨ rc = (-11)#i32 then 12#i32
         else 27#i32 ⦄ := by
   unfold profiler_pm_status
   step*

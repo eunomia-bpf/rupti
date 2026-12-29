@@ -146,7 +146,7 @@ theorem pmm_unit_counter_mask_exact (slot : U32) :
 
 def preferError (prior rc : I32) : I32 :=
   if rc = 0#i32 ∨ prior = (-16)#i32 ∨ prior = (-11)#i32 then prior
-  else if rc = (-16)#i32 ∨ rc = (-11)#i32 ∨ prior = 0#i32 ∨ prior = (-5)#i32 then rc
+  else if rc = (-16)#i32 ∨ rc = (-11)#i32 ∨ prior = 0#i32 ∨ prior = (-95)#i32 then rc
   else prior
 
 theorem pmm_prefer_error_exact (prior rc : I32) :
@@ -197,7 +197,7 @@ decreasing_by scalar_tac
 def programmingError (required armed : U32) (errors : Array I32 13#usize) (fallback : I32) : I32 :=
   let best := (List.range' 0 13).foldl
     (errorStep required armed errors (required &&& ~~~(armedCounters armed))) 0#i32
-  if best = 0#i32 ∨ best = (-5)#i32 then fallback else best
+  if best = 0#i32 ∨ best = (-95)#i32 then fallback else best
 
 theorem pmm_programming_error_exact (required armed : U32) (errors : Array I32 13#usize)
     (fallback : I32) :
@@ -211,23 +211,30 @@ theorem pmm_programming_error_exact (required armed : U32) (errors : Array I32 1
 -- unrelated entries contain retryable errors.
 theorem pmm_programming_error_dram (errors : Array I32 13#usize) :
     pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 =
-      ok (if errors.val[9]! = 0#i32 ∨ errors.val[9]! = (-5)#i32 then (-95)#i32 else errors.val[9]!) := by
+      ok (if errors.val[9]! = 0#i32 ∨ errors.val[9]! = (-95)#i32 then (-95)#i32 else errors.val[9]!) := by
   rw [pmm_programming_error_exact]
   have first (rc : I32) : preferError 0#i32 rc = rc := by
     by_cases h : rc = 0#i32 <;> simp [preferError, h]
   change ok (if preferError 0#i32 errors.val[9]! = 0#i32 ∨
-    preferError 0#i32 errors.val[9]! = (-5)#i32 then (-95)#i32 else preferError 0#i32 errors.val[9]!) = _
+    preferError 0#i32 errors.val[9]! = (-95)#i32 then (-95)#i32 else preferError 0#i32 errors.val[9]!) = _
   rw [first]
+
+theorem pmm_dram_ioctl_and_rejection (errors : Array I32 13#usize) :
+    (errors.val[9]! = (-5)#i32 →
+      pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 = ok (-5)#i32) ∧
+    (errors.val[9]! = (-95)#i32 →
+      pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 = ok (-95)#i32) := by
+  constructor <;> intro h <;> rw [pmm_programming_error_dram, h] <;> rfl
 
 theorem pmm_programming_error_no_units (errors : Array I32 13#usize) :
     pma.pmm_programming_error 8#u32 0#u32 errors (-5)#i32 =
-      ok (if errors.val[9]! = 0#i32 then (-5)#i32 else errors.val[9]!) := by
+      ok (if errors.val[9]! = 0#i32 ∨ errors.val[9]! = (-95)#i32 then (-5)#i32 else errors.val[9]!) := by
   rw [pmm_programming_error_exact]
   change ok (if preferError 0#i32 errors.val[9]! = 0#i32 ∨
-    preferError 0#i32 errors.val[9]! = (-5)#i32 then (-5)#i32 else preferError 0#i32 errors.val[9]!) = _
-  generalize errors.val[9]! = rc
-  by_cases h : rc = 0#i32 <;> simp [preferError, h]
-  exact fun e => e.symm
+    preferError 0#i32 errors.val[9]! = (-95)#i32 then (-5)#i32 else preferError 0#i32 errors.val[9]!) = _
+  have first (rc : I32) : preferError 0#i32 rc = rc := by
+    by_cases h : rc = 0#i32 <;> simp [preferError, h]
+  rw [first]
 
 theorem pmm_retryable_priority (prior : I32) (busy : prior ≠ (-16)#i32) (again : prior ≠ (-11)#i32) :
     pma.pmm_prefer_error prior (-16)#i32 = ok (-16)#i32 ∧

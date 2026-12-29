@@ -817,13 +817,14 @@ static void check_sm_only(void *host, int error, struct refresh_control *provide
     *provider = (struct refresh_control){0};
     MetricPlan plan = {0x52555032, 1};
     void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
+    int status = (error == -EBUSY || error == -EAGAIN) ? 12 : 27;
     provider->error = error;
     struct { ImageHeader header; CounterSample samples[3]; } image = {0};
     uint8_t *data = (uint8_t *)&image;
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 0, 0};
-    assert(cuptiPmSamplingDecodeData(&decode) == (error == -EBUSY ? 12 : 27));
+    assert(cuptiPmSamplingDecodeData(&decode) == status);
     assert(!provider->drains && !image.header.count && provider->queries == 3);
     provider->error = 0;
     assert(!cuptiPmSamplingDecodeData(&decode) && image.header.count == 1);
@@ -836,7 +837,7 @@ static void check_sm_only(void *host, int error, struct refresh_control *provide
     assert(provider->queries == 7); // Check and confirm each unchecked read.
     provider->error = error;
     PmSamplingStop stop = {sizeof stop, NULL, obj};
-    assert(cuptiPmSamplingStop(&stop) == (error == -EBUSY ? 12 : 27));
+    assert(cuptiPmSamplingStop(&stop) == status);
     assert(!provider->stops && provider->queries == 8);
     provider->error = 0;
     assert(!cuptiPmSamplingStop(&stop) && provider->queries == 11);
@@ -1692,6 +1693,7 @@ static void check_refreshes(void *host, uint8_t *config) {
     check_failed_refresh(config, state);
     check_sm_only(host, -ENODEV, state);
     check_sm_only(host, -EBUSY, state);
+    check_sm_only(host, -EAGAIN, state);
     assert(!dlclose(provider));
 }
 
@@ -2085,19 +2087,22 @@ static void check_generation_dispatch(void) {
     track_start = 0;
     assert(mapped == 3 && unmapped == 3 && state->required_mask == plan.mask);
     assert(state->starts == 1 && !state->stops);
-    // A busy required mux must release both mappings for a retry.
-    state->start_error = -EBUSY;
-    mapped = unmapped = 0;
-    track_start = 1;
-    assert(cuptiPmSamplingStart(&start_retry) == 12);
-    track_start = 0;
-    assert(mapped == 3 && unmapped == 3 && state->required_mask == plan.mask);
-    assert(state->starts == 2 && !state->stops);
-    assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, retry}) == 1);
+    // Both retryable errors release the ring and DMA batch and leave the handle idle.
+    const int retry_errors[] = {-EBUSY, -EAGAIN};
+    for (unsigned i = 0; i < 2; ++i) {
+        state->start_error = retry_errors[i];
+        mapped = unmapped = 0;
+        track_start = 1;
+        assert(cuptiPmSamplingStart(&start_retry) == 12);
+        track_start = 0;
+        assert(mapped == 3 && unmapped == 3 && state->required_mask == plan.mask);
+        assert(state->starts == 2 + i && !state->stops);
+        assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, retry}) == 1);
+    }
     state->start_error = 0;
     assert(!cuptiPmSamplingStart(&start_retry));
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, retry}));
-    assert(state->starts == 3 && state->stops == 1 && state->gen_closes == 1);
+    assert(state->starts == 4 && state->stops == 1 && state->gen_closes == 1);
 
     for (enum operation race = NO_RACE; race <= CLOSE_RACE; ++race) {
         *state = (struct refresh_control){.race = race, .error = -EIO};

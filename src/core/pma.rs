@@ -1061,7 +1061,7 @@ pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
 pub fn pmm_prefer_error(prior: i32, rc: i32) -> i32 {
     if rc == 0 || prior == -16 || prior == -11 {
         prior
-    } else if rc == -16 || rc == -11 || prior == 0 || prior == -5 {
+    } else if rc == -16 || rc == -11 || prior == 0 || prior == -95 {
         rc
     } else {
         prior
@@ -1085,7 +1085,7 @@ pub fn pmm_programming_error(
         }
         slot += 1;
     }
-    if best == 0 || best == -5 {
+    if best == 0 || best == -95 {
         default_rc
     } else {
         best

@@ -254,9 +254,10 @@ checks the generation under lock. That callback saves the query during
 live Decode and the initial Stop drain. Decode always checks a deferred
 hardware tail. Stop independently checks ownership before each stop
 attempt unless `rupti_pm_stream_stop_gen` validates an SM-only stop.
-A busy check returns 12. A missing or replaced collector returns 27
-before another read or completion. If the backend has
-already stopped and the pre-drain check was busy, retry with Decode.
+A check returning `-EBUSY` or `-EAGAIN` maps to status 12. A missing or
+replaced collector returns 27 before another read or completion. If the
+backend has already stopped and the pre-drain check was busy, retry
+with Decode.
 
 A nonempty batch, an overflow with zero snapshots and a stopped short
 read each require confirmation on these checked paths. Even an empty
@@ -281,9 +282,11 @@ LTS sectors require unit 10. The hit rate also requires unit 11.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. When a required counter is missing,
 the backend attempts to disarm the successful units before triggering.
-It preserves relevant ioctl errors, preferring `-EBUSY` or `-EAGAIN`.
-A busy required mux or unit returns 12 from Start and releases the ring
-and DMA batch for retry. Register rejection or absent TPCs alone yield
+The first relevant `-EBUSY` or `-EAGAIN` takes priority. Either makes
+Start return `CUPTI_ERROR_NOT_READY` (12) and release the ring and DMA
+batch for immediate retry. Otherwise the first ioctl error survives
+rollback, including `-EIO` when a required DRAM batch fails while SM
+units arm. Register rejection or absent TPCs alone yield
 `-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. Both map to 27.
 A zero mask or the legacy two-argument start accepts any nonempty set
 of units.
@@ -394,14 +397,15 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 552/552 core
-functions (774/774 including 222 loop definitions and bodies), with
-2,347 theorems across 25,361 audited declarations.
-Control-flow checks span 2,511 MIR bodies in 44/44
+The [verification results](../docs/verification.md) cover 553/553 core
+functions (777/777 including 224 loop definitions and bodies), with
+2,350 theorems across 25,377 audited declarations.
+Control-flow checks span 2,513 MIR bodies in 44/44
 Rust files, with 1,120 `Requires` claims in 1,118 theorems.
-The [source budget](../tests/budget.sh) counts 31,983 production
-SLOC, including 9,359 in the verified core and 20,045 in the CUPTI layer.
-The C ABI exports 54 functions. Each CUPTI profile exports 51.
+The [source budget](../tests/budget.sh) counts 32,007 production
+SLOC, including 9,383 in the verified core and 20,045 in the CUPTI layer.
+The C ABI exports 54 functions, including all 48 baseline symbols.
+Each CUPTI profile exports 51.
 Rust FFI and CUPTI contain 1,810 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.

@@ -1576,6 +1576,7 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_pm_status(0x1b), 35);
     assert_eq!(profiler_pm_status(0x6b), 35);
     assert_eq!(profiler_pm_status(-16), 12);
+    assert_eq!(profiler_pm_status(-11), 12);
     assert_eq!(profiler_pm_status(-19), 27);
 
     assert_eq!(
