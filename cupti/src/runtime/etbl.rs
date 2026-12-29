@@ -40,8 +40,7 @@ const CLOCK_MONOTONIC: c_int = 1;
 const CLOCK_MONOTONIC_RAW: c_int = 4;
 const GRAPH_MAX_NODES: usize = 4096;
 
-const TLS_OFF_ETBL: usize = 1664;
-const TLS_OFF_DISPATCH: usize = 3584;
+use crate::state::{TLS_OFF_DISPATCH, TLS_OFF_ETBL};
 
 const ACT_1: u64 = 1u64 << 1;
 const ACT_2: u64 = 1u64 << 2;
@@ -442,6 +441,10 @@ pub(crate) fn etbl_set_api_all(pub_dom: u32, on: bool) {
         word.store(val, Ordering::Release);
     }
     ETBL_BITS_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn etbl_cb_bit(pub_dom: u32, id: u32) -> bool {
+    test_bit(&ETBL_CB_BITS, pub_dom, id)
 }
 
 pub(crate) fn etbl_set_cb_bit(pub_dom: u32, id: u32, on: bool) {

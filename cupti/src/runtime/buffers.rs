@@ -401,7 +401,7 @@ unsafe extern "C" fn rs_cupti_activity_get_num_dropped(
     out: *mut usize,
 ) -> c_int {
     if !common::valid(out, 1) {
-        return 1;
+        return crate::state::set_last_error(1);
     }
     unsafe { *out = DROPS.swap(0, Ordering::SeqCst) };
     0

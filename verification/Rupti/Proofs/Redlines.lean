@@ -181,14 +181,14 @@ structure Binary where
 
 -- tests/abi/check_abi_provenance.py reconstructs these declarations for each ELF.
 def hostFacts : Binary := ⟨48, true, true, true, true, 0⟩
-def cuptiFacts : Binary := ⟨51, true, true, true, true, 0⟩
+def cuptiFacts : Binary := ⟨75, true, true, true, true, 0⟩
 def shimFacts : Bool × Nat := (true, 1536)
 
 def Binary.checked (b : Binary) (n : Nat) : Prop :=
   b.exports = n ∧ b.libcOnly ∧ b.glibcThrough234 ∧ b.noPanic ∧ b.noStd ∧ b.forbiddenImports = 0
 
 def Accepted : Prop :=
-  hostFacts.checked 48 ∧ cuptiFacts.checked 51 ∧ shimFacts.1 ∧ shimFacts.2 ≤ 1536
+  hostFacts.checked 48 ∧ cuptiFacts.checked 75 ∧ shimFacts.1 ∧ shimFacts.2 ≤ 1536
 
 theorem checkedArtifacts : Accepted := by
   simp [Accepted,Binary.checked,hostFacts,cuptiFacts,shimFacts]

@@ -163,6 +163,62 @@ typedef struct {
     double *pMetricValues;
 } ProfilerHostEvaluateToGpuValues;
 
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    size_t numChips;
+    const char *const *ppChipNames;
+} ProfilerHostGetSupportedChips;
+
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    void *pHostObject;
+    uint32_t metricType;
+    const char *const *ppMetricNames;
+    size_t numMetrics;
+} ProfilerHostGetBaseMetrics;
+
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    void *pHostObject;
+    uint32_t metricType;
+    const char *pMetricName;
+    size_t numOfSubmetrics;
+    const char *const *ppSubMetrics;
+} ProfilerHostGetSubMetrics;
+
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    void *pHostObject;
+    const char *pMetricName;
+    const char *pDescription;
+    const char *pHwUnit;
+    const char *pDimUnit;
+    uint32_t metricType;
+} ProfilerHostGetMetricProperties;
+
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    uint32_t profilerType;
+    const char *pChipName;
+    uint8_t *pCounterAvailabilityImage;
+    size_t maxMetricsPerPass;
+} ProfilerHostGetMaxNumHardwareMetricsPerPass;
+
+typedef struct {
+    size_t structSize;
+    void *pPriv;
+    const uint8_t *pCounterDataImage;
+    size_t counterDataImageSize;
+    size_t rangeIndex;
+    const char *delimiter;
+    const char *pRangeName;
+} ProfilerHostGetRangeName;
+
 // Opaque, versioned configuration and counter data images.
 typedef struct {
     uint32_t signature, mask;
