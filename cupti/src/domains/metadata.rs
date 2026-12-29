@@ -69,7 +69,7 @@ type GetAttrFn = unsafe extern "C" fn(*mut c_int, c_int, c_int) -> c_int;
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_get_device_id(context: *mut c_void, out: *mut u32) -> c_int {
     if ffi::in_fork_child() || !valid(out, 1) {
-        return 1;
+        return crate::state::set_last_error(1);
     }
     if (!context.is_null() && unsafe { ffi::context_device(context, out) })
         || unsafe { ffi::query_current_device(context, out) }
@@ -77,7 +77,7 @@ unsafe extern "C" fn rs_cupti_get_device_id(context: *mut c_void, out: *mut u32)
         return 0;
     }
     if context.is_null() || ffi::inside_or_resolve() {
-        return 3;
+        return crate::state::set_last_error(3);
     }
     let syms: (Option<PushFn>, Option<PopFn>, Option<GetDevFn>) = unsafe {
         (
@@ -87,10 +87,10 @@ unsafe extern "C" fn rs_cupti_get_device_id(context: *mut c_void, out: *mut u32)
         )
     };
     let (Some(push), Some(pop), Some(get)) = syms else {
-        return 3;
+        return crate::state::set_last_error(3);
     };
     if !ffi::begin() {
-        return 3;
+        return crate::state::set_last_error(3);
     }
     let mut rc = 3;
     if unsafe { push(context) } == 0 {
@@ -105,7 +105,7 @@ unsafe extern "C" fn rs_cupti_get_device_id(context: *mut c_void, out: *mut u32)
         ffi::clear_cached_ctx();
     }
     unsafe { ffi::finish() };
-    rc
+    crate::state::set_last_error(rc)
 }
 
 fn stream_id_inputs(
@@ -163,7 +163,7 @@ unsafe extern "C" fn rs_cupti_get_stream_id_ex(
     if rc == 0 {
         unsafe { *out = val };
     }
-    rc
+    crate::state::set_last_error(rc)
 }
 
 #[no_mangle]
@@ -188,7 +188,7 @@ unsafe extern "C" fn rs_cupti_get_graph_id(graph: *mut c_void, out: *mut u32) ->
     if rc == 0 {
         unsafe { *out = id };
     }
-    rc
+    crate::state::set_last_error(rc)
 }
 
 #[no_mangle]
@@ -199,7 +199,7 @@ unsafe extern "C" fn rs_cupti_get_graph_exec_id(exec: *mut c_void, out: *mut u32
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_get_graph_node_id(node: *mut c_void, out: *mut u64) -> c_int {
     if ffi::in_fork_child() || node.is_null() || !valid(out, 1) {
-        return 1;
+        return crate::state::set_last_error(1);
     }
     unsafe { *out = node as usize as u64 };
     0
@@ -208,7 +208,7 @@ unsafe extern "C" fn rs_cupti_get_graph_node_id(node: *mut c_void, out: *mut u64
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_get_timestamp(out: *mut u64) -> c_int {
     if ffi::in_fork_child() || !valid(out, 1) {
-        return 1;
+        return crate::state::set_last_error(1);
     }
     unsafe { *out = ffi::timestamp() };
     0
@@ -486,10 +486,10 @@ unsafe extern "C" fn rs_cupti_device_get_chip_name(params: *mut ChipParams) -> c
     };
     let rc = chip_query_valid(in_fork, invalid_ptr, size, min_size, reserved, index);
     if rc != 0 {
-        return rc;
+        return crate::state::set_last_error(rc);
     }
     let Some(cache) = CHIPS.get(index) else {
-        return 1;
+        return crate::state::set_last_error(1);
     };
     let mut id = cache.load(Ordering::Relaxed);
     if id == 0 {
@@ -497,18 +497,18 @@ unsafe extern "C" fn rs_cupti_device_get_chip_name(params: *mut ChipParams) -> c
         let authoritative;
         (id, authoritative) = query_chip(index as i32);
         if chip_name_index(id).is_none() {
-            return 27;
+            return crate::state::set_last_error(27);
         }
         if authoritative {
             cache.store(id, Ordering::Relaxed);
         }
     }
     let Some(slot) = chip_name_index(id) else {
-        return 27;
+        return crate::state::set_last_error(27);
     };
     let name = cstr_at(CHIP_BYTES, &CHIP_OFFSETS, slot);
     if name.is_null() {
-        return 27;
+        return crate::state::set_last_error(27);
     }
     unsafe { (*params).name = name };
     0
@@ -522,3 +522,93 @@ export_cupti!(cuptiGetGraphExecId => rs_cupti_get_graph_exec_id);
 export_cupti!(cuptiGetGraphNodeId => rs_cupti_get_graph_node_id);
 export_cupti!(cuptiGetTimestamp => rs_cupti_get_timestamp);
 export_cupti!(cuptiDeviceGetChipName => rs_cupti_device_get_chip_name);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_get_context_id(context: *mut c_void, out: *mut u32) -> c_int {
+    if ffi::in_fork_child() {
+        return crate::state::set_last_error(12);
+    }
+    if !valid(out, 1) {
+        return crate::state::set_last_error(1);
+    }
+    if context.is_null() {
+        return crate::state::set_last_error(3);
+    }
+    let id = crate::registries::context_id(context);
+    if id == 0 {
+        return crate::state::set_last_error(12);
+    }
+    unsafe { out.write(id) };
+    0
+}
+export_cupti!(cuptiGetContextId => rs_cupti_get_context_id);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_compute_capability_supported(
+    major: c_int,
+    minor: c_int,
+    support: *mut c_int,
+) -> c_int {
+    if !valid(support, 1) || major < 0 || minor < 0 {
+        return crate::state::set_last_error(1);
+    }
+    let supported = rupti::cupti_ops::compute_capability_supported(major, minor);
+    unsafe { support.write(supported as c_int) };
+    0
+}
+export_cupti!(cuptiComputeCapabilitySupported => rs_cupti_compute_capability_supported);
+
+fn device_in_range(dev: c_int) -> bool {
+    static COUNT_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+    let ptr = ffi::load_driver_sym(&COUNT_FN, c"cuDeviceGetCount");
+    let Some(get_count) = (unsafe { fn_from_ptr::<GetDevFn>(ptr) }) else {
+        return true;
+    };
+    let mut count = 0;
+    unsafe { get_count(&mut count) == 0 && dev < count }
+}
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_device_supported(dev: c_int, support: *mut c_int) -> c_int {
+    if ffi::in_fork_child() {
+        return crate::state::set_last_error(12);
+    }
+    if !valid(support, 1) {
+        return crate::state::set_last_error(1);
+    }
+    if dev < 0 {
+        return crate::state::set_last_error(2);
+    }
+    let _errno = SavedErrno::new();
+    let supported = if let Some(get) = load_dev_attr() {
+        let (mut major, mut minor) = (0, 0);
+        if unsafe { get(&mut major, 75, dev) != 0 || get(&mut minor, 76, dev) != 0 } {
+            return crate::state::set_last_error(2);
+        }
+        rupti::cupti_ops::compute_capability_supported(major, minor)
+    } else if device_in_range(dev) {
+        true
+    } else {
+        return crate::state::set_last_error(2);
+    };
+    unsafe { support.write(supported as c_int) };
+    0
+}
+export_cupti!(cuptiDeviceSupported => rs_cupti_device_supported);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_device_virtualization_mode(dev: c_int, mode: *mut u32) -> c_int {
+    if ffi::in_fork_child() {
+        return crate::state::set_last_error(12);
+    }
+    if !valid(mode, 1) {
+        return crate::state::set_last_error(1);
+    }
+    let _errno = SavedErrno::new();
+    if dev < 0 || !device_in_range(dev) {
+        return crate::state::set_last_error(2);
+    }
+    unsafe { mode.write(0) };
+    0
+}
+export_cupti!(cuptiDeviceVirtualizationMode => rs_cupti_device_virtualization_mode);

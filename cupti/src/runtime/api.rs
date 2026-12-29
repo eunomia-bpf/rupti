@@ -1,6 +1,6 @@
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 use rupti::{activity, cupti_ops, ring};
 
@@ -15,7 +15,19 @@ use crate::{
     timing,
 };
 
-static RESULT_NAMES: [&CStr; 12] = [
+// Keep write-only settings live under LTO even without a public getter.
+#[used]
+static FLUSH_PERIOD_MS: AtomicU32 = AtomicU32::new(0);
+static THREAD_ID_TYPE: AtomicU32 = AtomicU32::new(1);
+#[used]
+static LATENCY_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
+#[used]
+static LAUNCH_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
+#[used]
+static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(false);
+static SUPPORTED_DOMAINS: [u32; 5] = [1, 2, 3, 4, 5];
+
+static RESULT_NAMES: [&CStr; 18] = [
     c"CUPTI_SUCCESS",
     c"CUPTI_ERROR_INVALID_PARAMETER",
     c"CUPTI_ERROR_INVALID_CONTEXT",
@@ -26,8 +38,35 @@ static RESULT_NAMES: [&CStr; 12] = [
     c"CUPTI_ERROR_NOT_SUPPORTED",
     c"CUPTI_ERROR_INSUFFICIENT_PRIVILEGES",
     c"CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED",
-    c"CUPTI_ERROR_OUT_OF_MEMORY",
+    c"CUPTI_ERROR_INVALID_DEVICE",
+    c"CUPTI_ERROR_INVALID_OPERATION",
+    c"CUPTI_ERROR_PARAMETER_SIZE_NOT_SUFFICIENT",
     c"CUPTI_ERROR_NOT_READY",
+    c"CUPTI_ERROR_NOT_INITIALIZED",
+    c"CUPTI_ERROR_INVALID_METRIC_NAME",
+    c"CUPTI_ERROR_INVALID_CHIP_NAME",
+    c"CUPTI_ERROR_OUT_OF_MEMORY",
+];
+
+static ERROR_MESSAGES: [&CStr; RESULT_NAMES.len()] = [
+    c"Success",
+    c"Invalid parameter",
+    c"Invalid context",
+    c"Maximum limit reached",
+    c"Queue is empty",
+    c"Invalid handle",
+    c"Invalid activity kind",
+    c"Operation not supported",
+    c"Insufficient privileges",
+    c"Multiple subscribers are not supported",
+    c"Invalid device",
+    c"Invalid operation",
+    c"Parameter size is not sufficient",
+    c"Not ready",
+    c"CUPTI is not initialized",
+    c"Invalid metric name",
+    c"Invalid chip name",
+    c"Out of memory",
 ];
 
 pub(crate) fn refresh() {
@@ -105,13 +144,13 @@ fn set_activity(kind: u32, on: bool) -> c_int {
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_enable(kind: u32) -> c_int {
-    set_activity(kind, true)
+    state::set_last_error(set_activity(kind, true))
 }
 export_cupti!(cuptiActivityEnable => rs_cupti_activity_enable);
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_disable(kind: u32) -> c_int {
-    set_activity(kind, false)
+    state::set_last_error(set_activity(kind, false))
 }
 export_cupti!(cuptiActivityDisable => rs_cupti_activity_disable);
 
@@ -134,20 +173,20 @@ fn set_api_activity(domain: u32, id: u32, enable: u8) -> c_int {
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_enable_rt_api(id: u32, enable: u8) -> c_int {
-    set_api_activity(2, id, enable)
+    state::set_last_error(set_api_activity(2, id, enable))
 }
 export_cupti!(cuptiActivityEnableRuntimeApi => rs_cupti_activity_enable_rt_api);
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_enable_drv_api(id: u32, enable: u8) -> c_int {
-    set_api_activity(1, id, enable)
+    state::set_last_error(set_api_activity(1, id, enable))
 }
 export_cupti!(cuptiActivityEnableDriverApi => rs_cupti_activity_enable_drv_api);
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_enable_ev_dev_ts(enable: u8) -> c_int {
     if enable > 1 {
-        return 1;
+        return state::set_last_error(1);
     }
     EVENT_TIME.store(enable != 0, Ordering::Release);
     0
@@ -161,15 +200,15 @@ unsafe extern "C" fn rs_cupti_activity_set_attribute(
     value: *mut c_void,
 ) -> c_int {
     if !common::valid(size, 1) || unsafe { *size } == 0 || value.is_null() {
-        return 1;
+        return state::set_last_error(1);
     }
     if state::in_fork_child() {
-        return 12;
+        return state::set_last_error(12);
     }
     if attribute == 9 || attribute == 17 {
         let on = unsafe { *value.cast::<u8>() };
         if on > 1 {
-            return 1;
+            return state::set_last_error(1);
         }
         if attribute == 9 {
             PER_THREAD.store(on != 0, Ordering::Release);
@@ -179,15 +218,15 @@ unsafe extern "C" fn rs_cupti_activity_set_attribute(
         return 0;
     }
     if attribute != 0 && attribute != 2 {
-        return 27;
+        return state::set_last_error(27);
     }
     let val_ptr = value.cast::<usize>();
     if unsafe { *size } != core::mem::size_of::<usize>() || !common::valid(val_ptr, 1) {
-        return 1;
+        return state::set_last_error(1);
     }
     let n = activity::buffer_bound(attribute == 2, unsafe { *val_ptr });
     if n == 0 {
-        return 1;
+        return state::set_last_error(1);
     }
     if attribute == 2 {
         buffers::POOL_LIMIT.store(n, Ordering::Release);
@@ -198,13 +237,90 @@ unsafe extern "C" fn rs_cupti_activity_set_attribute(
 }
 export_cupti!(cuptiActivitySetAttribute => rs_cupti_activity_set_attribute);
 
-#[no_mangle]
-unsafe extern "C" fn rs_cupti_subscribe(
+#[repr(C)]
+struct SubscriberParams {
+    struct_size: usize,
+    subscriber_name: *const c_char,
+    old_subscriber_name: *mut c_char,
+    old_subscriber_size: usize,
+}
+const _: () = assert!(size_of::<SubscriberParams>() == 32);
+const CUPTI_SUBSCRIBER_NAME_MAX_LEN: usize = 53;
+static SUBSCRIBER_NAME: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+
+fn clear_subscriber_name() {
+    for byte in &SUBSCRIBER_NAME {
+        byte.store(0, Ordering::Release);
+    }
+}
+
+unsafe fn store_subscriber_name(name: *const c_char) {
+    let prefix = if name.is_null() {
+        &b"CUPTI"[..]
+    } else {
+        &b"CUPTI for "[..]
+    };
+    let mut bytes = [0u8; 64];
+    for (dst, src) in bytes.iter_mut().zip(prefix) {
+        *dst = *src;
+    }
+    if !name.is_null() {
+        for (i, dst) in bytes
+            .iter_mut()
+            .skip(prefix.len())
+            .take(CUPTI_SUBSCRIBER_NAME_MAX_LEN)
+            .enumerate()
+        {
+            if !common::valid(name, i + 1) {
+                break;
+            }
+            let ch = unsafe { *name.add(i) } as u8;
+            if ch == 0 {
+                break;
+            }
+            *dst = ch;
+        }
+    }
+    for (dst, byte) in SUBSCRIBER_NAME
+        .iter()
+        .rev()
+        .zip(bytes.iter().rev().copied())
+    {
+        dst.store(byte, Ordering::Release);
+    }
+}
+
+unsafe fn copy_subscriber_name(out: *mut c_char, size: usize) {
+    let n = size.min(SUBSCRIBER_NAME.len());
+    if n == 0 || !common::valid(out, n) {
+        return;
+    }
+    for (i, byte) in SUBSCRIBER_NAME.iter().take(n).enumerate() {
+        let ch = if i + 1 == n {
+            0
+        } else {
+            byte.load(Ordering::Acquire)
+        };
+        unsafe { *out.add(i) = ch as c_char };
+        if ch == 0 {
+            break;
+        }
+    }
+}
+
+unsafe fn subscribe(
     out: *mut *mut c_void,
     callback: *mut c_void,
     data: *mut c_void,
+    params: *const SubscriberParams,
 ) -> c_int {
     if state::in_fork_child() || !common::valid(out, 1) || callback.is_null() {
+        return 1;
+    }
+    if !params.is_null()
+        && (!common::valid(params, 1)
+            || unsafe { (*params).struct_size } < size_of::<SubscriberParams>())
+    {
         return 1;
     }
     let token = state::next_serial();
@@ -212,8 +328,19 @@ unsafe extern "C" fn rs_cupti_subscribe(
         .compare_exchange(0, token, Ordering::SeqCst, Ordering::Acquire)
         .is_err()
     {
+        if !params.is_null() {
+            unsafe {
+                copy_subscriber_name((*params).old_subscriber_name, (*params).old_subscriber_size)
+            };
+        }
         return 39;
     }
+    let name = if params.is_null() {
+        core::ptr::null()
+    } else {
+        unsafe { (*params).subscriber_name }
+    };
+    unsafe { store_subscriber_name(name) };
     USER_DATA.store(data, Ordering::Release);
     SUBSCRIBER.store(callback, Ordering::Release);
     SUBSCRIBED.store(true, Ordering::SeqCst);
@@ -221,7 +348,27 @@ unsafe extern "C" fn rs_cupti_subscribe(
     unsafe { *out = token as *mut c_void };
     0
 }
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_subscribe(
+    out: *mut *mut c_void,
+    callback: *mut c_void,
+    data: *mut c_void,
+) -> c_int {
+    state::set_last_error(unsafe { subscribe(out, callback, data, core::ptr::null()) })
+}
 export_cupti!(cuptiSubscribe => rs_cupti_subscribe);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_subscribe_v2(
+    out: *mut *mut c_void,
+    callback: *mut c_void,
+    data: *mut c_void,
+    params: *mut SubscriberParams,
+) -> c_int {
+    state::set_last_error(unsafe { subscribe(out, callback, data, params) })
+}
+export_cupti!(cuptiSubscribe_v2 => rs_cupti_subscribe_v2);
 
 fn set_callbacks(on: u32, subscription: *mut c_void, domain: u32, id: u32) -> c_int {
     if state::in_fork_child()
@@ -267,9 +414,9 @@ unsafe extern "C" fn rs_cupti_enable_callback(
     id: u32,
 ) -> c_int {
     if domain != 0 && id != 0 {
-        set_callbacks(on, subscription, domain, id)
+        state::set_last_error(set_callbacks(on, subscription, domain, id))
     } else {
-        1
+        state::set_last_error(1)
     }
 }
 export_cupti!(cuptiEnableCallback => rs_cupti_enable_callback);
@@ -281,9 +428,9 @@ unsafe extern "C" fn rs_cupti_enable_domain(
     domain: u32,
 ) -> c_int {
     if domain != 0 {
-        set_callbacks(on, subscription, domain, 0)
+        state::set_last_error(set_callbacks(on, subscription, domain, 0))
     } else {
-        1
+        state::set_last_error(1)
     }
 }
 export_cupti!(cuptiEnableDomain => rs_cupti_enable_domain);
@@ -292,14 +439,14 @@ export_cupti!(cuptiEnableDomain => rs_cupti_enable_domain);
 unsafe extern "C" fn rs_cupti_unsubscribe(subscription: *mut c_void) -> c_int {
     if unsafe { (*state::tls_core()).callback_depth } != 0 || state::inside_load(Ordering::Relaxed)
     {
-        return 12;
+        return state::set_last_error(12);
     }
     if state::in_fork_child()
         || subscription.is_null()
         || subscription as usize != HANDLE.load(Ordering::Acquire)
         || !SUBSCRIBED.swap(false, Ordering::SeqCst)
     {
-        return 19;
+        return state::set_last_error(19);
     }
     let _ = set_callbacks(0, subscription, 0, 0);
     while ACTIVE_CALLBACKS.load(Ordering::SeqCst) != 0 {
@@ -308,6 +455,7 @@ unsafe extern "C" fn rs_cupti_unsubscribe(subscription: *mut c_void) -> c_int {
     SUBSCRIBER.store(null_mut(), Ordering::Release);
     USER_DATA.store(null_mut(), Ordering::Release);
     etbl::etbl_finalize();
+    clear_subscriber_name();
     HANDLE.store(0, Ordering::Release);
     0
 }
@@ -320,7 +468,7 @@ unsafe extern "C" fn rs_cupti_get_callback_name(
     out: *mut *const c_char,
 ) -> c_int {
     if !common::valid(out, 1) {
-        return 1;
+        return state::set_last_error(1);
     }
     let mut site = state::sites_ptr();
     while !site.is_null() && unsafe { !(*site).name.is_null() } {
@@ -340,14 +488,14 @@ unsafe extern "C" fn rs_cupti_get_callback_name(
         unsafe { *out = static_name };
         return 0;
     }
-    1
+    state::set_last_error(1)
 }
 export_cupti!(cuptiGetCallbackName => rs_cupti_get_callback_name);
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_get_version(out: *mut u32) -> c_int {
     if !common::valid(out, 1) {
-        return 1;
+        return state::set_last_error(1);
     }
     unsafe { *out = if crate::PROFILE == 12 { 24 } else { 130001 } };
     0
@@ -357,7 +505,7 @@ export_cupti!(cuptiGetVersion => rs_cupti_get_version);
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_get_result_string(rc: c_int, out: *mut *const c_char) -> c_int {
     if !common::valid(out, 1) {
-        return 1;
+        return state::set_last_error(1);
     }
     if let Some(idx) = cupti_ops::cupti_result_index(rc) {
         if let Some(name) = RESULT_NAMES.get(idx) {
@@ -366,7 +514,7 @@ unsafe extern "C" fn rs_cupti_get_result_string(rc: c_int, out: *mut *const c_ch
         }
     }
     unsafe { *out = c"CUPTI_ERROR_UNKNOWN".as_ptr() };
-    1
+    state::set_last_error(1)
 }
 export_cupti!(cuptiGetResultString => rs_cupti_get_result_string);
 
@@ -376,7 +524,7 @@ unsafe extern "C" fn rs_cupti_activity_get_next_record(
     len: usize,
     out: *mut *mut u8,
 ) -> c_int {
-    unsafe { crate::next_record(base, len, out) }
+    state::set_last_error(unsafe { crate::next_record(base, len, out) })
 }
 export_cupti!(cuptiActivityGetNextRecord => rs_cupti_activity_get_next_record);
 
@@ -392,6 +540,12 @@ fn clear_all_sites() {
 }
 
 fn reset_finalize_state() {
+    clear_subscriber_name();
+    FLUSH_PERIOD_MS.store(0, Ordering::Release);
+    THREAD_ID_TYPE.store(1, Ordering::Release);
+    LATENCY_TIMESTAMPS.store(false, Ordering::Release);
+    LAUNCH_ATTRIBUTES.store(false, Ordering::Release);
+    ALL_SYNC_RECORDS.store(false, Ordering::Release);
     REQUEST_FN.store(null_mut(), Ordering::Release);
     COMPLETE_FN.store(null_mut(), Ordering::Release);
     CLOCK_FN.store(null_mut(), Ordering::Release);
@@ -417,7 +571,7 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
         || state::in_fork_child()
         || !state::claim_user(true)
     {
-        return 12;
+        return state::set_last_error(12);
     }
     let _errno = SavedErrno::new();
     state::inside_store(true, Ordering::Relaxed);
@@ -453,3 +607,181 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     0
 }
 export_cupti!(cuptiFinalize => rs_cupti_finalize);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_get_error_message(rc: c_int, out: *mut *const c_char) -> c_int {
+    if !common::valid(out, 1) {
+        return state::set_last_error(1);
+    }
+    if let Some(msg) = cupti_ops::cupti_result_index(rc).and_then(|i| ERROR_MESSAGES.get(i)) {
+        unsafe { *out = msg.as_ptr() };
+        return 0;
+    }
+    unsafe { *out = c"Unknown CUPTI error".as_ptr() };
+    state::set_last_error(1)
+}
+export_cupti!(cuptiGetErrorMessage => rs_cupti_get_error_message);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_get_last_error() -> c_int {
+    state::take_last_error()
+}
+export_cupti!(cuptiGetLastError => rs_cupti_get_last_error);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_supported_domains(
+    count: *mut usize,
+    table: *mut *const u32,
+) -> c_int {
+    if !common::valid(count, 1) || !common::valid(table, 1) {
+        return state::set_last_error(1);
+    }
+    unsafe {
+        count.write(SUPPORTED_DOMAINS.len());
+        table.write(SUPPORTED_DOMAINS.as_ptr());
+    }
+    0
+}
+export_cupti!(cuptiSupportedDomains => rs_cupti_supported_domains);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_enable_all_domains(enable: u32, subscriber: *mut c_void) -> c_int {
+    state::set_last_error(set_callbacks(enable, subscriber, 0, 0))
+}
+export_cupti!(cuptiEnableAllDomains => rs_cupti_enable_all_domains);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_get_callback_state(
+    enable: *mut u32,
+    subscriber: *mut c_void,
+    domain: u32,
+    id: u32,
+) -> c_int {
+    if !common::valid(enable, 1) {
+        return state::set_last_error(1);
+    }
+    if state::in_fork_child()
+        || subscriber.is_null()
+        || subscriber as usize != HANDLE.load(Ordering::Acquire)
+    {
+        return state::set_last_error(19);
+    }
+    if !cupti_ops::callback_query_valid(domain, id) {
+        return state::set_last_error(1);
+    }
+    let active = if domain <= 2 {
+        etbl::etbl_cb_bit(domain, id)
+    } else {
+        cupti_ops::domain_callback_active(scopes::domain_bits(domain), id)
+    };
+    unsafe { enable.write(active as u32) };
+    0
+}
+export_cupti!(cuptiGetCallbackState => rs_cupti_get_callback_state);
+
+const _: () = assert!(size_of::<usize>() == 8);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_activity_get_attribute(
+    attr: u32,
+    size: *mut usize,
+    value: *mut c_void,
+) -> c_int {
+    if !common::valid(size, 1) || value.is_null() {
+        return state::set_last_error(1);
+    }
+    if state::in_fork_child() {
+        return state::set_last_error(12);
+    }
+    let Some(needed) = cupti_ops::activity_attr_size(attr) else {
+        return state::set_last_error(27);
+    };
+    if unsafe { *size } < needed {
+        unsafe { size.write(needed) };
+        return state::set_last_error(10);
+    }
+    if needed == 1 {
+        let dst = value.cast::<u8>();
+        if !common::valid(dst, 1) {
+            return state::set_last_error(1);
+        }
+        let field = if attr == 9 { &PER_THREAD } else { &EVENT_TIME };
+        unsafe { dst.write(field.load(Ordering::Acquire) as u8) };
+    } else {
+        let dst = value.cast::<usize>();
+        if !common::valid(dst, 1) {
+            return state::set_last_error(1);
+        }
+        let field = if attr == 0 {
+            &buffers::BUFFER_SIZE
+        } else {
+            &buffers::POOL_LIMIT
+        };
+        unsafe { dst.write(field.load(Ordering::Acquire)) };
+    }
+    unsafe { size.write(needed) };
+    0
+}
+export_cupti!(cuptiActivityGetAttribute => rs_cupti_activity_get_attribute);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_activity_flush_period(ms: u32) -> c_int {
+    if state::in_fork_child() {
+        return state::set_last_error(12);
+    }
+    FLUSH_PERIOD_MS.store(ms, Ordering::Release);
+    0
+}
+export_cupti!(cuptiActivityFlushPeriod => rs_cupti_activity_flush_period);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_set_thread_id_type(kind: u32) -> c_int {
+    if state::in_fork_child() {
+        return state::set_last_error(12);
+    }
+    if !cupti_ops::thread_id_type_valid(kind) {
+        return state::set_last_error(1);
+    }
+    THREAD_ID_TYPE.store(kind, Ordering::Release);
+    0
+}
+export_cupti!(cuptiSetThreadIdType => rs_cupti_set_thread_id_type);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_get_thread_id_type(out: *mut u32) -> c_int {
+    if !common::valid(out, 1) {
+        return state::set_last_error(1);
+    }
+    unsafe { out.write(THREAD_ID_TYPE.load(Ordering::Acquire)) };
+    0
+}
+export_cupti!(cuptiGetThreadIdType => rs_cupti_get_thread_id_type);
+
+fn set_activity_flag(flag: &AtomicBool, enable: u8) -> c_int {
+    if state::in_fork_child() {
+        return 12;
+    }
+    if !cupti_ops::activity_flag_valid(enable) {
+        return 1;
+    }
+    flag.store(enable != 0, Ordering::Release);
+    0
+}
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_enable_latency_timestamps(enable: u8) -> c_int {
+    state::set_last_error(set_activity_flag(&LATENCY_TIMESTAMPS, enable))
+}
+export_cupti!(cuptiActivityEnableLatencyTimestamps => rs_cupti_enable_latency_timestamps);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_enable_launch_attributes(enable: u8) -> c_int {
+    state::set_last_error(set_activity_flag(&LAUNCH_ATTRIBUTES, enable))
+}
+export_cupti!(cuptiActivityEnableLaunchAttributes => rs_cupti_enable_launch_attributes);
+
+#[no_mangle]
+unsafe extern "C" fn rs_cupti_enable_all_sync_records(enable: u8) -> c_int {
+    state::set_last_error(set_activity_flag(&ALL_SYNC_RECORDS, enable))
+}
+export_cupti!(cuptiActivityEnableAllSyncRecords => rs_cupti_enable_all_sync_records);

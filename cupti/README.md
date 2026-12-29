@@ -1,8 +1,27 @@
 # CUDA activity compatibility
 
-Each Linux profile exports 51 versioned CUPTI entry points including the 21 imported by
+Each Linux profile exports 75 versioned CUPTI entry points including the 21 imported by
 PyTorch 2.13 Kineto. It forwards CUDA calls to the installed runtime and driver. The library
 itself has no CUDA or CUPTI dependency.
+
+The [versioned ABI list](../tests/abi/cupti.abi) pins both profiles. They
+include all nine CUDA 13.0 callback functions, both result queries and all
+13 ProfilerHost functions. The CUDA 12 profile also exposes `cuptiSubscribe_v2`.
+It accepts the 32-byte CUDA 13.0 subscriber structure and reports the active
+subscriber’s name on a conflict. One subscriber can query or enable callbacks
+across the driver, runtime, resource, synchronization and NVTX domains.
+
+`cuptiGetLastError` reads and clears the calling thread’s last failure.
+Successful calls preserve it. `cuptiActivityGetAttribute` reads the current
+buffer size, pool limit, per-thread buffer flag and CUDA event timestamp flag.
+A short output reports the required size and leaves the value untouched.
+`cuptiGetContextId` shares the activity record ID registry. Device support
+starts at compute capability 6.0.
+
+`cuptiActivityFlush` ignores context and stream and flushes all buffers.
+The shim stores the flush period, thread ID preference, latency timestamp,
+launch attribute and all-sync settings until finalization. Setting the period
+does not start a timer thread. The settings alone do not change record formats.
 
 ## Run a profiler
 
@@ -143,6 +162,18 @@ need their own calling convention and argument forwarding.
   activity kinds. Numeric IDs follow the installed profile headers.
 
 ## PM sampling
+
+Host discovery lists eight chips and 36 base metrics across 21 counters,
+six ratios and nine throughput metrics. Combining the returned bases and
+suffixes yields 53 accepted spellings. The longest is 72 bytes. The metric
+properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
+`lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
+percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
+CUDA 12.9 `CUpti_Profiler_Host_GetMetricProperties_Params_STRUCT_SIZE` (60 bytes)
+and the full 64-byte struct. It writes through `metricType` and leaves the
+CUDA 13.5 collection scope field untouched. PM sampling images contain no named ranges,
+so `cuptiProfilerHostGetRangeName` clears the output and returns
+`CUPTI_ERROR_NOT_SUPPORTED`.
 
 The host API builds a one-pass plan backed by a 20-bit hardware counter-slot
 mask (`MetricPlan.mask`), decoupling metric spellings and derived rollups from
@@ -292,7 +323,11 @@ Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
 using a sample cell. When the ring is full, the next read waits until
 Decode has copied samples out. A failed DMA acknowledgement leaves
-the cursor, counters and LTS clock unchanged for retry.
+the cursor, counters and LTS clock unchanged for retry. If the failure
+occurred while discarding an overflow, the collector remembers the gap.
+The next successful drain discards all complete packets through the
+current cursor, reports overflow with zero samples and clears the partial
+interval even if the driver has already cleared its overflow flag.
 
 OpenRM issues a separate strict all-or-none batch for each signal mux
 and each PMM unit. A successful ioctl must return exactly the submitted
@@ -313,11 +348,12 @@ A zero mask or the legacy two-argument start accepts any nonempty set
 of units.
 Both low-level start calls return `-EBUSY` on a running collector or
 one with a deferred tail, preserving the buffer, LTS peak and hardware.
-A separate all-or-none batch enables periodic triggering. On Blackwell,
-a rejection at either enable register leaves both disabled. Setup then
-attempts to disarm every armed unit.
-If setup and rollback both fail, the collector retains the armed bases.
-Stop, close and the next start retry disarming them.
+A separate all-or-none batch enables periodic triggering. On Blackwell
+both enable writes share that batch. An error or a malformed reply can
+leave activation uncertain. Setup then disables both trigger registers
+and all armed units together. If rollback fails, the collector retains
+the armed bases and records whether activation was attempted. Stop, close
+and the next start retry the corresponding shutdown before proceeding.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. A count mismatch here returns `-EIO` (CUPTI
 status 27) and preserves streaming and the armed bases for retry.
@@ -468,24 +504,24 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 555/555 core
-functions (779/779 including 224 loop definitions and bodies), with
-2,436 theorems across 25,689 audited declarations.
-Control-flow checks span 2,525 MIR bodies in 44/44
-Rust files, with 1,133 `Requires` claims in 1,131 theorems.
-The [source budget](../tests/budget.sh) counts 32,226 production
-SLOC. The verified core accounts for 9,453 (29.33%) and the native
-TCB for 22,773 (70.67%). The latter includes 113 atomic adapter SLOC
-and 22,660 FFI/C SLOC (2,288 FFI, 20,165 CUPTI and 207 headers).
+The [verification results](../docs/verification.md) cover 562/562 core
+functions (786/786 including 224 loop definitions and bodies), with
+2,516 theorems across 26,086 audited declarations.
+Control-flow checks span 2,602 MIR bodies in 44/44
+Rust files, with 1,196 `Requires` claims in 1,194 theorems.
+The [source budget](../tests/budget.sh) counts 33,007 production
+SLOC. The verified core accounts for 9,514 (28.82%) and the native
+TCB for 23,493 (71.18%). The latter includes 113 atomic adapter SLOC
+and 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
-Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,822 `unsafe` blocks and zero `transmute` uses.
+Each CUPTI profile exports 75.
+Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-The native suites pass 371/371 C ABI and DMA negative cases and 133/133
+The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 negative cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

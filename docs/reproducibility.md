@@ -92,13 +92,17 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,436 theorems across 25,689 audited declarations |
-| Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
-| Control flow | 2,525 distinct MIR bodies from 44/44 Rust files, 1,133 `Requires` claims in 1,131 theorems |
-| Production code | 32,226 SLOC, including 9,453 verified core (29.33%) and 22,773 native TCB (70.67%) |
-| Native code | 22,660 FFI/C SLOC (2,288 FFI, 20,165 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,822 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
+| Byte-identical extraction and proof audit | 2,516 theorems across 26,086 audited declarations |
+| Executable value semantics | 562/562 functions and 224/224 loop definitions and bodies (786/786 total) |
+| Control flow | 2,602 distinct MIR bodies and 33,826 blocks from 44/44 Rust files, 1,196 `Requires` claims in 1,194 theorems |
+| Production code | 33,007 SLOC, including 9,514 verified core (28.82%) and 23,493 native TCB (71.18%) |
+| Native code | 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 42 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Negative tests | 789/789 total, comprising 371 C ABI and DMA cases and 209 per CUPTI profile (12 and 13) |
+| Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
+| CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream
@@ -133,7 +137,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 40 OpenRM tests compares all 8,192 unit masks with the
+One of the 42 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -163,6 +167,19 @@ with a successful ioctl. Both start calls reject the malformed 29-write
 unit batches without enabling the trigger. The same three count errors
 during disarm return `-EIO` and retain the streaming flag and all armed
 bases. An intact retry disables the trigger and clears the armed count.
+
+The activation regression commits the Hopper enable write before returning
+a count of zero. Start reports `-EIO`. The test compares the complete
+shutdown request against both trigger writes and both disarm writes for
+each armed base. It forces rollback and retry failures, verifies that
+restart issues no new setup writes and checks recovery separately through
+Stop, Start and auto-close.
+
+The overflow regression starts with a pending interval at byte 96. A
+discard of 32 bytes fails with `-EIO`. On retry the hardware flag is clear
+and 64 bytes are available. The collector acknowledges all 64, advances to
+byte 160 and reports overflow with zero samples. The next interval starts
+at 400,000 ns and contains only the new counter value.
 
 The stopped-tail regression blocks both start calls before a drain and
 after a drain that fills its output exactly. It checks the accumulated
@@ -492,7 +509,7 @@ records. Document migrations and review any baseline changes explicitly.
 [The layout reader](../tests/abi/abi.py) checks each public struct's size and
 alignment and each member's offset and size against [layout.abi](../tests/abi/layout.abi).
 [rupti.abi](../tests/abi/rupti.abi) fixes the 54 C exports.
-[cupti.abi](../tests/abi/cupti.abi) fixes 51 CUPTI names and their default
+[cupti.abi](../tests/abi/cupti.abi) fixes 75 CUPTI names and their default
 versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
 interposition hooks are separate. The tests compare real binaries and
 headers on each architecture. Symbol names alone cannot detect changed

@@ -2228,6 +2228,121 @@ static void check_auto_dma(void) {
     assert(!dlclose(provider));
 }
 
+static void check_minimal_driver(void) {
+    int supported = 0;
+    U mode = 1;
+    assert(!cuptiDeviceSupported(2, &supported) && supported);
+    Handle driver = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    assert(driver && !dlsym(driver, "cuDeviceGetAttribute"));
+    assert(!cuptiDeviceSupported(1, &supported) && supported);
+    assert(cuptiDeviceSupported(2, &supported) == 2);
+    assert(!cuptiDeviceVirtualizationMode(1, &mode) && !mode);
+    assert(cuptiDeviceVirtualizationMode(2, &mode) == 2);
+    assert(!dlclose(driver));
+}
+
+static void check_discovery(void) {
+    static const char *const expected[] = {
+        "GA100", "AD102", "GH100", "GB100", "GB103", "GB202", "GB20B", "GB10"
+    };
+    ProfilerHostGetSupportedChips chips = {.structSize = sizeof chips};
+    assert(!cuptiProfilerHostGetSupportedChips(&chips));
+    assert(chips.numChips == sizeof expected / sizeof *expected);
+    ProfilerHostGetMaxNumHardwareMetricsPerPass max = {.structSize = sizeof max, .profilerType = 2};
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 1);
+    max.profilerType = 0;
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 27);
+    max.profilerType = 1;
+    assert(!cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) && max.maxMetricsPerPass == 20);
+    for (size_t i = 0; i < chips.numChips; ++i) {
+        max.pChipName = chips.ppChipNames[i];
+        assert(!strcmp(max.pChipName, expected[i]));
+        max.maxMetricsPerPass = 0;
+        assert(!cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) && max.maxMetricsPerPass == 20);
+    }
+    max.pChipName = "unsupported";
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 46);
+    assert(cuptiGetLastError() == 46 && !cuptiGetLastError());
+    max.profilerType = 3;
+    assert(cuptiProfilerHostGetMaxNumHardwareMetricsPerPass(&max) == 1);
+
+    ProfilerHostInitialize host = {sizeof host, NULL, 1, "GB100", NULL, NULL};
+    assert(!cuptiProfilerHostInitialize(&host));
+    void *h = host.pHostObject;
+    ProfilerHostGetBaseMetrics bases = {.structSize = sizeof bases, .pHostObject = h};
+    ProfilerHostGetSubMetrics sub = {.structSize = sizeof sub, .pHostObject = h};
+    ProfilerHostGetMetricProperties prop = {
+        .structSize = 59, .pHostObject = h, .pMetricName = "lts__t_sector_hit_rate.pct"
+    };
+    assert(cuptiProfilerHostGetMetricProperties(&prop) == 1);
+    prop.structSize = 60; // CUDA 12.9 STRUCT_SIZE through metricType
+    assert(!cuptiProfilerHostGetMetricProperties(&prop) && prop.metricType == 1);
+    assert(*prop.pDescription && *prop.pHwUnit && *prop.pDimUnit);
+    prop.structSize = sizeof prop;
+    size_t total = 0;
+    for (U type = 0; type <= 2; ++type) {
+        bases.metricType = sub.metricType = type;
+        assert(!cuptiProfilerHostGetBaseMetrics(&bases) && bases.numMetrics);
+        if (type == 2) assert(bases.numMetrics == 9);
+        for (size_t i = 0; i < bases.numMetrics; ++i) {
+            prop.pMetricName = sub.pMetricName = bases.ppMetricNames[i];
+            assert(!cuptiProfilerHostGetMetricProperties(&prop) && prop.metricType == type);
+            assert(*prop.pDescription && *prop.pHwUnit && *prop.pDimUnit);
+            assert(!cuptiProfilerHostGetSubMetrics(&sub) && sub.numOfSubmetrics);
+            for (size_t j = 0; j < sub.numOfSubmetrics; ++j) {
+                char full[128];
+                const char *suffix = sub.ppSubMetrics[j];
+                assert(*suffix == '.' && strlen(sub.pMetricName) + strlen(suffix) < sizeof full);
+                strcpy(full, sub.pMetricName);
+                strcat(full, suffix);
+                prop.pMetricName = full;
+                assert(!cuptiProfilerHostGetMetricProperties(&prop) && prop.metricType == type);
+                assert(*prop.pDescription && *prop.pHwUnit && *prop.pDimUnit);
+                ProfilerHostConfigAddMetrics add = {sizeof add, NULL, h, &prop.pMetricName, 1};
+                assert(!cuptiProfilerHostConfigAddMetrics(&add));
+                ++total;
+            }
+        }
+    }
+    assert(total == 53);
+    sub.metricType = 0;
+    sub.pMetricName = "lts__t_sectors";
+    assert(!cuptiProfilerHostGetSubMetrics(&sub) && sub.numOfSubmetrics == 2);
+    assert(!strcmp(sub.ppSubMetrics[0], ".sum"));
+    assert(!strcmp(sub.ppSubMetrics[1], ".avg.pct_of_peak_sustained_elapsed"));
+    prop.pMetricName = "lts__t_sectors.sum";
+    assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, "sector"));
+    prop.pMetricName = "lts__t_sectors.avg.pct_of_peak_sustained_elapsed";
+    assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, "percent"));
+    prop.pMetricName = "dram__throughput.avg.pct_of_peak_sustained_elapsed";
+    assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, "percent"));
+    sub.pMetricName = prop.pMetricName = NULL;
+    assert(cuptiProfilerHostGetSubMetrics(&sub) == 1);
+    assert(cuptiProfilerHostGetMetricProperties(&prop) == 1);
+    sub.pMetricName = prop.pMetricName = "sm__cycles_active.invalid";
+    assert(cuptiProfilerHostGetSubMetrics(&sub) == 17);
+    assert(cuptiProfilerHostGetMetricProperties(&prop) == 17);
+    sub.metricType = 1;
+    sub.pMetricName = "sm__cycles_active";
+    assert(cuptiProfilerHostGetSubMetrics(&sub) == 17);
+    bases.metricType = sub.metricType = 3;
+    assert(cuptiProfilerHostGetBaseMetrics(&bases) == 1);
+    assert(cuptiProfilerHostGetSubMetrics(&sub) == 1);
+    assert(!cuptiProfilerHostDeinitialize(&(ProfilerHostDeinitialize){sizeof(ProfilerHostDeinitialize), NULL, h}));
+    assert(cuptiProfilerHostGetBaseMetrics(&bases) == 19);
+    assert(cuptiProfilerHostGetSubMetrics(&sub) == 19);
+    assert(cuptiProfilerHostGetMetricProperties(&prop) == 19);
+
+    uint8_t image = 0;
+    ProfilerHostGetRangeName range = {sizeof range, NULL, NULL, 1, 0, "/", "untouched"};
+    assert(cuptiProfilerHostGetRangeName(&range) == 1);
+    range.pCounterDataImage = &image;
+    range.counterDataImageSize = 0;
+    assert(cuptiProfilerHostGetRangeName(&range) == 1);
+    range.counterDataImageSize = 1;
+    assert(cuptiProfilerHostGetRangeName(&range) == 27 && !range.pRangeName);
+}
+
 static void check_availability_close(struct refresh_control *state) {
     MetricPlan plan = {0};
     PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
@@ -2678,6 +2793,8 @@ int main(int argc, char **argv) {
         check_late_peaks(argv[1]);
         return cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL});
     }
+    check_minimal_driver();
+    check_discovery();
     PmSamplingEnable enable = {sizeof enable, NULL, 16, NULL};
     assert(cuptiPmSamplingEnable(&enable) == 1);
     enable.deviceIndex = 2;

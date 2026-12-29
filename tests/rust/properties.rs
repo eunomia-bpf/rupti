@@ -2071,9 +2071,9 @@ fn shim_cupti_ops_helpers_match_specs() {
     assert_ne!(handle_hash(0x1234_5678), 0);
 
     assert_eq!(cupti_result_index(0), Some(0));
-    assert_eq!(cupti_result_index(13), Some(11));
+    assert_eq!(cupti_result_index(13), Some(13));
     assert_eq!(cupti_result_index(39), Some(9));
-    assert_eq!(cupti_result_index(2), None);
+    assert_eq!(cupti_result_index(2), Some(10));
     assert_eq!(cupti_result_index(-1), None);
 
     assert_eq!(stream_lifecycle_kind(1, 124), 1);
@@ -2836,4 +2836,41 @@ fn gb110_throughput_windows() {
     assert!(fits(u32::MAX as u64, 1_000_000_000));
     assert!(!fits(u32::MAX as u64, 1_000_000_001));
     assert!(!fits(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn cupti_query_boundaries() {
+    use rupti::cupti_ops::*;
+    let codes = [
+        0, 1, 3, 12, 18, 19, 21, 27, 35, 39, 2, 7, 10, 13, 15, 17, 46, 8,
+    ];
+    for rc in -1..=1000 {
+        assert_eq!(cupti_result_index(rc), codes.iter().position(|&x| x == rc));
+    }
+    for domain in 0..=6 {
+        for id in 0..=1025 {
+            let valid = match domain {
+                1 | 2 => (1..1024).contains(&id),
+                3..=5 => (1..64).contains(&id),
+                _ => false,
+            };
+            assert_eq!(callback_query_valid(domain, id), valid);
+        }
+    }
+    for x in 0..=255 {
+        let size = match x {
+            0 | 2 => Some(size_of::<usize>()),
+            9 | 17 => Some(1),
+            _ => None,
+        };
+        assert_eq!(activity_attr_size(x), size);
+        assert_eq!(thread_id_type_valid(x), x < 2);
+        assert_eq!(profiler_type_valid(x), matches!(x, 0 | 1));
+        assert_eq!(activity_flag_valid(x as u8), x < 2);
+    }
+    for major in [i32::MIN, -1, 0, 5, 6, 8, 10, 12, i32::MAX] {
+        for minor in [0, 1, 9, i32::MAX] {
+            assert_eq!(compute_capability_supported(major, minor), major >= 6);
+        }
+    }
 }

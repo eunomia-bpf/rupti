@@ -32,8 +32,18 @@ pub(crate) const EXITING: u32 = 1u32 << 31;
 pub(crate) const TLS_PAGE_BYTES: usize = 4096;
 pub(crate) const TLS_POOL_SLOTS: usize = 256;
 pub(crate) const TLS_OFF_STACK: usize = 0;
+const TLS_OFF_LAST_ERROR: usize = 600;
+pub(crate) const TLS_OFF_ETBL: usize = 1664;
 pub(crate) const TLS_OFF_NVTX: usize = 640;
 pub(crate) const TLS_OFF_DISPATCH: usize = 3584;
+
+const _: () = {
+    assert!(TLS_OFF_STACK + size_of::<Stack>() <= TLS_OFF_LAST_ERROR);
+    assert!(TLS_OFF_LAST_ERROR.is_multiple_of(core::mem::align_of::<AtomicU32>()));
+    assert!(TLS_OFF_LAST_ERROR + size_of::<AtomicU32>() <= TLS_OFF_NVTX);
+    assert!(TLS_OFF_NVTX + size_of::<NvtxFrame>() * cupti_ops::NVTX_STACK_CAP <= TLS_OFF_ETBL);
+    assert!(TLS_OFF_ETBL < TLS_OFF_DISPATCH && TLS_OFF_DISPATCH < TLS_PAGE_BYTES);
+};
 
 pub(crate) type BufferRequest = unsafe extern "C" fn(*mut *mut u8, *mut usize, *mut usize);
 pub(crate) type BufferComplete = unsafe extern "C" fn(*mut c_void, u32, *mut u8, usize, usize);
@@ -564,6 +574,25 @@ pub(crate) fn tls_page() -> *mut u8 {
     }
 }
 
+// The page is zeroed on first use and before pool reuse. Atomic access
+// also permits reentry during an error report.
+#[inline]
+fn last_error_slot() -> *mut AtomicU32 {
+    unsafe { tls_page().add(TLS_OFF_LAST_ERROR).cast() }
+}
+
+#[inline]
+pub(crate) fn set_last_error(rc: c_int) -> c_int {
+    if rc != 0 {
+        unsafe { (*last_error_slot()).store(rc as u32, Ordering::Relaxed) };
+    }
+    rc
+}
+
+pub(crate) fn take_last_error() -> c_int {
+    unsafe { (*last_error_slot()).swap(0, Ordering::Relaxed) as c_int }
+}
+
 #[inline]
 pub(crate) fn ext_stack() -> *mut Stack {
     unsafe { tls_page().add(TLS_OFF_STACK).cast::<Stack>() }
@@ -737,10 +766,10 @@ pub(crate) extern "C" fn rust_cupti_shutdown() {
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_push_ext_corr(kind: u32, id: u64) -> c_int {
     if in_fork_child() || users_exiting() || inside_or_resolve() {
-        return 12;
+        return set_last_error(12);
     }
     reset_stack();
-    unsafe { (*ext_stack()).push(kind as usize, id) }
+    set_last_error(unsafe { (*ext_stack()).push(kind as usize, id) })
 }
 export_cupti!(cuptiActivityPushExternalCorrelationId => rs_cupti_activity_push_ext_corr);
 
@@ -751,14 +780,14 @@ unsafe extern "C" fn rs_cupti_activity_pop_ext_corr(kind: u32, out: *mut u64) ->
         || users_exiting()
         || inside_or_resolve()
     {
-        return 1;
+        return set_last_error(1);
     }
     reset_stack();
     let (rc, val) = unsafe { (*ext_stack()).pop(kind as usize) };
     if rc == 0 && !out.is_null() {
         unsafe { *out = val };
     }
-    rc
+    set_last_error(rc)
 }
 export_cupti!(cuptiActivityPopExternalCorrelationId => rs_cupti_activity_pop_ext_corr);
 
@@ -789,17 +818,23 @@ pub(crate) fn activity_flush_all_rs(_flags: u32) -> c_int {
 
 #[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_flush_all(flags: u32) -> c_int {
-    activity_flush_all_rs(flags)
+    set_last_error(activity_flush_all_rs(flags))
 }
 export_cupti!(cuptiActivityFlushAll => rs_cupti_activity_flush_all);
 
 #[no_mangle]
+unsafe extern "C" fn rs_cupti_activity_flush(_ctx: *mut c_void, _stream: u32, flags: u32) -> c_int {
+    unsafe { rs_cupti_activity_flush_all(flags) }
+}
+export_cupti!(cuptiActivityFlush => rs_cupti_activity_flush);
+
+#[no_mangle]
 unsafe extern "C" fn rs_cupti_activity_reg_timestamp_cb(read_ticks: *mut c_void) -> c_int {
     let Some(cb) = (unsafe { crate::fn_from_ptr::<TimestampCallback>(read_ticks) }) else {
-        return 1;
+        return set_last_error(1);
     };
     if !begin() {
-        return 1;
+        return set_last_error(1);
     }
     let _errno = SavedErrno::new();
     let changed = CLOCK_FN.load(Ordering::Acquire) != read_ticks;
@@ -829,7 +864,7 @@ unsafe extern "C" fn rs_cupti_activity_reg_callbacks(
         || in_fork_child()
         || USERS.load(Ordering::Relaxed) != 0
     {
-        return 1;
+        return set_last_error(1);
     }
     let prev_req = REQUEST_FN.load(Ordering::Acquire);
     let prev_cmp = COMPLETE_FN.load(Ordering::Acquire);
@@ -837,7 +872,7 @@ unsafe extern "C" fn rs_cupti_activity_reg_callbacks(
         && (prev_req != request_buffer || prev_cmp != complete_buffer)
         && activity_flush_all_rs(1) != 0
     {
-        return 12;
+        return set_last_error(12);
     }
     COMPLETE_FN.store(complete_buffer, Ordering::Release);
     REQUEST_FN.store(request_buffer, Ordering::Release);

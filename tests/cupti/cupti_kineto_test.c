@@ -1046,6 +1046,114 @@ static void runtime_launch_cbid(void) {
   OK(cuptiFinalize());
 }
 
+static void *thread_error(void *arg) {
+  assert(!cuptiGetLastError());
+  assert(cuptiActivityEnable(UINT32_MAX) == 21);
+  assert(cuptiGetLastError() == 21 && !cuptiGetLastError());
+  return arg;
+}
+
+static void modern_queries(void) {
+  const int codes[] = {0, 1, 2, 3, 7, 10, 12, 13, 15, 17, 18, 19, 21, 27, 35, 39, 46};
+  const char *msg, *name;
+  for (size_t i = 0; i < sizeof codes / sizeof *codes; ++i) {
+    OK(cuptiGetErrorMessage(codes[i], &msg));
+    OK(cuptiGetResultString(codes[i], &name));
+    assert(*msg && !strncmp(name, "CUPTI_", 6));
+  }
+  assert(!strcmp(name, "CUPTI_ERROR_INVALID_CHIP_NAME"));
+  assert(cuptiGetErrorMessage(-1, &msg) == 1 && !strcmp(msg, "Unknown CUPTI error"));
+  U id, type;
+  assert(cuptiGetContextId(NULL, &id) == 3);
+  OK(cuptiGetContextId((Handle)8, &id));
+  assert(id == handle_id(8));
+  pthread_t thread;
+  assert(!pthread_create(&thread, NULL, thread_error, NULL));
+  assert(!pthread_join(thread, NULL));
+  assert(cuptiGetLastError() == 3 && !cuptiGetLastError());
+
+  int supported;
+  OK(cuptiComputeCapabilitySupported(5, 9, &supported));
+  assert(!supported);
+  OK(cuptiComputeCapabilitySupported(6, 0, &supported));
+  assert(supported);
+  OK(cuptiDeviceSupported(0, &supported));
+  assert(supported);
+  assert(cuptiDeviceSupported(1, &supported) == 2);
+  OK(cuptiDeviceVirtualizationMode(0, &type));
+  assert(!type);
+  OK(cuptiGetThreadIdType(&type));
+  assert(type == 1);
+  OK(cuptiSetThreadIdType(0));
+  OK(cuptiGetThreadIdType(&type));
+  assert(type == 0);
+  OK(cuptiActivityFlushPeriod(25));
+  OK(cuptiActivityFlushPeriod(0));
+  OK(cuptiActivityEnableLatencyTimestamps(1));
+  OK(cuptiActivityEnableLaunchAttributes(1));
+  OK(cuptiActivityEnableAllSyncRecords(1));
+  for (U attr = 0; attr <= 2; attr += 2) {
+    size_t n = 0, v = 123, got = 0;
+    assert(cuptiActivityGetAttribute(attr, &n, &got) == 10 && n == sizeof v && !got);
+    OK(cuptiActivitySetAttribute(attr, &n, &v));
+    OK(cuptiActivityGetAttribute(attr, &n, &got));
+    assert(got == (attr ? 64 : v));
+  }
+  for (U attr = 9; attr <= 17; attr += 8) {
+    uint8_t enabled = 1, got = 0;
+    size_t n = 1;
+    OK(cuptiActivitySetAttribute(attr, &n, &enabled));
+    n = 8;
+    OK(cuptiActivityGetAttribute(attr, &n, &got));
+    assert(n == 1 && got == 1);
+  }
+  OK(cuptiActivityFlush((Handle)8, UINT32_MAX, 1));
+  OK(cuptiFinalize());
+  OK(cuptiGetThreadIdType(&type));
+  assert(type == 1);
+
+  size_t count;
+  const U *domains;
+  OK(cuptiSupportedDomains(&count, &domains));
+  assert(count == 5);
+  char old[64], long_name[80];
+  SubscriberParams params = {sizeof params, "trace", old, sizeof old};
+  Handle other = NULL;
+  OK(cuptiSubscribe_v2(&sub, callback, &sub, &params));
+  assert(cuptiSubscribe_v2(&other, callback, NULL, &params) == 39);
+  assert(!other && !strcmp(old, "CUPTI for trace"));
+  OK(cuptiEnableAllDomains(1, sub));
+  for (U d = 1; d <= count; ++d) {
+    U on, last = d <= 2 ? 1023 : 63;
+    assert(domains[d - 1] == d);
+    OK(cuptiGetCallbackState(&on, sub, d, last));
+    assert(on == 1);
+    OK(cuptiEnableCallback(0, sub, d, last));
+    OK(cuptiGetCallbackState(&on, sub, d, last));
+    assert(!on);
+    assert(cuptiGetCallbackState(&on, sub, d, last + 1) == 1);
+  }
+  OK(cuptiEnableAllDomains(0, sub));
+  OK(cuptiUnsubscribe(sub));
+  assert(cuptiGetCallbackState(&id, sub, 1, 1) == 19);
+  OK(cuptiSubscribe(&sub, callback, &sub));
+  assert(cuptiSubscribe_v2(&other, callback, NULL, &params) == 39 && !strcmp(old, "CUPTI"));
+  OK(cuptiUnsubscribe(sub));
+  memset(long_name, 'x', sizeof long_name - 1);
+  long_name[sizeof long_name - 1] = 0;
+  params.subscriberName = long_name;
+  OK(cuptiSubscribe_v2(&sub, callback, &sub, &params));
+  assert(cuptiSubscribe_v2(&other, callback, NULL, &params) == 39);
+  assert(!memcmp(old, "CUPTI for ", 10) && old[62] == 'x' && !old[63]);
+  params.oldSubscriberSize = 4;
+  assert(cuptiSubscribe_v2(&other, callback, NULL, &params) == 39);
+  assert(!strcmp(old, "CUP") && old[4] == 'I');
+  OK(cuptiFinalize());
+  OK(cuptiSubscribe_v2(&sub, callback, &sub, NULL));
+  OK(cuptiUnsubscribe(sub));
+  OK(cuptiFinalize());
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   assert(signal(SIGUSR1, interrupt) != SIG_ERR);
@@ -1055,6 +1163,7 @@ int main(int argc, char **argv) {
   Handle driver = dlopen(argv[2], RTLD_LOCAL | RTLD_NOW);
   assert(runtime && driver);
   nested_capture_and_fork_test();
+  modern_queries();
   U (*live)(void) = dlsym(driver, "mock_live");
   void (*ready)(U) = dlsym(driver, "mock_ready");
   assert(live && ready && !live());

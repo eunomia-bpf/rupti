@@ -404,6 +404,8 @@ struct Driver {
     integrated: bool,
     dma_overflow: bool,
     batch_error: isize,
+    truncate_activation: bool,
+    shutdowns: Vec<Vec<(u32, u32, u32)>>,
     batch_reply: Option<(u32, u32)>, // (submitted, returned) for a successful ioctl
     program_error: Option<(u32, isize)>,
     unit_error: Option<(u32, isize)>,
@@ -645,6 +647,10 @@ mod rm {
                     && batch.ops[1].value == 0
                 {
                     let rc = DRIVER.with_borrow_mut(|d| {
+                        if batch.mode == 0 {
+                            d.shutdowns.push(batch.ops[..batch.count as usize].iter()
+                                .map(|op| (op.offset, op.value, op.mask)).collect());
+                        }
                         d.stop_batches += 1;
                         std::mem::take(&mut d.batch_error)
                     });
@@ -883,6 +889,8 @@ mod rm {
                         return;
                     }
                 }
+                let activation = d.truncate_activation && b.mode == 0 && b.count == 1
+                    && ops[0].offset == 0x24a694 && ops[0].value == 1;
                 for op in ops {
                     if op.status != 0 {
                         continue;
@@ -894,6 +902,11 @@ mod rm {
                     } else {
                         op.value = op.offset;
                     }
+                }
+                if activation {
+                    // Commit the write, then lose the completion count.
+                    b.count = 0;
+                    d.truncate_activation = false;
                 }
             }
             0xb0cc0109 => {
@@ -1275,6 +1288,125 @@ fn blackwell_trigger_rejection_disarms_every_unit() {
             }
         });
     }
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn indeterminate_activation_retries_trigger_and_units_together() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for retry in ["immediate", "stop", "start", "close"] {
+        DRIVER.replace(Driver {
+            card_info: true,
+            arch: 0x180,
+            extra_pools: true,
+            ..Default::default()
+        });
+        assert_eq!(counters::rupti_pm_auto_open(0), 0);
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+        let bases = counters::armed_bases();
+        assert!(!bases.is_empty());
+        let mut expected: Vec<_> = (0..2)
+            .map(|i| pm_periodic_stop_write(Variant::Hopper, i).unwrap()).collect();
+        for base in &bases {
+            expected.extend([(base + 0x9c, 0, u32::MAX), (base + 0x108, 0, u32::MAX)]);
+        }
+        assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+        let (mut n, mut ov) = (0, 0);
+        let mut snap = counters::FullSnapshot::default();
+        assert_eq!(unsafe { counters::rupti_pm_stream_drain(0, &mut snap, 1, &mut n, &mut ov) }, 0);
+        let dirty = retry != "immediate";
+        DRIVER.with_borrow_mut(|d| {
+            d.shutdowns.clear();
+            d.truncate_activation = true;
+            d.reject_disarm = dirty;
+        });
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+        assert_eq!(counters::stream_acc().trigger_dirty, dirty);
+        assert_eq!(counters::stream_state(), (false, if dirty { bases.len() } else { 0 }));
+        DRIVER.with_borrow(|d| {
+            assert_eq!(d.shutdowns, std::slice::from_ref(&expected));
+            assert_eq!(d.registers[&0x24a694] & 1, u32::from(dirty));
+        });
+        if dirty {
+            assert_eq!(counters::rupti_pm_stream_stop(0), -5);
+            DRIVER.with_borrow_mut(|d| d.writes.clear());
+            assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+            assert!(counters::stream_acc().trigger_dirty);
+            assert_eq!(counters::armed_bases(), bases);
+            DRIVER.with_borrow_mut(|d| {
+                assert!(d.writes.is_empty());
+                assert_eq!(d.shutdowns, vec![expected.clone(); 3]);
+                d.reject_disarm = false;
+            });
+            match retry {
+                "stop" => assert_eq!(counters::rupti_pm_stream_stop(0), 0),
+                "start" => assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0),
+                _ => assert_eq!(counters::rupti_pm_auto_close(0), 0),
+            }
+            DRIVER.with_borrow(|d| {
+                assert_eq!(d.shutdowns[3], expected);
+                let shutdown: Vec<_> = expected.iter().map(|&(off, val, _)| (off, val)).collect();
+                assert!(d.writes.starts_with(&shutdown));
+            });
+        }
+        if retry != "close" {
+            assert!(!counters::stream_acc().trigger_dirty);
+            assert_eq!(counters::stream_state(), if retry == "start" { (true, bases.len()) } else { (false, 0) });
+            assert_eq!(counters::rupti_pm_auto_close(0), 0);
+        }
+    }
+}
+
+#[test]
+fn overflow_discard_retry_survives_clean_cursor() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let trigger = |seq| [0, 0x0e00_ff00, 0, 0, seq, 0, seq * 100_000, 0];
+    let sm = |seq, active| [18_000, 0x0601_f500, 100, active, 0, 0, seq, 0];
+    DRIVER.replace(Driver {
+        card_info: true,
+        extra_pools: true,
+        dma_avail: 96,
+        dma_packets: vec![trigger(1), trigger(2), sm(2, 50), trigger(3), sm(3, 70),
+                          trigger(4), sm(4, 90), trigger(5)],
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let drain = || {
+        let mut out = [counters::FullSnapshot::default(); 3];
+        let (mut n, mut ov) = (0, 0);
+        let rc = unsafe {
+            counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut n, &mut ov)
+        };
+        ((rc, n, ov), out[0].time, out[0].words[0])
+    };
+    assert_eq!(drain().0, (0, 1, 0));
+    let before = counters::stream_acc();
+    assert!(before.has_pending && before.cur_sm0_parts > 0 && before.prev_ts > 0);
+    DRIVER.with_borrow_mut(|d| {
+        d.dma_overflow = true;
+        d.dma_avail = 32;
+        d.ack_error = -5;
+    });
+    assert_eq!(drain().0, (-5, 0, 0));
+    let pending = counters::stream_acc();
+    assert!(pending.overflow_pending && pending.has_pending && !pending.overflow_seen);
+    assert_eq!((pending.get, pending.tail_pending, pending.prev_ts, pending.cur_words),
+               (before.get, before.tail_pending, before.prev_ts, before.cur_words));
+    DRIVER.with_borrow_mut(|d| {
+        assert_eq!(d.dma_consumed, 96);
+        d.dma_overflow = false;
+        d.dma_avail = 64;
+    });
+    assert_eq!(drain().0, (0, 0, 1));
+    let clean = counters::stream_acc();
+    assert!(!clean.overflow_pending && !clean.has_pending);
+    assert_eq!((clean.get, clean.prev_ts, clean.cur_words, clean.cur_sm0_parts), (160, 0, [0; 20], 0));
+    DRIVER.with_borrow_mut(|d| {
+        assert_eq!((d.dma_consumed, d.dma_avail), (160, 0));
+        d.dma_avail = 96;
+    });
+    assert_eq!(drain(), ((0, 1, 0), 400_000, 90));
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 

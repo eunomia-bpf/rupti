@@ -51,6 +51,12 @@ compile -DPM_PROVIDER -DPM_GENERATION -shared -fPIC tests/cupti/profiler_stream.
 compile -DPM_PROVIDER -Drupti_pm_peaks=legacy_unused -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/legacy/librupti.so"
 compile -DPM_LATE_PEAKS -shared -fPIC tests/cupti/profiler_stream.c -o "$dir/late_peaks.so"
+compile -shared -fPIC -x c - -Wl,-soname,libcuda.so.1 -o "$dir/pm/libcuda.so.1" <<'EOF'
+int cuDeviceGetCount(int *count) {
+    *count = 2;
+    return 0;
+}
+EOF
 compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
 compile -DPM_CROSS_PROFILE tests/cupti/profiler_stream.c -ldl -o "$dir/cross_profile"
 run LD_LIBRARY_PATH="$dir/pm" "$dir/cross_profile" "$out/libcupti.so.12" "$out/libcupti.so.13"
@@ -135,10 +141,10 @@ for major in 12 13; do
   runtime=libcudart.so.$major
   readelf -d "$out/$lib" | grep -F "Library soname: [$lib]"
   nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"
-  sed -n "s/^int \(cupti[[:alnum:]]*\)(.*/\1@@$lib/p" tests/cupti/cupti_test.h | sort > "$dir/expected"
+  sed -n "s/^int \(cupti[[:alnum:]_]*\)(.*/\1@@$lib/p" tests/cupti/cupti_test.h | sort > "$dir/expected"
   diff -u "$dir/expected" "$dir/symbols"
   sed "s/MAJOR/$major/" tests/abi/cupti.abi | diff -u - "$dir/symbols"
-  test "$(wc -l < "$dir/symbols")" -eq 51
+  test "$(wc -l < "$dir/symbols")" -eq 75
   nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjection(Nvtx2)?)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
   echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"

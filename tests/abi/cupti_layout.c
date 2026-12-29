@@ -2,6 +2,14 @@
 #include <cupti_activity_deprecated.h>
 #include <stddef.h>
 #include <cupti_runtime_cbid.h>
+#if PROFILE == 13
+#include <cupti_callbacks.h>
+_Static_assert(offsetof(CUpti_SubscriberParams, structSize) == 0 &&
+               offsetof(CUpti_SubscriberParams, subscriberName) == 8 &&
+               offsetof(CUpti_SubscriberParams, oldSubscriberName) == 16 &&
+               offsetof(CUpti_SubscriberParams, oldSubscriberSize) == 24 &&
+               CUPTI_SUBSCRIBER_NAME_MAX_LEN == 53, "CUDA 13.0 subscriber prefix");
+#endif
 _Static_assert(CUPTI_RUNTIME_TRACE_CBID_cudaThreadSynchronize_v3020 == 126 &&
                CUPTI_RUNTIME_TRACE_CBID_cudaDeviceGetLimit_v3020 == 166, "runtime CBIDs");
 _Static_assert(CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_EVENT_SYNCHRONIZE == 1 &&

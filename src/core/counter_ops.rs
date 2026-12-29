@@ -50,8 +50,12 @@ pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
     pub streaming: bool,
+    // Activation may have committed even if the reply was incomplete.
+    pub trigger_dirty: bool,
     pub tail_pending: bool,
     pub overflow_seen: bool,
+    // A cursor refresh can clear the hardware flag before discard succeeds.
+    pub overflow_pending: bool,
     pub has_pending: bool,
     pub cur_ts: u64,
     pub prev_ts: u64,
@@ -753,8 +757,32 @@ pub fn disarm_stream_units_ops<O: CounterOs>(
     exec_batch_ops(os, profiler, &mut batch, true)
 }
 
+pub fn disarm_periodic_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    armed: &[u32; 13],
+    count: usize,
+) -> i32 {
+    // ALL_OR_NONE keeps the triggers and units armed together on rejection.
+    let mut batch = Batch::empty(0);
+    let mut i = 0u32;
+    while i < 2 {
+        if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
+            let _ = push_write_ops(&mut batch, offset, value, mask);
+        }
+        i += 1;
+    }
+    if batch.count == 0 {
+        return -95;
+    }
+    // Two trigger writes and at most 26 unit writes fit in one strict batch.
+    append_disarm_writes(&mut batch, armed, count);
+    exec_batch_ops(os, profiler, &mut batch, true)
+}
+
 pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
-    if !client.stream.streaming {
+    if !client.stream.streaming && !client.stream.trigger_dirty {
         if client.armed_count == 0 {
             return 0;
         }
@@ -772,27 +800,19 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
     let Some(v) = client.programmed else {
         return -95;
     };
-    let profiler = client_profiler(client.root);
-    // ALL_OR_NONE keeps the triggers and units armed together on rejection.
-    let mut batch = Batch::empty(0);
-    let mut i = 0u32;
-    while i < 2 {
-        if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
-            let _ = push_write_ops(&mut batch, offset, value, mask);
-        }
-        i += 1;
-    }
-    if batch.count == 0 {
-        return -95;
-    }
-    // Two trigger writes and at most 26 unit writes fit in one strict batch.
-    append_disarm_writes(&mut batch, &client.armed_bases, client.armed_count);
-    let rc = exec_batch_ops(os, profiler, &mut batch, true);
+    let rc = disarm_periodic_ops(
+        os,
+        client_profiler(client.root),
+        v,
+        &client.armed_bases,
+        client.armed_count,
+    );
     if rc != 0 {
         return rc;
     }
     client.armed_count = 0;
     client.stream.streaming = false;
+    client.stream.trigger_dirty = false;
     0
 }
 
@@ -1237,9 +1257,9 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     interval_ns: u64,
     required_mask: u32,
     armed: &mut [u32; 13],
-) -> (i32, usize) {
+) -> (i32, usize, bool) {
     if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
-        return (-95, 0);
+        return (-95, 0, false);
     }
     let (gpcs, max_tpc, masks) = topo;
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
@@ -1250,10 +1270,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
                 -22
             },
             0,
+            false,
         );
     }
     let Some(start_idx) = pma::pm_periodic_start_index(v) else {
-        return (-95, 0);
+        return (-95, 0, false);
     };
     let mut batch = Batch::empty(1);
     let mut idx = 0u32;
@@ -1271,11 +1292,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        return (err, 0);
+        return (err, 0, false);
     }
     let rc1 = exec_batch_ops(os, profiler, &mut batch, true);
     if rc1 != 0 {
-        return (rc1, 0);
+        return (rc1, 0, false);
     }
     let mut slot_errors = [SlotFailure::none(); 13];
     let mut seq = 0;
@@ -1305,12 +1326,13 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         return (
             pma::pmm_programming_error(required_mask, 0, &slot_errors, -5),
             0,
+            false,
         );
     }
     if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
         let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (fail_rc, if drc == 0 { 0 } else { armed_count });
+        return (fail_rc, if drc == 0 { 0 } else { armed_count }, false);
     }
     // Blackwell enables two registers. Commit both or leave both disabled.
     let mut trigger = Batch::empty(0);
@@ -1328,14 +1350,14 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     }
     if err != 0 {
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (err, if drc == 0 { 0 } else { armed_count });
+        return (err, if drc == 0 { 0 } else { armed_count }, false);
     }
     let rc2 = exec_batch_ops(os, profiler, &mut trigger, true);
     if rc2 != 0 {
-        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (rc2, if drc == 0 { 0 } else { armed_count });
+        let drc = disarm_periodic_ops(os, profiler, v, armed, armed_count);
+        return (rc2, if drc == 0 { 0 } else { armed_count }, drc != 0);
     }
-    (0, armed_count)
+    (0, armed_count, false)
 }
 
 /// The elapsed word of an LTS record counts local cycles since the previous
@@ -1446,16 +1468,18 @@ pub fn drain_client_ops<O: CounterOs>(
     }
     let size = client.stream.buf_size;
     let avail = cur.available & !31;
-    if cur.overflow != 0 {
+    if cur.overflow != 0 || client.stream.overflow_pending {
         if avail > 0 {
             let mut ack = Cursor::empty();
             ack.channel = channel;
             ack.consumed = avail;
             let arc = os.pm_update(profiler, &mut ack);
             if arc != 0 {
+                client.stream.overflow_pending = true;
                 return (arc, 0, false);
             }
         }
+        client.stream.overflow_pending = false;
         client.stream.get = match cur.put.checked_rem(size) {
             Some(r) => r & !31,
             None => 0,
@@ -1579,7 +1603,14 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         return -16;
     }
     let profiler = client_profiler(client.root);
-    if client.armed_count > 0 {
+    if client.stream.trigger_dirty {
+        let drc = disarm_periodic_ops(os, profiler, v, &client.armed_bases, client.armed_count);
+        if drc != 0 {
+            return drc;
+        }
+        client.armed_count = 0;
+        client.stream.trigger_dirty = false;
+    } else if client.armed_count > 0 {
         let drc = disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
         if drc != 0 {
             return drc;
@@ -1587,7 +1618,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.armed_count = 0;
     }
     let mut armed = [0u32; 13];
-    let (rc, armed_count) = exec_periodic_setup_ops(
+    let (rc, armed_count, trigger_dirty) = exec_periodic_setup_ops(
         os,
         profiler,
         v,
@@ -1601,7 +1632,12 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.armed_bases = armed;
         client.armed_count = armed_count;
     }
+    if trigger_dirty {
+        client.stream.trigger_dirty = true;
+    }
     if rc == 0 {
+        client.stream.trigger_dirty = false;
+        client.stream.overflow_pending = false;
         client.stream.get = 0;
         client.stream.has_pending = false;
         client.stream.lts_clk_khz = 0;

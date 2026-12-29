@@ -8,15 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,436 theorems** across **25,689 audited declarations**.
+The build checks **2,516 theorems** across **26,086 audited declarations**.
 
-- **Executable value semantics** cover **555/555 production functions**
-  (**779/779** including 224 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **562/562 production functions**
+  (**786/786** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,525 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,602 distinct MIR bodies** and
+  **33,826 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,133** kernel-checked `Requires` claims in **1,131** theorems.
+  contains **1,196** kernel-checked `Requires` claims in **1,194** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -314,20 +315,29 @@ activation loop preserves mode 0. The MIR proofs distinguish the mode-1
 pre-arm batch from the fresh mode-0 batch passed to the strict trigger
 call. On Blackwell both enable writes therefore share one all-or-none
 request. Atomic rejection depends on OpenRM enforcing that mode.
-`exec_periodic_setup_ops_trigger_failure` proves the same count rule
-for errors building or executing the trigger batch, preserving the
-original error. `disarm_stream_units_ops_strict` links the disarm
-status to the strict mode-0 batch result.
+`exec_periodic_setup_ops_trigger_failure` distinguishes a failure building
+the trigger batch from a failure after submission. Before submission,
+`disarm_stream_units_ops_strict` covers the unit-only rollback. After
+submission, even an error can mean the trigger writes reached the device.
+`disarm_periodic_ops_strict` links the combined trigger and unit writes to
+one strict mode-0 batch. Setup preserves the activation error and returns
+zero armed bases and a clear `trigger_dirty` on successful rollback. On
+failure it returns the original armed count and sets `trigger_dirty`.
+The MIR checks follow that failure edge through shutdown and check both
+the retained count and the dirty flag in the returned triple.
 
 `stream_start_slot_ops_active_busy` proves that a valid restart returns
 `-16` with the entire slot and OS state unchanged when streaming or
 when a stopped tail remains pending. The MIR guard precedes disarm and
 accumulator reset. A failed rollback leaves the client stopped with its
-armed bases recorded. The next start retries disarm before setup. A failed retry preserves the slot.
-`client_stop_periodic_ops_retained` proves that Stop retries even when
-streaming is false and clears the count only on success. The close
-dispatch checks both the streaming flag and the retained count before
-releasing the slot.
+armed bases recorded. `client_stop_periodic_ops_retained` covers the
+unit-only retry. `client_stop_periodic_ops_dirty` proves that Stop retries
+the combined shutdown even with streaming off and clears the count and
+flag only on success. `stream_start_slot_ops_dirty_retry` shows that a
+failed retry returns its error with the slot intact. A successful retry
+continues from the cleared state. The MIR checks rule out programming on
+the error branch. Close checks for a running stream or retained bases
+before releasing the slot.
 
 `exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
 returns the selected error (default `-5`) and zero bases to disarm.
@@ -362,12 +372,18 @@ status, a count of zero and the entire original active state. The output
 buffer may contain scratch snapshots. Replay relies on the driver keeping
 the hardware cursor unchanged after a rejected acknowledgement.
 
-`drain_client_ops_overflow_ack_failure` proves that a rejected overflow
-acknowledgement preserves the original state and output. The MIR proof
-checks that positive aligned availability requires the acknowledgement
-before cursor reset. `drain_client_ops_overflow_exact` covers both zero
-availability and successful acknowledgement. The reset preserves the
-observed LTS clock and clears the pending sample and timestamp pair.
+`drain_client_ops_overflow_ack_failure_latches_pending` proves that a
+rejected overflow discard returns the error, zero samples and no reported
+overflow. Only `overflow_pending` changes in the client. The output,
+cursor, accumulated words and stopped-tail flags stay intact.
+`drain_client_ops_pending_overflow_survives_clean_cursor` proves that
+the pending flag still selects recovery when the next hardware flag is
+clear. As in `drain_client_ops_overflow_exact`, a successful discard or
+zero aligned availability clears the flag, realigns the cursor, clears
+`has_pending`, `prev_ts`, the counter words and SM0 part count, and returns
+`(0, 0, true)`. Recovery preserves the observed LTS clock. The MIR checks
+exclude packet decoding on this path and place the discard before the
+cursor reset when complete packets are available.
 The first stopped gap sets `overflow_seen`. A second clears both that
 flag and `tail_pending`. A clean empty read with output space clears both
 flags even without consumption. The MIR guard checks that clean completion
@@ -481,22 +497,22 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,453 |
+| Verified safe Rust modules (`src/core/`) | 9,514 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,165 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,885 |
 | Public headers | 207 |
-| Total | 32,226 |
+| Total | 33,007 |
 
-The verified core accounts for **29.33%** of production SLOC. The native
-TCB accounts for **22,773 SLOC (70.67%)**, including the 113-line atomic
-adapter and 22,660 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.417. Rust FFI and CUPTI contain
-**1,822** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **28.82%** of production SLOC. The native
+TCB accounts for **23,493 SLOC (71.18%)**, including the 113-line atomic
+adapter and 23,380 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.407. Rust FFI and CUPTI contain
+**1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-The native suites pass 371/371 C ABI and DMA negative cases and 133/133
+The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
@@ -569,6 +585,7 @@ review the generated diff and update the proofs.
 
 ```sh
 verification/extract.sh
+python3 verification/flow.py
 verification/check.sh
 ```
 
@@ -623,6 +640,7 @@ binary or establish the validity of an external address.
 | [Ring](../verification/Rupti/Proofs/Ring.lean) | Mask and remainder bounds for every positive capacity. Cursor safety and conservation by induction on arbitrary lists of pushes, pops and failed reservations. |
 | [Event](../verification/Rupti/Proofs/Event.lean) | Active count bounded by array length, terminating reserve scan, valid indices, handle retention, generation advance, reset and stale checks, successful recycling and rejection of a second harvest. |
 | [Activity](../verification/Rupti/Proofs/Activity.lean) | External ID allocation bounds, LIFO, reset and rejection. FIFO occupancy, wraparound, protected predecessor and decreasing poll count. Exact profile sizes, header reads, append bounds and cursor progress. Graph dispatch, ownership, completion and destruction accounting. |
+| [CUPTI queries](../verification/Rupti/Proofs/CuptiOps.lean) | Exact callback ID bounds for all five domains, attribute widths, compute capability threshold, thread ID and profiler types, flag values and the index mapping for 18 result codes. |
 | [RM](../verification/Rupti/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
 
 The DMA proofs use arbitrary machine words and slice lengths, with natural
@@ -855,7 +873,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 54 C exports (all 48 baseline symbols retained) and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 54 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise
@@ -890,7 +908,13 @@ needs access to the pinned upstream files and PyPI.
 
 `tests/abi/check_cupti_layout.py` verifies wheel digests before compiling the
 assertions in `tests/abi/cupti_layout.c` against NVIDIA CUDA 12.9 and 13.5
-headers. Both contain the 56-byte CudaEvent2 layout. The test reads bytes
+headers. The [ProfilerHost layout checks](../tests/abi/profiler_layout.cpp)
+compare every field offset and structure size for the six discovery queries.
+The CUDA 13 check also verifies the subscriber prefix. Compile-time bounds
+reserve bytes 600–603 of the existing 4 KiB thread page for the last error.
+The MIR proofs check the order of validation, registry lookups, driver calls,
+atomic updates and output writes on selected paths. Both toolkits contain
+the 56-byte CudaEvent2 layout. The test reads bytes
 produced by the Rust encoder into the declared types, including the
 deprecated record versions used by each profile. It also checks the optional
 224-byte Kernel11 declaration. Compatibility with other toolkit revisions
