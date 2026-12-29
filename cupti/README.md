@@ -202,10 +202,13 @@ to distinguish reloads at the same address and simultaneous mappings.
 The bounded seqlock returns `-EBUSY` after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
-packet. Enable uses `rupti_pm_auto_open_peaks` to open and capture the
-generation and DRAM rate under one lock. If another collector appeared
-after the snapshot probe, the open returns `-EEXIST` without writing
-the output. Enable and GetCounterAvailability return 12. A retry can
+packet. When `rupti_pm_peaks` is available, Enable can use
+`rupti_pm_auto_open_peaks` to capture the generation and DRAM rate under
+one lock. A successful atomic open with generation zero triggers one
+immediate `rupti_pm_auto_close` and returns 27. Without the query symbol,
+Enable uses `rupti_pm_auto_open` or returns 27 if that is missing too.
+If another collector appeared after the snapshot probe, atomic open
+returns `-EEXIST` without writing the output. Enable and GetCounterAvailability return 12. A retry can
 borrow the collector without taking responsibility for closing it.
 Each available `_gen` callback checks the saved generation under
 the collector lock before start, stop, drain or close. This includes
@@ -255,8 +258,9 @@ A busy check returns 12. A missing or replaced collector returns 27
 before another read or completion. If the backend has
 already stopped and the pre-drain check was busy, retry with Decode.
 
-A nonempty batch and a stopped short read both require confirmation
-on these checked paths. Even an empty read can race a replacement.
+A nonempty batch, an overflow with zero snapshots and a stopped short
+read each require confirmation on these checked paths. Even an empty
+read can race a replacement.
 Decode rechecks the generation and DRAM rate before copying samples or
 reporting completion. A mismatch leaves the refresh pending and preserves
 the image, read cursor, stop reason and overflow flag. Stop and Decode
@@ -270,12 +274,20 @@ using a sample cell. When the ring is full, the next read waits until
 Decode has copied samples out. A failed DMA acknowledgement leaves
 the cursor, counters and LTS clock unchanged for retry.
 
-OpenRM programs each optional unit with a strict all-or-none batch.
-If no unit arms, the backend returns `-EIO` before enabling the periodic
-trigger and CUPTI Start returns 27. One successful unit suffices.
+OpenRM programs each PMM unit with a strict all-or-none batch. Start
+passes the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
+LTS sectors require unit 10. The hit rate also requires unit 11.
+DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
+`-EOPNOTSUPP` before programming. If no unit arms, the backend returns
+`-EIO`. If some units arm but a required counter is unavailable, the
+backend disarms all successful units and returns `-EOPNOTSUPP` before
+enabling the trigger. Both errors return 27 from Start. A zero mask or
+the legacy two-argument start accepts any nonempty set of units.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
-throughput plan. Disable and Finalize check all known identities.
+throughput plan. Disable and Finalize check identified streams before
+stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
+ownership under lock and needs no separate pre-close peak query.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
 rate confirms loss. Stop reports 27. Disable and Finalize release local
@@ -370,15 +382,15 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 545/545 core
-functions (763/763 including 218 loop definitions and bodies), with
-2,281 theorems across 25,000 audited declarations.
-Control-flow checks span 2,504 MIR bodies in 44/44
-Rust files, with 1,118 `Requires` claims in 1,116 theorems.
-The [source budget](../tests/budget.sh) counts 31,728 production
-SLOC, including 9,146 in the verified core and 20,010 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 546/546 core
+functions (764/764 including 218 loop definitions and bodies), with
+2,301 theorems across 25,071 audited declarations.
+Control-flow checks span 2,505 MIR bodies in 44/44
+Rust files, with 1,119 `Requires` claims in 1,117 theorems.
+The [source budget](../tests/budget.sh) counts 31,798 production
+SLOC, including 9,191 in the verified core and 20,028 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,809 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,810 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

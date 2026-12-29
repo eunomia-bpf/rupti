@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,281 theorems** across **25,000 audited declarations**.
+The build checks **2,301 theorems** across **25,071 audited declarations**.
 
-- **Executable value semantics** cover **545/545 production functions**
-  (**763/763** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **546/546 production functions**
+  (**764/764** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,504 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,505 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,118** kernel-checked `Requires` claims in **1,116** theorems.
+  contains **1,119** kernel-checked `Requires` claims in **1,117** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -101,8 +101,11 @@ Inside the lock, an occupied slot returns `-EEXIST` without calling the
 opener, publishing peaks or writing output. The original `rupti_pm_auto_open`
 still returns success for that slot. Only a successful new open with a
 nonzero generation reaches the three-word write. The CUPTI reader installs close
-callbacks only on success. A competing open returns 12 before the reader
-is copied out. Neither Enable nor GetCounterAvailability adopts it.
+callbacks only on success. Without `rupti_pm_peaks`, it skips the atomic
+opener and tries the legacy callback. If an atomic provider reports success
+with generation zero, the only subsequent indirect call is the rollback
+close on the same ordinal, before returning `-ENODEV`. A competing open
+returns 12 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
 The four generation-bound exports reject zero with `-EINVAL` before
 entering their shared implementations. Drain checks both scalar outputs
 and the snapshot span for a nonzero capacity before lock acquisition.
@@ -123,8 +126,9 @@ publication. With a legacy open, Enable queries peaks separately. Only
 a missing query symbol permits an unidentified session. A callback
 returning `-ENOSYS` counts as an I/O error. Failed queries publish no
 handle. Both Enable and GetCounterAvailability use `capture_owned_peaks`.
-An absent collector or zero generation returns 27 without closing. Every
-other query failure triggers one immediate rollback close. Both paths
+If a separate query reports absence or generation zero, the profiler
+returns 27 without closing. Other query failures trigger one immediate
+rollback close. Both paths
 reset the control state and reader before returning the query status.
 Even a busy rollback leaves no pending close. Without a saved identity
 the profiler cannot safely retry it.
@@ -164,10 +168,11 @@ preserving earlier rounds and leaving the tail unresolved. Stop returns
 the pull status without storing it as a worker error.
 
 The pending-bit proof follows the extracted branches for all combinations
-of the ownership guard, batch presence, stopped state and remaining data.
+of the ownership guard, batch presence, overflow, stopped state and remaining data.
 A checked pull sets `peak_pending` after any nonempty round, even a single
-priming snapshot, or a stopped short read, even one with zero snapshots.
-A live empty read alone leaves the bit unchanged.
+priming snapshot. Overflow alone or a stopped short read also sets the bit.
+A live empty read without overflow leaves it unchanged. Decode confirms
+ownership before exposing the latched overflow, including on retry.
 
 The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
 24-byte input to `fnv1a_bytes` and the nonzero 31-bit ID. Serial allocation
@@ -205,9 +210,21 @@ reader, the capped publication loop and re-priming on hardware overflow.
 `program_stream_unit_checked` covers a selected slot with at most one
 armed base per earlier slot. It proves that the programming batch retains
 mode 0 (ALL_OR_NONE) and that the strict execution result controls the
-update. Success appends the base and increments the count. Failure keeps
-the array and count unchanged. Both branches preserve the count bound
-for the next slot.
+update. Success appends the base, increments the count and sets the slot
+bit. Failure preserves the array, count and mask. `program_stream_units_ops_exact`
+relates both returned values to the loop starting at slot zero with no
+armed units. Both branches preserve the count bound for the next slot.
+
+`pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
+It requires both LTS units for slot 8. The empty mask yields zero and
+`0x1fff` yields `PM_ALL_METRICS`. The runtime proofs trace the plan mask
+to the fourth argument of `rupti_pm_stream_start_gen` and through the
+slot lock. Legacy start supplies zero. Both setup and stream start reject
+unknown bits with `-95` before writing registers, even on restart.
+`exec_periodic_setup_ops_missing_required` proves that a nonempty set
+missing a required counter disarms the exact recorded bases and returns
+`(-95, 0)` with the resulting OS state. The missing-counter branch cannot
+reach the trigger batch. Setup failure on an idle slot preserves the client.
 
 `exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
 returns `(-5, 0)` with the OS state and base array left by unit programming.
@@ -252,8 +269,11 @@ preserve the ring and handle. If the check fails before stop, no stop or
 close runs. If it fails after stop, retry skips the completed stop.
 
 Disable releases the ring and clears the handle after confirmed loss
-or a successful stop and close. A backend `-ENODEV` requires independent
-confirmation because an ioctl can fail on a live collector. A matching
+or a successful stop and close. For a successful stop with a known
+generation and `close_gen`, `cleanup_status` returns zero directly.
+The close checks the saved generation under lock. An unchecked close
+still requires the separate ownership check. A backend `-ENODEV` requires
+independent confirmation because an ioctl can fail on a live collector. A matching
 identity returns 27 and an inconclusive check propagates its status.
 Both leave cleanup retryable.
 
@@ -302,18 +322,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,146 |
+| Verified safe Rust modules (`src/core/`) | 9,191 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,253 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,010 |
-| Public headers | 206 |
-| Total | 31,728 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,259 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,028 |
+| Public headers | 207 |
+| Total | 31,798 |
 
-The verified core accounts for **28.83%** of production SLOC. The native
-TCB accounts for **22,582 SLOC (71.17%)**, including the 113-line atomic
-adapter and 22,469 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.407. Rust FFI and CUPTI contain
-**1,809** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **28.90%** of production SLOC. The native
+TCB accounts for **22,607 SLOC (71.10%)**, including the 113-line atomic
+adapter and 22,494 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.409. Rust FFI and CUPTI contain
+**1,810** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

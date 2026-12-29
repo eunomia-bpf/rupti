@@ -800,7 +800,7 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
-    stream_start_inner(ordinal, interval_ns, 0)
+    stream_start_inner(ordinal, interval_ns, 0, 0)
 }
 
 #[no_mangle]
@@ -808,20 +808,26 @@ pub extern "C" fn rupti_pm_stream_start_gen(
     ordinal: u32,
     interval_ns: u64,
     expected_gen: u64,
+    required_mask: u32,
 ) -> i32 {
     if expected_gen == 0 {
         return -22;
     }
-    stream_start_inner(ordinal, interval_ns, expected_gen)
+    stream_start_inner(ordinal, interval_ns, expected_gen, required_mask)
 }
 
-fn stream_start_inner(ordinal: u32, interval_ns: u64, expected_gen: u64) -> i32 {
+fn stream_start_inner(
+    ordinal: u32,
+    interval_ns: u64,
+    expected_gen: u64,
+    required_mask: u32,
+) -> i32 {
     let mut os = SysCounterOs {
         now: None,
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
-        let rc = stream_start_slot_ops(&mut os, state, interval_ns);
+        let rc = stream_start_slot_ops(&mut os, state, interval_ns, required_mask);
         if rc == 0 {
             update_lts_peak(slot, 0);
         }

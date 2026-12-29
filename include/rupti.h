@@ -139,7 +139,10 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
  * A zero generation returns -EINVAL, a stale generation returns -ENODEV. */
 int rupti_pm_auto_open_peaks(uint32_t ordinal, uint64_t out[3]);
 int rupti_pm_auto_close_gen(uint32_t ordinal, uint64_t expected_gen);
-int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval_ns, uint64_t expected_gen);
+/* required_mask selects FullSnapshot slots 0..19. Unsupported slots return
+ * -EOPNOTSUPP. Zero accepts any nonempty set of armed units. */
+int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval_ns, uint64_t expected_gen,
+                              uint32_t required_mask);
 int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected_gen);
 int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
                               size_t max_out, size_t *count_out, int *overflow_out);

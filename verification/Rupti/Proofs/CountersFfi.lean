@@ -1,4 +1,5 @@
 import Rupti.Extraction
+import Rupti.Proofs.Pma
 import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.PmStream
 import Rupti.Proofs.Storage
@@ -778,11 +779,28 @@ theorem shutdown_all_or_none (v : pma.Variant) (armed : Array U32 13#usize) (cou
   rw [writes, spec_ok] at t
   exact (disarm_batch_mode armed count 0#usize triggers batch units).trans (t.trans h.2)
 
+theorem program_stream_units_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
+    (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
+    (state : O) (count : Usize) (units : U32) :
+    counter_ops.program_stream_units_ops inst os p v gpcs maxTpc masks armed =
+      ok ((count, units), state, bases) ↔
+    counter_ops.program_stream_units_ops_loop0 inst os p v gpcs maxTpc masks armed
+      0#usize 0#u32 0#u32 = ok (state, bases, count, units) := by
+  unfold counter_ops.program_stream_units_ops
+  constructor
+  · intro h
+    obtain ⟨⟨s, a, n, u⟩, run, result⟩ := bind_success h
+    simp at result
+    grind
+  · intro run
+    simp [run]
+
 -- A selected slot has space because each earlier slot contributes at most one base.
 theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
     (os os' : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
     (masks : Array U32 32#usize) (armed : Array U32 13#usize) (n : Usize)
-    (slot gpc tpc base profile tag : U32) (empty batch reply : rm_proto.Batch) (rc : I32)
+    (bits slot gpc tpc base profile tag : U32) (empty batch reply : rm_proto.Batch) (rc : I32)
     (inRange : slot < 13#u32) (room : n.val ≤ slot.val)
     (selected : (do
       let group ← pma.pmm_stream_slot_tpc slot
@@ -797,14 +815,14 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.program_stream_units_ops_loop0_loop0 base profile tag empty 0#u32 true = ok batch)
     (exec : counter_ops.exec_batch_ops inst os p batch true = ok (rc, os', reply)) :
-    counter_ops.program_stream_units_ops_loop0.body inst p v gpcs maxTpc masks os armed n slot
+    counter_ops.program_stream_units_ops_loop0.body inst p v gpcs maxTpc masks os armed n bits slot
       ⦃ r => batch.mode = 0#u32 ∧ match r with
         | .done _ => False
-        | .cont (state, bases, count, next) =>
+        | .cont (state, bases, count, units, next) =>
           state = os' ∧ next.val = slot.val + 1 ∧ count.val ≤ next.val ∧
           (count.val = n.val + 1 ↔ rc = 0#i32) ∧
-          (rc = 0#i32 → bases = armed.set n base) ∧
-          (rc ≠ 0#i32 → bases = armed ∧ count = n) ⦄ := by
+          (rc = 0#i32 → bases = armed.set n base ∧ units.bv = bits.bv ||| (1#32 <<< slot.val)) ∧
+          (rc ≠ 0#i32 → bases = armed ∧ count = n ∧ units = bits) ⦄ := by
   have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
   have m := unit_batch_mode base profile tag empty
   rw [init, spec_ok] at h
@@ -1094,13 +1112,25 @@ private theorem interval_out_of_range (ns : U64)
     simp [lo, hi]
   · simp [lo]
 
+theorem exec_periodic_setup_ops_unknown_mask {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize)
+    (ns : U64) (required : U32) (bad : required &&& ~~~1048575#u32 ≠ 0#u32) :
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
+      ok (((-95)#i32, 0#usize), os, armed) := by
+  unfold counter_ops.exec_periodic_setup_ops
+  simp only [PmaProof.all_metrics_exact, lift, bind_ok, bne_iff_ne.mpr bad]
+  rfl
+
 theorem exec_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (ns : U64)
+    (required : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
     (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
-    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, max_tpc, masks) ns armed ⦃ res =>
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, max_tpc, masks) ns required armed ⦃ res =>
       res.1 = ((-22)#i32, 0#usize) ∧ res.2.1 = os ∧ res.2.2 = armed ⦄ := by
   unfold counter_ops.exec_periodic_setup_ops
+  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
   simp [pma.pm_periodic_ticks, interval_out_of_range ns bad,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
 
@@ -1109,6 +1139,7 @@ theorem exec_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_
 theorem exec_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops.CounterOs O)
     (os prepared muxed programmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
     (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
+    (required bits : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
     (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (trigger : pma.pm_periodic_start_index v = ok (.Some start))
@@ -1118,19 +1149,85 @@ theorem exec_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops.Co
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks = ok muxed)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks armed =
-      ok (0#usize, programmed, bases)) :
-    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns armed =
+      ok ((0#usize, bits), programmed, bases)) :
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
       ok (((-5)#i32, 0#usize), programmed, bases) := by
   unfold counter_ops.exec_periodic_setup_ops
+  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
   simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     trigger, init, build, exec, mux, units]
 
+theorem exec_periodic_setup_ops_missing_required {O : Type} (inst : counter_ops.CounterOs O)
+    (os prepared muxed programmed disarmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
+    (required bits : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (trigger : pma.pm_periodic_start_index v = ok (.Some start))
+    (init : rm_proto.Batch.empty 1#u32 = ok empty)
+    (build : counter_ops.exec_periodic_setup_ops_loop0 v ns start empty 0#u32 0#i32 true =
+      ok (setup, idx, 0#i32))
+    (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks = ok muxed)
+    (n : Usize) (nonzero : n ≠ 0#usize)
+    (missing : required &&& ~~~(PmaProof.armedCounters bits) ≠ 0#u32)
+    (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks armed =
+      ok ((n, bits), programmed, bases))
+    (rollback : counter_ops.disarm_stream_units_ops inst programmed p bases n = ok disarmed) :
+    counter_ops.exec_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
+      ok (((-95)#i32, 0#usize), disarmed, bases) := by
+  simp at missing
+  unfold counter_ops.exec_periodic_setup_ops
+  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
+  simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    trigger, init, build, exec, mux, units, nonzero, PmaProof.pmm_armed_counter_mask_exact, missing, rollback]
+
+theorem stream_start_slot_ops_unknown_mask {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (v : pma.Variant) (ns ticks : U64) (required : U32)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (bad : required &&& ~~~1048575#u32 ≠ 0#u32) :
+    counter_ops.stream_start_slot_ops inst os (.Some active) ns required =
+      ok ((-95)#i32, os, .Some active) := by
+  cases active
+  simp only at owned
+  subst owned
+  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+    CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    PmaProof.all_metrics_exact, lift, bne_iff_ne.mpr bad]
+  simp [programmed, period]
+
+theorem stream_start_slot_ops_setup_failure {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
+    (empty bases : Array U32 13#usize) (rc : I32)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (idle : client.armed_count = 0#usize)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (prof : counter_ops.client_profiler client.root = ok p)
+    (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
+    (setup : counter_ops.exec_periodic_setup_ops inst os p v
+      (client.gpcs, client.max_tpc, client.gpc_masks) ns required empty = ok ((rc, 0#usize), final, bases))
+    (error : rc ≠ 0#i32) :
+    counter_ops.stream_start_slot_ops inst os (.Some active) ns required =
+      ok (rc, final, .Some active) := by
+  cases active
+  simp only at owned
+  subst owned
+  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+    CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    PmaProof.all_metrics_exact, lift, valid]
+  simp [programmed, period, prof, idle, init, setup, error]
+  rw [← programmed, ← idle]
+
 /-- An invalid period leaves the active stream and its armed units unchanged. -/
-theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
+theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog) (required : U32)
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState) (v : pma.Variant)
     (hown : active.owned = .Some client) (hprog : client.programmed = .Some v) (ns : U64)
     (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
-    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) ns ⦃ res =>
+    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) ns required ⦃ res =>
       res.1 = (-22)#i32 ∧ res.2.1 = s ∧ res.2.2 = .Some active ∧ res.2.1.execs = s.execs ⦄ := by
   cases active with
   | mk pid src ext pk own =>
@@ -1159,8 +1256,8 @@ theorem stream_start_slot_ops_bad_interval_preserves_armed (s : CntLog)
     exact ⟨rfl, rfl, by simp [hback1, hback2, act], rfl⟩
 
 theorem stream_start_slot_ops_requires_slot {O : Type} (inst : counter_ops.CounterOs O) (os : O)
-    (interval_ns : U64) :
-    counter_ops.stream_start_slot_ops inst os .None interval_ns ⦃ res =>
+    (interval_ns : U64) (required : U32) :
+    counter_ops.stream_start_slot_ops inst os .None interval_ns required ⦃ res =>
       res = ((-19)#i32, os, .None) ⦄ := by
   unfold counter_ops.stream_start_slot_ops
   simp [CoreModels.core.option.Option.as_mut]

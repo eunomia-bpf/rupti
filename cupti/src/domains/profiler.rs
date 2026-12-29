@@ -345,7 +345,7 @@ type BasicSnapFn = unsafe extern "C" fn(u32, ClockFn, *mut Snapshot) -> c_int;
 type UnitDevFn = unsafe extern "C" fn(u32) -> c_int;
 type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 3]) -> c_int;
 type DevArgFn = unsafe extern "C" fn(u32, u64) -> c_int;
-type StreamStartGenFn = unsafe extern "C" fn(u32, u64, u64) -> c_int;
+type StreamStartGenFn = unsafe extern "C" fn(u32, u64, u64, u32) -> c_int;
 type StreamDrainGenFn =
     unsafe extern "C" fn(u32, u64, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
 type StreamDrainFn =
@@ -489,6 +489,7 @@ static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; 
 static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
 static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_START_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -709,10 +710,15 @@ fn load_snap_fns(r: &mut Reader) {
 unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c_int {
     let close_gen;
     unsafe {
-        r.auto_open_peaks = fn_from_ptr(ffi::load_rupti_sym(
-            &SYM_AUTO_OPEN_PEAKS,
-            c"rupti_pm_auto_open_peaks",
-        ));
+        let has_peaks = !ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks").is_null();
+        r.auto_open_peaks = if has_peaks {
+            fn_from_ptr(ffi::load_rupti_sym(
+                &SYM_AUTO_OPEN_PEAKS,
+                c"rupti_pm_auto_open_peaks",
+            ))
+        } else {
+            None
+        };
         close_gen = fn_from_ptr(ffi::load_rupti_sym(
             &SYM_CLOSE_GEN,
             c"rupti_pm_auto_close_gen",
@@ -742,6 +748,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
     let rc = if let Some(open) = r.auto_open_peaks {
         let status = unsafe { open(ordinal, peaks) };
         if status == 0 && peaks[2] == 0 {
+            unsafe { stop_fn(ordinal) };
             return -ENODEV;
         }
         status
@@ -1082,8 +1089,8 @@ unsafe fn pull_dma_samples(slot: &ProfilerSlot, decoding: bool) -> c_int {
     let ctrl = unsafe { &mut *slot.ctrl.get() };
     ctrl.dma_overflow |= overflow;
     ctrl.dma_more = more;
-    // Even an empty short read must belong to the stopped collector.
-    if check_owner && (drained || (ctrl.stopped && !more)) {
+    // Overflow alone and an empty stopped tail also require confirmation.
+    if check_owner && (drained || overflow || (ctrl.stopped && !more)) {
         ctrl.peak_pending = true;
     }
     rc
@@ -1156,6 +1163,10 @@ fn legacy_collector_missing(cfg: &RunConfig) -> bool {
 }
 
 fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
+    // After a successful stop, close_gen checks ownership under the slot lock.
+    if rc == 0 && ctrl.peaks_ok && cfg.reader.close_gen.is_some() {
+        return 0;
+    }
     if rc == -ENODEV && !ctrl.peaks_ok && legacy_collector_missing(cfg) {
         return -ENODEV;
     }
@@ -1699,10 +1710,16 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     0
 }
 
-unsafe fn start_stream(reader: &Reader, device: u32, interval: u64, generation: u64) -> c_int {
+unsafe fn start_stream(
+    reader: &Reader,
+    device: u32,
+    interval: u64,
+    generation: u64,
+    required_mask: u32,
+) -> c_int {
     if generation != 0 {
         if let Some(start_gen) = reader.stream_start_gen {
-            return unsafe { start_gen(device, interval, generation) };
+            return unsafe { start_gen(device, interval, generation, required_mask) };
         }
     }
     match reader.stream_start {
@@ -1716,7 +1733,10 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let cfg = &*slot.cfg.get();
         (cfg.reader, cfg.device, cfg.interval)
     };
-    let generation = unsafe { (*slot.ctrl.get()).peak_gen };
+    let (generation, required_mask) = unsafe {
+        let ctrl = &*slot.ctrl.get();
+        (ctrl.peak_gen, ctrl.config.mask)
+    };
     let owned = reader.close.is_some();
     let dma = owned && reader.stream_stop.is_some() && reader.stream_drain.is_some();
     let status = profiler_backend_status(owned, dma);
@@ -1729,7 +1749,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         if batch.is_null() {
             return 8;
         }
-        let rc = unsafe { start_stream(&reader, device, interval, generation) };
+        let rc = unsafe { start_stream(&reader, device, interval, generation, required_mask) };
         if rc != 0 {
             unsafe { ffi::munmap_anon(batch.cast(), bytes) };
             return profiler_pm_status(rc);
@@ -1876,7 +1896,6 @@ unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
 }
 
 fn image_peaks(device: u32) -> Result<[u64; 3], i32> {
-    static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
     let mut peaks = [0; 3];
     let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
     let Some(query) = (unsafe { fn_from_ptr::<PeaksFn>(sym) }) else {

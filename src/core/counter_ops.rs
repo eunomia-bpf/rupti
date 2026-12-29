@@ -1083,8 +1083,9 @@ pub fn program_stream_units_ops<O: CounterOs>(
     max_tpc: u32,
     masks: &[u32; 32],
     armed: &mut [u32; 13],
-) -> usize {
+) -> (usize, u32) {
     let mut armed_count = 0usize;
+    let mut armed_units = 0u32;
     let mut slot = 0u32;
     while slot < 13 {
         let mut have_tpc = true;
@@ -1117,12 +1118,13 @@ pub fn program_stream_units_ops<O: CounterOs>(
                 if exec_batch_ops(os, profiler, &mut batch, true) == 0 && armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
+                    armed_units |= 1u32 << slot;
                 }
             }
         }
         slot += 1;
     }
-    armed_count
+    (armed_count, armed_units)
 }
 
 pub fn exec_periodic_setup_ops<O: CounterOs>(
@@ -1131,8 +1133,12 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     v: pma::Variant,
     topo: (u32, u32, &[u32; 32]),
     interval_ns: u64,
+    required_mask: u32,
     armed: &mut [u32; 13],
 ) -> (i32, usize) {
+    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+        return (-95, 0);
+    }
     let (gpcs, max_tpc, masks) = topo;
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
         return (
@@ -1170,9 +1176,14 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         return (rc1, 0);
     }
     program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
-    let armed_count = program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
+    let (armed_count, armed_units) =
+        program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
     if armed_count == 0 {
         return (-5, 0);
+    }
+    if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
+        disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (-95, 0);
     }
     let mut more2 = true;
     while err == 0 && more2 {
@@ -1385,6 +1396,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
     interval_ns: u64,
+    required_mask: u32,
 ) -> i32 {
     let Some(active) = slot.as_mut() else {
         return -19;
@@ -1398,6 +1410,10 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
         return -22;
     }
+    // Reject unknown slots before disarming an earlier configuration.
+    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+        return -95;
+    }
     let profiler = client_profiler(client.root);
     if client.armed_count > 0 {
         disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
@@ -1410,6 +1426,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         v,
         (client.gpcs, client.max_tpc, &client.gpc_masks),
         interval_ns,
+        required_mask,
         &mut armed,
     );
     if rc == 0 {

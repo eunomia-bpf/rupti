@@ -979,6 +979,39 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
     }
 }
 
+/// FullSnapshot slots supplied by the successfully armed PMM stream units.
+/// The hit rate needs both the LTS total and the separate hit count.
+pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
+    let mut counters = 0;
+    if unit_mask & 1 != 0 {
+        counters |= (1 << 0) | (1 << 4) | (1 << 6);
+    }
+    if unit_mask & (1 << 1) != 0 {
+        counters |= 1 << 5;
+    }
+    if unit_mask & (1 << 2) != 0 {
+        counters |= 1 << 7;
+    }
+    if unit_mask & (1 << 3) != 0 {
+        counters |= 1 << 1;
+    }
+    // The five stall units occupy consecutive slots 15 through 19.
+    counters |= (unit_mask & 0x1f0) << 11;
+    if unit_mask & (1 << 9) != 0 {
+        counters |= (1 << 3) | (1 << 9) | (1 << 10);
+    }
+    if unit_mask & (1 << 10) != 0 {
+        counters |= 1 << 2;
+        if unit_mask & (1 << 11) != 0 {
+            counters |= 1 << 8;
+        }
+    }
+    if unit_mask & (1 << 12) != 0 {
+        counters |= (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    }
+    counters
+}
+
 /// Logical TPC group (`0..6`) required for SM stream slot `slot` (`0..9`),
 /// or `None` for non-SM (FBP/SYS) slots `9..13`.
 pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {

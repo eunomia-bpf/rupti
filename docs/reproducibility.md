@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,281 theorems across 25,000 audited declarations |
-| Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,504 distinct MIR bodies from 44/44 Rust files, 1,118 `Requires` claims in 1,116 theorems |
-| Production code | 31,728 SLOC, including 9,146 verified core (28.83%) and 22,582 native TCB (71.17%) |
-| Native code | 22,469 FFI/C SLOC (2,253 FFI, 20,010 CUPTI, 206 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,809 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 2,301 theorems across 25,071 audited declarations |
+| Executable value semantics | 546/546 functions and 218/218 loop definitions and bodies (764/764 total) |
+| Control flow | 2,505 distinct MIR bodies from 44/44 Rust files, 1,119 `Requires` claims in 1,117 theorems |
+| Production code | 31,798 SLOC, including 9,191 verified core (28.90%) and 22,607 native TCB (71.10%) |
+| Native code | 22,494 FFI/C SLOC (2,259 FFI, 20,028 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,810 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -109,9 +109,9 @@ with 4,096 detach and attach cycles and 100,000 concurrent read attempts.
 It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
 generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI preserves all
-49 exports including the peak query and adds five generation-bound
-operations, for 54 total. The basic snapshot, full snapshot and counter
-sample remain 32, 96 and 104 bytes respectively.
+48 upstream exports and adds the peak query, atomic open and four
+generation-bound operations, for 54 total. The basic snapshot, full
+snapshot and counter sample remain 32, 96 and 104 bytes respectively.
 
 [The generation test](../tests/abi/pm_generation.c) checks null and
 misaligned outputs. On an attached ordinal, `rupti_pm_auto_open` succeeds
@@ -132,15 +132,21 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-The 27 OpenRM tests include an ioctl failure and separate rejections of
+One of the 30 OpenRM tests compares all 8,192 unit masks with the
+packet decoder. Each counter requires every tag that contributes to its word.
+Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
 register contents, streaming flag and armed bases. The fourth attempt
 succeeds and the pending snapshot drains once. Rejecting either
 `+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
 untouched and absent from shutdown. The other units start and stop normally.
 Rejecting every unit batch returns `-EIO` with streaming off, zero armed
-units and no enable write to `0x24a694`. The R535 mock rejects the
-128-byte memory allocation and accepts the 120-byte retry.
+units and no enable write to `0x24a694`. Rejecting DRAM or the second LTS
+unit returns `-EOPNOTSUPP` for a DRAM or hit-rate plan. The tests check
+the disarm writes for every successful unit and retry with an SM-only or
+LTS-sector plan. Bit 20 returns `-EOPNOTSUPP` without register writes.
+The R535 mock rejects the 128-byte memory allocation and accepts the
+120-byte retry.
 
 A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
 the two auto-close exports. Both failures preserve the mapping, streaming
@@ -188,6 +194,13 @@ the image, stop reason and overflow flag stay unchanged. A replacement
 after a busy Stop also leaves the new collector untouched. With generation-bound
 callbacks, live SM-only Decode and Stop both drain successfully with
 only the single peak query at Start.
+
+When an unchecked drain replaces the collector and reports only overflow,
+two Decode calls return 27 with the overflow flag clear and one drain total.
+A provider exporting atomic open and generation-bound close without a
+peak query uses legacy open and close across Disable, Deinitialize and
+Finalize. An atomic open with generation zero returns 27 from Enable
+after one immediate legacy close.
 
 A collector missing `rupti_pm_peaks` starts with both rates
 at zero. Loading a provider after Start yields zero calls through Stop
@@ -261,7 +274,9 @@ After legacy Enable, a newly loaded query returns `-ENODEV`, `-EIO`,
 for busy and 27 for the other cases, with zero DMA starts. Failing the
 four-cell ring mapping and the 256-snapshot batch mapping in separate
 attempts returns 8 with zero start and stop calls. The same handle then
-receives 12 from a busy generation-bound start and succeeds on retry.
+receives 12 from a busy generation-bound start, then 27 for
+`-EOPNOTSUPP`. The provider receives the exact plan mask. Both mappings
+are released and Stop reports an idle object. Start succeeds on retry.
 Both profiles map 8 to `CUPTI_ERROR_OUT_OF_MEMORY` through
 `cuptiGetResultString`.
 
@@ -272,8 +287,9 @@ callback entries in separate runs. Each stale operation returns
 `-ENODEV` without starting, draining, stopping or closing the replacement.
 An I/O error on the first ownership query makes Disable return 27
 with zero stop and close calls. The same handle succeeds after recovery.
-The tests also inject I/O errors after stop and while checking a close
-that returned `-ENODEV`.
+After a successful stop, a peak query would return `-EIO`. Disable
+closes by generation without making that query. A close that returns
+`-ENODEV` still triggers an independent check, including its error path.
 
 With a 1,024-cell ring, replacement during the first 256-snapshot read
 returns 27 before a second read. The drain count stays at one and the

@@ -1116,7 +1116,7 @@ fn auto_close_retries_dma_stop_on_same_generation() {
     });
     let mut peaks = [0; 3];
     assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) }, 0);
-    assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2]), 0);
+    assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 0), 0);
     let active = counters::stream_state();
     let mut current = [0; 3];
     for error in [-16, -5] {
@@ -1219,6 +1219,113 @@ fn no_armed_units_prevents_periodic_trigger() {
         assert!(d.writes.contains(&(0x24a694, 0)));
         assert!(!d.writes.contains(&(0x24a694, 1)));
     });
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn armed_masks_require_every_packet_contributing_to_each_counter() {
+    let tags = [
+        PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_L1, PMA_TAG_SM_TENSOR,
+        PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_WAIT, PMA_TAG_SM_STALL_BAR,
+        PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_FBP,
+        PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT, PMA_TAG_SYS,
+    ];
+    let mut contributors = [0u32; 20];
+    for (slot, tag) in tags.into_iter().enumerate() {
+        let header = if (9..=11).contains(&slot) { 0x0a } else { 0x06 };
+        let packet = decode_pma_packet(&[1, (header << 24) | (tag << 8), 1, 1, 1, 1, 0, 0]);
+        let mut words = [0; 20];
+        assert!(pma_record_apply(&mut words, &packet));
+        for (bits, word) in contributors.iter_mut().zip(words) {
+            if word != 0 {
+                *bits |= 1 << slot;
+            }
+        }
+    }
+    assert!(contributors.iter().all(|&bits| bits != 0));
+    for units in 0..(1 << tags.len()) {
+        let mut expected = 0;
+        for (counter, &needed) in contributors.iter().enumerate() {
+            if units & needed == needed {
+                expected |= 1 << counter;
+            }
+        }
+        assert_eq!(pmm_armed_counter_mask(units), expected, "units {units:#x}");
+    }
+    assert_eq!(pmm_armed_counter_mask(0x1fff), cupti_ops::PM_ALL_METRICS);
+}
+
+#[test]
+fn required_units_roll_back_before_trigger_and_allow_available_subset() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for (base, required, available) in [
+        (
+            0x20_0800,
+            (1 << 3) | (1 << 9) | (1 << 10),
+            (1 << 0) | (1 << 4) | (1 << 6),
+        ),
+        (0x20_0e00, (1 << 2) | (1 << 8), 1 << 2),
+    ] {
+        DRIVER.replace(Driver {
+            card_info: true,
+            arch: 0x180,
+            extra_pools: true,
+            ..Default::default()
+        });
+        let mut peaks = [0; 3];
+        assert_eq!(
+            unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+            0
+        );
+        let start = |mask| counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], mask);
+        DRIVER.with_borrow_mut(|d| {
+            d.reject_write = Some(base + 0x108);
+            d.writes.clear();
+        });
+        assert_eq!(start(required), -95);
+        assert_eq!(counters::stream_state(), (false, 0));
+        let rollback = DRIVER.with_borrow_mut(|d| {
+            assert_eq!(d.rejected_batches, 1);
+            assert!(!d.writes.contains(&(0x24a694, 1)));
+            std::mem::take(&mut d.writes)
+        });
+        assert_eq!(start(available), 0);
+        let armed = counters::armed_bases();
+        assert!(!armed.contains(&base));
+        assert!(armed.contains(&0x20_0c00) && armed.contains(&0x24_4000));
+        assert_eq!(counters::stream_state(), (true, armed.len()));
+        let disarms: Vec<_> = armed
+            .iter()
+            .flat_map(|b| [(b + 0x9c, 0), (b + 0x108, 0)])
+            .collect();
+        assert!(rollback.ends_with(&disarms));
+        DRIVER.with_borrow(|d| assert!(d.writes.contains(&(0x24a694, 1))));
+        assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
+}
+
+#[test]
+fn unknown_counter_slot_never_writes_registers() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        ..Default::default()
+    });
+    let mut peaks = [0; 3];
+    assert_eq!(
+        unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+        0
+    );
+    DRIVER.with_borrow_mut(|d| d.writes.clear());
+    assert_eq!(
+        counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 1 << 20),
+        -95
+    );
+    DRIVER.with_borrow(|d| assert!(d.writes.is_empty()));
+    assert_eq!(counters::stream_state(), (false, 0));
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 

@@ -82,7 +82,7 @@ int main(void) {
         uint64_t gen = stale ? original[2] : 0;
         int expected = stale ? -ENODEV : -EINVAL;
         assert(rupti_pm_auto_close_gen(0, gen) == expected);
-        assert(rupti_pm_stream_start_gen(0, 100000, gen) == expected);
+        assert(rupti_pm_stream_start_gen(0, 100000, gen, 0) == expected);
         assert(rupti_pm_stream_stop_gen(0, gen) == expected);
         assert(rupti_pm_stream_drain_gen(0, gen, &packet, 1, &count, &overflow) == expected);
     }
