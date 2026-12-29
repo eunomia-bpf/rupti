@@ -134,6 +134,15 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns);
 int rupti_pm_stream_stop(uint32_t ordinal);
 int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
                           size_t *count_out, int *overflow_out);
+/* Open and return the same triple under one slot lock. The _gen calls
+ * compare under that lock before touching the collector or outputs.
+ * A zero generation returns -EINVAL, a stale generation returns -ENODEV. */
+int rupti_pm_auto_open_peaks(uint32_t ordinal, uint64_t out[3]);
+int rupti_pm_auto_close_gen(uint32_t ordinal, uint64_t expected_gen);
+int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval_ns, uint64_t expected_gen);
+int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected_gen);
+int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
+                              size_t max_out, size_t *count_out, int *overflow_out);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
 int rupti_rm_free(const rupti_rm *);

@@ -201,11 +201,20 @@ generation, even on the same device. The bounded seqlock returns `-EBUSY`
 after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
-packet. When the provider exports `rupti_pm_peaks`, Enable saves the
-generation and DRAM rate before publishing the handle. A busy query
-returns 12. Retry Enable once the provider is available. On a query
-failure Enable attempts to close the collector unless the query reported
-`-ENODEV` or generation zero. Even a busy rollback leaves no handle.
+packet. Enable uses `rupti_pm_auto_open_peaks` to open and capture the
+generation and DRAM rate under one lock. There is no second query at
+Enable. Each available `_gen` callback checks the saved generation under
+the collector lock before start, stop, drain or close. This includes
+SM-only reads and every round of a multi-batch drain. A mismatch leaves
+the replacement and the caller's drain outputs untouched.
+
+Older providers use `rupti_pm_auto_open` followed by `rupti_pm_peaks`.
+A busy query returns 12 without publishing a handle. A failed query
+triggers a rollback close unless it reports absence or generation zero.
+If rollback fails, the next Enable retries close before reopening.
+Deinitialize and Finalize also retry these unpublished slots. During
+rollback, close success or `-ENODEV` clears the pending state. Older
+providers cannot make a separate identity check and call atomic.
 
 Start checks both values before allocating the ring or starting DMA,
 including after the final Decode. A busy Start returns 12 and can be
@@ -245,12 +254,13 @@ OpenRM programs each optional unit with a strict all-or-none batch.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check all known identities.
-A generation or DRAM rate mismatch or a non-busy query failure
-confirms loss. Stop reports 27. Disable and Finalize release local state
-without closing a replacement.
+A missing collector, generation zero, or a change in generation or DRAM
+rate confirms loss. Stop reports 27. Disable and Finalize release local
+state without closing a replacement.
 
-A busy identity query returns 12 before the corresponding stop or close.
-Retry on the same handle. A failed stop, including an ioctl returning
+Other query failures preserve the handle and buffers. A busy query
+returns 12 and an I/O error returns 27 before the corresponding stop
+or close. Retry on the same handle. A failed stop, including an ioctl returning
 `-ENODEV`, keeps the session and buffers live unless a separate ownership
 check confirms loss. If close fails, the handle and identity survive for
 another Disable or Finalize. A busy close returns 12. A close returning
@@ -337,12 +347,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,182 theorems across 24,682 audited declarations.
-Control-flow checks span 2,471 MIR bodies in 44/44
-Rust files, with 1,104 `Requires` claims in 1,102 theorems.
-The [source budget](../tests/budget.sh) counts 31,360 production
-SLOC, including 9,142 in the verified core and 19,806 in the CUPTI layer.
-Rust FFI and CUPTI contain 1,780 `unsafe` blocks and zero `transmute` uses.
+2,239 theorems across 24,865 audited declarations.
+Control-flow checks span 2,494 MIR bodies in 44/44
+Rust files, with 1,110 `Requires` claims in 1,108 theorems.
+The [source budget](../tests/budget.sh) counts 31,589 production
+SLOC, including 9,142 in the verified core and 19,936 in the CUPTI layer.
+The C ABI exports 54 functions. Each CUPTI profile exports 51.
+Rust FFI and CUPTI contain 1,796 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

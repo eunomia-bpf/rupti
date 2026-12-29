@@ -55,7 +55,7 @@ ${prefix}nm -D --defined-only "$so" | awk '{print $3}' | sort > "$out/exports"
 grep -Eo '^(void|size_t|int|uint64_t) rupti_[[:alnum:]_]+\(' include/rupti.h |
   cut -d' ' -f2 | tr -d '(' | sort > "$out/header"
 diff -u "$out/header" "$out/exports"
-test "$(wc -l < "$out/exports")" -eq 49
+test "$(wc -l < "$out/exports")" -eq 54
 diff -u tests/abi/rupti.abi "$out/exports"
 python3 tests/abi/abi.py > "$out/layout.c"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude "$out/layout.c" -o "$out/layout"
@@ -70,5 +70,7 @@ run "$out/link"
 run "$out/integration"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/c/hardware.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/hardware"
 run "$out/hardware"
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/abi/pm_generation.c -L"$out" -lrupti -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/pm_generation"
+run "$out/pm_generation"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -Itests/cupti tests/c/negative_security.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/negative"
 run "$out/negative"

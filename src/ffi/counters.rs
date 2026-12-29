@@ -648,30 +648,79 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32
     -16
 }
 
+fn auto_open_inner(ordinal: u32, slot: &Slot, state: &mut Option<ActiveState>) -> i32 {
+    if state.is_some() {
+        return 0;
+    }
+    with_cuda(ordinal, |cuda| {
+        let mut os = SysCounterOs { now: None, cuda };
+        let rc = auto_open_slot_ops(&mut os, state, ordinal);
+        if rc == 0 {
+            publish_peaks(slot, state, cuda);
+        }
+        rc
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_open(ordinal: u32) -> i32 {
+    access(ordinal, |slot, state| auto_open_inner(ordinal, slot, state))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_auto_open_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32 {
+    if !valid(out, 1) {
+        return -22;
+    }
     access(ordinal, |slot, state| {
-        if state.is_some() {
-            return 0;
+        let rc = auto_open_inner(ordinal, slot, state);
+        if rc != 0 {
+            return rc;
         }
-        with_cuda(ordinal, |cuda| {
-            let mut os = SysCounterOs { now: None, cuda };
-            let rc = auto_open_slot_ops(&mut os, state, ordinal);
-            if rc == 0 {
-                publish_peaks(slot, state, cuda);
-            }
-            rc
-        })
+        let generation = slot.peak_gen.load(Ordering::Acquire);
+        if generation == 0 {
+            return -19;
+        }
+        let dram = slot.peak_dram_bps.load(Ordering::Acquire);
+        let lts = slot.peak_lts_sps.load(Ordering::Acquire);
+        unsafe { out.write([dram, lts, generation]) };
+        0
+    })
+}
+
+// Zero is reserved for the original, unchecked entry points.
+fn access_gen(
+    ordinal: u32,
+    expected_gen: u64,
+    operation: impl FnOnce(&Slot, &mut Option<ActiveState>) -> i32,
+) -> i32 {
+    access(ordinal, |slot, state| {
+        if expected_gen != 0 && slot.peak_gen.load(Ordering::Acquire) != expected_gen {
+            return -19;
+        }
+        operation(slot, state)
     })
 }
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
+    auto_close_inner(ordinal, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_auto_close_gen(ordinal: u32, expected_gen: u64) -> i32 {
+    if expected_gen == 0 {
+        return -22;
+    }
+    auto_close_inner(ordinal, expected_gen)
+}
+
+fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
     let mut os = SysCounterOs {
         now: None,
         cuda: Err(1),
     };
-    access(ordinal, |slot, state| {
+    access_gen(ordinal, expected_gen, |slot, state| {
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {
             clear_peaks(slot);
@@ -682,11 +731,27 @@ pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
+    stream_start_inner(ordinal, interval_ns, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_start_gen(
+    ordinal: u32,
+    interval_ns: u64,
+    expected_gen: u64,
+) -> i32 {
+    if expected_gen == 0 {
+        return -22;
+    }
+    stream_start_inner(ordinal, interval_ns, expected_gen)
+}
+
+fn stream_start_inner(ordinal: u32, interval_ns: u64, expected_gen: u64) -> i32 {
     let mut os = SysCounterOs {
         now: None,
         cuda: Err(1),
     };
-    access(ordinal, |slot, state| {
+    access_gen(ordinal, expected_gen, |slot, state| {
         let rc = stream_start_slot_ops(&mut os, state, interval_ns);
         if rc == 0 {
             update_lts_peak(slot, 0);
@@ -697,11 +762,25 @@ pub extern "C" fn rupti_pm_stream_start(ordinal: u32, interval_ns: u64) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn rupti_pm_stream_stop(ordinal: u32) -> i32 {
+    stream_stop_inner(ordinal, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn rupti_pm_stream_stop_gen(ordinal: u32, expected_gen: u64) -> i32 {
+    if expected_gen == 0 {
+        return -22;
+    }
+    stream_stop_inner(ordinal, expected_gen)
+}
+
+fn stream_stop_inner(ordinal: u32, expected_gen: u64) -> i32 {
     let mut os = SysCounterOs {
         now: None,
         cuda: Err(1),
     };
-    access(ordinal, |_, state| stream_stop_slot_ops(&mut os, state))
+    access_gen(ordinal, expected_gen, |_, state| {
+        stream_stop_slot_ops(&mut os, state)
+    })
 }
 
 #[no_mangle]
@@ -712,19 +791,45 @@ pub unsafe extern "C" fn rupti_pm_stream_drain(
     count_out: *mut usize,
     overflow_out: *mut i32,
 ) -> i32 {
+    unsafe { stream_drain_inner(ordinal, 0, out, max_out, count_out, overflow_out) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_drain_gen(
+    ordinal: u32,
+    expected_gen: u64,
+    out: *mut FullSnapshot,
+    max_out: usize,
+    count_out: *mut usize,
+    overflow_out: *mut i32,
+) -> i32 {
+    if expected_gen == 0 {
+        return -22;
+    }
+    unsafe { stream_drain_inner(ordinal, expected_gen, out, max_out, count_out, overflow_out) }
+}
+
+unsafe fn stream_drain_inner(
+    ordinal: u32,
+    expected_gen: u64,
+    out: *mut FullSnapshot,
+    max_out: usize,
+    count_out: *mut usize,
+    overflow_out: *mut i32,
+) -> i32 {
     if !valid(count_out, 1) || !valid(overflow_out, 1) || (max_out > 0 && !valid(out, max_out)) {
         return -22;
     }
-    let slice = if max_out == 0 {
-        &mut [][..]
-    } else {
-        unsafe { core::slice::from_raw_parts_mut(out, max_out) }
-    };
     let mut os = SysCounterOs {
         now: None,
         cuda: Err(1),
     };
-    access(ordinal, |slot, state| {
+    access_gen(ordinal, expected_gen, |slot, state| {
+        let slice = if max_out == 0 {
+            &mut [][..]
+        } else {
+            unsafe { core::slice::from_raw_parts_mut(out, max_out) }
+        };
         let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice);
         if rc == 0 {
             if let Some(client) = state.as_ref().and_then(|a| a.owned.as_ref()) {

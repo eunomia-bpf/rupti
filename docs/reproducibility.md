@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,182 theorems across 24,682 audited declarations |
+| Byte-identical extraction and proof audit | 2,239 theorems across 24,865 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,471 distinct MIR bodies from 44/44 Rust files, 1,104 `Requires` claims in 1,102 theorems |
-| Production code | 31,360 SLOC, including 9,142 verified core (29.15%) and 22,218 native TCB (70.85%) |
-| Native code | 22,105 FFI/C SLOC (2,099 FFI, 19,806 CUPTI, 200 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,780 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,494 distinct MIR bodies from 44/44 Rust files, 1,110 `Requires` claims in 1,108 theorems |
+| Production code | 31,589 SLOC, including 9,142 verified core (28.94%) and 22,447 native TCB (71.06%) |
+| Native code | 22,334 FFI/C SLOC (2,192 FFI, 19,936 CUPTI, 206 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,796 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -108,8 +108,18 @@ The OpenRM test exercises `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3])
 with 4,096 detach and attach cycles and 100,000 concurrent read attempts.
 It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
 generation against the writer's observations. Generations increase on
-reattachment and stay fixed across LTS updates. The C ABI still exports
-49 symbols.
+reattachment and stay fixed across LTS updates. The C ABI preserves all
+49 original exports and adds five, for 54 total. The basic snapshot,
+full snapshot and counter sample remain 32, 96 and 104 bytes respectively.
+
+[The generation test](../tests/abi/pm_generation.c) compares the triple
+from `rupti_pm_auto_open_peaks` with the current publication. It checks
+null and misaligned outputs, then detaches and reattaches on the same
+ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
+for `rupti_pm_auto_close_gen`, `rupti_pm_stream_start_gen`,
+`rupti_pm_stream_stop_gen` and `rupti_pm_stream_drain_gen`. Invalid drain
+pointers take precedence over a stale generation. The packet, count,
+overflow flag and current peak triple remain unchanged.
 
 The 24 OpenRM tests include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -194,10 +204,22 @@ and leaves the one-interval image intact. A busy post-read check returns
 12 and the retry appends the second interval without another read.
 
 A busy peak query at Enable returns 12 without publishing a handle.
-The test checks the rollback close, including a busy close, and verifies
-that a retry acquires generation 1. After a failed backend Start and
-replacement, Start returns 27 without calling the backend again.
-Disable leaves generation 2 open.
+If rollback close is busy, Enable retries it before taking another
+snapshot. Finalize and Deinitialize also retry an unpublished close,
+return 12 while busy and keep other slots usable. A successful retry
+allows initialization and Enable to run again. After a failed backend
+Start and replacement, Start returns 27 without calling the backend
+again. Disable leaves generation 2 open.
+
+A generation-aware provider returns a generation above 32 bits and
+a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero
+peak queries. The provider replaces the collector at each of the four
+callback entries in separate runs. Each stale operation returns
+`-ENODEV` without starting, draining, stopping or closing the replacement.
+An I/O error on the first ownership query makes Disable return 27
+with zero stop and close calls. The same handle succeeds after recovery.
+The tests also inject I/O errors after stop and while checking a close
+that returned `-ENODEV`.
 
 With a 1,024-cell ring, replacement during the first 256-snapshot read
 returns 27 before a second read. The drain count stays at one and the
@@ -264,7 +286,7 @@ records. Document migrations and review any baseline changes explicitly.
 
 [The layout reader](../tests/abi/abi.py) checks each public struct's size and
 alignment and each member's offset and size against [layout.abi](../tests/abi/layout.abi).
-[rupti.abi](../tests/abi/rupti.abi) fixes the 49 C exports.
+[rupti.abi](../tests/abi/rupti.abi) fixes the 54 C exports.
 [cupti.abi](../tests/abi/cupti.abi) fixes 51 CUPTI names and their default
 versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
 interposition hooks are separate. The tests compare real binaries and

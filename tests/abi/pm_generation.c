@@ -1,0 +1,43 @@
+#include "rupti.h"
+#include <assert.h>
+#include <errno.h>
+#include <string.h>
+
+_Static_assert(sizeof(rupti_full_snapshot) == 96, "full snapshot ABI");
+_Static_assert(sizeof(rupti_counter_snapshot) == 32, "basic snapshot ABI");
+
+int main(void) {
+    rupti_counter_source src = {.profiler.fd = INT32_MAX, .subdevice = 1, .read_end = 4};
+    uint64_t original[3], current[3], check[3], storage[4];
+    rupti_full_snapshot packet = {.time = 99};
+    size_t count = 17;
+    int overflow = 23;
+
+    assert(rupti_pm_auto_open_peaks(0, NULL) == -EINVAL);
+    assert(rupti_pm_auto_open_peaks(0, (uint64_t *)((char *)storage + 1)) == -EINVAL);
+    assert(!rupti_pm_attach(&src));
+    assert(!rupti_pm_auto_open_peaks(0, original) && original[2]);
+    assert(!rupti_pm_peaks(0, check) && !memcmp(check, original, sizeof check));
+    assert(!rupti_pm_detach(0));
+    assert(!rupti_pm_attach(&src));
+    assert(!rupti_pm_auto_open_peaks(0, current) && current[2] && current[2] != original[2]);
+
+    for (int stale = 0; stale <= 1; ++stale) {
+        uint64_t gen = stale ? original[2] : 0;
+        int expected = stale ? -ENODEV : -EINVAL;
+        assert(rupti_pm_auto_close_gen(0, gen) == expected);
+        assert(rupti_pm_stream_start_gen(0, 100000, gen) == expected);
+        assert(rupti_pm_stream_stop_gen(0, gen) == expected);
+        assert(rupti_pm_stream_drain_gen(0, gen, &packet, 1, &count, &overflow) == expected);
+    }
+    assert(rupti_pm_stream_drain_gen(0, original[2], NULL, 1, &count, &overflow) == -EINVAL);
+    assert(rupti_pm_stream_drain_gen(0, original[2], &packet, 1, NULL, &overflow) == -EINVAL);
+    assert(rupti_pm_stream_drain_gen(0, original[2], &packet, 1, &count, NULL) == -EINVAL);
+    assert(rupti_pm_stream_drain_gen(0, original[2], NULL, 0, &count, &overflow) == -ENODEV);
+    assert(packet.time == 99 && count == 17 && overflow == 23);
+    assert(!rupti_pm_peaks(0, check) && !memcmp(check, current, sizeof check));
+    assert(!rupti_pm_auto_close_gen(0, current[2])); // Borrowed, still attached.
+    assert(!rupti_pm_detach(0));
+    assert(rupti_pm_auto_close_gen(0, current[2]) == -ENODEV);
+    return 0;
+}

@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,182 theorems** across **24,682 audited declarations**.
+The build checks **2,239 theorems** across **24,865 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,471 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,494 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,104** kernel-checked `Requires` claims in **1,102** theorems.
+  contains **1,110** kernel-checked `Requires` claims in **1,108** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -83,13 +83,28 @@ The reader checks for an even sequence and the current PID, reads all
 three words, issues an acquire fence and rechecks the sequence. It
 rejects generation zero before writing the output.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
-On the owned path, the peak query precedes handle publication. A
-successful query saves the generation and DRAM rate. Only a missing
-symbol allows Enable to proceed without an identity. An exported
-callback returning `-ENOSYS` is treated as a provider failure. On a
-failed query, Enable resets control state and returns without writing
-the slot or caller's handle. Rollback attempts close unless the query reported
-`-ENODEV`, which also covers generation zero. A busy query returns 12.
+
+`rupti_pm_auto_open_peaks` validates the output span before `access`.
+The locked callback uses the same open path as `rupti_pm_auto_open`.
+Only success and a nonzero generation reach the three-word write.
+The four generation-bound exports reject zero with `-EINVAL` before
+entering their shared implementations. Drain checks both scalar outputs
+and the snapshot span for a nonzero capacity before lock acquisition.
+Inside `access`, the nonzero path loads the generation with acquire
+ordering and compares it before invoking the operation. A mismatch
+returns `-ENODEV` without dispatching the operation or writing outputs.
+The original exports use zero internally to bypass the comparison.
+
+Enable saves the returned generation and DRAM rate before handle
+publication. With a legacy open, Enable queries peaks separately. Only
+a missing query symbol permits an unidentified session. A callback
+returning `-ENOSYS` counts as an I/O error. Failed queries publish no
+handle. Unless the query reports absence or generation zero, Enable
+records the device and pending close before attempting rollback. Close
+success or `-ENODEV` clears that unpublished state. Other errors retain
+the reader and device. The next Enable must complete this cleanup before
+opening. The initial call reports the query error, including 12 for busy.
+
 Start checks a retained identity or records a newly acquired one before
 ring allocation and backend startup. Both failure paths keep the identity.
 A non-busy error with a retained identity, including a mismatch, returns 27.
@@ -167,25 +182,33 @@ buffer may contain scratch snapshots. Replay relies on the driver keeping
 the hardware cursor unchanged after a rejected acknowledgement.
 
 The DMA branch of `stop_worker` checks ownership before stopping a
-throughput plan. Disable checks every identified DMA stream. A busy
-identity query returns 12 without issuing the corresponding stop or close
-or clearing the handle. A generation or DRAM mismatch or any non-busy
-query error confirms loss. Stop then returns 27 before
-setting `stopped` or draining. Disable releases local state without
-closing a replacement. The identity survives ring release for both
-restart and close. The check and backend call are separate operations.
+throughput plan. Disable checks every identified DMA stream. Each
+available generation-bound callback receives the saved generation,
+including the stop after a failed batch allocation. The proofs check the
+arguments and exclude a second, unchecked call after an error. A provider
+without the corresponding export uses the original callback. Separate
+legacy queries cannot exclude replacement between the query and the call.
 
-On any stop failure, including an ioctl returning `-ENODEV`, Disable
-requires independent evidence of loss before releasing buffers. After
-a successful stop, a failed close preserves the handle and identity for
-retry unless close returned `-ENODEV` and a new query confirmed loss.
-A busy recheck returns 12. A matching identity returns 27.
+Only `-ENODEV` from the identity check confirms loss. This includes a
+missing collector, generation zero and a generation or DRAM mismatch.
+`collector_status` propagates every other error unchanged. A busy query
+returns 12 and an I/O error returns 27 at the public boundary. Both paths
+preserve the ring and handle. If the check fails before stop, no stop or
+close runs. If it fails after stop, retry skips the completed stop.
+
+Disable releases the ring and clears the handle after confirmed loss
+or a successful stop and close. A backend `-ENODEV` requires independent
+confirmation because an ioctl can fail on a live collector. A matching
+identity returns 27 and an inconclusive check propagates its status.
+Both leave cleanup retryable.
+
 For a legacy collector, the stop or close errno must be `-ENODEV`
 before cleanup probes the full or basic snapshot callback. A second
 `-ENODEV` confirms loss. A missing callback or any other result keeps
 the handle for retry.
 
-The cleanup loop keeps its first error and continues across ordinals.
+The cleanup loop disables published slots and retries pending closes
+on unpublished slots. It keeps its first error and continues across ordinals.
 It clears initialization only on success. The Finalize error path
 reopens the entry gate and returns that status without resetting the
 rest of the runtime.
@@ -222,16 +245,16 @@ Blank and comment-only lines are excluded.
 | --- | ---: |
 | Verified safe Rust modules (`src/core/`) | 9,142 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,099 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,806 |
-| Public headers | 200 |
-| Total | 31,360 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,192 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,936 |
+| Public headers | 206 |
+| Total | 31,589 |
 
-The verified core accounts for **29.15%** of production SLOC. The native
-TCB accounts for **22,218 SLOC (70.85%)**, including the 113-line atomic
-adapter and 22,105 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.414. Rust FFI and CUPTI contain
-**1,780** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **28.94%** of production SLOC. The native
+TCB accounts for **22,447 SLOC (71.06%)**, including the 113-line atomic
+adapter and 22,334 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.409. Rust FFI and CUPTI contain
+**1,796** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
@@ -592,7 +615,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 49 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 54 C exports and 51 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

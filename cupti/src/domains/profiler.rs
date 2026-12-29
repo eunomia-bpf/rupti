@@ -343,7 +343,11 @@ type ClockFn = unsafe extern "C" fn() -> u64;
 type FullSnapFn = unsafe extern "C" fn(u32, ClockFn, *mut FullSnapshot) -> c_int;
 type BasicSnapFn = unsafe extern "C" fn(u32, ClockFn, *mut Snapshot) -> c_int;
 type UnitDevFn = unsafe extern "C" fn(u32) -> c_int;
-type StreamStartFn = unsafe extern "C" fn(u32, u64) -> c_int;
+type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 3]) -> c_int;
+type DevArgFn = unsafe extern "C" fn(u32, u64) -> c_int;
+type StreamStartGenFn = unsafe extern "C" fn(u32, u64, u64) -> c_int;
+type StreamDrainGenFn =
+    unsafe extern "C" fn(u32, u64, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
 type StreamDrainFn =
     unsafe extern "C" fn(u32, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
 
@@ -352,9 +356,14 @@ struct Reader {
     full: Option<FullSnapFn>,
     basic: Option<BasicSnapFn>,
     close: Option<UnitDevFn>,
-    stream_start: Option<StreamStartFn>,
+    stream_start: Option<DevArgFn>,
     stream_stop: Option<UnitDevFn>,
     stream_drain: Option<StreamDrainFn>,
+    auto_open_peaks: Option<PeaksFn>,
+    close_gen: Option<DevArgFn>,
+    stream_start_gen: Option<StreamStartGenFn>,
+    stream_stop_gen: Option<DevArgFn>,
+    stream_drain_gen: Option<StreamDrainGenFn>,
 }
 
 impl Reader {
@@ -366,6 +375,11 @@ impl Reader {
             stream_start: None,
             stream_stop: None,
             stream_drain: None,
+            auto_open_peaks: None,
+            close_gen: None,
+            stream_start_gen: None,
+            stream_stop_gen: None,
+            stream_drain_gen: None,
         }
     }
 }
@@ -392,6 +406,7 @@ struct CtrlState {
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
+    pending_close: bool, // Failed rollback, no published handle.
     available: u32,
     consumed: u64,
     session: u32,
@@ -419,6 +434,7 @@ impl CtrlState {
             peak_gen: 0,
             peak_pending: false,
             peaks_ok: false,
+            pending_close: false,
             available: 0,
             consumed: 0,
             session: 0,
@@ -473,6 +489,11 @@ static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; 
 static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
 static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_START_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_STOP_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_DRAIN_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_FULL: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_BASIC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_AUTO_OPEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -666,7 +687,12 @@ unsafe fn take_snapshot(reader: &Reader, ordinal: u32, out: &mut FullSnapshot) -
     rc
 }
 
-unsafe fn close_reader(reader: &Reader, ordinal: u32) -> c_int {
+unsafe fn close_reader(reader: &Reader, ordinal: u32, generation: u64) -> c_int {
+    if generation != 0 {
+        if let Some(close) = reader.close_gen {
+            return unsafe { close(ordinal, generation) };
+        }
+    }
     match reader.close {
         Some(f) => unsafe { f(ordinal) },
         None => 0,
@@ -680,24 +706,61 @@ fn load_snap_fns(r: &mut Reader) {
     }
 }
 
-unsafe fn try_auto_open(r: &mut Reader, ordinal: u32) -> c_int {
+unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c_int {
+    unsafe {
+        r.auto_open_peaks = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_AUTO_OPEN_PEAKS,
+            c"rupti_pm_auto_open_peaks",
+        ));
+        r.close_gen = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_CLOSE_GEN,
+            c"rupti_pm_auto_close_gen",
+        ));
+        r.stream_start_gen = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_START_GEN,
+            c"rupti_pm_stream_start_gen",
+        ));
+        r.stream_stop_gen = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_STOP_GEN,
+            c"rupti_pm_stream_stop_gen",
+        ));
+        r.stream_drain_gen = fn_from_ptr(ffi::load_rupti_sym(
+            &SYM_STREAM_DRAIN_GEN,
+            c"rupti_pm_stream_drain_gen",
+        ));
+    }
     let (start, stop): (Option<UnitDevFn>, Option<UnitDevFn>) = unsafe {
         (
             fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_OPEN, c"rupti_pm_auto_open")),
             fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_CLOSE, c"rupti_pm_auto_close")),
         )
     };
-    let (Some(start_fn), Some(stop_fn)) = (start, stop) else {
+    let Some(stop_fn) = stop else {
         return -ENODEV;
     };
-    let rc = unsafe { start_fn(ordinal) };
+    let rc = if let Some(open) = r.auto_open_peaks {
+        let status = unsafe { open(ordinal, peaks) };
+        if status == 0 && peaks[2] == 0 {
+            return -ENODEV;
+        }
+        status
+    } else if let Some(open) = start {
+        unsafe { open(ordinal) }
+    } else {
+        return -ENODEV;
+    };
     if rc == 0 {
         r.close = Some(stop_fn);
     }
     rc
 }
 
-unsafe fn open_reader(ordinal: u32, out_reader: &mut Reader, out_avail: &mut u32) -> c_int {
+unsafe fn open_reader(
+    ordinal: u32,
+    out_reader: &mut Reader,
+    out_avail: &mut u32,
+    peaks: &mut [u64; 3],
+) -> c_int {
     let mut r = Reader::empty();
     load_snap_fns(&mut r);
     if r.full.is_none() && r.basic.is_none() {
@@ -730,7 +793,7 @@ unsafe fn open_reader(ordinal: u32, out_reader: &mut Reader, out_avail: &mut u32
         take_snapshot(&r, ordinal, &mut reading)
     };
     if rc == -ENODEV {
-        rc = unsafe { try_auto_open(&mut r, ordinal) };
+        rc = unsafe { try_auto_open(&mut r, ordinal, peaks) };
     }
     *out_reader = r;
     *out_avail = if r.close.is_some() || reading.peak_warps != 0 {
@@ -883,6 +946,31 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     ctrl.stopped = false;
 }
 
+unsafe fn drain_round(
+    cfg: &RunConfig,
+    ctrl: &CtrlState,
+    drain: StreamDrainFn,
+    limit: usize,
+    count: &mut usize,
+    overflow: &mut c_int,
+) -> c_int {
+    if ctrl.peaks_ok {
+        if let Some(read) = cfg.reader.stream_drain_gen {
+            return unsafe {
+                read(
+                    cfg.device,
+                    ctrl.peak_gen,
+                    ctrl.dma_batch,
+                    limit,
+                    count,
+                    overflow,
+                )
+            };
+        }
+    }
+    unsafe { drain(cfg.device, ctrl.dma_batch, limit, count, overflow) }
+}
+
 unsafe fn drain_dma_samples(
     slot: &ProfilerSlot,
     check_owner: bool,
@@ -922,7 +1010,7 @@ unsafe fn drain_dma_samples(
             }
         }
         let (mut count, mut ov) = (0usize, 0 as c_int);
-        let rc = unsafe { drain(cfg.device, ctrl.dma_batch, limit, &mut count, &mut ov) };
+        let rc = unsafe { drain_round(cfg, ctrl, drain, limit, &mut count, &mut ov) };
         if rc != 0 {
             return profiler_pm_status(rc);
         }
@@ -1003,8 +1091,19 @@ fn collector_status(ctrl: &CtrlState, device: u32) -> i32 {
     }
     match checked_peaks(ctrl, device) {
         Ok(_) => 0,
-        Err(-16) => -16,
-        Err(_) => -ENODEV,
+        Err(rc) => rc,
+    }
+}
+
+unsafe fn stop_stream(reader: &Reader, device: u32, generation: u64) -> c_int {
+    if generation != 0 {
+        if let Some(stop) = reader.stream_stop_gen {
+            return unsafe { stop(device, generation) };
+        }
+    }
+    match reader.stream_stop {
+        Some(stop) => unsafe { stop(device) },
+        None => -38,
     }
 }
 
@@ -1020,10 +1119,7 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
                     return status;
                 }
             }
-            let Some(stop_fn) = cfg.reader.stream_stop else {
-                return -38;
-            };
-            let rc = unsafe { stop_fn(cfg.device) };
+            let rc = unsafe { stop_stream(&cfg.reader, cfg.device, ctrl.peak_gen) };
             if rc != 0 {
                 return rc;
             }
@@ -1059,34 +1155,44 @@ fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
 
 unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     let rc = unsafe { stop_worker(slot, true) };
-    if rc == -16 {
+    if rc != 0 && rc != -ENODEV {
         return profiler_pm_status(rc);
     }
     // Even ENODEV can come from the ioctl while the original client is live.
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
     let owner = cleanup_status(ctrl, cfg, rc);
-    if owner == -16 {
-        return profiler_pm_status(owner);
-    }
-    if owner == 0 && rc != 0 {
-        return profiler_pm_status(rc);
-    }
-    unsafe { release_ring(slot) };
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if owner == 0 {
-        let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
+        if rc != 0 {
+            return profiler_pm_status(rc);
+        }
+        let close_rc = unsafe { close_reader(&cfg.reader, cfg.device, ctrl.peak_gen) };
         if close_rc == -ENODEV {
-            match cleanup_status(ctrl, cfg, close_rc) {
-                -16 => return profiler_pm_status(-16),
-                0 => return profiler_pm_status(close_rc),
-                _ => {}
+            let status = cleanup_status(ctrl, cfg, close_rc);
+            if status != -ENODEV {
+                return profiler_pm_status(if status == 0 { close_rc } else { status });
             }
         } else if close_rc != 0 {
             return profiler_pm_status(close_rc);
         }
+    } else if owner != -ENODEV {
+        return profiler_pm_status(owner);
     }
-    *ctrl = CtrlState::new();
+    unsafe { release_ring(slot) };
+    unsafe { *slot.ctrl.get() = CtrlState::new() };
     slot.object.store(null_mut(), Ordering::Release);
+    0
+}
+
+// A failed legacy open has no generation or handle. Keep the reader and
+// ordinal until the provider acknowledges the close or reports absence.
+unsafe fn retry_pending_close(cfg: &RunConfig, ctrl: &mut CtrlState) -> c_int {
+    if ctrl.pending_close {
+        let rc = unsafe { close_reader(&cfg.reader, cfg.device, 0) };
+        if rc != 0 && rc != -ENODEV {
+            return profiler_pm_status(rc);
+        }
+        *ctrl = CtrlState::new();
+    }
     0
 }
 
@@ -1095,11 +1201,13 @@ pub(crate) fn profiler_cleanup() -> c_int {
     let mut i = 0usize;
     while i < PM_MAX_GPUS {
         if let Some(p) = PROFILERS.get(i) {
-            if !p.object.load(Ordering::Acquire).is_null() {
-                let status = unsafe { disable_pm_slot(p) };
-                if rc == 0 {
-                    rc = status;
-                }
+            let status = if !p.object.load(Ordering::Acquire).is_null() {
+                unsafe { disable_pm_slot(p) }
+            } else {
+                unsafe { retry_pending_close(&*p.cfg.get(), &mut *p.ctrl.get()) }
+            };
+            if rc == 0 {
+                rc = status;
             }
         }
         if let Some(h) = HOSTS.get(i) {
@@ -1374,9 +1482,10 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     if slot.object.load(Ordering::Acquire).is_null() {
         let dev = p.device_index as u32;
         let mut temp = Reader::empty();
-        let mut rc = unsafe { open_reader(dev, &mut temp, &mut avail.mask) };
+        let mut peaks = [0; 3];
+        let mut rc = unsafe { open_reader(dev, &mut temp, &mut avail.mask, &mut peaks) };
         if rc == 0 {
-            rc = profiler_pm_status(unsafe { close_reader(&temp, dev) });
+            rc = profiler_pm_status(unsafe { close_reader(&temp, dev, peaks[2]) });
         }
         if rc != 0 {
             return rc;
@@ -1408,12 +1517,23 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     let dev = p.device_index as u32;
     let (cfg, ctrl) = unsafe { (&mut *slot.cfg.get(), &mut *slot.ctrl.get()) };
-    let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available) };
+    let pending = unsafe { retry_pending_close(cfg, ctrl) };
+    if pending != 0 {
+        return pending;
+    }
+    let mut peaks = [0; 3];
+    let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available, &mut peaks) };
     if rc != 0 {
         return rc;
     }
+    cfg.device = dev;
     if cfg.reader.close.is_some() {
-        match image_peaks(dev) {
+        let identity = if cfg.reader.auto_open_peaks.is_some() {
+            Ok(peaks)
+        } else {
+            image_peaks(dev)
+        };
+        match identity {
             Ok([dram, _, generation]) => {
                 ctrl.peak_gen = generation;
                 ctrl.peak_dram_bps = dram;
@@ -1421,16 +1541,18 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             }
             Err(-38) => {} // Legacy provider without a peak query.
             Err(rc) => {
-                if rc != -ENODEV {
-                    unsafe { close_reader(&cfg.reader, dev) };
+                if rc == -ENODEV {
+                    *ctrl = CtrlState::new();
+                } else {
+                    ctrl.pending_close = true;
+                    // Report the query failure even when close must be retried.
+                    unsafe { retry_pending_close(cfg, ctrl) };
                 }
-                *ctrl = CtrlState::new();
                 return profiler_pm_status(rc);
             }
         }
     }
     let obj = ffi::next_serial() as *mut c_void;
-    cfg.device = dev;
     slot.object.store(obj, Ordering::Release);
     p.p_pm_sampling_object = obj;
     0
@@ -1491,14 +1613,32 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     0
 }
 
+unsafe fn start_stream(
+    reader: &Reader,
+    device: u32,
+    interval: u64,
+    generation: u64,
+    start: DevArgFn,
+) -> c_int {
+    if generation != 0 {
+        if let Some(start_gen) = reader.stream_start_gen {
+            return unsafe { start_gen(device, interval, generation) };
+        }
+    }
+    unsafe { start(device, interval) }
+}
+
 unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     let (reader, device, interval) = unsafe {
         let cfg = &*slot.cfg.get();
         (cfg.reader, cfg.device, cfg.interval)
     };
+    let generation = unsafe { (*slot.ctrl.get()).peak_gen };
     let owned = reader.close.is_some();
     let hw_ok = match (reader.stream_start, reader.stream_stop, reader.stream_drain) {
-        (Some(start_fn), Some(_), Some(_)) if owned => unsafe { start_fn(device, interval) == 0 },
+        (Some(start_fn), Some(_), Some(_)) if owned => unsafe {
+            start_stream(&reader, device, interval, generation, start_fn) == 0
+        },
         _ => false,
     };
     let status = profiler_backend_status(owned, hw_ok);
@@ -1509,9 +1649,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let batch =
             ffi::mmap_anon(DMA_DRAIN_BATCH * size_of::<FullSnapshot>()).cast::<FullSnapshot>();
         if batch.is_null() {
-            if let Some(stop_fn) = reader.stream_stop {
-                let _ = unsafe { stop_fn(device) };
-            }
+            unsafe { stop_stream(&reader, device, generation) };
             return 2;
         }
         let ctrl = unsafe { &mut *slot.ctrl.get() };
@@ -1657,7 +1795,6 @@ unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
 }
 
 fn image_peaks(device: u32) -> Result<[u64; 3], i32> {
-    type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 3]) -> i32;
     static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
     let mut peaks = [0; 3];
     let sym = ffi::load_rupti_sym(&SYM_PEAKS, c"rupti_pm_peaks");
