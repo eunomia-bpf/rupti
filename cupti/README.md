@@ -270,12 +270,17 @@ provider disappears.
 Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
 validates an SM-only stop. If the hardware stop is busy, Stop returns 13
 and the session stays running. Retry Stop. Once the hardware stops, Stop
-returns `CUPTI_SUCCESS` (0) even if its first drain fails. Call Decode
-to finish the tail.
+returns `CUPTI_SUCCESS` (0) even if its first drain fails. Stop defers
+the drain when a peak check is pending or confirmed intervals remain
+unread. This keeps a failed peak check for the tail from blocking
+previously confirmed intervals.
 
 Decode copies confirmed intervals from the ring before reading hardware
-again. If a generation-bound read succeeds and the next read fails, Decode
-delivers the confirmed intervals and reports `OTHER` (0) when space remains.
+again. With space left, it reports `OTHER` (0) when it skips a live DMA
+read or still needs to read the stopped tail. The next Decode can pull
+once the ring is empty. If a generation-bound read succeeds and the
+next read fails, Decode delivers the confirmed intervals and reports
+`OTHER` (0) when space remains.
 After consuming them, the next Decode retries the read and returns 13 if
 still busy or 27 on replacement. A fallback batch awaiting a peak stays
 unavailable until the peak check succeeds.
@@ -357,6 +362,13 @@ as unbounded. All nine DRAM and LTS throughput percentage names return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
 
+During polling, a busy snapshot (`CUPTI_ERROR_NOT_READY`, 13) skips
+one tick. The worker advances the deadline and tries again without
+latching an error. It limits each sleep to 2 ms between shutdown checks.
+Live Decode reports `END_OF_RECORDS` (2) when it copies all
+published intervals into an image with space left. Later ticks can
+still publish more intervals.
+
 When Stop joins the worker before the first tick, it tries to take a final
 snapshot. If the snapshot is busy, Stop succeeds and Decode retries it.
 Status 13 leaves the stopped ring intact. On success, Decode copies the
@@ -417,11 +429,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 555/555 core
 functions (779/779 including 224 loop definitions and bodies), with
-2,380 theorems across 25,500 audited declarations.
+2,389 theorems across 25,553 audited declarations.
 Control-flow checks span 2,520 MIR bodies in 44/44
-Rust files, with 1,127 `Requires` claims in 1,125 theorems.
-The [source budget](../tests/budget.sh) counts 32,144 production
-SLOC, including 9,446 in the verified core and 20,090 in the CUPTI layer.
+Rust files, with 1,129 `Requires` claims in 1,127 theorems.
+The [source budget](../tests/budget.sh) counts 32,149 production
+SLOC. The verified core accounts for 9,446 (29.38%) and the native
+TCB for 22,703 (70.62%). The latter includes 113 atomic adapter SLOC
+and 22,590 FFI/C SLOC (2,288 FFI, 20,095 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
 Rust FFI and CUPTI contain 1,816 `unsafe` blocks and zero `transmute` uses.

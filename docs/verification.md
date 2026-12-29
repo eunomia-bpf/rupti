@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,380 theorems** across **25,500 audited declarations**.
+The build checks **2,389 theorems** across **25,553 audited declarations**.
 
 - **Executable value semantics** cover **555/555 production functions**
   (**779/779** including 224 generated loop definitions and bodies). All 16
@@ -16,7 +16,7 @@ The build checks **2,380 theorems** across **25,500 audited declarations**.
 - **Control-flow dominance** covers **2,520 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,127** kernel-checked `Requires` claims in **1,125** theorems.
+  contains **1,129** kernel-checked `Requires` claims in **1,127** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -202,6 +202,10 @@ copy. The independent rate check also applies if two tags collide.
 Stop and Decode record overflow, the hardware tail state and the need for
 a fallback peak refresh even if a later read fails. Both skip the drain if a peak
 was pending on entry. A pending batch or tail requires a refresh.
+`profiler_stop_confirmation_before_pull` places the confirmed-sample check
+before the Stop drain. `profiler_stop_confirmed_preserves_batch` rules
+out a pull or a direct write to the pending bit on the confirmed branch.
+Decode copies the confirmed intervals before it reads the stopped tail.
 The fallback path checks the generation and DRAM rate against Start before
 taking the maximum LTS rate or clearing the bit. Either mismatch returns
 27 from the refresh and preserves the prior maximum and pending bit.
@@ -216,6 +220,13 @@ the published count exceeds the read cursor. In that case the successful
 round reaches the same copy path as a buffered batch. With no confirmed
 interval, Decode returns the read error before completion. The skipped
 drain flag reaches the stop-reason calculation.
+
+For borrowed polling, `profiler_worker_busy_check_before_error` places
+the comparison with 13 before the error store. `profiler_worker_busy_retries`
+follows the busy branch through the clock read and deadline catch-up to
+the next quit check on normal return. It bypasses the store and loop
+exit. Permanent errors still reach the store, including status 27 for a
+failed sleep.
 
 For a borrowed collector with no published sample, the Stop proofs follow
 status 13 from the final snapshot to `final_sample_pending` without changing
@@ -393,9 +404,13 @@ check even if a live read was short.
 Once its peak is confirmed, Decode skips hardware reads and peak queries
 for the rest of the ring.
 
-The completion proofs check all combinations of `dma_more`, `stopped`
-and the skipped drain. A live retry may have missed new packets. After
-Stop, only `dma_more` indicates a pending drain. With space left, Decode
+The Decode proofs check the DMA guard on the skipped-drain flag and
+the pull. The completion proofs cover all 16 combinations of `dma_stream`,
+`dma_more`, `stopped` and the skipped drain. `profiler_polling_end_of_records`
+shows that `more_hw` is always false for polling. With room
+left, the ordinary reason helper selects `END_OF_RECORDS` (2), including
+during live polling. A skipped live DMA read can miss new packets. After
+Stop, only `dma_more` indicates a pending DMA drain. With space left, Decode
 reports `OTHER` (0) for a pending drain and `END_OF_RECORDS` (2) otherwise.
 A full image takes precedence and yields `COUNTER_DATA_FULL` (1).
 A stopped stream with a confirmed tail releases the ring as soon as the
@@ -419,13 +434,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,446 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,090 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,095 |
 | Public headers | 207 |
-| Total | 32,144 |
+| Total | 32,149 |
 
-The verified core accounts for **29.39%** of production SLOC. The native
-TCB accounts for **22,698 SLOC (70.61%)**, including the 113-line atomic
-adapter and 22,585 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.38%** of production SLOC. The native
+TCB accounts for **22,703 SLOC (70.62%)**, including the 113-line atomic
+adapter and 22,590 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.418. Rust FFI and CUPTI contain
 **1,816** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
@@ -442,7 +457,7 @@ a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
 a two-sample first image with a 4,096-cell ring, SM-only decoding during
 provider failures, a provider loaded after Start, recovery from `-ENODEV`
 during a refresh, replacement between reads or during an empty tail read,
-legacy stop and close errors, a busy final polling snapshot, partial
+legacy stop and close errors, busy polling ticks and final snapshots, partial
 drain errors on both live and stopped streams, provider loss after Stop,
 immediate restart after a final peak retry, byte-for-byte preservation
 of a full 136-byte image and nonzero OpenRM widths on unified GPUs.

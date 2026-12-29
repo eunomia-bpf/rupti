@@ -935,7 +935,7 @@ unsafe extern "C" fn sample_worker(arg: *mut c_void) -> *mut c_void {
         } else {
             unsafe { collect_sample(slot) }
         };
-        if rc != 0 {
+        if rc != 0 && rc != 13 {
             slot.error.store(rc, Ordering::SeqCst);
             break;
         }
@@ -1896,13 +1896,17 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     if rc != 0 {
         return profiler_pm_status(rc);
     }
-    let (dma_stream, peak_pending) = unsafe {
+    let (dma_stream, peak_pending, confirmed) = unsafe {
         let ctrl = &*slot.ctrl.get();
-        (ctrl.dma_stream, ctrl.peak_pending)
+        (
+            ctrl.dma_stream,
+            ctrl.peak_pending,
+            has_confirmed_samples(slot, ctrl),
+        )
     };
-    // Hardware is stopped. Decode retries any unfinished drain or peak query.
+    // A fallback drain can make the entire ring wait for peak confirmation.
     let mut err = if dma_stream {
-        if !peak_pending {
+        if !peak_pending && !confirmed {
             let _ = unsafe { pull_dma_samples(slot, false) };
         }
         0
@@ -1978,7 +1982,7 @@ fn decode_completion(
     capacity: usize,
 ) -> (bool, u32) {
     // A short read remains conclusive across peak retries only after Stop.
-    let more_hw = ctrl.dma_more || (!ctrl.stopped && skipped_drain);
+    let more_hw = ctrl.dma_stream && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
     let done = ctrl.stopped && !more_hw && ctrl.consumed == end;
     let stop_reason = if count < capacity && more_hw {
         0 // CUPTI_PM_SAMPLING_DECODE_STOP_REASON_OTHER
@@ -2006,7 +2010,7 @@ unsafe fn retry_final_sample(slot: &ProfilerSlot) -> c_int {
 
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
-    let (data, size, cfg_mask, running, stopped, ctrl_session, ctrl_dram, peak_pending) = unsafe {
+    let (data, size, cfg_mask, running, stopped, ctrl_session, ctrl_dram, dma_stream, peak_pending) = unsafe {
         let ctrl = &*slot.ctrl.get();
         (
             addr_of!((*params).p_counter_data_image).read(),
@@ -2016,6 +2020,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             ctrl.stopped,
             ctrl.session,
             ctrl.peak_dram_bps,
+            ctrl.dma_stream,
             ctrl.peak_pending,
         )
     };
@@ -2042,8 +2047,8 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     let ctrl_consumed = unsafe { (*slot.ctrl.get()).consumed };
     let buffered = slot.published.load(Ordering::SeqCst) > ctrl_consumed;
-    let skipped_drain = peak_pending || buffered;
-    if !skipped_drain {
+    let skipped_drain = dma_stream & (peak_pending | buffered);
+    if dma_stream && !skipped_drain {
         let pull_rc = unsafe { pull_dma_samples(slot, true) };
         // A later read can fail after a generation-bound round published intervals.
         if pull_rc != 0 && !has_confirmed_samples(slot, unsafe { &*slot.ctrl.get() }) {
