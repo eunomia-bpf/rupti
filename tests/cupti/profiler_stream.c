@@ -407,6 +407,10 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
 }
 
 #ifdef PM_GENERATION
+int pm_refresh_opened(void) {
+    return opened[REFRESH_GPU];
+}
+
 int rupti_pm_auto_open_peaks(uint32_t ordinal, uint64_t out[3]) {
     assert(ordinal == REFRESH_GPU);
     if (pm_refresh.race == OPEN_RACE) {
@@ -484,15 +488,132 @@ int pm_state(U device, U starts) {
     assert(ticks[device] == starts);
     return opened[device];
 }
-#elif defined(PM_CROSS_PROFILE)
+#else
+#include <sys/mman.h>
+#include <sys/syscall.h>
+
+// Fail exactly one mapping of the requested size.
+static size_t fail_mapping;
+static int track_start;
+static unsigned mapped, unmapped;
+static unsigned mapping_bit(size_t len) {
+    if (len == 4 * (sizeof(CounterSample) + sizeof(uint64_t)))
+        return 1;
+    return len == 256 * sizeof(rupti_full_snapshot) ? 2 : 0;
+}
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    if (fail_mapping && len == fail_mapping) {
+        fail_mapping = 0;
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    void *result = (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, off);
+    if (track_start && result != MAP_FAILED)
+        mapped |= mapping_bit(len);
+    return result;
+}
+
+int munmap(void *addr, size_t len) {
+    int rc = syscall(SYS_munmap, addr, len);
+    if (track_start && !rc)
+        unmapped |= mapping_bit(len);
+    return rc;
+}
+
+#ifdef PM_CROSS_PROFILE
+#include <stdio.h>
+
 static int (*entry(void *lib, const char *name))(void *) {
     int (*fn)(void *) = dlsym(lib, name);
     assert(fn);
     return fn;
 }
 
+static int address_mapped(uintptr_t addr) {
+    FILE *maps = fopen("/proc/self/maps", "r");
+    assert(maps);
+    char line[512];
+    unsigned long lo, hi;
+    int found = 0;
+    while (fgets(line, sizeof line, maps))
+        if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && lo <= addr && addr < hi) {
+            found = 1;
+            break;
+        }
+    assert(!fclose(maps));
+    return found;
+}
+
+// Start in a fresh process before the fallback provider is pinned by the other tests.
+static void check_unload(const char *program, const char *profile, int error) {
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid) {
+        int status;
+        assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+        return;
+    }
+    const char *slash = strrchr(program, '/');
+    assert(slash);
+    char path[strlen(program) + sizeof "/generation/librupti.so"];
+    snprintf(path, sizeof path, "%.*s/generation/librupti.so", (int)(slash - program), program);
+    void *provider = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    assert(provider);
+    struct refresh_control *state = dlsym(provider, "pm_refresh");
+    int (*opened)(void) = dlsym(provider, "pm_refresh_opened");
+    assert(state && opened && !opened());
+    for (int reload = 0; reload < 2; ++reload) {
+        void *lib = dlopen(profile, RTLD_NOW | RTLD_LOCAL);
+        assert(lib);
+        int (*initialize)(void *) = entry(lib, "cuptiProfilerInitialize");
+        uintptr_t addr = (uintptr_t)initialize;
+        assert(address_mapped(addr));
+        ProfilerInitialize init = {sizeof init, NULL};
+        assert(!initialize(&init));
+        PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
+        assert(!entry(lib, "cuptiPmSamplingEnable")(&enable));
+        void *obj = enable.pPmSamplingObject;
+        assert(obj && opened() && state->atomic_opens == 1u + reload);
+        if (reload) {
+            PmSamplingDisable disable = {sizeof disable, NULL, obj};
+            assert(!entry(lib, "cuptiPmSamplingDisable")(&disable));
+            assert(!dlclose(lib) && !address_mapped(addr) && !opened());
+            break;
+        }
+        MetricPlan plan = {0x52555032, 1u << 3};
+        PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof plan, (uint8_t *)&plan,
+                                   4 * sizeof(CounterSample), 100000, 1, 0};
+        assert(!entry(lib, "cuptiPmSamplingSetConfig")(&set));
+        PmSamplingStart start = {sizeof start, NULL, obj};
+        track_start = 1;
+        assert(!entry(lib, "cuptiPmSamplingStart")(&start));
+        assert(mapped == 3 && !unmapped);
+        state->stop_busy = state->close_busy = !error;
+        state->stop_error = error;
+        assert(!dlclose(lib));
+        track_start = 0;
+        assert(!address_mapped(addr) && unmapped == 3);
+        if (error) {
+            assert(state->stops == (error == -EAGAIN ? 8u : 1u));
+            assert(!state->closes && opened());
+            break;
+        }
+        assert(state->stops == 2 && state->closes == 2 && state->gen_closes == 2);
+        assert(!state->stop_busy && !state->close_busy && !opened());
+    }
+    _exit(0);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
+    if (argc == 3) {
+        for (int i = 1; i <= 2; ++i) {
+            check_unload(argv[0], argv[i], 0);
+            check_unload(argv[0], argv[i], -EIO);
+            check_unload(argv[0], argv[i], -EAGAIN);
+            printf("PM unload/reload, permanent error and retry bound passed for %s\n", argv[i]);
+        }
+    }
     void *first = NULL;
     struct { ImageHeader header; CounterSample samples[2]; } images[2] = {0};
     // Use the same device, plan and first serial in each library.
@@ -542,37 +663,6 @@ int main(int argc, char **argv) {
     return 0;
 }
 #else
-#include <sys/mman.h>
-#include <sys/syscall.h>
-
-// Fail exactly one mapping of the requested size.
-static size_t fail_mapping;
-static int track_start;
-static unsigned mapped, unmapped;
-static unsigned mapping_bit(size_t len) {
-    if (len == 4 * (sizeof(CounterSample) + sizeof(uint64_t)))
-        return 1;
-    return len == 256 * sizeof(rupti_full_snapshot) ? 2 : 0;
-}
-void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
-    if (fail_mapping && len == fail_mapping) {
-        fail_mapping = 0;
-        errno = ENOMEM;
-        return MAP_FAILED;
-    }
-    void *result = (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, off);
-    if (track_start && result != MAP_FAILED)
-        mapped |= mapping_bit(len);
-    return result;
-}
-
-int munmap(void *addr, size_t len) {
-    int rc = syscall(SYS_munmap, addr, len);
-    if (track_start && !rc)
-        unmapped |= mapping_bit(len);
-    return rc;
-}
-
 static const char *names[] = {
     "sm__cycles_active.sum", "sm__cycles_elapsed.sum", "sm__inst_issued.sum",
     "sm__warps_active.avg.pct_of_peak_sustained_active",
@@ -955,6 +1045,28 @@ static void check_final_peak(uint8_t *config, int error, int full, struct refres
     provider->error = 0;
     assert(!cuptiPmSamplingStart(&start));
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_dma_permission(uint8_t *config, struct refresh_control *provider) {
+    *provider = (struct refresh_control){0};
+    void *obj = start_peak_stream(REFRESH_GPU, config);
+    uint8_t image[sizeof(ImageHeader) + 2 * sizeof(CounterSample)] = {0}, saved[sizeof image];
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, image};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    memcpy(saved, image, sizeof saved);
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, image, sizeof image, 7, 1};
+    provider->error = -EACCES;
+    assert(cuptiPmSamplingDecodeData(&decode) == 35 && !provider->drains);
+    assert(!memcmp(saved, image, sizeof saved) && decode.decodeStopReason == 7 && decode.overflow);
+    assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}) == 35);
+    assert(!provider->stops && !provider->drains);
+    provider->error = 0;
+    provider->after_drain = -EACCES;
+    assert(cuptiPmSamplingDecodeData(&decode) == 35 && provider->drains == 1);
+    assert(!memcmp(saved, image, sizeof saved) && decode.decodeStopReason == 7 && decode.overflow);
+    provider->error = 0;
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    assert(provider->stops == 1 && provider->closes == 1);
 }
 
 static void check_failed_refresh(uint8_t *config, struct refresh_control *provider) {
@@ -1775,6 +1887,7 @@ static void check_refreshes(void *host, uint8_t *config) {
     check_final_peak(config, -ENODEV, 0, state);
     check_final_peak(config, -EBUSY, 1, state);
     check_partial_drain(config, state);
+    check_dma_permission(config, state);
     check_failed_refresh(config, state);
     check_sm_only(host, -ENODEV, state);
     check_sm_only(host, -EBUSY, state);
@@ -2766,4 +2879,5 @@ int main(int argc, char **argv) {
     assert(!cuptiProfilerDeInitialize(&end));
     return 0;
 }
+#endif
 #endif

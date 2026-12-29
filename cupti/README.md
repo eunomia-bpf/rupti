@@ -267,6 +267,11 @@ cursor, stop reason and overflow flag. A pending peak is retried before
 another pull. Once confirmed, the tail can be decoded even if the
 provider disappears.
 
+A pre-drain ownership check that returns `-EACCES` makes Decode return
+`CUPTI_ERROR_INSUFFICIENT_PRIVILEGES` (35) without reading that batch.
+Stop and the post-drain peak check use the same status. Contention
+(`-EBUSY` or `-EAGAIN`) returns 13. Loss or I/O failure returns 27.
+
 Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
 validates an SM-only stop. If the hardware stop is busy, Stop returns 13
 and the session stays running. Retry Stop. Once the hardware stops, Stop
@@ -330,10 +335,21 @@ another Disable or Finalize. A busy close returns 13. A close returning
 `-ENODEV` requires a fresh query to confirm loss. For a legacy collector, a
 stop or close returning `-ENODEV` triggers a snapshot probe. Only a
 snapshot result of `-ENODEV` confirms loss. Other results keep the
-handle available for retry. Finalize and process shutdown claim each
+handle available for retry. Finalize and library unload claim each
 profiler and host slot before cleanup, including unpublished readers.
 They skip busy slots and continue. Finalize reports the first error
 (12 for a busy slot) and keeps the profiler initialized on failure.
+
+Finalize and Deinitialize make one cleanup pass per call. At `dlclose`
+or process exit, the destructor skips profiler cleanup in a fork child.
+For each claimed PM slot it makes at most eight attempts to disable an
+active collector or finish an unpublished close. Only status 13 schedules
+another attempt, with a 1 ms monotonic delay. Once stop succeeds, a busy
+close retries without repeating stop. A permanent error ends retries
+immediately. On failure the destructor clears the local control state,
+reader and handle. It unmaps the ring and DMA batch unless a polling
+worker may still be running. The provider may retain the collector.
+The destructor releases each slot it claimed and clears initialization.
 
 After a successful Stop, use the stop reason from each successful Decode
 to decide what to do next.
@@ -433,16 +449,16 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 555/555 core
 functions (779/779 including 224 loop definitions and bodies), with
-2,393 theorems across 25,568 audited declarations.
-Control-flow checks span 2,519 MIR bodies in 44/44
-Rust files, with 1,128 `Requires` claims in 1,126 theorems.
-The [source budget](../tests/budget.sh) counts 32,145 production
-SLOC. The verified core accounts for 9,446 (29.39%) and the native
-TCB for 22,699 (70.61%). The latter includes 113 atomic adapter SLOC
-and 22,586 FFI/C SLOC (2,288 FFI, 20,091 CUPTI and 207 headers).
+2,416 theorems across 25,642 audited declarations.
+Control-flow checks span 2,523 MIR bodies in 44/44
+Rust files, with 1,131 `Requires` claims in 1,129 theorems.
+The [source budget](../tests/budget.sh) counts 32,190 production
+SLOC. The verified core accounts for 9,446 (29.34%) and the native
+TCB for 22,744 (70.66%). The latter includes 113 atomic adapter SLOC
+and 22,631 FFI/C SLOC (2,288 FFI, 20,136 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,813 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,818 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

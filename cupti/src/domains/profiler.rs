@@ -1043,10 +1043,8 @@ unsafe fn drain_dma_samples(
         }
         // An earlier round may have raced a close and reopen on this ordinal.
         if check_owner {
-            match checked_peaks(ctrl, cfg.device) {
-                Ok(_) => {}
-                Err(rc @ (-16 | -11)) => return profiler_pm_status(rc),
-                Err(_) => return 27,
+            if let Err(rc) = checked_peaks(ctrl, cfg.device) {
+                return profiler_pm_status(rc);
             }
         }
         let (mut count, mut ov) = (0usize, 0 as c_int);
@@ -1326,6 +1324,58 @@ fn finish_cleanup(rc: c_int) -> c_int {
         PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
     }
     rc
+}
+
+const SHUTDOWN_RETRIES: usize = 8;
+const SHUTDOWN_RETRY_NS: u64 = 1_000_000;
+
+// Only the destructor has no caller left to retry a transient failure.
+unsafe fn shutdown_pm_slot_locked(p: &ProfilerSlot) {
+    let mut attempt = 0usize;
+    let mut status = 0;
+    while attempt < SHUTDOWN_RETRIES {
+        status = unsafe { cleanup_pm_slot_locked(p) };
+        if status != 13 {
+            break;
+        }
+        attempt += 1;
+        if attempt < SHUTDOWN_RETRIES {
+            let until = ffi::clock_ns(CLOCK_MONOTONIC).saturating_add(SHUTDOWN_RETRY_NS);
+            let wake = ffi::Timespec {
+                tv_sec: (until / 1_000_000_000) as i64,
+                tv_nsec: (until % 1_000_000_000) as i64,
+            };
+            let _ = ffi::sleep_abs(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake);
+        }
+    }
+    if status != 0 {
+        let ctrl = unsafe { &*p.ctrl.get() };
+        // An unjoined polling worker may still access the ring.
+        if !ctrl.running || ctrl.dma_stream {
+            unsafe { release_ring(p) };
+        }
+        unsafe {
+            *p.ctrl.get() = CtrlState::new();
+            (*p.cfg.get()).reader = Reader::empty();
+        }
+        p.object.store(null_mut(), Ordering::Release);
+    }
+}
+
+pub(crate) fn profiler_shutdown() {
+    for p in &PROFILERS {
+        if !p.busy.swap(true, Ordering::AcqRel) {
+            unsafe { shutdown_pm_slot_locked(p) };
+            p.busy.store(false, Ordering::Release);
+        }
+    }
+    for h in &HOSTS {
+        if !h.busy.swap(true, Ordering::AcqRel) {
+            h.object.store(null_mut(), Ordering::Release);
+            h.busy.store(false, Ordering::Release);
+        }
+    }
+    PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
 }
 
 // --- Operation handlers ---

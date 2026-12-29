@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,393 theorems** across **25,568 audited declarations**.
+The build checks **2,416 theorems** across **25,642 audited declarations**.
 
 - **Executable value semantics** cover **555/555 production functions**
   (**779/779** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,519 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,523 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,128** kernel-checked `Requires` claims in **1,126** theorems.
+  contains **1,131** kernel-checked `Requires` claims in **1,129** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -171,8 +171,12 @@ captures the rate before another start can reset the collector’s peak.
 `profiler_pull_unchecked_requires_owner` checks that the absence of this
 callback selects the ownership query for identified sessions, including
 SM-only plans. The first read and every subsequent round pass the guard.
-On the fallback path a retryable query error returns 13 and an identity
-mismatch returns 27. Both preserve earlier rounds and leave the tail
+On the fallback path, `profiler_dma_ownership_status` checks that every
+`checked_peaks` error reaches `profiler_pm_status` with the original errno.
+The error branch returns that result without another read or a write
+through a pointer. The pre-drain check, Stop and the post-drain refresh
+map `-EACCES` to 35, `-EBUSY` and `-EAGAIN` to 13, and `-ENODEV` and
+`-EIO` to 27. A failed check preserves earlier rounds and leaves the tail
 unresolved. A failed hardware stop leaves the session running. After
 hardware success the DMA branch discards the eager pull status and
 returns zero. Decode reports outstanding errors before copying samples.
@@ -390,15 +394,31 @@ before cleanup probes the full or basic snapshot callback. A second
 `-ENODEV` confirms loss. A missing callback or any other result keeps
 the handle for retry.
 
-Finalize and shutdown claim each profiler and host slot with an acquire-release
-swap. Busy branches skip the slot without dereferencing it and report 12
-if no earlier error occurred. The profiler loop disables published slots
-and retries pending closes on unpublished slots. Each loop releases the
-claim before advancing. Deinitialize calls `profiler_cleanup_locked` only
-after claiming both tables and avoids a second swap. Both paths keep the
-first error and clear initialization only on success. The Finalize error path
-reopens the entry gate and returns that status without resetting the
-rest of the runtime.
+Finalize and library unload use an acquire-release swap to claim each
+profiler and host slot. Both skip busy slots and release each claim before
+advancing. Only Finalize reports 12 for a busy slot. Deinitialize claims
+both tables before calling `profiler_cleanup_locked`. Finalize and
+Deinitialize make one pass, retain the first error and clear initialization
+only on success. On error Finalize reopens the entry gate without resetting
+the rest of the runtime.
+
+The destructor bypasses `profiler_shutdown` in a fork child. Otherwise it
+clears claimed host handles and resets initialization after both loops.
+For each claimed PM slot, `cleanup_pm_slot_locked` dispatches to Disable
+or an unpublished pending close. The retry proofs check the extracted
+zero initial counter, both comparisons against eight, and the increment
+on status 13. Only that status can reach the 1 ms monotonic sleep, and
+the last increment skips it. The nonbusy and exhausted branches cannot
+sleep or call cleanup again. `profiler_shutdown_calls_bound` uses the
+extracted branch targets with the tested counter and status values to
+bound calls by eight minus the starting attempt. A control-flow walk
+alone allows either outcome at each comparison.
+
+On terminal error the release branch requires a stopped worker or DMA
+mode. A running polling worker bypasses ring release. Both normal error
+paths reset control state, empty the reader and clear the object. These
+checks cover local cleanup order. A failing provider may keep its collector
+open, and the retry bound does not bound time spent inside a backend call.
 
 A full ring or 16 full reads leave the hardware tail unknown. After
 shutdown, a short read without overflow clears `dma_more`.
@@ -442,15 +462,15 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,446 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,091 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,136 |
 | Public headers | 207 |
-| Total | 32,145 |
+| Total | 32,190 |
 
-The verified core accounts for **29.39%** of production SLOC. The native
-TCB accounts for **22,699 SLOC (70.61%)**, including the 113-line atomic
-adapter and 22,586 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.418. Rust FFI and CUPTI contain
-**1,813** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **29.34%** of production SLOC. The native
+TCB accounts for **22,744 SLOC (70.66%)**, including the 113-line atomic
+adapter and 22,631 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.417. Rust FFI and CUPTI contain
+**1,818** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

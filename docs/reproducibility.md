@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,393 theorems across 25,568 audited declarations |
+| Byte-identical extraction and proof audit | 2,416 theorems across 25,642 audited declarations |
 | Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
-| Control flow | 2,519 distinct MIR bodies from 44/44 Rust files, 1,128 `Requires` claims in 1,126 theorems |
-| Production code | 32,145 SLOC, including 9,446 verified core (29.39%) and 22,699 native TCB (70.61%) |
-| Native code | 22,586 FFI/C SLOC (2,288 FFI, 20,091 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,813 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,523 distinct MIR bodies from 44/44 Rust files, 1,131 `Requires` claims in 1,129 theorems |
+| Production code | 32,190 SLOC, including 9,446 verified core (29.34%) and 22,744 native TCB (70.66%) |
+| Native code | 22,631 FFI/C SLOC (2,288 FFI, 20,136 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,818 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -299,6 +299,17 @@ Start still returns 1. The Stop retry drains one more packet and the
 final Decode reaches 300,000 ns, reports `END_OF_RECORDS` (2) and permits
 an immediate Start.
 
+For each CUDA profile, the dynamically linked test opens the generation
+provider in a child and starts DMA on ordinal 9. It checks the address of
+`cuptiProfilerInitialize` in `/proc/self/maps` before and after `dlclose`.
+With one busy stop and one busy close, it observes two stops, two closes,
+both busy flags cleared and no open collector. Reopening the same profile
+then permits Initialize and Enable. A permanent `-EIO` causes one stop
+and persistent `-EAGAIN` causes eight. Only status 13 retries, with a
+1 ms delay between attempts. In both failure cases the collector stays
+open in the provider. The test checks that unload unmaps the local ring
+and DMA batch in all three cases.
+
 With two active slots, Finalize reports 13 for a busy stop and releases
 the later slot. A second Finalize succeeds, followed by successful
 Initialize and Enable calls. If the collector disappears or changes
@@ -382,6 +393,13 @@ with zero stop and close calls. The same handle succeeds after recovery.
 After a successful stop, a peak query would return `-EIO`. Disable
 closes by generation without making that query. A close that returns
 `-ENODEV` still triggers an independent check, including its error path.
+
+On the fallback provider, injecting `-EACCES` before the first DMA
+read makes Decode and Stop return 35 with zero drains and zero stops.
+Injecting it during the post-drain peak check also returns 35, this time
+with one drain. Both Decode failures preserve every image byte, the stop
+reason and the overflow flag. Clearing the error lets Disable stop and
+close the collector once.
 
 On the fallback provider with a 1,024-cell ring, replacement during the first 256-snapshot read
 returns 27 before a second read. The drain count stays at one and the

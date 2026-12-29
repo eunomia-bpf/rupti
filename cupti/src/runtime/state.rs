@@ -730,7 +730,7 @@ pub(crate) extern "C" fn rust_cupti_shutdown() {
         nvtx::nvtx_shutdown();
     }
     if !in_fork_child() {
-        let _ = profiler::profiler_cleanup();
+        profiler::profiler_shutdown();
     }
 }
 
