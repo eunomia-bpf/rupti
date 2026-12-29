@@ -1037,6 +1037,61 @@ pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     counters
 }
 
+/// Counter dependencies, including both inputs to the LTS hit rate.
+pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
+    match slot {
+        0 => (1 << 0) | (1 << 4) | (1 << 6),
+        1 => 1 << 5,
+        2 => 1 << 7,
+        3 => 1 << 1,
+        4 => 1 << 15,
+        5 => 1 << 16,
+        6 => 1 << 17,
+        7 => 1 << 18,
+        8 => 1 << 19,
+        9 => (1 << 3) | (1 << 9) | (1 << 10),
+        10 => (1 << 2) | (1 << 8),
+        11 => 1 << 8,
+        12 => (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
+        _ => 0,
+    }
+}
+
+/// Keep the first retryable failure, then the first specific ioctl error.
+pub fn pmm_prefer_error(prior: i32, rc: i32) -> i32 {
+    if rc == 0 || prior == -16 || prior == -11 {
+        prior
+    } else if rc == -16 || rc == -11 || prior == 0 || prior == -5 {
+        rc
+    } else {
+        prior
+    }
+}
+
+pub fn pmm_programming_error(
+    required_mask: u32,
+    armed_units: u32,
+    slot_errors: &[i32; 13],
+    default_rc: i32,
+) -> i32 {
+    let missing = required_mask & !pmm_armed_counter_mask(armed_units);
+    let mut best = 0;
+    let mut slot = 0u32;
+    while slot < 13 {
+        if armed_units & (1u32 << slot) == 0
+            && (required_mask == 0 || pmm_unit_counter_mask(slot) & missing != 0)
+        {
+            best = pmm_prefer_error(best, slot_errors[slot as usize]);
+        }
+        slot += 1;
+    }
+    if best == 0 || best == -5 {
+        default_rc
+    } else {
+        best
+    }
+}
+
 /// Logical TPC group (`0..6`) required for SM stream slot `slot` (`0..9`),
 /// or `None` for non-SM (FBP/SYS) slots `9..13`.
 pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {

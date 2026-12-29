@@ -1169,7 +1169,7 @@ static void check_enable_error(struct refresh_control *provider, int error, int 
     assert(provider->closes == (unsigned)(1 + (error != -ENODEV)));
 }
 
-static void check_stopped_overflow_tail(uint8_t *config, struct refresh_control *provider) {
+static void check_stopped_overflow_tail(uint8_t *config, struct refresh_control *provider, int persistent) {
     // Defer the first hardware read until Decode, after the trigger has stopped.
     *provider = (struct refresh_control){.after_stop = -EBUSY, .overflow_only = 1};
     void *obj = configure_stream(REFRESH_GPU, config, 1);
@@ -1186,6 +1186,17 @@ static void check_stopped_overflow_tail(uint8_t *config, struct refresh_control 
     assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 1);
     assert(decode.overflow == 1 && decode.decodeStopReason == 0 && !image.header.count);
     assert(cuptiPmSamplingStart(&start) == 1);
+
+    if (persistent) {
+        assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 2);
+        assert(decode.overflow == 1 && decode.decodeStopReason == 2 && !image.header.count);
+        assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 2);
+        assert(!decode.overflow && decode.decodeStopReason == 2);
+        provider->overflow_only = 0;
+        assert(!cuptiPmSamplingStart(&start) && provider->starts == 2);
+        assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+        return;
+    }
 
     // Two fresh snapshots fill the one-interval ring without confirming its tail.
     provider->overflow_only = 0;
@@ -1649,7 +1660,8 @@ static void check_refreshes(void *host, uint8_t *config) {
     check_enable_error(state, -ENOSYS, 0);
     check_enable_error(state, -EBUSY, 1);
     check_overflow_owner(state);
-    check_stopped_overflow_tail(config, state);
+    check_stopped_overflow_tail(config, state, 0);
+    check_stopped_overflow_tail(config, state, 1);
     check_round_owner(config, state, 1);
     check_round_owner(config, state, 0);
     check_deferred_tail(config, state, DURING_EMPTY);
@@ -2059,7 +2071,7 @@ static void check_generation_dispatch(void) {
     state->error = 0;
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, sm_obj}));
 
-    *state = (struct refresh_control){.start_error = -EBUSY};
+    *state = (struct refresh_control){.start_error = -EOPNOTSUPP};
     void *retry = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 4);
     PmSamplingStart start_retry = {sizeof start_retry, NULL, retry};
     fail_mapping = 4 * (sizeof(CounterSample) + sizeof(uint64_t));
@@ -2068,13 +2080,19 @@ static void check_generation_dispatch(void) {
     fail_mapping = 256 * sizeof(rupti_full_snapshot);
     assert(cuptiPmSamplingStart(&start_retry) == 8 && !fail_mapping);
     assert(!state->starts && !state->stops);
-    assert(cuptiPmSamplingStart(&start_retry) == 12);
-    assert(state->starts == 1 && !state->stops);
-    state->start_error = -EOPNOTSUPP;
     track_start = 1;
     assert(cuptiPmSamplingStart(&start_retry) == 27);
     track_start = 0;
     assert(mapped == 3 && unmapped == 3 && state->required_mask == plan.mask);
+    assert(state->starts == 1 && !state->stops);
+    // A busy required mux must release both mappings for a retry.
+    state->start_error = -EBUSY;
+    mapped = unmapped = 0;
+    track_start = 1;
+    assert(cuptiPmSamplingStart(&start_retry) == 12);
+    track_start = 0;
+    assert(mapped == 3 && unmapped == 3 && state->required_mask == plan.mask);
+    assert(state->starts == 2 && !state->stops);
     assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, retry}) == 1);
     state->start_error = 0;
     assert(!cuptiPmSamplingStart(&start_retry));

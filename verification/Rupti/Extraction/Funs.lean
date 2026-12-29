@@ -2420,6 +2420,8 @@ def counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
       get := i,
       buf_size := i,
       streaming := b,
+      tail_pending := b,
+      overflow_seen := b,
       has_pending := b,
       cur_ts := i,
       prev_ts := i,
@@ -2437,7 +2439,7 @@ def counter_ops.StreamAcc.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [rupti::counter_ops::linux_dev_major]:
-    Source: 'src/core/counter_ops.rs', lines 84:0-86:1
+    Source: 'src/core/counter_ops.rs', lines 86:0-88:1
     Visibility: public -/
 def counter_ops.linux_dev_major (rdev : Std.U64) : RustM Std.U32 := do
   let i ← rdev >>> 8#i32
@@ -2449,7 +2451,7 @@ def counter_ops.linux_dev_major (rdev : Std.U64) : RustM Std.U32 := do
   ok (UScalar.cast .U32 i5)
 
 /-- [rupti::counter_ops::linux_dev_minor]:
-    Source: 'src/core/counter_ops.rs', lines 88:0-90:1
+    Source: 'src/core/counter_ops.rs', lines 90:0-92:1
     Visibility: public -/
 def counter_ops.linux_dev_minor (rdev : Std.U64) : RustM Std.U32 := do
   let i ← lift (rdev &&& 255#u64)
@@ -2460,7 +2462,7 @@ def counter_ops.linux_dev_minor (rdev : Std.U64) : RustM Std.U32 := do
   ok (UScalar.cast .U32 i4)
 
 /-- [rupti::counter_ops::is_nvidia_minor_dev]:
-    Source: 'src/core/counter_ops.rs', lines 92:0-96:1
+    Source: 'src/core/counter_ops.rs', lines 94:0-98:1
     Visibility: public -/
 def counter_ops.is_nvidia_minor_dev
   (mode : Std.U32) (rdev : Std.U64) (expected_minor : Std.U32) :
@@ -2477,7 +2479,7 @@ def counter_ops.is_nvidia_minor_dev
   else ok false
 
 /-- [rupti::counter_ops::GpuOs::cuda_visible_ordinal]:
-    Source: 'src/core/counter_ops.rs', lines 105:4-107:5
+    Source: 'src/core/counter_ops.rs', lines 107:4-109:5
     Visibility: public -/
 @[trait_default]
 def counter_ops.GpuOs.cuda_visible_ordinal.default
@@ -2487,7 +2489,7 @@ def counter_ops.GpuOs.cuda_visible_ordinal.default
   ok ((1#i32, ordinal), self)
 
 /-- [rupti::counter_ops::GpuOs::cuda_pci_bus_order]:
-    Source: 'src/core/counter_ops.rs', lines 108:4-110:5
+    Source: 'src/core/counter_ops.rs', lines 110:4-112:5
     Visibility: public -/
 @[trait_default]
 def counter_ops.GpuOs.cuda_pci_bus_order.default
@@ -2557,7 +2559,7 @@ impl_def rm_proto.CardInfo.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [rupti::counter_ops::GpuOs::rm_card_info]:
-    Source: 'src/core/counter_ops.rs', lines 116:4-118:5
+    Source: 'src/core/counter_ops.rs', lines 118:4-120:5
     Visibility: public -/
 @[trait_default]
 def counter_ops.GpuOs.rm_card_info.default
@@ -2570,7 +2572,7 @@ def counter_ops.GpuOs.rm_card_info.default
   ok (((-25)#i32, a), self)
 
 /-- [rupti::counter_ops::slot_pid_matches]:
-    Source: 'src/core/counter_ops.rs', lines 156:0-161:1
+    Source: 'src/core/counter_ops.rs', lines 158:0-163:1
     Visibility: public -/
 def counter_ops.slot_pid_matches
   (state : core.option.Option counter_ops.ActiveState) (cur_pid : Std.I32) :
@@ -2581,7 +2583,7 @@ def counter_ops.slot_pid_matches
   | core.option.Option.Some s => ok (s.pid = cur_pid)
 
 /-- [rupti::counter_ops::validate_source]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 170:4-176:5
+    Source: 'src/core/counter_ops.rs', lines 172:4-178:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.validate_source_loop0.body
@@ -2606,7 +2608,7 @@ def counter_ops.validate_source_loop0.body
   else ok (done ok1)
 
 /-- [rupti::counter_ops::validate_source]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 170:4-176:5
+    Source: 'src/core/counter_ops.rs', lines 172:4-178:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.validate_source_loop0
@@ -2618,7 +2620,7 @@ def counter_ops.validate_source_loop0
     (ok1, i)
 
 /-- [rupti::counter_ops::validate_source]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 178:4-184:5
+    Source: 'src/core/counter_ops.rs', lines 180:4-186:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.validate_source_loop1.body
@@ -2644,7 +2646,7 @@ def counter_ops.validate_source_loop1.body
   else ok (done ok1)
 
 /-- [rupti::counter_ops::validate_source]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 178:4-184:5
+    Source: 'src/core/counter_ops.rs', lines 180:4-186:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.validate_source_loop1
@@ -2658,7 +2660,7 @@ def counter_ops.validate_source_loop1
     (ok1, j)
 
 /-- [rupti::counter_ops::validate_source]:
-    Source: 'src/core/counter_ops.rs', lines 163:0-186:1
+    Source: 'src/core/counter_ops.rs', lines 165:0-188:1
     Visibility: public -/
 def counter_ops.validate_source
   (source : counter_ops.Source) (extra : Array Std.U32 15#usize) :
@@ -2679,7 +2681,7 @@ def counter_ops.validate_source
         counter_ops.validate_source_loop1 extra limit ok1 0#usize
 
 /-- [rupti::counter_ops::attach_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 188:0-206:1
+    Source: 'src/core/counter_ops.rs', lines 190:0-208:1
     Visibility: public -/
 def counter_ops.attach_slot_ops
   (slot : core.option.Option counter_ops.ActiveState) (pid : Std.I32)
@@ -2695,7 +2697,7 @@ def counter_ops.attach_slot_ops
       { pid, source, extra, peak, owned := core.option.Option.None })
 
 /-- [rupti::counter_ops::detach_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 208:0-217:1
+    Source: 'src/core/counter_ops.rs', lines 210:0-219:1
     Visibility: public -/
 def counter_ops.detach_slot_ops
   (slot : core.option.Option counter_ops.ActiveState) :
@@ -2713,7 +2715,7 @@ def counter_ops.detach_slot_ops
   else ok (0#i32, slot1)
 
 /-- [rupti::counter_ops::truncate_snapshot]:
-    Source: 'src/core/counter_ops.rs', lines 219:0-231:1
+    Source: 'src/core/counter_ops.rs', lines 221:0-233:1
     Visibility: public -/
 def counter_ops.truncate_snapshot
   (full : counter_ops.FullSnapshot) : RustM counter_ops.Snapshot := do
@@ -2775,7 +2777,7 @@ def rm_proto.Batch.empty (mode : Std.U32) : RustM rm_proto.Batch := do
   ok { count := 0#u32, mode, passed := 0#u8, direct := 0#u8, ops := a }
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 251:4-255:5
+    Source: 'src/core/counter_ops.rs', lines 253:4-257:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop0.body
@@ -2796,7 +2798,7 @@ def counter_ops.read_snapshot_ops_loop0.body
   else ok (done a1)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 251:4-255:5
+    Source: 'src/core/counter_ops.rs', lines 253:4-257:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop0
@@ -2809,7 +2811,7 @@ def counter_ops.read_snapshot_ops_loop0
     (a1, i)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 258:8-262:9
+    Source: 'src/core/counter_ops.rs', lines 260:8-264:9
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop1.body
@@ -2831,7 +2833,7 @@ def counter_ops.read_snapshot_ops_loop1.body
   else ok (done a1)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 258:8-262:9
+    Source: 'src/core/counter_ops.rs', lines 260:8-264:9
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop1
@@ -2844,7 +2846,7 @@ def counter_ops.read_snapshot_ops_loop1
     (a1, j)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 2:
-    Source: 'src/core/counter_ops.rs', lines 274:4-279:5
+    Source: 'src/core/counter_ops.rs', lines 276:4-281:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop2.body
@@ -2869,7 +2871,7 @@ def counter_ops.read_snapshot_ops_loop2.body
     else ok (done bad)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 2:
-    Source: 'src/core/counter_ops.rs', lines 274:4-279:5
+    Source: 'src/core/counter_ops.rs', lines 276:4-281:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop2
@@ -2882,7 +2884,7 @@ def counter_ops.read_snapshot_ops_loop2
     (k, bad)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 3:
-    Source: 'src/core/counter_ops.rs', lines 289:4-292:5
+    Source: 'src/core/counter_ops.rs', lines 291:4-294:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop3.body
@@ -2900,7 +2902,7 @@ def counter_ops.read_snapshot_ops_loop3.body
   else ok (done words)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 3:
-    Source: 'src/core/counter_ops.rs', lines 289:4-292:5
+    Source: 'src/core/counter_ops.rs', lines 291:4-294:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop3
@@ -2913,7 +2915,7 @@ def counter_ops.read_snapshot_ops_loop3
     (words, w)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 4:
-    Source: 'src/core/counter_ops.rs', lines 274:4-279:5
+    Source: 'src/core/counter_ops.rs', lines 276:4-281:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop4.body
@@ -2938,7 +2940,7 @@ def counter_ops.read_snapshot_ops_loop4.body
     else ok (done bad)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 4:
-    Source: 'src/core/counter_ops.rs', lines 274:4-279:5
+    Source: 'src/core/counter_ops.rs', lines 276:4-281:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop4
@@ -2951,7 +2953,7 @@ def counter_ops.read_snapshot_ops_loop4
     (k, bad)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop body 5:
-    Source: 'src/core/counter_ops.rs', lines 289:4-292:5
+    Source: 'src/core/counter_ops.rs', lines 291:4-294:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.read_snapshot_ops_loop5.body
@@ -2969,7 +2971,7 @@ def counter_ops.read_snapshot_ops_loop5.body
   else ok (done words)
 
 /-- [rupti::counter_ops::read_snapshot_ops]: loop 5:
-    Source: 'src/core/counter_ops.rs', lines 289:4-292:5
+    Source: 'src/core/counter_ops.rs', lines 291:4-294:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.read_snapshot_ops_loop5
@@ -2982,7 +2984,7 @@ def counter_ops.read_snapshot_ops_loop5
     (words, w)
 
 /-- [rupti::counter_ops::read_snapshot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 233:0-302:1
+    Source: 'src/core/counter_ops.rs', lines 235:0-304:1
     Visibility: public -/
 def counter_ops.read_snapshot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3078,7 +3080,7 @@ def counter_ops.read_snapshot_ops
                 }), os2)
 
 /-- [rupti::counter_ops::validate_opened_fd]:
-    Source: 'src/core/counter_ops.rs', lines 304:0-313:1
+    Source: 'src/core/counter_ops.rs', lines 306:0-315:1
     Visibility: public -/
 def counter_ops.validate_opened_fd
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (fd : Std.I32) :
@@ -3093,7 +3095,7 @@ def counter_ops.validate_opened_fd
     else ok (fd, os)
 
 /-- [rupti::counter_ops::format_nvidia_path]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 323:4-330:5
+    Source: 'src/core/counter_ops.rs', lines 325:4-332:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.format_nvidia_path_loop.body
@@ -3139,7 +3141,7 @@ def counter_ops.format_nvidia_path_loop.body
   else ok (done (path, pos))
 
 /-- [rupti::counter_ops::format_nvidia_path]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 323:4-330:5
+    Source: 'src/core/counter_ops.rs', lines 325:4-332:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.format_nvidia_path_loop
@@ -3153,7 +3155,7 @@ def counter_ops.format_nvidia_path_loop
     (path, pos, di)
 
 /-- [rupti::counter_ops::format_nvidia_path]:
-    Source: 'src/core/counter_ops.rs', lines 315:0-337:1
+    Source: 'src/core/counter_ops.rs', lines 317:0-339:1
     Visibility: public -/
 def counter_ops.format_nvidia_path
   (minor : Std.U32) : RustM (core.option.Option (Array Std.U8 15#usize)) := do
@@ -3173,7 +3175,7 @@ def counter_ops.format_nvidia_path
     else ok core.option.Option.None
 
 /-- [rupti::counter_ops::client_profiler]:
-    Source: 'src/core/counter_ops.rs', lines 339:0-346:1
+    Source: 'src/core/counter_ops.rs', lines 341:0-348:1
     Visibility: public -/
 def counter_ops.client_profiler
   (root : profiler_ops.RmIds) : RustM profiler_ops.RmIds := do
@@ -3181,7 +3183,7 @@ def counter_ops.client_profiler
     { root with parent := counter_ops.SUB, object := counter_ops.PROFILER_OBJ }
 
 /-- [rupti::counter_ops::client_create_ops]:
-    Source: 'src/core/counter_ops.rs', lines 348:0-396:1
+    Source: 'src/core/counter_ops.rs', lines 350:0-398:1
     Visibility: public -/
 def counter_ops.client_create_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) :
@@ -3238,7 +3240,7 @@ def counter_ops.client_create_ops
           }), os4)
 
 /-- [rupti::counter_ops::open_gpu_minor_ops]:
-    Source: 'src/core/counter_ops.rs', lines 398:0-407:1 -/
+    Source: 'src/core/counter_ops.rs', lines 400:0-409:1 -/
 def counter_ops.open_gpu_minor_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (minor : Std.U32) :
   RustM (Std.I32 × O)
@@ -3254,7 +3256,7 @@ def counter_ops.open_gpu_minor_ops
       counter_ops.validate_opened_fd GpuOsInst os1 raw_gpu
 
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 420:4-443:1
+    Source: 'src/core/counter_ops.rs', lines 422:4-445:1
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.resolve_gpu_by_pci_ops_loop.body
@@ -3310,7 +3312,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop.body
       else ok (done (0#i32, info, os1))
 
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 420:4-443:1
+    Source: 'src/core/counter_ops.rs', lines 422:4-445:1
     Visibility: public -/
 @[rust_loop]
 def counter_ops.resolve_gpu_by_pci_ops_loop
@@ -3327,7 +3329,7 @@ def counter_ops.resolve_gpu_by_pci_ops_loop
     (os, «matches», matched_id, i)
 
 /-- [rupti::counter_ops::resolve_gpu_by_pci_ops]:
-    Source: 'src/core/counter_ops.rs', lines 409:0-443:1
+    Source: 'src/core/counter_ops.rs', lines 411:0-445:1
     Visibility: public -/
 def counter_ops.resolve_gpu_by_pci_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3341,7 +3343,7 @@ def counter_ops.resolve_gpu_by_pci_ops
   ok ((i, (-1)#i32, a), os1)
 
 /-- [rupti::counter_ops::minor_present]:
-    Source: 'src/core/counter_ops.rs', lines 445:0-450:1 -/
+    Source: 'src/core/counter_ops.rs', lines 447:0-452:1 -/
 def counter_ops.minor_present
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (minor : Std.U32) :
   RustM (Std.I32 × O)
@@ -3352,7 +3354,7 @@ def counter_ops.minor_present
   | core.option.Option.Some path => GpuOsInst.nvidia_minor_exists os path minor
 
 /-- [rupti::counter_ops::visible_target]:
-    Source: 'src/core/counter_ops.rs', lines 454:0-467:1 -/
+    Source: 'src/core/counter_ops.rs', lines 456:0-469:1 -/
 def counter_ops.visible_target
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O) (ordinal : Std.U32)
   (count : Std.Usize) :
@@ -3379,7 +3381,7 @@ def counter_ops.visible_target
              ok ((0#i32, i2), os1)
 
 /-- [rupti::counter_ops::pci_key]:
-    Source: 'src/core/counter_ops.rs', lines 469:0-472:1 -/
+    Source: 'src/core/counter_ops.rs', lines 471:0-474:1 -/
 def counter_ops.pci_key (card : rm_proto.CardInfo) : RustM Std.U64 := do
   let i ← lift (UScalar.cast .U64 card.pci_info.domain)
   let i1 ← i <<< 24#i32
@@ -3393,7 +3395,7 @@ def counter_ops.pci_key (card : rm_proto.CardInfo) : RustM Std.U64 := do
   ok (i7 ||| i8)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 479:8-491:9
+    Source: 'src/core/counter_ops.rs', lines 481:8-493:9
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.sort_cards_by_pci_loop0_loop0.body
@@ -3426,7 +3428,7 @@ def counter_ops.sort_cards_by_pci_loop0_loop0.body
   else ok (done indices)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 479:8-491:9
+    Source: 'src/core/counter_ops.rs', lines 481:8-493:9
     Visibility: public -/
 @[rust_loop]
 def counter_ops.sort_cards_by_pci_loop0_loop0
@@ -3440,7 +3442,7 @@ def counter_ops.sort_cards_by_pci_loop0_loop0
     (indices, j)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 477:4-493:5
+    Source: 'src/core/counter_ops.rs', lines 479:4-495:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.sort_cards_by_pci_loop0.body
@@ -3461,7 +3463,7 @@ def counter_ops.sort_cards_by_pci_loop0.body
   else ok (done indices)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 477:4-493:5
+    Source: 'src/core/counter_ops.rs', lines 479:4-495:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.sort_cards_by_pci_loop0
@@ -3475,7 +3477,7 @@ def counter_ops.sort_cards_by_pci_loop0
     (indices, i)
 
 /-- [rupti::counter_ops::sort_cards_by_pci]:
-    Source: 'src/core/counter_ops.rs', lines 475:0-494:1
+    Source: 'src/core/counter_ops.rs', lines 477:0-496:1
     Visibility: public -/
 @[reducible]
 def counter_ops.sort_cards_by_pci
@@ -3486,7 +3488,7 @@ def counter_ops.sort_cards_by_pci
   counter_ops.sort_cards_by_pci_loop0 cards indices count 1#usize
 
 /-- [rupti::counter_ops::unique_pci_keys]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 499:4-508:1 -/
+    Source: 'src/core/counter_ops.rs', lines 501:4-510:1 -/
 @[rust_loop_body]
 def counter_ops.unique_pci_keys_loop.body
   (cards : Array rm_proto.CardInfo 32#usize)
@@ -3518,7 +3520,7 @@ def counter_ops.unique_pci_keys_loop.body
   else ok (done true)
 
 /-- [rupti::counter_ops::unique_pci_keys]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 499:4-508:1 -/
+    Source: 'src/core/counter_ops.rs', lines 501:4-510:1 -/
 @[rust_loop]
 def counter_ops.unique_pci_keys_loop
   (cards : Array rm_proto.CardInfo 32#usize)
@@ -3530,7 +3532,7 @@ def counter_ops.unique_pci_keys_loop
     k
 
 /-- [rupti::counter_ops::unique_pci_keys]:
-    Source: 'src/core/counter_ops.rs', lines 497:0-508:1 -/
+    Source: 'src/core/counter_ops.rs', lines 499:0-510:1 -/
 @[reducible]
 def counter_ops.unique_pci_keys
   (cards : Array rm_proto.CardInfo 32#usize)
@@ -3540,7 +3542,7 @@ def counter_ops.unique_pci_keys
   counter_ops.unique_pci_keys_loop cards present count 1#usize
 
 /-- [rupti::counter_ops::card_matches]:
-    Source: 'src/core/counter_ops.rs', lines 510:0-513:1 -/
+    Source: 'src/core/counter_ops.rs', lines 512:0-515:1 -/
 def counter_ops.card_matches
   (card : rm_proto.CardInfo) (domain : Std.U32) (bus : Std.U16)
   (slot : Std.U16) :
@@ -3560,7 +3562,7 @@ def counter_ops.card_matches
   else ok false
 
 /-- [rupti::counter_ops::open_card]:
-    Source: 'src/core/counter_ops.rs', lines 516:0-527:1 -/
+    Source: 'src/core/counter_ops.rs', lines 518:0-529:1 -/
 def counter_ops.open_card
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (card : rm_proto.CardInfo) :
@@ -3582,7 +3584,7 @@ def counter_ops.open_card
     else ok ((0#i32, fd, info), os2)
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 541:8-547:9 -/
+    Source: 'src/core/counter_ops.rs', lines 543:8-549:9 -/
 @[rust_loop_body]
 def counter_ops.resolve_card_ops_loop0.body
   (cards : Array rm_proto.CardInfo 32#usize) (i : Std.U32) (i1 : Std.U16)
@@ -3606,7 +3608,7 @@ def counter_ops.resolve_card_ops_loop0.body
   else ok (done («matches», matched_idx))
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 541:8-547:9 -/
+    Source: 'src/core/counter_ops.rs', lines 543:8-549:9 -/
 @[rust_loop]
 def counter_ops.resolve_card_ops_loop0
   (cards : Array rm_proto.CardInfo 32#usize) (i : Std.U32) (i1 : Std.U16)
@@ -3621,7 +3623,7 @@ def counter_ops.resolve_card_ops_loop0
     («matches», matched_idx, i3)
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 556:4-588:1 -/
+    Source: 'src/core/counter_ops.rs', lines 558:4-590:1 -/
 @[rust_loop_body]
 def counter_ops.resolve_card_ops_loop1.body
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (root : profiler_ops.RmIds)
@@ -3715,7 +3717,7 @@ def counter_ops.resolve_card_ops_loop1.body
           ok (done (t, os2))
 
 /-- [rupti::counter_ops::resolve_card_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 556:4-588:1 -/
+    Source: 'src/core/counter_ops.rs', lines 558:4-590:1 -/
 @[rust_loop]
 def counter_ops.resolve_card_ops_loop1
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3730,7 +3732,7 @@ def counter_ops.resolve_card_ops_loop1
     (os, present, count, i)
 
 /-- [rupti::counter_ops::resolve_card_ops]:
-    Source: 'src/core/counter_ops.rs', lines 529:0-588:1 -/
+    Source: 'src/core/counter_ops.rs', lines 531:0-590:1 -/
 def counter_ops.resolve_card_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (cards : Array rm_proto.CardInfo 32#usize)
@@ -3761,7 +3763,7 @@ def counter_ops.resolve_card_ops
       0#usize 0#usize
 
 /-- [rupti::counter_ops::card_info_unsupported]:
-    Source: 'src/core/counter_ops.rs', lines 591:0-593:1
+    Source: 'src/core/counter_ops.rs', lines 593:0-595:1
     Visibility: public -/
 def counter_ops.card_info_unsupported (rc : Std.I32) : RustM Bool := do
   match rc with
@@ -3772,7 +3774,7 @@ def counter_ops.card_info_unsupported (rc : Std.I32) : RustM Bool := do
   | _ => ok false
 
 /-- [rupti::counter_ops::resolve_gpu_ops]:
-    Source: 'src/core/counter_ops.rs', lines 595:0-619:1 -/
+    Source: 'src/core/counter_ops.rs', lines 597:0-621:1 -/
 def counter_ops.resolve_gpu_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
   (root : profiler_ops.RmIds) (ordinal : Std.U32) :
@@ -3819,7 +3821,7 @@ def counter_ops.resolve_gpu_ops
         ok ((card_rc, (-1)#i32, a, false), os2)
 
 /-- [rupti::counter_ops::client_subdevice_ops]:
-    Source: 'src/core/counter_ops.rs', lines 626:0-664:1
+    Source: 'src/core/counter_ops.rs', lines 628:0-666:1
     Visibility: public -/
 def counter_ops.client_subdevice_ops
   {O : Type _} (GpuOsInst : counter_ops.GpuOs O) (os : O)
@@ -3874,7 +3876,7 @@ def counter_ops.client_subdevice_ops
             }, pci_matched), os3, { client with gpu := gpu_fd })
 
 /-- [rupti::counter_ops::client_device_ops]:
-    Source: 'src/core/counter_ops.rs', lines 666:0-680:1
+    Source: 'src/core/counter_ops.rs', lines 668:0-682:1
     Visibility: public -/
 def counter_ops.client_device_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3893,7 +3895,7 @@ def counter_ops.client_device_ops
     else ok ((0#i32, core.option.Option.Some top), os2, client1)
 
 /-- [rupti::counter_ops::push_write_ops]:
-    Source: 'src/core/counter_ops.rs', lines 682:0-696:1
+    Source: 'src/core/counter_ops.rs', lines 684:0-698:1
     Visibility: public -/
 def counter_ops.push_write_ops
   (batch : rm_proto.Batch) (offset : Std.U32) (value : Std.U32)
@@ -3911,7 +3913,7 @@ def counter_ops.push_write_ops
     ok (true, { batch with count := i, ops := a })
 
 /-- [rupti::counter_ops::exec_batch_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 715:4-720:5
+    Source: 'src/core/counter_ops.rs', lines 717:4-722:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_batch_ops_loop.body
@@ -3936,7 +3938,7 @@ def counter_ops.exec_batch_ops_loop.body
   else ok (done ok1)
 
 /-- [rupti::counter_ops::exec_batch_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 715:4-720:5
+    Source: 'src/core/counter_ops.rs', lines 717:4-722:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_batch_ops_loop
@@ -3949,7 +3951,7 @@ def counter_ops.exec_batch_ops_loop
     (i, ok1)
 
 /-- [rupti::counter_ops::exec_batch_ops]:
-    Source: 'src/core/counter_ops.rs', lines 698:0-726:1
+    Source: 'src/core/counter_ops.rs', lines 700:0-728:1
     Visibility: public -/
 def counter_ops.exec_batch_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -3977,7 +3979,7 @@ def counter_ops.exec_batch_ops
       else ok (0#i32, os1, { batch1 with count := 0#u32 })
 
 /-- [rupti::counter_ops::append_disarm_writes]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 730:4-735:5 -/
+    Source: 'src/core/counter_ops.rs', lines 732:4-737:5 -/
 @[rust_loop_body]
 def counter_ops.append_disarm_writes_loop.body
   (armed : Array Std.U32 13#usize) (count : Std.Usize) (batch : rm_proto.Batch)
@@ -4001,7 +4003,7 @@ def counter_ops.append_disarm_writes_loop.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::append_disarm_writes]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 730:4-735:5 -/
+    Source: 'src/core/counter_ops.rs', lines 732:4-737:5 -/
 @[rust_loop]
 def counter_ops.append_disarm_writes_loop
   (batch : rm_proto.Batch) (armed : Array Std.U32 13#usize) (count : Std.Usize)
@@ -4014,7 +4016,7 @@ def counter_ops.append_disarm_writes_loop
     (batch, i)
 
 /-- [rupti::counter_ops::append_disarm_writes]:
-    Source: 'src/core/counter_ops.rs', lines 728:0-736:1 -/
+    Source: 'src/core/counter_ops.rs', lines 730:0-738:1 -/
 @[reducible]
 def counter_ops.append_disarm_writes
   (batch : rm_proto.Batch) (armed : Array Std.U32 13#usize) (count : Std.Usize)
@@ -4024,7 +4026,7 @@ def counter_ops.append_disarm_writes
   counter_ops.append_disarm_writes_loop batch armed count 0#usize
 
 /-- [rupti::counter_ops::disarm_stream_units_ops]:
-    Source: 'src/core/counter_ops.rs', lines 738:0-750:1
+    Source: 'src/core/counter_ops.rs', lines 740:0-752:1
     Visibility: public -/
 def counter_ops.disarm_stream_units_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4082,7 +4084,7 @@ def pma.pm_periodic_stop_write
     | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 775:4-780:5
+    Source: 'src/core/counter_ops.rs', lines 777:4-782:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.client_stop_periodic_ops_loop.body
@@ -4105,7 +4107,7 @@ def counter_ops.client_stop_periodic_ops_loop.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 775:4-780:5
+    Source: 'src/core/counter_ops.rs', lines 777:4-782:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.client_stop_periodic_ops_loop
@@ -4118,7 +4120,7 @@ def counter_ops.client_stop_periodic_ops_loop
     (batch, i)
 
 /-- [rupti::counter_ops::client_stop_periodic_ops]:
-    Source: 'src/core/counter_ops.rs', lines 752:0-793:1
+    Source: 'src/core/counter_ops.rs', lines 754:0-795:1
     Visibility: public -/
 def counter_ops.client_stop_periodic_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4164,7 +4166,7 @@ def counter_ops.client_stop_periodic_ops
       else ok (drc, os1, client)
 
 /-- [rupti::counter_ops::client_release_ops]:
-    Source: 'src/core/counter_ops.rs', lines 795:0-834:1
+    Source: 'src/core/counter_ops.rs', lines 797:0-836:1
     Visibility: public -/
 def counter_ops.client_release_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4258,7 +4260,7 @@ def counter_ops.client_release_ops
       })
 
 /-- [rupti::counter_ops::client_drop_ops]:
-    Source: 'src/core/counter_ops.rs', lines 836:0-851:1
+    Source: 'src/core/counter_ops.rs', lines 838:0-853:1
     Visibility: public -/
 def counter_ops.client_drop_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4293,7 +4295,7 @@ def counter_ops.client_drop_ops
   else ok (rc, os3, { client1 with gpu := i1, map_fd := i })
 
 /-- [rupti::counter_ops::count_topology_sms]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 860:4-863:5 -/
+    Source: 'src/core/counter_ops.rs', lines 862:4-865:5 -/
 @[rust_loop_body]
 def counter_ops.count_topology_sms_loop.body
   (a : Array Std.U16 32#usize) (gpcs : Std.Usize) (acc : Std.U32)
@@ -4314,7 +4316,7 @@ def counter_ops.count_topology_sms_loop.body
   else ok (done acc)
 
 /-- [rupti::counter_ops::count_topology_sms]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 860:4-863:5 -/
+    Source: 'src/core/counter_ops.rs', lines 862:4-865:5 -/
 @[rust_loop]
 def counter_ops.count_topology_sms_loop
   (a : Array Std.U16 32#usize) (acc : Std.U32) (i : Std.Usize)
@@ -4326,7 +4328,7 @@ def counter_ops.count_topology_sms_loop
     (acc, i)
 
 /-- [rupti::counter_ops::count_topology_sms]:
-    Source: 'src/core/counter_ops.rs', lines 853:0-865:1 -/
+    Source: 'src/core/counter_ops.rs', lines 855:0-867:1 -/
 def counter_ops.count_topology_sms
   (top : rm_proto.Topology) : RustM Std.U32 := do
   if top.sms != 0#u32
@@ -4352,7 +4354,7 @@ def rm_proto.Stream.empty : RustM rm_proto.Stream := do
     }
 
 /-- [rupti::counter_ops::client_setup_stream_ops]:
-    Source: 'src/core/counter_ops.rs', lines 867:0-918:1 -/
+    Source: 'src/core/counter_ops.rs', lines 869:0-920:1 -/
 def counter_ops.client_setup_stream_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (top : rm_proto.Topology)
@@ -4561,7 +4563,7 @@ def pma.peak_warps (v : pma.Variant) (sm_count : Std.U32) : RustM Std.U32 := do
   else ok (UScalar.cast .U32 total)
 
 /-- [rupti::counter_ops::client_setup_program_map_ops]:
-    Source: 'src/core/counter_ops.rs', lines 920:0-969:1 -/
+    Source: 'src/core/counter_ops.rs', lines 922:0-971:1 -/
 def counter_ops.client_setup_program_map_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (top : rm_proto.Topology)
@@ -4693,7 +4695,7 @@ def pma.variant
   | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::client_setup_inner_ops]:
-    Source: 'src/core/counter_ops.rs', lines 971:0-988:1 -/
+    Source: 'src/core/counter_ops.rs', lines 973:0-990:1 -/
 def counter_ops.client_setup_inner_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (ordinal : Std.U32) :
@@ -4728,7 +4730,7 @@ def counter_ops.client_setup_inner_ops
           v buf_size
 
 /-- [rupti::counter_ops::client_setup_ops]:
-    Source: 'src/core/counter_ops.rs', lines 990:0-1017:1
+    Source: 'src/core/counter_ops.rs', lines 992:0-1019:1
     Visibility: public -/
 def counter_ops.client_setup_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4761,7 +4763,7 @@ def counter_ops.client_setup_ops
       }), os1)
 
 /-- [rupti::counter_ops::auto_open_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1019:0-1038:1
+    Source: 'src/core/counter_ops.rs', lines 1021:0-1040:1
     Visibility: public -/
 def counter_ops.auto_open_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4784,7 +4786,7 @@ def counter_ops.auto_open_slot_ops
       | core.option.Option.Some _ => ok (0#i32, os2, active_opt)
 
 /-- [rupti::counter_ops::auto_close_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1040:0-1055:1
+    Source: 'src/core/counter_ops.rs', lines 1042:0-1057:1
     Visibility: public -/
 def counter_ops.auto_close_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -4811,6 +4813,78 @@ def counter_ops.auto_close_slot_ops
           counter_ops.client_drop_ops CounterOsInst os client
         ok (rc, os1, slot2)
   else ok (0#i32, os, slot1)
+
+/-- [rupti::pma::pmm_prefer_error]:
+    Source: 'src/core/pma.rs', lines 1061:0-1069:1
+    Visibility: public -/
+def pma.pmm_prefer_error (prior : Std.I32) (rc : Std.I32) : RustM Std.I32 := do
+  if rc = 0#i32
+  then ok prior
+  else
+    if prior = (-16)#i32
+    then ok prior
+    else
+      if prior = (-11)#i32
+      then ok prior
+      else
+        if rc = (-16)#i32
+        then ok rc
+        else
+          if rc = (-11)#i32
+          then ok rc
+          else
+            if prior = 0#i32
+            then ok rc
+            else if prior = (-5)#i32
+                 then ok rc
+                 else ok prior
+
+/-- [rupti::counter_ops::record_stream_error]: loop body 0:
+    Source: 'src/core/counter_ops.rs', lines 1061:4-1066:5 -/
+@[rust_loop_body]
+def counter_ops.record_stream_error_loop.body
+  (slots : Std.U32) (rc : Std.I32) (errors : Array Std.I32 13#usize)
+  (slot : Std.Usize) :
+  RustM (ControlFlow ((Array Std.I32 13#usize) × Std.Usize) (Array Std.I32
+    13#usize))
+  := do
+  if slot < 13#usize
+  then
+    let i ← 1#u32 <<< slot
+    let i1 ← lift (slots &&& i)
+    let errors1 ←
+      if i1 != 0#u32
+      then
+        do
+        let i2 ← Array.index_usize errors slot
+        let i3 ← pma.pmm_prefer_error i2 rc
+        Array.update errors slot i3
+      else ok errors
+    let slot1 ← slot + 1#usize
+    ok (cont (errors1, slot1))
+  else ok (done errors)
+
+/-- [rupti::counter_ops::record_stream_error]: loop 0:
+    Source: 'src/core/counter_ops.rs', lines 1061:4-1066:5 -/
+@[rust_loop]
+def counter_ops.record_stream_error_loop
+  (errors : Array Std.I32 13#usize) (slots : Std.U32) (rc : Std.I32)
+  (slot : Std.Usize) :
+  RustM (Array Std.I32 13#usize)
+  := do
+  loop
+    (fun (errors1, slot1) => counter_ops.record_stream_error_loop.body slots rc
+      errors1 slot1)
+    (errors, slot)
+
+/-- [rupti::counter_ops::record_stream_error]:
+    Source: 'src/core/counter_ops.rs', lines 1059:0-1067:1 -/
+@[reducible]
+def counter_ops.record_stream_error
+  (errors : Array Std.I32 13#usize) (slots : Std.U32) (rc : Std.I32) :
+  RustM (Array Std.I32 13#usize)
+  := do
+  counter_ops.record_stream_error_loop errors slots rc 0#usize
 
 /-- [rupti::pma::pmm_stream_tpc_slot]: loop body 0:
     Source: 'src/core/pma.rs', lines 946:4-963:1
@@ -5124,87 +5198,100 @@ def pma.pmm_unit_mux_slot_mask (i : Std.U32) : RustM Std.U32 := do
     else ok 0#u32
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1067:4-1076:5
+    Source: 'src/core/counter_ops.rs', lines 1080:4-1092:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_muxes_ops_loop0.body
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (os : O)
-  (mux_units : Std.U32) (i : Std.U32) :
-  RustM (ControlFlow (O × Std.U32 × Std.U32) (O × Std.U32))
+  (slot_errors : Array Std.I32 13#usize) (mux_units : Std.U32) (i : Std.U32) :
+  RustM (ControlFlow (O × (Array Std.I32 13#usize) × Std.U32 × Std.U32) (O
+    × (Array Std.I32 13#usize) × Std.U32))
   := do
   if i < 7#u32
   then
     let o ← pma.pmm_unit_mux_write v i
-    let (os1, mux_units1) ←
+    let (os1, slot_errors1, mux_units1) ←
       match o with
-      | core.option.Option.None => ok (os, mux_units)
+      | core.option.Option.None => ok (os, slot_errors, mux_units)
       | core.option.Option.Some t =>
         do
         let (off, val, mask) := t
         let batch ← rm_proto.Batch.empty 0#u32
         let (_, batch1) ← counter_ops.push_write_ops batch off val mask
-        let (i1, os2, _) ←
+        let (rc, os2, _) ←
           counter_ops.exec_batch_ops CounterOsInst os profiler batch1 true
-        let i2 ←
-          if i1 != 0#i32
+        let (a, i1) ←
+          if rc != 0#i32
           then
             do
-            let i3 ← pma.pmm_unit_mux_slot_mask i
-            let i4 ← lift (~~~ i3)
-            ok (mux_units &&& i4)
-          else ok mux_units
-        ok (os2, i2)
+            let slots ← pma.pmm_unit_mux_slot_mask i
+            let i2 ← lift (~~~ slots)
+            let mux_units2 ← lift (mux_units &&& i2)
+            let slot_errors2 ←
+              counter_ops.record_stream_error slot_errors slots rc
+            ok (slot_errors2, mux_units2)
+          else ok (slot_errors, mux_units)
+        ok (os2, a, i1)
     let i1 ← i + 1#u32
-    ok (cont (os1, mux_units1, i1))
-  else ok (done (os, mux_units))
+    ok (cont (os1, slot_errors1, mux_units1, i1))
+  else ok (done (os, slot_errors, mux_units))
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1067:4-1076:5
+    Source: 'src/core/counter_ops.rs', lines 1080:4-1092:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_muxes_ops_loop0
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
-  (profiler : profiler_ops.RmIds) (v : pma.Variant) (mux_units : Std.U32)
-  (i : Std.U32) :
-  RustM (O × Std.U32)
+  (profiler : profiler_ops.RmIds) (v : pma.Variant)
+  (slot_errors : Array Std.I32 13#usize) (mux_units : Std.U32) (i : Std.U32) :
+  RustM (O × (Array Std.I32 13#usize) × Std.U32)
   := do
   loop
-    (fun (os1, mux_units1, i1) =>
+    (fun (os1, slot_errors1, mux_units1, i1) =>
       counter_ops.program_stream_muxes_ops_loop0.body CounterOsInst profiler v
-      os1 mux_units1 i1)
-    (os, mux_units, i)
+      os1 slot_errors1 mux_units1 i1)
+    (os, slot_errors, mux_units, i)
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1078:4-1091:5
+    Source: 'src/core/counter_ops.rs', lines 1094:4-1111:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_muxes_ops_loop1.body
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
   (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (os : O)
-  (mux_units : Std.U32) (group : Std.U32) :
-  RustM (ControlFlow (O × Std.U32 × Std.U32) (Std.U32 × O))
+  (slot_errors : Array Std.I32 13#usize) (mux_units : Std.U32)
+  (group : Std.U32) :
+  RustM (ControlFlow (O × (Array Std.I32 13#usize) × Std.U32 × Std.U32)
+    (Std.U32 × O × (Array Std.I32 13#usize)))
   := do
   if group < 6#u32
   then
     let o ← pma.pmm_stream_tpc_slot gpcs max_tpc masks group
-    let (os1, ok1) ←
+    let (os1, slot_errors1, ok1) ←
       match o with
-      | core.option.Option.None => ok (os, false)
+      | core.option.Option.None => ok (os, slot_errors, false)
       | core.option.Option.Some t =>
         do
         let (gpc, _, «local») := t
         let o1 ← pma.pmm_tpc_mux_write v gpc «local» group
         match o1 with
-        | core.option.Option.None => ok (os, false)
+        | core.option.Option.None => ok (os, slot_errors, false)
         | core.option.Option.Some t1 =>
           let (off, val, mask) := t1
           let batch ← rm_proto.Batch.empty 0#u32
           let (_, batch1) ← counter_ops.push_write_ops batch off val mask
-          let (i, os2, _) ←
+          let (rc, os2, _) ←
             counter_ops.exec_batch_ops CounterOsInst os profiler batch1 true
-          ok (os2, i = 0#i32)
+          let a ←
+            if rc = 0#i32
+            then ok slot_errors
+            else
+              do
+              let i ← pma.pmm_tpc_mux_slot_mask group
+              counter_ops.record_stream_error slot_errors i rc
+          ok (os2, a, rc = 0#i32)
     let mux_units1 ←
       if ok1
       then ok mux_units
@@ -5214,43 +5301,45 @@ def counter_ops.program_stream_muxes_ops_loop1.body
         let i1 ← lift (~~~ i)
         ok (mux_units &&& i1)
     let group1 ← group + 1#u32
-    ok (cont (os1, mux_units1, group1))
-  else ok (done (mux_units, os))
+    ok (cont (os1, slot_errors1, mux_units1, group1))
+  else ok (done (mux_units, os, slot_errors))
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1078:4-1091:5
+    Source: 'src/core/counter_ops.rs', lines 1094:4-1111:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_muxes_ops_loop1
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
-  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (mux_units : Std.U32)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (slot_errors : Array Std.I32 13#usize) (mux_units : Std.U32)
   (group : Std.U32) :
-  RustM (Std.U32 × O)
+  RustM (Std.U32 × O × (Array Std.I32 13#usize))
   := do
   loop
-    (fun (os1, mux_units1, group1) =>
+    (fun (os1, slot_errors1, mux_units1, group1) =>
       counter_ops.program_stream_muxes_ops_loop1.body CounterOsInst profiler v
-      gpcs max_tpc masks os1 mux_units1 group1)
-    (os, mux_units, group)
+      gpcs max_tpc masks os1 slot_errors1 mux_units1 group1)
+    (os, slot_errors, mux_units, group)
 
 /-- [rupti::counter_ops::program_stream_muxes_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1057:0-1093:1
+    Source: 'src/core/counter_ops.rs', lines 1069:0-1113:1
     Visibility: public -/
 def counter_ops.program_stream_muxes_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
-  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) :
-  RustM (Std.U32 × O)
+  (max_tpc : Std.U32) (masks : Array Std.U32 32#usize)
+  (slot_errors : Array Std.I32 13#usize) :
+  RustM (Std.U32 × O × (Array Std.I32 13#usize))
   := do
-  let (os1, mux_units) ←
+  let (os1, slot_errors1, mux_units) ←
     counter_ops.program_stream_muxes_ops_loop0 CounterOsInst os profiler v
-      8191#u32 0#u32
+      slot_errors 8191#u32 0#u32
   counter_ops.program_stream_muxes_ops_loop1 CounterOsInst os1 profiler v gpcs
-    max_tpc masks mux_units 0#u32
+    max_tpc masks slot_errors1 mux_units 0#u32
 
 /-- [rupti::pma::pmm_metric_program_write]:
-    Source: 'src/core/pma.rs', lines 1056:0-1200:1
+    Source: 'src/core/pma.rs', lines 1111:0-1255:1
     Visibility: public -/
 def pma.pmm_metric_program_write
   (base : Std.U32) (profile : Std.U32) (tag : Std.U32) (i : Std.U32) :
@@ -5464,7 +5553,7 @@ def pma.pmm_metric_program_write
             ok (core.option.Option.Some (i3, value))
 
 /-- [rupti::pma::pmm_stream_slot_tpc]:
-    Source: 'src/core/pma.rs', lines 1042:0-1052:1
+    Source: 'src/core/pma.rs', lines 1097:0-1107:1
     Visibility: public -/
 def pma.pmm_stream_slot_tpc
   (slot : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -5637,7 +5726,7 @@ def pma.pmm_stream_unit
         | _ => ok core.option.Option.None
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1131:16-1140:17
+    Source: 'src/core/counter_ops.rs', lines 1152:16-1161:17
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_units_ops_loop0_loop0.body
@@ -5659,7 +5748,7 @@ def counter_ops.program_stream_units_ops_loop0_loop0.body
   else ok (done batch)
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1131:16-1140:17
+    Source: 'src/core/counter_ops.rs', lines 1152:16-1161:17
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_units_ops_loop0_loop0
@@ -5674,17 +5763,19 @@ def counter_ops.program_stream_units_ops_loop0_loop0
     (batch, step, more)
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1109:4-1149:5
+    Source: 'src/core/counter_ops.rs', lines 1130:4-1173:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.program_stream_units_ops_loop0.body
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
   (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (mux_units : Std.U32)
-  (os : O) (armed : Array Std.U32 13#usize) (armed_count : Std.Usize)
+  (os : O) (armed : Array Std.U32 13#usize)
+  (slot_errors : Array Std.I32 13#usize) (armed_count : Std.Usize)
   (armed_units : Std.U32) (slot : Std.U32) :
-  RustM (ControlFlow (O × (Array Std.U32 13#usize) × Std.Usize × Std.U32 ×
-    Std.U32) (O × (Array Std.U32 13#usize) × Std.Usize × Std.U32))
+  RustM (ControlFlow (O × (Array Std.U32 13#usize) × (Array Std.I32 13#usize)
+    × Std.Usize × Std.U32 × Std.U32) (O × (Array Std.U32 13#usize) ×
+    (Array Std.I32 13#usize) × Std.Usize × Std.U32))
   := do
   if slot < 13#u32
   then
@@ -5693,7 +5784,7 @@ def counter_ops.program_stream_units_ops_loop0.body
     if i1 = 0#u32
     then
       let slot1 ← slot + 1#u32
-      ok (cont (os, armed, armed_count, armed_units, slot1))
+      ok (cont (os, armed, slot_errors, armed_count, armed_units, slot1))
     else
       let o ← pma.pmm_stream_slot_tpc slot
       let (have_tpc, gpc, local_tpc) ←
@@ -5713,70 +5804,119 @@ def counter_ops.program_stream_units_ops_loop0.body
         match o1 with
         | core.option.Option.None =>
           let slot1 ← slot + 1#u32
-          ok (cont (os, armed, armed_count, armed_units, slot1))
+          ok (cont (os, armed, slot_errors, armed_count, armed_units, slot1))
         | core.option.Option.Some t =>
           let (base, profile, tag) := t
           let batch ← rm_proto.Batch.empty 0#u32
           let batch1 ←
             counter_ops.program_stream_units_ops_loop0_loop0 base profile tag
               batch 0#u32 true
-          let (i2, os1, _) ←
+          let (rc, os1, _) ←
             counter_ops.exec_batch_ops CounterOsInst os profiler batch1 true
-          let (os2, armed1, armed_count1, armed_units1) ←
-            if i2 = 0#i32
+          let (os2, armed1, slot_errors1, armed_count1, armed_units1) ←
+            if rc != 0#i32
             then
               do
-              let (a, i3, i4) ←
+              let i2 ← 1#u32 <<< slot
+              let slot_errors2 ←
+                counter_ops.record_stream_error slot_errors i2 rc
+              ok (os1, armed, slot_errors2, armed_count, armed_units)
+            else
+              do
+              let (a, i2, i3) ←
                 if armed_count < 13#usize
                 then
                   do
                   let a1 ← Array.update armed armed_count base
                   let armed_count2 ← armed_count + 1#usize
-                  let i5 ← 1#u32 <<< slot
-                  let armed_units2 ← lift (armed_units ||| i5)
+                  let i4 ← 1#u32 <<< slot
+                  let armed_units2 ← lift (armed_units ||| i4)
                   ok (a1, armed_count2, armed_units2)
                 else ok (armed, armed_count, armed_units)
-              ok (os1, a, i3, i4)
-            else ok (os1, armed, armed_count, armed_units)
+              ok (os1, a, slot_errors, i2, i3)
           let slot1 ← slot + 1#u32
-          ok (cont (os2, armed1, armed_count1, armed_units1, slot1))
+          ok (cont (os2, armed1, slot_errors1, armed_count1, armed_units1,
+            slot1))
       else
         let slot1 ← slot + 1#u32
-        ok (cont (os, armed, armed_count, armed_units, slot1))
-  else ok (done (os, armed, armed_count, armed_units))
+        ok (cont (os, armed, slot_errors, armed_count, armed_units, slot1))
+  else ok (done (os, armed, slot_errors, armed_count, armed_units))
 
 /-- [rupti::counter_ops::program_stream_units_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1109:4-1149:5
+    Source: 'src/core/counter_ops.rs', lines 1130:4-1173:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.program_stream_units_ops_loop0
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
   (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (mux_units : Std.U32)
-  (armed : Array Std.U32 13#usize) (armed_count : Std.Usize)
-  (armed_units : Std.U32) (slot : Std.U32) :
-  RustM (O × (Array Std.U32 13#usize) × Std.Usize × Std.U32)
+  (armed : Array Std.U32 13#usize) (slot_errors : Array Std.I32 13#usize)
+  (armed_count : Std.Usize) (armed_units : Std.U32) (slot : Std.U32) :
+  RustM (O × (Array Std.U32 13#usize) × (Array Std.I32 13#usize) × Std.Usize
+    × Std.U32)
   := do
   loop
-    (fun (os1, armed1, armed_count1, armed_units1, slot1) =>
+    (fun (os1, armed1, slot_errors1, armed_count1, armed_units1, slot1) =>
       counter_ops.program_stream_units_ops_loop0.body CounterOsInst profiler v
-      gpcs max_tpc masks mux_units os1 armed1 armed_count1 armed_units1 slot1)
-    (os, armed, armed_count, armed_units, slot)
+      gpcs max_tpc masks mux_units os1 armed1 slot_errors1 armed_count1
+      armed_units1 slot1)
+    (os, armed, slot_errors, armed_count, armed_units, slot)
 
 /-- [rupti::counter_ops::program_stream_units_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1096:0-1151:1
+    Source: 'src/core/counter_ops.rs', lines 1116:0-1175:1
     Visibility: public -/
 def counter_ops.program_stream_units_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (profiler : profiler_ops.RmIds) (v : pma.Variant) (gpcs : Std.U32)
   (max_tpc : Std.U32) (masks : Array Std.U32 32#usize) (mux_units : Std.U32)
-  (armed : Array Std.U32 13#usize) :
-  RustM ((Std.Usize × Std.U32) × O × (Array Std.U32 13#usize))
+  (armed : Array Std.U32 13#usize) (slot_errors : Array Std.I32 13#usize) :
+  RustM ((Std.Usize × Std.U32) × O × (Array Std.U32 13#usize) × (Array
+    Std.I32 13#usize))
   := do
-  let (os1, armed1, armed_count, armed_units) ←
+  let (os1, armed1, slot_errors1, armed_count, armed_units) ←
     counter_ops.program_stream_units_ops_loop0 CounterOsInst os profiler v gpcs
-      max_tpc masks mux_units armed 0#usize 0#u32 0#u32
-  ok ((armed_count, armed_units), os1, armed1)
+      max_tpc masks mux_units armed slot_errors 0#usize 0#u32 0#u32
+  ok ((armed_count, armed_units), os1, armed1, slot_errors1)
+
+/-- [rupti::pma::pmm_unit_counter_mask]:
+    Source: 'src/core/pma.rs', lines 1041:0-1058:1
+    Visibility: public -/
+def pma.pmm_unit_counter_mask (slot : Std.U32) : RustM Std.U32 := do
+  match slot with
+  | 0#uscalar =>
+    let i ← 1#u32 <<< 0#i32
+    let i1 ← 1#u32 <<< 4#i32
+    let i2 ← lift (i ||| i1)
+    let i3 ← 1#u32 <<< 6#i32
+    ok (i2 ||| i3)
+  | 1#uscalar => 1#u32 <<< 5#i32
+  | 2#uscalar => 1#u32 <<< 7#i32
+  | 3#uscalar => 1#u32 <<< 1#i32
+  | 4#uscalar => 1#u32 <<< 15#i32
+  | 5#uscalar => 1#u32 <<< 16#i32
+  | 6#uscalar => 1#u32 <<< 17#i32
+  | 7#uscalar => 1#u32 <<< 18#i32
+  | 8#uscalar => 1#u32 <<< 19#i32
+  | 9#uscalar =>
+    let i ← 1#u32 <<< 3#i32
+    let i1 ← 1#u32 <<< 9#i32
+    let i2 ← lift (i ||| i1)
+    let i3 ← 1#u32 <<< 10#i32
+    ok (i2 ||| i3)
+  | 10#uscalar =>
+    let i ← 1#u32 <<< 2#i32
+    let i1 ← 1#u32 <<< 8#i32
+    ok (i ||| i1)
+  | 11#uscalar => 1#u32 <<< 8#i32
+  | 12#uscalar =>
+    let i ← 1#u32 <<< 11#i32
+    let i1 ← 1#u32 <<< 12#i32
+    let i2 ← lift (i ||| i1)
+    let i3 ← 1#u32 <<< 13#i32
+    let i4 ← lift (i2 ||| i3)
+    let i5 ← 1#u32 <<< 14#i32
+    ok (i4 ||| i5)
+  | _ => ok 0#u32
 
 /-- [rupti::pma::pmm_armed_counter_mask]:
     Source: 'src/core/pma.rs', lines 1009:0-1038:1
@@ -5855,6 +5995,79 @@ def pma.pmm_armed_counter_mask (unit_mask : Std.U32) : RustM Std.U32 := do
     let i20 ← lift (i18 ||| i19)
     ok (counters6 ||| i20)
   else ok counters6
+
+/-- [rupti::pma::pmm_programming_error]: loop body 0:
+    Source: 'src/core/pma.rs', lines 1080:4-1087:5
+    Visibility: public -/
+@[rust_loop_body]
+def pma.pmm_programming_error_loop.body
+  (required_mask : Std.U32) (armed_units : Std.U32)
+  (slot_errors : Array Std.I32 13#usize) (missing : Std.U32) (best : Std.I32)
+  (slot : Std.U32) :
+  RustM (ControlFlow (Std.I32 × Std.U32) Std.I32)
+  := do
+  if slot < 13#u32
+  then
+    let i ← 1#u32 <<< slot
+    let i1 ← lift (armed_units &&& i)
+    let best1 ←
+      if i1 = 0#u32
+      then
+        if required_mask = 0#u32
+        then
+          do
+          let i2 ← lift (UScalar.cast .Usize slot)
+          let i3 ← Array.index_usize slot_errors i2
+          pma.pmm_prefer_error best i3
+        else
+          do
+          let i2 ← pma.pmm_unit_counter_mask slot
+          let i3 ← lift (i2 &&& missing)
+          if i3 != 0#u32
+          then
+            let i4 ← lift (UScalar.cast .Usize slot)
+            let i5 ← Array.index_usize slot_errors i4
+            pma.pmm_prefer_error best i5
+          else ok best
+      else ok best
+    let slot1 ← slot + 1#u32
+    ok (cont (best1, slot1))
+  else ok (done best)
+
+/-- [rupti::pma::pmm_programming_error]: loop 0:
+    Source: 'src/core/pma.rs', lines 1080:4-1087:5
+    Visibility: public -/
+@[rust_loop]
+def pma.pmm_programming_error_loop
+  (required_mask : Std.U32) (armed_units : Std.U32)
+  (slot_errors : Array Std.I32 13#usize) (missing : Std.U32) (best : Std.I32)
+  (slot : Std.U32) :
+  RustM Std.I32
+  := do
+  loop
+    (fun (best1, slot1) => pma.pmm_programming_error_loop.body required_mask
+      armed_units slot_errors missing best1 slot1)
+    (best, slot)
+
+/-- [rupti::pma::pmm_programming_error]:
+    Source: 'src/core/pma.rs', lines 1071:0-1093:1
+    Visibility: public -/
+def pma.pmm_programming_error
+  (required_mask : Std.U32) (armed_units : Std.U32)
+  (slot_errors : Array Std.I32 13#usize) (default_rc : Std.I32) :
+  RustM Std.I32
+  := do
+  let i ← pma.pmm_armed_counter_mask armed_units
+  let i1 ← lift (~~~ i)
+  let missing ← lift (required_mask &&& i1)
+  let best ←
+    pma.pmm_programming_error_loop required_mask armed_units slot_errors
+      missing 0#i32 0#u32
+  if best = 0#i32
+  then ok default_rc
+  else if best = (-5)#i32
+       then ok default_rc
+       else ok best
 
 /-- [rupti::pma::pm_periodic_start_index]:
     Source: 'src/core/pma.rs', lines 803:0-809:1
@@ -6241,7 +6454,7 @@ def cupti_ops.PM_ALL_METRICS : RustM Std.U32 := do
   i - 1#u32
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1183:4-1193:5
+    Source: 'src/core/counter_ops.rs', lines 1207:4-1217:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_periodic_setup_ops_loop0.body
@@ -6273,7 +6486,7 @@ def counter_ops.exec_periodic_setup_ops_loop0.body
   else ok (done (batch, idx, err))
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1183:4-1193:5
+    Source: 'src/core/counter_ops.rs', lines 1207:4-1217:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_periodic_setup_ops_loop0
@@ -6288,7 +6501,7 @@ def counter_ops.exec_periodic_setup_ops_loop0
     (batch, idx, err, more)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop body 1:
-    Source: 'src/core/counter_ops.rs', lines 1212:4-1222:5
+    Source: 'src/core/counter_ops.rs', lines 1251:4-1261:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.exec_periodic_setup_ops_loop1.body
@@ -6316,7 +6529,7 @@ def counter_ops.exec_periodic_setup_ops_loop1.body
   else ok (done (batch, err))
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]: loop 1:
-    Source: 'src/core/counter_ops.rs', lines 1212:4-1222:5
+    Source: 'src/core/counter_ops.rs', lines 1251:4-1261:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.exec_periodic_setup_ops_loop1
@@ -6331,7 +6544,7 @@ def counter_ops.exec_periodic_setup_ops_loop1
     (batch, idx, err, more2)
 
 /-- [rupti::counter_ops::exec_periodic_setup_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1153:0-1233:1
+    Source: 'src/core/counter_ops.rs', lines 1177:0-1272:1
     Visibility: public -/
 def counter_ops.exec_periodic_setup_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6373,26 +6586,35 @@ def counter_ops.exec_periodic_setup_ops
           if rc1 != 0#i32
           then ok ((rc1, 0#usize), os1, armed)
           else
-            let (mux_units, os2) ←
+            let slot_errors ←
+              core.array.repeat 13#usize core.I32.Insts.CoreCloneClone 0#i32
+            let (mux_units, os2, slot_errors1) ←
               counter_ops.program_stream_muxes_ops CounterOsInst os1 profiler v
-                gpcs max_tpc masks
-            let ((armed_count, armed_units), os3, armed1) ←
+                gpcs max_tpc masks slot_errors
+            let ((armed_count, armed_units), os3, armed1, slot_errors2) ←
               counter_ops.program_stream_units_ops CounterOsInst os2 profiler v
-                gpcs max_tpc masks mux_units armed
+                gpcs max_tpc masks mux_units armed slot_errors1
             if armed_count = 0#usize
-            then ok (((-5)#i32, 0#usize), os3, armed1)
+            then
+              let i3 ←
+                pma.pmm_programming_error required_mask 0#u32 slot_errors2
+                  (-5)#i32
+              ok ((i3, 0#usize), os3, armed1)
             else
               let i3 ← pma.pmm_armed_counter_mask armed_units
               let i4 ← lift (~~~ i3)
               let i5 ← lift (required_mask &&& i4)
               if i5 != 0#u32
               then
+                let fail_rc ←
+                  pma.pmm_programming_error required_mask armed_units
+                    slot_errors2 (-95)#i32
                 let (drc, os4) ←
                   counter_ops.disarm_stream_units_ops CounterOsInst os3
                     profiler armed1 armed_count
                 if drc = 0#i32
-                then ok (((-95)#i32, 0#usize), os4, armed1)
-                else ok (((-95)#i32, armed_count), os4, armed1)
+                then ok ((fail_rc, 0#usize), os4, armed1)
+                else ok ((fail_rc, armed_count), os4, armed1)
               else
                 let (batch3, err1) ←
                   counter_ops.exec_periodic_setup_ops_loop1 v interval_ns
@@ -6420,7 +6642,7 @@ def counter_ops.exec_periodic_setup_ops
                   else ok ((0#i32, armed_count), os4, armed1)
 
 /-- [rupti::counter_ops::lts_clock_khz]:
-    Source: 'src/core/counter_ops.rs', lines 1242:0-1254:1
+    Source: 'src/core/counter_ops.rs', lines 1281:0-1293:1
     Visibility: public -/
 def counter_ops.lts_clock_khz
   (cycles : Std.U32) (prev : Std.U64) (now : Std.U64) : RustM Std.U32 := do
@@ -6443,77 +6665,77 @@ def counter_ops.lts_clock_khz
       else ok (UScalar.cast .U32 khz)
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS_HIT]
-    Source: 'src/core/pma.rs', lines 1215:0-1215:43
+    Source: 'src/core/pma.rs', lines 1270:0-1270:43
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS_HIT : Std.U32 := 338#u32
 
 /-- [rupti::pma::PMA_TAG_FBP_LTS]
-    Source: 'src/core/pma.rs', lines 1214:0-1214:39
+    Source: 'src/core/pma.rs', lines 1269:0-1269:39
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP_LTS : Std.U32 := 337#u32
 
 /-- [rupti::pma::PMA_TAG_FBP]
-    Source: 'src/core/pma.rs', lines 1213:0-1213:35
+    Source: 'src/core/pma.rs', lines 1268:0-1268:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_FBP : Std.U32 := 335#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_MATH]
-    Source: 'src/core/pma.rs', lines 1212:0-1212:45
+    Source: 'src/core/pma.rs', lines 1267:0-1267:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_MATH : Std.U32 := 510#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_SSB]
-    Source: 'src/core/pma.rs', lines 1211:0-1211:44
+    Source: 'src/core/pma.rs', lines 1266:0-1266:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_SSB : Std.U32 := 509#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_BAR]
-    Source: 'src/core/pma.rs', lines 1210:0-1210:44
+    Source: 'src/core/pma.rs', lines 1265:0-1265:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_BAR : Std.U32 := 508#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_WAIT]
-    Source: 'src/core/pma.rs', lines 1209:0-1209:45
+    Source: 'src/core/pma.rs', lines 1264:0-1264:45
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_WAIT : Std.U32 := 507#u32
 
 /-- [rupti::pma::PMA_TAG_SM_STALL_LSB]
-    Source: 'src/core/pma.rs', lines 1208:0-1208:44
+    Source: 'src/core/pma.rs', lines 1263:0-1263:44
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_STALL_LSB : Std.U32 := 506#u32
 
 /-- [rupti::pma::PMA_TAG_SM_ACTIVE]
-    Source: 'src/core/pma.rs', lines 1207:0-1207:41
+    Source: 'src/core/pma.rs', lines 1262:0-1262:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_ACTIVE : Std.U32 := 505#u32
 
 /-- [rupti::pma::PMA_TAG_SM_TENSOR]
-    Source: 'src/core/pma.rs', lines 1206:0-1206:41
+    Source: 'src/core/pma.rs', lines 1261:0-1261:41
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_TENSOR : Std.U32 := 504#u32
 
 /-- [rupti::pma::PMA_TAG_SM_L1]
-    Source: 'src/core/pma.rs', lines 1205:0-1205:37
+    Source: 'src/core/pma.rs', lines 1260:0-1260:37
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM_L1 : Std.U32 := 503#u32
 
 /-- [rupti::pma::PMA_TAG_SM1]
-    Source: 'src/core/pma.rs', lines 1204:0-1204:35
+    Source: 'src/core/pma.rs', lines 1259:0-1259:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM1 : Std.U32 := 502#u32
 
 /-- [rupti::pma::PMA_TAG_SM0]
-    Source: 'src/core/pma.rs', lines 1203:0-1203:35
+    Source: 'src/core/pma.rs', lines 1258:0-1258:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SM0 : Std.U32 := 501#u32
 
 /-- [rupti::pma::PMA_TAG_SYS]
-    Source: 'src/core/pma.rs', lines 1202:0-1202:35
+    Source: 'src/core/pma.rs', lines 1257:0-1257:35
     Visibility: public -/
 @[global_simps, irreducible] def pma.PMA_TAG_SYS : Std.U32 := 500#u32
 
 /-- [rupti::pma::pma_record_apply]:
-    Source: 'src/core/pma.rs', lines 1281:0-1343:1
+    Source: 'src/core/pma.rs', lines 1336:0-1398:1
     Visibility: public -/
 def pma.pma_record_apply
   (acc : Array Std.U32 20#usize) (rec : pma.PmaRecord) :
@@ -6650,7 +6872,7 @@ def pma.pma_record_apply
                               else ok (false, acc)
 
 /-- [rupti::pma::decode_pma_packet]:
-    Source: 'src/core/pma.rs', lines 1237:0-1276:1
+    Source: 'src/core/pma.rs', lines 1292:0-1331:1
     Visibility: public -/
 def pma.decode_pma_packet
   (w : Array Std.U32 8#usize) : RustM pma.PmaRecord := do
@@ -6802,7 +7024,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti::counter_ops::drain_span_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1268:4-1312:5
+    Source: 'src/core/counter_ops.rs', lines 1307:4-1351:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.drain_span_ops_loop.body
@@ -6909,7 +7131,7 @@ def counter_ops.drain_span_ops_loop.body
     else ok (done (off, acc, out, emitted))
 
 /-- [rupti::counter_ops::drain_span_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1268:4-1312:5
+    Source: 'src/core/counter_ops.rs', lines 1307:4-1351:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.drain_span_ops_loop
@@ -6927,7 +7149,7 @@ def counter_ops.drain_span_ops_loop
     (acc, out, emitted, off, full)
 
 /-- [rupti::counter_ops::drain_span_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1256:0-1314:1
+    Source: 'src/core/counter_ops.rs', lines 1295:0-1353:1
     Visibility: public -/
 def counter_ops.drain_span_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6983,7 +7205,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1316:0-1416:1
+    Source: 'src/core/counter_ops.rs', lines 1355:0-1483:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7024,40 +7246,173 @@ def counter_ops.drain_client_ops
             let o1 := as_mut_back o
             ok ((urc, 0#usize, false), os1, { active with owned := o1 }, out)
           else
+            let i ← lift (~~~ 31#u64)
+            let avail ← lift (cur1.available &&& i)
             if cur1.overflow != 0#u8
             then
-              let o1 ←
-                core.num.U64.checked_rem cur1.put client.stream.buf_size
-              let i ←
-                match o1 with
-                | core.option.Option.None => ok 0#u64
-                | core.option.Option.Some r =>
-                  do
-                  let i1 ← lift (~~~ 31#u64)
-                  ok (r &&& i1)
-              let a ←
-                core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
-              let o2 :=
-                as_mut_back (core.option.Option.Some
-                  {
-                    client
-                      with
-                      stream :=
+              if avail > 0#u64
+              then
+                let (arc, os2, _) ←
+                  CounterOsInst.pm_update os1 profiler
+                    { cur with consumed := avail, channel }
+                if arc != 0#i32
+                then
+                  let o1 := as_mut_back o
+                  ok ((arc, 0#usize, false), os2, { active with owned := o1 },
+                    out)
+                else
+                  let o1 ←
+                    core.num.U64.checked_rem cur1.put client.stream.buf_size
+                  let i1 ←
+                    match o1 with
+                    | core.option.Option.None => ok 0#u64
+                    | core.option.Option.Some r =>
+                      do
+                      let i2 ← lift (~~~ 31#u64)
+                      ok (r &&& i2)
+                  let a ←
+                    core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
+                      0#u32
+                  if client.stream.streaming
+                  then
+                    let o2 :=
+                      as_mut_back (core.option.Option.Some
                         {
-                          client.stream
+                          client
                             with
-                            get := i,
-                            has_pending := false,
-                            prev_ts := 0#u64,
-                            cur_words := a,
-                            cur_sm0_parts := 0#u32
-                        }
-                  })
-              ok ((0#i32, 0#usize, true), os1, { active with owned := o2 },
-                out)
+                            stream :=
+                              {
+                                client.stream
+                                  with
+                                  get := i1,
+                                  has_pending := false,
+                                  prev_ts := 0#u64,
+                                  cur_words := a,
+                                  cur_sm0_parts := 0#u32
+                              }
+                        })
+                    ok ((0#i32, 0#usize, true), os2,
+                      { active with owned := o2 }, out)
+                  else
+                    if client.stream.overflow_seen
+                    then
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          {
+                            client
+                              with
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    get := i1,
+                                    tail_pending := false,
+                                    overflow_seen := false,
+                                    has_pending := false,
+                                    prev_ts := 0#u64,
+                                    cur_words := a,
+                                    cur_sm0_parts := 0#u32
+                                }
+                          })
+                      ok ((0#i32, 0#usize, true), os2,
+                        { active with owned := o2 }, out)
+                    else
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          {
+                            client
+                              with
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    get := i1,
+                                    overflow_seen := true,
+                                    has_pending := false,
+                                    prev_ts := 0#u64,
+                                    cur_words := a,
+                                    cur_sm0_parts := 0#u32
+                                }
+                          })
+                      ok ((0#i32, 0#usize, true), os2,
+                        { active with owned := o2 }, out)
+              else
+                let o1 ←
+                  core.num.U64.checked_rem cur1.put client.stream.buf_size
+                let i1 ←
+                  match o1 with
+                  | core.option.Option.None => ok 0#u64
+                  | core.option.Option.Some r =>
+                    do
+                    let i2 ← lift (~~~ 31#u64)
+                    ok (r &&& i2)
+                let a ←
+                  core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
+                    0#u32
+                if client.stream.streaming
+                then
+                  let o2 :=
+                    as_mut_back (core.option.Option.Some
+                      {
+                        client
+                          with
+                          stream :=
+                            {
+                              client.stream
+                                with
+                                get := i1,
+                                has_pending := false,
+                                prev_ts := 0#u64,
+                                cur_words := a,
+                                cur_sm0_parts := 0#u32
+                            }
+                      })
+                  ok ((0#i32, 0#usize, true), os1, { active with owned := o2 },
+                    out)
+                else
+                  if client.stream.overflow_seen
+                  then
+                    let o2 :=
+                      as_mut_back (core.option.Option.Some
+                        {
+                          client
+                            with
+                            stream :=
+                              {
+                                client.stream
+                                  with
+                                  get := i1,
+                                  tail_pending := false,
+                                  overflow_seen := false,
+                                  has_pending := false,
+                                  prev_ts := 0#u64,
+                                  cur_words := a,
+                                  cur_sm0_parts := 0#u32
+                              }
+                        })
+                    ok ((0#i32, 0#usize, true), os1,
+                      { active with owned := o2 }, out)
+                  else
+                    let o2 :=
+                      as_mut_back (core.option.Option.Some
+                        {
+                          client
+                            with
+                            stream :=
+                              {
+                                client.stream
+                                  with
+                                  get := i1,
+                                  overflow_seen := true,
+                                  has_pending := false,
+                                  prev_ts := 0#u64,
+                                  cur_words := a,
+                                  cur_sm0_parts := 0#u32
+                              }
+                        })
+                    ok ((0#i32, 0#usize, true), os1,
+                      { active with owned := o2 }, out)
             else
-              let i ← lift (~~~ 31#u64)
-              let avail ← lift (cur1.available &&& i)
               if avail >= 32#u64
               then
                 let o1 ←
@@ -7073,7 +7428,8 @@ def counter_ops.drain_client_ops
                   let (c1, staged, out1, emitted) ←
                     counter_ops.drain_span_ops CounterOsInst os2
                       client.mapping.address (client.stream.get, first)
-                      active.peak client.stream out 0#usize
+                      active.peak { client.stream with overflow_seen := false }
+                      out 0#usize
                   let (out2, staged1, emitted1, consumed) ←
                     if c1 = first
                     then
@@ -7103,37 +7459,109 @@ def counter_ops.drain_client_ops
                       let o2 ←
                         core.num.U64.checked_rem i1 client.stream.buf_size
                       let i2 ← core.option.Option.unwrap_or o2 0#u64
+                      let (os4, out3, b, i3, emitted2) ←
+                        if staged1.streaming
+                        then
+                          ok (os3, out2, staged1.has_pending,
+                            staged1.cur_sm0_parts, emitted1)
+                        else
+                          if staged1.has_pending
+                          then
+                            do
+                            let (o3, get_mut_back) ←
+                              core.slice.Slice.get_mut
+                                (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                                counter_ops.FullSnapshot) out2 emitted1
+                            let (s, b1, i4, i5) ←
+                              match o3 with
+                              | core.option.Option.None =>
+                                let out4 :=
+                                  get_mut_back core.option.Option.None
+                                ok (out4, staged1.has_pending,
+                                  staged1.cur_sm0_parts, emitted1)
+                              | core.option.Option.Some _ =>
+                                do
+                                let emitted3 ←
+                                  core.num.Usize.saturating_add emitted1
+                                    1#usize
+                                let out4 :=
+                                  get_mut_back (core.option.Option.Some
+                                    {
+                                      time := staged1.cur_ts,
+                                      words := staged1.cur_words,
+                                      peak_warps := active.peak,
+                                      reserved := staged1.cur_sm0_parts
+                                    })
+                                ok (out4, false, 0#u32, emitted3)
+                            ok (os3, s, b1, i4, i5)
+                          else
+                            ok (os3, out2, staged1.has_pending,
+                              staged1.cur_sm0_parts, emitted1)
                       if staged1.streaming
                       then
                         let o3 :=
                           as_mut_back (core.option.Option.Some
-                            { client with stream := { staged1 with get := i2 }
+                            {
+                              client
+                                with
+                                stream :=
+                                  {
+                                    staged1
+                                      with
+                                      get := i2,
+                                      overflow_seen := false,
+                                      has_pending := b,
+                                      cur_sm0_parts := i3
+                                  }
                             })
-                        ok ((0#i32, emitted1, false), os3,
-                          { active with owned := o3 }, out2)
+                        ok ((0#i32, emitted2, false), os4,
+                          { active with owned := o3 }, out3)
                       else
-                        if staged1.has_pending
+                        let i4 ← core.slice.Slice.len out3
+                        if emitted2 < i4
                         then
-                          let (o3, get_mut_back) ←
-                            core.slice.Slice.get_mut
-                              (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                              counter_ops.FullSnapshot) out2 emitted1
-                          match o3 with
-                          | core.option.Option.None =>
-                            let o4 :=
-                              as_mut_back (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    stream := { staged1 with get := i2 }
-                                })
-                            let out3 := get_mut_back core.option.Option.None
-                            ok ((0#i32, emitted1, false), os3,
-                              { active with owned := o4 }, out3)
-                          | core.option.Option.Some _ =>
-                            let emitted2 ←
-                              core.num.Usize.saturating_add emitted1 1#usize
-                            let o4 :=
+                          if consumed = avail
+                          then
+                            if b
+                            then
+                              let o3 :=
+                                as_mut_back (core.option.Option.Some
+                                  {
+                                    client
+                                      with
+                                      stream :=
+                                        {
+                                          staged1
+                                            with
+                                            get := i2,
+                                            overflow_seen := false,
+                                            has_pending := b,
+                                            cur_sm0_parts := i3
+                                        }
+                                  })
+                              ok ((0#i32, emitted2, false), os4,
+                                { active with owned := o3 }, out3)
+                            else
+                              let o3 :=
+                                as_mut_back (core.option.Option.Some
+                                  {
+                                    client
+                                      with
+                                      stream :=
+                                        {
+                                          staged1
+                                            with
+                                            get := i2,
+                                            tail_pending := false,
+                                            overflow_seen := false,
+                                            has_pending := b,
+                                            cur_sm0_parts := i3
+                                        }
+                                  })
+                              ok ((0#i32, emitted2, false), os4,
+                                { active with owned := o3 }, out3)
+                          else
+                            let o3 :=
                               as_mut_back (core.option.Option.Some
                                 {
                                   client
@@ -7143,53 +7571,127 @@ def counter_ops.drain_client_ops
                                         staged1
                                           with
                                           get := i2,
-                                          has_pending := false,
-                                          cur_sm0_parts := 0#u32
+                                          overflow_seen := false,
+                                          has_pending := b,
+                                          cur_sm0_parts := i3
                                       }
                                 })
-                            let out3 :=
-                              get_mut_back (core.option.Option.Some
-                                {
-                                  time := staged1.cur_ts,
-                                  words := staged1.cur_words,
-                                  peak_warps := active.peak,
-                                  reserved := staged1.cur_sm0_parts
-                                })
-                            ok ((0#i32, emitted2, false), os3,
-                              { active with owned := o4 }, out3)
+                            ok ((0#i32, emitted2, false), os4,
+                              { active with owned := o3 }, out3)
                         else
                           let o3 :=
                             as_mut_back (core.option.Option.Some
                               {
                                 client
                                   with
-                                  stream := { staged1 with get := i2 }
+                                  stream :=
+                                    {
+                                      staged1
+                                        with
+                                        get := i2,
+                                        overflow_seen := false,
+                                        has_pending := b,
+                                        cur_sm0_parts := i3
+                                    }
                               })
-                          ok ((0#i32, emitted1, false), os3,
-                            { active with owned := o3 }, out2)
+                          ok ((0#i32, emitted2, false), os4,
+                            { active with owned := o3 }, out3)
                   else
+                    let (out3, b, i1, emitted2) ←
+                      if client.stream.streaming
+                      then
+                        ok (out2, client.stream.has_pending,
+                          client.stream.cur_sm0_parts, emitted1)
+                      else
+                        if client.stream.has_pending
+                        then
+                          do
+                          let (o2, get_mut_back) ←
+                            core.slice.Slice.get_mut
+                              (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                              counter_ops.FullSnapshot) out2 emitted1
+                          match o2 with
+                          | core.option.Option.None =>
+                            let out4 := get_mut_back core.option.Option.None
+                            ok (out4, client.stream.has_pending,
+                              client.stream.cur_sm0_parts, emitted1)
+                          | core.option.Option.Some _ =>
+                            let emitted3 ←
+                              core.num.Usize.saturating_add emitted1 1#usize
+                            let out4 :=
+                              get_mut_back (core.option.Option.Some
+                                {
+                                  time := client.stream.cur_ts,
+                                  words := client.stream.cur_words,
+                                  peak_warps := active.peak,
+                                  reserved := client.stream.cur_sm0_parts
+                                })
+                            ok (out4, false, 0#u32, emitted3)
+                        else
+                          ok (out2, client.stream.has_pending,
+                            client.stream.cur_sm0_parts, emitted1)
                     if client.stream.streaming
                     then
-                      let o2 := as_mut_back o
-                      ok ((0#i32, emitted1, false), os2,
-                        { active with owned := o2 }, out2)
+                      let o2 :=
+                        as_mut_back (core.option.Option.Some
+                          {
+                            client
+                              with
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    overflow_seen := false,
+                                    has_pending := b,
+                                    cur_sm0_parts := i1
+                                }
+                          })
+                      ok ((0#i32, emitted2, false), os2,
+                        { active with owned := o2 }, out3)
                     else
-                      if client.stream.has_pending
+                      let i2 ← core.slice.Slice.len out3
+                      if emitted2 < i2
                       then
-                        let (o2, get_mut_back) ←
-                          core.slice.Slice.get_mut
-                            (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                            counter_ops.FullSnapshot) out2 emitted1
-                        match o2 with
-                        | core.option.Option.None =>
-                          let o3 := as_mut_back o
-                          let out3 := get_mut_back core.option.Option.None
-                          ok ((0#i32, emitted1, false), os2,
-                            { active with owned := o3 }, out3)
-                        | core.option.Option.Some _ =>
-                          let emitted2 ←
-                            core.num.Usize.saturating_add emitted1 1#usize
-                          let o3 :=
+                        if consumed = avail
+                        then
+                          if b
+                          then
+                            let o2 :=
+                              as_mut_back (core.option.Option.Some
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        client.stream
+                                          with
+                                          overflow_seen := false,
+                                          has_pending := b,
+                                          cur_sm0_parts := i1
+                                      }
+                                })
+                            ok ((0#i32, emitted2, false), os2,
+                              { active with owned := o2 }, out3)
+                          else
+                            let o2 :=
+                              as_mut_back (core.option.Option.Some
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        client.stream
+                                          with
+                                          tail_pending := false,
+                                          overflow_seen := false,
+                                          has_pending := b,
+                                          cur_sm0_parts := i1
+                                      }
+                                })
+                            ok ((0#i32, emitted2, false), os2,
+                              { active with owned := o2 }, out3)
+                        else
+                          let o2 :=
                             as_mut_back (core.option.Option.Some
                               {
                                 client
@@ -7198,24 +7700,30 @@ def counter_ops.drain_client_ops
                                     {
                                       client.stream
                                         with
-                                        has_pending := false,
-                                        cur_sm0_parts := 0#u32
+                                        overflow_seen := false,
+                                        has_pending := b,
+                                        cur_sm0_parts := i1
                                     }
                               })
-                          let out3 :=
-                            get_mut_back (core.option.Option.Some
-                              {
-                                time := client.stream.cur_ts,
-                                words := client.stream.cur_words,
-                                peak_warps := active.peak,
-                                reserved := client.stream.cur_sm0_parts
-                              })
                           ok ((0#i32, emitted2, false), os2,
-                            { active with owned := o3 }, out3)
+                            { active with owned := o2 }, out3)
                       else
-                        let o2 := as_mut_back o
-                        ok ((0#i32, emitted1, false), os2,
-                          { active with owned := o2 }, out2)
+                        let o2 :=
+                          as_mut_back (core.option.Option.Some
+                            {
+                              client
+                                with
+                                stream :=
+                                  {
+                                    client.stream
+                                      with
+                                      overflow_seen := false,
+                                      has_pending := b,
+                                      cur_sm0_parts := i1
+                                  }
+                            })
+                        ok ((0#i32, emitted2, false), os2,
+                          { active with owned := o2 }, out3)
               else
                 if 0#u64 > 0#u64
                 then
@@ -7233,6 +7741,42 @@ def counter_ops.drain_client_ops
                     let o1 ←
                       core.num.U64.checked_rem i1 client.stream.buf_size
                     let i2 ← core.option.Option.unwrap_or o1 0#u64
+                    let (os3, out1, b, i3, emitted) ←
+                      if client.stream.streaming
+                      then
+                        ok (os2, out, client.stream.has_pending,
+                          client.stream.cur_sm0_parts, 0#usize)
+                      else
+                        if client.stream.has_pending
+                        then
+                          do
+                          let (o2, get_mut_back) ←
+                            core.slice.Slice.get_mut
+                              (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                              counter_ops.FullSnapshot) out 0#usize
+                          let (s, b1, i4, i5) ←
+                            match o2 with
+                            | core.option.Option.None =>
+                              let out2 := get_mut_back core.option.Option.None
+                              ok (out2, client.stream.has_pending,
+                                client.stream.cur_sm0_parts, 0#usize)
+                            | core.option.Option.Some _ =>
+                              do
+                              let emitted1 ←
+                                core.num.Usize.saturating_add 0#usize 1#usize
+                              let out2 :=
+                                get_mut_back (core.option.Option.Some
+                                  {
+                                    time := client.stream.cur_ts,
+                                    words := client.stream.cur_words,
+                                    peak_warps := active.peak,
+                                    reserved := client.stream.cur_sm0_parts
+                                  })
+                              ok (out2, false, 0#u32, emitted1)
+                          ok (os2, s, b1, i4, i5)
+                        else
+                          ok (os2, out, client.stream.has_pending,
+                            client.stream.cur_sm0_parts, 0#usize)
                     if client.stream.streaming
                     then
                       let o2 :=
@@ -7240,33 +7784,64 @@ def counter_ops.drain_client_ops
                           {
                             client
                               with
-                              stream := { client.stream with get := i2 }
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    get := i2,
+                                    overflow_seen := false,
+                                    has_pending := b,
+                                    cur_sm0_parts := i3
+                                }
                           })
-                      ok ((0#i32, 0#usize, false), os2,
-                        { active with owned := o2 }, out)
+                      ok ((0#i32, emitted, false), os3,
+                        { active with owned := o2 }, out1)
                     else
-                      if client.stream.has_pending
+                      let i4 ← core.slice.Slice.len out1
+                      if emitted < i4
                       then
-                        let (o2, get_mut_back) ←
-                          core.slice.Slice.get_mut
-                            (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                            counter_ops.FullSnapshot) out 0#usize
-                        match o2 with
-                        | core.option.Option.None =>
-                          let o3 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream := { client.stream with get := i2 }
-                              })
-                          let out1 := get_mut_back core.option.Option.None
-                          ok ((0#i32, 0#usize, false), os2,
-                            { active with owned := o3 }, out1)
-                        | core.option.Option.Some _ =>
-                          let emitted ←
-                            core.num.Usize.saturating_add 0#usize 1#usize
-                          let o3 :=
+                        if 0#u64 = avail
+                        then
+                          if b
+                          then
+                            let o2 :=
+                              as_mut_back (core.option.Option.Some
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        client.stream
+                                          with
+                                          get := i2,
+                                          overflow_seen := false,
+                                          has_pending := b,
+                                          cur_sm0_parts := i3
+                                      }
+                                })
+                            ok ((0#i32, emitted, false), os3,
+                              { active with owned := o2 }, out1)
+                          else
+                            let o2 :=
+                              as_mut_back (core.option.Option.Some
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        client.stream
+                                          with
+                                          get := i2,
+                                          tail_pending := false,
+                                          overflow_seen := false,
+                                          has_pending := b,
+                                          cur_sm0_parts := i3
+                                      }
+                                })
+                            ok ((0#i32, emitted, false), os3,
+                              { active with owned := o2 }, out1)
+                        else
+                          let o2 :=
                             as_mut_back (core.option.Option.Some
                               {
                                 client
@@ -7276,52 +7851,14 @@ def counter_ops.drain_client_ops
                                       client.stream
                                         with
                                         get := i2,
-                                        has_pending := false,
-                                        cur_sm0_parts := 0#u32
+                                        overflow_seen := false,
+                                        has_pending := b,
+                                        cur_sm0_parts := i3
                                     }
                               })
-                          let out1 :=
-                            get_mut_back (core.option.Option.Some
-                              {
-                                time := client.stream.cur_ts,
-                                words := client.stream.cur_words,
-                                peak_warps := active.peak,
-                                reserved := client.stream.cur_sm0_parts
-                              })
-                          ok ((0#i32, emitted, false), os2,
-                            { active with owned := o3 }, out1)
+                          ok ((0#i32, emitted, false), os3,
+                            { active with owned := o2 }, out1)
                       else
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            {
-                              client
-                                with
-                                stream := { client.stream with get := i2 }
-                            })
-                        ok ((0#i32, 0#usize, false), os2,
-                          { active with owned := o2 }, out)
-                else
-                  if client.stream.streaming
-                  then
-                    let o1 := as_mut_back o
-                    ok ((0#i32, 0#usize, false), os1,
-                      { active with owned := o1 }, out)
-                  else
-                    if client.stream.has_pending
-                    then
-                      let (o1, get_mut_back) ←
-                        core.slice.Slice.get_mut
-                          (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                          counter_ops.FullSnapshot) out 0#usize
-                      match o1 with
-                      | core.option.Option.None =>
-                        let o2 := as_mut_back o
-                        let out1 := get_mut_back core.option.Option.None
-                        ok ((0#i32, 0#usize, false), os1,
-                          { active with owned := o2 }, out1)
-                      | core.option.Option.Some _ =>
-                        let emitted ←
-                          core.num.Usize.saturating_add 0#usize 1#usize
                         let o2 :=
                           as_mut_back (core.option.Option.Some
                             {
@@ -7331,27 +7868,148 @@ def counter_ops.drain_client_ops
                                   {
                                     client.stream
                                       with
-                                      has_pending := false,
-                                      cur_sm0_parts := 0#u32
+                                      get := i2,
+                                      overflow_seen := false,
+                                      has_pending := b,
+                                      cur_sm0_parts := i3
                                   }
                             })
-                        let out1 :=
-                          get_mut_back (core.option.Option.Some
-                            {
-                              time := client.stream.cur_ts,
-                              words := client.stream.cur_words,
-                              peak_warps := active.peak,
-                              reserved := client.stream.cur_sm0_parts
-                            })
-                        ok ((0#i32, emitted, false), os1,
+                        ok ((0#i32, emitted, false), os3,
                           { active with owned := o2 }, out1)
+                else
+                  let (os2, out1, b, i1, emitted) ←
+                    if client.stream.streaming
+                    then
+                      ok (os1, out, client.stream.has_pending,
+                        client.stream.cur_sm0_parts, 0#usize)
                     else
-                      let o1 := as_mut_back o
-                      ok ((0#i32, 0#usize, false), os1,
-                        { active with owned := o1 }, out)
+                      if client.stream.has_pending
+                      then
+                        do
+                        let (o1, get_mut_back) ←
+                          core.slice.Slice.get_mut
+                            (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+                            counter_ops.FullSnapshot) out 0#usize
+                        let (s, b1, i2, i3) ←
+                          match o1 with
+                          | core.option.Option.None =>
+                            let out2 := get_mut_back core.option.Option.None
+                            ok (out2, client.stream.has_pending,
+                              client.stream.cur_sm0_parts, 0#usize)
+                          | core.option.Option.Some _ =>
+                            do
+                            let emitted1 ←
+                              core.num.Usize.saturating_add 0#usize 1#usize
+                            let out2 :=
+                              get_mut_back (core.option.Option.Some
+                                {
+                                  time := client.stream.cur_ts,
+                                  words := client.stream.cur_words,
+                                  peak_warps := active.peak,
+                                  reserved := client.stream.cur_sm0_parts
+                                })
+                            ok (out2, false, 0#u32, emitted1)
+                        ok (os1, s, b1, i2, i3)
+                      else
+                        ok (os1, out, client.stream.has_pending,
+                          client.stream.cur_sm0_parts, 0#usize)
+                  if client.stream.streaming
+                  then
+                    let o1 :=
+                      as_mut_back (core.option.Option.Some
+                        {
+                          client
+                            with
+                            stream :=
+                              {
+                                client.stream
+                                  with
+                                  overflow_seen := false,
+                                  has_pending := b,
+                                  cur_sm0_parts := i1
+                              }
+                        })
+                    ok ((0#i32, emitted, false), os2,
+                      { active with owned := o1 }, out1)
+                  else
+                    let i2 ← core.slice.Slice.len out1
+                    if emitted < i2
+                    then
+                      if 0#u64 = avail
+                      then
+                        if b
+                        then
+                          let o1 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream :=
+                                    {
+                                      client.stream
+                                        with
+                                        overflow_seen := false,
+                                        has_pending := b,
+                                        cur_sm0_parts := i1
+                                    }
+                              })
+                          ok ((0#i32, emitted, false), os2,
+                            { active with owned := o1 }, out1)
+                        else
+                          let o1 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream :=
+                                    {
+                                      client.stream
+                                        with
+                                        tail_pending := false,
+                                        overflow_seen := false,
+                                        has_pending := b,
+                                        cur_sm0_parts := i1
+                                    }
+                              })
+                          ok ((0#i32, emitted, false), os2,
+                            { active with owned := o1 }, out1)
+                      else
+                        let o1 :=
+                          as_mut_back (core.option.Option.Some
+                            {
+                              client
+                                with
+                                stream :=
+                                  {
+                                    client.stream
+                                      with
+                                      overflow_seen := false,
+                                      has_pending := b,
+                                      cur_sm0_parts := i1
+                                  }
+                            })
+                        ok ((0#i32, emitted, false), os2,
+                          { active with owned := o1 }, out1)
+                    else
+                      let o1 :=
+                        as_mut_back (core.option.Option.Some
+                          {
+                            client
+                              with
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    overflow_seen := false,
+                                    has_pending := b,
+                                    cur_sm0_parts := i1
+                                }
+                          })
+                      ok ((0#i32, emitted, false), os2,
+                        { active with owned := o1 }, out1)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1418:0-1477:1
+    Source: 'src/core/counter_ops.rs', lines 1485:0-1546:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7407,31 +8065,91 @@ def counter_ops.stream_start_slot_ops
                   { active with owned := o3 })
               ok ((-16)#i32, os, slot1)
             else
-              let profiler ← counter_ops.client_profiler client.root
-              if client.armed_count > 0#usize
+              if client.stream.tail_pending
               then
-                let (drc, os1) ←
-                  counter_ops.disarm_stream_units_ops CounterOsInst os profiler
-                    client.armed_bases client.armed_count
-                if drc != 0#i32
+                let o3 := as_mut_back1 o1
+                let slot1 :=
+                  as_mut_back (core.option.Option.Some
+                    { active with owned := o3 })
+                ok ((-16)#i32, os, slot1)
+              else
+                let profiler ← counter_ops.client_profiler client.root
+                if client.armed_count > 0#usize
                 then
-                  let o3 := as_mut_back1 o1
-                  let slot1 :=
-                    as_mut_back (core.option.Option.Some
-                      { active with owned := o3 })
-                  ok (drc, os1, slot1)
+                  let (drc, os1) ←
+                    counter_ops.disarm_stream_units_ops CounterOsInst os
+                      profiler client.armed_bases client.armed_count
+                  if drc != 0#i32
+                  then
+                    let o3 := as_mut_back1 o1
+                    let slot1 :=
+                      as_mut_back (core.option.Option.Some
+                        { active with owned := o3 })
+                    ok (drc, os1, slot1)
+                  else
+                    let armed ←
+                      core.array.repeat 13#usize core.U32.Insts.CoreCloneClone
+                        0#u32
+                    let ((rc, armed_count), os2, armed1) ←
+                      counter_ops.exec_periodic_setup_ops CounterOsInst os1
+                        profiler v (client.gpcs, client.max_tpc,
+                        client.gpc_masks) interval_ns required_mask armed
+                    let (a, i3) ←
+                      if armed_count > 0#usize
+                      then ok (armed1, armed_count)
+                      else ok (client.armed_bases, 0#usize)
+                    if rc = 0#i32
+                    then
+                      let a1 ←
+                        core.array.repeat 20#usize
+                          core.U32.Insts.CoreCloneClone 0#u32
+                      let o3 :=
+                        as_mut_back1 (core.option.Option.Some
+                          {
+                            client
+                              with
+                              armed_bases := a,
+                              armed_count := i3,
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    get := 0#u64,
+                                    streaming := true,
+                                    tail_pending := true,
+                                    overflow_seen := false,
+                                    has_pending := false,
+                                    cur_ts := 0#u64,
+                                    prev_ts := 0#u64,
+                                    lts_clk_khz := 0#u32,
+                                    cur_words := a1,
+                                    cur_sm0_parts := 0#u32
+                                }
+                          })
+                      let slot1 :=
+                        as_mut_back (core.option.Option.Some
+                          { active with owned := o3 })
+                      ok (rc, os2, slot1)
+                    else
+                      let o3 :=
+                        as_mut_back1 (core.option.Option.Some
+                          { client with armed_bases := a, armed_count := i3 })
+                      let slot1 :=
+                        as_mut_back (core.option.Option.Some
+                          { active with owned := o3 })
+                      ok (rc, os2, slot1)
                 else
                   let armed ←
                     core.array.repeat 13#usize core.U32.Insts.CoreCloneClone
                       0#u32
-                  let ((rc, armed_count), os2, armed1) ←
-                    counter_ops.exec_periodic_setup_ops CounterOsInst os1
+                  let ((rc, armed_count), os1, armed1) ←
+                    counter_ops.exec_periodic_setup_ops CounterOsInst os
                       profiler v (client.gpcs, client.max_tpc,
                       client.gpc_masks) interval_ns required_mask armed
                   let (a, i3) ←
                     if armed_count > 0#usize
                     then ok (armed1, armed_count)
-                    else ok (client.armed_bases, 0#usize)
+                    else ok (client.armed_bases, client.armed_count)
                   if rc = 0#i32
                   then
                     let a1 ←
@@ -7450,6 +8168,8 @@ def counter_ops.stream_start_slot_ops
                                   with
                                   get := 0#u64,
                                   streaming := true,
+                                  tail_pending := true,
+                                  overflow_seen := false,
                                   has_pending := false,
                                   cur_ts := 0#u64,
                                   prev_ts := 0#u64,
@@ -7461,7 +8181,7 @@ def counter_ops.stream_start_slot_ops
                     let slot1 :=
                       as_mut_back (core.option.Option.Some
                         { active with owned := o3 })
-                    ok (rc, os2, slot1)
+                    ok (rc, os1, slot1)
                   else
                     let o3 :=
                       as_mut_back1 (core.option.Option.Some
@@ -7469,60 +8189,10 @@ def counter_ops.stream_start_slot_ops
                     let slot1 :=
                       as_mut_back (core.option.Option.Some
                         { active with owned := o3 })
-                    ok (rc, os2, slot1)
-              else
-                let armed ←
-                  core.array.repeat 13#usize core.U32.Insts.CoreCloneClone
-                    0#u32
-                let ((rc, armed_count), os1, armed1) ←
-                  counter_ops.exec_periodic_setup_ops CounterOsInst os profiler
-                    v (client.gpcs, client.max_tpc, client.gpc_masks)
-                    interval_ns required_mask armed
-                let (a, i3) ←
-                  if armed_count > 0#usize
-                  then ok (armed1, armed_count)
-                  else ok (client.armed_bases, client.armed_count)
-                if rc = 0#i32
-                then
-                  let a1 ←
-                    core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
-                      0#u32
-                  let o3 :=
-                    as_mut_back1 (core.option.Option.Some
-                      {
-                        client
-                          with
-                          armed_bases := a,
-                          armed_count := i3,
-                          stream :=
-                            {
-                              client.stream
-                                with
-                                get := 0#u64,
-                                streaming := true,
-                                has_pending := false,
-                                cur_ts := 0#u64,
-                                prev_ts := 0#u64,
-                                lts_clk_khz := 0#u32,
-                                cur_words := a1,
-                                cur_sm0_parts := 0#u32
-                            }
-                      })
-                  let slot1 :=
-                    as_mut_back (core.option.Option.Some
-                      { active with owned := o3 })
-                  ok (rc, os1, slot1)
-                else
-                  let o3 :=
-                    as_mut_back1 (core.option.Option.Some
-                      { client with armed_bases := a, armed_count := i3 })
-                  let slot1 :=
-                    as_mut_back (core.option.Option.Some
-                      { active with owned := o3 })
-                  ok (rc, os1, slot1)
+                    ok (rc, os1, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1479:0-1487:1
+    Source: 'src/core/counter_ops.rs', lines 1548:0-1556:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7551,7 +8221,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1489:0-1498:1
+    Source: 'src/core/counter_ops.rs', lines 1558:0-1567:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7572,7 +8242,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1501:0-1512:1
+    Source: 'src/core/counter_ops.rs', lines 1570:0-1581:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -7584,22 +8254,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1502:4-1502:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1571:4-1571:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1503:4-1503:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1572:4-1572:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1504:4-1504:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1573:4-1573:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1505:4-1505:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1574:4-1574:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

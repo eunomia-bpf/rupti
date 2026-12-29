@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,328 theorems across 25,200 audited declarations |
-| Executable value semantics | 548/548 functions and 218/218 loop definitions and bodies (766/766 total) |
-| Control flow | 2,507 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
-| Production code | 31,852 SLOC, including 9,243 verified core (29.02%) and 22,609 native TCB (70.98%) |
-| Native code | 22,496 FFI/C SLOC (2,259 FFI, 20,030 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,347 theorems across 25,361 audited declarations |
+| Executable value semantics | 552/552 functions and 222/222 loop definitions and bodies (774/774 total) |
+| Control flow | 2,511 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
+| Production code | 31,983 SLOC, including 9,359 verified core (29.26%) and 22,624 native TCB (70.74%) |
+| Native code | 22,511 FFI/C SLOC (2,259 FFI, 20,045 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,810 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -132,7 +132,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 33 OpenRM tests compares all 8,192 unit masks with the
+One of the 35 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -153,6 +153,20 @@ combined with a rejected disarm preserves 12 bases. Stop, close and
 restart retry cleanup. Clearing the fault lets each path proceed. Both
 start exports return `-EBUSY` on an active stream with a pending interval,
 preserving the buffer and issuing no register writes.
+
+The stopped-tail regression blocks both start calls before a drain and
+after a drain that fills its output exactly. It checks the accumulated
+words, LTS peak and register writes, then confirms restart after a clean
+short read. With 67 overflowed bytes, a failed acknowledgement preserves
+the cursor for retry. Success consumes 64 bytes and leaves three. The
+first overflow blocks restart and the second permits it.
+
+GB202 fault injection returns `-EBUSY` from the DRAM mux and unit batch,
+`-EAGAIN` from a second DRAM mux and `-ENODEV` from a TPC mux. Required
+plans preserve the error through disarm. Unrelated plans still start.
+When every mux is busy, both a zero mask and a required mask return
+`-EBUSY`. The generation-bound CUPTI test checks that a busy Start
+returns 12, unmaps both allocations and succeeds on retry.
 
 The R535 mock rejects the 128-byte memory allocation and accepts the
 120-byte retry.
@@ -256,7 +270,10 @@ The stopped overflow test defers the first drain to Decode. An empty
 overflow response reports overflow and `OTHER` (0). The next two snapshots
 produce one interval from 100,000 to 200,000 ns. Only the following empty
 read without overflow reports `END_OF_RECORDS` (2). A fourth Decode issues
-no read. The replacement test still returns 27 without publishing overflow.
+no read. With persistent overflow, the second empty read reports
+`overflow = 1` and `END_OF_RECORDS`. Another Decode performs no read
+and a fresh Start succeeds. The replacement test still returns 27
+without publishing overflow.
 
 A busy peak query at Enable returns 12 without publishing a handle.
 If the immediate rollback is also busy, the test replaces generation 1

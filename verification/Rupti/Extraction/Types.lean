@@ -162,12 +162,14 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-59:1
+    Source: 'src/core/counter_ops.rs', lines 49:0-61:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
   buf_size : Std.U64
   streaming : Bool
+  tail_pending : Bool
+  overflow_seen : Bool
   has_pending : Bool
   cur_ts : Std.U64
   prev_ts : Std.U64
@@ -203,7 +205,7 @@ inductive pma.Variant where
 | Gb20b : pma.Variant
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 61:0-74:1
+    Source: 'src/core/counter_ops.rs', lines 63:0-76:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -220,7 +222,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 76:0-82:1
+    Source: 'src/core/counter_ops.rs', lines 78:0-84:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -256,7 +258,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 98:0-125:1
+    Source: 'src/core/counter_ops.rs', lines 100:0-127:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -352,7 +354,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 127:0-154:1
+    Source: 'src/core/counter_ops.rs', lines 129:0-156:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -389,7 +391,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1224:0-1234:1
+    Source: 'src/core/pma.rs', lines 1279:0-1289:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

@@ -279,14 +279,18 @@ and each PMM unit. A failed mux excludes all dependent units. Start
 passes the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
 LTS sectors require unit 10. The hit rate also requires unit 11.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
-`-EOPNOTSUPP` before programming. If no unit arms, the backend returns
-`-EIO`. If some units arm but a required counter is unavailable, the
-backend attempts to disarm all successful units and returns
-`-EOPNOTSUPP` before enabling the trigger. Both errors return 27 from Start. A zero mask or
-the legacy two-argument start accepts any nonempty set of units.
-Starting an active collector returns `-EBUSY` without changing its buffer
-or hardware. If setup fails and rollback also fails, the collector retains
-the armed bases. Stop, close and the next start retry disarming them.
+`-EOPNOTSUPP` before programming. When a required counter is missing,
+the backend attempts to disarm the successful units before triggering.
+It preserves relevant ioctl errors, preferring `-EBUSY` or `-EAGAIN`.
+A busy required mux or unit returns 12 from Start and releases the ring
+and DMA batch for retry. Register rejection or absent TPCs alone yield
+`-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. Both map to 27.
+A zero mask or the legacy two-argument start accepts any nonempty set
+of units.
+Both low-level start calls return `-EBUSY` on a running collector or
+one with a deferred tail, preserving the buffer, LTS peak and hardware.
+If setup and rollback both fail, the collector retains the armed bases.
+Stop, close and the next start retry disarming them.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check identified streams before
@@ -316,15 +320,17 @@ to decide what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
-  Overflow leaves the hardware tail unconfirmed even if the read returns
-  zero snapshots. Decode again to collect the next intervals. A full ring
-  or 16 full batches also leave the tail unconfirmed.
+  The first empty overflow after Stop keeps the tail open for one more
+  drain. A full ring or 16 full batches also defer completion.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
 * `END_OF_RECORDS` (2) means decoding is complete.
 
-Decode releases the stopped ring once a short read without overflow confirms
-the hardware buffer is empty and all buffered samples have been consumed.
+A short read without overflow confirms exhaustion. Two consecutive
+empty overflows after Stop also end the hardware tail with `overflow = 1`.
+Any progress resets this retry count. Decode checks ownership before
+reporting overflow and releases the stopped ring once it has copied all
+buffered samples.
 A successful final peak retry can release the ring on that same call,
 even if the image fills exactly.
 
@@ -388,13 +394,13 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 548/548 core
-functions (766/766 including 218 loop definitions and bodies), with
-2,328 theorems across 25,200 audited declarations.
-Control-flow checks span 2,507 MIR bodies in 44/44
+The [verification results](../docs/verification.md) cover 552/552 core
+functions (774/774 including 222 loop definitions and bodies), with
+2,347 theorems across 25,361 audited declarations.
+Control-flow checks span 2,511 MIR bodies in 44/44
 Rust files, with 1,120 `Requires` claims in 1,118 theorems.
-The [source budget](../tests/budget.sh) counts 31,852 production
-SLOC, including 9,243 in the verified core and 20,030 in the CUPTI layer.
+The [source budget](../tests/budget.sh) counts 31,983 production
+SLOC, including 9,359 in the verified core and 20,045 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
 Rust FFI and CUPTI contain 1,810 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.

@@ -8,12 +8,12 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,328 theorems** across **25,200 audited declarations**.
+The build checks **2,347 theorems** across **25,361 audited declarations**.
 
-- **Executable value semantics** cover **548/548 production functions**
-  (**766/766** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **552/552 production functions**
+  (**774/774** including 222 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,507 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,511 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,120** kernel-checked `Requires` claims in **1,118** theorems.
@@ -230,26 +230,39 @@ It requires both LTS units for slot 8. The empty mask yields zero and
 to the fourth argument of `rupti_pm_stream_start_gen` and through the
 slot lock. Legacy start supplies zero. Both setup and stream start reject
 unknown bits with `-95` before writing registers, even on restart.
+
+`pmm_unit_counter_mask_exact` identifies the inputs for each unit,
+including counter bit 8 on both LTS units. `record_stream_error_exact`
+checks the per-slot updates after failed mux or unit writes. Missing TPCs
+leave the error array unchanged. `pmm_programming_error_exact` folds
+over 13 slots. It skips armed units and, for a nonzero plan, ignores
+units unrelated to missing counters. The first `-16` or `-11` wins, followed by
+the first specific nonzero error other than `-5`. The DRAM proofs check
+the result for arbitrary slot errors with and without other armed units.
+
 `exec_periodic_setup_ops_missing_required` proves that a nonempty set
 missing a required counter attempts to disarm the recorded bases and
-returns `-95` without reaching the trigger batch. The returned count is
-zero on successful disarm and the full armed count on failure.
+returns the selected error, defaulting to `-95`, without triggering.
+The returned count is zero on successful disarm and the full armed
+count on failure.
 `exec_periodic_setup_ops_trigger_failure` proves the same count rule
 for errors building or executing the trigger batch, preserving the
 original error. `disarm_stream_units_ops_strict` links the disarm
 status to the strict mode-0 batch result.
 
 `stream_start_slot_ops_active_busy` proves that a valid restart returns
-`-16` with the entire slot and OS state unchanged. A failed rollback
-leaves the client stopped with its armed bases recorded. The next start
-retries disarm before setup. A failed retry preserves the slot.
+`-16` with the entire slot and OS state unchanged when streaming or
+when a stopped tail remains pending. The MIR guard precedes disarm and
+accumulator reset. A failed rollback leaves the client stopped with its
+armed bases recorded. The next start retries disarm before setup. A failed retry preserves the slot.
 `client_stop_periodic_ops_retained` proves that Stop retries even when
 streaming is false and clears the count only on success. The close
 dispatch checks both the streaming flag and the retained count before
 releasing the slot.
 
 `exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
-returns `(-5, 0)` with the OS state and base array left by unit programming.
+returns the selected error (default `-5`) and zero bases to disarm.
+It preserves the OS state and base array left by unit programming.
 The control-flow proof follows the zero branch through return without
 building or executing the trigger batch. The allocation proof checks
 that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
@@ -271,6 +284,18 @@ If the consume call returns a nonzero status, the result contains that
 status, a count of zero and the entire original active state. The output
 buffer may contain scratch snapshots. Replay relies on the driver keeping
 the hardware cursor unchanged after a rejected acknowledgement.
+
+`drain_client_ops_overflow_ack_failure` proves that a rejected overflow
+acknowledgement preserves the original state and output. The MIR proof
+checks that positive aligned availability requires the acknowledgement
+before cursor reset. `drain_client_ops_overflow_exact` covers both zero
+availability and successful acknowledgement. The reset preserves the
+observed LTS clock and clears the pending sample and timestamp pair.
+The first stopped gap sets `overflow_seen`. A second clears both that
+flag and `tail_pending`. A clean empty read with output space clears both
+flags even without consumption. The MIR guard checks that clean completion
+requires a stopped stream, a strict short read, full consumption and no
+pending snapshot.
 
 With a saved identity, every path to an unchecked `stop_stream` in
 `stop_worker` passes through `collector_status`, including SM-only Stop
@@ -315,10 +340,13 @@ reopens the entry gate and returns that status without resetting the
 rest of the runtime.
 
 A full ring or 16 full reads leave the hardware tail unknown. After
-shutdown, only `count < limit` with `ov == 0` clears `dma_more`.
-`profiler_dma_short_overflow_preserves_tail` checks that the overflow
-branch returns without clearing the flag or draining again. Stop requires
-a fresh check even if a live read was short.
+shutdown, a short read without overflow clears `dma_more`.
+`profiler_dma_short_overflow_preserves_tail` checks that the first empty
+overflow returns without clearing the flag or draining again.
+`profiler_dma_second_empty_overflow_finishes` proves that a second
+consecutive empty overflow clears the flag before a successful return.
+Progress and clean reads reset the retry state. Stop requires a fresh
+check even if a live read was short.
 Once its peak is confirmed, Decode skips hardware reads and peak queries
 for the rest of the ring.
 
@@ -345,17 +373,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,243 |
+| Verified safe Rust modules (`src/core/`) | 9,359 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,259 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,030 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,045 |
 | Public headers | 207 |
-| Total | 31,852 |
+| Total | 31,983 |
 
-The verified core accounts for **29.02%** of production SLOC. The native
-TCB accounts for **22,609 SLOC (70.98%)**, including the 113-line atomic
-adapter and 22,496 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.411. Rust FFI and CUPTI contain
+The verified core accounts for **29.26%** of production SLOC. The native
+TCB accounts for **22,624 SLOC (70.74%)**, including the 113-line atomic
+adapter and 22,511 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.416. Rust FFI and CUPTI contain
 **1,810** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.

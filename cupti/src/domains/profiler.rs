@@ -403,6 +403,7 @@ struct CtrlState {
     dma_primed: bool,
     dma_overflow: bool,
     dma_more: bool,
+    dma_ov_empty: bool,
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
@@ -431,6 +432,7 @@ impl CtrlState {
             dma_primed: false,
             dma_overflow: false,
             dma_more: false,
+            dma_ov_empty: false,
             peak_gen: 0,
             peak_pending: false,
             peaks_ok: false,
@@ -951,6 +953,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     }
     ctrl.dma_stream = false;
     ctrl.dma_more = false;
+    ctrl.dma_ov_empty = false;
     // Disable still needs the collector identity after the final Decode.
     ctrl.peak_pending = false;
     ctrl.session = 0;
@@ -1000,7 +1003,7 @@ unsafe fn drain_dma_samples(
         return 0;
     }
     let prev = unsafe { &mut *slot.previous.get() };
-    // Only an overflow-free short read confirms the tail. A full ring or a spent budget defers it.
+    // A full ring or a spent budget defers the tail. Retry an empty stopped overflow once.
     *more_out = true;
     let mut round = 0usize;
     while round < DMA_DRAIN_ROUNDS {
@@ -1053,10 +1056,21 @@ unsafe fn drain_dma_samples(
         }
         if count < limit {
             if ov == 0 {
+                ctrl.dma_ov_empty = false;
                 *more_out = false;
+            } else if count == 0 && ctrl.stopped {
+                if ctrl.dma_ov_empty {
+                    ctrl.dma_ov_empty = false;
+                    *more_out = false;
+                } else {
+                    ctrl.dma_ov_empty = true;
+                }
+            } else {
+                ctrl.dma_ov_empty = false;
             }
             break;
         }
+        ctrl.dma_ov_empty = false;
         round += 1;
     }
     0
@@ -1839,6 +1853,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         ctrl.peak_lts_sps = 0;
         ctrl.dma_stream = false;
         ctrl.dma_more = false;
+        ctrl.dma_ov_empty = false;
         ctrl.dma_primed = false;
         ctrl.dma_overflow = false;
         ctrl.peak_pending = false;

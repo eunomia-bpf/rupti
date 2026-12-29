@@ -50,6 +50,8 @@ pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
     pub streaming: bool,
+    pub tail_pending: bool,
+    pub overflow_seen: bool,
     pub has_pending: bool,
     pub cur_ts: u64,
     pub prev_ts: u64,
@@ -1054,6 +1056,16 @@ pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveSta
     rc
 }
 
+fn record_stream_error(errors: &mut [i32; 13], slots: u32, rc: i32) {
+    let mut slot = 0usize;
+    while slot < 13 {
+        if slots & (1u32 << slot) != 0 {
+            errors[slot] = pma::pmm_prefer_error(errors[slot], rc);
+        }
+        slot += 1;
+    }
+}
+
 pub fn program_stream_muxes_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1061,6 +1073,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
+    slot_errors: &mut [i32; 13],
 ) -> u32 {
     let mut mux_units = 0x1fffu32;
     let mut i = 0u32;
@@ -1068,8 +1081,11 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
             let mut batch = Batch::empty(0);
             let _ = push_write_ops(&mut batch, off, val, mask);
-            if exec_batch_ops(os, profiler, &mut batch, true) != 0 {
-                mux_units &= !pma::pmm_unit_mux_slot_mask(i);
+            let rc = exec_batch_ops(os, profiler, &mut batch, true);
+            if rc != 0 {
+                let slots = pma::pmm_unit_mux_slot_mask(i);
+                mux_units &= !slots;
+                record_stream_error(slot_errors, slots, rc);
             }
         }
         i += 1;
@@ -1081,7 +1097,11 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
                 let mut batch = Batch::empty(0);
                 let _ = push_write_ops(&mut batch, off, val, mask);
-                ok = exec_batch_ops(os, profiler, &mut batch, true) == 0;
+                let rc = exec_batch_ops(os, profiler, &mut batch, true);
+                ok = rc == 0;
+                if !ok {
+                    record_stream_error(slot_errors, pma::pmm_tpc_mux_slot_mask(group), rc);
+                }
             }
         }
         if !ok {
@@ -1102,6 +1122,7 @@ pub fn program_stream_units_ops<O: CounterOs>(
     masks: &[u32; 32],
     mux_units: u32,
     armed: &mut [u32; 13],
+    slot_errors: &mut [i32; 13],
 ) -> (usize, u32) {
     let mut armed_count = 0usize;
     let mut armed_units = 0u32;
@@ -1138,7 +1159,10 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                if exec_batch_ops(os, profiler, &mut batch, true) == 0 && armed_count < 13 {
+                let rc = exec_batch_ops(os, profiler, &mut batch, true);
+                if rc != 0 {
+                    record_stream_error(slot_errors, 1u32 << slot, rc);
+                } else if armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
                     armed_units |= 1u32 << slot;
@@ -1198,15 +1222,30 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     if rc1 != 0 {
         return (rc1, 0);
     }
-    let mux_units = program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
-    let (armed_count, armed_units) =
-        program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, mux_units, armed);
+    let mut slot_errors = [0; 13];
+    let mux_units =
+        program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks, &mut slot_errors);
+    let (armed_count, armed_units) = program_stream_units_ops(
+        os,
+        profiler,
+        v,
+        gpcs,
+        max_tpc,
+        masks,
+        mux_units,
+        armed,
+        &mut slot_errors,
+    );
     if armed_count == 0 {
-        return (-5, 0);
+        return (
+            pma::pmm_programming_error(required_mask, 0, &slot_errors, -5),
+            0,
+        );
     }
     if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
+        let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (-95, if drc == 0 { 0 } else { armed_count });
+        return (fail_rc, if drc == 0 { 0 } else { armed_count });
     }
     let mut more2 = true;
     while err == 0 && more2 {
@@ -1339,7 +1378,17 @@ pub fn drain_client_ops<O: CounterOs>(
         return (urc, 0, false);
     }
     let size = client.stream.buf_size;
+    let avail = cur.available & !31;
     if cur.overflow != 0 {
+        if avail > 0 {
+            let mut ack = Cursor::empty();
+            ack.channel = channel;
+            ack.consumed = avail;
+            let arc = os.pm_update(profiler, &mut ack);
+            if arc != 0 {
+                return (arc, 0, false);
+            }
+        }
         client.stream.get = match cur.put.checked_rem(size) {
             Some(r) => r & !31,
             None => 0,
@@ -1349,11 +1398,20 @@ pub fn drain_client_ops<O: CounterOs>(
         client.stream.prev_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
+        // A stopped channel gets one retry to recover a transient gap.
+        if !client.stream.streaming {
+            if client.stream.overflow_seen {
+                client.stream.overflow_seen = false;
+                client.stream.tail_pending = false;
+            } else {
+                client.stream.overflow_seen = true;
+            }
+        }
         return (0, 0, true);
     }
     // A failed acknowledgement leaves the same packets available for replay.
     let mut staged = client.stream;
-    let avail = cur.available & !31;
+    staged.overflow_seen = false;
     let mut emitted = 0usize;
     let mut consumed = 0u64;
     if avail >= 32 {
@@ -1399,6 +1457,7 @@ pub fn drain_client_ops<O: CounterOs>(
             .unwrap_or(0);
         client.stream = staged;
     }
+    client.stream.overflow_seen = false;
     if !client.stream.streaming && client.stream.has_pending {
         if let Some(slot) = out.get_mut(emitted) {
             *slot = FullSnapshot {
@@ -1411,6 +1470,14 @@ pub fn drain_client_ops<O: CounterOs>(
             client.stream.has_pending = false;
             client.stream.cur_sm0_parts = 0;
         }
+    }
+    // A full output slice still requires a confirming short read.
+    if !client.stream.streaming
+        && emitted < out.len()
+        && consumed == avail
+        && !client.stream.has_pending
+    {
+        client.stream.tail_pending = false;
     }
     (0, emitted, false)
 }
@@ -1437,7 +1504,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
         return -95;
     }
-    if client.stream.streaming {
+    if client.stream.streaming || client.stream.tail_pending {
         return -16;
     }
     let profiler = client_profiler(client.root);
@@ -1472,6 +1539,8 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
         client.stream.streaming = true;
+        client.stream.tail_pending = true;
+        client.stream.overflow_seen = false;
     }
     rc
 }
