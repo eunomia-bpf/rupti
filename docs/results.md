@@ -337,19 +337,22 @@ The CI test suites run without GPU hardware using a simulated CUDA driver.
 Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
-profile supplies 51 versioned CUPTI functions. A separate test links the
-full static archive.
+profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
+The native tests enumerate all 44 PM metric spellings and submit each to
+the configuration API. They also exercise subscriber conflicts, callback
+state, per-thread error isolation and attribute size negotiation. A separate
+test links the full static archive.
 
 ### Negative cases
 
-[The negative suite](../tests/c/negative_security.c) passed **637/637 = 100%** (371 C ABI/DMA + 133 CUDA 12 + 133 CUDA 13)
-on each of native x86-64, QEMU x86-64 and QEMU AArch64.
+[The negative suite](../tests/c/negative_security.c) passed **789/789 = 100%** (371 C ABI/DMA + 209 CUDA 12 + 209 CUDA 13)
+on native x86-64 with the expanded ABI.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
 | C ABI and DMA reader | 371/371 = 100% |
-| CUDA 12 CUPTI | 133/133 = 100% |
-| CUDA 13 CUPTI | 133/133 = 100% |
+| CUDA 12 CUPTI | 209/209 = 100% |
+| CUDA 13 CUPTI | 209/209 = 100% |
 
 Each counted check requires the expected error or suppression. A rejected
 call with the wrong status fails the test. Setup, valid controls and LIFO

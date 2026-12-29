@@ -114,12 +114,12 @@ fn set_context(context: *mut c_void, kind: u32, on: bool) -> i32 {
 
 #[no_mangle]
 extern "C" fn rs_cupti_enable_ctx(context: *mut c_void, kind: u32) -> i32 {
-    set_context(context, kind, true)
+    crate::state::set_last_error(set_context(context, kind, true))
 }
 
 #[no_mangle]
 extern "C" fn rs_cupti_disable_ctx(context: *mut c_void, kind: u32) -> i32 {
-    set_context(context, kind, false)
+    crate::state::set_last_error(set_context(context, kind, false))
 }
 
 pub(crate) unsafe fn report_callback(domain: u32, id: u32, data: *const c_void) {

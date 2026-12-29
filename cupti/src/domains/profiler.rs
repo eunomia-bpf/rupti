@@ -1,5 +1,5 @@
 use core::cell::UnsafeCell;
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_void, CStr};
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
@@ -9,8 +9,9 @@ use rupti::cupti_ops::{
     profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_image_capacity,
     profiler_image_header_valid, profiler_pm_status, profiler_sample_deltas,
-    profiler_sample_offset, profiler_stop_snapshot, profiler_valid_plan, PLAN_SIGNATURE,
-    PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE, PM_MAX_GPUS, PM_SAMPLE_SIZE,
+    profiler_sample_offset, profiler_stop_snapshot, profiler_type_valid, profiler_valid_plan,
+    PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_COUNTER_SLOTS, PM_HEADER_SIZE,
+    PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{eval_metric, metric_slot_mask, sysclk_cycles_to_ns, SampleRing};
 
@@ -29,66 +30,114 @@ const EINTR: c_int = 4;
 const EACCES: c_int = 13;
 const ENODEV: c_int = 19;
 
-const METRIC_SPECS: [(&[u8], u32); 44] = [
-    (b"sm__cycles_active.sum", 0),
-    (b"sm__cycles_elapsed.sum", 1),
-    (b"sm__inst_issued.sum", 2),
-    (b"sm__warps_active.avg.pct_of_peak_sustained_active", 3),
-    (b"sm__pipe_tensor_cycles_active.sum", 4),
-    (
-        b"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
-        5,
-    ),
-    (b"l1tex__t_sectors.sum", 6),
-    (b"lts__t_sectors.sum", 7),
-    (b"lts__t_sector_hit_rate.pct", 8),
-    (b"dram__bytes.sum", 9),
-    (b"dram__bytes_read.sum", 10),
-    (b"dram__bytes_write.sum", 11),
-    (b"nvlrx__bytes.sum", 12),
-    (b"nvltx__bytes.sum", 13),
-    (b"pcie__read_bytes.sum", 14),
-    (b"pcie__write_bytes.sum", 15),
-    (
-        b"smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct",
-        16,
-    ),
-    (b"smsp__warp_issue_stalled_wait_per_warp_active.pct", 17),
-    (b"smsp__warp_issue_stalled_barrier_per_warp_active.pct", 18),
-    (
-        b"smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct",
-        19,
-    ),
-    (
-        b"smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct",
-        20,
-    ),
-    (b"sm__cycles_active.avg.pct_of_peak_sustained_elapsed", 21),
-    (b"sm__pipe_tensor_cycles_active_realtime.sum", 4),
-    (
-        b"sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
-        5,
-    ),
-    (b"sm__issue_active.avg.pct_of_peak_sustained_elapsed", 22),
-    (b"dramc__bytes.sum", 9),
-    (b"dramc__bytes_read.sum", 10),
-    (b"dramc__bytes_write.sum", 11),
-    (b"gpc__cycles_elapsed.avg.per_second", 23),
-    (b"sm__cycles_elapsed.avg.per_second", 23),
-    (b"dram__bytes.sum.per_second", 24),
-    (b"dramc__bytes.sum.per_second", 24),
-    (b"dram__bytes_read.sum.per_second", 25),
-    (b"dramc__bytes_read.sum.per_second", 25),
-    (b"dram__bytes_write.sum.per_second", 26),
-    (b"dramc__bytes_write.sum.per_second", 26),
-    (b"nvlrx__bytes.sum.per_second", 27),
-    (b"nvltx__bytes.sum.per_second", 28),
-    (b"pcie__read_bytes.sum.per_second", 29),
-    (b"PCI.TriageCompute.pcie__read_bytes.sum", 14),
-    (b"PCI.TriageCompute.pcie__read_bytes.sum.per_second", 29),
-    (b"pcie__write_bytes.sum.per_second", 30),
-    (b"PCI.TriageCompute.pcie__write_bytes.sum", 15),
-    (b"PCI.TriageCompute.pcie__write_bytes.sum.per_second", 30),
+// Thin pointers give callers a contiguous C array. All entries point to
+// immutable, NUL-terminated literals with process lifetime.
+#[repr(transparent)]
+struct Name(*const c_char);
+unsafe impl Sync for Name {}
+
+macro_rules! names {
+    ($($name:literal),+ $(,)?) => { &[$(Name($name.as_ptr())),+] };
+}
+
+static SUPPORTED_CHIPS: &[Name] =
+    names![c"GA100", c"AD102", c"GH100", c"GB100", c"GB103", c"GB202", c"GB20B", c"GB10",];
+
+struct Metric {
+    base: &'static CStr,
+    description: &'static CStr,
+    unit: &'static CStr,
+    dimension: &'static CStr,
+    suffixes: &'static [Name],
+    variants: &'static [(&'static CStr, u32)],
+}
+
+struct MetricGroup {
+    names: &'static [Name],
+    metrics: &'static [Metric],
+}
+
+// Keep enumeration and evaluation in sync, including the legacy aliases.
+macro_rules! metric_group {
+    ($($base:literal, $description:literal, $unit:literal, $dim:literal,
+        [$($suffix:literal => $id:literal),+];)+) => {
+        MetricGroup {
+            names: names![$($base),+],
+            metrics: &[$(Metric {
+                base: $base, description: $description, unit: $unit, dimension: $dim,
+                suffixes: names![$($suffix),+],
+                variants: &[$(($suffix, $id)),+],
+            }),+],
+        }
+    };
+}
+
+static METRICS: [MetricGroup; 3] = [
+    // Counters
+    metric_group! {
+        c"sm__cycles_active", c"Active SM cycles", c"sm", c"cycle",
+            [c".sum" => 0, c".avg.pct_of_peak_sustained_elapsed" => 21];
+        c"sm__cycles_elapsed", c"Elapsed cycles", c"sm", c"cycle",
+            [c".sum" => 1, c".avg.per_second" => 23];
+        c"sm__inst_issued", c"Instructions issued", c"sm", c"instruction",
+            [c".sum" => 2];
+        c"sm__warps_active", c"Active warps relative to peak", c"sm", c"percent",
+            [c".avg.pct_of_peak_sustained_active" => 3];
+        c"sm__pipe_tensor_cycles_active", c"Active tensor pipeline cycles", c"sm", c"cycle",
+            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+        c"l1tex__t_sectors", c"L1 texture cache sectors", c"l1tex", c"sector",
+            [c".sum" => 6];
+        c"lts__t_sectors", c"L2 cache sectors", c"lts", c"sector",
+            [c".sum" => 7];
+        c"dram__bytes", c"DRAM bytes transferred", c"dram", c"byte",
+            [c".sum" => 9, c".sum.per_second" => 24];
+        c"dram__bytes_read", c"DRAM bytes read", c"dram", c"byte",
+            [c".sum" => 10, c".sum.per_second" => 25];
+        c"dram__bytes_write", c"DRAM bytes written", c"dram", c"byte",
+            [c".sum" => 11, c".sum.per_second" => 26];
+        c"nvlrx__bytes", c"NVLink bytes received", c"nvlrx", c"byte",
+            [c".sum" => 12, c".sum.per_second" => 27];
+        c"nvltx__bytes", c"NVLink bytes transmitted", c"nvltx", c"byte",
+            [c".sum" => 13, c".sum.per_second" => 28];
+        c"pcie__read_bytes", c"PCIe bytes read", c"pcie", c"byte",
+            [c".sum" => 14, c".sum.per_second" => 29];
+        c"pcie__write_bytes", c"PCIe bytes written", c"pcie", c"byte",
+            [c".sum" => 15, c".sum.per_second" => 30];
+        c"sm__pipe_tensor_cycles_active_realtime", c"Active tensor pipeline cycles", c"sm", c"cycle",
+            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+        c"dramc__bytes", c"DRAM bytes transferred", c"dram", c"byte",
+            [c".sum" => 9, c".sum.per_second" => 24];
+        c"dramc__bytes_read", c"DRAM bytes read", c"dram", c"byte",
+            [c".sum" => 10, c".sum.per_second" => 25];
+        c"dramc__bytes_write", c"DRAM bytes written", c"dram", c"byte",
+            [c".sum" => 11, c".sum.per_second" => 26];
+        c"gpc__cycles_elapsed", c"Elapsed GPC cycles per second", c"gpc", c"cycle/second",
+            [c".avg.per_second" => 23];
+        c"PCI.TriageCompute.pcie__read_bytes", c"PCIe bytes read", c"pcie", c"byte",
+            [c".sum" => 14, c".sum.per_second" => 29];
+        c"PCI.TriageCompute.pcie__write_bytes", c"PCIe bytes written", c"pcie", c"byte",
+            [c".sum" => 15, c".sum.per_second" => 30];
+    },
+    // Ratios
+    metric_group! {
+        c"lts__t_sector_hit_rate", c"L2 sector hit rate", c"lts", c"percent",
+            [c".pct" => 8];
+        c"smsp__warp_issue_stalled_long_scoreboard_per_warp_active", c"Warps stalled on a long scoreboard dependency", c"smsp", c"percent",
+            [c".pct" => 16];
+        c"smsp__warp_issue_stalled_wait_per_warp_active", c"Warps stalled on a fixed latency dependency", c"smsp", c"percent",
+            [c".pct" => 17];
+        c"smsp__warp_issue_stalled_barrier_per_warp_active", c"Warps stalled at a barrier", c"smsp", c"percent",
+            [c".pct" => 18];
+        c"smsp__warp_issue_stalled_short_scoreboard_per_warp_active", c"Warps stalled on a short scoreboard dependency", c"smsp", c"percent",
+            [c".pct" => 19];
+        c"smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active", c"Warps stalled on a busy math pipeline", c"smsp", c"percent",
+            [c".pct" => 20];
+    },
+    // Throughput
+    metric_group! {
+        c"sm__issue_active", c"SM issue throughput relative to peak", c"sm", c"percent",
+            [c".avg.pct_of_peak_sustained_elapsed" => 22];
+    },
 ];
 
 #[repr(C)]
@@ -178,6 +227,118 @@ struct PmSamplingCounterDataGetSampleInfo {
     start_timestamp: u64,
     end_timestamp: u64,
 }
+#[repr(C)]
+struct ProfilerHostGetSupportedChips {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    num_chips: usize,
+    pp_chip_names: *const *const c_char,
+}
+#[repr(C)]
+struct ProfilerHostGetBaseMetrics {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    metric_type: u32,
+    pp_metric_names: *const *const c_char,
+    num_metrics: usize,
+}
+#[repr(C)]
+struct ProfilerHostGetSubMetrics {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    metric_type: u32,
+    p_metric_name: *const c_char,
+    num_of_submetrics: usize,
+    pp_sub_metrics: *const *const c_char,
+}
+#[repr(C)]
+struct ProfilerHostGetMetricProperties {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_host_object: *mut c_void,
+    p_metric_name: *const c_char,
+    p_description: *const c_char,
+    p_hw_unit: *const c_char,
+    p_dim_unit: *const c_char,
+    metric_type: u32,
+}
+#[repr(C)]
+struct ProfilerHostGetMaxNumHardwareMetricsPerPass {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    profiler_type: u32,
+    p_chip_name: *const c_char,
+    p_counter_availability_image: *mut u8,
+    max_metrics_per_pass: usize,
+}
+#[repr(C)]
+struct ProfilerHostGetRangeName {
+    struct_size: usize,
+    p_priv: *mut c_void,
+    p_counter_data_image: *const u8,
+    counter_data_image_size: usize,
+    range_index: usize,
+    delimiter: *const c_char,
+    p_range_name: *const c_char,
+}
+const _: () = {
+    assert!(size_of::<ProfilerHostGetSupportedChips>() == 32);
+    assert!(offset_of!(ProfilerHostGetSupportedChips, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetSupportedChips, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetSupportedChips, num_chips) == 16);
+    assert!(offset_of!(ProfilerHostGetSupportedChips, pp_chip_names) == 24);
+    assert!(size_of::<ProfilerHostGetBaseMetrics>() == 48);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, p_host_object) == 16);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, metric_type) == 24);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, pp_metric_names) == 32);
+    assert!(offset_of!(ProfilerHostGetBaseMetrics, num_metrics) == 40);
+    assert!(size_of::<ProfilerHostGetSubMetrics>() == 56);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, p_host_object) == 16);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, metric_type) == 24);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, p_metric_name) == 32);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, num_of_submetrics) == 40);
+    assert!(offset_of!(ProfilerHostGetSubMetrics, pp_sub_metrics) == 48);
+    assert!(size_of::<ProfilerHostGetMetricProperties>() == 64);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_host_object) == 16);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_metric_name) == 24);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_description) == 32);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_hw_unit) == 40);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, p_dim_unit) == 48);
+    assert!(offset_of!(ProfilerHostGetMetricProperties, metric_type) == 56);
+    assert!(size_of::<ProfilerHostGetMaxNumHardwareMetricsPerPass>() == 48);
+    assert!(offset_of!(ProfilerHostGetMaxNumHardwareMetricsPerPass, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetMaxNumHardwareMetricsPerPass, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetMaxNumHardwareMetricsPerPass, profiler_type) == 16);
+    assert!(offset_of!(ProfilerHostGetMaxNumHardwareMetricsPerPass, p_chip_name) == 24);
+    assert!(
+        offset_of!(
+            ProfilerHostGetMaxNumHardwareMetricsPerPass,
+            p_counter_availability_image
+        ) == 32
+    );
+    assert!(
+        offset_of!(
+            ProfilerHostGetMaxNumHardwareMetricsPerPass,
+            max_metrics_per_pass
+        ) == 40
+    );
+    assert!(size_of::<ProfilerHostGetRangeName>() == 56);
+    assert!(offset_of!(ProfilerHostGetRangeName, struct_size) == 0);
+    assert!(offset_of!(ProfilerHostGetRangeName, p_priv) == 8);
+    assert!(offset_of!(ProfilerHostGetRangeName, p_counter_data_image) == 16);
+    assert!(offset_of!(ProfilerHostGetRangeName, counter_data_image_size) == 24);
+    assert!(offset_of!(ProfilerHostGetRangeName, range_index) == 32);
+    assert!(offset_of!(ProfilerHostGetRangeName, delimiter) == 40);
+    assert!(offset_of!(ProfilerHostGetRangeName, p_range_name) == 48);
+};
 #[repr(C)]
 struct ProfilerHostInitialize {
     struct_size: usize,
@@ -440,17 +601,27 @@ unsafe fn read_cstr_bounded(
     None
 }
 
-fn find_metric(name: &[u8]) -> Option<u32> {
-    let mut idx = 0usize;
-    while idx < METRIC_SPECS.len() {
-        if let Some(&(spec, id)) = METRIC_SPECS.get(idx) {
-            if spec == name {
-                return Some(id);
+fn lookup_metric(name: &[u8], allow_base: bool) -> Option<(u32, &'static Metric, Option<u32>)> {
+    for (kind, group) in METRICS.iter().enumerate() {
+        for metric in group.metrics {
+            let Some(tail) = name.strip_prefix(metric.base.to_bytes()) else {
+                continue;
+            };
+            if allow_base && tail.is_empty() {
+                return Some((kind as u32, metric, None));
+            }
+            for &(suffix, id) in metric.variants {
+                if tail == suffix.to_bytes() {
+                    return Some((kind as u32, metric, Some(id)));
+                }
             }
         }
-        idx += 1;
     }
     None
+}
+
+fn find_metric(name: &[u8]) -> Option<u32> {
+    lookup_metric(name, false)?.2
 }
 
 unsafe fn select_metrics(
@@ -921,6 +1092,110 @@ unsafe fn op_deinitialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_in
         }
     }
     rc
+}
+
+unsafe fn op_chips(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetSupportedChips>() };
+    p.pp_chip_names = SUPPORTED_CHIPS.as_ptr().cast();
+    p.num_chips = SUPPORTED_CHIPS.len();
+    0
+}
+
+unsafe fn op_base_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetBaseMetrics>() };
+    let Some(group) = METRICS.get(p.metric_type as usize) else {
+        return 1;
+    };
+    p.pp_metric_names = group.names.as_ptr().cast();
+    p.num_metrics = group.names.len();
+    0
+}
+
+unsafe fn op_sub_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetSubMetrics>() };
+    let Some(group) = METRICS.get(p.metric_type as usize) else {
+        return 1;
+    };
+    if p.p_metric_name.is_null() {
+        return 1;
+    }
+    let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+    let Some(name) =
+        (unsafe { read_cstr_bounded(p.p_metric_name, &mut buf) }).and_then(|n| buf.get(..n))
+    else {
+        return 17;
+    };
+    let Some(metric) = group.metrics.iter().find(|m| m.base.to_bytes() == name) else {
+        return 17;
+    };
+    p.pp_sub_metrics = metric.suffixes.as_ptr().cast();
+    p.num_of_submetrics = metric.suffixes.len();
+    0
+}
+
+unsafe fn op_metric_properties(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    // CUDA 12.9's STRUCT_SIZE ends at metric_type, before four bytes of padding.
+    let p = raw.cast::<ProfilerHostGetMetricProperties>();
+    let name = unsafe { addr_of!((*p).p_metric_name).read() };
+    if name.is_null() {
+        return 1;
+    }
+    let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+    let Some((kind, metric, variant)) = (unsafe { read_cstr_bounded(name, &mut buf) })
+        .and_then(|n| buf.get(..n))
+        .and_then(|name| lookup_metric(name, true))
+    else {
+        return 17;
+    };
+    let dimension = match variant {
+        Some(5 | 21) => c"percent",
+        Some(23) => c"cycle/second",
+        Some(24..=30) => c"byte/second",
+        _ => metric.dimension,
+    };
+    unsafe {
+        addr_of_mut!((*p).p_description).write(metric.description.as_ptr());
+        addr_of_mut!((*p).p_hw_unit).write(metric.unit.as_ptr());
+        addr_of_mut!((*p).p_dim_unit).write(dimension.as_ptr());
+        addr_of_mut!((*p).metric_type).write(kind);
+    }
+    0
+}
+
+unsafe fn op_max_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetMaxNumHardwareMetricsPerPass>() };
+    if !profiler_type_valid(p.profiler_type) {
+        return 1;
+    }
+    if p.profiler_type == 0 {
+        return 27;
+    }
+    if !p.p_chip_name.is_null() {
+        let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+        let Some(name) =
+            (unsafe { read_cstr_bounded(p.p_chip_name, &mut buf) }).and_then(|n| buf.get(..n))
+        else {
+            return 46;
+        };
+        if !SUPPORTED_CHIPS
+            .iter()
+            .any(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
+        {
+            return 46;
+        }
+    }
+    p.max_metrics_per_pass = PM_COUNTER_SLOTS;
+    0
+}
+
+unsafe fn op_range_name(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let p = unsafe { &mut *raw.cast::<ProfilerHostGetRangeName>() };
+    if p.p_counter_data_image.is_null() || p.counter_data_image_size == 0 {
+        return 1;
+    }
+    // PM samples have no named ranges or caller-owned range strings.
+    p.p_range_name = core::ptr::null();
+    27
 }
 
 unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
@@ -1565,7 +1840,9 @@ macro_rules! profiler_entry {
                     $min >= 24 || matches!(ClaimKind::$claim, ClaimKind::None | ClaimKind::ReserveHost)
                 );
             };
-            unsafe { run_entry(p.cast(), align_of::<$ty>(), size_of::<$ty>(), $min, ClaimKind::$claim, $op) }
+            crate::state::set_last_error(unsafe {
+                run_entry(p.cast(), align_of::<$ty>(), size_of::<$ty>(), $min, ClaimKind::$claim, $op)
+            })
         }
         export_cupti!($pub_name => $rs);
     };
@@ -1730,4 +2007,53 @@ profiler_entry!(
     45,
     Sampler,
     op_decode
+);
+
+profiler_entry!(
+    cuptiProfilerHostGetSupportedChips,
+    rs_host_chips,
+    ProfilerHostGetSupportedChips,
+    32,
+    None,
+    op_chips
+);
+profiler_entry!(
+    cuptiProfilerHostGetBaseMetrics,
+    rs_host_base_metrics,
+    ProfilerHostGetBaseMetrics,
+    48,
+    Host,
+    op_base_metrics
+);
+profiler_entry!(
+    cuptiProfilerHostGetSubMetrics,
+    rs_host_sub_metrics,
+    ProfilerHostGetSubMetrics,
+    56,
+    Host,
+    op_sub_metrics
+);
+profiler_entry!(
+    cuptiProfilerHostGetMetricProperties,
+    rs_host_metric_properties,
+    ProfilerHostGetMetricProperties,
+    60,
+    Host,
+    op_metric_properties
+);
+profiler_entry!(
+    cuptiProfilerHostGetMaxNumHardwareMetricsPerPass,
+    rs_host_max_metrics,
+    ProfilerHostGetMaxNumHardwareMetricsPerPass,
+    48,
+    None,
+    op_max_metrics
+);
+profiler_entry!(
+    cuptiProfilerHostGetRangeName,
+    rs_host_range_name,
+    ProfilerHostGetRangeName,
+    56,
+    None,
+    op_range_name
 );
