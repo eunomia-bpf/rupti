@@ -207,7 +207,8 @@ after the final Decode. A busy query returns 12. Retry Start on the same
 object. Once the identity is known, any other query failure, generation
 zero or change in either value returns 27. Disable releases the old object.
 
-If Enable could not read the identity, Start can still acquire it. A missing
+If Enable could not read the identity, Start saves it on the first
+successful query. It survives allocation and backend failures. A missing
 provider or another non-busy error with no saved identity leaves both
 rates at zero for that session. A provider loaded later becomes eligible
 at the next Start. Each Start resets LTS to zero.
@@ -220,8 +221,8 @@ A busy check returns 12. A missing or replaced collector returns 27
 without consuming records or reporting completion. If the backend has
 already stopped and the pre-drain check was busy, retry with Decode.
 
-For throughput plans, every nonempty pull also requires a matching
-generation and DRAM rate before Decode can copy samples. A mismatch,
+After a nonempty throughput or deferred SM-only pull, Decode checks
+the generation and DRAM rate again before copying samples. A mismatch,
 even with an unchanged DRAM rate, leaves the refresh pending. Decode
 preserves the image, read cursor, stop reason and overflow flag on error.
 Stop and Decode retry a pending refresh before another pull. After a
@@ -231,21 +232,23 @@ confirmed peak even if the provider changes or disappears.
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
 using a sample cell. When the ring is full, the next read waits until
-Decode has copied samples out.
+Decode has copied samples out. A failed DMA acknowledgement leaves
+the cursor, counters and LTS clock unchanged for retry.
 
 OpenRM programs each optional unit with a strict all-or-none batch.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check all known identities.
-A generation or DRAM rate mismatch or a peak query returning `-ENODEV`
+A generation or DRAM rate mismatch or a non-busy query failure
 confirms loss. Stop reports 27. Disable and Finalize release local state
 without closing a replacement.
 
-A busy identity query still permits a shutdown attempt. A failed stop,
-including an ioctl returning `-ENODEV`, keeps the session and buffers
-live unless a separate ownership check confirms loss. Retry the failed
-call. If close fails after shutdown, the handle and identity survive for
-another Disable or Finalize. A busy close returns 12. Finalize attempts
+A busy identity query returns 12 before the corresponding stop or close.
+Retry on the same handle. A failed stop, including an ioctl returning
+`-ENODEV`, keeps the session and buffers live unless a separate ownership
+check confirms loss. If close fails, the handle and identity survive for
+another Disable or Finalize. A busy close returns 12. A close returning
+`-ENODEV` requires a fresh query to confirm loss. Finalize attempts
 every slot and reports the first error.
 
 After a successful Stop, use the stop reason from each successful Decode
@@ -325,11 +328,11 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,164 theorems across 24,622 audited declarations.
-Control-flow checks span 2,468 MIR bodies in 44/44
-Rust files, with 1,101 `Requires` claims in 1,099 theorems.
-The [source budget](../tests/budget.sh) counts 31,315 production
-SLOC, including 9,141 in the verified core and 19,762 in the CUPTI layer.
+2,170 theorems across 24,650 audited declarations.
+Control-flow checks span 2,469 MIR bodies in 44/44
+Rust files, with 1,103 `Requires` claims in 1,101 theorems.
+The [source budget](../tests/budget.sh) counts 31,332 production
+SLOC, including 9,142 in the verified core and 19,778 in the CUPTI layer.
 Rust FFI and CUPTI contain 1,778 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.

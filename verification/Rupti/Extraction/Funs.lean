@@ -2379,8 +2379,33 @@ def counter_ops.FullSnapshot.Insts.CoreDefaultDefault : core.default.Default
   default := counter_ops.FullSnapshot.Insts.CoreDefaultDefault.default
 }
 
+/-- [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::StreamAcc}::clone]:
+    Source: 'src/core/counter_ops.rs', lines 48:9-48:14
+    Visibility: public -/
+def counter_ops.StreamAcc.Insts.CoreCloneClone.clone
+  (self : counter_ops.StreamAcc) : RustM counter_ops.StreamAcc := do
+  ok self
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::clone::Clone for rupti::counter_ops::StreamAcc}]
+    Source: 'src/core/counter_ops.rs', lines 48:9-48:14 -/
+@[reducible]
+impl_def counter_ops.StreamAcc.Insts.CoreCloneClone : core.clone.Clone
+  counter_ops.StreamAcc := {
+  clone := counter_ops.StreamAcc.Insts.CoreCloneClone.clone
+  clone_from := core.clone.Clone.clone_from.default
+    counter_ops.StreamAcc.Insts.CoreCloneClone
+}
+
+/-- Trait implementation: [rupti::counter_ops::{impl core::marker::Copy for rupti::counter_ops::StreamAcc}]
+    Source: 'src/core/counter_ops.rs', lines 48:16-48:20 -/
+@[reducible]
+def counter_ops.StreamAcc.Insts.CoreMarkerCopy : core.marker.Copy
+  counter_ops.StreamAcc := {
+  cloneCloneInst := counter_ops.StreamAcc.Insts.CoreCloneClone
+}
+
 /-- [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::StreamAcc}::default]:
-    Source: 'src/core/counter_ops.rs', lines 48:9-48:16
+    Source: 'src/core/counter_ops.rs', lines 48:22-48:29
     Visibility: public -/
 def counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
   : RustM counter_ops.StreamAcc := do
@@ -2404,7 +2429,7 @@ def counter_ops.StreamAcc.Insts.CoreDefaultDefault.default
     }
 
 /-- Trait implementation: [rupti::counter_ops::{impl core::default::Default for rupti::counter_ops::StreamAcc}]
-    Source: 'src/core/counter_ops.rs', lines 48:9-48:16 -/
+    Source: 'src/core/counter_ops.rs', lines 48:22-48:29 -/
 @[reducible]
 def counter_ops.StreamAcc.Insts.CoreDefaultDefault : core.default.Default
   counter_ops.StreamAcc := {
@@ -6771,7 +6796,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1279:0-1377:1
+    Source: 'src/core/counter_ops.rs', lines 1279:0-1379:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6858,24 +6883,24 @@ def counter_ops.drain_client_ops
                 | core.option.Option.Some t =>
                   let (first, second, _) := t
                   let os2 ← CounterOsInst.acquire_fence os1
-                  let (c1, sa, out1, emitted) ←
+                  let (c1, staged, out1, emitted) ←
                     counter_ops.drain_span_ops CounterOsInst os2
                       client.mapping.address (client.stream.get, first)
                       active.peak client.stream out 0#usize
-                  let (out2, sa1, emitted1, consumed) ←
+                  let (out2, staged1, emitted1, consumed) ←
                     if c1 = first
                     then
                       if second >= 32#u64
                       then
                         do
-                        let (i1, sa2, out3, emitted2) ←
+                        let (i1, staged2, out3, emitted2) ←
                           counter_ops.drain_span_ops CounterOsInst os2
                             client.mapping.address (0#u64, second) active.peak
-                            sa out1 emitted
+                            staged out1 emitted
                         let consumed1 ← core.num.U64.saturating_add c1 i1
-                        ok (out3, sa2, emitted2, consumed1)
-                      else ok (out1, sa, emitted, c1)
-                    else ok (out1, sa, emitted, c1)
+                        ok (out3, staged2, emitted2, consumed1)
+                      else ok (out1, staged, emitted, c1)
+                    else ok (out1, staged, emitted, c1)
                   if consumed > 0#u64
                   then
                     let (arc, os3, _) ←
@@ -6883,25 +6908,24 @@ def counter_ops.drain_client_ops
                         { cur with consumed, channel }
                     if arc != 0#i32
                     then
-                      let o2 :=
-                        as_mut_back (core.option.Option.Some
-                          { client with stream := sa1 })
+                      let o2 := as_mut_back o
                       ok ((arc, 0#usize, false), os3,
                         { active with owned := o2 }, out2)
                     else
-                      let i1 ← core.num.U64.wrapping_add sa1.get consumed
+                      let i1 ← core.num.U64.wrapping_add staged1.get consumed
                       let o2 ←
                         core.num.U64.checked_rem i1 client.stream.buf_size
                       let i2 ← core.option.Option.unwrap_or o2 0#u64
-                      if sa1.streaming
+                      if staged1.streaming
                       then
                         let o3 :=
                           as_mut_back (core.option.Option.Some
-                            { client with stream := { sa1 with get := i2 } })
+                            { client with stream := { staged1 with get := i2 }
+                            })
                         ok ((0#i32, emitted1, false), os3,
                           { active with owned := o3 }, out2)
                       else
-                        if sa1.has_pending
+                        if staged1.has_pending
                         then
                           let (o3, get_mut_back) ←
                             core.slice.Slice.get_mut
@@ -6911,7 +6935,10 @@ def counter_ops.drain_client_ops
                           | core.option.Option.None =>
                             let o4 :=
                               as_mut_back (core.option.Option.Some
-                                { client with stream := { sa1 with get := i2 }
+                                {
+                                  client
+                                    with
+                                    stream := { staged1 with get := i2 }
                                 })
                             let out3 := get_mut_back core.option.Option.None
                             ok ((0#i32, emitted1, false), os3,
@@ -6926,7 +6953,7 @@ def counter_ops.drain_client_ops
                                     with
                                     stream :=
                                       {
-                                        sa1
+                                        staged1
                                           with
                                           get := i2,
                                           has_pending := false,
@@ -6936,29 +6963,31 @@ def counter_ops.drain_client_ops
                             let out3 :=
                               get_mut_back (core.option.Option.Some
                                 {
-                                  time := sa1.cur_ts,
-                                  words := sa1.cur_words,
+                                  time := staged1.cur_ts,
+                                  words := staged1.cur_words,
                                   peak_warps := active.peak,
-                                  reserved := sa1.cur_sm0_parts
+                                  reserved := staged1.cur_sm0_parts
                                 })
                             ok ((0#i32, emitted2, false), os3,
                               { active with owned := o4 }, out3)
                         else
                           let o3 :=
                             as_mut_back (core.option.Option.Some
-                              { client with stream := { sa1 with get := i2 } })
+                              {
+                                client
+                                  with
+                                  stream := { staged1 with get := i2 }
+                              })
                           ok ((0#i32, emitted1, false), os3,
                             { active with owned := o3 }, out2)
                   else
-                    if sa1.streaming
+                    if client.stream.streaming
                     then
-                      let o2 :=
-                        as_mut_back (core.option.Option.Some
-                          { client with stream := sa1 })
+                      let o2 := as_mut_back o
                       ok ((0#i32, emitted1, false), os2,
                         { active with owned := o2 }, out2)
                     else
-                      if sa1.has_pending
+                      if client.stream.has_pending
                       then
                         let (o2, get_mut_back) ←
                           core.slice.Slice.get_mut
@@ -6966,9 +6995,7 @@ def counter_ops.drain_client_ops
                             counter_ops.FullSnapshot) out2 emitted1
                         match o2 with
                         | core.option.Option.None =>
-                          let o3 :=
-                            as_mut_back (core.option.Option.Some
-                              { client with stream := sa1 })
+                          let o3 := as_mut_back o
                           let out3 := get_mut_back core.option.Option.None
                           ok ((0#i32, emitted1, false), os2,
                             { active with owned := o3 }, out3)
@@ -6982,7 +7009,7 @@ def counter_ops.drain_client_ops
                                   with
                                   stream :=
                                     {
-                                      sa1
+                                      client.stream
                                         with
                                         has_pending := false,
                                         cur_sm0_parts := 0#u32
@@ -6991,17 +7018,15 @@ def counter_ops.drain_client_ops
                           let out3 :=
                             get_mut_back (core.option.Option.Some
                               {
-                                time := sa1.cur_ts,
-                                words := sa1.cur_words,
+                                time := client.stream.cur_ts,
+                                words := client.stream.cur_words,
                                 peak_warps := active.peak,
-                                reserved := sa1.cur_sm0_parts
+                                reserved := client.stream.cur_sm0_parts
                               })
                           ok ((0#i32, emitted2, false), os2,
                             { active with owned := o3 }, out3)
                       else
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            { client with stream := sa1 })
+                        let o2 := as_mut_back o
                         ok ((0#i32, emitted1, false), os2,
                           { active with owned := o2 }, out2)
               else
@@ -7139,7 +7164,7 @@ def counter_ops.drain_client_ops
                         { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1379:0-1423:1
+    Source: 'src/core/counter_ops.rs', lines 1381:0-1425:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7228,7 +7253,7 @@ def counter_ops.stream_start_slot_ops
             ok (rc, os2, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1425:0-1433:1
+    Source: 'src/core/counter_ops.rs', lines 1427:0-1435:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7257,7 +7282,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1435:0-1444:1
+    Source: 'src/core/counter_ops.rs', lines 1437:0-1446:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7278,7 +7303,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1447:0-1458:1
+    Source: 'src/core/counter_ops.rs', lines 1449:0-1460:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -7290,22 +7315,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1448:4-1448:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1450:4-1450:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1449:4-1449:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1451:4-1451:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1450:4-1450:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1452:4-1452:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1451:4-1451:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1453:4-1453:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

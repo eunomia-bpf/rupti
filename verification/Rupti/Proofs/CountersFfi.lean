@@ -1157,6 +1157,50 @@ theorem stream_drain_slot_ops_requires_slot {O : Type} (inst : counter_ops.Count
   unfold counter_ops.stream_drain_slot_ops
   simp [CoreModels.core.option.Option.as_mut]
 
+/-- A rejected consume leaves the entire active state, including the owned
+    client's accumulator, unchanged. The scratch buffer may contain snapshots
+    from either span, but the returned count is zero. -/
+theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried fenced failed : O) (active : counter_ops.ActiveState)
+    (client : counter_ops.ClientState) (channel : U32) (prof : profiler_ops.RmIds)
+    (empty cur reply : rm_proto.Cursor) (avail first second next c1 consumed : U64)
+    (out out1 out2 : Slice counter_ops.FullSnapshot) (emitted emitted' : Usize)
+    (staged staged' : counter_ops.StreamAcc) (rc : I32)
+    (owned : active.owned = .Some client) (chan : client.channel = .Some channel)
+    (mapped : client.mapping.address ≠ 0#usize) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (noGap : cur.overflow = 0#u8) (aligned : cur.available &&& (~~~ 31#u64) = avail)
+    (enough : avail ≥ 32#u64)
+    (spans : pma.span client.stream.get avail client.stream.buf_size false =
+      ok (.Some (first, second, next)))
+    (fence : inst.acquire_fence queried = ok fenced)
+    (readFirst : counter_ops.drain_span_ops inst fenced client.mapping.address
+      (client.stream.get, first) active.peak client.stream out 0#usize =
+        ok (c1, staged, out1, emitted))
+    (readTail : (if c1 = first then
+        if second ≥ 32#u64 then do
+          let (c2, acc, buf, n) ← counter_ops.drain_span_ops inst fenced
+            client.mapping.address (0#u64, second) active.peak staged out1 emitted
+          let total ← core.num.U64.saturating_add c1 c2
+          ok (buf, acc, n, total)
+        else ok (out1, staged, emitted, c1)
+      else ok (out1, staged, emitted, c1)) = ok (out2, staged', emitted', consumed))
+    (positive : consumed > 0#u64)
+    (ack : inst.pm_update fenced prof { empty with consumed, channel } = ok (rc, failed, reply))
+    (err : rc ≠ 0#i32) :
+    counter_ops.drain_client_ops inst os active out =
+      ok ((rc, 0#usize, false), failed, active, out2) := by
+  rw [← aligned] at enough
+  simp at size aligned enough positive readTail err
+  simp [counter_ops.drain_client_ops, owned, core.option.Option.as_mut, chan, mapped,
+    Nat.not_lt.mpr size, profiler, init, query, noGap, lift, aligned, enough, spans, fence, readFirst,
+    readTail, positive, ack, err]
+  rw [← owned]
+
 theorem lts_clock_khz_spec (cycles : U32) (prev now : U64) :
     counter_ops.lts_clock_khz cycles prev now ⦃ r =>
       let dt := now.val - prev.val

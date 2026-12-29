@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,164 theorems** across **24,622 audited declarations**.
+The build checks **2,170 theorems** across **24,650 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,468 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,469 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,101** kernel-checked `Requires` claims in **1,099** theorems.
+  contains **1,103** kernel-checked `Requires` claims in **1,101** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -84,16 +84,18 @@ three words, issues an acquire fence and rechecks the sequence. It
 rejects generation zero before writing the output.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
 Enable records the generation and DRAM rate on a successful owned query.
-Start checks a retained identity before ring allocation and backend
-startup. The busy path returns 12. Any other error with a retained
-identity, including a mismatch, returns 27. Both paths preserve the
-identity. Without a saved identity, a non-busy error such as a missing
-symbol (`-ENOSYS`) leaves both rates zero for the session.
+Start checks a retained identity or records a newly acquired one before
+ring allocation and backend startup. Both failure paths keep the identity.
+A busy query returns 12. Any other error with a retained identity,
+including a mismatch, returns 27. Without a saved identity, a non-busy
+error such as a missing symbol (`-ENOSYS`) leaves both rates zero for
+the session.
 
 The control-flow proofs check the four slot shifts, their union (1548)
 and the ownership dispatch. For identified DMA streams, a plan using
 LTS slot 2 or DRAM slots 3, 9 or 10 checks identity before the drain.
-Decode also checks before resuming any stopped hardware tail. Ordinary
+Decode also checks before resuming any stopped hardware tail and
+rechecks after a nonempty read, including for SM-only plans. Ordinary
 SM-only Stop and live Decode skip the query. An unsuccessful check exits
 before the drain or any change to the tail and overflow flags. Stop
 returns the pull status without storing it as a worker error. Decode
@@ -152,10 +154,18 @@ register status after a successful ioctl returns `-EIO`. Both error paths
 preserve the entire client. Only a clean reply clears streaming and the
 armed count. Hardware enforcement of all-or-none remains a driver assumption.
 
+`drain_client_ops_ack_failure` covers both a contiguous read and a read
+that wraps around the ring. Both spans update a staged accumulator.
+If the consume call returns a nonzero status, the result contains that
+status, a count of zero and the entire original active state. The output
+buffer may contain scratch snapshots. Replay relies on the driver keeping
+the hardware cursor unchanged after a rejected acknowledgement.
+
 The DMA branch of `stop_worker` checks ownership before stopping a
 throughput plan. Disable checks every identified DMA stream. A busy
-identity query allows a stop attempt. A generation or DRAM mismatch
-or `-ENODEV` from the query confirms loss. Stop then returns 27 before
+identity query returns 12 without issuing the corresponding stop or close
+or clearing the handle. A generation or DRAM mismatch or any non-busy
+query error confirms loss. Stop then returns 27 before
 setting `stopped` or draining. Disable releases local state without
 closing a replacement. The identity survives ring release for both
 restart and close. The check and backend call are separate operations.
@@ -164,6 +174,7 @@ On any stop failure, including an ioctl returning `-ENODEV`, Disable
 requires independent evidence of loss before releasing buffers. After
 a successful stop, a failed close preserves the handle and identity for
 retry unless close returned `-ENODEV` and a new query confirmed loss.
+A busy recheck returns 12. A matching identity returns 27.
 
 The cleanup loop keeps its first error and continues across ordinals.
 It clears initialization only on success. The Finalize error path
@@ -200,16 +211,16 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,141 |
+| Verified safe Rust modules (`src/core/`) | 9,142 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,099 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,762 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,778 |
 | Public headers | 200 |
-| Total | 31,315 |
+| Total | 31,332 |
 
-The verified core accounts for **29.19%** of production SLOC. The native
-TCB accounts for **22,174 SLOC (70.81%)**, including the 113-line atomic
-adapter and 22,061 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.18%** of production SLOC. The native
+TCB accounts for **22,190 SLOC (70.82%)**, including the 113-line atomic
+adapter and 22,077 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.414. Rust FFI and CUPTI contain
 **1,778** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of

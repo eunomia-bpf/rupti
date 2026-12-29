@@ -9,6 +9,15 @@ use rupti::cupti_ops;
 mod counters {
     include!("../../src/ffi/counters.rs");
 
+    pub(super) fn stream_acc() -> super::counter_ops::StreamAcc {
+        let mut acc = None;
+        assert_eq!(access(0, |_, state| {
+            acc = Some(state.as_ref().unwrap().owned.as_ref().unwrap().stream);
+            0
+        }), 0);
+        acc.unwrap()
+    }
+
     pub(super) fn stream_state() -> (bool, usize) {
         let mut result = (false, 0);
         let rc = access(0, |_, state| {
@@ -419,6 +428,7 @@ struct Driver {
     extra_pools: bool,
     dma_avail: u64,
     dma_consumed: u64,
+    ack_error: isize,
     dma_packets: Vec<[u32; 8]>,
 }
 thread_local! {static DRIVER:RefCell<Driver>=RefCell::new(Driver::default());}
@@ -598,6 +608,12 @@ mod rm {
         }
         if request == RM_CONTROL {
             let c = &*(arg as *const Control);
+            if c.cmd == 0xb0cc0109 && (*(c.params as *const Cursor)).consumed > 0 {
+                let rc = DRIVER.with_borrow_mut(|d| std::mem::take(&mut d.ack_error));
+                if rc != 0 {
+                    return rc;
+                }
+            }
             if c.cmd == 0xb0cc010a {
                 let batch = &*(c.params as *const Batch);
                 if batch.count >= 2
@@ -934,6 +950,22 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     ];
     let mut count = 0usize;
     let mut overflow = 0i32;
+    // Fail the consume ioctl once after decoding both triggers and the LTS packets.
+    let before = counters::stream_acc();
+    DRIVER.with_borrow_mut(|d| d.ack_error = -16);
+    assert_eq!(unsafe {
+        counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+    }, -16);
+    assert_eq!((count, overflow), (0, 0));
+    DRIVER.with_borrow(|d| assert_eq!((d.dma_consumed, d.dma_avail), (0, avail)));
+    let after = counters::stream_acc();
+    assert_eq!((after.get, after.buf_size, after.streaming, after.has_pending),
+               (before.get, before.buf_size, before.streaming, before.has_pending));
+    assert_eq!((after.cur_ts, after.prev_ts, after.lts_clk_khz, after.cur_words, after.cur_sm0_parts),
+               (before.cur_ts, before.prev_ts, before.lts_clk_khz, before.cur_words, before.cur_sm0_parts));
+    assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
+    assert_eq!(peaks, [7_928_064_000_000, 0, generation]);
+    // Retry the identical packet range. Only the first snapshot is complete.
     assert_eq!(
         unsafe {
             counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)

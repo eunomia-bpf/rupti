@@ -45,7 +45,7 @@ pub struct FullSnapshot {
     pub reserved: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
@@ -1314,6 +1314,8 @@ pub fn drain_client_ops<O: CounterOs>(
         client.stream.cur_sm0_parts = 0;
         return (0, 0, true);
     }
+    // A failed acknowledgement leaves the same packets available for replay.
+    let mut staged = client.stream;
     let avail = cur.available & !31;
     let mut emitted = 0usize;
     let mut consumed = 0u64;
@@ -1328,7 +1330,7 @@ pub fn drain_client_ops<O: CounterOs>(
             base,
             (client.stream.get, first),
             peak,
-            &mut client.stream,
+            &mut staged,
             out,
             &mut emitted,
         );
@@ -1339,7 +1341,7 @@ pub fn drain_client_ops<O: CounterOs>(
                 base,
                 (0, second),
                 peak,
-                &mut client.stream,
+                &mut staged,
                 out,
                 &mut emitted,
             ));
@@ -1353,12 +1355,12 @@ pub fn drain_client_ops<O: CounterOs>(
         if arc != 0 {
             return (arc, 0, false);
         }
-        client.stream.get = client
-            .stream
+        staged.get = staged
             .get
             .wrapping_add(consumed)
             .checked_rem(size)
             .unwrap_or(0);
+        client.stream = staged;
     }
     if !client.stream.streaming && client.stream.has_pending {
         if let Some(slot) = out.get_mut(emitted) {

@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,164 theorems across 24,622 audited declarations |
+| Byte-identical extraction and proof audit | 2,170 theorems across 24,650 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,468 distinct MIR bodies from 44/44 Rust files, 1,101 `Requires` claims in 1,099 theorems |
-| Production code | 31,315 SLOC, including 9,141 verified core (29.19%) and 22,174 native TCB (70.81%) |
-| Native code | 22,061 FFI/C SLOC (2,099 FFI, 19,762 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,469 distinct MIR bodies from 44/44 Rust files, 1,103 `Requires` claims in 1,101 theorems |
+| Production code | 31,332 SLOC, including 9,142 verified core (29.18%) and 22,190 native TCB (70.82%) |
+| Native code | 22,077 FFI/C SLOC (2,099 FFI, 19,778 CUPTI, 200 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,778 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -118,6 +118,12 @@ succeeds and the pending snapshot drains once. Rejecting either
 `+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
 untouched and absent from shutdown. The other units start and stop normally.
 
+The OpenRM mock rejects one DMA acknowledgement after two trigger
+packets. The test checks every accumulator field, the unconsumed byte
+count and the published peak before retry. Retry and final drain emit
+one snapshot each at 1,000,000 and 1,100,000 ns. The LTS delta is
+37,402,000 sectors and the recorded clock is 1,917,000 kHz.
+
 The profiler stream test runs under both CUPTI profiles. A busy peak
 query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
 throughput. With a 299-sample ring, the first Decode returns 12. The retry
@@ -128,8 +134,9 @@ sample 300 ending at 30,100,000 ns and reports `END_OF_RECORDS` (2).
 Neither call reports overflow. After Stop, a new Start succeeds immediately
 after the third Decode.
 
-When the provider stays busy through Stop with 17 full batches queued,
-Stop skips the drain and the next Decode retries the peak. It copies
+With 17 full batches queued, a busy ownership check returns 12 before
+Stop reaches hardware. The retry stops DMA, then encounters a busy
+peak refresh. The next Decode retries the peak and copies
 one buffered interval. The next Decode appends 4,096 more. Both report
 `OTHER` and keep the ring. The fourth Decode reads the final 256 snapshots,
 raises the LTS rate from 300,000 to 2,000,000 sectors/s and reports
@@ -182,7 +189,13 @@ returns 27. With a one-interval ring, Stop leaves the hardware tail
 unknown. After replacement, two Decode attempts return 27 without
 draining either an empty or a nonempty replacement. The image, stop
 reason and overflow flag stay unchanged. The same check covers a
-deferred SM-only tail.
+deferred SM-only tail. Replacement during that read also returns 27
+and leaves the one-interval image intact. A busy post-read check returns
+12 and the retry appends the second interval without another read.
+
+When Enable encounters a busy provider, Start saves generation 1 before
+the mock rejects backend startup. After replacement, Start returns 27
+without calling the backend again. Disable leaves generation 2 open.
 
 Replacement during the stop call returns 27 before the first drain.
 A busy check there returns 12, and Decode can resume when the original
@@ -191,7 +204,9 @@ subsequent refresh. An ioctl returning `-ENODEV` with the original
 collector still present leaves live samples readable until Disable
 succeeds on retry. A one-shot busy close returns 12 from Disable or
 Finalize. Retrying completes the close without a second stop. A
-replacement before retry is left untouched.
+replacement before retry is left untouched. If the ownership check
+is busy on the second Disable, it returns 12. The third Disable sees
+the new generation and succeeds with the close count still at one.
 
 After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
 the provider leaves Decode able to copy the interval from 100,000 to
