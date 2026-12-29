@@ -1030,7 +1030,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
 
 @[step] theorem cupti_result_index_spec (rc : I32) :
     cupti_result_index rc ⦃ r =>
-      (∀ idx, r = .Some idx → idx.val < 10) ∧
+      (∀ idx, r = .Some idx → idx.val < 11) ∧
       (r = .Some 0#usize ↔ rc = 0#i32) ∧
       (r = .Some 1#usize ↔ rc = 1#i32) ∧
       (r = .Some 2#usize ↔ rc = 3#i32) ∧
@@ -1040,12 +1040,13 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
       (r = .Some 6#usize ↔ rc = 21#i32) ∧
       (r = .Some 7#usize ↔ rc = 27#i32) ∧
       (r = .Some 8#usize ↔ rc = 35#i32) ∧
-      (r = .Some 9#usize ↔ rc = 39#i32) ⦄ := by
+      (r = .Some 9#usize ↔ rc = 39#i32) ∧
+      (r = .Some 10#usize ↔ rc = 8#i32) ⦄ := by
   unfold cupti_result_index
   split <;> apply ok_spec
   all_goals first
     | (refine ⟨(fun idx h => by cases h; decide), ?_⟩; decide)
-    | (rename_i _ h0 h1 h3 h12 h18 h19 h21 h27 h35 h39
+    | (rename_i _ h0 h1 h3 h12 h18 h19 h21 h27 h35 h39 h8
        refine ⟨(fun idx h => by cases h),
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h0⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h1⟩,
@@ -1056,7 +1057,8 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h21⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h27⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h35⟩,
-         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h39⟩⟩)
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h39⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h8⟩⟩)
 
 @[step] theorem stream_lifecycle_kind_spec (domain id : U32) :
     stream_lifecycle_kind domain id ⦃ r =>

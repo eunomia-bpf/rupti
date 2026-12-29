@@ -15,7 +15,7 @@ use crate::{
     timing,
 };
 
-static RESULT_NAMES: [&CStr; 10] = [
+static RESULT_NAMES: [&CStr; 11] = [
     c"CUPTI_SUCCESS",
     c"CUPTI_ERROR_INVALID_PARAMETER",
     c"CUPTI_ERROR_INVALID_CONTEXT",
@@ -26,6 +26,7 @@ static RESULT_NAMES: [&CStr; 10] = [
     c"CUPTI_ERROR_NOT_SUPPORTED",
     c"CUPTI_ERROR_INSUFFICIENT_PRIVILEGES",
     c"CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED",
+    c"CUPTI_ERROR_OUT_OF_MEMORY",
 ];
 
 pub(crate) fn refresh() {

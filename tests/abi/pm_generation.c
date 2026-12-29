@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "rupti.h"
 #include <assert.h>
 #include <errno.h>
@@ -20,6 +21,16 @@ int main(void) {
         __typeof__(&rupti_pm_auto_close_gen) close_gen = dlsym(lib, "rupti_pm_auto_close_gen");
         __typeof__(&rupti_pm_detach) detach = dlsym(lib, "rupti_pm_detach");
         assert(attach && peaks && close_gen && detach);
+#ifdef __GLIBC__
+        // Both instances see the same load count before their first publication.
+        void *other = dlmopen(LM_ID_NEWLM, "librupti.so", RTLD_NOW | RTLD_LOCAL);
+        assert(other);
+        __typeof__(attach) attach_other = dlsym(other, "rupti_pm_attach");
+        __typeof__(peaks) peaks_other = dlsym(other, "rupti_pm_peaks");
+        __typeof__(close_gen) close_other = dlsym(other, "rupti_pm_auto_close_gen");
+        __typeof__(detach) detach_other = dlsym(other, "rupti_pm_detach");
+        assert(attach_other && peaks_other && close_other && detach_other);
+#endif
         uint64_t current[3], check[3];
         assert(!attach(&src) && !peaks(0, current));
         assert(current[2] & (UINT64_C(1) << 32));
@@ -28,6 +39,17 @@ int main(void) {
             assert(close_gen(0, old_gen) == -ENODEV);
             assert(!peaks(0, check) && !memcmp(current, check, sizeof check));
         }
+#ifdef __GLIBC__
+        uint64_t parallel[3];
+        assert(!attach_other(&src) && !peaks_other(0, parallel));
+        assert(parallel[2] & (UINT64_C(1) << 32));
+        assert((parallel[2] >> 32) != (current[2] >> 32));
+        assert(close_gen(0, parallel[2]) == -ENODEV);
+        assert(close_other(0, current[2]) == -ENODEV);
+        assert(!peaks(0, check) && !memcmp(current, check, sizeof check));
+        assert(!peaks_other(0, check) && !memcmp(parallel, check, sizeof check));
+        assert(!detach_other(0) && !dlclose(other));
+#endif
         old_gen = current[2];
         assert(!detach(0) && !dlclose(lib));
         assert(!dlopen("librupti.so", RTLD_NOW | RTLD_NOLOAD));

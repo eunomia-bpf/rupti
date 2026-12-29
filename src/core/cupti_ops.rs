@@ -643,6 +643,7 @@ pub fn cupti_result_index(rc: i32) -> Option<usize> {
         27 => Some(7),
         35 => Some(8),
         39 => Some(9),
+        8 => Some(10),
         _ => None,
     }
 }

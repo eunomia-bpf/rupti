@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,263 theorems** across **24,952 audited declarations**.
+The build checks **2,267 theorems** across **24,964 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
@@ -88,11 +88,13 @@ The generation combines an odd per-load seed in the high word with the
 low 32 bits of an atomic fetch-and-add. The proofs check the seed
 compare-and-exchange, use of the winning seed and the shift and mask.
 A 64-bit calculation proves that bit 32 is set and the low word is
-unchanged. On glibc the seed uses the loader's addition count, so a
-reload advances it even at the same address. This relies on the loader
-counter and is subject to 31-bit load and 32-bit attachment wraparound.
-If the loader omits that count, the fallback mixes monotonic nanoseconds
-with the seed address. That fallback can collide.
+unchanged. The proofs trace both halves of the `PEAK_GEN_SEED` address
+into the XOR with the shifted loader addition count. The address
+distinguishes simultaneous mappings with the same count. The count
+distinguishes reloads at the same address. If the count is unavailable,
+monotonic nanoseconds replace it in the same calculation. The seed has
+31 variable bits and the sequence wraps after 2³² attachments. The
+nonzero guarantee does not imply global uniqueness.
 
 `rupti_pm_auto_open_peaks` validates the output span before `access`.
 Inside the lock, an occupied slot returns `-EEXIST` without calling the
@@ -120,35 +122,40 @@ Enable saves the returned generation and DRAM rate before handle
 publication. With a legacy open, Enable queries peaks separately. Only
 a missing query symbol permits an unidentified session. A callback
 returning `-ENOSYS` counts as an I/O error. Failed queries publish no
-handle. Unless the query reports absence or generation zero, Enable
-records the device and pending close before attempting rollback. The
-initial call reports the query error, including 12 for busy.
+handle. Both Enable and GetCounterAvailability use `capture_owned_peaks`.
+An absent collector or zero generation returns 27 without closing. Every
+other query failure triggers one immediate rollback close. Both paths
+reset the control state and reader before returning the query status.
+Even a busy rollback leaves no pending close. Without a saved identity
+the profiler cannot safely retry it.
 
-GetCounterAvailability retries a pending close before opening a temporary
-reader. It shares Enable's identity capture and rollback path. An owned
-fallback open queries peaks before the availability write. A missing
-collector resets the reader and control state and returns 27 without
-writing or closing. A successful query saves the generation and DRAM
-rate before the write and close. When a generation-bound close is absent,
-the retry path checks that identity before calling close. Confirmed loss
-clears local state without closing the replacement. Any other query error
-retains the reader, device, identity and pending flag. A close that itself
-reports `-ENODEV` still needs a second check confirming loss.
+GetCounterAvailability captures the generation and DRAM rate before
+writing the mask. A failed close after the write remains pending for
+both identified readers and legacy readers without a query symbol.
+Before retrying an unchecked close, the profiler rechecks any saved
+identity. Confirmed loss clears local state without closing the replacement.
+Other query errors retain the reader, device, identity and pending flag.
+A close returning `-ENODEV` needs a second check confirming loss.
+A matching identity maps the original error to 27. An inconclusive
+check propagates its own status, including 12 for `-EBUSY`.
 
 Start checks a retained identity or records a newly acquired one before
 ring allocation and backend startup. Only a missing query symbol and
 an unidentified reader together allow fallback. The DMA path maps the
-batch before starting the stream. A null mapping returns 3 without a
-hardware call. A failed start unmaps the batch before mapping the exact
+batch before starting the stream. A null ring or batch mapping returns
+status 8. The batch failure path reaches neither start nor stop. The
+result index proof maps 8 to index 10 in the 11-name table, where
+`cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`.
+A failed start unmaps the batch before mapping the exact
 backend errno to a public status, including 12 for `-EBUSY`. Start then
 releases the ring and preserves the identity for retry.
 
 The control-flow proofs check the four slot shifts, their union (1548)
 and the ownership dispatch. On identified DMA streams, plans using LTS
 slot 2 or DRAM slots 3, 9 or 10 require checks. Decode also checks any
-deferred hardware tail after Stop. Ordinary SM-only Stop and live Decode
-skip the query. Both the first read and each path from one read to the
-next cross the ownership guard. Its checked branch queries the collector
+deferred hardware tail after Stop. Live SM-only Decode skips the query.
+The first read and each path from one read to the next cross the
+ownership guard. Its checked branch queries the collector
 before the read. Busy and mismatch paths exit without another read,
 preserving earlier rounds and leaving the tail unresolved. Stop returns
 the pull status without storing it as a worker error.
@@ -215,9 +222,12 @@ status, a count of zero and the entire original active state. The output
 buffer may contain scratch snapshots. Replay relies on the driver keeping
 the hardware cursor unchanged after a rejected acknowledgement.
 
-The DMA branch of `stop_worker` checks ownership before stopping a
-throughput plan. Disable checks every identified DMA stream. Each
-available generation-bound callback receives the saved generation.
+With a saved identity, every path to an unchecked `stop_stream` in
+`stop_worker` passes through `collector_status`, including SM-only Stop
+retries. An error returns before the hardware call. A generation-bound
+SM-only Stop skips the extra query. Throughput plans and Disable still
+check every identified DMA stream. Each available generation-bound
+callback receives the saved generation.
 The proofs check the arguments and exclude a second, unchecked call
 after an error. A provider without the corresponding export uses the
 original callback. A legacy provider can replace the collector between
@@ -277,16 +287,16 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,142 |
+| Verified safe Rust modules (`src/core/`) | 9,143 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,246 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,974 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,247 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,982 |
 | Public headers | 206 |
-| Total | 31,681 |
+| Total | 31,691 |
 
-The verified core accounts for **28.86%** of production SLOC. The native
-TCB accounts for **22,539 SLOC (71.14%)**, including the 113-line atomic
-adapter and 22,426 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **28.85%** of production SLOC. The native
+TCB accounts for **22,548 SLOC (71.15%)**, including the 113-line atomic
+adapter and 22,435 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.408. Rust FFI and CUPTI contain
 **1,806** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of

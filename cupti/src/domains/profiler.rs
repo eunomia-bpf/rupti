@@ -1117,8 +1117,12 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            // Ordinary Stop for SM-only plans needs no peak provider.
-            if disabling || ctrl.config.mask & PM_PEAK_SLOT_MASK != 0 {
+            // Only a generation-bound stop can skip the SM-only ownership check.
+            if ctrl.peaks_ok
+                && (cfg.reader.stream_stop_gen.is_none()
+                    || disabling
+                    || ctrl.config.mask & PM_PEAK_SLOT_MASK != 0)
+            {
                 let status = collector_status(ctrl, cfg.device);
                 if status != 0 {
                     return status;
@@ -1199,7 +1203,12 @@ unsafe fn retry_pending_close(cfg: &mut RunConfig, ctrl: &mut CtrlState) -> c_in
         };
         if owner == 0 {
             let rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
-            if rc != 0 && (rc != -ENODEV || cleanup_status(ctrl, cfg, rc) != -ENODEV) {
+            if rc == -ENODEV {
+                let status = cleanup_status(ctrl, cfg, rc);
+                if status != -ENODEV {
+                    return profiler_pm_status(if status == 0 { rc } else { status });
+                }
+            } else if rc != 0 {
                 return profiler_pm_status(rc);
             }
         } else if owner != -ENODEV {
@@ -1524,14 +1533,12 @@ unsafe fn capture_owned_peaks(cfg: &mut RunConfig, ctrl: &mut CtrlState, peaks: 
         }
         Err(-38) => {} // Legacy provider without a peak query.
         Err(rc) => {
-            if rc == -ENODEV {
-                *ctrl = CtrlState::new();
-                cfg.reader = Reader::empty();
-            } else {
-                ctrl.pending_close = true;
-                // Report the query failure even when close must be retried.
-                unsafe { retry_pending_close(cfg, ctrl) };
+            if rc != -ENODEV {
+                // Roll back once. Without an identity a retry could close a replacement.
+                unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
             }
+            *ctrl = CtrlState::new();
+            cfg.reader = Reader::empty();
             return profiler_pm_status(rc);
         }
     }
@@ -1687,7 +1694,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let bytes = DMA_DRAIN_BATCH * size_of::<FullSnapshot>();
         let batch = ffi::mmap_anon(bytes).cast::<FullSnapshot>();
         if batch.is_null() {
-            return 3;
+            return 8;
         }
         let rc = unsafe { start_stream(&reader, device, interval, generation) };
         if rc != 0 {
@@ -1757,7 +1764,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         let cap = cfg.capacity as usize;
         let ring = ffi::mmap_anon(cap.wrapping_mul(size_of::<SampleCell>())).cast::<SampleCell>();
         if ring.is_null() {
-            return 2;
+            return 8;
         }
         let mut i = 0usize;
         while i < cap {

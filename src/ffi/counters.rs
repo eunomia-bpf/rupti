@@ -600,18 +600,20 @@ fn next_peak_gen() -> u64 {
     if seed == 0 {
         let mut loads = 0;
         unsafe { dl_iterate_phdr(load_count, &mut loads) };
-        let candidate = if loads != 0 {
+        let epoch = if loads != 0 {
             loads << 1
         } else {
             // Older loaders may omit dlpi_adds.
             const CLOCK_MONOTONIC: i32 = 1;
             let mut ts = [0; 2];
             unsafe { clock_gettime(CLOCK_MONOTONIC, &mut ts) };
-            let ns = (ts[0] as u64)
+            (ts[0] as u64)
                 .wrapping_mul(1_000_000_000)
-                .wrapping_add(ts[1] as u64);
-            ns ^ (&PEAK_GEN_SEED as *const _ as usize as u64)
-        } | 1;
+                .wrapping_add(ts[1] as u64)
+        };
+        // Concurrent loader namespaces can observe the same load count.
+        let instance = &PEAK_GEN_SEED as *const AtomicU64 as usize as u64;
+        let candidate = ((epoch ^ instance ^ (instance >> 32)) & 0xffff_ffff) | 1;
         seed = match PEAK_GEN_SEED.compare_exchange(
             0,
             candidate,

@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,263 theorems across 24,952 audited declarations |
+| Byte-identical extraction and proof audit | 2,267 theorems across 24,964 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
 | Control flow | 2,501 distinct MIR bodies from 44/44 Rust files, 1,116 `Requires` claims in 1,114 theorems |
-| Production code | 31,681 SLOC, including 9,142 verified core (28.86%) and 22,539 native TCB (71.14%) |
-| Native code | 22,426 FFI/C SLOC (2,246 FFI, 19,974 CUPTI, 206 headers) and 113 atomic adapter SLOC |
+| Production code | 31,691 SLOC, including 9,143 verified core (28.85%) and 22,548 native TCB (71.15%) |
+| Native code | 22,435 FFI/C SLOC (2,247 FFI, 19,982 CUPTI, 206 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,806 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -126,6 +126,10 @@ The reload variant links only to the dynamic loading interface. It checks
 that `dlclose` unloaded the library, then attaches ordinal 0 on a second
 load. The high generation word changes, the old generation returns
 `-ENODEV` from close and all three new peak words remain intact.
+On glibc, each run also loads a second instance with `dlmopen` in a new
+namespace before either instance attaches. Both set bit 32 and produce
+different high words. Each rejects the other's generation with `-ENODEV`
+and preserves its own peak triple.
 
 The 25 OpenRM tests include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -171,9 +175,14 @@ images in separate runs. When Stop confirms the pending live peak before
 the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
-An SM-only plan with no deferred tail queries peaks only at Enable and Start.
-With subsequent queries set to fail with either `-ENODEV` or `-EBUSY`,
-the second Decode delivers 10 active cycles. A collector missing `rupti_pm_peaks` starts with both rates
+With peak queries set to fail with either `-ENODEV` or `-EBUSY`, the
+second live SM-only Decode delivers 10 active cycles. An unchecked Stop
+returns 27 or 12 before reaching hardware. In a separate run the first
+Stop reaches generation 1 and returns 12. After replacement, Stop returns
+27 with one total stop call and zero drains or closes. With a generation-bound
+callback, SM-only Stop succeeds without an extra query.
+
+A collector missing `rupti_pm_peaks` starts with both rates
 at zero. Loading a provider after Start yields zero calls through Stop
 and final Decode, then one call at the next Start.
 
@@ -215,12 +224,14 @@ and leaves the one-interval image intact. A busy post-read check returns
 12 and the retry appends the second interval without another read.
 
 A busy peak query at Enable returns 12 without publishing a handle.
-If rollback close is busy, Enable retries it before taking another
-snapshot. Finalize and Deinitialize also retry an unpublished close,
-return 12 while busy and keep other slots usable. A successful retry
-allows initialization and Enable to run again. After a failed backend
-Start and replacement, Start returns 27 without calling the backend
-again. Disable leaves generation 2 open.
+If the immediate rollback is also busy, the test replaces generation 1
+with generation 2. Finalize and a new Enable leave the close count at
+one. An availability query that fails with `-EIO` and a busy rollback
+also leaves the replacement open and the mask untouched. After a
+successful availability query, a busy close remains retryable through
+Enable, Finalize and Deinitialize. The same retries work with no peak
+symbol. After a failed backend Start and replacement, Start returns 27
+without calling the backend again. Disable leaves generation 2 open.
 
 The stream tests install a collector between the snapshot and atomic
 open. Enable and GetCounterAvailability return 12 and leave it open.
@@ -228,7 +239,8 @@ The next Enable borrows it. A busy availability close returns 12 after
 writing the mask. Separate runs retry through Enable, Finalize,
 Deinitialize and GetCounterAvailability, checking the original 64-bit
 generation and snapshot count. An I/O error and a live `-ENODEV` retain
-the pending close. Confirmed replacement leaves the new collector open.
+the pending close. If the check after `-ENODEV` returns `-EBUSY`, Enable
+returns 12. A later retry leaves a confirmed replacement open.
 
 The fallback provider exposes peaks and an unchecked close. On ordinal 0,
 an initial missing collector leaves the availability mask untouched.
@@ -239,10 +251,12 @@ leave the replacement open and clear the pending close.
 
 After legacy Enable, a newly loaded query returns `-ENODEV`, `-EIO`,
 `-ENOSYS`, `-EBUSY` or success with generation zero. Start returns 12
-for busy and 27 for the other cases, with zero DMA starts. Failing only
-the 256-snapshot batch mapping returns 3 with zero start and stop calls.
-The same handle then receives 12 from a busy generation-bound start
-and succeeds on retry.
+for busy and 27 for the other cases, with zero DMA starts. Failing the
+four-cell ring mapping and the 256-snapshot batch mapping in separate
+attempts returns 8 with zero start and stop calls. The same handle then
+receives 12 from a busy generation-bound start and succeeds on retry.
+Both profiles map 8 to `CUPTI_ERROR_OUT_OF_MEMORY` through
+`cuptiGetResultString`.
 
 A generation-aware provider returns a generation above 32 bits and
 a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero
