@@ -346,8 +346,15 @@ type UnitDevFn = unsafe extern "C" fn(u32) -> c_int;
 type PeaksFn = unsafe extern "C" fn(u32, *mut [u64; 3]) -> c_int;
 type DevArgFn = unsafe extern "C" fn(u32, u64) -> c_int;
 type StreamStartGenFn = unsafe extern "C" fn(u32, u64, u64, u32) -> c_int;
-type StreamDrainGenFn =
-    unsafe extern "C" fn(u32, u64, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
+type StreamDrainGenFn = unsafe extern "C" fn(
+    u32,
+    u64,
+    *mut FullSnapshot,
+    usize,
+    *mut usize,
+    *mut c_int,
+    *mut u64,
+) -> c_int;
 type StreamDrainFn =
     unsafe extern "C" fn(u32, *mut FullSnapshot, usize, *mut usize, *mut c_int) -> c_int;
 
@@ -806,7 +813,7 @@ unsafe fn open_reader(
     if rc == -ENODEV {
         rc = unsafe { try_auto_open(&mut r, ordinal, peaks) };
         if rc == -17 {
-            return 12; // Retry the snapshot to borrow the concurrent opener's collector.
+            return 13; // Retry the snapshot to borrow the concurrent opener's collector.
         }
     }
     *out_reader = r;
@@ -963,15 +970,16 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
 
 unsafe fn drain_round(
     cfg: &RunConfig,
-    ctrl: &CtrlState,
+    ctrl: &mut CtrlState,
     drain: StreamDrainFn,
     limit: usize,
     count: &mut usize,
     overflow: &mut c_int,
 ) -> c_int {
-    if ctrl.peaks_ok {
+    if ctrl.peak_gen != 0 {
         if let Some(read) = cfg.reader.stream_drain_gen {
-            return unsafe {
+            let mut lts_peak = 0;
+            let rc = unsafe {
                 read(
                     cfg.device,
                     ctrl.peak_gen,
@@ -979,8 +987,13 @@ unsafe fn drain_round(
                     limit,
                     count,
                     overflow,
+                    &mut lts_peak,
                 )
             };
+            if rc == 0 {
+                ctrl.peak_lts_sps = ctrl.peak_lts_sps.max(lts_peak);
+            }
+            return rc;
         }
     }
     unsafe { drain(cfg.device, ctrl.dma_batch, limit, count, overflow) }
@@ -1089,15 +1102,13 @@ fn checked_peaks(ctrl: &CtrlState, device: u32) -> Result<[u64; 3], i32> {
 }
 
 // Stop and Decode only pull when no earlier batch is awaiting a peak.
-unsafe fn pull_dma_samples(slot: &ProfilerSlot, decoding: bool) -> c_int {
+unsafe fn pull_dma_samples(slot: &ProfilerSlot, _decoding: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
     if ctrl.stopped && !ctrl.dma_more {
         return 0;
     }
-    let refresh = ctrl.config.mask & PM_PEAK_SLOT_MASK != 0;
-    // Only a generation-bound drain can validate an SM-only read itself.
-    let check_owner = ctrl.peaks_ok
-        && (cfg.reader.stream_drain_gen.is_none() || refresh || (decoding && ctrl.stopped));
+    // A generation-bound drain returns its own peak under the collector lock.
+    let check_owner = ctrl.peaks_ok && cfg.reader.stream_drain_gen.is_none();
     // Commit successful rounds even if a later read failed.
     let (mut overflow, mut more, mut drained) = (false, false, false);
     let rc =
@@ -1885,9 +1896,12 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         let ctrl = &*slot.ctrl.get();
         (ctrl.dma_stream, ctrl.peak_pending)
     };
-    // A failed pull can be retried by Decode. Do not latch it as a worker error.
-    let mut err = if dma_stream && !peak_pending {
-        unsafe { pull_dma_samples(slot, false) }
+    // Hardware is stopped. Decode retries any unfinished drain or peak query.
+    let mut err = if dma_stream {
+        if !peak_pending {
+            let _ = unsafe { pull_dma_samples(slot, false) };
+        }
+        0
     } else {
         slot.error.load(Ordering::SeqCst)
     };

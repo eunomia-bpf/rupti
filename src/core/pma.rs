@@ -1057,38 +1057,67 @@ pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
     }
 }
 
-/// Keep the first retryable failure, then the first specific ioctl error.
-pub fn pmm_prefer_error(prior: i32, rc: i32) -> i32 {
-    if rc == 0 || prior == -16 || prior == -11 {
-        prior
-    } else if rc == -16 || rc == -11 || prior == 0 || prior == -95 {
-        rc
+/// The sequence counts failed batches across both mux and unit programming.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SlotFailure {
+    pub rc: i32,
+    pub seq: u32,
+    pub ioctl: bool,
+}
+
+impl SlotFailure {
+    pub const fn none() -> Self {
+        Self {
+            rc: 0,
+            seq: 0,
+            ioctl: false,
+        }
+    }
+}
+
+pub fn pmm_failure_rank(f: SlotFailure) -> u8 {
+    if f.rc == 0 {
+        0
+    } else if f.ioctl && (f.rc == -16 || f.rc == -11) {
+        3
+    } else if f.ioctl {
+        2
     } else {
-        prior
+        1
+    }
+}
+
+pub fn pmm_prefer_failure(a: SlotFailure, b: SlotFailure) -> SlotFailure {
+    let prior = pmm_failure_rank(a);
+    let next = pmm_failure_rank(b);
+    if next > prior || (next == prior && next > 0 && b.seq < a.seq) {
+        b
+    } else {
+        a
     }
 }
 
 pub fn pmm_programming_error(
     required_mask: u32,
     armed_units: u32,
-    slot_errors: &[i32; 13],
+    failures: &[SlotFailure; 13],
     default_rc: i32,
 ) -> i32 {
     let missing = required_mask & !pmm_armed_counter_mask(armed_units);
-    let mut best = 0;
+    let mut best = SlotFailure::none();
     let mut slot = 0u32;
     while slot < 13 {
         if armed_units & (1u32 << slot) == 0
             && (required_mask == 0 || pmm_unit_counter_mask(slot) & missing != 0)
         {
-            best = pmm_prefer_error(best, slot_errors[slot as usize]);
+            best = pmm_prefer_failure(best, failures[slot as usize]);
         }
         slot += 1;
     }
-    if best == 0 || best == -95 {
-        default_rc
+    if best.ioctl {
+        best.rc
     } else {
-        best
+        default_rc
     }
 }
 

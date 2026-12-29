@@ -144,24 +144,47 @@ theorem pmm_unit_counter_mask_exact (slot : U32) :
     show 1#u32 <<< 14#i32 = ok 16384#u32 from rfl]
   split <;> first | rfl | (split <;> first | contradiction | rfl)
 
-def preferError (prior rc : I32) : I32 :=
-  if rc = 0#i32 ∨ prior = (-16)#i32 ∨ prior = (-11)#i32 then prior
-  else if rc = (-16)#i32 ∨ rc = (-11)#i32 ∨ prior = 0#i32 ∨ prior = (-95)#i32 then rc
-  else prior
+def noFailure : pma.SlotFailure := ⟨0#i32, 0#u32, false⟩
 
-theorem pmm_prefer_error_exact (prior rc : I32) :
-    pma.pmm_prefer_error prior rc = ok (preferError prior rc) := by
-  unfold pma.pmm_prefer_error preferError
+instance : Inhabited pma.SlotFailure := ⟨noFailure⟩
+
+theorem no_failure_exact : pma.SlotFailure.none = ok noFailure := by rfl
+
+def failureRank (f : pma.SlotFailure) : U8 :=
+  if f.rc = 0#i32 then 0#u8
+  else if f.ioctl then
+    if f.rc = (-16)#i32 ∨ f.rc = (-11)#i32 then 3#u8 else 2#u8
+  else 1#u8
+
+theorem pmm_failure_rank_exact (f : pma.SlotFailure) :
+    pma.pmm_failure_rank f = ok (failureRank f) := by
+  unfold pma.pmm_failure_rank failureRank
   split_ifs <;> first | rfl | tauto
 
-def errorStep (required armed : U32) (errors : Array I32 13#usize) (missing : U32)
-    (best : I32) (s : Nat) : I32 :=
+def preferFailure (a b : pma.SlotFailure) : pma.SlotFailure :=
+  if failureRank b > failureRank a ∨
+      (failureRank b = failureRank a ∧ failureRank b > 0#u8 ∧ b.seq < a.seq)
+  then b else a
+
+theorem pmm_prefer_error_exact (a b : pma.SlotFailure) :
+    pma.pmm_prefer_failure a b = ok (preferFailure a b) := by
+  simp only [pma.pmm_prefer_failure, pmm_failure_rank_exact, bind_ok, preferFailure]
+  split_ifs <;> first | rfl | tauto
+
+theorem pmm_prefer_failure_earlier (a b : pma.SlotFailure)
+    (tie : failureRank a = failureRank b) (positive : failureRank b > 0#u8)
+    (earlier : b.seq < a.seq) :
+    pma.pmm_prefer_failure a b = ok b := by
+  simp only [pmm_prefer_error_exact, preferFailure, tie, positive, earlier, and_self, or_true, ite_true]
+
+def errorStep (required armed : U32) (errors : Array pma.SlotFailure 13#usize) (missing : U32)
+    (best : pma.SlotFailure) (s : Nat) : pma.SlotFailure :=
   if armed &&& (⟨1#32 <<< s⟩ : U32) = 0#u32 ∧
       (required = 0#u32 ∨ unitCounters ⟨BitVec.ofNat 32 s⟩ &&& missing ≠ 0#u32)
-    then preferError best errors.val[s]! else best
+    then preferFailure best errors.val[s]! else best
 
-private theorem programming_loop_exact (required armed : U32) (errors : Array I32 13#usize)
-    (missing : U32) (best : I32) (s : U32) :
+private theorem programming_loop_exact (required armed : U32) (errors : Array pma.SlotFailure 13#usize)
+    (missing : U32) (best : pma.SlotFailure) (s : U32) :
     pma.pmm_programming_error_loop required armed errors missing best s =
       ok ((List.range' s.val (13 - s.val)).foldl (errorStep required armed errors missing) best) := by
   unfold pma.pmm_programming_error_loop
@@ -194,51 +217,71 @@ private theorem programming_loop_exact (required armed : U32) (errors : Array I3
 termination_by 13 - s.val
 decreasing_by scalar_tac
 
-def programmingError (required armed : U32) (errors : Array I32 13#usize) (fallback : I32) : I32 :=
+def programmingError (required armed : U32) (errors : Array pma.SlotFailure 13#usize) (fallback : I32) : I32 :=
   let best := (List.range' 0 13).foldl
-    (errorStep required armed errors (required &&& ~~~(armedCounters armed))) 0#i32
-  if best = 0#i32 ∨ best = (-95)#i32 then fallback else best
+    (errorStep required armed errors (required &&& ~~~(armedCounters armed))) noFailure
+  if best.ioctl then best.rc else fallback
 
-theorem pmm_programming_error_exact (required armed : U32) (errors : Array I32 13#usize)
+theorem pmm_programming_error_exact (required armed : U32) (errors : Array pma.SlotFailure 13#usize)
     (fallback : I32) :
     pma.pmm_programming_error required armed errors fallback =
       ok (programmingError required armed errors fallback) := by
   simp only [pma.pmm_programming_error, pmm_armed_counter_mask_exact, lift, bind_ok,
-    programming_loop_exact, programmingError, show (0#u32).val = 0 from rfl, Nat.sub_zero]
-  split_ifs <;> first | rfl | tauto
+    no_failure_exact, programming_loop_exact, programmingError, show (0#u32).val = 0 from rfl, Nat.sub_zero]
+  split <;> rfl
 
--- With every unit except DRAM armed, only slot 9 contributes even if
--- unrelated entries contain retryable errors.
-theorem pmm_programming_error_dram (errors : Array I32 13#usize) :
+-- With every unit except DRAM armed, only slot 9 contributes.
+theorem pmm_programming_error_dram (errors : Array pma.SlotFailure 13#usize) :
     pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 =
-      ok (if errors.val[9]! = 0#i32 ∨ errors.val[9]! = (-95)#i32 then (-95)#i32 else errors.val[9]!) := by
+      ok (let f := preferFailure noFailure errors.val[9]!
+          if f.ioctl then f.rc else (-95)#i32) := by
   rw [pmm_programming_error_exact]
-  have first (rc : I32) : preferError 0#i32 rc = rc := by
-    by_cases h : rc = 0#i32 <;> simp [preferError, h]
-  change ok (if preferError 0#i32 errors.val[9]! = 0#i32 ∨
-    preferError 0#i32 errors.val[9]! = (-95)#i32 then (-95)#i32 else preferError 0#i32 errors.val[9]!) = _
-  rw [first]
+  rfl
 
-theorem pmm_dram_ioctl_and_rejection (errors : Array I32 13#usize) :
-    (errors.val[9]! = (-5)#i32 →
+theorem pmm_dram_ioctl_and_rejection (errors : Array pma.SlotFailure 13#usize) :
+    (errors.val[9]! = ⟨(-5)#i32, 1#u32, true⟩ →
       pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 = ok (-5)#i32) ∧
-    (errors.val[9]! = (-95)#i32 →
+    (errors.val[9]! = ⟨(-95)#i32, 1#u32, false⟩ →
       pma.pmm_programming_error 8#u32 7679#u32 errors (-95)#i32 = ok (-95)#i32) := by
   constructor <;> intro h <;> rw [pmm_programming_error_dram, h] <;> rfl
 
-theorem pmm_programming_error_no_units (errors : Array I32 13#usize) :
+theorem pmm_programming_error_no_units (errors : Array pma.SlotFailure 13#usize) :
     pma.pmm_programming_error 8#u32 0#u32 errors (-5)#i32 =
-      ok (if errors.val[9]! = 0#i32 ∨ errors.val[9]! = (-95)#i32 then (-5)#i32 else errors.val[9]!) := by
+      ok (let f := preferFailure noFailure errors.val[9]!
+          if f.ioctl then f.rc else (-5)#i32) := by
   rw [pmm_programming_error_exact]
-  change ok (if preferError 0#i32 errors.val[9]! = 0#i32 ∨
-    preferError 0#i32 errors.val[9]! = (-95)#i32 then (-5)#i32 else preferError 0#i32 errors.val[9]!) = _
-  have first (rc : I32) : preferError 0#i32 rc = rc := by
-    by_cases h : rc = 0#i32 <;> simp [preferError, h]
-  rw [first]
+  rfl
 
-theorem pmm_retryable_priority (prior : I32) (busy : prior ≠ (-16)#i32) (again : prior ≠ (-11)#i32) :
-    pma.pmm_prefer_error prior (-16)#i32 = ok (-16)#i32 ∧
-    pma.pmm_prefer_error prior (-11)#i32 = ok (-11)#i32 := by
-  simp [pmm_prefer_error_exact, preferError, busy, again]
+theorem pmm_unsupported_ioctl_vs_rejection (errors : Array pma.SlotFailure 13#usize)
+    (seq : U32) (ioctl : Bool) (h : errors.val[9]! = ⟨(-95)#i32, seq, ioctl⟩) :
+    pma.pmm_programming_error 8#u32 0#u32 errors (-5)#i32 =
+      ok (if ioctl then (-95)#i32 else (-5)#i32) := by
+  rw [pmm_programming_error_no_units, h]
+  cases ioctl <;> rfl
+
+private theorem dram_sm_fold (errors : Array pma.SlotFailure 13#usize) :
+    programmingError 9#u32 7678#u32 errors (-95)#i32 =
+      (let f := preferFailure (preferFailure noFailure errors.val[0]!) errors.val[9]!
+       if f.ioctl then f.rc else (-95)#i32) := by rfl
+
+private theorem sm_fold (errors : Array pma.SlotFailure 13#usize) :
+    programmingError 1#u32 7678#u32 errors (-95)#i32 =
+      (let f := preferFailure noFailure errors.val[0]!
+       if f.ioctl then f.rc else (-95)#i32) := by rfl
+
+theorem pmm_dram_mux_before_sm_unit (errors : Array pma.SlotFailure 13#usize)
+    (sm : errors.val[0]! = ⟨(-5)#i32, 2#u32, true⟩)
+    (dram : errors.val[9]! = ⟨(-13)#i32, 1#u32, true⟩) :
+    pma.pmm_programming_error 9#u32 7678#u32 errors (-95)#i32 = ok (-13)#i32 ∧
+    pma.pmm_programming_error 1#u32 7678#u32 errors (-95)#i32 = ok (-5)#i32 := by
+  rw [pmm_programming_error_exact, pmm_programming_error_exact, dram_sm_fold, sm_fold, sm, dram]
+  exact ⟨rfl, rfl⟩
+
+theorem pmm_retryable_priority (prior : pma.SlotFailure) (seq : U32)
+    (lower : failureRank prior < 3#u8) :
+    pma.pmm_prefer_failure prior ⟨(-16)#i32, seq, true⟩ = ok ⟨(-16)#i32, seq, true⟩ ∧
+    pma.pmm_prefer_failure prior ⟨(-11)#i32, seq, true⟩ = ok ⟨(-11)#i32, seq, true⟩ := by
+  constructor <;> rw [pmm_prefer_error_exact, preferFailure] <;> split
+  all_goals first | rfl | (rename_i h; exact False.elim (h (Or.inl lower)))
 
 end PmaProof

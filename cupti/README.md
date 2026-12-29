@@ -200,6 +200,10 @@ generation in `out[2]`. A new attachment or automatic open gets a fresh
 generation. Its high word mixes the loader count and instance address
 to distinguish reloads at the same address and simultaneous mappings.
 The bounded seqlock returns `-EBUSY` after four unsuccessful attempts.
+For CUPTI 12 and 13, backend `-EBUSY` and `-EAGAIN` map to
+`CUPTI_ERROR_NOT_READY` (13). An occupied profiler slot or exhausted
+handle table returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12).
+`cuptiGetResultString` distinguishes both codes.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
 packet. When `rupti_pm_peaks` is available, Enable can use
@@ -208,8 +212,8 @@ one lock. A successful atomic open with generation zero triggers one
 immediate `rupti_pm_auto_close` and returns 27. Without the query symbol,
 Enable uses `rupti_pm_auto_open` or returns 27 if that is missing too.
 If another collector appeared after the snapshot probe, atomic open
-returns `-EEXIST` without writing the output. Enable and GetCounterAvailability return 12. A retry can
-borrow the collector without taking responsibility for closing it.
+returns `-EEXIST` without writing the output. Enable and GetCounterAvailability
+return 13. A retry can borrow the collector without taking responsibility for closing it.
 Each available `_gen` callback checks the saved generation under
 the collector lock before start, stop, drain or close. This includes
 SM-only reads and every round of a multi-batch drain. A mismatch leaves
@@ -220,7 +224,7 @@ If the query fails, Enable publishes no handle and GetCounterAvailability
 leaves the mask untouched. Absence or generation zero returns 27 without
 a close. Other failures trigger one immediate rollback close. Even if
 close is busy, the profiler discards the reader and returns the query
-error (12 for busy). Without an identity, retrying could close a
+error (13 for busy). Without an identity, retrying could close a
 replacement. Only a missing query symbol permits legacy operation.
 
 GetCounterAvailability saves any known identity before writing the
@@ -229,7 +233,7 @@ device for retry, including on legacy providers with no query symbol.
 GetCounterAvailability and Enable retry before opening. Deinitialize and
 Finalize also retry. Before each unchecked close the profiler rechecks any
 saved identity. Confirmed loss clears the pending close without touching
-the replacement. A busy identity check returns 12 and keeps the close
+the replacement. A busy identity check returns 13 and keeps the close
 pending, even when the close itself reported `-ENODEV`.
 
 Both auto-close exports stop an owned DMA stream before teardown. A stop
@@ -238,7 +242,7 @@ failure preserves the DMA mapping and generation for another close attempt.
 Start rechecks identity before allocating the ring, including after the
 final Decode. Only a missing query symbol permits an unidentified legacy
 stream with zero rates. Once the symbol appears, Start requires a valid
-generation. A busy query or stream start returns 12. An I/O error,
+generation. A busy query or stream start returns 13. An I/O error,
 generation zero or an identity mismatch returns 27.
 
 Start allocates the ring and drain batch before arming DMA. If either
@@ -247,27 +251,27 @@ calling start or stop. A failed backend start releases both mappings and
 retains the identity for retry on the same object. Each Start resets LTS
 to zero.
 
-With a known identity, plans using LTS slot 2 or DRAM slots 3, 9 or 10
-check ownership before every DMA read, up to 16 per pull. SM-only
-plans also query before every read unless `rupti_pm_stream_drain_gen`
-checks the generation under lock. That callback saves the query during
-live Decode and the initial Stop drain. Decode always checks a deferred
-hardware tail. Stop independently checks ownership before each stop
-attempt unless `rupti_pm_stream_stop_gen` validates an SM-only stop.
-A check returning `-EBUSY` or `-EAGAIN` maps to status 12. A missing or
-replaced collector returns 27 before another read or completion. If the
-backend has already stopped and the pre-drain check was busy, retry
-with Decode.
+For an identified session, `rupti_pm_stream_drain_gen` checks the generation
+and writes the stream’s LTS rate through its optional seventh argument,
+`uint64_t *lts_peak_out`, under the same slot lock. A successful read
+reports zero if the clock is unavailable. CUPTI keeps the maximum rate
+across successful rounds without a separate peak query. This includes
+deferred tails and empty final reads. Restarting DMA on that collector
+cannot change the peak already captured for the stopped session.
 
-A nonempty batch, an overflow with zero snapshots and a stopped short
-read each require confirmation on these checked paths. Even an empty
-read can race a replacement.
-Decode rechecks the generation and DRAM rate before copying samples or
-reporting completion. A mismatch leaves the refresh pending and preserves
-the image, read cursor, stop reason and overflow flag. Stop and Decode
-retry a pending refresh before another pull. Once the stopped tail is
-confirmed, buffered samples use the saved peak even if the provider
-changes or disappears.
+Without this callback, CUPTI checks a saved identity before every read,
+up to 16 times per pull. A nonempty batch, overflow or stopped short read
+requires another check of the generation and DRAM rate before Decode
+copies samples or reports completion. A failed check preserves the image,
+cursor, stop reason and overflow flag. A pending peak is retried before
+another pull. Once confirmed, the tail can be decoded even if the
+provider disappears.
+
+Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
+validates an SM-only stop. If the hardware stop is busy, Stop returns 13
+and the session stays running. Retry Stop. Once the hardware stops, Stop
+returns `CUPTI_SUCCESS` (0) even if its first drain fails. Call Decode
+to finish the tail. Decode returns 13 while busy or 27 on replacement.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -283,11 +287,11 @@ DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. When a required counter is missing,
 the backend attempts to disarm the successful units before triggering.
 The first relevant `-EBUSY` or `-EAGAIN` takes priority. Either makes
-Start return `CUPTI_ERROR_NOT_READY` (12) and release the ring and DMA
-batch for immediate retry. Otherwise the first ioctl error survives
-rollback, including `-EIO` when a required DRAM batch fails while SM
-units arm. Register rejection or absent TPCs alone yield
-`-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. Both map to 27.
+Start return `CUPTI_ERROR_NOT_READY` (13) and release the ring and DMA
+batch for immediate retry. Otherwise the first relevant ioctl error in batch order
+across muxes and units survives rollback. An ioctl returning
+`-EOPNOTSUPP` retains that error even if no units arm.
+Register rejection or absent TPCs alone yield `-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. Both map to 27.
 A zero mask or the legacy two-argument start accepts any nonempty set
 of units.
 Both low-level start calls return `-EBUSY` on a running collector or
@@ -301,15 +305,15 @@ stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
 ownership under lock and needs no separate pre-close peak query.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
-rate confirms loss. Stop reports 27. Disable and Finalize release local
-state without closing a replacement.
+rate confirms loss. Loss detected before hardware stop returns 27.
+Disable and Finalize release local state without closing a replacement.
 
 Other query failures preserve the handle and buffers. A busy query
-returns 12 and an I/O error returns 27 before the corresponding stop
+returns 13 and an I/O error returns 27 before the corresponding stop
 or close. Retry on the same handle. A failed stop, including an ioctl returning
 `-ENODEV`, keeps the session and buffers live unless a separate ownership
 check confirms loss. If close fails, the handle and identity survive for
-another Disable or Finalize. A busy close returns 12. A close returning
+another Disable or Finalize. A busy close returns 13. A close returning
 `-ENODEV` requires a fresh query to confirm loss. For a legacy collector, a
 stop or close returning `-ENODEV` triggers a snapshot probe. Only a
 snapshot result of `-ENODEV` confirms loss. Other results keep the
@@ -331,9 +335,8 @@ to decide what to do next.
 
 A short read without overflow confirms exhaustion. Two consecutive
 empty overflows after Stop also end the hardware tail with `overflow = 1`.
-Any progress resets this retry count. Decode checks ownership before
-reporting overflow and releases the stopped ring once it has copied all
-buffered samples.
+Any progress resets this retry count. Decode releases the stopped ring
+once it has copied all buffered samples and confirmed the tail.
 A successful final peak retry can release the ring on that same call,
 even if the image fills exactly.
 
@@ -397,16 +400,16 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 553/553 core
-functions (777/777 including 224 loop definitions and bodies), with
-2,350 theorems across 25,377 audited declarations.
-Control-flow checks span 2,513 MIR bodies in 44/44
-Rust files, with 1,120 `Requires` claims in 1,118 theorems.
-The [source budget](../tests/budget.sh) counts 32,007 production
-SLOC, including 9,383 in the verified core and 20,045 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 555/555 core
+functions (779/779 including 224 loop definitions and bodies), with
+2,359 theorems across 25,440 audited declarations.
+Control-flow checks span 2,518 MIR bodies in 44/44
+Rust files, with 1,121 `Requires` claims in 1,119 theorems.
+The [source budget](../tests/budget.sh) counts 32,113 production
+SLOC, including 9,445 in the verified core and 20,060 in the CUPTI layer.
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,810 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,811 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

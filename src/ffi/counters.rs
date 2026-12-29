@@ -866,7 +866,17 @@ pub unsafe extern "C" fn rupti_pm_stream_drain(
     count_out: *mut usize,
     overflow_out: *mut i32,
 ) -> i32 {
-    unsafe { stream_drain_inner(ordinal, 0, out, max_out, count_out, overflow_out) }
+    unsafe {
+        stream_drain_inner(
+            ordinal,
+            0,
+            out,
+            max_out,
+            count_out,
+            overflow_out,
+            core::ptr::null_mut(),
+        )
+    }
 }
 
 #[no_mangle]
@@ -877,11 +887,22 @@ pub unsafe extern "C" fn rupti_pm_stream_drain_gen(
     max_out: usize,
     count_out: *mut usize,
     overflow_out: *mut i32,
+    lts_peak_out: *mut u64,
 ) -> i32 {
     if expected_gen == 0 {
         return -22;
     }
-    unsafe { stream_drain_inner(ordinal, expected_gen, out, max_out, count_out, overflow_out) }
+    unsafe {
+        stream_drain_inner(
+            ordinal,
+            expected_gen,
+            out,
+            max_out,
+            count_out,
+            overflow_out,
+            lts_peak_out,
+        )
+    }
 }
 
 unsafe fn stream_drain_inner(
@@ -891,8 +912,12 @@ unsafe fn stream_drain_inner(
     max_out: usize,
     count_out: *mut usize,
     overflow_out: *mut i32,
+    lts_peak_out: *mut u64,
 ) -> i32 {
     if !valid(count_out, 1) || !valid(overflow_out, 1) || (max_out > 0 && !valid(out, max_out)) {
+        return -22;
+    }
+    if !lts_peak_out.is_null() && !valid(lts_peak_out, 1) {
         return -22;
     }
     let mut os = SysCounterOs {
@@ -907,15 +932,19 @@ unsafe fn stream_drain_inner(
         };
         let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice);
         if rc == 0 {
+            let mut variant = pma::Variant::Legacy;
+            let mut khz = 0;
             if let Some(client) = state.as_ref().and_then(|a| a.owned.as_ref()) {
                 if let Some(v) = client.programmed {
-                    let khz = client.stream.lts_clk_khz;
-                    if khz > 0 {
-                        let slices = slot.lts_count.load(Ordering::Relaxed);
-                        let lts = pma::peak_lts_sectors_per_sec(v, slices, khz);
-                        update_lts_peak(slot, lts);
-                    }
+                    variant = v;
+                    khz = client.stream.lts_clk_khz;
                 }
+            }
+            let slices = slot.lts_count.load(Ordering::Relaxed);
+            let lts_sps = pma::peak_lts_sectors_per_sec(variant, slices, khz);
+            update_lts_peak(slot, lts_sps);
+            if !lts_peak_out.is_null() {
+                unsafe { lts_peak_out.write(lts_sps) };
             }
             unsafe {
                 *count_out = count;

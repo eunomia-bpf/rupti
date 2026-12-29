@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,350 theorems** across **25,377 audited declarations**.
+The build checks **2,359 theorems** across **25,440 audited declarations**.
 
-- **Executable value semantics** cover **553/553 production functions**
-  (**777/777** including 224 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **555/555 production functions**
+  (**779/779** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,513 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,518 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,120** kernel-checked `Requires` claims in **1,118** theorems.
+  contains **1,121** kernel-checked `Requires` claims in **1,119** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -82,7 +82,7 @@ increments. LTS updates preserve both the generation and the DRAM rate.
 The reader checks for an even sequence and the current PID, reads all
 three words, issues an acquire fence and rechecks the sequence. It
 rejects generation zero before writing the output.
-Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
+Four unsuccessful attempts return `-EBUSY`, which maps to status 13.
 
 The generation combines an odd per-load seed in the high word with the
 low 32 bits of an atomic fetch-and-add. The proofs check the seed
@@ -105,10 +105,11 @@ callbacks only on success. Without `rupti_pm_peaks`, it skips the atomic
 opener and tries the legacy callback. If an atomic provider reports success
 with generation zero, the only subsequent indirect call is the rollback
 close on the same ordinal, before returning `-ENODEV`. A competing open
-returns 12 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
+returns 13 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
 The four generation-bound exports reject zero with `-EINVAL` before
-entering their shared implementations. Drain checks both scalar outputs
-and the snapshot span for a nonzero capacity before lock acquisition.
+entering their shared implementations. Drain validates the count and overflow outputs,
+the snapshot span for a nonzero capacity and any non-null seventh
+argument (`uint64_t *lts_peak_out`) before lock acquisition.
 Inside `access`, the nonzero path loads the generation with acquire
 ordering and compares it before invoking the operation. A mismatch
 returns `-ENODEV` without dispatching the operation or writing outputs.
@@ -141,37 +142,44 @@ identity. Confirmed loss clears local state without closing the replacement.
 Other query errors retain the reader, device, identity and pending flag.
 A close returning `-ENODEV` needs a second check confirming loss.
 A matching identity maps the original error to 27. An inconclusive
-check propagates its own status, including 12 for `-EBUSY`.
+check propagates its own status, including 13 for `-EBUSY`.
 
 Start checks a retained identity or records a newly acquired one before
 ring allocation and backend startup. Only a missing query symbol and
 an unidentified reader together allow fallback. The DMA path maps the
 batch before starting the stream. A null ring or batch mapping returns
 status 8. The batch failure path reaches neither start nor stop. The
-result index proof maps 8 to index 10 in the 11-name table, where
-`cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`.
+result index proof maps 8 to index 10 in the 12-name table, where
+`cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`. It maps
+`CUPTI_ERROR_NOT_READY` (13) to index 11 and
+`CUPTI_ERROR_MAX_LIMIT_REACHED` (12) to index 3. The latter covers
+slot and handle limits.
 A failed start unmaps the batch before mapping the exact
 backend errno to a public status. `profiler_pm_status_spec` maps both
-`-EBUSY` and `-EAGAIN` to 12. Start then releases the ring and preserves
+`-EBUSY` and `-EAGAIN` to 13. Start then releases the ring and preserves
 the identity for retry.
 
-The control-flow proofs check the four slot shifts, their union (1548)
-and the ownership dispatch. On identified DMA streams, plans using LTS
-slot 2 or DRAM slots 3, 9 or 10 require checks. Decode also checks any
-deferred hardware tail after Stop. `profiler_pull_unchecked_requires_owner`
-covers the fallback path even for SM-only plans. Only a generation-bound
-drain lets these plans skip the query during live Decode or the first
-Stop drain.
-The first read and each path from one read to the next cross the
-ownership guard. Its checked branch queries the collector
-before the read. A retryable error returns 12 and an identity mismatch
-returns 27. Both paths exit without another read, preserve earlier
-rounds and leave the tail unresolved. Stop returns
-the pull status without storing it as a worker error.
+The control-flow proofs check the four slot shifts and their union (1548).
+With a saved generation, `profiler_drain_generation_callback` checks the
+seven arguments to `rupti_pm_stream_drain_gen`. Inside the locked operation,
+`peaks_drain_locked_output` ties the clock to the drained client.
+`peaks_update_before_output` places publication before the optional
+output write. `profiler_drain_generation_peak` checks that only a successful
+round contributes to the session maximum. The final short read therefore
+captures the rate before another start can reset the collector’s peak.
+
+`profiler_pull_unchecked_requires_owner` checks that the absence of this
+callback selects the ownership query for identified sessions, including
+SM-only plans. The first read and every subsequent round pass the guard.
+On the fallback path a retryable query error returns 13 and an identity
+mismatch returns 27. Both preserve earlier rounds and leave the tail
+unresolved. A failed hardware stop leaves the session running. After
+hardware success the DMA branch discards the eager pull status and
+returns zero. Decode reports outstanding errors before copying samples.
 
 The pending-bit proof follows the extracted branches for all combinations
 of the ownership guard, batch presence, overflow, stopped state and remaining data.
-A checked pull sets `peak_pending` after any nonempty round, even a single
+A fallback pull with a saved identity sets `peak_pending` after any nonempty round, even a single
 priming snapshot. Overflow alone or a stopped short read also sets the bit.
 A live empty read without overflow leaves it unchanged. Decode confirms
 ownership before exposing the latched overflow, including on retry.
@@ -192,9 +200,9 @@ or DRAM rate mismatch returns 1 before DMA drain, ring catch-up or sample
 copy. The independent rate check also applies if two tags collide.
 
 Stop and Decode record overflow, the hardware tail state and the need for
-a peak refresh even if a later read fails. Both skip the drain if a peak
+a fallback peak refresh even if a later read fails. Both skip the drain if a peak
 was pending on entry. A pending batch or tail requires a refresh.
-The shared path checks the generation and DRAM rate against Start before
+The fallback path checks the generation and DRAM rate against Start before
 taking the maximum LTS rate or clearing the bit. Either mismatch returns
 27 from the refresh and preserves the prior maximum and pending bit.
 Stop leaves this failure for Decode to report. Decode propagates the
@@ -212,8 +220,9 @@ reader, the capped publication loop and re-priming on hardware overflow.
 `exec_stream_batch_ops_empty_noop` proves that an empty batch leaves
 the state unchanged. For mux and unit writes, `exec_stream_batch_ops_status`
 proves that the helper clears the reply count and preserves any nonzero
-ioctl result. After a successful ioctl, a count above 124 or a nonzero
-register status returns `-95`. A clean reply returns zero.
+ioctl result as `(rc, true)`. After a successful ioctl, a count above 124
+or a nonzero register status returns `(-95, false)`. A clean reply
+returns `(0, false)`.
 
 `pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
 the dependent slots for each broadcast write and logical TPC group.
@@ -241,14 +250,19 @@ unknown bits with `-95` before writing registers, even on restart.
 
 `pmm_unit_counter_mask_exact` identifies the inputs for each unit,
 including counter bit 8 on both LTS units. `record_stream_error_exact`
-checks the per-slot updates after failed mux or unit writes. Missing TPCs
-leave the error array unchanged. `pmm_programming_error_exact` folds
-over 13 slots. It skips armed units and, for a nonzero plan, ignores
-units unrelated to missing counters. The first `-16` or `-11` wins,
-followed by the first nonzero error other than `-95`. With other units
-armed, `pmm_dram_ioctl_and_rejection` proves that a DRAM ioctl failure
-of `-5` survives while register rejection returns `-95`. When no units
-arm, register rejection alone falls back to `-5`.
+checks the per-slot updates after failed mux or unit writes. Each failure
+increments one shared sequence number before updating its dependent slots.
+Missing TPCs leave the array unchanged. `pmm_programming_error_exact`
+folds over the 13 slots, skipping armed units and failures unrelated to
+missing counters. `pmm_failure_rank_exact` ranks retryable ioctls above
+other ioctl errors, then register rejection, then no failure.
+`pmm_prefer_failure_earlier` breaks positive-rank ties by occurrence.
+`pmm_dram_mux_before_sm_unit` selects an earlier DRAM mux error of `-13`
+over a later SM error of `-5` for a combined plan and selects `-5` for
+SM alone. `pmm_unsupported_ioctl_vs_rejection` distinguishes a genuine
+ioctl `-95` from register rejection when no units arm. Only the latter
+falls back to `-5`. With other units armed, `pmm_dram_ioctl_and_rejection`
+preserves ioctl `-5` and maps register rejection to `-95`.
 
 `exec_periodic_setup_ops_missing_required` proves that a nonempty set
 missing a required counter attempts to disarm the recorded bases and
@@ -321,7 +335,7 @@ the query and the call.
 Only `-ENODEV` from the identity check confirms loss. This includes a
 missing collector, generation zero and a generation or DRAM mismatch.
 `collector_status` propagates every other error unchanged. A busy query
-returns 12 and an I/O error returns 27 at the public boundary. Both paths
+returns 13 and an I/O error returns 27 at the public boundary. Both paths
 preserve the ring and handle. If the check fails before stop, no stop or
 close runs. If it fails after stop, retry skips the completed stop.
 
@@ -383,18 +397,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,383 |
+| Verified safe Rust modules (`src/core/`) | 9,445 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,259 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,045 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,060 |
 | Public headers | 207 |
-| Total | 32,007 |
+| Total | 32,113 |
 
-The verified core accounts for **29.32%** of production SLOC. The native
-TCB accounts for **22,624 SLOC (70.68%)**, including the 113-line atomic
-adapter and 22,511 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.417. Rust FFI and CUPTI contain
-**1,810** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **29.41%** of production SLOC. The native
+TCB accounts for **22,668 SLOC (70.59%)**, including the 113-line atomic
+adapter and 22,555 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.419. Rust FFI and CUPTI contain
+**1,811** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

@@ -1575,8 +1575,8 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_pm_status(-1), 35);
     assert_eq!(profiler_pm_status(0x1b), 35);
     assert_eq!(profiler_pm_status(0x6b), 35);
-    assert_eq!(profiler_pm_status(-16), 12);
-    assert_eq!(profiler_pm_status(-11), 12);
+    assert_eq!(profiler_pm_status(-16), 13);
+    assert_eq!(profiler_pm_status(-11), 13);
     assert_eq!(profiler_pm_status(-19), 27);
 
     assert_eq!(
@@ -2071,6 +2071,7 @@ fn shim_cupti_ops_helpers_match_specs() {
     assert_ne!(handle_hash(0x1234_5678), 0);
 
     assert_eq!(cupti_result_index(0), Some(0));
+    assert_eq!(cupti_result_index(13), Some(11));
     assert_eq!(cupti_result_index(39), Some(9));
     assert_eq!(cupti_result_index(2), None);
     assert_eq!(cupti_result_index(-1), None);

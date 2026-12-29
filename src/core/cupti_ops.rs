@@ -512,7 +512,7 @@ pub fn profiler_pm_status(rc: i32) -> i32 {
     } else if rc == 0 {
         0
     } else if rc == -16 || rc == -11 {
-        12
+        13
     } else {
         27
     }
@@ -644,6 +644,7 @@ pub fn cupti_result_index(rc: i32) -> Option<usize> {
         35 => Some(8),
         39 => Some(9),
         8 => Some(10),
+        13 => Some(11),
         _ => None,
     }
 }

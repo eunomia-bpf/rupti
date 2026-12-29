@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,350 theorems across 25,377 audited declarations |
-| Executable value semantics | 553/553 functions and 224/224 loop definitions and bodies (777/777 total) |
-| Control flow | 2,513 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
-| Production code | 32,007 SLOC, including 9,383 verified core (29.32%) and 22,624 native TCB (70.68%) |
-| Native code | 22,511 FFI/C SLOC (2,259 FFI, 20,045 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,810 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 2,359 theorems across 25,440 audited declarations |
+| Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
+| Control flow | 2,518 distinct MIR bodies from 44/44 Rust files, 1,121 `Requires` claims in 1,119 theorems |
+| Production code | 32,113 SLOC, including 9,445 verified core (29.41%) and 22,668 native TCB (70.59%) |
+| Native code | 22,555 FFI/C SLOC (2,288 FFI, 20,060 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,811 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -120,8 +120,9 @@ words and the published peaks unchanged. The test detaches and reattaches
 on the same ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
 for `rupti_pm_auto_close_gen`, `rupti_pm_stream_start_gen`,
 `rupti_pm_stream_stop_gen` and `rupti_pm_stream_drain_gen`. Invalid drain
-pointers take precedence over a stale generation. The packet, count,
-overflow flag and current peak triple remain unchanged.
+pointers, including a misaligned optional `lts_peak_out`, take precedence
+over a stale generation. The packet, count, overflow flag, LTS output
+and current peak triple remain unchanged.
 
 The reload variant links only to the dynamic loading interface. It checks
 that `dlclose` unloaded the library, then attaches ordinal 0 on a second
@@ -132,7 +133,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 36 OpenRM tests compares all 8,192 unit masks with the
+One of the 37 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -166,9 +167,12 @@ and unit batch. Required plans preserve each ioctl error through disarm.
 Register rejection returns `-EOPNOTSUPP` when SM units arm. An SM-only
 plan still starts in each case. A separate test checks that `-EAGAIN`
 outranks both `-EIO` and register rejection in either slot order.
+An earlier DRAM mux `-EACCES` beats a later SM unit `-EIO` for a combined
+plan. The SM-only plan returns `-EIO`. When all units fail, a genuine
+ioctl `-EOPNOTSUPP` survives and register rejection yields `-EIO`.
 A TPC mux failure preserves `-ENODEV`. When every mux is busy, both a zero
 mask and a required mask return `-EBUSY`. The generation-bound CUPTI test
-checks that Start maps both retryable errors to 12, unmaps the ring and
+checks that Start maps both retryable errors to 13, unmaps the ring and
 DMA batch, leaves the handle idle and succeeds on immediate retry.
 
 The R535 mock rejects the 128-byte memory allocation and accepts the
@@ -186,8 +190,8 @@ one snapshot each at 1,000,000 and 1,100,000 ns. The LTS delta is
 37,402,000 sectors and the recorded clock is 1,917,000 kHz.
 
 The profiler stream test runs under both CUPTI profiles. A busy peak
-query returns 12 from Start before DMA begins. Retrying yields 50% DRAM
-throughput. With a 299-sample ring, the first Decode returns 12. The retry
+query returns 13 from Start before DMA begins. Retrying yields 50% DRAM
+throughput. With a 299-sample ring, the first Decode returns 13. The retry
 copies all 299 intervals from 100,000 to 30,000,000 ns. With an intervening
 Stop it reports `OTHER` (0) in a 512-sample image. With a 299-sample
 image it reports `COUNTER_DATA_FULL` (1). The third Decode has space for
@@ -195,7 +199,7 @@ sample 300 ending at 30,100,000 ns and reports `END_OF_RECORDS` (2).
 Neither call reports overflow. After Stop, a new Start succeeds immediately
 after the third Decode.
 
-With 17 full batches queued, a busy ownership check returns 12 before
+With 17 full batches queued, a busy ownership check returns 13 before
 Stop reaches hardware. The retry stops DMA, then encounters a busy
 peak refresh. The next Decode retries the peak and copies
 one buffered interval. The next Decode appends 4,096 more. Both report
@@ -212,12 +216,12 @@ the retry, the next Decode immediately reads 4,095 more intervals and fills
 the first image.
 
 On the fallback provider, live SM-only Decode and Stop return 27 for
-`-ENODEV` and 12 for either `-EBUSY` or `-EAGAIN` before the hardware
+`-ENODEV` and 13 for either `-EBUSY` or `-EAGAIN` before the hardware
 call. After recovery, the second decoded interval has 10 active cycles.
 If Stop replaces generation 1 with generation 2 before its first drain,
-Stop and both Decode retries return 27. The drain count stays zero and
+Stop succeeds and both Decode retries return 27. The drain count stays zero and
 the image, stop reason and overflow flag stay unchanged. A replacement
-after a busy Stop also leaves the new collector untouched. With generation-bound
+after a busy post-stop drain also leaves the new collector untouched. With generation-bound
 callbacks, live SM-only Decode and Stop both drain successfully with
 only the single peak query at Start.
 
@@ -242,16 +246,16 @@ For a plan that includes LTS, a refresh returning `-ENODEV` makes Decode
 return 27 and preserves the entire one-sample image at 300,000 sectors/s.
 The retry appends the second interval at 2,000,000 sectors/s without
 another DMA drain. If the second read fails after 256 snapshots, Decode
-returns 12. A failed peak retry returns 27. The successful retry delivers
+returns 13. A failed peak retry returns 27. The successful retry delivers
 all 255 intervals with no additional DMA reads.
 
-A one-time `-EBUSY` from DMA shutdown makes Stop or Disable return 12
+A one-time `-EBUSY` from DMA shutdown makes Stop or Disable return 13
 without draining. Decode reads one live interval through 200,000 ns.
 Start still returns 1. The Stop retry drains one more packet and the
 final Decode reaches 300,000 ns, reports `END_OF_RECORDS` (2) and permits
 an immediate Start.
 
-With two active slots, Finalize reports 12 for a busy stop and releases
+With two active slots, Finalize reports 13 for a busy stop and releases
 the later slot. A second Finalize succeeds, followed by successful
 Initialize and Enable calls. If the collector disappears or changes
 generation before Stop, Stop returns 27 without a hardware call.
@@ -267,7 +271,7 @@ draining either an empty or a nonempty replacement. The image, stop
 reason and overflow flag stay unchanged. The same check covers a
 deferred SM-only tail. Replacement during that read also returns 27
 and leaves the one-interval image intact. A busy post-read check returns
-12 and the retry appends the second interval without another read.
+13 and the retry appends the second interval without another read.
 
 The stopped overflow test defers the first drain to Decode. An empty
 overflow response reports overflow and `OTHER` (0). The next two snapshots
@@ -278,7 +282,7 @@ no read. With persistent overflow, the second empty read reports
 and a fresh Start succeeds. The replacement test still returns 27
 without publishing overflow.
 
-A busy peak query at Enable returns 12 without publishing a handle.
+A busy peak query at Enable returns 13 without publishing a handle.
 If the immediate rollback is also busy, the test replaces generation 1
 with generation 2. Finalize and a new Enable leave the close count at
 one. An availability query that fails with `-EIO` and a busy rollback
@@ -289,31 +293,40 @@ symbol. After a failed backend Start and replacement, Start returns 27
 without calling the backend again. Disable leaves generation 2 open.
 
 The stream tests install a collector between the snapshot and atomic
-open. Enable and GetCounterAvailability return 12 and leave it open.
-The next Enable borrows it. A busy availability close returns 12 after
+open. Enable and GetCounterAvailability return 13 and leave it open.
+The next Enable borrows it. A busy availability close returns 13 after
 writing the mask. Separate runs retry through Enable, Finalize,
 Deinitialize and GetCounterAvailability, checking the original 64-bit
 generation and snapshot count. An I/O error and a live `-ENODEV` retain
 the pending close. If the check after `-ENODEV` returns `-EBUSY`, Enable
-returns 12. A later retry leaves a confirmed replacement open.
+returns 13. A later retry leaves a confirmed replacement open.
 
 The fallback provider exposes peaks and an unchecked close. On ordinal 0,
 an initial missing collector leaves the availability mask untouched.
 After a busy close, a replacement keeps the same DRAM rate. Query errors
-return 27 and 12 without another snapshot or close. Separate retries
+return 27 and 13 without another snapshot or close. Separate retries
 through availability, Enable and Finalize detect the new generation,
 leave the replacement open and clear the pending close.
 
 After legacy Enable, a newly loaded query returns `-ENODEV`, `-EIO`,
-`-ENOSYS`, `-EBUSY` or success with generation zero. Start returns 12
+`-ENOSYS`, `-EBUSY` or success with generation zero. Start returns 13
 for busy and 27 for the other cases, with zero DMA starts. Failing the
 four-cell ring mapping and the 256-snapshot batch mapping in separate
 attempts returns 8 with zero start and stop calls. The same handle then
-receives 12 from a busy generation-bound start, then 27 for
+receives 13 from a busy generation-bound start, then 27 for
 `-EOPNOTSUPP`. The provider receives the exact plan mask. Both mappings
 are released and Stop reports an idle object. Start succeeds on retry.
-Both profiles map 8 to `CUPTI_ERROR_OUT_OF_MEMORY` through
-`cuptiGetResultString`.
+Both profiles check `cuptiGetResultString` for `CUPTI_ERROR_OUT_OF_MEMORY`
+(8), `CUPTI_ERROR_NOT_READY` (13) for retryable backend contention and
+`CUPTI_ERROR_MAX_LIMIT_REACHED` (12) for an occupied slot or handle limit.
+
+The generation-aware drain test stops hardware and immediately restarts
+the same collector after a short read. Its published rate changes to
+2,000,000 sectors/s. The original session still evaluates 15 sectors in
+100,000 ns at 300,000 sectors/s as 50%. The test repeats with a busy
+hardware stop, which returns 13. Retrying Stop succeeds even though
+the eager drain is busy. Decode returns 13 until contention clears,
+then delivers the interval without another hardware stop.
 
 A generation-aware provider returns a generation above 32 bits and
 a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero
@@ -329,7 +342,7 @@ closes by generation without making that query. A close that returns
 With a 1,024-cell ring, replacement during the first 256-snapshot read
 returns 27 before a second read. The drain count stays at one and the
 image and output fields stay unchanged. A busy check at the same point
-returns 12. Once it clears, Decode delivers all 255 buffered intervals
+returns 13. Once it clears, Decode delivers all 255 buffered intervals
 without another read. With a one-cell ring, replacement during an empty
 read after Stop and the first Decode makes both subsequent Decode calls
 return 27. Disable leaves the replacement open.
@@ -340,21 +353,21 @@ second close, and a new Enable succeeds. If stop or close returns
 `-ENODEV` while the snapshot returns `-ENOTSUP`, Disable returns 27,
 keeps the slot occupied and succeeds on retry.
 
-Replacement during the stop call returns 27 before the first drain.
-A busy check there returns 12, and Decode can resume when the original
-collector is available. Replacement during the drain is caught by the
-subsequent refresh. An ioctl returning `-ENODEV` with the original
-collector still present leaves live samples readable until Disable
-succeeds on retry. A one-shot busy close returns 12 from Disable or
+On the fallback provider, a replacement after hardware stop leaves
+Stop successful and Decode returns 27 before the first drain. If the
+post-stop check is busy, Decode can resume when the original collector
+is available. A subsequent refresh detects replacement during the drain.
+An ioctl returning `-ENODEV` with the original collector still present leaves live samples readable until Disable
+succeeds on retry. A one-shot busy close returns 13 from Disable or
 Finalize. Retrying completes the close without a second stop. A
 replacement before retry is left untouched. If the ownership check
-is busy on the second Disable, it returns 12. The third Disable sees
+is busy on the second Disable, it returns 13. The third Disable sees
 the new generation and succeeds with the close count still at one.
 
 After Stop reads two snapshots and confirms 300,000 sectors/s, disabling
 the provider leaves Decode able to copy the interval from 100,000 to
 200,000 ns with zero further peak queries. If the refresh fails at Stop
-and again at Decode, the image and output fields survive status 12 or 27.
+and again at Decode, the image and output fields survive status 13 or 27.
 Once the provider recovers, the retry reports `END_OF_RECORDS` (2) with
 space left or `COUNTER_DATA_FULL` (1) for an exact fit. Start succeeds
 immediately in both cases.

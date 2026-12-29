@@ -390,8 +390,16 @@ structure counter_ops.CounterOs (Self : Type _) where
   read_pma_packet : Self → Std.Usize → Std.U64 → RustM (Array Std.U32
     8#usize)
 
+/-- [rupti::pma::SlotFailure]
+    Source: 'src/core/pma.rs', lines 1062:0-1066:1
+    Visibility: public -/
+structure pma.SlotFailure where
+  rc : Std.I32
+  seq : Std.U32
+  ioctl : Bool
+
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1279:0-1289:1
+    Source: 'src/core/pma.rs', lines 1308:0-1318:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

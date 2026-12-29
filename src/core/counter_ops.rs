@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::manual_range_contains)]
 use crate::{
-    pma::{self, ChipProfile},
+    pma::{self, ChipProfile, SlotFailure},
     profiler_ops::{MapState, RmIds},
     rm_proto::{Batch, CardInfo, Cursor, Stream, Topology},
 };
@@ -1056,26 +1056,42 @@ pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveSta
     rc
 }
 
-fn record_stream_error(errors: &mut [i32; 13], slots: u32, rc: i32) {
+fn record_stream_error(
+    errors: &mut [SlotFailure; 13],
+    slots: u32,
+    rc: i32,
+    ioctl: bool,
+    seq: &mut u32,
+) {
+    *seq = seq.saturating_add(1);
+    let failure = SlotFailure {
+        rc,
+        seq: *seq,
+        ioctl,
+    };
     let mut slot = 0usize;
     while slot < 13 {
         if slots & (1u32 << slot) != 0 {
-            errors[slot] = pma::pmm_prefer_error(errors[slot], rc);
+            errors[slot] = pma::pmm_prefer_failure(errors[slot], failure);
         }
         slot += 1;
     }
 }
 
 /// Stream programming distinguishes a rejected register from an ioctl failure.
-pub fn exec_stream_batch_ops<O: CounterOs>(os: &mut O, profiler: RmIds, batch: &mut Batch) -> i32 {
+pub fn exec_stream_batch_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    batch: &mut Batch,
+) -> (i32, bool) {
     if batch.count == 0 {
-        return 0;
+        return (0, false);
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
     let lim = batch.count as usize;
     batch.count = 0;
     if rc != 0 {
-        return rc;
+        return (rc, true);
     }
     let mut i = 0usize;
     let mut ok = true;
@@ -1086,12 +1102,13 @@ pub fn exec_stream_batch_ops<O: CounterOs>(os: &mut O, profiler: RmIds, batch: &
         i += 1;
     }
     if !ok || lim > 124 {
-        -95
+        (-95, false)
     } else {
-        0
+        (0, false)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn program_stream_muxes_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1099,7 +1116,8 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
-    slot_errors: &mut [i32; 13],
+    slot_errors: &mut [SlotFailure; 13],
+    seq: &mut u32,
 ) -> u32 {
     let mut mux_units = 0x1fffu32;
     let mut i = 0u32;
@@ -1107,11 +1125,11 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
             let mut batch = Batch::empty(0);
             let _ = push_write_ops(&mut batch, off, val, mask);
-            let rc = exec_stream_batch_ops(os, profiler, &mut batch);
+            let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
             if rc != 0 {
                 let slots = pma::pmm_unit_mux_slot_mask(i);
                 mux_units &= !slots;
-                record_stream_error(slot_errors, slots, rc);
+                record_stream_error(slot_errors, slots, rc, ioctl, seq);
             }
         }
         i += 1;
@@ -1123,10 +1141,16 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
                 let mut batch = Batch::empty(0);
                 let _ = push_write_ops(&mut batch, off, val, mask);
-                let rc = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
                 ok = rc == 0;
                 if !ok {
-                    record_stream_error(slot_errors, pma::pmm_tpc_mux_slot_mask(group), rc);
+                    record_stream_error(
+                        slot_errors,
+                        pma::pmm_tpc_mux_slot_mask(group),
+                        rc,
+                        ioctl,
+                        seq,
+                    );
                 }
             }
         }
@@ -1148,7 +1172,8 @@ pub fn program_stream_units_ops<O: CounterOs>(
     masks: &[u32; 32],
     mux_units: u32,
     armed: &mut [u32; 13],
-    slot_errors: &mut [i32; 13],
+    slot_errors: &mut [SlotFailure; 13],
+    seq: &mut u32,
 ) -> (usize, u32) {
     let mut armed_count = 0usize;
     let mut armed_units = 0u32;
@@ -1185,9 +1210,9 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let rc = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
                 if rc != 0 {
-                    record_stream_error(slot_errors, 1u32 << slot, rc);
+                    record_stream_error(slot_errors, 1u32 << slot, rc, ioctl, seq);
                 } else if armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
@@ -1248,9 +1273,18 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     if rc1 != 0 {
         return (rc1, 0);
     }
-    let mut slot_errors = [0; 13];
-    let mux_units =
-        program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks, &mut slot_errors);
+    let mut slot_errors = [SlotFailure::none(); 13];
+    let mut seq = 0;
+    let mux_units = program_stream_muxes_ops(
+        os,
+        profiler,
+        v,
+        gpcs,
+        max_tpc,
+        masks,
+        &mut slot_errors,
+        &mut seq,
+    );
     let (armed_count, armed_units) = program_stream_units_ops(
         os,
         profiler,
@@ -1261,6 +1295,7 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         mux_units,
         armed,
         &mut slot_errors,
+        &mut seq,
     );
     if armed_count == 0 {
         return (

@@ -144,8 +144,10 @@ int rupti_pm_auto_close_gen(uint32_t ordinal, uint64_t expected_gen);
 int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval_ns, uint64_t expected_gen,
                               uint32_t required_mask);
 int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected_gen);
+/* On success, optional lts_peak_out receives this stream's sectors/s under
+ * the drain lock, or zero if its clock is unavailable. */
 int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
-                              size_t max_out, size_t *count_out, int *overflow_out);
+                              size_t max_out, size_t *count_out, int *overflow_out, uint64_t *lts_peak_out);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
 int rupti_rm_free(const rupti_rm *);
