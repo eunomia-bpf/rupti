@@ -593,6 +593,35 @@ pub fn handle_hash(key: u64) -> u32 {
     (k2 ^ (k2 >> 33)) as u32
 }
 
+/// Public callback queries never accept the bulk-update wildcards.
+pub fn callback_query_valid(domain: u32, id: u32) -> bool {
+    domain > 0 && domain <= 5 && id > 0 && id < if domain <= 2 { 1024 } else { 64 }
+}
+
+pub fn activity_attr_size(attr: u32) -> Option<usize> {
+    match attr {
+        0 | 2 => Some(8), // size_t on both supported LP64 targets
+        9 | 17 => Some(1),
+        _ => None,
+    }
+}
+
+pub fn compute_capability_supported(major: i32, _minor: i32) -> bool {
+    major >= 6
+}
+
+pub fn thread_id_type_valid(kind: u32) -> bool {
+    kind < 2
+}
+
+pub fn profiler_type_valid(kind: u32) -> bool {
+    kind <= 2
+}
+
+pub fn activity_flag_valid(enable: u8) -> bool {
+    enable <= 1
+}
+
 /// Map a CUPTI result code to its static name table index (`None` => unknown).
 pub fn cupti_result_index(rc: i32) -> Option<usize> {
     match rc {
@@ -606,6 +635,13 @@ pub fn cupti_result_index(rc: i32) -> Option<usize> {
         27 => Some(7),
         35 => Some(8),
         39 => Some(9),
+        2 => Some(10),
+        7 => Some(11),
+        10 => Some(12),
+        13 => Some(13),
+        15 => Some(14),
+        17 => Some(15),
+        46 => Some(16),
         _ => None,
     }
 }

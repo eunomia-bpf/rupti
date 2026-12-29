@@ -1,8 +1,27 @@
 # CUDA activity compatibility
 
-Each Linux profile exports 51 versioned CUPTI entry points including the 21 imported by
+Each Linux profile exports 75 versioned CUPTI entry points including the 21 imported by
 PyTorch 2.13 Kineto. It forwards CUDA calls to the installed runtime and driver. The library
 itself has no CUDA or CUPTI dependency.
+
+The [versioned ABI list](../tests/abi/cupti.abi) pins both profiles. They
+include all nine CUDA 13.0 callback functions, both result queries and all
+13 ProfilerHost functions. The CUDA 12 profile also exposes `cuptiSubscribe_v2`.
+It accepts the 32-byte CUDA 13.0 subscriber structure and reports the active
+subscriber’s name on a conflict. One subscriber can query or enable callbacks
+across the driver, runtime, resource, synchronization and NVTX domains.
+
+`cuptiGetLastError` reads and clears the calling thread’s last failure.
+Successful calls preserve it. `cuptiActivityGetAttribute` reads the current
+buffer size, pool limit, per-thread buffer flag and CUDA event timestamp flag.
+A short output reports the required size and leaves the value untouched.
+`cuptiGetContextId` shares the activity record ID registry. Device support
+starts at compute capability 6.0.
+
+`cuptiActivityFlush` ignores context and stream and flushes all buffers.
+The shim stores the flush period, thread ID preference, latency timestamp,
+launch attribute and all-sync settings until finalization. Setting the period
+does not start a timer thread. The settings alone do not change record formats.
 
 ## Run a profiler
 
@@ -144,6 +163,16 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
+Host discovery lists eight chips and 28 base metrics. Combining the returned
+bases and suffixes yields all 44 accepted metric spellings. Strings and tables
+belong to the library. Set `structSize` to `sizeof(params)` (64 bytes) for
+`cuptiProfilerHostGetMetricProperties`. The CUDA 12.9 size macro omits four
+bytes of trailing padding and reports 60, which the shim rejects. The shim
+returns fields through `metricType`. It leaves the newer CUDA 13.5 collection
+scope field untouched. PM sampling images contain no named ranges,
+so `cuptiProfilerHostGetRangeName` clears the output and returns
+`CUPTI_ERROR_NOT_SUPPORTED`.
+
 The host API builds a one-pass plan backed by a 20-bit hardware counter-slot
 mask (`MetricPlan.mask`), decoupling metric spellings and derived rollups from
 the underlying counter slots. When an external collector is not already
@@ -189,7 +218,7 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [dual-layer Lean 4 proofs](../docs/verification.md) cover 100% of safe
 Rust functions in `src/core/` (Layer 1 Aeneas/Hax) and MIR CFG call-ordering
-dominance across all 43/43 Rust files in `src/` and `cupti/src/` (Layer 2
+dominance across all 44/44 Rust files in `src/` and `cupti/src/` (Layer 2
 Charon ULLBC). Driver behavior and hardware timing are validated on live GPUs.
 
 ## Checks

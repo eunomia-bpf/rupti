@@ -7,6 +7,8 @@ use rupti::{activity, cupti_ops};
 
 use crate::state;
 
+pub(crate) use uid as context_id;
+
 const ID_SHARDS: usize = 256;
 const ID_SLOTS: usize = 256;
 const STREAM_PRIO_CAP: usize = 4096;

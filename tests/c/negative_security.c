@@ -524,6 +524,12 @@ static int (*const controls[])(void *) = {
     cuptiProfilerHostConfigAddMetrics,
     cuptiProfilerHostDeinitialize,
     cuptiProfilerHostEvaluateToGpuValues,
+    cuptiProfilerHostGetSupportedChips,
+    cuptiProfilerHostGetBaseMetrics,
+    cuptiProfilerHostGetSubMetrics,
+    cuptiProfilerHostGetMetricProperties,
+    cuptiProfilerHostGetMaxNumHardwareMetricsPerPass,
+    cuptiProfilerHostGetRangeName,
     cuptiProfilerHostGetConfigImage,
     cuptiProfilerHostGetConfigImageSize,
     cuptiProfilerHostGetNumOfPasses,
@@ -537,7 +543,15 @@ static bool child_isolated(void) {
     Q params[10] = {sizeof params};
     for (size_t i = 0; i < sizeof controls / sizeof *controls; ++i)
         if (!controls[i](params)) return false;
-    return cuptiGetStreamId(NULL, STREAM, &id) && cuptiGetStreamIdEx(NULL, NULL, 1, &id) &&
+    int support;
+    size_t n = sizeof id;
+    return cuptiActivityFlush(NULL, 0, 0) == 12 && cuptiActivityFlushPeriod(10) == 12 &&
+        cuptiActivityGetAttribute(9, &n, &id) == 12 && cuptiSetThreadIdType(1) == 12 &&
+        cuptiGetContextId(FUNC, &id) == 12 && cuptiDeviceSupported(0, &support) == 12 &&
+        cuptiDeviceVirtualizationMode(0, &id) == 12 && cuptiActivityEnableLatencyTimestamps(1) == 12 &&
+        cuptiActivityEnableLaunchAttributes(1) == 12 && cuptiActivityEnableAllSyncRecords(1) == 12 &&
+        cuptiGetLastError() == 12 && cuptiGetLastError() == 0 &&
+        cuptiGetStreamId(NULL, STREAM, &id) && cuptiGetStreamIdEx(NULL, NULL, 1, &id) &&
         cuptiGetGraphId(FUNC, &id) && cuptiGetGraphExecId(FUNC, &id) &&
         cuptiGetGraphNodeId(FUNC, &stamp) && cuptiGetDeviceId(NULL, &id) &&
         cuptiGetTimestamp(&stamp) && cuptiActivityEnableContext(FUNC, 10) &&
@@ -546,6 +560,47 @@ static bool child_isolated(void) {
 
 static void suite(void) {
   Handle sub = NULL, cursor = NULL;
+  U id;
+  int support;
+  size_t size = 8;
+  const U *table;
+  SubscriberParams params = {.structSize = sizeof params - 1};
+  REJECT(cuptiSubscribe_v2(&sub, callback, NULL, &params) == 1);
+  REJECT(cuptiSubscribe_v2(&sub, NULL, NULL, NULL) == 1);
+  REJECT(cuptiSupportedDomains(NULL, &table) == 1);
+  REJECT(cuptiSupportedDomains(&size, NULL) == 1);
+  REJECT(cuptiEnableAllDomains(1, NULL) == 19);
+  REJECT(cuptiGetCallbackState(&id, NULL, 1, 1) == 19);
+  REJECT(cuptiSetThreadIdType(2) == 1);
+  REJECT(cuptiActivityEnableLatencyTimestamps(2) == 1);
+  REJECT(cuptiActivityEnableLaunchAttributes(2) == 1);
+  REJECT(cuptiActivityEnableAllSyncRecords(255) == 1);
+  REJECT(cuptiActivityGetAttribute(1, &size, &id) == 27);
+  REJECT(cuptiActivityGetAttribute(0, &size, storage + 1) == 1);
+  REJECT(cuptiActivityGetAttribute(0, &size, NULL) == 1);
+  REJECT(cuptiComputeCapabilitySupported(-1, 0, &support) == 1);
+  REJECT(cuptiComputeCapabilitySupported(8, -1, &support) == 1);
+  REJECT(cuptiDeviceSupported(-1, &support) == 2);
+  REJECT(cuptiDeviceVirtualizationMode(-1, &id) == 2);
+  REJECT(cuptiGetLastError() == 2 && !cuptiGetLastError());
+  const struct {
+    int (*call)(void *);
+    size_t min_size;
+  } discovery[] = {
+    {cuptiProfilerHostGetSupportedChips, 32},
+    {cuptiProfilerHostGetBaseMetrics, 48},
+    {cuptiProfilerHostGetSubMetrics, 56},
+    {cuptiProfilerHostGetMetricProperties, 64},
+    {cuptiProfilerHostGetMaxNumHardwareMetricsPerPass, 48},
+    {cuptiProfilerHostGetRangeName, 56},
+  };
+  for (size_t j = 0; j < sizeof discovery / sizeof *discovery; ++j) {
+    Q header[8] = {discovery[j].min_size - 1};
+    REJECT(discovery[j].call(header) == 1);
+    header[0]++;
+    header[1] = 1;
+    REJECT(discovery[j].call(header) == 1);
+  }
   REJECT(cuptiSubscribe(&sub, NULL, NULL) == 1);
   REJECT(cuptiActivityRegisterTimestampCallback(NULL) == 1);
   REJECT(cuptiActivityRegisterCallbacks(NULL, done) == 1);
@@ -554,6 +609,15 @@ static void suite(void) {
     void *p = bad[i];
     for (size_t j = 0; j < sizeof controls / sizeof *controls; ++j)
         REJECT(controls[j](p) == 1);
+    void *u = i == 2 ? (void *)(UINTPTR_MAX - 3) : p;
+    REJECT(cuptiGetErrorMessage(1, p) == 1);
+    REJECT(cuptiGetContextId(FUNC, u) == 1);
+    REJECT(cuptiGetCallbackState(u, sub, 1, 1) == 1);
+    REJECT(cuptiGetThreadIdType(u) == 1);
+    REJECT(cuptiComputeCapabilitySupported(8, 0, u) == 1);
+    REJECT(cuptiDeviceSupported(0, u) == 1);
+    REJECT(cuptiDeviceVirtualizationMode(0, u) == 1);
+    REJECT(cuptiActivityGetAttribute(9, p, &id) == 1);
     REJECT(cuptiGetTimestamp(p) == 1);
     REJECT(cuptiGetGraphNodeId(FUNC, p) == 1);
     REJECT(cuptiSubscribe(p, callback, NULL) == 1);
@@ -569,6 +633,10 @@ static void suite(void) {
   storage[0] = 255;
   REJECT(cuptiActivityGetNextRecord(storage, 40, &cursor) == 21 && !cursor);
   assert(!cuptiSubscribe(&sub, callback, NULL));
+  REJECT(cuptiEnableAllDomains(2, sub) == 1);
+  REJECT(cuptiGetCallbackState(&id, sub, 0, 1) == 1);
+  REJECT(cuptiGetCallbackState(&id, sub, 6, 1) == 1);
+  REJECT(cuptiGetCallbackState(&id, sub, 1, 0) == 1);
   U invalid[] = {0, 7, UINT32_MAX};
   for (U i = 0; i < 3; ++i) {
     U k = invalid[i];
