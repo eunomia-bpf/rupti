@@ -197,7 +197,8 @@ formulas, up to 127-byte names):
 `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
 bytes/s in `out[0]`, LTS sectors/s in `out[1]` and a nonzero collector
 generation in `out[2]`. A new attachment or automatic open gets a fresh
-generation, even on the same device. The bounded seqlock returns `-EBUSY`
+generation. Its high word identifies the library load, including after
+a reload at the same address. The bounded seqlock returns `-EBUSY`
 after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
@@ -216,12 +217,20 @@ A busy query returns 12 without publishing a handle. A failed query
 triggers a rollback close unless it reports absence or generation zero.
 Older providers cannot make a separate identity check and call atomic.
 
-GetCounterAvailability writes the result before closing a temporary
-collector. If that close or an Enable rollback fails, the slot retains
-the reader, device and any saved identity without publishing a handle.
+GetCounterAvailability captures the generation and DRAM rate before
+writing the result and closing a temporary collector. If the initial
+query reports a missing collector, it returns 27 without writing or closing.
+If a temporary close or an Enable rollback fails, the slot retains the
+reader, device and any saved identity without publishing a handle.
 GetCounterAvailability and Enable retry the close before opening.
-Deinitialize and Finalize retry it too. Only success or independently
-confirmed loss clears the pending close.
+Deinitialize and Finalize retry it too. Without a generation-bound close,
+each attempt rechecks any saved identity. If the collector is missing or
+has changed, the profiler clears the pending close without calling the
+close callback. Busy and I/O errors return 12 and 27 respectively and
+keep the close pending.
+
+Both auto-close exports stop an owned DMA stream before teardown. A stop
+failure preserves the DMA mapping and generation for another close attempt.
 
 Start rechecks identity before allocating the ring, including after the
 final Decode. Only a missing query symbol permits an unidentified legacy
@@ -355,13 +364,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,252 theorems across 24,908 audited declarations.
-Control-flow checks span 2,495 MIR bodies in 44/44
-Rust files, with 1,113 `Requires` claims in 1,111 theorems.
-The [source budget](../tests/budget.sh) counts 31,613 production
-SLOC, including 9,142 in the verified core and 19,957 in the CUPTI layer.
+2,263 theorems across 24,952 audited declarations.
+Control-flow checks span 2,501 MIR bodies in 44/44
+Rust files, with 1,116 `Requires` claims in 1,114 theorems.
+The [source budget](../tests/budget.sh) counts 31,681 production
+SLOC, including 9,142 in the verified core and 19,974 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,800 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,806 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

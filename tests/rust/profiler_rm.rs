@@ -1082,6 +1082,38 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
 }
 
 #[test]
+fn auto_close_retries_dma_stop_on_same_generation() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        ..Default::default()
+    });
+    let mut peaks = [0; 3];
+    assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) }, 0);
+    assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2]), 0);
+    let active = counters::stream_state();
+    let mut current = [0; 3];
+    for error in [-16, -5] {
+        DRIVER.with_borrow_mut(|d| d.batch_error = error as isize);
+        let rc = if error == -16 {
+            counters::rupti_pm_auto_close(0)
+        } else {
+            counters::rupti_pm_auto_close_gen(0, peaks[2])
+        };
+        assert_eq!(rc, error);
+        assert_eq!(counters::stream_state(), active);
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, 0);
+        assert_eq!(current, peaks);
+        DRIVER.with_borrow(|d| assert_eq!(d.unmapped, 0));
+    }
+    assert_eq!(counters::rupti_pm_auto_close_gen(0, peaks[2]), 0);
+    assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, -19);
+    DRIVER.with_borrow(|d| assert_eq!(d.unmapped, 1));
+}
+
+#[test]
 fn dma_stop_retries_ioctl_and_register_failures() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     let packets = vec![

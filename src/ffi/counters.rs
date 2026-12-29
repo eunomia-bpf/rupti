@@ -28,6 +28,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering},
 };
 
+static PEAK_GEN_SEED: AtomicU64 = AtomicU64::new(0);
 static NEXT_PEAK_GEN: AtomicU64 = AtomicU64::new(1);
 
 struct Slot {
@@ -63,6 +64,11 @@ type GetDevAttrFn = unsafe extern "C" fn(*mut i32, i32, i32) -> i32;
 extern "C" {
     fn getpid() -> i32;
     fn getpagesize() -> i32;
+    fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
+    fn dl_iterate_phdr(
+        callback: unsafe extern "C" fn(*const PhdrInfo, usize, *mut u64) -> i32,
+        data: *mut u64,
+    ) -> i32;
 }
 
 unsafe fn fn_from_ptr<F: Copy>(ptr: *mut core::ffi::c_void) -> Option<F> {
@@ -571,13 +577,53 @@ fn memory_attributes(cuda: CudaDevice, width: u32, variant: Option<pma::Variant>
     (bits, khz)
 }
 
-fn next_peak_gen() -> u64 {
-    loop {
-        let generation = NEXT_PEAK_GEN.fetch_add(1, Ordering::Relaxed);
-        if generation != 0 {
-            return generation;
-        }
+// Linux dl_phdr_info through dlpi_adds. The loader counts additions across
+// unloads, even when the same address and clock tick are reused.
+#[repr(C)]
+struct PhdrInfo {
+    addr: usize,
+    name: *const u8,
+    phdr: *const u8,
+    phnum: u16,
+    adds: u64,
+}
+
+unsafe extern "C" fn load_count(info: *const PhdrInfo, size: usize, out: *mut u64) -> i32 {
+    if size >= core::mem::size_of::<PhdrInfo>() {
+        unsafe { *out = (*info).adds };
     }
+    1
+}
+
+fn next_peak_gen() -> u64 {
+    let mut seed = PEAK_GEN_SEED.load(Ordering::Relaxed);
+    if seed == 0 {
+        let mut loads = 0;
+        unsafe { dl_iterate_phdr(load_count, &mut loads) };
+        let candidate = if loads != 0 {
+            loads << 1
+        } else {
+            // Older loaders may omit dlpi_adds.
+            const CLOCK_MONOTONIC: i32 = 1;
+            let mut ts = [0; 2];
+            unsafe { clock_gettime(CLOCK_MONOTONIC, &mut ts) };
+            let ns = (ts[0] as u64)
+                .wrapping_mul(1_000_000_000)
+                .wrapping_add(ts[1] as u64);
+            ns ^ (&PEAK_GEN_SEED as *const _ as usize as u64)
+        } | 1;
+        seed = match PEAK_GEN_SEED.compare_exchange(
+            0,
+            candidate,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => candidate,
+            Err(winner) => winner,
+        };
+    }
+    let seq = NEXT_PEAK_GEN.fetch_add(1, Ordering::Relaxed);
+    (seed << 32) | (seq & 0xffff_ffff)
 }
 
 fn publish_peaks(slot: &Slot, state: &Option<ActiveState>, cuda: CudaDevice) {
@@ -724,6 +770,16 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
+        if state
+            .as_ref()
+            .and_then(|a| a.owned.as_ref())
+            .is_some_and(|c| c.stream.streaming)
+        {
+            let stop_rc = stream_stop_slot_ops(&mut os, state);
+            if stop_rc != 0 {
+                return stop_rc;
+            }
+        }
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {
             clear_peaks(slot);

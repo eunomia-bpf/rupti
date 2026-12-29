@@ -72,5 +72,8 @@ run "$out/integration"
 run "$out/hardware"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude tests/abi/pm_generation.c -L"$out" -lrupti -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/pm_generation"
 run "$out/pm_generation"
+# Keep the reload probe free of a permanent dependency on librupti.
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -Iinclude -DPM_RELOAD tests/abi/pm_generation.c -ldl -Wl,-rpath,'$ORIGIN' -o "$out/pm_reload"
+run "$out/pm_reload"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude -Itests/cupti tests/c/negative_security.c -L"$out" -lrupti -l:libcuda.so.1 -Wl,-z,now,-rpath,'$ORIGIN' -o "$out/negative"
 run "$out/negative"

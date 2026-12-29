@@ -1192,9 +1192,18 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
 // the provider acknowledges the close or we confirm collector loss.
 unsafe fn retry_pending_close(cfg: &mut RunConfig, ctrl: &mut CtrlState) -> c_int {
     if ctrl.pending_close {
-        let rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
-        if rc != 0 && (rc != -ENODEV || cleanup_status(ctrl, cfg, rc) != -ENODEV) {
-            return profiler_pm_status(rc);
+        let owner = if ctrl.peaks_ok && cfg.reader.close_gen.is_none() {
+            collector_status(ctrl, cfg.device)
+        } else {
+            0
+        };
+        if owner == 0 {
+            let rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
+            if rc != 0 && (rc != -ENODEV || cleanup_status(ctrl, cfg, rc) != -ENODEV) {
+                return profiler_pm_status(rc);
+            }
+        } else if owner != -ENODEV {
+            return profiler_pm_status(owner);
         }
         *ctrl = CtrlState::new();
         cfg.reader = Reader::empty();
@@ -1500,6 +1509,35 @@ unsafe fn write_availability(p: &mut PmSamplingGetCounterAvailability, mask: u32
     0
 }
 
+// Both temporary and published owners need the identity before using the reader.
+unsafe fn capture_owned_peaks(cfg: &mut RunConfig, ctrl: &mut CtrlState, peaks: [u64; 3]) -> c_int {
+    let identity = if cfg.reader.auto_open_peaks.is_some() {
+        Ok(peaks)
+    } else {
+        image_peaks(cfg.device)
+    };
+    match identity {
+        Ok([dram, _, generation]) => {
+            ctrl.peak_gen = generation;
+            ctrl.peak_dram_bps = dram;
+            ctrl.peaks_ok = true;
+        }
+        Err(-38) => {} // Legacy provider without a peak query.
+        Err(rc) => {
+            if rc == -ENODEV {
+                *ctrl = CtrlState::new();
+                cfg.reader = Reader::empty();
+            } else {
+                ctrl.pending_close = true;
+                // Report the query failure even when close must be retried.
+                unsafe { retry_pending_close(cfg, ctrl) };
+            }
+            return profiler_pm_status(rc);
+        }
+    }
+    0
+}
+
 unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
     let ctrl = unsafe { &mut *slot.ctrl.get() };
@@ -1518,18 +1556,18 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     if rc != 0 {
         return rc;
     }
+    if cfg.reader.close.is_none() && cfg.reader.close_gen.is_none() {
+        return unsafe { write_availability(p, mask) };
+    }
+    let identity = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
+    if identity != 0 {
+        return identity;
+    }
     let status = unsafe { write_availability(p, mask) };
-    if cfg.reader.close.is_some() || cfg.reader.close_gen.is_some() {
-        if cfg.reader.auto_open_peaks.is_some() {
-            ctrl.peak_gen = peaks[2];
-            ctrl.peak_dram_bps = peaks[0];
-            ctrl.peaks_ok = true;
-        }
-        ctrl.pending_close = true;
-        let close_rc = unsafe { retry_pending_close(cfg, ctrl) };
-        if close_rc != 0 {
-            return close_rc;
-        }
+    ctrl.pending_close = true;
+    let close_rc = unsafe { retry_pending_close(cfg, ctrl) };
+    if close_rc != 0 {
+        return close_rc;
     }
     status
 }
@@ -1555,28 +1593,9 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }
     cfg.device = dev;
     if cfg.reader.close.is_some() {
-        let identity = if cfg.reader.auto_open_peaks.is_some() {
-            Ok(peaks)
-        } else {
-            image_peaks(dev)
-        };
-        match identity {
-            Ok([dram, _, generation]) => {
-                ctrl.peak_gen = generation;
-                ctrl.peak_dram_bps = dram;
-                ctrl.peaks_ok = true;
-            }
-            Err(-38) => {} // Legacy provider without a peak query.
-            Err(rc) => {
-                if rc == -ENODEV {
-                    *ctrl = CtrlState::new();
-                } else {
-                    ctrl.pending_close = true;
-                    // Report the query failure even when close must be retried.
-                    unsafe { retry_pending_close(cfg, ctrl) };
-                }
-                return profiler_pm_status(rc);
-            }
+        let status = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
+        if status != 0 {
+            return status;
         }
     }
     let obj = ffi::next_serial() as *mut c_void;

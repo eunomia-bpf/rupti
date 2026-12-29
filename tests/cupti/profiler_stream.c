@@ -13,7 +13,7 @@ enum operation { NO_RACE, START_RACE, DRAIN_RACE, STOP_RACE, CLOSE_RACE, OPEN_RA
 struct refresh_control {
     enum operation race;
     unsigned atomic_opens, gen_closes, rejected;
-    int missing_on_query;
+    int missing_on_query, probe_zero;
     unsigned queries, starts, drains, stops, closes, snapshots;
     int start_error, close_error, close_busy, close_removed, after_close, keep_on_error, empty, after_drain, replace_on_drain;
     int error, fail_second_read, stop_busy, stop_error, after_stop, replace_on_stop;
@@ -56,6 +56,8 @@ unsigned pm_replace_borrowed(uint64_t dram, uint64_t lts) {
 }
 
 int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]) {
+    if (!ordinal && pm_refresh.probe_zero)
+        ordinal = REFRESH_GPU;
     out[2] = 1;
     if (ordinal == 0) {
         ++borrowed_reads;
@@ -134,6 +136,8 @@ int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]) {
     return 0;
 }
 int rupti_pm_auto_open(uint32_t ordinal) {
+    if (!ordinal && pm_refresh.probe_zero)
+        ordinal = REFRESH_GPU;
     assert(ordinal >= 2 && ordinal < 16);
     if (ordinal == 2)
         return -EACCES;
@@ -145,6 +149,8 @@ int rupti_pm_auto_open(uint32_t ordinal) {
     return 0;
 }
 int rupti_pm_auto_close(uint32_t ordinal) {
+    if (!ordinal && pm_refresh.probe_zero)
+        ordinal = REFRESH_GPU;
     if (ordinal == REFRESH_GPU) {
         ++pm_refresh.closes;
         if (pm_refresh.close_error)
@@ -165,6 +171,8 @@ int rupti_pm_auto_close(uint32_t ordinal) {
     return 0;
 }
 int rupti_pm_snapshot_full(uint32_t ordinal, Q (*now)(void), rupti_full_snapshot *out) {
+    if (!ordinal && pm_refresh.probe_zero)
+        ordinal = REFRESH_GPU;
     if (ordinal == REFRESH_GPU) {
         ++pm_refresh.snapshots;
         if (!opened[ordinal])
@@ -1364,11 +1372,58 @@ static void check_pending_close(struct refresh_control *provider) {
     assert(provider->closes == 3);
 }
 
+static void check_fallback_availability(struct refresh_control *state) {
+    MetricPlan plan = {0};
+    PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, 0, sizeof plan, (uint8_t *)&plan};
+    *state = (struct refresh_control){.probe_zero = 1, .missing_on_query = 1, .error = -ENODEV};
+    assert(cuptiPmSamplingGetCounterAvailability(&avail) == 27);
+    assert(!plan.mask && !state->closes && state->queries == 1);
+    *state = (struct refresh_control){.probe_zero = 1, .error = -EIO, .close_busy = 1};
+    assert(cuptiPmSamplingGetCounterAvailability(&avail) == 27);
+    assert(!plan.mask && state->closes == 1);
+    state->error = 0;
+    assert(!cuptiPmSamplingGetCounterAvailability(&avail) && state->closes == 3);
+
+    for (int action = 0; action < 3; ++action) {
+        *state = (struct refresh_control){.probe_zero = 1, .close_busy = 1};
+        PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
+        assert(cuptiPmSamplingGetCounterAvailability(&avail) == 12 && plan.mask);
+        assert(state->queries == 2 && state->closes == 1);
+        state->generation = 2; // Same DRAM rate, different owner.
+        state->error = -EIO;
+        plan.mask = 0;
+        assert(cuptiPmSamplingGetCounterAvailability(&avail) == 27 && !plan.mask);
+        state->error = -EBUSY;
+        assert(cuptiPmSamplingEnable(&enable) == 12 && !enable.pPmSamplingObject);
+        assert(state->queries == 4 && state->snapshots == 1 && state->closes == 1);
+        state->error = 0;
+        if (action == 0) {
+            assert(!cuptiPmSamplingGetCounterAvailability(&avail) && plan.mask);
+        } else if (action == 1) {
+            assert(!cuptiPmSamplingEnable(&enable));
+            PmSamplingDisable disable = {sizeof disable, NULL, enable.pPmSamplingObject};
+            assert(!cuptiPmSamplingDisable(&disable));
+        } else {
+            assert(!cuptiFinalize());
+            assert(!cuptiProfilerInitialize(&(ProfilerInitialize){sizeof(ProfilerInitialize), NULL}));
+        }
+        // A fresh probe borrows the replacement without another pending retry.
+        assert(!cuptiPmSamplingGetCounterAvailability(&avail));
+        assert(state->queries == 5 && state->closes == 1);
+        assert(!external_close(0));
+    }
+    *state = (struct refresh_control){0};
+}
+
 static void check_finalize_retry(void) {
     void *lib = dlopen("librupti.so", RTLD_NOW);
     assert(lib);
     struct refresh_control *provider = dlsym(lib, "pm_refresh");
     assert(provider);
+    assert(!dlsym(lib, "rupti_pm_auto_open_peaks") && !dlsym(lib, "rupti_pm_auto_close_gen"));
+    external_close = dlsym(lib, "rupti_pm_auto_close");
+    assert(external_close);
+    check_fallback_availability(provider);
     check_pending_close(provider);
     *provider = (struct refresh_control){.stop_busy = 1};
     MetricPlan plan = {0x52555032, 1u << 3};
@@ -1396,8 +1451,6 @@ static void check_finalize_retry(void) {
     provider->generation = 2;
     assert(!cuptiFinalize() && !provider->stops && !provider->closes);
     assert(!cuptiProfilerInitialize(&(ProfilerInitialize){sizeof(ProfilerInitialize), NULL}));
-    external_close = dlsym(lib, "rupti_pm_auto_close");
-    assert(external_close);
     check_reenable(provider);
     assert(!dlclose(lib));
 }

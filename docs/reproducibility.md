@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,252 theorems across 24,908 audited declarations |
+| Byte-identical extraction and proof audit | 2,263 theorems across 24,952 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,495 distinct MIR bodies from 44/44 Rust files, 1,113 `Requires` claims in 1,111 theorems |
-| Production code | 31,613 SLOC, including 9,142 verified core (28.92%) and 22,471 native TCB (71.08%) |
-| Native code | 22,358 FFI/C SLOC (2,195 FFI, 19,957 CUPTI, 206 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,800 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,501 distinct MIR bodies from 44/44 Rust files, 1,116 `Requires` claims in 1,114 theorems |
+| Production code | 31,681 SLOC, including 9,142 verified core (28.86%) and 22,539 native TCB (71.14%) |
+| Native code | 22,426 FFI/C SLOC (2,246 FFI, 19,974 CUPTI, 206 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,806 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -122,12 +122,22 @@ for `rupti_pm_auto_close_gen`, `rupti_pm_stream_start_gen`,
 pointers take precedence over a stale generation. The packet, count,
 overflow flag and current peak triple remain unchanged.
 
-The 24 OpenRM tests include an ioctl failure and separate rejections of
+The reload variant links only to the dynamic loading interface. It checks
+that `dlclose` unloaded the library, then attaches ordinal 0 on a second
+load. The high generation word changes, the old generation returns
+`-ENODEV` from close and all three new peak words remain intact.
+
+The 25 OpenRM tests include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
 register contents, streaming flag and armed bases. The fourth attempt
 succeeds and the pending snapshot drains once. Rejecting either
 `+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
 untouched and absent from shutdown. The other units start and stop normally.
+
+A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
+the two auto-close exports. Both failures preserve the mapping, streaming
+state and peak triple. A successful close with the same generation
+unmaps the buffer once and clears the peaks.
 
 The OpenRM mock rejects one DMA acknowledgement after two trigger
 packets. The test checks every accumulator field, the unconsumed byte
@@ -219,6 +229,13 @@ writing the mask. Separate runs retry through Enable, Finalize,
 Deinitialize and GetCounterAvailability, checking the original 64-bit
 generation and snapshot count. An I/O error and a live `-ENODEV` retain
 the pending close. Confirmed replacement leaves the new collector open.
+
+The fallback provider exposes peaks and an unchecked close. On ordinal 0,
+an initial missing collector leaves the availability mask untouched.
+After a busy close, a replacement keeps the same DRAM rate. Query errors
+return 27 and 12 without another snapshot or close. Separate retries
+through availability, Enable and Finalize detect the new generation,
+leave the replacement open and clear the pending close.
 
 After legacy Enable, a newly loaded query returns `-ENODEV`, `-EIO`,
 `-ENOSYS`, `-EBUSY` or success with generation zero. Start returns 12

@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,252 theorems** across **24,908 audited declarations**.
+The build checks **2,263 theorems** across **24,952 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,495 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,501 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,113** kernel-checked `Requires` claims in **1,111** theorems.
+  contains **1,116** kernel-checked `Requires` claims in **1,114** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -84,6 +84,16 @@ three words, issues an acquire fence and rechecks the sequence. It
 rejects generation zero before writing the output.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
 
+The generation combines an odd per-load seed in the high word with the
+low 32 bits of an atomic fetch-and-add. The proofs check the seed
+compare-and-exchange, use of the winning seed and the shift and mask.
+A 64-bit calculation proves that bit 32 is set and the low word is
+unchanged. On glibc the seed uses the loader's addition count, so a
+reload advances it even at the same address. This relies on the loader
+counter and is subject to 31-bit load and 32-bit attachment wraparound.
+If the loader omits that count, the fallback mixes monotonic nanoseconds
+with the seed address. That fallback can collide.
+
 `rupti_pm_auto_open_peaks` validates the output span before `access`.
 Inside the lock, an occupied slot returns `-EEXIST` without calling the
 opener, publishing peaks or writing output. The original `rupti_pm_auto_open`
@@ -99,6 +109,13 @@ ordering and compares it before invoking the operation. A mismatch
 returns `-ENODEV` without dispatching the operation or writing outputs.
 The original exports use zero internally to bypass the comparison.
 
+Inside the generation guard, both close paths inspect the owned client's
+streaming flag. The streaming branch must call `stream_stop_slot_ops`
+and observe zero before `auto_close_slot_ops`. A failed stop returns its
+errno directly, without dropping the slot or clearing peaks. This enforces
+the idle premise of `auto_close_slot_ops_owned_drops`. Only an empty slot
+after close reaches `clear_peaks`.
+
 Enable saves the returned generation and DRAM rate before handle
 publication. With a legacy open, Enable queries peaks separately. Only
 a missing query symbol permits an unidentified session. A callback
@@ -108,11 +125,15 @@ records the device and pending close before attempting rollback. The
 initial call reports the query error, including 12 for busy.
 
 GetCounterAvailability retries a pending close before opening a temporary
-reader. It writes availability before closing an owned reader, saving
-the generation and DRAM rate from an atomic open. A failed close retains
-that identity, the pending flag, reader and device. Only a successful
-close or a second check confirming loss after `-ENODEV` clears the slot.
-Enable uses the same retry path before opening.
+reader. It shares Enable's identity capture and rollback path. An owned
+fallback open queries peaks before the availability write. A missing
+collector resets the reader and control state and returns 27 without
+writing or closing. A successful query saves the generation and DRAM
+rate before the write and close. When a generation-bound close is absent,
+the retry path checks that identity before calling close. Confirmed loss
+clears local state without closing the replacement. Any other query error
+retains the reader, device, identity and pending flag. A close that itself
+reports `-ENODEV` still needs a second check confirming loss.
 
 Start checks a retained identity or records a newly acquired one before
 ring allocation and backend startup. Only a missing query symbol and
@@ -258,16 +279,16 @@ Blank and comment-only lines are excluded.
 | --- | ---: |
 | Verified safe Rust modules (`src/core/`) | 9,142 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,195 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,957 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,246 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,974 |
 | Public headers | 206 |
-| Total | 31,613 |
+| Total | 31,681 |
 
-The verified core accounts for **28.92%** of production SLOC. The native
-TCB accounts for **22,471 SLOC (71.08%)**, including the 113-line atomic
-adapter and 22,358 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.409. Rust FFI and CUPTI contain
-**1,800** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **28.86%** of production SLOC. The native
+TCB accounts for **22,539 SLOC (71.14%)**, including the 113-line atomic
+adapter and 22,426 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.408. Rust FFI and CUPTI contain
+**1,806** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

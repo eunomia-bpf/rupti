@@ -6,6 +6,35 @@
 _Static_assert(sizeof(rupti_full_snapshot) == 96, "full snapshot ABI");
 _Static_assert(sizeof(rupti_counter_snapshot) == 32, "basic snapshot ABI");
 
+#ifdef PM_RELOAD
+#include <dlfcn.h>
+
+int main(void) {
+    rupti_counter_source src = {.profiler.fd = INT32_MAX, .subdevice = 1, .read_end = 4};
+    uint64_t old_gen = 0;
+    for (int load = 0; load < 2; ++load) {
+        void *lib = dlopen("librupti.so", RTLD_NOW | RTLD_LOCAL);
+        assert(lib);
+        __typeof__(&rupti_pm_attach) attach = dlsym(lib, "rupti_pm_attach");
+        __typeof__(&rupti_pm_peaks) peaks = dlsym(lib, "rupti_pm_peaks");
+        __typeof__(&rupti_pm_auto_close_gen) close_gen = dlsym(lib, "rupti_pm_auto_close_gen");
+        __typeof__(&rupti_pm_detach) detach = dlsym(lib, "rupti_pm_detach");
+        assert(attach && peaks && close_gen && detach);
+        uint64_t current[3], check[3];
+        assert(!attach(&src) && !peaks(0, current));
+        assert(current[2] & (UINT64_C(1) << 32));
+        if (load) {
+            assert((current[2] >> 32) != (old_gen >> 32));
+            assert(close_gen(0, old_gen) == -ENODEV);
+            assert(!peaks(0, check) && !memcmp(current, check, sizeof check));
+        }
+        old_gen = current[2];
+        assert(!detach(0) && !dlclose(lib));
+        assert(!dlopen("librupti.so", RTLD_NOW | RTLD_NOLOAD));
+    }
+    return 0;
+}
+#else
 int main(void) {
     rupti_counter_source src = {.profiler.fd = INT32_MAX, .subdevice = 1, .read_end = 4};
     uint64_t original[3], current[3], check[3], storage[4];
@@ -46,3 +75,4 @@ int main(void) {
     assert(rupti_pm_auto_close_gen(0, current[2]) == -ENODEV);
     return 0;
 }
+#endif
