@@ -202,8 +202,11 @@ after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
 packet. Enable uses `rupti_pm_auto_open_peaks` to open and capture the
-generation and DRAM rate under one lock. There is no second query at
-Enable. Each available `_gen` callback checks the saved generation under
+generation and DRAM rate under one lock. If another collector appeared
+after the snapshot probe, the open returns `-EEXIST` without writing
+the output. Enable and GetCounterAvailability return 12. A retry can
+borrow the collector without taking responsibility for closing it.
+Each available `_gen` callback checks the saved generation under
 the collector lock before start, stop, drain or close. This includes
 SM-only reads and every round of a multi-batch drain. A mismatch leaves
 the replacement and the caller's drain outputs untouched.
@@ -211,20 +214,25 @@ the replacement and the caller's drain outputs untouched.
 Older providers use `rupti_pm_auto_open` followed by `rupti_pm_peaks`.
 A busy query returns 12 without publishing a handle. A failed query
 triggers a rollback close unless it reports absence or generation zero.
-If rollback fails, the next Enable retries close before reopening.
-Deinitialize and Finalize also retry these unpublished slots. During
-rollback, close success or `-ENODEV` clears the pending state. Older
-providers cannot make a separate identity check and call atomic.
+Older providers cannot make a separate identity check and call atomic.
 
-Start checks both values before allocating the ring or starting DMA,
-including after the final Decode. A busy Start returns 12 and can be
-retried on the same object. Any other query failure, generation zero
-or change in either value returns 27. The saved identity survives
-allocation and backend failures. Each Start resets LTS to zero.
+GetCounterAvailability writes the result before closing a temporary
+collector. If that close or an Enable rollback fails, the slot retains
+the reader, device and any saved identity without publishing a handle.
+GetCounterAvailability and Enable retry the close before opening.
+Deinitialize and Finalize retry it too. Only success or independently
+confirmed loss clears the pending close.
 
-Legacy providers without the query symbol can enable a stream with
-zero rates. If the symbol becomes available later, Start records the
-identity on its first successful query.
+Start rechecks identity before allocating the ring, including after the
+final Decode. Only a missing query symbol permits an unidentified legacy
+stream with zero rates. Once the symbol appears, Start requires a valid
+generation. A busy query or stream start returns 12. An I/O error,
+generation zero or an identity mismatch returns 27.
+
+Start allocates the drain batch before arming DMA. Batch allocation
+failure returns 3 without calling start or stop. A failed backend start
+releases both mappings and retains the identity for retry on the same
+object. Each Start resets LTS to zero.
 
 With a known identity, plans using LTS slot 2 or DRAM slots 3, 9 or 10
 check ownership before every DMA read, up to 16 per pull. SM-only
@@ -347,13 +355,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,239 theorems across 24,865 audited declarations.
-Control-flow checks span 2,494 MIR bodies in 44/44
-Rust files, with 1,110 `Requires` claims in 1,108 theorems.
-The [source budget](../tests/budget.sh) counts 31,589 production
-SLOC, including 9,142 in the verified core and 19,936 in the CUPTI layer.
+2,252 theorems across 24,908 audited declarations.
+Control-flow checks span 2,495 MIR bodies in 44/44
+Rust files, with 1,113 `Requires` claims in 1,111 theorems.
+The [source budget](../tests/budget.sh) counts 31,613 production
+SLOC, including 9,142 in the verified core and 19,957 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,796 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,800 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

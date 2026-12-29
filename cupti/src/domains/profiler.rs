@@ -406,7 +406,7 @@ struct CtrlState {
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
-    pending_close: bool, // Failed rollback, no published handle.
+    pending_close: bool, // Unpublished reader still needs closing.
     available: u32,
     consumed: u64,
     session: u32,
@@ -687,10 +687,10 @@ unsafe fn take_snapshot(reader: &Reader, ordinal: u32, out: &mut FullSnapshot) -
     rc
 }
 
-unsafe fn close_reader(reader: &Reader, ordinal: u32, generation: u64) -> c_int {
-    if generation != 0 {
+unsafe fn close_reader(reader: &Reader, ctrl: &CtrlState, ordinal: u32) -> c_int {
+    if ctrl.peaks_ok {
         if let Some(close) = reader.close_gen {
-            return unsafe { close(ordinal, generation) };
+            return unsafe { close(ordinal, ctrl.peak_gen) };
         }
     }
     match reader.close {
@@ -707,12 +707,13 @@ fn load_snap_fns(r: &mut Reader) {
 }
 
 unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c_int {
+    let close_gen;
     unsafe {
         r.auto_open_peaks = fn_from_ptr(ffi::load_rupti_sym(
             &SYM_AUTO_OPEN_PEAKS,
             c"rupti_pm_auto_open_peaks",
         ));
-        r.close_gen = fn_from_ptr(ffi::load_rupti_sym(
+        close_gen = fn_from_ptr(ffi::load_rupti_sym(
             &SYM_CLOSE_GEN,
             c"rupti_pm_auto_close_gen",
         ));
@@ -751,6 +752,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
     };
     if rc == 0 {
         r.close = Some(stop_fn);
+        r.close_gen = close_gen;
     }
     rc
 }
@@ -794,6 +796,9 @@ unsafe fn open_reader(
     };
     if rc == -ENODEV {
         rc = unsafe { try_auto_open(&mut r, ordinal, peaks) };
+        if rc == -17 {
+            return 12; // Retry the snapshot to borrow the concurrent opener's collector.
+        }
     }
     *out_reader = r;
     *out_avail = if r.close.is_some() || reading.peak_warps != 0 {
@@ -1165,7 +1170,7 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
         if rc != 0 {
             return profiler_pm_status(rc);
         }
-        let close_rc = unsafe { close_reader(&cfg.reader, cfg.device, ctrl.peak_gen) };
+        let close_rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
         if close_rc == -ENODEV {
             let status = cleanup_status(ctrl, cfg, close_rc);
             if status != -ENODEV {
@@ -1183,15 +1188,16 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     0
 }
 
-// A failed legacy open has no generation or handle. Keep the reader and
-// ordinal until the provider acknowledges the close or reports absence.
-unsafe fn retry_pending_close(cfg: &RunConfig, ctrl: &mut CtrlState) -> c_int {
+// No handle was published. Preserve the reader and its identity until
+// the provider acknowledges the close or we confirm collector loss.
+unsafe fn retry_pending_close(cfg: &mut RunConfig, ctrl: &mut CtrlState) -> c_int {
     if ctrl.pending_close {
-        let rc = unsafe { close_reader(&cfg.reader, cfg.device, 0) };
-        if rc != 0 && rc != -ENODEV {
+        let rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
+        if rc != 0 && (rc != -ENODEV || cleanup_status(ctrl, cfg, rc) != -ENODEV) {
             return profiler_pm_status(rc);
         }
         *ctrl = CtrlState::new();
+        cfg.reader = Reader::empty();
     }
     0
 }
@@ -1204,7 +1210,7 @@ pub(crate) fn profiler_cleanup() -> c_int {
             let status = if !p.object.load(Ordering::Acquire).is_null() {
                 unsafe { disable_pm_slot(p) }
             } else {
-                unsafe { retry_pending_close(&*p.cfg.get(), &mut *p.ctrl.get()) }
+                unsafe { retry_pending_close(&mut *p.cfg.get(), &mut *p.ctrl.get()) }
             };
             if rc == 0 {
                 rc = status;
@@ -1473,24 +1479,11 @@ unsafe fn op_sample_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     0
 }
 
-unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
-    let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
-    let mut avail = MetricPlan {
+unsafe fn write_availability(p: &mut PmSamplingGetCounterAvailability, mask: u32) -> c_int {
+    let avail = MetricPlan {
         signature: PLAN_SIGNATURE,
-        mask: unsafe { (*slot.ctrl.get()).available },
+        mask,
     };
-    if slot.object.load(Ordering::Acquire).is_null() {
-        let dev = p.device_index as u32;
-        let mut temp = Reader::empty();
-        let mut peaks = [0; 3];
-        let mut rc = unsafe { open_reader(dev, &mut temp, &mut avail.mask, &mut peaks) };
-        if rc == 0 {
-            rc = profiler_pm_status(unsafe { close_reader(&temp, dev, peaks[2]) });
-        }
-        if rc != 0 {
-            return rc;
-        }
-    }
     if !p.p_counter_availability_image.is_null() {
         if p.counter_availability_image_size < size_of::<MetricPlan>()
             || !common::valid::<u8>(p.p_counter_availability_image, size_of::<MetricPlan>())
@@ -1505,6 +1498,40 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     }
     p.counter_availability_image_size = size_of::<MetricPlan>();
     0
+}
+
+unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
+    let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    if !slot.object.load(Ordering::Acquire).is_null() {
+        return unsafe { write_availability(p, ctrl.available) };
+    }
+    let cfg = unsafe { &mut *slot.cfg.get() };
+    let pending = unsafe { retry_pending_close(cfg, ctrl) };
+    if pending != 0 {
+        return pending;
+    }
+    cfg.device = p.device_index as u32;
+    let mut peaks = [0; 3];
+    let mut mask = 0;
+    let rc = unsafe { open_reader(cfg.device, &mut cfg.reader, &mut mask, &mut peaks) };
+    if rc != 0 {
+        return rc;
+    }
+    let status = unsafe { write_availability(p, mask) };
+    if cfg.reader.close.is_some() || cfg.reader.close_gen.is_some() {
+        if cfg.reader.auto_open_peaks.is_some() {
+            ctrl.peak_gen = peaks[2];
+            ctrl.peak_dram_bps = peaks[0];
+            ctrl.peaks_ok = true;
+        }
+        ctrl.pending_close = true;
+        let close_rc = unsafe { retry_pending_close(cfg, ctrl) };
+        if close_rc != 0 {
+            return close_rc;
+        }
+    }
+    status
 }
 
 unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
@@ -1613,19 +1640,16 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     0
 }
 
-unsafe fn start_stream(
-    reader: &Reader,
-    device: u32,
-    interval: u64,
-    generation: u64,
-    start: DevArgFn,
-) -> c_int {
+unsafe fn start_stream(reader: &Reader, device: u32, interval: u64, generation: u64) -> c_int {
     if generation != 0 {
         if let Some(start_gen) = reader.stream_start_gen {
             return unsafe { start_gen(device, interval, generation) };
         }
     }
-    unsafe { start(device, interval) }
+    match reader.stream_start {
+        Some(start) => unsafe { start(device, interval) },
+        None => -38,
+    }
 }
 
 unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
@@ -1635,22 +1659,21 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     };
     let generation = unsafe { (*slot.ctrl.get()).peak_gen };
     let owned = reader.close.is_some();
-    let hw_ok = match (reader.stream_start, reader.stream_stop, reader.stream_drain) {
-        (Some(start_fn), Some(_), Some(_)) if owned => unsafe {
-            start_stream(&reader, device, interval, generation, start_fn) == 0
-        },
-        _ => false,
-    };
-    let status = profiler_backend_status(owned, hw_ok);
+    let dma = owned && reader.stream_stop.is_some() && reader.stream_drain.is_some();
+    let status = profiler_backend_status(owned, dma);
     if status != 0 {
         return status;
     }
-    if hw_ok {
-        let batch =
-            ffi::mmap_anon(DMA_DRAIN_BATCH * size_of::<FullSnapshot>()).cast::<FullSnapshot>();
+    if dma {
+        let bytes = DMA_DRAIN_BATCH * size_of::<FullSnapshot>();
+        let batch = ffi::mmap_anon(bytes).cast::<FullSnapshot>();
         if batch.is_null() {
-            unsafe { stop_stream(&reader, device, generation) };
-            return 2;
+            return 3;
+        }
+        let rc = unsafe { start_stream(&reader, device, interval, generation) };
+        if rc != 0 {
+            unsafe { ffi::munmap_anon(batch.cast(), bytes) };
+            return profiler_pm_status(rc);
         }
         let ctrl = unsafe { &mut *slot.ctrl.get() };
         ctrl.dma_batch = batch;
@@ -1700,9 +1723,8 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
                     ctrl.peak_dram_bps = dram;
                     ctrl.peaks_ok = true;
                 }
-                Err(-16) => return profiler_pm_status(-16),
-                Err(_) if ctrl.peaks_ok => return 27,
-                Err(_) => {}
+                Err(-38) if !ctrl.peaks_ok => {}
+                Err(rc) => return profiler_pm_status(rc),
             }
         } else {
             let rc = unsafe { take_snapshot(&cfg.reader, cfg.device, prev) };

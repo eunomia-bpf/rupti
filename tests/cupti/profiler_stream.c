@@ -9,22 +9,27 @@
 enum { REFRESH_GPU = 9, FULL_IMAGE_GPU = 10, BACKLOG_GPU = 11, DISCRETE_GPU = 12, UNIFIED_GPU = 13,
        RETRY_GPU = 14, STOPPED_BACKLOG_GPU = 15, BACKLOG = 17 * 256 };
 
-enum operation { NO_RACE, START_RACE, DRAIN_RACE, STOP_RACE, CLOSE_RACE };
+enum operation { NO_RACE, START_RACE, DRAIN_RACE, STOP_RACE, CLOSE_RACE, OPEN_RACE };
 struct refresh_control {
     enum operation race;
-    unsigned atomic_opens, rejected;
+    unsigned atomic_opens, gen_closes, rejected;
     int missing_on_query;
     unsigned queries, starts, drains, stops, closes, snapshots;
-    int start_error, close_busy, close_removed, after_close, keep_on_error, empty, after_drain, replace_on_drain;
+    int start_error, close_error, close_busy, close_removed, after_close, keep_on_error, empty, after_drain, replace_on_drain;
     int error, fail_second_read, stop_busy, stop_error, after_stop, replace_on_stop;
     uint64_t generation, dram, lts;
 };
 
 #ifdef PM_LATE_PEAKS
 unsigned peak_queries;
+int late_error;
 
 int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]) {
     out[2] = 1;
+    if (ordinal == REFRESH_GPU) {
+        out[2] = late_error ? 1 : 0;
+        return late_error;
+    }
     assert(ordinal == DISCRETE_GPU);
     ++peak_queries;
     out[0] = 1800000;
@@ -142,6 +147,8 @@ int rupti_pm_auto_open(uint32_t ordinal) {
 int rupti_pm_auto_close(uint32_t ordinal) {
     if (ordinal == REFRESH_GPU) {
         ++pm_refresh.closes;
+        if (pm_refresh.close_error)
+            return pm_refresh.close_error;
         if (pm_refresh.close_busy) {
             pm_refresh.close_busy = 0;
             return -EBUSY;
@@ -364,6 +371,11 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
 #ifdef PM_GENERATION
 int rupti_pm_auto_open_peaks(uint32_t ordinal, uint64_t out[3]) {
     assert(ordinal == REFRESH_GPU);
+    if (pm_refresh.race == OPEN_RACE) {
+        assert(!atomic_exchange(&opened[ordinal], 1));
+        pm_refresh.generation = 2;
+        return -EEXIST;
+    }
     int rc = rupti_pm_auto_open(ordinal);
     if (!rc) {
         ++pm_refresh.atomic_opens;
@@ -387,6 +399,7 @@ static int check_generation(uint32_t ordinal, uint64_t expected, enum operation 
 }
 
 int rupti_pm_auto_close_gen(uint32_t ordinal, uint64_t expected) {
+    ++pm_refresh.gen_closes;
     int rc = check_generation(ordinal, expected, CLOSE_RACE);
     return rc ? rc : rupti_pm_auto_close(ordinal);
 }
@@ -477,6 +490,20 @@ int main(int argc, char **argv) {
     return 0;
 }
 #else
+#include <sys/mman.h>
+#include <sys/syscall.h>
+
+// Fail only the batch mapping. The four-cell ring must still succeed.
+static int fail_batch;
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+    if (fail_batch && len == 256 * sizeof(rupti_full_snapshot)) {
+        fail_batch = 0;
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    return (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, off);
+}
+
 static const char *names[] = {
     "sm__cycles_active.sum", "sm__cycles_elapsed.sum", "sm__inst_issued.sum",
     "sm__warps_active.avg.pct_of_peak_sustained_active",
@@ -779,10 +806,27 @@ static void check_sm_only(void *host, int error, struct refresh_control *provide
 static void check_late_peaks(const char *path) {
     MetricPlan plan = {0x52555032, 1u << 2};
     void *obj = start_peak_stream(DISCRETE_GPU, (uint8_t *)&plan);
+    void *legacy = dlopen("librupti.so", RTLD_NOW);
+    assert(legacy);
+    struct refresh_control *state = dlsym(legacy, "pm_refresh");
+    assert(state);
+    *state = (struct refresh_control){0};
+    void *late = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 4);
     void *provider = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     assert(provider);
     unsigned *queries = dlsym(provider, "peak_queries");
     assert(queries && !*queries);
+    int *error = dlsym(provider, "late_error");
+    assert(error);
+    const int errors[] = {-ENODEV, -EIO, -ENOSYS, -EBUSY, 0}; // Success with generation zero.
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; ++i) {
+        *error = errors[i];
+        PmSamplingStart start = {sizeof start, NULL, late};
+        assert(cuptiPmSamplingStart(&start) == (*error == -EBUSY ? 12 : 27));
+        assert(!state->starts && !state->stops);
+    }
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, late}));
+    assert(state->closes == 1 && !dlclose(legacy));
     struct { ImageHeader header; CounterSample samples[2]; } image = {0};
     uint8_t *data = (uint8_t *)&image;
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
@@ -1728,6 +1772,50 @@ static void check_auto_dma(void) {
     assert(!dlclose(provider));
 }
 
+static void check_availability_close(struct refresh_control *state) {
+    MetricPlan plan = {0};
+    PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
+    PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
+    ProfilerDeInitialize end = {sizeof end, NULL};
+    for (int probe = 0; probe <= 1; ++probe) {
+        *state = (struct refresh_control){.race = OPEN_RACE};
+        assert((probe ? cuptiPmSamplingGetCounterAvailability(&avail) : cuptiPmSamplingEnable(&enable)) == 12);
+        assert(!enable.pPmSamplingObject && !plan.mask && !state->queries && !state->gen_closes);
+        check_reenable(state); // Retry borrows generation 2 without closing it.
+        assert(state->snapshots == 2 && !state->gen_closes);
+    }
+    for (int action = 0; action < 4; ++action) {
+        *state = (struct refresh_control){.close_error = -EBUSY};
+        assert(cuptiPmSamplingGetCounterAvailability(&avail) == 12 && plan.mask);
+        assert(state->gen_closes == 1 && !state->queries);
+        int rc = action == 0 ? cuptiPmSamplingEnable(&enable) :
+                 action == 1 ? cuptiFinalize() :
+                 action == 2 ? cuptiProfilerDeInitialize(&end) : cuptiPmSamplingGetCounterAvailability(&avail);
+        assert(rc == 12 && !enable.pPmSamplingObject);
+        assert(state->gen_closes == 2 && state->snapshots == 1 && state->atomic_opens == 1);
+        state->close_error = 0;
+        if (action == 1 || action == 2) {
+            assert(!(action == 1 ? cuptiFinalize() : cuptiProfilerDeInitialize(&end)));
+            assert(state->gen_closes == 3);
+            assert(!cuptiProfilerInitialize(&(ProfilerInitialize){sizeof(ProfilerInitialize), NULL}));
+        } else if (action == 3) {
+            assert(!cuptiPmSamplingGetCounterAvailability(&avail));
+            assert(state->gen_closes == 4);
+        }
+        check_reenable(state);
+        assert(state->gen_closes == 4u + (action == 3));
+    }
+    *state = (struct refresh_control){.close_error = -EIO};
+    assert(cuptiPmSamplingGetCounterAvailability(&avail) == 27);
+    state->close_error = -ENODEV;
+    assert(cuptiPmSamplingEnable(&enable) == 27); // Still live.
+    assert(state->gen_closes == 2 && state->queries == 1 && state->snapshots == 1);
+    state->close_error = 0;
+    state->generation = 2;
+    check_reenable(state); // Confirm replacement and borrow it.
+    assert(state->gen_closes == 3 && state->queries == 2 && state->rejected == 1);
+}
+
 static void check_generation_dispatch(void) {
     void *lib = dlopen("librupti.so", RTLD_NOW);
     assert(lib && dlsym(lib, "rupti_pm_auto_open_peaks"));
@@ -1735,6 +1823,20 @@ static void check_generation_dispatch(void) {
     external_close = dlsym(lib, "rupti_pm_auto_close");
     assert(state && external_close);
     MetricPlan plan = {0x52555032, 1u << 3};
+    check_availability_close(state);
+    *state = (struct refresh_control){.start_error = -EBUSY};
+    void *retry = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 4);
+    PmSamplingStart start_retry = {sizeof start_retry, NULL, retry};
+    fail_batch = 1;
+    assert(cuptiPmSamplingStart(&start_retry) == 3 && !fail_batch);
+    assert(!state->starts && !state->stops);
+    assert(cuptiPmSamplingStart(&start_retry) == 12);
+    assert(state->starts == 1 && !state->stops);
+    state->start_error = 0;
+    assert(!cuptiPmSamplingStart(&start_retry));
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, retry}));
+    assert(state->starts == 2 && state->stops == 1 && state->gen_closes == 1);
+
     for (enum operation race = NO_RACE; race <= CLOSE_RACE; ++race) {
         *state = (struct refresh_control){.race = race, .error = -EIO};
         void *obj = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 4);

@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,239 theorems** across **24,865 audited declarations**.
+The build checks **2,252 theorems** across **24,908 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,494 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,495 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,110** kernel-checked `Requires` claims in **1,108** theorems.
+  contains **1,113** kernel-checked `Requires` claims in **1,111** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -85,8 +85,12 @@ rejects generation zero before writing the output.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
 
 `rupti_pm_auto_open_peaks` validates the output span before `access`.
-The locked callback uses the same open path as `rupti_pm_auto_open`.
-Only success and a nonzero generation reach the three-word write.
+Inside the lock, an occupied slot returns `-EEXIST` without calling the
+opener, publishing peaks or writing output. The original `rupti_pm_auto_open`
+still returns success for that slot. Only a successful new open with a
+nonzero generation reaches the three-word write. The CUPTI reader installs close
+callbacks only on success. A competing open returns 12 before the reader
+is copied out. Neither Enable nor GetCounterAvailability adopts it.
 The four generation-bound exports reject zero with `-EINVAL` before
 entering their shared implementations. Drain checks both scalar outputs
 and the snapshot span for a nonzero capacity before lock acquisition.
@@ -100,14 +104,23 @@ publication. With a legacy open, Enable queries peaks separately. Only
 a missing query symbol permits an unidentified session. A callback
 returning `-ENOSYS` counts as an I/O error. Failed queries publish no
 handle. Unless the query reports absence or generation zero, Enable
-records the device and pending close before attempting rollback. Close
-success or `-ENODEV` clears that unpublished state. Other errors retain
-the reader and device. The next Enable must complete this cleanup before
-opening. The initial call reports the query error, including 12 for busy.
+records the device and pending close before attempting rollback. The
+initial call reports the query error, including 12 for busy.
+
+GetCounterAvailability retries a pending close before opening a temporary
+reader. It writes availability before closing an owned reader, saving
+the generation and DRAM rate from an atomic open. A failed close retains
+that identity, the pending flag, reader and device. Only a successful
+close or a second check confirming loss after `-ENODEV` clears the slot.
+Enable uses the same retry path before opening.
 
 Start checks a retained identity or records a newly acquired one before
-ring allocation and backend startup. Both failure paths keep the identity.
-A non-busy error with a retained identity, including a mismatch, returns 27.
+ring allocation and backend startup. Only a missing query symbol and
+an unidentified reader together allow fallback. The DMA path maps the
+batch before starting the stream. A null mapping returns 3 without a
+hardware call. A failed start unmaps the batch before mapping the exact
+backend errno to a public status, including 12 for `-EBUSY`. Start then
+releases the ring and preserves the identity for retry.
 
 The control-flow proofs check the four slot shifts, their union (1548)
 and the ownership dispatch. On identified DMA streams, plans using LTS
@@ -183,11 +196,11 @@ the hardware cursor unchanged after a rejected acknowledgement.
 
 The DMA branch of `stop_worker` checks ownership before stopping a
 throughput plan. Disable checks every identified DMA stream. Each
-available generation-bound callback receives the saved generation,
-including the stop after a failed batch allocation. The proofs check the
-arguments and exclude a second, unchecked call after an error. A provider
-without the corresponding export uses the original callback. Separate
-legacy queries cannot exclude replacement between the query and the call.
+available generation-bound callback receives the saved generation.
+The proofs check the arguments and exclude a second, unchecked call
+after an error. A provider without the corresponding export uses the
+original callback. A legacy provider can replace the collector between
+the query and the call.
 
 Only `-ENODEV` from the identity check confirms loss. This includes a
 missing collector, generation zero and a generation or DRAM mismatch.
@@ -245,16 +258,16 @@ Blank and comment-only lines are excluded.
 | --- | ---: |
 | Verified safe Rust modules (`src/core/`) | 9,142 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,192 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,936 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,195 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,957 |
 | Public headers | 206 |
-| Total | 31,589 |
+| Total | 31,613 |
 
-The verified core accounts for **28.94%** of production SLOC. The native
-TCB accounts for **22,447 SLOC (71.06%)**, including the 113-line atomic
-adapter and 22,334 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **28.92%** of production SLOC. The native
+TCB accounts for **22,471 SLOC (71.08%)**, including the 113-line atomic
+adapter and 22,358 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.409. Rust FFI and CUPTI contain
-**1,796** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,800** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

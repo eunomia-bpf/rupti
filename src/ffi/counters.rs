@@ -673,6 +673,9 @@ pub unsafe extern "C" fn rupti_pm_auto_open_peaks(ordinal: u32, out: *mut [u64; 
         return -22;
     }
     access(ordinal, |slot, state| {
+        if state.is_some() {
+            return -17; // EEXIST: only a new collector transfers ownership.
+        }
         let rc = auto_open_inner(ordinal, slot, state);
         if rc != 0 {
             return rc;

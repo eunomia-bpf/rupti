@@ -16,11 +16,16 @@ int main(void) {
     assert(rupti_pm_auto_open_peaks(0, NULL) == -EINVAL);
     assert(rupti_pm_auto_open_peaks(0, (uint64_t *)((char *)storage + 1)) == -EINVAL);
     assert(!rupti_pm_attach(&src));
-    assert(!rupti_pm_auto_open_peaks(0, original) && original[2]);
+    assert(!rupti_pm_peaks(0, original) && original[2]);
+    assert(!rupti_pm_auto_open(0)); // Legacy open remains idempotent.
+    const uint64_t sentinel[3] = {17, 23, 42};
+    memcpy(check, sentinel, sizeof check);
+    assert(rupti_pm_auto_open_peaks(0, check) == -EEXIST);
+    assert(!memcmp(check, sentinel, sizeof check));
     assert(!rupti_pm_peaks(0, check) && !memcmp(check, original, sizeof check));
     assert(!rupti_pm_detach(0));
     assert(!rupti_pm_attach(&src));
-    assert(!rupti_pm_auto_open_peaks(0, current) && current[2] && current[2] != original[2]);
+    assert(!rupti_pm_peaks(0, current) && current[2] && current[2] != original[2]);
 
     for (int stale = 0; stale <= 1; ++stale) {
         uint64_t gen = stale ? original[2] : 0;

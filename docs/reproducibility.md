@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,239 theorems across 24,865 audited declarations |
+| Byte-identical extraction and proof audit | 2,252 theorems across 24,908 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,494 distinct MIR bodies from 44/44 Rust files, 1,110 `Requires` claims in 1,108 theorems |
-| Production code | 31,589 SLOC, including 9,142 verified core (28.94%) and 22,447 native TCB (71.06%) |
-| Native code | 22,334 FFI/C SLOC (2,192 FFI, 19,936 CUPTI, 206 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,796 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,495 distinct MIR bodies from 44/44 Rust files, 1,113 `Requires` claims in 1,111 theorems |
+| Production code | 31,613 SLOC, including 9,142 verified core (28.92%) and 22,471 native TCB (71.08%) |
+| Native code | 22,358 FFI/C SLOC (2,195 FFI, 19,957 CUPTI, 206 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,800 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -112,10 +112,11 @@ reattachment and stay fixed across LTS updates. The C ABI preserves all
 49 original exports and adds five, for 54 total. The basic snapshot,
 full snapshot and counter sample remain 32, 96 and 104 bytes respectively.
 
-[The generation test](../tests/abi/pm_generation.c) compares the triple
-from `rupti_pm_auto_open_peaks` with the current publication. It checks
-null and misaligned outputs, then detaches and reattaches on the same
-ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
+[The generation test](../tests/abi/pm_generation.c) checks null and
+misaligned outputs. On an attached ordinal, `rupti_pm_auto_open` succeeds
+and `rupti_pm_auto_open_peaks` returns `-EEXIST` with all three sentinel
+words and the published peaks unchanged. The test detaches and reattaches
+on the same ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
 for `rupti_pm_auto_close_gen`, `rupti_pm_stream_start_gen`,
 `rupti_pm_stream_stop_gen` and `rupti_pm_stream_drain_gen`. Invalid drain
 pointers take precedence over a stale generation. The packet, count,
@@ -210,6 +211,21 @@ return 12 while busy and keep other slots usable. A successful retry
 allows initialization and Enable to run again. After a failed backend
 Start and replacement, Start returns 27 without calling the backend
 again. Disable leaves generation 2 open.
+
+The stream tests install a collector between the snapshot and atomic
+open. Enable and GetCounterAvailability return 12 and leave it open.
+The next Enable borrows it. A busy availability close returns 12 after
+writing the mask. Separate runs retry through Enable, Finalize,
+Deinitialize and GetCounterAvailability, checking the original 64-bit
+generation and snapshot count. An I/O error and a live `-ENODEV` retain
+the pending close. Confirmed replacement leaves the new collector open.
+
+After legacy Enable, a newly loaded query returns `-ENODEV`, `-EIO`,
+`-ENOSYS`, `-EBUSY` or success with generation zero. Start returns 12
+for busy and 27 for the other cases, with zero DMA starts. Failing only
+the 256-snapshot batch mapping returns 3 with zero start and stop calls.
+The same handle then receives 12 from a busy generation-bound start
+and succeeds on retry.
 
 A generation-aware provider returns a generation above 32 bits and
 a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero
