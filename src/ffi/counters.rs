@@ -313,18 +313,26 @@ impl CounterOs for SysCounterOs {
         page: u64,
         attr2: u64,
     ) -> i32 {
+        // Drivers before 545 do not know v545's trailing numaNode field and
+        // reject the 128-byte parameter block; retry with the 120-byte one.
         let mut mem = [0u64; 16];
         mem[0] = dev_obj as u64;
         mem[1] = 0xc000;
         mem[3] = 0x2b000000 | (attr2 << 32);
         mem[8] = size;
         mem[9] = page;
-        Rm {
+        let rm = Rm {
             parent: dev_obj,
             object: obj,
             ..rm_from_ids(root)
+        };
+        let rc = rm.alloc(0x3e, &mut mem);
+        if rc != 0x40 && rc != 0x3a {
+            return rc;
         }
-        .alloc(0x3e, &mut mem)
+        let mut legacy = [0u64; 15];
+        legacy.copy_from_slice(&mem[..15]);
+        rm.alloc(0x3e, &mut legacy)
     }
     fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology) {
         let mut top = Topology::default();

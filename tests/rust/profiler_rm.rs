@@ -390,6 +390,7 @@ struct Driver {
     pci_error_id: u32,
     info_error: u32,
     fail_class: u32,
+    pre_545_alloc: bool,
     handles: rm_handles::Handles,
     rdev: Option<u64>,
     stat_interruptions: usize,
@@ -635,24 +636,44 @@ mod rm {
         DRIVER.with_borrow_mut(|d| match request {
             0xc020462b => {
                 let a = &mut *(arg as *mut Alloc);
-                match a.class {
-                    0x41 => a.object = 123,
-                    0x80 => assert_eq!(a.len, 56),
-                    0x2080 => assert_eq!(a.len, 4),
-                    0xb2cc => assert_eq!(a.len, 8),
+                let status = match a.class {
+                    0x41 => {
+                        a.object = 123;
+                        0
+                    }
+                    0x80 => {
+                        assert_eq!(a.len, 56);
+                        0
+                    }
+                    0x2080 => {
+                        assert_eq!(a.len, 4);
+                        0
+                    }
+                    0xb2cc => {
+                        assert_eq!(a.len, 8);
+                        0
+                    }
                     0x3e => {
-                        assert_eq!(a.len, 128);
-                        let args = &*(a.params as *const [u64; 16]);
+                        // Pre-545 drivers reject the 16-word block with
+                        // NV_ERR_INVALID_STATE and accept the 15-word one.
+                        let n = a.len as usize / 8;
+                        let args = core::slice::from_raw_parts(a.params as *const u64, n);
                         assert!(args[8] >= args[9] && args[9].is_power_of_two());
+                        assert!(n == 16 || (d.pre_545_alloc && n == 15));
+                        if d.pre_545_alloc && n == 16 {
+                            0x40
+                        } else {
+                            0
+                        }
                     }
                     _ => panic!("unexpected class"),
-                }
+                };
                 a.status = if a.class == d.fail_class {
                     0x56
                 } else if matches!(a.class, 0x80 | 0x2080) {
                     d.handles.alloc(a.object)
                 } else {
-                    0
+                    status
                 };
             }
             0xc0104629 => {
@@ -1204,6 +1225,24 @@ fn optional_unit_rejection_leaves_no_disarm_obligation() {
         });
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
     }
+}
+
+#[test]
+fn r535_legacy_mem_params_fallback() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        mode: 0,
+        arch: 0x180, // Variant::Hopper (GH100)
+        impl_id: 0,
+        extra_pools: true,
+        pre_545_alloc: true,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.arch, 0x180);
 }
 
 #[test]
