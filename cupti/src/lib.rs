@@ -407,6 +407,8 @@ pub(crate) mod ffi {
         unsafe { clock_nanosleep(clk_id, flags, wake, null_mut()) }
     }
 
+    pub(crate) use crate::loader::pin_self_noload;
+
     #[inline]
     pub(crate) fn dlopen_local_nodelete(name: &'static CStr) -> *mut c_void {
         crate::loader::dlopen_local_nodelete(name)

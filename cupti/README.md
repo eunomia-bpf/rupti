@@ -295,7 +295,9 @@ Decode has copied samples out. A failed DMA acknowledgement leaves
 the cursor, counters and LTS clock unchanged for retry.
 
 OpenRM issues a separate strict all-or-none batch for each signal mux
-and each PMM unit. A failed mux excludes all dependent units. Start
+and each PMM unit. A successful ioctl must return exactly the submitted
+operation count. Zero, short or enlarged replies reject the batch. A failed
+mux excludes all dependent units. A rejected unit stays out of the armed set. Start
 passes the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
 LTS sectors require unit 10. The hit rate also requires unit 11.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
@@ -317,7 +319,9 @@ attempts to disarm every armed unit.
 If setup and rollback both fail, the collector retains the armed bases.
 Stop, close and the next start retry disarming them.
 Only successfully programmed units join the trigger writes in the
-all-or-none shutdown batch. Stop checks ownership before stopping a
+all-or-none shutdown batch. A count mismatch here returns `-EIO` (CUPTI
+status 27) and preserves streaming and the armed bases for retry.
+Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check identified streams before
 stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
 ownership under lock and needs no separate pre-close peak query.
@@ -340,15 +344,16 @@ profiler and host slot before cleanup, including unpublished readers.
 They skip busy slots and continue. Finalize reports the first error
 (12 for a busy slot) and keeps the profiler initialized on failure.
 
-Finalize and Deinitialize make one cleanup pass per call. At `dlclose`
+Finalize and Deinitialize make one cleanup pass per call. On unload
 or process exit, the destructor skips profiler cleanup in a fork child.
 For each claimed PM slot it makes at most eight attempts to disable an
 active collector or finish an unpublished close. Only status 13 schedules
 another attempt, with a 1 ms monotonic delay. Once stop succeeds, a busy
 close retries without repeating stop. A permanent error ends retries
-immediately. On failure the destructor clears the local control state,
-reader and handle. It unmaps the ring and DMA batch unless a polling
-worker may still be running. The provider may retain the collector.
+immediately. On terminal failure the destructor clears the control state
+and handle. It frees the buffers and resets the reader only for DMA or
+a stopped worker. An unjoined worker keeps its configuration, ring and
+code mapping. The provider may retain the collector.
 The destructor releases each slot it claimed and clears initialization.
 
 After a successful Stop, use the stop reason from each successful Decode
@@ -361,6 +366,14 @@ to decide what to do next.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
 * `END_OF_RECORDS` (2) means decoding is complete.
+
+With no overflow, a stopped tail of 33 bytes holds back the entire read,
+including the complete 32-byte packet. The drain returns `-EAGAIN` without
+acknowledging bytes or changing the stream. Decode delivers any confirmed
+intervals first with `OTHER` if there is space. A retry while the packet
+is incomplete returns `CUPTI_ERROR_NOT_READY` (13) and retains the ring.
+Start returns 1 until Decode finishes. Once all packets are complete,
+a short read consuming the entire tail permits `END_OF_RECORDS`.
 
 If Stop receives a generation-bound overflow with no packets and the ring
 is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
@@ -378,6 +391,14 @@ between counter reads. CUPTI skips peak queries and marks the interval
 as unbounded. All nine DRAM and LTS throughput percentage names return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
+
+Before creating a polling worker, Start takes a loader reference to the
+already mapped CUPTI library with `RTLD_NOW | RTLD_NOLOAD`. If that fails,
+Start returns 2. Thread creation failure releases the reference and also
+returns 2. A successful join during normal cleanup drops the reference,
+so the last `dlclose` can unload the library. Closing the application’s
+handle during polling leaves the library mapped. Process finalization
+skips recursive `dlclose`. DMA takes no worker reference.
 
 During polling, a busy snapshot (`CUPTI_ERROR_NOT_READY`, 13) invalidates
 the baseline. The next valid snapshot replaces it without emitting an
@@ -449,16 +470,16 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 555/555 core
 functions (779/779 including 224 loop definitions and bodies), with
-2,416 theorems across 25,642 audited declarations.
-Control-flow checks span 2,523 MIR bodies in 44/44
-Rust files, with 1,131 `Requires` claims in 1,129 theorems.
-The [source budget](../tests/budget.sh) counts 32,190 production
-SLOC. The verified core accounts for 9,446 (29.34%) and the native
-TCB for 22,744 (70.66%). The latter includes 113 atomic adapter SLOC
-and 22,631 FFI/C SLOC (2,288 FFI, 20,136 CUPTI and 207 headers).
+2,436 theorems across 25,689 audited declarations.
+Control-flow checks span 2,525 MIR bodies in 44/44
+Rust files, with 1,133 `Requires` claims in 1,131 theorems.
+The [source budget](../tests/budget.sh) counts 32,226 production
+SLOC. The verified core accounts for 9,453 (29.33%) and the native
+TCB for 22,773 (70.67%). The latter includes 113 atomic adapter SLOC
+and 22,660 FFI/C SLOC (2,288 FFI, 20,165 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,818 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,822 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

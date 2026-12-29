@@ -421,6 +421,7 @@ struct CtrlState {
     peak_dram_bps: u64,
     peak_lts_sps: u64,
     worker: usize,
+    worker_pin: *mut c_void,
     dma_batch: *mut FullSnapshot,
 }
 
@@ -450,6 +451,7 @@ impl CtrlState {
             peak_dram_bps: 0,
             peak_lts_sps: 0,
             worker: 0,
+            worker_pin: null_mut(),
             dma_batch: null_mut(),
         }
     }
@@ -1157,7 +1159,7 @@ unsafe fn stop_stream(reader: &Reader, device: u32, generation: u64) -> c_int {
 }
 
 // Keep the backend errno until Disable can distinguish loss from a retryable failure.
-unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
+unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
@@ -1181,6 +1183,11 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
             if unsafe { ffi::thread_join(ctrl.worker) } != 0 {
                 return -16;
             }
+            // Never recurse into dlclose from the ELF finalizer.
+            if !unloading && !ctrl.worker_pin.is_null() {
+                unsafe { ffi::dlclose_handle(ctrl.worker_pin) };
+            }
+            ctrl.worker_pin = null_mut();
         }
         // A busy pre-close check can leave this ring available for Decode.
         ctrl.stopped = true;
@@ -1210,8 +1217,8 @@ fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
     collector_status(ctrl, cfg.device)
 }
 
-unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
-    let rc = unsafe { stop_worker(slot, true) };
+unsafe fn disable_pm_slot(slot: &ProfilerSlot, unloading: bool) -> c_int {
+    let rc = unsafe { stop_worker(slot, true, unloading) };
     if rc != 0 && rc != -ENODEV {
         return profiler_pm_status(rc);
     }
@@ -1269,9 +1276,9 @@ unsafe fn retry_pending_close(cfg: &mut RunConfig, ctrl: &mut CtrlState) -> c_in
 }
 
 // The caller holds p.busy, including for unpublished readers.
-unsafe fn cleanup_pm_slot_locked(p: &ProfilerSlot) -> c_int {
+unsafe fn cleanup_pm_slot_locked(p: &ProfilerSlot, unloading: bool) -> c_int {
     if !p.object.load(Ordering::Acquire).is_null() {
-        unsafe { disable_pm_slot(p) }
+        unsafe { disable_pm_slot(p, unloading) }
     } else {
         unsafe { retry_pending_close(&mut *p.cfg.get(), &mut *p.ctrl.get()) }
     }
@@ -1281,7 +1288,7 @@ unsafe fn cleanup_pm_slot_locked(p: &ProfilerSlot) -> c_int {
 unsafe fn profiler_cleanup_locked() -> c_int {
     let mut rc = 0;
     for p in &PROFILERS {
-        let status = unsafe { cleanup_pm_slot_locked(p) };
+        let status = unsafe { cleanup_pm_slot_locked(p, false) };
         if rc == 0 {
             rc = status;
         }
@@ -1298,7 +1305,7 @@ pub(crate) fn profiler_cleanup() -> c_int {
         let status = if p.busy.swap(true, Ordering::AcqRel) {
             12
         } else {
-            let status = unsafe { cleanup_pm_slot_locked(p) };
+            let status = unsafe { cleanup_pm_slot_locked(p, false) };
             p.busy.store(false, Ordering::Release);
             status
         };
@@ -1334,7 +1341,7 @@ unsafe fn shutdown_pm_slot_locked(p: &ProfilerSlot) {
     let mut attempt = 0usize;
     let mut status = 0;
     while attempt < SHUTDOWN_RETRIES {
-        status = unsafe { cleanup_pm_slot_locked(p) };
+        status = unsafe { cleanup_pm_slot_locked(p, true) };
         if status != 13 {
             break;
         }
@@ -1350,14 +1357,14 @@ unsafe fn shutdown_pm_slot_locked(p: &ProfilerSlot) {
     }
     if status != 0 {
         let ctrl = unsafe { &*p.ctrl.get() };
-        // An unjoined polling worker may still access the ring.
+        // An unjoined worker retains its pin and can still read cfg and write the ring.
         if !ctrl.running || ctrl.dma_stream {
-            unsafe { release_ring(p) };
+            unsafe {
+                release_ring(p);
+                (*p.cfg.get()).reader = Reader::empty();
+            }
         }
-        unsafe {
-            *p.ctrl.get() = CtrlState::new();
-            (*p.cfg.get()).reader = Reader::empty();
-        }
+        unsafe { *p.ctrl.get() = CtrlState::new() };
         p.object.store(null_mut(), Ordering::Release);
     }
 }
@@ -1850,10 +1857,17 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
     }
     let arg = (slot as *const ProfilerSlot).cast_mut().cast::<c_void>();
     let mut worker = 0usize;
-    if unsafe { ffi::thread_create(&mut worker, sample_worker, arg) } != 0 {
+    let pin = ffi::pin_self_noload();
+    if pin.is_null() {
         return 2;
     }
-    unsafe { (*slot.ctrl.get()).worker = worker };
+    if unsafe { ffi::thread_create(&mut worker, sample_worker, arg) } != 0 {
+        unsafe { ffi::dlclose_handle(pin) };
+        return 2;
+    }
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.worker = worker;
+    ctrl.worker_pin = pin;
     0
 }
 
@@ -1951,7 +1965,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     if !unsafe { (*slot.ctrl.get()).running } {
         return 1;
     }
-    let rc = unsafe { stop_worker(slot, false) };
+    let rc = unsafe { stop_worker(slot, false, false) };
     if rc != 0 {
         return profiler_pm_status(rc);
     }
@@ -1995,7 +2009,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
 }
 
 unsafe fn op_disable_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
-    unsafe { disable_pm_slot(&*slot) }
+    unsafe { disable_pm_slot(&*slot, false) }
 }
 
 fn image_peaks(device: u32) -> Result<[u64; 3], i32> {

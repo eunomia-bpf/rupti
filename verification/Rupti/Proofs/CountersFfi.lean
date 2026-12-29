@@ -624,8 +624,56 @@ private theorem batch_status_scan (a : Array pma.RegOp 124#usize) (lim : Usize) 
         (fun j hj h => clean j (lt_of_lt_of_le hj bound) h)))⟩
   · exact ⟨by simp, by simp [cleanRegisterPrefix]⟩
 
-def cleanRegisters (reply : rm_proto.Batch) : Prop :=
-  reply.count.val ≤ 124 ∧ cleanRegisterPrefix reply.ops reply.count.val
+def cleanRegisters (submitted : U32) (reply : rm_proto.Batch) : Prop :=
+  reply.count = submitted ∧ reply.count.val ≤ 124 ∧ cleanRegisterPrefix reply.ops reply.count.val
+
+private theorem reject_count (a : Array pma.RegOp 124#usize) (lim : Usize) :
+    counter_ops.exec_batch_ops_loop a lim 0#usize false = ok false := by
+  unfold counter_ops.exec_batch_ops_loop
+  rw [loop.eq_def]
+  simp [counter_ops.exec_batch_ops_loop.body]
+
+private theorem reject_stream_count (a : Array pma.RegOp 124#usize) (lim : Usize) :
+    counter_ops.exec_stream_batch_ops_loop a lim 0#usize false = ok false :=
+  reject_count a lim
+
+theorem exec_batch_ops_count_mismatch {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (mismatch : reply.count ≠ batch.count) :
+    counter_ops.exec_batch_ops inst os p batch true =
+      ok ((-5)#i32, os', { reply with count := 0#u32 }) := by
+  simp [counter_ops.exec_batch_ops, nonempty, issued, lift, mismatch, reject_count]
+
+theorem exec_batch_ops_zero_reply {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (empty : reply.count = 0#u32) :
+    counter_ops.exec_batch_ops inst os p batch true =
+      ok ((-5)#i32, os', { reply with count := 0#u32 }) := by
+  exact exec_batch_ops_count_mismatch inst os os' p batch reply nonempty issued
+    (fun h => nonempty (h.symm.trans empty))
+
+theorem exec_stream_batch_ops_count_mismatch {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (mismatch : reply.count ≠ batch.count) :
+    counter_ops.exec_stream_batch_ops inst os p batch =
+      ok (((-95)#i32, false), os', { reply with count := 0#u32 }) := by
+  simp [counter_ops.exec_stream_batch_ops, nonempty, issued, lift, mismatch, reject_stream_count]
+
+theorem exec_stream_batch_ops_zero_reply {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
+    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (nonempty : batch.count ≠ 0#u32)
+    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (empty : reply.count = 0#u32) :
+    counter_ops.exec_stream_batch_ops inst os p batch =
+      ok (((-95)#i32, false), os', { reply with count := 0#u32 }) := by
+  exact exec_stream_batch_ops_count_mismatch inst os os' p batch reply nonempty issued
+    (fun h => nonempty (h.symm.trans empty))
 
 theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
     (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch) (rc : I32)
@@ -633,21 +681,30 @@ theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' 
     (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
     counter_ops.exec_batch_ops inst os p batch true ⦃ r =>
       r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
-      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-5)#i32) ∧
-      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ⦄ := by
+      (rc = 0#i32 → ¬cleanRegisters batch.count reply → r.1 = (-5)#i32) ∧
+      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ⦄ := by
   simp only [counter_ops.exec_batch_ops, nonempty, ite_false, issued, bind_ok, lift]
   by_cases he : rc = 0#i32
   · subst rc
-    apply spec_bind (batch_status_scan reply.ops (UScalar.cast .Usize reply.count))
-    intro good spec
-    have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
-    rw [hc] at spec
-    by_cases h : reply.count.val ≤ 124
-    · rw [min_eq_left h] at spec
-      have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
-      cases good <;> simp [le, cleanRegisters, h, ← spec]
-    · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
-      cases good <;> simp [gt, cleanRegisters, h]
+    by_cases same : reply.count = batch.count
+    · have eq : decide (reply.count = batch.count) = true := by simp [same]
+      have scan := batch_status_scan reply.ops (UScalar.cast .Usize reply.count)
+      have checked : counter_ops.exec_batch_ops_loop reply.ops (UScalar.cast .Usize reply.count)
+          0#usize (decide (reply.count = batch.count)) ⦃ b =>
+          b = true ↔ cleanRegisterPrefix reply.ops (min (UScalar.cast .Usize reply.count).val 124) ⦄ := by
+        rw [eq]
+        exact scan
+      apply spec_bind checked
+      intro good spec
+      have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
+      rw [hc] at spec
+      by_cases h : reply.count.val ≤ 124
+      · rw [min_eq_left h] at spec
+        have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+        cases good <;> simp [le, cleanRegisters, ← same, h, ← spec]
+      · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+        cases good <;> simp [gt, cleanRegisters, ← same, h]
+    · simp [same, reject_count, cleanRegisters]
   · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
     simp [hn]
 
@@ -662,21 +719,30 @@ theorem exec_stream_batch_ops_status {O : Type} (inst : counter_ops.CounterOs O)
     (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
     counter_ops.exec_stream_batch_ops inst os p batch ⦃ r =>
       r.2.1 = os' ∧ r.2.2 = { reply with count := 0#u32 } ∧ (rc ≠ 0#i32 → r.1 = (rc, true)) ∧
-      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = ((-95)#i32, false)) ∧
-      (r.1 = (0#i32, false) ↔ rc = 0#i32 ∧ cleanRegisters reply) ⦄ := by
+      (rc = 0#i32 → ¬cleanRegisters batch.count reply → r.1 = ((-95)#i32, false)) ∧
+      (r.1 = (0#i32, false) ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ⦄ := by
   simp only [counter_ops.exec_stream_batch_ops, nonempty, ite_false, issued, bind_ok, lift]
   by_cases he : rc = 0#i32
   · subst rc
-    apply spec_bind (batch_status_scan reply.ops (UScalar.cast .Usize reply.count))
-    intro good spec
-    have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
-    rw [hc] at spec
-    by_cases h : reply.count.val ≤ 124
-    · rw [min_eq_left h] at spec
-      have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
-      cases good <;> simp [le, cleanRegisters, h, ← spec]
-    · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
-      cases good <;> simp [gt, cleanRegisters, h]
+    by_cases same : reply.count = batch.count
+    · have eq : decide (reply.count = batch.count) = true := by simp [same]
+      have scan := batch_status_scan reply.ops (UScalar.cast .Usize reply.count)
+      have checked : counter_ops.exec_batch_ops_loop reply.ops (UScalar.cast .Usize reply.count)
+          0#usize (decide (reply.count = batch.count)) ⦃ b =>
+          b = true ↔ cleanRegisterPrefix reply.ops (min (UScalar.cast .Usize reply.count).val 124) ⦄ := by
+        rw [eq]
+        exact scan
+      apply spec_bind checked
+      intro good spec
+      have hc : (UScalar.cast .Usize reply.count).val = reply.count.val := by scalar_tac
+      rw [hc] at spec
+      by_cases h : reply.count.val ≤ 124
+      · rw [min_eq_left h] at spec
+        have le : ¬ UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+        cases good <;> simp [le, cleanRegisters, ← same, h, ← spec]
+      · have gt : UScalar.cast .Usize reply.count > 124#usize := by scalar_tac
+        cases good <;> simp [gt, cleanRegisters, ← same, h]
+    · simp [same, reject_stream_count, cleanRegisters]
   · have hn : rc.val ≠ 0 := fun h => he (by scalar_tac)
     simp [hn]
 
@@ -1170,10 +1236,10 @@ theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterO
     (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
     counter_ops.client_stop_periodic_ops inst os client ⦃ r =>
       batch.mode = 0#u32 ∧ r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
-      (rc = 0#i32 → ¬cleanRegisters reply → r.1 = (-5)#i32) ∧
-      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
+      (rc = 0#i32 → ¬cleanRegisters batch.count reply → r.1 = (-5)#i32) ∧
+      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ∧
       (r.1 ≠ 0#i32 → r.2.2 = client) ∧
-      (r.2.2.stream.streaming = false ↔ rc = 0#i32 ∧ cleanRegisters reply) ∧
+      (r.2.2.stream.streaming = false ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ∧
       (r.1 = 0#i32 → r.2.2.armed_count = 0#usize) ⦄ := by
   have mode := shutdown_all_or_none v client.armed_bases client.armed_count empty triggers batch init writes units
   simp only [counter_ops.client_stop_periodic_ops, active, ite_true, programmed, prof, init,
@@ -1185,7 +1251,7 @@ theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterO
   · subst status
     exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, by simp, ⟨fun _ => success.mp rfl, fun _ => rfl⟩, by simp⟩
   · change (if status != 0#i32 then ok (status, state, client) else _) ⦃ _ ⦄
-    have bad : ¬ (rc = 0#i32 ∧ cleanRegisters reply) := mt success.mpr hz
+    have bad : ¬ (rc = 0#i32 ∧ cleanRegisters batch.count reply) := mt success.mpr hz
     rw [ite_eq_left (bne_iff_ne.mpr hz)]
     exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, fun _ => rfl,
       ⟨fun h => by simp [active] at h, fun h => absurd h bad⟩, fun h => absurd h hz⟩
@@ -1701,6 +1767,7 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (0#i32, queried, cur))
     (noGap : cur.overflow = 0#u8) (aligned : cur.available &&& (~~~ 31#u64) = avail)
+    (ready : client.stream.streaming = false → cur.available &&& 31#u64 = 0#u64)
     (enough : avail ≥ 32#u64)
     (spans : pma.span client.stream.get avail client.stream.buf_size false =
       ok (.Some (first, second, next)))
@@ -1723,10 +1790,14 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       ok ((rc, 0#usize, false), failed, active, out2) := by
   rw [← aligned] at enough
   simp at size aligned enough positive readTail err
-  simp [counter_ops.drain_client_ops, owned, core.option.Option.as_mut, chan, mapped,
+  have readyVal : client.stream.streaming = false → cur.available.val &&& 31 = 0 := by
+    intro h
+    have hz := congrArg UScalar.val (ready h)
+    simpa using hz
+  cases running : client.stream.streaming <;> simp [running] at readyVal readFirst <;>
+    simp [counter_ops.drain_client_ops, running, readyVal, owned, core.option.Option.as_mut, chan, mapped,
     Nat.not_lt.mpr size, profiler, init, query, noGap, lift, aligned, enough, spans, fence, readFirst,
-    readTail, positive, ack, err]
-  rw [← owned]
+    readTail, positive, ack, err] <;> rw [← owned]
 
 theorem drain_client_ops_overflow_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
     (os queried final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -1785,6 +1856,26 @@ theorem drain_client_ops_overflow_exact {O : Type} (inst : counter_ops.CounterOs
       Nat.not_lt.mpr size, profiler, init, query, lift, aligned, gap, rem, clear,
       amount, ack, afterGap, running, seen]
 
+theorem drain_client_ops_stopped_partial_tail_eagain {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (out : Slice counter_ops.FullSnapshot) (channel : U32) (prof : profiler_ops.RmIds)
+    (empty cur : rm_proto.Cursor)
+    (owned : active.owned = .Some client) (chan : client.channel = .Some channel)
+    (mapped : client.mapping.address ≠ 0#usize) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
+    (partialPacket : cur.available &&& 31#u64 ≠ 0#u64) :
+    counter_ops.drain_client_ops inst os active out =
+      ok (((-11)#i32, 0#usize, false), queried, active, out) := by
+  simp at size partialPacket
+  simp [counter_ops.drain_client_ops, owned, core.option.Option.as_mut, chan, mapped,
+    Nat.not_lt.mpr size, profiler, init, query, lift, clean, stopped, partialPacket]
+  rw [← owned]
+
 theorem drain_client_ops_empty_short_read {O : Type} (inst : counter_ops.CounterOs O)
     (os queried : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (out : Slice counter_ops.FullSnapshot) (channel : U32) (prof : profiler_ops.RmIds)
@@ -1796,7 +1887,7 @@ theorem drain_client_ops_empty_short_read {O : Type} (inst : counter_ops.Counter
     (query : inst.pm_update os prof
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (0#i32, queried, cur))
-    (aligned : cur.available &&& (~~~ 31#u64) = 0#u64)
+    (emptyTail : cur.available = 0#u64)
     (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
     (done : client.stream.has_pending = false) (len : Usize)
     (capacity : core.slice.Slice.len out = ok len) (room : 0#usize < len) :
@@ -1804,10 +1895,9 @@ theorem drain_client_ops_empty_short_read {O : Type} (inst : counter_ops.Counter
       ok ((0#i32, 0#usize, false), queried,
         { active with owned := .Some { client with stream :=
           { client.stream with overflow_seen := false, tail_pending := false } } }, out) := by
-  have zero := congrArg UScalar.val aligned
-  simp at zero size aligned room
+  simp at size room
   simp [counter_ops.drain_client_ops, owned, core.option.Option.as_mut, chan, mapped,
-    Nat.not_lt.mpr size, profiler, init, query, lift, aligned, clean, stopped, done, capacity, room, zero]
+    Nat.not_lt.mpr size, profiler, init, query, lift, emptyTail, clean, stopped, done, capacity, room]
 
 theorem lts_clock_khz_spec (cycles : U32) (prev now : U64) :
     counter_ops.lts_clock_khz cycles prev now ⦃ r =>

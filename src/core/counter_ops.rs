@@ -703,17 +703,19 @@ pub fn exec_batch_ops<O: CounterOs>(
     batch: &mut Batch,
     strict: bool,
 ) -> i32 {
-    if batch.count == 0 {
+    let submitted = batch.count;
+    if submitted == 0 {
         return 0;
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
-    let lim = batch.count as usize;
+    let returned = batch.count;
     batch.count = 0;
     if rc != 0 {
         return rc;
     }
+    let lim = returned as usize;
     let mut i = 0usize;
-    let mut ok = true;
+    let mut ok = returned == submitted;
     while ok && i < lim && i < 124 {
         if batch.ops[i].status != 0 {
             ok = false;
@@ -1084,17 +1086,19 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
     profiler: RmIds,
     batch: &mut Batch,
 ) -> (i32, bool) {
-    if batch.count == 0 {
+    let submitted = batch.count;
+    if submitted == 0 {
         return (0, false);
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
-    let lim = batch.count as usize;
+    let returned = batch.count;
     batch.count = 0;
     if rc != 0 {
         return (rc, true);
     }
+    let lim = returned as usize;
     let mut i = 0usize;
-    let mut ok = true;
+    let mut ok = returned == submitted;
     while ok && i < lim && i < 124 {
         if batch.ops[i].status != 0 {
             ok = false;
@@ -1472,6 +1476,10 @@ pub fn drain_client_ops<O: CounterOs>(
         }
         return (0, 0, true);
     }
+    // A short read ends a stopped stream. Wait for the entire final packet.
+    if !client.stream.streaming && (cur.available & 31) != 0 {
+        return (-11, 0, false);
+    }
     // A failed acknowledgement leaves the same packets available for replay.
     let mut staged = client.stream;
     staged.overflow_seen = false;
@@ -1537,7 +1545,7 @@ pub fn drain_client_ops<O: CounterOs>(
     // A full output slice still requires a confirming short read.
     if !client.stream.streaming
         && emitted < out.len()
-        && consumed == avail
+        && consumed == cur.available
         && !client.stream.has_pending
     {
         client.stream.tail_pending = false;

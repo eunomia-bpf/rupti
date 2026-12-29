@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,416 theorems across 25,642 audited declarations |
+| Byte-identical extraction and proof audit | 2,436 theorems across 25,689 audited declarations |
 | Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
-| Control flow | 2,523 distinct MIR bodies from 44/44 Rust files, 1,131 `Requires` claims in 1,129 theorems |
-| Production code | 32,190 SLOC, including 9,446 verified core (29.34%) and 22,744 native TCB (70.66%) |
-| Native code | 22,631 FFI/C SLOC (2,288 FFI, 20,136 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,818 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,525 distinct MIR bodies from 44/44 Rust files, 1,133 `Requires` claims in 1,131 theorems |
+| Production code | 32,226 SLOC, including 9,453 verified core (29.33%) and 22,773 native TCB (70.67%) |
+| Native code | 22,660 FFI/C SLOC (2,288 FFI, 20,165 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,822 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -133,7 +133,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 38 OpenRM tests compares all 8,192 unit masks with the
+One of the 40 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -158,12 +158,27 @@ restart retry cleanup. Clearing the fault lets each path proceed. Both
 start exports return `-EBUSY` on an active stream with a pending interval,
 preserving the buffer and issuing no register writes.
 
+The mock returns zero, one fewer or one more operation than submitted
+with a successful ioctl. Both start calls reject the malformed 29-write
+unit batches without enabling the trigger. The same three count errors
+during disarm return `-EIO` and retain the streaming flag and all armed
+bases. An intact retry disables the trigger and clears the armed count.
+
 The stopped-tail regression blocks both start calls before a drain and
 after a drain that fills its output exactly. It checks the accumulated
 words, LTS peak and register writes, then confirms restart after a clean
 short read. With 67 overflowed bytes, a failed acknowledgement preserves
 the cursor for retry. Success consumes 64 bytes and leaves three. The
 first overflow blocks restart and the second permits it.
+
+Without overflow, 1, 31 and 33 available bytes on a stopped channel
+return `-EAGAIN` with zero samples and zero acknowledged bytes. Restart
+returns `-EBUSY`. At 64 bytes the retry delivers both timestamps,
+acknowledges 64 bytes and permits restart. Both CUPTI profiles exercise
+the stopped `-EAGAIN` path. Decode returns 13 without changing the image
+or stop reason and Start returns 1. After the retry succeeds, Decode
+reports `END_OF_RECORDS` (2) and Start succeeds. The buffered case
+delivers 255 confirmed intervals with `OTHER` before retrying the tail.
 
 GB202 tests inject `-EBUSY`, `-EAGAIN` and `-EIO` into both the DRAM mux
 and unit batch. Required plans preserve each ioctl error through disarm.
@@ -309,6 +324,16 @@ and persistent `-EAGAIN` causes eight. Only status 13 retries, with a
 1 ms delay between attempts. In both failure cases the collector stays
 open in the provider. The test checks that unload unmaps the local ring
 and DMA batch in all three cases.
+
+Separate children check three more unload paths per profile. A busy
+availability close leaves an unpublished reader. A second busy close
+at unload succeeds on retry, giving three close attempts and no mapping.
+For borrowed polling, Stop joins the worker and drops its loader reference.
+Disable followed by `dlclose` leaves no mapping. Without Stop, the mapping
+remains and the worker takes a new snapshot after `dlclose`. The child
+uses normal process exit to exercise finalization. If a join fails, the
+shutdown path preserves the worker’s reader configuration, ring and
+loader reference. The MIR proofs cover that branch.
 
 With two active slots, Finalize reports 13 for a busy stop and releases
 the later slot. A second Finalize succeeds, followed by successful

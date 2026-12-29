@@ -9,6 +9,7 @@ use crate::state::{self, DriverHook, Site, KINDS, RTLD_LAZY, RTLD_NOLOAD};
 use crate::{registries, scopes};
 
 const RTLD_NEXT: *mut c_void = (-1isize) as *mut c_void;
+const RTLD_NOW: c_int = 2;
 const RTLD_NODELETE: c_int = 0x1000;
 
 pub(crate) const DRIVER_LIB: &CStr = c"libcuda.so.1";
@@ -202,6 +203,22 @@ unsafe fn dlopen_sibling(name: *const c_char, flags: c_int) -> *mut c_void {
         return null_mut();
     }
     unsafe { dlopen(path.as_ptr().cast(), flags) }
+}
+
+// Hold a normal loader reference until the polling worker has joined.
+pub(crate) fn pin_self_noload() -> *mut c_void {
+    let mut info = DlInfo {
+        dli_fname: null(),
+        dli_fbase: null_mut(),
+        dli_sname: null(),
+        dli_saddr: null_mut(),
+    };
+    if unsafe { dladdr(pin_self_noload as *const c_void, &mut info) } == 0
+        || info.dli_fname.is_null()
+    {
+        return null_mut();
+    }
+    unsafe { dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD) }
 }
 
 pub(crate) fn dlopen_local_nodelete(name: &'static CStr) -> *mut c_void {

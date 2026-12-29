@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,416 theorems** across **25,642 audited declarations**.
+The build checks **2,436 theorems** across **25,689 audited declarations**.
 
 - **Executable value semantics** cover **555/555 production functions**
   (**779/779** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,523 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,525 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,131** kernel-checked `Requires` claims in **1,129** theorems.
+  contains **1,133** kernel-checked `Requires` claims in **1,131** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -257,9 +257,13 @@ reader, the capped publication loop and re-priming on hardware overflow.
 `exec_stream_batch_ops_empty_noop` proves that an empty batch leaves
 the state unchanged. For mux and unit writes, `exec_stream_batch_ops_status`
 proves that the helper clears the reply count and preserves any nonzero
-ioctl result as `(rc, true)`. After a successful ioctl, a count above 124
-or a nonzero register status returns `(-95, false)`. A clean reply
-returns `(0, false)`.
+ioctl result as `(rc, true)`. Success requires an exact count match, at most
+124 entries and zero status for every entry. `exec_stream_batch_ops_count_mismatch`
+and `exec_batch_ops_count_mismatch` prove that any smaller or larger count
+after a successful ioctl returns `(-95, false)` for programming and `-5` for
+strict batches. Both zero-reply lemmas specialize this result to nonempty
+submissions. The MIR checks locate the saved count before the call and the
+returned count before the reset.
 
 `pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
 the dependent slots for each broadcast write and logical TPC group.
@@ -337,11 +341,19 @@ for pre-545 drivers.
 For an active programmed stream, `client_stop_periodic_ops_checked`
 connects the combined trigger and unit-disarm batch to its hardware
 reply. `shutdown_all_or_none` proves that the writes preserve mode 0.
-The status scan checks every reported entry up to the 124-entry limit.
-An ioctl error propagates unchanged. A count above 124 or a nonzero
-register status after a successful ioctl returns `-EIO`. Both error paths
-preserve the entire client. Only a clean reply clears streaming and the
-armed count. Hardware enforcement of all-or-none remains a driver assumption.
+An ioctl error propagates unchanged. A count mismatch, a count above 124
+or a nonzero register status after a successful ioctl returns `-EIO`.
+All these failures preserve the entire client. Only a clean reply clears
+streaming and the armed count. Hardware enforcement of all-or-none remains a driver assumption.
+
+`drain_client_ops_stopped_partial_tail_eagain` proves that a successful
+cursor query on a stopped, mapped channel with no overflow and a partial
+32-byte packet returns `(-11, 0, false)`. The result preserves
+the complete active state, including `tail_pending`, the output slice and
+the OS state immediately after the query. The MIR path skips packet reads
+and acknowledgements. CUPTI retains `dma_more` and the ring. Decode delivers
+confirmed intervals first with `OTHER` when space remains, then returns
+13 on a persistent partial packet. Restart stays blocked.
 
 `drain_client_ops_ack_failure` covers both a contiguous read and a read
 that wraps around the ring. Both spans update a staged accumulator.
@@ -359,8 +371,8 @@ observed LTS clock and clears the pending sample and timestamp pair.
 The first stopped gap sets `overflow_seen`. A second clears both that
 flag and `tail_pending`. A clean empty read with output space clears both
 flags even without consumption. The MIR guard checks that clean completion
-requires a stopped stream, a strict short read, full consumption and no
-pending snapshot.
+requires a stopped stream, a strict short read, consumption equal to the
+original `cur.available` byte count and no pending snapshot.
 
 With a saved identity, every path to an unchecked `stop_stream` in
 `stop_worker` passes through `collector_status`, including SM-only Stop
@@ -414,11 +426,21 @@ extracted branch targets with the tested counter and status values to
 bound calls by eight minus the starting attempt. A control-flow walk
 alone allows either outcome at each comparison.
 
-On terminal error the release branch requires a stopped worker or DMA
-mode. A running polling worker bypasses ring release. Both normal error
-paths reset control state, empty the reader and clear the object. These
-checks cover local cleanup order. A failing provider may keep its collector
-open, and the retry bound does not bound time spent inside a backend call.
+`profiler_pin_before_worker` places `pin_self_noload` before thread creation
+on the polling path. The loader checks use the function’s own address and
+`RTLD_NOW | RTLD_NOLOAD` (0x6). A null result bypasses creation.
+Creation failure closes the pin. Success stores it alongside the thread
+handle. DMA skips the pin. `profiler_worker_join_before_unpin` requires
+a join before release. The branch proofs exclude release on join failure
+and during finalization. A normal successful join drops a nonnull pin.
+
+On terminal error, `profiler_shutdown_live_polling_keeps_ring` excludes
+ring release, reader reset and access to the configuration on the unjoined
+polling path. DMA and stopped workers take the release and reader reset
+path. Both paths reset control state and clear the object. Loader reference
+counts and thread semantics remain platform assumptions. A failing provider
+may keep its collector open, and the retry bound does not bound time spent
+inside a backend call.
 
 A full ring or 16 full reads leave the hardware tail unknown. After
 shutdown, a short read without overflow clears `dma_more`.
@@ -459,18 +481,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,446 |
+| Verified safe Rust modules (`src/core/`) | 9,453 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,136 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,165 |
 | Public headers | 207 |
-| Total | 32,190 |
+| Total | 32,226 |
 
-The verified core accounts for **29.34%** of production SLOC. The native
-TCB accounts for **22,744 SLOC (70.66%)**, including the 113-line atomic
-adapter and 22,631 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.33%** of production SLOC. The native
+TCB accounts for **22,773 SLOC (70.67%)**, including the 113-line atomic
+adapter and 22,660 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.417. Rust FFI and CUPTI contain
-**1,818** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,822** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

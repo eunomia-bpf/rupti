@@ -404,6 +404,7 @@ struct Driver {
     integrated: bool,
     dma_overflow: bool,
     batch_error: isize,
+    batch_reply: Option<(u32, u32)>, // (submitted, returned) for a successful ioctl
     program_error: Option<(u32, isize)>,
     unit_error: Option<(u32, isize)>,
     reject_write: Option<u32>,
@@ -854,6 +855,12 @@ mod rm {
             }
             0xb0cc010a => {
                 let b = &mut *(p as *mut Batch);
+                if let Some((submitted, returned)) = d.batch_reply {
+                    if b.count == submitted {
+                        b.count = returned;
+                        return; // The driver accepted the request but did not apply the writes.
+                    }
+                }
                 let ops = &mut b.ops[..b.count as usize];
                 for op in ops.iter_mut() {
                     if op.op == 1
@@ -1272,6 +1279,51 @@ fn blackwell_trigger_rejection_disarms_every_unit() {
 }
 
 #[test]
+fn mismatched_register_counts_block_trigger_and_preserve_disarm_retry() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        ..Default::default()
+    });
+    let mut peaks = [0; 3];
+    assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) }, 0);
+    for returned in [0, 28, 30] {
+        DRIVER.with_borrow_mut(|d| {
+            d.writes.clear();
+            d.batch_reply = Some((29, returned));
+        });
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+        assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 1), -5);
+        assert_eq!(counters::stream_state(), (false, 0));
+        DRIVER.with_borrow(|d| {
+            assert!(d.writes.contains(&(0x24a694, 0)));
+            assert!(!d.writes.contains(&(0x24a694, 1)));
+        });
+    }
+    DRIVER.with_borrow_mut(|d| d.batch_reply = None);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let armed = counters::armed_bases();
+    assert!(!armed.is_empty());
+    let submitted = 2 + 2 * armed.len() as u32;
+    for returned in [0, submitted - 1, submitted + 1] {
+        DRIVER.with_borrow_mut(|d| d.batch_reply = Some((submitted, returned)));
+        assert_eq!(counters::rupti_pm_stream_stop(0), -5);
+        assert_eq!(counters::stream_state(), (true, armed.len()));
+        assert_eq!(counters::armed_bases(), armed);
+    }
+    DRIVER.with_borrow_mut(|d| d.batch_reply = None);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    assert_eq!(counters::stream_state(), (false, 0));
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.registers[&0x24a694] & 1, 0);
+        assert!(armed.iter().all(|base| d.registers[&(base + 0x108)] == 0));
+    });
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
 fn no_armed_units_prevents_periodic_trigger() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     DRIVER.replace(Driver {
@@ -1430,6 +1482,44 @@ fn mux_and_unit_failures_follow_batch_order_and_preserve_ioctl_origin() {
         d.reject_units = true;
     });
     assert_eq!(start(0), -5);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn stopped_partial_tail_waits_for_complete_packets() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        extra_pools: true,
+        dma_packets: vec![
+            [0, 0x0e00_ff00, 0, 0, 1, 0, 1_000_000, 0],
+            [0, 0x0e00_ff00, 0, 0, 2, 0, 1_100_000, 0],
+        ],
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    let drain = |available| {
+        DRIVER.with_borrow_mut(|d| d.dma_avail = available);
+        let mut out = [counters::FullSnapshot::default(); 3];
+        let (mut count, mut overflow) = (0, 0);
+        let rc = unsafe {
+            counters::rupti_pm_stream_drain(0, out.as_mut_ptr(), out.len(), &mut count, &mut overflow)
+        };
+        (rc, count, overflow, out[0].time, out[1].time)
+    };
+    for bytes in [1, 31, 33, 33] {
+        assert_eq!(drain(bytes), (-11, 0, 0, 0, 0));
+        DRIVER.with_borrow(|d| assert_eq!((d.dma_consumed, d.dma_avail), (0, bytes)));
+        let acc = counters::stream_acc();
+        assert!(acc.tail_pending && !acc.has_pending && acc.get == 0);
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -16);
+    }
+    assert_eq!(drain(64), (0, 2, 0, 1_000_000, 1_100_000));
+    DRIVER.with_borrow(|d| assert_eq!((d.dma_consumed, d.dma_avail), (64, 0)));
+    assert!(!counters::stream_acc().tail_pending);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 
