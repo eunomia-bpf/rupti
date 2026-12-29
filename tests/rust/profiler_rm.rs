@@ -406,6 +406,8 @@ struct Driver {
     batch_error: isize,
     reject_write: Option<u32>,
     reject_units: bool,
+    reject_muxes: bool,
+    reject_disarm: bool,
     rejected_batches: usize,
     registers: std::collections::BTreeMap<u32, u32>,
     stop_batches: usize,
@@ -838,7 +840,13 @@ mod rm {
                 let ops = &mut b.ops[..b.count as usize];
                 for op in ops.iter_mut() {
                     if op.op == 1
-                        && (Some(op.offset) == d.reject_write || (d.reject_units && b.mode == 0))
+                        && (Some(op.offset) == d.reject_write
+                            || (d.reject_units && b.count == 29)
+                            || (d.reject_muxes && b.mode == 0 && b.count == 1)
+                            || (d.reject_disarm
+                                && op.offset == 0x18_0508
+                                && op.value == 0
+                                && b.count != 29))
                     {
                         op.status = 1;
                     }
@@ -1208,7 +1216,6 @@ fn no_armed_units_prevents_periodic_trigger() {
     });
     assert_eq!(counters::rupti_pm_auto_open(0), 0);
     DRIVER.with_borrow_mut(|d| {
-        // Only unit batches use ALL_OR_NONE during startup.
         d.reject_units = true;
         d.writes.clear();
     });
@@ -1303,6 +1310,206 @@ fn required_units_roll_back_before_trigger_and_allow_available_subset() {
         assert_eq!(counters::rupti_pm_stream_stop(0), 0);
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
     }
+}
+
+#[test]
+fn rejected_muxes_exclude_only_dependent_units() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for (offset, excluded, required) in [
+        (0x42440c, 4, 7),
+        (0x424304, 0x1ff, 0),
+        (0x17e350, 0xc00, 8),
+        (0x140550, 0x200, 3),
+        (0x9a01e0, 0x200, 9),
+        (0x9a01e4, 0x200, 10),
+        (0x0879e0, 0x1000, 11),
+        (0x505304, 3, 5),
+        (0x506304, 12, 1),
+        (0x507304, 16, 15),
+        (0x508304, 32, 16),
+        (0x509304, 64, 17),
+        (0x50a304, 0x180, 19),
+    ] {
+        DRIVER.replace(Driver {
+            card_info: true,
+            arch: 0x1b0,
+            impl_id: 2,
+            mode: 1,
+            ..Default::default()
+        });
+        let mut peaks = [0; 3];
+        assert_eq!(
+            unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+            0
+        );
+        let start = |bit| counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 1u32 << bit);
+        DRIVER.with_borrow_mut(|d| {
+            d.reject_write = Some(offset);
+            d.writes.clear();
+        });
+        assert_eq!(start(required), -95, "mux {offset:#x}");
+        assert_eq!(counters::stream_state(), (false, 0));
+        let rollback = DRIVER.with_borrow_mut(|d| {
+            assert_eq!(d.rejected_batches, 1);
+            assert!(!d.writes.contains(&(0x2b111c, 1)));
+            std::mem::take(&mut d.writes)
+        });
+        assert_eq!(start(if excluded == 0x200 { 2 } else { 3 }), 0);
+        let armed = counters::armed_bases();
+        let mut disarms = Vec::new();
+        for slot in 0..13 {
+            let tpc = pmm_stream_slot_tpc(slot).unwrap_or(0);
+            let base = pmm_stream_unit(Variant::Gb202, 0, tpc, slot).unwrap().0;
+            if excluded & (1 << slot) == 0 {
+                disarms.extend([(base + 0x9c, 0), (base + 0x108, 0)]);
+                assert!(armed.contains(&base));
+            } else {
+                assert!(!armed.contains(&base));
+                DRIVER.with_borrow(|d| {
+                    assert!(!rollback
+                        .iter()
+                        .chain(&d.writes)
+                        .any(|&(off, _)| off == base + 0x108))
+                });
+            }
+        }
+        assert!(rollback.ends_with(&disarms));
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
+}
+
+#[test]
+fn failed_rollback_preserves_units_until_disarm_succeeds() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for retry in 0..3 {
+        DRIVER.replace(Driver {
+            card_info: true,
+            arch: 0x180,
+            extra_pools: true,
+            ..Default::default()
+        });
+        let mut peaks = [0; 3];
+        assert_eq!(
+            unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+            0
+        );
+        let generation = peaks[2];
+        DRIVER.with_borrow_mut(|d| {
+            d.reject_write = Some(0x140550);
+            d.reject_disarm = true;
+            d.writes.clear();
+        });
+        assert_eq!(
+            counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1 << 3),
+            -95
+        );
+        let armed = counters::armed_bases();
+        assert_eq!(armed.len(), 12);
+        DRIVER.with_borrow_mut(|d| {
+            assert!(!d.writes.contains(&(0x24a694, 1)));
+            d.writes.clear();
+            d.reject_write = None;
+        });
+        for rc in [
+            counters::rupti_pm_stream_stop(0),
+            counters::rupti_pm_stream_stop_gen(0, generation),
+            counters::rupti_pm_auto_close(0),
+            counters::rupti_pm_auto_close_gen(0, generation),
+            counters::rupti_pm_stream_start(0, 100_000),
+        ] {
+            assert_eq!(rc, -5);
+        }
+        assert_eq!(counters::stream_state(), (false, armed.len()));
+        assert_eq!(counters::armed_bases(), armed);
+        DRIVER.with_borrow_mut(|d| {
+            assert!(d.writes.is_empty());
+            d.reject_disarm = false;
+        });
+        match retry {
+            0 => {
+                assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+                assert_eq!(counters::stream_state(), (false, 0));
+            }
+            1 => assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0),
+            _ => (),
+        }
+        assert_eq!(counters::rupti_pm_auto_close_gen(0, generation), 0);
+        let disarms: Vec<_> = armed
+            .iter()
+            .flat_map(|b| [(b + 0x9c, 0), (b + 0x108, 0)])
+            .collect();
+        DRIVER.with_borrow(|d| assert!(d.writes.starts_with(&disarms)));
+    }
+}
+
+#[test]
+fn active_restart_preserves_buffer_and_registers() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        extra_pools: true,
+        dma_avail: 64,
+        dma_packets: vec![
+            [0, 0x0e00_ff00, 0, 0, 1, 0, 2_000_000, 0],
+            [18_000, 0x0601_f500, 400, 0, 0, 0, 1, 0],
+        ],
+        ..Default::default()
+    });
+    let mut peaks = [0; 3];
+    assert_eq!(
+        unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+        0
+    );
+    DRIVER.with_borrow_mut(|d| d.reject_muxes = true);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+    assert_eq!(counters::stream_state(), (false, 0));
+    DRIVER.with_borrow_mut(|d| {
+        assert_eq!(d.rejected_batches, 13);
+        assert!(!d.writes.contains(&(0x24a694, 1)));
+        d.reject_muxes = false;
+    });
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let armed = counters::armed_bases();
+    let mut out = counters::FullSnapshot::default();
+    let (mut count, mut overflow) = (0, 0);
+    assert_eq!(
+        unsafe { counters::rupti_pm_stream_drain(0, &mut out, 1, &mut count, &mut overflow) },
+        0
+    );
+    let before = counters::stream_acc();
+    assert!(before.has_pending && before.get > 0);
+    DRIVER.with_borrow_mut(|d| d.writes.clear());
+    assert_eq!(counters::rupti_pm_stream_start(0, 200_000), -16);
+    assert_eq!(
+        counters::rupti_pm_stream_start_gen(0, 200_000, peaks[2], 1),
+        -16
+    );
+    let after = counters::stream_acc();
+    assert_eq!(counters::stream_state(), (true, armed.len()));
+    assert_eq!(counters::armed_bases(), armed);
+    assert_eq!(
+        (
+            after.get,
+            after.has_pending,
+            after.cur_ts,
+            after.prev_ts,
+            after.lts_clk_khz,
+            after.cur_words,
+            after.cur_sm0_parts
+        ),
+        (
+            before.get,
+            before.has_pending,
+            before.cur_ts,
+            before.prev_ts,
+            before.lts_clk_khz,
+            before.cur_words,
+            before.cur_sm0_parts
+        )
+    );
+    DRIVER.with_borrow(|d| assert!(d.writes.is_empty()));
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 
 #[test]

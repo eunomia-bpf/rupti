@@ -274,15 +274,19 @@ using a sample cell. When the ring is full, the next read waits until
 Decode has copied samples out. A failed DMA acknowledgement leaves
 the cursor, counters and LTS clock unchanged for retry.
 
-OpenRM programs each PMM unit with a strict all-or-none batch. Start
+OpenRM issues a separate strict all-or-none batch for each signal mux
+and each PMM unit. A failed mux excludes all dependent units. Start
 passes the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
 LTS sectors require unit 10. The hit rate also requires unit 11.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. If no unit arms, the backend returns
 `-EIO`. If some units arm but a required counter is unavailable, the
-backend disarms all successful units and returns `-EOPNOTSUPP` before
-enabling the trigger. Both errors return 27 from Start. A zero mask or
+backend attempts to disarm all successful units and returns
+`-EOPNOTSUPP` before enabling the trigger. Both errors return 27 from Start. A zero mask or
 the legacy two-argument start accepts any nonempty set of units.
+Starting an active collector returns `-EBUSY` without changing its buffer
+or hardware. If setup fails and rollback also fails, the collector retains
+the armed bases. Stop, close and the next start retry disarming them.
 Only successfully programmed units join the trigger writes in the
 all-or-none shutdown batch. Stop checks ownership before stopping a
 throughput plan. Disable and Finalize check identified streams before
@@ -312,15 +316,17 @@ to decide what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
-  Filling the ring or reading 16 full batches also leaves the tail unconfirmed.
+  Overflow leaves the hardware tail unconfirmed even if the read returns
+  zero snapshots. Decode again to collect the next intervals. A full ring
+  or 16 full batches also leave the tail unconfirmed.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
 * `END_OF_RECORDS` (2) means decoding is complete.
 
-Decode releases the stopped ring once a short read confirms the hardware
-buffer is empty and all buffered samples have been consumed. A successful
-final peak retry can release the ring on that same call, even if the
-image fills exactly.
+Decode releases the stopped ring once a short read without overflow confirms
+the hardware buffer is empty and all buffered samples have been consumed.
+A successful final peak retry can release the ring on that same call,
+even if the image fills exactly.
 
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
@@ -382,13 +388,13 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 546/546 core
-functions (764/764 including 218 loop definitions and bodies), with
-2,301 theorems across 25,071 audited declarations.
-Control-flow checks span 2,505 MIR bodies in 44/44
-Rust files, with 1,119 `Requires` claims in 1,117 theorems.
-The [source budget](../tests/budget.sh) counts 31,798 production
-SLOC, including 9,191 in the verified core and 20,028 in the CUPTI layer.
+The [verification results](../docs/verification.md) cover 548/548 core
+functions (766/766 including 218 loop definitions and bodies), with
+2,328 theorems across 25,200 audited declarations.
+Control-flow checks span 2,507 MIR bodies in 44/44
+Rust files, with 1,120 `Requires` claims in 1,118 theorems.
+The [source budget](../tests/budget.sh) counts 31,852 production
+SLOC, including 9,243 in the verified core and 20,030 in the CUPTI layer.
 The C ABI exports 54 functions. Each CUPTI profile exports 51.
 Rust FFI and CUPTI contain 1,810 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.

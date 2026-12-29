@@ -783,7 +783,7 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
         if state
             .as_ref()
             .and_then(|a| a.owned.as_ref())
-            .is_some_and(|c| c.stream.streaming)
+            .is_some_and(|c| c.stream.streaming || c.armed_count > 0)
         {
             let stop_rc = stream_stop_slot_ops(&mut os, state);
             if stop_rc != 0 {

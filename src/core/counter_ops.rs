@@ -740,15 +740,30 @@ pub fn disarm_stream_units_ops<O: CounterOs>(
     profiler: RmIds,
     armed: &[u32; 13],
     count: usize,
-) {
-    let mut batch = Batch::empty(1);
+) -> i32 {
+    if count == 0 {
+        return 0;
+    }
+    let mut batch = Batch::empty(0);
     append_disarm_writes(&mut batch, armed, count);
-    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+    exec_batch_ops(os, profiler, &mut batch, true)
 }
 
 pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
     if !client.stream.streaming {
-        return 0;
+        if client.armed_count == 0 {
+            return 0;
+        }
+        let drc = disarm_stream_units_ops(
+            os,
+            client_profiler(client.root),
+            &client.armed_bases,
+            client.armed_count,
+        );
+        if drc == 0 {
+            client.armed_count = 0;
+        }
+        return drc;
     }
     let Some(v) = client.programmed else {
         return -95;
@@ -788,8 +803,14 @@ pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) ->
     }
     if let Some(v) = client.programmed.take() {
         if client.armed_count > 0 {
-            disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
-            client.armed_count = 0;
+            let drc =
+                disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+            if rc == 0 {
+                rc = drc;
+            }
+            if drc == 0 {
+                client.armed_count = 0;
+            }
         }
         let rel = os.release_domains(profiler, v, &BOUNDS);
         if rc == 0 {
@@ -1040,41 +1061,38 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
-) {
-    let mut batch = Batch::empty(1);
+) -> u32 {
+    let mut mux_units = 0x1fffu32;
     let mut i = 0u32;
-    let mut more = true;
-    while more {
+    while i < 7 {
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
-            if !push_write_ops(&mut batch, off, val, mask) {
-                let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                let _ = push_write_ops(&mut batch, off, val, mask);
+            let mut batch = Batch::empty(0);
+            let _ = push_write_ops(&mut batch, off, val, mask);
+            if exec_batch_ops(os, profiler, &mut batch, true) != 0 {
+                mux_units &= !pma::pmm_unit_mux_slot_mask(i);
             }
-            i = i.saturating_add(1);
-        } else {
-            more = false;
         }
+        i += 1;
     }
     let mut group = 0u32;
-    let mut ok = true;
-    while ok && group < 6 {
+    while group < 6 {
+        let mut ok = false;
         if let Some((gpc, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
-                if !push_write_ops(&mut batch, off, val, mask) {
-                    let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                    let _ = push_write_ops(&mut batch, off, val, mask);
-                }
-            } else {
-                ok = false;
+                let mut batch = Batch::empty(0);
+                let _ = push_write_ops(&mut batch, off, val, mask);
+                ok = exec_batch_ops(os, profiler, &mut batch, true) == 0;
             }
-        } else {
-            ok = false;
+        }
+        if !ok {
+            mux_units &= !pma::pmm_tpc_mux_slot_mask(group);
         }
         group += 1;
     }
-    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+    mux_units
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn program_stream_units_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1082,12 +1100,17 @@ pub fn program_stream_units_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
+    mux_units: u32,
     armed: &mut [u32; 13],
 ) -> (usize, u32) {
     let mut armed_count = 0usize;
     let mut armed_units = 0u32;
     let mut slot = 0u32;
     while slot < 13 {
+        if mux_units & (1u32 << slot) == 0 {
+            slot += 1;
+            continue;
+        }
         let mut have_tpc = true;
         let mut gpc = 0u32;
         let mut local_tpc = 0u32;
@@ -1175,15 +1198,15 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     if rc1 != 0 {
         return (rc1, 0);
     }
-    program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
+    let mux_units = program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
     let (armed_count, armed_units) =
-        program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
+        program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, mux_units, armed);
     if armed_count == 0 {
         return (-5, 0);
     }
     if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
-        disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (-95, 0);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (-95, if drc == 0 { 0 } else { armed_count });
     }
     let mut more2 = true;
     while err == 0 && more2 {
@@ -1198,13 +1221,13 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (err, 0);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (err, if drc == 0 { 0 } else { armed_count });
     }
     let rc2 = exec_batch_ops(os, profiler, &mut batch, true);
     if rc2 != 0 {
-        disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (rc2, 0);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (rc2, if drc == 0 { 0 } else { armed_count });
     }
     (0, armed_count)
 }
@@ -1414,9 +1437,15 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
         return -95;
     }
+    if client.stream.streaming {
+        return -16;
+    }
     let profiler = client_profiler(client.root);
     if client.armed_count > 0 {
-        disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+        let drc = disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+        if drc != 0 {
+            return drc;
+        }
         client.armed_count = 0;
     }
     let mut armed = [0u32; 13];
@@ -1429,9 +1458,12 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         required_mask,
         &mut armed,
     );
-    if rc == 0 {
+    // A failed rollback leaves bases for the next stop, close or start to retry.
+    if armed_count > 0 {
         client.armed_bases = armed;
         client.armed_count = armed_count;
+    }
+    if rc == 0 {
         client.stream.get = 0;
         client.stream.has_pending = false;
         client.stream.lts_clk_khz = 0;

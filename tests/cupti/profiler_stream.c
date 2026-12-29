@@ -1169,6 +1169,36 @@ static void check_enable_error(struct refresh_control *provider, int error, int 
     assert(provider->closes == (unsigned)(1 + (error != -ENODEV)));
 }
 
+static void check_stopped_overflow_tail(uint8_t *config, struct refresh_control *provider) {
+    // Defer the first hardware read until Decode, after the trigger has stopped.
+    *provider = (struct refresh_control){.after_stop = -EBUSY, .overflow_only = 1};
+    void *obj = configure_stream(REFRESH_GPU, config, 1);
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(!cuptiPmSamplingStart(&start));
+    struct { ImageHeader header; CounterSample samples[2]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}) == 12);
+    assert(provider->stops == 1 && !provider->drains);
+    provider->error = 0;
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 1);
+    assert(decode.overflow == 1 && decode.decodeStopReason == 0 && !image.header.count);
+    assert(cuptiPmSamplingStart(&start) == 1);
+
+    // Two fresh snapshots fill the one-interval ring without confirming its tail.
+    provider->overflow_only = 0;
+    assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 2);
+    assert(!decode.overflow && decode.decodeStopReason == 0 && image.header.count == 1);
+    assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    provider->empty = 1;
+    assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 3);
+    assert(!decode.overflow && decode.decodeStopReason == 2 && image.header.count == 1);
+    assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 3);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
 static void check_overflow_owner(struct refresh_control *provider) {
     *provider = (struct refresh_control){.overflow_only = 1, .replace_on_drain = 1};
     MetricPlan sm = {0x52555032, 1};
@@ -1619,6 +1649,7 @@ static void check_refreshes(void *host, uint8_t *config) {
     check_enable_error(state, -ENOSYS, 0);
     check_enable_error(state, -EBUSY, 1);
     check_overflow_owner(state);
+    check_stopped_overflow_tail(config, state);
     check_round_owner(config, state, 1);
     check_round_owner(config, state, 0);
     check_deferred_tail(config, state, DURING_EMPTY);

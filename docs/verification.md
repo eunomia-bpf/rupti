@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,301 theorems** across **25,071 audited declarations**.
+The build checks **2,328 theorems** across **25,200 audited declarations**.
 
-- **Executable value semantics** cover **546/546 production functions**
-  (**764/764** including 218 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **548/548 production functions**
+  (**766/766** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,505 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,507 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,119** kernel-checked `Requires` claims in **1,117** theorems.
+  contains **1,120** kernel-checked `Requires` claims in **1,118** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -207,6 +207,15 @@ proves that the unread intervals plus the maximum new intervals still fit.
 The control-flow proofs check the cursor load, the limit passed to the
 reader, the capped publication loop and re-priming on hardware overflow.
 
+`pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
+the dependent slots for each broadcast write and logical TPC group.
+`program_stream_muxes_ops_exact` starts with all 13 bits set and passes
+the broadcast result to the TPC loop. The step proofs cover strict write
+results and missing TPCs. A rejected write clears the corresponding bits.
+`counter_periodic_muxes_before_units` checks call order in MIR.
+`program_stream_units_ops_subset` proves by induction that the returned
+armed mask is a subset of the mux mask for every successful loop return.
+
 `program_stream_unit_checked` covers a selected slot with at most one
 armed base per earlier slot. It proves that the programming batch retains
 mode 0 (ALL_OR_NONE) and that the strict execution result controls the
@@ -222,9 +231,22 @@ to the fourth argument of `rupti_pm_stream_start_gen` and through the
 slot lock. Legacy start supplies zero. Both setup and stream start reject
 unknown bits with `-95` before writing registers, even on restart.
 `exec_periodic_setup_ops_missing_required` proves that a nonempty set
-missing a required counter disarms the exact recorded bases and returns
-`(-95, 0)` with the resulting OS state. The missing-counter branch cannot
-reach the trigger batch. Setup failure on an idle slot preserves the client.
+missing a required counter attempts to disarm the recorded bases and
+returns `-95` without reaching the trigger batch. The returned count is
+zero on successful disarm and the full armed count on failure.
+`exec_periodic_setup_ops_trigger_failure` proves the same count rule
+for errors building or executing the trigger batch, preserving the
+original error. `disarm_stream_units_ops_strict` links the disarm
+status to the strict mode-0 batch result.
+
+`stream_start_slot_ops_active_busy` proves that a valid restart returns
+`-16` with the entire slot and OS state unchanged. A failed rollback
+leaves the client stopped with its armed bases recorded. The next start
+retries disarm before setup. A failed retry preserves the slot.
+`client_stop_periodic_ops_retained` proves that Stop retries even when
+streaming is false and clears the count only on success. The close
+dispatch checks both the streaming flag and the retained count before
+releasing the slot.
 
 `exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
 returns `(-5, 0)` with the OS state and base array left by unit programming.
@@ -292,10 +314,11 @@ first error and clear initialization only on success. The Finalize error path
 reopens the entry gate and returns that status without resetting the
 rest of the runtime.
 
-A full ring or 16 full reads leave the hardware tail unknown. Only a
-read shorter than the requested limit after successful shutdown confirms
-the tail. Stop requires a fresh check even if a live read was short.
-A stopped short read clears `dma_more` permanently for that session.
+A full ring or 16 full reads leave the hardware tail unknown. After
+shutdown, only `count < limit` with `ov == 0` clears `dma_more`.
+`profiler_dma_short_overflow_preserves_tail` checks that the overflow
+branch returns without clearing the flag or draining again. Stop requires
+a fresh check even if a live read was short.
 Once its peak is confirmed, Decode skips hardware reads and peak queries
 for the rest of the ring.
 
@@ -322,17 +345,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,191 |
+| Verified safe Rust modules (`src/core/`) | 9,243 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,259 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,028 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,030 |
 | Public headers | 207 |
-| Total | 31,798 |
+| Total | 31,852 |
 
-The verified core accounts for **28.90%** of production SLOC. The native
-TCB accounts for **22,607 SLOC (71.10%)**, including the 113-line atomic
-adapter and 22,494 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.409. Rust FFI and CUPTI contain
+The verified core accounts for **29.02%** of production SLOC. The native
+TCB accounts for **22,609 SLOC (70.98%)**, including the 113-line atomic
+adapter and 22,496 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.411. Rust FFI and CUPTI contain
 **1,810** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.

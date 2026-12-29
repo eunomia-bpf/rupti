@@ -18,6 +18,46 @@ theorem is_discrete_dram_device_spec (v : core.option.Option pma.Variant)
       show (1#32#uscalar : U32).val = 1 by rfl]
   rfl
 
+def broadcastSlots (i : U32) : U32 :=
+  match i with
+  | 0#uscalar => 4#u32
+  | 1#uscalar => 511#u32
+  | 2#uscalar => 3072#u32
+  | 6#uscalar => 4096#u32
+  | _ => if 3#u32 ≤ i then (if i ≤ 5#u32 then 512#u32 else 0#u32) else 0#u32
+
+def tpcSlots (group : U32) : U32 :=
+  match group with
+  | 0#uscalar => 3#u32
+  | 1#uscalar => 12#u32
+  | 2#uscalar => 16#u32
+  | 3#uscalar => 32#u32
+  | 4#uscalar => 64#u32
+  | 5#uscalar => 384#u32
+  | _ => 0#u32
+
+theorem pmm_unit_mux_slot_mask_exact (i : U32) :
+    pma.pmm_unit_mux_slot_mask i = ok (broadcastSlots i) := by
+  unfold pma.pmm_unit_mux_slot_mask broadcastSlots
+  simp only [bind_ok,
+    show 1#u32 <<< 10#i32 = ok 1024#u32 from rfl,
+    show 1#u32 <<< 11#i32 = ok 2048#u32 from rfl]
+  split <;> try rfl
+  split_ifs <;> split <;> first | contradiction | rfl
+
+theorem pmm_tpc_mux_slot_mask_exact (group : U32) :
+    pma.pmm_tpc_mux_slot_mask group = ok (tpcSlots group) := by
+  unfold pma.pmm_tpc_mux_slot_mask tpcSlots
+  simp only [bind_ok,
+    show 1#u32 <<< 0#i32 = ok 1#u32 from rfl,
+    show 1#u32 <<< 1#i32 = ok 2#u32 from rfl,
+    show 1#u32 <<< 2#i32 = ok 4#u32 from rfl,
+    show 1#u32 <<< 3#i32 = ok 8#u32 from rfl,
+    show 1#u32 <<< 7#i32 = ok 128#u32 from rfl,
+    show 1#u32 <<< 8#i32 = ok 256#u32 from rfl]
+  split <;> try rfl
+  split <;> first | contradiction | rfl
+
 -- Counter positions in a FullSnapshot, indexed by the physical stream units.
 def armedCounters (u : U32) : U32 :=
   let sm := if u &&& 1#u32 != 0#u32 then 81#u32 else 0#u32

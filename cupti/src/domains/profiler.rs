@@ -1000,7 +1000,7 @@ unsafe fn drain_dma_samples(
         return 0;
     }
     let prev = unsafe { &mut *slot.previous.get() };
-    // Only a short read confirms the tail. A full ring or a spent budget defers it.
+    // Only an overflow-free short read confirms the tail. A full ring or a spent budget defers it.
     *more_out = true;
     let mut round = 0usize;
     while round < DMA_DRAIN_ROUNDS {
@@ -1052,7 +1052,9 @@ unsafe fn drain_dma_samples(
             i += 1;
         }
         if count < limit {
-            *more_out = false;
+            if ov == 0 {
+                *more_out = false;
+            }
             break;
         }
         round += 1;

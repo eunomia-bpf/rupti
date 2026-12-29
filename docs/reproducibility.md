@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,301 theorems across 25,071 audited declarations |
-| Executable value semantics | 546/546 functions and 218/218 loop definitions and bodies (764/764 total) |
-| Control flow | 2,505 distinct MIR bodies from 44/44 Rust files, 1,119 `Requires` claims in 1,117 theorems |
-| Production code | 31,798 SLOC, including 9,191 verified core (28.90%) and 22,607 native TCB (71.10%) |
-| Native code | 22,494 FFI/C SLOC (2,259 FFI, 20,028 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,328 theorems across 25,200 audited declarations |
+| Executable value semantics | 548/548 functions and 218/218 loop definitions and bodies (766/766 total) |
+| Control flow | 2,507 distinct MIR bodies from 44/44 Rust files, 1,120 `Requires` claims in 1,118 theorems |
+| Production code | 31,852 SLOC, including 9,243 verified core (29.02%) and 22,609 native TCB (70.98%) |
+| Native code | 22,496 FFI/C SLOC (2,259 FFI, 20,030 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,810 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
@@ -132,7 +132,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 30 OpenRM tests compares all 8,192 unit masks with the
+One of the 33 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -145,6 +145,15 @@ units and no enable write to `0x24a694`. Rejecting DRAM or the second LTS
 unit returns `-EOPNOTSUPP` for a DRAM or hit-rate plan. The tests check
 the disarm writes for every successful unit and retry with an SM-only or
 LTS-sector plan. Bit 20 returns `-EOPNOTSUPP` without register writes.
+The GB202 cases reject each of seven broadcast muxes and six TPC writes
+in turn. They check that dependent units receive no arm writes, that
+missing required counters prevent triggering and that an unrelated plan
+still starts. Rejecting all muxes returns `-EIO`. A separate DRAM failure
+combined with a rejected disarm preserves 12 bases. Stop, close and
+restart retry cleanup. Clearing the fault lets each path proceed. Both
+start exports return `-EBUSY` on an active stream with a pending interval,
+preserving the buffer and issuing no register writes.
+
 The R535 mock rejects the 128-byte memory allocation and accepts the
 120-byte retry.
 
@@ -242,6 +251,12 @@ reason and overflow flag stay unchanged. The same check covers a
 deferred SM-only tail. Replacement during that read also returns 27
 and leaves the one-interval image intact. A busy post-read check returns
 12 and the retry appends the second interval without another read.
+
+The stopped overflow test defers the first drain to Decode. An empty
+overflow response reports overflow and `OTHER` (0). The next two snapshots
+produce one interval from 100,000 to 200,000 ns. Only the following empty
+read without overflow reports `END_OF_RECORDS` (2). A fourth Decode issues
+no read. The replacement test still returns 27 without publishing overflow.
 
 A busy peak query at Enable returns 12 without publishing a handle.
 If the immediate rollback is also busy, the test replaces generation 1

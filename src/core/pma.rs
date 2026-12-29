@@ -826,6 +826,31 @@ pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     }
 }
 
+/// Stream slots that require each variant's broadcast mux write.
+pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
+    match i {
+        0 => 1 << 2,
+        1 => 0x01ff,
+        2 => (1 << 10) | (1 << 11),
+        3..=5 => 1 << 9,
+        6 => 1 << 12,
+        _ => 0,
+    }
+}
+
+/// Stream slots sharing the unicast mux for a logical TPC group.
+pub fn pmm_tpc_mux_slot_mask(group: u32) -> u32 {
+    match group {
+        0 => (1 << 0) | (1 << 1),
+        1 => (1 << 2) | (1 << 3),
+        2 => 1 << 4,
+        3 => 1 << 5,
+        4 => 1 << 6,
+        5 => (1 << 7) | (1 << 8),
+        _ => 0,
+    }
+}
+
 /// Broadcast unit-level PM signal-generator enables `(offset, value, mask)`
 /// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
 pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
