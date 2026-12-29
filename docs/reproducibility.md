@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,170 theorems across 24,650 audited declarations |
+| Byte-identical extraction and proof audit | 2,182 theorems across 24,682 audited declarations |
 | Executable value semantics | 545/545 functions and 218/218 loop definitions and bodies (763/763 total) |
-| Control flow | 2,469 distinct MIR bodies from 44/44 Rust files, 1,103 `Requires` claims in 1,101 theorems |
-| Production code | 31,332 SLOC, including 9,142 verified core (29.18%) and 22,190 native TCB (70.82%) |
-| Native code | 22,077 FFI/C SLOC (2,099 FFI, 19,778 CUPTI, 200 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,778 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,471 distinct MIR bodies from 44/44 Rust files, 1,104 `Requires` claims in 1,102 theorems |
+| Production code | 31,360 SLOC, including 9,142 verified core (29.15%) and 22,218 native TCB (70.85%) |
+| Native code | 22,105 FFI/C SLOC (2,099 FFI, 19,806 CUPTI, 200 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,780 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -193,9 +193,25 @@ deferred SM-only tail. Replacement during that read also returns 27
 and leaves the one-interval image intact. A busy post-read check returns
 12 and the retry appends the second interval without another read.
 
-When Enable encounters a busy provider, Start saves generation 1 before
-the mock rejects backend startup. After replacement, Start returns 27
-without calling the backend again. Disable leaves generation 2 open.
+A busy peak query at Enable returns 12 without publishing a handle.
+The test checks the rollback close, including a busy close, and verifies
+that a retry acquires generation 1. After a failed backend Start and
+replacement, Start returns 27 without calling the backend again.
+Disable leaves generation 2 open.
+
+With a 1,024-cell ring, replacement during the first 256-snapshot read
+returns 27 before a second read. The drain count stays at one and the
+image and output fields stay unchanged. A busy check at the same point
+returns 12. Once it clears, Decode delivers all 255 buffered intervals
+without another read. With a one-cell ring, replacement during an empty
+read after Stop and the first Decode makes both subsequent Decode calls
+return 27. Disable leaves the replacement open.
+
+On the legacy provider, external close makes both stop and snapshot
+return `-ENODEV`. Disable and Finalize each free the slot without a
+second close, and a new Enable succeeds. If stop or close returns
+`-ENODEV` while the snapshot returns `-ENOTSUP`, Disable returns 27,
+keeps the slot occupied and succeeds on retry.
 
 Replacement during the stop call returns 27 before the first drain.
 A busy check there returns 12, and Decode can resume when the original

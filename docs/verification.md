@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,170 theorems** across **24,650 audited declarations**.
+The build checks **2,182 theorems** across **24,682 audited declarations**.
 
 - **Executable value semantics** cover **545/545 production functions**
   (**763/763** including 218 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,469 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,471 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,103** kernel-checked `Requires` claims in **1,101** theorems.
+  contains **1,104** kernel-checked `Requires` claims in **1,102** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -83,27 +83,32 @@ The reader checks for an even sequence and the current PID, reads all
 three words, issues an acquire fence and rechecks the sequence. It
 rejects generation zero before writing the output.
 Four unsuccessful attempts return `-EBUSY`, which maps to status 12.
-Enable records the generation and DRAM rate on a successful owned query.
+On the owned path, the peak query precedes handle publication. A
+successful query saves the generation and DRAM rate. Only a missing
+symbol allows Enable to proceed without an identity. An exported
+callback returning `-ENOSYS` is treated as a provider failure. On a
+failed query, Enable resets control state and returns without writing
+the slot or caller's handle. Rollback attempts close unless the query reported
+`-ENODEV`, which also covers generation zero. A busy query returns 12.
 Start checks a retained identity or records a newly acquired one before
 ring allocation and backend startup. Both failure paths keep the identity.
-A busy query returns 12. Any other error with a retained identity,
-including a mismatch, returns 27. Without a saved identity, a non-busy
-error such as a missing symbol (`-ENOSYS`) leaves both rates zero for
-the session.
+A non-busy error with a retained identity, including a mismatch, returns 27.
 
 The control-flow proofs check the four slot shifts, their union (1548)
-and the ownership dispatch. For identified DMA streams, a plan using
-LTS slot 2 or DRAM slots 3, 9 or 10 checks identity before the drain.
-Decode also checks before resuming any stopped hardware tail and
-rechecks after a nonempty read, including for SM-only plans. Ordinary
-SM-only Stop and live Decode skip the query. An unsuccessful check exits
-before the drain or any change to the tail and overflow flags. Stop
-returns the pull status without storing it as a worker error. Decode
-propagates the error before its completion decision.
+and the ownership dispatch. On identified DMA streams, plans using LTS
+slot 2 or DRAM slots 3, 9 or 10 require checks. Decode also checks any
+deferred hardware tail after Stop. Ordinary SM-only Stop and live Decode
+skip the query. Both the first read and each path from one read to the
+next cross the ownership guard. Its checked branch queries the collector
+before the read. Busy and mismatch paths exit without another read,
+preserving earlier rounds and leaving the tail unresolved. Stop returns
+the pull status without storing it as a worker error.
 
-For eligible streams, `peak_pending` records whether any successful DMA round returned
-snapshots since the last confirmed peak. A priming snapshot counts even
-if it produces no interval. An empty read leaves the bit unchanged.
+The pending-bit proof follows the extracted branches for all combinations
+of the ownership guard, batch presence, stopped state and remaining data.
+A checked pull sets `peak_pending` after any nonempty round, even a single
+priming snapshot, or a stopped short read, even one with zero snapshots.
+A live empty read alone leaves the bit unchanged.
 
 The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
 24-byte input to `fnv1a_bytes` and the nonzero 31-bit ID. Serial allocation
@@ -122,13 +127,13 @@ copy. The independent rate check also applies if two tags collide.
 
 Stop and Decode record overflow, the hardware tail state and the need for
 a peak refresh even if a later read fails. Both skip the drain if a peak
-was pending on entry. Only a pending batch needs a rate refresh. The shared
-refresh path checks the generation and DRAM rate against Start before
+was pending on entry. A pending batch or tail requires a refresh.
+The shared path checks the generation and DRAM rate against Start before
 taking the maximum LTS rate or clearing the bit. Either mismatch returns
 27 from the refresh and preserves the prior maximum and pending bit.
 Stop leaves this failure for Decode to report. Decode propagates the
-status before ring catch-up, sample copying or output writes, preserving
-the overflow flag and read cursor.
+status before ring catch-up, sample copying, completion, output writes
+or ring release, preserving the overflow flag and read cursor.
 
 The [DMA limit proofs](../verification/Rupti/Proofs/CuptiOps.lean) bound
 each read by 256 snapshots and the free cells in the ring. An unprimed
@@ -175,6 +180,10 @@ requires independent evidence of loss before releasing buffers. After
 a successful stop, a failed close preserves the handle and identity for
 retry unless close returned `-ENODEV` and a new query confirmed loss.
 A busy recheck returns 12. A matching identity returns 27.
+For a legacy collector, the stop or close errno must be `-ENODEV`
+before cleanup probes the full or basic snapshot callback. A second
+`-ENODEV` confirms loss. A missing callback or any other result keeps
+the handle for retry.
 
 The cleanup loop keeps its first error and continues across ordinals.
 It clears initialization only on success. The Finalize error path
@@ -214,21 +223,21 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 9,142 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,099 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,778 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 19,806 |
 | Public headers | 200 |
-| Total | 31,332 |
+| Total | 31,360 |
 
-The verified core accounts for **29.18%** of production SLOC. The native
-TCB accounts for **22,190 SLOC (70.82%)**, including the 113-line atomic
-adapter and 22,077 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **29.15%** of production SLOC. The native
+TCB accounts for **22,218 SLOC (70.85%)**, including the 113-line atomic
+adapter and 22,105 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.414. Rust FFI and CUPTI contain
-**1,778** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,780** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
 The native suites pass 371/371 C ABI and DMA negative cases and 133/133
 negative cases per CUPTI profile. The profiler regressions also exercise
-session rejection across profiles and library reloads, busy Start,
+session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
 replacement at an unchanged DRAM rate, a full 299-sample ring on retry
 with and without an intervening Stop,
@@ -236,7 +245,8 @@ GB110 bursts at 102%, borrowed collector replacement,
 a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
 a two-sample first image with a 4,096-cell ring, SM-only decoding during
 provider failures, a provider loaded after Start, recovery from `-ENODEV`
-during a refresh, a partial drain error, provider loss after Stop,
+during a refresh, replacement between reads or during an empty tail read,
+legacy stop and close errors, a partial drain error, provider loss after Stop,
 immediate restart after a final peak retry, byte-for-byte preservation
 of a full 136-byte image and nonzero OpenRM widths on unified GPUs.
 

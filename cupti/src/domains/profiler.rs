@@ -390,7 +390,7 @@ struct CtrlState {
     dma_overflow: bool,
     dma_more: bool,
     peak_gen: u64,
-    peak_pending: bool, // Eligible DMA snapshots have arrived since the last collector check.
+    peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
     available: u32,
     consumed: u64,
@@ -885,6 +885,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
 
 unsafe fn drain_dma_samples(
     slot: &ProfilerSlot,
+    check_owner: bool,
     overflow_out: &mut bool,
     more_out: &mut bool,
     drained_out: &mut bool,
@@ -911,6 +912,14 @@ unsafe fn drain_dma_samples(
         );
         if limit == 0 {
             break;
+        }
+        // An earlier round may have raced a close and reopen on this ordinal.
+        if check_owner {
+            match checked_peaks(ctrl, cfg.device) {
+                Ok(_) => {}
+                Err(-16) => return profiler_pm_status(-16),
+                Err(_) => return 27,
+            }
         }
         let (mut count, mut ov) = (0usize, 0 as c_int);
         let rc = unsafe { drain(cfg.device, ctrl.dma_batch, limit, &mut count, &mut ov) };
@@ -972,21 +981,16 @@ unsafe fn pull_dma_samples(slot: &ProfilerSlot, decoding: bool) -> c_int {
     let refresh = ctrl.config.mask & PM_PEAK_SLOT_MASK != 0;
     // SM-only plans need ownership checks only for a deferred hardware tail.
     let tracked = ctrl.dma_stream && cfg.reader.close.is_some() && ctrl.peaks_ok;
-    let check_owner = refresh || (decoding && ctrl.stopped);
-    if tracked && check_owner {
-        match checked_peaks(ctrl, cfg.device) {
-            Ok(_) => {}
-            Err(-16) => return profiler_pm_status(-16),
-            Err(_) => return 27,
-        }
-    }
+    let check_owner = tracked && (refresh || (decoding && ctrl.stopped));
     // Commit successful rounds even if a later read failed.
     let (mut overflow, mut more, mut drained) = (false, false, false);
-    let rc = unsafe { drain_dma_samples(slot, &mut overflow, &mut more, &mut drained) };
+    let rc =
+        unsafe { drain_dma_samples(slot, check_owner, &mut overflow, &mut more, &mut drained) };
     let ctrl = unsafe { &mut *slot.ctrl.get() };
     ctrl.dma_overflow |= overflow;
     ctrl.dma_more = more;
-    if drained && tracked && check_owner {
+    // Even an empty short read must belong to the stopped collector.
+    if check_owner && (drained || (ctrl.stopped && !more)) {
         ctrl.peak_pending = true;
     }
     rc
@@ -1037,6 +1041,22 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool) -> c_int {
     0
 }
 
+// A missing snapshot callback cannot establish that the collector is gone.
+fn legacy_collector_missing(cfg: &RunConfig) -> bool {
+    if cfg.reader.full.is_none() && cfg.reader.basic.is_none() {
+        return false;
+    }
+    let mut snapshot = FullSnapshot::default();
+    unsafe { take_snapshot(&cfg.reader, cfg.device, &mut snapshot) == -ENODEV }
+}
+
+fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
+    if rc == -ENODEV && !ctrl.peaks_ok && legacy_collector_missing(cfg) {
+        return -ENODEV;
+    }
+    collector_status(ctrl, cfg.device)
+}
+
 unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     let rc = unsafe { stop_worker(slot, true) };
     if rc == -16 {
@@ -1044,7 +1064,7 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     }
     // Even ENODEV can come from the ioctl while the original client is live.
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
-    let owner = collector_status(ctrl, cfg.device);
+    let owner = cleanup_status(ctrl, cfg, rc);
     if owner == -16 {
         return profiler_pm_status(owner);
     }
@@ -1056,7 +1076,7 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot) -> c_int {
     if owner == 0 {
         let close_rc = unsafe { close_reader(&cfg.reader, cfg.device) };
         if close_rc == -ENODEV {
-            match collector_status(ctrl, cfg.device) {
+            match cleanup_status(ctrl, cfg, close_rc) {
                 -16 => return profiler_pm_status(-16),
                 0 => return profiler_pm_status(close_rc),
                 _ => {}
@@ -1393,10 +1413,20 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return rc;
     }
     if cfg.reader.close.is_some() {
-        if let Ok([dram, _, generation]) = image_peaks(dev) {
-            ctrl.peak_gen = generation;
-            ctrl.peak_dram_bps = dram;
-            ctrl.peaks_ok = true;
+        match image_peaks(dev) {
+            Ok([dram, _, generation]) => {
+                ctrl.peak_gen = generation;
+                ctrl.peak_dram_bps = dram;
+                ctrl.peaks_ok = true;
+            }
+            Err(-38) => {} // Legacy provider without a peak query.
+            Err(rc) => {
+                if rc != -ENODEV {
+                    unsafe { close_reader(&cfg.reader, dev) };
+                }
+                *ctrl = CtrlState::new();
+                return profiler_pm_status(rc);
+            }
         }
     }
     let obj = ffi::next_serial() as *mut c_void;
@@ -1635,6 +1665,10 @@ fn image_peaks(device: u32) -> Result<[u64; 3], i32> {
         return Err(-38);
     };
     let rc = unsafe { query(device, &mut peaks) };
+    // Reserve ENOSYS for a missing symbol, even if a provider returns it.
+    if rc == -38 {
+        return Err(-5);
+    }
     if rc != 0 {
         return Err(rc);
     }

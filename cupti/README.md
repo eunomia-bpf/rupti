@@ -201,33 +201,39 @@ generation, even on the same device. The bounded seqlock returns `-EBUSY`
 after four unsuccessful attempts.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
-packet. Enable saves the generation and DRAM rate when it can read them.
-Start checks both values before allocating the ring or starting DMA, even
-after the final Decode. A busy query returns 12. Retry Start on the same
-object. Once the identity is known, any other query failure, generation
-zero or change in either value returns 27. Disable releases the old object.
+packet. When the provider exports `rupti_pm_peaks`, Enable saves the
+generation and DRAM rate before publishing the handle. A busy query
+returns 12. Retry Enable once the provider is available. On a query
+failure Enable attempts to close the collector unless the query reported
+`-ENODEV` or generation zero. Even a busy rollback leaves no handle.
 
-If Enable could not read the identity, Start saves it on the first
-successful query. It survives allocation and backend failures. A missing
-provider or another non-busy error with no saved identity leaves both
-rates at zero for that session. A provider loaded later becomes eligible
-at the next Start. Each Start resets LTS to zero.
+Start checks both values before allocating the ring or starting DMA,
+including after the final Decode. A busy Start returns 12 and can be
+retried on the same object. Any other query failure, generation zero
+or change in either value returns 27. The saved identity survives
+allocation and backend failures. Each Start resets LTS to zero.
+
+Legacy providers without the query symbol can enable a stream with
+zero rates. If the symbol becomes available later, Start records the
+identity on its first successful query.
 
 With a known identity, plans using LTS slot 2 or DRAM slots 3, 9 or 10
-check ownership before each DMA pull. SM-only plans skip queries during
-live Decode and ordinary Stop. If Stop leaves a hardware tail, Decode
-checks ownership before resuming it, including for SM-only plans.
+check ownership before every DMA read, up to 16 per pull. SM-only
+plans skip queries during live Decode and ordinary Stop. If Stop leaves
+a hardware tail, Decode checks ownership before every resumed read,
+including for SM-only plans.
 A busy check returns 12. A missing or replaced collector returns 27
-without consuming records or reporting completion. If the backend has
+before another read or completion. If the backend has
 already stopped and the pre-drain check was busy, retry with Decode.
 
-After a nonempty throughput or deferred SM-only pull, Decode checks
-the generation and DRAM rate again before copying samples. A mismatch,
-even with an unchanged DRAM rate, leaves the refresh pending. Decode
-preserves the image, read cursor, stop reason and overflow flag on error.
-Stop and Decode retry a pending refresh before another pull. After a
-stopped short read and a successful refresh, buffered samples use the
-confirmed peak even if the provider changes or disappears.
+A nonempty batch and a stopped short read both require confirmation
+on these checked paths. Even an empty read can race a replacement.
+Decode rechecks the generation and DRAM rate before copying samples or
+reporting completion. A mismatch leaves the refresh pending and preserves
+the image, read cursor, stop reason and overflow flag. Stop and Decode
+retry a pending refresh before another pull. Once the stopped tail is
+confirmed, buffered samples use the saved peak even if the provider
+changes or disappears.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -248,8 +254,11 @@ Retry on the same handle. A failed stop, including an ioctl returning
 `-ENODEV`, keeps the session and buffers live unless a separate ownership
 check confirms loss. If close fails, the handle and identity survive for
 another Disable or Finalize. A busy close returns 12. A close returning
-`-ENODEV` requires a fresh query to confirm loss. Finalize attempts
-every slot and reports the first error.
+`-ENODEV` requires a fresh query to confirm loss. For a legacy collector, a
+stop or close returning `-ENODEV` triggers a snapshot probe. Only a
+snapshot result of `-ENODEV` confirms loss. Other results keep the
+handle available for retry. Finalize attempts every slot and reports
+the first error.
 
 After a successful Stop, use the stop reason from each successful Decode
 to decide what to do next.
@@ -328,12 +337,12 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 545/545 core
 functions (763/763 including 218 loop definitions and bodies), with
-2,170 theorems across 24,650 audited declarations.
-Control-flow checks span 2,469 MIR bodies in 44/44
-Rust files, with 1,103 `Requires` claims in 1,101 theorems.
-The [source budget](../tests/budget.sh) counts 31,332 production
-SLOC, including 9,142 in the verified core and 19,778 in the CUPTI layer.
-Rust FFI and CUPTI contain 1,778 `unsafe` blocks and zero `transmute` uses.
+2,182 theorems across 24,682 audited declarations.
+Control-flow checks span 2,471 MIR bodies in 44/44
+Rust files, with 1,104 `Requires` claims in 1,102 theorems.
+The [source budget](../tests/budget.sh) counts 31,360 production
+SLOC, including 9,142 in the verified core and 19,806 in the CUPTI layer.
+Rust FFI and CUPTI contain 1,780 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
