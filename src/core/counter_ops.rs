@@ -1308,10 +1308,12 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (fail_rc, if drc == 0 { 0 } else { armed_count });
     }
+    // Blackwell enables two registers. Commit both or leave both disabled.
+    let mut trigger = Batch::empty(0);
     let mut more2 = true;
     while err == 0 && more2 {
         if let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
-            if !push_write_ops(&mut batch, offset, value, mask) {
+            if !push_write_ops(&mut trigger, offset, value, mask) {
                 err = -28;
             } else {
                 idx = idx.saturating_add(1);
@@ -1324,7 +1326,7 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (err, if drc == 0 { 0 } else { armed_count });
     }
-    let rc2 = exec_batch_ops(os, profiler, &mut batch, true);
+    let rc2 = exec_batch_ops(os, profiler, &mut trigger, true);
     if rc2 != 0 {
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (rc2, if drc == 0 { 0 } else { armed_count });

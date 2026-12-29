@@ -8,15 +8,15 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,359 theorems** across **25,440 audited declarations**.
+The build checks **2,380 theorems** across **25,500 audited declarations**.
 
 - **Executable value semantics** cover **555/555 production functions**
   (**779/779** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,518 distinct MIR bodies** across
+- **Control-flow dominance** covers **2,520 distinct MIR bodies** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,121** kernel-checked `Requires` claims in **1,119** theorems.
+  contains **1,127** kernel-checked `Requires` claims in **1,125** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -209,6 +209,21 @@ Stop leaves this failure for Decode to report. Decode propagates the
 status before ring catch-up, sample copying, completion, output writes
 or ring release, preserving the overflow flag and read cursor.
 
+Decode checks the published and consumed counts before a new pull.
+Unread intervals or a pending peak skip the pull. After a read error,
+`profiler_decode_confirmed_samples` checks that the peak is confirmed and
+the published count exceeds the read cursor. In that case the successful
+round reaches the same copy path as a buffered batch. With no confirmed
+interval, Decode returns the read error before completion. The skipped
+drain flag reaches the stop-reason calculation.
+
+For a borrowed collector with no published sample, the Stop proofs follow
+status 13 from the final snapshot to `final_sample_pending` without changing
+the successful stop status. Decode checks the retry result before reading
+the published count. A busy retry preserves the flag. Other results clear
+it. A failed retry returns before completion or release. Initialization,
+Start and ring release all clear the flag.
+
 The [DMA limit proofs](../verification/Rupti/Proofs/CuptiOps.lean) bound
 each read by 256 snapshots and the free cells in the ring. An unprimed
 stream can read one extra snapshot because the first snapshot only sets
@@ -268,7 +283,11 @@ preserves ioctl `-5` and maps register rejection to `-95`.
 missing a required counter attempts to disarm the recorded bases and
 returns the selected error, defaulting to `-95`, without triggering.
 The returned count is zero on successful disarm and the full armed
-count on failure.
+count on failure. `periodic_activation_all_or_none` proves that the
+activation loop preserves mode 0. The MIR proofs distinguish the mode-1
+pre-arm batch from the fresh mode-0 batch passed to the strict trigger
+call. On Blackwell both enable writes therefore share one all-or-none
+request. Atomic rejection depends on OpenRM enforcing that mode.
 `exec_periodic_setup_ops_trigger_failure` proves the same count rule
 for errors building or executing the trigger batch, preserving the
 original error. `disarm_stream_units_ops_strict` links the disarm
@@ -397,18 +416,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,445 |
+| Verified safe Rust modules (`src/core/`) | 9,446 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,060 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,090 |
 | Public headers | 207 |
-| Total | 32,113 |
+| Total | 32,144 |
 
-The verified core accounts for **29.41%** of production SLOC. The native
-TCB accounts for **22,668 SLOC (70.59%)**, including the 113-line atomic
-adapter and 22,555 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.419. Rust FFI and CUPTI contain
-**1,811** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **29.39%** of production SLOC. The native
+TCB accounts for **22,698 SLOC (70.61%)**, including the 113-line atomic
+adapter and 22,585 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.418. Rust FFI and CUPTI contain
+**1,816** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
@@ -423,7 +442,8 @@ a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
 a two-sample first image with a 4,096-cell ring, SM-only decoding during
 provider failures, a provider loaded after Start, recovery from `-ENODEV`
 during a refresh, replacement between reads or during an empty tail read,
-legacy stop and close errors, a partial drain error, provider loss after Stop,
+legacy stop and close errors, a busy final polling snapshot, partial
+drain errors on both live and stopped streams, provider loss after Stop,
 immediate restart after a final peak retry, byte-for-byte preservation
 of a full 136-byte image and nonzero OpenRM widths on unified GPUs.
 

@@ -271,7 +271,14 @@ Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
 validates an SM-only stop. If the hardware stop is busy, Stop returns 13
 and the session stays running. Retry Stop. Once the hardware stops, Stop
 returns `CUPTI_SUCCESS` (0) even if its first drain fails. Call Decode
-to finish the tail. Decode returns 13 while busy or 27 on replacement.
+to finish the tail.
+
+Decode copies confirmed intervals from the ring before reading hardware
+again. If a generation-bound read succeeds and the next read fails, Decode
+delivers the confirmed intervals and reports `OTHER` (0) when space remains.
+After consuming them, the next Decode retries the read and returns 13 if
+still busy or 27 on replacement. A fallback batch awaiting a peak stays
+unavailable until the peak check succeeds.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -296,6 +303,9 @@ A zero mask or the legacy two-argument start accepts any nonempty set
 of units.
 Both low-level start calls return `-EBUSY` on a running collector or
 one with a deferred tail, preserving the buffer, LTS peak and hardware.
+A separate all-or-none batch enables periodic triggering. On Blackwell,
+a rejection at either enable register leaves both disabled. Setup then
+attempts to disarm every armed unit.
 If setup and rollback both fail, the collector retains the armed bases.
 Stop, close and the next start retry disarming them.
 Only successfully programmed units join the trigger writes in the
@@ -346,6 +356,11 @@ between counter reads. CUPTI skips peak queries and marks the interval
 as unbounded. All nine DRAM and LTS throughput percentage names return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
+
+When Stop joins the worker before the first tick, it tries to take a final
+snapshot. If the snapshot is busy, Stop succeeds and Decode retries it.
+Status 13 leaves the stopped ring intact. On success, Decode copies the
+sample and releases the exhausted ring.
 
 The v2 header holds a 32-bit count and a 32-bit session tag. Bit 31 marks
 unbounded timing. The nonzero low 31 bits come from FNV-1a over the library's
@@ -402,14 +417,14 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 555/555 core
 functions (779/779 including 224 loop definitions and bodies), with
-2,359 theorems across 25,440 audited declarations.
-Control-flow checks span 2,518 MIR bodies in 44/44
-Rust files, with 1,121 `Requires` claims in 1,119 theorems.
-The [source budget](../tests/budget.sh) counts 32,113 production
-SLOC, including 9,445 in the verified core and 20,060 in the CUPTI layer.
+2,380 theorems across 25,500 audited declarations.
+Control-flow checks span 2,520 MIR bodies in 44/44
+Rust files, with 1,127 `Requires` claims in 1,125 theorems.
+The [source budget](../tests/budget.sh) counts 32,144 production
+SLOC, including 9,446 in the verified core and 20,090 in the CUPTI layer.
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 51.
-Rust FFI and CUPTI contain 1,811 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,816 `unsafe` blocks and zero `transmute` uses.
 The maximum cyclomatic complexity is 20.
 Hardware timing and driver behavior require separate checks on live GPUs.
 

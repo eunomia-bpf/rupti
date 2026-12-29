@@ -412,6 +412,7 @@ struct CtrlState {
     dma_more: bool,
     dma_ov_empty: bool,
     peak_gen: u64,
+    final_sample_pending: bool,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
     pending_close: bool, // Unpublished reader still needs closing.
@@ -441,6 +442,7 @@ impl CtrlState {
             dma_more: false,
             dma_ov_empty: false,
             peak_gen: 0,
+            final_sample_pending: false,
             peak_pending: false,
             peaks_ok: false,
             pending_close: false,
@@ -961,6 +963,7 @@ unsafe fn release_ring(slot: &ProfilerSlot) {
     ctrl.dma_stream = false;
     ctrl.dma_more = false;
     ctrl.dma_ov_empty = false;
+    ctrl.final_sample_pending = false;
     // Disable still needs the collector identity after the final Decode.
     ctrl.peak_pending = false;
     ctrl.session = 0;
@@ -1867,6 +1870,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         ctrl.dma_ov_empty = false;
         ctrl.dma_primed = false;
         ctrl.dma_overflow = false;
+        ctrl.final_sample_pending = false;
         ctrl.peak_pending = false;
         slot.published.store(0, Ordering::SeqCst);
         slot.quit.store(false, Ordering::SeqCst);
@@ -1913,7 +1917,13 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
             slot.published.load(Ordering::SeqCst),
         )
     {
-        err = unsafe { collect_sample(slot) };
+        let snap_rc = unsafe { collect_sample(slot) };
+        if snap_rc == 13 {
+            // The worker has joined. Only the final snapshot needs a retry.
+            ctrl.final_sample_pending = true;
+        } else if snap_rc != 0 {
+            err = snap_rc;
+        }
     }
     // Also retry a live batch whose peak was still pending when Stop began.
     if ctrl.peak_pending {
@@ -1978,6 +1988,22 @@ fn decode_completion(
     (done, stop_reason)
 }
 
+fn has_confirmed_samples(slot: &ProfilerSlot, ctrl: &CtrlState) -> bool {
+    !ctrl.peak_pending && slot.published.load(Ordering::SeqCst) > ctrl.consumed
+}
+
+unsafe fn retry_final_sample(slot: &ProfilerSlot) -> c_int {
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    if !ctrl.final_sample_pending {
+        return 0;
+    }
+    let snap_rc = unsafe { collect_sample(slot) };
+    if snap_rc != 13 {
+        ctrl.final_sample_pending = false;
+    }
+    snap_rc
+}
+
 unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, params) = (unsafe { &*slot }, raw.cast::<PmSamplingDecodeData>());
     let (data, size, cfg_mask, running, stopped, ctrl_session, ctrl_dram, peak_pending) = unsafe {
@@ -2010,10 +2036,17 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if header.count > 0 && (header.session != ctrl_session || header.peak_dram_bps != ctrl_dram) {
         return 1;
     }
-    // A second drain could overwrite the batch awaiting its LTS bound.
-    if !peak_pending {
+    let snap_rc = unsafe { retry_final_sample(slot) };
+    if snap_rc != 0 {
+        return snap_rc;
+    }
+    let ctrl_consumed = unsafe { (*slot.ctrl.get()).consumed };
+    let buffered = slot.published.load(Ordering::SeqCst) > ctrl_consumed;
+    let skipped_drain = peak_pending || buffered;
+    if !skipped_drain {
         let pull_rc = unsafe { pull_dma_samples(slot, true) };
-        if pull_rc != 0 {
+        // A later read can fail after a generation-bound round published intervals.
+        if pull_rc != 0 && !has_confirmed_samples(slot, unsafe { &*slot.ctrl.get() }) {
             return pull_rc;
         }
     }
@@ -2055,7 +2088,7 @@ unsafe fn op_decode(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         };
     }
     let (done, stop_reason) =
-        decode_completion(ctrl, peak_pending, end, header.count as usize, capacity);
+        decode_completion(ctrl, skipped_drain, end, header.count as usize, capacity);
     unsafe {
         data.cast::<ImageHeader>().write_unaligned(header);
         addr_of_mut!((*params).overflow).write(u8::from(ov));

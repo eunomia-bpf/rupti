@@ -798,6 +798,42 @@ private theorem disarm_batch_mode (armed : Array U32 13#usize) (count i : Usize)
 termination_by 13 - i.val
 decreasing_by exact decrease
 
+theorem periodic_activation_all_or_none (v : pma.Variant) (ns : U64) (idx : U32)
+    (empty : rm_proto.Batch) (init : rm_proto.Batch.empty 0#u32 = ok empty) :
+    counter_ops.exec_periodic_setup_ops_loop1 v ns idx 0#i32 empty true
+      ⦃ r => r.2.mode = 0#u32 ⦄ := by
+  unfold counter_ops.exec_periodic_setup_ops_loop1
+  apply loop.spec_decr_nat
+    (fun s => if s.2.1 = 0#i32 ∧ s.2.2.2 then 4294967296 - s.1.val else 0)
+    (fun s => s.2.2.1.mode = 0#u32)
+  · rintro ⟨i, err, batch, more⟩ hm
+    dsimp only at hm
+    unfold counter_ops.exec_periodic_setup_ops_loop1.body
+    by_cases he : err = 0#i32
+    · subst err
+      cases more
+      · exact (spec_ok _).mpr hm
+      simp only [ite_true]
+      have hi : i.val < 4294967296 := by scalar_tac
+      apply spec_bind (PmStreamProof.pm_periodic_setup_write_spec v ns i)
+      rintro (_ | ⟨off, val, mask⟩) hw
+      · simp [hm, hi]
+      · have bound : i.val < 27 := (hw off val mask rfl).1
+        apply spec_bind (push_preserves_mode batch off val mask)
+        rintro ⟨pushed, next⟩ hn
+        dsimp only at hn
+        cases pushed
+        · simp [hn, hm, hi]
+        · apply spec_bind (increment_saturating i)
+          intro j hj
+          refine (spec_ok _).mpr ⟨hn.trans hm, ?_⟩
+          change 4294967296 - j.val < 4294967296 - i.val
+          omega
+    · simp [he, hm]
+  · have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
+    rw [init, spec_ok] at h
+    exact h.2
+
 theorem shutdown_all_or_none (v : pma.Variant) (armed : Array U32 13#usize) (count : Usize)
     (empty triggers batch : rm_proto.Batch)
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
@@ -1466,7 +1502,8 @@ theorem exec_periodic_setup_ops_trigger_failure {O : Type} (inst : counter_ops.C
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, bits), programmed, bases, errors, finalSeq))
     (batch : rm_proto.Batch) (err rc drc : I32) (error : rc ≠ 0#i32)
-    (fill : counter_ops.exec_periodic_setup_ops_loop1 v ns cleared idx 0#i32 true = ok (batch, err))
+    (activation : rm_proto.Batch) (fresh : rm_proto.Batch.empty 0#u32 = ok activation)
+    (fill : counter_ops.exec_periodic_setup_ops_loop1 v ns idx 0#i32 activation true = ok (err, batch))
     (failure : (err = rc ∧ failed = programmed) ∨ (err = 0#i32 ∧
       ∃ reply, counter_ops.exec_batch_ops inst programmed p batch true = ok (rc, failed, reply)))
     (rollback : counter_ops.disarm_stream_units_ops inst failed p bases n = ok (drc, disarmed)) :
@@ -1477,7 +1514,7 @@ theorem exec_periodic_setup_ops_trigger_failure {O : Type} (inst : counter_ops.C
   unfold counter_ops.exec_periodic_setup_ops
   simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
   simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.pmm_armed_counter_mask_exact, coveredVal, fill]
+    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.pmm_armed_counter_mask_exact, coveredVal, fresh, fill]
   rcases failure with ⟨rfl, rfl⟩ | ⟨rfl, reply, send⟩
   · simp [i32_val_ne_zero error, rollback]
     split <;> rfl

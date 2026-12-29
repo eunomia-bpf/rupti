@@ -407,6 +407,7 @@ struct Driver {
     program_error: Option<(u32, isize)>,
     unit_error: Option<(u32, isize)>,
     reject_write: Option<u32>,
+    reject_trigger: Option<u32>,
     reject_units: bool,
     reject_muxes: bool,
     reject_disarm: bool,
@@ -857,6 +858,7 @@ mod rm {
                 for op in ops.iter_mut() {
                     if op.op == 1
                         && (Some(op.offset) == d.reject_write
+                            || (Some(op.offset) == d.reject_trigger && op.value == 1)
                             || (d.reject_units && b.count == 29)
                             || (d.reject_muxes && b.mode == 0 && b.count == 1)
                             || (d.reject_disarm
@@ -1218,6 +1220,54 @@ fn dma_stop_retries_ioctl_and_register_failures() {
         assert_eq!(d.registers[&0x24a694], before[&0x24a694] & !1);
         assert_eq!(d.registers[&unit], 0);
     });
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn blackwell_trigger_rejection_disarms_every_unit() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x1b0,
+        impl_id: 2,
+        mode: 1,
+        ..Default::default()
+    });
+    assert_eq!(counters::rupti_pm_auto_open(0), 0);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
+    let armed = counters::armed_bases();
+    assert!(!armed.is_empty());
+    assert_eq!(counters::rupti_pm_stream_stop(0), 0);
+    let mut out = counters::FullSnapshot::default();
+    let (mut count, mut overflow) = (0, 0);
+    assert_eq!(
+        unsafe { counters::rupti_pm_stream_drain(0, &mut out, 1, &mut count, &mut overflow) },
+        0
+    );
+    for offset in [0x2b0a24, 0x2b111c] {
+        DRIVER.with_borrow_mut(|d| {
+            d.reject_trigger = Some(offset);
+            d.rejected_batches = 0;
+            d.writes.clear();
+        });
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -5);
+        assert_eq!(counters::stream_state(), (false, 0));
+        DRIVER.with_borrow(|d| {
+            assert_eq!(d.rejected_batches, 1);
+            for reg in [0x2b0a24, 0x2b111c] {
+                assert_eq!(d.registers[&reg] & 1, 0);
+                assert!(!d.writes.contains(&(reg, 1)));
+            }
+            let disarms: Vec<_> = armed
+                .iter()
+                .flat_map(|b| [(b + 0x9c, 0), (b + 0x108, 0)])
+                .collect();
+            assert!(d.writes.ends_with(&disarms));
+            for (reg, _) in disarms {
+                assert_eq!(d.registers[&reg], 0);
+            }
+        });
+    }
     assert_eq!(counters::rupti_pm_auto_close(0), 0);
 }
 

@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,359 theorems across 25,440 audited declarations |
+| Byte-identical extraction and proof audit | 2,380 theorems across 25,500 audited declarations |
 | Executable value semantics | 555/555 functions and 224/224 loop definitions and bodies (779/779 total) |
-| Control flow | 2,518 distinct MIR bodies from 44/44 Rust files, 1,121 `Requires` claims in 1,119 theorems |
-| Production code | 32,113 SLOC, including 9,445 verified core (29.41%) and 22,668 native TCB (70.59%) |
-| Native code | 22,555 FFI/C SLOC (2,288 FFI, 20,060 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,811 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,520 distinct MIR bodies from 44/44 Rust files, 1,127 `Requires` claims in 1,125 theorems |
+| Production code | 32,144 SLOC, including 9,446 verified core (29.39%) and 22,698 native TCB (70.61%) |
+| Native code | 22,585 FFI/C SLOC (2,288 FFI, 20,090 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,816 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Negative tests | 371/371 C ABI and DMA cases, 133/133 per CUPTI profile (12 and 13) |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -133,7 +133,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 37 OpenRM tests compares all 8,192 unit masks with the
+One of the 38 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -146,6 +146,9 @@ units and no enable write to `0x24a694`. Rejecting DRAM or the second LTS
 unit returns `-EOPNOTSUPP` for a DRAM or hit-rate plan. The tests check
 the disarm writes for every successful unit and retry with an SM-only or
 LTS-sector plan. Bit 20 returns `-EOPNOTSUPP` without register writes.
+The GB202 trigger test rejects each enable write in turn, at `0x2b0a24`
+and `0x2b111c`. Both enable bits remain clear, Start returns `-EIO` and
+the test checks both disarm registers for every previously armed unit.
 The GB202 cases reject each of seven broadcast muxes and six TPC writes
 in turn. They check that dependent units receive no arm writes, that
 missing required counters prevent triggering and that an unrelated plan
@@ -207,13 +210,26 @@ one buffered interval. The next Decode appends 4,096 more. Both report
 raises the LTS rate from 300,000 to 2,000,000 sectors/s and reports
 `END_OF_RECORDS`. The test checks both timestamps of all 4,353 intervals.
 
-With a 4,096-sample ring and a two-sample first image, the next image
-receives 4,096 intervals and then the remaining 255. The test checks
-all 4,353 timestamp pairs, zero overflow and restart after release. It
-stops before the retry, after filling the first image and after switching
-images in separate runs. When Stop confirms the pending live peak before
-the retry, the next Decode immediately reads 4,095 more intervals and fills
-the first image.
+With a 4,096-sample ring and a two-sample first image, Decode copies
+the first buffered interval before reading again. If Stop runs just after
+the first image fills, it adds one interval to the ring. The next image
+then receives 4,096 intervals followed by 255. When Stop runs before the
+peak retry or after switching images, the split is 4,095 and 256.
+All three cases check all 4,353 timestamp pairs, zero overflow and restart
+after release.
+
+With a generation-aware provider and a 1,024-cell ring, the first read
+returns 256 snapshots and the second returns `-EBUSY`. Whether Stop or
+live Decode starts the drain, the first Decode delivers 255 intervals
+and reports `OTHER` (0) with exactly two read attempts. The next Decode
+returns 13 while busy. After recovery, the fourth read supplies one more
+interval ending at 25,700,000 ns and Decode reports `END_OF_RECORDS` (2).
+
+For a borrowed collector, Stop runs before the first 100 ms tick.
+The full snapshot callback returns `-EBUSY` twice. Stop succeeds and the
+first Decode returns 13 with an empty image. Start still returns 1. The
+next Decode delivers one sample, reports `END_OF_RECORDS` and permits
+an immediate restart.
 
 On the fallback provider, live SM-only Decode and Stop return 27 for
 `-ENODEV` and 13 for either `-EBUSY` or `-EAGAIN` before the hardware
@@ -339,7 +355,7 @@ After a successful stop, a peak query would return `-EIO`. Disable
 closes by generation without making that query. A close that returns
 `-ENODEV` still triggers an independent check, including its error path.
 
-With a 1,024-cell ring, replacement during the first 256-snapshot read
+On the fallback provider with a 1,024-cell ring, replacement during the first 256-snapshot read
 returns 27 before a second read. The drain count stays at one and the
 image and output fields stay unchanged. A busy check at the same point
 returns 13. Once it clears, Decode delivers all 255 buffered intervals
