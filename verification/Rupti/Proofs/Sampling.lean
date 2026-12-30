@@ -1,4 +1,5 @@
 import Rupti.Proofs.Pc
+import Rupti.Proofs.Pma
 open Aeneas Aeneas.Std RustM WP rupti CoreModels
 set_option maxHeartbeats 2000000
 namespace SamplingProof
@@ -460,6 +461,153 @@ theorem wrap (i n : U64) (positive : 0 < n.val) :
       simp_all [global_simps]
       omega
 
+def rate64 (n : Nat) := if n < 2^64 then n else 0
+
+@[local step] theorem peak_rate_exact (a b c : U32) :
+    pma.peak_rate a b c ⦃ r => r.val = rate64 (a.val * b.val * c.val) ⦄ := by
+  have ab := Nat.mul_le_mul (show a.val ≤ 4294967295 by scalar_tac)
+    (show b.val ≤ 4294967295 by scalar_tac)
+  have abc := Nat.mul_le_mul ab (show c.val ≤ 4294967295 by scalar_tac)
+  unfold pma.peak_rate rate64
+  step*
+  all_goals
+    have hi : i.val = a.val := by scalar_tac
+    have hj : i1.val = b.val := by scalar_tac
+    have hk : i3.val = c.val := by scalar_tac
+    have hm : i4.val = 2^64 - 1 := by rw [i4_post, UScalar.cast_val_eq]; rfl
+    rw [i2_post, hi, hj, hk] at rate_post
+    split <;> scalar_tac
+
+theorem peak_dram_exact (bits khz : U32) :
+    pma.peak_dram_bytes_per_sec bits khz ⦃ r =>
+      r.val = if bits.val % 8 = 0 then rate64 (bits.val / 8 * khz.val * 2000) else 0 ⦄ := by
+  unfold pma.peak_dram_bytes_per_sec
+  step*; simp_all [global_simps, show ∀ x : Nat, x &&& 7 = x % 8 from fun x => Nat.and_two_pow_sub_one_eq_mod x 3]
+
+def ltsSectors : pma.Variant → Nat
+  | .Legacy => 0
+  | .Volta | .Turing | .Ga10x => 1
+  | .Ga10b | .Ada | .Gb202 | .Gb20b => 2
+  | .Ampere | .Hopper | .Gb100 => 3
+
+theorem peak_lts_exact (v : pma.Variant) (n khz : U32) :
+    pma.peak_lts_sectors_per_sec v n khz ⦃ r =>
+      r.val = rate64 (n.val * khz.val * (ltsSectors v * 1000)) ⦄ := by
+  unfold pma.peak_lts_sectors_per_sec
+  cases v <;> step* <;> simp_all [global_simps, ltsSectors]
+
+@[local step] theorem throughput_window_representable_exact (peak ns : U64) :
+    pma.throughput_window_representable peak ns ⦃ b =>
+      b = true ↔ peak.val ≠ 0 ∧ peak.val * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
+  have bound := Nat.mul_le_mul (show peak.val ≤ 18446744073709551615 by scalar_tac)
+    (show ns.val ≤ 18446744073709551615 by scalar_tac)
+  unfold pma.throughput_window_representable
+  rw [show core.num.U32.MAX = 4294967295#u32 by rfl]
+  step*
+  simp_all [global_simps]
+
+theorem throughput_window_representable_sound (peak ns : U64) (c : Nat)
+    (subpeak : c * 1000000000 ≤ peak.val * ns.val) :
+    pma.throughput_window_representable peak ns ⦃ b => b = true → c < 2^32 ⦄ := by
+  apply spec_mono (throughput_window_representable_exact peak ns)
+  intro b hb fits
+  have := (hb.mp fits).2
+  omega
+
+@[local step] theorem lts_window_representable_exact (peak ns : U64) :
+    pma.lts_window_representable peak ns ⦃ b =>
+      b = true ↔ peak.val ≠ 0 ∧ peak.val * 4 * ns.val ≤ (2^32 - 1) * 1000000000 ⦄ := by
+  have bound := Nat.mul_le_mul (show peak.val ≤ 18446744073709551615 by scalar_tac)
+    (show ns.val ≤ 18446744073709551615 by scalar_tac)
+  unfold pma.lts_window_representable
+  rw [show core.num.U32.MAX = 4294967295#u32 by rfl, pma.LTS_BURST_HEADROOM,
+      Nat.mul_right_comm peak.val 4 ns.val]
+  step*
+  simp_all [global_simps]
+  omega
+
+theorem lts_window_representable_sound (peak ns : U64) (c : Nat)
+    (burst : c * 1000000000 ≤ peak.val * 4 * ns.val)
+    (fits : pma.lts_window_representable peak ns = ok true) : c < 2^32 := by
+  have exactGuard := lts_window_representable_exact peak ns
+  rw [fits, spec_ok] at exactGuard
+  have := (exactGuard.mp rfl).2
+  omega
+
+def throughput (count exposure : Nat) : Nat × Nat :=
+  let q := count * 10000000000000000000 / exposure
+  if exposure = 0 then (0, 1)
+  else if q ≥ 10000000000 then (100, 1)
+  else (q, 100000000)
+
+theorem throughput_exact (a b ns : U64) :
+    pma.throughput_pct_of_peak a b ns ⦃ r =>
+      (r.1.val, r.2.val) = throughput a.val (b.val * ns.val) ⦄ := by
+  have bound := Nat.mul_le_mul (show b.val ≤ 18446744073709551615 by scalar_tac)
+    (show ns.val ≤ 18446744073709551615 by scalar_tac)
+  have ha : a.val ≤ 18446744073709551615 := by scalar_tac
+  unfold pma.throughput_pct_of_peak
+  step*
+  all_goals
+    have hi : i.val = b.val := by scalar_tac
+    have hj : i1.val = ns.val := by scalar_tac
+    rw [hi, hj] at exposure_post
+    unfold throughput
+    simp only [← exposure_post]
+  · simp_all [global_simps]
+  all_goals
+    have hk : i2.val = a.val := by scalar_tac
+    rw [i3_post, hk] at scaled_post
+    split_ifs <;> simp only [Prod.mk.injEq] <;> scalar_tac
+
+private theorem scaled_lt_iff (count exposure : Nat) (positive : 0 < exposure) :
+    count * 10000000000000000000 / exposure < 10000000000 ↔
+    count * 1000000000 < exposure := by
+  rw [Nat.div_lt_iff_lt_mul positive, Nat.mul_comm 10000000000,
+    show (10000000000000000000 : Nat) = 1000000000 * 10000000000 by decide, ← Nat.mul_assoc]
+  exact Nat.mul_lt_mul_right (by decide)
+
+/-- For positive exposure the result either saturates exactly, or brackets
+    the true percentage between consecutive hundred-millionths. -/
+theorem throughput_rounding (count exposure : Nat) (positive : 0 < exposure) :
+    let r := throughput count exposure
+    if exposure ≤ count * 1000000000 then r = (100, 1)
+    else r.2 = 100000000 ∧
+      r.1 * exposure ≤ 100 * count * 1000000000 * r.2 ∧
+      100 * count * 1000000000 * r.2 < (r.1 + 1) * exposure := by
+  have small := scaled_lt_iff count exposure positive
+  simp only [throughput, ite_eq_right (Nat.ne_of_gt positive)]
+  split
+  · split <;> first | rfl | omega
+  · split
+    · omega
+    dsimp only
+    rw [show 100 * count * 1000000000 * 100000000 = count * 10000000000000000000 by omega]
+    refine ⟨rfl, Nat.div_mul_le_self _ _, ?_⟩
+    rw [← Nat.div_lt_iff_lt_mul positive]
+    omega
+
+@[local step] theorem throughput_bounds (a b ns : U64) :
+    pma.throughput_pct_of_peak a b ns ⦃ r =>
+      0 < r.2.val ∧ r.1.val < 2^40 ∧ r.1.val ≤ 100 * r.2.val ∧
+      (b.val = 0 ∨ ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (a.val * 1000000000 < b.val * ns.val → r.1.val < 100 * r.2.val) ⦄ := by
+  apply spec_mono (throughput_exact a b ns)
+  intro r hr
+  unfold throughput at hr
+  dsimp only at hr
+  split_ifs at hr <;> simp only [Prod.mk.injEq] at hr
+  · omega
+  all_goals
+    have hn : b.val ≠ 0 ∧ ns.val ≠ 0 := by
+      constructor <;> intro h <;> simp_all
+    constructor
+    · omega
+    refine ⟨by omega, by omega, by omega, ?_⟩
+    intro h
+    have := (scaled_lt_iff _ _ (by omega : 0 < b.val * ns.val)).mpr h
+    omega
+
 def expectedSlotMask (n : Nat) : Nat :=
   match n with
   | 0 => 1 <<< 0
@@ -482,12 +630,16 @@ def expectedSlotMask (n : Nat) : Nat :=
   | 28 => 1 <<< 12
   | 29 => 1 <<< 13
   | 30 => 1 <<< 14
+  | 31 => 1 <<< 2
+  | 32 => 1 <<< 3
+  | 33 => 1 <<< 9
+  | 34 => 1 <<< 10
   | k =>
     if 10 ≤ k ∧ k ≤ 15 then 1 <<< (k - 1)
     else if 16 ≤ k ∧ k ≤ 20 then (1 <<< 6) ||| (1 <<< (k - 1))
     else 0
 
-private theorem expectedSlotMask_ge31 (n : Nat) (h : 31 ≤ n) : expectedSlotMask n = 0 := by
+private theorem expectedSlotMask_ge35 (n : Nat) (h : 35 ≤ n) : expectedSlotMask n = 0 := by
   unfold expectedSlotMask
   split
   all_goals first | omega | (split_ifs <;> first | rfl | omega)
@@ -496,30 +648,31 @@ theorem metric_slot_mask_eq (i : U32) :
     pma.metric_slot_mask i ⦃ r => r.val = expectedSlotMask i.val ⦄ := by
   unfold pma.metric_slot_mask
   split
-  case h_21 _ h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 =>
+  case h_25 _ h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34 =>
     by_cases h10 : 10#u32 <= i
     · by_cases h15 : i <= 15#u32
-      · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30
+      · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34
         have hvals : i = 10#u32 ∨ i = 11#u32 ∨ i = 12#u32 ∨
             i = 13#u32 ∨ i = 14#u32 ∨ i = 15#u32 := by scalar_tac
         rcases hvals with rfl | rfl | rfl | rfl | rfl | rfl <;>
           (simp only [h10, h15, ite_true]; step*; simp_all [expectedSlotMask, global_simps, U32.size, U32.numBits])
       · by_cases h16 : 16#u32 <= i
         · by_cases h20 : i <= 20#u32
-          · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30
+          · clear h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h21 h22 h23 h24 h25 h26 h27 h28 h29 h30 h31 h32 h33 h34
             have hvals : i = 16#u32 ∨ i = 17#u32 ∨ i = 18#u32 ∨
                 i = 19#u32 ∨ i = 20#u32 := by scalar_tac
             rcases hvals with rfl | rfl | rfl | rfl | rfl <;>
               (simp only [h10, h15, h16, h20, ite_true, ite_false]; step*; simp_all [expectedSlotMask, global_simps, U32.size, U32.numBits])
-          · have hge31 : 31 ≤ i.val := by
+          · have hge35 : 35 ≤ i.val := by
               have hcases : i = 21#u32 ∨ i = 22#u32 ∨ i = 23#u32 ∨ i = 24#u32 ∨ i = 25#u32 ∨
                   i = 26#u32 ∨ i = 27#u32 ∨ i = 28#u32 ∨ i = 29#u32 ∨ i = 30#u32 ∨
-                  31 ≤ i.val := by scalar_tac
-              rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hge
+                  i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 ∨
+                  35 ≤ i.val := by scalar_tac
+              rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | hge
               all_goals first | exact hge | exact absurd rfl (by assumption)
             simp only [h10, h15, h16, h20, ite_true, ite_false]
             step*
-            simp [expectedSlotMask_ge31 i.val hge31]
+            simp [expectedSlotMask_ge35 i.val hge35]
         · exfalso; scalar_tac
     · have hcases : i = 0#u32 ∨ i = 1#u32 ∨ i = 2#u32 ∨ i = 3#u32 ∨ i = 4#u32 ∨
           i = 5#u32 ∨ i = 6#u32 ∨ i = 7#u32 ∨ i = 8#u32 ∨ i = 9#u32 := by scalar_tac
@@ -532,22 +685,79 @@ theorem metric_slot_mask_eq (i : U32) :
 
 theorem metric_slot_mask_spec (i : U32) :
     pma.metric_slot_mask i ⦃ r =>
-      (i.val < 31 → 0 < r.val ∧ r.val ≤ 1048575) ∧
-      (31 ≤ i.val → r.val = 0) ⦄ := by
+      (i.val < 35 → 0 < r.val ∧ r.val ≤ 1048575) ∧
+      (35 ≤ i.val → r.val = 0) ⦄ := by
   apply spec_mono (metric_slot_mask_eq i)
   intro r hr
   rw [hr]
-  have hfin : ∀ n : Fin 31, 0 < expectedSlotMask n.val ∧ expectedSlotMask n.val ≤ 1048575 := by
+  have hfin : ∀ n : Fin 35, 0 < expectedSlotMask n.val ∧ expectedSlotMask n.val ≤ 1048575 := by
     decide
-  exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge31 i.val⟩
+  exact ⟨fun hlt => hfin ⟨i.val, hlt⟩, expectedSlotMask_ge35 i.val⟩
+
+theorem sampled_throughput_exact (a : U32) (peak ns : U64) :
+    pma.sampled_throughput a peak ns ⦃ r =>
+      (r.1.val, r.2.val) = if peak.val ≠ 0 ∧ peak.val * ns.val ≤ (2^32 - 1) * 1000000000
+        then throughput a.val (peak.val * ns.val) else (0, 1) ⦄ := by
+  unfold pma.sampled_throughput
+  step
+  split
+  · step
+    apply spec_mono (throughput_exact _ _ _)
+    intro r hr
+    simp_all [global_simps]
+  · step*
+
+@[local step] theorem sampled_throughput_bounds (a : U32) (peak ns : U64) :
+    pma.sampled_throughput a peak ns ⦃ r =>
+      0 < r.2.val ∧ r.1.val < 2^40 ∧ r.1.val ≤ 100 * r.2.val ∧
+      (peak.val = 0 ∨ ns.val = 0 ∨ (2^32 - 1) * 1000000000 < peak.val * ns.val →
+        r.1.val = 0 ∧ r.2.val = 1) ⦄ := by
+  unfold pma.sampled_throughput
+  step*
+
+theorem evaluate_throughput_exact (i : U32) (d : Array U32 20#usize)
+    (peak parts : U32) (ns dram lts : U64) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
+    pma.eval_metric_with_peaks i d peak ns parts dram lts ⦃ r =>
+      let slot := if i.val = 31 then 2 else if i.val = 32 then 3 else if i.val = 33 then 9 else 10
+      let rate := if i.val = 31 then lts.val else dram.val
+      let exposure := rate * ns.val
+      let limit := if i.val = 31 then rate * 4 * ns.val else exposure
+      (r.1.val, r.2.val) = if rate ≠ 0 ∧ limit ≤ (2^32 - 1) * 1000000000
+        then throughput d.val[slot]!.val exposure else (0, 1) ⦄ := by
+  have ids : i = (31#32#uscalar : U32) ∨ i = (32#32#uscalar : U32) ∨ i = (33#32#uscalar : U32) ∨ i = (34#32#uscalar : U32) := by
+    have h : i = 31#u32 ∨ i = 32#u32 ∨ i = 33#u32 ∨ i = 34#u32 := by scalar_tac
+    exact h
+  rcases ids with rfl | rfl | rfl | rfl
+  all_goals
+    unfold pma.eval_metric_with_peaks
+    simp only [global_simps]
+    step
+  · simp only [show (31#32#uscalar : U32).val = 31 by rfl, ite_true]
+    split
+    · step
+      step
+      apply spec_mono (throughput_exact _ _ _)
+      intro r hr
+      simp_all [global_simps]
+    · step*
+  all_goals
+    apply spec_mono (sampled_throughput_exact _ _ _)
+    intro r hr
+    simp_all [global_simps,
+      show (32#32#uscalar : U32).val = 32 by rfl,
+      show (33#32#uscalar : U32).val = 33 by rfl,
+      show (34#32#uscalar : U32).val = 34 by rfl]
 
 theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U64)
-    (sm0_parts : U32) :
-    pma.eval_metric i d peak elapsed_ns sm0_parts ⦃ r =>
+    (sm0_parts : U32) (dram lts : U64) :
+    pma.eval_metric_with_peaks i d peak elapsed_ns sm0_parts dram lts ⦃ r =>
       0 < r.2.val ∧ r.1.val < 2^62 ∧
       (i.val < 23 ∨ 31 ≤ i.val → r.1.val < 2^40) ∧
-      (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) → r.1.val ≤ 100 * r.2.val) ∧
-      (23 ≤ i.val ∧ i.val < 31 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (i.val = 3 ∨ i.val = 5 ∨ i.val = 8 ∨ (16 ≤ i.val ∧ i.val ≤ 22) ∨ 31 ≤ i.val → r.1.val ≤ 100 * r.2.val) ∧
+      (23 ≤ i.val ∧ i.val < 35 ∧ elapsed_ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
+      (31 ≤ i.val ∧ i.val ≤ 34 ∧ (2^32 - 1) * 1000000000 <
+        (if i.val = 31 then lts.val * 4 else dram.val) * elapsed_ns.val →
+        r.1.val = 0 ∧ r.2.val = 1) ∧
       (i.val = 23 ∧ 0 < elapsed_ns.val ∧ elapsed_ns.val * max 1 sm0_parts.val < 2^64 →
         r.1.val = d.val[4]!.val * 1000000000 ∧ r.2.val = elapsed_ns.val * max 1 sm0_parts.val) ⦄ := by
   have product (x y : U32) : x.val * y.val < 2^64 := by
@@ -557,7 +767,7 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
   have mul4 (x : U32) : x.val * 4 < 2^64 := by
     have hx : x.val ≤ 4294967295 := by scalar_tac
     omega
-  unfold pma.eval_metric
+  unfold pma.eval_metric_with_peaks
   split <;> step*
   all_goals simp_all [global_simps,
     show (0#32#uscalar : U32).val = 0 by rfl,
@@ -579,18 +789,36 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
     show (27#32#uscalar : U32).val = 27 by rfl,
     show (28#32#uscalar : U32).val = 28 by rfl,
     show (29#32#uscalar : U32).val = 29 by rfl,
-    show (30#32#uscalar : U32).val = 30 by rfl]
+    show (30#32#uscalar : U32).val = 30 by rfl,
+    show (31#32#uscalar : U32).val = 31 by rfl,
+    show (32#32#uscalar : U32).val = 32 by rfl,
+    show (33#32#uscalar : U32).val = 33 by rfl,
+    show (34#32#uscalar : U32).val = 34 by rfl]
   all_goals try omega
   all_goals scalar_tac
 
-/-- Soundness of hardware counter-slot decoupling: `eval_metric` never depends on
+theorem eval_metric_spec (i : U32) (d : Array U32 20#usize)
+    (peak : U32) (ns : U64) (parts : U32) :
+    pma.eval_metric i d peak ns parts =
+      pma.eval_metric_with_peaks i d peak ns parts 0#u64 0#u64 := by
+  rfl
+
+theorem eval_metric_missing_peaks (i : U32) (d : Array U32 20#usize)
+    (peak : U32) (ns : U64) (parts : U32) (range : 31 ≤ i.val ∧ i.val ≤ 34) :
+    pma.eval_metric i d peak ns parts ⦃ r => (r.1.val, r.2.val) = (0, 1) ⦄ := by
+  rw [eval_metric_spec]
+  apply spec_mono (evaluate_throughput_exact _ _ _ _ _ _ _ range)
+  intro r hr
+  simpa [throughput, global_simps] using hr
+
+/-- `eval_metric_with_peaks` never depends on
     any counter word outside `metric_slot_mask`. -/
 theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
-    (peak : U32) (elapsed_ns : U64) (sm0_parts : U32)
+    (peak : U32) (elapsed_ns : U64) (sm0_parts : U32) (dram lts : U64)
     (agree : ∀ mask : U32, pma.metric_slot_mask i = ok mask →
       ∀ k : Nat, k < 20 → (mask.val >>> k) % 2 = 1 → d1.val[k]! = d2.val[k]!) :
-    pma.eval_metric i d1 peak elapsed_ns sm0_parts =
-      pma.eval_metric i d2 peak elapsed_ns sm0_parts := by
+    pma.eval_metric_with_peaks i d1 peak elapsed_ns sm0_parts dram lts =
+      pma.eval_metric_with_peaks i d2 peak elapsed_ns sm0_parts dram lts := by
   have idx_eq (j : Usize) (hj : j.val < 20) (heq : d1.val[j.val]! = d2.val[j.val]!) :
       Array.index_usize d1 j = Array.index_usize d2 j := by
     have h1 : Array.index_usize d1 j ⦃ x => x = d1.val[j.val]! ⦄ := by
@@ -616,9 +844,9 @@ theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
     refine ⟨x, hx, hit (UScalar.cast .Usize x) (by omega) ?_⟩
     rw [hcast]
     exact hbit_fin ⟨i.val, by omega⟩ hlo
-  unfold pma.eval_metric
+  unfold pma.eval_metric_with_peaks
   split
-  case h_21 =>
+  case h_25 =>
     by_cases h10 : 10#u32 <= i
     · by_cases h15 : i <= 15#u32
       · simp only [h10, h15, ite_true]

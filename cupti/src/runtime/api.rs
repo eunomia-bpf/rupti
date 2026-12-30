@@ -27,7 +27,7 @@ static LAUNCH_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
 static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(false);
 static SUPPORTED_DOMAINS: [u32; 5] = [1, 2, 3, 4, 5];
 
-static RESULT_NAMES: [&CStr; 17] = [
+static RESULT_NAMES: [&CStr; 18] = [
     c"CUPTI_SUCCESS",
     c"CUPTI_ERROR_INVALID_PARAMETER",
     c"CUPTI_ERROR_INVALID_CONTEXT",
@@ -45,6 +45,7 @@ static RESULT_NAMES: [&CStr; 17] = [
     c"CUPTI_ERROR_NOT_INITIALIZED",
     c"CUPTI_ERROR_INVALID_METRIC_NAME",
     c"CUPTI_ERROR_INVALID_CHIP_NAME",
+    c"CUPTI_ERROR_OUT_OF_MEMORY",
 ];
 
 static ERROR_MESSAGES: [&CStr; RESULT_NAMES.len()] = [
@@ -65,6 +66,7 @@ static ERROR_MESSAGES: [&CStr; RESULT_NAMES.len()] = [
     c"CUPTI is not initialized",
     c"Invalid metric name",
     c"Invalid chip name",
+    c"Out of memory",
 ];
 
 pub(crate) fn refresh() {
@@ -573,10 +575,15 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     }
     let _errno = SavedErrno::new();
     state::inside_store(true, Ordering::Relaxed);
+    let rc = profiler::profiler_cleanup();
+    if rc != 0 {
+        USERS.fetch_and(ring::gate_operand(REOPEN), Ordering::AcqRel);
+        state::inside_store(false, Ordering::Release);
+        return state::set_last_error(rc);
+    }
     KINDS.store(0, Ordering::SeqCst);
     scopes::reset_scopes();
     activities::reset_allocations();
-    let _ = profiler::profiler_cleanup();
     etbl::etbl_reset_bits();
     clear_all_sites();
     refresh();

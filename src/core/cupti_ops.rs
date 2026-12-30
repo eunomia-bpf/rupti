@@ -418,12 +418,14 @@ pub fn fnv1a_bytes(bytes: &[u8]) -> u32 {
 }
 
 pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
+pub const IMAGE_SIGNATURE_V2: u32 = 0x5255_5033;
 pub const PM_MAX_SAMPLES: usize = 65_536;
 pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
 pub const PM_ALL_METRICS: u32 = (1u32 << PM_COUNTER_SLOTS) - 1;
 pub const PM_BASIC_METRICS: u32 = (1u32 << 5) - 1;
-pub const PM_HEADER_SIZE: usize = 16;
+pub const PM_HEADER_SIZE_V1: usize = 16;
+pub const PM_HEADER_SIZE: usize = 32;
 pub const PM_SAMPLE_SIZE: usize = 104;
 
 pub fn profiler_valid_plan(signature: u32, mask: u32) -> bool {
@@ -443,13 +445,48 @@ pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
     Some(cap)
 }
 
+/// The remainder selects a candidate header size. Its signature must also match.
+pub fn profiler_image_layout(bytes: usize) -> Option<(usize, usize)> {
+    let header = bytes % PM_SAMPLE_SIZE;
+    let cap = bytes / PM_SAMPLE_SIZE;
+    if (header == PM_HEADER_SIZE || header == PM_HEADER_SIZE_V1) && cap > 0 && cap <= PM_MAX_SAMPLES
+    {
+        Some((header, cap))
+    } else {
+        None
+    }
+}
+
+pub fn profiler_sample_offset_in(header_size: usize, index: usize) -> Option<usize> {
+    if (header_size == PM_HEADER_SIZE || header_size == PM_HEADER_SIZE_V1) && index < PM_MAX_SAMPLES
+    {
+        Some(header_size + index * PM_SAMPLE_SIZE)
+    } else {
+        None
+    }
+}
+
 pub fn profiler_image_header_valid(
     signature: u32,
     mask: u32,
     count: usize,
     capacity: usize,
 ) -> bool {
-    profiler_valid_plan(signature, mask) && count <= capacity
+    profiler_image_header_valid_for(PM_HEADER_SIZE, signature, mask, count, capacity)
+}
+
+pub fn profiler_image_header_valid_for(
+    header_size: usize,
+    signature: u32,
+    mask: u32,
+    count: usize,
+    capacity: usize,
+) -> bool {
+    mask > 0
+        && mask <= PM_ALL_METRICS
+        && count <= capacity
+        && ((header_size == PM_HEADER_SIZE && signature == IMAGE_SIGNATURE_V2)
+            || (header_size == PM_HEADER_SIZE_V1 && signature == PLAN_SIGNATURE))
 }
 
 pub fn profiler_data_size(max_samples: u32) -> Option<usize> {
@@ -474,8 +511,8 @@ pub fn profiler_pm_status(rc: i32) -> i32 {
         35
     } else if rc == 0 {
         0
-    } else if rc == -16 {
-        12
+    } else if rc == -16 || rc == -11 {
+        13
     } else {
         27
     }
@@ -642,6 +679,7 @@ pub fn cupti_result_index(rc: i32) -> Option<usize> {
         15 => Some(14),
         17 => Some(15),
         46 => Some(16),
+        8 => Some(17),
         _ => None,
     }
 }
@@ -971,5 +1009,22 @@ pub fn parse_cuda_visible_ordinal(
         Some(value)
     } else {
         selected
+    }
+}
+
+pub const DMA_DRAIN_BATCH: usize = 256;
+
+/// Bound one read by unused sample cells. The first snapshot only primes the clock.
+pub fn profiler_dma_limit(capacity: u64, published: u64, consumed: u64, primed: bool) -> usize {
+    if published < consumed || published - consumed >= capacity {
+        return 0;
+    }
+    let free = capacity - (published - consumed);
+    if free >= DMA_DRAIN_BATCH as u64 {
+        DMA_DRAIN_BATCH
+    } else if primed {
+        free as usize
+    } else {
+        free as usize + 1
     }
 }

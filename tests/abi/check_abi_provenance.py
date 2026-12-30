@@ -146,6 +146,8 @@ def binary(path):
 # Field order here names corresponding Rust fields, including explicit padding.
 # The compiler computes each layout independently.
 layouts = {
+    "NVXXXX_CTRL_XXX_INFO": ("rm_proto::FbInfoEntry", "index data"),
+    "NV2080_CTRL_FB_GET_INFO_V2_PARAMS": ("rm_proto::FbInfoV2", "list_size entries"),
     "NV0000_CTRL_GPU_GET_PCI_INFO_PARAMS": ("rm_proto::PciInfo", "id domain bus slot"),
     "NVB0CC_CTRL_CREDIT_POOL_INFO": ("rm_proto::CreditPool", "total id kind"),
     "NVB0CC_CTRL_GET_CHIPLET_HS_CREDIT_POOL": ("rm_proto::CreditPools", "pools count"),
@@ -173,7 +175,7 @@ def layouts_check(headers, temp):
          "typedef uint8_t NvBool,NvU8; typedef uint16_t NvU16; typedef uint64_t NvU64,NvP64;",
          "#define NV_ALIGN_BYTES(n) __attribute__((aligned(n)))",
          "#define NV_DECLARE_ALIGNED(t,n) t NV_ALIGN_BYTES(n)"]
-    for name in ["NV2080_CTRL_TIMER_GPU_CPU_TIME_MAX_SAMPLES", "NVB0CC_REGOPS_MAX_COUNT",
+    for name in ["NV2080_CTRL_FB_INFO_MAX_LIST_SIZE", "NV2080_CTRL_TIMER_GPU_CPU_TIME_MAX_SAMPLES", "NVB0CC_REGOPS_MAX_COUNT",
                  "NVB0CC_MAX_CREDIT_INFO_ENTRIES", "NVB0CC_CREDIT_POOL_MAX_COUNT"]:
         c.append(f"#define {name} {number(text, name)}")
     for tag in ["NVOS64_PARAMETERS", "NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS",
@@ -185,6 +187,8 @@ def layouts_check(headers, temp):
                 "NVB0CC_CTRL_HS_CREDITS_PARAMS", "NV_EVENT_BUFFER_RECORD_HEADER",
                 "NV_EVENT_BUFFER_FECS_RECORD_V2", *layouts]:
         c.append(f"typedef struct {{ {declarations[tag]} }} {tag};")
+        if tag == "NVXXXX_CTRL_XXX_INFO":
+            c.append(re.search(r"typedef\s+NVXXXX_CTRL_XXX_INFO\s+NV2080_CTRL_FB_INFO;", text)[0])
         if tag == "NV2080_CTRL_GPU_REG_OP":
             c.append(re.search(r"typedef\s+NV2080_CTRL_GPU_REG_OP\s+NVB0CC_GPU_REG_OP;", text)[0])
     c.append("typedef struct {" + declarations["nv_ioctl_nvos33_parameters_with_fd"] + "} Mapped;")
@@ -240,6 +244,10 @@ def number(text, key):
 def commands(headers):
     src = (ROOT / "src/core/rm_proto.rs").read_text()
     ffi = (ROOT / "src/ffi/profiler.rs").read_text()
+    for key, name in [("FB_GET_INFO_V2", "NV2080_CTRL_CMD_FB_GET_INFO_V2"),
+                      ("FB_BUS_WIDTH", "NV2080_CTRL_FB_INFO_INDEX_BUS_WIDTH"),
+                      ("FB_LTS_COUNT", "NV2080_CTRL_FB_INFO_INDEX_LTS_COUNT")]:
+        check(int(re.search(key + r": u32 = (0x\w+)", src)[1], 0), number(headers, name), name)
     names = ["MAXWELL_PROFILER_CONTEXT", "MAXWELL_PROFILER_DEVICE", "NV_EVENT_BUFFER",
              "NV2080_CTRL_CMD_TIMER_GET_TIME", "NV2080_CTRL_CMD_TIMER_GET_GPU_CPU_TIME_CORRELATION_INFO",
              "NV2080_CTRL_CMD_GR_FECS_BIND_EVTBUF_FOR_UID_V2", "NV_EVENT_BUFFER_CTRL_CMD_ENABLE_EVENTS",

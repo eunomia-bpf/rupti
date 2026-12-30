@@ -162,14 +162,24 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-57:1
+    Source: 'src/core/counter_ops.rs', lines 49:0-73:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
   buf_size : Std.U64
   streaming : Bool
+  gen_owned : Bool
+  trigger_dirty : Bool
+  backlog_dirty : Bool
+  tail_pending : Bool
+  overflow_seen : Bool
+  overflow_remnant : Bool
+  overflow_pending : Bool
   has_pending : Bool
+  min_ts : Std.U64
   cur_ts : Std.U64
+  prev_ts : Std.U64
+  lts_clk_khz : Std.U32
   cur_words : Array Std.U32 20#usize
   cur_sm0_parts : Std.U32
 
@@ -184,7 +194,7 @@ structure profiler_ops.MapState where
   address : Std.Usize
 
 /-- [rupti::pma::Variant]
-    Source: 'src/core/pma.rs', lines 159:0-170:1
+    Source: 'src/core/pma.rs', lines 159:0-172:1
     Visibility: public -/
 @[discriminant isize]
 inductive pma.Variant where
@@ -192,6 +202,8 @@ inductive pma.Variant where
 | Volta : pma.Variant
 | Turing : pma.Variant
 | Ampere : pma.Variant
+| Ga10x : pma.Variant
+| Ga10b : pma.Variant
 | Hopper : pma.Variant
 | Ada : pma.Variant
 | Gb202 : pma.Variant
@@ -199,7 +211,7 @@ inductive pma.Variant where
 | Gb20b : pma.Variant
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 59:0-72:1
+    Source: 'src/core/counter_ops.rs', lines 75:0-88:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -216,7 +228,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 74:0-80:1
+    Source: 'src/core/counter_ops.rs', lines 90:0-96:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -252,7 +264,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 96:0-123:1
+    Source: 'src/core/counter_ops.rs', lines 112:0-139:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -283,7 +295,7 @@ structure counter_ops.GpuOs (Self : Type _) where
   rm_free : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
 
 /-- [rupti::rm_proto::Topology]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 311:0-321:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 319:0-329:2
     Visibility: public -/
 structure rm_proto.Topology where
   architecture : Std.U32
@@ -312,7 +324,7 @@ structure pma.RegOp where
   mask : Std.U32
 
 /-- [rupti::rm_proto::Batch]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 159:0-165:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 167:0-173:2
     Visibility: public -/
 structure rm_proto.Batch where
   count : Std.U32
@@ -322,7 +334,7 @@ structure rm_proto.Batch where
   ops : Array pma.RegOp 124#usize
 
 /-- [rupti::rm_proto::Cursor]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 149:0-158:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 157:0-166:2
     Visibility: public -/
 structure rm_proto.Cursor where
   consumed : Std.U64
@@ -335,7 +347,7 @@ structure rm_proto.Cursor where
   overflow : Std.U8
 
 /-- [rupti::rm_proto::Stream]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 139:0-148:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 147:0-156:2
     Visibility: public -/
 structure rm_proto.Stream where
   mem : Std.U32
@@ -348,7 +360,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 125:0-152:1
+    Source: 'src/core/counter_ops.rs', lines 141:0-168:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -384,8 +396,16 @@ structure counter_ops.CounterOs (Self : Type _) where
   read_pma_packet : Self → Std.Usize → Std.U64 → RustM (Array Std.U32
     8#usize)
 
+/-- [rupti::pma::SlotFailure]
+    Source: 'src/core/pma.rs', lines 1062:0-1066:1
+    Visibility: public -/
+structure pma.SlotFailure where
+  rc : Std.I32
+  seq : Std.U32
+  ioctl : Bool
+
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1040:0-1050:1
+    Source: 'src/core/pma.rs', lines 1308:0-1318:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -644,14 +664,14 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pma::SampleRing]
-    Source: 'src/core/pma.rs', lines 429:0-432:1
+    Source: 'src/core/pma.rs', lines 445:0-448:1
     Visibility: public -/
 structure pma.SampleRing where
   read : Std.U64
   overflow : Bool
 
 /-- [rupti::rm_proto::CreditMapping]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 327:0-327:94
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 335:0-335:94
     Visibility: public -/
 structure rm_proto.CreditMapping where
   count : Std.U16
@@ -661,7 +681,7 @@ structure rm_proto.CreditMapping where
   pad : Std.U8
 
 /-- [rupti::rm_proto::CreditPool]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 325:0-325:76
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 333:0-333:76
     Visibility: public -/
 structure rm_proto.CreditPool where
   total : Std.U16
@@ -669,14 +689,14 @@ structure rm_proto.CreditPool where
   kind : Std.U8
 
 /-- [rupti::rm_proto::CreditPools]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 326:0-326:63
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 334:0-334:63
     Visibility: public -/
 structure rm_proto.CreditPools where
   pools : Array rm_proto.CreditPool 30#usize
   count : Std.U32
 
 /-- [rupti::rm_proto::Unmap]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 208:0-215:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 216:0-223:2
     Visibility: public -/
 structure rm_proto.Unmap where
   client : Std.U32
@@ -687,7 +707,7 @@ structure rm_proto.Unmap where
   flags : Std.U32
 
 /-- [rupti::rm_proto::Map]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 197:0-207:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 205:0-215:2
     Visibility: public -/
 structure rm_proto.Map where
   client : Std.U32
@@ -701,7 +721,7 @@ structure rm_proto.Map where
   fd : Std.I32
 
 /-- [rupti::rm_proto::Binding]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 189:0-196:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 197:0-204:2
     Visibility: public -/
 structure rm_proto.Binding where
   buffer : Std.U32
@@ -712,7 +732,7 @@ structure rm_proto.Binding where
   reason : Std.U32
 
 /-- [rupti::rm_proto::Buffer]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 173:0-188:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 181:0-196:2
     Visibility: public -/
 structure rm_proto.Buffer where
   header : Std.U64
@@ -731,7 +751,7 @@ structure rm_proto.Buffer where
   extra : Std.U32
 
 /-- [rupti::rm_proto::Credits]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 166:0-172:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 174:0-180:2
     Visibility: public -/
 structure rm_proto.Credits where
   channel : Std.U8
@@ -814,8 +834,22 @@ structure ring.RingAttachOs (Self : Type _) where
   init_ring : Self → RustM Self
   publish_ring : Self → RustM Self
 
+/-- [rupti::rm_proto::FbInfoEntry]
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 26:0-27:40
+    Visibility: public -/
+structure rm_proto.FbInfoEntry where
+  index : Std.U32
+  data : Std.U32
+
+/-- [rupti::rm_proto::FbInfoV2]
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 28:0-28:67
+    Visibility: public -/
+structure rm_proto.FbInfoV2 where
+  list_size : Std.U32
+  entries : Array rm_proto.FbInfoEntry 128#usize
+
 /-- [rupti::rm_proto::Read]
-    Source: 'src/core/rm_proto.rs', lines 25:0-28:1
+    Source: 'src/core/rm_proto.rs', lines 33:0-36:1
     Visibility: public -/
 @[discriminant u32 [545260547,545260550]]
 inductive rm_proto.Read where
@@ -823,7 +857,7 @@ inductive rm_proto.Read where
 | Correlation : rm_proto.Read
 
 /-- [rupti::rm_proto::Control]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 121:0-129:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 129:0-137:2
     Visibility: public -/
 structure rm_proto.Control where
   client : Std.U32
@@ -835,14 +869,14 @@ structure rm_proto.Control where
   status : Std.U32
 
 /-- [rupti::rm_proto::Sample]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 50:0-51:32
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 58:0-59:32
     Visibility: public -/
 structure rm_proto.Sample where
   cpu : Std.U64
   gpu : Std.U64
 
 /-- [rupti::rm_proto::Correlation]
-    Source: 'src/core/rm_proto.rs', lines 54:0-59:1
+    Source: 'src/core/rm_proto.rs', lines 62:0-67:1
     Visibility: public -/
 structure rm_proto.Correlation where
   clock : Std.U8
@@ -851,7 +885,7 @@ structure rm_proto.Correlation where
   samples : Array rm_proto.Sample 16#usize
 
 /-- [rupti::rm_proto::PciInfo]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 114:0-120:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 122:0-128:2
     Visibility: public -/
 structure rm_proto.PciInfo where
   id : Std.U32
@@ -860,7 +894,7 @@ structure rm_proto.PciInfo where
   slot : Std.U16
 
 /-- [rupti::rm_proto::Alloc]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 130:0-138:2
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 138:0-146:2
     Visibility: public -/
 structure rm_proto.Alloc where
   client : Std.U32
@@ -872,21 +906,21 @@ structure rm_proto.Alloc where
   status : Std.U32
 
 /-- Trait declaration: [rupti::rm_proto::RmControlOs]
-    Source: 'src/core/rm_proto.rs', lines 342:0-344:1
+    Source: 'src/core/rm_proto.rs', lines 350:0-352:1
     Visibility: public -/
 structure rm_proto.RmControlOs (Self : Type _) where
   ioctl_control : Self → Std.I32 → rm_proto.Control → RustM (Std.I64 ×
     Self × rm_proto.Control)
 
 /-- Trait declaration: [rupti::rm_proto::RmCorrOs]
-    Source: 'src/core/rm_proto.rs', lines 365:0-367:1
+    Source: 'src/core/rm_proto.rs', lines 373:0-375:1
     Visibility: public -/
 structure rm_proto.RmCorrOs (Self : Type _) where
   ioctl_corr : Self → Std.I32 → Std.U32 → Std.U32 →
     rm_proto.Correlation → RustM (Std.I32 × Self × rm_proto.Correlation)
 
 /-- Trait declaration: [rupti::rm_proto::RmSampleOs]
-    Source: 'src/core/rm_proto.rs', lines 391:0-394:1
+    Source: 'src/core/rm_proto.rs', lines 399:0-402:1
     Visibility: public -/
 structure rm_proto.RmSampleOs (Self : Type _) where
   now : Self → RustM (Std.U64 × Self)

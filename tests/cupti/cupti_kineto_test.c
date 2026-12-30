@@ -1195,6 +1195,8 @@ int main(int argc, char **argv) {
   OK(cuptiGetVersion(&version));
   assert(version == (PROFILE == 12 ? 24 : 130001));
   const char *str;
+  OK(cuptiGetResultString(8, &str));
+  assert(!strcmp(str, "CUPTI_ERROR_OUT_OF_MEMORY"));
   OK(cuptiGetResultString(12, &str));
   assert(!strcmp(str, "CUPTI_ERROR_MAX_LIMIT_REACHED"));
   OK(cuptiGetStreamId(NULL, STREAM, &stream_id));

@@ -49,6 +49,26 @@ int cuGraphLaunch(void *g, void *s) {
 }
 #include <assert.h>
 #include <string.h>
+int cuDeviceGet(int *dev, int ordinal) {
+  *dev = ordinal;
+  return 0;
+}
+
+int cuDeviceGetAttribute(int *out, int key, int dev) {
+  if (key == 18) { // INTEGRATED
+    if (dev == 2)
+      return 1;
+    *out = dev;
+    return 0;
+  }
+  if (key == 36 || key == 37) {
+    assert(dev == 0); // Only the discrete device may query clock and width.
+    *out = key == 36 ? 8533000 : 256;
+    return 0;
+  }
+  return 1;
+}
+
 /* Diamond, deliberately enumerated in reverse order. */
 static unsigned char edge[16][16];
 static uint64_t last_node;

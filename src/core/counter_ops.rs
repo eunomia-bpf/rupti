@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::manual_range_contains)]
 use crate::{
-    pma::{self, ChipProfile},
+    pma::{self, ChipProfile, SlotFailure},
     profiler_ops::{MapState, RmIds},
     rm_proto::{Batch, CardInfo, Cursor, Stream, Topology},
 };
@@ -45,13 +45,29 @@ pub struct FullSnapshot {
     pub reserved: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
     pub streaming: bool,
+    // A successful checked start pins stream controls until collector teardown.
+    pub gen_owned: bool,
+    // Activation may have committed even if the reply was incomplete.
+    pub trigger_dirty: bool,
+    // A failed activation can leave DMA packets even after successful disarm.
+    pub backlog_dirty: bool,
+    pub tail_pending: bool,
+    pub overflow_seen: bool,
+    // A discarded gap can leave a hardware-owned partial packet across Stop.
+    pub overflow_remnant: bool,
+    // A cursor refresh can clear the hardware flag before discard succeeds.
+    pub overflow_pending: bool,
     pub has_pending: bool,
+    // GPU PTIMER sampled with triggers off, immediately before activation.
+    pub min_ts: u64,
     pub cur_ts: u64,
+    pub prev_ts: u64,
+    pub lts_clk_khz: u32,
     pub cur_words: [u32; 20],
     pub cur_sm0_parts: u32,
 }
@@ -699,26 +715,39 @@ pub fn exec_batch_ops<O: CounterOs>(
     batch: &mut Batch,
     strict: bool,
 ) -> i32 {
-    if batch.count == 0 {
+    let submitted = batch.count;
+    if submitted == 0 {
         return 0;
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
-    let lim = batch.count as usize;
+    let returned = batch.count;
+    batch.count = 0;
+    if rc != 0 {
+        return rc;
+    }
+    let lim = returned as usize;
     let mut i = 0usize;
-    let mut ok = true;
+    let mut ok = returned == submitted;
     while ok && i < lim && i < 124 {
         if batch.ops[i].status != 0 {
             ok = false;
         }
         i += 1;
     }
-    batch.count = 0;
-    if rc != 0 {
-        rc
-    } else if strict && !ok {
+    if strict && (!ok || lim > 124) {
         -5
     } else {
         0
+    }
+}
+
+fn append_disarm_writes(batch: &mut Batch, armed: &[u32; 13], count: usize) {
+    let mut i = 0usize;
+    while i < count && i < 13 {
+        let base = armed[i];
+        let _ = push_write_ops(batch, base + 0x9c, 0, u32::MAX);
+        let _ = push_write_ops(batch, base + 0x108, 0, u32::MAX);
+        i += 1;
     }
 }
 
@@ -727,28 +756,24 @@ pub fn disarm_stream_units_ops<O: CounterOs>(
     profiler: RmIds,
     armed: &[u32; 13],
     count: usize,
-) {
-    let mut batch = Batch::empty(1);
-    let mut i = 0usize;
-    while i < count && i < 13 {
-        let base = armed[i];
-        let _ = push_write_ops(&mut batch, base + 0x9c, 0, u32::MAX);
-        let _ = push_write_ops(&mut batch, base + 0x108, 0, u32::MAX);
-        i += 1;
+) -> i32 {
+    if count == 0 {
+        return 0;
     }
-    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+    let mut batch = Batch::empty(0);
+    append_disarm_writes(&mut batch, armed, count);
+    exec_batch_ops(os, profiler, &mut batch, true)
 }
 
-pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
-    if !client.stream.streaming {
-        return 0;
-    }
-    client.stream.streaming = false;
-    let Some(v) = client.programmed else {
-        return 0;
-    };
-    let profiler = client_profiler(client.root);
-    let mut batch = Batch::empty(1);
+pub fn disarm_periodic_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    armed: &[u32; 13],
+    count: usize,
+) -> i32 {
+    // ALL_OR_NONE keeps the triggers and units armed together on rejection.
+    let mut batch = Batch::empty(0);
     let mut i = 0u32;
     while i < 2 {
         if let Some((offset, value, mask)) = pma::pm_periodic_stop_write(v, i) {
@@ -757,9 +782,46 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
         i += 1;
     }
     if batch.count == 0 {
-        return 0;
+        return -95;
     }
-    os.pm_exec(profiler, &BOUNDS, &mut batch)
+    // Two trigger writes and at most 26 unit writes fit in one strict batch.
+    append_disarm_writes(&mut batch, armed, count);
+    exec_batch_ops(os, profiler, &mut batch, true)
+}
+
+pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    if !client.stream.streaming && !client.stream.trigger_dirty {
+        if client.armed_count == 0 {
+            return 0;
+        }
+        let drc = disarm_stream_units_ops(
+            os,
+            client_profiler(client.root),
+            &client.armed_bases,
+            client.armed_count,
+        );
+        if drc == 0 {
+            client.armed_count = 0;
+        }
+        return drc;
+    }
+    let Some(v) = client.programmed else {
+        return -95;
+    };
+    let rc = disarm_periodic_ops(
+        os,
+        client_profiler(client.root),
+        v,
+        &client.armed_bases,
+        client.armed_count,
+    );
+    if rc != 0 {
+        return rc;
+    }
+    client.armed_count = 0;
+    client.stream.streaming = false;
+    client.stream.trigger_dirty = false;
+    0
 }
 
 pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
@@ -773,8 +835,14 @@ pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) ->
     }
     if let Some(v) = client.programmed.take() {
         if client.armed_count > 0 {
-            disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
-            client.armed_count = 0;
+            let drc =
+                disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+            if rc == 0 {
+                rc = drc;
+            }
+            if drc == 0 {
+                client.armed_count = 0;
+            }
         }
         let rel = os.release_domains(profiler, v, &BOUNDS);
         if rc == 0 {
@@ -1018,6 +1086,64 @@ pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveSta
     rc
 }
 
+fn record_stream_error(
+    errors: &mut [SlotFailure; 13],
+    slots: u32,
+    rc: i32,
+    ioctl: bool,
+    seq: &mut u32,
+) {
+    *seq = seq.saturating_add(1);
+    let failure = SlotFailure {
+        rc,
+        seq: *seq,
+        ioctl,
+    };
+    let mut slot = 0usize;
+    while slot < 13 {
+        if slots & (1u32 << slot) != 0 {
+            errors[slot] = pma::pmm_prefer_failure(errors[slot], failure);
+        }
+        slot += 1;
+    }
+}
+
+/// Return status, ioctl failure and whether a failed batch may have committed.
+/// Only a complete ALL_OR_NONE reply can confirm a register rejection.
+pub fn exec_stream_batch_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    batch: &mut Batch,
+) -> (i32, bool, bool) {
+    let submitted = batch.count;
+    if submitted == 0 {
+        return (0, false, false);
+    }
+    let rc = os.pm_exec(profiler, &BOUNDS, batch);
+    let returned = batch.count;
+    batch.count = 0;
+    if rc != 0 {
+        return (rc, true, true);
+    }
+    let lim = returned as usize;
+    let mut i = 0usize;
+    let mut ok = returned == submitted;
+    while ok && i < lim && i < 124 {
+        if batch.ops[i].status != 0 {
+            ok = false;
+        }
+        i += 1;
+    }
+    if returned != submitted || lim > 124 {
+        (-95, false, true)
+    } else if !ok {
+        (-95, false, false)
+    } else {
+        (0, false, false)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn program_stream_muxes_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1025,41 +1151,53 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
-) {
-    let mut batch = Batch::empty(1);
+    slot_errors: &mut [SlotFailure; 13],
+    seq: &mut u32,
+) -> u32 {
+    let mut mux_units = 0x1fffu32;
     let mut i = 0u32;
-    let mut more = true;
-    while more {
+    while i < 7 {
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
-            if !push_write_ops(&mut batch, off, val, mask) {
-                let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                let _ = push_write_ops(&mut batch, off, val, mask);
+            let mut batch = Batch::empty(0);
+            let _ = push_write_ops(&mut batch, off, val, mask);
+            let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
+            if rc != 0 {
+                let slots = pma::pmm_unit_mux_slot_mask(i);
+                mux_units &= !slots;
+                record_stream_error(slot_errors, slots, rc, ioctl, seq);
             }
-            i = i.saturating_add(1);
-        } else {
-            more = false;
         }
+        i += 1;
     }
     let mut group = 0u32;
-    let mut ok = true;
-    while ok && group < 6 {
+    while group < 6 {
+        let mut ok = false;
         if let Some((gpc, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
-                if !push_write_ops(&mut batch, off, val, mask) {
-                    let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                    let _ = push_write_ops(&mut batch, off, val, mask);
+                let mut batch = Batch::empty(0);
+                let _ = push_write_ops(&mut batch, off, val, mask);
+                let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
+                ok = rc == 0;
+                if !ok {
+                    record_stream_error(
+                        slot_errors,
+                        pma::pmm_tpc_mux_slot_mask(group),
+                        rc,
+                        ioctl,
+                        seq,
+                    );
                 }
-            } else {
-                ok = false;
             }
-        } else {
-            ok = false;
+        }
+        if !ok {
+            mux_units &= !pma::pmm_tpc_mux_slot_mask(group);
         }
         group += 1;
     }
-    let _ = exec_batch_ops(os, profiler, &mut batch, false);
+    mux_units
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn program_stream_units_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1067,12 +1205,19 @@ pub fn program_stream_units_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
+    mux_units: u32,
     armed: &mut [u32; 13],
-) -> usize {
-    let mut batch = Batch::empty(1);
+    slot_errors: &mut [SlotFailure; 13],
+    seq: &mut u32,
+) -> (usize, u32) {
     let mut armed_count = 0usize;
+    let mut armed_units = 0u32;
     let mut slot = 0u32;
     while slot < 13 {
+        if mux_units & (1u32 << slot) == 0 {
+            slot += 1;
+            continue;
+        }
         let mut have_tpc = true;
         let mut gpc = 0u32;
         let mut local_tpc = 0u32;
@@ -1086,6 +1231,8 @@ pub fn program_stream_units_ops<O: CounterOs>(
         }
         if have_tpc {
             if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) {
+                // Each optional unit is programmed all-or-none, independently of its peers.
+                let mut batch = Batch::empty(0);
                 let mut step = 0u32;
                 let mut more = true;
                 while more {
@@ -1098,26 +1245,37 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let _ = exec_batch_ops(os, profiler, &mut batch, false);
-                if armed_count < 13 {
+                let (rc, ioctl, maybe_committed) = exec_stream_batch_ops(os, profiler, &mut batch);
+                if rc != 0 {
+                    record_stream_error(slot_errors, 1u32 << slot, rc, ioctl, seq);
+                    if maybe_committed && armed_count < 13 {
+                        armed[armed_count] = base;
+                        armed_count += 1;
+                    }
+                } else if armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
+                    armed_units |= 1u32 << slot;
                 }
             }
         }
         slot += 1;
     }
-    armed_count
+    (armed_count, armed_units)
 }
 
-pub fn exec_periodic_setup_ops<O: CounterOs>(
+pub fn prepare_periodic_setup_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     v: pma::Variant,
     topo: (u32, u32, &[u32; 32]),
     interval_ns: u64,
+    required_mask: u32,
     armed: &mut [u32; 13],
-) -> (i32, usize) {
+) -> (i32, usize, u32) {
+    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+        return (-95, 0, 0);
+    }
     let (gpcs, max_tpc, masks) = topo;
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
         return (
@@ -1127,10 +1285,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
                 -22
             },
             0,
+            0,
         );
     }
     let Some(start_idx) = pma::pm_periodic_start_index(v) else {
-        return (-95, 0);
+        return (-95, 0, 0);
     };
     let mut batch = Batch::empty(1);
     let mut idx = 0u32;
@@ -1148,18 +1307,78 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        return (err, 0);
+        return (err, 0, 0);
     }
     let rc1 = exec_batch_ops(os, profiler, &mut batch, true);
     if rc1 != 0 {
-        return (rc1, 0);
+        return (rc1, 0, 0);
     }
-    program_stream_muxes_ops(os, profiler, v, gpcs, max_tpc, masks);
-    let armed_count = program_stream_units_ops(os, profiler, v, gpcs, max_tpc, masks, armed);
+    let mut slot_errors = [SlotFailure::none(); 13];
+    let mut seq = 0;
+    let mux_units = program_stream_muxes_ops(
+        os,
+        profiler,
+        v,
+        gpcs,
+        max_tpc,
+        masks,
+        &mut slot_errors,
+        &mut seq,
+    );
+    let (armed_count, armed_units) = program_stream_units_ops(
+        os,
+        profiler,
+        v,
+        gpcs,
+        max_tpc,
+        masks,
+        mux_units,
+        armed,
+        &mut slot_errors,
+        &mut seq,
+    );
+    if armed_units == 0 {
+        let fail_rc = pma::pmm_programming_error(required_mask, 0, &slot_errors, -5);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
+    }
+    if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
+        let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
+    }
+    (0, armed_count, idx)
+}
+
+pub fn activate_periodic_stream_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    v: pma::Variant,
+    interval_ns: u64,
+    mut idx: u32,
+    armed: &[u32; 13],
+    armed_count: usize,
+) -> (i32, usize, bool, bool, u64) {
+    let profiler = client_profiler(client.root);
+    // Setup may have overlapped late DMA. Reconcile again, then fence
+    // packets still in flight by their GPU trigger timestamp.
+    let brc = discard_stream_backlog_ops(os, client);
+    if brc != 0 {
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (brc, if drc == 0 { 0 } else { armed_count }, false, false, 0);
+    }
+    let (trc, start_ts) = os.rm_sample_gpu(client.root.fd, client.root.client, SUB);
+    if trc != 0 {
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (trc, if drc == 0 { 0 } else { armed_count }, false, false, 0);
+    }
+    let mut err = 0i32;
+    // Blackwell enables two registers. Commit both or leave both disabled.
+    let mut trigger = Batch::empty(0);
     let mut more2 = true;
     while err == 0 && more2 {
         if let Some((offset, value, mask)) = pma::pm_periodic_setup_write(v, interval_ns, idx) {
-            if !push_write_ops(&mut batch, offset, value, mask) {
+            if !push_write_ops(&mut trigger, offset, value, mask) {
                 err = -28;
             } else {
                 idx = idx.saturating_add(1);
@@ -1169,15 +1388,42 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (err, 0);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (err, if drc == 0 { 0 } else { armed_count }, false, false, 0);
     }
-    let rc2 = exec_batch_ops(os, profiler, &mut batch, true);
+    let rc2 = exec_batch_ops(os, profiler, &mut trigger, true);
     if rc2 != 0 {
-        disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (rc2, 0);
+        let drc = disarm_periodic_ops(os, profiler, v, armed, armed_count);
+        return (
+            rc2,
+            if drc == 0 { 0 } else { armed_count },
+            drc != 0,
+            true,
+            0,
+        );
     }
-    (0, armed_count)
+    (0, armed_count, false, false, start_ts)
+}
+
+/// The elapsed word of an LTS record counts local cycles since the previous
+/// trigger. Replicated FBP records share this clock and must not be summed.
+/// Round up so the window guard covers every elapsed cycle.
+#[expect(
+    clippy::manual_div_ceil,
+    reason = "keep the integer operations explicit for extraction"
+)]
+pub fn lts_clock_khz(cycles: u32, prev: u64, now: u64) -> u32 {
+    if prev == 0 || now <= prev {
+        return 0;
+    }
+    let dt = (now - prev) as u128;
+    let num = cycles as u128 * 1_000_000;
+    let khz = (num + dt - 1) / dt;
+    if khz > u32::MAX as u128 {
+        0
+    } else {
+        khz as u32
+    }
 }
 
 pub fn drain_span_ops<O: CounterOs>(
@@ -1196,7 +1442,9 @@ pub fn drain_span_ops<O: CounterOs>(
         let words = os.read_pma_packet(base, start.wrapping_add(off));
         let rec = pma::decode_pma_packet(&words);
         if rec.kind == 1 {
-            if acc.has_pending {
+            if rec.timestamp_ns < acc.min_ts {
+                off = off.saturating_add(32);
+            } else if acc.has_pending {
                 if let Some(slot) = out.get_mut(*emitted) {
                     *slot = FullSnapshot {
                         time: acc.cur_ts,
@@ -1207,6 +1455,7 @@ pub fn drain_span_ops<O: CounterOs>(
                     *emitted = emitted.saturating_add(1);
                     acc.cur_words[4] = 0;
                     acc.cur_sm0_parts = 0;
+                    acc.prev_ts = acc.cur_ts;
                     acc.cur_ts = rec.timestamp_ns;
                     acc.has_pending = true;
                     off = off.saturating_add(32);
@@ -1214,23 +1463,313 @@ pub fn drain_span_ops<O: CounterOs>(
                     full = true;
                 }
             } else {
+                // A stopped flush ends the window but keeps the session totals.
                 acc.cur_words[4] = 0;
                 acc.cur_sm0_parts = 0;
+                acc.prev_ts = acc.cur_ts;
                 acc.cur_ts = rec.timestamp_ns;
                 acc.has_pending = true;
                 off = off.saturating_add(32);
             }
         } else {
             if rec.kind == 2 {
-                pma::pma_record_apply(&mut acc.cur_words, &rec);
-                if rec.tag == pma::PMA_TAG_SM0 {
-                    acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
+                if acc.has_pending {
+                    pma::pma_record_apply(&mut acc.cur_words, &rec);
+                    if rec.tag == pma::PMA_TAG_SM0 {
+                        acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
+                    } else if rec.tag == pma::PMA_TAG_FBP_LTS {
+                        let khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
+                        if khz > acc.lts_clk_khz {
+                            acc.lts_clk_khz = khz;
+                        }
+                    }
+                } else if acc.cur_ts != 0 {
+                    // The stopped flush already published this trigger. Consume
+                    // the late counter and report the gap before decoding more.
+                    acc.overflow_pending = true;
+                    full = true;
                 }
             }
             off = off.saturating_add(32);
         }
     }
     off
+}
+
+fn drain_overflow_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    cur: Cursor,
+    can_finish: bool,
+) -> (i32, usize, bool) {
+    // A late gap owns the tail even if alignment or acknowledgement fails.
+    if !client.stream.streaming {
+        client.stream.tail_pending = true;
+    }
+    let synced_put = cur.put.wrapping_sub(cur.available & 31);
+    if (synced_put & 31) != 0 {
+        // A skewed remnant alone is no evidence of a new hardware overflow.
+        if cur.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
+        return (-71, 0, false);
+    }
+    let avail = cur.available & !31;
+    let mut ack_ov = false;
+    if avail > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = avail;
+        let arc = os.pm_update(client_profiler(client.root), &mut ack);
+        if arc != 0 {
+            client.stream.overflow_pending = true;
+            return (arc, 0, false);
+        }
+        ack_ov = ack.overflow != 0;
+    }
+    // The incomplete suffix is still owned by hardware.
+    client.stream.overflow_pending = ack_ov;
+    client.stream.overflow_remnant = (cur.available & 31) != 0;
+    client.stream.get = synced_put.checked_rem(client.stream.buf_size).unwrap_or(0);
+    client.stream.has_pending = false;
+    // Break the timestamp pair across the gap, retaining the observed peak.
+    client.stream.prev_ts = 0;
+    client.stream.cur_ts = 0;
+    client.stream.cur_words = [0; 20];
+    client.stream.cur_sm0_parts = 0;
+    // A stopped channel gets one retry to recover a transient gap.
+    if !client.stream.streaming {
+        if client.stream.overflow_seen && can_finish {
+            client.stream.overflow_seen = false;
+            client.stream.overflow_pending = false;
+            client.stream.overflow_remnant = false;
+            client.stream.tail_pending = false;
+            client.stream.backlog_dirty = true;
+        } else {
+            client.stream.overflow_seen = true;
+        }
+    }
+    (0, 0, true)
+}
+
+// Publish a pass only after its packets have been acknowledged. A failed
+// acknowledgement leaves the output prefix and accumulator ready for replay.
+fn drain_decode_ack_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    avail: u64,
+    out: &mut [FullSnapshot],
+    committed_emitted: &mut usize,
+) -> (i32, u64) {
+    let size = client.stream.buf_size;
+    let mut staged = client.stream;
+    staged.overflow_remnant = false;
+    let mut pass_emitted = *committed_emitted;
+    let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
+        return (-71, 0);
+    };
+    os.acquire_fence();
+    let base = client.mapping.address;
+    let c1 = drain_span_ops(
+        os,
+        base,
+        (client.stream.get, first),
+        peak,
+        &mut staged,
+        out,
+        &mut pass_emitted,
+    );
+    let mut consumed = c1;
+    if c1 == first && second >= 32 && !staged.overflow_pending {
+        consumed = consumed.saturating_add(drain_span_ops(
+            os,
+            base,
+            (0, second),
+            peak,
+            &mut staged,
+            out,
+            &mut pass_emitted,
+        ));
+    }
+    if consumed > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = consumed;
+        let arc = os.pm_update(client_profiler(client.root), &mut ack);
+        if arc != 0 {
+            if ack.overflow != 0 {
+                client.stream.overflow_pending = true;
+            }
+            return (arc, 0);
+        }
+        staged.get = staged
+            .get
+            .wrapping_add(consumed)
+            .checked_rem(size)
+            .unwrap_or(0);
+        client.stream = staged;
+        *committed_emitted = pass_emitted;
+        if ack.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
+    }
+    (0, consumed)
+}
+
+fn flush_stopped_tail_ops(
+    client: &mut ClientState,
+    peak: u32,
+    out: &mut [FullSnapshot],
+    emitted: &mut usize,
+) {
+    if client.stream.has_pending {
+        if let Some(slot) = out.get_mut(*emitted) {
+            *slot = FullSnapshot {
+                time: client.stream.cur_ts,
+                words: client.stream.cur_words,
+                peak_warps: peak,
+                reserved: client.stream.cur_sm0_parts,
+            };
+            *emitted = emitted.saturating_add(1);
+            client.stream.has_pending = false;
+            client.stream.cur_sm0_parts = 0;
+        }
+    }
+    // A zero-capacity probe cannot confirm that the last snapshot was read.
+    client.stream.tail_pending = (out.is_empty() && client.stream.tail_pending)
+        || *emitted != 0
+        || client.stream.has_pending;
+}
+
+const MAX_STOPPED_DRAIN_PASSES: usize = 16;
+
+/// A stopped cursor must describe one consistent ring position, even at wrap.
+pub fn cursor_matches_get(get: u64, available: u64, put: u64, size: u64) -> bool {
+    if size < 32 {
+        return false;
+    }
+    let s = size as u128;
+    ((get as u128 + available as u128) % s) == ((put as u128) % s)
+}
+
+fn confirm_stopped_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    passes: usize,
+) -> (i32, u64) {
+    let mut check = Cursor::empty();
+    check.channel = channel;
+    check.update = 1;
+    check.wait = 1;
+    check.request = 1;
+    let crc = os.pm_update(client_profiler(client.root), &mut check);
+    if crc != 0 {
+        if check.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
+        return (crc, 0);
+    }
+    if check.overflow != 0 {
+        client.stream.overflow_pending = true;
+        return (-11, 0);
+    }
+    if !cursor_matches_get(
+        client.stream.get,
+        check.available,
+        check.put,
+        client.stream.buf_size,
+    ) {
+        return (-11, 0);
+    }
+    if check.available != 0 && ((check.available & 31) != 0 || passes >= MAX_STOPPED_DRAIN_PASSES) {
+        return (-11, 0);
+    }
+    (0, check.available)
+}
+
+fn drain_passes_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    avail: u64,
+    out: &mut [FullSnapshot],
+) -> (i32, usize, bool) {
+    // Match the consumer's empty-overflow retry bit at the public read
+    // boundary. An acknowledged pass alone says nothing about the result.
+    let seen = client.stream.overflow_seen;
+    let (rc, count) = drain_batches_ops(os, client, channel, peak, avail, out);
+    client.stream.overflow_seen = rc != 0 && seen;
+    (rc, count, false)
+}
+
+fn drain_batches_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    mut avail: u64,
+    out: &mut [FullSnapshot],
+) -> (i32, usize) {
+    let streaming = client.stream.streaming;
+    let capacity = out.len();
+    let mut committed_emitted = 0usize;
+    let mut passes = 0usize;
+    while avail > 0 {
+        let (arc, consumed) = drain_decode_ack_ops(
+            os,
+            client,
+            channel,
+            peak,
+            avail,
+            out,
+            &mut committed_emitted,
+        );
+        if arc != 0 {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
+            return (
+                if committed_emitted > 0 { 0 } else { arc },
+                committed_emitted,
+            );
+        }
+        if client.stream.overflow_pending {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
+            return (
+                if committed_emitted > 0 { 0 } else { -11 },
+                committed_emitted,
+            );
+        }
+        if streaming || committed_emitted >= capacity || consumed < avail {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
+            return (0, committed_emitted);
+        }
+        passes = passes.saturating_add(1);
+        let (crc, remaining) = confirm_stopped_ops(os, client, channel, passes);
+        if crc != 0 {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
+            return (
+                if committed_emitted > 0 { 0 } else { crc },
+                committed_emitted,
+            );
+        }
+        avail = remaining;
+    }
+    if !streaming {
+        flush_stopped_tail_ops(client, peak, out, &mut committed_emitted);
+    }
+    (0, committed_emitted)
 }
 
 pub fn drain_client_ops<O: CounterOs>(
@@ -1248,6 +1787,11 @@ pub fn drain_client_ops<O: CounterOs>(
     if client.mapping.address == 0 || client.stream.buf_size < 32 {
         return (-19, 0, false);
     }
+    if client.stream.trigger_dirty || client.stream.backlog_dirty {
+        return (-16, 0, false);
+    }
+    // Keep querying after a completed tail: a direct collector caller can
+    // still observe a late hardware overflow before the next Start.
     let profiler = client_profiler(client.root);
     let mut cur = Cursor::empty();
     cur.channel = channel;
@@ -1256,85 +1800,115 @@ pub fn drain_client_ops<O: CounterOs>(
     cur.request = 1;
     let urc = os.pm_update(profiler, &mut cur);
     if urc != 0 {
+        if cur.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
+        if !client.stream.streaming {
+            client.stream.tail_pending = true;
+        }
         return (urc, 0, false);
     }
-    let size = client.stream.buf_size;
-    if cur.overflow != 0 {
-        client.stream.get = match cur.put.checked_rem(size) {
-            Some(r) => r & !31,
-            None => 0,
-        };
-        client.stream.has_pending = false;
-        client.stream.cur_words = [0; 20];
-        client.stream.cur_sm0_parts = 0;
-        return (0, 0, true);
+    let streaming = client.stream.streaming;
+    let gap_remnant = !streaming
+        && client.stream.overflow_remnant
+        && (cur.available & !31) == 0
+        && (cur.available & 31) != 0;
+    if cur.overflow != 0 || client.stream.overflow_pending || gap_remnant {
+        return drain_overflow_ops(os, client, channel, cur, !out.is_empty());
+    }
+    if !streaming
+        && !cursor_matches_get(
+            client.stream.get,
+            cur.available,
+            cur.put,
+            client.stream.buf_size,
+        )
+    {
+        client.stream.tail_pending = true;
+        return (-11, 0, false);
     }
     let avail = cur.available & !31;
-    let mut emitted = 0usize;
-    let mut consumed = 0u64;
-    if avail >= 32 {
-        let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
-            return (-71, 0, false);
-        };
-        os.acquire_fence();
-        let base = client.mapping.address;
-        let c1 = drain_span_ops(
-            os,
-            base,
-            (client.stream.get, first),
-            peak,
-            &mut client.stream,
-            out,
-            &mut emitted,
-        );
-        consumed = c1;
-        if c1 == first && second >= 32 {
-            consumed = consumed.saturating_add(drain_span_ops(
-                os,
-                base,
-                (0, second),
-                peak,
-                &mut client.stream,
-                out,
-                &mut emitted,
-            ));
-        }
+    if (cur.available & 31) == 0 {
+        client.stream.overflow_remnant = false;
+    } else if !streaming
+        && (avail == 0 || (!client.stream.overflow_seen && !client.stream.overflow_remnant))
+    {
+        // Ordinary partial tails wait intact. After a gap, decode any late
+        // complete packets and let the confirmation handle the new suffix.
+        client.stream.tail_pending = true;
+        return (-11, 0, false);
     }
-    if consumed > 0 {
+    drain_passes_ops(os, client, channel, peak, avail, out)
+}
+
+/// Discard stopped-channel packets, including late DMA after an empty tail drain.
+/// Reconcile the software cursor only after a second, clean hardware read.
+pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    let Some(channel) = client.channel else {
+        return -19;
+    };
+    let size = client.stream.buf_size;
+    if size < 32 {
+        return -19;
+    }
+    let profiler = client_profiler(client.root);
+    let mut cur = Cursor::empty();
+    cur.channel = channel;
+    cur.update = 1;
+    cur.wait = 1;
+    cur.request = 1;
+    let urc = os.pm_update(profiler, &mut cur);
+    if urc != 0 {
+        client.stream.backlog_dirty = true;
+        return urc;
+    }
+    let avail = cur.available & !31;
+    if avail > 0 {
+        // Block drains until a successful start, even if the acknowledgement fails.
+        client.stream.backlog_dirty = true;
         let mut ack = Cursor::empty();
         ack.channel = channel;
-        ack.consumed = consumed;
+        ack.consumed = avail;
         let arc = os.pm_update(profiler, &mut ack);
         if arc != 0 {
-            return (arc, 0, false);
+            return arc;
         }
-        client.stream.get = client
-            .stream
-            .get
-            .wrapping_add(consumed)
-            .checked_rem(size)
-            .unwrap_or(0);
+    } else if cur.overflow != 0 {
+        client.stream.backlog_dirty = true;
     }
-    if !client.stream.streaming && client.stream.has_pending {
-        if let Some(slot) = out.get_mut(emitted) {
-            *slot = FullSnapshot {
-                time: client.stream.cur_ts,
-                words: client.stream.cur_words,
-                peak_warps: peak,
-                reserved: client.stream.cur_sm0_parts,
-            };
-            emitted = emitted.saturating_add(1);
-            client.stream.has_pending = false;
-            client.stream.cur_sm0_parts = 0;
-        }
+    let mut check = Cursor::empty();
+    check.channel = channel;
+    check.update = 1;
+    check.wait = 1;
+    check.request = 1;
+    let crc = os.pm_update(profiler, &mut check);
+    if crc != 0 {
+        client.stream.backlog_dirty = true;
+        return crc;
     }
-    (0, emitted, false)
+    if check.overflow != 0 {
+        client.stream.backlog_dirty = true;
+        return -11;
+    }
+    // A consume advances GET only. Even aligned movement of PUT means new DMA.
+    if check.available != 0 || (check.put & 31) != 0 || check.put != cur.put {
+        return -11;
+    }
+    // Only successful activation can retire the old session and allow drains.
+    let next_get = check.put.checked_rem(size).unwrap_or(0);
+    if next_get != client.stream.get {
+        client.stream.backlog_dirty = true;
+        client.stream.get = next_get;
+    }
+    0
 }
 
 pub fn stream_start_slot_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
     interval_ns: u64,
+    required_mask: u32,
+    gen_checked: bool,
 ) -> i32 {
     let Some(active) = slot.as_mut() else {
         return -19;
@@ -1342,46 +1916,104 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     let Some(client) = active.owned.as_mut() else {
         return -19;
     };
+    if client.stream.gen_owned && !gen_checked {
+        return -16;
+    }
     let Some(v) = client.programmed else {
         return -95;
     };
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
         return -22;
     }
+    // Reject unknown slots before disarming an earlier configuration.
+    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+        return -95;
+    }
+    if client.stream.streaming || client.stream.tail_pending {
+        return -16;
+    }
     let profiler = client_profiler(client.root);
-    if client.armed_count > 0 {
-        disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+    if client.stream.trigger_dirty {
+        let drc = disarm_periodic_ops(os, profiler, v, &client.armed_bases, client.armed_count);
+        if drc != 0 {
+            return drc;
+        }
+        client.armed_count = 0;
+        client.stream.trigger_dirty = false;
+    } else if client.armed_count > 0 {
+        let drc = disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
+        if drc != 0 {
+            return drc;
+        }
         client.armed_count = 0;
     }
+    let brc = discard_stream_backlog_ops(os, client);
+    if brc != 0 {
+        return brc;
+    }
     let mut armed = [0u32; 13];
-    let (rc, armed_count) = exec_periodic_setup_ops(
+    let (setup_rc, count, idx) = prepare_periodic_setup_ops(
         os,
         profiler,
         v,
         (client.gpcs, client.max_tpc, &client.gpc_masks),
         interval_ns,
+        required_mask,
         &mut armed,
     );
-    if rc == 0 {
+    let (rc, armed_count, trigger_dirty, backlog_dirty, start_ts) = if setup_rc == 0 {
+        activate_periodic_stream_ops(os, client, v, interval_ns, idx, &armed, count)
+    } else {
+        (setup_rc, count, false, false, 0)
+    };
+    // A failed rollback leaves bases for the next stop, close or start to retry.
+    if armed_count > 0 {
         client.armed_bases = armed;
         client.armed_count = armed_count;
-        client.stream.get = 0;
+    }
+    if trigger_dirty {
+        client.stream.trigger_dirty = true;
+    }
+    if backlog_dirty {
+        client.stream.backlog_dirty = true;
+    }
+    if rc == 0 {
+        // The bound channel keeps its cursor across sessions.
+        client.stream.trigger_dirty = false;
+        client.stream.backlog_dirty = false;
+        client.stream.overflow_pending = false;
+        client.stream.overflow_remnant = false;
         client.stream.has_pending = false;
+        client.stream.min_ts = start_ts;
+        client.stream.lts_clk_khz = 0;
+        client.stream.prev_ts = 0;
         client.stream.cur_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
+        if gen_checked {
+            client.stream.gen_owned = true;
+        }
         client.stream.streaming = true;
+        client.stream.tail_pending = true;
+        client.stream.overflow_seen = false;
     }
     rc
 }
 
-pub fn stream_stop_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
+pub fn stream_stop_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    gen_checked: bool,
+) -> i32 {
     let Some(active) = slot.as_mut() else {
         return -19;
     };
     let Some(client) = active.owned.as_mut() else {
         return -19;
     };
+    if client.stream.gen_owned && !gen_checked {
+        return -16;
+    }
     client_stop_periodic_ops(os, client)
 }
 
@@ -1389,10 +2021,16 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
     out: &mut [FullSnapshot],
+    gen_checked: bool,
 ) -> (i32, usize, bool) {
     let Some(active) = slot.as_mut() else {
         return (-19, 0, false);
     };
+    if let Some(client) = active.owned.as_ref() {
+        if client.stream.gen_owned && !gen_checked {
+            return (-16, 0, false);
+        }
+    }
     drain_client_ops(os, active, out)
 }
 
