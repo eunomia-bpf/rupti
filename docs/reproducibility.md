@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,722 theorems across 26,673 audited declarations |
-| Executable value semantics | 569/569 functions and 226/226 loop definitions and bodies (795/795 total) |
-| Control flow | 2,610 distinct MIR bodies and 33,999 blocks from 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
-| Production code | 33,262 SLOC, including 9,760 verified core (29.34%) and 23,502 native TCB (70.66%) |
-| Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 2,750 theorems across 26,745 audited declarations |
+| Executable value semantics | 570/570 functions and 226/226 loop definitions and bodies (796/796 total) |
+| Control flow | 2,612 distinct MIR bodies and 34,050 blocks from 44/44 Rust files, 1,213 `Requires` claims in 1,211 theorems |
+| Production code | 33,317 SLOC, including 9,812 verified core (29.45%) and 23,505 native TCB (70.55%) |
+| Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 17 for `stream_start_slot_ops` and 10 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 58 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 11 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 65 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -138,7 +138,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 58 OpenRM tests compares all 8,192 unit masks with the
+One of the 65 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -191,6 +191,27 @@ The test independently holds overflow high and skews an otherwise empty
 write position by three bytes. Neither permits setup writes. A clean check
 at byte 128 releases the channel. The restarted stream emits only the two
 new timestamps and publishes the 1,917,000 kHz peak of 92,016,000,000 sectors/s.
+
+In `restart_discards_setup_dma_and_filters_inflight_triggers_and_orphans`,
+inject 128 bytes during unit setup and then repeat with injection at
+trigger enable. Check that the second discard consumes the setup bytes.
+For the activation case set PTIMER to 1,500,000 ns. The old triggers at
+100,000, 200,000 and 300,000 ns and the LTS record with 391,700 cycles
+must leave the accumulator empty. Supply two fresh triggers and an LTS
+record with 191,700 cycles. Expect one live snapshot at 2,000,000 ns and
+92,016,000,000 sectors/s. The mock assumes monotonic device time, strictly
+older timestamps for in-flight triggers and DMA ordering of their counters
+before the first new trigger. A trigger equal to the floor is accepted.
+
+Reject an empty aligned cursor moving from 64 to 0. Fail each of the four
+Start queries with and without overflow and verify that Drain returns
+`-16` until a clean restart. Fail setup and PTIMER sampling separately.
+Check disarm after sampling failure and read the previous peak again
+through an empty generation-checked drain. Inject overflow only on the
+consume reply for live and stopped streams with one and two packets.
+Check for no extra query, a committed prefix or `-11`, then overflow on
+the next drain. Repeat with a rejected consume and verify loss survives
+the error.
 
 The overflow regression starts with a pending interval at byte 96. A
 discard of 32 bytes fails with `-EIO`. On retry the hardware flag is clear

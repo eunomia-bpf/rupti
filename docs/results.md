@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,722 theorems across 26,673 audited declarations |
-| Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
-| Control flow | 2,610 MIR bodies and 33,999 blocks across 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
-| Production code | 33,262 SLOC, including 9,760 verified core (29.34%) and 23,502 native TCB (70.66%) |
-| Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Lean audit | 2,750 theorems across 26,745 audited declarations |
+| Extracted functions | 570/570 production, 796/796 including 226 loop definitions and bodies |
+| Control flow | 2,612 MIR bodies and 34,050 blocks across 44/44 Rust files, 1,213 `Requires` claims in 1,211 theorems |
+| Production code | 33,317 SLOC, including 9,812 verified core (29.45%) and 23,505 native TCB (70.55%) |
+| Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 17 for `stream_start_slot_ops` and 10 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector, 3 CUPTI and 58 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 11 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector, 3 CUPTI and 65 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
@@ -93,6 +93,21 @@ On CUPTI 12 and 13, a short
 stopped prefix followed by a retryable error, I/O failure
 or overflow preserved confirmed intervals and allowed restart after recovery.
 An intervening error preserved the empty-overflow retry count on both sides.
+
+In the restart tests, 128 stale DMA bytes arrived during setup or at
+trigger enable. The second discard consumed the setup bytes. With a
+1,500,000 ns PTIMER sample, the decoder skipped the in-flight triggers
+and their orphan LTS record. Both runs emitted only 2,000,000 ns on
+the fresh live read and reported 92,016,000,000 sectors/s. Failed setup
+and sampling preserved that peak across an empty checked drain.
+These tests assume monotonic GPU time, strictly earlier old triggers
+and DMA delivery of their counters before the first new trigger.
+
+An aligned write position moving from 64 to 0 returned `-11`. Failure
+on any of the four restart queries blocked draining with `-16`. On live
+and stopped streams, overflow reported only by a successful consume
+returned one committed snapshot or `-11` for an empty prefix. The next
+drain reported loss in both cases.
 
 These [host checks](reproducibility.md) use injected failures. The GPU
 measurements below retain their original revisions and values.

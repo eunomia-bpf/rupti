@@ -63,6 +63,8 @@ pub struct StreamAcc {
     // A cursor refresh can clear the hardware flag before discard succeeds.
     pub overflow_pending: bool,
     pub has_pending: bool,
+    // GPU PTIMER sampled with triggers off, immediately before activation.
+    pub min_ts: u64,
     pub cur_ts: u64,
     pub prev_ts: u64,
     pub lts_clk_khz: u32,
@@ -1262,7 +1264,7 @@ pub fn program_stream_units_ops<O: CounterOs>(
     (armed_count, armed_units)
 }
 
-pub fn exec_periodic_setup_ops<O: CounterOs>(
+pub fn prepare_periodic_setup_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     v: pma::Variant,
@@ -1270,9 +1272,9 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     interval_ns: u64,
     required_mask: u32,
     armed: &mut [u32; 13],
-) -> (i32, usize, bool, bool) {
+) -> (i32, usize, u32) {
     if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
-        return (-95, 0, false, false);
+        return (-95, 0, 0);
     }
     let (gpcs, max_tpc, masks) = topo;
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
@@ -1283,12 +1285,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
                 -22
             },
             0,
-            false,
-            false,
+            0,
         );
     }
     let Some(start_idx) = pma::pm_periodic_start_index(v) else {
-        return (-95, 0, false, false);
+        return (-95, 0, 0);
     };
     let mut batch = Batch::empty(1);
     let mut idx = 0u32;
@@ -1306,11 +1307,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        return (err, 0, false, false);
+        return (err, 0, 0);
     }
     let rc1 = exec_batch_ops(os, profiler, &mut batch, true);
     if rc1 != 0 {
-        return (rc1, 0, false, false);
+        return (rc1, 0, 0);
     }
     let mut slot_errors = [SlotFailure::none(); 13];
     let mut seq = 0;
@@ -1339,23 +1340,39 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     if armed_units == 0 {
         let fail_rc = pma::pmm_programming_error(required_mask, 0, &slot_errors, -5);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (
-            fail_rc,
-            if drc == 0 { 0 } else { armed_count },
-            false,
-            false,
-        );
+        return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
     }
     if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
         let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (
-            fail_rc,
-            if drc == 0 { 0 } else { armed_count },
-            false,
-            false,
-        );
+        return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
     }
+    (0, armed_count, idx)
+}
+
+pub fn activate_periodic_stream_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    v: pma::Variant,
+    interval_ns: u64,
+    mut idx: u32,
+    armed: &[u32; 13],
+    armed_count: usize,
+) -> (i32, usize, bool, bool, u64) {
+    let profiler = client_profiler(client.root);
+    // Setup may have overlapped late DMA. Reconcile again, then fence
+    // packets still in flight by their GPU trigger timestamp.
+    let brc = discard_stream_backlog_ops(os, client);
+    if brc != 0 {
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (brc, if drc == 0 { 0 } else { armed_count }, false, false, 0);
+    }
+    let (trc, start_ts) = os.rm_sample_gpu(client.root.fd, client.root.client, SUB);
+    if trc != 0 {
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (trc, if drc == 0 { 0 } else { armed_count }, false, false, 0);
+    }
+    let mut err = 0i32;
     // Blackwell enables two registers. Commit both or leave both disabled.
     let mut trigger = Batch::empty(0);
     let mut more2 = true;
@@ -1372,14 +1389,20 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     }
     if err != 0 {
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (err, if drc == 0 { 0 } else { armed_count }, false, false);
+        return (err, if drc == 0 { 0 } else { armed_count }, false, false, 0);
     }
     let rc2 = exec_batch_ops(os, profiler, &mut trigger, true);
     if rc2 != 0 {
         let drc = disarm_periodic_ops(os, profiler, v, armed, armed_count);
-        return (rc2, if drc == 0 { 0 } else { armed_count }, drc != 0, true);
+        return (
+            rc2,
+            if drc == 0 { 0 } else { armed_count },
+            drc != 0,
+            true,
+            0,
+        );
     }
-    (0, armed_count, false, false)
+    (0, armed_count, false, false, start_ts)
 }
 
 /// The elapsed word of an LTS record counts local cycles since the previous
@@ -1419,7 +1442,9 @@ pub fn drain_span_ops<O: CounterOs>(
         let words = os.read_pma_packet(base, start.wrapping_add(off));
         let rec = pma::decode_pma_packet(&words);
         if rec.kind == 1 {
-            if acc.has_pending {
+            if rec.timestamp_ns < acc.min_ts {
+                off = off.saturating_add(32);
+            } else if acc.has_pending {
                 if let Some(slot) = out.get_mut(*emitted) {
                     *slot = FullSnapshot {
                         time: acc.cur_ts,
@@ -1438,7 +1463,7 @@ pub fn drain_span_ops<O: CounterOs>(
                     full = true;
                 }
             } else {
-                acc.cur_words[4] = 0;
+                acc.cur_words = [0; 20];
                 acc.cur_sm0_parts = 0;
                 acc.prev_ts = 0;
                 acc.cur_ts = rec.timestamp_ns;
@@ -1446,7 +1471,7 @@ pub fn drain_span_ops<O: CounterOs>(
                 off = off.saturating_add(32);
             }
         } else {
-            if rec.kind == 2 {
+            if rec.kind == 2 && acc.has_pending {
                 pma::pma_record_apply(&mut acc.cur_words, &rec);
                 if rec.tag == pma::PMA_TAG_SM0 {
                     acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
@@ -1483,6 +1508,7 @@ fn drain_overflow_ops<O: CounterOs>(
         return (-71, 0, false);
     }
     let avail = cur.available & !31;
+    let mut ack_ov = false;
     if avail > 0 {
         let mut ack = Cursor::empty();
         ack.channel = channel;
@@ -1492,9 +1518,10 @@ fn drain_overflow_ops<O: CounterOs>(
             client.stream.overflow_pending = true;
             return (arc, 0, false);
         }
+        ack_ov = ack.overflow != 0;
     }
     // The incomplete suffix is still owned by hardware.
-    client.stream.overflow_pending = false;
+    client.stream.overflow_pending = ack_ov;
     client.stream.overflow_remnant = (cur.available & 31) != 0;
     client.stream.get = synced_put.checked_rem(client.stream.buf_size).unwrap_or(0);
     client.stream.has_pending = false;
@@ -1506,6 +1533,7 @@ fn drain_overflow_ops<O: CounterOs>(
     if !client.stream.streaming {
         if client.stream.overflow_seen && can_finish {
             client.stream.overflow_seen = false;
+            client.stream.overflow_pending = false;
             client.stream.overflow_remnant = false;
             client.stream.tail_pending = false;
             client.stream.backlog_dirty = true;
@@ -1563,6 +1591,9 @@ fn drain_decode_ack_ops<O: CounterOs>(
         ack.consumed = consumed;
         let arc = os.pm_update(client_profiler(client.root), &mut ack);
         if arc != 0 {
+            if ack.overflow != 0 {
+                client.stream.overflow_pending = true;
+            }
             return (arc, 0);
         }
         staged.get = staged
@@ -1572,6 +1603,9 @@ fn drain_decode_ack_ops<O: CounterOs>(
             .unwrap_or(0);
         client.stream = staged;
         *committed_emitted = pass_emitted;
+        if ack.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
     }
     (0, consumed)
 }
@@ -1616,6 +1650,9 @@ fn confirm_stopped_ops<O: CounterOs>(
     check.request = 1;
     let crc = os.pm_update(client_profiler(client.root), &mut check);
     if crc != 0 {
+        if check.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
         return (crc, 0);
     }
     if check.overflow != 0 {
@@ -1675,6 +1712,15 @@ fn drain_batches_ops<O: CounterOs>(
                 committed_emitted,
             );
         }
+        if client.stream.overflow_pending {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
+            return (
+                if committed_emitted > 0 { 0 } else { -11 },
+                committed_emitted,
+            );
+        }
         if streaming || committed_emitted >= capacity || consumed < avail {
             if !streaming {
                 client.stream.tail_pending = true;
@@ -1728,6 +1774,9 @@ pub fn drain_client_ops<O: CounterOs>(
     cur.request = 1;
     let urc = os.pm_update(profiler, &mut cur);
     if urc != 0 {
+        if cur.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
         if !client.stream.streaming {
             client.stream.tail_pending = true;
         }
@@ -1773,6 +1822,7 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     cur.request = 1;
     let urc = os.pm_update(profiler, &mut cur);
     if urc != 0 {
+        client.stream.backlog_dirty = true;
         return urc;
     }
     let avail = cur.available & !31;
@@ -1796,13 +1846,15 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     check.request = 1;
     let crc = os.pm_update(profiler, &mut check);
     if crc != 0 {
+        client.stream.backlog_dirty = true;
         return crc;
     }
     if check.overflow != 0 {
         client.stream.backlog_dirty = true;
         return -11;
     }
-    if check.available != 0 || (check.put & 31) != 0 {
+    // A consume advances GET only. Even aligned movement of PUT means new DMA.
+    if check.available != 0 || (check.put & 31) != 0 || check.put != cur.put {
         return -11;
     }
     client.stream.get = check.put.checked_rem(size).unwrap_or(0);
@@ -1815,7 +1867,6 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     client.stream.cur_ts = 0;
     client.stream.cur_words = [0; 20];
     client.stream.cur_sm0_parts = 0;
-    client.stream.lts_clk_khz = 0;
     0
 }
 
@@ -1868,7 +1919,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         return brc;
     }
     let mut armed = [0u32; 13];
-    let (rc, armed_count, trigger_dirty, backlog_dirty) = exec_periodic_setup_ops(
+    let (setup_rc, count, idx) = prepare_periodic_setup_ops(
         os,
         profiler,
         v,
@@ -1877,6 +1928,11 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         required_mask,
         &mut armed,
     );
+    let (rc, armed_count, trigger_dirty, backlog_dirty, start_ts) = if setup_rc == 0 {
+        activate_periodic_stream_ops(os, client, v, interval_ns, idx, &armed, count)
+    } else {
+        (setup_rc, count, false, false, 0)
+    };
     // A failed rollback leaves bases for the next stop, close or start to retry.
     if armed_count > 0 {
         client.armed_bases = armed;
@@ -1895,6 +1951,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.overflow_pending = false;
         client.stream.overflow_remnant = false;
         client.stream.has_pending = false;
+        client.stream.min_ts = start_ts;
         client.stream.lts_clk_khz = 0;
         client.stream.prev_ts = 0;
         client.stream.cur_ts = 0;

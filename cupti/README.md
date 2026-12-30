@@ -359,15 +359,23 @@ and the next start retry the corresponding shutdown before proceeding.
 The all-or-none shutdown batch covers every confirmed or uncertain unit.
 A count mismatch here returns `-EIO` (CUPTI status 27) and preserves streaming and the armed bases for retry.
 
-Failed trigger submission sets `backlog_dirty` even if rollback succeeds.
-DMA records can arrive after rollback or after a stopped drain confirms
-an empty channel. Before each setup, Start finishes any pending shutdown
-and discards complete 32-byte packets. It checks the cursor again even
-if the first read was empty. Residual bytes, overflow or a misaligned
-write position return `-EAGAIN` before arming. Driver errors propagate.
-An attempted acknowledgement or an overflow on either read sets
-`backlog_dirty`. Drain then returns `-EBUSY` until a clean check sets
-`get = put % buf_size` and clears the partial sample, timestamps and LTS clock.
+Start finishes any pending shutdown, then discards late DMA before setup
+and again after unit programming. Each discard acknowledges whole 32-byte
+packets and reads the cursor again. The second read must report zero bytes,
+no overflow and the same aligned write position. Otherwise Start returns
+`-EAGAIN` or the driver error. Either failed query, either overflow or an
+attempt to consume packets sets `backlog_dirty`. A failed trigger submission
+also sets it. Drain returns `-EBUSY` until a clean check resets the partial
+interval and sets `get = put % buf_size`.
+
+With triggers still off, Start samples GPU PTIMER. Failure of the second
+discard or the sample rolls back the armed units. A failed restart preserves
+the previous LTS peak and timestamp floor. Successful activation clears the
+peak and installs the sample as the new floor. Drain skips older triggers
+and ignores counters until the first accepted trigger. This relies on a
+monotonic device clock in the same units for both timestamps. In-flight
+old triggers must predate the sample and their counters must precede the
+first new trigger in DMA order.
 
 Stop checks ownership before stopping a throughput plan. Disable and
 Finalize check identified streams before stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
@@ -428,6 +436,12 @@ join the pending snapshot before it is flushed. Only an empty, overflow-free
 cursor allows the flush. A query error, overflow, partial packet or more
 data after 16 passes leaves the tail pending. The drain returns committed
 snapshots first and remembers overflow for recovery. Live drains use one pass.
+
+The collector remembers an overflow bit even if a cursor query or consume
+fails. When a successful consume reports loss, Drain skips confirmation
+and the stopped flush. It returns the committed prefix or `-EAGAIN` for
+an empty prefix. The next successful recovery reports overflow even if
+the driver has cleared the bit.
 
 If Stop receives a generation-bound overflow with no packets and the ring
 is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
@@ -553,25 +567,25 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 569/569 core
-functions (795/795 including 226 loop definitions and bodies), with
-2,722 theorems across 26,673 audited declarations.
-Control-flow checks span 2,610 MIR bodies and 33,999 blocks in 44/44
-Rust files, with 1,210 `Requires` claims in 1,208 theorems.
-The [source budget](../tests/budget.sh) counts 33,262 production
-SLOC. The verified core accounts for 9,760 (29.34%) and the native
-TCB for 23,502 (70.66%). The latter includes 113 atomic adapter SLOC
-and 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI and 207 headers).
+The [verification results](../docs/verification.md) cover 570/570 core
+functions (796/796 including 226 loop definitions and bodies), with
+2,750 theorems across 26,745 audited declarations.
+Control-flow checks span 2,612 MIR bodies and 34,050 blocks in 44/44
+Rust files, with 1,213 `Requires` claims in 1,211 theorems.
+The [source budget](../tests/budget.sh) counts 33,317 production
+SLOC. The verified core accounts for 9,812 (29.45%) and the native
+TCB for 23,505 (70.55%). The latter includes 113 atomic adapter SLOC
+and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
 Their maximum cyclomatic complexity is 20. In the core, `stream_start_slot_ops`
-scores 17 and `discard_stream_backlog_ops` scores 10.
+scores 18 and `discard_stream_backlog_ops` scores 11.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 58 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 65 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

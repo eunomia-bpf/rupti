@@ -162,7 +162,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-71:1
+    Source: 'src/core/counter_ops.rs', lines 49:0-73:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
@@ -176,6 +176,7 @@ structure counter_ops.StreamAcc where
   overflow_remnant : Bool
   overflow_pending : Bool
   has_pending : Bool
+  min_ts : Std.U64
   cur_ts : Std.U64
   prev_ts : Std.U64
   lts_clk_khz : Std.U32
@@ -210,7 +211,7 @@ inductive pma.Variant where
 | Gb20b : pma.Variant
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 73:0-86:1
+    Source: 'src/core/counter_ops.rs', lines 75:0-88:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -227,7 +228,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 88:0-94:1
+    Source: 'src/core/counter_ops.rs', lines 90:0-96:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -263,7 +264,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 110:0-137:1
+    Source: 'src/core/counter_ops.rs', lines 112:0-139:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -359,7 +360,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 139:0-166:1
+    Source: 'src/core/counter_ops.rs', lines 141:0-168:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self

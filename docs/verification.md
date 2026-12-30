@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,722 theorems** across **26,673 audited declarations**.
+The build checks **2,750 theorems** across **26,745 audited declarations**.
 
-- **Executable value semantics** cover **569/569 production functions**
-  (**795/795** including 226 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **570/570 production functions**
+  (**796/796** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,610 distinct MIR bodies** and
-  **33,999 blocks** across
+- **Control-flow dominance** covers **2,612 distinct MIR bodies** and
+  **34,050 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,210** kernel-checked `Requires` claims in **1,208** theorems.
+  contains **1,213** kernel-checked `Requires` claims in **1,211** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -312,7 +312,7 @@ ioctl `-95` from register rejection when no units arm. Only the latter
 falls back to `-5`. With other units armed, `pmm_dram_ioctl_and_rejection`
 preserves ioctl `-5` and maps register rejection to `-95`.
 
-`exec_periodic_setup_ops_missing_required` proves that a nonempty set
+`prepare_periodic_setup_ops_missing_required` proves that a nonempty set
 missing a required counter attempts to disarm the recorded bases and
 returns the selected error, defaulting to `-95`, without triggering.
 The returned count is zero on successful disarm and the full armed
@@ -321,7 +321,7 @@ activation loop preserves mode 0. The MIR proofs distinguish the mode-1
 pre-arm batch from the fresh mode-0 batch passed to the strict trigger
 call. On Blackwell both enable writes therefore share one all-or-none
 request. Atomic rejection depends on OpenRM enforcing that mode.
-`exec_periodic_setup_ops_trigger_failure` distinguishes a failure building
+`activate_periodic_stream_ops_trigger_failure` distinguishes a failure building
 the trigger batch from a failure after submission. Before submission,
 `disarm_stream_units_ops_strict` covers the unit-only rollback. After
 submission, even an error can mean the trigger writes reached the device.
@@ -340,19 +340,46 @@ covers both values of `backlog_dirty`. A failed discard returns its error
 and state without setup. On success, `discard_stream_backlog_ops_success`
 identifies the two hardware reads and the acknowledgement of
 `available & !31` bytes between them when that amount is positive.
-The confirming read must report zero bytes, no overflow and
-`put & 31 == 0`. Otherwise Start returns `-11` or the driver error.
-Setup receives the confirmed OS state. The collector sets
-`get = put % buf_size` and clears the partial sample, timestamps,
-overflow flags and LTS clock.
+The confirming read must report zero bytes, no overflow and exactly
+the same aligned `put`. A consume advances only `get`.
+`discard_stream_backlog_ops_aligned_skew` rejects two empty reads
+at 64 then 0 with `-11`. Clean confirmation sets `get = put % buf_size`
+and clears the partial sample and overflow flags.
 
-`discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow` proves that a
-failed discard leaves the backlog dirty after any acknowledgement attempt
-or overflow on either successful read. `discard_stream_backlog_ops_preserves_gen_owned`
-covers every return. The MIR proofs place the dirty write before the
-acknowledgement, before rechecking a first-read overflow and before
-returning an overflow error on the second read. Every path from Start
-entry to setup passes through discard.
+`discard_stream_backlog_ops_query_failure` and
+`discard_stream_backlog_ops_confirm` cover errors on the first and
+second queries. Both set `backlog_dirty`, even when no data was visible.
+`discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow` covers
+failed reconciliation after an acknowledgement attempt or overflow.
+`discard_stream_backlog_ops_preserves_gen_owned` preserves ownership,
+the LTS clock and the session timestamp floor on every return.
+
+`prepare_periodic_setup_ops_ready` covers setup, muxes and units.
+`activate_periodic_stream_ops_success` requires another discard after
+setup and a successful GPU PTIMER sample before trigger submission.
+`activate_periodic_stream_ops_abort` covers a failed discard or sample.
+The collector attempts unit rollback, keeps the armed count if that
+fails and returns the original error. The MIR proofs exclude trigger
+submission on both paths and check the FFI clock hook. Equal CPU
+endpoints give the RM sampler a valid zero-width bracket. Start uses
+only the device timestamp.
+
+`stream_start_slot_ops_session_clock` ties a successful Start to the
+sampled floor and a cleared LTS clock. `stream_start_slot_ops_failure_clocks`
+preserves both prior values on errors. The FFI updates the published LTS
+peak only on success. An empty drain after failed setup or sampling
+therefore reads the previous peak.
+
+`drain_span_ops_drop_packet` proves that skipping a trigger below the
+floor or a counter without a pending trigger advances one packet without
+changing the accumulator or output. `drain_span_ops_first_trigger` starts
+a fresh interval with all 20 words clear. This boundary relies on the
+sampler and PMA timestamps sharing a monotonic GPU PTIMER in nanoseconds,
+without reset or wrap across the restart. Old triggers in flight at
+activation must have timestamps strictly below the sample. Equality is
+accepted. DMA must deliver their untagged counter data before the first
+accepted trigger. The host tests simulate these conditions and the
+proofs take packet contents and clock readings as inputs.
 
 `stream_start_slot_ops_late_stopped_packets` starts from a clean stopped
 channel with no pending tail. When the first read reports whole packets,
@@ -374,7 +401,7 @@ continues from the cleared state. The MIR checks rule out programming on
 the error branch. Close checks for a running stream or retained bases
 before releasing the slot.
 
-`exec_periodic_setup_ops_no_armed_units` proves that a zero confirmed
+`prepare_periodic_setup_ops_no_armed_units` proves that a zero confirmed
 unit mask triggers rollback even when the required mask is zero. Setup
 keeps the selected error (default `-5`) and retains all recorded bases
 if disarm fails. With no bases, disarm issues no ioctl. The MIR proof
@@ -427,10 +454,17 @@ consumes a multiple of 32 bytes within its length. It preserves the output
 capacity, streaming and tail flags and keeps a pending interval open.
 `drain_decode_ack_ops_commit` covers contiguous and wrapping reads.
 Both spans update a staged accumulator. An accepted consume commits
-its cursor and emitted count together. Rejection leaves the client and
-previous count unchanged. The output beyond that count can contain
-scratch snapshots. Replay assumes the driver leaves the cursor unchanged
+its cursor and emitted count together. Rejection preserves the previous
+cursor, counters and count. Either reply can latch overflow. The output
+beyond the committed count can contain scratch snapshots. Replay assumes the driver leaves the cursor unchanged
 on a rejected consume. `drain_client_ops_ack_failure` covers the first pass.
+
+`drain_client_ops_failed_query` and `drain_passes_ops_post_ack` latch
+overflow even when a query returns an error. `drain_batches_ops_ack_overflow`
+ends a pass immediately on a successful consume reporting overflow.
+It returns the committed prefix or `-11` if empty and re-arms a stopped
+tail. `counter_ack_overflow_no_confirm_or_flush` excludes both confirmation
+and the tail flush on that path. The next drain handles the latched loss.
 
 `drain_client_ops_stopped_passes` reduces the aligned stopped path to
 the pass wrapper and its extracted batch loop. `drain_passes_ops_early_return` covers an error, live
@@ -454,7 +488,7 @@ a first loss, or a hardware read that fails or leaves a snapshot pending.
 including repeated overflow. `drain_client_ops_confirmed_empty` proves
 that a clean `(0, 0, false)` read with output capacity clears the tail
 when no snapshot remains. The MIR checks cover the capacity test,
-the nonzero count branch and the guard writes on all three early exits.
+the nonzero count branch and the guard writes on the early exits.
 The direct collector test
 `auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
 after the final snapshot is flushed and before the next Start.
@@ -469,7 +503,9 @@ failure or a stopped `gap_remnant` after the hardware flag clears.
 `drain_overflow_ops_exact` acknowledges only `available & !31` and sets
 `get = (put - (available & 31)) % buf_size` with wrapping subtraction.
 Recovery clears the partial interval and previous timestamp, retains the
-LTS clock and returns `(0, 0, true)`. The first stopped loss sets
+LTS clock and timestamp floor and returns `(0, 0, true)`. A fresh overflow
+on the discard reply stays pending unless this read terminates the stopped
+tail and sets `backlog_dirty`. The first stopped loss sets
 `overflow_seen` and `tail_pending`. A second loss with output capacity
 clears both flags and sets `backlog_dirty` so Start must reconcile any incomplete bytes before setup.
 
@@ -614,27 +650,27 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,760 |
+| Verified safe Rust modules (`src/core/`) | 9,812 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,294 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,297 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,262 |
+| Total | 33,317 |
 
-The verified core accounts for **29.34%** of production SLOC. The native
-TCB accounts for **23,502 SLOC (70.66%)**, including the 113-line atomic
-adapter and 23,389 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.417. Rust FFI and CUPTI contain
+The verified core accounts for **29.45%** of production SLOC. The native
+TCB accounts for **23,505 SLOC (70.55%)**, including the 113-line atomic
+adapter and 23,392 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.419. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
-complexity of 20. The same method gives 17 for `stream_start_slot_ops`,
-10 for `discard_stream_backlog_ops`,
-3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
-The drain helpers reach 18 in `drain_client_ops` and 13 in
-`drain_batches_ops`. The others score at most 10.
+complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
+11 for `discard_stream_backlog_ops`, 15 for `prepare_periodic_setup_ops`,
+13 for `activate_periodic_stream_ops`, 3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
+The drain helpers reach 19 in `drain_client_ops`, 16 in
+`drain_batches_ops` and 12 in `drain_span_ops`. The others score at most 10.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 58 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 65 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

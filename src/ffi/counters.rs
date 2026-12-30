@@ -817,6 +817,12 @@ pub extern "C" fn rupti_pm_stream_start_gen(
     stream_start_inner(ordinal, interval_ns, expected_gen, required_mask)
 }
 
+// Start needs only the device timestamp. Equal CPU endpoints form a valid
+// zero-width bracket for the shared RM sampler.
+extern "C" fn gpu_sample_clock() -> u64 {
+    1
+}
+
 fn stream_start_inner(
     ordinal: u32,
     interval_ns: u64,
@@ -824,7 +830,7 @@ fn stream_start_inner(
     required_mask: u32,
 ) -> i32 {
     let mut os = SysCounterOs {
-        now: None,
+        now: Some(gpu_sample_clock),
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
