@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,750 theorems across 26,745 audited declarations |
-| Extracted functions | 570/570 production, 796/796 including 226 loop definitions and bodies |
-| Control flow | 2,612 MIR bodies and 34,050 blocks across 44/44 Rust files, 1,213 `Requires` claims in 1,211 theorems |
-| Production code | 33,317 SLOC, including 9,812 verified core (29.45%) and 23,505 native TCB (70.55%) |
+| Lean audit | 2,768 theorems across 26,814 audited declarations |
+| Extracted functions | 571/571 production, 797/797 including 226 loop definitions and bodies |
+| Control flow | 2,613 MIR bodies and 34,072 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,339 SLOC, including 9,834 verified core (29.50%) and 23,505 native TCB (70.50%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 11 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector, 3 CUPTI and 65 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector, 3 CUPTI and 69 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
@@ -102,6 +102,19 @@ the fresh live read and reported 92,016,000,000 sectors/s. Failed setup
 and sampling preserved that peak across an empty checked drain.
 These tests assume monotonic GPU time, strictly earlier old triggers
 and DMA delivery of their counters before the first new trigger.
+
+Splitting a stopped read after the first snapshot preserved the same
+50-sector delta and 92,016,000,000 sectors/s peak as one drain. The first
+trigger after overflow had no prior timestamp and left the peak unchanged.
+With 96 bytes consumed and zero available, an aligned write position of
+128 returned `-11` on confirmation and on the next drain. A coherent retry
+emitted both snapshots with a 75-sector delta.
+
+After a truncated trigger reply, a second restart completed both cursor
+checks but failed GPU sampling. A checked drain returned `-16` and left
+96 late bytes unread. The previous peak stayed at 92,016,000,000 sectors/s
+until successful activation cleared it. A sampling failure on an unchanged
+clean ring preserved every accumulator field.
 
 An aligned write position moving from 64 to 0 returned `-11`. Failure
 on any of the four restart queries blocked draining with `-16`. On live

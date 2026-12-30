@@ -364,9 +364,10 @@ and again after unit programming. Each discard acknowledges whole 32-byte
 packets and reads the cursor again. The second read must report zero bytes,
 no overflow and the same aligned write position. Otherwise Start returns
 `-EAGAIN` or the driver error. Either failed query, either overflow or an
-attempt to consume packets sets `backlog_dirty`. A failed trigger submission
-also sets it. Drain returns `-EBUSY` until a clean check resets the partial
-interval and sets `get = put % buf_size`.
+attempt to consume packets sets `backlog_dirty`. A clean check reconciles
+`get = put % buf_size`. A change to `get` or a failed trigger submission
+also sets the flag. Drain returns `-EBUSY` until a successful Start clears
+the flag and resets the session counters.
 
 With triggers still off, Start samples GPU PTIMER. Failure of the second
 discard or the sample rolls back the armed units. A failed restart preserves
@@ -432,10 +433,18 @@ intervals first with `OTHER` if there is space. A retry while the packet
 is incomplete returns `CUPTI_ERROR_NOT_READY` (13) and retains the ring.
 Start returns 1 until Decode finishes. A stopped drain with output space
 queries hardware again after acknowledging the entire batch. Late counters
-join the pending snapshot before it is flushed. Only an empty, overflow-free
-cursor allows the flush. A query error, overflow, partial packet or more
+join the pending snapshot before it is flushed. Both the initial read and
+confirmation must satisfy `(get + available) % buf_size == put % buf_size`
+outside overflow recovery. A mismatch leaves the tail pending and returns
+`-EAGAIN` if no snapshots were committed. Only a consistent, empty,
+overflow-free cursor allows the flush. A query error, overflow, partial packet or more
 data after 16 passes leaves the tail pending. The drain returns committed
 snapshots first and remembers overflow for recovery. Live drains use one pass.
+
+If another trigger arrives after the flush, it starts a new window with
+the same cumulative counters and the last trigger time. Only the SM elapsed
+word and the SM0 record count restart at zero. Overflow recovery clears
+both trigger timestamps so the LTS clock never spans a gap.
 
 The collector remembers an overflow bit even if a cursor query or consume
 fails. When a successful consume reports loss, Drain skips confirmation
@@ -567,25 +576,25 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 570/570 core
-functions (796/796 including 226 loop definitions and bodies), with
-2,750 theorems across 26,745 audited declarations.
-Control-flow checks span 2,612 MIR bodies and 34,050 blocks in 44/44
-Rust files, with 1,213 `Requires` claims in 1,211 theorems.
-The [source budget](../tests/budget.sh) counts 33,317 production
-SLOC. The verified core accounts for 9,812 (29.45%) and the native
-TCB for 23,505 (70.55%). The latter includes 113 atomic adapter SLOC
+The [verification results](../docs/verification.md) cover 571/571 core
+functions (797/797 including 226 loop definitions and bodies), with
+2,768 theorems across 26,814 audited declarations.
+Control-flow checks span 2,613 MIR bodies and 34,072 blocks in 44/44
+Rust files, with 1,214 `Requires` claims in 1,212 theorems.
+The [source budget](../tests/budget.sh) counts 33,339 production
+SLOC. The verified core accounts for 9,834 (29.50%) and the native
+TCB for 23,505 (70.50%). The latter includes 113 atomic adapter SLOC
 and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
 Their maximum cyclomatic complexity is 20. In the core, `stream_start_slot_ops`
-scores 18 and `discard_stream_backlog_ops` scores 11.
+scores 18 and `discard_stream_backlog_ops` scores 12.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 65 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 69 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

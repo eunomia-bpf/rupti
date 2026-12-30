@@ -1095,6 +1095,45 @@ mod rm {
 
 static AUTO_ORD0_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn assert_stream_unchanged(before: counter_ops::StreamAcc, after: counter_ops::StreamAcc) {
+    let counter_ops::StreamAcc {
+        get,
+        buf_size,
+        streaming,
+        gen_owned,
+        trigger_dirty,
+        backlog_dirty,
+        tail_pending,
+        overflow_seen,
+        overflow_remnant,
+        overflow_pending,
+        has_pending,
+        min_ts,
+        cur_ts,
+        prev_ts,
+        lts_clk_khz,
+        cur_words,
+        cur_sm0_parts,
+    } = before;
+    assert_eq!(after.get, get);
+    assert_eq!(after.buf_size, buf_size);
+    assert_eq!(after.streaming, streaming);
+    assert_eq!(after.gen_owned, gen_owned);
+    assert_eq!(after.trigger_dirty, trigger_dirty);
+    assert_eq!(after.backlog_dirty, backlog_dirty);
+    assert_eq!(after.tail_pending, tail_pending);
+    assert_eq!(after.overflow_seen, overflow_seen);
+    assert_eq!(after.overflow_remnant, overflow_remnant);
+    assert_eq!(after.overflow_pending, overflow_pending);
+    assert_eq!(after.has_pending, has_pending);
+    assert_eq!(after.min_ts, min_ts);
+    assert_eq!(after.cur_ts, cur_ts);
+    assert_eq!(after.prev_ts, prev_ts);
+    assert_eq!(after.lts_clk_khz, lts_clk_khz);
+    assert_eq!(after.cur_words, cur_words);
+    assert_eq!(after.cur_sm0_parts, cur_sm0_parts);
+}
+
 #[test]
 fn auto_open_full_21_metrics_and_pma_dma_stream() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
@@ -1184,11 +1223,7 @@ fn auto_open_full_21_metrics_and_pma_dma_stream() {
     }, -16);
     assert_eq!((count, overflow), (0, 0));
     DRIVER.with_borrow(|d| assert_eq!((d.dma_consumed, d.dma_avail), (0, avail)));
-    let after = counters::stream_acc();
-    assert_eq!((after.get, after.buf_size, after.streaming, after.has_pending),
-               (before.get, before.buf_size, before.streaming, before.has_pending));
-    assert_eq!((after.cur_ts, after.prev_ts, after.lts_clk_khz, after.cur_words, after.cur_sm0_parts),
-               (before.cur_ts, before.prev_ts, before.lts_clk_khz, before.cur_words, before.cur_sm0_parts));
+    assert_stream_unchanged(before, counters::stream_acc());
     assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut peaks) }, 0);
     assert_eq!(peaks, [7_928_064_000_000, 0, generation]);
     // Retry the identical packet range. Only the first snapshot is complete.
@@ -2245,6 +2280,195 @@ fn restart_discards_setup_dma_and_filters_inflight_triggers_and_orphans() {
 }
 
 #[test]
+fn late_stopped_trigger_preserves_cumulative_counters_and_lts_peak() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let collect = |split| {
+        stopped_channel(Driver {
+            dma_avail: if split { 96 } else { 160 },
+            dma_packets: vec![
+                trigger(1),
+                [18_000, 0x0601_f500, 100, 150, 0, 0, 1, 0],
+                [191_700, 0x0a01_5100, 200, 0, 0, 0, 1, 0],
+                trigger(2),
+                [191_700, 0x0a01_5100, 50, 0, 0, 0, 2, 0],
+                trigger(3),
+                [391_700, 0x0a01_5100, 100, 0, 0, 0, 3, 0],
+            ],
+            ..Default::default()
+        });
+        let mut out = [counters::FullSnapshot::default(); 3];
+        if split {
+            assert_eq!(drain_snapshots(&mut out), (0, 1, 0));
+            assert!(!counters::stream_acc().has_pending);
+            assert_eq!(current_lts(), 0);
+            DRIVER.with_borrow_mut(|d| d.dma_avail = 64);
+            assert_eq!(drain_snapshots(&mut out[1..]), (0, 1, 0));
+        } else {
+            assert_eq!(drain_snapshots(&mut out), (0, 2, 0));
+        }
+        assert_eq!(out.map(|s| s.time), [100_000, 200_000, 0]);
+        assert_eq!((out[0].words[4], out[1].words[4]), (18_000, 0));
+        assert_eq!((out[0].words[0], out[1].words[0]), (150, 150));
+        assert_eq!(out[1].words[2].checked_sub(out[0].words[2]), Some(50));
+        let peak = current_lts();
+        assert_eq!(peak, 92_016_000_000);
+        assert_eq!(counters::stream_acc().prev_ts, 100_000);
+
+        DRIVER.with_borrow_mut(|d| d.dma_overflow = true);
+        assert_eq!(drain_snapshots(&mut out[2..]), (0, 0, 1));
+        let gap = counters::stream_acc();
+        assert_eq!((gap.prev_ts, gap.cur_ts), (0, 0));
+        DRIVER.with_borrow_mut(|d| {
+            d.dma_overflow = false;
+            d.dma_avail = 64;
+        });
+        assert_eq!(drain_snapshots(&mut out[2..]), (0, 1, 0));
+        assert_eq!((counters::stream_acc().prev_ts, out[2].time), (0, 300_000));
+        assert_eq!(current_lts(), peak);
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+        (out.map(|s| (s.time, s.words, s.reserved, s.peak_warps)), peak)
+    };
+    assert_eq!(collect(false), collect(true));
+}
+
+#[test]
+fn failed_activation_stays_dirty_across_failed_restart() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let generation = restart_fixture(vec![
+        trigger(10),
+        trigger(11),
+        [191_700, 0x0a01_5100, 100, 0, 0, 0, 11, 0],
+        trigger(20),
+        trigger(21),
+        [391_700, 0x0a01_5100, 100, 0, 0, 0, 21, 0],
+    ]);
+    let start = || counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1);
+    let mut out = [counters::FullSnapshot::default(); 4];
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 96);
+    assert_eq!(counters::rupti_pm_stream_stop_gen(0, generation), 0);
+    assert_eq!(drain_generation(generation, &mut out), (0, 2, 0));
+    assert_eq!(drain_generation(generation, &mut out), (0, 0, 0));
+    assert_eq!(current_lts(), 92_016_000_000);
+
+    DRIVER.with_borrow_mut(|d| {
+        d.writes.clear();
+        d.gpu_time = 1_500_000;
+        d.truncate_activation = true;
+    });
+    assert_eq!(start(), -5);
+    let dirty = counters::stream_acc();
+    assert!(dirty.backlog_dirty && !dirty.trigger_dirty);
+    assert_eq!((dirty.min_ts, dirty.lts_clk_khz), (100, 1_917_000));
+    assert!(counters::armed_bases().is_empty());
+    let reads = DRIVER.with_borrow_mut(|d| {
+        assert!(d.writes.contains(&(0x24a694, 1)));
+        d.writes.clear();
+        d.fail_sample = -5;
+        d.cursor_reads
+    });
+    assert_eq!(start(), -5);
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.cursor_reads, reads + 4);
+        assert!(!d.writes.contains(&(0x24a694, 1)));
+    });
+    assert_stream_unchanged(dirty, counters::stream_acc());
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 96);
+    assert_eq!(drain_generation(generation, &mut out), (-16, 0, 0));
+    assert_dma_cursor(96, 96);
+    assert_eq!(current_lts(), 92_016_000_000);
+
+    DRIVER.with_borrow_mut(|d| {
+        d.fail_sample = 0;
+        d.gpu_time = 3_000_000;
+    });
+    assert_eq!(start(), 0);
+    let fresh = counters::stream_acc();
+    assert!(!fresh.backlog_dirty);
+    assert_eq!((fresh.min_ts, fresh.cur_ts, fresh.prev_ts), (3_000_000, 0, 0));
+    assert_eq!(fresh.cur_words, [0; 20]);
+    assert_eq!(current_lts(), 0);
+    assert_dma_cursor(192, 0);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
+fn failed_restart_after_discard_or_cursor_move_blocks_drain() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for stale in [false, true] {
+        let generation = restart_fixture(vec![trigger(1)]);
+        let mut out = [counters::FullSnapshot::default(); 1];
+        assert_eq!(counters::rupti_pm_stream_stop_gen(0, generation), 0);
+        assert_eq!(drain_generation(generation, &mut out), (0, 0, 0));
+        // A full ring consumes stale bytes without changing GET modulo its size.
+        let consumed = if stale { counters::stream_acc().buf_size } else { 32 };
+        DRIVER.with_borrow_mut(|d| {
+            if stale {
+                d.dma_avail = consumed;
+            } else {
+                d.dma_consumed = 32;
+            }
+            d.fail_sample = -5;
+        });
+        assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1), -5);
+        assert_dma_cursor(consumed, 0);
+        assert!(counters::stream_acc().backlog_dirty);
+        assert_eq!(drain_generation(generation, &mut out), (-16, 0, 0));
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
+}
+
+#[test]
+fn stopped_confirmation_rejects_inconsistent_aligned_put() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    assert!(!counter_ops::cursor_matches_get(0, 0, 0, 31));
+    assert!(counter_ops::cursor_matches_get(u64::MAX, 33, 33, u64::MAX));
+    stopped_channel(Driver {
+        dma_avail: 96,
+        skew_query: 2,
+        skew_put: Some(128),
+        dma_packets: vec![
+            trigger(1),
+            [18_000, 0x0601_f500, 100, 150, 0, 0, 1, 0],
+            [191_700, 0x0a01_5100, 200, 0, 0, 0, 1, 0],
+            [191_700, 0x0a01_5100, 50, 0, 0, 0, 1, 0],
+            trigger(2),
+            [191_700, 0x0a01_5100, 75, 0, 0, 0, 2, 0],
+        ],
+        ..Default::default()
+    });
+    let mut out = [counters::FullSnapshot::default(); 3];
+    assert_eq!(drain_snapshots(&mut out), (-11, 0, 0));
+    assert_dma_cursor(96, 0);
+    let pending = counters::stream_acc();
+    assert!(pending.has_pending && pending.tail_pending);
+    assert_eq!(pending.cur_words[2], 200);
+    DRIVER.with_borrow_mut(|d| d.skew_query = d.cursor_reads + 1);
+    assert_eq!(drain_snapshots(&mut out), (-11, 0, 0));
+    assert_stream_unchanged(pending, counters::stream_acc());
+    assert_eq!(out[0].time, 0);
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 96);
+    assert_eq!(drain_snapshots(&mut out), (0, 2, 0));
+    assert_eq!(out.map(|s| s.time), [100_000, 200_000, 0]);
+    assert_eq!((out[0].words[0], out[0].words[2]), (150, 250));
+    assert_eq!(out[1].words[2].checked_sub(out[0].words[2]), Some(75));
+    assert_eq!(current_lts(), 92_016_000_000);
+    assert_eq!(drain_snapshots(&mut out), (0, 0, 0));
+    assert!(!counters::stream_acc().tail_pending);
+
+    // An inconsistent read must also re-arm a previously confirmed empty tail.
+    DRIVER.with_borrow_mut(|d| {
+        d.skew_query = d.cursor_reads + 1;
+        d.skew_put = Some(224);
+    });
+    assert_eq!(drain_snapshots(&mut out), (-11, 0, 0));
+    assert!(counters::stream_acc().tail_pending);
+    assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -16);
+    assert_eq!(drain_snapshots(&mut out), (0, 0, 0));
+    assert!(!counters::stream_acc().tail_pending);
+    assert_eq!(counters::rupti_pm_auto_close(0), 0);
+}
+
+#[test]
 fn failed_restart_retains_peak_and_floor_through_empty_checked_drain() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     let generation = restart_fixture(vec![
@@ -2259,15 +2483,8 @@ fn failed_restart_retains_peak_and_floor_through_empty_checked_drain() {
     assert_eq!(drain_generation(generation, &mut out), (0, 1, 0));
     assert_eq!(drain_generation(generation, &mut out), (0, 0, 0));
     let start = || counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1);
-    // A failed second discard blocks drains but must preserve both clock values.
-    DRIVER.with_borrow_mut(|d| d.fail_query = 4);
-    assert_eq!(start(), -5);
-    let acc = counters::stream_acc();
-    assert_eq!((acc.min_ts, acc.lts_clk_khz), (100, 1_917_000));
-    assert!(acc.backlog_dirty);
-    assert_eq!(drain_generation(generation, &mut out), (-16, 0, 0));
-    assert_eq!(current_lts(), 92_016_000_000);
-    for fault in ["setup", "sample", "rollback", "trigger"] {
+    let before = counters::stream_acc();
+    for fault in ["setup", "sample", "rollback"] {
         DRIVER.with_borrow_mut(|d| {
             d.writes.clear();
             d.gpu_time = 3_000_000;
@@ -2278,7 +2495,6 @@ fn failed_restart_retains_peak_and_floor_through_empty_checked_drain() {
                 0
             };
             d.reject_disarm = fault == "rollback";
-            d.truncate_activation = fault == "trigger";
         });
         assert_eq!(start(), if fault == "setup" { -16 } else { -5 });
         let acc = counters::stream_acc();
@@ -2286,34 +2502,43 @@ fn failed_restart_retains_peak_and_floor_through_empty_checked_drain() {
         assert_eq!(current_lts(), 92_016_000_000);
         assert_eq!(counters::armed_bases().is_empty(), fault != "rollback");
         DRIVER.with_borrow(|d| {
-            assert_eq!(d.writes.contains(&(0x24a694, 1)), fault == "trigger");
+            assert!(!d.writes.contains(&(0x24a694, 1)));
             if fault == "sample" {
                 assert!(d.writes.contains(&(0x18_0508, 0)));
             }
         });
-        if fault == "trigger" {
-            assert_eq!(drain_generation(generation, &mut out), (-16, 0, 0));
-        } else {
-            let (mut n, mut ov, mut peak) = (1, 1, 0);
-            assert_eq!(
-                unsafe {
-                    counters::rupti_pm_stream_drain_gen(
-                        0,
-                        generation,
-                        out.as_mut_ptr(),
-                        out.len(),
-                        &mut n,
-                        &mut ov,
-                        &mut peak,
-                    )
-                },
-                0
-            );
-            assert_eq!((n, ov, peak), (0, 0, 92_016_000_000));
-        }
+        assert_stream_unchanged(before, acc);
+        let (mut n, mut ov, mut peak) = (1, 1, 0);
+        assert_eq!(
+            unsafe {
+                counters::rupti_pm_stream_drain_gen(
+                    0,
+                    generation,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut n,
+                    &mut ov,
+                    &mut peak,
+                )
+            },
+            0
+        );
+        assert_eq!((n, ov, peak), (0, 0, 92_016_000_000));
         assert_eq!(counters::stream_acc().lts_clk_khz, 1_917_000);
         assert_eq!(current_lts(), 92_016_000_000);
     }
+    // A failed second discard blocks drains but must preserve both clock values.
+    DRIVER.with_borrow_mut(|d| {
+        d.fail_sample = 0;
+        d.reject_disarm = false;
+        d.fail_query = 4;
+    });
+    assert_eq!(start(), -5);
+    let acc = counters::stream_acc();
+    assert_eq!((acc.min_ts, acc.lts_clk_khz), (100, 1_917_000));
+    assert!(acc.backlog_dirty);
+    assert_eq!(drain_generation(generation, &mut out), (-16, 0, 0));
+    assert_eq!(current_lts(), 92_016_000_000);
     assert_eq!(start(), 0);
     assert_eq!(counters::stream_acc().min_ts, 3_000_000);
     assert_eq!(current_lts(), 0);

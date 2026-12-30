@@ -6770,7 +6770,7 @@ def rm_proto.Cursor.empty : RustM rm_proto.Cursor := do
     }
 
 /-- [rupti::counter_ops::discard_stream_backlog_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1809:0-1871:1
+    Source: 'src/core/counter_ops.rs', lines 1839:0-1897:1
     Visibility: public -/
 def counter_ops.discard_stream_backlog_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -6868,30 +6868,28 @@ def counter_ops.discard_stream_backlog_ops
                       let o ←
                         core.num.U64.checked_rem check.put
                           client.stream.buf_size
-                      let i2 ← core.option.Option.unwrap_or o 0#u64
-                      let a ←
-                        core.array.repeat 20#usize
-                          core.U32.Insts.CoreCloneClone 0#u32
-                      ok (0#i32, os3,
-                        {
-                          client
-                            with
-                            stream :=
-                              {
-                                client.stream
-                                  with
-                                  get := i2,
-                                  backlog_dirty := false,
-                                  overflow_seen := false,
-                                  overflow_remnant := false,
-                                  overflow_pending := false,
-                                  has_pending := false,
-                                  cur_ts := 0#u64,
-                                  prev_ts := 0#u64,
-                                  cur_words := a,
-                                  cur_sm0_parts := 0#u32
-                              }
-                        })
+                      let next_get ← core.option.Option.unwrap_or o 0#u64
+                      if next_get != client.stream.get
+                      then
+                        ok (0#i32, os3,
+                          {
+                            client
+                              with
+                              stream :=
+                                {
+                                  client.stream
+                                    with
+                                    get := next_get, backlog_dirty := true
+                                }
+                          })
+                      else
+                        ok (0#i32, os3,
+                          {
+                            client
+                              with
+                              stream :=
+                                { client.stream with backlog_dirty := true }
+                          })
         else
           let b ←
             if cur1.overflow != 0#u8
@@ -6949,30 +6947,27 @@ def counter_ops.discard_stream_backlog_ops
                   else
                     let o ←
                       core.num.U64.checked_rem check.put client.stream.buf_size
-                    let i2 ← core.option.Option.unwrap_or o 0#u64
-                    let a ←
-                      core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
-                        0#u32
-                    ok (0#i32, os2,
-                      {
-                        client
-                          with
-                          stream :=
-                            {
-                              client.stream
-                                with
-                                get := i2,
-                                backlog_dirty := false,
-                                overflow_seen := false,
-                                overflow_remnant := false,
-                                overflow_pending := false,
-                                has_pending := false,
-                                cur_ts := 0#u64,
-                                prev_ts := 0#u64,
-                                cur_words := a,
-                                cur_sm0_parts := 0#u32
-                            }
-                      })
+                    let next_get ← core.option.Option.unwrap_or o 0#u64
+                    if next_get != client.stream.get
+                    then
+                      ok (0#i32, os2,
+                        {
+                          client
+                            with
+                            stream :=
+                              {
+                                client.stream
+                                  with
+                                  get := next_get, backlog_dirty := true
+                              }
+                        })
+                    else
+                      ok (0#i32, os2,
+                        {
+                          client
+                            with
+                            stream := { client.stream with backlog_dirty := b }
+                        })
 
 /-- [rupti::counter_ops::activate_periodic_stream_ops]: loop body 0:
     Source: 'src/core/counter_ops.rs', lines 1379:4-1389:5
@@ -7461,7 +7456,7 @@ def pma.decode_pma_packet
           }
 
 /-- [rupti::counter_ops::drain_span_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1441:4-1487:5
+    Source: 'src/core/counter_ops.rs', lines 1441:4-1488:5
     Visibility: public -/
 @[rust_loop_body]
 def counter_ops.drain_span_ops_loop.body
@@ -7521,8 +7516,7 @@ def counter_ops.drain_span_ops_loop.body
                      cur_sm0_parts := 0#u32
                  }, out1, emitted1, off1, full))
           else
-            let a ←
-              core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+            let a ← Array.update acc.cur_words 4#usize 0#u32
             let off1 ← core.num.U64.saturating_add off 32#u64
             ok (cont
               ({
@@ -7530,7 +7524,7 @@ def counter_ops.drain_span_ops_loop.body
                    with
                    has_pending := true,
                    cur_ts := rec.timestamp_ns,
-                   prev_ts := 0#u64,
+                   prev_ts := acc.cur_ts,
                    cur_words := a,
                    cur_sm0_parts := 0#u32
                }, out, emitted, off1, full))
@@ -7574,7 +7568,7 @@ def counter_ops.drain_span_ops_loop.body
     else ok (done (off, acc, out, emitted))
 
 /-- [rupti::counter_ops::drain_span_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1441:4-1487:5
+    Source: 'src/core/counter_ops.rs', lines 1441:4-1488:5
     Visibility: public -/
 @[rust_loop]
 def counter_ops.drain_span_ops_loop
@@ -7592,7 +7586,7 @@ def counter_ops.drain_span_ops_loop
     (acc, out, emitted, off, full)
 
 /-- [rupti::counter_ops::drain_span_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1429:0-1489:1
+    Source: 'src/core/counter_ops.rs', lines 1429:0-1490:1
     Visibility: public -/
 def counter_ops.drain_span_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7607,7 +7601,7 @@ def counter_ops.drain_span_ops
     start len 0#u64 false
 
 /-- [rupti::counter_ops::drain_overflow_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1491:0-1545:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1492:0-1547:1 -/
 def counter_ops.drain_overflow_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (channel : Std.U32)
@@ -7679,6 +7673,7 @@ def counter_ops.drain_overflow_ops
                       overflow_remnant := (i3 != 0#u64),
                       overflow_pending := (ack1.overflow != 0#u8),
                       has_pending := false,
+                      cur_ts := 0#u64,
                       prev_ts := 0#u64,
                       cur_words := a,
                       cur_sm0_parts := 0#u32
@@ -7704,6 +7699,7 @@ def counter_ops.drain_overflow_ops
                           overflow_remnant := false,
                           overflow_pending := false,
                           has_pending := false,
+                          cur_ts := 0#u64,
                           prev_ts := 0#u64,
                           cur_words := a,
                           cur_sm0_parts := 0#u32
@@ -7723,6 +7719,7 @@ def counter_ops.drain_overflow_ops
                           overflow_remnant := (i3 != 0#u64),
                           overflow_pending := (ack1.overflow != 0#u8),
                           has_pending := false,
+                          cur_ts := 0#u64,
                           prev_ts := 0#u64,
                           cur_words := a,
                           cur_sm0_parts := 0#u32
@@ -7743,6 +7740,7 @@ def counter_ops.drain_overflow_ops
                         overflow_remnant := (i3 != 0#u64),
                         overflow_pending := (ack1.overflow != 0#u8),
                         has_pending := false,
+                        cur_ts := 0#u64,
                         prev_ts := 0#u64,
                         cur_words := a,
                         cur_sm0_parts := 0#u32
@@ -7768,6 +7766,7 @@ def counter_ops.drain_overflow_ops
                     overflow_remnant := (i3 != 0#u64),
                     overflow_pending := false,
                     has_pending := false,
+                    cur_ts := 0#u64,
                     prev_ts := 0#u64,
                     cur_words := a,
                     cur_sm0_parts := 0#u32
@@ -7793,6 +7792,7 @@ def counter_ops.drain_overflow_ops
                         overflow_remnant := false,
                         overflow_pending := false,
                         has_pending := false,
+                        cur_ts := 0#u64,
                         prev_ts := 0#u64,
                         cur_words := a,
                         cur_sm0_parts := 0#u32
@@ -7812,6 +7812,7 @@ def counter_ops.drain_overflow_ops
                         overflow_remnant := (i3 != 0#u64),
                         overflow_pending := false,
                         has_pending := false,
+                        cur_ts := 0#u64,
                         prev_ts := 0#u64,
                         cur_words := a,
                         cur_sm0_parts := 0#u32
@@ -7832,6 +7833,7 @@ def counter_ops.drain_overflow_ops
                       overflow_remnant := (i3 != 0#u64),
                       overflow_pending := false,
                       has_pending := false,
+                      cur_ts := 0#u64,
                       prev_ts := 0#u64,
                       cur_words := a,
                       cur_sm0_parts := 0#u32
@@ -7864,7 +7866,7 @@ def pma.span
           ok (core.option.Option.Some (tail, rest, rest))
 
 /-- [rupti::counter_ops::drain_decode_ack_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1549:0-1611:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1551:0-1613:1 -/
 def counter_ops.drain_decode_ack_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
@@ -7933,7 +7935,7 @@ def counter_ops.drain_decode_ack_ops
     else ok ((0#i32, consumed), os1, client, out2, committed_emitted)
 
 /-- [rupti::counter_ops::flush_stopped_tail_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1613:0-1636:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1615:0-1638:1 -/
 def counter_ops.flush_stopped_tail_ops
   (client : counter_ops.ClientState) (peak : Std.U32)
   (out : Slice counter_ops.FullSnapshot) (emitted : Std.Usize) :
@@ -8032,12 +8034,31 @@ def counter_ops.flush_stopped_tail_ops
          }, out1, emitted1)
 
 /-- [rupti::counter_ops::MAX_STOPPED_DRAIN_PASSES]
-    Source: 'src/core/counter_ops.rs', lines 1638:0-1638:43 -/
+    Source: 'src/core/counter_ops.rs', lines 1640:0-1640:43 -/
 @[global_simps, irreducible]
 def counter_ops.MAX_STOPPED_DRAIN_PASSES : Std.Usize := 16#usize
 
+/-- [rupti::counter_ops::cursor_matches_get]:
+    Source: 'src/core/counter_ops.rs', lines 1643:0-1649:1
+    Visibility: public -/
+def counter_ops.cursor_matches_get
+  (get : Std.U64) (available : Std.U64) (put : Std.U64) (size : Std.U64) :
+  RustM Bool
+  := do
+  if size < 32#u64
+  then ok false
+  else
+    let s ← lift (UScalar.cast .U128 size)
+    let i ← lift (UScalar.cast .U128 get)
+    let i1 ← lift (UScalar.cast .U128 available)
+    let i2 ← i + i1
+    let i3 ← i2 % s
+    let i4 ← lift (UScalar.cast .U128 put)
+    let i5 ← i4 % s
+    ok (i3 = i5)
+
 /-- [rupti::counter_ops::confirm_stopped_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1640:0-1666:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1651:0-1685:1 -/
 def counter_ops.confirm_stopped_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (channel : Std.U32) (passes : Std.Usize) :
@@ -8063,19 +8084,25 @@ def counter_ops.confirm_stopped_ops
         { client with stream := { client.stream with overflow_pending := true }
         })
     else
-      if check1.available != 0#u64
+      let b ←
+        counter_ops.cursor_matches_get client.stream.get check1.available
+          check1.put client.stream.buf_size
+      if b
       then
-        let i ← lift (check1.available &&& 31#u64)
-        if i != 0#u64
-        then ok (((-11)#i32, 0#u64), os1, client)
-        else
-          if passes >= counter_ops.MAX_STOPPED_DRAIN_PASSES
+        if check1.available != 0#u64
+        then
+          let i ← lift (check1.available &&& 31#u64)
+          if i != 0#u64
           then ok (((-11)#i32, 0#u64), os1, client)
-          else ok ((0#i32, check1.available), os1, client)
-      else ok ((0#i32, check1.available), os1, client)
+          else
+            if passes >= counter_ops.MAX_STOPPED_DRAIN_PASSES
+            then ok (((-11)#i32, 0#u64), os1, client)
+            else ok ((0#i32, check1.available), os1, client)
+        else ok ((0#i32, check1.available), os1, client)
+      else ok (((-11)#i32, 0#u64), os1, client)
 
 /-- [rupti::counter_ops::drain_batches_ops]: loop body 0:
-    Source: 'src/core/counter_ops.rs', lines 1696:4-1747:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1715:4-1766:1 -/
 @[rust_loop_body]
 def counter_ops.drain_batches_ops_loop.body
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (channel : Std.U32)
@@ -8191,7 +8218,7 @@ def counter_ops.drain_batches_ops_loop.body
       ok (done (0#i32, committed_emitted1, os, client1, out1))
 
 /-- [rupti::counter_ops::drain_batches_ops]: loop 0:
-    Source: 'src/core/counter_ops.rs', lines 1696:4-1747:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1715:4-1766:1 -/
 @[rust_loop]
 def counter_ops.drain_batches_ops_loop
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -8208,7 +8235,7 @@ def counter_ops.drain_batches_ops_loop
     (os, client, avail, out, committed_emitted, passes)
 
 /-- [rupti::counter_ops::drain_batches_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1684:0-1747:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1703:0-1766:1 -/
 def counter_ops.drain_batches_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
@@ -8223,7 +8250,7 @@ def counter_ops.drain_batches_ops
   ok ((i, i1), os1, client1, out1)
 
 /-- [rupti::counter_ops::drain_passes_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1668:0-1682:1 -/
+    Source: 'src/core/counter_ops.rs', lines 1687:0-1701:1 -/
 def counter_ops.drain_passes_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
   (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
@@ -8250,7 +8277,7 @@ def counter_ops.drain_passes_ops
       out1)
 
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1749:0-1805:1
+    Source: 'src/core/counter_ops.rs', lines 1768:0-1835:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -8380,58 +8407,54 @@ def counter_ops.drain_client_ops
                       let o1 := as_mut_back (core.option.Option.Some cs)
                       ok (t, os3, { active with owned := o1 }, out)
                     else
-                      let i ← lift (~~~ 31#u64)
-                      let avail ← lift (cur2.available &&& i)
-                      let i1 ← lift (cur2.available &&& 31#u64)
-                      if i1 = 0#u64
+                      if client.stream.streaming
                       then
-                        let (t, os3, cs, out1) ←
-                          counter_ops.drain_passes_ops CounterOsInst os2
-                            {
-                              client
-                                with
-                                stream :=
-                                  {
-                                    client.stream
-                                      with
-                                      overflow_remnant := false
-                                  }
-                            } channel active.peak avail out
-                        let o1 := as_mut_back (core.option.Option.Some cs)
-                        ok (t, os3, { active with owned := o1 }, out1)
-                      else
-                        if client.stream.streaming
+                        let i ← lift (~~~ 31#u64)
+                        let avail ← lift (cur2.available &&& i)
+                        let i1 ← lift (cur2.available &&& 31#u64)
+                        if i1 = 0#u64
                         then
                           let (t, os3, cs, out1) ←
                             counter_ops.drain_passes_ops CounterOsInst os2
-                              client channel active.peak avail out
+                              {
+                                client
+                                  with
+                                  stream :=
+                                    {
+                                      client.stream
+                                        with
+                                        overflow_remnant := false
+                                    }
+                              } channel active.peak avail out
                           let o1 := as_mut_back (core.option.Option.Some cs)
                           ok (t, os3, { active with owned := o1 }, out1)
                         else
-                          if avail = 0#u64
+                          if client.stream.streaming
                           then
-                            let o1 :=
-                              as_mut_back (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    stream :=
-                                      { client.stream with tail_pending := true
-                                      }
-                                })
-                            ok (((-11)#i32, 0#usize, false), os2,
-                              { active with owned := o1 }, out)
+                            let (t, os3, cs, out1) ←
+                              counter_ops.drain_passes_ops CounterOsInst os2
+                                client channel active.peak avail out
+                            let o1 := as_mut_back (core.option.Option.Some cs)
+                            ok (t, os3, { active with owned := o1 }, out1)
                           else
-                            if client.stream.overflow_seen
+                            if avail = 0#u64
                             then
-                              let (t, os3, cs, out1) ←
-                                counter_ops.drain_passes_ops CounterOsInst os2
-                                  client channel active.peak avail out
                               let o1 :=
-                                as_mut_back (core.option.Option.Some cs)
-                              ok (t, os3, { active with owned := o1 }, out1)
+                                as_mut_back (core.option.Option.Some
+                                  {
+                                    client
+                                      with
+                                      stream :=
+                                        {
+                                          client.stream
+                                            with
+                                            tail_pending := true
+                                        }
+                                  })
+                              ok (((-11)#i32, 0#usize, false), os2,
+                                { active with owned := o1 }, out)
                             else
-                              if client.stream.overflow_remnant
+                              if client.stream.overflow_seen
                               then
                                 let (t, os3, cs, out1) ←
                                   counter_ops.drain_passes_ops CounterOsInst
@@ -8440,6 +8463,67 @@ def counter_ops.drain_client_ops
                                   as_mut_back (core.option.Option.Some cs)
                                 ok (t, os3, { active with owned := o1 }, out1)
                               else
+                                if client.stream.overflow_remnant
+                                then
+                                  let (t, os3, cs, out1) ←
+                                    counter_ops.drain_passes_ops CounterOsInst
+                                      os2 client channel active.peak avail out
+                                  let o1 :=
+                                    as_mut_back (core.option.Option.Some cs)
+                                  ok (t, os3, { active with owned := o1 },
+                                    out1)
+                                else
+                                  let o1 :=
+                                    as_mut_back (core.option.Option.Some
+                                      {
+                                        client
+                                          with
+                                          stream :=
+                                            {
+                                              client.stream
+                                                with
+                                                tail_pending := true
+                                            }
+                                      })
+                                  ok (((-11)#i32, 0#usize, false), os2,
+                                    { active with owned := o1 }, out)
+                      else
+                        let b ←
+                          counter_ops.cursor_matches_get client.stream.get
+                            cur2.available cur2.put client.stream.buf_size
+                        if b
+                        then
+                          let i ← lift (~~~ 31#u64)
+                          let avail ← lift (cur2.available &&& i)
+                          let i1 ← lift (cur2.available &&& 31#u64)
+                          if i1 = 0#u64
+                          then
+                            let (t, os3, cs, out1) ←
+                              counter_ops.drain_passes_ops CounterOsInst os2
+                                {
+                                  client
+                                    with
+                                    stream :=
+                                      {
+                                        client.stream
+                                          with
+                                          overflow_remnant := false
+                                      }
+                                } channel active.peak avail out
+                            let o1 := as_mut_back (core.option.Option.Some cs)
+                            ok (t, os3, { active with owned := o1 }, out1)
+                          else
+                            if client.stream.streaming
+                            then
+                              let (t, os3, cs, out1) ←
+                                counter_ops.drain_passes_ops CounterOsInst os2
+                                  client channel active.peak avail out
+                              let o1 :=
+                                as_mut_back (core.option.Option.Some cs)
+                              ok (t, os3, { active with owned := o1 }, out1)
+                            else
+                              if avail = 0#u64
+                              then
                                 let o1 :=
                                   as_mut_back (core.option.Option.Some
                                     {
@@ -8454,9 +8538,56 @@ def counter_ops.drain_client_ops
                                     })
                                 ok (((-11)#i32, 0#usize, false), os2,
                                   { active with owned := o1 }, out)
+                              else
+                                if client.stream.overflow_seen
+                                then
+                                  let (t, os3, cs, out1) ←
+                                    counter_ops.drain_passes_ops CounterOsInst
+                                      os2 client channel active.peak avail out
+                                  let o1 :=
+                                    as_mut_back (core.option.Option.Some cs)
+                                  ok (t, os3, { active with owned := o1 },
+                                    out1)
+                                else
+                                  if client.stream.overflow_remnant
+                                  then
+                                    let (t, os3, cs, out1) ←
+                                      counter_ops.drain_passes_ops
+                                        CounterOsInst os2 client channel
+                                        active.peak avail out
+                                    let o1 :=
+                                      as_mut_back (core.option.Option.Some cs)
+                                    ok (t, os3, { active with owned := o1 },
+                                      out1)
+                                  else
+                                    let o1 :=
+                                      as_mut_back (core.option.Option.Some
+                                        {
+                                          client
+                                            with
+                                            stream :=
+                                              {
+                                                client.stream
+                                                  with
+                                                  tail_pending := true
+                                              }
+                                        })
+                                    ok (((-11)#i32, 0#usize, false), os2,
+                                      { active with owned := o1 }, out)
+                        else
+                          let o1 :=
+                            as_mut_back (core.option.Option.Some
+                              {
+                                client
+                                  with
+                                  stream :=
+                                    { client.stream with tail_pending := true }
+                              })
+                          ok (((-11)#i32, 0#usize, false), os2,
+                            { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1873:0-1968:1
+    Source: 'src/core/counter_ops.rs', lines 1899:0-1994:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9512,7 +9643,7 @@ def counter_ops.stream_start_slot_ops
                           ok (rc, os3, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1970:0-1985:1
+    Source: 'src/core/counter_ops.rs', lines 1996:0-2011:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9557,7 +9688,7 @@ def counter_ops.stream_stop_slot_ops
         ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1987:0-2002:1
+    Source: 'src/core/counter_ops.rs', lines 2013:0-2028:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9598,7 +9729,7 @@ def counter_ops.stream_drain_slot_ops
         ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 2005:0-2016:1
+    Source: 'src/core/counter_ops.rs', lines 2031:0-2042:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -9610,22 +9741,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 2006:4-2006:46 -/
+    Source: 'src/core/counter_ops.rs', lines 2032:4-2032:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 2007:4-2007:44 -/
+    Source: 'src/core/counter_ops.rs', lines 2033:4-2033:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 2008:4-2008:42 -/
+    Source: 'src/core/counter_ops.rs', lines 2034:4-2034:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 2009:4-2009:47 -/
+    Source: 'src/core/counter_ops.rs', lines 2035:4-2035:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

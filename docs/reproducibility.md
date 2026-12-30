@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,750 theorems across 26,745 audited declarations |
-| Executable value semantics | 570/570 functions and 226/226 loop definitions and bodies (796/796 total) |
-| Control flow | 2,612 distinct MIR bodies and 34,050 blocks from 44/44 Rust files, 1,213 `Requires` claims in 1,211 theorems |
-| Production code | 33,317 SLOC, including 9,812 verified core (29.45%) and 23,505 native TCB (70.55%) |
+| Byte-identical extraction and proof audit | 2,768 theorems across 26,814 audited declarations |
+| Executable value semantics | 571/571 functions and 226/226 loop definitions and bodies (797/797 total) |
+| Control flow | 2,613 distinct MIR bodies and 34,072 blocks from 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,339 SLOC, including 9,834 verified core (29.50%) and 23,505 native TCB (70.50%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 11 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 65 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 69 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -138,7 +138,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 65 OpenRM tests compares all 8,192 unit masks with the
+One of the 69 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -189,7 +189,7 @@ the backlog to 99 bytes. Start acknowledges 96 and 29 more bytes arrive
 during that operation. The next discard consumes the completed packet.
 The test independently holds overflow high and skews an otherwise empty
 write position by three bytes. Neither permits setup writes. A clean check
-at byte 128 releases the channel. The restarted stream emits only the two
+at byte 128 permits setup. Successful activation releases the channel. The restarted stream emits only the two
 new timestamps and publishes the 1,917,000 kHz peak of 92,016,000,000 sectors/s.
 
 In `restart_discards_setup_dma_and_filters_inflight_triggers_and_orphans`,
@@ -243,6 +243,26 @@ leave the registers untouched. Clear overflow and restart. Check for an
 empty first drain, zero timestamps and zero LTS peak before exposing 96
 fresh bytes. Only 2,000,000 and 2,100,000 ns and the new peak of
 92,016,000,000 sectors/s should appear.
+
+In `late_stopped_trigger_preserves_cumulative_counters_and_lts_peak`,
+compare one stopped drain with a split after the first 96 bytes. The late
+trigger at 200,000 ns follows a flushed snapshot at 100,000 ns. Check that
+the LTS total rises from 200 to 250 and the peak reaches 92,016,000,000
+sectors/s in both runs. After overflow, both trigger times must be zero.
+The next trigger and its 391,700 cycles must leave the peak unchanged.
+
+In `failed_activation_stays_dirty_across_failed_restart`, truncate the
+trigger reply, then allow all four cursor queries and fail GPU sampling
+with `-5`. Expose 96 late bytes at 2,000,000 and 2,100,000 ns. Drain must
+return `-16` without consuming them or replacing the prior peak. A
+successful restart discards those bytes, clears the peak and installs
+3,000,000 ns as the new floor. Repeat a sampling failure after consuming
+a full ring or moving only the cursor. Both cases must block Drain.
+
+In `stopped_confirmation_rejects_inconsistent_aligned_put`, report
+`get = 96`, zero available bytes and `put = 128` on confirmation and
+again on the next drain. Expect `-11` each time with the snapshot still
+pending. Supply 96 coherent bytes and check for totals of 250 and 325.
 
 With no packets available, inject overflow on the first read and fail the
 second. Separately inject skew and then overflow on the second read alone.

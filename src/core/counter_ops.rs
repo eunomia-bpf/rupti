@@ -1463,9 +1463,10 @@ pub fn drain_span_ops<O: CounterOs>(
                     full = true;
                 }
             } else {
-                acc.cur_words = [0; 20];
+                // A stopped flush ends the window but keeps the session totals.
+                acc.cur_words[4] = 0;
                 acc.cur_sm0_parts = 0;
-                acc.prev_ts = 0;
+                acc.prev_ts = acc.cur_ts;
                 acc.cur_ts = rec.timestamp_ns;
                 acc.has_pending = true;
                 off = off.saturating_add(32);
@@ -1527,6 +1528,7 @@ fn drain_overflow_ops<O: CounterOs>(
     client.stream.has_pending = false;
     // Break the timestamp pair across the gap, retaining the observed peak.
     client.stream.prev_ts = 0;
+    client.stream.cur_ts = 0;
     client.stream.cur_words = [0; 20];
     client.stream.cur_sm0_parts = 0;
     // A stopped channel gets one retry to recover a transient gap.
@@ -1637,6 +1639,15 @@ fn flush_stopped_tail_ops(
 
 const MAX_STOPPED_DRAIN_PASSES: usize = 16;
 
+/// A stopped cursor must describe one consistent ring position, even at wrap.
+pub fn cursor_matches_get(get: u64, available: u64, put: u64, size: u64) -> bool {
+    if size < 32 {
+        return false;
+    }
+    let s = size as u128;
+    ((get as u128 + available as u128) % s) == ((put as u128) % s)
+}
+
 fn confirm_stopped_ops<O: CounterOs>(
     os: &mut O,
     client: &mut ClientState,
@@ -1657,6 +1668,14 @@ fn confirm_stopped_ops<O: CounterOs>(
     }
     if check.overflow != 0 {
         client.stream.overflow_pending = true;
+        return (-11, 0);
+    }
+    if !cursor_matches_get(
+        client.stream.get,
+        check.available,
+        check.put,
+        client.stream.buf_size,
+    ) {
         return (-11, 0);
     }
     if check.available != 0 && ((check.available & 31) != 0 || passes >= MAX_STOPPED_DRAIN_PASSES) {
@@ -1790,6 +1809,17 @@ pub fn drain_client_ops<O: CounterOs>(
     if cur.overflow != 0 || client.stream.overflow_pending || gap_remnant {
         return drain_overflow_ops(os, client, channel, cur, !out.is_empty());
     }
+    if !streaming
+        && !cursor_matches_get(
+            client.stream.get,
+            cur.available,
+            cur.put,
+            client.stream.buf_size,
+        )
+    {
+        client.stream.tail_pending = true;
+        return (-11, 0, false);
+    }
     let avail = cur.available & !31;
     if (cur.available & 31) == 0 {
         client.stream.overflow_remnant = false;
@@ -1827,7 +1857,7 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     }
     let avail = cur.available & !31;
     if avail > 0 {
-        // Block drains until confirmation, even if the acknowledgement fails.
+        // Block drains until a successful start, even if the acknowledgement fails.
         client.stream.backlog_dirty = true;
         let mut ack = Cursor::empty();
         ack.channel = channel;
@@ -1857,16 +1887,12 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     if check.available != 0 || (check.put & 31) != 0 || check.put != cur.put {
         return -11;
     }
-    client.stream.get = check.put.checked_rem(size).unwrap_or(0);
-    client.stream.backlog_dirty = false;
-    client.stream.overflow_pending = false;
-    client.stream.overflow_seen = false;
-    client.stream.overflow_remnant = false;
-    client.stream.has_pending = false;
-    client.stream.prev_ts = 0;
-    client.stream.cur_ts = 0;
-    client.stream.cur_words = [0; 20];
-    client.stream.cur_sm0_parts = 0;
+    // Only successful activation can retire the old session and allow drains.
+    let next_get = check.put.checked_rem(size).unwrap_or(0);
+    if next_get != client.stream.get {
+        client.stream.backlog_dirty = true;
+        client.stream.get = next_get;
+    }
     0
 }
 
