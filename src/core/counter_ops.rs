@@ -1472,15 +1472,22 @@ pub fn drain_span_ops<O: CounterOs>(
                 off = off.saturating_add(32);
             }
         } else {
-            if rec.kind == 2 && acc.has_pending {
-                pma::pma_record_apply(&mut acc.cur_words, &rec);
-                if rec.tag == pma::PMA_TAG_SM0 {
-                    acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
-                } else if rec.tag == pma::PMA_TAG_FBP_LTS {
-                    let khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
-                    if khz > acc.lts_clk_khz {
-                        acc.lts_clk_khz = khz;
+            if rec.kind == 2 {
+                if acc.has_pending {
+                    pma::pma_record_apply(&mut acc.cur_words, &rec);
+                    if rec.tag == pma::PMA_TAG_SM0 {
+                        acc.cur_sm0_parts = acc.cur_sm0_parts.saturating_add(1);
+                    } else if rec.tag == pma::PMA_TAG_FBP_LTS {
+                        let khz = lts_clock_khz(rec.elapsed, acc.prev_ts, acc.cur_ts);
+                        if khz > acc.lts_clk_khz {
+                            acc.lts_clk_khz = khz;
+                        }
                     }
+                } else if acc.cur_ts != 0 {
+                    // The stopped flush already published this trigger. Consume
+                    // the late counter and report the gap before decoding more.
+                    acc.overflow_pending = true;
+                    full = true;
                 }
             }
             off = off.saturating_add(32);
@@ -1576,7 +1583,7 @@ fn drain_decode_ack_ops<O: CounterOs>(
         &mut pass_emitted,
     );
     let mut consumed = c1;
-    if c1 == first && second >= 32 {
+    if c1 == first && second >= 32 && !staged.overflow_pending {
         consumed = consumed.saturating_add(drain_span_ops(
             os,
             base,

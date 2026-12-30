@@ -2648,14 +2648,16 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
           obtain ⟨j, add, body⟩ := bind_success body
           simp only [RustM.ok.injEq] at body; subst action
           exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl (stepOff j add)⟩
-      · obtain ⟨a, update, body⟩ := bind_success body
+      · obtain ⟨⟨a, stop⟩, update, body⟩ := bind_success body
         obtain ⟨j, add, body⟩ := bind_success body
         simp only [RustM.ok.injEq] at body; subst action
         split at update
-        · obtain ⟨⟨_, _, _⟩, _, update⟩ := bind_success update
-          apply RustM.ok_injective at update; subst a
+        · obtain ⟨⟨_, _, _, _, _⟩, _, update⟩ := bind_success update
+          apply RustM.ok_injective at update
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj update
           exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, id, rfl, .inl (stepOff j add)⟩
-        · simp at update; subst a
+        · simp at update
+          obtain ⟨rfl, rfl⟩ := update
           exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, id, rfl, .inl (stepOff j add)⟩
     obtain ⟨a,b,i,j,stop,rfl,tail,streaming,owner,cursor,retry,pending,capacity,progress⟩ := advance
     simp at enough
@@ -2694,11 +2696,13 @@ theorem drain_decode_ack_ops_commit {O : Type} (inst : counter_ops.CounterOs O)
       (client.stream.get, first) peak { client.stream with overflow_remnant := false } out n =
         ok (c1, staged, out1, emitted))
     (readTail : (if c1 = first then
-        if second ≥ 32#u64 then do
-          let (c2, acc, buf, n) ← counter_ops.drain_span_ops inst fenced
-            client.mapping.address (0#u64, second) peak staged out1 emitted
-          let total ← core.num.U64.saturating_add c1 c2
-          ok (buf, acc, n, total)
+        if second ≥ 32#u64 then
+          if staged.overflow_pending then ok (out1, staged, emitted, c1)
+          else do
+            let (c2, acc, buf, n) ← counter_ops.drain_span_ops inst fenced
+              client.mapping.address (0#u64, second) peak staged out1 emitted
+            let total ← core.num.U64.saturating_add c1 c2
+            ok (buf, acc, n, total)
         else ok (out1, staged, emitted, c1)
       else ok (out1, staged, emitted, c1)) = ok (out2, staged', emitted', consumed))
     (positive : consumed > 0#u64)
@@ -2785,6 +2789,7 @@ private theorem decode_preserves_tail {O : Type} (inst : counter_ops.CounterOs O
     have kept : acc.tail_pending = client.stream.tail_pending ∧ data.val.length = out.val.length ∧
         acc.gen_owned = client.stream.gen_owned := by
       split_ifs at tail
+      rotate_left
       · obtain ⟨⟨c2, _, _, _⟩, read2, tail⟩ := bind_success tail
         obtain ⟨_, _, tail⟩ := bind_success tail
         simp at tail
@@ -3132,6 +3137,7 @@ theorem drain_decode_ack_ops_aligned {O : Type} (inst : counter_ops.CounterOs O)
     have joined : consumed.val % 32 = 0 ∧ acc.get = client.stream.get ∧
         acc.overflow_seen = client.stream.overflow_seen := by
       split_ifs at tail
+      rotate_left
       · obtain ⟨⟨c2, _, _, _⟩, read2, tail⟩ := bind_success tail
         obtain ⟨total, add, tail⟩ := bind_success tail
         simp at tail
@@ -3256,11 +3262,13 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       (client.stream.get, first) active.peak { client.stream with overflow_remnant := false } out 0#usize =
         ok (c1, staged, out1, emitted))
     (readTail : (if c1 = first then
-        if second ≥ 32#u64 then do
-          let (c2, acc, buf, n) ← counter_ops.drain_span_ops inst fenced
-            client.mapping.address (0#u64, second) active.peak staged out1 emitted
-          let total ← core.num.U64.saturating_add c1 c2
-          ok (buf, acc, n, total)
+        if second ≥ 32#u64 then
+          if staged.overflow_pending then ok (out1, staged, emitted, c1)
+          else do
+            let (c2, acc, buf, n) ← counter_ops.drain_span_ops inst fenced
+              client.mapping.address (0#u64, second) active.peak staged out1 emitted
+            let total ← core.num.U64.saturating_add c1 c2
+            ok (buf, acc, n, total)
         else ok (out1, staged, emitted, c1)
       else ok (out1, staged, emitted, c1)) = ok (out2, staged', emitted', consumed))
     (positive : consumed > 0#u64)
@@ -4284,17 +4292,152 @@ theorem drain_span_ops_drop_packet {O : Type} (inst : counter_ops.CounterOs O) (
     (read : inst.read_pma_packet os base addr = ok words)
     (decode : pma.decode_pma_packet words = ok rec)
     (drop : (rec.kind = 1#u8 ∧ rec.timestamp_ns < acc.min_ts) ∨
-      (rec.kind = 2#u8 ∧ acc.has_pending = false)) :
+      (rec.kind = 2#u8 ∧ acc.has_pending = false ∧ acc.cur_ts = 0#u64)) :
     counter_ops.drain_span_ops_loop.body inst os base peak start len acc out emitted off false =
       ok (.cont (acc, out, emitted, UScalar.saturating_add off 32#u64, false)) := by
   simp at enough
-  rcases drop with ⟨kind, stale⟩ | ⟨kind, orphan⟩
+  rcases drop with ⟨kind, stale⟩ | ⟨kind, orphan, zero⟩
   · simp at stale
     simp [counter_ops.drain_span_ops_loop.body, room, enough, address, read, decode, kind, stale,
       CoreModels.core.num.U64.saturating_add, rust_primitives.arithmetic.saturating_add_u64]
-  · simp [counter_ops.drain_span_ops_loop.body, room, enough, address, read, decode, kind, orphan,
+  · simp [counter_ops.drain_span_ops_loop.body, room, enough, address, read, decode, kind, orphan, zero,
       CoreModels.core.num.U64.saturating_add, rust_primitives.arithmetic.saturating_add_u64]
-    rw [← orphan]
+    rw [← orphan, ← zero]
+
+/-- Even if more packets are readable, consume only the counter whose
+    trigger was already published. The next loop test exits on full. -/
+theorem drain_span_ops_delayed_counter {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+    (base : Usize) (peak : U32) (start len : U64) (acc : counter_ops.StreamAcc)
+    (out : Slice counter_ops.FullSnapshot) (n : Usize)
+    (words : Array U32 8#usize) (rec : pma.PmaRecord)
+    (enough : len ≥ 32#u64)
+    (read : inst.read_pma_packet os base start = ok words)
+    (decode : pma.decode_pma_packet words = ok rec) (kind : rec.kind = 2#u8)
+    (flushed : acc.has_pending = false) (stamp : acc.cur_ts ≠ 0#u64) :
+    counter_ops.drain_span_ops inst os base (start, len) peak acc out n =
+      ok (32#u64, { acc with overflow_pending := true }, out, n) := by
+  have sub : CoreModels.core.num.U64.saturating_sub len 0#u64 = ok len := by
+    simp [CoreModels.core.num.U64.saturating_sub, rust_primitives.arithmetic.saturating_sub_u64,
+      UScalar.saturating_sub]
+  have addr : CoreModels.core.num.U64.wrapping_add start 0#u64 = ok start := by
+    simp [CoreModels.core.num.U64.wrapping_add, rust_primitives.arithmetic.wrapping_add_u64,
+      U64.wrapping_add, UScalar.wrapping_add]
+  have step : counter_ops.drain_span_ops_loop.body inst os base peak start len acc out n 0#u64 false =
+      ok (.cont ({ acc with overflow_pending := true }, out, n, 32#u64, true)) := by
+    simp at enough
+    simp [counter_ops.drain_span_ops_loop.body, sub, enough, addr, read, decode, kind, flushed,
+      stamp, CoreModels.core.num.U64.saturating_add, rust_primitives.arithmetic.saturating_add_u64]
+    simp [UScalar.saturating_add, U64.max_eq]
+    rfl
+  change counter_ops.drain_span_ops_loop inst os base peak acc out n start len 0#u64 false = _
+  unfold counter_ops.drain_span_ops_loop
+  rw [loop.eq_def]
+  simp only [step, bind_ok]
+  rw [loop.eq_def]
+  simp [counter_ops.drain_span_ops_loop.body]
+
+def afterDelayedCounter (client : counter_ops.ClientState) :=
+  { client with stream := { client.stream with
+      get := ⟨(client.stream.get.bv + 32#64) % client.stream.buf_size.bv⟩,
+      overflow_remnant := false, overflow_pending := true, tail_pending := true } }
+
+/-- A stopped batch commits exactly one packet and returns the prior prefix.
+    No assumption on the contents or length of the wrapped span is needed. -/
+theorem drain_batches_ops_delayed_counter {O : Type} (inst : counter_ops.CounterOs O)
+    (os fenced acked : O) (client : counter_ops.ClientState) (channel peak : U32)
+    (prof : profiler_ops.RmIds) (empty reply : rm_proto.Cursor) (avail first second next : U64)
+    (out : Slice counter_ops.FullSnapshot) (n passes cap : Usize)
+    (words : Array U32 8#usize) (rec : pma.PmaRecord)
+    (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (positive : avail > 0#u64)
+    (spans : pma.span client.stream.get avail client.stream.buf_size false =
+      ok (.Some (first, second, next)))
+    (enough : first ≥ 32#u64)
+    (fence : inst.acquire_fence os = ok fenced)
+    (read : inst.read_pma_packet fenced client.mapping.address client.stream.get = ok words)
+    (decode : pma.decode_pma_packet words = ok rec) (kind : rec.kind = 2#u8)
+    (flushed : client.stream.has_pending = false) (stamp : client.stream.cur_ts ≠ 0#u64)
+    (ack : inst.pm_update fenced prof { empty with consumed := 32#u64, channel } =
+      ok (0#i32, acked, reply)) :
+    counter_ops.drain_batches_ops_loop inst os client channel peak avail out false cap n passes =
+      ok ((if n > 0#usize then 0#i32 else (-11)#i32), n, acked, afterDelayedCounter client, out) := by
+  let staged := { client.stream with overflow_remnant := false, overflow_pending := true }
+  have packet := drain_span_ops_delayed_counter inst fenced client.mapping.address peak
+    client.stream.get first { client.stream with overflow_remnant := false } out n words rec
+    enough read decode kind flushed stamp
+  have commit := drain_decode_ack_ops_commit inst os fenced acked client channel peak prof empty reply
+    avail first second next 32#u64 32#u64 out out out n n n staged staged 0#i32
+    size profiler init spans fence packet (by simp [staged])
+    (by decide) ack
+  simp only [ne_eq, not_true_eq_false, ite_false] at commit
+  rw [drain_batches_ops_ack_overflow inst os acked client _ channel peak avail 32#u64 out out
+    n n passes cap false 0#i32 positive commit (by unfold latchOverflow; split <;> rfl)]
+  simp [rearm, latchOverflow, staged, afterDelayedCounter]
+
+/-- From a delayed counter through two public reads. The first read preserves
+    the empty-overflow retry bit and does not query for confirmation. With a
+    synchronized cursor and successful discard, the next read reports loss
+    and breaks the timestamp pair, even without a hardware overflow flag. -/
+theorem drain_client_ops_delayed_counter_recovery {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried fenced acked checked final : O) (active : counter_ops.ActiveState)
+    (client : counter_ops.ClientState) (out : Slice counter_ops.FullSnapshot)
+    (channel : U32) (prof : profiler_ops.RmIds) (empty cur reply gap discard : rm_proto.Cursor)
+    (first second next : U64) (words : Array U32 8#usize) (rec : pma.PmaRecord)
+    (owned : active.owned = .Some client) (chan : client.channel = .Some channel)
+    (safe : client.stream.trigger_dirty = false) (fresh : client.stream.backlog_dirty = false)
+    (mapped : client.mapping.address ≠ 0#usize) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (consistent : counter_ops.cursor_matches_get client.stream.get cur.available cur.put client.stream.buf_size = ok true)
+    (clear : client.stream.overflow_pending = false)
+    (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
+    (aligned : cur.available &&& 31#u64 = 0#u64)
+    (positive : cur.available &&& (~~~ 31#u64) > 0#u64)
+    (spans : pma.span client.stream.get (cur.available &&& (~~~ 31#u64)) client.stream.buf_size false =
+      ok (.Some (first, second, next)))
+    (enough : first ≥ 32#u64)
+    (fence : inst.acquire_fence queried = ok fenced)
+    (read : inst.read_pma_packet fenced client.mapping.address client.stream.get = ok words)
+    (decode : pma.decode_pma_packet words = ok rec) (kind : rec.kind = 2#u8)
+    (flushed : client.stream.has_pending = false) (stamp : client.stream.cur_ts ≠ 0#u64)
+    (ack : inst.pm_update fenced prof { empty with consumed := 32#u64, channel } =
+      ok (0#i32, acked, reply))
+    (retry : inst.pm_update acked prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, checked, gap))
+    (sync : syncedPut gap &&& 31#u64 = 0#u64)
+    (discarded : if gap.available &&& (~~~ 31#u64) > 0#u64 then
+      inst.pm_update checked prof { empty with consumed := gap.available &&& (~~~ 31#u64), channel } =
+        ok (0#i32, final, discard) else checked = final) :
+    ∃ pending recovered : counter_ops.ClientState,
+      counter_ops.drain_client_ops inst os active out =
+        ok (((-11)#i32, 0#usize, false), acked, { active with owned := .Some pending }, out) ∧
+      pending.stream.overflow_pending = true ∧ pending.stream.tail_pending = true ∧
+      pending.stream.overflow_seen = client.stream.overflow_seen ∧
+      counter_ops.drain_client_ops inst acked { active with owned := .Some pending } out =
+        ok ((0#i32, 0#usize, true), final, { active with owned := .Some recovered }, out) ∧
+      recovered.stream.cur_ts = 0#u64 ∧ recovered.stream.prev_ts = 0#u64 ∧
+      recovered.stream.cur_words = Array.repeat 20#usize 0#u32 := by
+  let pending := afterDelayedCounter client
+  have recover := drain_client_ops_overflow_exact inst acked checked final
+    { active with owned := .Some pending } pending out channel prof empty gap discard _
+    rfl chan safe fresh mapped size profiler init retry sync (.inr (.inl rfl)) rfl discarded
+  refine ⟨pending, _, ?_, rfl, rfl, rfl, recover, rfl, rfl, rfl⟩
+  rw [drain_client_ops_stopped_passes inst os queried active client out channel prof empty cur
+    owned chan safe fresh mapped size profiler init query consistent clear clean stopped aligned]
+  have batch := drain_batches_ops_delayed_counter inst queried fenced acked
+    { client with stream := { client.stream with overflow_remnant := false } }
+    channel active.peak prof empty reply _ first second next out 0#usize 0#usize out.len words rec
+    size profiler init positive spans enough fence read decode kind flushed stamp ack
+  simp only [stopped] at batch
+  simp only [counter_ops.drain_passes_ops, counter_ops.drain_batches_ops, core.slice.Slice.len,
+    rust_primitives.slice.slice_length, bind_ok, stopped, batch]
+  simp [pending, afterDelayedCounter, stopped]
 
 theorem drain_span_ops_first_trigger {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (base : Usize) (peak : U32) (start len off addr remaining : U64)

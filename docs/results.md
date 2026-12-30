@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,768 theorems across 26,814 audited declarations |
+| Lean audit | 2,774 theorems across 26,826 audited declarations |
 | Extracted functions | 571/571 production, 797/797 including 226 loop definitions and bodies |
-| Control flow | 2,613 MIR bodies and 34,072 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,339 SLOC, including 9,834 verified core (29.50%) and 23,505 native TCB (70.50%) |
+| Control flow | 2,613 MIR bodies and 34,078 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector, 3 CUPTI and 69 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 48 collector, 3 CUPTI and 70 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
@@ -103,9 +103,19 @@ and sampling preserved that peak across an empty checked drain.
 These tests assume monotonic GPU time, strictly earlier old triggers
 and DMA delivery of their counters before the first new trigger.
 
-Splitting a stopped read after the first snapshot preserved the same
-50-sector delta and 92,016,000,000 sectors/s peak as one drain. The first
-trigger after overflow had no prior timestamp and left the peak unchanged.
+A single 160-byte stopped read, a 96 + 64 split and 32 bytes arriving
+during confirmation of a 128-byte read all produced a 50-sector delta
+and a peak of 92,016,000,000 sectors/s. The first trigger after overflow
+had no prior timestamp and left the peak unchanged.
+
+When the second trigger had already been flushed, both the 128 + 32
+and 96 + 32 + 32 splits latched overflow on the delayed LTS packet.
+Drain returned `-11` without an extra query and Start returned `-16`.
+The next drain reported overflow and reset both timestamps and all
+20 counter words. A following trigger remained unread until recovery,
+including at ring wrap. Orphan counters before the first valid trigger
+and after a gap produced clean empty reads.
+
 With 96 bytes consumed and zero available, an aligned write position of
 128 returned `-11` on confirmation and on the next drain. A coherent retry
 emitted both snapshots with a 75-sector delta.

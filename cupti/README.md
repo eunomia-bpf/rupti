@@ -441,6 +441,14 @@ overflow-free cursor allows the flush. A query error, overflow, partial packet o
 data after 16 passes leaves the tail pending. The drain returns committed
 snapshots first and remembers overflow for recovery. Live drains use one pass.
 
+A counter that arrives after its trigger was flushed cannot update the
+published snapshot. The collector acknowledges the packet, latches overflow
+and skips any wrapped span. It returns the committed snapshots or
+`-EAGAIN` if there are none. The next successful recovery reports
+`overflow = 1`. CUPTI clears `dma_primed` so the next snapshot starts a
+fresh pair. Counters before the first valid trigger or immediately after
+a gap are ignored.
+
 If another trigger arrives after the flush, it starts a new window with
 the same cumulative counters and the last trigger time. Only the SM elapsed
 word and the SM0 record count restart at zero. Overflow recovery clears
@@ -578,12 +586,12 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 571/571 core
 functions (797/797 including 226 loop definitions and bodies), with
-2,768 theorems across 26,814 audited declarations.
-Control-flow checks span 2,613 MIR bodies and 34,072 blocks in 44/44
+2,774 theorems across 26,826 audited declarations.
+Control-flow checks span 2,613 MIR bodies and 34,078 blocks in 44/44
 Rust files, with 1,214 `Requires` claims in 1,212 theorems.
-The [source budget](../tests/budget.sh) counts 33,339 production
-SLOC. The verified core accounts for 9,834 (29.50%) and the native
-TCB for 23,505 (70.50%). The latter includes 113 atomic adapter SLOC
+The [source budget](../tests/budget.sh) counts 33,344 production
+SLOC. The verified core accounts for 9,839 (29.51%) and the native
+TCB for 23,505 (70.49%). The latter includes 113 atomic adapter SLOC
 and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
@@ -594,7 +602,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 69 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 70 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

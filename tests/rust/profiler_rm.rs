@@ -455,6 +455,7 @@ struct Driver {
     dma_consumed: u64,
     ack_error: isize,
     dma_packets: Vec<[u32; 8]>,
+    packets_before_wrap: usize,
 }
 
 impl Default for Driver {
@@ -539,6 +540,7 @@ impl Default for Driver {
             dma_consumed: 0,
             ack_error: 0,
             dma_packets: Vec::new(),
+            packets_before_wrap: 0,
         }
     }
 }
@@ -847,10 +849,14 @@ mod rm {
                     use std::io::{Seek, SeekFrom, Write};
                     use std::os::fd::FromRawFd;
                     let mut f = File::from_raw_fd(m.fd);
-                    let _ = f.seek(SeekFrom::Start(0));
-                    for pkt in &d.dma_packets {
-                        for &w in pkt {
-                            let _ = f.write_all(&w.to_le_bytes());
+                    // Optionally place the prefix at the end of the sparse ring.
+                    let (tail, head) = d.dma_packets.split_at(d.packets_before_wrap);
+                    for (offset, packets) in [(m.len - 32 * tail.len() as u64, tail), (0, head)] {
+                        f.seek(SeekFrom::Start(offset)).unwrap();
+                        for pkt in packets {
+                            for &w in pkt {
+                                f.write_all(&w.to_le_bytes()).unwrap();
+                            }
                         }
                     }
                     let _ = f.flush();
@@ -2282,9 +2288,10 @@ fn restart_discards_setup_dma_and_filters_inflight_triggers_and_orphans() {
 #[test]
 fn late_stopped_trigger_preserves_cumulative_counters_and_lts_peak() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
-    let collect = |split| {
+    let collect = |initial| {
         stopped_channel(Driver {
-            dma_avail: if split { 96 } else { 160 },
+            dma_avail: initial,
+            arrive_after_ack: if initial == 128 { 32 } else { 0 },
             dma_packets: vec![
                 trigger(1),
                 [18_000, 0x0601_f500, 100, 150, 0, 0, 1, 0],
@@ -2297,7 +2304,7 @@ fn late_stopped_trigger_preserves_cumulative_counters_and_lts_peak() {
             ..Default::default()
         });
         let mut out = [counters::FullSnapshot::default(); 3];
-        if split {
+        if initial == 96 {
             assert_eq!(drain_snapshots(&mut out), (0, 1, 0));
             assert!(!counters::stream_acc().has_pending);
             assert_eq!(current_lts(), 0);
@@ -2328,7 +2335,114 @@ fn late_stopped_trigger_preserves_cumulative_counters_and_lts_peak() {
         assert_eq!(counters::rupti_pm_auto_close(0), 0);
         (out.map(|s| (s.time, s.words, s.reserved, s.peak_warps)), peak)
     };
-    assert_eq!(collect(false), collect(true));
+    let single = collect(160);
+    assert_eq!(single, collect(96));
+    assert_eq!(single, collect(128));
+}
+
+#[test]
+fn delayed_counter_after_stopped_flush_reports_overflow() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let lts = [191_700, 0x0a01_5100, 50, 0, 0, 0, 2, 0];
+    // Include a following trigger both within the span and across the ring boundary.
+    for (initial, late, wrap) in [
+        (128, 32, false),
+        (96, 32, false),
+        (128, 64, false),
+        (128, 64, true),
+    ] {
+        let mut out = [counters::FullSnapshot::default(); 3];
+        stopped_channel(Driver {
+            dma_avail: initial,
+            dma_packets: vec![
+                trigger(1),
+                [18_000, 0x0601_f500, 100, 150, 0, 0, 1, 0],
+                [191_700, 0x0a01_5100, 200, 0, 0, 0, 1, 0],
+                trigger(2),
+                lts,
+                trigger(3),
+            ],
+            packets_before_wrap: if wrap { 5 } else { 0 },
+            ..Default::default()
+        });
+        let mut start = 0;
+        if wrap {
+            start = counters::stream_acc().buf_size - 160;
+            DRIVER.with_borrow_mut(|d| {
+                d.dma_overflow = true;
+                d.dma_avail = start;
+            });
+            assert_eq!(drain_snapshots(&mut out), (0, 0, 1));
+            DRIVER.with_borrow_mut(|d| {
+                d.dma_overflow = false;
+                d.dma_avail = initial;
+            });
+        }
+        if initial == 96 {
+            assert_eq!(drain_snapshots(&mut out), (0, 1, 0));
+            DRIVER.with_borrow_mut(|d| d.dma_avail = 32);
+            assert_eq!(drain_snapshots(&mut out[1..]), (0, 1, 0));
+        } else {
+            assert_eq!(drain_snapshots(&mut out), (0, 2, 0));
+        }
+        assert_eq!((out[0].time, out[1].time), (100_000, 200_000));
+        assert_eq!(out[1].words[2], 200);
+        assert_dma_cursor(start + 128, 0);
+        let flushed = counters::stream_acc();
+        assert!(!flushed.has_pending && !flushed.overflow_seen);
+        assert_eq!((flushed.prev_ts, flushed.cur_ts), (100_000, 200_000));
+        let reads = DRIVER.with_borrow_mut(|d| {
+            d.dma_avail = late;
+            d.cursor_reads
+        });
+        assert_eq!(drain_snapshots(&mut out), (-11, 0, 0));
+        DRIVER.with_borrow(|d| assert_eq!(d.cursor_reads, reads + 1));
+        assert_dma_cursor(start + 160, late - 32);
+        let pending = counters::stream_acc();
+        assert!(pending.overflow_pending && pending.tail_pending && !pending.has_pending);
+        assert_eq!(pending.overflow_seen, flushed.overflow_seen);
+        assert_eq!(pending.cur_ts, flushed.cur_ts);
+        assert_eq!(pending.cur_words, flushed.cur_words);
+        assert_eq!(counters::rupti_pm_stream_start(0, 100_000), -16);
+        assert_eq!(drain_snapshots(&mut out), (0, 0, 1));
+        assert_dma_cursor(start + 128 + late, 0);
+        let gap = counters::stream_acc();
+        assert!(gap.overflow_seen && gap.tail_pending && !gap.overflow_pending);
+        assert_eq!((gap.prev_ts, gap.cur_ts, gap.cur_words), (0, 0, [0; 20]));
+        assert_eq!(drain_snapshots(&mut out), (0, 0, 0));
+        assert!(!counters::stream_acc().tail_pending);
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
+
+    // Before the first valid trigger and immediately after a gap, no
+    // published interval can own this packet.
+    for gap in [false, true] {
+        let mut out = [counters::FullSnapshot::default(); 1];
+        stopped_channel(Driver {
+            dma_avail: 32,
+            dma_packets: vec![if gap { trigger(1) } else { trigger(0) }, lts],
+            ..Default::default()
+        });
+        if gap {
+            assert_eq!(drain_snapshots(&mut out), (0, 1, 0));
+            assert_eq!(counters::stream_acc().cur_ts, 100_000);
+            DRIVER.with_borrow_mut(|d| d.dma_overflow = true);
+            assert_eq!(drain_snapshots(&mut out), (0, 0, 1));
+        } else {
+            assert!(counters::stream_acc().min_ts > 0);
+            assert_eq!(drain_snapshots(&mut out), (0, 0, 0));
+        }
+        DRIVER.with_borrow_mut(|d| {
+            d.dma_overflow = false;
+            d.dma_avail = 32;
+        });
+        assert_eq!(drain_snapshots(&mut out), (0, 0, 0));
+        assert_dma_cursor(64, 0);
+        let acc = counters::stream_acc();
+        assert!(!acc.has_pending && !acc.overflow_pending && !acc.tail_pending);
+        assert_eq!((acc.cur_ts, acc.cur_words), (0, [0; 20]));
+        assert_eq!(counters::rupti_pm_auto_close(0), 0);
+    }
 }
 
 #[test]

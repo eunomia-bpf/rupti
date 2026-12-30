@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,768 theorems across 26,814 audited declarations |
+| Byte-identical extraction and proof audit | 2,774 theorems across 26,826 audited declarations |
 | Executable value semantics | 571/571 functions and 226/226 loop definitions and bodies (797/797 total) |
-| Control flow | 2,613 distinct MIR bodies and 34,072 blocks from 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,339 SLOC, including 9,834 verified core (29.50%) and 23,505 native TCB (70.50%) |
+| Control flow | 2,613 distinct MIR bodies and 34,078 blocks from 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 69 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 70 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -138,7 +138,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 69 OpenRM tests compares all 8,192 unit masks with the
+One of the 70 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -245,11 +245,21 @@ fresh bytes. Only 2,000,000 and 2,100,000 ns and the new peak of
 92,016,000,000 sectors/s should appear.
 
 In `late_stopped_trigger_preserves_cumulative_counters_and_lts_peak`,
-compare one stopped drain with a split after the first 96 bytes. The late
-trigger at 200,000 ns follows a flushed snapshot at 100,000 ns. Check that
-the LTS total rises from 200 to 250 and the peak reaches 92,016,000,000
-sectors/s in both runs. After overflow, both trigger times must be zero.
-The next trigger and its 391,700 cycles must leave the peak unchanged.
+compare a single 160-byte drain, a 96 + 64 split and a 128-byte read
+with 32 bytes arriving during confirmation. In all three cases the LTS
+total must rise from 200 to 250 and the peak must reach 92,016,000,000
+sectors/s. After overflow, both trigger times must be zero. The next
+trigger and its 391,700 cycles must leave the peak unchanged.
+
+In `delayed_counter_after_stopped_flush_reports_overflow`, flush the
+second trigger before making its LTS packet available. Test both
+128 + 32 and 96 + 32 + 32 bytes. Expect `(-11, 0, 0)` with overflow
+and tail pending, Start returning `-16`, then `(0, 0, 1)` with both
+timestamps and all 20 words reset. Confirm with `(0, 0, 0)`. Place a
+third trigger after the delayed packet in the same span and again at
+offset zero across wrap. Only recovery should consume that trigger.
+Check that an orphan LTS packet before the first valid trigger or
+after a gap returns `(0, 0, 0)` without latching overflow.
 
 In `failed_activation_stays_dirty_across_failed_restart`, truncate the
 trigger reply, then allow all four cursor queries and fail GPU sampling

@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,768 theorems** across **26,814 audited declarations**.
+The build checks **2,774 theorems** across **26,826 audited declarations**.
 
 - **Executable value semantics** cover **571/571 production functions**
   (**797/797** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,613 distinct MIR bodies** and
-  **34,072 blocks** across
+  **34,078 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,214** kernel-checked `Requires` claims in **1,212** theorems.
@@ -378,9 +378,11 @@ channel clears its backlog flag exactly when Start returns zero. This
 covers both discards and failures during setup, sampling or activation.
 
 `drain_span_ops_drop_packet` proves that skipping a trigger below the
-floor or a counter without a pending trigger advances one packet without
-changing the accumulator or output. `drain_span_ops_first_trigger` starts
-a new window by clearing word 4 and the SM0 part count. It preserves
+floor or an orphan counter advances one packet without changing the
+accumulator or output. An orphan has no pending trigger and `cur_ts = 0`,
+as at session start or just after overflow recovery.
+`drain_span_ops_first_trigger` starts a new window by clearing word 4
+and the SM0 part count. It preserves
 the other 19 words and copies the last trigger time into `prev_ts`,
 even after a stopped flush. Start and overflow recovery clear both
 timestamps, preventing an LTS measurement across a session boundary
@@ -474,11 +476,23 @@ confirmed intervals first with `OTHER` when space remains, then returns
 consumes a multiple of 32 bytes within its length. It preserves the output
 capacity, streaming and tail flags and keeps a pending interval open.
 `drain_decode_ack_ops_commit` covers contiguous and wrapping reads.
-Both spans update a staged accumulator. An accepted consume commits
+Each decoded span updates a staged accumulator. An accepted consume commits
 its cursor and emitted count together. Rejection preserves the previous
 cursor, counters and count. Either reply can latch overflow. The output
 beyond the committed count can contain scratch snapshots. Replay assumes the driver leaves the cursor unchanged
 on a rejected consume. `drain_client_ops_ack_failure` covers the first pass.
+
+After a stopped flush, `has_pending = false` and a nonzero `cur_ts`
+identify a published trigger. For a counter at the start of the next
+span, `drain_span_ops_delayed_counter` proves that decoding consumes
+exactly 32 bytes, latches overflow and stops. The MIR theorem
+`counter_drain_overflow_skips_wrap` excludes a second span on this path.
+`drain_batches_ops_delayed_counter` proves that successful acknowledgement
+commits the cursor, keeps the stopped tail pending and returns the prior
+prefix or `-11` if empty. `drain_client_ops_delayed_counter_recovery`
+connects two reads. The first returns `(-11, 0, false)` and preserves
+`overflow_seen`. With a synchronized cursor and successful discard, the
+next returns `(0, 0, true)` and clears both timestamps and all 20 words.
 
 `drain_client_ops_failed_query` and `drain_passes_ops_post_ack` latch
 overflow even when a query returns an error. `drain_batches_ops_ack_overflow`
@@ -671,27 +685,27 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,834 |
+| Verified safe Rust modules (`src/core/`) | 9,839 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,297 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,339 |
+| Total | 33,344 |
 
-The verified core accounts for **29.50%** of production SLOC. The native
-TCB accounts for **23,505 SLOC (70.50%)**, including the 113-line atomic
+The verified core accounts for **29.51%** of production SLOC. The native
+TCB accounts for **23,505 SLOC (70.49%)**, including the 113-line atomic
 adapter and 23,392 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.420. Rust FFI and CUPTI contain
+to FFI/C is 0.421. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
 12 for `discard_stream_backlog_ops`, 15 for `prepare_periodic_setup_ops`,
 13 for `activate_periodic_stream_ops`, 3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
 The drain helpers reach 21 in `drain_client_ops`, 16 in
-`drain_batches_ops` and 12 in `drain_span_ops`. The others score at most 10.
+`drain_batches_ops` and 13 in `drain_span_ops`. The others score at most 10.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 69 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 70 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
