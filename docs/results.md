@@ -29,11 +29,11 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,655 theorems across 26,432 audited declarations |
-| Extracted functions | 568/568 production, 794/794 including 226 loop definitions and bodies |
-| Control flow | 2,609 MIR bodies and 33,949 blocks across 44/44 Rust files, 1,207 `Requires` claims in 1,205 theorems |
-| Production code | 33,183 SLOC, including 9,690 verified core (29.20%) and 23,493 native TCB (70.80%) |
-| Rust tests | 48 collector, 3 CUPTI and 48 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Lean audit | 2,679 theorems across 26,516 audited declarations |
+| Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
+| Control flow | 2,610 MIR bodies and 33,965 blocks across 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
+| Production code | 33,209 SLOC, including 9,713 verified core (29.25%) and 23,496 native TCB (70.75%) |
+| Rust tests | 48 collector, 3 CUPTI and 53 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 The mock driver committed unit writes before returning incorrect counts
@@ -52,6 +52,15 @@ included the late LTS counters and the drain returned three snapshots.
 A rejected second acknowledgement returned the committed first snapshot
 and replay delivered the other two. A busy close made `cuptiFinalize`
 return 13, followed by last-error reads of 13 and 0.
+
+The live overflow test left three bytes across Stop. Two stopped losses
+ended the tail, while 29 additional bytes allowed normal decoding. After
+an aligned discard, two late complete packets in a 67-byte read survived.
+A skewed write cursor returned `-71` without acknowledging bytes. A
+wrapping two-pass drain returned three ordered timestamps. On CUPTI 12
+and 13, a short stopped prefix followed by a retryable error, I/O failure
+or overflow preserved confirmed intervals and allowed restart after recovery.
+An intervening error preserved the empty-overflow retry count on both sides.
 
 These [host checks](reproducibility.md) use injected failures. The GPU
 measurements below retain their original revisions and values.

@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,655 theorems** across **26,432 audited declarations**.
+The build checks **2,679 theorems** across **26,516 audited declarations**.
 
-- **Executable value semantics** cover **568/568 production functions**
-  (**794/794** including 226 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **569/569 production functions**
+  (**795/795** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,609 distinct MIR bodies** and
-  **33,949 blocks** across
+- **Control-flow dominance** covers **2,610 distinct MIR bodies** and
+  **33,965 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,207** kernel-checked `Requires` claims in **1,205** theorems.
+  contains **1,209** kernel-checked `Requires` claims in **1,207** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -167,8 +167,8 @@ seven arguments to `rupti_pm_stream_drain_gen`. Inside the locked operation,
 `peaks_drain_locked_output_part2` checks the updated rate and output pointer.
 `peaks_update_before_output` places publication before the optional
 output write. `profiler_drain_generation_peak` checks that only a successful
-round contributes to the session maximum. The final short read therefore
-captures the rate before another start can reset the collector’s peak.
+round contributes to the session maximum. An empty confirmation read
+also contributes, and a lower rate cannot erase a previously captured peak.
 
 `profiler_pull_unchecked_requires_owner` checks that the absence of this
 callback selects the ownership query for identified sessions, including
@@ -186,7 +186,7 @@ returns zero. Decode reports outstanding errors before copying samples.
 The pending-bit proof follows the extracted branches for all combinations
 of the ownership guard, batch presence, overflow, stopped state and remaining data.
 A fallback pull with a saved identity sets `peak_pending` after any nonempty round, even a single
-priming snapshot. Overflow alone or a stopped short read also sets the bit.
+priming snapshot. Overflow alone or an empty stopped read also sets the bit.
 A live empty read without overflow leaves it unchanged. Decode confirms
 ownership before exposing the latched overflow, including on retry.
 
@@ -397,7 +397,7 @@ scratch snapshots. Replay assumes the driver leaves the cursor unchanged
 on a rejected consume. `drain_client_ops_ack_failure` covers the first pass.
 
 `drain_client_ops_stopped_passes` reduces the aligned stopped path to
-the extracted loop. `drain_passes_ops_early_return` covers an error, live
+the pass wrapper and its extracted batch loop. `drain_passes_ops_early_return` covers an error, live
 stream, full output or incomplete consume. `drain_passes_ops_post_ack`
 checks an arbitrary complete stopped pass with room left. A fresh query
 requests an updated cursor and waits for it. A failed query, overflow,
@@ -407,7 +407,10 @@ committed prefix if nonempty and the error otherwise. Success continues
 with the fresh byte count. Only a clean zero count admits the stopped
 flush. `flush_stopped_tail_ops_pending` checks the final snapshot at the
 end of the committed prefix. A full output slice keeps the tail open
-for a later short read.
+for a later empty read. The collector still queries hardware after the
+tail clears. The direct collector test
+`auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
+after the final snapshot is flushed and before the next Start.
 The MIR proofs require confirmation on every path from a decoded pass
 to the flush and exclude the flush on failure.
 
@@ -421,6 +424,29 @@ Recovery clears the partial interval and previous timestamp, retains the
 LTS clock and returns `(0, 0, true)`. The first stopped loss sets
 `overflow_seen`. A second clears that flag and `tail_pending`, and sets
 `backlog_dirty` so Start must reconcile any incomplete bytes before setup.
+
+`drain_overflow_ops_skew` checks the wrapping subtraction before any
+acknowledgement. Misalignment returns `-71` and changes only
+`overflow_pending`. `drain_overflow_ops_aligned` proves that reducing
+the aligned cursor modulo a buffer size divisible by 32 preserves alignment.
+`drain_decode_ack_ops_aligned` proves that both spans fit in the cursor
+report, so the byte sum cannot saturate. It uses `packet_cursor_advance_aligned`
+for wrapping addition and shows that the retry bit survives the entire pass.
+`discard_stream_backlog_ops_aligned` covers restart cleanup, including every
+failure path.
+`gap_remnant_excludes_packets` and the MIR branch checks exclude complete
+packets and unmarked suffixes from remnant recovery.
+`drain_client_ops_complete_packets_after_gap` sends complete packets to
+the decoder even when the same cursor includes a new partial suffix.
+A live discard records a partial suffix across Stop.
+`live_remnant_stopped_termination` composes
+the loss transitions when that suffix persists for two stopped reads.
+The second clears both retry and remnant flags and marks the backlog dirty.
+
+`drain_passes_ops_retry` and `drain_client_ops_retry` check the observable
+return status. A non-overflow success clears `overflow_seen`, even when a
+later internal pass failed after a committed prefix. An error preserves it,
+including a failed confirmation after a trigger produced no output.
 
 With a saved identity, every path to an unchecked `stop_stream` in
 `stop_worker` passes through `collector_status`, including SM-only Stop
@@ -491,14 +517,16 @@ counts and thread semantics remain platform assumptions. A failing provider
 may keep its collector open, and the retry bound does not bound time spent
 inside a backend call.
 
-A full ring or 16 full reads leave the hardware tail unknown. After
-shutdown, a short read without overflow clears `dma_more`.
-`profiler_dma_short_overflow_preserves_tail` checks that the first empty
-overflow returns without clearing the flag or draining again.
-`profiler_dma_second_empty_overflow_finishes` proves that a second
-consecutive empty overflow clears the flag before a successful return.
-Progress and clean reads reset the retry state. Stop requires a fresh
-check even if a live read was short.
+A full ring or 16 rounds can defer confirmation. The stopped short-read
+branch clears `dma_ov_empty` on a nonempty clean result and returns to
+the round guard without touching `more_out`. For a positive read limit,
+`profiler_dma_stopped_exhaustion` checks that only a clean empty read or
+a second stopped empty overflow signals exhaustion. A first empty overflow
+sets the retry bit and keeps the tail open. An error changes neither the
+retry bit nor the earlier rounds. `profiler_dma_stopped_retry_lockstep`
+checks that the collector and CUPTI preserve equal retry bits across
+errors, clean reads and empty overflows. A live short read still ends the pull.
+Stop requires a fresh check even if a live read was short.
 Once the tail and peak are both confirmed, Decode skips hardware reads
 and peak queries for the rest of the ring.
 
@@ -530,24 +558,24 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,690 |
+| Verified safe Rust modules (`src/core/`) | 9,713 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,885 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,183 |
+| Total | 33,209 |
 
-The verified core accounts for **29.20%** of production SLOC. The native
-TCB accounts for **23,493 SLOC (70.80%)**, including the 113-line atomic
-adapter and 23,380 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.414. Rust FFI and CUPTI contain
+The verified core accounts for **29.25%** of production SLOC. The native
+TCB accounts for **23,496 SLOC (70.75%)**, including the 113-line atomic
+adapter and 23,383 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.415. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Applying the same counting method to the changed core
-functions gives 13 for `drain_client_ops` and at most 10 for each helper.
+drain functions gives 17 for `drain_client_ops` and at most 10 for each helper.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 48 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 53 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

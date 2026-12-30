@@ -1242,20 +1242,24 @@ unsafe fn drain_dma_samples(
             i += 1;
         }
         if count < limit {
-            if ov == 0 {
-                ctrl.dma_ov_empty = false;
-                *more_out = false;
-            } else if count == 0 && ctrl.stopped {
-                if ctrl.dma_ov_empty {
+            match (ov, ctrl.stopped, count) {
+                // A stopped short read can be a committed prefix before a fault.
+                (0, true, 1..) => {}
+                (0, _, _) => {
                     ctrl.dma_ov_empty = false;
                     *more_out = false;
-                } else {
-                    ctrl.dma_ov_empty = true;
+                    break;
                 }
-            } else {
-                ctrl.dma_ov_empty = false;
+                (_, true, 0) => {
+                    ctrl.dma_ov_empty = !ctrl.dma_ov_empty;
+                    *more_out = ctrl.dma_ov_empty;
+                    break;
+                }
+                _ => {
+                    ctrl.dma_ov_empty = false;
+                    break;
+                }
             }
-            break;
         }
         ctrl.dma_ov_empty = false;
         round += 1;
@@ -2319,7 +2323,7 @@ fn decode_completion(
     count: usize,
     capacity: usize,
 ) -> (bool, u32) {
-    // A short read remains conclusive across peak retries only after Stop.
+    // An empty non-overflow read remains conclusive across peak retries only after Stop.
     let more_hw = ctrl.dma_stream && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
     let done = ctrl.stopped && !more_hw && ctrl.consumed == end;
     let stop_reason = if count < capacity && more_hw {

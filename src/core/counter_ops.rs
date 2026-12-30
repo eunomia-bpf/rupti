@@ -56,6 +56,8 @@ pub struct StreamAcc {
     pub backlog_dirty: bool,
     pub tail_pending: bool,
     pub overflow_seen: bool,
+    // A discarded gap can leave a hardware-owned partial packet across Stop.
+    pub overflow_remnant: bool,
     // A cursor refresh can clear the hardware flag before discard succeeds.
     pub overflow_pending: bool,
     pub has_pending: bool,
@@ -1465,6 +1467,11 @@ fn drain_overflow_ops<O: CounterOs>(
     channel: u32,
     cur: Cursor,
 ) -> (i32, usize, bool) {
+    let synced_put = cur.put.wrapping_sub(cur.available & 31);
+    if (synced_put & 31) != 0 {
+        client.stream.overflow_pending = true;
+        return (-71, 0, false);
+    }
     let avail = cur.available & !31;
     if avail > 0 {
         let mut ack = Cursor::empty();
@@ -1478,11 +1485,8 @@ fn drain_overflow_ops<O: CounterOs>(
     }
     // The incomplete suffix is still owned by hardware.
     client.stream.overflow_pending = false;
-    client.stream.get = cur
-        .put
-        .wrapping_sub(cur.available & 31)
-        .checked_rem(client.stream.buf_size)
-        .unwrap_or(0);
+    client.stream.overflow_remnant = (cur.available & 31) != 0;
+    client.stream.get = synced_put.checked_rem(client.stream.buf_size).unwrap_or(0);
     client.stream.has_pending = false;
     // Break the timestamp pair across the gap, retaining the observed peak.
     client.stream.prev_ts = 0;
@@ -1492,6 +1496,7 @@ fn drain_overflow_ops<O: CounterOs>(
     if !client.stream.streaming {
         if client.stream.overflow_seen {
             client.stream.overflow_seen = false;
+            client.stream.overflow_remnant = false;
             client.stream.tail_pending = false;
             client.stream.backlog_dirty = true;
         } else {
@@ -1514,7 +1519,7 @@ fn drain_decode_ack_ops<O: CounterOs>(
 ) -> (i32, u64) {
     let size = client.stream.buf_size;
     let mut staged = client.stream;
-    staged.overflow_seen = false;
+    staged.overflow_remnant = false;
     let mut pass_emitted = *committed_emitted;
     let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
         return (-71, 0);
@@ -1567,7 +1572,6 @@ fn flush_stopped_tail_ops(
     out: &mut [FullSnapshot],
     emitted: &mut usize,
 ) {
-    client.stream.overflow_seen = false;
     if client.stream.has_pending {
         if let Some(slot) = out.get_mut(*emitted) {
             *slot = FullSnapshot {
@@ -1581,7 +1585,8 @@ fn flush_stopped_tail_ops(
             client.stream.cur_sm0_parts = 0;
         }
     }
-    // A full output slice still requires a confirming short read.
+    // This flush follows an empty hardware cursor. The caller still needs
+    // an empty non-overflow read or terminal overflow to confirm exhaustion.
     if *emitted < out.len() && !client.stream.has_pending {
         client.stream.tail_pending = false;
     }
@@ -1619,9 +1624,25 @@ fn drain_passes_ops<O: CounterOs>(
     client: &mut ClientState,
     channel: u32,
     peak: u32,
-    mut avail: u64,
+    avail: u64,
     out: &mut [FullSnapshot],
 ) -> (i32, usize, bool) {
+    // Match the consumer's empty-overflow retry bit at the public read
+    // boundary. An acknowledged pass alone says nothing about the result.
+    let seen = client.stream.overflow_seen;
+    let (rc, count) = drain_batches_ops(os, client, channel, peak, avail, out);
+    client.stream.overflow_seen = rc != 0 && seen;
+    (rc, count, false)
+}
+
+fn drain_batches_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    mut avail: u64,
+    out: &mut [FullSnapshot],
+) -> (i32, usize) {
     let mut committed_emitted = 0usize;
     let mut passes = 0usize;
     while avail > 0 {
@@ -1638,11 +1659,10 @@ fn drain_passes_ops<O: CounterOs>(
             return (
                 if committed_emitted > 0 { 0 } else { arc },
                 committed_emitted,
-                false,
             );
         }
         if client.stream.streaming || committed_emitted >= out.len() || consumed < avail {
-            return (0, committed_emitted, false);
+            return (0, committed_emitted);
         }
         passes = passes.saturating_add(1);
         let (crc, remaining) = confirm_stopped_ops(os, client, channel, passes);
@@ -1650,7 +1670,6 @@ fn drain_passes_ops<O: CounterOs>(
             return (
                 if committed_emitted > 0 { 0 } else { crc },
                 committed_emitted,
-                false,
             );
         }
         avail = remaining;
@@ -1658,7 +1677,7 @@ fn drain_passes_ops<O: CounterOs>(
     if !client.stream.streaming {
         flush_stopped_tail_ops(client, peak, out, &mut committed_emitted);
     }
-    (0, committed_emitted, false)
+    (0, committed_emitted)
 }
 
 pub fn drain_client_ops<O: CounterOs>(
@@ -1679,6 +1698,8 @@ pub fn drain_client_ops<O: CounterOs>(
     if client.stream.trigger_dirty || client.stream.backlog_dirty {
         return (-16, 0, false);
     }
+    // Keep querying after a completed tail: a direct collector caller can
+    // still observe a late hardware overflow before the next Start.
     let profiler = client_profiler(client.root);
     let mut cur = Cursor::empty();
     cur.channel = channel;
@@ -1689,15 +1710,24 @@ pub fn drain_client_ops<O: CounterOs>(
     if urc != 0 {
         return (urc, 0, false);
     }
-    let gap_remnant =
-        !client.stream.streaming && client.stream.overflow_seen && (cur.available & 31) != 0;
+    let streaming = client.stream.streaming;
+    let gap_remnant = !streaming
+        && client.stream.overflow_remnant
+        && (cur.available & !31) == 0
+        && (cur.available & 31) != 0;
     if cur.overflow != 0 || client.stream.overflow_pending || gap_remnant {
         return drain_overflow_ops(os, client, channel, cur);
     }
-    if !client.stream.streaming && (cur.available & 31) != 0 {
+    let avail = cur.available & !31;
+    if (cur.available & 31) == 0 {
+        client.stream.overflow_remnant = false;
+    } else if !streaming
+        && (avail == 0 || (!client.stream.overflow_seen && !client.stream.overflow_remnant))
+    {
+        // Ordinary partial tails wait intact. After a gap, decode any late
+        // complete packets and let the confirmation handle the new suffix.
         return (-11, 0, false);
     }
-    let avail = cur.available & !31;
     drain_passes_ops(os, client, channel, peak, avail, out)
 }
 
@@ -1747,6 +1777,7 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     client.stream.backlog_dirty = false;
     client.stream.overflow_pending = false;
     client.stream.overflow_seen = false;
+    client.stream.overflow_remnant = false;
     client.stream.has_pending = false;
     client.stream.prev_ts = 0;
     client.stream.cur_ts = 0;
@@ -1828,6 +1859,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.trigger_dirty = false;
         client.stream.backlog_dirty = false;
         client.stream.overflow_pending = false;
+        client.stream.overflow_remnant = false;
         client.stream.has_pending = false;
         client.stream.lts_clk_khz = 0;
         client.stream.prev_ts = 0;

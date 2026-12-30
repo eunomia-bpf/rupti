@@ -1776,7 +1776,7 @@ theorem discard_stream_backlog_ops_confirm {O : Type} (inst : counter_ops.Counte
       else if check.available ≠ 0#u64 ∨ check.overflow ≠ 0#u8 ∨ check.put &&& 31#u64 ≠ 0#u64 then ok ((-11)#i32, final, client)
       else ok (0#i32, final, { client with stream := { client.stream with
           get := (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64), backlog_dirty := false,
-          overflow_pending := false, overflow_seen := false, has_pending := false, prev_ts := 0#u64,
+          overflow_pending := false, overflow_seen := false, overflow_remnant := false, has_pending := false, prev_ts := 0#u64,
           cur_ts := 0#u64, cur_words := Array.repeat 20#usize 0#u32, cur_sm0_parts := 0#u32, lts_clk_khz := 0#u32 } }) := by
   obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   have nz : client.stream.buf_size.val ≠ 0 := by scalar_tac
@@ -1832,7 +1832,7 @@ theorem stream_start_slot_ops_discard_before_setup {O : Type} (inst : counter_op
         armed_bases := bases, armed_count := n, stream := { cleaned.stream with
             streaming := true, tail_pending := true,
             trigger_dirty := false, backlog_dirty := false, overflow_pending := false,
-            overflow_seen := false, has_pending := false, prev_ts := 0#u64, cur_ts := 0#u64,
+            overflow_seen := false, overflow_remnant := false, has_pending := false, prev_ts := 0#u64, cur_ts := 0#u64,
             cur_words := Array.repeat 20#usize 0#u32, cur_sm0_parts := 0#u32, lts_clk_khz := 0#u32 } } }) := by
   cases active
   simp only at owned
@@ -1960,7 +1960,7 @@ theorem drain_client_ops_dirty_busy {O : Type} (inst : counter_ops.CounterOs O)
       Nat.not_lt.mpr size, h, dirty] <;> rw [← owned]
 
 /-- Each span consumes whole packets and can open a pending interval, but
-    cannot close the tail or drop a pending interval. -/
+    leaves the cursor and overflow retry bit for the caller to update. -/
 theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (base : Usize) (peak : U32) (acc : counter_ops.StreamAcc)
     (out : Slice counter_ops.FullSnapshot) (n : Usize) (start len off : U64) (full : Bool)
@@ -1969,14 +1969,15 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
     (run : counter_ops.drain_span_ops_loop inst os base peak acc out n start len off full =
       ok (consumed, next, buf, m)) :
     consumed.val % 32 = 0 ∧ consumed.val ≤ len.val ∧ next.tail_pending = acc.tail_pending ∧
-    next.streaming = acc.streaming ∧ (acc.has_pending = true → next.has_pending = true) := by
+    next.streaming = acc.streaming ∧ next.get = acc.get ∧
+    next.overflow_seen = acc.overflow_seen ∧ (acc.has_pending = true → next.has_pending = true) := by
   unfold counter_ops.drain_span_ops_loop at run
   rw [loop.eq_def] at run
   obtain ⟨action, body, rest⟩ := bind_success run
   dsimp only [counter_ops.drain_span_ops_loop.body] at body
   split at body
   · simp at body; subst action; simp at rest; obtain ⟨rfl, rfl, rfl, rfl⟩ := rest
-    exact ⟨aligned, bound, rfl, rfl, id⟩
+    exact ⟨aligned, bound, rfl, rfl, rfl, rfl, id⟩
   rename_i live
   simp at live
   rw [live] at body
@@ -2007,6 +2008,7 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
     obtain ⟨packet, _, body⟩ := bind_success body
     have advance : ∃ a b i j stop, action = .cont (a, b, i, j, stop) ∧
         a.tail_pending = acc.tail_pending ∧ a.streaming = acc.streaming ∧
+        a.get = acc.get ∧ a.overflow_seen = acc.overflow_seen ∧
         (acc.has_pending = true → a.has_pending = true) ∧
         (j.val = off.val + 32 ∨ (j = off ∧ stop = true)) := by
       split at body
@@ -2014,16 +2016,16 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
         · obtain ⟨⟨slot, back⟩, _, body⟩ := bind_success body
           cases slot
           · apply RustM.ok_injective at body; subst action
-            exact ⟨_, _, _, _, _, rfl, rfl, rfl, id, .inr ⟨rfl, rfl⟩⟩
+            exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, id, .inr ⟨rfl, rfl⟩⟩
           · obtain ⟨_, _, body⟩ := bind_success body
             obtain ⟨_, _, body⟩ := bind_success body
             obtain ⟨j, add, body⟩ := bind_success body
             simp only [RustM.ok.injEq] at body; subst action
-            exact ⟨_, _, _, _, _, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
+            exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
         · obtain ⟨_, _, body⟩ := bind_success body
           obtain ⟨j, add, body⟩ := bind_success body
           simp only [RustM.ok.injEq] at body; subst action
-          exact ⟨_, _, _, _, _, rfl, rfl, rfl, fun _ => rfl, .inl (stepOff j add)⟩
+          exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, .inl (stepOff j add)⟩
       · obtain ⟨a, update, body⟩ := bind_success body
         obtain ⟨j, add, body⟩ := bind_success body
         simp only [RustM.ok.injEq] at body; subst action
@@ -2031,10 +2033,10 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
         · obtain ⟨⟨_, _⟩, _, update⟩ := bind_success update
           obtain ⟨⟨_, _, _⟩, _, update⟩ := bind_success update
           apply RustM.ok_injective at update; subst a
-          exact ⟨_, _, _, _, _, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
+          exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
         · simp at update; subst a
-          exact ⟨_, _, _, _, _, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
-    obtain ⟨a,b,i,j,stop,rfl,tail,streaming,pending,progress⟩ := advance
+          exact ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, id, .inl (stepOff j add)⟩
+    obtain ⟨a,b,i,j,stop,rfl,tail,streaming,cursor,retry,pending,progress⟩ := advance
     simp at enough
     have aj : j.val % 32 = 0 := by rcases progress with h | ⟨h,_⟩ <;> simp [h] <;> omega
     have bj : j.val ≤ len.val := by rcases progress with h | ⟨h,_⟩ <;> simp [h] <;> omega
@@ -2042,11 +2044,11 @@ theorem drain_span_preserves_tail {O : Type} (inst : counter_ops.CounterOs O) (o
       rw [live]
       rcases progress with h | ⟨_,h⟩ <;> simp [h]
       split_ifs <;> omega
-    obtain ⟨al,bd,t,s,p⟩ := drain_span_preserves_tail inst os base peak a b i start len j stop
+    obtain ⟨al,bd,t,s,g,r,p⟩ := drain_span_preserves_tail inst os base peak a b i start len j stop
       consumed next buf m aj bj rest
-    exact ⟨al,bd,t.trans tail,s.trans streaming,p ∘ pending⟩
+    exact ⟨al,bd,t.trans tail,s.trans streaming,g.trans cursor,r.trans retry,p ∘ pending⟩
   · simp at body; subst action; simp at rest; obtain ⟨rfl, rfl, rfl, rfl⟩ := rest
-    exact ⟨aligned, bound, rfl, rfl, id⟩
+    exact ⟨aligned, bound, rfl, rfl, rfl, rfl, id⟩
 termination_by if full then 0 else len.val - off.val + 1
 decreasing_by exact decrease
 
@@ -2064,7 +2066,7 @@ theorem drain_decode_ack_ops_commit {O : Type} (inst : counter_ops.CounterOs O)
       ok (.Some (first, second, next)))
     (fence : inst.acquire_fence queried = ok fenced)
     (readFirst : counter_ops.drain_span_ops inst fenced client.mapping.address
-      (client.stream.get, first) peak { client.stream with overflow_seen := false } out n =
+      (client.stream.get, first) peak { client.stream with overflow_remnant := false } out n =
         ok (c1, staged, out1, emitted))
     (readTail : (if c1 = first then
         if second ≥ 32#u64 then do
@@ -2086,6 +2088,186 @@ theorem drain_decode_ack_ops_commit {O : Type} (inst : counter_ops.CounterOs O)
     CoreModels.core.num.U64.wrapping_add, rust_primitives.arithmetic.wrapping_add_u64,
     core.num.U64.checked_rem, HMod.hMod, UScalar.rem, nz, CoreModels.core.option.Option.unwrap_or]
 
+/-- The retry bit is a function of the externally returned status, regardless
+    of the number of internal acknowledgements or the committed count. -/
+theorem drain_passes_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client next : counter_ops.ClientState) (channel peak : U32)
+    (avail : U64) (out buf : Slice counter_ops.FullSnapshot) (rc : I32) (n : Usize)
+    (run : counter_ops.drain_passes_ops inst os client channel peak avail out =
+      ok ((rc, n, false), final, next, buf)) :
+    next.stream.overflow_seen = if rc = 0#i32 then false else client.stream.overflow_seen := by
+  unfold counter_ops.drain_passes_ops at run
+  obtain ⟨⟨⟨r, _⟩, _, _, _⟩, _, result⟩ := bind_success run
+  simp at result
+  split at result <;> simp at result <;> rcases result with ⟨rfl, rfl, rfl, rfl, rfl⟩ <;> simp_all
+
+def syncedPut (cur : rm_proto.Cursor) : U64 :=
+  U64.wrapping_sub cur.put (cur.available &&& 31#u64)
+
+theorem drain_overflow_ops_skew {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (client : counter_ops.ClientState) (channel : U32) (cur : rm_proto.Cursor)
+    (skew : syncedPut cur &&& 31#u64 ≠ 0#u64) :
+    counter_ops.drain_overflow_ops inst os client channel cur =
+      ok (((-71)#i32, 0#usize, false), os,
+        { client with stream := { client.stream with overflow_pending := true } }) := by
+  simp [syncedPut] at skew
+  simp [counter_ops.drain_overflow_ops, lift, CoreModels.core.num.U64.wrapping_sub,
+    rust_primitives.arithmetic.wrapping_sub_u64, skew]
+
+theorem packet_cursor_aligned (put size : U64) (aligned : put &&& 31#u64 = 0#u64)
+    (multiple : size.val % 32 = 0) :
+    (⟨put.bv % size.bv⟩ : U64).val % 32 = 0 := by
+  have h : put.val &&& 31 = 0 := by simpa using congrArg UScalar.val aligned
+  change (put.bv % size.bv).toNat % 32 = 0
+  rw [BitVec.toNat_umod]
+  change put.val % size.val % 32 = 0
+  rw [Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero multiple)]
+  exact (Nat.and_two_pow_sub_one_eq_mod put.val 5).symm.trans h
+
+/-- The normal consume path uses wrapping addition before ring reduction.
+    Both moduli preserve whole-packet alignment. -/
+theorem packet_cursor_advance_aligned (get consumed size : U64)
+    (start : get.val % 32 = 0) (packets : consumed.val % 32 = 0)
+    (multiple : size.val % 32 = 0) :
+    (⟨(get.bv + consumed.bv) % size.bv⟩ : U64).val % 32 = 0 := by
+  change ((get.bv + consumed.bv) % size.bv).toNat % 32 = 0
+  rw [BitVec.toNat_umod, BitVec.toNat_add]
+  change (get.val + consumed.val) % (2^64) % size.val % 32 = 0
+  rw [Nat.mod_mod_of_dvd _ (Nat.dvd_of_mod_eq_zero multiple),
+    Nat.mod_mod_of_dvd _ (show 32 ∣ (2^64) by decide), Nat.add_mod, start, packets]
+
+/-- The two spans fit in one cursor report, so adding their byte counts
+    cannot saturate and break alignment. -/
+private theorem packet_sum_aligned (x y total : U64)
+    (ax : x.val % 32 = 0) (ay : y.val % 32 = 0) (fits : x.val + y.val < 2^64)
+    (add : CoreModels.core.num.U64.saturating_add x y = ok total) :
+    total.val % 32 = 0 := by
+  have le : x.val + y.val ≤ UScalar.max UScalarTy.U64 := by scalar_tac
+  simp only [CoreModels.core.num.U64.saturating_add, rust_primitives.arithmetic.saturating_add_u64,
+    RustM.ok.injEq] at add
+  subst total
+  simp only [UScalar.saturating_add, UScalar.val, BitVec.toNat_ofNat, UScalarTy.numBits]
+  unfold UScalar.val at le fits ax ay
+  rw [min_eq_right le, Nat.mod_eq_of_lt fits, Nat.add_mod, ax, ay]
+
+/-- Neither a wrapped second span nor a rejected acknowledgement can
+    misalign the cursor or advance the stopped overflow retry state. -/
+theorem drain_decode_ack_ops_aligned {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client next : counter_ops.ClientState) (channel peak : U32)
+    (avail bytes : U64) (out buf : Slice counter_ops.FullSnapshot) (n m : Usize) (rc : I32)
+    (start : client.stream.get.val % 32 = 0) (multiple : client.stream.buf_size.val % 32 = 0)
+    (size : ¬ client.stream.buf_size < 32#u64)
+    (run : counter_ops.drain_decode_ack_ops inst os client channel peak avail out n =
+      ok ((rc, bytes), final, next, buf, m)) :
+    next.stream.get.val % 32 = 0 ∧ next.stream.overflow_seen = client.stream.overflow_seen := by
+  unfold counter_ops.drain_decode_ack_ops at run
+  obtain ⟨spans, span, run⟩ := bind_success run
+  cases spans with
+  | none =>
+    simp at run
+    obtain ⟨_, _, _, rfl, _, _⟩ := run
+    exact ⟨start, rfl⟩
+  | some pair =>
+    obtain ⟨first, second, pos⟩ := pair
+    obtain ⟨_, h, _, shape⟩ := spec_imp_exists
+      (Completeness.span client.stream.get avail client.stream.buf_size false)
+    rw [span] at h
+    apply RustM.ok_injective at h
+    obtain ⟨len, rest, _⟩ := shape first second pos h.symm
+    obtain ⟨fenced, _, run⟩ := bind_success run
+    obtain ⟨⟨c1, staged, out1, i⟩, read, run⟩ := bind_success run
+    obtain ⟨a1,b1,_,_,g1,r1,_⟩ := drain_span_preserves_tail inst fenced client.mapping.address peak
+      { client.stream with overflow_remnant := false } out n client.stream.get first 0#u64 false
+      c1 staged out1 i rfl (Nat.zero_le _) read
+    obtain ⟨⟨out2, acc, j, consumed⟩, tail, run⟩ := bind_success run
+    have joined : consumed.val % 32 = 0 ∧ acc.get = client.stream.get ∧
+        acc.overflow_seen = client.stream.overflow_seen := by
+      split_ifs at tail
+      · obtain ⟨⟨c2, _, _, _⟩, read2, tail⟩ := bind_success tail
+        obtain ⟨total, add, tail⟩ := bind_success tail
+        simp at tail
+        obtain ⟨rfl,rfl,rfl,rfl⟩ := tail
+        obtain ⟨a2,b2,_,_,g2,r2,_⟩ := drain_span_preserves_tail inst fenced client.mapping.address
+          peak staged out1 i 0#u64 second 0#u64 false c2 _ _ _ rfl (Nat.zero_le _) read2
+        have fits : c1.val + c2.val < 2^64 := by
+          have bound : avail.val < 2^64 := avail.bv.isLt
+          omega
+        exact ⟨packet_sum_aligned _ _ _ a1 a2 fits add, g2.trans g1, r2.trans r1⟩
+      all_goals
+        simp at tail
+        obtain ⟨rfl,rfl,rfl,rfl⟩ := tail
+        exact ⟨a1, g1, r1⟩
+    obtain ⟨packets, cursor, retry⟩ := joined
+    simp at run
+    split at run
+    · obtain ⟨_, _, run⟩ := bind_success run
+      obtain ⟨_, _, run⟩ := bind_success run
+      obtain ⟨⟨_, _, _⟩, _, run⟩ := bind_success run
+      have nz : client.stream.buf_size.val ≠ 0 := by scalar_tac
+      simp at run
+      split at run
+      · simp [CoreModels.core.num.U64.wrapping_add, rust_primitives.arithmetic.wrapping_add_u64,
+          core.num.U64.checked_rem, HMod.hMod, UScalar.rem, nz, CoreModels.core.option.Option.unwrap_or] at run
+        obtain ⟨_, _, _, rfl, _, _⟩ := run
+        exact ⟨packet_cursor_advance_aligned acc.get consumed _ (cursor ▸ start) packets multiple, retry⟩
+      · simp at run
+        obtain ⟨_, _, _, rfl, _, _⟩ := run
+        exact ⟨start, rfl⟩
+    · simp at run
+      obtain ⟨_, _, _, rfl, _, _⟩ := run
+      exact ⟨start, rfl⟩
+
+/-- Restart can only install the aligned cursor from a clean confirmation.
+    All unsuccessful paths keep the old cursor. -/
+theorem discard_stream_backlog_ops_aligned {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client next : counter_ops.ClientState) (rc : I32)
+    (start : client.stream.get.val % 32 = 0) (multiple : client.stream.buf_size.val % 32 = 0)
+    (run : counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next)) :
+    next.stream.get.val % 32 = 0 := by
+  cases chan : client.channel with
+  | none =>
+    simp [counter_ops.discard_stream_backlog_ops, chan] at run
+    exact run.2.2 ▸ start
+  | some channel =>
+    by_cases small : client.stream.buf_size < 32#u64
+    · simp [counter_ops.discard_stream_backlog_ops, chan, small] at run
+      exact run.2.2 ▸ start
+    have nz : client.stream.buf_size.val ≠ 0 := by scalar_tac
+    obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
+    simp only [counter_ops.discard_stream_backlog_ops, chan, small, ite_false] at run
+    obtain ⟨_, _, run⟩ := bind_success run
+    obtain ⟨_, _, run⟩ := bind_success run
+    obtain ⟨⟨_, _, _⟩, _, run⟩ := bind_success run
+    simp [lift] at run
+    split at run
+    case isFalse => simp at run; exact run.2.2 ▸ start
+    split at run
+    case' isTrue =>
+      obtain ⟨⟨_, _, _⟩, _, run⟩ := bind_success run
+      simp at run
+      split at run
+      case isFalse => simp at run; exact run.2.2 ▸ start
+    all_goals
+      obtain ⟨⟨_, _, check⟩, _, run⟩ := bind_success run
+      simp [clear, core.num.U64.checked_rem, HMod.hMod, UScalar.rem, nz,
+        CoreModels.core.option.Option.unwrap_or] at run
+      split_ifs at run <;> simp at run <;> rw [← run.2.2]
+      all_goals
+        first
+        | exact start
+        | exact packet_cursor_aligned check.put _
+            (by apply UScalar.eq_of_val_eq; simp; assumption) multiple
+
+def gapRemnant (acc : counter_ops.StreamAcc) (available : U64) : Prop :=
+  acc.streaming = false ∧ acc.overflow_remnant = true ∧
+    available &&& (~~~ 31#u64) = 0#u64 ∧ available &&& 31#u64 ≠ 0#u64
+
+theorem gap_remnant_excludes_packets (acc : counter_ops.StreamAcc) (available : U64)
+    (clear : available &&& (~~~ 31#u64) ≠ 0#u64 ∨ acc.overflow_remnant = false) :
+    ¬gapRemnant acc available := by
+  rintro ⟨_, marked, none, _⟩
+  rcases clear with h | h <;> simp_all
+
 /-- A rejected consume leaves the entire active state, including the owned
     client's accumulator, unchanged. The scratch buffer may contain snapshots
     from either span, but the returned count is zero. -/
@@ -2104,6 +2286,7 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (0#i32, queried, cur))
     (clear : client.stream.overflow_pending = false)
+    (unmarked : client.stream.overflow_remnant = false)
     (noGap : cur.overflow = 0#u8) (aligned : cur.available &&& (~~~ 31#u64) = avail)
     (ready : client.stream.streaming = false → cur.available &&& 31#u64 = 0#u64)
     (enough : avail ≥ 32#u64)
@@ -2111,7 +2294,7 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       ok (.Some (first, second, next)))
     (fence : inst.acquire_fence queried = ok fenced)
     (readFirst : counter_ops.drain_span_ops inst fenced client.mapping.address
-      (client.stream.get, first) active.peak { client.stream with overflow_seen := false } out 0#usize =
+      (client.stream.get, first) active.peak { client.stream with overflow_remnant := false } out 0#usize =
         ok (c1, staged, out1, emitted))
     (readTail : (if c1 = first then
         if second ≥ 32#u64 then do
@@ -2134,19 +2317,23 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
       size profiler init spans fence readFirst readTail positive ack, ite_eq_left err]
   have pass : counter_ops.drain_passes_ops inst queried client channel active.peak avail out =
       ok ((rc, 0#usize, false), failed, client, out2) := by
-    unfold counter_ops.drain_passes_ops counter_ops.drain_passes_ops_loop
+    unfold counter_ops.drain_passes_ops counter_ops.drain_batches_ops counter_ops.drain_batches_ops_loop
     rw [loop.eq_def]
     simp at pos err
-    simp [counter_ops.drain_passes_ops_loop.body, pos, rejected, err]
+    simp [counter_ops.drain_batches_ops_loop.body, pos, rejected, err]
   subst avail
-  have readyVal : client.stream.streaming = false → cur.available.val &&& 31 = 0 := by
-    intro h
-    simpa using congrArg UScalar.val (ready h)
   simp at size pass
-  cases running : client.stream.streaming <;> cases seen : client.stream.overflow_seen <;>
-    simp [running] at readyVal <;>
-    simp [counter_ops.drain_client_ops, safe, fresh, running, seen, readyVal, owned, core.option.Option.as_mut,
-      chan, mapped, Nat.not_lt.mpr size, profiler, init, query, clear, noGap, lift, pass] <;>
+  have cleared : counter_ops.drain_passes_ops inst queried
+      { client with stream := { client.stream with overflow_remnant := false } }
+      channel active.peak (cur.available &&& (~~~ 31#u64)) out =
+      ok ((rc, 0#usize, false), failed, client, out2) := by
+    rw [show { client.stream with overflow_remnant := false } = client.stream by rw [← unmarked]]
+    exact pass
+  cases running : client.stream.streaming <;>
+    simp [running] at ready <;>
+    simp [running, chan, safe, fresh, clear] at cleared <;>
+    simp [counter_ops.drain_client_ops, safe, fresh, running, unmarked, ready, owned, core.option.Option.as_mut,
+      chan, mapped, Nat.not_lt.mpr size, profiler, init, query, clear, noGap, lift, cleared, pass] <;>
     rw [← owned]
 
 theorem drain_client_ops_overflow_ack_failure_latches_pending {O : Type} (inst : counter_ops.CounterOs O)
@@ -2162,21 +2349,26 @@ theorem drain_client_ops_overflow_ack_failure_latches_pending {O : Type} (inst :
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (0#i32, queried, cur))
     (aligned : cur.available &&& (~~~ 31#u64) = avail)
+    (sync : syncedPut cur &&& 31#u64 = 0#u64)
     (gap : cur.overflow ≠ 0#u8) (positive : avail > 0#u64) (rc : I32) (err : rc ≠ 0#i32)
     (ack : inst.pm_update queried prof { empty with consumed := avail, channel } = ok (rc, final, reply)) :
     counter_ops.drain_client_ops inst os active out =
       ok ((rc, 0#usize, false), final,
         { active with owned := .Some { client with stream := { client.stream with overflow_pending := true } } }, out) := by
-  cases running : client.stream.streaming <;> cases seen : client.stream.overflow_seen <;>
-    subst avail <;> simp at size positive err gap ack <;>
-    simp [counter_ops.drain_client_ops, counter_ops.drain_overflow_ops, running, seen,
-      safe, fresh, owned, core.option.Option.as_mut, chan, mapped, Nat.not_lt.mpr size,
-      profiler, init, query, lift, gap, positive, ack, err]
+  subst avail
+  simp [syncedPut] at sync
+  simp at size positive err gap ack
+  cases running : client.stream.streaming <;> cases marked : client.stream.overflow_remnant <;>
+    simp [counter_ops.drain_client_ops, running, marked, safe, fresh, owned, core.option.Option.as_mut,
+      chan, mapped, Nat.not_lt.mpr size, profiler, init, query, lift, gap, counter_ops.drain_overflow_ops,
+      CoreModels.core.num.U64.wrapping_sub, rust_primitives.arithmetic.wrapping_sub_u64,
+      positive, ack, err] <;> split <;> simp_all
 
-def afterGap (acc : counter_ops.StreamAcc) (r : U64) (zeros : Array U32 20#usize) :=
+def afterGap (acc : counter_ops.StreamAcc) (suffix : Bool) (r : U64) (zeros : Array U32 20#usize) :=
   { acc with
     get := r, overflow_pending := false, has_pending := false, prev_ts := 0#u64,
     cur_words := zeros, cur_sm0_parts := 0#u32,
+    overflow_remnant := if !acc.streaming && acc.overflow_seen then false else suffix,
     overflow_seen := if acc.streaming then acc.overflow_seen else !acc.overflow_seen,
     backlog_dirty := if !acc.streaming && acc.overflow_seen then true else acc.backlog_dirty,
     tail_pending := if acc.streaming then acc.tail_pending else if acc.overflow_seen then false else acc.tail_pending }
@@ -2186,21 +2378,24 @@ theorem drain_overflow_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
     (empty cur reply : rm_proto.Cursor) (size : ¬ client.stream.buf_size < 32#u64)
     (profiler : counter_ops.client_profiler client.root = ok prof)
     (init : rm_proto.Cursor.empty = ok empty)
+    (sync : syncedPut cur &&& 31#u64 = 0#u64)
     (ack : if cur.available &&& (~~~ 31#u64) > 0#u64 then
       inst.pm_update os prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
         ok (0#i32, final, reply) else os = final) :
     counter_ops.drain_overflow_ops inst os client channel cur =
-      ok ((0#i32, 0#usize, true), final, { client with stream := (afterGap client.stream
+      ok ((0#i32, 0#usize, true), final, { client with stream := (afterGap client.stream (cur.available &&& 31#u64 != 0#u64)
         ⟨(cur.put.bv - (cur.available.bv &&& 31#64)) % client.stream.buf_size.bv⟩
         (Array.repeat 20#usize 0#u32)) }) := by
   obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   have nz : client.stream.buf_size.val ≠ 0 := by scalar_tac
+  have syncVal := congrArg UScalar.val sync
+  simp [syncedPut, HMod.hMod] at syncVal
   split at ack <;> rename_i amount <;> simp at amount <;> (try simp at ack) <;>
     cases running : client.stream.streaming <;> cases seen : client.stream.overflow_seen <;>
     simp [counter_ops.drain_overflow_ops, lift, amount, init, profiler, ack,
       CoreModels.core.num.U64.wrapping_sub, rust_primitives.arithmetic.wrapping_sub_u64,
       core.num.U64.checked_rem, HMod.hMod, UScalar.rem, nz, CoreModels.core.option.Option.unwrap_or,
-      clear, running, seen, afterGap]
+      clear, running, seen, afterGap, syncVal]
 
 theorem drain_client_ops_overflow_exact {O : Type} (inst : counter_ops.CounterOs O)
     (os queried final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -2214,26 +2409,27 @@ theorem drain_client_ops_overflow_exact {O : Type} (inst : counter_ops.CounterOs
     (query : inst.pm_update os prof
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (0#i32, queried, cur))
+    (sync : syncedPut cur &&& 31#u64 = 0#u64)
     (gap : cur.overflow ≠ 0#u8 ∨ client.stream.overflow_pending = true ∨
-      (client.stream.streaming = false ∧ client.stream.overflow_seen = true ∧ cur.available &&& 31#u64 ≠ 0#u64))
+      gapRemnant client.stream cur.available)
     (aligned : cur.available &&& (~~~ 31#u64) = avail)
     (ack : if avail > 0#u64 then
       inst.pm_update queried prof { empty with consumed := avail, channel } = ok (0#i32, final, reply)
       else queried = final) :
     counter_ops.drain_client_ops inst os active out =
       ok ((0#i32, 0#usize, true), final,
-        { active with owned := .Some { client with stream := (afterGap client.stream
+        { active with owned := .Some { client with stream := (afterGap client.stream (cur.available &&& 31#u64 != 0#u64)
           ⟨(cur.put.bv - (cur.available.bv &&& 31#64)) % client.stream.buf_size.bv⟩
           (Array.repeat 20#usize 0#u32)) } }, out) := by
   subst avail
   have recovery := drain_overflow_ops_exact inst queried final client channel prof empty cur reply
-    size profiler init ack
+    size profiler init sync ack
   simp at size
-  cases running : client.stream.streaming <;> cases seen : client.stream.overflow_seen <;>
-    simp [running, seen] at gap <;>
+  cases running : client.stream.streaming <;> cases rem : client.stream.overflow_remnant <;>
+    simp [gapRemnant, running, rem] at gap <;>
     simp [counter_ops.drain_client_ops, safe, fresh, owned, core.option.Option.as_mut, chan, mapped,
-      Nat.not_lt.mpr size, profiler, init, query, lift, recovery, running, seen] <;>
-    (try split_ifs) <;> simp_all <;> intro hzero <;> simp_all
+      Nat.not_lt.mpr size, profiler, init, query, lift, recovery, running, rem] <;>
+    split_ifs <;> simp_all <;> intro hzero <;> simp_all
 
 theorem drain_client_ops_stopped_partial_tail_eagain {O : Type} (inst : counter_ops.CounterOs O)
     (os queried : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -2249,12 +2445,13 @@ theorem drain_client_ops_stopped_partial_tail_eagain {O : Type} (inst : counter_
         ok (0#i32, queried, cur))
     (clear : client.stream.overflow_pending = false)
     (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
+    (unmarked : client.stream.overflow_remnant = false)
     (unseen : client.stream.overflow_seen = false) (partialPacket : cur.available &&& 31#u64 ≠ 0#u64) :
     counter_ops.drain_client_ops inst os active out =
       ok (((-11)#i32, 0#usize, false), queried, active, out) := by
   simp at size partialPacket
   simp [counter_ops.drain_client_ops, safe, fresh, owned, core.option.Option.as_mut, chan, mapped,
-    Nat.not_lt.mpr size, profiler, init, query, lift, clean, clear, stopped, unseen, partialPacket]
+    Nat.not_lt.mpr size, profiler, init, query, lift, clean, clear, stopped, unseen, unmarked, partialPacket]
   rw [← owned]
 
 theorem drain_client_ops_stopped_passes {O : Type} (inst : counter_ops.CounterOs O)
@@ -2273,15 +2470,41 @@ theorem drain_client_ops_stopped_passes {O : Type} (inst : counter_ops.CounterOs
     (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
     (aligned : cur.available &&& 31#u64 = 0#u64) :
     counter_ops.drain_client_ops inst os active out = (do
-      let (rc, count, final, next, buf) ← counter_ops.drain_passes_ops_loop inst queried client
-        channel active.peak (cur.available &&& (~~~ 31#u64)) out 0#usize 0#usize
-      ok ((rc, count, false), final, { active with owned := .Some next }, buf)) := by
-  have ready : cur.available.val &&& 31 = 0 := by simpa using congrArg UScalar.val aligned
+      let (result, final, next, buf) ← counter_ops.drain_passes_ops inst queried
+        { client with stream := { client.stream with overflow_remnant := false } }
+        channel active.peak (cur.available &&& (~~~ 31#u64)) out
+      ok (result, final, { active with owned := .Some next }, buf)) := by
   simp at size
-  cases seen : client.stream.overflow_seen <;>
+  cases rem : client.stream.overflow_remnant <;>
     simp [counter_ops.drain_client_ops, safe, fresh, owned, core.option.Option.as_mut, chan, mapped,
-      Nat.not_lt.mpr size, profiler, init, query, lift, ready, clean, clear, stopped, seen,
-      counter_ops.drain_passes_ops] <;> congr 1 <;> funext x <;> rcases x with ⟨_, _, _, _, _⟩ <;> simp
+      Nat.not_lt.mpr size, profiler, init, query, lift, aligned, clean, clear, stopped, rem]
+
+theorem drain_client_ops_complete_packets_after_gap {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (out : Slice counter_ops.FullSnapshot) (channel : U32) (prof : profiler_ops.RmIds)
+    (empty cur : rm_proto.Cursor)
+    (owned : active.owned = .Some client) (chan : client.channel = .Some channel)
+    (safe : client.stream.trigger_dirty = false) (fresh : client.stream.backlog_dirty = false)
+    (mapped : client.mapping.address ≠ 0#usize) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (clear : client.stream.overflow_pending = false)
+    (clean : cur.overflow = 0#u8) (stopped : client.stream.streaming = false)
+    (complete : cur.available &&& (~~~ 31#u64) ≠ 0#u64)
+    (suffix : cur.available &&& 31#u64 ≠ 0#u64)
+    (loss : client.stream.overflow_seen = true ∨ client.stream.overflow_remnant = true) :
+    counter_ops.drain_client_ops inst os active out = (do
+      let (result, final, next, buf) ← counter_ops.drain_passes_ops inst queried client
+        channel active.peak (cur.available &&& (~~~ 31#u64)) out
+      ok (result, final, { active with owned := .Some next }, buf)) := by
+  simp at size complete suffix
+  cases rem : client.stream.overflow_remnant <;> cases seen : client.stream.overflow_seen <;>
+    simp [rem, seen] at loss <;>
+    simp [counter_ops.drain_client_ops, safe, fresh, owned, core.option.Option.as_mut, chan, mapped,
+      Nat.not_lt.mpr size, profiler, init, query, lift, clean, clear, stopped, rem, seen, complete, suffix]
 
 theorem drain_client_ops_empty_short_read {O : Type} (inst : counter_ops.CounterOs O)
     (os queried : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -2303,18 +2526,150 @@ theorem drain_client_ops_empty_short_read {O : Type} (inst : counter_ops.Counter
     counter_ops.drain_client_ops inst os active out =
       ok ((0#i32, 0#usize, false), queried,
         { active with owned := .Some { client with stream :=
-          { client.stream with overflow_seen := false, tail_pending := false } } }, out) := by
-  have pass : counter_ops.drain_passes_ops inst queried client channel active.peak 0#u64 out =
-      ok ((0#i32, 0#usize, false), queried, { client with stream :=
-        { client.stream with overflow_seen := false, tail_pending := false } }, out) := by
-    unfold counter_ops.drain_passes_ops counter_ops.drain_passes_ops_loop
-    rw [loop.eq_def]
-    simp at room
-    simp [counter_ops.drain_passes_ops_loop.body, stopped, counter_ops.flush_stopped_tail_ops, done, capacity, room]
-  simp at size
-  cases seen : client.stream.overflow_seen <;>
-    simp [counter_ops.drain_client_ops, safe, fresh, owned, core.option.Option.as_mut, chan, mapped,
-      Nat.not_lt.mpr size, profiler, init, query, lift, emptyTail, clean, clear, stopped, seen, pass]
+          { client.stream with overflow_seen := false, overflow_remnant := false, tail_pending := false } } }, out) := by
+  rw [drain_client_ops_stopped_passes inst os queried active client out channel prof empty cur
+    owned chan safe fresh mapped size profiler init query clear clean stopped (by rw [emptyTail]; rfl)]
+  unfold counter_ops.drain_passes_ops counter_ops.drain_batches_ops counter_ops.drain_batches_ops_loop
+  rw [loop.eq_def]
+  simp at room
+  simp [counter_ops.drain_batches_ops_loop.body, emptyTail, stopped, counter_ops.flush_stopped_tail_ops,
+    done, capacity, room]
+
+theorem drain_overflow_ops_aligned {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client next : counter_ops.ClientState) (channel : U32)
+    (empty cur reply : rm_proto.Cursor) (prof : profiler_ops.RmIds)
+    (size : ¬ client.stream.buf_size < 32#u64) (multiple : client.stream.buf_size.val % 32 = 0)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (sync : syncedPut cur &&& 31#u64 = 0#u64)
+    (ack : if cur.available &&& (~~~ 31#u64) > 0#u64 then
+      inst.pm_update os prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
+        ok (0#i32, final, reply) else os = final)
+    (run : counter_ops.drain_overflow_ops inst os client channel cur =
+      ok ((0#i32, 0#usize, true), final, next)) :
+    next.stream.get.val % 32 = 0 := by
+  rw [drain_overflow_ops_exact inst os final client channel prof empty cur reply
+    size profiler init sync ack] at run
+  simp at run
+  subst next
+  exact packet_cursor_aligned (syncedPut cur) client.stream.buf_size sync multiple
+
+/-- Compose the exact overflow postcondition with Stop and two observations
+    of the same incomplete suffix. Neither retry requires a hardware flag. -/
+theorem live_remnant_stopped_termination (s : counter_ops.StreamAcc) (pos bytes : U64)
+    (live : s.streaming = true) (unseen : s.overflow_seen = false) (tail : s.tail_pending = true)
+    (none : bytes &&& (~~~ 31#u64) = 0#u64) (suffix : bytes &&& 31#u64 ≠ 0#u64) :
+    let discard := fun a => afterGap a true pos (Array.repeat 20#usize 0#u32)
+    let stopped := { discard s with streaming := false }
+    let first := discard stopped
+    let last := discard first
+    gapRemnant stopped bytes ∧ stopped.overflow_seen = false ∧
+    gapRemnant first bytes ∧ first.overflow_seen = true ∧ first.tail_pending = true ∧
+    last.overflow_seen = false ∧ last.overflow_remnant = false ∧
+    last.tail_pending = false ∧ last.backlog_dirty = true := by
+  simp at none
+  simp [afterGap, gapRemnant, live, unseen, tail, none, suffix]
+
+theorem drain_overflow_ops_error_preserves_retry {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client next : counter_ops.ClientState) (channel : U32) (cur : rm_proto.Cursor)
+    (rc : I32) (n : Usize)
+    (run : counter_ops.drain_overflow_ops inst os client channel cur =
+      ok ((rc, n, false), final, next)) :
+    rc ≠ 0#i32 ∧ next.stream.overflow_seen = client.stream.overflow_seen := by
+  by_cases sync : syncedPut cur &&& 31#u64 = 0#u64
+  · have syncVal := congrArg UScalar.val sync
+    simp [syncedPut, HMod.hMod] at syncVal
+    obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
+    simp [counter_ops.drain_overflow_ops, lift, CoreModels.core.num.U64.wrapping_sub,
+      rust_primitives.arithmetic.wrapping_sub_u64, counter_ops.client_profiler,
+      rm_proto.Cursor.empty, clear, core.num.U64.checked_rem, HMod.hMod, UScalar.rem,
+      CoreModels.core.option.Option.unwrap_or, syncVal] at run
+    split at run
+    · obtain ⟨⟨arc, _, _⟩, _, result⟩ := bind_success run
+      simp at result
+      split_ifs at result <;> simp_all
+      rw [← result.2.2.2]
+    split_ifs at run <;> simp_all
+  · rw [drain_overflow_ops_skew inst os client channel cur sync] at run
+    simp at run
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := run
+    simp
+
+theorem drain_client_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (active result : counter_ops.ActiveState) (client next : counter_ops.ClientState)
+    (out buf : Slice counter_ops.FullSnapshot) (rc : I32) (n : Usize)
+    (owned : active.owned = .Some client) (returned : result.owned = .Some next)
+    (run : counter_ops.drain_client_ops inst os active out = ok ((rc, n, false), final, result, buf)) :
+    next.stream.overflow_seen = if rc = 0#i32 then false else client.stream.overflow_seen := by
+  cases chan : client.channel
+  · simp [counter_ops.drain_client_ops, core.option.Option.as_mut, owned, chan] at run
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := run
+    simp at returned
+    subst next
+    simp
+  by_cases mapped : client.mapping.address = 0#usize
+  · simp [counter_ops.drain_client_ops, core.option.Option.as_mut, owned, chan, mapped] at run
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := run
+    simp at returned
+    subst next
+    simp
+  simp at mapped
+  by_cases small : client.stream.buf_size < 32#u64
+  · simp at small
+    simp [counter_ops.drain_client_ops, core.option.Option.as_mut, owned, chan, mapped, small] at run
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := run
+    simp at returned
+    subst next
+    simp
+  by_cases dirty : client.stream.trigger_dirty = true ∨ client.stream.backlog_dirty = true
+  · rw [drain_client_ops_dirty_busy inst os active client out _ owned chan (by simpa using mapped)
+      small dirty] at run
+    simp at run
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := run
+    rw [owned] at returned
+    simp at returned
+    subst next
+    simp
+  simp at dirty small
+  simp [counter_ops.drain_client_ops, core.option.Option.as_mut, owned, chan, mapped,
+    Nat.not_lt.mpr small, dirty.1, dirty.2, counter_ops.client_profiler, rm_proto.Cursor.empty, lift] at run
+  obtain ⟨⟨urc, queried, cur⟩, _, res⟩ := bind_success run
+  clear run
+  simp at res
+  split at res
+  swap
+  · simp at res
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := res
+    simp at returned
+    subst next
+    rename_i err
+    simp [err]
+  obtain ⟨⟨os', cursor, gap⟩, _, h⟩ := bind_success res
+  clear res
+  simp at h
+  split_ifs at h
+  all_goals
+    first
+    | obtain ⟨⟨⟨r, m, ov⟩, _, c⟩, loss, eq⟩ := bind_success h
+      simp at eq
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := eq
+      simp at returned
+      subst next
+      obtain ⟨err, bit⟩ := drain_overflow_ops_error_preserves_retry _ _ _ _ _ _ _ _ _ loss
+      rw [ite_eq_right err]
+      exact bit
+    | obtain ⟨⟨⟨r, m, ov⟩, _, c, _⟩, pass, eq⟩ := bind_success h
+      simp at eq
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := eq
+      simp at returned
+      subst next
+      have bit := drain_passes_ops_retry _ _ _ _ _ _ _ _ _ _ _ _ pass
+      exact bit
+    | simp at h
+      obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+      simp at returned
+      subst next
+      simp
 
 /-- An exhausted output buffer, a partial decode or a live stream ends the pass
     before the confirming read. A rejected pass returns only the committed prefix. -/
@@ -2326,12 +2681,12 @@ theorem drain_passes_ops_early_return {O : Type} (inst : counter_ops.CounterOs O
       ok ((rc, consumed), acked, next, buf, m))
     (capacity : core.slice.Slice.len buf = ok len)
     (stop : rc ≠ 0#i32 ∨ next.stream.streaming = true ∨ m ≥ len ∨ consumed < avail) :
-    counter_ops.drain_passes_ops_loop inst os client channel peak avail out n passes =
+    counter_ops.drain_batches_ops_loop inst os client channel peak avail out n passes =
       ok ((if m > 0#usize then 0#i32 else rc), m, acked, next, buf) := by
-  unfold counter_ops.drain_passes_ops_loop
+  unfold counter_ops.drain_batches_ops_loop
   rw [loop.eq_def]
   simp at positive stop
-  simp [counter_ops.drain_passes_ops_loop.body, positive, decode, capacity]
+  simp [counter_ops.drain_batches_ops_loop.body, positive, decode, capacity]
   split_ifs <;> simp_all <;> scalar_tac
 
 /-- The last snapshot is written at the end of the committed prefix.
@@ -2371,11 +2726,11 @@ theorem drain_passes_ops_empty {O : Type} (inst : counter_ops.CounterOs O)
     (stopped : client.stream.streaming = false)
     (next : counter_ops.ClientState) (buf : Slice counter_ops.FullSnapshot) (m : Usize)
     (flush : counter_ops.flush_stopped_tail_ops client peak out n = ok (next, buf, m)) :
-    counter_ops.drain_passes_ops_loop inst os client channel peak 0#u64 out n passes =
+    counter_ops.drain_batches_ops_loop inst os client channel peak 0#u64 out n passes =
       ok (0#i32, m, os, next, buf) := by
-  unfold counter_ops.drain_passes_ops_loop
+  unfold counter_ops.drain_batches_ops_loop
   rw [loop.eq_def]
-  simp [counter_ops.drain_passes_ops_loop.body, stopped, flush]
+  simp [counter_ops.drain_batches_ops_loop.body, stopped, flush]
 
 /-- One arbitrary stopped pass, including the fresh post-ack RM query. Failure
     returns the committed prefix and the unflushed accumulator. Success recurs
@@ -2394,7 +2749,7 @@ theorem drain_passes_ops_post_ack {O : Type} (inst : counter_ops.CounterOs O)
     (query : inst.pm_update acked prof
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (rc, final, check)) :
-    counter_ops.drain_passes_ops_loop.body inst channel peak os client avail out n passes =
+    counter_ops.drain_batches_ops_loop.body inst channel peak os client avail out n passes =
       let count := UScalar.saturating_add passes 1#usize
       let retry := if m > 0#usize then 0#i32 else (-11)#i32
       if rc ≠ 0#i32 then ok (.done ((if m > 0#usize then 0#i32 else rc), m, final, next, buf))
@@ -2405,7 +2760,7 @@ theorem drain_passes_ops_post_ack {O : Type} (inst : counter_ops.CounterOs O)
         ok (.done (retry, m, final, next, buf))
       else ok (.cont (final, next, check.available, buf, m, count)) := by
   simp at positive room
-  simp [counter_ops.drain_passes_ops_loop.body, positive, decode, stopped, capacity, Nat.not_le.mpr room,
+  simp [counter_ops.drain_batches_ops_loop.body, positive, decode, stopped, capacity, Nat.not_le.mpr room,
     CoreModels.core.num.Usize.saturating_add, rust_primitives.arithmetic.saturating_add_usize,
     counter_ops.confirm_stopped_ops, init, profiler, query, lift, counter_ops.MAX_STOPPED_DRAIN_PASSES]
   split_ifs <;> simp_all <;> omega

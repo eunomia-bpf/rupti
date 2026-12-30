@@ -291,7 +291,7 @@ deferred tails and empty final reads. Restarting DMA on that collector
 cannot change the peak already captured for the stopped session.
 
 Without this callback, CUPTI checks a saved identity before every read,
-up to 16 times per pull. A nonempty batch, overflow or stopped short read
+up to 16 times per pull. A nonempty batch, overflow or empty stopped read
 requires another check of the generation and DRAM rate before Decode
 copies samples or reports completion. A failed check preserves the image,
 cursor, stop reason and overflow flag. A pending peak is retried before
@@ -410,13 +410,13 @@ to decide what to do next.
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
   The first empty overflow after Stop keeps the tail open for one more
-  drain. A full ring or 16 full batches also defer completion.
+  drain. A full ring or 16 rounds also defer completion.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
 * `END_OF_RECORDS` (2) means decoding is complete.
 
-With no overflow, a stopped tail of 33 bytes holds back the entire read,
-including the complete 32-byte packet. The drain returns `-EAGAIN` without
+With no current or preceding overflow, a stopped tail of 33 bytes holds
+back the entire read, including the complete 32-byte packet. The drain returns `-EAGAIN` without
 acknowledging bytes or changing the stream. Decode delivers any confirmed
 intervals first with `OTHER` if there is space. A retry while the packet
 is incomplete returns `CUPTI_ERROR_NOT_READY` (13) and retains the ring.
@@ -432,15 +432,23 @@ is empty, the first Decode on an empty image returns `overflow = 1`, zero sample
 without another read. The second Decode retries the tail. A replacement
 returns 27 with the image, overflow and stop reason unchanged. A second
 empty overflow reports loss again and ends the tail with `END_OF_RECORDS`.
-Each overflow discard advances by whole packets. The read cursor is
-`(put - (available & 31)) % buf_size` with wrapping subtraction. After the
-first stopped overflow, a partial gap remnant counts as another loss even
-if the driver clears the overflow flag. Decode can finish while the
-incomplete bytes stay in hardware. The collector marks the backlog dirty
-and Start must confirm cleanup before sampling again. A failed discard
-keeps the gap and tail pending for retry.
-A short read without overflow also confirms exhaustion. Progress resets
-the empty-overflow count. Decode releases the stopped ring once it has
+Each overflow discard advances by whole packets. The collector subtracts
+`available & 31` from `put` with wrapping arithmetic. A result off the
+32-byte boundary returns `-EPROTO` before acknowledgement and latches the
+gap for retry. Otherwise the read cursor becomes that result modulo
+`buf_size`. A partial suffix left by live or stopped overflow survives Stop
+even if the hardware flag clears. If a complete packet arrives, Decode
+processes it. If only the suffix remains, it counts as an empty overflow.
+Two such stopped reads leave the backlog dirty until Start confirms cleanup.
+
+**Stopped exhaustion requires an empty non-overflow read** (`count == 0`
+and `ov == 0`) **or a second consecutive stopped empty overflow**. A
+nonempty short read may be a committed prefix. CUPTI keeps the tail open
+and reads again in the same pull if ring space and the 16-round budget
+permit. A read error preserves the overflow retry count. A successful
+non-overflow read resets it. Live streams still end the pull on a short read.
+
+Decode releases the stopped ring once it has
 copied all buffered samples and confirmed the tail. A successful final
 peak retry can release it on that same call, even if the image fills exactly.
 
@@ -527,15 +535,15 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 568/568 core
-functions (794/794 including 226 loop definitions and bodies), with
-2,655 theorems across 26,432 audited declarations.
-Control-flow checks span 2,609 MIR bodies and 33,949 blocks in 44/44
-Rust files, with 1,207 `Requires` claims in 1,205 theorems.
-The [source budget](../tests/budget.sh) counts 33,183 production
-SLOC. The verified core accounts for 9,690 (29.20%) and the native
-TCB for 23,493 (70.80%). The latter includes 113 atomic adapter SLOC
-and 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI and 207 headers).
+The [verification results](../docs/verification.md) cover 569/569 core
+functions (795/795 including 226 loop definitions and bodies), with
+2,679 theorems across 26,516 audited declarations.
+Control-flow checks span 2,610 MIR bodies and 33,965 blocks in 44/44
+Rust files, with 1,209 `Requires` claims in 1,207 theorems.
+The [source budget](../tests/budget.sh) counts 33,209 production
+SLOC. The verified core accounts for 9,713 (29.25%) and the native
+TCB for 23,496 (70.75%). The latter includes 113 atomic adapter SLOC
+and 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
@@ -544,7 +552,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 48 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 53 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

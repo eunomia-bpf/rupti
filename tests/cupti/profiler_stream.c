@@ -16,7 +16,7 @@ struct refresh_control {
     uint32_t required_mask;
     int zero_generation, overflow_only, drain_error, restart_after_drain;
     unsigned batch_snapshots;
-    int error_after_batch;
+    int error_after_batch, overflow_after_batch, confirm_empty, stopped;
     atomic_uint poll_snapshots;
     atomic_int snapshot_busy, snapshot_error;
     unsigned reset_tick, extra_ticks;
@@ -232,6 +232,7 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
         assert(opened[ordinal] && interval_ns == 100000);
         if (ordinal == REFRESH_GPU) {
             ++pm_refresh.starts;
+            pm_refresh.stopped = pm_refresh.confirm_empty = 0;
             if (pm_refresh.start_error)
                 return pm_refresh.start_error;
         }
@@ -276,6 +277,7 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
         if (pm_refresh.after_stop)
             pm_refresh.error = pm_refresh.after_stop;
         pm_refresh.after_stop = 0;
+        pm_refresh.stopped = 1;
         return 0;
     }
     if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
@@ -329,16 +331,14 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
                 *overflow_out = 1;
                 return 0;
             }
-            if (pm_refresh.empty)
+            if (pm_refresh.empty || pm_refresh.confirm_empty)
                 limit = 0;
-            if (pm_refresh.after_drain) {
-                pm_refresh.error = pm_refresh.after_drain;
-                pm_refresh.after_drain = 0;
-            }
             if (pm_refresh.batch_snapshots)
                 limit = pm_refresh.batch_snapshots;
-            if (pm_refresh.drains == 1)
+            if (pm_refresh.drains == 1) {
                 pm_refresh.drain_error = pm_refresh.error_after_batch;
+                pm_refresh.overflow_only = pm_refresh.overflow_after_batch;
+            }
             if (pm_refresh.fail_second_read) {
                 if (pm_refresh.drains == 2)
                     return -EBUSY;
@@ -358,6 +358,14 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
                 .time = (Q)seq * 100000,
                 .words = {[0] = seq * 10, [2] = seq * 15, [3] = seq * 50}
             };
+        }
+        if (ordinal == REFRESH_GPU) {
+            // The default stopped script ends after its first short batch.
+            pm_refresh.confirm_empty = pm_refresh.stopped && n && n < max_out && !pm_refresh.batch_snapshots;
+            if (pm_refresh.after_drain && !pm_refresh.confirm_empty) {
+                pm_refresh.error = pm_refresh.after_drain;
+                pm_refresh.after_drain = 0;
+            }
         }
         *count_out = n;
         *overflow_out = 0;
@@ -467,7 +475,7 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     rc = rupti_pm_stream_drain(ordinal, out, limit, count, overflow);
     if (!rc && lts_peak_out)
         *lts_peak_out = pm_refresh.lts ? pm_refresh.lts : (ticks[ordinal] > 2 ? 2000000 : 300000);
-    if (!rc && pm_refresh.restart_after_drain) {
+    if (!rc && pm_refresh.restart_after_drain && !*count) {
         // Same collector, different stream immediately after the drain lock is released.
         assert(pm_refresh.stops && *count < limit);
         assert(!rupti_pm_stream_start(ordinal, 100000));
@@ -1076,7 +1084,7 @@ static void check_final_peak(uint8_t *config, int error, int full, struct refres
     provider->after_drain = error;
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
     // A short read yielded one interval. A confirmed peak survives provider loss.
-    assert(provider->queries == 5 && provider->drains == 1);
+    assert(provider->queries == 6 && provider->drains == 2);
     provider->error = error ? error : -ENODEV;
     if (error) {
         uint8_t saved[sizeof image];
@@ -1085,11 +1093,11 @@ static void check_final_peak(uint8_t *config, int error, int full, struct refres
         assert(!memcmp(saved, data, sizeof saved));
         assert(decode.decodeStopReason == 7 && decode.overflow == 1);
         assert(cuptiPmSamplingStart(&start) == 1);
-        assert(provider->queries == 6 && provider->drains == 1);
+        assert(provider->queries == 7 && provider->drains == 2);
         provider->error = 0;
     }
     assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(provider->queries == (error ? 7u : 5u) && provider->drains == 1);
+    assert(provider->queries == (error ? 8u : 6u) && provider->drains == 2);
     assert(!decode.overflow && decode.decodeStopReason == (full ? 1u : 2u));
     assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
     assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
@@ -1198,7 +1206,7 @@ static void check_busy_stop(uint8_t *config, struct refresh_control *provider, i
     assert(provider->drains == 1 && image.header.count == 1 && image.samples[0].end == 200000);
     assert(cuptiPmSamplingStart(&start) == 1);
     assert(!cuptiPmSamplingStop(&stop));
-    assert(provider->drains == 2 && provider->queries == 9);
+    assert(provider->drains == 3 && provider->queries == 10);
     assert(!cuptiPmSamplingDecodeData(&decode));
     assert(decode.decodeStopReason == 2 && !decode.overflow && image.header.count == 2);
     assert(image.samples[1].start == 200000 && image.samples[1].end == 300000);
@@ -1868,12 +1876,12 @@ static void check_tail_race(uint8_t *config, struct refresh_control *provider, e
     provider->lts = busy ? 300000 : 2000000;
     PmSamplingStop stop = {sizeof stop, NULL, obj};
     assert(!cuptiPmSamplingStop(&stop));
-    assert(provider->drains == drained && provider->queries == 4 + drained);
+    assert(provider->drains == drained && provider->queries == 4 + 2 * drained);
     if (event == REPLACE_ON_STOP)
         assert(provider->generation == 2);
     provider->error = 0;
     if (event == RETRY_AFTER_BUSY) {
-        assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 1);
+        assert(!cuptiPmSamplingDecodeData(&decode) && provider->drains == 2);
         assert(image.header.count == 1 && !decode.overflow && decode.decodeStopReason == 2);
         assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
         assert(provider->stops == 1 && provider->closes == 1);
@@ -1885,7 +1893,7 @@ static void check_tail_race(uint8_t *config, struct refresh_control *provider, e
         assert(cuptiPmSamplingDecodeData(&decode) == 27);
         assert(!memcmp(saved, data, sizeof saved));
         assert(decode.decodeStopReason == 7 && decode.overflow == 1);
-        assert(provider->drains == drained && provider->queries == 5 + drained + i);
+        assert(provider->drains == drained && provider->queries == 5 + 2 * drained + i);
         assert(cuptiPmSamplingStart(&(PmSamplingStart){sizeof(PmSamplingStart), NULL, obj}) == 1);
     }
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
@@ -2434,7 +2442,7 @@ static void check_stopped_generation(struct refresh_control *state, int busy) {
         assert(cuptiPmSamplingStop(&stop) == 13 && state->stops == 1 && !state->drains);
     }
     assert(!cuptiPmSamplingStop(&stop) && state->stops == 1u + busy);
-    assert(state->gen_drain_attempts == 1 && state->starts == (busy ? 1u : 2u));
+    assert(state->gen_drain_attempts == (busy ? 1u : 2u) && state->starts == (busy ? 1u : 2u));
     assert(cuptiPmSamplingStop(&stop) == 1);
     if (busy) {
         assert(cuptiPmSamplingDecodeData(&decode) == 13 && !state->drains && !image.header.count);
@@ -2442,8 +2450,8 @@ static void check_stopped_generation(struct refresh_control *state, int busy) {
         state->drain_error = 0;
     }
     assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2);
-    assert(state->gen_drain_attempts == (busy ? 3u : 1u));
-    assert(state->starts == 2 && state->drains == 1 && state->lts == 2000000);
+    assert(state->gen_drain_attempts == (busy ? 4u : 2u));
+    assert(state->starts == 2 && state->drains == 2 && state->lts == 2000000);
     assert(state->queries == 2u + busy && image.header.count == 1 && image.header.peak_lts_sps == 300000);
     double value = -1;
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, host.pHostObject, data, sizeof image,
@@ -2473,7 +2481,78 @@ static void check_stopped_partial_tail(struct refresh_control *state) {
     assert(cuptiPmSamplingStart(&start) == 1 && state->starts == 1);
     state->drain_error = 0;
     assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2);
-    assert(!decode.overflow && image.header.count == 1 && state->drains == 1);
+    assert(!decode.overflow && image.header.count == 1 && state->drains == 2);
+    assert(!cuptiPmSamplingStart(&start) && state->starts == 2);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+// Force Stop's first read to defer so Decode itself sees the short prefix
+// followed by a second-round fault or overflow.
+static void check_stopped_prefix(struct refresh_control *state, unsigned prefix, int error) {
+    *state = (struct refresh_control){.drain_error = -EAGAIN, .batch_snapshots = prefix,
+        .error_after_batch = error, .overflow_after_batch = !error};
+    MetricPlan plan = {0x52555032, 1u << 2};
+    void *obj = configure_stream(REFRESH_GPU, (uint8_t *)&plan, 8);
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(!cuptiPmSamplingStart(&start));
+    struct { ImageHeader header; CounterSample samples[5]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(state->gen_drain_attempts == 1 && !state->drains);
+    state->drain_error = 0;
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 0};
+    uint8_t saved[sizeof image];
+    memcpy(saved, data, sizeof saved);
+    int rc = cuptiPmSamplingDecodeData(&decode);
+    assert(state->gen_drain_attempts == 3 && state->drains == (error ? 1u : 2u));
+    if (error && prefix == 1) {
+        assert(rc == (error == -EAGAIN ? 13 : 27));
+        assert(!memcmp(saved, data, sizeof saved) && decode.decodeStopReason == 7 && !decode.overflow);
+    } else {
+        assert(!rc && decode.decodeStopReason == 0 && decode.overflow == !error);
+        assert(image.header.count == prefix - 1);
+        if (prefix == 2)
+            assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    }
+    assert(cuptiPmSamplingStart(&start) == 1 && state->starts == 1);
+    state->drain_error = state->overflow_only = 0;
+    // A gap invalidates priming. Otherwise the next snapshot continues the pair.
+    state->batch_snapshots = prefix + (error ? 1 : 2);
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(state->gen_drain_attempts == 5 && state->drains == (error ? 3u : 4u));
+    assert(decode.decodeStopReason == 2 && !decode.overflow && image.header.count == prefix);
+    assert(image.samples[prefix - 1].start == (prefix + !error) * 100000);
+    assert(image.samples[prefix - 1].end == (prefix + !error + 1) * 100000);
+    assert(!cuptiPmSamplingStart(&start) && state->starts == 2);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
+static void check_stopped_overflow_error_retry(struct refresh_control *state) {
+    *state = (struct refresh_control){.overflow_only = 1};
+    MetricPlan plan = {0x52555032, 1u << 2};
+    void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
+    struct { ImageHeader header; CounterSample sample; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 0};
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(decode.overflow == 1 && decode.decodeStopReason == 0 && state->gen_drain_attempts == 1);
+    state->drain_error = -EAGAIN;
+    decode.overflow = 0;
+    decode.decodeStopReason = 7;
+    assert(cuptiPmSamplingDecodeData(&decode) == 13);
+    assert(!decode.overflow && decode.decodeStopReason == 7 && state->gen_drain_attempts == 2);
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(cuptiPmSamplingStart(&start) == 1);
+    state->drain_error = 0;
+    assert(!cuptiPmSamplingDecodeData(&decode));
+    assert(decode.overflow == 1 && decode.decodeStopReason == 2 && !image.header.count);
+    assert(state->gen_drain_attempts == 3 && state->drains == 2);
+    state->overflow_only = 0;
     assert(!cuptiPmSamplingStart(&start) && state->starts == 2);
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
@@ -2508,7 +2587,7 @@ static void check_confirmed_batch(struct refresh_control *state, int stopped, in
         assert(cuptiPmSamplingStart(&start) == 1);
     state->drain_error = 0;
     assert(!cuptiPmSamplingDecodeData(&decode));
-    assert(state->gen_drain_attempts == 4 && state->drains == 2);
+    assert(state->gen_drain_attempts == (stopped ? 5u : 4u) && state->drains == (stopped ? 3u : 2u));
     assert(image.header.count == 256 && !decode.overflow && decode.decodeStopReason == 2);
     assert(image.samples[255].start == 25600000 && image.samples[255].end == 25700000);
     if (stopped)
@@ -2675,6 +2754,12 @@ static void check_generation_dispatch(void) {
     check_stopped_generation(state, 0);
     check_stopped_generation(state, 1);
     check_stopped_partial_tail(state);
+    for (unsigned prefix = 1; prefix <= 2; ++prefix) {
+        check_stopped_prefix(state, prefix, -EAGAIN);
+        check_stopped_prefix(state, prefix, -EIO);
+        check_stopped_prefix(state, prefix, 0);
+    }
+    check_stopped_overflow_error_retry(state);
     check_confirmed_batch(state, 1, -EAGAIN);
     check_confirmed_batch(state, 1, -EBUSY);
     check_confirmed_batch(state, 0, -EBUSY);
@@ -2698,7 +2783,7 @@ static void check_generation_dispatch(void) {
     PmSamplingDecodeData decode = {sizeof decode, NULL, sm_obj, data, sizeof data, 0, 0};
     assert(!cuptiPmSamplingDecodeData(&decode) && state->drains == 1);
     assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, sm_obj}));
-    assert(state->drains == 2);
+    assert(state->drains == 3);
     assert(state->queries == 1 && state->stops == 1); // Only Start queried peaks.
     state->error = 0;
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, sm_obj}));
