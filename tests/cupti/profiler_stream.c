@@ -14,7 +14,7 @@ struct refresh_control {
     enum operation race;
     unsigned atomic_opens, gen_closes, gen_drain_attempts, rejected;
     uint32_t required_mask;
-    int zero_generation, overflow_only, drain_error, restart_after_drain;
+    int gen_owned, zero_generation, overflow_only, drain_error, restart_after_drain;
     unsigned batch_snapshots, blocked_restarts;
     int error_after_batch, overflow_after_batch, confirm_empty, stopped;
     atomic_uint poll_snapshots;
@@ -231,7 +231,7 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     if (ordinal >= REFRESH_GPU && ordinal <= STOPPED_BACKLOG_GPU) {
         assert(opened[ordinal] && interval_ns == 100000);
         if (ordinal == REFRESH_GPU) {
-            if (pm_refresh.confirm_empty)
+            if (pm_refresh.confirm_empty || pm_refresh.gen_owned)
                 return -EBUSY;
             ++pm_refresh.starts;
             pm_refresh.stopped = pm_refresh.confirm_empty = 0;
@@ -306,7 +306,7 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
     atomic_store(&dma_overflow_on_stop, 1);
     return 0;
 }
-int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
+static int drain_packets(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
                           size_t *count_out, int *overflow_out) {
     if (ordinal == DISCRETE_GPU || ordinal == UNIFIED_GPU) {
         assert(opened[ordinal] && max_out >= 2);
@@ -416,6 +416,13 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
     return 0;
 }
 
+int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
+                          size_t *count_out, int *overflow_out) {
+    if (ordinal == REFRESH_GPU && pm_refresh.gen_owned)
+        return -EBUSY;
+    return drain_packets(ordinal, out, max_out, count_out, overflow_out);
+}
+
 #ifdef PM_GENERATION
 int pm_refresh_opened(void) {
     return opened[REFRESH_GPU];
@@ -460,7 +467,11 @@ int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval, uint64_t expe
                               uint32_t required_mask) {
     pm_refresh.required_mask = required_mask;
     int rc = check_generation(ordinal, expected, START_RACE);
-    return rc ? rc : rupti_pm_stream_start(ordinal, interval);
+    if (!rc)
+        rc = rupti_pm_stream_start(ordinal, interval);
+    if (!rc && pm_refresh.restart_after_drain)
+        pm_refresh.gen_owned = 1;
+    return rc;
 }
 
 int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected) {
@@ -474,7 +485,9 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     int rc = check_generation(ordinal, expected, DRAIN_RACE);
     if (rc || pm_refresh.drain_error)
         return rc ? rc : pm_refresh.drain_error;
-    rc = rupti_pm_stream_drain(ordinal, out, limit, count, overflow);
+    rc = drain_packets(ordinal, out, limit, count, overflow);
+    if (!rc && pm_refresh.stopped && limit && !*count && !*overflow)
+        pm_refresh.gen_owned = 0;
     if (!rc && lts_peak_out)
         *lts_peak_out = pm_refresh.lts ? pm_refresh.lts : (ticks[ordinal] > 2 ? 2000000 : 300000);
     if (!rc && pm_refresh.restart_after_drain) {
@@ -2431,7 +2444,7 @@ static void check_missing_peak_query(void) {
     assert(!dlclose(lib));
 }
 
-static void check_stopped_generation(struct refresh_control *state, int busy) {
+static void check_stopped_generation(void *lib, struct refresh_control *state, int busy) {
     *state = (struct refresh_control){.stop_busy = busy, .drain_error = busy ? -EBUSY : 0,
                                       .restart_after_drain = 1};
     ProfilerHostInitialize host = {sizeof host, NULL, 1, "GH100", NULL, NULL};
@@ -2453,6 +2466,20 @@ static void check_stopped_generation(struct refresh_control *state, int busy) {
     assert(state->gen_drain_attempts == (busy ? 1u : 2u) && state->starts == (busy ? 1u : 2u));
     assert(cuptiPmSamplingStop(&stop) == 1);
     if (busy) {
+        // Stop has disarmed the stream but its first checked drain was busy.
+        int (*drain)(uint32_t, rupti_full_snapshot *, size_t, size_t *, int *) =
+            dlsym(lib, "rupti_pm_stream_drain");
+        int (*start)(uint32_t, uint64_t) = dlsym(lib, "rupti_pm_stream_start");
+        assert(drain && start && state->gen_owned);
+        rupti_full_snapshot other = {.time = 42};
+        size_t count = 7;
+        int overflow = 8;
+        for (size_t cap = 0; cap <= 1; ++cap) {
+            assert(drain(REFRESH_GPU, &other, cap, &count, &overflow) == -EBUSY);
+            assert(count == 7 && overflow == 8 && other.time == 42);
+            assert(start(REFRESH_GPU, 100000) == -EBUSY);
+            assert(!state->drains && state->starts == 1);
+        }
         assert(cuptiPmSamplingDecodeData(&decode) == 13 && !state->drains && !image.header.count);
         assert(decode.decodeStopReason == 7 && decode.overflow == 1);
         state->drain_error = 0;
@@ -2462,6 +2489,7 @@ static void check_stopped_generation(struct refresh_control *state, int busy) {
     assert(state->blocked_restarts == 1 && state->starts == 2 && state->drains == 2);
     assert(state->lts == 2000000 && !decode.overflow);
     assert(state->queries == 2u + busy && image.header.count == 1 && image.header.peak_lts_sps == 300000);
+    assert(!state->gen_owned && image.samples[0].start == 100000 && image.samples[0].end == 200000);
     double value = -1;
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, host.pHostObject, data, sizeof image,
                                             0, throughput, 1, &value};
@@ -2760,8 +2788,8 @@ static void check_generation_dispatch(void) {
     assert(state && external_close);
     MetricPlan plan = {0x52555032, 1u << 3};
     check_availability_close(state);
-    check_stopped_generation(state, 0);
-    check_stopped_generation(state, 1);
+    check_stopped_generation(lib, state, 0);
+    check_stopped_generation(lib, state, 1);
     check_stopped_partial_tail(state);
     for (unsigned prefix = 1; prefix <= 2; ++prefix) {
         check_stopped_prefix(state, prefix, -EAGAIN);

@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,684 theorems** across **26,539 audited declarations**.
+The build checks **2,701 theorems** across **26,602 audited declarations**.
 
 - **Executable value semantics** cover **569/569 production functions**
   (**795/795** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,610 distinct MIR bodies** and
-  **33,965 blocks** across
+  **34,005 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,208** kernel-checked `Requires` claims in **1,206** theorems.
+  contains **1,210** kernel-checked `Requires` claims in **1,208** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -377,18 +377,28 @@ or a nonzero register status after a successful ioctl returns `-EIO`.
 All these failures preserve the entire client. Only a clean reply clears
 streaming and the armed count. Hardware enforcement of all-or-none remains a driver assumption.
 
+The FFI passes `expected_gen != 0` under the slot lock to Start and Drain.
+A successful Start records this bit as `gen_owned`.
+`stream_drain_slot_ops_unchecked_busy` proves that an unchecked drain
+of a generation-owned stream with any of the six busy flags returns
+`(-16, 0, false)` with identical slot, OS and output. The MIR paths
+return before calling `drain_client_ops` or querying the cursor.
+`stream_drain_slot_ops_checked_release` proves release after a stopped
+checked read clears the tail, pending snapshot, overflow and trigger flags.
+A terminal overflow can leave `backlog_dirty` for Start to reconcile.
+
 `drain_client_ops_stopped_partial_tail_eagain` proves that a successful
 cursor query on a stopped, mapped channel with no current or prior gap and a partial
-32-byte packet returns `(-11, 0, false)`. The result preserves
-the complete active state, including `tail_pending`, the output slice and
-the OS state immediately after the query. The MIR path skips packet reads
+32-byte packet returns `(-11, 0, false)`. The result sets
+`tail_pending` and preserves the rest of the active state, the output
+slice and the OS state immediately after the query. The MIR path skips packet reads
 and acknowledgements. CUPTI retains `dma_more` and the ring. Decode delivers
 confirmed intervals first with `OTHER` when space remains, then returns
 13 on a persistent partial packet. Restart stays blocked.
 
 `drain_span_preserves_tail` proves that a span starting at offset zero
-consumes a multiple of 32 bytes within its length. It preserves the
-streaming and tail flags and keeps a pending interval open.
+consumes a multiple of 32 bytes within its length. It preserves the output
+capacity, streaming and tail flags and keeps a pending interval open.
 `drain_decode_ack_ops_commit` covers contiguous and wrapping reads.
 Both spans update a staged accumulator. An accepted consume commits
 its cursor and emitted count together. Rejection leaves the client and
@@ -408,12 +418,17 @@ with the fresh byte count. Only a clean zero count admits the stopped
 flush. `flush_stopped_tail_ops_pending` checks the final snapshot at the
 end of the committed prefix. `flush_stopped_tail_ops_exact` proves that
 the tail stays pending if the public count is nonzero or a snapshot remains.
-`drain_client_ops_retry` covers early returns and errors across all passes.
-`drain_client_ops_nonempty_blocks_start` proves that a valid restart after
-a nonempty stopped read returns `-EBUSY` with the slot unchanged.
-`drain_client_ops_confirmed_empty` proves that a clean `(0, 0, false)`
-read clears the tail when no snapshot remains. The MIR checks place the
-count test before the tail update and force the nonzero branch to set it.
+`drain_batches_tail` and `drain_passes_ops_retry` cover either incoming
+value of `tail_pending`. A failed acknowledgement or confirmation,
+exhausted output, or incomplete consume re-arms a stopped stream.
+`drain_client_ops_nonempty_blocks_start` proves that a valid restart
+returns `-EBUSY` with the slot unchanged after a nonempty stopped read,
+a first loss, or a hardware read that fails or leaves a snapshot pending.
+`drain_client_ops_zero_capacity` covers both live and stopped reads,
+including repeated overflow. `drain_client_ops_confirmed_empty` proves
+that a clean `(0, 0, false)` read with output capacity clears the tail
+when no snapshot remains. The MIR checks cover the capacity test,
+the nonzero count branch and the guard writes on all three early exits.
 The direct collector test
 `auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
 after the final snapshot is flushed and before the next Start.
@@ -421,19 +436,21 @@ The MIR proofs require confirmation on every path from a decoded pass
 to the flush and exclude the flush on failure.
 
 `drain_client_ops_overflow_ack_failure_latches_pending` proves that a
-rejected overflow discard changes only `overflow_pending` in the client.
+rejected overflow discard sets `overflow_pending` and re-arms a stopped
+tail without advancing the cursor.
 `drain_client_ops_overflow_exact` covers a hardware overflow, a latched
 failure or a stopped `gap_remnant` after the hardware flag clears.
 `drain_overflow_ops_exact` acknowledges only `available & !31` and sets
 `get = (put - (available & 31)) % buf_size` with wrapping subtraction.
 Recovery clears the partial interval and previous timestamp, retains the
 LTS clock and returns `(0, 0, true)`. The first stopped loss sets
-`overflow_seen`. A second clears that flag and `tail_pending`, and sets
-`backlog_dirty` so Start must reconcile any incomplete bytes before setup.
+`overflow_seen` and `tail_pending`. A second loss with output capacity
+clears both flags and sets `backlog_dirty` so Start must reconcile any incomplete bytes before setup.
 
 `drain_overflow_ops_skew` checks the wrapping subtraction before any
 acknowledgement. Misalignment returns `-71`. A hardware overflow sets
-`overflow_pending`. With the flag clear, the entire client is unchanged.
+`overflow_pending`. With the flag clear the latch stays unchanged.
+An already guarded stopped client retains its entire state.
 `drain_client_ops_skew_then_packets` derives the clear latch from the
 first discard and composes two public reads. After a skewed remnant, a
 successful decode and acknowledgement followed by an empty cursor
@@ -571,24 +588,25 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,713 |
+| Verified safe Rust modules (`src/core/`) | 9,765 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,294 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,209 |
+| Total | 33,267 |
 
-The verified core accounts for **29.25%** of production SLOC. The native
-TCB accounts for **23,496 SLOC (70.75%)**, including the 113-line atomic
-adapter and 23,383 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.415. Rust FFI and CUPTI contain
+The verified core accounts for **29.35%** of production SLOC. The native
+TCB accounts for **23,502 SLOC (70.65%)**, including the 113-line atomic
+adapter and 23,389 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.418. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Applying the same counting method to the changed core
-drain functions gives 17 for `drain_client_ops` and at most 10 for each helper.
+drain functions gives 18 for `drain_client_ops`, 17 for `stream_drain_slot_ops`,
+13 for `drain_batches_ops` and at most 10 for the other helpers.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 54 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 57 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

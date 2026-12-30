@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,684 theorems across 26,539 audited declarations |
+| Byte-identical extraction and proof audit | 2,701 theorems across 26,602 audited declarations |
 | Executable value semantics | 569/569 functions and 226/226 loop definitions and bodies (795/795 total) |
-| Control flow | 2,610 distinct MIR bodies and 33,965 blocks from 44/44 Rust files, 1,208 `Requires` claims in 1,206 theorems |
-| Production code | 33,209 SLOC, including 9,713 verified core (29.25%) and 23,496 native TCB (70.75%) |
-| Native code | 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,610 distinct MIR bodies and 34,005 blocks from 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
+| Production code | 33,267 SLOC, including 9,765 verified core (29.35%) and 23,502 native TCB (70.65%) |
+| Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 54 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
-| Negative tests | 789/789 total, comprising 371 C ABI and DMA cases and 209 per CUPTI profile (12 and 13) |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 57 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
@@ -137,7 +137,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 54 OpenRM tests compares all 8,192 unit masks with the
+One of the 57 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -196,6 +196,21 @@ discard of 32 bytes fails with `-EIO`. On retry the hardware flag is clear
 and 64 bytes are available. The collector acknowledges all 64, advances to
 byte 160 and reports overflow with zero samples. The next interval starts
 at 400,000 ns and contains only the new counter value.
+
+Start a generation-bound stream and attempt unchecked reads with
+capacities zero and one before and after Stop. Both return `-EBUSY`
+without another cursor query. Repeat after the last snapshot. A checked
+zero-capacity read preserves the guard, even across repeated overflow.
+A matching read with space ends the tail on clean exhaustion or terminal
+loss. The legacy test also verifies that both drain APIs preserve a
+pending guard at capacity zero and leave an idle, clean guard clear.
+
+Repeat the post-ack fault cases after a successful empty read. With two
+late triggers and a failed confirmation, the read returns the 100,000 ns
+snapshot. Start returns `-EBUSY` and preserves the pending 200,000 ns
+snapshot. Read that snapshot and confirm empty before restarting.
+The suite also injects late partial packets, full or empty output,
+query and acknowledgement errors, overflow and skew.
 
 The stopped-tail regression blocks both start calls before a drain and
 after a drain that fills its output exactly. It checks the accumulated
@@ -504,8 +519,11 @@ without a generation change and the new stream's rate rises to
 2,000,000 sectors/s. The original session still evaluates 15 sectors in
 100,000 ns at 300,000 sectors/s as 50%. The test repeats with a busy
 hardware stop, which returns 13. Retrying Stop succeeds even though
-the eager drain is busy. Decode returns 13 until contention clears,
-then delivers the interval without another hardware stop.
+the eager drain is busy. Before Decode, another reader attempts unchecked
+drains with capacities zero and one. Both reads and both direct restart
+attempts return `-EBUSY`. Decode returns 13 until contention clears,
+then delivers only the 100,000–200,000 ns interval with the original
+peak, without another hardware stop.
 
 A generation-aware provider returns a generation above 32 bits and
 a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero

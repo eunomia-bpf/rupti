@@ -50,6 +50,8 @@ pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
     pub streaming: bool,
+    // A generation-bound reader owns the stream through its final confirmation.
+    pub gen_owned: bool,
     // Activation may have committed even if the reply was incomplete.
     pub trigger_dirty: bool,
     // A failed activation can leave DMA packets even after successful disarm.
@@ -1466,7 +1468,12 @@ fn drain_overflow_ops<O: CounterOs>(
     client: &mut ClientState,
     channel: u32,
     cur: Cursor,
+    can_finish: bool,
 ) -> (i32, usize, bool) {
+    // A late gap owns the tail even if alignment or acknowledgement fails.
+    if !client.stream.streaming {
+        client.stream.tail_pending = true;
+    }
     let synced_put = cur.put.wrapping_sub(cur.available & 31);
     if (synced_put & 31) != 0 {
         // A skewed remnant alone is no evidence of a new hardware overflow.
@@ -1497,7 +1504,7 @@ fn drain_overflow_ops<O: CounterOs>(
     client.stream.cur_sm0_parts = 0;
     // A stopped channel gets one retry to recover a transient gap.
     if !client.stream.streaming {
-        if client.stream.overflow_seen {
+        if client.stream.overflow_seen && can_finish {
             client.stream.overflow_seen = false;
             client.stream.overflow_remnant = false;
             client.stream.tail_pending = false;
@@ -1588,9 +1595,10 @@ fn flush_stopped_tail_ops(
             client.stream.cur_sm0_parts = 0;
         }
     }
-    // Keep restart blocked until the caller sees an empty read. An empty
-    // hardware cursor can still yield a final snapshot in this call.
-    client.stream.tail_pending = *emitted != 0 || client.stream.has_pending;
+    // A zero-capacity probe cannot confirm that the last snapshot was read.
+    client.stream.tail_pending = (out.is_empty() && client.stream.tail_pending)
+        || *emitted != 0
+        || client.stream.has_pending;
 }
 
 const MAX_STOPPED_DRAIN_PASSES: usize = 16;
@@ -1644,6 +1652,8 @@ fn drain_batches_ops<O: CounterOs>(
     mut avail: u64,
     out: &mut [FullSnapshot],
 ) -> (i32, usize) {
+    let streaming = client.stream.streaming;
+    let capacity = out.len();
     let mut committed_emitted = 0usize;
     let mut passes = 0usize;
     while avail > 0 {
@@ -1657,17 +1667,26 @@ fn drain_batches_ops<O: CounterOs>(
             &mut committed_emitted,
         );
         if arc != 0 {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
             return (
                 if committed_emitted > 0 { 0 } else { arc },
                 committed_emitted,
             );
         }
-        if client.stream.streaming || committed_emitted >= out.len() || consumed < avail {
+        if streaming || committed_emitted >= capacity || consumed < avail {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
             return (0, committed_emitted);
         }
         passes = passes.saturating_add(1);
         let (crc, remaining) = confirm_stopped_ops(os, client, channel, passes);
         if crc != 0 {
+            if !streaming {
+                client.stream.tail_pending = true;
+            }
             return (
                 if committed_emitted > 0 { 0 } else { crc },
                 committed_emitted,
@@ -1675,7 +1694,7 @@ fn drain_batches_ops<O: CounterOs>(
         }
         avail = remaining;
     }
-    if !client.stream.streaming {
+    if !streaming {
         flush_stopped_tail_ops(client, peak, out, &mut committed_emitted);
     }
     (0, committed_emitted)
@@ -1709,6 +1728,9 @@ pub fn drain_client_ops<O: CounterOs>(
     cur.request = 1;
     let urc = os.pm_update(profiler, &mut cur);
     if urc != 0 {
+        if !client.stream.streaming {
+            client.stream.tail_pending = true;
+        }
         return (urc, 0, false);
     }
     let streaming = client.stream.streaming;
@@ -1717,7 +1739,7 @@ pub fn drain_client_ops<O: CounterOs>(
         && (cur.available & !31) == 0
         && (cur.available & 31) != 0;
     if cur.overflow != 0 || client.stream.overflow_pending || gap_remnant {
-        return drain_overflow_ops(os, client, channel, cur);
+        return drain_overflow_ops(os, client, channel, cur, !out.is_empty());
     }
     let avail = cur.available & !31;
     if (cur.available & 31) == 0 {
@@ -1727,6 +1749,7 @@ pub fn drain_client_ops<O: CounterOs>(
     {
         // Ordinary partial tails wait intact. After a gap, decode any late
         // complete packets and let the confirmation handle the new suffix.
+        client.stream.tail_pending = true;
         return (-11, 0, false);
     }
     drain_passes_ops(os, client, channel, peak, avail, out)
@@ -1793,6 +1816,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     slot: &mut Option<ActiveState>,
     interval_ns: u64,
     required_mask: u32,
+    gen_checked: bool,
 ) -> i32 {
     let Some(active) = slot.as_mut() else {
         return -19;
@@ -1867,6 +1891,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.cur_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
+        client.stream.gen_owned = gen_checked;
         client.stream.streaming = true;
         client.stream.tail_pending = true;
         client.stream.overflow_seen = false;
@@ -1888,11 +1913,40 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
     out: &mut [FullSnapshot],
+    gen_checked: bool,
 ) -> (i32, usize, bool) {
     let Some(active) = slot.as_mut() else {
         return (-19, 0, false);
     };
-    drain_client_ops(os, active, out)
+    if let Some(client) = active.owned.as_ref() {
+        let stream = &client.stream;
+        if stream.gen_owned
+            && !gen_checked
+            && (stream.streaming
+                || stream.tail_pending
+                || stream.has_pending
+                || stream.overflow_pending
+                || stream.trigger_dirty
+                || stream.backlog_dirty)
+        {
+            return (-16, 0, false);
+        }
+    }
+    let result = drain_client_ops(os, active, out);
+    if let Some(client) = active.owned.as_mut() {
+        let stream = &mut client.stream;
+        // Terminal overflow leaves backlog reconciliation to the next Start.
+        if gen_checked
+            && !stream.streaming
+            && !stream.tail_pending
+            && !stream.has_pending
+            && !stream.overflow_pending
+            && !stream.trigger_dirty
+        {
+            stream.gen_owned = false;
+        }
+    }
+    result
 }
 
 /// Only driver lifecycle errors permit physical enumeration after a CUDA call.

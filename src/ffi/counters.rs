@@ -827,7 +827,13 @@ fn stream_start_inner(
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
-        let rc = stream_start_slot_ops(&mut os, state, interval_ns, required_mask);
+        let rc = stream_start_slot_ops(
+            &mut os,
+            state,
+            interval_ns,
+            required_mask,
+            expected_gen != 0,
+        );
         if rc == 0 {
             update_lts_peak(slot, 0);
         }
@@ -930,7 +936,7 @@ unsafe fn stream_drain_inner(
         } else {
             unsafe { core::slice::from_raw_parts_mut(out, max_out) }
         };
-        let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice);
+        let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice, expected_gen != 0);
         if rc == 0 {
             let mut variant = pma::Variant::Legacy;
             let mut khz = 0;

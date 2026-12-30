@@ -29,14 +29,22 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,684 theorems across 26,539 audited declarations |
+| Lean audit | 2,701 theorems across 26,602 audited declarations |
 | Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
-| Control flow | 2,610 MIR bodies and 33,965 blocks across 44/44 Rust files, 1,208 `Requires` claims in 1,206 theorems |
-| Production code | 33,209 SLOC, including 9,713 verified core (29.25%) and 23,496 native TCB (70.75%) |
-| Native code | 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,610 MIR bodies and 34,005 blocks across 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
+| Production code | 33,267 SLOC, including 9,765 verified core (29.35%) and 23,502 native TCB (70.65%) |
+| Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector, 3 CUPTI and 54 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 48 collector, 3 CUPTI and 57 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+On both CUPTI profiles, unchecked reads with capacities zero and one
+and direct restart attempts returned `-EBUSY` after Stop. Decode returned
+one interval from 100,000 to 200,000 ns at the original 300,000 sectors/s
+peak. The next stream's 2,000,000 sectors/s peak did not affect it.
+The OpenRM tests also confirmed that late packets after an empty read
+re-armed the restart guard. A failed post-ack query returned the first
+snapshot and preserved the second through a blocked restart.
 
 The mock driver committed unit writes before returning incorrect counts
 or an ioctl error.

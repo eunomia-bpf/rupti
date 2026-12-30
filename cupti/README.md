@@ -417,7 +417,7 @@ to decide what to do next.
 
 With no current or preceding overflow, a stopped tail of 33 bytes holds
 back the entire read, including the complete 32-byte packet. The drain returns `-EAGAIN` without
-acknowledging bytes or changing the stream. Decode delivers any confirmed
+acknowledging bytes and sets `tail_pending`. Decode delivers any confirmed
 intervals first with `OTHER` if there is space. A retry while the packet
 is incomplete returns `CUPTI_ERROR_NOT_READY` (13) and retains the ring.
 Start returns 1 until Decode finishes. A stopped drain with output space
@@ -441,10 +441,20 @@ be discarded. On alignment the read cursor becomes that result modulo
 `buf_size`. A partial suffix left by live or stopped overflow survives Stop
 even if the hardware flag clears. If a complete packet arrives, Decode
 processes it. If only the suffix remains, it counts as an empty overflow.
-Two such stopped reads leave the backlog dirty until Start confirms cleanup.
+Two such stopped reads with output capacity leave the backlog dirty until Start confirms cleanup.
+
+A generation-bound Start reserves the active stream and stopped tail for
+matching generation reads. An unchecked drain returns `-EBUSY` before
+querying the cursor, including when `max_out` is zero. An unchecked Stop
+can still disarm the stream. A checked drain releases ownership when it
+confirms completion, including terminal overflow with a dirty backlog.
 
 **Stopped exhaustion requires an empty non-overflow read** (`count == 0`
-and `ov == 0`) **or a second consecutive stopped empty overflow**. A
+and `ov == 0`) **or a second consecutive stopped empty overflow**.
+The confirming call must have output capacity. A zero-capacity probe
+preserves a pending tail and leaves a clean, idle stream available.
+Late packets, a partial read, failed confirmation or first overflow
+re-arm the restart guard after a previous empty read. A
 nonempty short read keeps `tail_pending` set even if it flushes the last
 snapshot. Collector Start returns `-EBUSY` until the confirming
 `(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
@@ -541,13 +551,13 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 569/569 core
 functions (795/795 including 226 loop definitions and bodies), with
-2,684 theorems across 26,539 audited declarations.
-Control-flow checks span 2,610 MIR bodies and 33,965 blocks in 44/44
-Rust files, with 1,208 `Requires` claims in 1,206 theorems.
-The [source budget](../tests/budget.sh) counts 33,209 production
-SLOC. The verified core accounts for 9,713 (29.25%) and the native
-TCB for 23,496 (70.75%). The latter includes 113 atomic adapter SLOC
-and 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI and 207 headers).
+2,701 theorems across 26,602 audited declarations.
+Control-flow checks span 2,610 MIR bodies and 34,005 blocks in 44/44
+Rust files, with 1,210 `Requires` claims in 1,208 theorems.
+The [source budget](../tests/budget.sh) counts 33,267 production
+SLOC. The verified core accounts for 9,765 (29.35%) and the native
+TCB for 23,502 (70.65%). The latter includes 113 atomic adapter SLOC
+and 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
@@ -556,7 +566,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 54 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 57 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

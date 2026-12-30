@@ -1993,9 +1993,9 @@ theorem counter_stop_dirty_failure_preserves_client {trace k}
 
 theorem counter_start_busy_guard :
     let f := counter_ops_stream_start_slot_ops
-    blockMatches f 9 "Switch" [10, 11] ["copy required_mask", "!= const 0u32; if move _20"] ∧
-    blockMatches f 11 "Switch" [13, 12] ["copy (*client).stream.streaming; if move _24"] ∧
-    blockMatches f 12 "Switch" [13, 14] ["copy (*client).stream.tail_pending; if move _25"] ∧
+    blockMatches f 9 "Switch" [10, 11] ["copy required_mask", "!= const 0u32; if move _21"] ∧
+    blockMatches f 11 "Switch" [13, 12] ["copy (*client).stream.streaming; if move _25"] ∧
+    blockMatches f 12 "Switch" [13, 14] ["copy (*client).stream.tail_pending; if move _26"] ∧
     blockMatches f 13 "Goto" [33] ["_0 = const -16i32"] ∧
     blockMatches f 14 "rupti::counter_ops::client_profiler" [15, 53] ["copy (*client).root"] := by
   decide +kernel
@@ -2014,21 +2014,21 @@ theorem counter_start_tail_pending_no_writes {trace k}
 
 theorem counter_start_retained_guard_part1 :
     let f := counter_ops_stream_start_slot_ops
-    blockMatches f 15 "Switch" [16, 20] ["copy (*client).stream.trigger_dirty; if move _28"] ∧
+    blockMatches f 15 "Switch" [16, 20] ["copy (*client).stream.trigger_dirty; if move _29"] ∧
     blockMatches f 16 "rupti::counter_ops::disarm_periodic_ops" [17, 53]
-      ["copy v", "&(*client).armed_bases", "copy (*client).armed_count", "drc_29 = disarm_periodic_ops"] ∧
-    blockMatches f 17 "Switch" [18, 19] ["copy drc_29; _36 = move _37 != const 0i32"] ∧
-    blockMatches f 18 "Goto" [24] ["_0 = copy drc_29"] ∧
+      ["copy v", "&(*client).armed_bases", "copy (*client).armed_count", "drc_30 = disarm_periodic_ops"] ∧
+    blockMatches f 17 "Switch" [18, 19] ["copy drc_30; _37 = move _38 != const 0i32"] ∧
+    blockMatches f 18 "Goto" [24] ["_0 = copy drc_30"] ∧
     blockMatches f 19 "Goto" [28] ["(*client).armed_count = const 0usize", "stream.trigger_dirty = const false"] := by
   decide +kernel
 
 theorem counter_start_retained_guard_part2 :
     let f := counter_ops_stream_start_slot_ops
-    blockMatches f 20 "Switch" [21, 26] ["copy (*client).armed_count; _38 = move _39 > const 0usize"] ∧
+    blockMatches f 20 "Switch" [21, 26] ["copy (*client).armed_count; _39 = move _40 > const 0usize"] ∧
     blockMatches f 21 "rupti::counter_ops::disarm_stream_units_ops" [22, 53]
-      ["&(*client).armed_bases", "copy (*client).armed_count", "drc_40 = disarm_stream_units_ops"] ∧
-    blockMatches f 22 "Switch" [23, 25] ["copy drc_40; _46 = move _47 != const 0i32"] ∧
-    blockMatches f 23 "Goto" [24] ["_0 = copy drc_40"] ∧
+      ["&(*client).armed_bases", "copy (*client).armed_count", "drc_41 = disarm_stream_units_ops"] ∧
+    blockMatches f 22 "Switch" [23, 25] ["copy drc_41; _47 = move _48 != const 0i32"] ∧
+    blockMatches f 23 "Goto" [24] ["_0 = copy drc_41"] ∧
     blockMatches f 25 "Goto" [27] ["(*client).armed_count = const 0usize"] ∧
     blockMatches f 35 "rupti::counter_ops::exec_periodic_setup_ops" [36, 53] ["&mut armed"] := by
   decide +kernel
@@ -2060,10 +2060,10 @@ theorem counter_start_retry_failure_no_setup {trace k}
 theorem counter_start_backlog_guard :
     let f := counter_ops_stream_start_slot_ops
     blockMatches f 27 "Goto" [28] [] ∧
-    blockMatches f 28 "Switch" [29, 35] ["copy (*client).stream.backlog_dirty; if move _48"] ∧
+    blockMatches f 28 "Switch" [29, 35] ["copy (*client).stream.backlog_dirty; if move _49"] ∧
     blockMatches f 29 "rupti::counter_ops::discard_stream_backlog_ops" [30, 53]
       ["&two-phase-mut (*client)", "brc = discard_stream_backlog_ops"] ∧
-    blockMatches f 30 "Switch" [31, 34] ["copy brc; _52 = move _53 != const 0i32"] ∧
+    blockMatches f 30 "Switch" [31, 34] ["copy brc; _53 = move _54 != const 0i32"] ∧
     blockMatches f 31 "Goto" [32] ["_0 = copy brc"] ∧
     blockMatches f 34 "Goto" [35] [] ∧
     (f.code[44]?).map (containsOperand "stream.get") = some false := by
@@ -2082,20 +2082,21 @@ theorem counter_start_discard_failure_skips_setup {trace k}
 theorem counter_start_records_retained_before_status_part1 :
     let f := counter_ops_stream_start_slot_ops
     blockMatches f 36 "Switch" [37, 38]
-      ["rc = copy _59._0", "armed_count = copy _59._1", "trigger_dirty = copy _59._2", "backlog_dirty = copy _59._3",
-       "copy armed_count; _72 = move _73 > const 0usize"] ∧
+      ["rc = copy _60._0", "armed_count = copy _60._1", "trigger_dirty = copy _60._2", "backlog_dirty = copy _60._3",
+       "copy armed_count; _73 = move _74 > const 0usize"] ∧
     blockMatches f 37 "Goto" [39]
-      ["_74 = copy armed; (*client).armed_bases = move _74", "_75 = copy armed_count; (*client).armed_count = move _75"] ∧
-    blockMatches f 39 "Switch" [40, 41] ["copy trigger_dirty; if move _76"] ∧
+      ["_75 = copy armed; (*client).armed_bases = move _75", "_76 = copy armed_count; (*client).armed_count = move _76"] ∧
+    blockMatches f 39 "Switch" [40, 41] ["copy trigger_dirty; if move _77"] ∧
     blockMatches f 40 "Goto" [41] ["(*client).stream.trigger_dirty = const true"] ∧
-    blockMatches f 41 "Switch" [42, 43] ["copy backlog_dirty; if move _77"] := by
+    blockMatches f 41 "Switch" [42, 43] ["copy backlog_dirty; if move _78"] := by
   decide +kernel
 
 theorem counter_start_records_retained_before_status_part2 :
     let f := counter_ops_stream_start_slot_ops
     blockMatches f 42 "Goto" [43] ["(*client).stream.backlog_dirty = const true"] ∧
-    blockMatches f 43 "Switch" [44, 45] ["copy rc; _78 = move _79 == const 0i32"] ∧
-    blockMatches f 44 "Goto" [46] ["(*client).stream.streaming = const true",
+    blockMatches f 43 "Switch" [44, 45] ["copy rc; _79 = move _80 == const 0i32"] ∧
+    blockMatches f 44 "Goto" [46] ["_81 = copy gen_checked; (*client).stream.gen_owned = move _81",
+      "(*client).stream.streaming = const true",
       "stream.trigger_dirty = const false", "stream.backlog_dirty = const false", "stream.overflow_pending = const false",
       "stream.overflow_remnant = const false",
       "(*client).stream.tail_pending = const true", "(*client).stream.overflow_seen = const false"] ∧
@@ -2450,98 +2451,161 @@ theorem counter_discard_aligned_before_clear {trace}
     ∃ b ∈ trace, chipCall "Switch" "copy check.put" b = true :=
   Flow.precedesBy _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 33, 34, 35] (by decide +kernel) path
 
+theorem counter_drain_generation_guard :
+    let f := counter_ops_stream_drain_slot_ops
+    blockMatches f 3 "Switch" [4, 14] ["@discriminant(_9)"] ∧
+    blockMatches f 4 "Switch" [5, 13] ["copy (*stream_13).gen_owned; if move _14"] ∧
+    blockMatches f 5 "Switch" [13, 6] ["copy gen_checked; if move _15"] ∧
+    blockMatches f 12 "Goto" [27] ["_0 = (const -16i32, const 0usize, const false)"] ∧
+    blockMatches f 14 "rupti::counter_ops::drain_client_ops" [15, 28] ["result = drain_client_ops"] ∧
+    blockMatches f 27 "Return" [] [] := by
+  decide +kernel
+
+theorem counter_drain_unchecked_busy_cases :
+    let f := counter_ops_stream_drain_slot_ops
+    blockMatches f 6 "Switch" [12, 7] ["stream_13).streaming; if move _16"] ∧
+    blockMatches f 7 "Switch" [12, 8] ["stream_13).tail_pending; if move _17"] ∧
+    blockMatches f 8 "Switch" [12, 9] ["stream_13).has_pending; if move _18"] ∧
+    blockMatches f 9 "Switch" [12, 10] ["stream_13).overflow_pending; if move _19"] ∧
+    blockMatches f 10 "Switch" [12, 11] ["stream_13).trigger_dirty; if move _20"] ∧
+    blockMatches f 11 "Switch" [12, 13] ["stream_13).backlog_dirty; if move _21"] := by
+  decide +kernel
+
+theorem counter_drain_owned_before_client {trace}
+    (path : Walk counter_ops_stream_drain_slot_ops
+      (branchTarget counter_ops_stream_drain_slot_ops 3 true) trace 14) :
+    ∃ b ∈ trace, chipCall "Switch" "copy (*stream_13).gen_owned" b = true :=
+  Flow.precedesBy _ _ _ [4] (by decide +kernel) path
+
+theorem counter_drain_unchecked_no_update {pc trace k}
+    (busy : pc = 6 ∨ pc = 7 ∨ pc = 8 ∨ pc = 9 ∨ pc = 10 ∨ pc = 11)
+    (path : Walk counter_ops_stream_drain_slot_ops
+      (branchTarget counter_ops_stream_drain_slot_ops pc true) trace k) :
+    ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true := by
+  have target : branchTarget counter_ops_stream_drain_slot_ops pc true = 12 := by
+    rcases busy with rfl | rfl | rfl | rfl | rfl | rfl <;> decide +kernel
+  rw [target] at path
+  exact regionAll_walk [12, 27] (by decide +kernel) path (by decide +kernel)
+
+theorem counter_drain_checked_release :
+    let f := counter_ops_stream_drain_slot_ops
+    blockMatches f 17 "Switch" [18, 24] ["copy gen_checked; if move _31"] ∧
+    blockMatches f 18 "Switch" [24, 19] ["stream_30).streaming"] ∧
+    blockMatches f 19 "Switch" [24, 20] ["stream_30).tail_pending"] ∧
+    blockMatches f 20 "Switch" [24, 21] ["stream_30).has_pending"] ∧
+    blockMatches f 21 "Switch" [24, 22] ["stream_30).overflow_pending"] ∧
+    blockMatches f 22 "Switch" [24, 23] ["stream_30).trigger_dirty"] := by
+  decide +kernel
+
+theorem counter_drain_after_read_before_release :
+    let f := counter_ops_stream_drain_slot_ops
+    blockMatches f 23 "Goto" [24] ["(*stream_30).gen_owned = const false"] ∧
+    Requires f 23 "Goto" "rupti::counter_ops::drain_client_ops" := by
+  exact ⟨by decide +kernel, requires_of_cut _ _ _ _ (List.range 15 ++ [26, 27, 28])
+    (by decide +kernel) (by decide +kernel)⟩
+
+theorem counter_drain_query_error_rearms :
+    let f := counter_ops_drain_client_ops
+    blockMatches f 15 "Switch" [17, 16] ["stream.streaming; if move _28"] ∧
+    blockMatches f 16 "Goto" [17] ["stream.tail_pending = const true"] ∧
+    blockMatches f 17 "Goto" [43] ["copy urc; _0 = (move _29, const 0usize, const false)"] := by
+  decide +kernel
+
 theorem counter_drain_dirty_guard :
     let f := counter_ops_drain_client_ops
     blockMatches f 8 "Switch" [10, 9] ["stream.trigger_dirty; if move _15"] ∧
     blockMatches f 9 "Switch" [10, 11] ["stream.backlog_dirty; if move _16"] ∧
-    blockMatches f 10 "Goto" [41] ["_0 = (const -16i32, const 0usize, const false)"] ∧
-    blockMatches f 13 "Trait::pm_update" [14, 47]
+    blockMatches f 10 "Goto" [44] ["_0 = (const -16i32, const 0usize, const false)"] ∧
+    blockMatches f 13 "Trait::pm_update" [14, 50]
       ["cur.update = const 1u8", "cur.wait = const 1u8", "cur.request = const 1u8", "&mut cur"] ∧
-    blockMatches f 14 "Switch" [15, 16] ["copy urc; _26 = move _27 != const 0i32"] := by
+    blockMatches f 14 "Switch" [15, 18] ["copy urc; _26 = move _27 != const 0i32"] := by
   decide +kernel
 
 theorem counter_drain_trigger_dirty_no_update {trace k}
     (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 8 true) trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true :=
-  regionAll_walk [10, 41, 43, 45, 46] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [10, 44, 46, 48, 49] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_backlog_dirty_no_update {trace k}
     (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 9 true) trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true :=
-  regionAll_walk [10, 41, 43, 45, 46] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [10, 44, 46, 48, 49] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_gap_remnant :
     let f := counter_ops_drain_client_ops
-    blockMatches f 16 "Switch" [21, 17] ["streaming = copy (*client).stream.streaming", "copy streaming"] ∧
-    blockMatches f 17 "Switch" [18, 21] ["stream.overflow_remnant; if move _32"] ∧
-    blockMatches f 18 "Switch" [19, 20]
-      ["copy cur.available", "~(const 31u64); _34 = move _35 & move _36", "_33 = move _34 == const 0u64"] ∧
-    blockMatches f 19 "Goto" [22]
-      ["copy cur.available; _37 = move _38 & const 31u64", "gap_remnant = move _37 != const 0u64"] ∧
-    blockMatches f 20 "Goto" [21] [] ∧
-    blockMatches f 21 "Goto" [22] ["gap_remnant = const false"] := by
+    blockMatches f 18 "Switch" [23, 19] ["streaming = copy (*client).stream.streaming", "copy streaming"] ∧
+    blockMatches f 19 "Switch" [20, 23] ["stream.overflow_remnant; if move _33"] ∧
+    blockMatches f 20 "Switch" [21, 22]
+      ["copy cur.available", "~(const 31u64); _35 = move _36 & move _37", "_34 = move _35 == const 0u64"] ∧
+    blockMatches f 21 "Goto" [24]
+      ["copy cur.available; _38 = move _39 & const 31u64", "gap_remnant = move _38 != const 0u64"] ∧
+    blockMatches f 22 "Goto" [23] [] ∧
+    blockMatches f 23 "Goto" [24] ["gap_remnant = const false"] := by
   decide +kernel
 
 theorem counter_drain_gap_excludes_complete_or_unmarked {pc trace}
-    (gate : pc = 17 ∨ pc = 18)
-    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops pc false) trace 22) :
+    (gate : pc = 19 ∨ pc = 20)
+    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops pc false) trace 24) :
     ∃ b ∈ trace, containsOperand "gap_remnant = const false" b = true := by
   rcases gate with rfl | rfl <;>
-    exact Flow.precedesBy _ _ _ [20, 21] (by decide +kernel) path
+    exact Flow.precedesBy _ _ _ [22, 23] (by decide +kernel) path
 
 theorem counter_drain_overflow_dispatch :
     let f := counter_ops_drain_client_ops
-    blockMatches f 22 "Switch" [23, 24] ["copy cur.overflow; _39 = move _40 != const 0u8"] ∧
-    blockMatches f 23 "Goto" [26] [] ∧
-    blockMatches f 24 "Switch" [26, 25] ["stream.overflow_pending; if move _41"] ∧
-    blockMatches f 25 "Switch" [26, 28] ["copy gap_remnant; if move _42"] ∧
-    blockMatches f 26 "rupti::counter_ops::drain_overflow_ops" [27, 47]
-      ["copy channel", "move cur", "_0 = drain_overflow_ops"] := by
+    blockMatches f 24 "Switch" [25, 26] ["copy cur.overflow; _40 = move _41 != const 0u8"] ∧
+    blockMatches f 25 "Goto" [28] [] ∧
+    blockMatches f 26 "Switch" [28, 27] ["stream.overflow_pending; if move _42"] ∧
+    blockMatches f 27 "Switch" [28, 31] ["copy gap_remnant; if move _43"] ∧
+    blockMatches f 28 "core::slice::is_empty" [29, 50]
+      ["copy channel", "move cur", "_49 = core::slice"] ∧
+    blockMatches f 29 "rupti::counter_ops::drain_overflow_ops" [30, 50]
+      ["_48 = ~(move _49)", "_0 = drain_overflow_ops", "move _47, move _48)"] := by
   decide +kernel
 
 theorem counter_drain_partial_tail_guard :
     let f := counter_ops_drain_client_ops
-    blockMatches f 28 "Switch" [29, 30]
-      ["copy cur.available", "~(const 31u64); avail = move _48 & move _49",
-       "copy cur.available; _51 = move _52 & const 31u64", "_50 = move _51 == const 0u64"] ∧
-    blockMatches f 29 "Goto" [36] ["stream.overflow_remnant = const false"] ∧
-    blockMatches f 30 "Switch" [35, 31] ["copy streaming"] ∧
-    blockMatches f 31 "Switch" [32, 33] ["copy avail; _54 = move _55 == const 0u64"] ∧
-    blockMatches f 32 "Goto" [38] [] ∧
-    blockMatches f 38 "Goto" [39] ["_0 = (const -11i32, const 0usize, const false)"] := by
+    blockMatches f 31 "Switch" [32, 33]
+      ["copy cur.available", "~(const 31u64); avail = move _52 & move _53",
+       "copy cur.available; _55 = move _56 & const 31u64", "_54 = move _55 == const 0u64"] ∧
+    blockMatches f 32 "Goto" [39] ["stream.overflow_remnant = const false"] ∧
+    blockMatches f 33 "Switch" [38, 34] ["copy streaming"] ∧
+    blockMatches f 34 "Switch" [35, 36] ["copy avail; _58 = move _59 == const 0u64"] ∧
+    blockMatches f 35 "Goto" [41] [] ∧
+    blockMatches f 41 "Goto" [42] ["stream.tail_pending = const true; _0 = (const -11i32, const 0usize, const false)"] := by
   decide +kernel
 
 theorem counter_drain_complete_after_gap :
     let f := counter_ops_drain_client_ops
-    blockMatches f 33 "Switch" [35, 34] ["stream.overflow_seen"] ∧
-    blockMatches f 34 "Switch" [35, 38] ["stream.overflow_remnant"] ∧
-    blockMatches f 35 "Goto" [36] [] ∧
-    blockMatches f 36 "rupti::counter_ops::drain_passes_ops" [37, 47]
+    blockMatches f 36 "Switch" [38, 37] ["stream.overflow_seen"] ∧
+    blockMatches f 37 "Switch" [38, 41] ["stream.overflow_remnant"] ∧
+    blockMatches f 38 "Goto" [39] [] ∧
+    blockMatches f 39 "rupti::counter_ops::drain_passes_ops" [40, 50]
       ["copy avail", "_0 = drain_passes_ops"] := by
   decide +kernel
 
 theorem counter_drain_partial_tail_no_ack {trace k}
-    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 31 true) trace k) :
-    ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true :=
-  regionAll_walk [32, 38, 39, 40, 41, 43, 45, 46] (by decide +kernel) path (by decide +kernel)
+    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 34 true) trace k) :
+    ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") &&
+      (!containsOperand "(*" b || containsOperand "stream.tail_pending = const true" b)) = true :=
+  regionAll_walk [35, 41, 42, 43, 44, 46, 48, 49] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_pending_overflow_skips_decode {trace k}
-    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 24 true) trace k) :
+    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 26 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::drain_passes_ops" :=
-  excludes_walk [26, 27, 39, 40, 41, 43, 45, 46, 47] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [28, 29, 30, 42, 43, 44, 46, 48, 49, 50] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_gap_remnant_skips_decode {trace k}
-    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 25 true) trace k) :
+    (path : Walk counter_ops_drain_client_ops (branchTarget counter_ops_drain_client_ops 27 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::drain_passes_ops" :=
-  excludes_walk [26, 27, 39, 40, 41, 43, 45, 46, 47] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [28, 29, 30, 42, 43, 44, 46, 48, 49, 50] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_query_before_recovery :
-    Requires counter_ops_drain_client_ops 26 "rupti::counter_ops::drain_overflow_ops" "Trait::pm_update" :=
-  requires_of_cut _ _ _ _ (List.range 14 ++ List.range' 41 7) (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_client_ops 29 "rupti::counter_ops::drain_overflow_ops" "Trait::pm_update" :=
+  requires_of_cut _ _ _ _ (List.range 14 ++ List.range' 44 7) (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_query_before_decode :
-    Requires counter_ops_drain_client_ops 36 "rupti::counter_ops::drain_passes_ops" "Trait::pm_update" :=
-  requires_of_cut _ _ _ _ (List.range 14 ++ List.range' 41 7) (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_client_ops 39 "rupti::counter_ops::drain_passes_ops" "Trait::pm_update" :=
+  requires_of_cut _ _ _ _ (List.range 14 ++ List.range' 44 7) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_pin_existing_mapping_part1 :
     let f := cupti_loader_pin_self_noload
@@ -2705,87 +2769,106 @@ theorem counter_drain_cursor_before_commit :
     Requires counter_ops_drain_decode_ack_ops 20 "Goto" "core::num::wrapping_add" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26] (by decide +kernel) (by decide +kernel)
 
+theorem counter_drain_stopped_overflow_rearms :
+    let f := counter_ops_drain_overflow_ops
+    blockMatches f 0 "Switch" [2, 1] ["stream.streaming; if move _6"] ∧
+    blockMatches f 1 "Goto" [2] ["stream.tail_pending = const true"] := by
+  decide +kernel
+
+theorem counter_drain_first_gap_guard {trace}
+    (path : Walk counter_ops_drain_overflow_ops
+      (branchTarget counter_ops_drain_overflow_ops 0 false) trace 23) :
+    ∃ b ∈ trace, containsOperand "stream.tail_pending = const true" b = true :=
+  Flow.precedesBy _ _ _ [1] (by decide +kernel) path
+
+theorem counter_drain_zero_gap_no_release {trace k}
+    (path : Walk counter_ops_drain_overflow_ops
+      (branchTarget counter_ops_drain_overflow_ops 21 false) trace k) :
+    ∀ b ∈ trace, (!containsOperand "stream.tail_pending = const false" b) = true :=
+  regionAll_walk [23, 24, 25, 26] (by decide +kernel) path (by decide +kernel)
+
 theorem counter_drain_overflow_alignment :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 0 "core::num::wrapping_sub" [1, 24]
-      ["_6 = copy cur.put", "copy cur.available; _7 = move _8 & const 31u64", "wrapping_sub(move _6, move _7)"] ∧
-    blockMatches f 1 "Switch" [2, 6]
-      ["copy synced_put; _10 = move _11 & const 31u64", "_9 = move _10 != const 0u64"] ∧
-    blockMatches f 2 "Switch" [3, 4] ["copy cur.overflow; _12 = move _13 != const 0u8"] ∧
-    blockMatches f 3 "Goto" [5] ["stream.overflow_pending = const true"] ∧
-    blockMatches f 4 "Goto" [5] [] ∧
-    blockMatches f 5 "Goto" [12] ["_0 = (const -71i32, const 0usize, const false)"] := by
+    blockMatches f 2 "core::num::wrapping_sub" [3, 27]
+      ["_8 = copy cur.put", "copy cur.available; _9 = move _10 & const 31u64", "wrapping_sub(move _8, move _9)"] ∧
+    blockMatches f 3 "Switch" [4, 8]
+      ["copy synced_put; _12 = move _13 & const 31u64", "_11 = move _12 != const 0u64"] ∧
+    blockMatches f 4 "Switch" [5, 6] ["copy cur.overflow; _14 = move _15 != const 0u8"] ∧
+    blockMatches f 5 "Goto" [7] ["stream.overflow_pending = const true"] ∧
+    blockMatches f 6 "Goto" [7] [] ∧
+    blockMatches f 7 "Goto" [14] ["_0 = (const -71i32, const 0usize, const false)"] := by
   decide +kernel
 
 theorem counter_drain_skew_no_ack_or_cursor {trace k}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 1 true) trace k) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 3 true) trace k) :
     ∀ b ∈ trace, (b.event != "Trait::pm_update" && !containsOperand "stream.get" b &&
       !containsOperand "stream.tail_pending" b && !containsOperand "stream.overflow_seen" b &&
       !containsOperand "stream.overflow_remnant" b) = true :=
-  regionAll_walk [2, 3, 4, 5, 12, 23] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [4, 5, 6, 7, 14, 26] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_skew_without_flag_preserves_pending {trace k}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 2 false) trace k) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 4 false) trace k) :
     ∀ b ∈ trace, (!containsOperand "stream.overflow_pending" b) = true :=
-  regionAll_walk [4, 5, 12, 23] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [6, 7, 14, 26] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_alignment_before_ack :
-    Requires counter_ops_drain_overflow_ops 9 "Trait::pm_update" "core::num::wrapping_sub" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_overflow_ops 11 "Trait::pm_update" "core::num::wrapping_sub" :=
+  requires_of_cut _ _ _ _ [0, 1, 2] (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_overflow_ack_guard :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 6 "Switch" [7, 14]
-      ["copy cur.available", "~(const 31u64); avail = move _15 & move _16", "copy avail; _17 = move _18 > const 0u64"] ∧
-    blockMatches f 8 "rupti::counter_ops::client_profiler" [9, 24]
-      ["copy channel; ack.channel = move _20", "copy avail; ack.consumed = move _21"] ∧
-    blockMatches f 9 "Trait::pm_update" [10, 24] ["&mut ack", "arc = TraitClause1::pm_update"] ∧
-    blockMatches f 10 "Switch" [11, 13] ["copy arc; _28 = move _29 != const 0i32"] ∧
-    blockMatches f 11 "Goto" [12]
-      ["stream.overflow_pending = const true", "copy arc; _0 = (move _30, const 0usize, const false)"] := by
+    blockMatches f 8 "Switch" [9, 16]
+      ["copy cur.available", "~(const 31u64); avail = move _17 & move _18", "copy avail; _19 = move _20 > const 0u64"] ∧
+    blockMatches f 10 "rupti::counter_ops::client_profiler" [11, 27]
+      ["copy channel; ack.channel = move _22", "copy avail; ack.consumed = move _23"] ∧
+    blockMatches f 11 "Trait::pm_update" [12, 27] ["&mut ack", "arc = TraitClause1::pm_update"] ∧
+    blockMatches f 12 "Switch" [13, 15] ["copy arc; _30 = move _31 != const 0i32"] ∧
+    blockMatches f 13 "Goto" [14]
+      ["stream.overflow_pending = const true", "copy arc; _0 = (move _32, const 0usize, const false)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_exact_cursor :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 13 "Goto" [15] [] ∧
-    blockMatches f 14 "Goto" [15] [] ∧
-    blockMatches f 15 "core::num::checked_rem" [16, 24]
-      ["stream.overflow_pending = const false", "copy cur.available; _31 = move _32 & const 31u64",
-       "stream.overflow_remnant = move _31 != const 0u64", "_35 = copy synced_put",
-       "copy (*client).stream.buf_size", "checked_rem(move _35, move _36)"] ∧
-    blockMatches f 16 "core::option::unwrap_or" [17, 24] ["(move _34, const 0u64)"] := by
+    blockMatches f 15 "Goto" [17] [] ∧
+    blockMatches f 16 "Goto" [17] [] ∧
+    blockMatches f 17 "core::num::checked_rem" [18, 27]
+      ["stream.overflow_pending = const false", "copy cur.available; _33 = move _34 & const 31u64",
+       "stream.overflow_remnant = move _33 != const 0u64", "_37 = copy synced_put",
+       "copy (*client).stream.buf_size", "checked_rem(move _37, move _38)"] ∧
+    blockMatches f 18 "core::option::unwrap_or" [19, 27] ["(move _36, const 0u64)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_retry :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 17 "Switch" [22, 18]
-      ["stream.get = move _33", "stream.has_pending = const false", "stream.prev_ts = const 0u64",
+    blockMatches f 19 "Switch" [25, 20]
+      ["stream.get = move _35", "stream.has_pending = const false", "stream.prev_ts = const 0u64",
        "stream.cur_words = [const 0u32; 20usize]", "stream.cur_sm0_parts = const 0u32", "stream.streaming"] ∧
-    blockMatches f 18 "Switch" [19, 20] ["stream.overflow_seen"] ∧
-    blockMatches f 19 "Goto" [21]
+    blockMatches f 20 "Switch" [21, 23] ["stream.overflow_seen"] ∧
+    blockMatches f 21 "Switch" [22, 23] ["copy can_finish; if move _41"] ∧
+    blockMatches f 22 "Goto" [24]
       ["stream.overflow_seen = const false", "stream.overflow_remnant = const false",
        "stream.tail_pending = const false", "stream.backlog_dirty = const true"] ∧
-    blockMatches f 20 "Goto" [21] ["stream.overflow_seen = const true"] ∧
-    blockMatches f 22 "Goto" [23] ["_0 = (const 0i32, const 0usize, const true)"] := by
+    blockMatches f 23 "Goto" [24] ["stream.overflow_seen = const true"] ∧
+    blockMatches f 25 "Goto" [26] ["_0 = (const 0i32, const 0usize, const true)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_ack_before_reset {trace}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 6 true) trace 15) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 8 true) trace 17) :
     ∃ b ∈ trace, b.event = "Trait::pm_update" :=
-  Flow.precedes _ _ _ [7, 8, 9, 24] (by decide +kernel) path
+  Flow.precedes _ _ _ [9, 10, 11, 27] (by decide +kernel) path
 
 theorem counter_drain_overflow_ack_failure_preserves_state {trace k}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 10 true) trace k) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 12 true) trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") &&
       (!containsOperand "(*" b || containsOperand "stream.overflow_pending = const true" b) &&
       !containsOperand "stream.get" b && !containsOperand "stream.tail_pending" b &&
       !containsOperand "stream.overflow_seen" b) = true :=
-  regionAll_walk [11, 12, 23] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [13, 14, 26] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_pending_clears_before_success {trace}
-    (path : Walk counter_ops_drain_overflow_ops 0 trace 22) :
+    (path : Walk counter_ops_drain_overflow_ops 0 trace 25) :
     ∃ b ∈ trace, chipCall "core::num::checked_rem" "stream.overflow_pending = const false" b = true :=
-  Flow.precedesBy _ _ _ (List.range 16 ++ [23, 24]) (by decide +kernel) path
+  Flow.precedesBy _ _ _ (List.range 18 ++ [26, 27]) (by decide +kernel) path
 
 theorem counter_drain_retry_on_return :
     let f := counter_ops_drain_passes_ops
@@ -2804,95 +2887,111 @@ theorem counter_drain_batches_before_retry_bit :
 
 theorem counter_drain_pass_entry :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 0 "Goto" [1] ["committed_emitted = const 0usize", "passes = const 0usize"] ∧
-    blockMatches f 1 "Switch" [2, 24] ["copy avail; _9 = move _10 > const 0u64"] ∧
-    blockMatches f 2 "rupti::counter_ops::drain_decode_ack_ops" [3, 29]
+    blockMatches f 0 "core::slice::len" [1, 35] ["streaming = copy (*client).stream.streaming", "capacity = core::slice"] ∧
+    blockMatches f 1 "Goto" [2] ["committed_emitted = const 0usize", "passes = const 0usize"] ∧
+    blockMatches f 2 "Switch" [3, 30] ["copy avail; _12 = move _13 > const 0u64"] ∧
+    blockMatches f 3 "rupti::counter_ops::drain_decode_ack_ops" [4, 35]
       ["copy avail", "&mut committed_emitted", "drain_decode_ack_ops"] ∧
-    blockMatches f 3 "Switch" [4, 8]
-      ["arc = copy _13._0", "consumed = copy _13._1", "copy arc; _22 = move _23 != const 0i32"] := by
+    blockMatches f 4 "Switch" [5, 11]
+      ["arc = copy _16._0", "consumed = copy _16._1", "copy arc; _25 = move _26 != const 0i32"] := by
   decide +kernel
 
 theorem counter_drain_pass_ack_failure :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 4 "Switch" [5, 6] ["copy committed_emitted; _25 = move _26 > const 0usize"] ∧
-    blockMatches f 5 "Goto" [7] ["_24 = const 0i32"] ∧
-    blockMatches f 6 "Goto" [7] ["_24 = copy arc"] ∧
-    blockMatches f 7 "Goto" [22] ["copy committed_emitted; _0 = (move _24, move _27)"] := by
+    blockMatches f 5 "Switch" [7, 6] ["copy streaming; if move _27"] ∧
+    blockMatches f 6 "Goto" [7] ["stream.tail_pending = const true"] ∧
+    blockMatches f 7 "Switch" [8, 9] ["copy committed_emitted; _29 = move _30 > const 0usize"] ∧
+    blockMatches f 8 "Goto" [10] ["_28 = const 0i32"] ∧
+    blockMatches f 9 "Goto" [10] ["_28 = copy arc"] ∧
+    blockMatches f 10 "Goto" [28] ["copy committed_emitted; _0 = (move _28, move _31)"] := by
   decide +kernel
 
 theorem counter_drain_pass_short_read :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 8 "Switch" [14, 9] ["stream.streaming; if move _28"] ∧
-    blockMatches f 9 "core::slice::len" [10, 29] ["_30 = copy committed_emitted", "_31 = core::slice"] ∧
-    blockMatches f 10 "Switch" [11, 12] ["_29 = move _30 >= move _31"] ∧
-    blockMatches f 12 "Switch" [13, 15] ["copy consumed", "copy avail", "_33 = move _34 < move _35"] ∧
-    blockMatches f 14 "Goto" [22] ["copy committed_emitted; _0 = (const 0i32, move _36)"] := by
+    blockMatches f 11 "Switch" [16, 12] ["copy streaming; if move _32"] ∧
+    blockMatches f 12 "Switch" [13, 14] ["copy committed_emitted", "copy capacity; _33 = move _34 >= move _35"] ∧
+    blockMatches f 14 "Switch" [15, 19] ["copy consumed", "copy avail", "_36 = move _37 < move _38"] ∧
+    blockMatches f 16 "Switch" [18, 17] ["copy streaming; if move _39"] ∧
+    blockMatches f 17 "Goto" [18] ["stream.tail_pending = const true"] ∧
+    blockMatches f 18 "Goto" [28] ["copy committed_emitted; _0 = (const 0i32, move _40)"] := by
   decide +kernel
 
 theorem counter_drain_pass_recheck :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 15 "core::num::saturating_add" [16, 29]
-      ["copy passes", "saturating_add(move _38, const 1usize)"] ∧
-    blockMatches f 16 "rupti::counter_ops::confirm_stopped_ops" [17, 29]
-      ["passes = move _37", "copy passes", "confirm_stopped_ops"] ∧
-    blockMatches f 17 "Switch" [18, 23]
-      ["crc = copy _41._0", "remaining = copy _41._1", "copy crc; _46 = move _47 != const 0i32"] ∧
-    blockMatches f 23 "Goto" [1] ["copy remaining; avail = move _52"] := by
+    blockMatches f 13 "Goto" [16] [] ∧
+    blockMatches f 15 "Goto" [16] [] ∧
+    blockMatches f 19 "core::num::saturating_add" [20, 35]
+      ["copy passes", "saturating_add(move _42, const 1usize)"] ∧
+    blockMatches f 20 "rupti::counter_ops::confirm_stopped_ops" [21, 35]
+      ["passes = move _41", "copy passes", "confirm_stopped_ops"] ∧
+    blockMatches f 21 "Switch" [22, 29]
+      ["crc = copy _45._0", "remaining = copy _45._1", "copy crc; _50 = move _51 != const 0i32"] ∧
+    blockMatches f 29 "Goto" [2] ["copy remaining; avail = move _57"] := by
   decide +kernel
 
 theorem counter_drain_pass_check_failure :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 18 "Switch" [19, 20] ["copy committed_emitted; _49 = move _50 > const 0usize"] ∧
-    blockMatches f 19 "Goto" [21] ["_48 = const 0i32"] ∧
-    blockMatches f 20 "Goto" [21] ["_48 = copy crc"] ∧
-    blockMatches f 21 "Goto" [22] ["copy committed_emitted; _0 = (move _48, move _51)"] := by
+    blockMatches f 22 "Switch" [24, 23] ["copy streaming; if move _52"] ∧
+    blockMatches f 23 "Goto" [24] ["stream.tail_pending = const true"] ∧
+    blockMatches f 24 "Switch" [25, 26] ["copy committed_emitted; _54 = move _55 > const 0usize"] ∧
+    blockMatches f 25 "Goto" [27] ["_53 = const 0i32"] ∧
+    blockMatches f 26 "Goto" [27] ["_53 = copy crc"] ∧
+    blockMatches f 27 "Goto" [28] ["copy committed_emitted; _0 = (move _53, move _56)"] := by
   decide +kernel
+
+theorem counter_drain_stopped_early_rearms {pc trace}
+    (exitSite : pc = 5 ∨ pc = 16 ∨ pc = 22)
+    (path : Walk counter_ops_drain_batches_ops
+      (branchTarget counter_ops_drain_batches_ops pc false) trace 28) :
+    ∃ b ∈ trace, containsOperand "stream.tail_pending = const true" b = true := by
+  rcases exitSite with rfl | rfl | rfl <;>
+    exact Flow.precedesBy _ _ _ [6, 17, 23] (by decide +kernel) path
 
 theorem counter_drain_pass_flush :
     let f := counter_ops_drain_batches_ops
-    blockMatches f 24 "Switch" [27, 25] ["stream.streaming; if move _53"] ∧
-    blockMatches f 25 "rupti::counter_ops::flush_stopped_tail_ops" [26, 29]
+    blockMatches f 30 "Switch" [33, 31] ["copy streaming; if move _58"] ∧
+    blockMatches f 31 "rupti::counter_ops::flush_stopped_tail_ops" [32, 35]
       ["&mut committed_emitted", "flush_stopped_tail_ops"] ∧
-    blockMatches f 27 "Goto" [28] ["copy committed_emitted; _0 = (const 0i32, move _60)"] := by
+    blockMatches f 33 "Goto" [34] ["copy committed_emitted; _0 = (const 0i32, move _65)"] := by
   decide +kernel
 
 theorem counter_drain_ack_before_confirm :
-    Requires counter_ops_drain_batches_ops 16 "rupti::counter_ops::confirm_stopped_ops" "rupti::counter_ops::drain_decode_ack_ops" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 24, 25, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_batches_ops 20 "rupti::counter_ops::confirm_stopped_ops" "rupti::counter_ops::drain_decode_ack_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 30, 31, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_post_ack_confirm_before_flush {trace}
-    (path : Walk counter_ops_drain_batches_ops 3 trace 25) :
+    (path : Walk counter_ops_drain_batches_ops 4 trace 31) :
     ∃ b ∈ trace, b.event = "rupti::counter_ops::confirm_stopped_ops" :=
-  Flow.precedes _ _ _ [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22, 28, 29] (by decide +kernel) path
+  Flow.precedes _ _ _ (List.range' 4 17 ++ [28, 34, 35]) (by decide +kernel) path
 
 theorem counter_drain_confirm_before_retry :
-    Requires counter_ops_drain_batches_ops 23 "Goto" "rupti::counter_ops::confirm_stopped_ops" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22, 24, 25, 26, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_batches_ops 29 "Goto" "rupti::counter_ops::confirm_stopped_ops" :=
+  requires_of_cut _ _ _ _ (List.range 21 ++ [28, 30, 31, 32, 33, 34, 35]) (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_running_no_recheck {trace k}
-    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 8 true) trace k) :
+    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 11 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::confirm_stopped_ops" :=
-  excludes_walk [14, 22, 28] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [16, 17, 18, 28, 34] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_ack_error_no_flush {trace k}
-    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 3 true) trace k) :
+    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 4 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::flush_stopped_tail_ops" :=
-  excludes_walk [4, 5, 6, 7, 22, 28] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [5, 6, 7, 8, 9, 10, 28, 34] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_check_error_no_flush {trace k}
-    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 17 true) trace k) :
+    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 21 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::flush_stopped_tail_ops" :=
-  excludes_walk [18, 19, 20, 21, 22, 28] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [22, 23, 24, 25, 26, 27, 28, 34] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_full_no_flush {trace k}
-    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 10 true) trace k) :
-    ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::flush_stopped_tail_ops" :=
-  excludes_walk [11, 14, 22, 28] (by decide +kernel) path (by decide +kernel)
-
-theorem counter_drain_short_no_flush {trace k}
     (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 12 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::flush_stopped_tail_ops" :=
-  excludes_walk [13, 14, 22, 28] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [13, 16, 17, 18, 28, 34] (by decide +kernel) path (by decide +kernel)
+
+theorem counter_drain_short_no_flush {trace k}
+    (path : Walk counter_ops_drain_batches_ops (branchTarget counter_ops_drain_batches_ops 14 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti::counter_ops::flush_stopped_tail_ops" :=
+  excludes_walk [15, 16, 17, 18, 28, 34] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_confirm_query :
     let f := counter_ops_confirm_stopped_ops
@@ -2938,10 +3037,10 @@ theorem counter_confirm_bound :
 
 theorem counter_drain_flush_pending :
     let f := counter_ops_flush_stopped_tail_ops
-    blockMatches f 0 "Switch" [1, 7] ["stream.has_pending"] ∧
-    blockMatches f 1 "core::slice::get_mut" [2, 6] ["copy (*emitted)"] ∧
+    blockMatches f 0 "Switch" [1, 6] ["stream.has_pending"] ∧
+    blockMatches f 1 "core::slice::get_mut" [2, 15] ["copy (*emitted)"] ∧
     blockMatches f 2 "Switch" [3, 5] ["@discriminant(_6)"] ∧
-    blockMatches f 3 "core::num::saturating_add" [4, 6]
+    blockMatches f 3 "core::num::saturating_add" [4, 15]
       ["stream.cur_ts", "stream.cur_words", "stream.cur_sm0_parts", "(*slot) = move _11", "saturating_add(move _17, const 1usize)"] ∧
     blockMatches f 4 "Goto" [5]
       ["(*emitted) = move _16", "stream.has_pending = const false", "stream.cur_sm0_parts = const 0u32"] := by
@@ -2949,22 +3048,35 @@ theorem counter_drain_flush_pending :
 
 theorem counter_drain_clean_tail_guard :
     let f := counter_ops_flush_stopped_tail_ops
-    blockMatches f 7 "Switch" [8, 9] ["_20 = copy (*emitted); _19 = move _20 != const 0usize"] ∧
-    blockMatches f 8 "Goto" [10] ["_18 = const true"] ∧
-    blockMatches f 9 "Goto" [10] ["_18 = copy (*client).stream.has_pending"] ∧
-    blockMatches f 10 "Return" [] ["stream.tail_pending = move _18"] := by
+    blockMatches f 6 "core::slice::is_empty" [7, 15] ["&(*out)", "_19 = core::slice"] ∧
+    blockMatches f 7 "Switch" [8, 9] ["if move _19"] ∧
+    blockMatches f 8 "Switch" [12, 10] ["copy (*client).stream.tail_pending; if move _21"] ∧
+    blockMatches f 10 "Switch" [11, 13] ["_23 = copy (*emitted); _22 = move _23 != const 0usize"] ∧
+    blockMatches f 13 "Goto" [14] ["_18 = copy (*client).stream.has_pending"] ∧
+    blockMatches f 14 "Return" [] ["stream.tail_pending = move _18"] := by
   decide +kernel
 
+theorem counter_drain_capacity_before_tail_update :
+    Requires counter_ops_flush_stopped_tail_ops 14 "Return" "core::slice::is_empty" :=
+  requires_of_cut _ _ _ _ (List.range 7 ++ [15]) (by decide +kernel) (by decide +kernel)
+
 theorem counter_drain_count_before_tail_update {trace}
-    (path : Walk counter_ops_flush_stopped_tail_ops 0 trace 10) :
-    ∃ b ∈ trace, chipCall "Switch" "_19 = move _20 != const 0usize" b = true :=
-  Flow.precedesBy _ _ _ (List.range 8) (by decide +kernel) path
+    (path : Walk counter_ops_flush_stopped_tail_ops
+      (branchTarget counter_ops_flush_stopped_tail_ops 7 false) trace 14) :
+    ∃ b ∈ trace, chipCall "Switch" "_22 = move _23 != const 0usize" b = true :=
+  Flow.precedesBy _ _ _ [9, 10] (by decide +kernel) path
+
+theorem counter_drain_zero_preserves_guard {trace}
+    (path : Walk counter_ops_flush_stopped_tail_ops
+      (branchTarget counter_ops_flush_stopped_tail_ops 8 true) trace 14) :
+    ∃ b ∈ trace, chipCall "Goto" "_18 = const true" b = true :=
+  Flow.precedesBy _ _ _ [12] (by decide +kernel) path
 
 theorem counter_drain_nonempty_blocks_restart {trace}
     (path : Walk counter_ops_flush_stopped_tail_ops
-      (branchTarget counter_ops_flush_stopped_tail_ops 7 true) trace 10) :
+      (branchTarget counter_ops_flush_stopped_tail_ops 10 true) trace 14) :
     ∃ b ∈ trace, chipCall "Goto" "_18 = const true" b = true :=
-  Flow.precedesBy _ _ _ [8] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [11, 12] (by decide +kernel) path
 
 theorem profiler_stop_and_disable_status :
     let f := cupti_profiler_op_stop_pm
@@ -4552,7 +4664,7 @@ theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
 -- The collector reports overflow only on an empty successful read.
 -- Compare the selected collector assignment with the consumer's retry bit.
 private def collectorRetry (failed overflow seen : Bool) : Bool :=
-  if overflow then branchTarget counter_ops_drain_overflow_ops 18 seen == 20
+  if overflow then branchTarget counter_ops_drain_overflow_ops 20 seen == 23
   else if branchTarget counter_ops_drain_passes_ops 1 failed == 2 then seen else false
 
 theorem profiler_dma_stopped_retry_lockstep (failed overflow short empty seen : Bool)
@@ -5451,10 +5563,11 @@ theorem pm_stream_start_gen_entry :
 
 theorem pm_stream_start_gen_guard :
     blockMatches counters_stream_start_inner 0 "rupti::counters::access_gen" [1, 2]
-      ["_9 = copy expected_gen", "_13 = &required_mask", "_2: move _13",
+      ["_9 = copy expected_gen", "_13 = &required_mask", "_14 = &expected_gen", "_2: move _13, _3: move _14",
        "access_gen<rupti::counters::stream_start_inner::{closure}", "](move _8, move _9, move _10)"] ∧
     blockMatches counters_stream_start_inner_call_once 0 "rupti::counter_ops::stream_start_slot_ops" [1, 6]
-      ["_10 = copy (*_1._2)", "(move _6, move _8, move _9, move _10)"] := by
+      ["_10 = copy (*_1._2)", "_12 = copy (*_1._3); _11 = move _12 != const 0u64",
+       "(move _6, move _8, move _9, move _10, move _11)"] := by
   decide +kernel
 
 theorem pm_stream_stop_gen_entry :
@@ -5487,10 +5600,10 @@ theorem pm_stream_drain_gen_entry :
 
 theorem pm_stream_drain_gen_guard :
     blockMatches counters_stream_drain_inner 16 "rupti::counters::access_gen" [17, 23]
-      ["_29 = copy expected_gen", "_34 = &lts_peak_out", "_3: move _34", "access_gen<rupti::counters::stream_drain_inner::{closure}",
+      ["_29 = copy expected_gen", "_34 = &expected_gen", "_35 = &lts_peak_out", "_3: move _34, _4: move _35", "access_gen<rupti::counters::stream_drain_inner::{closure}",
        "](move _28, move _29, move _30)"] ∧
-    (counters_stream_drain_inner_call_once.code[5]?).map Block.event =
-      some "rupti::counter_ops::stream_drain_slot_ops" := by
+    blockMatches counters_stream_drain_inner_call_once 5 "rupti::counter_ops::stream_drain_slot_ops" [6, 25]
+      ["_23 = copy (*_1._3); _22 = move _23 != const 0u64", "(move _18, move _20, move _21, move _22)"] := by
   decide +kernel
 
 theorem pm_drain_gen_validation_part1 :
@@ -5679,20 +5792,20 @@ theorem peaks_update_before_output :
 
 theorem peaks_drain_locked_output_part1 :
     let f := counters_stream_drain_inner_call_once
-    blockMatches f 6 "Switch" [7, 23] ["rc = copy _17._0", "copy rc; _22 = move _23 == const 0i32"] ∧
-    blockMatches f 11 "Goto" [12] ["copy (*client).stream.lts_clk_khz; khz = move _35"] ∧
+    blockMatches f 6 "Switch" [7, 23] ["rc = copy _17._0", "copy rc; _24 = move _25 == const 0i32"] ∧
+    blockMatches f 11 "Goto" [12] ["copy (*client).stream.lts_clk_khz; khz = move _37"] ∧
     blockMatches f 13 "core::sync::atomic::load" [14, 25] ["&(*slot).lts_count"] ∧
     blockMatches f 14 "rupti::pma::peak_lts_sectors_per_sec" [15, 25]
-      ["_41 = copy slices", "_42 = copy khz", "lts_sps = peak_lts_sectors_per_sec(move _40, move _41, move _42)"] := by
+      ["_43 = copy slices", "_44 = copy khz", "lts_sps = peak_lts_sectors_per_sec(move _42, move _43, move _44)"] := by
   decide +kernel
 
 theorem peaks_drain_locked_output_part2 :
     let f := counters_stream_drain_inner_call_once
-    blockMatches f 15 "rupti::counters::update_lts_peak" [16, 25] ["_45 = copy lts_sps"] ∧
-    blockMatches f 16 "core::ptr::mut_ptr::is_null" [17, 25] ["copy (*_1._3)"] ∧
-    blockMatches f 17 "Switch" [18, 19] ["if move _46"] ∧
+    blockMatches f 15 "rupti::counters::update_lts_peak" [16, 25] ["_47 = copy lts_sps"] ∧
+    blockMatches f 16 "core::ptr::mut_ptr::is_null" [17, 25] ["copy (*_1._4)"] ∧
+    blockMatches f 17 "Switch" [18, 19] ["if move _48"] ∧
     blockMatches f 19 "core::ptr::mut_ptr::write" [20, 25]
-      ["_49 = copy (*_1._3)", "_50 = copy lts_sps", "(move _49, move _50)"] := by
+      ["_51 = copy (*_1._4)", "_52 = copy lts_sps", "(move _51, move _52)"] := by
   decide +kernel
 
 theorem peaks_detach_before_clear :
