@@ -92,10 +92,10 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,701 theorems across 26,602 audited declarations |
+| Byte-identical extraction and proof audit | 2,713 theorems across 26,653 audited declarations |
 | Executable value semantics | 569/569 functions and 226/226 loop definitions and bodies (795/795 total) |
-| Control flow | 2,610 distinct MIR bodies and 34,005 blocks from 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
-| Production code | 33,267 SLOC, including 9,765 verified core (29.35%) and 23,502 native TCB (70.65%) |
+| Control flow | 2,610 distinct MIR bodies and 33,998 blocks from 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
+| Production code | 33,257 SLOC, including 9,755 verified core (29.33%) and 23,502 native TCB (70.67%) |
 | Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Rust tests | 48 collector and 3 CUPTI tests, plus 57 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
@@ -197,13 +197,20 @@ and 64 bytes are available. The collector acknowledges all 64, advances to
 byte 160 and reports overflow with zero samples. The next interval starts
 at 400,000 ns and contains only the new counter value.
 
-Start a generation-bound stream and attempt unchecked reads with
-capacities zero and one before and after Stop. Both return `-EBUSY`
-without another cursor query. Repeat after the last snapshot. A checked
-zero-capacity read preserves the guard, even across repeated overflow.
-A matching read with space ends the tail on clean exhaustion or terminal
-loss. The legacy test also verifies that both drain APIs preserve a
-pending guard at capacity zero and leave an idle, clean guard clear.
+After `rupti_pm_stream_start_gen` succeeds, start, stop and drain require
+matching `_gen` calls until `auto_close` or `auto_close_gen` destroys the
+collector. Test unchecked stop, start and drains of capacity zero and one
+while running, after checked stop, after empty confirmation and after
+terminal overflow. Each returns `-EBUSY` with unchanged driver call,
+cursor read, register write and DMA consumption counts.
+
+After checked empty confirmation, expose three late triggers. A checked
+drain of capacity one returns 100,000 ns and sets both pending flags.
+Repeat the unchecked calls. The next checked drain must still return
+200,000 and 300,000 ns in order. Confirm empty, restart with the same
+generation, close and reopen. The old generation returns `-ENODEV` and
+unchecked start succeeds. A failed checked start on an unclaimed collector
+also leaves unchecked start available.
 
 Repeat the post-ack fault cases after a successful empty read. With two
 late triggers and a failed confirmation, the read returns the 100,000 ns
@@ -512,12 +519,16 @@ Both profiles check `cuptiGetResultString` for `CUPTI_ERROR_OUT_OF_MEMORY`
 (8), `CUPTI_ERROR_NOT_READY` (13) for retryable backend contention and
 `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) for an occupied slot or handle limit.
 
-The generation-aware drain test attempts to restart the same collector
-after a stopped two-snapshot short read. Start returns `-EBUSY`. The test
-retries immediately after the empty confirmation read. Start succeeds
-without a generation change and the new stream's rate rises to
-2,000,000 sectors/s. The original session still evaluates 15 sectors in
-100,000 ns at 300,000 sectors/s as 50%. The test repeats with a busy
+On both CUDA profiles, attempt unchecked stop, drain and start while CUPTI
+is running. Expect `-EBUSY` from all three and unchanged drain outputs.
+Live Decode returns the 100,000–200,000 ns interval. Stop and final Decode
+add only 200,000–300,000 ns, with the original 300,000 sectors/s LTS peak.
+
+The stopped test attempts an unchecked restart after a two-snapshot short
+read and again after empty confirmation. Both return `-EBUSY`. A later
+provider observation of 2,000,000 sectors/s leaves the saved rate unchanged.
+The original session evaluates 15 sectors in 100,000 ns at 300,000 sectors/s
+as 50%. The test repeats with a busy
 hardware stop, which returns 13. Retrying Stop succeeds even though
 the eager drain is busy. Before Decode, another reader attempts unchecked
 drains with capacities zero and one. Both reads and both direct restart

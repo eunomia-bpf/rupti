@@ -29,22 +29,27 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,701 theorems across 26,602 audited declarations |
+| Lean audit | 2,713 theorems across 26,653 audited declarations |
 | Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
-| Control flow | 2,610 MIR bodies and 34,005 blocks across 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
-| Production code | 33,267 SLOC, including 9,765 verified core (29.35%) and 23,502 native TCB (70.65%) |
+| Control flow | 2,610 MIR bodies and 33,998 blocks across 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
+| Production code | 33,257 SLOC, including 9,755 verified core (29.33%) and 23,502 native TCB (70.67%) |
 | Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Rust tests | 48 collector, 3 CUPTI and 57 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
-On both CUPTI profiles, unchecked reads with capacities zero and one
-and direct restart attempts returned `-EBUSY` after Stop. Decode returned
-one interval from 100,000 to 200,000 ns at the original 300,000 sectors/s
-peak. The next stream's 2,000,000 sectors/s peak did not affect it.
-The OpenRM tests also confirmed that late packets after an empty read
-re-armed the restart guard. A failed post-ack query returned the first
-snapshot and preserved the second through a blocked restart.
+On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
+start, stop and drain to matching `_gen` calls until collector teardown
+by `auto_close` or `auto_close_gen`. Unchecked stop, drain and start
+returned `-EBUSY` during live sampling. Live Decode delivered 100,000–200,000 ns.
+Stop and final Decode added only 200,000–300,000 ns. Both intervals used
+the original LTS peak of 300,000 sectors/s.
+
+The OpenRM tests saw no hardware access from unchecked calls after empty
+confirmation, terminal overflow or late packets. A checked drain took
+the first of three late triggers. Unchecked drains of capacity zero and
+one both failed, and the checked reader recovered the remaining timestamps
+at 200,000 and 300,000 ns.
 
 The mock driver committed unit writes before returning incorrect counts
 or an ioctl error.
@@ -71,10 +76,10 @@ A skewed three-byte remnant with `put = 6` and a cleared flag returned
 With hardware overflow set, the same skew latched the loss for retry.
 A wrapping two-pass drain returned three ordered timestamps.
 
-A same-generation restart after a stopped short read returned `-EBUSY`
-until the confirming `(0, 0, false)` read. The original image retained one
-interval and its LTS peak of 300,000 sectors/s after the new stream
-started with a peak of 2,000,000 sectors/s. On CUPTI 12 and 13, a short
+An unchecked restart failed both after a stopped short read and after
+the confirming `(0, 0, false)` read. A later observation of 2,000,000
+sectors/s left the saved 300,000 sectors/s peak unchanged.
+On CUPTI 12 and 13, a short
 stopped prefix followed by a retryable error, I/O failure
 or overflow preserved confirmed intervals and allowed restart after recovery.
 An intervening error preserved the empty-overflow retry count on both sides.

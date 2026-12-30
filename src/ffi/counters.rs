@@ -785,7 +785,8 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
             .and_then(|a| a.owned.as_ref())
             .is_some_and(|c| c.stream.streaming || c.armed_count > 0)
         {
-            let stop_rc = stream_stop_slot_ops(&mut os, state);
+            // Both close variants may disarm the collector they are destroying.
+            let stop_rc = stream_stop_slot_ops(&mut os, state, true);
             if stop_rc != 0 {
                 return stop_rc;
             }
@@ -860,7 +861,7 @@ fn stream_stop_inner(ordinal: u32, expected_gen: u64) -> i32 {
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |_, state| {
-        stream_stop_slot_ops(&mut os, state)
+        stream_stop_slot_ops(&mut os, state, expected_gen != 0)
     })
 }
 

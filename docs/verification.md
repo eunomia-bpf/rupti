@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,701 theorems** across **26,602 audited declarations**.
+The build checks **2,713 theorems** across **26,653 audited declarations**.
 
 - **Executable value semantics** cover **569/569 production functions**
   (**795/795** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,610 distinct MIR bodies** and
-  **34,005 blocks** across
+  **33,998 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,210** kernel-checked `Requires` claims in **1,208** theorems.
+  contains **1,209** kernel-checked `Requires` claims in **1,207** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -377,15 +377,25 @@ or a nonzero register status after a successful ioctl returns `-EIO`.
 All these failures preserve the entire client. Only a clean reply clears
 streaming and the armed count. Hardware enforcement of all-or-none remains a driver assumption.
 
-The FFI passes `expected_gen != 0` under the slot lock to Start and Drain.
-A successful Start records this bit as `gen_owned`.
-`stream_drain_slot_ops_unchecked_busy` proves that an unchecked drain
-of a generation-owned stream with any of the six busy flags returns
-`(-16, 0, false)` with identical slot, OS and output. The MIR paths
-return before calling `drain_client_ops` or querying the cursor.
-`stream_drain_slot_ops_checked_release` proves release after a stopped
-checked read clears the tail, pending snapshot, overflow and trigger flags.
-A terminal overflow can leave `backlog_dirty` for Start to reconcile.
+The FFI passes `expected_gen != 0` to start, stop and drain under the
+slot lock. A successful `rupti_pm_stream_start_gen` pins those controls to
+matching `_gen` calls until `auto_close` or `auto_close_gen` destroys the
+collector. The three `_unchecked_busy` proofs establish `-EBUSY` with
+unchanged OS and slot state. Drain also preserves the output slice and
+returns `(-16, 0, false)`. The MIR proofs place each guard before
+hardware access and show that the only direct ownership write sets
+`gen_owned` to true.
+
+`stream_start_slot_ops_monotone` proves that the new ownership bit is
+true exactly when the old bit was true or the checked start succeeded.
+`checked_start_excludes_unchecked_controls` applies all three guards to
+the live slot returned by that start. The stop and drain proofs preserve
+the bit exactly, including errors, empty confirmation and terminal
+overflow. A terminal gap can leave `backlog_dirty` for a checked restart.
+`checked_empty_then_late_packet_excludes_unchecked` composes a successful
+checked start, stop, empty read and late one-snapshot read. The first
+start establishes ownership, so the final unchecked drain fails at any
+capacity even if the stopped tail had previously cleared.
 
 `drain_client_ops_stopped_partial_tail_eagain` proves that a successful
 cursor query on a stopped, mapped channel with no current or prior gap and a partial
@@ -588,21 +598,22 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,765 |
+| Verified safe Rust modules (`src/core/`) | 9,755 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,294 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,267 |
+| Total | 33,257 |
 
-The verified core accounts for **29.35%** of production SLOC. The native
-TCB accounts for **23,502 SLOC (70.65%)**, including the 113-line atomic
+The verified core accounts for **29.33%** of production SLOC. The native
+TCB accounts for **23,502 SLOC (70.67%)**, including the 113-line atomic
 adapter and 23,389 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.418. Rust FFI and CUPTI contain
+to FFI/C is 0.417. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
-complexity of 20. Applying the same counting method to the changed core
-drain functions gives 18 for `drain_client_ops`, 17 for `stream_drain_slot_ops`,
-13 for `drain_batches_ops` and at most 10 for the other helpers.
+complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
+3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
+The drain helpers reach 18 in `drain_client_ops` and 13 in
+`drain_batches_ops`. The others score at most 10.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 

@@ -175,6 +175,8 @@ int rupti_pm_auto_close(uint32_t ordinal) {
         }
     }
     assert(ordinal && atomic_exchange(&opened[ordinal], 0));
+    if (ordinal == REFRESH_GPU)
+        pm_refresh.gen_owned = 0;
     return 0;
 }
 int rupti_pm_snapshot_full(uint32_t ordinal, Q (*now)(void), rupti_full_snapshot *out) {
@@ -226,12 +228,12 @@ static atomic_uint dma_drain_calls;
 static atomic_int dma_overflow_on_stop;
 static atomic_int dma_started;
 
-int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
+static int start_packets(uint32_t ordinal, uint64_t interval_ns) {
     assert(ordinal >= 2); // Borrowed collectors use the polling worker.
     if (ordinal >= REFRESH_GPU && ordinal <= STOPPED_BACKLOG_GPU) {
         assert(opened[ordinal] && interval_ns == 100000);
         if (ordinal == REFRESH_GPU) {
-            if (pm_refresh.confirm_empty || pm_refresh.gen_owned)
+            if (pm_refresh.confirm_empty)
                 return -EBUSY;
             ++pm_refresh.starts;
             pm_refresh.stopped = pm_refresh.confirm_empty = 0;
@@ -260,7 +262,14 @@ int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
     atomic_store(&dma_overflow_on_stop, 0);
     return 0;
 }
-int rupti_pm_stream_stop(uint32_t ordinal) {
+
+int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns) {
+    if (ordinal == REFRESH_GPU && pm_refresh.gen_owned)
+        return -EBUSY;
+    return start_packets(ordinal, interval_ns);
+}
+
+static int stop_packets(uint32_t ordinal) {
     if (ordinal == REFRESH_GPU) {
         ++pm_refresh.stops;
         if (!opened[ordinal])
@@ -306,6 +315,13 @@ int rupti_pm_stream_stop(uint32_t ordinal) {
     atomic_store(&dma_overflow_on_stop, 1);
     return 0;
 }
+
+int rupti_pm_stream_stop(uint32_t ordinal) {
+    if (ordinal == REFRESH_GPU && pm_refresh.gen_owned)
+        return -EBUSY;
+    return stop_packets(ordinal);
+}
+
 static int drain_packets(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
                           size_t *count_out, int *overflow_out) {
     if (ordinal == DISCRETE_GPU || ordinal == UNIFIED_GPU) {
@@ -468,15 +484,15 @@ int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval, uint64_t expe
     pm_refresh.required_mask = required_mask;
     int rc = check_generation(ordinal, expected, START_RACE);
     if (!rc)
-        rc = rupti_pm_stream_start(ordinal, interval);
-    if (!rc && pm_refresh.restart_after_drain)
+        rc = start_packets(ordinal, interval);
+    if (!rc)
         pm_refresh.gen_owned = 1;
     return rc;
 }
 
 int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected) {
     int rc = check_generation(ordinal, expected, STOP_RACE);
-    return rc ? rc : rupti_pm_stream_stop(ordinal);
+    return rc ? rc : stop_packets(ordinal);
 }
 
 int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_snapshot *out,
@@ -486,21 +502,15 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     if (rc || pm_refresh.drain_error)
         return rc ? rc : pm_refresh.drain_error;
     rc = drain_packets(ordinal, out, limit, count, overflow);
-    if (!rc && pm_refresh.stopped && limit && !*count && !*overflow)
-        pm_refresh.gen_owned = 0;
     if (!rc && lts_peak_out)
         *lts_peak_out = pm_refresh.lts ? pm_refresh.lts : (ticks[ordinal] > 2 ? 2000000 : 300000);
     if (!rc && pm_refresh.restart_after_drain) {
         // Race a same-generation Start after each stopped read releases the lock.
         assert(pm_refresh.stopped && !*overflow && *count < limit);
-        int start = rupti_pm_stream_start(ordinal, 100000);
-        if (*count) {
-            assert(start == -EBUSY && ticks[ordinal] == 2);
-            ++pm_refresh.blocked_restarts;
-        } else {
-            assert(!start && pm_refresh.blocked_restarts == 1);
-            pm_refresh.lts = 2000000;
-        }
+        assert(rupti_pm_stream_start(ordinal, 100000) == -EBUSY && ticks[ordinal] == 2);
+        ++pm_refresh.blocked_restarts;
+        if (!*count)
+            pm_refresh.lts = 2000000; // A later observation cannot change the saved peak.
     }
     return rc;
 }
@@ -2444,6 +2454,43 @@ static void check_missing_peak_query(void) {
     assert(!dlclose(lib));
 }
 
+static void check_live_generation(void *lib, struct refresh_control *state) {
+    *state = (struct refresh_control){.lts = 300000};
+    MetricPlan plan = {0x52555032, 1u << 2};
+    void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
+    struct { ImageHeader header; CounterSample samples[3]; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+
+    int (*stop)(uint32_t) = dlsym(lib, "rupti_pm_stream_stop");
+    int (*drain)(uint32_t, rupti_full_snapshot *, size_t, size_t *, int *) =
+        dlsym(lib, "rupti_pm_stream_drain");
+    int (*start)(uint32_t, uint64_t) = dlsym(lib, "rupti_pm_stream_start");
+    assert(stop && drain && start && state->gen_owned && !state->stopped);
+    rupti_full_snapshot other = {.time = 42};
+    size_t count = 7;
+    int overflow = 8;
+    assert(stop(REFRESH_GPU) == -EBUSY);
+    assert(drain(REFRESH_GPU, &other, 1, &count, &overflow) == -EBUSY);
+    assert(count == 7 && overflow == 8 && other.time == 42);
+    assert(start(REFRESH_GPU, 100000) == -EBUSY);
+    assert(!state->stopped && !state->stops && !state->drains && state->starts == 1);
+
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 1};
+    assert(!cuptiPmSamplingDecodeData(&decode) && !decode.overflow);
+    assert(image.header.count == 1 && image.header.peak_lts_sps == 300000);
+    assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(state->stopped && state->stops == 1 && state->starts == 1 && state->gen_owned);
+    assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2 && !decode.overflow);
+    assert(image.header.count == 2 && image.header.peak_lts_sps == 300000);
+    assert(image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    assert(image.samples[1].start == 200000 && image.samples[1].end == 300000);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    assert(!state->gen_owned && state->closes == 1);
+}
+
 static void check_stopped_generation(void *lib, struct refresh_control *state, int busy) {
     *state = (struct refresh_control){.stop_busy = busy, .drain_error = busy ? -EBUSY : 0,
                                       .restart_after_drain = 1};
@@ -2463,7 +2510,7 @@ static void check_stopped_generation(void *lib, struct refresh_control *state, i
         assert(cuptiPmSamplingStop(&stop) == 13 && state->stops == 1 && !state->drains);
     }
     assert(!cuptiPmSamplingStop(&stop) && state->stops == 1u + busy);
-    assert(state->gen_drain_attempts == (busy ? 1u : 2u) && state->starts == (busy ? 1u : 2u));
+    assert(state->gen_drain_attempts == (busy ? 1u : 2u) && state->starts == 1);
     assert(cuptiPmSamplingStop(&stop) == 1);
     if (busy) {
         // Stop has disarmed the stream but its first checked drain was busy.
@@ -2486,10 +2533,10 @@ static void check_stopped_generation(void *lib, struct refresh_control *state, i
     }
     assert(!cuptiPmSamplingDecodeData(&decode) && decode.decodeStopReason == 2);
     assert(state->gen_drain_attempts == (busy ? 4u : 2u));
-    assert(state->blocked_restarts == 1 && state->starts == 2 && state->drains == 2);
+    assert(state->blocked_restarts == 2 && state->starts == 1 && state->drains == 2);
     assert(state->lts == 2000000 && !decode.overflow);
     assert(state->queries == 2u + busy && image.header.count == 1 && image.header.peak_lts_sps == 300000);
-    assert(!state->gen_owned && image.samples[0].start == 100000 && image.samples[0].end == 200000);
+    assert(state->gen_owned && image.samples[0].start == 100000 && image.samples[0].end == 200000);
     double value = -1;
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, host.pHostObject, data, sizeof image,
                                             0, throughput, 1, &value};
@@ -2788,6 +2835,7 @@ static void check_generation_dispatch(void) {
     assert(state && external_close);
     MetricPlan plan = {0x52555032, 1u << 3};
     check_availability_close(state);
+    check_live_generation(lib, state);
     check_stopped_generation(lib, state, 0);
     check_stopped_generation(lib, state, 1);
     check_stopped_partial_tail(state);

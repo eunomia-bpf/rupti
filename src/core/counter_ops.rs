@@ -50,7 +50,7 @@ pub struct StreamAcc {
     pub get: u64,
     pub buf_size: u64,
     pub streaming: bool,
-    // A generation-bound reader owns the stream through its final confirmation.
+    // A successful checked start pins stream controls until collector teardown.
     pub gen_owned: bool,
     // Activation may have committed even if the reply was incomplete.
     pub trigger_dirty: bool,
@@ -1824,6 +1824,9 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     let Some(client) = active.owned.as_mut() else {
         return -19;
     };
+    if client.stream.gen_owned && !gen_checked {
+        return -16;
+    }
     let Some(v) = client.programmed else {
         return -95;
     };
@@ -1891,7 +1894,9 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         client.stream.cur_ts = 0;
         client.stream.cur_words = [0; 20];
         client.stream.cur_sm0_parts = 0;
-        client.stream.gen_owned = gen_checked;
+        if gen_checked {
+            client.stream.gen_owned = true;
+        }
         client.stream.streaming = true;
         client.stream.tail_pending = true;
         client.stream.overflow_seen = false;
@@ -1899,13 +1904,20 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     rc
 }
 
-pub fn stream_stop_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
+pub fn stream_stop_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    gen_checked: bool,
+) -> i32 {
     let Some(active) = slot.as_mut() else {
         return -19;
     };
     let Some(client) = active.owned.as_mut() else {
         return -19;
     };
+    if client.stream.gen_owned && !gen_checked {
+        return -16;
+    }
     client_stop_periodic_ops(os, client)
 }
 
@@ -1919,34 +1931,11 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
         return (-19, 0, false);
     };
     if let Some(client) = active.owned.as_ref() {
-        let stream = &client.stream;
-        if stream.gen_owned
-            && !gen_checked
-            && (stream.streaming
-                || stream.tail_pending
-                || stream.has_pending
-                || stream.overflow_pending
-                || stream.trigger_dirty
-                || stream.backlog_dirty)
-        {
+        if client.stream.gen_owned && !gen_checked {
             return (-16, 0, false);
         }
     }
-    let result = drain_client_ops(os, active, out);
-    if let Some(client) = active.owned.as_mut() {
-        let stream = &mut client.stream;
-        // Terminal overflow leaves backlog reconciliation to the next Start.
-        if gen_checked
-            && !stream.streaming
-            && !stream.tail_pending
-            && !stream.has_pending
-            && !stream.overflow_pending
-            && !stream.trigger_dirty
-        {
-            stream.gen_owned = false;
-        }
-    }
-    result
+    drain_client_ops(os, active, out)
 }
 
 /// Only driver lifecycle errors permit physical enumeration after a CUDA call.
