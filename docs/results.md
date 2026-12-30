@@ -29,11 +29,13 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,679 theorems across 26,516 audited declarations |
+| Lean audit | 2,684 theorems across 26,539 audited declarations |
 | Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
-| Control flow | 2,610 MIR bodies and 33,965 blocks across 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
+| Control flow | 2,610 MIR bodies and 33,965 blocks across 44/44 Rust files, 1,208 `Requires` claims in 1,206 theorems |
 | Production code | 33,209 SLOC, including 9,713 verified core (29.25%) and 23,496 native TCB (70.75%) |
-| Rust tests | 48 collector, 3 CUPTI and 53 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Native code | 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Rust tests | 48 collector, 3 CUPTI and 54 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 The mock driver committed unit writes before returning incorrect counts
@@ -56,9 +58,16 @@ return 13, followed by last-error reads of 13 and 0.
 The live overflow test left three bytes across Stop. Two stopped losses
 ended the tail, while 29 additional bytes allowed normal decoding. After
 an aligned discard, two late complete packets in a 67-byte read survived.
-A skewed write cursor returned `-71` without acknowledging bytes. A
-wrapping two-pass drain returned three ordered timestamps. On CUPTI 12
-and 13, a short stopped prefix followed by a retryable error, I/O failure
+A skewed three-byte remnant with `put = 6` and a cleared flag returned
+`-71` without latching overflow. The next 64 bytes yielded both triggers.
+With hardware overflow set, the same skew latched the loss for retry.
+A wrapping two-pass drain returned three ordered timestamps.
+
+A same-generation restart after a stopped short read returned `-EBUSY`
+until the confirming `(0, 0, false)` read. The original image retained one
+interval and its LTS peak of 300,000 sectors/s after the new stream
+started with a peak of 2,000,000 sectors/s. On CUPTI 12 and 13, a short
+stopped prefix followed by a retryable error, I/O failure
 or overflow preserved confirmed intervals and allowed restart after recovery.
 An intervening error preserved the empty-overflow retry count on both sides.
 

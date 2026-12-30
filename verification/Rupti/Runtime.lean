@@ -1781,7 +1781,7 @@ def «counter_ops_GpuOs_rm_card_info» : Body := ⟨[
 def «counter_ops_MAX_GPUS» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 16usize; return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1595 rupti::counter_ops::MAX_STOPPED_DRAIN_PASSES
+-- src/core/counter_ops.rs:1596 rupti::counter_ops::MAX_STOPPED_DRAIN_PASSES
 def «counter_ops_MAX_STOPPED_DRAIN_PASSES» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 16usize; return;"⟩], by decide +kernel⟩
 
@@ -2173,7 +2173,7 @@ def «counter_ops_clone_3» : Body := ⟨[
 def «counter_ops_clone_4» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = copy (*self); return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1597 rupti::counter_ops::confirm_stopped_ops
+-- src/core/counter_ops.rs:1598 rupti::counter_ops::confirm_stopped_ops
 def «counter_ops_confirm_stopped_ops» : Body := ⟨[
   ⟨"rupti::rm_proto::empty", [1, 18], "storage_live(_0); storage_live(check); check = rupti::rm_proto::{rupti::rm_proto::Cursor}::empty() -> bb1 (unwind: bb18);"⟩,
   ⟨"rupti::counter_ops::client_profiler", [2, 18], "fake_read(check); storage_live(_6); _6 = copy channel; check.channel = move _6; storage_dead(_6); check.update = const 1u8; check.wait = const 1u8; check.request = const 1u8; storage_live(crc); storage_live(_8); _8 = &two-phase-mut (*os); storage_live(_9); storage_live(_10); _10 = copy (*client).root; _9 = client_profiler(move _10) -> bb2 (unwind: bb18);"⟩,
@@ -2216,7 +2216,7 @@ def «counter_ops_count_topology_sms» : Body := ⟨[
   ⟨"Goto", [17], "storage_dead(_11); storage_dead(_8); _0 = copy acc; storage_dead(gpcs); storage_dead(i); storage_dead(acc); goto bb17;"⟩,
   ⟨"Return", [], "return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1898 rupti::counter_ops::cuda_pci_status
+-- src/core/counter_ops.rs:1899 rupti::counter_ops::cuda_pci_status
 def «counter_ops_cuda_pci_status» : Body := ⟨[
   ⟨"Switch", [1, 2, 3, 4], "storage_live(_0); switch copy rc -> 0i32: bb1, 3i32: bb2, 4i32: bb2, 100i32: bb3, 101i32: bb3, otherwise: bb4;"⟩,
   ⟨"Goto", [5], "_0 = const 0i32; goto bb5;"⟩,
@@ -2225,19 +2225,19 @@ def «counter_ops_cuda_pci_status» : Body := ⟨[
   ⟨"Goto", [5], "_0 = const -5i32; goto bb5;"⟩,
   ⟨"Return", [], "return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1900 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED
+-- src/core/counter_ops.rs:1901 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED
 def «counter_ops_cuda_pci_status_CUDA_ERROR_DEINITIALIZED» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 4i32; return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1902 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE
+-- src/core/counter_ops.rs:1903 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE
 def «counter_ops_cuda_pci_status_CUDA_ERROR_INVALID_DEVICE» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 101i32; return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1899 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED
+-- src/core/counter_ops.rs:1900 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED
 def «counter_ops_cuda_pci_status_CUDA_ERROR_NOT_INITIALIZED» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 3i32; return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1901 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE
+-- src/core/counter_ops.rs:1902 rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE
 def «counter_ops_cuda_pci_status_CUDA_ERROR_NO_DEVICE» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); _0 = const 100i32; return;"⟩], by decide +kernel⟩
 
@@ -2322,7 +2322,7 @@ def «counter_ops_disarm_stream_units_ops» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1736 rupti::counter_ops::discard_stream_backlog_ops
+-- src/core/counter_ops.rs:1737 rupti::counter_ops::discard_stream_backlog_ops
 def «counter_ops_discard_stream_backlog_ops» : Body := ⟨[
   ⟨"Switch", [1, 34], "storage_live(_0); storage_live(_4); _ = (*client).channel; _4 = @discriminant((*client).channel); switch move _4 -> 1isize: bb1, otherwise: bb34;"⟩,
   ⟨"Switch", [2, 3], "storage_live(channel); channel = copy ((*client).channel as variant Option::Some)._0; storage_live(size); size = copy (*client).stream.buf_size; fake_read(size); storage_live(_6); storage_live(_7); _7 = copy size; _6 = move _7 < const 32u64; if move _6 -> bb2 else -> bb3;"⟩,
@@ -2361,7 +2361,7 @@ def «counter_ops_discard_stream_backlog_ops» : Body := ⟨[
   ⟨"Goto", [35], "_0 = const -19i32; goto bb35;"⟩,
   ⟨"Return", [], "return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1638 rupti::counter_ops::drain_batches_ops
+-- src/core/counter_ops.rs:1639 rupti::counter_ops::drain_batches_ops
 def «counter_ops_drain_batches_ops» : Body := ⟨[
   ⟨"Goto", [1], "storage_live(_0); storage_live(committed_emitted); committed_emitted = const 0usize; fake_read(committed_emitted); storage_live(passes); passes = const 0usize; fake_read(passes); goto bb1;"⟩,
   ⟨"Switch", [2, 24], "storage_live(_9); storage_live(_10); _10 = copy avail; _9 = move _10 > const 0u64; if move _9 -> bb2 else -> bb24;"⟩,
@@ -2394,7 +2394,7 @@ def «counter_ops_drain_batches_ops» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1683 rupti::counter_ops::drain_client_ops
+-- src/core/counter_ops.rs:1684 rupti::counter_ops::drain_client_ops
 def «counter_ops_drain_client_ops» : Body := ⟨[
   ⟨"core::option::as_mut", [1, 47], "storage_live(_0); storage_live(_8); storage_live(_10); storage_live(peak); peak = copy (*active).peak; fake_read(peak); storage_live(_6); storage_live(_7); _7 = &two-phase-mut (*active).owned; _6 = as_mut<'33, ClientState>[{built_in impl Sized for ClientState}](move _7) -> bb1 (unwind: bb47);"⟩,
   ⟨"Switch", [2, 44], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb2, otherwise: bb44;"⟩,
@@ -2445,7 +2445,7 @@ def «counter_ops_drain_client_ops» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1511 rupti::counter_ops::drain_decode_ack_ops
+-- src/core/counter_ops.rs:1514 rupti::counter_ops::drain_decode_ack_ops
 def «counter_ops_drain_decode_ack_ops» : Body := ⟨[
   ⟨"rupti::pma::span", [1, 26], "storage_live(_0); storage_live(_17); storage_live(size); size = copy (*client).stream.buf_size; fake_read(size); storage_live(staged); staged = copy (*client).stream; fake_read(staged); staged.overflow_remnant = const false; storage_live(pass_emitted); pass_emitted = copy (*committed_emitted); fake_read(pass_emitted); storage_live(_13); storage_live(_14); _14 = copy (*client).stream.get; storage_live(_15); _15 = copy avail; storage_live(_16); _16 = copy size; _13 = rupti::pma::span(move _14, move _15, move _16, const false) -> bb1 (unwind: bb26);"⟩,
   ⟨"Switch", [2, 23], "storage_dead(_16); storage_dead(_15); storage_dead(_14); _17 = @discriminant(_13); switch move _17 -> 1isize: bb2, otherwise: bb23;"⟩,
@@ -2477,30 +2477,33 @@ def «counter_ops_drain_decode_ack_ops» : Body := ⟨[
 
 -- src/core/counter_ops.rs:1464 rupti::counter_ops::drain_overflow_ops
 def «counter_ops_drain_overflow_ops» : Body := ⟨[
-  ⟨"core::num::wrapping_sub", [1, 21], "storage_live(_0); storage_live(synced_put); storage_live(_6); _6 = copy cur.put; storage_live(_7); storage_live(_8); _8 = copy cur.available; _7 = move _8 & const 31u64; storage_dead(_8); synced_put = core::num::{u64}::wrapping_sub(move _6, move _7) -> bb1 (unwind: bb21);"⟩,
-  ⟨"Switch", [2, 3], "storage_dead(_7); storage_dead(_6); fake_read(synced_put); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy synced_put; _10 = move _11 & const 31u64; storage_dead(_11); _9 = move _10 != const 0u64; if move _9 -> bb2 else -> bb3;"⟩,
-  ⟨"Goto", [9], "storage_dead(_10); (*client).stream.overflow_pending = const true; _0 = (const -71i32, const 0usize, const false); storage_dead(_9); goto bb9;"⟩,
-  ⟨"Switch", [4, 11], "storage_dead(_10); storage_dead(_9); storage_live(avail); storage_live(_13); _13 = copy cur.available; storage_live(_14); _14 = ~(const 31u64); avail = move _13 & move _14; storage_dead(_14); storage_dead(_13); fake_read(avail); storage_live(_15); storage_live(_16); _16 = copy avail; _15 = move _16 > const 0u64; if move _15 -> bb4 else -> bb11;"⟩,
-  ⟨"rupti::rm_proto::empty", [5, 21], "storage_dead(_16); storage_live(ack); ack = rupti::rm_proto::{rupti::rm_proto::Cursor}::empty() -> bb5 (unwind: bb21);"⟩,
-  ⟨"rupti::counter_ops::client_profiler", [6, 21], "fake_read(ack); storage_live(_18); _18 = copy channel; ack.channel = move _18; storage_dead(_18); storage_live(_19); _19 = copy avail; ack.consumed = move _19; storage_dead(_19); storage_live(arc); storage_live(_21); _21 = &two-phase-mut (*os); storage_live(_22); storage_live(_23); _23 = copy (*client).root; _22 = client_profiler(move _23) -> bb6 (unwind: bb21);"⟩,
-  ⟨"Trait::pm_update", [7, 21], "storage_dead(_23); storage_live(_24); storage_live(_25); _25 = &mut ack; _24 = &two-phase-mut (*_25); arc = TraitClause1::pm_update<'10, '11>(move _21, move _22, move _24) -> bb7 (unwind: bb21);"⟩,
-  ⟨"Switch", [8, 10], "storage_dead(_24); storage_dead(_22); storage_dead(_21); fake_read(arc); storage_dead(_25); storage_live(_26); storage_live(_27); _27 = copy arc; _26 = move _27 != const 0i32; if move _26 -> bb8 else -> bb10;"⟩,
-  ⟨"Goto", [9], "storage_dead(_27); (*client).stream.overflow_pending = const true; storage_live(_28); _28 = copy arc; _0 = (move _28, const 0usize, const false); storage_dead(_28); storage_dead(_26); storage_dead(arc); storage_dead(ack); storage_dead(_15); // The incomplete suffix is still owned by hardware. // Break the timestamp pair across the gap, retaining the observed peak. // A stopped channel gets one retry to recover a transient gap. storage_dead(avail); goto bb9;"⟩,
-  ⟨"Goto", [20], "storage_dead(synced_put); goto bb20;"⟩,
-  ⟨"Goto", [12], "storage_dead(_27); storage_dead(_26); storage_dead(arc); storage_dead(ack); goto bb12;"⟩,
-  ⟨"Goto", [12], "storage_dead(_16); goto bb12;"⟩,
-  ⟨"core::num::checked_rem", [13, 21], "storage_dead(_15); (*client).stream.overflow_pending = const false; storage_live(_29); storage_live(_30); _30 = copy cur.available; _29 = move _30 & const 31u64; storage_dead(_30); (*client).stream.overflow_remnant = move _29 != const 0u64; storage_dead(_29); storage_live(_31); storage_live(_32); storage_live(_33); _33 = copy synced_put; storage_live(_34); _34 = copy (*client).stream.buf_size; _32 = checked_rem(move _33, move _34) -> bb13 (unwind: bb21);"⟩,
-  ⟨"core::option::unwrap_or", [14, 21], "storage_dead(_34); storage_dead(_33); _31 = unwrap_or<u64>[{built_in impl Sized for u64}, {built_in impl Destruct for u64}](move _32, const 0u64) -> bb14 (unwind: bb21);"⟩,
-  ⟨"Switch", [19, 15], "storage_dead(_32); (*client).stream.get = move _31; storage_dead(_31); (*client).stream.has_pending = const false; (*client).stream.prev_ts = const 0u64; (*client).stream.cur_words = [const 0u32; 20usize]; (*client).stream.cur_sm0_parts = const 0u32; storage_live(_35); _35 = copy (*client).stream.streaming; if move _35 -> bb19 else -> bb15;"⟩,
-  ⟨"Switch", [16, 17], "storage_live(_36); _36 = copy (*client).stream.overflow_seen; if move _36 -> bb16 else -> bb17;"⟩,
-  ⟨"Goto", [18], "(*client).stream.overflow_seen = const false; (*client).stream.overflow_remnant = const false; (*client).stream.tail_pending = const false; (*client).stream.backlog_dirty = const true; goto bb18;"⟩,
-  ⟨"Goto", [18], "(*client).stream.overflow_seen = const true; goto bb18;"⟩,
-  ⟨"Goto", [19], "storage_dead(_36); goto bb19;"⟩,
-  ⟨"Goto", [20], "storage_dead(_35); _0 = (const 0i32, const 0usize, const true); storage_dead(avail); storage_dead(synced_put); goto bb20;"⟩,
+  ⟨"core::num::wrapping_sub", [1, 24], "storage_live(_0); storage_live(synced_put); storage_live(_6); _6 = copy cur.put; storage_live(_7); storage_live(_8); _8 = copy cur.available; _7 = move _8 & const 31u64; storage_dead(_8); synced_put = core::num::{u64}::wrapping_sub(move _6, move _7) -> bb1 (unwind: bb24);"⟩,
+  ⟨"Switch", [2, 6], "storage_dead(_7); storage_dead(_6); fake_read(synced_put); storage_live(_9); storage_live(_10); storage_live(_11); _11 = copy synced_put; _10 = move _11 & const 31u64; storage_dead(_11); _9 = move _10 != const 0u64; if move _9 -> bb2 else -> bb6;"⟩,
+  ⟨"Switch", [3, 4], "storage_dead(_10); storage_live(_12); storage_live(_13); // A skewed remnant alone is no evidence of a new hardware overflow. _13 = copy cur.overflow; _12 = move _13 != const 0u8; if move _12 -> bb3 else -> bb4;"⟩,
+  ⟨"Goto", [5], "storage_dead(_13); (*client).stream.overflow_pending = const true; goto bb5;"⟩,
+  ⟨"Goto", [5], "storage_dead(_13); goto bb5;"⟩,
+  ⟨"Goto", [12], "storage_dead(_12); _0 = (const -71i32, const 0usize, const false); storage_dead(_9); goto bb12;"⟩,
+  ⟨"Switch", [7, 14], "storage_dead(_10); storage_dead(_9); storage_live(avail); storage_live(_15); _15 = copy cur.available; storage_live(_16); _16 = ~(const 31u64); avail = move _15 & move _16; storage_dead(_16); storage_dead(_15); fake_read(avail); storage_live(_17); storage_live(_18); _18 = copy avail; _17 = move _18 > const 0u64; if move _17 -> bb7 else -> bb14;"⟩,
+  ⟨"rupti::rm_proto::empty", [8, 24], "storage_dead(_18); storage_live(ack); ack = rupti::rm_proto::{rupti::rm_proto::Cursor}::empty() -> bb8 (unwind: bb24);"⟩,
+  ⟨"rupti::counter_ops::client_profiler", [9, 24], "fake_read(ack); storage_live(_20); _20 = copy channel; ack.channel = move _20; storage_dead(_20); storage_live(_21); _21 = copy avail; ack.consumed = move _21; storage_dead(_21); storage_live(arc); storage_live(_23); _23 = &two-phase-mut (*os); storage_live(_24); storage_live(_25); _25 = copy (*client).root; _24 = client_profiler(move _25) -> bb9 (unwind: bb24);"⟩,
+  ⟨"Trait::pm_update", [10, 24], "storage_dead(_25); storage_live(_26); storage_live(_27); _27 = &mut ack; _26 = &two-phase-mut (*_27); arc = TraitClause1::pm_update<'10, '11>(move _23, move _24, move _26) -> bb10 (unwind: bb24);"⟩,
+  ⟨"Switch", [11, 13], "storage_dead(_26); storage_dead(_24); storage_dead(_23); fake_read(arc); storage_dead(_27); storage_live(_28); storage_live(_29); _29 = copy arc; _28 = move _29 != const 0i32; if move _28 -> bb11 else -> bb13;"⟩,
+  ⟨"Goto", [12], "storage_dead(_29); (*client).stream.overflow_pending = const true; storage_live(_30); _30 = copy arc; _0 = (move _30, const 0usize, const false); storage_dead(_30); storage_dead(_28); storage_dead(arc); storage_dead(ack); storage_dead(_17); // The incomplete suffix is still owned by hardware. // Break the timestamp pair across the gap, retaining the observed peak. // A stopped channel gets one retry to recover a transient gap. storage_dead(avail); goto bb12;"⟩,
+  ⟨"Goto", [23], "storage_dead(synced_put); goto bb23;"⟩,
+  ⟨"Goto", [15], "storage_dead(_29); storage_dead(_28); storage_dead(arc); storage_dead(ack); goto bb15;"⟩,
+  ⟨"Goto", [15], "storage_dead(_18); goto bb15;"⟩,
+  ⟨"core::num::checked_rem", [16, 24], "storage_dead(_17); (*client).stream.overflow_pending = const false; storage_live(_31); storage_live(_32); _32 = copy cur.available; _31 = move _32 & const 31u64; storage_dead(_32); (*client).stream.overflow_remnant = move _31 != const 0u64; storage_dead(_31); storage_live(_33); storage_live(_34); storage_live(_35); _35 = copy synced_put; storage_live(_36); _36 = copy (*client).stream.buf_size; _34 = checked_rem(move _35, move _36) -> bb16 (unwind: bb24);"⟩,
+  ⟨"core::option::unwrap_or", [17, 24], "storage_dead(_36); storage_dead(_35); _33 = unwrap_or<u64>[{built_in impl Sized for u64}, {built_in impl Destruct for u64}](move _34, const 0u64) -> bb17 (unwind: bb24);"⟩,
+  ⟨"Switch", [22, 18], "storage_dead(_34); (*client).stream.get = move _33; storage_dead(_33); (*client).stream.has_pending = const false; (*client).stream.prev_ts = const 0u64; (*client).stream.cur_words = [const 0u32; 20usize]; (*client).stream.cur_sm0_parts = const 0u32; storage_live(_37); _37 = copy (*client).stream.streaming; if move _37 -> bb22 else -> bb18;"⟩,
+  ⟨"Switch", [19, 20], "storage_live(_38); _38 = copy (*client).stream.overflow_seen; if move _38 -> bb19 else -> bb20;"⟩,
+  ⟨"Goto", [21], "(*client).stream.overflow_seen = const false; (*client).stream.overflow_remnant = const false; (*client).stream.tail_pending = const false; (*client).stream.backlog_dirty = const true; goto bb21;"⟩,
+  ⟨"Goto", [21], "(*client).stream.overflow_seen = const true; goto bb21;"⟩,
+  ⟨"Goto", [22], "storage_dead(_38); goto bb22;"⟩,
+  ⟨"Goto", [23], "storage_dead(_37); _0 = (const 0i32, const 0usize, const true); storage_dead(avail); storage_dead(synced_put); goto bb23;"⟩,
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1622 rupti::counter_ops::drain_passes_ops
+-- src/core/counter_ops.rs:1623 rupti::counter_ops::drain_passes_ops
 def «counter_ops_drain_passes_ops» : Body := ⟨[
   ⟨"rupti::counter_ops::drain_batches_ops", [1, 5], "storage_live(_0); storage_live(seen); // Match the consumer's empty-overflow retry bit at the public read // boundary. An acknowledged pass alone says nothing about the result. seen = copy (*client).stream.overflow_seen; fake_read(seen); storage_live(_10); storage_live(_11); _11 = &two-phase-mut (*os); storage_live(_12); _12 = &two-phase-mut (*client); storage_live(_13); _13 = copy channel; storage_live(_14); _14 = copy peak; storage_live(_15); _15 = copy avail; storage_live(_16); _16 = &two-phase-mut (*out) with_metadata(read out.metadata); _10 = drain_batches_ops<'18, '19, '20, O>[TraitClause0, TraitClause1](move _11, move _12, move _13, move _14, move _15, move _16) -> bb1 (unwind: bb5);"⟩,
   ⟨"Switch", [2, 3], "storage_dead(_16); storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); storage_dead(_11); storage_live(rc); rc = copy _10._0; storage_live(count); count = copy _10._1; storage_dead(_10); storage_live(_17); storage_live(_18); storage_live(_19); _19 = copy rc; _18 = move _19 != const 0i32; if move _18 -> bb2 else -> bb3;"⟩,
@@ -2722,22 +2725,19 @@ def «counter_ops_exec_stream_batch_ops» : Body := ⟨[
 def «counter_ops_exec_stream_batch_ops_PromotedConst» : Body := ⟨[
   ⟨"Return", [], "storage_live(_0); storage_live(_1); _1 = read BOUNDS; _0 = &_1; return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1569 rupti::counter_ops::flush_stopped_tail_ops
+-- src/core/counter_ops.rs:1572 rupti::counter_ops::flush_stopped_tail_ops
 def «counter_ops_flush_stopped_tail_ops» : Body := ⟨[
-  ⟨"Switch", [1, 6], "storage_live(_0); storage_live(_9); storage_live(_5); _5 = copy (*client).stream.has_pending; if move _5 -> bb1 else -> bb6;"⟩,
-  ⟨"core::slice::get_mut", [2, 13], "storage_live(_6); storage_live(_7); _7 = &two-phase-mut (*out) with_metadata(read out.metadata); storage_live(_8); _8 = copy (*emitted); _6 = core::slice::{[T]}::get_mut<'25, FullSnapshot, usize>[{built_in impl Sized for FullSnapshot}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<FullSnapshot>[{built_in impl Sized for FullSnapshot}]](move _7, move _8) -> bb2 (unwind: bb13);"⟩,
+  ⟨"Switch", [1, 7], "storage_live(_0); storage_live(_9); storage_live(_5); _5 = copy (*client).stream.has_pending; if move _5 -> bb1 else -> bb7;"⟩,
+  ⟨"core::slice::get_mut", [2, 6], "storage_live(_6); storage_live(_7); _7 = &two-phase-mut (*out) with_metadata(read out.metadata); storage_live(_8); _8 = copy (*emitted); _6 = core::slice::{[T]}::get_mut<'23, FullSnapshot, usize>[{built_in impl Sized for FullSnapshot}, {built_in impl Sized for usize}, impl_SliceIndex_slice_for_usize<FullSnapshot>[{built_in impl Sized for FullSnapshot}]](move _7, move _8) -> bb2 (unwind: bb6);"⟩,
   ⟨"Switch", [3, 5], "storage_dead(_8); storage_dead(_7); _9 = @discriminant(_6); switch move _9 -> 1isize: bb3, otherwise: bb5;"⟩,
-  ⟨"core::num::saturating_add", [4, 13], "storage_live(slot); slot = move (_6 as variant Option::Some)._0; storage_live(_11); storage_live(_12); _12 = copy (*client).stream.cur_ts; storage_live(_13); _13 = copy (*client).stream.cur_words; storage_live(_14); _14 = copy peak; storage_live(_15); _15 = copy (*client).stream.cur_sm0_parts; _11 = FullSnapshot { time: move _12, words: move _13, peak_warps: move _14, reserved: move _15 }; storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); (*slot) = move _11; storage_dead(_11); storage_live(_16); storage_live(_17); _17 = copy (*emitted); _16 = core::num::{usize}::saturating_add(move _17, const 1usize) -> bb4 (unwind: bb13);"⟩,
+  ⟨"core::num::saturating_add", [4, 6], "storage_live(slot); slot = move (_6 as variant Option::Some)._0; storage_live(_11); storage_live(_12); _12 = copy (*client).stream.cur_ts; storage_live(_13); _13 = copy (*client).stream.cur_words; storage_live(_14); _14 = copy peak; storage_live(_15); _15 = copy (*client).stream.cur_sm0_parts; _11 = FullSnapshot { time: move _12, words: move _13, peak_warps: move _14, reserved: move _15 }; storage_dead(_15); storage_dead(_14); storage_dead(_13); storage_dead(_12); (*slot) = move _11; storage_dead(_11); storage_live(_16); storage_live(_17); _17 = copy (*emitted); _16 = core::num::{usize}::saturating_add(move _17, const 1usize) -> bb4 (unwind: bb6);"⟩,
   ⟨"Goto", [5], "storage_dead(_17); (*emitted) = move _16; storage_dead(_16); (*client).stream.has_pending = const false; (*client).stream.cur_sm0_parts = const 0u32; storage_dead(slot); goto bb5;"⟩,
-  ⟨"Goto", [6], "storage_dead(_6); goto bb6;"⟩,
-  ⟨"core::slice::len", [7, 13], "storage_dead(_5); storage_live(_18); storage_live(_19); // This flush follows an empty hardware cursor. The caller still needs // an empty non-overflow read or terminal overflow to confirm exhaustion. _19 = copy (*emitted); storage_live(_20); storage_live(_21); _21 = &(*out) with_metadata(read out.metadata); _20 = core::slice::{[T]}::len<'29, FullSnapshot>[{built_in impl Sized for FullSnapshot}](move _21) -> bb7 (unwind: bb13);"⟩,
-  ⟨"Switch", [8, 10], "storage_dead(_21); _18 = move _19 < move _20; if move _18 -> bb8 else -> bb10;"⟩,
-  ⟨"Switch", [11, 9], "storage_dead(_20); storage_dead(_19); storage_live(_22); _22 = copy (*client).stream.has_pending; if move _22 -> bb11 else -> bb9;"⟩,
-  ⟨"Goto", [12], "(*client).stream.tail_pending = const false; _0 = (); goto bb12;"⟩,
-  ⟨"Goto", [11], "storage_dead(_20); storage_dead(_19); goto bb11;"⟩,
-  ⟨"Goto", [12], "_0 = (); goto bb12;"⟩,
-  ⟨"Return", [], "storage_dead(_22); storage_dead(_18); return;"⟩,
-  ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
+  ⟨"Goto", [7], "storage_dead(_6); goto bb7;"⟩,
+  ⟨"UnwindResume", [], "unwind_continue;"⟩,
+  ⟨"Switch", [8, 9], "storage_dead(_5); storage_live(_18); storage_live(_19); storage_live(_20); // Keep restart blocked until the caller sees an empty read. An empty // hardware cursor can still yield a final snapshot in this call. _20 = copy (*emitted); _19 = move _20 != const 0usize; if move _19 -> bb8 else -> bb9;"⟩,
+  ⟨"Goto", [10], "storage_dead(_20); _18 = const true; goto bb10;"⟩,
+  ⟨"Goto", [10], "storage_dead(_20); _18 = copy (*client).stream.has_pending; goto bb10;"⟩,
+  ⟨"Return", [], "storage_dead(_19); (*client).stream.tail_pending = move _18; storage_dead(_18); _0 = (); return;"⟩], by decide +kernel⟩
 
 -- src/core/counter_ops.rs:325 rupti::counter_ops::format_nvidia_path
 def «counter_ops_format_nvidia_path» : Body := ⟨[
@@ -3269,7 +3269,7 @@ def «counter_ops_sort_cards_by_pci» : Body := ⟨[
   ⟨"Goto", [39], "storage_dead(_7); storage_dead(_6); goto bb39;"⟩,
   ⟨"Return", [], "_0 = (); storage_dead(_8); storage_dead(_5); storage_dead(i); return;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1886 rupti::counter_ops::stream_drain_slot_ops
+-- src/core/counter_ops.rs:1887 rupti::counter_ops::stream_drain_slot_ops
 def «counter_ops_stream_drain_slot_ops» : Body := ⟨[
   ⟨"core::option::as_mut", [1, 6], "storage_live(_0); storage_live(_7); storage_live(_5); storage_live(_6); _6 = &two-phase-mut (*slot); _5 = as_mut<'26, ActiveState>[{built_in impl Sized for ActiveState}](move _6) -> bb1 (unwind: bb6);"⟩,
   ⟨"Switch", [2, 4], "storage_dead(_6); _7 = @discriminant(_5); switch move _7 -> 1isize: bb2, otherwise: bb4;"⟩,
@@ -3279,7 +3279,7 @@ def «counter_ops_stream_drain_slot_ops» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1790 rupti::counter_ops::stream_start_slot_ops
+-- src/core/counter_ops.rs:1791 rupti::counter_ops::stream_start_slot_ops
 def «counter_ops_stream_start_slot_ops» : Body := ⟨[
   ⟨"core::option::as_mut", [1, 53], "storage_live(_0); storage_live(_8); storage_live(_12); storage_live(_14); storage_live(_6); storage_live(_7); _7 = &two-phase-mut (*slot); _6 = as_mut<'56, ActiveState>[{built_in impl Sized for ActiveState}](move _7) -> bb1 (unwind: bb53);"⟩,
   ⟨"Switch", [2, 51], "storage_dead(_7); _8 = @discriminant(_6); switch move _8 -> 1isize: bb2, otherwise: bb51;"⟩,
@@ -3336,7 +3336,7 @@ def «counter_ops_stream_start_slot_ops» : Body := ⟨[
   ⟨"Return", [], "return;"⟩,
   ⟨"UnwindResume", [], "unwind_continue;"⟩], by decide +kernel⟩
 
--- src/core/counter_ops.rs:1876 rupti::counter_ops::stream_stop_slot_ops
+-- src/core/counter_ops.rs:1877 rupti::counter_ops::stream_stop_slot_ops
 def «counter_ops_stream_stop_slot_ops» : Body := ⟨[
   ⟨"core::option::as_mut", [1, 9], "storage_live(_0); storage_live(_6); storage_live(_10); storage_live(_4); storage_live(_5); _5 = &two-phase-mut (*slot); _4 = as_mut<'38, ActiveState>[{built_in impl Sized for ActiveState}](move _5) -> bb1 (unwind: bb9);"⟩,
   ⟨"Switch", [2, 7], "storage_dead(_5); _6 = @discriminant(_4); switch move _6 -> 1isize: bb2, otherwise: bb7;"⟩,

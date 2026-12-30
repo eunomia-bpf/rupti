@@ -2707,76 +2707,85 @@ theorem counter_drain_cursor_before_commit :
 
 theorem counter_drain_overflow_alignment :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 0 "core::num::wrapping_sub" [1, 21]
+    blockMatches f 0 "core::num::wrapping_sub" [1, 24]
       ["_6 = copy cur.put", "copy cur.available; _7 = move _8 & const 31u64", "wrapping_sub(move _6, move _7)"] ∧
-    blockMatches f 1 "Switch" [2, 3]
+    blockMatches f 1 "Switch" [2, 6]
       ["copy synced_put; _10 = move _11 & const 31u64", "_9 = move _10 != const 0u64"] ∧
-    blockMatches f 2 "Goto" [9] ["stream.overflow_pending = const true", "_0 = (const -71i32, const 0usize, const false)"] := by
+    blockMatches f 2 "Switch" [3, 4] ["copy cur.overflow; _12 = move _13 != const 0u8"] ∧
+    blockMatches f 3 "Goto" [5] ["stream.overflow_pending = const true"] ∧
+    blockMatches f 4 "Goto" [5] [] ∧
+    blockMatches f 5 "Goto" [12] ["_0 = (const -71i32, const 0usize, const false)"] := by
   decide +kernel
 
 theorem counter_drain_skew_no_ack_or_cursor {trace k}
     (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 1 true) trace k) :
     ∀ b ∈ trace, (b.event != "Trait::pm_update" && !containsOperand "stream.get" b &&
-      !containsOperand "stream.tail_pending" b && !containsOperand "stream.overflow_seen" b) = true :=
-  regionAll_walk [2, 9, 20] (by decide +kernel) path (by decide +kernel)
+      !containsOperand "stream.tail_pending" b && !containsOperand "stream.overflow_seen" b &&
+      !containsOperand "stream.overflow_remnant" b) = true :=
+  regionAll_walk [2, 3, 4, 5, 12, 23] (by decide +kernel) path (by decide +kernel)
+
+theorem counter_drain_skew_without_flag_preserves_pending {trace k}
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 2 false) trace k) :
+    ∀ b ∈ trace, (!containsOperand "stream.overflow_pending" b) = true :=
+  regionAll_walk [4, 5, 12, 23] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_alignment_before_ack :
-    Requires counter_ops_drain_overflow_ops 6 "Trait::pm_update" "core::num::wrapping_sub" :=
+    Requires counter_ops_drain_overflow_ops 9 "Trait::pm_update" "core::num::wrapping_sub" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_overflow_ack_guard :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 3 "Switch" [4, 11]
-      ["copy cur.available", "~(const 31u64); avail = move _13 & move _14", "copy avail; _15 = move _16 > const 0u64"] ∧
-    blockMatches f 5 "rupti::counter_ops::client_profiler" [6, 21]
-      ["copy channel; ack.channel = move _18", "copy avail; ack.consumed = move _19"] ∧
-    blockMatches f 6 "Trait::pm_update" [7, 21] ["&mut ack", "arc = TraitClause1::pm_update"] ∧
-    blockMatches f 7 "Switch" [8, 10] ["copy arc; _26 = move _27 != const 0i32"] ∧
-    blockMatches f 8 "Goto" [9]
-      ["stream.overflow_pending = const true", "copy arc; _0 = (move _28, const 0usize, const false)"] := by
+    blockMatches f 6 "Switch" [7, 14]
+      ["copy cur.available", "~(const 31u64); avail = move _15 & move _16", "copy avail; _17 = move _18 > const 0u64"] ∧
+    blockMatches f 8 "rupti::counter_ops::client_profiler" [9, 24]
+      ["copy channel; ack.channel = move _20", "copy avail; ack.consumed = move _21"] ∧
+    blockMatches f 9 "Trait::pm_update" [10, 24] ["&mut ack", "arc = TraitClause1::pm_update"] ∧
+    blockMatches f 10 "Switch" [11, 13] ["copy arc; _28 = move _29 != const 0i32"] ∧
+    blockMatches f 11 "Goto" [12]
+      ["stream.overflow_pending = const true", "copy arc; _0 = (move _30, const 0usize, const false)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_exact_cursor :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 10 "Goto" [12] [] ∧
-    blockMatches f 11 "Goto" [12] [] ∧
-    blockMatches f 12 "core::num::checked_rem" [13, 21]
-      ["stream.overflow_pending = const false", "copy cur.available; _29 = move _30 & const 31u64",
-       "stream.overflow_remnant = move _29 != const 0u64", "_33 = copy synced_put",
-       "copy (*client).stream.buf_size", "checked_rem(move _33, move _34)"] ∧
-    blockMatches f 13 "core::option::unwrap_or" [14, 21] ["(move _32, const 0u64)"] := by
+    blockMatches f 13 "Goto" [15] [] ∧
+    blockMatches f 14 "Goto" [15] [] ∧
+    blockMatches f 15 "core::num::checked_rem" [16, 24]
+      ["stream.overflow_pending = const false", "copy cur.available; _31 = move _32 & const 31u64",
+       "stream.overflow_remnant = move _31 != const 0u64", "_35 = copy synced_put",
+       "copy (*client).stream.buf_size", "checked_rem(move _35, move _36)"] ∧
+    blockMatches f 16 "core::option::unwrap_or" [17, 24] ["(move _34, const 0u64)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_retry :
     let f := counter_ops_drain_overflow_ops
-    blockMatches f 14 "Switch" [19, 15]
-      ["stream.get = move _31", "stream.has_pending = const false", "stream.prev_ts = const 0u64",
+    blockMatches f 17 "Switch" [22, 18]
+      ["stream.get = move _33", "stream.has_pending = const false", "stream.prev_ts = const 0u64",
        "stream.cur_words = [const 0u32; 20usize]", "stream.cur_sm0_parts = const 0u32", "stream.streaming"] ∧
-    blockMatches f 15 "Switch" [16, 17] ["stream.overflow_seen"] ∧
-    blockMatches f 16 "Goto" [18]
+    blockMatches f 18 "Switch" [19, 20] ["stream.overflow_seen"] ∧
+    blockMatches f 19 "Goto" [21]
       ["stream.overflow_seen = const false", "stream.overflow_remnant = const false",
        "stream.tail_pending = const false", "stream.backlog_dirty = const true"] ∧
-    blockMatches f 17 "Goto" [18] ["stream.overflow_seen = const true"] ∧
-    blockMatches f 19 "Goto" [20] ["_0 = (const 0i32, const 0usize, const true)"] := by
+    blockMatches f 20 "Goto" [21] ["stream.overflow_seen = const true"] ∧
+    blockMatches f 22 "Goto" [23] ["_0 = (const 0i32, const 0usize, const true)"] := by
   decide +kernel
 
 theorem counter_drain_overflow_ack_before_reset {trace}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 3 true) trace 12) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 6 true) trace 15) :
     ∃ b ∈ trace, b.event = "Trait::pm_update" :=
-  Flow.precedes _ _ _ [4, 5, 6, 21] (by decide +kernel) path
+  Flow.precedes _ _ _ [7, 8, 9, 24] (by decide +kernel) path
 
 theorem counter_drain_overflow_ack_failure_preserves_state {trace k}
-    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 7 true) trace k) :
+    (path : Walk counter_ops_drain_overflow_ops (branchTarget counter_ops_drain_overflow_ops 10 true) trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") &&
       (!containsOperand "(*" b || containsOperand "stream.overflow_pending = const true" b) &&
       !containsOperand "stream.get" b && !containsOperand "stream.tail_pending" b &&
       !containsOperand "stream.overflow_seen" b) = true :=
-  regionAll_walk [8, 9, 20] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [11, 12, 23] (by decide +kernel) path (by decide +kernel)
 
 theorem counter_drain_pending_clears_before_success {trace}
-    (path : Walk counter_ops_drain_overflow_ops 0 trace 19) :
+    (path : Walk counter_ops_drain_overflow_ops 0 trace 22) :
     ∃ b ∈ trace, chipCall "core::num::checked_rem" "stream.overflow_pending = const false" b = true :=
-  Flow.precedesBy _ _ _ (List.range 13 ++ [20, 21]) (by decide +kernel) path
+  Flow.precedesBy _ _ _ (List.range 16 ++ [23, 24]) (by decide +kernel) path
 
 theorem counter_drain_retry_on_return :
     let f := counter_ops_drain_passes_ops
@@ -2929,10 +2938,10 @@ theorem counter_confirm_bound :
 
 theorem counter_drain_flush_pending :
     let f := counter_ops_flush_stopped_tail_ops
-    blockMatches f 0 "Switch" [1, 6] ["stream.has_pending"] ∧
-    blockMatches f 1 "core::slice::get_mut" [2, 13] ["copy (*emitted)"] ∧
+    blockMatches f 0 "Switch" [1, 7] ["stream.has_pending"] ∧
+    blockMatches f 1 "core::slice::get_mut" [2, 6] ["copy (*emitted)"] ∧
     blockMatches f 2 "Switch" [3, 5] ["@discriminant(_6)"] ∧
-    blockMatches f 3 "core::num::saturating_add" [4, 13]
+    blockMatches f 3 "core::num::saturating_add" [4, 6]
       ["stream.cur_ts", "stream.cur_words", "stream.cur_sm0_parts", "(*slot) = move _11", "saturating_add(move _17, const 1usize)"] ∧
     blockMatches f 4 "Goto" [5]
       ["(*emitted) = move _16", "stream.has_pending = const false", "stream.cur_sm0_parts = const 0u32"] := by
@@ -2940,15 +2949,22 @@ theorem counter_drain_flush_pending :
 
 theorem counter_drain_clean_tail_guard :
     let f := counter_ops_flush_stopped_tail_ops
-    blockMatches f 6 "core::slice::len" [7, 13] ["copy (*emitted)", "_20 = core::slice"] ∧
-    blockMatches f 7 "Switch" [8, 10] ["_18 = move _19 < move _20"] ∧
-    blockMatches f 8 "Switch" [11, 9] ["stream.has_pending; if move _22"] ∧
-    blockMatches f 9 "Goto" [12] ["stream.tail_pending = const false"] := by
+    blockMatches f 7 "Switch" [8, 9] ["_20 = copy (*emitted); _19 = move _20 != const 0usize"] ∧
+    blockMatches f 8 "Goto" [10] ["_18 = const true"] ∧
+    blockMatches f 9 "Goto" [10] ["_18 = copy (*client).stream.has_pending"] ∧
+    blockMatches f 10 "Return" [] ["stream.tail_pending = move _18"] := by
   decide +kernel
 
-theorem counter_drain_flush_space_before_clear :
-    Requires counter_ops_flush_stopped_tail_ops 9 "Goto" "core::slice::len" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 13] (by decide +kernel) (by decide +kernel)
+theorem counter_drain_count_before_tail_update {trace}
+    (path : Walk counter_ops_flush_stopped_tail_ops 0 trace 10) :
+    ∃ b ∈ trace, chipCall "Switch" "_19 = move _20 != const 0usize" b = true :=
+  Flow.precedesBy _ _ _ (List.range 8) (by decide +kernel) path
+
+theorem counter_drain_nonempty_blocks_restart {trace}
+    (path : Walk counter_ops_flush_stopped_tail_ops
+      (branchTarget counter_ops_flush_stopped_tail_ops 7 true) trace 10) :
+    ∃ b ∈ trace, chipCall "Goto" "_18 = const true" b = true :=
+  Flow.precedesBy _ _ _ [8] (by decide +kernel) path
 
 theorem profiler_stop_and_disable_status :
     let f := cupti_profiler_op_stop_pm
@@ -4536,7 +4552,7 @@ theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
 -- The collector reports overflow only on an empty successful read.
 -- Compare the selected collector assignment with the consumer's retry bit.
 private def collectorRetry (failed overflow seen : Bool) : Bool :=
-  if overflow then branchTarget counter_ops_drain_overflow_ops 15 seen == 17
+  if overflow then branchTarget counter_ops_drain_overflow_ops 18 seen == 20
   else if branchTarget counter_ops_drain_passes_ops 1 failed == 2 then seen else false
 
 theorem profiler_dma_stopped_retry_lockstep (failed overflow short empty seen : Bool)

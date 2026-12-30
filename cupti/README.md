@@ -434,8 +434,10 @@ returns 27 with the image, overflow and stop reason unchanged. A second
 empty overflow reports loss again and ends the tail with `END_OF_RECORDS`.
 Each overflow discard advances by whole packets. The collector subtracts
 `available & 31` from `put` with wrapping arithmetic. A result off the
-32-byte boundary returns `-EPROTO` before acknowledgement and latches the
-gap for retry. Otherwise the read cursor becomes that result modulo
+32-byte boundary returns `-EPROTO` before acknowledgement. On skew, a
+hardware overflow sets `overflow_pending`. A cleared flag leaves the latch
+unchanged, so a remnant alone cannot cause the next complete packets to
+be discarded. On alignment the read cursor becomes that result modulo
 `buf_size`. A partial suffix left by live or stopped overflow survives Stop
 even if the hardware flag clears. If a complete packet arrives, Decode
 processes it. If only the suffix remains, it counts as an empty overflow.
@@ -443,9 +445,11 @@ Two such stopped reads leave the backlog dirty until Start confirms cleanup.
 
 **Stopped exhaustion requires an empty non-overflow read** (`count == 0`
 and `ov == 0`) **or a second consecutive stopped empty overflow**. A
-nonempty short read may be a committed prefix. CUPTI keeps the tail open
-and reads again in the same pull if ring space and the 16-round budget
-permit. A read error preserves the overflow retry count. A successful
+nonempty short read keeps `tail_pending` set even if it flushes the last
+snapshot. Collector Start returns `-EBUSY` until the confirming
+`(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
+point. Until then it reads again in the same pull if ring space and the
+16-round budget permit. A read error preserves the overflow retry count. A successful
 non-overflow read resets it. Live streams still end the pull on a short read.
 
 Decode releases the stopped ring once it has
@@ -537,9 +541,9 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 The [verification results](../docs/verification.md) cover 569/569 core
 functions (795/795 including 226 loop definitions and bodies), with
-2,679 theorems across 26,516 audited declarations.
+2,684 theorems across 26,539 audited declarations.
 Control-flow checks span 2,610 MIR bodies and 33,965 blocks in 44/44
-Rust files, with 1,209 `Requires` claims in 1,207 theorems.
+Rust files, with 1,208 `Requires` claims in 1,206 theorems.
 The [source budget](../tests/budget.sh) counts 33,209 production
 SLOC. The verified core accounts for 9,713 (29.25%) and the native
 TCB for 23,496 (70.75%). The latter includes 113 atomic adapter SLOC
@@ -552,7 +556,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 53 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 54 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

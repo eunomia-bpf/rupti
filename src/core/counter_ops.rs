@@ -1469,7 +1469,10 @@ fn drain_overflow_ops<O: CounterOs>(
 ) -> (i32, usize, bool) {
     let synced_put = cur.put.wrapping_sub(cur.available & 31);
     if (synced_put & 31) != 0 {
-        client.stream.overflow_pending = true;
+        // A skewed remnant alone is no evidence of a new hardware overflow.
+        if cur.overflow != 0 {
+            client.stream.overflow_pending = true;
+        }
         return (-71, 0, false);
     }
     let avail = cur.available & !31;
@@ -1585,11 +1588,9 @@ fn flush_stopped_tail_ops(
             client.stream.cur_sm0_parts = 0;
         }
     }
-    // This flush follows an empty hardware cursor. The caller still needs
-    // an empty non-overflow read or terminal overflow to confirm exhaustion.
-    if *emitted < out.len() && !client.stream.has_pending {
-        client.stream.tail_pending = false;
-    }
+    // Keep restart blocked until the caller sees an empty read. An empty
+    // hardware cursor can still yield a final snapshot in this call.
+    client.stream.tail_pending = *emitted != 0 || client.stream.has_pending;
 }
 
 const MAX_STOPPED_DRAIN_PASSES: usize = 16;

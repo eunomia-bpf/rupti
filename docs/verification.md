@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,679 theorems** across **26,516 audited declarations**.
+The build checks **2,684 theorems** across **26,539 audited declarations**.
 
 - **Executable value semantics** cover **569/569 production functions**
   (**795/795** including 226 generated loop definitions and bodies). All 16
@@ -17,7 +17,7 @@ The build checks **2,679 theorems** across **26,516 audited declarations**.
   **33,965 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,209** kernel-checked `Requires` claims in **1,207** theorems.
+  contains **1,208** kernel-checked `Requires` claims in **1,206** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -406,9 +406,15 @@ interval. Overflow also sets `overflow_pending`. The call returns the
 committed prefix if nonempty and the error otherwise. Success continues
 with the fresh byte count. Only a clean zero count admits the stopped
 flush. `flush_stopped_tail_ops_pending` checks the final snapshot at the
-end of the committed prefix. A full output slice keeps the tail open
-for a later empty read. The collector still queries hardware after the
-tail clears. The direct collector test
+end of the committed prefix. `flush_stopped_tail_ops_exact` proves that
+the tail stays pending if the public count is nonzero or a snapshot remains.
+`drain_client_ops_retry` covers early returns and errors across all passes.
+`drain_client_ops_nonempty_blocks_start` proves that a valid restart after
+a nonempty stopped read returns `-EBUSY` with the slot unchanged.
+`drain_client_ops_confirmed_empty` proves that a clean `(0, 0, false)`
+read clears the tail when no snapshot remains. The MIR checks place the
+count test before the tail update and force the nonzero branch to set it.
+The direct collector test
 `auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
 after the final snapshot is flushed and before the next Start.
 The MIR proofs require confirmation on every path from a decoded pass
@@ -426,8 +432,15 @@ LTS clock and returns `(0, 0, true)`. The first stopped loss sets
 `backlog_dirty` so Start must reconcile any incomplete bytes before setup.
 
 `drain_overflow_ops_skew` checks the wrapping subtraction before any
-acknowledgement. Misalignment returns `-71` and changes only
-`overflow_pending`. `drain_overflow_ops_aligned` proves that reducing
+acknowledgement. Misalignment returns `-71`. A hardware overflow sets
+`overflow_pending`. With the flag clear, the entire client is unchanged.
+`drain_client_ops_skew_then_packets` derives the clear latch from the
+first discard and composes two public reads. After a skewed remnant, a
+successful decode and acknowledgement followed by an empty cursor
+query append the last snapshot to the decoded prefix. The returned
+count includes that snapshot and the tail stays pending. The MIR checks exclude
+latch writes on the flag-cleared skew path.
+`drain_overflow_ops_aligned` proves that reducing
 the aligned cursor modulo a buffer size divisible by 32 preserves alignment.
 `drain_decode_ack_ops_aligned` proves that both spans fit in the cursor
 report, so the byte sum cannot saturate. It uses `packet_cursor_advance_aligned`
@@ -575,7 +588,7 @@ drain functions gives 17 for `drain_client_ops` and at most 10 for each helper.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 53 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 54 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

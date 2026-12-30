@@ -92,13 +92,13 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,679 theorems across 26,516 audited declarations |
+| Byte-identical extraction and proof audit | 2,684 theorems across 26,539 audited declarations |
 | Executable value semantics | 569/569 functions and 226/226 loop definitions and bodies (795/795 total) |
-| Control flow | 2,610 distinct MIR bodies and 33,965 blocks from 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
+| Control flow | 2,610 distinct MIR bodies and 33,965 blocks from 44/44 Rust files, 1,208 `Requires` claims in 1,206 theorems |
 | Production code | 33,209 SLOC, including 9,713 verified core (29.25%) and 23,496 native TCB (70.75%) |
 | Native code | 23,383 FFI/C SLOC (2,288 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 53 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 54 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, comprising 371 C ABI and DMA cases and 209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -137,7 +137,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 53 OpenRM tests compares all 8,192 unit masks with the
+One of the 54 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -228,6 +228,14 @@ The second stays pending until the new suffix completes.
 With `available = 67` and `put = 70`, the collector returns `-71`, leaves
 the cursor at zero and retries the discard after the hardware flag clears.
 
+For the stopped remnant regression, discard 64 of 67 bytes. Clear the
+overflow flag and report `available = 3`, `put = 6`. The read returns
+`-71` with `get = 64` and `overflow_pending = false`. Report 64 bytes with
+the flag still clear. Both triggers appear at 100,000 and 200,000 ns.
+If only the three bytes remain, the next aligned read ends the tail with
+loss. Repeating the skew with hardware overflow set latches the loss and
+the next read discards the 64 bytes even if the flag clears.
+
 A stopped overflow followed by a single acknowledged trigger and a failed
 confirmation returns `-EIO` with zero output. The next overflow ends the
 tail. The wrap test starts 32 bytes before the end of the mapped buffer,
@@ -250,8 +258,9 @@ interval and block Start with `-EBUSY` until recovery.
 
 Without a current or preceding overflow, 1, 31 and 33 available bytes on a stopped channel
 return `-EAGAIN` with zero samples and zero acknowledged bytes. Restart
-returns `-EBUSY`. At 64 bytes the retry delivers both timestamps,
-acknowledges 64 bytes and permits restart. Both CUPTI profiles exercise
+returns `-EBUSY`. At 64 bytes the retry delivers both timestamps
+and acknowledges 64 bytes. Restart still returns `-EBUSY` until the
+confirming `(0, 0, false)` read. Both CUPTI profiles exercise
 the stopped `-EAGAIN` path. Decode returns 13 without changing the image
 or stop reason and Start returns 1. After the retry succeeds, Decode
 reports `END_OF_RECORDS` (2) and Start succeeds. The buffered case
@@ -488,8 +497,10 @@ Both profiles check `cuptiGetResultString` for `CUPTI_ERROR_OUT_OF_MEMORY`
 (8), `CUPTI_ERROR_NOT_READY` (13) for retryable backend contention and
 `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) for an occupied slot or handle limit.
 
-The generation-aware drain test stops hardware and immediately restarts
-the same collector after the empty confirmation read. Its published rate changes to
+The generation-aware drain test attempts to restart the same collector
+after a stopped two-snapshot short read. Start returns `-EBUSY`. The test
+retries immediately after the empty confirmation read. Start succeeds
+without a generation change and the new stream's rate rises to
 2,000,000 sectors/s. The original session still evaluates 15 sectors in
 100,000 ns at 300,000 sectors/s as 50%. The test repeats with a busy
 hardware stop, which returns 13. Retrying Stop succeeds even though
