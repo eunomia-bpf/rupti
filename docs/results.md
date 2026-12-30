@@ -29,11 +29,11 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,544 theorems across 26,151 audited declarations |
-| Extracted functions | 563/563 production, 787/787 including 224 loop definitions and bodies |
-| Control flow | 2,603 MIR bodies and 33,895 blocks across 44/44 Rust files, 1,198 `Requires` claims in 1,196 theorems |
-| Production code | 33,094 SLOC, including 9,601 verified core (29.01%) and 23,493 native TCB (70.99%) |
-| Rust tests | 48 collector, 3 CUPTI and 45 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Lean audit | 2,655 theorems across 26,432 audited declarations |
+| Extracted functions | 568/568 production, 794/794 including 226 loop definitions and bodies |
+| Control flow | 2,609 MIR bodies and 33,949 blocks across 44/44 Rust files, 1,207 `Requires` claims in 1,205 theorems |
+| Production code | 33,183 SLOC, including 9,690 verified core (29.20%) and 23,493 native TCB (70.80%) |
+| Rust tests | 48 collector, 3 CUPTI and 48 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 The mock driver committed unit writes before returning incorrect counts
@@ -41,8 +41,16 @@ or an ioctl error.
 Rollback and shutdown covered those bases, and only confirmed units
 satisfied counter requirements. A failed activation left stale DMA records
 that Start discarded before rearming. The new session published only its
-own LTS peak. Two stopped overflows consumed 64 and 3 bytes respectively,
-and a clean restart drained to empty. A busy close made `cuptiFinalize`
+own LTS peak. With 67 overflowed bytes, the stopped drains acknowledged
+64 and zero bytes. Both read cursors stayed at 160 whether the flag
+persisted or cleared with a partial gap remnant. The terminal drain set
+`backlog_dirty`. After 29 more bytes arrived, Start discarded one whole
+packet and confirmed an empty, aligned cursor at 192 without overflow.
+
+A fresh post-ack read found 96 late bytes. The pending second snapshot
+included the late LTS counters and the drain returned three snapshots.
+A rejected second acknowledgement returned the committed first snapshot
+and replay delivered the other two. A busy close made `cuptiFinalize`
 return 13, followed by last-error reads of 13 and 0.
 
 These [host checks](reproducibility.md) use injected failures. The GPU

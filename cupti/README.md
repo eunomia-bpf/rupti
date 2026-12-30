@@ -361,11 +361,11 @@ A count mismatch here returns `-EIO` (CUPTI status 27) and preserves streaming a
 
 A failed trigger submission can leave DMA records even after rollback.
 Drain returns `-EBUSY` until the failed activation has been cleaned up.
-Start first completes shutdown, then acknowledges all stale bytes and
-checks the cursor again. An error, residual data or overflow keeps the
-channel blocked. A clean check aligns the read position to the write
-cursor and clears the partial sample and LTS clock. Restart preserves
-that position so stale packets never enter the new session.
+Start first completes shutdown and acknowledges only complete 32-byte
+packets. While `backlog_dirty` is set, a fresh read must show zero bytes,
+no overflow and a 32-byte aligned write cursor. Otherwise Start returns
+`-EAGAIN` or the driver error before arming. Success sets the read
+position to `put % buf_size` and clears the partial sample and LTS clock.
 
 Stop checks ownership before stopping a throughput plan. Disable and
 Finalize check identified streams before stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
@@ -420,17 +420,25 @@ including the complete 32-byte packet. The drain returns `-EAGAIN` without
 acknowledging bytes or changing the stream. Decode delivers any confirmed
 intervals first with `OTHER` if there is space. A retry while the packet
 is incomplete returns `CUPTI_ERROR_NOT_READY` (13) and retains the ring.
-Start returns 1 until Decode finishes. Once all packets are complete,
-a short read consuming the entire tail permits `END_OF_RECORDS`.
+Start returns 1 until Decode finishes. A stopped drain with output space
+queries hardware again after acknowledging the entire batch. Late counters
+join the pending snapshot before it is flushed. Only an empty, overflow-free
+cursor allows the flush. A query error, overflow, partial packet or more
+data after 16 passes leaves the tail pending. The drain returns committed
+snapshots first and remembers overflow for recovery. Live drains use one pass.
 
 If Stop receives a generation-bound overflow with no packets and the ring
 is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
 without another read. The second Decode retries the tail. A replacement
 returns 27 with the image, overflow and stop reason unchanged. A second
 empty overflow reports loss again and ends the tail with `END_OF_RECORDS`.
-The collector discards every remaining byte on that second overflow,
-including a partial packet. A failed acknowledgement keeps the gap and
-tail pending for retry.
+Each overflow discard advances by whole packets. The read cursor is
+`(put - (available & 31)) % buf_size` with wrapping subtraction. After the
+first stopped overflow, a partial gap remnant counts as another loss even
+if the driver clears the overflow flag. Decode can finish while the
+incomplete bytes stay in hardware. The collector marks the backlog dirty
+and Start must confirm cleanup before sampling again. A failed discard
+keeps the gap and tail pending for retry.
 A short read without overflow also confirms exhaustion. Progress resets
 the empty-overflow count. Decode releases the stopped ring once it has
 copied all buffered samples and confirmed the tail. A successful final
@@ -519,14 +527,14 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 563/563 core
-functions (787/787 including 224 loop definitions and bodies), with
-2,544 theorems across 26,151 audited declarations.
-Control-flow checks span 2,603 MIR bodies and 33,895 blocks in 44/44
-Rust files, with 1,198 `Requires` claims in 1,196 theorems.
-The [source budget](../tests/budget.sh) counts 33,094 production
-SLOC. The verified core accounts for 9,601 (29.01%) and the native
-TCB for 23,493 (70.99%). The latter includes 113 atomic adapter SLOC
+The [verification results](../docs/verification.md) cover 568/568 core
+functions (794/794 including 226 loop definitions and bodies), with
+2,655 theorems across 26,432 audited declarations.
+Control-flow checks span 2,609 MIR bodies and 33,949 blocks in 44/44
+Rust files, with 1,207 `Requires` claims in 1,205 theorems.
+The [source budget](../tests/budget.sh) counts 33,183 production
+SLOC. The verified core accounts for 9,690 (29.20%) and the native
+TCB for 23,493 (70.80%). The latter includes 113 atomic adapter SLOC
 and 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
@@ -536,7 +544,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 45 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 48 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

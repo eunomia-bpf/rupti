@@ -1459,6 +1459,208 @@ pub fn drain_span_ops<O: CounterOs>(
     off
 }
 
+fn drain_overflow_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    cur: Cursor,
+) -> (i32, usize, bool) {
+    let avail = cur.available & !31;
+    if avail > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = avail;
+        let arc = os.pm_update(client_profiler(client.root), &mut ack);
+        if arc != 0 {
+            client.stream.overflow_pending = true;
+            return (arc, 0, false);
+        }
+    }
+    // The incomplete suffix is still owned by hardware.
+    client.stream.overflow_pending = false;
+    client.stream.get = cur
+        .put
+        .wrapping_sub(cur.available & 31)
+        .checked_rem(client.stream.buf_size)
+        .unwrap_or(0);
+    client.stream.has_pending = false;
+    // Break the timestamp pair across the gap, retaining the observed peak.
+    client.stream.prev_ts = 0;
+    client.stream.cur_words = [0; 20];
+    client.stream.cur_sm0_parts = 0;
+    // A stopped channel gets one retry to recover a transient gap.
+    if !client.stream.streaming {
+        if client.stream.overflow_seen {
+            client.stream.overflow_seen = false;
+            client.stream.tail_pending = false;
+            client.stream.backlog_dirty = true;
+        } else {
+            client.stream.overflow_seen = true;
+        }
+    }
+    (0, 0, true)
+}
+
+// Publish a pass only after its packets have been acknowledged. A failed
+// acknowledgement leaves the output prefix and accumulator ready for replay.
+fn drain_decode_ack_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    avail: u64,
+    out: &mut [FullSnapshot],
+    committed_emitted: &mut usize,
+) -> (i32, u64) {
+    let size = client.stream.buf_size;
+    let mut staged = client.stream;
+    staged.overflow_seen = false;
+    let mut pass_emitted = *committed_emitted;
+    let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
+        return (-71, 0);
+    };
+    os.acquire_fence();
+    let base = client.mapping.address;
+    let c1 = drain_span_ops(
+        os,
+        base,
+        (client.stream.get, first),
+        peak,
+        &mut staged,
+        out,
+        &mut pass_emitted,
+    );
+    let mut consumed = c1;
+    if c1 == first && second >= 32 {
+        consumed = consumed.saturating_add(drain_span_ops(
+            os,
+            base,
+            (0, second),
+            peak,
+            &mut staged,
+            out,
+            &mut pass_emitted,
+        ));
+    }
+    if consumed > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = consumed;
+        let arc = os.pm_update(client_profiler(client.root), &mut ack);
+        if arc != 0 {
+            return (arc, 0);
+        }
+        staged.get = staged
+            .get
+            .wrapping_add(consumed)
+            .checked_rem(size)
+            .unwrap_or(0);
+        client.stream = staged;
+        *committed_emitted = pass_emitted;
+    }
+    (0, consumed)
+}
+
+fn flush_stopped_tail_ops(
+    client: &mut ClientState,
+    peak: u32,
+    out: &mut [FullSnapshot],
+    emitted: &mut usize,
+) {
+    client.stream.overflow_seen = false;
+    if client.stream.has_pending {
+        if let Some(slot) = out.get_mut(*emitted) {
+            *slot = FullSnapshot {
+                time: client.stream.cur_ts,
+                words: client.stream.cur_words,
+                peak_warps: peak,
+                reserved: client.stream.cur_sm0_parts,
+            };
+            *emitted = emitted.saturating_add(1);
+            client.stream.has_pending = false;
+            client.stream.cur_sm0_parts = 0;
+        }
+    }
+    // A full output slice still requires a confirming short read.
+    if *emitted < out.len() && !client.stream.has_pending {
+        client.stream.tail_pending = false;
+    }
+}
+
+const MAX_STOPPED_DRAIN_PASSES: usize = 16;
+
+fn confirm_stopped_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    passes: usize,
+) -> (i32, u64) {
+    let mut check = Cursor::empty();
+    check.channel = channel;
+    check.update = 1;
+    check.wait = 1;
+    check.request = 1;
+    let crc = os.pm_update(client_profiler(client.root), &mut check);
+    if crc != 0 {
+        return (crc, 0);
+    }
+    if check.overflow != 0 {
+        client.stream.overflow_pending = true;
+        return (-11, 0);
+    }
+    if check.available != 0 && ((check.available & 31) != 0 || passes >= MAX_STOPPED_DRAIN_PASSES) {
+        return (-11, 0);
+    }
+    (0, check.available)
+}
+
+fn drain_passes_ops<O: CounterOs>(
+    os: &mut O,
+    client: &mut ClientState,
+    channel: u32,
+    peak: u32,
+    mut avail: u64,
+    out: &mut [FullSnapshot],
+) -> (i32, usize, bool) {
+    let mut committed_emitted = 0usize;
+    let mut passes = 0usize;
+    while avail > 0 {
+        let (arc, consumed) = drain_decode_ack_ops(
+            os,
+            client,
+            channel,
+            peak,
+            avail,
+            out,
+            &mut committed_emitted,
+        );
+        if arc != 0 {
+            return (
+                if committed_emitted > 0 { 0 } else { arc },
+                committed_emitted,
+                false,
+            );
+        }
+        if client.stream.streaming || committed_emitted >= out.len() || consumed < avail {
+            return (0, committed_emitted, false);
+        }
+        passes = passes.saturating_add(1);
+        let (crc, remaining) = confirm_stopped_ops(os, client, channel, passes);
+        if crc != 0 {
+            return (
+                if committed_emitted > 0 { 0 } else { crc },
+                committed_emitted,
+                false,
+            );
+        }
+        avail = remaining;
+    }
+    if !client.stream.streaming {
+        flush_stopped_tail_ops(client, peak, out, &mut committed_emitted);
+    }
+    (0, committed_emitted, false)
+}
+
 pub fn drain_client_ops<O: CounterOs>(
     os: &mut O,
     active: &mut ActiveState,
@@ -1487,124 +1689,19 @@ pub fn drain_client_ops<O: CounterOs>(
     if urc != 0 {
         return (urc, 0, false);
     }
-    let size = client.stream.buf_size;
-    let avail = cur.available & !31;
-    if cur.overflow != 0 || client.stream.overflow_pending {
-        // On the final stopped discard, even a partial packet belongs to the gap.
-        let drop_bytes = if !client.stream.streaming && client.stream.overflow_seen {
-            cur.available
-        } else {
-            avail
-        };
-        if drop_bytes > 0 {
-            let mut ack = Cursor::empty();
-            ack.channel = channel;
-            ack.consumed = drop_bytes;
-            let arc = os.pm_update(profiler, &mut ack);
-            if arc != 0 {
-                client.stream.overflow_pending = true;
-                return (arc, 0, false);
-            }
-        }
-        client.stream.overflow_pending = false;
-        client.stream.get = match cur.put.checked_rem(size) {
-            Some(r) => r & !31,
-            None => 0,
-        };
-        client.stream.has_pending = false;
-        // Break the timestamp pair across the gap, retaining the observed peak.
-        client.stream.prev_ts = 0;
-        client.stream.cur_words = [0; 20];
-        client.stream.cur_sm0_parts = 0;
-        // A stopped channel gets one retry to recover a transient gap.
-        if !client.stream.streaming {
-            if client.stream.overflow_seen {
-                client.stream.overflow_seen = false;
-                client.stream.tail_pending = false;
-            } else {
-                client.stream.overflow_seen = true;
-            }
-        }
-        return (0, 0, true);
+    let gap_remnant =
+        !client.stream.streaming && client.stream.overflow_seen && (cur.available & 31) != 0;
+    if cur.overflow != 0 || client.stream.overflow_pending || gap_remnant {
+        return drain_overflow_ops(os, client, channel, cur);
     }
-    // A short read ends a stopped stream. Wait for the entire final packet.
     if !client.stream.streaming && (cur.available & 31) != 0 {
         return (-11, 0, false);
     }
-    // A failed acknowledgement leaves the same packets available for replay.
-    let mut staged = client.stream;
-    staged.overflow_seen = false;
-    let mut emitted = 0usize;
-    let mut consumed = 0u64;
-    if avail >= 32 {
-        let Some((first, second, _)) = pma::span(client.stream.get, avail, size, false) else {
-            return (-71, 0, false);
-        };
-        os.acquire_fence();
-        let base = client.mapping.address;
-        let c1 = drain_span_ops(
-            os,
-            base,
-            (client.stream.get, first),
-            peak,
-            &mut staged,
-            out,
-            &mut emitted,
-        );
-        consumed = c1;
-        if c1 == first && second >= 32 {
-            consumed = consumed.saturating_add(drain_span_ops(
-                os,
-                base,
-                (0, second),
-                peak,
-                &mut staged,
-                out,
-                &mut emitted,
-            ));
-        }
-    }
-    if consumed > 0 {
-        let mut ack = Cursor::empty();
-        ack.channel = channel;
-        ack.consumed = consumed;
-        let arc = os.pm_update(profiler, &mut ack);
-        if arc != 0 {
-            return (arc, 0, false);
-        }
-        staged.get = staged
-            .get
-            .wrapping_add(consumed)
-            .checked_rem(size)
-            .unwrap_or(0);
-        client.stream = staged;
-    }
-    client.stream.overflow_seen = false;
-    if !client.stream.streaming && client.stream.has_pending {
-        if let Some(slot) = out.get_mut(emitted) {
-            *slot = FullSnapshot {
-                time: client.stream.cur_ts,
-                words: client.stream.cur_words,
-                peak_warps: peak,
-                reserved: client.stream.cur_sm0_parts,
-            };
-            emitted = emitted.saturating_add(1);
-            client.stream.has_pending = false;
-            client.stream.cur_sm0_parts = 0;
-        }
-    }
-    // A full output slice still requires a confirming short read.
-    if !client.stream.streaming
-        && emitted < out.len()
-        && consumed == cur.available
-        && !client.stream.has_pending
-    {
-        client.stream.tail_pending = false;
-    }
-    (0, emitted, false)
+    let avail = cur.available & !31;
+    drain_passes_ops(os, client, channel, peak, avail, out)
 }
 
-/// After disarming, discard failed activation records without decoding them.
+/// After disarming, discard failed activation records or gap remnants without decoding them.
 /// Reconcile the software cursor only after a second, clean hardware read.
 pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
     let Some(channel) = client.channel else {
@@ -1624,10 +1721,11 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     if urc != 0 {
         return urc;
     }
-    if cur.available > 0 {
+    let avail = cur.available & !31;
+    if avail > 0 {
         let mut ack = Cursor::empty();
         ack.channel = channel;
-        ack.consumed = cur.available;
+        ack.consumed = avail;
         let arc = os.pm_update(profiler, &mut ack);
         if arc != 0 {
             return arc;
@@ -1642,13 +1740,10 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     if crc != 0 {
         return crc;
     }
-    if check.available != 0 || check.overflow != 0 {
+    if check.available != 0 || check.overflow != 0 || (check.put & 31) != 0 {
         return -11;
     }
-    client.stream.get = match check.put.checked_rem(size) {
-        Some(r) => r & !31,
-        None => 0,
-    };
+    client.stream.get = check.put.checked_rem(size).unwrap_or(0);
     client.stream.backlog_dirty = false;
     client.stream.overflow_pending = false;
     client.stream.overflow_seen = false;

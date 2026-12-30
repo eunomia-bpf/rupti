@@ -7361,6 +7361,156 @@ def rm_proto.Cursor.empty : RustM rm_proto.Cursor := do
       overflow := 0#u8
     }
 
+/-- [rupti::counter_ops::drain_overflow_ops]:
+    Source: 'src/core/counter_ops.rs', lines 1462:0-1502:1 -/
+def counter_ops.drain_overflow_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (channel : Std.U32)
+  (cur : rm_proto.Cursor) :
+  RustM ((Std.I32 × Std.Usize × Bool) × O × counter_ops.ClientState)
+  := do
+  let i ← lift (~~~ 31#u64)
+  let avail ← lift (cur.available &&& i)
+  if avail > 0#u64
+  then
+    let ack ← rm_proto.Cursor.empty
+    let ri ← counter_ops.client_profiler client.root
+    let (arc, os1, _) ←
+      CounterOsInst.pm_update os ri { ack with consumed := avail, channel }
+    if arc != 0#i32
+    then
+      ok ((arc, 0#usize, false), os1,
+        { client with stream := { client.stream with overflow_pending := true }
+        })
+    else
+      let i1 ← lift (cur.available &&& 31#u64)
+      let i2 ← core.num.U64.wrapping_sub cur.put i1
+      let o ← core.num.U64.checked_rem i2 client.stream.buf_size
+      let i3 ← core.option.Option.unwrap_or o 0#u64
+      let a ← core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+      if client.stream.streaming
+      then
+        ok ((0#i32, 0#usize, true), os1,
+          {
+            client
+              with
+              stream :=
+                {
+                  client.stream
+                    with
+                    get := i3,
+                    overflow_pending := false,
+                    has_pending := false,
+                    prev_ts := 0#u64,
+                    cur_words := a,
+                    cur_sm0_parts := 0#u32
+                }
+          })
+      else
+        if client.stream.overflow_seen
+        then
+          ok ((0#i32, 0#usize, true), os1,
+            {
+              client
+                with
+                stream :=
+                  {
+                    client.stream
+                      with
+                      get := i3,
+                      backlog_dirty := true,
+                      tail_pending := false,
+                      overflow_seen := false,
+                      overflow_pending := false,
+                      has_pending := false,
+                      prev_ts := 0#u64,
+                      cur_words := a,
+                      cur_sm0_parts := 0#u32
+                  }
+            })
+        else
+          ok ((0#i32, 0#usize, true), os1,
+            {
+              client
+                with
+                stream :=
+                  {
+                    client.stream
+                      with
+                      get := i3,
+                      overflow_seen := true,
+                      overflow_pending := false,
+                      has_pending := false,
+                      prev_ts := 0#u64,
+                      cur_words := a,
+                      cur_sm0_parts := 0#u32
+                  }
+            })
+  else
+    let i1 ← lift (cur.available &&& 31#u64)
+    let i2 ← core.num.U64.wrapping_sub cur.put i1
+    let o ← core.num.U64.checked_rem i2 client.stream.buf_size
+    let i3 ← core.option.Option.unwrap_or o 0#u64
+    let a ← core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+    if client.stream.streaming
+    then
+      ok ((0#i32, 0#usize, true), os,
+        {
+          client
+            with
+            stream :=
+              {
+                client.stream
+                  with
+                  get := i3,
+                  overflow_pending := false,
+                  has_pending := false,
+                  prev_ts := 0#u64,
+                  cur_words := a,
+                  cur_sm0_parts := 0#u32
+              }
+        })
+    else
+      if client.stream.overflow_seen
+      then
+        ok ((0#i32, 0#usize, true), os,
+          {
+            client
+              with
+              stream :=
+                {
+                  client.stream
+                    with
+                    get := i3,
+                    backlog_dirty := true,
+                    tail_pending := false,
+                    overflow_seen := false,
+                    overflow_pending := false,
+                    has_pending := false,
+                    prev_ts := 0#u64,
+                    cur_words := a,
+                    cur_sm0_parts := 0#u32
+                }
+          })
+      else
+        ok ((0#i32, 0#usize, true), os,
+          {
+            client
+              with
+              stream :=
+                {
+                  client.stream
+                    with
+                    get := i3,
+                    overflow_seen := true,
+                    overflow_pending := false,
+                    has_pending := false,
+                    prev_ts := 0#u64,
+                    cur_words := a,
+                    cur_sm0_parts := 0#u32
+                }
+          })
+
 /-- [rupti::pma::span]:
     Source: 'src/core/pma.rs', lines 33:0-44:1
     Visibility: public -/
@@ -7386,8 +7536,258 @@ def pma.span
           let rest ← available - tail
           ok (core.option.Option.Some (tail, rest, rest))
 
+/-- [rupti::counter_ops::drain_decode_ack_ops]:
+    Source: 'src/core/counter_ops.rs', lines 1506:0-1562:1 -/
+def counter_ops.drain_decode_ack_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
+  (avail : Std.U64) (out : Slice counter_ops.FullSnapshot)
+  (committed_emitted : Std.Usize) :
+  RustM ((Std.I32 × Std.U64) × O × counter_ops.ClientState × (Slice
+    counter_ops.FullSnapshot) × Std.Usize)
+  := do
+  let o ← pma.span client.stream.get avail client.stream.buf_size false
+  match o with
+  | core.option.Option.None =>
+    ok (((-71)#i32, 0#u64), os, client, out, committed_emitted)
+  | core.option.Option.Some t =>
+    let (first, second, _) := t
+    let os1 ← CounterOsInst.acquire_fence os
+    let (c1, staged, out1, committed_emitted1) ←
+      counter_ops.drain_span_ops CounterOsInst os1 client.mapping.address
+        (client.stream.get, first) peak
+        { client.stream with overflow_seen := false } out committed_emitted
+    let (out2, staged1, pass_emitted, consumed) ←
+      if c1 = first
+      then
+        if second >= 32#u64
+        then
+          do
+          let (i, staged2, out3, committed_emitted2) ←
+            counter_ops.drain_span_ops CounterOsInst os1 client.mapping.address
+              (0#u64, second) peak staged out1 committed_emitted1
+          let consumed1 ← core.num.U64.saturating_add c1 i
+          ok (out3, staged2, committed_emitted2, consumed1)
+        else ok (out1, staged, committed_emitted1, c1)
+      else ok (out1, staged, committed_emitted1, c1)
+    if consumed > 0#u64
+    then
+      let ack ← rm_proto.Cursor.empty
+      let ri ← counter_ops.client_profiler client.root
+      let (arc, os2, _) ←
+        CounterOsInst.pm_update os1 ri { ack with consumed, channel }
+      if arc != 0#i32
+      then ok ((arc, 0#u64), os2, client, out2, committed_emitted)
+      else
+        let i ← core.num.U64.wrapping_add staged1.get consumed
+        let o1 ← core.num.U64.checked_rem i client.stream.buf_size
+        let i1 ← core.option.Option.unwrap_or o1 0#u64
+        ok ((0#i32, consumed), os2,
+          { client with stream := { staged1 with get := i1 } }, out2,
+          pass_emitted)
+    else ok ((0#i32, consumed), os1, client, out2, committed_emitted)
+
+/-- [rupti::counter_ops::flush_stopped_tail_ops]:
+    Source: 'src/core/counter_ops.rs', lines 1564:0-1588:1 -/
+def counter_ops.flush_stopped_tail_ops
+  (client : counter_ops.ClientState) (peak : Std.U32)
+  (out : Slice counter_ops.FullSnapshot) (emitted : Std.Usize) :
+  RustM (counter_ops.ClientState × (Slice counter_ops.FullSnapshot) ×
+    Std.Usize)
+  := do
+  let (b, i, out1, emitted1) ←
+    if client.stream.has_pending
+    then
+      do
+      let (o, get_mut_back) ←
+        core.slice.Slice.get_mut
+          (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
+          counter_ops.FullSnapshot) out emitted
+      match o with
+      | core.option.Option.None =>
+        let out2 := get_mut_back core.option.Option.None
+        ok (client.stream.has_pending, client.stream.cur_sm0_parts, out2,
+          emitted)
+      | core.option.Option.Some _ =>
+        let emitted2 ← core.num.Usize.saturating_add emitted 1#usize
+        let out2 :=
+          get_mut_back (core.option.Option.Some
+            {
+              time := client.stream.cur_ts,
+              words := client.stream.cur_words,
+              peak_warps := peak,
+              reserved := client.stream.cur_sm0_parts
+            })
+        ok (false, 0#u32, out2, emitted2)
+    else
+      ok (client.stream.has_pending, client.stream.cur_sm0_parts, out, emitted)
+  let i1 ← core.slice.Slice.len out1
+  if emitted1 < i1
+  then
+    if b
+    then
+      ok
+        ({
+           client
+             with
+             stream :=
+               {
+                 client.stream
+                   with
+                   overflow_seen := false, has_pending := b, cur_sm0_parts := i
+               }
+         }, out1, emitted1)
+    else
+      ok
+        ({
+           client
+             with
+             stream :=
+               {
+                 client.stream
+                   with
+                   tail_pending := false,
+                   overflow_seen := false,
+                   has_pending := b,
+                   cur_sm0_parts := i
+               }
+         }, out1, emitted1)
+  else
+    ok
+      ({
+         client
+           with
+           stream :=
+             {
+               client.stream
+                 with
+                 overflow_seen := false, has_pending := b, cur_sm0_parts := i
+             }
+       }, out1, emitted1)
+
+/-- [rupti::counter_ops::MAX_STOPPED_DRAIN_PASSES]
+    Source: 'src/core/counter_ops.rs', lines 1590:0-1590:43 -/
+@[global_simps, irreducible]
+def counter_ops.MAX_STOPPED_DRAIN_PASSES : Std.Usize := 16#usize
+
+/-- [rupti::counter_ops::confirm_stopped_ops]:
+    Source: 'src/core/counter_ops.rs', lines 1592:0-1615:1 -/
+def counter_ops.confirm_stopped_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (channel : Std.U32) (passes : Std.Usize) :
+  RustM ((Std.I32 × Std.U64) × O × counter_ops.ClientState)
+  := do
+  let check ← rm_proto.Cursor.empty
+  let ri ← counter_ops.client_profiler client.root
+  let (crc, os1, check1) ←
+    CounterOsInst.pm_update os ri
+      { check with update := 1#u8, wait := 1#u8, request := 1#u8, channel }
+  if crc != 0#i32
+  then ok ((crc, 0#u64), os1, client)
+  else
+    if check1.overflow != 0#u8
+    then
+      ok (((-11)#i32, 0#u64), os1,
+        { client with stream := { client.stream with overflow_pending := true }
+        })
+    else
+      if check1.available != 0#u64
+      then
+        let i ← lift (check1.available &&& 31#u64)
+        if i != 0#u64
+        then ok (((-11)#i32, 0#u64), os1, client)
+        else
+          if passes >= counter_ops.MAX_STOPPED_DRAIN_PASSES
+          then ok (((-11)#i32, 0#u64), os1, client)
+          else ok ((0#i32, check1.available), os1, client)
+      else ok ((0#i32, check1.available), os1, client)
+
+/-- [rupti::counter_ops::drain_passes_ops]: loop body 0:
+    Source: 'src/core/counter_ops.rs', lines 1627:4-1662:1 -/
+@[rust_loop_body]
+def counter_ops.drain_passes_ops_loop.body
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (channel : Std.U32)
+  (peak : Std.U32) (os : O) (client : counter_ops.ClientState)
+  (avail : Std.U64) (out : Slice counter_ops.FullSnapshot)
+  (committed_emitted : Std.Usize) (passes : Std.Usize) :
+  RustM (ControlFlow (O × counter_ops.ClientState × Std.U64 × (Slice
+    counter_ops.FullSnapshot) × Std.Usize × Std.Usize) (Std.I32 × Std.Usize
+    × O × counter_ops.ClientState × (Slice counter_ops.FullSnapshot)))
+  := do
+  if avail > 0#u64
+  then
+    let ((arc, consumed), os1, client1, out1, committed_emitted1) ←
+      counter_ops.drain_decode_ack_ops CounterOsInst os client channel peak
+        avail out committed_emitted
+    if arc != 0#i32
+    then
+      if committed_emitted1 > 0#usize
+      then ok (done (0#i32, committed_emitted1, os1, client1, out1))
+      else ok (done (arc, committed_emitted1, os1, client1, out1))
+    else
+      if client1.stream.streaming
+      then ok (done (0#i32, committed_emitted1, os1, client1, out1))
+      else
+        let i ← core.slice.Slice.len out1
+        if committed_emitted1 >= i
+        then ok (done (0#i32, committed_emitted1, os1, client1, out1))
+        else
+          if consumed < avail
+          then ok (done (0#i32, committed_emitted1, os1, client1, out1))
+          else
+            let passes1 ← core.num.Usize.saturating_add passes 1#usize
+            let ((crc, remaining), os2, client2) ←
+              counter_ops.confirm_stopped_ops CounterOsInst os1 client1 channel
+                passes1
+            if crc != 0#i32
+            then
+              if committed_emitted1 > 0#usize
+              then ok (done (0#i32, committed_emitted1, os2, client2, out1))
+              else ok (done (crc, committed_emitted1, os2, client2, out1))
+            else
+              ok (cont (os2, client2, remaining, out1, committed_emitted1,
+                passes1))
+  else
+    if client.stream.streaming
+    then ok (done (0#i32, committed_emitted, os, client, out))
+    else
+      let (client1, out1, committed_emitted1) ←
+        counter_ops.flush_stopped_tail_ops client peak out committed_emitted
+      ok (done (0#i32, committed_emitted1, os, client1, out1))
+
+/-- [rupti::counter_ops::drain_passes_ops]: loop 0:
+    Source: 'src/core/counter_ops.rs', lines 1627:4-1662:1 -/
+@[rust_loop]
+def counter_ops.drain_passes_ops_loop
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
+  (avail : Std.U64) (out : Slice counter_ops.FullSnapshot)
+  (committed_emitted : Std.Usize) (passes : Std.Usize) :
+  RustM (Std.I32 × Std.Usize × O × counter_ops.ClientState × (Slice
+    counter_ops.FullSnapshot))
+  := do
+  loop
+    (fun (os1, client1, avail1, out1, committed_emitted1, passes1) =>
+      counter_ops.drain_passes_ops_loop.body CounterOsInst channel peak os1
+      client1 avail1 out1 committed_emitted1 passes1)
+    (os, client, avail, out, committed_emitted, passes)
+
+/-- [rupti::counter_ops::drain_passes_ops]:
+    Source: 'src/core/counter_ops.rs', lines 1617:0-1662:1 -/
+def counter_ops.drain_passes_ops
+  {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
+  (client : counter_ops.ClientState) (channel : Std.U32) (peak : Std.U32)
+  (avail : Std.U64) (out : Slice counter_ops.FullSnapshot) :
+  RustM ((Std.I32 × Std.Usize × Bool) × O × counter_ops.ClientState ×
+    (Slice counter_ops.FullSnapshot))
+  := do
+  let (i, i1, os1, client1, out1) ←
+    counter_ops.drain_passes_ops_loop CounterOsInst os client channel peak
+      avail out 0#usize 0#usize
+  ok ((i, i1, false), os1, client1, out1)
+
 /-- [rupti::counter_ops::drain_client_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1462:0-1605:1
+    Source: 'src/core/counter_ops.rs', lines 1664:0-1702:1
     Visibility: public -/
 def counter_ops.drain_client_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -7444,1618 +7844,70 @@ def counter_ops.drain_client_ops
                 ok ((urc, 0#usize, false), os1, { active with owned := o1 },
                   out)
               else
-                let i ← lift (~~~ 31#u64)
-                let avail ← lift (cur1.available &&& i)
-                if cur1.overflow != 0#u8
-                then
-                  let (os2, drop_bytes) ←
-                    if client.stream.streaming
-                    then ok (os1, avail)
-                    else
-                      do
-                      let i1 ←
-                        if client.stream.overflow_seen
-                        then ok cur1.available
-                        else ok avail
-                      ok (os1, i1)
-                  if drop_bytes > 0#u64
-                  then
-                    let (arc, os3, _) ←
-                      CounterOsInst.pm_update os2 profiler
-                        { cur with consumed := drop_bytes, channel }
-                    if arc != 0#i32
-                    then
-                      let o1 :=
-                        as_mut_back (core.option.Option.Some
-                          {
-                            client
-                              with
-                              stream :=
-                                { client.stream with overflow_pending := true }
-                          })
-                      ok ((arc, 0#usize, false), os3,
-                        { active with owned := o1 }, out)
-                    else
-                      let o1 ←
-                        core.num.U64.checked_rem cur1.put
-                          client.stream.buf_size
-                      let i1 ←
-                        match o1 with
-                        | core.option.Option.None => ok 0#u64
-                        | core.option.Option.Some r =>
-                          do
-                          let i2 ← lift (~~~ 31#u64)
-                          ok (r &&& i2)
-                      let a ←
-                        core.array.repeat 20#usize
-                          core.U32.Insts.CoreCloneClone 0#u32
-                      if client.stream.streaming
-                      then
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            {
-                              client
-                                with
-                                stream :=
-                                  {
-                                    client.stream
-                                      with
-                                      get := i1,
-                                      overflow_pending := false,
-                                      has_pending := false,
-                                      prev_ts := 0#u64,
-                                      cur_words := a,
-                                      cur_sm0_parts := 0#u32
-                                  }
-                            })
-                        ok ((0#i32, 0#usize, true), os3,
-                          { active with owned := o2 }, out)
-                      else
-                        if client.stream.overflow_seen
-                        then
-                          let o2 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        get := i1,
-                                        tail_pending := false,
-                                        overflow_seen := false,
-                                        overflow_pending := false,
-                                        has_pending := false,
-                                        prev_ts := 0#u64,
-                                        cur_words := a,
-                                        cur_sm0_parts := 0#u32
-                                    }
-                              })
-                          ok ((0#i32, 0#usize, true), os3,
-                            { active with owned := o2 }, out)
-                        else
-                          let o2 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        get := i1,
-                                        overflow_seen := true,
-                                        overflow_pending := false,
-                                        has_pending := false,
-                                        prev_ts := 0#u64,
-                                        cur_words := a,
-                                        cur_sm0_parts := 0#u32
-                                    }
-                              })
-                          ok ((0#i32, 0#usize, true), os3,
-                            { active with owned := o2 }, out)
+                let (os2, cur2, gap_remnant) ←
+                  if client.stream.streaming
+                  then ok (os1, cur1, false)
                   else
-                    let o1 ←
-                      core.num.U64.checked_rem cur1.put client.stream.buf_size
-                    let i1 ←
-                      match o1 with
-                      | core.option.Option.None => ok 0#u64
-                      | core.option.Option.Some r =>
-                        do
-                        let i2 ← lift (~~~ 31#u64)
-                        ok (r &&& i2)
-                    let a ←
-                      core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
-                        0#u32
-                    if client.stream.streaming
-                    then
-                      let o2 :=
-                        as_mut_back (core.option.Option.Some
-                          {
-                            client
-                              with
-                              stream :=
-                                {
-                                  client.stream
-                                    with
-                                    get := i1,
-                                    overflow_pending := false,
-                                    has_pending := false,
-                                    prev_ts := 0#u64,
-                                    cur_words := a,
-                                    cur_sm0_parts := 0#u32
-                                }
-                          })
-                      ok ((0#i32, 0#usize, true), os2,
-                        { active with owned := o2 }, out)
-                    else
+                    do
+                    let (c, b) ←
                       if client.stream.overflow_seen
                       then
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            {
-                              client
-                                with
-                                stream :=
-                                  {
-                                    client.stream
-                                      with
-                                      get := i1,
-                                      tail_pending := false,
-                                      overflow_seen := false,
-                                      overflow_pending := false,
-                                      has_pending := false,
-                                      prev_ts := 0#u64,
-                                      cur_words := a,
-                                      cur_sm0_parts := 0#u32
-                                  }
-                            })
-                        ok ((0#i32, 0#usize, true), os2,
-                          { active with owned := o2 }, out)
-                      else
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            {
-                              client
-                                with
-                                stream :=
-                                  {
-                                    client.stream
-                                      with
-                                      get := i1,
-                                      overflow_seen := true,
-                                      overflow_pending := false,
-                                      has_pending := false,
-                                      prev_ts := 0#u64,
-                                      cur_words := a,
-                                      cur_sm0_parts := 0#u32
-                                  }
-                            })
-                        ok ((0#i32, 0#usize, true), os2,
-                          { active with owned := o2 }, out)
+                        do
+                        let i ← lift (cur1.available &&& 31#u64)
+                        ok (cur1, i != 0#u64)
+                      else ok (cur1, false)
+                    ok (os1, c, b)
+                if cur2.overflow != 0#u8
+                then
+                  let (t, os3, cs) ←
+                    counter_ops.drain_overflow_ops CounterOsInst os2 client
+                      channel cur2
+                  let o1 := as_mut_back (core.option.Option.Some cs)
+                  ok (t, os3, { active with owned := o1 }, out)
                 else
                   if client.stream.overflow_pending
                   then
-                    let (os2, drop_bytes) ←
-                      if client.stream.streaming
-                      then ok (os1, avail)
-                      else
-                        do
-                        let i1 ←
-                          if client.stream.overflow_seen
-                          then ok cur1.available
-                          else ok avail
-                        ok (os1, i1)
-                    if drop_bytes > 0#u64
-                    then
-                      let (arc, os3, _) ←
-                        CounterOsInst.pm_update os2 profiler
-                          { cur with consumed := drop_bytes, channel }
-                      if arc != 0#i32
-                      then
-                        let o1 := as_mut_back o
-                        ok ((arc, 0#usize, false), os3,
-                          { active with owned := o1 }, out)
-                      else
-                        let o1 ←
-                          core.num.U64.checked_rem cur1.put
-                            client.stream.buf_size
-                        let i1 ←
-                          match o1 with
-                          | core.option.Option.None => ok 0#u64
-                          | core.option.Option.Some r =>
-                            do
-                            let i2 ← lift (~~~ 31#u64)
-                            ok (r &&& i2)
-                        let a ←
-                          core.array.repeat 20#usize
-                            core.U32.Insts.CoreCloneClone 0#u32
-                        if client.stream.streaming
-                        then
-                          let o2 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        get := i1,
-                                        overflow_pending := false,
-                                        has_pending := false,
-                                        prev_ts := 0#u64,
-                                        cur_words := a,
-                                        cur_sm0_parts := 0#u32
-                                    }
-                              })
-                          ok ((0#i32, 0#usize, true), os3,
-                            { active with owned := o2 }, out)
-                        else
-                          if client.stream.overflow_seen
-                          then
-                            let o2 :=
-                              as_mut_back (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          get := i1,
-                                          tail_pending := false,
-                                          overflow_seen := false,
-                                          overflow_pending := false,
-                                          has_pending := false,
-                                          prev_ts := 0#u64,
-                                          cur_words := a,
-                                          cur_sm0_parts := 0#u32
-                                      }
-                                })
-                            ok ((0#i32, 0#usize, true), os3,
-                              { active with owned := o2 }, out)
-                          else
-                            let o2 :=
-                              as_mut_back (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          get := i1,
-                                          overflow_seen := true,
-                                          overflow_pending := false,
-                                          has_pending := false,
-                                          prev_ts := 0#u64,
-                                          cur_words := a,
-                                          cur_sm0_parts := 0#u32
-                                      }
-                                })
-                            ok ((0#i32, 0#usize, true), os3,
-                              { active with owned := o2 }, out)
-                    else
-                      let o1 ←
-                        core.num.U64.checked_rem cur1.put
-                          client.stream.buf_size
-                      let i1 ←
-                        match o1 with
-                        | core.option.Option.None => ok 0#u64
-                        | core.option.Option.Some r =>
-                          do
-                          let i2 ← lift (~~~ 31#u64)
-                          ok (r &&& i2)
-                      let a ←
-                        core.array.repeat 20#usize
-                          core.U32.Insts.CoreCloneClone 0#u32
-                      if client.stream.streaming
-                      then
-                        let o2 :=
-                          as_mut_back (core.option.Option.Some
-                            {
-                              client
-                                with
-                                stream :=
-                                  {
-                                    client.stream
-                                      with
-                                      get := i1,
-                                      overflow_pending := false,
-                                      has_pending := false,
-                                      prev_ts := 0#u64,
-                                      cur_words := a,
-                                      cur_sm0_parts := 0#u32
-                                  }
-                            })
-                        ok ((0#i32, 0#usize, true), os2,
-                          { active with owned := o2 }, out)
-                      else
-                        if client.stream.overflow_seen
-                        then
-                          let o2 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        get := i1,
-                                        tail_pending := false,
-                                        overflow_seen := false,
-                                        overflow_pending := false,
-                                        has_pending := false,
-                                        prev_ts := 0#u64,
-                                        cur_words := a,
-                                        cur_sm0_parts := 0#u32
-                                    }
-                              })
-                          ok ((0#i32, 0#usize, true), os2,
-                            { active with owned := o2 }, out)
-                        else
-                          let o2 :=
-                            as_mut_back (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        get := i1,
-                                        overflow_seen := true,
-                                        overflow_pending := false,
-                                        has_pending := false,
-                                        prev_ts := 0#u64,
-                                        cur_words := a,
-                                        cur_sm0_parts := 0#u32
-                                    }
-                              })
-                          ok ((0#i32, 0#usize, true), os2,
-                            { active with owned := o2 }, out)
+                    let (t, os3, cs) ←
+                      counter_ops.drain_overflow_ops CounterOsInst os2 client
+                        channel cur2
+                    let o1 := as_mut_back (core.option.Option.Some cs)
+                    ok (t, os3, { active with owned := o1 }, out)
                   else
-                    if client.stream.streaming
+                    if gap_remnant
                     then
-                      if avail >= 32#u64
-                      then
-                        let o1 ←
-                          pma.span client.stream.get avail
-                            client.stream.buf_size false
-                        match o1 with
-                        | core.option.Option.None =>
-                          let o2 := as_mut_back o
-                          ok (((-71)#i32, 0#usize, false), os1,
-                            { active with owned := o2 }, out)
-                        | core.option.Option.Some t =>
-                          let (first, second, _) := t
-                          let os2 ← CounterOsInst.acquire_fence os1
-                          let (c1, staged, out1, emitted) ←
-                            counter_ops.drain_span_ops CounterOsInst os2
-                              client.mapping.address (client.stream.get, first)
-                              active.peak
-                              { client.stream with overflow_seen := false } out
-                              0#usize
-                          let (out2, staged1, emitted1, consumed) ←
-                            if c1 = first
-                            then
-                              if second >= 32#u64
-                              then
-                                do
-                                let (i1, staged2, out3, emitted2) ←
-                                  counter_ops.drain_span_ops CounterOsInst os2
-                                    client.mapping.address (0#u64, second)
-                                    active.peak staged out1 emitted
-                                let consumed1 ←
-                                  core.num.U64.saturating_add c1 i1
-                                ok (out3, staged2, emitted2, consumed1)
-                              else ok (out1, staged, emitted, c1)
-                            else ok (out1, staged, emitted, c1)
-                          if consumed > 0#u64
-                          then
-                            let (arc, os3, _) ←
-                              CounterOsInst.pm_update os2 profiler
-                                { cur with consumed, channel }
-                            if arc != 0#i32
-                            then
-                              let o2 := as_mut_back o
-                              ok ((arc, 0#usize, false), os3,
-                                { active with owned := o2 }, out2)
-                            else
-                              let i1 ←
-                                core.num.U64.wrapping_add staged1.get consumed
-                              let o2 ←
-                                core.num.U64.checked_rem i1
-                                  client.stream.buf_size
-                              let i2 ← core.option.Option.unwrap_or o2 0#u64
-                              let (os4, out3, b, i3, emitted2) ←
-                                if staged1.streaming
-                                then
-                                  ok (os3, out2, staged1.has_pending,
-                                    staged1.cur_sm0_parts, emitted1)
-                                else
-                                  if staged1.has_pending
-                                  then
-                                    do
-                                    let (o3, get_mut_back) ←
-                                      core.slice.Slice.get_mut
-                                        (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                        counter_ops.FullSnapshot) out2 emitted1
-                                    let (s, b1, i4, i5) ←
-                                      match o3 with
-                                      | core.option.Option.None =>
-                                        let out4 :=
-                                          get_mut_back core.option.Option.None
-                                        ok (out4, staged1.has_pending,
-                                          staged1.cur_sm0_parts, emitted1)
-                                      | core.option.Option.Some _ =>
-                                        do
-                                        let emitted3 ←
-                                          core.num.Usize.saturating_add
-                                            emitted1 1#usize
-                                        let out4 :=
-                                          get_mut_back (core.option.Option.Some
-                                            {
-                                              time := staged1.cur_ts,
-                                              words := staged1.cur_words,
-                                              peak_warps := active.peak,
-                                              reserved := staged1.cur_sm0_parts
-                                            })
-                                        ok (out4, false, 0#u32, emitted3)
-                                    ok (os3, s, b1, i4, i5)
-                                  else
-                                    ok (os3, out2, staged1.has_pending,
-                                      staged1.cur_sm0_parts, emitted1)
-                              if staged1.streaming
-                              then
-                                let o3 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            staged1
-                                              with
-                                              get := i2,
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i3
-                                          }
-                                    })
-                                ok ((0#i32, emitted2, false), os4,
-                                  { active with owned := o3 }, out3)
-                              else
-                                let i4 ← core.slice.Slice.len out3
-                                if emitted2 < i4
-                                then
-                                  if consumed = cur1.available
-                                  then
-                                    if b
-                                    then
-                                      let o3 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  staged1
-                                                    with
-                                                    get := i2,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i3
-                                                }
-                                          })
-                                      ok ((0#i32, emitted2, false), os4,
-                                        { active with owned := o3 }, out3)
-                                    else
-                                      let o3 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  staged1
-                                                    with
-                                                    get := i2,
-                                                    tail_pending := false,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i3
-                                                }
-                                          })
-                                      ok ((0#i32, emitted2, false), os4,
-                                        { active with owned := o3 }, out3)
-                                  else
-                                    let o3 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                staged1
-                                                  with
-                                                  get := i2,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i3
-                                              }
-                                        })
-                                    ok ((0#i32, emitted2, false), os4,
-                                      { active with owned := o3 }, out3)
-                                else
-                                  let o3 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              staged1
-                                                with
-                                                get := i2,
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i3
-                                            }
-                                      })
-                                  ok ((0#i32, emitted2, false), os4,
-                                    { active with owned := o3 }, out3)
-                          else
-                            let (out3, b, i1, emitted2) ←
-                              if client.stream.streaming
-                              then
-                                ok (out2, client.stream.has_pending,
-                                  client.stream.cur_sm0_parts, emitted1)
-                              else
-                                if client.stream.has_pending
-                                then
-                                  do
-                                  let (o2, get_mut_back) ←
-                                    core.slice.Slice.get_mut
-                                      (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                      counter_ops.FullSnapshot) out2 emitted1
-                                  match o2 with
-                                  | core.option.Option.None =>
-                                    let out4 :=
-                                      get_mut_back core.option.Option.None
-                                    ok (out4, client.stream.has_pending,
-                                      client.stream.cur_sm0_parts, emitted1)
-                                  | core.option.Option.Some _ =>
-                                    let emitted3 ←
-                                      core.num.Usize.saturating_add emitted1
-                                        1#usize
-                                    let out4 :=
-                                      get_mut_back (core.option.Option.Some
-                                        {
-                                          time := client.stream.cur_ts,
-                                          words := client.stream.cur_words,
-                                          peak_warps := active.peak,
-                                          reserved :=
-                                            client.stream.cur_sm0_parts
-                                        })
-                                    ok (out4, false, 0#u32, emitted3)
-                                else
-                                  ok (out2, client.stream.has_pending,
-                                    client.stream.cur_sm0_parts, emitted1)
-                            if client.stream.streaming
-                            then
-                              let o2 :=
-                                as_mut_back (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            overflow_seen := false,
-                                            has_pending := b,
-                                            cur_sm0_parts := i1
-                                        }
-                                  })
-                              ok ((0#i32, emitted2, false), os2,
-                                { active with owned := o2 }, out3)
-                            else
-                              let i2 ← core.slice.Slice.len out3
-                              if emitted2 < i2
-                              then
-                                if consumed = cur1.available
-                                then
-                                  if b
-                                  then
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i1
-                                              }
-                                        })
-                                    ok ((0#i32, emitted2, false), os2,
-                                      { active with owned := o2 }, out3)
-                                  else
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  tail_pending := false,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i1
-                                              }
-                                        })
-                                    ok ((0#i32, emitted2, false), os2,
-                                      { active with owned := o2 }, out3)
-                                else
-                                  let o2 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i1
-                                            }
-                                      })
-                                  ok ((0#i32, emitted2, false), os2,
-                                    { active with owned := o2 }, out3)
-                              else
-                                let o2 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i1
-                                          }
-                                    })
-                                ok ((0#i32, emitted2, false), os2,
-                                  { active with owned := o2 }, out3)
-                      else
-                        if 0#u64 > 0#u64
-                        then
-                          let (arc, os2, _) ←
-                            CounterOsInst.pm_update os1 profiler
-                              { cur with consumed := 0#u64, channel }
-                          if arc != 0#i32
-                          then
-                            let o1 := as_mut_back o
-                            ok ((arc, 0#usize, false), os2,
-                              { active with owned := o1 }, out)
-                          else
-                            let i1 ←
-                              core.num.U64.wrapping_add client.stream.get 0#u64
-                            let o1 ←
-                              core.num.U64.checked_rem i1
-                                client.stream.buf_size
-                            let i2 ← core.option.Option.unwrap_or o1 0#u64
-                            let (os3, out1, b, i3, emitted) ←
-                              if client.stream.streaming
-                              then
-                                ok (os2, out, client.stream.has_pending,
-                                  client.stream.cur_sm0_parts, 0#usize)
-                              else
-                                if client.stream.has_pending
-                                then
-                                  do
-                                  let (o2, get_mut_back) ←
-                                    core.slice.Slice.get_mut
-                                      (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                      counter_ops.FullSnapshot) out 0#usize
-                                  let (s, b1, i4, i5) ←
-                                    match o2 with
-                                    | core.option.Option.None =>
-                                      let out2 :=
-                                        get_mut_back core.option.Option.None
-                                      ok (out2, client.stream.has_pending,
-                                        client.stream.cur_sm0_parts, 0#usize)
-                                    | core.option.Option.Some _ =>
-                                      do
-                                      let emitted1 ←
-                                        core.num.Usize.saturating_add 0#usize
-                                          1#usize
-                                      let out2 :=
-                                        get_mut_back (core.option.Option.Some
-                                          {
-                                            time := client.stream.cur_ts,
-                                            words := client.stream.cur_words,
-                                            peak_warps := active.peak,
-                                            reserved :=
-                                              client.stream.cur_sm0_parts
-                                          })
-                                      ok (out2, false, 0#u32, emitted1)
-                                  ok (os2, s, b1, i4, i5)
-                                else
-                                  ok (os2, out, client.stream.has_pending,
-                                    client.stream.cur_sm0_parts, 0#usize)
-                            if client.stream.streaming
-                            then
-                              let o2 :=
-                                as_mut_back (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            get := i2,
-                                            overflow_seen := false,
-                                            has_pending := b,
-                                            cur_sm0_parts := i3
-                                        }
-                                  })
-                              ok ((0#i32, emitted, false), os3,
-                                { active with owned := o2 }, out1)
-                            else
-                              let i4 ← core.slice.Slice.len out1
-                              if emitted < i4
-                              then
-                                if 0#u64 = cur1.available
-                                then
-                                  if b
-                                  then
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  get := i2,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i3
-                                              }
-                                        })
-                                    ok ((0#i32, emitted, false), os3,
-                                      { active with owned := o2 }, out1)
-                                  else
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  get := i2,
-                                                  tail_pending := false,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i3
-                                              }
-                                        })
-                                    ok ((0#i32, emitted, false), os3,
-                                      { active with owned := o2 }, out1)
-                                else
-                                  let o2 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                get := i2,
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i3
-                                            }
-                                      })
-                                  ok ((0#i32, emitted, false), os3,
-                                    { active with owned := o2 }, out1)
-                              else
-                                let o2 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              get := i2,
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i3
-                                          }
-                                    })
-                                ok ((0#i32, emitted, false), os3,
-                                  { active with owned := o2 }, out1)
-                        else
-                          let (os2, out1, b, i1, emitted) ←
-                            if client.stream.streaming
-                            then
-                              ok (os1, out, client.stream.has_pending,
-                                client.stream.cur_sm0_parts, 0#usize)
-                            else
-                              if client.stream.has_pending
-                              then
-                                do
-                                let (o1, get_mut_back) ←
-                                  core.slice.Slice.get_mut
-                                    (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                    counter_ops.FullSnapshot) out 0#usize
-                                let (s, b1, i2, i3) ←
-                                  match o1 with
-                                  | core.option.Option.None =>
-                                    let out2 :=
-                                      get_mut_back core.option.Option.None
-                                    ok (out2, client.stream.has_pending,
-                                      client.stream.cur_sm0_parts, 0#usize)
-                                  | core.option.Option.Some _ =>
-                                    do
-                                    let emitted1 ←
-                                      core.num.Usize.saturating_add 0#usize
-                                        1#usize
-                                    let out2 :=
-                                      get_mut_back (core.option.Option.Some
-                                        {
-                                          time := client.stream.cur_ts,
-                                          words := client.stream.cur_words,
-                                          peak_warps := active.peak,
-                                          reserved :=
-                                            client.stream.cur_sm0_parts
-                                        })
-                                    ok (out2, false, 0#u32, emitted1)
-                                ok (os1, s, b1, i2, i3)
-                              else
-                                ok (os1, out, client.stream.has_pending,
-                                  client.stream.cur_sm0_parts, 0#usize)
-                          if client.stream.streaming
-                          then
-                            let o1 :=
-                              as_mut_back (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          overflow_seen := false,
-                                          has_pending := b,
-                                          cur_sm0_parts := i1
-                                      }
-                                })
-                            ok ((0#i32, emitted, false), os2,
-                              { active with owned := o1 }, out1)
-                          else
-                            let i2 ← core.slice.Slice.len out1
-                            if emitted < i2
-                            then
-                              if 0#u64 = cur1.available
-                              then
-                                if b
-                                then
-                                  let o1 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i1
-                                            }
-                                      })
-                                  ok ((0#i32, emitted, false), os2,
-                                    { active with owned := o1 }, out1)
-                                else
-                                  let o1 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                tail_pending := false,
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i1
-                                            }
-                                      })
-                                  ok ((0#i32, emitted, false), os2,
-                                    { active with owned := o1 }, out1)
-                              else
-                                let o1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i1
-                                          }
-                                    })
-                                ok ((0#i32, emitted, false), os2,
-                                  { active with owned := o1 }, out1)
-                            else
-                              let o1 :=
-                                as_mut_back (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            overflow_seen := false,
-                                            has_pending := b,
-                                            cur_sm0_parts := i1
-                                        }
-                                  })
-                              ok ((0#i32, emitted, false), os2,
-                                { active with owned := o1 }, out1)
+                      let (t, os3, cs) ←
+                        counter_ops.drain_overflow_ops CounterOsInst os2 client
+                          channel cur2
+                      let o1 := as_mut_back (core.option.Option.Some cs)
+                      ok (t, os3, { active with owned := o1 }, out)
                     else
-                      let i1 ← lift (cur1.available &&& 31#u64)
-                      if i1 != 0#u64
+                      if client.stream.streaming
                       then
-                        let o1 := as_mut_back o
-                        ok (((-11)#i32, 0#usize, false), os1,
-                          { active with owned := o1 }, out)
+                        let i ← lift (~~~ 31#u64)
+                        let avail ← lift (cur2.available &&& i)
+                        let (t, os3, cs, out1) ←
+                          counter_ops.drain_passes_ops CounterOsInst os2 client
+                            channel active.peak avail out
+                        let o1 := as_mut_back (core.option.Option.Some cs)
+                        ok (t, os3, { active with owned := o1 }, out1)
                       else
-                        if avail >= 32#u64
+                        let i ← lift (cur2.available &&& 31#u64)
+                        if i != 0#u64
                         then
-                          let o1 ←
-                            pma.span client.stream.get avail
-                              client.stream.buf_size false
-                          match o1 with
-                          | core.option.Option.None =>
-                            let o2 := as_mut_back o
-                            ok (((-71)#i32, 0#usize, false), os1,
-                              { active with owned := o2 }, out)
-                          | core.option.Option.Some t =>
-                            let (first, second, _) := t
-                            let os2 ← CounterOsInst.acquire_fence os1
-                            let (c1, staged, out1, emitted) ←
-                              counter_ops.drain_span_ops CounterOsInst os2
-                                client.mapping.address (client.stream.get,
-                                first) active.peak
-                                { client.stream with overflow_seen := false }
-                                out 0#usize
-                            let (out2, staged1, emitted1, consumed) ←
-                              if c1 = first
-                              then
-                                if second >= 32#u64
-                                then
-                                  do
-                                  let (i2, staged2, out3, emitted2) ←
-                                    counter_ops.drain_span_ops CounterOsInst
-                                      os2 client.mapping.address (0#u64,
-                                      second) active.peak staged out1 emitted
-                                  let consumed1 ←
-                                    core.num.U64.saturating_add c1 i2
-                                  ok (out3, staged2, emitted2, consumed1)
-                                else ok (out1, staged, emitted, c1)
-                              else ok (out1, staged, emitted, c1)
-                            if consumed > 0#u64
-                            then
-                              let (arc, os3, _) ←
-                                CounterOsInst.pm_update os2 profiler
-                                  { cur with consumed, channel }
-                              if arc != 0#i32
-                              then
-                                let o2 := as_mut_back o
-                                ok ((arc, 0#usize, false), os3,
-                                  { active with owned := o2 }, out2)
-                              else
-                                let i2 ←
-                                  core.num.U64.wrapping_add staged1.get
-                                    consumed
-                                let o2 ←
-                                  core.num.U64.checked_rem i2
-                                    client.stream.buf_size
-                                let i3 ←
-                                  core.option.Option.unwrap_or o2 0#u64
-                                let (os4, out3, b, i4, emitted2) ←
-                                  if staged1.streaming
-                                  then
-                                    ok (os3, out2, staged1.has_pending,
-                                      staged1.cur_sm0_parts, emitted1)
-                                  else
-                                    if staged1.has_pending
-                                    then
-                                      do
-                                      let (o3, get_mut_back) ←
-                                        core.slice.Slice.get_mut
-                                          (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                          counter_ops.FullSnapshot) out2
-                                          emitted1
-                                      let (s, b1, i5, i6) ←
-                                        match o3 with
-                                        | core.option.Option.None =>
-                                          let out4 :=
-                                            get_mut_back
-                                              core.option.Option.None
-                                          ok (out4, staged1.has_pending,
-                                            staged1.cur_sm0_parts, emitted1)
-                                        | core.option.Option.Some _ =>
-                                          do
-                                          let emitted3 ←
-                                            core.num.Usize.saturating_add
-                                              emitted1 1#usize
-                                          let out4 :=
-                                            get_mut_back
-                                              (core.option.Option.Some
-                                              {
-                                                time := staged1.cur_ts,
-                                                words := staged1.cur_words,
-                                                peak_warps := active.peak,
-                                                reserved :=
-                                                  staged1.cur_sm0_parts
-                                              })
-                                          ok (out4, false, 0#u32, emitted3)
-                                      ok (os3, s, b1, i5, i6)
-                                    else
-                                      ok (os3, out2, staged1.has_pending,
-                                        staged1.cur_sm0_parts, emitted1)
-                                if staged1.streaming
-                                then
-                                  let o3 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              staged1
-                                                with
-                                                get := i3,
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i4
-                                            }
-                                      })
-                                  ok ((0#i32, emitted2, false), os4,
-                                    { active with owned := o3 }, out3)
-                                else
-                                  let i5 ← core.slice.Slice.len out3
-                                  if emitted2 < i5
-                                  then
-                                    if consumed = cur1.available
-                                    then
-                                      if b
-                                      then
-                                        let o3 :=
-                                          as_mut_back (core.option.Option.Some
-                                            {
-                                              client
-                                                with
-                                                stream :=
-                                                  {
-                                                    staged1
-                                                      with
-                                                      get := i3,
-                                                      overflow_seen := false,
-                                                      has_pending := b,
-                                                      cur_sm0_parts := i4
-                                                  }
-                                            })
-                                        ok ((0#i32, emitted2, false), os4,
-                                          { active with owned := o3 }, out3)
-                                      else
-                                        let o3 :=
-                                          as_mut_back (core.option.Option.Some
-                                            {
-                                              client
-                                                with
-                                                stream :=
-                                                  {
-                                                    staged1
-                                                      with
-                                                      get := i3,
-                                                      tail_pending := false,
-                                                      overflow_seen := false,
-                                                      has_pending := b,
-                                                      cur_sm0_parts := i4
-                                                  }
-                                            })
-                                        ok ((0#i32, emitted2, false), os4,
-                                          { active with owned := o3 }, out3)
-                                    else
-                                      let o3 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  staged1
-                                                    with
-                                                    get := i3,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i4
-                                                }
-                                          })
-                                      ok ((0#i32, emitted2, false), os4,
-                                        { active with owned := o3 }, out3)
-                                  else
-                                    let o3 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                staged1
-                                                  with
-                                                  get := i3,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i4
-                                              }
-                                        })
-                                    ok ((0#i32, emitted2, false), os4,
-                                      { active with owned := o3 }, out3)
-                            else
-                              let (out3, b, i2, emitted2) ←
-                                if client.stream.streaming
-                                then
-                                  ok (out2, client.stream.has_pending,
-                                    client.stream.cur_sm0_parts, emitted1)
-                                else
-                                  if client.stream.has_pending
-                                  then
-                                    do
-                                    let (o2, get_mut_back) ←
-                                      core.slice.Slice.get_mut
-                                        (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                        counter_ops.FullSnapshot) out2 emitted1
-                                    match o2 with
-                                    | core.option.Option.None =>
-                                      let out4 :=
-                                        get_mut_back core.option.Option.None
-                                      ok (out4, client.stream.has_pending,
-                                        client.stream.cur_sm0_parts, emitted1)
-                                    | core.option.Option.Some _ =>
-                                      let emitted3 ←
-                                        core.num.Usize.saturating_add emitted1
-                                          1#usize
-                                      let out4 :=
-                                        get_mut_back (core.option.Option.Some
-                                          {
-                                            time := client.stream.cur_ts,
-                                            words := client.stream.cur_words,
-                                            peak_warps := active.peak,
-                                            reserved :=
-                                              client.stream.cur_sm0_parts
-                                          })
-                                      ok (out4, false, 0#u32, emitted3)
-                                  else
-                                    ok (out2, client.stream.has_pending,
-                                      client.stream.cur_sm0_parts, emitted1)
-                              if client.stream.streaming
-                              then
-                                let o2 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i2
-                                          }
-                                    })
-                                ok ((0#i32, emitted2, false), os2,
-                                  { active with owned := o2 }, out3)
-                              else
-                                let i3 ← core.slice.Slice.len out3
-                                if emitted2 < i3
-                                then
-                                  if consumed = cur1.available
-                                  then
-                                    if b
-                                    then
-                                      let o2 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  client.stream
-                                                    with
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i2
-                                                }
-                                          })
-                                      ok ((0#i32, emitted2, false), os2,
-                                        { active with owned := o2 }, out3)
-                                    else
-                                      let o2 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  client.stream
-                                                    with
-                                                    tail_pending := false,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i2
-                                                }
-                                          })
-                                      ok ((0#i32, emitted2, false), os2,
-                                        { active with owned := o2 }, out3)
-                                  else
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i2
-                                              }
-                                        })
-                                    ok ((0#i32, emitted2, false), os2,
-                                      { active with owned := o2 }, out3)
-                                else
-                                  let o2 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i2
-                                            }
-                                      })
-                                  ok ((0#i32, emitted2, false), os2,
-                                    { active with owned := o2 }, out3)
+                          let o1 := as_mut_back o
+                          ok (((-11)#i32, 0#usize, false), os2,
+                            { active with owned := o1 }, out)
                         else
-                          if 0#u64 > 0#u64
-                          then
-                            let (arc, os2, _) ←
-                              CounterOsInst.pm_update os1 profiler
-                                { cur with consumed := 0#u64, channel }
-                            if arc != 0#i32
-                            then
-                              let o1 := as_mut_back o
-                              ok ((arc, 0#usize, false), os2,
-                                { active with owned := o1 }, out)
-                            else
-                              let i2 ←
-                                core.num.U64.wrapping_add client.stream.get
-                                  0#u64
-                              let o1 ←
-                                core.num.U64.checked_rem i2
-                                  client.stream.buf_size
-                              let i3 ← core.option.Option.unwrap_or o1 0#u64
-                              let (os3, out1, b, i4, emitted) ←
-                                if client.stream.streaming
-                                then
-                                  ok (os2, out, client.stream.has_pending,
-                                    client.stream.cur_sm0_parts, 0#usize)
-                                else
-                                  if client.stream.has_pending
-                                  then
-                                    do
-                                    let (o2, get_mut_back) ←
-                                      core.slice.Slice.get_mut
-                                        (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                        counter_ops.FullSnapshot) out 0#usize
-                                    let (s, b1, i5, i6) ←
-                                      match o2 with
-                                      | core.option.Option.None =>
-                                        let out2 :=
-                                          get_mut_back core.option.Option.None
-                                        ok (out2, client.stream.has_pending,
-                                          client.stream.cur_sm0_parts, 0#usize)
-                                      | core.option.Option.Some _ =>
-                                        do
-                                        let emitted1 ←
-                                          core.num.Usize.saturating_add 0#usize
-                                            1#usize
-                                        let out2 :=
-                                          get_mut_back (core.option.Option.Some
-                                            {
-                                              time := client.stream.cur_ts,
-                                              words := client.stream.cur_words,
-                                              peak_warps := active.peak,
-                                              reserved :=
-                                                client.stream.cur_sm0_parts
-                                            })
-                                        ok (out2, false, 0#u32, emitted1)
-                                    ok (os2, s, b1, i5, i6)
-                                  else
-                                    ok (os2, out, client.stream.has_pending,
-                                      client.stream.cur_sm0_parts, 0#usize)
-                              if client.stream.streaming
-                              then
-                                let o2 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              get := i3,
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i4
-                                          }
-                                    })
-                                ok ((0#i32, emitted, false), os3,
-                                  { active with owned := o2 }, out1)
-                              else
-                                let i5 ← core.slice.Slice.len out1
-                                if emitted < i5
-                                then
-                                  if 0#u64 = cur1.available
-                                  then
-                                    if b
-                                    then
-                                      let o2 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  client.stream
-                                                    with
-                                                    get := i3,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i4
-                                                }
-                                          })
-                                      ok ((0#i32, emitted, false), os3,
-                                        { active with owned := o2 }, out1)
-                                    else
-                                      let o2 :=
-                                        as_mut_back (core.option.Option.Some
-                                          {
-                                            client
-                                              with
-                                              stream :=
-                                                {
-                                                  client.stream
-                                                    with
-                                                    get := i3,
-                                                    tail_pending := false,
-                                                    overflow_seen := false,
-                                                    has_pending := b,
-                                                    cur_sm0_parts := i4
-                                                }
-                                          })
-                                      ok ((0#i32, emitted, false), os3,
-                                        { active with owned := o2 }, out1)
-                                  else
-                                    let o2 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  get := i3,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i4
-                                              }
-                                        })
-                                    ok ((0#i32, emitted, false), os3,
-                                      { active with owned := o2 }, out1)
-                                else
-                                  let o2 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                get := i3,
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i4
-                                            }
-                                      })
-                                  ok ((0#i32, emitted, false), os3,
-                                    { active with owned := o2 }, out1)
-                          else
-                            let (os2, out1, b, i2, emitted) ←
-                              if client.stream.streaming
-                              then
-                                ok (os1, out, client.stream.has_pending,
-                                  client.stream.cur_sm0_parts, 0#usize)
-                              else
-                                if client.stream.has_pending
-                                then
-                                  do
-                                  let (o1, get_mut_back) ←
-                                    core.slice.Slice.get_mut
-                                      (core.Usize.Insts.CoreSliceIndexSliceIndexSliceT
-                                      counter_ops.FullSnapshot) out 0#usize
-                                  let (s, b1, i3, i4) ←
-                                    match o1 with
-                                    | core.option.Option.None =>
-                                      let out2 :=
-                                        get_mut_back core.option.Option.None
-                                      ok (out2, client.stream.has_pending,
-                                        client.stream.cur_sm0_parts, 0#usize)
-                                    | core.option.Option.Some _ =>
-                                      do
-                                      let emitted1 ←
-                                        core.num.Usize.saturating_add 0#usize
-                                          1#usize
-                                      let out2 :=
-                                        get_mut_back (core.option.Option.Some
-                                          {
-                                            time := client.stream.cur_ts,
-                                            words := client.stream.cur_words,
-                                            peak_warps := active.peak,
-                                            reserved :=
-                                              client.stream.cur_sm0_parts
-                                          })
-                                      ok (out2, false, 0#u32, emitted1)
-                                  ok (os1, s, b1, i3, i4)
-                                else
-                                  ok (os1, out, client.stream.has_pending,
-                                    client.stream.cur_sm0_parts, 0#usize)
-                            if client.stream.streaming
-                            then
-                              let o1 :=
-                                as_mut_back (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            overflow_seen := false,
-                                            has_pending := b,
-                                            cur_sm0_parts := i2
-                                        }
-                                  })
-                              ok ((0#i32, emitted, false), os2,
-                                { active with owned := o1 }, out1)
-                            else
-                              let i3 ← core.slice.Slice.len out1
-                              if emitted < i3
-                              then
-                                if 0#u64 = cur1.available
-                                then
-                                  if b
-                                  then
-                                    let o1 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i2
-                                              }
-                                        })
-                                    ok ((0#i32, emitted, false), os2,
-                                      { active with owned := o1 }, out1)
-                                  else
-                                    let o1 :=
-                                      as_mut_back (core.option.Option.Some
-                                        {
-                                          client
-                                            with
-                                            stream :=
-                                              {
-                                                client.stream
-                                                  with
-                                                  tail_pending := false,
-                                                  overflow_seen := false,
-                                                  has_pending := b,
-                                                  cur_sm0_parts := i2
-                                              }
-                                        })
-                                    ok ((0#i32, emitted, false), os2,
-                                      { active with owned := o1 }, out1)
-                                else
-                                  let o1 :=
-                                    as_mut_back (core.option.Option.Some
-                                      {
-                                        client
-                                          with
-                                          stream :=
-                                            {
-                                              client.stream
-                                                with
-                                                overflow_seen := false,
-                                                has_pending := b,
-                                                cur_sm0_parts := i2
-                                            }
-                                      })
-                                  ok ((0#i32, emitted, false), os2,
-                                    { active with owned := o1 }, out1)
-                              else
-                                let o1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              overflow_seen := false,
-                                              has_pending := b,
-                                              cur_sm0_parts := i2
-                                          }
-                                    })
-                                ok ((0#i32, emitted, false), os2,
-                                  { active with owned := o1 }, out1)
+                          let i1 ← lift (~~~ 31#u64)
+                          let avail ← lift (cur2.available &&& i1)
+                          let (t, os3, cs, out1) ←
+                            counter_ops.drain_passes_ops CounterOsInst os2
+                              client channel active.peak avail out
+                          let o1 := as_mut_back (core.option.Option.Some cs)
+                          ok (t, os3, { active with owned := o1 }, out1)
 
 /-- [rupti::counter_ops::discard_stream_backlog_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1609:0-1662:1
+    Source: 'src/core/counter_ops.rs', lines 1706:0-1757:1
     Visibility: public -/
 def counter_ops.discard_stream_backlog_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9076,11 +7928,13 @@ def counter_ops.discard_stream_backlog_ops
       if urc != 0#i32
       then ok (urc, os1, client)
       else
-        if cur1.available > 0#u64
+        let i ← lift (~~~ 31#u64)
+        let avail ← lift (cur1.available &&& i)
+        if avail > 0#u64
         then
           let (arc, os2, _) ←
             CounterOsInst.pm_update os1 profiler
-              { cur with consumed := cur1.available, channel }
+              { cur with consumed := avail, channel }
           if arc != 0#i32
           then ok (arc, os2, client)
           else
@@ -9100,38 +7954,36 @@ def counter_ops.discard_stream_backlog_ops
                 if check.overflow != 0#u8
                 then ok ((-11)#i32, os3, client)
                 else
-                  let o ←
-                    core.num.U64.checked_rem check.put client.stream.buf_size
-                  let i ←
-                    match o with
-                    | core.option.Option.None => ok 0#u64
-                    | core.option.Option.Some r =>
-                      do
-                      let i1 ← lift (~~~ 31#u64)
-                      ok (r &&& i1)
-                  let a ←
-                    core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
-                      0#u32
-                  ok (0#i32, os3,
-                    {
-                      client
-                        with
-                        stream :=
-                          {
-                            client.stream
-                              with
-                              get := i,
-                              backlog_dirty := false,
-                              overflow_seen := false,
-                              overflow_pending := false,
-                              has_pending := false,
-                              cur_ts := 0#u64,
-                              prev_ts := 0#u64,
-                              lts_clk_khz := 0#u32,
-                              cur_words := a,
-                              cur_sm0_parts := 0#u32
-                          }
-                    })
+                  let i1 ← lift (check.put &&& 31#u64)
+                  if i1 != 0#u64
+                  then ok ((-11)#i32, os3, client)
+                  else
+                    let o ←
+                      core.num.U64.checked_rem check.put client.stream.buf_size
+                    let i2 ← core.option.Option.unwrap_or o 0#u64
+                    let a ←
+                      core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
+                        0#u32
+                    ok (0#i32, os3,
+                      {
+                        client
+                          with
+                          stream :=
+                            {
+                              client.stream
+                                with
+                                get := i2,
+                                backlog_dirty := false,
+                                overflow_seen := false,
+                                overflow_pending := false,
+                                has_pending := false,
+                                cur_ts := 0#u64,
+                                prev_ts := 0#u64,
+                                lts_clk_khz := 0#u32,
+                                cur_words := a,
+                                cur_sm0_parts := 0#u32
+                            }
+                      })
         else
           let (crc, os2, check) ←
             CounterOsInst.pm_update os1 profiler
@@ -9146,41 +7998,39 @@ def counter_ops.discard_stream_backlog_ops
               if check.overflow != 0#u8
               then ok ((-11)#i32, os2, client)
               else
-                let o ←
-                  core.num.U64.checked_rem check.put client.stream.buf_size
-                let i ←
-                  match o with
-                  | core.option.Option.None => ok 0#u64
-                  | core.option.Option.Some r =>
-                    do
-                    let i1 ← lift (~~~ 31#u64)
-                    ok (r &&& i1)
-                let a ←
-                  core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
-                    0#u32
-                ok (0#i32, os2,
-                  {
-                    client
-                      with
-                      stream :=
-                        {
-                          client.stream
-                            with
-                            get := i,
-                            backlog_dirty := false,
-                            overflow_seen := false,
-                            overflow_pending := false,
-                            has_pending := false,
-                            cur_ts := 0#u64,
-                            prev_ts := 0#u64,
-                            lts_clk_khz := 0#u32,
-                            cur_words := a,
-                            cur_sm0_parts := 0#u32
-                        }
-                  })
+                let i1 ← lift (check.put &&& 31#u64)
+                if i1 != 0#u64
+                then ok ((-11)#i32, os2, client)
+                else
+                  let o ←
+                    core.num.U64.checked_rem check.put client.stream.buf_size
+                  let i2 ← core.option.Option.unwrap_or o 0#u64
+                  let a ←
+                    core.array.repeat 20#usize core.U32.Insts.CoreCloneClone
+                      0#u32
+                  ok (0#i32, os2,
+                    {
+                      client
+                        with
+                        stream :=
+                          {
+                            client.stream
+                              with
+                              get := i2,
+                              backlog_dirty := false,
+                              overflow_seen := false,
+                              overflow_pending := false,
+                              has_pending := false,
+                              cur_ts := 0#u64,
+                              prev_ts := 0#u64,
+                              lts_clk_khz := 0#u32,
+                              cur_words := a,
+                              cur_sm0_parts := 0#u32
+                          }
+                    })
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1664:0-1747:1
+    Source: 'src/core/counter_ops.rs', lines 1759:0-1842:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9747,7 +8597,7 @@ def counter_ops.stream_start_slot_ops
                         ok (rc, os1, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1749:0-1757:1
+    Source: 'src/core/counter_ops.rs', lines 1844:0-1852:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9776,7 +8626,7 @@ def counter_ops.stream_stop_slot_ops
       ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1759:0-1768:1
+    Source: 'src/core/counter_ops.rs', lines 1854:0-1863:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9797,7 +8647,7 @@ def counter_ops.stream_drain_slot_ops
     ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1771:0-1782:1
+    Source: 'src/core/counter_ops.rs', lines 1866:0-1877:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -9809,22 +8659,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1772:4-1772:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1867:4-1867:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1773:4-1773:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1868:4-1868:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1774:4-1774:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1869:4-1869:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1775:4-1775:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1870:4-1870:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

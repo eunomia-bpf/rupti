@@ -92,13 +92,13 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,544 theorems across 26,151 audited declarations |
-| Executable value semantics | 563/563 functions and 224/224 loop definitions and bodies (787/787 total) |
-| Control flow | 2,603 distinct MIR bodies and 33,895 blocks from 44/44 Rust files, 1,198 `Requires` claims in 1,196 theorems |
-| Production code | 33,094 SLOC, including 9,601 verified core (29.01%) and 23,493 native TCB (70.99%) |
+| Byte-identical extraction and proof audit | 2,655 theorems across 26,432 audited declarations |
+| Executable value semantics | 568/568 functions and 226/226 loop definitions and bodies (794/794 total) |
+| Control flow | 2,609 distinct MIR bodies and 33,949 blocks from 44/44 Rust files, 1,207 `Requires` claims in 1,205 theorems |
+| Production code | 33,183 SLOC, including 9,690 verified core (29.20%) and 23,493 native TCB (70.80%) |
 | Native code | 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 45 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 48 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, comprising 371 C ABI and DMA cases and 209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -137,7 +137,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 45 OpenRM tests compares all 8,192 unit masks with the
+One of the 48 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -183,10 +183,13 @@ Stop, Start and auto-close. A rejected auto-close returns `-EIO`.
 
 With immediate and deferred rollback, the mock queues 96 stale bytes
 including a 3,917,000 kHz LTS reading. Drain returns `-EBUSY`. The test
-injects failures at both cursor reads and at acknowledgement, adds 32
-late bytes and holds overflow high. No setup writes occur until a clean
-check at byte 128. The restarted stream emits only the two new timestamps
-and publishes the 1,917,000 kHz peak of 92,016,000,000 sectors/s.
+injects failures at both cursor reads and at acknowledgement. It extends
+the backlog to 99 bytes. Start acknowledges 96 and 29 more bytes arrive
+during that operation. The next discard consumes the completed packet.
+The test independently holds overflow high and skews an otherwise empty
+write position by three bytes. Neither permits setup writes. A clean check
+at byte 128 releases the channel. The restarted stream emits only the two
+new timestamps and publishes the 1,917,000 kHz peak of 92,016,000,000 sectors/s.
 
 The overflow regression starts with a pending interval at byte 96. A
 discard of 32 bytes fails with `-EIO`. On retry the hardware flag is clear
@@ -197,12 +200,36 @@ at 400,000 ns and contains only the new counter value.
 The stopped-tail regression blocks both start calls before a drain and
 after a drain that fills its output exactly. It checks the accumulated
 words, LTS peak and register writes, then confirms restart after a clean
-short read. With 67 overflowed bytes, a failed acknowledgement preserves
-the cursor for retry. Success consumes 64 bytes and leaves three. The
-first overflow blocks restart. A failed three-byte acknowledgement keeps
-both the gap and tail pending. Retry consumes the residual bytes even
-after the hardware flag clears. The next drain is empty. Restart uses
-byte 160, decodes both new snapshots and drains to empty after Stop.
+short read. With 67 overflowed bytes at byte 96, a failed acknowledgement
+preserves the cursor for retry. Success consumes 64 bytes, leaving three
+and both read cursors at 160. The second drain reports loss, acknowledges
+nothing, clears the stopped tail and sets `backlog_dirty`. This holds
+both with persistent overflow and with a cleared flag and `gap_remnant`.
+Start returns `-EAGAIN` without arming until 29 more bytes arrive.
+It acknowledges 32 bytes, confirms an empty, aligned channel without
+overflow and sets `get = put % buf_size`. Both cursors are now at 192.
+Only the new timestamps at 2,000,000 and 2,100,000 ns appear. Both
+cursors finish at 256. The live drain makes just one cursor query.
+
+A separate test completes the partial packet before the second overflow
+and rejects its 32-byte acknowledgement. Retry still discards that packet
+when the driver clears the loss flag. With zero bytes left, Start rejects
+persistent overflow and then a write cursor skewed only on the confirming
+read. Neither attempt writes registers. A clean retry starts at byte 96.
+
+For post-ack confirmation, queue triggers 1 and 2 and SM activity 100.
+During acknowledgement, expose the LTS packet for trigger 2, trigger 3
+and SM activity 250. With four output slots, the drain returns three
+snapshots. The second includes the late 100 LTS sectors and the peak
+reaches 1,917,000 kHz. Rejecting the second acknowledgement returns only
+trigger 1. Replay completes the remaining two snapshots exactly once.
+
+Repeat with zero or one previously emitted snapshot. Inject a query
+error, overflow, three incomplete bytes, a rejected second acknowledgement
+or a new packet on each of 16 passes. With no committed output the drain
+returns `-EIO` for the injected I/O errors and `-EAGAIN` otherwise. With
+output it returns the committed snapshot. All cases preserve the pending
+interval and block Start with `-EBUSY` until recovery.
 
 Without overflow, 1, 31 and 33 available bytes on a stopped channel
 return `-EAGAIN` with zero samples and zero acknowledged bytes. Restart
@@ -286,8 +313,9 @@ interval ending at 25,700,000 ns and Decode reports `END_OF_RECORDS` (2).
 When the generation-bound Stop drain reports overflow with no packets,
 the first Decode makes no new drain attempt. It returns zero samples,
 `overflow = 1` and `OTHER` (0). With persistent loss the second Decode
-reports overflow again, returns `END_OF_RECORDS` (2) and permits immediate
-restart. In a separate run, the test arms `DRAIN_RACE` after Stop. The
+reports overflow again and returns `END_OF_RECORDS` (2). The simulated
+provider accepts a new Start. OpenRM also checks for a clean channel.
+In a separate run, the test arms `DRAIN_RACE` after Stop. The
 first Decode still reports the loss. The second attempts the drain, gets
 27 and preserves every image byte, the overflow flag and the stop reason.
 
