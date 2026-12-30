@@ -579,7 +579,7 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     if rc != 0 {
         USERS.fetch_and(ring::gate_operand(REOPEN), Ordering::AcqRel);
         state::inside_store(false, Ordering::Release);
-        return rc;
+        return state::set_last_error(rc);
     }
     KINDS.store(0, Ordering::SeqCst);
     scopes::reset_scopes();

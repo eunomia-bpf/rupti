@@ -92,13 +92,13 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,516 theorems across 26,086 audited declarations |
-| Executable value semantics | 562/562 functions and 224/224 loop definitions and bodies (786/786 total) |
-| Control flow | 2,602 distinct MIR bodies and 33,826 blocks from 44/44 Rust files, 1,196 `Requires` claims in 1,194 theorems |
-| Production code | 33,007 SLOC, including 9,514 verified core (28.82%) and 23,493 native TCB (71.18%) |
+| Byte-identical extraction and proof audit | 2,544 theorems across 26,151 audited declarations |
+| Executable value semantics | 563/563 functions and 224/224 loop definitions and bodies (787/787 total) |
+| Control flow | 2,603 distinct MIR bodies and 33,895 blocks from 44/44 Rust files, 1,198 `Requires` claims in 1,196 theorems |
+| Production code | 33,094 SLOC, including 9,601 verified core (29.01%) and 23,493 native TCB (70.99%) |
 | Native code | 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 42 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 45 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, comprising 371 C ABI and DMA cases and 209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -137,7 +137,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 42 OpenRM tests compares all 8,192 unit masks with the
+One of the 45 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -168,12 +168,25 @@ unit batches without enabling the trigger. The same three count errors
 during disarm return `-EIO` and retain the streaming flag and all armed
 bases. An intact retry disables the trigger and clears the armed count.
 
+The mock applies all 29 unit writes, then reports a count of 28 or 125
+or an ioctl error of `-EBUSY`. A required DRAM slot forces rollback.
+An SM-only plan can start and retains the DRAM base for shutdown.
+With all 13 completions uncertain and no required mask, the trigger stays
+off. A failed disarm retains all 13 bases for retry.
+
 The activation regression commits the Hopper enable write before returning
 a count of zero. Start reports `-EIO`. The test compares the complete
 shutdown request against both trigger writes and both disarm writes for
 each armed base. It forces rollback and retry failures, verifies that
 restart issues no new setup writes and checks recovery separately through
-Stop, Start and auto-close.
+Stop, Start and auto-close. A rejected auto-close returns `-EIO`.
+
+With immediate and deferred rollback, the mock queues 96 stale bytes
+including a 3,917,000 kHz LTS reading. Drain returns `-EBUSY`. The test
+injects failures at both cursor reads and at acknowledgement, adds 32
+late bytes and holds overflow high. No setup writes occur until a clean
+check at byte 128. The restarted stream emits only the two new timestamps
+and publishes the 1,917,000 kHz peak of 92,016,000,000 sectors/s.
 
 The overflow regression starts with a pending interval at byte 96. A
 discard of 32 bytes fails with `-EIO`. On retry the hardware flag is clear
@@ -186,7 +199,10 @@ after a drain that fills its output exactly. It checks the accumulated
 words, LTS peak and register writes, then confirms restart after a clean
 short read. With 67 overflowed bytes, a failed acknowledgement preserves
 the cursor for retry. Success consumes 64 bytes and leaves three. The
-first overflow blocks restart and the second permits it.
+first overflow blocks restart. A failed three-byte acknowledgement keeps
+both the gap and tail pending. Retry consumes the residual bytes even
+after the hardware flag clears. The next drain is empty. Restart uses
+byte 160, decodes both new snapshots and drains to empty after Stop.
 
 Without overflow, 1, 31 and 33 available bytes on a stopped channel
 return `-EAGAIN` with zero samples and zero acknowledged bytes. Restart
@@ -463,7 +479,9 @@ post-stop check is busy, Decode can resume when the original collector
 is available. A subsequent refresh detects replacement during the drain.
 An ioctl returning `-ENODEV` with the original collector still present leaves live samples readable until Disable
 succeeds on retry. A one-shot busy close returns 13 from Disable or
-Finalize. Retrying completes the close without a second stop. A
+Finalize. Immediately after `cuptiFinalize()` returns 13, the next two
+`cuptiGetLastError()` calls return 13 and 0. Retrying completes the close
+without a second stop. A
 replacement before retry is left untouched. If the ownership check
 is busy on the second Disable, it returns 13. The third Disable sees
 the new generation and succeeds with the close count still at one.

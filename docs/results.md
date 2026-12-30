@@ -13,17 +13,40 @@ The measured revision is the first parent of merge
 descends from `6603f84` through `593d908` and `dbf50bb`. The merge changed
 the contribution guide, pull request template, README, results and
 `benchmarks/pytorch/soak_multistream.py`. The production and build inputs below
-are byte-identical at both revisions and on this test-only branch.
+are byte-identical at those two historical revisions.
 
 ```sh
 git show -s --format='%H %P' aaa9bcb
 git log --oneline 6603f84..aaa9bcb
-git diff --exit-code 6603f84 HEAD -- core ffi cupti include Cargo.toml Cargo.lock CMakeLists.txt
+git diff --exit-code 6603f84 aaa9bcb -- core ffi cupti include Cargo.toml Cargo.lock CMakeLists.txt
 ```
 
 This checks source equivalence. No new hardware run or binary digest
 comparison is implied. Recheck the diff before applying these measurements
 to any later revision.
+
+## Current host verification
+
+| Check | Result |
+| --- | --- |
+| Lean audit | 2,544 theorems across 26,151 audited declarations |
+| Extracted functions | 563/563 production, 787/787 including 224 loop definitions and bodies |
+| Control flow | 2,603 MIR bodies and 33,895 blocks across 44/44 Rust files, 1,198 `Requires` claims in 1,196 theorems |
+| Production code | 33,094 SLOC, including 9,601 verified core (29.01%) and 23,493 native TCB (70.99%) |
+| Rust tests | 48 collector, 3 CUPTI and 45 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+The mock driver committed unit writes before returning incorrect counts
+or an ioctl error.
+Rollback and shutdown covered those bases, and only confirmed units
+satisfied counter requirements. A failed activation left stale DMA records
+that Start discarded before rearming. The new session published only its
+own LTS peak. Two stopped overflows consumed 64 and 3 bytes respectively,
+and a clean restart drained to empty. A busy close made `cuptiFinalize`
+return 13, followed by last-error reads of 13 and 0.
+
+These [host checks](reproducibility.md) use injected failures. The GPU
+measurements below retain their original revisions and values.
 
 ## Real-GPU OpenRM hardware validation
 

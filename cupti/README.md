@@ -331,21 +331,23 @@ interval even if the driver has already cleared its overflow flag.
 
 OpenRM issues a separate strict all-or-none batch for each signal mux
 and each PMM unit. A successful ioctl must return exactly the submitted
-operation count. Zero, short or enlarged replies reject the batch. A failed
-mux excludes all dependent units. A rejected unit stays out of the armed set. Start
-passes the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
+operation count. A failed mux excludes all dependent units. A complete
+reply with a register error confirms rejection of the batch. An ioctl
+error or a count mismatch leaves the unit unavailable for the plan, but
+the collector retains its base for rollback and shutdown. Start passes
+the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
 LTS sectors require unit 10. The hit rate also requires unit 11.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. When a required counter is missing,
-the backend attempts to disarm the successful units before triggering.
+the backend attempts to disarm all recorded bases and skips activation.
 The first relevant `-EBUSY` or `-EAGAIN` takes priority. Either makes
 Start return `CUPTI_ERROR_NOT_READY` (13) and release the ring and DMA
 batch for immediate retry. Otherwise the first relevant ioctl error in batch order
 across muxes and units survives rollback. An ioctl returning
 `-EOPNOTSUPP` retains that error even if no units arm.
 Register rejection or absent TPCs alone yield `-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. Both map to 27.
-A zero mask or the legacy two-argument start accepts any nonempty set
-of units.
+Even with a zero mask or the legacy two-argument start, activation
+requires at least one confirmed unit.
 Both low-level start calls return `-EBUSY` on a running collector or
 one with a deferred tail, preserving the buffer, LTS peak and hardware.
 A separate all-or-none batch enables periodic triggering. On Blackwell
@@ -354,12 +356,19 @@ leave activation uncertain. Setup then disables both trigger registers
 and all armed units together. If rollback fails, the collector retains
 the armed bases and records whether activation was attempted. Stop, close
 and the next start retry the corresponding shutdown before proceeding.
-Only successfully programmed units join the trigger writes in the
-all-or-none shutdown batch. A count mismatch here returns `-EIO` (CUPTI
-status 27) and preserves streaming and the armed bases for retry.
-Stop checks ownership before stopping a
-throughput plan. Disable and Finalize check identified streams before
-stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
+The all-or-none shutdown batch covers every confirmed or uncertain unit.
+A count mismatch here returns `-EIO` (CUPTI status 27) and preserves streaming and the armed bases for retry.
+
+A failed trigger submission can leave DMA records even after rollback.
+Drain returns `-EBUSY` until the failed activation has been cleaned up.
+Start first completes shutdown, then acknowledges all stale bytes and
+checks the cursor again. An error, residual data or overflow keeps the
+channel blocked. A clean check aligns the read position to the write
+cursor and clears the partial sample and LTS clock. Restart preserves
+that position so stale packets never enter the new session.
+
+Stop checks ownership before stopping a throughput plan. Disable and
+Finalize check identified streams before stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
 ownership under lock and needs no separate pre-close peak query.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
@@ -379,6 +388,9 @@ handle available for retry. Finalize and library unload claim each
 profiler and host slot before cleanup, including unpublished readers.
 They skip busy slots and continue. Finalize reports the first error
 (12 for a busy slot) and keeps the profiler initialized on failure.
+On a cleanup error, `cuptiFinalize` reopens the gate, clears the entry
+flag and publishes the status. After a busy close, it returns 13 and two
+successive `cuptiGetLastError` calls return 13 and 0.
 
 Finalize and Deinitialize make one cleanup pass per call. On unload
 or process exit, the destructor skips profiler cleanup in a fork child.
@@ -416,6 +428,9 @@ is empty, the first Decode on an empty image returns `overflow = 1`, zero sample
 without another read. The second Decode retries the tail. A replacement
 returns 27 with the image, overflow and stop reason unchanged. A second
 empty overflow reports loss again and ends the tail with `END_OF_RECORDS`.
+The collector discards every remaining byte on that second overflow,
+including a partial packet. A failed acknowledgement keeps the gap and
+tail pending for retry.
 A short read without overflow also confirms exhaustion. Progress resets
 the empty-overflow count. Decode releases the stopped ring once it has
 copied all buffered samples and confirmed the tail. A successful final
@@ -504,14 +519,14 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 562/562 core
-functions (786/786 including 224 loop definitions and bodies), with
-2,516 theorems across 26,086 audited declarations.
-Control-flow checks span 2,602 MIR bodies in 44/44
-Rust files, with 1,196 `Requires` claims in 1,194 theorems.
-The [source budget](../tests/budget.sh) counts 33,007 production
-SLOC. The verified core accounts for 9,514 (28.82%) and the native
-TCB for 23,493 (71.18%). The latter includes 113 atomic adapter SLOC
+The [verification results](../docs/verification.md) cover 563/563 core
+functions (787/787 including 224 loop definitions and bodies), with
+2,544 theorems across 26,151 audited declarations.
+Control-flow checks span 2,603 MIR bodies and 33,895 blocks in 44/44
+Rust files, with 1,198 `Requires` claims in 1,196 theorems.
+The [source budget](../tests/budget.sh) counts 33,094 production
+SLOC. The verified core accounts for 9,601 (29.01%) and the native
+TCB for 23,493 (70.99%). The latter includes 113 atomic adapter SLOC
 and 23,380 FFI/C SLOC (2,288 FFI, 20,885 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
@@ -521,8 +536,8 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-The native suites pass 371/371 C ABI and DMA negative cases and 209/209
-negative cases for each of CUPTI 12 and 13.
+All 45 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned
 million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.

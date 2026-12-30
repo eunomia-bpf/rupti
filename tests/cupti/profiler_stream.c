@@ -1828,7 +1828,10 @@ static void check_finalize_retry(void) {
 
     *provider = (struct refresh_control){.close_busy = 1};
     start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
-    assert(cuptiFinalize() == 13 && provider->stops == 1 && provider->closes == 1);
+    assert(cuptiFinalize() == 13);
+    assert(cuptiGetLastError() == 13);
+    assert(cuptiGetLastError() == 0);
+    assert(provider->stops == 1 && provider->closes == 1);
     PmSamplingEnable same = {sizeof same, NULL, REFRESH_GPU, NULL};
     assert(cuptiPmSamplingEnable(&same) == 12);
     assert(!cuptiFinalize() && provider->stops == 1 && provider->closes == 2);

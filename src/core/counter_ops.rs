@@ -52,6 +52,8 @@ pub struct StreamAcc {
     pub streaming: bool,
     // Activation may have committed even if the reply was incomplete.
     pub trigger_dirty: bool,
+    // A failed activation can leave DMA packets even after successful disarm.
+    pub backlog_dirty: bool,
     pub tail_pending: bool,
     pub overflow_seen: bool,
     // A cursor refresh can clear the hardware flag before discard succeeds.
@@ -1100,21 +1102,22 @@ fn record_stream_error(
     }
 }
 
-/// Stream programming distinguishes a rejected register from an ioctl failure.
+/// Return status, ioctl failure and whether a failed batch may have committed.
+/// Only a complete ALL_OR_NONE reply can confirm a register rejection.
 pub fn exec_stream_batch_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     batch: &mut Batch,
-) -> (i32, bool) {
+) -> (i32, bool, bool) {
     let submitted = batch.count;
     if submitted == 0 {
-        return (0, false);
+        return (0, false, false);
     }
     let rc = os.pm_exec(profiler, &BOUNDS, batch);
     let returned = batch.count;
     batch.count = 0;
     if rc != 0 {
-        return (rc, true);
+        return (rc, true, true);
     }
     let lim = returned as usize;
     let mut i = 0usize;
@@ -1125,10 +1128,12 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
         }
         i += 1;
     }
-    if !ok || lim > 124 {
-        (-95, false)
+    if returned != submitted || lim > 124 {
+        (-95, false, true)
+    } else if !ok {
+        (-95, false, false)
     } else {
-        (0, false)
+        (0, false, false)
     }
 }
 
@@ -1149,7 +1154,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
         if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
             let mut batch = Batch::empty(0);
             let _ = push_write_ops(&mut batch, off, val, mask);
-            let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
+            let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
             if rc != 0 {
                 let slots = pma::pmm_unit_mux_slot_mask(i);
                 mux_units &= !slots;
@@ -1165,7 +1170,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
                 let mut batch = Batch::empty(0);
                 let _ = push_write_ops(&mut batch, off, val, mask);
-                let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
                 ok = rc == 0;
                 if !ok {
                     record_stream_error(
@@ -1234,9 +1239,13 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let (rc, ioctl) = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl, maybe_committed) = exec_stream_batch_ops(os, profiler, &mut batch);
                 if rc != 0 {
                     record_stream_error(slot_errors, 1u32 << slot, rc, ioctl, seq);
+                    if maybe_committed && armed_count < 13 {
+                        armed[armed_count] = base;
+                        armed_count += 1;
+                    }
                 } else if armed_count < 13 {
                     armed[armed_count] = base;
                     armed_count += 1;
@@ -1257,9 +1266,9 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     interval_ns: u64,
     required_mask: u32,
     armed: &mut [u32; 13],
-) -> (i32, usize, bool) {
+) -> (i32, usize, bool, bool) {
     if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
-        return (-95, 0, false);
+        return (-95, 0, false, false);
     }
     let (gpcs, max_tpc, masks) = topo;
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
@@ -1271,10 +1280,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
             },
             0,
             false,
+            false,
         );
     }
     let Some(start_idx) = pma::pm_periodic_start_index(v) else {
-        return (-95, 0, false);
+        return (-95, 0, false, false);
     };
     let mut batch = Batch::empty(1);
     let mut idx = 0u32;
@@ -1292,11 +1302,11 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         }
     }
     if err != 0 {
-        return (err, 0, false);
+        return (err, 0, false, false);
     }
     let rc1 = exec_batch_ops(os, profiler, &mut batch, true);
     if rc1 != 0 {
-        return (rc1, 0, false);
+        return (rc1, 0, false, false);
     }
     let mut slot_errors = [SlotFailure::none(); 13];
     let mut seq = 0;
@@ -1322,17 +1332,25 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
         &mut slot_errors,
         &mut seq,
     );
-    if armed_count == 0 {
+    if armed_units == 0 {
+        let fail_rc = pma::pmm_programming_error(required_mask, 0, &slot_errors, -5);
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (
-            pma::pmm_programming_error(required_mask, 0, &slot_errors, -5),
-            0,
+            fail_rc,
+            if drc == 0 { 0 } else { armed_count },
+            false,
             false,
         );
     }
     if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
         let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (fail_rc, if drc == 0 { 0 } else { armed_count }, false);
+        return (
+            fail_rc,
+            if drc == 0 { 0 } else { armed_count },
+            false,
+            false,
+        );
     }
     // Blackwell enables two registers. Commit both or leave both disabled.
     let mut trigger = Batch::empty(0);
@@ -1350,14 +1368,14 @@ pub fn exec_periodic_setup_ops<O: CounterOs>(
     }
     if err != 0 {
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
-        return (err, if drc == 0 { 0 } else { armed_count }, false);
+        return (err, if drc == 0 { 0 } else { armed_count }, false, false);
     }
     let rc2 = exec_batch_ops(os, profiler, &mut trigger, true);
     if rc2 != 0 {
         let drc = disarm_periodic_ops(os, profiler, v, armed, armed_count);
-        return (rc2, if drc == 0 { 0 } else { armed_count }, drc != 0);
+        return (rc2, if drc == 0 { 0 } else { armed_count }, drc != 0, true);
     }
-    (0, armed_count, false)
+    (0, armed_count, false, false)
 }
 
 /// The elapsed word of an LTS record counts local cycles since the previous
@@ -1456,6 +1474,9 @@ pub fn drain_client_ops<O: CounterOs>(
     if client.mapping.address == 0 || client.stream.buf_size < 32 {
         return (-19, 0, false);
     }
+    if client.stream.trigger_dirty || client.stream.backlog_dirty {
+        return (-16, 0, false);
+    }
     let profiler = client_profiler(client.root);
     let mut cur = Cursor::empty();
     cur.channel = channel;
@@ -1469,10 +1490,16 @@ pub fn drain_client_ops<O: CounterOs>(
     let size = client.stream.buf_size;
     let avail = cur.available & !31;
     if cur.overflow != 0 || client.stream.overflow_pending {
-        if avail > 0 {
+        // On the final stopped discard, even a partial packet belongs to the gap.
+        let drop_bytes = if !client.stream.streaming && client.stream.overflow_seen {
+            cur.available
+        } else {
+            avail
+        };
+        if drop_bytes > 0 {
             let mut ack = Cursor::empty();
             ack.channel = channel;
-            ack.consumed = avail;
+            ack.consumed = drop_bytes;
             let arc = os.pm_update(profiler, &mut ack);
             if arc != 0 {
                 client.stream.overflow_pending = true;
@@ -1577,6 +1604,63 @@ pub fn drain_client_ops<O: CounterOs>(
     (0, emitted, false)
 }
 
+/// After disarming, discard failed activation records without decoding them.
+/// Reconcile the software cursor only after a second, clean hardware read.
+pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    let Some(channel) = client.channel else {
+        return -19;
+    };
+    let size = client.stream.buf_size;
+    if size < 32 {
+        return -19;
+    }
+    let profiler = client_profiler(client.root);
+    let mut cur = Cursor::empty();
+    cur.channel = channel;
+    cur.update = 1;
+    cur.wait = 1;
+    cur.request = 1;
+    let urc = os.pm_update(profiler, &mut cur);
+    if urc != 0 {
+        return urc;
+    }
+    if cur.available > 0 {
+        let mut ack = Cursor::empty();
+        ack.channel = channel;
+        ack.consumed = cur.available;
+        let arc = os.pm_update(profiler, &mut ack);
+        if arc != 0 {
+            return arc;
+        }
+    }
+    let mut check = Cursor::empty();
+    check.channel = channel;
+    check.update = 1;
+    check.wait = 1;
+    check.request = 1;
+    let crc = os.pm_update(profiler, &mut check);
+    if crc != 0 {
+        return crc;
+    }
+    if check.available != 0 || check.overflow != 0 {
+        return -11;
+    }
+    client.stream.get = match check.put.checked_rem(size) {
+        Some(r) => r & !31,
+        None => 0,
+    };
+    client.stream.backlog_dirty = false;
+    client.stream.overflow_pending = false;
+    client.stream.overflow_seen = false;
+    client.stream.has_pending = false;
+    client.stream.prev_ts = 0;
+    client.stream.cur_ts = 0;
+    client.stream.cur_words = [0; 20];
+    client.stream.cur_sm0_parts = 0;
+    client.stream.lts_clk_khz = 0;
+    0
+}
+
 pub fn stream_start_slot_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
@@ -1617,8 +1701,14 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         }
         client.armed_count = 0;
     }
+    if client.stream.backlog_dirty {
+        let brc = discard_stream_backlog_ops(os, client);
+        if brc != 0 {
+            return brc;
+        }
+    }
     let mut armed = [0u32; 13];
-    let (rc, armed_count, trigger_dirty) = exec_periodic_setup_ops(
+    let (rc, armed_count, trigger_dirty, backlog_dirty) = exec_periodic_setup_ops(
         os,
         profiler,
         v,
@@ -1635,10 +1725,14 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     if trigger_dirty {
         client.stream.trigger_dirty = true;
     }
+    if backlog_dirty {
+        client.stream.backlog_dirty = true;
+    }
     if rc == 0 {
+        // The bound channel keeps its cursor across sessions.
         client.stream.trigger_dirty = false;
+        client.stream.backlog_dirty = false;
         client.stream.overflow_pending = false;
-        client.stream.get = 0;
         client.stream.has_pending = false;
         client.stream.lts_clk_khz = 0;
         client.stream.prev_ts = 0;

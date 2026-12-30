@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,516 theorems** across **26,086 audited declarations**.
+The build checks **2,544 theorems** across **26,151 audited declarations**.
 
-- **Executable value semantics** cover **562/562 production functions**
-  (**786/786** including 224 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **563/563 production functions**
+  (**787/787** including 224 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,602 distinct MIR bodies** and
-  **33,826 blocks** across
+- **Control-flow dominance** covers **2,603 distinct MIR bodies** and
+  **33,895 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,196** kernel-checked `Requires` claims in **1,194** theorems.
+  contains **1,198** kernel-checked `Requires` claims in **1,196** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -258,10 +258,12 @@ reader, the capped publication loop and re-priming on hardware overflow.
 `exec_stream_batch_ops_empty_noop` proves that an empty batch leaves
 the state unchanged. For mux and unit writes, `exec_stream_batch_ops_status`
 proves that the helper clears the reply count and preserves any nonzero
-ioctl result as `(rc, true)`. Success requires an exact count match, at most
-124 entries and zero status for every entry. `exec_stream_batch_ops_count_mismatch`
+ioctl result as `(rc, true, true)`. The final flag marks uncertain completion.
+It is clear exactly when the ioctl succeeds, the reply count matches and
+the count is at most 124. In that case zero statuses yield `(0, false, false)`
+and any register rejection yields `(-95, false, false)`. `exec_stream_batch_ops_count_mismatch`
 and `exec_batch_ops_count_mismatch` prove that any smaller or larger count
-after a successful ioctl returns `(-95, false)` for programming and `-5` for
+after a successful ioctl returns `(-95, false, true)` for programming and `-5` for
 strict batches. Both zero-reply lemmas specialize this result to nonempty
 submissions. The MIR checks locate the saved count before the call and the
 returned count before the reset.
@@ -279,9 +281,11 @@ armed mask is a subset of the mux mask for every successful loop return.
 armed base per earlier slot. It proves that the programming batch retains
 mode 0 (ALL_OR_NONE) and that the strict execution result controls the
 update. Success appends the base, increments the count and sets the slot
-bit. Failure preserves the array, count and mask. `program_stream_units_ops_exact`
+bit. An uncertain failure appends the base for cleanup and increments the
+count without setting the bit. A confirmed rejection preserves the array,
+count and mask. `program_stream_units_ops_exact`
 relates both returned values to the loop starting at slot zero with no
-armed units. Both branches preserve the count bound for the next slot.
+armed units. All three outcomes preserve the count bound for the next slot.
 
 `pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
 It requires both LTS units for slot 8. The empty mask yields zero and
@@ -323,8 +327,21 @@ submission, even an error can mean the trigger writes reached the device.
 one strict mode-0 batch. Setup preserves the activation error and returns
 zero armed bases and a clear `trigger_dirty` on successful rollback. On
 failure it returns the original armed count and sets `trigger_dirty`.
-The MIR checks follow that failure edge through shutdown and check both
-the retained count and the dirty flag in the returned triple.
+Either rollback outcome leaves `backlog_dirty` set after failed submission.
+A failure building the batch leaves it clear. The MIR checks trace the
+shutdown call, retained count and both flags in the returned tuple.
+
+`drain_client_ops_dirty_busy` proves that either dirty flag on a mapped
+channel returns `-16` before cursor access, leaving state and output intact.
+After disarm, `discard_stream_backlog_ops_confirm` accounts for every byte
+in the first cursor, including a partial packet. The second cursor must
+report zero bytes and no overflow. Otherwise cleanup returns `-11`.
+Cursor errors propagate and leave the client unchanged, even if the
+driver already consumed bytes. Success sets `get` to
+`(put % buf_size) & !31`, clears the backlog and resets the partial sample,
+timestamps, overflow flags and LTS clock. The Start proofs place discard
+before setup, preserve the reconciled cursor on success and rule out setup
+after a failed discard.
 
 `stream_start_slot_ops_active_busy` proves that a valid restart returns
 `-16` with the entire slot and OS state unchanged when streaming or
@@ -339,11 +356,13 @@ continues from the cleared state. The MIR checks rule out programming on
 the error branch. Close checks for a running stream or retained bases
 before releasing the slot.
 
-`exec_periodic_setup_ops_no_armed_units` proves that a zero armed count
-returns the selected error (default `-5`) and zero bases to disarm.
-It preserves the OS state and base array left by unit programming.
-The control-flow proof follows the zero branch through return without
-building or executing the trigger batch. The allocation proof checks
+`exec_periodic_setup_ops_no_armed_units` proves that a zero confirmed
+unit mask triggers rollback even when the required mask is zero. Setup
+keeps the selected error (default `-5`) and retains all recorded bases
+if disarm fails. With no bases, disarm issues no ioctl. The MIR proof
+follows the zero-mask path through disarm and return without activation.
+
+The allocation proof checks
 that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
 only on status `0x40` or `0x3a`, using the first 15 words (120 bytes)
 for pre-545 drivers.
@@ -378,12 +397,14 @@ overflow. Only `overflow_pending` changes in the client. The output,
 cursor, accumulated words and stopped-tail flags stay intact.
 `drain_client_ops_pending_overflow_survives_clean_cursor` proves that
 the pending flag still selects recovery when the next hardware flag is
-clear. As in `drain_client_ops_overflow_exact`, a successful discard or
-zero aligned availability clears the flag, realigns the cursor, clears
-`has_pending`, `prev_ts`, the counter words and SM0 part count, and returns
-`(0, 0, true)`. Recovery preserves the observed LTS clock. The MIR checks
+clear. Live overflow and the first stopped overflow discard complete packets.
+On the second stopped overflow the acknowledgement covers the full byte
+count. `drain_client_ops_overflow_exact` shows that successful recovery,
+including a zero-length discard, realigns the cursor and clears the gap,
+`has_pending`, `prev_ts`, the counter words and the SM0 part count.
+It returns `(0, 0, true)` and preserves the observed LTS clock. The MIR checks
 exclude packet decoding on this path and place the discard before the
-cursor reset when complete packets are available.
+cursor reset whenever the discard length is positive.
 The first stopped gap sets `overflow_seen`. A second clears both that
 flag and `tail_pending`. A clean empty read with output space clears both
 flags even without consumption. The MIR guard checks that clean completion
@@ -427,8 +448,9 @@ profiler and host slot. Both skip busy slots and release each claim before
 advancing. Only Finalize reports 12 for a busy slot. Deinitialize claims
 both tables before calling `profiler_cleanup_locked`. Finalize and
 Deinitialize make one pass, retain the first error and clear initialization
-only on success. On error Finalize reopens the entry gate without resetting
-the rest of the runtime.
+only on success. The MIR proofs for a cleanup failure place the
+acquire-release gate reopen before the release store clearing the entry
+flag, then `set_last_error(rc)` before return. This path skips runtime reset.
 
 The destructor bypasses `profiler_shutdown` in a fork child. Otherwise it
 clears claimed host handles and resets initialization after both loops.
@@ -497,23 +519,23 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,514 |
+| Verified safe Rust modules (`src/core/`) | 9,601 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,288 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,885 |
 | Public headers | 207 |
-| Total | 33,007 |
+| Total | 33,094 |
 
-The verified core accounts for **28.82%** of production SLOC. The native
-TCB accounts for **23,493 SLOC (71.18%)**, including the 113-line atomic
+The verified core accounts for **29.01%** of production SLOC. The native
+TCB accounts for **23,493 SLOC (70.99%)**, including the 113-line atomic
 adapter and 23,380 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.407. Rust FFI and CUPTI contain
+to FFI/C is 0.411. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-The native suites pass 371/371 C ABI and DMA negative cases and 209/209
-negative cases per CUPTI profile. The profiler regressions also exercise
+All 45 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
 replacement at an unchanged DRAM rate, a full 299-sample ring on retry
