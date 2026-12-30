@@ -333,7 +333,11 @@ static_assert(sizeof(CUpti_Profiler_Host_GetRangeName_Params) == sizeof(Profiler
 static_assert(sizeof(ProfilerHostGetRangeName) == 56);
 
 static_assert(sizeof(MetricPlan) == 8);
-static_assert(sizeof(ImageHeader) == 16);
+static_assert(sizeof(ImageHeader) == 32);
+static_assert(offsetof(ImageHeader, count) == 8);
+static_assert(offsetof(ImageHeader, session) == 12);
+static_assert(offsetof(ImageHeader, peak_dram_bps) == 16);
+static_assert(offsetof(ImageHeader, peak_lts_sps) == 24);
 static_assert(sizeof(CounterSample) == 104);
 static_assert(offsetof(CounterSample, delta) == 16);
 static_assert(offsetof(CounterSample, peak_warps) == 96);

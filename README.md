@@ -3,7 +3,7 @@
 [![CI](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml/badge.svg)](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
-[![Lean 4: 2,011 theorems](https://img.shields.io/badge/Lean%204-2%2C011%20theorems%20%7C%200%20sorry-brightgreen.svg)](docs/verification.md)
+[![Verification of 2,774 theorems](https://img.shields.io/badge/Verification-2%2C774%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
 **Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 215-line C11 ABI shim and zero C++ runtime dependencies.**
 
@@ -11,8 +11,8 @@
 
 - **2.2×–28× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including pre-captured and multi-stream graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
-- **Dual-layer Lean 4 formal verification**: **2,011 theorems** across **23,794 audited declarations** covering **536/536** extracted safe-Rust functions (**754/754** with loops) in Layer 1, plus **2,484** Charon MIR CFG bodies across all **44/44** Rust source files and **1,084** kernel-checked `Requires` obligations in Layer 2 — **0** proof holes and only `[propext, Classical.choice, Quot.sound]`.
-- **Minimal native footprint**: `librupti.so`, `librupti_cupti.so`, and `librupti_cupti.so.12` link only against `libc.so.6` and the ELF loader (`<= GLIBC_2.34`) on Linux `x86_64` and `aarch64`, with `PT_TLS = 66 B`, `.data = 22,528 B`, `0` `transmute`, and `0` reachable panics.
+- **Formal verification** covers **2,774 theorems** across **26,826 audited declarations**. The proofs cover **571/571** extracted production functions (**797/797** including loops). Control-flow verification spans **2,613** MIR bodies and **34,078** blocks across **44/44** production Rust files, with **1,214** kernel-checked `Requires` claims in **1,212** theorems.
+- **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 22,528 B`.
 
 ---
 
@@ -47,7 +47,61 @@ cargo add rupti
 ```
 
 - **Default (`#![no_std]`)**: pure `#![forbid(unsafe_code)]` verified modules under `src/core/` (MPMC record ring, 128-bit affine PTIMER calibration, OpenRM register/batch validator, PMA ring & Blackwell PC packet decoder, Space-Saving hot-PC tracker, FECS context-switch tracker, timeline & graph planners, and CUPTI helpers).
-- **C11 ABI (`--no-default-features --features c-abi`)**: builds `librupti.so` / `librupti.a` exporting all 48 functions declared in [include/rupti.h](include/rupti.h) via `cargo rustc --release --no-default-features --features c-abi --crate-type staticlib,cdylib`.
+- **C11 ABI** — Build with `--release --no-default-features --features c-abi --crate-type staticlib,cdylib` for `librupti.so` and `librupti.a`. The 54 functions in [include/rupti.h](include/rupti.h) include `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);`. A bounded seqlock protects the three outputs in order — DRAM bytes/s, LTS sectors/s and a nonzero collector generation. The call returns `-EBUSY` after four unsuccessful attempts without taking the snapshot lock.
+
+CUPTI host discovery lists 36 base metrics. Their suffixes yield 53 spellings across 35 formulas, including all nine LTS, DRAM and DRAMC peak percentages. [CUPTI counter images](cupti/README.md#interpreting-memory-throughput) use a 32-byte v2 header with `IMAGE_SIGNATURE_V2` (`0x52555033`), a sample count and a session tag. Readers reject v2 prefixes truncated to a v1 size and accept 16-byte v1 headers (`0x52555032`). The tag combines the profiler table address, a local serial number and monotonic time so that reloading the library at the same address can produce a new tag. Decode rejects a mismatched tag or DRAM rate with status 1 before draining samples.
+
+Owned DMA streams use hardware trigger timestamps. When `rupti_pm_peaks` is available, Enable can call `rupti_pm_auto_open_peaks` to open and capture the collector generation and DRAM rate under one slot lock. A successful open with generation zero triggers an immediate close and returns 27. If another opener wins, the call leaves the output untouched and returns `-EEXIST`. Enable returns 13 so the next attempt can borrow the collector. Start checks identity and allocates both the ring and drain batch before starting DMA. Failure to allocate either returns `CUPTI_ERROR_OUT_OF_MEMORY` (8). With the matching `_gen` exports, start, stop, drain and close compare the saved generation under the same lock as the operation. The generation mixes the loader count with the library instance address to distinguish reloads and simultaneously mapped instances.
+
+On older providers, Enable and GetCounterAvailability query peaks after opening an owned reader. If the query fails, the profiler publishes no handle or mask. It attempts one immediate close unless the collector is missing, then discards the reader even if close was busy. A later retry could close a replacement. Providers without a peak query use `rupti_pm_auto_open` and zero rates until Start can acquire an identity.
+
+After a successful availability probe, a failed close remains retryable through GetCounterAvailability, Enable, Deinitialize or Finalize, including on providers without a peak query. The profiler rechecks any saved identity before every unchecked close or stop, including SM-only Stop retries.
+
+`rupti_pm_stream_drain_gen` checks the generation and returns the drained stream’s LTS rate through an optional seventh argument, `uint64_t *lts_peak_out`. Both operations run under the drain lock. CUPTI keeps the highest rate returned by successful reads, including the final empty read. A new stream on the same collector can reset its published rate without changing the previous session’s result. For identified providers without this callback, CUPTI checks ownership before each read and confirms the peak before exposing samples, overflow or completion. A pre-drain permission failure (`-EACCES`) returns `CUPTI_ERROR_INSUFFICIENT_PRIVILEGES` (35), just as it does at Stop and during peak refresh. Decode leaves the image unchanged and skips that read.
+
+**Retrying PM operations.** Backend contention (`-EBUSY` or `-EAGAIN`) maps to `CUPTI_ERROR_NOT_READY` (13). An occupied profiler slot or handle limit returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12). If the hardware stop fails, the session stays running and Stop can be retried. Once hardware stops, Stop returns `CUPTI_SUCCESS` (0) even if the initial drain fails. Stop defers the DMA drain while confirmed intervals or overflow await delivery, or a peak check is pending.
+
+If a generation-bound Stop drain reports only overflow and the ring is empty, the first Decode into an empty image returns zero samples, `overflow = 1` and `OTHER` (0) without another read. The next Decode retries the tail. A busy read returns 13 and a replaced collector returns 27 without changing the outputs. Fallback overflow still requires peak confirmation.
+
+**Library unload.** Finalize and Deinitialize report the first cleanup error for the caller to retry. When the library actually unloads or the process exits, the destructor skips busy slots and makes up to eight cleanup attempts per claimed PM slot, including pending closes. Only status 13 triggers a retry, with a 1 ms delay between attempts. On terminal failure it clears the handle and control state. It releases the ring and resets the reader only for DMA or a stopped worker. The backend collector can remain open if the provider keeps failing.
+
+**Borrowed collectors.** Start pins the loaded CUPTI library with `RTLD_NOW | RTLD_NOLOAD` before creating the polling worker. Closing the application’s handle while polling leaves the code mapped. A normal Stop joins the worker and drops the pin, allowing the last `dlclose` to unload the library. If the join fails, the worker keeps its code, configuration and ring. DMA takes no pin.
+
+A busy polling tick (13) breaks counter continuity. The next valid snapshot sets a fresh baseline, so no interval spans the gap. Live Decode reports `END_OF_RECORDS` (2) when it exhausts the published samples with room left in the image. Polling continues until Stop.
+
+Stop joins the worker. If no sample was published, Stop attempts a final snapshot only with a valid baseline. A missing baseline or a busy final read then leaves zero completed samples and Stop succeeds. Other snapshot errors propagate. Decode never reads live counters. It releases an empty stopped ring with `END_OF_RECORDS`, allowing immediate restart.
+
+Both auto-close calls stop a running DMA stream before releasing its buffers. If the stop fails, the same collector and generation remain available for retry. OpenRM commits the stream accumulator only after DMA acknowledgement succeeds. If an overflow discard fails, the collector remembers the gap even if the next cursor reports no overflow. It discards complete packets through the new cursor before resuming sampling, so no interval spans the gap.
+
+OpenRM programs each signal mux and PMM unit in a separate all-or-none batch. A failed mux excludes its dependent units. A complete reply with a register error confirms rejection. An ioctl failure or a short or oversized reply leaves the write outcome uncertain. The collector keeps those unit bases for rollback and shutdown. Only confirmed successes count toward the requested metrics.
+
+The fourth argument to `rupti_pm_stream_start_gen` selects the required counter slots. Bits above 19 return `-EOPNOTSUPP` before register writes. If no unit succeeds or a required counter is missing, setup attempts to disarm every recorded base and skips the trigger. The first relevant `-EBUSY` or `-EAGAIN` takes priority. Otherwise setup preserves the first relevant ioctl error in batch order across muxes and units, including `-EOPNOTSUPP` even when no units armed. For register rejection or a missing TPC alone, it returns `-EIO` if no unit armed and `-EOPNOTSUPP` otherwise. These two fallback errors map to CUPTI status 27. On either retryable error, Start releases the ring and DMA batch so the same handle can retry immediately. The two-argument `rupti_pm_stream_start` requires at least one confirmed unit.
+
+A successful `rupti_pm_stream_start_gen` pins start, stop and drain to matching `_gen` calls until `rupti_pm_auto_close` or `rupti_pm_auto_close_gen` destroys the collector. Unchecked calls return `-EBUSY` before hardware access, including zero-capacity drains. Empty confirmation and terminal overflow can end the stopped tail without releasing ownership. A failed checked start leaves ownership unchanged.
+
+Both stream start calls return `-EBUSY` while streaming or while a stopped DMA tail remains unread. This preserves the registers, buffered samples and LTS peak. Every nonempty stopped drain requires another read, even when the output has free space. Auto-close can discard an unread tail. If rollback fails, Start returns the original setup error and the collector retains the armed bases. Stop, close and the next start retry disarming those units, including both trigger stops if activation was attempted.
+
+Start finishes any outstanding shutdown, then checks for late DMA twice. It checks before programming registers and again after programming the muxes and units with triggers off. Each check discards whole 32-byte packets and requires a second read with zero bytes, no overflow and the same aligned `put`. A failed cursor query, an acknowledgement attempt or overflow on either read sets `backlog_dirty`. Moving the software cursor, failed trigger submission and terminal overflow also set it. A clean check reconciles the cursor. Drain keeps returning `-EBUSY` until Start succeeds.
+
+Immediately before enabling triggers, Start samples GPU PTIMER. Only successful activation installs that timestamp as the session floor and clears the LTS peak. Drain skips earlier triggers and ignores counters until a valid trigger arrives. This assumes a monotonic GPU clock shared by the sampler and trigger packets, with old triggers strictly earlier than the sample and their counters ordered before the first new trigger.
+
+Shutdown combines trigger and armed-unit writes in one all-or-none batch. A reply count mismatch returns `-EIO` and retains the armed bases for retry. After a successful stop, Disable can close by generation without another peak query. A busy ownership check returns 13 and a query I/O error returns 27. Both preserve the handle for retry. A failed stop keeps the session running for retry unless the collector is confirmed lost. A failed close keeps the handle valid for another Disable or Finalize. When profiler cleanup fails, `cuptiFinalize` reopens the entry gate and records the returned status for the next `cuptiGetLastError` call. On legacy providers, a second `-ENODEV` from a snapshot confirms loss after a stop or close reports `-ENODEV`. Confirmed loss releases local resources without closing a replacement.
+
+After Stop, an ordinary partial packet holds back the whole read with `-EAGAIN`. A stopped drain with output space checks the cursor again after each full acknowledgement. Before decoding and again before flushing, the collector checks that `get + available` and `put` agree modulo the ring size. It merges late counters into the pending snapshot and flushes only on a consistent, empty, overflow-free read. A later trigger retains the cumulative counters and the prior timestamp for LTS clock measurement. Overflow recovery breaks the timestamp pair. If the check fails, a packet is incomplete or data remains after 16 passes, the tail stays open. The call returns any committed snapshots first. A live drain makes one pass.
+
+If a counter arrives after its trigger was flushed, the collector acknowledges that packet, latches overflow and stops before the next packet, even at ring wrap. With no committed snapshots, Drain returns `-EAGAIN`. The next successful recovery reports overflow and clears the partial interval. Counters before the first valid trigger or immediately after a gap are still ignored.
+
+Drain remembers overflow even on a failed query or a consume-only reply. A successful consume reporting loss returns the committed snapshots or `-EAGAIN` if there are none. It leaves a stopped tail open for the next drain to report the gap.
+
+A zero-capacity read cannot release the restart guard. Late packets, failed cursor queries or acknowledgements, and a first stopped overflow re-arm the guard even after an earlier empty confirmation.
+
+With output capacity, CUPTI confirms stopped exhaustion only on an empty read without overflow or a second consecutive empty overflow. Even a short read that emits the last snapshot keeps `tail_pending` set. A matching Start returns `-EBUSY` until the confirming `(0, 0, false)` read or terminal overflow, so a new stream cannot supply samples or an LTS peak to the old one. CUPTI reads again within the same pull while space and the 16-round budget permit. An error keeps the tail open and preserves priming and published intervals.
+
+Overflow recovery first checks that wrapping subtraction of `available & 31` from `put` gives a 32-byte aligned cursor. Skew returns `-EPROTO` before acknowledgement. Only a hardware overflow sets the retry latch on skew. A flag-cleared remnant leaves the latch unchanged, so the next clean read can deliver complete packets. With an aligned cursor, recovery acknowledges whole packets and reduces the aligned cursor modulo the buffer size. A partial suffix left by a live or stopped overflow counts as loss after Stop only while no complete packet is available. The first stopped loss allows a retry. If the suffix persists, the next read with output space reports loss and ends the tail. Start must then reconcile the remaining bytes.
+
+Decode copies buffered samples before releasing the ring. Once the tail and peak are confirmed, Decode reuses that peak without querying the provider. Stop and Decode limit each DMA read to the space available in the ring. With image space left, Decode reports `OTHER` (0) when a drain is still pending. After Stop, keep decoding until `END_OF_RECORDS` (2), switching to a fresh image on `COUNTER_DATA_FULL` (1). A successful final peak retry releases the exhausted ring immediately.
+
+The 96-byte full snapshot and 104-byte sample retain 32-bit counters. DMA windows must fit at the DRAM wire rate or **4× sustained LTS throughput** to allow for mixed-port bursts. LTS percentages still use the sustained rate. Borrowed collectors read counters and timestamps separately, so the elapsed time cannot rule out wrap. For these collectors, DRAM and LTS throughput percentages return `CUPTI_ERROR_NOT_SUPPORTED` (27) with the output unchanged, as do DMA windows that fail a bound. Raw counters remain available.
 
 ### 3. Direct OpenRM Hardware Sampling (`openrm_probe`)
 
@@ -103,18 +157,18 @@ See [docs/results.md](docs/results.md) for methodology, per-round distributions,
 
 ## Formal Verification & Trusted Computing Base
 
-CI checks the safe core and control flow across every production Rust source file with `./verification/check.sh`.
+The [verification suite](verification/check.sh) checks extracted functions and control-flow properties on every CI run. Its scope depends on the layer.
 
 | Layer | Scope | Coverage & Method |
 | --- | --- | --- |
-| **Layer 1: Executable Value Semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | Charon + Hax/Aeneas extraction into Lean 4: **536/536** production functions (**754/754** with generated loops), **2,011 theorems** across **23,794 audited declarations** |
-| **Layer 2: Full-Crate MIR CFG Dominance** | All **44/44** `.rs` files (`src/` + `cupti/src/`) | `verification/flow.py` extracts **2,484** Charon ULLBC MIR bodies; [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) contains **1,084** kernel-checked `Requires` obligations across all OS/FFI/ioctl/DMA/CUPTI boundaries |
-| **Native C / ABI Glue** | `cupti/c/shim.c` (215 lines) + `src/ffi/atomic.rs` (113 SLOC) | `_Static_assert` ABI checks, 66 B `initial-exec` TLS, generated wrapper includes, `.symver dlsym`, `syscall(SYS_write)`; audited via `tests/abi/check_abi_provenance.py` & `tests/abi/check_cupti_layout.py` |
+| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **571/571** production functions (**797/797** including 226 generated loop definitions and bodies) |
+| **MIR control-flow dominance** | **44/44** Rust files under `src/` and `cupti/src/` | **2,613** MIR bodies and **34,078** blocks. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,214** `Requires` claims in **1,212** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
+| **Native C / ABI glue** | `cupti/c/shim.c` (215 lines) and `src/ffi/atomic.rs` (113 SLOC) | Static ABI checks, 66 B of initial-exec TLS, generated wrappers, symbol versioning and [layout tests](tests/abi/check_cupti_layout.py) |
 
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and checks that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
 - **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent MPMC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
-- **Source budget (`tests/budget.sh`)**: **31,389** production SLOC total — **8,978** verified core SLOC (`28.60%`) and **22,411** native TCB SLOC (FFI 1,906, CUPTI 20,193, headers 199, atomic adapter 113, `1,811` Rust FFI/CUPTI `unsafe` blocks, `0` `transmute`, `max CC = 20`, `PT_TLS = 66 B`, `.data = 22,528 B`).
-- **Negative & ABI hardening**: **371/371** C ABI & DMA negative cases + **209/209** negative cases per CUPTI profile (including 128-signal reentry storms and `fork()` safety), 48 pinned `librupti.so` exports, and 75 pinned versioned `libcupti.so.{12,13}` exports checked on native `x86_64`.
+- The [source budget](tests/budget.sh) counts **33,344 production SLOC**. The verified core accounts for **9,839** (29.51%) and the native TCB for **23,505** (70.49%). The native TCB includes 113 atomic adapter SLOC and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers). Rust FFI and CUPTI contain **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic complexity of 20. The same measure gives 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops`.
+- **Negative and ABI tests** — 70 standalone OpenRM tests, 371/371 C ABI and DMA cases and 209/209 cases for each of CUPTI 12 and 13, including 128-signal reentry storms and `fork()` safety. The export lists pin 54 `librupti.so` functions (including all 48 baseline symbols) and 75 versioned functions per CUPTI profile.
 
 See [docs/verification.md](docs/verification.md) for the theorem index and trust boundaries.
 
@@ -125,9 +179,9 @@ See [docs/verification.md](docs/verification.md) for the theorem index and trust
 ```text
 rupti/
 ├── src/
-│   ├── lib.rs                 # Crate root & C11 ABI exports (48 symbols)
+│   ├── lib.rs                 # Crate root & C11 ABI exports (54 symbols)
 │   ├── core/                  # 16 #![forbid(unsafe_code)] Lean-extracted state machines
-│   └── ffi/                   # Thin OS/ioctl/DMA/atomic boundary (6 files)
+│   └── ffi/                   # Thin OS/ioctl/DMA/atomic boundary (7 files)
 ├── cupti/
 │   ├── c/                     # 215-line C11 ABI/TLS shim (shim.c) & API table (apis)
 │   └── src/
@@ -165,7 +219,7 @@ rupti/
 # Cross-architecture AArch64 build & QEMU verification
 ./tests/run.sh aarch64 && ./tests/cupti.sh aarch64
 
-# Full dual-layer Lean 4 extraction & proof check (0 sorry, 44/44 Rust files)
+# Full extraction and proof check (44/44 production Rust files)
 ./verification/check.sh
 
 # Source SLOC, unsafe & cyclomatic complexity budget gate

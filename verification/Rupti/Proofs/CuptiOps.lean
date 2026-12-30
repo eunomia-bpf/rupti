@@ -569,29 +569,71 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 @[step] theorem profiler_image_capacity_spec (bytes : Usize) :
     profiler_image_capacity bytes ⦃ r =>
       (∀ cap, r = .Some cap →
-        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 16 + cap.val * 104) ∧
+        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 32 + cap.val * 104) ∧
       (r = .None ↔
-        bytes.val < 16 ∨ (bytes.val - 16) / 104 = 0 ∨
-        (bytes.val - 16) / 104 > 65536 ∨ (bytes.val - 16) % 104 ≠ 0) ⦄ := by
+        bytes.val < 32 ∨ (bytes.val - 32) / 104 = 0 ∨
+        (bytes.val - 32) / 104 > 65536 ∨ (bytes.val - 32) % 104 ≠ 0) ⦄ := by
   unfold profiler_image_capacity PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
   refine ⟨fun cap hc => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
   cases hc
   exact ⟨by scalar_tac, by scalar_tac, by scalar_tac⟩
 
+theorem profiler_image_sizes_disjoint (a b : Nat) :
+    32 + a * 104 ≠ 16 + b * 104 := by omega
+
+@[step] theorem profiler_image_layout_spec (bytes : Usize) :
+    profiler_image_layout bytes ⦃ r =>
+      (∀ h c, r = .Some (h, c) →
+        (h.val = 32 ∨ h.val = 16) ∧ 1 ≤ c.val ∧ c.val ≤ 65536 ∧
+        bytes.val = h.val + c.val * 104) ∧
+      (r = .None ↔ bytes.val / 104 = 0 ∨ bytes.val / 104 > 65536 ∨
+        (bytes.val % 104 ≠ 32 ∧ bytes.val % 104 ≠ 16)) ∧
+      (∀ a b : Nat, bytes.val = 32 + a * 104 → bytes.val ≠ 16 + b * 104) ⦄ := by
+  unfold profiler_image_layout PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+  all_goals simp_all [global_simps, profiler_image_sizes_disjoint]
+  all_goals omega
+
+@[step] theorem profiler_sample_offset_in_spec (header index : Usize) :
+    profiler_sample_offset_in header index ⦃ r =>
+      (∀ off, r = .Some off → off.val = header.val + index.val * 104) ∧
+      (r ≠ .None ↔ (header.val = 32 ∨ header.val = 16) ∧ index.val < 65536) ⦄ := by
+  unfold profiler_sample_offset_in PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  step*
+
+@[step] theorem profiler_image_header_valid_for_spec
+    (size : Usize) (signature mask : U32) (count capacity : Usize) :
+    profiler_image_header_valid_for size signature mask count capacity ⦃ b =>
+      b = true ↔ 0 < mask.val ∧ mask.val ≤ 1048575 ∧ count.val ≤ capacity.val ∧
+        ((size = PM_HEADER_SIZE ∧ signature = IMAGE_SIGNATURE_V2) ∨
+         (size = PM_HEADER_SIZE_V1 ∧ signature = PLAN_SIGNATURE)) ⦄ := by
+  unfold profiler_image_header_valid_for
+  step*
+
 @[step] theorem profiler_image_header_valid_spec
     (signature mask : U32) (count capacity : Usize) :
     profiler_image_header_valid signature mask count capacity ⦃ b =>
       b = true ↔
-        signature = PLAN_SIGNATURE ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ∧
+        signature = IMAGE_SIGNATURE_V2 ∧ 0 < mask.val ∧ mask.val ≤ 1048575 ∧
         count.val ≤ capacity.val ⦄ := by
   unfold profiler_image_header_valid
-  step*
+  apply spec_mono (profiler_image_header_valid_for_spec _ _ _ _ _)
+  intro b hb
+  simpa [PM_HEADER_SIZE, PM_HEADER_SIZE_V1, global_simps, and_comm, and_left_comm, and_assoc] using hb
+
+theorem truncated_v2_rejected (mask : U32) (count capacity : Usize) :
+    profiler_image_header_valid_for PM_HEADER_SIZE_V1 IMAGE_SIGNATURE_V2 mask count capacity
+      ⦃ b => b = false ⦄ := by
+  apply spec_mono (profiler_image_header_valid_for_spec _ _ _ _ _)
+  intro b hb
+  simp [PM_HEADER_SIZE_V1, PM_HEADER_SIZE, IMAGE_SIGNATURE_V2, PLAN_SIGNATURE, global_simps] at hb
+  exact hb
 
 @[step] theorem profiler_data_size_spec (max_samples : U32) :
     profiler_data_size max_samples ⦃ r =>
       (∀ sz, r = .Some sz →
-        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 16 + max_samples.val * 104) ∧
+        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 32 + max_samples.val * 104) ∧
       (r = .None ↔ max_samples.val = 0 ∨ max_samples.val > 65536) ⦄ := by
   unfold profiler_data_size PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   have hc := cast_usize_u32 max_samples
@@ -602,7 +644,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 
 @[step] theorem profiler_sample_offset_spec (index : Usize) :
     profiler_sample_offset index ⦃ r =>
-      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 16 + index.val * 104) ∧
+      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 32 + index.val * 104) ∧
       (r = .None ↔ index.val ≥ 65536) ⦄ := by
   unfold profiler_sample_offset PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
   step*
@@ -612,7 +654,7 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       r =
         if rc = (-13)#i32 ∨ rc = (-1)#i32 ∨ rc = 27#i32 ∨ rc = 107#i32 then 35#i32
         else if rc = 0#i32 then 0#i32
-        else if rc = (-16)#i32 then 12#i32
+        else if rc = (-16)#i32 ∨ rc = (-11)#i32 then 13#i32
         else 27#i32 ⦄ := by
   unfold profiler_pm_status
   step*
@@ -672,6 +714,34 @@ theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Us
     rw [i2_post, UScalar.cast_val_eq]
     simp [UScalarTy.numBits, hmask, hplan.1]
     scalar_tac
+
+theorem profiler_dma_limit_spec (capacity published consumed : U64) (primed : Bool) :
+    profiler_dma_limit capacity published consumed primed ⦃ limit =>
+      let unread := published.val - consumed.val
+      let free := capacity.val - unread
+      limit.val = if published.val < consumed.val ∨ free = 0 then 0
+                  else min 256 (free + (!primed).toNat) ⦄ := by
+  unfold profiler_dma_limit DMA_DRAIN_BATCH
+  have hsize : 256 < 2 ^ System.Platform.numBits := by
+    cases System.Platform.numBits_eq with
+    | inl h => rw [h]; decide
+    | inr h => rw [h]; decide
+  have hmax : 256 < Usize.max := by scalar_tac
+  cases primed <;> step* <;> simp_all [global_simps]
+  all_goals try rw [Nat.mod_eq_of_lt (by omega)]
+  all_goals try split_ifs
+  all_goals omega
+
+-- Re-priming on overflow can only reduce the number of intervals published.
+theorem profiler_dma_preserves_unread (capacity published consumed : U64) (primed : Bool)
+    (fits : published.val - consumed.val ≤ capacity.val) :
+    profiler_dma_limit capacity published consumed primed ⦃ limit =>
+      limit.val ≤ 256 ∧ ∀ count : Nat,
+        published.val + (min count limit.val - (!primed).toNat) ≤ consumed.val + capacity.val ⦄ := by
+  apply spec_mono (profiler_dma_limit_spec capacity published consumed primed)
+  intro limit h
+  simp only [h]
+  split <;> constructor <;> omega
 
 @[step] theorem profiler_decode_stop_reason_spec (count capacity : Usize) :
     profiler_decode_stop_reason count capacity ⦃ r =>
@@ -1001,7 +1071,7 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
 
 @[step] theorem cupti_result_index_spec (rc : I32) :
     cupti_result_index rc ⦃ r =>
-      (∀ idx, r = .Some idx → idx.val < 17) ∧
+      (∀ idx, r = .Some idx → idx.val < 18) ∧
       (r = .Some 0#usize ↔ rc = 0#i32) ∧
       (r = .Some 1#usize ↔ rc = 1#i32) ∧
       (r = .Some 2#usize ↔ rc = 3#i32) ∧
@@ -1018,12 +1088,13 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
       (r = .Some 13#usize ↔ rc = 13#i32) ∧
       (r = .Some 14#usize ↔ rc = 15#i32) ∧
       (r = .Some 15#usize ↔ rc = 17#i32) ∧
-      (r = .Some 16#usize ↔ rc = 46#i32) ⦄ := by
+      (r = .Some 16#usize ↔ rc = 46#i32) ∧
+      (r = .Some 17#usize ↔ rc = 8#i32) ⦄ := by
   unfold cupti_result_index
   split <;> apply ok_spec
   all_goals first
     | (refine ⟨(fun idx h => by cases h; decide), ?_⟩; decide)
-    | (rename_i _ h0 h1 h3 h12 h18 h19 h21 h27 h35 h39 h2 h7 h10 h13 h15 h17 h46
+    | (rename_i _ h0 h1 h3 h12 h18 h19 h21 h27 h35 h39 h2 h7 h10 h13 h15 h17 h46 h8
        refine ⟨(fun idx h => by cases h),
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h0⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h1⟩,
@@ -1041,7 +1112,8 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h13⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h15⟩,
          ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h17⟩,
-         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h46⟩⟩)
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h46⟩,
+         ⟨fun h => absurd h (by decide), fun h => absurd (h ▸ by decide) h8⟩⟩)
 
 @[step] theorem stream_lifecycle_kind_spec (domain id : U32) :
     stream_lifecycle_kind domain id ⦃ r =>

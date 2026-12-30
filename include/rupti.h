@@ -126,11 +126,28 @@ int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_s
 int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
 int rupti_pm_auto_close(uint32_t ordinal);
+/* out[0] DRAM bytes/s, out[1] LTS sectors/s (zero rates mean unavailable),
+ * out[2] nonzero collector generation. All three belong to one publication. */
+int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);
 int rupti_pm_snapshot(uint32_t ordinal, uint64_t (*now)(void), rupti_counter_snapshot *);
 int rupti_pm_stream_start(uint32_t ordinal, uint64_t interval_ns);
 int rupti_pm_stream_stop(uint32_t ordinal);
 int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max_out,
                           size_t *count_out, int *overflow_out);
+/* Open and return the same triple under one slot lock. The _gen calls
+ * compare under that lock before touching the collector or outputs.
+ * A zero generation returns -EINVAL, a stale generation returns -ENODEV. */
+int rupti_pm_auto_open_peaks(uint32_t ordinal, uint64_t out[3]);
+int rupti_pm_auto_close_gen(uint32_t ordinal, uint64_t expected_gen);
+/* required_mask selects FullSnapshot slots 0..19. Unsupported slots return
+ * -EOPNOTSUPP. Zero accepts any nonempty set of armed units. */
+int rupti_pm_stream_start_gen(uint32_t ordinal, uint64_t interval_ns, uint64_t expected_gen,
+                              uint32_t required_mask);
+int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected_gen);
+/* On success, optional lts_peak_out receives this stream's sectors/s under
+ * the drain lock, or zero if its clock is unavailable. */
+int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
+                              size_t max_out, size_t *count_out, int *overflow_out, uint64_t *lts_peak_out);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
 int rupti_rm_free(const rupti_rm *);

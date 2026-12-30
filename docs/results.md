@@ -13,17 +13,127 @@ The measured revision is the first parent of merge
 descends from `6603f84` through `593d908` and `dbf50bb`. The merge changed
 the contribution guide, pull request template, README, results and
 `benchmarks/pytorch/soak_multistream.py`. The production and build inputs below
-are byte-identical at both revisions and on this test-only branch.
+are byte-identical at those two historical revisions.
 
 ```sh
 git show -s --format='%H %P' aaa9bcb
 git log --oneline 6603f84..aaa9bcb
-git diff --exit-code 6603f84 HEAD -- core ffi cupti include Cargo.toml Cargo.lock CMakeLists.txt
+git diff --exit-code 6603f84 aaa9bcb -- core ffi cupti include Cargo.toml Cargo.lock CMakeLists.txt
 ```
 
 This checks source equivalence. No new hardware run or binary digest
 comparison is implied. Recheck the diff before applying these measurements
 to any later revision.
+
+## Current host verification
+
+| Check | Result |
+| --- | --- |
+| Lean audit | 2,774 theorems across 26,826 audited declarations |
+| Extracted functions | 571/571 production, 797/797 including 226 loop definitions and bodies |
+| Control flow | 2,613 MIR bodies and 34,078 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
+| Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector, 3 CUPTI and 70 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
+start, stop and drain to matching `_gen` calls until collector teardown
+by `auto_close` or `auto_close_gen`. Unchecked stop, drain and start
+returned `-EBUSY` during live sampling. Live Decode delivered 100,000–200,000 ns.
+Stop and final Decode added only 200,000–300,000 ns. Both intervals used
+the original LTS peak of 300,000 sectors/s.
+
+The OpenRM tests saw no hardware access from unchecked calls after empty
+confirmation, terminal overflow or late packets. A checked drain took
+the first of three late triggers. Unchecked drains of capacity zero and
+one both failed, and the checked reader recovered the remaining timestamps
+at 200,000 and 300,000 ns.
+
+When checked Start ran before another drain, it discarded all 128 late
+bytes, including a 3,917,000 kHz LTS record. A rejected acknowledgement
+and overflow on the confirming read each blocked Drain with `-EBUSY`.
+Neither attempt wrote registers. A clean retry resumed at byte 128 with
+zero samples, timestamps and LTS peak. The next 96 bytes produced only
+the new timestamps at 2,000,000 and 2,100,000 ns and the new peak of
+92,016,000,000 sectors/s. With zero bytes available, overflow on the
+first read followed by a query error also blocked Drain.
+
+The mock driver committed unit writes before returning incorrect counts
+or an ioctl error.
+Rollback and shutdown covered those bases, and only confirmed units
+satisfied counter requirements. A failed activation left stale DMA records
+that Start discarded before rearming. The new session published only its
+own LTS peak. With 67 overflowed bytes, the stopped drains acknowledged
+64 and zero bytes. Both read cursors stayed at 160 whether the flag
+persisted or cleared with a partial gap remnant. The terminal drain set
+`backlog_dirty`. After 29 more bytes arrived, Start discarded one whole
+packet and confirmed an empty, aligned cursor at 192 without overflow.
+
+A fresh post-ack read found 96 late bytes. The pending second snapshot
+included the late LTS counters and the drain returned three snapshots.
+A rejected second acknowledgement returned the committed first snapshot
+and replay delivered the other two. A busy close made `cuptiFinalize`
+return 13, followed by last-error reads of 13 and 0.
+
+The live overflow test left three bytes across Stop. Two stopped losses
+ended the tail, while 29 additional bytes allowed normal decoding. After
+an aligned discard, two late complete packets in a 67-byte read survived.
+A skewed three-byte remnant with `put = 6` and a cleared flag returned
+`-71` without latching overflow. The next 64 bytes yielded both triggers.
+With hardware overflow set, the same skew latched the loss for retry.
+A wrapping two-pass drain returned three ordered timestamps.
+
+An unchecked restart failed both after a stopped short read and after
+the confirming `(0, 0, false)` read. A later observation of 2,000,000
+sectors/s left the saved 300,000 sectors/s peak unchanged.
+On CUPTI 12 and 13, a short
+stopped prefix followed by a retryable error, I/O failure
+or overflow preserved confirmed intervals and allowed restart after recovery.
+An intervening error preserved the empty-overflow retry count on both sides.
+
+In the restart tests, 128 stale DMA bytes arrived during setup or at
+trigger enable. The second discard consumed the setup bytes. With a
+1,500,000 ns PTIMER sample, the decoder skipped the in-flight triggers
+and their orphan LTS record. Both runs emitted only 2,000,000 ns on
+the fresh live read and reported 92,016,000,000 sectors/s. Failed setup
+and sampling preserved that peak across an empty checked drain.
+These tests assume monotonic GPU time, strictly earlier old triggers
+and DMA delivery of their counters before the first new trigger.
+
+A single 160-byte stopped read, a 96 + 64 split and 32 bytes arriving
+during confirmation of a 128-byte read all produced a 50-sector delta
+and a peak of 92,016,000,000 sectors/s. The first trigger after overflow
+had no prior timestamp and left the peak unchanged.
+
+When the second trigger had already been flushed, both the 128 + 32
+and 96 + 32 + 32 splits latched overflow on the delayed LTS packet.
+Drain returned `-11` without an extra query and Start returned `-16`.
+The next drain reported overflow and reset both timestamps and all
+20 counter words. A following trigger remained unread until recovery,
+including at ring wrap. Orphan counters before the first valid trigger
+and after a gap produced clean empty reads.
+
+With 96 bytes consumed and zero available, an aligned write position of
+128 returned `-11` on confirmation and on the next drain. A coherent retry
+emitted both snapshots with a 75-sector delta.
+
+After a truncated trigger reply, a second restart completed both cursor
+checks but failed GPU sampling. A checked drain returned `-16` and left
+96 late bytes unread. The previous peak stayed at 92,016,000,000 sectors/s
+until successful activation cleared it. A sampling failure on an unchanged
+clean ring preserved every accumulator field.
+
+An aligned write position moving from 64 to 0 returned `-11`. Failure
+on any of the four restart queries blocked draining with `-16`. On live
+and stopped streams, overflow reported only by a successful consume
+returned one committed snapshot or `-11` for an empty prefix. The next
+drain reported loss in both cases.
+
+These [host checks](reproducibility.md) use injected failures. The GPU
+measurements below retain their original revisions and values.
 
 ## Real-GPU OpenRM hardware validation
 
@@ -338,7 +448,7 @@ Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
-The native tests enumerate all 44 PM metric spellings and submit each to
+The native tests enumerate all 53 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.

@@ -8,10 +8,674 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-All proof obligations use Lean 4. The package uses dual-layer verification with **2,011
-theorems** across **23,794** audited declarations:
-- **Layer 1 (Aeneas/Hax executable value semantics)**: checks **536/536 extracted production functions** (754/754 including generated loop definitions and bodies) with `#![forbid(unsafe_code)]` enforced on all 16 safe modules under `src/core/` and `src/ffi/atomic.rs`.
-- **Layer 2 (Charon full-crate ULLBC CFG)**: `verification/flow.py` extracts **2,484 distinct MIR bodies across all 44/44 production `.rs` files** under `src/` and `cupti/src/`, and [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean) contains **1,084 kernel-checked control-flow dominance (`Requires`) obligations** directly on the x86-64 Linux host MIR of key FFI/OS/ioctl/atomic/DMA/CUPTI checks across `src/lib.rs`, `src/ffi/{common,rm,atomic,graph_ffi,profiler,counters}.rs` and `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs` (branch-condition polarity, AArch64-only `#[cfg(target_arch = "aarch64")]` inline assembly, remaining FFI interiors, and the 215-line C ABI/TLS/wrapper glue in `cupti/c/shim.c` remain in the trust boundary).
+The build checks **2,774 theorems** across **26,826 audited declarations**.
+
+- **Executable value semantics** cover **571/571 production functions**
+  (**797/797** including 226 generated loop definitions and bodies). All 16
+  modules under `src/core/` and the native atomic adapter forbid unsafe code.
+- **Control-flow dominance** covers **2,613 distinct MIR bodies** and
+  **34,078 blocks** across
+  **44/44 production Rust files** under `src/` and `cupti/src/`, including all
+  **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
+  contains **1,214** kernel-checked `Requires` claims in **1,212** theorems.
+  Two theorems each cover two device identity checks. These proofs establish
+  call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
+  on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
+  assembly, remaining FFI internals and the 215-line C shim stay in the
+  trust boundary.
+
+## Memory throughput
+
+The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover
+DRAM and LTS peak rates, counter selection and percentage arithmetic.
+Both guards require a nonzero rate. For DRAM, `throughput_window_representable_exact`
+checks `peak × elapsed_ns ≤ (2³² − 1) × 10⁹` at the physical wire rate.
+For LTS, `lts_window_representable_exact` proves the stricter test with
+`peak × 4 × elapsed_ns` on the left. Dividing the fixed limit by four
+keeps the product within 128 bits for all 64-bit inputs.
+`lts_window_representable_sound` proves that every count up to 400% of
+sustained throughput fits in 32 bits in an accepted window. This guarantee
+assumes bursts stay within 4× sustained throughput. Formula 31 uses the sustained
+rate for normalization. Formulas 32–34 use the DRAM rate. Missing peaks
+yield 0% for DMA and v1 images. The 96-byte full snapshot
+and 104-byte sample retain 32-bit counters, so DRAM wraps at 4 GiB.
+
+For a window above its bound, `eval_metric_with_peaks` returns `(0, 1)`
+for the affected throughput metrics. CUPTI checks the window before
+evaluation and returns `CUPTI_ERROR_NOT_SUPPORTED` (27) without copying
+any results. The general 64-bit percentage calculation still accepts
+wide counts. Zero exposure gives zero. With positive exposure, the result
+is 100% at or above peak. Below peak, it rounds down by less than 10⁻⁸
+percentage points and stays strictly below 100%. The five-argument
+evaluator supplies zero peaks.
+
+The [device classification proof](../verification/Rupti/Proofs/Pma.lean)
+excludes GA10B, GB20B and integrated devices from DDR clock conversion.
+An unknown variant requires an explicit discrete CUDA attribute. The
+control-flow proofs check that this decision precedes the memory clock
+query and the OpenRM width check.
+
+The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) pair the
+32-byte v2 header with `IMAGE_SIGNATURE_V2` (`0x52555033`) and the 16-byte
+v1 header with `PLAN_SIGNATURE` (`0x52555032`), also used for configuration.
+A v2 prefix truncated to a v1 size cannot validate. Readers accept both
+matching layouts and writers use v2. The proofs also cover sample offsets
+and the 65,536-sample limit.
+
+The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) show that
+an LTS packet retains the maximum of the previous clock and the clock from
+elapsed cycles and two trigger timestamps. `lts_clock_khz_wrap_guard_sound`
+proves that rounding the clock up to whole kHz bounds the actual elapsed
+cycles. Every accepted window satisfies
+`4 × slices × sustained sectors per slice per cycle × cycles ≤ 2³² − 1`.
+On GB110, 7,615,191 cycles in 4 ms round up to 1,903,798 kHz. At sustained
+throughput alone, the 188 slices permit 4,294,967,724 sectors, so the
+guard rejects this window.
+
+The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
+check the bounded seqlock around peak publication, clearing and LTS updates.
+`int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
+bytes/s, LTS sectors/s and a nonzero collector generation in that order.
+The sequence number changes on every write. The collector generation
+changes only on replacement and clears on close or detach. The proofs
+place its publication and clearing between the odd and even sequence
+increments. LTS updates preserve both the generation and the DRAM rate.
+The reader checks for an even sequence and the current PID, reads all
+three words, issues an acquire fence and rechecks the sequence. It
+rejects generation zero before writing the output.
+Four unsuccessful attempts return `-EBUSY`, which maps to status 13.
+
+The generation combines an odd per-load seed in the high word with the
+low 32 bits of an atomic fetch-and-add. The proofs check the seed
+compare-and-exchange, use of the winning seed and the shift and mask.
+A 64-bit calculation proves that bit 32 is set and the low word is
+unchanged. The proofs trace both halves of the `PEAK_GEN_SEED` address
+into the XOR with the shifted loader addition count. The address
+distinguishes simultaneous mappings with the same count. The count
+distinguishes reloads at the same address. If the count is unavailable,
+monotonic nanoseconds replace it in the same calculation. The seed has
+31 variable bits and the sequence wraps after 2³² attachments. The
+nonzero guarantee does not imply global uniqueness.
+
+`rupti_pm_auto_open_peaks` validates the output span before `access`.
+Inside the lock, an occupied slot returns `-EEXIST` without calling the
+opener, publishing peaks or writing output. The original `rupti_pm_auto_open`
+still returns success for that slot. Only a successful new open with a
+nonzero generation reaches the three-word write. The CUPTI reader installs close
+callbacks only on success. Without `rupti_pm_peaks`, it skips the atomic
+opener and tries the legacy callback. If an atomic provider reports success
+with generation zero, the only subsequent indirect call is the rollback
+close on the same ordinal, before returning `-ENODEV`. A competing open
+returns 13 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
+The four generation-bound exports reject zero with `-EINVAL` before
+entering their shared implementations. Drain validates the count and overflow outputs,
+the snapshot span for a nonzero capacity and any non-null seventh
+argument (`uint64_t *lts_peak_out`) before lock acquisition.
+Inside `access`, the nonzero path loads the generation with acquire
+ordering and compares it before invoking the operation. A mismatch
+returns `-ENODEV` without dispatching the operation or writing outputs.
+The original exports use zero internally to bypass the comparison.
+
+Inside the generation guard, both close paths inspect the owned client's
+streaming flag. The streaming branch must call `stream_stop_slot_ops`
+and observe zero before `auto_close_slot_ops`. A failed stop returns its
+errno directly, without dropping the slot or clearing peaks. This enforces
+the idle premise of `auto_close_slot_ops_owned_drops`. Only an empty slot
+after close reaches `clear_peaks`.
+
+Enable saves the returned generation and DRAM rate before handle
+publication. With a legacy open, Enable queries peaks separately. Only
+a missing query symbol permits an unidentified session. A callback
+returning `-ENOSYS` counts as an I/O error. Failed queries publish no
+handle. Both Enable and GetCounterAvailability use `capture_owned_peaks`.
+If a separate query reports absence or generation zero, the profiler
+returns 27 without closing. Other query failures trigger one immediate
+rollback close. Both paths
+reset the control state and reader before returning the query status.
+Even a busy rollback leaves no pending close. Without a saved identity
+the profiler cannot safely retry it.
+
+GetCounterAvailability captures the generation and DRAM rate before
+writing the mask. A failed close after the write remains pending for
+both identified readers and legacy readers without a query symbol.
+Before retrying an unchecked close, the profiler rechecks any saved
+identity. Confirmed loss clears local state without closing the replacement.
+Other query errors retain the reader, device, identity and pending flag.
+A close returning `-ENODEV` needs a second check confirming loss.
+A matching identity maps the original error to 27. An inconclusive
+check propagates its own status, including 13 for `-EBUSY`.
+
+Start checks a retained identity or records a newly acquired one before
+ring allocation and backend startup. Only a missing query symbol and
+an unidentified reader together allow fallback. The DMA path maps the
+batch before starting the stream. A null ring or batch mapping returns
+status 8. The batch failure path reaches neither start nor stop. The
+result index proof maps 8 to index 10 in the 12-name table, where
+`cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`. It maps
+`CUPTI_ERROR_NOT_READY` (13) to index 11 and
+`CUPTI_ERROR_MAX_LIMIT_REACHED` (12) to index 3. The latter covers
+slot and handle limits.
+A failed start unmaps the batch before mapping the exact
+backend errno to a public status. `profiler_pm_status_spec` maps both
+`-EBUSY` and `-EAGAIN` to 13. Start then releases the ring and preserves
+the identity for retry.
+
+The control-flow proofs check the four slot shifts and their union (1548).
+With a saved generation, `profiler_drain_generation_callback` checks the
+seven arguments to `rupti_pm_stream_drain_gen`. Inside the locked operation,
+`peaks_drain_locked_output_part1` ties the clock to the drained client.
+`peaks_drain_locked_output_part2` checks the updated rate and output pointer.
+`peaks_update_before_output` places publication before the optional
+output write. `profiler_drain_generation_peak` checks that only a successful
+round contributes to the session maximum. An empty confirmation read
+also contributes, and a lower rate cannot erase a previously captured peak.
+
+`profiler_pull_unchecked_requires_owner` checks that the absence of this
+callback selects the ownership query for identified sessions, including
+SM-only plans. The first read and every subsequent round pass the guard.
+On the fallback path, `profiler_dma_ownership_status` checks that every
+`checked_peaks` error reaches `profiler_pm_status` with the original errno.
+The error branch returns that result without another read or a write
+through a pointer. The pre-drain check, Stop and the post-drain refresh
+map `-EACCES` to 35, `-EBUSY` and `-EAGAIN` to 13, and `-ENODEV` and
+`-EIO` to 27. A failed check preserves earlier rounds and leaves the tail
+unresolved. A failed hardware stop leaves the session running. After
+hardware success the DMA branch discards the eager pull status and
+returns zero. Decode reports outstanding errors before copying samples.
+
+The pending-bit proof follows the extracted branches for all combinations
+of the ownership guard, batch presence, overflow, stopped state and remaining data.
+A fallback pull with a saved identity sets `peak_pending` after any nonempty round, even a single
+priming snapshot. Overflow alone or an empty stopped read also sets the bit.
+A live empty read without overflow leaves it unchanged. Decode confirms
+ownership before exposing the latched overflow, including on retry.
+
+The v2 header uses a 32-bit count and a 32-bit tag. The proofs check the
+24-byte input to `fnv1a_bytes` and the nonzero 31-bit ID. Serial allocation
+and the monotonic clock read both precede hashing. The timestamp helps distinguish
+reloads that reuse the profiler table address and serial number.
+Bit 31 marks borrowed polling.
+Separate register and PTIMER reads can understate the counter interval
+if the first timestamp is delayed. Borrowed sessions skip peak queries
+and store zero rates. For IDs 31–34 the flag sets the wrap risk before
+the rate checks. The rejection path returns 27 without evaluating that
+metric or copying any results. Legacy v1 readers supply a zero tag.
+
+Decode handles a released ring as a no-op. For a nonempty image, a tag
+or DRAM rate mismatch returns 1 before DMA drain, ring catch-up or sample
+copy. The independent rate check also applies if two tags collide.
+
+Stop and Decode record overflow, the hardware tail state and the need for
+a fallback peak refresh even if a later read fails. Both skip the drain if a peak
+was pending on entry. A pending batch or tail requires a refresh.
+`profiler_stop_confirmation_before_pull` places the confirmed-sample check
+before the Stop drain. `profiler_stop_confirmed_preserves_batch` rules
+out a pull or a direct write to the pending bit on the confirmed branch.
+Decode delivers confirmed intervals and overflow before reading the stopped tail.
+The fallback path checks the generation and DRAM rate against Start before
+taking the maximum LTS rate or clearing the bit. Either mismatch returns
+27 from the refresh and preserves the prior maximum and pending bit.
+Stop leaves this failure for Decode to report. Decode propagates the
+status before ring catch-up, sample copying, completion, output writes
+or ring release, preserving the overflow flag and read cursor.
+
+`profiler_decode_dma_dispatch` checks all 16 combinations of DMA mode,
+pending peaks, unread intervals and overflow. The buffer test includes
+overflow even when the published and consumed counts match. After a read
+error, `profiler_decode_confirmed_samples_part1` checks the pending and
+overflow flags. With both flags clear, `profiler_decode_confirmed_samples_part2`
+checks for unread intervals. Without a confirmed result,
+Decode returns the error before completion.
+
+For a generation-bound empty overflow at Stop, Decode skips the drain,
+passes the latched flag to ring catch-up and clears the latch. The output
+path writes the resulting overflow flag. With room left and the tail
+open, the reason is `OTHER` (0). A later Decode can retry the tail.
+`profiler_decode_pending_refresh_before_overflow` places the fallback
+refresh before the overflow write. A failed refresh preserves the outputs.
+
+For borrowed polling, `profiler_worker_snapshot_status` checks status 13
+before the permanent-error branch. The busy path sets `reprime` and the
+success path clears it. Both return through deadline catch-up to the quit
+check. Other errors latch the status and exit. The worker passes the flag
+to `collect_sample`. After timestamp and warp validation, the re-prime
+branch replaces the baseline and returns zero. The proof excludes both
+delta computation and publication on every suffix from that branch.
+
+Initialization, Start and ring release clear `reprime`. Stop checks the
+flag after joining the worker and skips the final snapshot across a gap.
+The busy edge of a final read preserves success. Other nonzero results
+replace the return status. `profiler_decode_no_collect` excludes sampling
+on every Decode path. If Stop finishes without an interval, Decode can
+release the empty ring without attributing later GPU work to the session.
+
+The [DMA limit proofs](../verification/Rupti/Proofs/CuptiOps.lean) bound
+each read by 256 snapshots and the free cells in the ring. An unprimed
+stream can read one extra snapshot because the first snapshot only sets
+the baseline. For a ring within capacity, `profiler_dma_preserves_unread`
+proves that the unread intervals plus the maximum new intervals still fit.
+The control-flow proofs check the cursor load, the limit passed to the
+reader, the capped publication loop and re-priming on hardware overflow.
+
+`exec_stream_batch_ops_empty_noop` proves that an empty batch leaves
+the state unchanged. For mux and unit writes, `exec_stream_batch_ops_status`
+proves that the helper clears the reply count and preserves any nonzero
+ioctl result as `(rc, true, true)`. The final flag marks uncertain completion.
+It is clear exactly when the ioctl succeeds, the reply count matches and
+the count is at most 124. In that case zero statuses yield `(0, false, false)`
+and any register rejection yields `(-95, false, false)`. `exec_stream_batch_ops_count_mismatch`
+and `exec_batch_ops_count_mismatch` prove that any smaller or larger count
+after a successful ioctl returns `(-95, false, true)` for programming and `-5` for
+strict batches. Both zero-reply lemmas specialize this result to nonempty
+submissions. The MIR checks locate the saved count before the call and the
+returned count before the reset.
+
+`pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
+the dependent slots for each broadcast write and logical TPC group.
+`program_stream_muxes_ops_exact` starts with all 13 bits set and passes
+the broadcast result to the TPC loop. The step proofs cover strict write
+results and missing TPCs. A rejected write clears the corresponding bits.
+`counter_periodic_muxes_before_units` checks call order in MIR.
+`program_stream_units_ops_subset` proves by induction that the returned
+armed mask is a subset of the mux mask for every successful loop return.
+
+`program_stream_unit_checked` covers a selected slot with at most one
+armed base per earlier slot. It proves that the programming batch retains
+mode 0 (ALL_OR_NONE) and that the strict execution result controls the
+update. Success appends the base, increments the count and sets the slot
+bit. An uncertain failure appends the base for cleanup and increments the
+count without setting the bit. A confirmed rejection preserves the array,
+count and mask. `program_stream_units_ops_exact`
+relates both returned values to the loop starting at slot zero with no
+armed units. All three outcomes preserve the count bound for the next slot.
+
+`pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
+It requires both LTS units for slot 8. The empty mask yields zero and
+`0x1fff` yields `PM_ALL_METRICS`. The runtime proofs trace the plan mask
+to the fourth argument of `rupti_pm_stream_start_gen` and through the
+slot lock. Legacy start supplies zero. Both setup and stream start reject
+unknown bits with `-95` before writing registers, even on restart.
+
+`pmm_unit_counter_mask_exact` identifies the inputs for each unit,
+including counter bit 8 on both LTS units. `record_stream_error_exact`
+checks the per-slot updates after failed mux or unit writes. Each failure
+increments one shared sequence number before updating its dependent slots.
+Missing TPCs leave the array unchanged. `pmm_programming_error_exact`
+folds over the 13 slots, skipping armed units and failures unrelated to
+missing counters. `pmm_failure_rank_exact` ranks retryable ioctls above
+other ioctl errors, then register rejection, then no failure.
+`pmm_prefer_failure_earlier` breaks positive-rank ties by occurrence.
+`pmm_dram_mux_before_sm_unit` selects an earlier DRAM mux error of `-13`
+over a later SM error of `-5` for a combined plan and selects `-5` for
+SM alone. `pmm_unsupported_ioctl_vs_rejection` distinguishes a genuine
+ioctl `-95` from register rejection when no units arm. Only the latter
+falls back to `-5`. With other units armed, `pmm_dram_ioctl_and_rejection`
+preserves ioctl `-5` and maps register rejection to `-95`.
+
+`prepare_periodic_setup_ops_missing_required` proves that a nonempty set
+missing a required counter attempts to disarm the recorded bases and
+returns the selected error, defaulting to `-95`, without triggering.
+The returned count is zero on successful disarm and the full armed
+count on failure. `periodic_activation_all_or_none` proves that the
+activation loop preserves mode 0. The MIR proofs distinguish the mode-1
+pre-arm batch from the fresh mode-0 batch passed to the strict trigger
+call. On Blackwell both enable writes therefore share one all-or-none
+request. Atomic rejection depends on OpenRM enforcing that mode.
+`activate_periodic_stream_ops_trigger_failure` distinguishes a failure building
+the trigger batch from a failure after submission. Before submission,
+`disarm_stream_units_ops_strict` covers the unit-only rollback. After
+submission, even an error can mean the trigger writes reached the device.
+`disarm_periodic_ops_strict` links the combined trigger and unit writes to
+one strict mode-0 batch. Setup preserves the activation error and returns
+zero armed bases and a clear `trigger_dirty` on successful rollback. On
+failure it returns the original armed count and sets `trigger_dirty`.
+Either rollback outcome leaves `backlog_dirty` set after failed submission.
+A failure building the batch preserves the existing backlog flag. The MIR checks trace the
+shutdown call, retained count and both flags in the returned tuple.
+
+`drain_client_ops_dirty_busy` proves that either dirty flag on a mapped
+channel returns `-16` before cursor access, leaving state and output intact.
+After disarm, `stream_start_slot_ops_always_reconciles_before_setup`
+covers both values of `backlog_dirty`. A failed discard returns its error
+and state without setup. On success, `discard_stream_backlog_ops_success`
+identifies the two hardware reads and the acknowledgement of
+`available & !31` bytes between them when that amount is positive.
+The confirming read must report zero bytes, no overflow and exactly
+the same aligned `put`. A consume advances only `get`.
+`discard_stream_backlog_ops_aligned_skew` rejects two empty reads
+at 64 then 0 with `-11`. Clean confirmation reconciles `get = put % buf_size`.
+A cursor change sets the backlog flag even without a consume.
+`discard_stream_backlog_ops_idle` proves that an unchanged idle cursor
+preserves the entire client. `discard_stream_backlog_ops_monotone`
+keeps a dirty channel dirty on every return. The MIR checks exclude
+resets of the session counters, timestamps and loss flags during discard.
+
+`discard_stream_backlog_ops_query_failure` and
+`discard_stream_backlog_ops_confirm` cover errors on the first and
+second queries. Both set `backlog_dirty`, even when no data was visible.
+`discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow` covers
+failed reconciliation after an acknowledgement attempt or overflow.
+`discard_stream_backlog_ops_preserves_gen_owned` preserves ownership,
+the LTS clock and the session timestamp floor on every return.
+
+`prepare_periodic_setup_ops_ready` covers setup, muxes and units.
+`activate_periodic_stream_ops_success` requires another discard after
+setup and a successful GPU PTIMER sample before trigger submission.
+`activate_periodic_stream_ops_abort` covers a failed discard or sample.
+The collector attempts unit rollback, keeps the armed count if that
+fails and returns the original error. The MIR proofs exclude trigger
+submission on both paths and check the FFI clock hook. Equal CPU
+endpoints give the RM sampler a valid zero-width bracket. Start uses
+only the device timestamp.
+
+`stream_start_slot_ops_session_clock` ties a successful Start to the
+sampled floor and a cleared LTS clock. `stream_start_slot_ops_failure_clocks`
+preserves both prior values on errors. The FFI updates the published LTS
+peak only on success. With a clean, unchanged cursor, an empty drain
+after failed setup or sampling reads the previous peak.
+`stream_start_slot_ops_dirty_until_success` proves that a previously dirty
+channel clears its backlog flag exactly when Start returns zero. This
+covers both discards and failures during setup, sampling or activation.
+
+`drain_span_ops_drop_packet` proves that skipping a trigger below the
+floor or an orphan counter advances one packet without changing the
+accumulator or output. An orphan has no pending trigger and `cur_ts = 0`,
+as at session start or just after overflow recovery.
+`drain_span_ops_first_trigger` starts a new window by clearing word 4
+and the SM0 part count. It preserves
+the other 19 words and copies the last trigger time into `prev_ts`,
+even after a stopped flush. Start and overflow recovery clear both
+timestamps, preventing an LTS measurement across a session boundary
+or gap. This boundary relies on the
+sampler and PMA timestamps sharing a monotonic GPU PTIMER in nanoseconds,
+without reset or wrap across the restart. Old triggers in flight at
+activation must have timestamps strictly below the sample. Equality is
+accepted. DMA must deliver their untagged counter data before the first
+accepted trigger. The host tests simulate these conditions and the
+proofs take packet contents and clock readings as inputs.
+
+`stream_start_slot_ops_late_stopped_packets` starts from a clean stopped
+channel with no pending tail. When the first read reports whole packets,
+checked Start acknowledges them and confirms the cursor before setup.
+If discard fails after that read,
+the collector stays stopped with no armed units and Drain returns `-16`
+without changing the output.
+
+`stream_start_slot_ops_active_busy` proves that a valid restart returns
+`-16` with the entire slot and OS state unchanged when streaming or
+when a stopped tail remains pending. The MIR guard precedes disarm and
+accumulator reset. A failed rollback leaves the client stopped with its
+armed bases recorded. `client_stop_periodic_ops_retained` covers the
+unit-only retry. `client_stop_periodic_ops_dirty` proves that Stop retries
+the combined shutdown even with streaming off and clears the count and
+flag only on success. `stream_start_slot_ops_dirty_retry` shows that a
+failed retry returns its error with the slot intact. A successful retry
+continues from the cleared state. The MIR checks rule out programming on
+the error branch. Close checks for a running stream or retained bases
+before releasing the slot.
+
+`prepare_periodic_setup_ops_no_armed_units` proves that a zero confirmed
+unit mask triggers rollback even when the required mask is zero. Setup
+keeps the selected error (default `-5`) and retains all recorded bases
+if disarm fails. With no bases, disarm issues no ioctl. The MIR proof
+follows the zero-mask path through disarm and return without activation.
+
+The allocation proof checks
+that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
+only on status `0x40` or `0x3a`, using the first 15 words (120 bytes)
+for pre-545 drivers.
+
+For an active programmed stream, `client_stop_periodic_ops_checked`
+connects the combined trigger and unit-disarm batch to its hardware
+reply. `shutdown_all_or_none` proves that the writes preserve mode 0.
+An ioctl error propagates unchanged. A count mismatch, a count above 124
+or a nonzero register status after a successful ioctl returns `-EIO`.
+All these failures preserve the entire client. Only a clean reply clears
+streaming and the armed count. Hardware enforcement of all-or-none remains a driver assumption.
+
+The FFI passes `expected_gen != 0` to start, stop and drain under the
+slot lock. A successful `rupti_pm_stream_start_gen` pins those controls to
+matching `_gen` calls until `auto_close` or `auto_close_gen` destroys the
+collector. The three `_unchecked_busy` proofs establish `-EBUSY` with
+unchanged OS and slot state. Drain also preserves the output slice and
+returns `(-16, 0, false)`. The MIR proofs place each guard before
+hardware access and show that the only direct ownership write sets
+`gen_owned` to true.
+
+`stream_start_slot_ops_monotone` proves that the new ownership bit is
+true exactly when the old bit was true or the checked start succeeded.
+`checked_start_excludes_unchecked_controls` applies all three guards to
+the live slot returned by that start. The stop and drain proofs preserve
+the bit exactly, including errors, empty confirmation and terminal
+overflow. A terminal gap can leave `backlog_dirty` for a checked restart.
+`checked_empty_then_late_packet_excludes_unchecked` composes a successful
+checked start, stop, empty read and late one-snapshot read. The first
+start establishes ownership, so the final unchecked drain fails at any
+capacity even if the stopped tail had previously cleared.
+
+`cursor_matches_get_spec` proves the ring equation on natural numbers
+using the extracted 128-bit addition and remainders. Sizes below 32
+always fail. Outside overflow recovery, a stopped read requires
+`(get + available) % buf_size == put % buf_size`, even for zero bytes.
+`drain_client_ops_stopped_cursor_mismatch` returns `(-11, 0, false)`
+and sets `tail_pending`. `confirm_stopped_ops_cursor_mismatch` returns
+`(-11, 0)` with the client unchanged. The caller retains the pending
+snapshot and re-arms the tail. MIR checks place the comparison before
+the stopped decode and before successful confirmation.
+
+`drain_client_ops_stopped_partial_tail_eagain` proves that a successful
+cursor query on a stopped, mapped channel with no current or prior gap and a partial
+32-byte packet returns `(-11, 0, false)`. The result sets
+`tail_pending` and preserves the rest of the active state, the output
+slice and the OS state immediately after the query. The MIR path skips packet reads
+and acknowledgements. CUPTI retains `dma_more` and the ring. Decode delivers
+confirmed intervals first with `OTHER` when space remains, then returns
+13 on a persistent partial packet. Restart stays blocked.
+
+`drain_span_preserves_tail` proves that a span starting at offset zero
+consumes a multiple of 32 bytes within its length. It preserves the output
+capacity, streaming and tail flags and keeps a pending interval open.
+`drain_decode_ack_ops_commit` covers contiguous and wrapping reads.
+Each decoded span updates a staged accumulator. An accepted consume commits
+its cursor and emitted count together. Rejection preserves the previous
+cursor, counters and count. Either reply can latch overflow. The output
+beyond the committed count can contain scratch snapshots. Replay assumes the driver leaves the cursor unchanged
+on a rejected consume. `drain_client_ops_ack_failure` covers the first pass.
+
+After a stopped flush, `has_pending = false` and a nonzero `cur_ts`
+identify a published trigger. For a counter at the start of the next
+span, `drain_span_ops_delayed_counter` proves that decoding consumes
+exactly 32 bytes, latches overflow and stops. The MIR theorem
+`counter_drain_overflow_skips_wrap` excludes a second span on this path.
+`drain_batches_ops_delayed_counter` proves that successful acknowledgement
+commits the cursor, keeps the stopped tail pending and returns the prior
+prefix or `-11` if empty. `drain_client_ops_delayed_counter_recovery`
+connects two reads. The first returns `(-11, 0, false)` and preserves
+`overflow_seen`. With a synchronized cursor and successful discard, the
+next returns `(0, 0, true)` and clears both timestamps and all 20 words.
+
+`drain_client_ops_failed_query` and `drain_passes_ops_post_ack` latch
+overflow even when a query returns an error. `drain_batches_ops_ack_overflow`
+ends a pass immediately on a successful consume reporting overflow.
+It returns the committed prefix or `-11` if empty and re-arms a stopped
+tail. `counter_ack_overflow_no_confirm_or_flush` excludes both confirmation
+and the tail flush on that path. The next drain handles the latched loss.
+
+`drain_client_ops_stopped_passes` reduces the aligned, consistent stopped path to
+the pass wrapper and its extracted batch loop. `drain_passes_ops_early_return` covers an error, live
+stream, full output or incomplete consume. `drain_passes_ops_post_ack`
+checks an arbitrary complete stopped pass with room left. A fresh query
+requests an updated cursor and waits for it. A failed query, overflow,
+cursor mismatch, partial packet or data still present after 16 passes preserves the pending
+interval. Overflow also sets `overflow_pending`. The call returns the
+committed prefix if nonempty and the error otherwise. Success continues
+with the fresh byte count. Only a clean zero count admits the stopped
+flush. `flush_stopped_tail_ops_pending` checks the final snapshot at the
+end of the committed prefix. `flush_stopped_tail_ops_exact` proves that
+the tail stays pending if the public count is nonzero or a snapshot remains.
+`drain_batches_tail` and `drain_passes_ops_retry` cover either incoming
+value of `tail_pending`. A failed acknowledgement or confirmation,
+exhausted output, or incomplete consume re-arms a stopped stream.
+`drain_client_ops_nonempty_blocks_start` proves that a valid restart
+returns `-EBUSY` with the slot unchanged after a nonempty stopped read,
+a first loss, or a hardware read that fails or leaves a snapshot pending.
+`drain_client_ops_zero_capacity` covers both live and stopped reads,
+including repeated overflow. `drain_client_ops_confirmed_empty` proves
+that a clean `(0, 0, false)` read with output capacity clears the tail
+when no snapshot remains. The MIR checks cover the capacity test,
+the nonzero count branch and the guard writes on the early exits.
+The direct collector test
+`auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
+after the final snapshot is flushed and before the next Start.
+The MIR proofs require confirmation on every path from a decoded pass
+to the flush and exclude the flush on failure.
+
+`drain_client_ops_overflow_ack_failure_latches_pending` proves that a
+rejected overflow discard sets `overflow_pending` and re-arms a stopped
+tail without advancing the cursor.
+`drain_client_ops_overflow_exact` covers a hardware overflow, a latched
+failure or a stopped `gap_remnant` after the hardware flag clears.
+`drain_overflow_ops_exact` acknowledges only `available & !31` and sets
+`get = (put - (available & 31)) % buf_size` with wrapping subtraction.
+Recovery clears the partial interval and both trigger timestamps, retains the
+LTS clock and timestamp floor and returns `(0, 0, true)`. A fresh overflow
+on the discard reply stays pending unless this read terminates the stopped
+tail and sets `backlog_dirty`. The first stopped loss sets
+`overflow_seen` and `tail_pending`. A second loss with output capacity
+clears both flags and sets `backlog_dirty` so Start must reconcile any incomplete bytes before setup.
+
+`drain_overflow_ops_skew` checks the wrapping subtraction before any
+acknowledgement. Misalignment returns `-71`. A hardware overflow sets
+`overflow_pending`. With the flag clear the latch stays unchanged.
+An already guarded stopped client retains its entire state.
+`drain_client_ops_skew_then_packets` derives the clear latch from the
+first discard and composes two public reads. After a skewed remnant, a
+successful decode and acknowledgement followed by an empty cursor
+query append the last snapshot to the decoded prefix. The returned
+count includes that snapshot and the tail stays pending. The MIR checks exclude
+latch writes on the flag-cleared skew path.
+`drain_overflow_ops_aligned` proves that reducing
+the aligned cursor modulo a buffer size divisible by 32 preserves alignment.
+`drain_decode_ack_ops_aligned` proves that both spans fit in the cursor
+report, so the byte sum cannot saturate. It uses `packet_cursor_advance_aligned`
+for wrapping addition and shows that the retry bit survives the entire pass.
+`discard_stream_backlog_ops_aligned` covers restart cleanup, including every
+failure path.
+`gap_remnant_excludes_packets` and the MIR branch checks exclude complete
+packets and unmarked suffixes from remnant recovery.
+`drain_client_ops_complete_packets_after_gap` sends complete packets to
+the decoder even when the same cursor includes a new partial suffix.
+A live discard records a partial suffix across Stop.
+`live_remnant_stopped_termination` composes
+the loss transitions when that suffix persists for two stopped reads.
+The second clears both retry and remnant flags and marks the backlog dirty.
+
+`drain_passes_ops_retry` and `drain_client_ops_retry` check the observable
+return status. A non-overflow success clears `overflow_seen`, even when a
+later internal pass failed after a committed prefix. An error preserves it,
+including a failed confirmation after a trigger produced no output.
+
+With a saved identity, every path to an unchecked `stop_stream` in
+`stop_worker` passes through `collector_status`, including SM-only Stop
+retries. An error returns before the hardware call. A generation-bound
+SM-only Stop skips the extra query. Throughput plans and Disable still
+check every identified DMA stream. Each available generation-bound
+callback receives the saved generation.
+The proofs check the arguments and exclude a second, unchecked call
+after an error. A provider without the corresponding export uses the
+original callback. A legacy provider can replace the collector between
+the query and the call.
+
+Only `-ENODEV` from the identity check confirms loss. This includes a
+missing collector, generation zero and a generation or DRAM mismatch.
+`collector_status` propagates every other error unchanged. A busy query
+returns 13 and an I/O error returns 27 at the public boundary. Both paths
+preserve the ring and handle. If the check fails before stop, no stop or
+close runs. If it fails after stop, retry skips the completed stop.
+
+Disable releases the ring and clears the handle after confirmed loss
+or a successful stop and close. For a successful stop with a known
+generation and `close_gen`, `cleanup_status` returns zero directly.
+The close checks the saved generation under lock. An unchecked close
+still requires the separate ownership check. A backend `-ENODEV` requires
+independent confirmation because an ioctl can fail on a live collector. A matching
+identity returns 27 and an inconclusive check propagates its status.
+Both leave cleanup retryable.
+
+For a legacy collector, the stop or close errno must be `-ENODEV`
+before cleanup probes the full or basic snapshot callback. A second
+`-ENODEV` confirms loss. A missing callback or any other result keeps
+the handle for retry.
+
+Finalize and library unload use an acquire-release swap to claim each
+profiler and host slot. Both skip busy slots and release each claim before
+advancing. Only Finalize reports 12 for a busy slot. Deinitialize claims
+both tables before calling `profiler_cleanup_locked`. Finalize and
+Deinitialize make one pass, retain the first error and clear initialization
+only on success. The MIR proofs for a cleanup failure place the
+acquire-release gate reopen before the release store clearing the entry
+flag, then `set_last_error(rc)` before return. This path skips runtime reset.
+
+The destructor bypasses `profiler_shutdown` in a fork child. Otherwise it
+clears claimed host handles and resets initialization after both loops.
+For each claimed PM slot, `cleanup_pm_slot_locked` dispatches to Disable
+or an unpublished pending close. The retry proofs check the extracted
+zero initial counter, both comparisons against eight, and the increment
+on status 13. Only that status can reach the 1 ms monotonic sleep, and
+the last increment skips it. The nonbusy and exhausted branches cannot
+sleep or call cleanup again. `profiler_shutdown_calls_bound` uses the
+extracted branch targets with the tested counter and status values to
+bound calls by eight minus the starting attempt. A control-flow walk
+alone allows either outcome at each comparison.
+
+`profiler_pin_before_worker` places `pin_self_noload` before thread creation
+on the polling path. The loader checks use the function’s own address and
+`RTLD_NOW | RTLD_NOLOAD` (0x6). A null result bypasses creation.
+Creation failure closes the pin. Success stores it alongside the thread
+handle. DMA skips the pin. `profiler_worker_join_before_unpin` requires
+a join before release. The branch proofs exclude release on join failure
+and during finalization. A normal successful join drops a nonnull pin.
+
+On terminal error, `profiler_shutdown_live_polling_keeps_ring` excludes
+ring release, reader reset and access to the configuration on the unjoined
+polling path. DMA and stopped workers take the release and reader reset
+path. Both paths reset control state and clear the object. Loader reference
+counts and thread semantics remain platform assumptions. A failing provider
+may keep its collector open, and the retry bound does not bound time spent
+inside a backend call.
+
+A full ring or 16 rounds can defer confirmation. The stopped short-read
+branch clears `dma_ov_empty` on a nonempty clean result and returns to
+the round guard without touching `more_out`. For a positive read limit,
+`profiler_dma_stopped_exhaustion` checks that only a clean empty read or
+a second stopped empty overflow signals exhaustion. A first empty overflow
+sets the retry bit and keeps the tail open. An error changes neither the
+retry bit nor the earlier rounds. `profiler_dma_stopped_retry_lockstep`
+checks that the collector and CUPTI preserve equal retry bits across
+errors, clean reads and empty overflows. A live short read still ends the pull.
+Stop requires a fresh check even if a live read was short.
+Once the tail and peak are both confirmed, Decode skips hardware reads
+and peak queries for the rest of the ring.
+
+The Decode proofs check the DMA guard on the skipped-drain flag and
+the pull. The completion proofs cover all 16 combinations of `dma_stream`,
+`dma_more`, `stopped` and the skipped drain. `profiler_polling_end_of_records`
+shows that `more_hw` is always false for polling. With room
+left, the ordinary reason helper selects `END_OF_RECORDS` (2), including
+during live polling. A skipped live DMA read can miss new packets. After
+Stop, only `dma_more` indicates a pending DMA drain. With space left, Decode
+reports `OTHER` (0) for a pending drain and `END_OF_RECORDS` (2) otherwise.
+A full image takes precedence and yields `COUNTER_DATA_FULL` (1).
+A stopped stream with a confirmed tail releases the ring as soon as the
+reader reaches the published end, including on a successful peak retry.
+`profiler_decode_final_retry` checks this case with DMA enabled, a skipped
+drain and `dma_more` clear. Start and release clear both DMA flags.
+
+The first append replaces both peaks. Later appends retain the larger LTS
+rate. A full image keeps its original peaks.
+The ordering checks cover the extracted calls and operands. Atomic execution,
+hardware counters, reported topology and clocks, and per-slice sustained
+rates remain outside the arithmetic proofs.
 
 ## Production source
 
@@ -21,14 +685,55 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 8,978 |
+| Verified safe Rust modules (`src/core/`) | 9,839 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 1,906 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,193 |
-| Public headers | 199 |
-| Total | 31,389 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,297 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
+| Public headers | 207 |
+| Total | 33,344 |
 
-The verified Rust modules account for 28.60% of production SLOC (1,811 Rust FFI/CUPTI `unsafe` blocks, 0 `transmute`, max cyclomatic complexity 20, `PT_TLS` 66 bytes, `.data` 22,528 bytes). Non-trivial Rust orchestration across both `rupti` and `rupti-cupti`—including ring/clock atomic choreography, RM control/correlation/sampling, CUDA Graph inspection/splicing/PTX-timestamp planning/lifecycle, CUPTI GPU event timeline calibration/staging/commit/polling/release, CUPTI activity work/API record packing, CUPTI scopes/CBID/metadata/allocation/NVTX/profiler/shim helpers (`src/core/cupti_ops.rs`), and OpenRM profiler/counter setup, rollback, teardown, and DMA draining—is extracted through `hax`/`Aeneas` into Lean 4 behind minimal hardware/OS traits (verified in [RingAtomicFfi.lean](../verification/Rupti/Proofs/RingAtomicFfi.lean), [RmGraphFfi.lean](../verification/Rupti/Proofs/RmGraphFfi.lean), [TimelineProof.lean](../verification/Rupti/Proofs/TimelineProof.lean), [Records.lean](../verification/Rupti/Proofs/Records.lean), [CuptiOps.lean](../verification/Rupti/Proofs/CuptiOps.lean), [ProfilerFfi.lean](../verification/Rupti/Proofs/ProfilerFfi.lean), and [CountersFfi.lean](../verification/Rupti/Proofs/CountersFfi.lean)), leaving thin hardware/OS/ioctl/C-ABI wrappers (`rupti_fecs_pop`/`rupti_report_pop` volatile/fence sequences, syscall stubs, `cupti/src/lib.rs` and `cupti/src/{runtime,graph,domains}/*.rs`, 215 lines of C ABI/TLS/wrapper glue in `cupti/c/shim.c`, and `src/ffi/atomic.rs`) at the native boundary. The native atomic storage adapter in `src/ffi/atomic.rs` (113 SLOC) is safe Rust excluded from extraction under `cfg(charon)`.
+The verified core accounts for **29.51%** of production SLOC. The native
+TCB accounts for **23,505 SLOC (70.49%)**, including the 113-line atomic
+adapter and 23,392 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.421. Rust FFI and CUPTI contain
+**1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
+12 for `discard_stream_backlog_ops`, 15 for `prepare_periodic_setup_ops`,
+13 for `activate_periodic_stream_ops`, 3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
+The drain helpers reach 21 in `drain_client_ops`, 16 in
+`drain_batches_ops` and 13 in `drain_span_ops`. The others score at most 10.
+Both x86-64 CUPTI profiles have **66 bytes** of
+`PT_TLS` and **22,528 bytes** of `.data`.
+
+All 70 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
+session rejection across profiles and library reloads, busy Enable and Start,
+busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
+replacement at an unchanged DRAM rate, a full 299-sample ring on retry
+with and without an intervening Stop,
+GB110 bursts at 102%, borrowed collector replacement,
+a higher LTS peak in the 17th DMA batch after a skipped Stop drain,
+a two-sample first image with a 4,096-cell ring, SM-only decoding during
+provider failures, a provider loaded after Start, recovery from `-ENODEV`
+during a refresh, replacement between reads or during an empty tail read,
+legacy stop and close errors, a counter reset during a busy tick, a busy
+final snapshot, confirmed overflow before a failed tail read, partial
+drain errors on both live and stopped streams, provider loss after Stop,
+immediate restart after a final peak retry, byte-for-byte preservation
+of a full 136-byte image and nonzero OpenRM widths on unified GPUs.
+
+The extracted code includes ring and clock coordination, RM sampling,
+graph and timeline operations, activity records and counter setup,
+rollback, teardown and DMA draining. The proofs cover
+[ring operations](../verification/Rupti/Proofs/RingAtomicFfi.lean),
+[RM and graph operations](../verification/Rupti/Proofs/RmGraphFfi.lean),
+[timelines](../verification/Rupti/Proofs/TimelineProof.lean),
+[records](../verification/Rupti/Proofs/Records.lean),
+[CUPTI helpers](../verification/Rupti/Proofs/CuptiOps.lean),
+[profiler operations](../verification/Rupti/Proofs/ProfilerFfi.lean) and
+[counters](../verification/Rupti/Proofs/CountersFfi.lean). Volatile
+reads, fences, system calls and C ABI wrappers remain native. The safe
+atomic adapter in `src/ffi/atomic.rs` is excluded from extraction.
 
 The counts group files by module. They include type declarations and
 compile-time layout checks. Proof coverage is measured separately by
@@ -73,6 +778,7 @@ review the generated diff and update the proofs.
 
 ```sh
 verification/extract.sh
+python3 verification/flow.py
 verification/check.sh
 ```
 
@@ -127,7 +833,7 @@ binary or establish the validity of an external address.
 | [Ring](../verification/Rupti/Proofs/Ring.lean) | Mask and remainder bounds for every positive capacity. Cursor safety and conservation by induction on arbitrary lists of pushes, pops and failed reservations. |
 | [Event](../verification/Rupti/Proofs/Event.lean) | Active count bounded by array length, terminating reserve scan, valid indices, handle retention, generation advance, reset and stale checks, successful recycling and rejection of a second harvest. |
 | [Activity](../verification/Rupti/Proofs/Activity.lean) | External ID allocation bounds, LIFO, reset and rejection. FIFO occupancy, wraparound, protected predecessor and decreasing poll count. Exact profile sizes, header reads, append bounds and cursor progress. Graph dispatch, ownership, completion and destruction accounting. |
-| [CUPTI queries](../verification/Rupti/Proofs/CuptiOps.lean) | Exact callback ID bounds for all five domains, attribute widths, compute capability threshold, thread ID and profiler types, flag values and the index mapping for 17 result codes. |
+| [CUPTI queries](../verification/Rupti/Proofs/CuptiOps.lean) | Exact callback ID bounds for all five domains, attribute widths, compute capability threshold, thread ID and profiler types, flag values and the index mapping for 18 result codes. |
 | [RM](../verification/Rupti/Proofs/Rm.lean) | Total frame and response validation, exact allowed command/size pairs, address range, flags and caller identifiers. |
 
 The DMA proofs use arbitrary machine words and slice lengths, with natural
@@ -360,7 +1066,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 48 C exports and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports with readelf and objdump. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 54 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

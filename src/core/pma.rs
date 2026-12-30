@@ -161,7 +161,9 @@ pub enum Variant {
     Legacy,
     Volta,
     Turing,
-    Ampere,
+    Ampere, // GA100
+    Ga10x,
+    Ga10b,
     Hopper,
     Ada,
     Gb202,
@@ -173,7 +175,9 @@ pub fn variant(arch: u32, implementation: u32) -> Option<Variant> {
     match arch {
         0x140 => Some(Variant::Volta),
         0x160 => Some(Variant::Turing),
-        0x170 => Some(Variant::Ampere),
+        0x170 if implementation == 0 => Some(Variant::Ampere),
+        0x170 if implementation == 0xb => Some(Variant::Ga10b),
+        0x170 => Some(Variant::Ga10x),
         0x180 => Some(Variant::Hopper),
         0x190 => Some(Variant::Ada),
         0x1a0 => Some(Variant::Gb100),
@@ -205,9 +209,13 @@ pub fn sm_base_for(
         return None;
     }
     match v {
-        Variant::Legacy | Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada => {
-            sm_base(false, g, phys_tpc, sm, count, max)
-        }
+        Variant::Legacy
+        | Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
+        | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
         Variant::Hopper => {
             if phys_tpc >= count {
                 return None;
@@ -238,6 +246,8 @@ pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
         | Variant::Volta
         | Variant::Turing
         | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
         | Variant::Hopper
         | Variant::Ada => return global_write(false, i, n),
         Variant::Gb202 => return global_write(true, i, n),
@@ -274,6 +284,8 @@ pub fn sm_write_for(v: Variant, g: u32, logical_tpc: u32, sm: u32, i: u32) -> Op
         | Variant::Volta
         | Variant::Turing
         | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
         | Variant::Hopper
         | Variant::Ada => return sm_write(false, g, logical_tpc, sm, i),
         Variant::Gb202 => return sm_write(true, g, logical_tpc, sm, i),
@@ -345,9 +357,13 @@ pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
         Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
         Variant::Hopper => Some([0x180400, 0x181600, 0x200800, 0x244000]),
-        Variant::Volta | Variant::Turing | Variant::Ampere | Variant::Ada | Variant::Gb20b => {
-            Some([0x180400, 0x181000, 0x200200, 0x240000])
-        }
+        Variant::Volta
+        | Variant::Turing
+        | Variant::Ampere
+        | Variant::Ga10x
+        | Variant::Ga10b
+        | Variant::Ada
+        | Variant::Gb20b => Some([0x180400, 0x181000, 0x200200, 0x240000]),
     }
 }
 
@@ -492,6 +508,87 @@ pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u6
     }
 }
 
+/// Values outside the representable range are unavailable.
+fn peak_rate(units: u32, khz: u32, scale: u32) -> u64 {
+    let rate = units as u128 * khz as u128 * scale as u128;
+    if rate > u64::MAX as u128 {
+        0
+    } else {
+        rate as u64
+    }
+}
+
+/// Discrete devices report a half-rate DDR clock in MEMORY_CLOCK_RATE.
+/// Unified LPDDR variants and integrated GPUs report an effective transfer
+/// rate and have no discrete dram__bytes metric, even with a known bus width.
+pub fn is_discrete_dram_device(variant: Option<Variant>, integrated: Option<u32>) -> bool {
+    match variant {
+        Some(Variant::Ga10b | Variant::Gb20b) => false,
+        Some(_) => !matches!(integrated, Some(1)),
+        None => matches!(integrated, Some(0)),
+    }
+}
+
+/// DDR transfers two bus widths per memory clock.
+pub fn peak_dram_bytes_per_sec(bus_width_bits: u32, mclk_khz: u32) -> u64 {
+    if bus_width_bits & 7 != 0 {
+        return 0;
+    }
+    peak_rate(bus_width_bits / 8, mclk_khz, 2_000)
+}
+
+/// Per-slice lts__t_sectors.avg.peak_sustained, in sectors per LTS clock.
+/// GA100, discrete GA10x and GA10B have different tag throughput.
+pub fn peak_lts_sectors_per_sec(variant: Variant, lts_count: u32, ltc_clk_khz: u32) -> u64 {
+    let sectors = match variant {
+        Variant::Legacy => 0,
+        Variant::Volta | Variant::Turing | Variant::Ga10x => 1,
+        Variant::Ga10b | Variant::Ada | Variant::Gb202 | Variant::Gb20b => 2,
+        Variant::Ampere | Variant::Hopper | Variant::Gb100 => 3,
+    };
+    peak_rate(lts_count, ltc_clk_khz, sectors * 1_000)
+}
+
+/// Zero denotes an unavailable or overflowing peak and cannot certify a window.
+/// True when the window's peak count fits in a 32-bit counter without modulo-2^32 wrap.
+pub fn throughput_window_representable(peak_per_sec: u64, elapsed_ns: u64) -> bool {
+    peak_per_sec != 0
+        && (peak_per_sec as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 1_000_000_000
+}
+
+/// Mixed-port L2 tag bursts can exceed sustained LTS throughput. Reserve
+/// at least four sectors per slice per cycle on every supported SKU.
+pub const LTS_BURST_HEADROOM: u64 = 4;
+
+pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
+    // Scale the limit so even two maximal u64 inputs fit in u128.
+    peak_lts_sps != 0
+        && (peak_lts_sps as u128) * (elapsed_ns as u128)
+            <= (u32::MAX as u128) * 1_000_000_000 / (LTS_BURST_HEADROOM as u128)
+}
+
+fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+    if !throughput_window_representable(peak_per_sec, elapsed_ns) {
+        return (0, 1);
+    }
+    throughput_pct_of_peak(count as u64, peak_per_sec, elapsed_ns)
+}
+
+/// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
+/// Comparing before narrowing preserves strict sub-peak results.
+pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+    let exposure = peak_per_sec as u128 * elapsed_ns as u128;
+    if exposure == 0 {
+        return (0, 1);
+    }
+    let scaled = count as u128 * 10_000_000_000_000_000_000 / exposure;
+    if scaled >= 10_000_000_000 {
+        (100, 1)
+    } else {
+        (scaled as u64, 100_000_000)
+    }
+}
+
 /// Bitmask of hardware counter slots (`delta[0..20]`) required to evaluate
 /// canonical metric `metric`. Returns `0` for unknown metric IDs so metric
 /// spellings and aliases decouple cleanly from the 20-bit counter-slot plan.
@@ -519,8 +616,23 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
         28 => 1 << 12,
         29 => 1 << 13,
         30 => 1 << 14,
+        31 => 1 << 2,
+        32 => 1 << 3,
+        33 => 1 << 9,
+        34 => 1 << 10,
         _ => 0,
     }
+}
+
+/// Evaluate a sample without device peaks. Throughput percentages default to zero.
+pub fn eval_metric(
+    metric: u32,
+    d: &[u32; 20],
+    peak_warps: u32,
+    elapsed_ns: u64,
+    sm0_partitions: u32,
+) -> (u64, u64) {
+    eval_metric_with_peaks(metric, d, peak_warps, elapsed_ns, sm0_partitions, 0, 0)
 }
 
 /// Raw words 0..4 retain the original collector ABI. Additional signals are
@@ -529,13 +641,15 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
 /// Canonical IDs 0..21 are raw/percentage counters, 21..23 are derived SM
 /// `%_of_peak_sustained_elapsed` percentages, 23 is per-partition GPC/SM clock
 /// Hz normalized by `sm0_partitions.max(1)`, and 24..31 are `.sum.per_second`
-/// rates.
-pub fn eval_metric(
+/// rates. IDs 31..35 normalize LTS sectors and DRAM total/read/write bytes.
+pub fn eval_metric_with_peaks(
     metric: u32,
     d: &[u32; 20],
     peak_warps: u32,
     elapsed_ns: u64,
     sm0_partitions: u32,
+    peak_dram_bps: u64,
+    peak_lts_sps: u64,
 ) -> (u64, u64) {
     match metric {
         0 => (d[0] as u64, 1),
@@ -560,6 +674,16 @@ pub fn eval_metric(
         28 => rate_per_second(d[12], elapsed_ns),
         29 => rate_per_second(d[13], elapsed_ns),
         30 => rate_per_second(d[14], elapsed_ns),
+        31 => {
+            if lts_window_representable(peak_lts_sps, elapsed_ns) {
+                throughput_pct_of_peak(d[2] as u64, peak_lts_sps, elapsed_ns)
+            } else {
+                (0, 1)
+            }
+        }
+        32 => sampled_throughput(d[3], peak_dram_bps, elapsed_ns),
+        33 => sampled_throughput(d[9], peak_dram_bps, elapsed_ns),
+        34 => sampled_throughput(d[10], peak_dram_bps, elapsed_ns),
         _ => (0, 1),
     }
 }
@@ -569,7 +693,7 @@ pub fn max_warps_per_sm(v: Variant) -> u32 {
     match v {
         Variant::Legacy => 0,
         Variant::Turing => 32,
-        Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
+        Variant::Ga10x | Variant::Ga10b | Variant::Ada | Variant::Gb202 | Variant::Gb20b => 48,
         Variant::Volta | Variant::Ampere | Variant::Hopper | Variant::Gb100 => 64,
     }
 }
@@ -702,6 +826,31 @@ pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     }
 }
 
+/// Stream slots that require each variant's broadcast mux write.
+pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
+    match i {
+        0 => 1 << 2,
+        1 => 0x01ff,
+        2 => (1 << 10) | (1 << 11),
+        3..=5 => 1 << 9,
+        6 => 1 << 12,
+        _ => 0,
+    }
+}
+
+/// Stream slots sharing the unicast mux for a logical TPC group.
+pub fn pmm_tpc_mux_slot_mask(group: u32) -> u32 {
+    match group {
+        0 => (1 << 0) | (1 << 1),
+        1 => (1 << 2) | (1 << 3),
+        2 => 1 << 4,
+        3 => 1 << 5,
+        4 => 1 << 6,
+        5 => (1 << 7) | (1 << 8),
+        _ => 0,
+    }
+}
+
 /// Broadcast unit-level PM signal-generator enables `(offset, value, mask)`
 /// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
 pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
@@ -723,16 +872,18 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
             _ => None,
         },
-        Variant::Hopper | Variant::Ada | Variant::Ampere => match i {
-            0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
-            2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
-            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
-            4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
-            5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
-            6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
-            _ => None,
-        },
+        Variant::Hopper | Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => {
+            match i {
+                0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
+                1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
+                2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
+                3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
+                4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
+                5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
+                6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -850,6 +1001,123 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
         11 => Some((lts + 0x200, 10, 0x552)),
         12 => Some((sys, 11, 0x3f4)),
         _ => None,
+    }
+}
+
+/// FullSnapshot slots supplied by the successfully armed PMM stream units.
+/// The hit rate needs both the LTS total and the separate hit count.
+pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
+    let mut counters = 0;
+    if unit_mask & 1 != 0 {
+        counters |= (1 << 0) | (1 << 4) | (1 << 6);
+    }
+    if unit_mask & (1 << 1) != 0 {
+        counters |= 1 << 5;
+    }
+    if unit_mask & (1 << 2) != 0 {
+        counters |= 1 << 7;
+    }
+    if unit_mask & (1 << 3) != 0 {
+        counters |= 1 << 1;
+    }
+    // The five stall units occupy consecutive slots 15 through 19.
+    counters |= (unit_mask & 0x1f0) << 11;
+    if unit_mask & (1 << 9) != 0 {
+        counters |= (1 << 3) | (1 << 9) | (1 << 10);
+    }
+    if unit_mask & (1 << 10) != 0 {
+        counters |= 1 << 2;
+        if unit_mask & (1 << 11) != 0 {
+            counters |= 1 << 8;
+        }
+    }
+    if unit_mask & (1 << 12) != 0 {
+        counters |= (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    }
+    counters
+}
+
+/// Counter dependencies, including both inputs to the LTS hit rate.
+pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
+    match slot {
+        0 => (1 << 0) | (1 << 4) | (1 << 6),
+        1 => 1 << 5,
+        2 => 1 << 7,
+        3 => 1 << 1,
+        4 => 1 << 15,
+        5 => 1 << 16,
+        6 => 1 << 17,
+        7 => 1 << 18,
+        8 => 1 << 19,
+        9 => (1 << 3) | (1 << 9) | (1 << 10),
+        10 => (1 << 2) | (1 << 8),
+        11 => 1 << 8,
+        12 => (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
+        _ => 0,
+    }
+}
+
+/// The sequence counts failed batches across both mux and unit programming.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SlotFailure {
+    pub rc: i32,
+    pub seq: u32,
+    pub ioctl: bool,
+}
+
+impl SlotFailure {
+    pub const fn none() -> Self {
+        Self {
+            rc: 0,
+            seq: 0,
+            ioctl: false,
+        }
+    }
+}
+
+pub fn pmm_failure_rank(f: SlotFailure) -> u8 {
+    if f.rc == 0 {
+        0
+    } else if f.ioctl && (f.rc == -16 || f.rc == -11) {
+        3
+    } else if f.ioctl {
+        2
+    } else {
+        1
+    }
+}
+
+pub fn pmm_prefer_failure(a: SlotFailure, b: SlotFailure) -> SlotFailure {
+    let prior = pmm_failure_rank(a);
+    let next = pmm_failure_rank(b);
+    if next > prior || (next == prior && next > 0 && b.seq < a.seq) {
+        b
+    } else {
+        a
+    }
+}
+
+pub fn pmm_programming_error(
+    required_mask: u32,
+    armed_units: u32,
+    failures: &[SlotFailure; 13],
+    default_rc: i32,
+) -> i32 {
+    let missing = required_mask & !pmm_armed_counter_mask(armed_units);
+    let mut best = SlotFailure::none();
+    let mut slot = 0u32;
+    while slot < 13 {
+        if armed_units & (1u32 << slot) == 0
+            && (required_mask == 0 || pmm_unit_counter_mask(slot) & missing != 0)
+        {
+            best = pmm_prefer_failure(best, failures[slot as usize]);
+        }
+        slot += 1;
+    }
+    if best.ioctl {
+        best.rc
+    } else {
+        default_rc
     }
 }
 
