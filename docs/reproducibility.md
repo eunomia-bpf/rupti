@@ -92,13 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,713 theorems across 26,653 audited declarations |
+| Byte-identical extraction and proof audit | 2,722 theorems across 26,673 audited declarations |
 | Executable value semantics | 569/569 functions and 226/226 loop definitions and bodies (795/795 total) |
-| Control flow | 2,610 distinct MIR bodies and 33,998 blocks from 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
-| Production code | 33,257 SLOC, including 9,755 verified core (29.33%) and 23,502 native TCB (70.67%) |
+| Control flow | 2,610 distinct MIR bodies and 33,999 blocks from 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
+| Production code | 33,262 SLOC, including 9,760 verified core (29.34%) and 23,502 native TCB (70.66%) |
 | Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 57 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Stream cyclomatic complexity | 17 for `stream_start_slot_ops` and 10 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector and 3 CUPTI tests, plus 58 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -137,7 +138,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 57 OpenRM tests compares all 8,192 unit masks with the
+One of the 58 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -211,6 +212,21 @@ Repeat the unchecked calls. The next checked drain must still return
 generation, close and reopen. The old generation returns `-ENODEV` and
 unchecked start succeeds. A failed checked start on an unclaimed collector
 also leaves unchecked start available.
+
+`late_stopped_packets_discarded_before_checked_restart` starts and stops
+by generation, confirms an empty tail, then exposes 128 late bytes with
+a 3,917,000 kHz LTS reading. Unchecked Start must leave all driver counts
+unchanged. Reject the first checked acknowledgement, then inject overflow
+after the retry consumes all 128 bytes. Both attempts must block Drain and
+leave the registers untouched. Clear overflow and restart. Check for an
+empty first drain, zero timestamps and zero LTS peak before exposing 96
+fresh bytes. Only 2,000,000 and 2,100,000 ns and the new peak of
+92,016,000,000 sectors/s should appear.
+
+With no packets available, inject overflow on the first read and fail the
+second. Separately inject skew and then overflow on the second read alone.
+No attempt may arm units. Either overflow must block Drain until a clean
+restart. Skew alone must preserve the clean backlog flag.
 
 Repeat the post-ack fault cases after a successful empty read. With two
 late triggers and a failed confirmation, the read returns the 100,000 ns

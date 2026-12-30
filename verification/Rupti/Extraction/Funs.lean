@@ -8157,7 +8157,7 @@ def counter_ops.drain_client_ops
                                   { active with owned := o1 }, out)
 
 /-- [rupti::counter_ops::discard_stream_backlog_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1760:0-1812:1
+    Source: 'src/core/counter_ops.rs', lines 1760:0-1820:1
     Visibility: public -/
 def counter_ops.discard_stream_backlog_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -8186,7 +8186,13 @@ def counter_ops.discard_stream_backlog_ops
             CounterOsInst.pm_update os1 profiler
               { cur with consumed := avail, channel }
           if arc != 0#i32
-          then ok (arc, os2, client)
+          then
+            ok (arc, os2,
+              {
+                client
+                  with
+                  stream := { client.stream with backlog_dirty := true }
+              })
           else
             let (crc, os3, check) ←
               CounterOsInst.pm_update os2 profiler
@@ -8196,17 +8202,42 @@ def counter_ops.discard_stream_backlog_ops
                     update := 1#u8, wait := 1#u8, request := 1#u8, channel
                 }
             if crc != 0#i32
-            then ok (crc, os3, client)
+            then
+              ok (crc, os3,
+                {
+                  client
+                    with
+                    stream := { client.stream with backlog_dirty := true }
+                })
             else
-              if check.available != 0#u64
-              then ok ((-11)#i32, os3, client)
+              if check.overflow != 0#u8
+              then
+                ok ((-11)#i32, os3,
+                  {
+                    client
+                      with
+                      stream := { client.stream with backlog_dirty := true }
+                  })
               else
-                if check.overflow != 0#u8
-                then ok ((-11)#i32, os3, client)
+                if check.available != 0#u64
+                then
+                  ok ((-11)#i32, os3,
+                    {
+                      client
+                        with
+                        stream := { client.stream with backlog_dirty := true }
+                    })
                 else
                   let i1 ← lift (check.put &&& 31#u64)
                   if i1 != 0#u64
-                  then ok ((-11)#i32, os3, client)
+                  then
+                    ok ((-11)#i32, os3,
+                      {
+                        client
+                          with
+                          stream :=
+                            { client.stream with backlog_dirty := true }
+                      })
                   else
                     let o ←
                       core.num.U64.checked_rem check.put client.stream.buf_size
@@ -8236,22 +8267,47 @@ def counter_ops.discard_stream_backlog_ops
                             }
                       })
         else
+          let b ←
+            if cur1.overflow != 0#u8
+            then ok true
+            else ok client.stream.backlog_dirty
           let (crc, os2, check) ←
             CounterOsInst.pm_update os1 profiler
               { cur with update := 1#u8, wait := 1#u8, request := 1#u8, channel
               }
           if crc != 0#i32
-          then ok (crc, os2, client)
+          then
+            ok (crc, os2,
+              { client with stream := { client.stream with backlog_dirty := b }
+              })
           else
-            if check.available != 0#u64
-            then ok ((-11)#i32, os2, client)
+            if check.overflow != 0#u8
+            then
+              ok ((-11)#i32, os2,
+                {
+                  client
+                    with
+                    stream := { client.stream with backlog_dirty := true }
+                })
             else
-              if check.overflow != 0#u8
-              then ok ((-11)#i32, os2, client)
+              if check.available != 0#u64
+              then
+                ok ((-11)#i32, os2,
+                  {
+                    client
+                      with
+                      stream := { client.stream with backlog_dirty := b }
+                  })
               else
                 let i1 ← lift (check.put &&& 31#u64)
                 if i1 != 0#u64
-                then ok ((-11)#i32, os2, client)
+                then
+                  ok ((-11)#i32, os2,
+                    {
+                      client
+                        with
+                        stream := { client.stream with backlog_dirty := b }
+                    })
                 else
                   let o ←
                     core.num.U64.checked_rem check.put client.stream.buf_size
@@ -8282,7 +8338,7 @@ def counter_ops.discard_stream_backlog_ops
                     })
 
 /-- [rupti::counter_ops::stream_start_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1814:0-1905:1
+    Source: 'src/core/counter_ops.rs', lines 1822:0-1911:1
     Visibility: public -/
 def counter_ops.stream_start_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -8366,777 +8422,6 @@ def counter_ops.stream_start_slot_ops
                             { active with owned := o3 })
                         ok (drc, os1, slot1)
                       else
-                        if client.stream.backlog_dirty
-                        then
-                          let (brc, os2, client1) ←
-                            counter_ops.discard_stream_backlog_ops
-                              CounterOsInst os1
-                              {
-                                client
-                                  with
-                                  armed_count := 0#usize,
-                                  stream :=
-                                    { client.stream with trigger_dirty := false
-                                    }
-                              }
-                          if brc != 0#i32
-                          then
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some client1)
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (brc, os2, slot1)
-                          else
-                            let armed ←
-                              core.array.repeat 13#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            let ((rc, armed_count, trigger_dirty,
-                              backlog_dirty), os3, armed1) ←
-                              counter_ops.exec_periodic_setup_ops CounterOsInst
-                                os2 profiler v (client1.gpcs, client1.max_tpc,
-                                client1.gpc_masks) interval_ns required_mask
-                                armed
-                            let (a, i3) ←
-                              if armed_count > 0#usize
-                              then ok (armed1, armed_count)
-                              else
-                                ok (client1.armed_bases, client1.armed_count)
-                            let sa ←
-                              if trigger_dirty
-                              then
-                                ok
-                                  { client1.stream with trigger_dirty := true }
-                              else ok client1.stream
-                            let sa1 ←
-                              if backlog_dirty
-                              then ok { sa with backlog_dirty := true }
-                              else ok sa
-                            if rc = 0#i32
-                            then
-                              let a1 ←
-                                core.array.repeat 20#usize
-                                  core.U32.Insts.CoreCloneClone 0#u32
-                              if gen_checked
-                              then
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client1
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            sa1
-                                              with
-                                              streaming := true,
-                                              gen_owned := true,
-                                              trigger_dirty := false,
-                                              backlog_dirty := false,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os3, slot1)
-                              else
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client1
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            sa1
-                                              with
-                                              streaming := true,
-                                              trigger_dirty := false,
-                                              backlog_dirty := false,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os3, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client1
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream := sa1
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os3, slot1)
-                        else
-                          let armed ←
-                            core.array.repeat 13#usize
-                              core.U32.Insts.CoreCloneClone 0#u32
-                          let ((rc, armed_count, trigger_dirty, backlog_dirty),
-                            os2, armed1) ←
-                            counter_ops.exec_periodic_setup_ops CounterOsInst
-                              os1 profiler v (client.gpcs, client.max_tpc,
-                              client.gpc_masks) interval_ns required_mask armed
-                          let (a, i3) ←
-                            if armed_count > 0#usize
-                            then ok (armed1, armed_count)
-                            else ok (client.armed_bases, 0#usize)
-                          let b1 ←
-                            if trigger_dirty
-                            then ok true
-                            else ok false
-                          let b2 ←
-                            if backlog_dirty
-                            then ok true
-                            else ok client.stream.backlog_dirty
-                          if rc = 0#i32
-                          then
-                            let a1 ←
-                              core.array.repeat 20#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            if gen_checked
-                            then
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            trigger_dirty := false,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            trigger_dirty := false,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                          else
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    armed_bases := a,
-                                    armed_count := i3,
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          trigger_dirty := b1,
-                                          backlog_dirty := b2
-                                      }
-                                })
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (rc, os2, slot1)
-                    else
-                      if client.armed_count > 0#usize
-                      then
-                        let (drc, os1) ←
-                          counter_ops.disarm_stream_units_ops CounterOsInst os
-                            profiler client.armed_bases client.armed_count
-                        if drc != 0#i32
-                        then
-                          let o3 := as_mut_back1 o1
-                          let slot1 :=
-                            as_mut_back (core.option.Option.Some
-                              { active with owned := o3 })
-                          ok (drc, os1, slot1)
-                        else
-                          if client.stream.backlog_dirty
-                          then
-                            let (brc, os2, client1) ←
-                              counter_ops.discard_stream_backlog_ops
-                                CounterOsInst os1
-                                { client with armed_count := 0#usize }
-                            if brc != 0#i32
-                            then
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some client1)
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (brc, os2, slot1)
-                            else
-                              let armed ←
-                                core.array.repeat 13#usize
-                                  core.U32.Insts.CoreCloneClone 0#u32
-                              let ((rc, armed_count, trigger_dirty,
-                                backlog_dirty), os3, armed1) ←
-                                counter_ops.exec_periodic_setup_ops
-                                  CounterOsInst os2 profiler v (client1.gpcs,
-                                  client1.max_tpc, client1.gpc_masks)
-                                  interval_ns required_mask armed
-                              let (a, i3) ←
-                                if armed_count > 0#usize
-                                then ok (armed1, armed_count)
-                                else
-                                  ok (client1.armed_bases, client1.armed_count)
-                              let sa ←
-                                if trigger_dirty
-                                then
-                                  ok
-                                    { client1.stream with trigger_dirty := true
-                                    }
-                                else ok client1.stream
-                              let sa1 ←
-                                if backlog_dirty
-                                then ok { sa with backlog_dirty := true }
-                                else ok sa
-                              if rc = 0#i32
-                              then
-                                let a1 ←
-                                  core.array.repeat 20#usize
-                                    core.U32.Insts.CoreCloneClone 0#u32
-                                if gen_checked
-                                then
-                                  let o3 :=
-                                    as_mut_back1 (core.option.Option.Some
-                                      {
-                                        client1
-                                          with
-                                          armed_bases := a,
-                                          armed_count := i3,
-                                          stream :=
-                                            {
-                                              sa1
-                                                with
-                                                streaming := true,
-                                                gen_owned := true,
-                                                trigger_dirty := false,
-                                                backlog_dirty := false,
-                                                tail_pending := true,
-                                                overflow_seen := false,
-                                                overflow_remnant := false,
-                                                overflow_pending := false,
-                                                has_pending := false,
-                                                cur_ts := 0#u64,
-                                                prev_ts := 0#u64,
-                                                lts_clk_khz := 0#u32,
-                                                cur_words := a1,
-                                                cur_sm0_parts := 0#u32
-                                            }
-                                      })
-                                  let slot1 :=
-                                    as_mut_back (core.option.Option.Some
-                                      { active with owned := o3 })
-                                  ok (rc, os3, slot1)
-                                else
-                                  let o3 :=
-                                    as_mut_back1 (core.option.Option.Some
-                                      {
-                                        client1
-                                          with
-                                          armed_bases := a,
-                                          armed_count := i3,
-                                          stream :=
-                                            {
-                                              sa1
-                                                with
-                                                streaming := true,
-                                                trigger_dirty := false,
-                                                backlog_dirty := false,
-                                                tail_pending := true,
-                                                overflow_seen := false,
-                                                overflow_remnant := false,
-                                                overflow_pending := false,
-                                                has_pending := false,
-                                                cur_ts := 0#u64,
-                                                prev_ts := 0#u64,
-                                                lts_clk_khz := 0#u32,
-                                                cur_words := a1,
-                                                cur_sm0_parts := 0#u32
-                                            }
-                                      })
-                                  let slot1 :=
-                                    as_mut_back (core.option.Option.Some
-                                      { active with owned := o3 })
-                                  ok (rc, os3, slot1)
-                              else
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client1
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream := sa1
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os3, slot1)
-                          else
-                            let armed ←
-                              core.array.repeat 13#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            let ((rc, armed_count, trigger_dirty,
-                              backlog_dirty), os2, armed1) ←
-                              counter_ops.exec_periodic_setup_ops CounterOsInst
-                                os1 profiler v (client.gpcs, client.max_tpc,
-                                client.gpc_masks) interval_ns required_mask
-                                armed
-                            let (a, i3) ←
-                              if armed_count > 0#usize
-                              then ok (armed1, armed_count)
-                              else ok (client.armed_bases, 0#usize)
-                            let b1 ←
-                              if trigger_dirty
-                              then ok true
-                              else ok client.stream.trigger_dirty
-                            let b2 ←
-                              if backlog_dirty
-                              then ok true
-                              else ok client.stream.backlog_dirty
-                            if rc = 0#i32
-                            then
-                              let a1 ←
-                                core.array.repeat 20#usize
-                                  core.U32.Insts.CoreCloneClone 0#u32
-                              if gen_checked
-                              then
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              streaming := true,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os2, slot1)
-                              else
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            client.stream
-                                              with
-                                              streaming := true,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os2, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            trigger_dirty := b1,
-                                            backlog_dirty := b2
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                      else
-                        if client.stream.backlog_dirty
-                        then
-                          let (brc, os1, client1) ←
-                            counter_ops.discard_stream_backlog_ops
-                              CounterOsInst os client
-                          if brc != 0#i32
-                          then
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some client1)
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (brc, os1, slot1)
-                          else
-                            let armed ←
-                              core.array.repeat 13#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            let ((rc, armed_count, trigger_dirty,
-                              backlog_dirty), os2, armed1) ←
-                              counter_ops.exec_periodic_setup_ops CounterOsInst
-                                os1 profiler v (client1.gpcs, client1.max_tpc,
-                                client1.gpc_masks) interval_ns required_mask
-                                armed
-                            let (a, i3) ←
-                              if armed_count > 0#usize
-                              then ok (armed1, armed_count)
-                              else
-                                ok (client1.armed_bases, client1.armed_count)
-                            let sa ←
-                              if trigger_dirty
-                              then
-                                ok
-                                  { client1.stream with trigger_dirty := true }
-                              else ok client1.stream
-                            let sa1 ←
-                              if backlog_dirty
-                              then ok { sa with backlog_dirty := true }
-                              else ok sa
-                            if rc = 0#i32
-                            then
-                              let a1 ←
-                                core.array.repeat 20#usize
-                                  core.U32.Insts.CoreCloneClone 0#u32
-                              if gen_checked
-                              then
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client1
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            sa1
-                                              with
-                                              streaming := true,
-                                              gen_owned := true,
-                                              trigger_dirty := false,
-                                              backlog_dirty := false,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os2, slot1)
-                              else
-                                let o3 :=
-                                  as_mut_back1 (core.option.Option.Some
-                                    {
-                                      client1
-                                        with
-                                        armed_bases := a,
-                                        armed_count := i3,
-                                        stream :=
-                                          {
-                                            sa1
-                                              with
-                                              streaming := true,
-                                              trigger_dirty := false,
-                                              backlog_dirty := false,
-                                              tail_pending := true,
-                                              overflow_seen := false,
-                                              overflow_remnant := false,
-                                              overflow_pending := false,
-                                              has_pending := false,
-                                              cur_ts := 0#u64,
-                                              prev_ts := 0#u64,
-                                              lts_clk_khz := 0#u32,
-                                              cur_words := a1,
-                                              cur_sm0_parts := 0#u32
-                                          }
-                                    })
-                                let slot1 :=
-                                  as_mut_back (core.option.Option.Some
-                                    { active with owned := o3 })
-                                ok (rc, os2, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client1
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream := sa1
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                        else
-                          let armed ←
-                            core.array.repeat 13#usize
-                              core.U32.Insts.CoreCloneClone 0#u32
-                          let ((rc, armed_count, trigger_dirty, backlog_dirty),
-                            os1, armed1) ←
-                            counter_ops.exec_periodic_setup_ops CounterOsInst
-                              os profiler v (client.gpcs, client.max_tpc,
-                              client.gpc_masks) interval_ns required_mask armed
-                          let (a, i3) ←
-                            if armed_count > 0#usize
-                            then ok (armed1, armed_count)
-                            else ok (client.armed_bases, client.armed_count)
-                          let b1 ←
-                            if trigger_dirty
-                            then ok true
-                            else ok client.stream.trigger_dirty
-                          let b2 ←
-                            if backlog_dirty
-                            then ok true
-                            else ok client.stream.backlog_dirty
-                          if rc = 0#i32
-                          then
-                            let a1 ←
-                              core.array.repeat 20#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            if gen_checked
-                            then
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os1, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os1, slot1)
-                          else
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    armed_bases := a,
-                                    armed_count := i3,
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          trigger_dirty := b1,
-                                          backlog_dirty := b2
-                                      }
-                                })
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (rc, os1, slot1)
-        else
-          let o2 := as_mut_back1 o1
-          let slot1 :=
-            as_mut_back (core.option.Option.Some { active with owned := o2 })
-          ok ((-16)#i32, os, slot1)
-      else
-        match client.programmed with
-        | core.option.Option.None =>
-          let o2 := as_mut_back1 o1
-          let slot1 :=
-            as_mut_back (core.option.Option.Some { active with owned := o2 })
-          ok ((-95)#i32, os, slot1)
-        | core.option.Option.Some v =>
-          let o2 ← pma.pm_periodic_ticks v interval_ns
-          let b ← core.option.Option.is_none o2
-          if b
-          then
-            let o3 := as_mut_back1 o1
-            let slot1 :=
-              as_mut_back (core.option.Option.Some { active with owned := o3 })
-            ok ((-22)#i32, os, slot1)
-          else
-            let i ← cupti_ops.PM_ALL_METRICS
-            let i1 ← lift (~~~ i)
-            let i2 ← lift (required_mask &&& i1)
-            if i2 != 0#u32
-            then
-              let o3 := as_mut_back1 o1
-              let slot1 :=
-                as_mut_back (core.option.Option.Some
-                  { active with owned := o3 })
-              ok ((-95)#i32, os, slot1)
-            else
-              if client.stream.streaming
-              then
-                let o3 := as_mut_back1 o1
-                let slot1 :=
-                  as_mut_back (core.option.Option.Some
-                    { active with owned := o3 })
-                ok ((-16)#i32, os, slot1)
-              else
-                if client.stream.tail_pending
-                then
-                  let o3 := as_mut_back1 o1
-                  let slot1 :=
-                    as_mut_back (core.option.Option.Some
-                      { active with owned := o3 })
-                  ok ((-16)#i32, os, slot1)
-                else
-                  let profiler ← counter_ops.client_profiler client.root
-                  if client.stream.trigger_dirty
-                  then
-                    let (drc, os1) ←
-                      counter_ops.disarm_periodic_ops CounterOsInst os profiler
-                        v client.armed_bases client.armed_count
-                    if drc != 0#i32
-                    then
-                      let o3 := as_mut_back1 o1
-                      let slot1 :=
-                        as_mut_back (core.option.Option.Some
-                          { active with owned := o3 })
-                      ok (drc, os1, slot1)
-                    else
-                      if client.stream.backlog_dirty
-                      then
                         let (brc, os2, client1) ←
                           counter_ops.discard_stream_backlog_ops CounterOsInst
                             os1
@@ -9261,129 +8546,20 @@ def counter_ops.stream_start_slot_ops
                               as_mut_back (core.option.Option.Some
                                 { active with owned := o3 })
                             ok (rc, os3, slot1)
-                      else
-                        let armed ←
-                          core.array.repeat 13#usize
-                            core.U32.Insts.CoreCloneClone 0#u32
-                        let ((rc, armed_count, trigger_dirty, backlog_dirty),
-                          os2, armed1) ←
-                          counter_ops.exec_periodic_setup_ops CounterOsInst os1
-                            profiler v (client.gpcs, client.max_tpc,
-                            client.gpc_masks) interval_ns required_mask armed
-                        let (a, i3) ←
-                          if armed_count > 0#usize
-                          then ok (armed1, armed_count)
-                          else ok (client.armed_bases, 0#usize)
-                        let b1 ← if trigger_dirty
-                                   then ok true
-                                   else ok false
-                        let b2 ←
-                          if backlog_dirty
-                          then ok true
-                          else ok client.stream.backlog_dirty
-                        if rc = 0#i32
+                    else
+                      if client.armed_count > 0#usize
+                      then
+                        let (drc, os1) ←
+                          counter_ops.disarm_stream_units_ops CounterOsInst os
+                            profiler client.armed_bases client.armed_count
+                        if drc != 0#i32
                         then
-                          let a1 ←
-                            core.array.repeat 20#usize
-                              core.U32.Insts.CoreCloneClone 0#u32
-                          if gen_checked
-                          then
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    armed_bases := a,
-                                    armed_count := i3,
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          streaming := true,
-                                          gen_owned := true,
-                                          trigger_dirty := false,
-                                          tail_pending := true,
-                                          overflow_seen := false,
-                                          overflow_remnant := false,
-                                          overflow_pending := false,
-                                          has_pending := false,
-                                          cur_ts := 0#u64,
-                                          prev_ts := 0#u64,
-                                          lts_clk_khz := 0#u32,
-                                          cur_words := a1,
-                                          cur_sm0_parts := 0#u32
-                                      }
-                                })
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (rc, os2, slot1)
-                          else
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    armed_bases := a,
-                                    armed_count := i3,
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          streaming := true,
-                                          trigger_dirty := false,
-                                          tail_pending := true,
-                                          overflow_seen := false,
-                                          overflow_remnant := false,
-                                          overflow_pending := false,
-                                          has_pending := false,
-                                          cur_ts := 0#u64,
-                                          prev_ts := 0#u64,
-                                          lts_clk_khz := 0#u32,
-                                          cur_words := a1,
-                                          cur_sm0_parts := 0#u32
-                                      }
-                                })
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (rc, os2, slot1)
-                        else
-                          let o3 :=
-                            as_mut_back1 (core.option.Option.Some
-                              {
-                                client
-                                  with
-                                  armed_bases := a,
-                                  armed_count := i3,
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        trigger_dirty := b1,
-                                        backlog_dirty := b2
-                                    }
-                              })
+                          let o3 := as_mut_back1 o1
                           let slot1 :=
                             as_mut_back (core.option.Option.Some
                               { active with owned := o3 })
-                          ok (rc, os2, slot1)
-                  else
-                    if client.armed_count > 0#usize
-                    then
-                      let (drc, os1) ←
-                        counter_ops.disarm_stream_units_ops CounterOsInst os
-                          profiler client.armed_bases client.armed_count
-                      if drc != 0#i32
-                      then
-                        let o3 := as_mut_back1 o1
-                        let slot1 :=
-                          as_mut_back (core.option.Option.Some
-                            { active with owned := o3 })
-                        ok (drc, os1, slot1)
-                      else
-                        if client.stream.backlog_dirty
-                        then
+                          ok (drc, os1, slot1)
+                        else
                           let (brc, os2, client1) ←
                             counter_ops.discard_stream_backlog_ops
                               CounterOsInst os1
@@ -9504,115 +8680,7 @@ def counter_ops.stream_start_slot_ops
                                 as_mut_back (core.option.Option.Some
                                   { active with owned := o3 })
                               ok (rc, os3, slot1)
-                        else
-                          let armed ←
-                            core.array.repeat 13#usize
-                              core.U32.Insts.CoreCloneClone 0#u32
-                          let ((rc, armed_count, trigger_dirty, backlog_dirty),
-                            os2, armed1) ←
-                            counter_ops.exec_periodic_setup_ops CounterOsInst
-                              os1 profiler v (client.gpcs, client.max_tpc,
-                              client.gpc_masks) interval_ns required_mask armed
-                          let (a, i3) ←
-                            if armed_count > 0#usize
-                            then ok (armed1, armed_count)
-                            else ok (client.armed_bases, 0#usize)
-                          let b1 ←
-                            if trigger_dirty
-                            then ok true
-                            else ok client.stream.trigger_dirty
-                          let b2 ←
-                            if backlog_dirty
-                            then ok true
-                            else ok client.stream.backlog_dirty
-                          if rc = 0#i32
-                          then
-                            let a1 ←
-                              core.array.repeat 20#usize
-                                core.U32.Insts.CoreCloneClone 0#u32
-                            if gen_checked
-                            then
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            gen_owned := true,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                            else
-                              let o3 :=
-                                as_mut_back1 (core.option.Option.Some
-                                  {
-                                    client
-                                      with
-                                      armed_bases := a,
-                                      armed_count := i3,
-                                      stream :=
-                                        {
-                                          client.stream
-                                            with
-                                            streaming := true,
-                                            tail_pending := true,
-                                            overflow_seen := false,
-                                            overflow_remnant := false,
-                                            overflow_pending := false,
-                                            has_pending := false,
-                                            cur_ts := 0#u64,
-                                            prev_ts := 0#u64,
-                                            lts_clk_khz := 0#u32,
-                                            cur_words := a1,
-                                            cur_sm0_parts := 0#u32
-                                        }
-                                  })
-                              let slot1 :=
-                                as_mut_back (core.option.Option.Some
-                                  { active with owned := o3 })
-                              ok (rc, os2, slot1)
-                          else
-                            let o3 :=
-                              as_mut_back1 (core.option.Option.Some
-                                {
-                                  client
-                                    with
-                                    armed_bases := a,
-                                    armed_count := i3,
-                                    stream :=
-                                      {
-                                        client.stream
-                                          with
-                                          trigger_dirty := b1,
-                                          backlog_dirty := b2
-                                      }
-                                })
-                            let slot1 :=
-                              as_mut_back (core.option.Option.Some
-                                { active with owned := o3 })
-                            ok (rc, os2, slot1)
-                    else
-                      if client.stream.backlog_dirty
-                      then
+                      else
                         let (brc, os1, client1) ←
                           counter_ops.discard_stream_backlog_ops CounterOsInst
                             os client
@@ -9730,27 +8798,108 @@ def counter_ops.stream_start_slot_ops
                               as_mut_back (core.option.Option.Some
                                 { active with owned := o3 })
                             ok (rc, os2, slot1)
+        else
+          let o2 := as_mut_back1 o1
+          let slot1 :=
+            as_mut_back (core.option.Option.Some { active with owned := o2 })
+          ok ((-16)#i32, os, slot1)
+      else
+        match client.programmed with
+        | core.option.Option.None =>
+          let o2 := as_mut_back1 o1
+          let slot1 :=
+            as_mut_back (core.option.Option.Some { active with owned := o2 })
+          ok ((-95)#i32, os, slot1)
+        | core.option.Option.Some v =>
+          let o2 ← pma.pm_periodic_ticks v interval_ns
+          let b ← core.option.Option.is_none o2
+          if b
+          then
+            let o3 := as_mut_back1 o1
+            let slot1 :=
+              as_mut_back (core.option.Option.Some { active with owned := o3 })
+            ok ((-22)#i32, os, slot1)
+          else
+            let i ← cupti_ops.PM_ALL_METRICS
+            let i1 ← lift (~~~ i)
+            let i2 ← lift (required_mask &&& i1)
+            if i2 != 0#u32
+            then
+              let o3 := as_mut_back1 o1
+              let slot1 :=
+                as_mut_back (core.option.Option.Some
+                  { active with owned := o3 })
+              ok ((-95)#i32, os, slot1)
+            else
+              if client.stream.streaming
+              then
+                let o3 := as_mut_back1 o1
+                let slot1 :=
+                  as_mut_back (core.option.Option.Some
+                    { active with owned := o3 })
+                ok ((-16)#i32, os, slot1)
+              else
+                if client.stream.tail_pending
+                then
+                  let o3 := as_mut_back1 o1
+                  let slot1 :=
+                    as_mut_back (core.option.Option.Some
+                      { active with owned := o3 })
+                  ok ((-16)#i32, os, slot1)
+                else
+                  let profiler ← counter_ops.client_profiler client.root
+                  if client.stream.trigger_dirty
+                  then
+                    let (drc, os1) ←
+                      counter_ops.disarm_periodic_ops CounterOsInst os profiler
+                        v client.armed_bases client.armed_count
+                    if drc != 0#i32
+                    then
+                      let o3 := as_mut_back1 o1
+                      let slot1 :=
+                        as_mut_back (core.option.Option.Some
+                          { active with owned := o3 })
+                      ok (drc, os1, slot1)
+                    else
+                      let (brc, os2, client1) ←
+                        counter_ops.discard_stream_backlog_ops CounterOsInst
+                          os1
+                          {
+                            client
+                              with
+                              armed_count := 0#usize,
+                              stream :=
+                                { client.stream with trigger_dirty := false }
+                          }
+                      if brc != 0#i32
+                      then
+                        let o3 :=
+                          as_mut_back1 (core.option.Option.Some client1)
+                        let slot1 :=
+                          as_mut_back (core.option.Option.Some
+                            { active with owned := o3 })
+                        ok (brc, os2, slot1)
                       else
                         let armed ←
                           core.array.repeat 13#usize
                             core.U32.Insts.CoreCloneClone 0#u32
                         let ((rc, armed_count, trigger_dirty, backlog_dirty),
-                          os1, armed1) ←
-                          counter_ops.exec_periodic_setup_ops CounterOsInst os
-                            profiler v (client.gpcs, client.max_tpc,
-                            client.gpc_masks) interval_ns required_mask armed
+                          os3, armed1) ←
+                          counter_ops.exec_periodic_setup_ops CounterOsInst os2
+                            profiler v (client1.gpcs, client1.max_tpc,
+                            client1.gpc_masks) interval_ns required_mask armed
                         let (a, i3) ←
                           if armed_count > 0#usize
                           then ok (armed1, armed_count)
-                          else ok (client.armed_bases, client.armed_count)
-                        let b1 ←
+                          else ok (client1.armed_bases, client1.armed_count)
+                        let sa ←
                           if trigger_dirty
-                          then ok true
-                          else ok client.stream.trigger_dirty
-                        let b2 ←
+                          then ok { client1.stream with trigger_dirty := true }
+                          else ok client1.stream
+                        let sa1 ←
                           if backlog_dirty
-                          then ok true
-                          else ok client.stream.backlog_dirty
+                          then ok { sa with backlog_dirty := true }
+                          else ok sa
                         if rc = 0#i32
                         then
                           let a1 ←
@@ -9761,16 +8910,18 @@ def counter_ops.stream_start_slot_ops
                             let o3 :=
                               as_mut_back1 (core.option.Option.Some
                                 {
-                                  client
+                                  client1
                                     with
                                     armed_bases := a,
                                     armed_count := i3,
                                     stream :=
                                       {
-                                        client.stream
+                                        sa1
                                           with
                                           streaming := true,
                                           gen_owned := true,
+                                          trigger_dirty := false,
+                                          backlog_dirty := false,
                                           tail_pending := true,
                                           overflow_seen := false,
                                           overflow_remnant := false,
@@ -9786,20 +8937,22 @@ def counter_ops.stream_start_slot_ops
                             let slot1 :=
                               as_mut_back (core.option.Option.Some
                                 { active with owned := o3 })
-                            ok (rc, os1, slot1)
+                            ok (rc, os3, slot1)
                           else
                             let o3 :=
                               as_mut_back1 (core.option.Option.Some
                                 {
-                                  client
+                                  client1
                                     with
                                     armed_bases := a,
                                     armed_count := i3,
                                     stream :=
                                       {
-                                        client.stream
+                                        sa1
                                           with
                                           streaming := true,
+                                          trigger_dirty := false,
+                                          backlog_dirty := false,
                                           tail_pending := true,
                                           overflow_seen := false,
                                           overflow_remnant := false,
@@ -9815,30 +8968,271 @@ def counter_ops.stream_start_slot_ops
                             let slot1 :=
                               as_mut_back (core.option.Option.Some
                                 { active with owned := o3 })
-                            ok (rc, os1, slot1)
+                            ok (rc, os3, slot1)
                         else
                           let o3 :=
                             as_mut_back1 (core.option.Option.Some
                               {
-                                client
+                                client1
                                   with
                                   armed_bases := a,
                                   armed_count := i3,
-                                  stream :=
-                                    {
-                                      client.stream
-                                        with
-                                        trigger_dirty := b1,
-                                        backlog_dirty := b2
-                                    }
+                                  stream := sa1
                               })
                           let slot1 :=
                             as_mut_back (core.option.Option.Some
                               { active with owned := o3 })
-                          ok (rc, os1, slot1)
+                          ok (rc, os3, slot1)
+                  else
+                    if client.armed_count > 0#usize
+                    then
+                      let (drc, os1) ←
+                        counter_ops.disarm_stream_units_ops CounterOsInst os
+                          profiler client.armed_bases client.armed_count
+                      if drc != 0#i32
+                      then
+                        let o3 := as_mut_back1 o1
+                        let slot1 :=
+                          as_mut_back (core.option.Option.Some
+                            { active with owned := o3 })
+                        ok (drc, os1, slot1)
+                      else
+                        let (brc, os2, client1) ←
+                          counter_ops.discard_stream_backlog_ops CounterOsInst
+                            os1 { client with armed_count := 0#usize }
+                        if brc != 0#i32
+                        then
+                          let o3 :=
+                            as_mut_back1 (core.option.Option.Some client1)
+                          let slot1 :=
+                            as_mut_back (core.option.Option.Some
+                              { active with owned := o3 })
+                          ok (brc, os2, slot1)
+                        else
+                          let armed ←
+                            core.array.repeat 13#usize
+                              core.U32.Insts.CoreCloneClone 0#u32
+                          let ((rc, armed_count, trigger_dirty, backlog_dirty),
+                            os3, armed1) ←
+                            counter_ops.exec_periodic_setup_ops CounterOsInst
+                              os2 profiler v (client1.gpcs, client1.max_tpc,
+                              client1.gpc_masks) interval_ns required_mask
+                              armed
+                          let (a, i3) ←
+                            if armed_count > 0#usize
+                            then ok (armed1, armed_count)
+                            else ok (client1.armed_bases, client1.armed_count)
+                          let sa ←
+                            if trigger_dirty
+                            then
+                              ok { client1.stream with trigger_dirty := true }
+                            else ok client1.stream
+                          let sa1 ←
+                            if backlog_dirty
+                            then ok { sa with backlog_dirty := true }
+                            else ok sa
+                          if rc = 0#i32
+                          then
+                            let a1 ←
+                              core.array.repeat 20#usize
+                                core.U32.Insts.CoreCloneClone 0#u32
+                            if gen_checked
+                            then
+                              let o3 :=
+                                as_mut_back1 (core.option.Option.Some
+                                  {
+                                    client1
+                                      with
+                                      armed_bases := a,
+                                      armed_count := i3,
+                                      stream :=
+                                        {
+                                          sa1
+                                            with
+                                            streaming := true,
+                                            gen_owned := true,
+                                            trigger_dirty := false,
+                                            backlog_dirty := false,
+                                            tail_pending := true,
+                                            overflow_seen := false,
+                                            overflow_remnant := false,
+                                            overflow_pending := false,
+                                            has_pending := false,
+                                            cur_ts := 0#u64,
+                                            prev_ts := 0#u64,
+                                            lts_clk_khz := 0#u32,
+                                            cur_words := a1,
+                                            cur_sm0_parts := 0#u32
+                                        }
+                                  })
+                              let slot1 :=
+                                as_mut_back (core.option.Option.Some
+                                  { active with owned := o3 })
+                              ok (rc, os3, slot1)
+                            else
+                              let o3 :=
+                                as_mut_back1 (core.option.Option.Some
+                                  {
+                                    client1
+                                      with
+                                      armed_bases := a,
+                                      armed_count := i3,
+                                      stream :=
+                                        {
+                                          sa1
+                                            with
+                                            streaming := true,
+                                            trigger_dirty := false,
+                                            backlog_dirty := false,
+                                            tail_pending := true,
+                                            overflow_seen := false,
+                                            overflow_remnant := false,
+                                            overflow_pending := false,
+                                            has_pending := false,
+                                            cur_ts := 0#u64,
+                                            prev_ts := 0#u64,
+                                            lts_clk_khz := 0#u32,
+                                            cur_words := a1,
+                                            cur_sm0_parts := 0#u32
+                                        }
+                                  })
+                              let slot1 :=
+                                as_mut_back (core.option.Option.Some
+                                  { active with owned := o3 })
+                              ok (rc, os3, slot1)
+                          else
+                            let o3 :=
+                              as_mut_back1 (core.option.Option.Some
+                                {
+                                  client1
+                                    with
+                                    armed_bases := a,
+                                    armed_count := i3,
+                                    stream := sa1
+                                })
+                            let slot1 :=
+                              as_mut_back (core.option.Option.Some
+                                { active with owned := o3 })
+                            ok (rc, os3, slot1)
+                    else
+                      let (brc, os1, client1) ←
+                        counter_ops.discard_stream_backlog_ops CounterOsInst os
+                          client
+                      if brc != 0#i32
+                      then
+                        let o3 :=
+                          as_mut_back1 (core.option.Option.Some client1)
+                        let slot1 :=
+                          as_mut_back (core.option.Option.Some
+                            { active with owned := o3 })
+                        ok (brc, os1, slot1)
+                      else
+                        let armed ←
+                          core.array.repeat 13#usize
+                            core.U32.Insts.CoreCloneClone 0#u32
+                        let ((rc, armed_count, trigger_dirty, backlog_dirty),
+                          os2, armed1) ←
+                          counter_ops.exec_periodic_setup_ops CounterOsInst os1
+                            profiler v (client1.gpcs, client1.max_tpc,
+                            client1.gpc_masks) interval_ns required_mask armed
+                        let (a, i3) ←
+                          if armed_count > 0#usize
+                          then ok (armed1, armed_count)
+                          else ok (client1.armed_bases, client1.armed_count)
+                        let sa ←
+                          if trigger_dirty
+                          then ok { client1.stream with trigger_dirty := true }
+                          else ok client1.stream
+                        let sa1 ←
+                          if backlog_dirty
+                          then ok { sa with backlog_dirty := true }
+                          else ok sa
+                        if rc = 0#i32
+                        then
+                          let a1 ←
+                            core.array.repeat 20#usize
+                              core.U32.Insts.CoreCloneClone 0#u32
+                          if gen_checked
+                          then
+                            let o3 :=
+                              as_mut_back1 (core.option.Option.Some
+                                {
+                                  client1
+                                    with
+                                    armed_bases := a,
+                                    armed_count := i3,
+                                    stream :=
+                                      {
+                                        sa1
+                                          with
+                                          streaming := true,
+                                          gen_owned := true,
+                                          trigger_dirty := false,
+                                          backlog_dirty := false,
+                                          tail_pending := true,
+                                          overflow_seen := false,
+                                          overflow_remnant := false,
+                                          overflow_pending := false,
+                                          has_pending := false,
+                                          cur_ts := 0#u64,
+                                          prev_ts := 0#u64,
+                                          lts_clk_khz := 0#u32,
+                                          cur_words := a1,
+                                          cur_sm0_parts := 0#u32
+                                      }
+                                })
+                            let slot1 :=
+                              as_mut_back (core.option.Option.Some
+                                { active with owned := o3 })
+                            ok (rc, os2, slot1)
+                          else
+                            let o3 :=
+                              as_mut_back1 (core.option.Option.Some
+                                {
+                                  client1
+                                    with
+                                    armed_bases := a,
+                                    armed_count := i3,
+                                    stream :=
+                                      {
+                                        sa1
+                                          with
+                                          streaming := true,
+                                          trigger_dirty := false,
+                                          backlog_dirty := false,
+                                          tail_pending := true,
+                                          overflow_seen := false,
+                                          overflow_remnant := false,
+                                          overflow_pending := false,
+                                          has_pending := false,
+                                          cur_ts := 0#u64,
+                                          prev_ts := 0#u64,
+                                          lts_clk_khz := 0#u32,
+                                          cur_words := a1,
+                                          cur_sm0_parts := 0#u32
+                                      }
+                                })
+                            let slot1 :=
+                              as_mut_back (core.option.Option.Some
+                                { active with owned := o3 })
+                            ok (rc, os2, slot1)
+                        else
+                          let o3 :=
+                            as_mut_back1 (core.option.Option.Some
+                              {
+                                client1
+                                  with
+                                  armed_bases := a,
+                                  armed_count := i3,
+                                  stream := sa1
+                              })
+                          let slot1 :=
+                            as_mut_back (core.option.Option.Some
+                              { active with owned := o3 })
+                          ok (rc, os2, slot1)
 
 /-- [rupti::counter_ops::stream_stop_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1907:0-1922:1
+    Source: 'src/core/counter_ops.rs', lines 1913:0-1928:1
     Visibility: public -/
 def counter_ops.stream_stop_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9883,7 +9277,7 @@ def counter_ops.stream_stop_slot_ops
         ok (i, os1, slot1)
 
 /-- [rupti::counter_ops::stream_drain_slot_ops]:
-    Source: 'src/core/counter_ops.rs', lines 1924:0-1939:1
+    Source: 'src/core/counter_ops.rs', lines 1930:0-1945:1
     Visibility: public -/
 def counter_ops.stream_drain_slot_ops
   {O : Type _} (CounterOsInst : counter_ops.CounterOs O) (os : O)
@@ -9924,7 +9318,7 @@ def counter_ops.stream_drain_slot_ops
         ok (t, os1, slot1, out1)
 
 /-- [rupti::counter_ops::cuda_pci_status]:
-    Source: 'src/core/counter_ops.rs', lines 1942:0-1953:1
+    Source: 'src/core/counter_ops.rs', lines 1948:0-1959:1
     Visibility: public -/
 def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   match rc with
@@ -9936,22 +9330,22 @@ def counter_ops.cuda_pci_status (rc : Std.I32) : RustM Std.I32 := do
   | _ => ok (-5)#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NOT_INITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1943:4-1943:46 -/
+    Source: 'src/core/counter_ops.rs', lines 1949:4-1949:46 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NOT_INITIALIZED : Std.I32 := 3#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_DEINITIALIZED]
-    Source: 'src/core/counter_ops.rs', lines 1944:4-1944:44 -/
+    Source: 'src/core/counter_ops.rs', lines 1950:4-1950:44 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_DEINITIALIZED : Std.I32 := 4#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_NO_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1945:4-1945:42 -/
+    Source: 'src/core/counter_ops.rs', lines 1951:4-1951:42 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 
 /-- [rupti::counter_ops::cuda_pci_status::CUDA_ERROR_INVALID_DEVICE]
-    Source: 'src/core/counter_ops.rs', lines 1946:4-1946:47 -/
+    Source: 'src/core/counter_ops.rs', lines 1952:4-1952:47 -/
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 

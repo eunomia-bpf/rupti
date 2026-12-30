@@ -1754,10 +1754,23 @@ theorem discard_stream_backlog_ops_ack_failure {O : Type} (inst : counter_ops.Co
     (positive : cur.available &&& (~~~ 31#u64) > 0#u64)
     (ack : inst.pm_update queried prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
       ok (rc, acked, reply)) :
-    counter_ops.discard_stream_backlog_ops inst os client = ok (rc, acked, client) := by
+    counter_ops.discard_stream_backlog_ops inst os client = ok (rc, acked,
+      { client with stream := { client.stream with backlog_dirty := true } }) := by
   simp at size positive err ack
   simp [counter_ops.discard_stream_backlog_ops, chan, Nat.not_lt.mpr size, profiler, init, query,
     positive, ack, err, lift]
+
+def reconciled (client : counter_ops.ClientState) (check : rm_proto.Cursor) : counter_ops.ClientState :=
+  { client with stream := { client.stream with
+      get := (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64), backlog_dirty := false,
+      overflow_pending := false, overflow_seen := false, overflow_remnant := false,
+      has_pending := false, prev_ts := 0#u64, cur_ts := 0#u64, cur_words := Array.repeat 20#usize 0#u32,
+      cur_sm0_parts := 0#u32, lts_clk_khz := 0#u32 } }
+
+def pendingDiscard (client : counter_ops.ClientState) (cur : rm_proto.Cursor) : counter_ops.ClientState :=
+  { client with stream := { client.stream with backlog_dirty :=
+      if cur.available &&& (~~~ 31#u64) > 0#u64 then true
+      else if cur.overflow ≠ 0#u8 then true else client.stream.backlog_dirty } }
 
 /-- Only whole packets are consumed. Only a successful, aligned, empty,
     overflow-free second read releases the channel and resets the accumulator. -/
@@ -1779,12 +1792,12 @@ theorem discard_stream_backlog_ops_confirm {O : Type} (inst : counter_ops.Counte
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
         ok (rc, final, check)) :
     counter_ops.discard_stream_backlog_ops inst os client =
-      if rc ≠ 0#i32 then ok (rc, final, client)
-      else if check.available ≠ 0#u64 ∨ check.overflow ≠ 0#u8 ∨ check.put &&& 31#u64 ≠ 0#u64 then ok ((-11)#i32, final, client)
-      else ok (0#i32, final, { client with stream := { client.stream with
-          get := (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64), backlog_dirty := false,
-          overflow_pending := false, overflow_seen := false, overflow_remnant := false, has_pending := false, prev_ts := 0#u64,
-          cur_ts := 0#u64, cur_words := Array.repeat 20#usize 0#u32, cur_sm0_parts := 0#u32, lts_clk_khz := 0#u32 } }) := by
+      if rc ≠ 0#i32 then ok (rc, final, pendingDiscard client cur)
+      else if check.overflow ≠ 0#u8 then ok ((-11)#i32, final,
+        { client with stream := { client.stream with backlog_dirty := true } })
+      else if check.available ≠ 0#u64 ∨ check.put &&& 31#u64 ≠ 0#u64 then
+        ok ((-11)#i32, final, pendingDiscard client cur)
+      else ok (0#i32, final, reconciled client check) := by
   obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   have nz : client.stream.buf_size.val ≠ 0 := by scalar_tac
   have rem : core.num.U64.checked_rem check.put client.stream.buf_size =
@@ -1793,8 +1806,232 @@ theorem discard_stream_backlog_ops_confirm {O : Type} (inst : counter_ops.Counte
   simp at size
   split at ack <;> rename_i amount <;> simp at amount <;> (try simp at ack) <;>
     simp [counter_ops.discard_stream_backlog_ops, chan, Nat.not_lt.mpr size, profiler, init, query,
-      amount, ack, recheck, rem, clear, lift, CoreModels.core.option.Option.unwrap_or] <;>
+      amount, ack, recheck, rem, clear, lift, CoreModels.core.option.Option.unwrap_or,
+      pendingDiscard, reconciled] <;>
     split_ifs <;> simp_all
+
+/-- Recover the actual driver exchanges from any return following a successful
+    first query. An acknowledgement error is the only exit before recheck. -/
+private theorem discard_exchanges {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried : O) (client : counter_ops.ClientState) (channel : U32)
+    (prof : profiler_ops.RmIds) (empty cur : rm_proto.Cursor)
+    (chan : client.channel = .Some channel) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (rc : I32) (final : O) (next : counter_ops.ClientState)
+    (run : counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next)) :
+    (rc ≠ 0#i32 ∧ next = { client with stream := { client.stream with backlog_dirty := true } } ∧
+      cur.available &&& (~~~ 31#u64) > 0#u64 ∧ ∃ reply,
+        inst.pm_update queried prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
+          ok (rc, final, reply)) ∨
+    ∃ acked reply crc result check,
+      (if cur.available &&& (~~~ 31#u64) > 0#u64 then
+        inst.pm_update queried prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
+          ok (0#i32, acked, reply) else queried = acked) ∧
+      inst.pm_update acked prof
+        { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+          ok (crc, result, check) := by
+  simp only [counter_ops.discard_stream_backlog_ops, chan, size, ite_false, profiler, init,
+    bind_ok, query, lift] at run
+  by_cases pos : cur.available &&& (~~~ 31#u64) > 0#u64
+  · have positive := pos
+    simp at positive
+    simp [positive] at run
+    obtain ⟨⟨arc, acked, reply⟩, ack, run⟩ := bind_success run
+    by_cases success : arc = 0#i32
+    · subst arc
+      simp at run
+      obtain ⟨⟨crc, result, check⟩, recheck, _⟩ := bind_success run
+      exact .inr ⟨acked, reply, crc, result, check, by simpa [pos, positive] using ack, recheck⟩
+    · simp [i32_val_ne_zero success] at run
+      obtain ⟨rfl, rfl, rfl⟩ := run
+      exact .inl ⟨success, by rw [chan], pos, reply, by simpa using ack⟩
+  · have zero := pos
+    simp at zero
+    simp [zero] at run
+    obtain ⟨_, _, run⟩ := bind_success run
+    obtain ⟨⟨crc, result, check⟩, recheck, _⟩ := bind_success run
+    exact .inr ⟨queried, empty, crc, result, check, by rw [ite_eq_right pos], recheck⟩
+
+/-- A failed consume, a first-read overflow, or an overflow reported by a
+    successful confirmation keeps drains locked out. Without a consume the
+    confirmation uses the OS state returned directly by the first query. -/
+theorem discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow {O : Type}
+    (inst : counter_ops.CounterOs O) (os queried : O) (client : counter_ops.ClientState)
+    (channel : U32) (prof : profiler_ops.RmIds) (empty cur : rm_proto.Cursor)
+    (chan : client.channel = .Some channel) (size : ¬ client.stream.buf_size < 32#u64)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur))
+    (rc : I32) (final : O) (next : counter_ops.ClientState)
+    (run : counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next))
+    (err : rc ≠ 0#i32)
+    (risk : cur.available &&& (~~~ 31#u64) > 0#u64 ∨ cur.overflow ≠ 0#u8 ∨
+      ∃ result check, inst.pm_update queried prof
+        { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+          ok (0#i32, result, check) ∧ check.overflow ≠ 0#u8) :
+    next.stream.backlog_dirty = true ∧
+      next = { client with stream := { client.stream with backlog_dirty := true } } := by
+  suffices next = { client with stream := { client.stream with backlog_dirty := true } } from
+    ⟨by rw [this], this⟩
+  rcases discard_exchanges inst os queried client channel prof empty cur chan size profiler init
+    query rc final next run with ⟨_, rfl, _⟩ | ⟨acked, reply, crc, result, check, ack, read⟩
+  · rfl
+  rw [discard_stream_backlog_ops_confirm inst os queried client channel prof empty cur chan size
+    profiler init query acked reply ack result crc check read] at run
+  by_cases marked : cur.available &&& (~~~ 31#u64) > 0#u64 ∨ cur.overflow ≠ 0#u8
+  · have dirty : pendingDiscard client cur = { client with stream := { client.stream with backlog_dirty := true } } := by
+      unfold pendingDiscard
+      split_ifs <;> simp_all
+    split_ifs at run <;> simp only [RustM.ok.injEq, Prod.mk.injEq] at run <;>
+      obtain ⟨rfl, rfl, rfl⟩ := run <;> first | exact dirty | rfl | contradiction
+  · rw [ite_eq_right (fun h => marked (.inl h))] at ack
+    subst acked
+    obtain ⟨_, _, overflow, flag⟩ := (or_iff_not_imp_left.mp
+      (or_assoc.mpr risk)) marked
+    rw [read] at overflow
+    simp only [RustM.ok.injEq, Prod.mk.injEq] at overflow
+    obtain ⟨rfl, rfl, rfl⟩ := overflow
+    rw [ite_eq_right (by simp), ite_eq_left flag] at run
+    simp at run
+    rw [← run.2.2]
+
+/-- A successful discard supplies witnesses for both hardware reads and for
+    the whole-packet acknowledgement between them (if any). -/
+def confirmedDiscard {O : Type} (inst : counter_ops.CounterOs O) (os after : O)
+    (client : counter_ops.ClientState) (prof : profiler_ops.RmIds) (check : rm_proto.Cursor) : Prop :=
+  ∃ channel empty queried cur acked reply,
+    client.channel = .Some channel ∧ rm_proto.Cursor.empty = ok empty ∧
+    inst.pm_update os prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, queried, cur) ∧
+    (if cur.available &&& (~~~ 31#u64) > 0#u64 then
+      inst.pm_update queried prof { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
+        ok (0#i32, acked, reply) else queried = acked) ∧
+    inst.pm_update acked prof
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+        ok (0#i32, after, check) ∧
+    check.overflow = 0#u8 ∧ check.available = 0#u64 ∧ check.put &&& 31#u64 = 0#u64
+
+theorem discard_stream_backlog_ops_success {O : Type} (inst : counter_ops.CounterOs O)
+    (os after : O) (client cleaned : counter_ops.ClientState) (prof : profiler_ops.RmIds)
+    (profiler : counter_ops.client_profiler client.root = ok prof)
+    (run : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned)) :
+    ∃ check, confirmedDiscard inst os after client prof check ∧ cleaned = reconciled client check := by
+  cases chan : client.channel with
+  | none => simp [counter_ops.discard_stream_backlog_ops, chan] at run
+  | some channel =>
+    by_cases small : client.stream.buf_size < 32#u64
+    · simp [counter_ops.discard_stream_backlog_ops, chan, small] at run
+    have exchanges := run
+    simp only [counter_ops.discard_stream_backlog_ops, chan, small, ite_false, profiler, bind_ok] at exchanges
+    obtain ⟨empty, init, exchanges⟩ := bind_success exchanges
+    obtain ⟨⟨urc, queried, cur⟩, query, _⟩ := bind_success exchanges
+    by_cases good : urc = 0#i32
+    case neg =>
+      rw [discard_stream_backlog_ops_query_failure inst os queried urc client channel prof empty cur
+        chan small profiler init query good] at run
+      simp only [RustM.ok.injEq, Prod.mk.injEq] at run
+      exact (good run.1).elim
+    subst urc
+    rcases discard_exchanges inst os queried client channel prof empty cur chan small profiler init
+      query _ after cleaned run with ⟨bad, _⟩ | ⟨acked, reply, crc, result, check, ack, read⟩
+    · exact (bad rfl).elim
+    rw [discard_stream_backlog_ops_confirm inst os queried client channel prof empty cur chan small
+      profiler init query acked reply ack result crc check read] at run
+    split at run
+    · rename_i err
+      simp only [RustM.ok.injEq, Prod.mk.injEq] at run
+      exact (err run.1).elim
+    rename_i good
+    split at run
+    · simp at run
+    rename_i clear
+    split at run
+    · simp at run
+    rename_i aligned
+    simp only [RustM.ok.injEq, Prod.mk.injEq] at run
+    obtain ⟨_, rfl, rfl⟩ := run
+    rw [not_ne_iff.mp good] at read
+    exact ⟨check, ⟨channel, empty, queried, cur, acked, reply, chan, init, query, ack, read,
+      not_ne_iff.mp clear, not_ne_iff.mp (not_or.mp aligned).1, not_ne_iff.mp (not_or.mp aligned).2⟩, rfl⟩
+
+/-- Once validation and any disarm retries have succeeded, every Start
+    returns the discard failure verbatim or runs setup in the confirmed OS
+    state. No hypothesis about the previous backlog flag is required. -/
+theorem stream_start_slot_ops_always_reconciles_before_setup (checked : Bool) {O : Type}
+    (inst : counter_ops.CounterOs O) (os final : O) (active result : counter_ops.ActiveState)
+    (client next : counter_ops.ClientState) (v : pma.Variant) (p : profiler_ops.RmIds)
+    (ns ticks : U64) (required : U32) (rc : I32)
+    (allowed : client.stream.gen_owned = true → checked = true)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (clean : client.stream.trigger_dirty = false) (idle : client.armed_count = 0#usize)
+    (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (prof : counter_ops.client_profiler client.root = ok p)
+    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+      ok (rc, final, .Some result)) (returned : result.owned = .Some next) :
+    (rc ≠ 0#i32 ∧ counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next) ∧
+      result = { active with owned := .Some next }) ∨
+    ∃ after check empty n dirty backlog bases,
+      counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, reconciled client check) ∧
+      confirmedDiscard inst os after client p check ∧
+      core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty ∧
+      counter_ops.exec_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
+        ns required empty = ok ((rc, n, dirty, backlog), final, bases) ∧
+      next.stream.get = (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64) ∧
+      next.stream.lts_clk_khz = 0#u32 ∧ next.stream.prev_ts = 0#u64 ∧ next.stream.cur_ts = 0#u64 ∧
+      next.stream.streaming = decide (rc = 0#i32) := by
+  cases active
+  simp only at owned
+  subst owned
+  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+    CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    PmaProof.all_metrics_exact, lift, valid] at run
+  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained] at run
+  obtain ⟨⟨brc, after, cleaned⟩, discard, run⟩ := bind_success run
+  by_cases success : brc = 0#i32
+  case neg =>
+    simp [i32_val_ne_zero success] at run
+    obtain ⟨rfl, rfl, rfl⟩ := run
+    simp at returned
+    subst next
+    exact .inl ⟨success, discard, rfl⟩
+  subst brc
+  obtain ⟨check, confirmed, rfl⟩ :=
+    discard_stream_backlog_ops_success inst os after client cleaned p prof discard
+  simp at run
+  obtain ⟨empty, init, run⟩ := bind_success run
+  obtain ⟨⟨⟨status, n, dirty, backlog⟩, last, bases⟩, setup, run⟩ := bind_success run
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_success run
+  obtain ⟨s, trigger, run⟩ := bind_success run
+  obtain ⟨t, flag, run⟩ := bind_success run
+  have frame : t.get = (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64) ∧
+      t.lts_clk_khz = 0#u32 ∧ t.prev_ts = 0#u64 ∧ t.cur_ts = 0#u64 ∧ t.streaming = false := by
+    split at flag <;> split at trigger <;> simp at flag trigger <;>
+      rw [← flag, ← trigger] <;> exact ⟨rfl, rfl, rfl, rfl, stopped⟩
+  obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
+  simp [clear] at run
+  split at run
+  · rename_i success
+    split at run <;> simp at run <;> obtain ⟨rfl, rfl, rfl⟩ := run <;>
+      simp at returned <;> subst next <;>
+      exact .inr ⟨after, check, empty, n, dirty, backlog, bases, discard, confirmed, init, setup,
+        frame.1, rfl, rfl, rfl, by simp [success]⟩
+  · rename_i failure
+    simp at run
+    obtain ⟨rfl, rfl, rfl⟩ := run
+    simp at returned
+    subst next
+    refine .inr ⟨after, check, empty, n, dirty, backlog, bases, discard, confirmed, init, setup,
+      frame.1, frame.2.1, frame.2.2.1, frame.2.2.2.1, ?_⟩
+    simp [failure, frame.2.2.2.2]
 
 theorem stream_start_slot_ops_discard_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -1802,7 +2039,7 @@ theorem stream_start_slot_ops_discard_failure (checked : Bool) {O : Type} (inst 
     (cleaned : counter_ops.ClientState)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (clean : client.stream.trigger_dirty = false) (stale : client.stream.backlog_dirty = true)
+    (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (valid : required &&& ~~~1048575#u32 = 0#u32)
@@ -1817,7 +2054,7 @@ theorem stream_start_slot_ops_discard_failure (checked : Bool) {O : Type} (inst 
   simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     PmaProof.all_metrics_exact, lift, valid]
-  simp [control_allowed allowed, programmed, period, prof, clean, stale, idle, stopped, drained, discard, i32_val_ne_zero err]
+  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained, discard, i32_val_ne_zero err]
 
 theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os after final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -1825,7 +2062,7 @@ theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (
     (cleaned : counter_ops.ClientState)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (clean : client.stream.trigger_dirty = false) (stale : client.stream.backlog_dirty = true)
+    (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (valid : required &&& ~~~1048575#u32 = 0#u32)
@@ -1851,26 +2088,31 @@ theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (
     PmaProof.all_metrics_exact, lift, valid]
   obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   have positive : 0 < n.val := by scalar_tac
-  simp [control_allowed allowed, programmed, period, prof, clean, stale, idle, stopped, drained, discard, init, setup, positive, clear]
+  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained, discard, init, setup, positive, clear]
   cases checked <;> simp
 
 theorem stream_start_slot_ops_retains_rollback (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
-    (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (os after final : O) (cleaned : counter_ops.ClientState) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (empty bases : Array U32 13#usize) (rc : I32) (n : Usize) (dirty backlog : Bool) (live : n > 0#usize)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (clean : client.stream.trigger_dirty = false) (fresh : client.stream.backlog_dirty = false)
+    (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (valid : required &&& ~~~1048575#u32 = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
+    (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
-    (setup : counter_ops.exec_periodic_setup_ops inst os p v
-      (client.gpcs, client.max_tpc, client.gpc_masks) ns required empty = ok ((rc, n, dirty, backlog), final, bases))
+    (setup : counter_ops.exec_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty = ok ((rc, n, dirty, backlog), final, bases))
     (error : rc ≠ 0#i32) :
     counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
-      ok (rc, final, .Some { active with owned := .Some { client with armed_bases := bases, armed_count := n, stream := { client.stream with trigger_dirty := dirty, backlog_dirty := backlog } } }) := by
+      ok (rc, final, .Some { active with owned := .Some { cleaned with armed_bases := bases, armed_count := n, stream :=
+        { cleaned.stream with
+          trigger_dirty := dirty, backlog_dirty := backlog } } }) := by
+  obtain ⟨check, _, reconciledState⟩ :=
+    discard_stream_backlog_ops_success inst os after client cleaned p prof discard
   cases active
   simp only at owned
   subst owned
@@ -1878,33 +2120,39 @@ theorem stream_start_slot_ops_retains_rollback (checked : Bool) {O : Type} (inst
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     PmaProof.all_metrics_exact, lift, valid]
   have positive : 0 < n.val := by scalar_tac
-  simp [control_allowed allowed, programmed, period, prof, clean, fresh, idle, stopped, drained, init, setup, positive, error]
-  cases dirty <;> cases backlog <;> simp
+  simp [control_allowed allowed, programmed, period, prof, clean, discard, idle, stopped, drained, init, setup, positive, error]
+  cases dirty <;> cases backlog <;> simp [reconciledState, reconciled, clean]
 
 theorem stream_start_slot_ops_setup_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
-    (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (os after final : O) (cleaned : counter_ops.ClientState) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (empty bases : Array U32 13#usize) (rc : I32) (backlog : Bool)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (clean : client.stream.trigger_dirty = false) (fresh : client.stream.backlog_dirty = false)
+    (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (valid : required &&& ~~~1048575#u32 = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
+    (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
-    (setup : counter_ops.exec_periodic_setup_ops inst os p v
-      (client.gpcs, client.max_tpc, client.gpc_masks) ns required empty = ok ((rc, 0#usize, false, backlog), final, bases))
+    (setup : counter_ops.exec_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty = ok ((rc, 0#usize, false, backlog), final, bases))
     (error : rc ≠ 0#i32) :
     counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
-      ok (rc, final, .Some { active with owned := .Some { client with stream := { client.stream with backlog_dirty := backlog } } }) := by
+      ok (rc, final, .Some { active with owned := .Some { cleaned with stream :=
+        { cleaned.stream with backlog_dirty := backlog } } }) := by
+  obtain ⟨check, _, reconciledState⟩ :=
+    discard_stream_backlog_ops_success inst os after client cleaned p prof discard
   cases active
   simp only at owned
   subst owned
   simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     PmaProof.all_metrics_exact, lift, valid]
-  cases backlog <;> simp [control_allowed allowed, programmed, period, prof, clean, fresh, idle, stopped, drained, init, setup, error]
+  cases backlog <;> simp [control_allowed allowed, programmed, period, prof, clean, discard, idle,
+    stopped, drained, init, setup, error]
+  simp [reconciledState, reconciled]
 
 /-- An invalid period leaves the active stream and its armed units unchanged. -/
 theorem stream_start_slot_ops_bad_interval_preserves_armed (checked : Bool) (s : CntLog) (required : U32)
@@ -1984,6 +2232,66 @@ theorem drain_client_ops_dirty_busy {O : Type} (inst : counter_ops.CounterOs O)
   cases h : client.stream.trigger_dirty <;> simp [h] at dirty <;>
     simp [counter_ops.drain_client_ops, owned, core.option.Option.as_mut, chan, mapped,
       Nat.not_lt.mpr size, h, dirty] <;> rw [← owned]
+
+/-- Late packets on a previously confirmed stopped channel. A failed
+    discard leaves the collector stopped and the next drain busy. Otherwise
+    setup receives the state after acknowledgement and clean confirmation. -/
+theorem stream_start_slot_ops_late_stopped_packets {O : Type} (inst : counter_ops.CounterOs O)
+    (os queried final : O) (active result : counter_ops.ActiveState)
+    (client next : counter_ops.ClientState) (v : pma.Variant) (p : profiler_ops.RmIds)
+    (ns ticks : U64) (required channel : U32) (rc : I32) (empty cur : rm_proto.Cursor)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (clean : client.stream.trigger_dirty = false) (idle : client.armed_count = 0#usize)
+    (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
+    (fresh : client.stream.backlog_dirty = false)
+    (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
+    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (prof : counter_ops.client_profiler client.root = ok p)
+    (chan : client.channel = .Some channel) (size : ¬ client.stream.buf_size < 32#u64)
+    (mapped : client.mapping.address ≠ 0#usize) (init : rm_proto.Cursor.empty = ok empty)
+    (query : inst.pm_update os p
+      { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } = ok (0#i32, queried, cur))
+    (late : cur.available &&& (~~~ 31#u64) > 0#u64)
+    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns required true =
+      ok (rc, final, .Some result)) (returned : result.owned = .Some next) :
+    (rc ≠ 0#i32 ∧ counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next) ∧
+      next.stream.streaming = false ∧ next.armed_count = 0#usize ∧
+      next.stream.backlog_dirty = true ∧ next.stream.backlog_dirty ≠ client.stream.backlog_dirty ∧
+      ∀ out, counter_ops.drain_client_ops inst final result out =
+        ok (((-16)#i32, 0#usize, false), final, result, out)) ∨
+    ∃ acked reply after check armed n dirty backlog bases,
+      inst.pm_update queried p { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
+        ok (0#i32, acked, reply) ∧
+      inst.pm_update acked p
+        { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } =
+          ok (0#i32, after, check) ∧
+      check.overflow = 0#u8 ∧ check.available = 0#u64 ∧ check.put &&& 31#u64 = 0#u64 ∧
+      counter_ops.exec_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
+        ns required armed = ok ((rc, n, dirty, backlog), final, bases) ∧
+      next.stream.get = (⟨check.put.bv % client.stream.buf_size.bv⟩ : U64) ∧
+      next.stream.lts_clk_khz = 0#u32 ∧ next.stream.prev_ts = 0#u64 ∧ next.stream.cur_ts = 0#u64 ∧
+      next.stream.streaming = decide (rc = 0#i32) := by
+  rcases stream_start_slot_ops_always_reconciles_before_setup true inst os final active result
+    client next v p ns ticks required rc (fun _ => rfl) owned programmed clean idle stopped drained
+    period valid prof run returned with ⟨err, discard, _⟩ |
+      ⟨after, check, armed, n, dirty, backlog, bases, _, confirmed, _, setup, frame⟩
+  · obtain ⟨marked, rfl⟩ := discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow inst os
+      queried client channel p empty cur chan size prof init query rc final next discard err (.inl late)
+    refine .inl ⟨err, discard, stopped, idle, marked, by simp [fresh], ?_⟩
+    intro out
+    exact drain_client_ops_dirty_busy inst final result _ out channel returned chan mapped size (.inr marked)
+  · obtain ⟨ch, cursor, first, data, acked, reply, channelEq, initial, read, ack, recheck,
+        clear, none, aligned⟩ := confirmed
+    rw [chan] at channelEq
+    rw [init] at initial
+    simp at channelEq initial
+    subst ch cursor
+    rw [query] at read
+    simp only [RustM.ok.injEq, Prod.mk.injEq] at read
+    obtain ⟨_, rfl, rfl⟩ := read
+    rw [ite_eq_left late] at ack
+    exact .inr ⟨acked, reply, after, check, armed, n, dirty, backlog, bases, ack, recheck,
+      clear, none, aligned, setup, frame⟩
 
 private theorem snapshot_write_length (out : Slice counter_ops.FullSnapshot) (n : Usize)
     (slot : core.option.Option counter_ops.FullSnapshot)
@@ -2581,7 +2889,9 @@ theorem discard_stream_backlog_ops_aligned {O : Type} (inst : counter_ops.Counte
       obtain ⟨⟨_, _, _⟩, _, run⟩ := bind_success run
       simp at run
       split at run
-      case isFalse => simp at run; exact run.2.2 ▸ start
+      case isFalse => simp at run; rw [← run.2.2]; exact start
+    case' isFalse =>
+      obtain ⟨_, _, run⟩ := bind_success run
     all_goals
       obtain ⟨⟨_, _, check⟩, _, run⟩ := bind_success run
       simp [clear, core.num.U64.checked_rem, HMod.hMod, UScalar.rem, nz,
@@ -3073,10 +3383,12 @@ private theorem onReturn_if {α : Type} (c : Prop) [Decidable c] (x y : RustM α
     onReturn (if c then x else y) p ↔ (c → onReturn x p) ∧ (¬c → onReturn y p) := by
   split <;> simp_all
 
-private theorem discard_owner {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+theorem discard_stream_backlog_ops_preserves_gen_owned {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (client : counter_ops.ClientState) :
-    onReturn (counter_ops.discard_stream_backlog_ops inst os client)
-      (fun r => r.2.2.stream.gen_owned = client.stream.gen_owned) := by
+    ∀ r, counter_ops.discard_stream_backlog_ops inst os client = ok r →
+      r.2.2.stream.gen_owned = client.stream.gen_owned := by
+  change onReturn (counter_ops.discard_stream_backlog_ops inst os client)
+    (fun r => r.2.2.stream.gen_owned = client.stream.gen_owned)
   cases h : client.channel <;>
     simp [counter_ops.discard_stream_backlog_ops, h, onReturn_bind, onReturn_if, onReturn_ok,
       Prod.forall]
@@ -3118,7 +3430,7 @@ private theorem start_claimed {O : Type} (inst : counter_ops.CounterOs O) (os : 
       have hb := backlog_update _ _ _ (by assumption)
       have ht := trigger_update _ _ _ (by assumption)
       rw [hb, ht]
-    have hd := discard_owner _ _ _ _ (by assumption)
+    have hd := discard_stream_backlog_ops_preserves_gen_owned _ _ _ _ (by assumption)
     first | exact hd | exact hd.trans g
 
 private theorem start_unclaimed {O : Type} (inst : counter_ops.CounterOs O) (os : O)
@@ -3138,7 +3450,7 @@ private theorem start_unclaimed {O : Type} (inst : counter_ops.CounterOs O) (os 
       have hb := backlog_update _ _ _ (by assumption)
       have ht := trigger_update _ _ _ (by assumption)
       rw [hb, ht]
-    have hd := discard_owner _ _ _ _ (by assumption)
+    have hd := discard_stream_backlog_ops_preserves_gen_owned _ _ _ _ (by assumption)
     first | exact hd | exact hd.trans g
 
 /-- A checked Start claims the collector on success and preserves its prior

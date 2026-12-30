@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,713 theorems** across **26,653 audited declarations**.
+The build checks **2,722 theorems** across **26,673 audited declarations**.
 
 - **Executable value semantics** cover **569/569 production functions**
   (**795/795** including 226 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,610 distinct MIR bodies** and
-  **33,998 blocks** across
+  **33,999 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,209** kernel-checked `Requires` claims in **1,207** theorems.
+  contains **1,210** kernel-checked `Requires` claims in **1,208** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -335,15 +335,31 @@ shutdown call, retained count and both flags in the returned tuple.
 
 `drain_client_ops_dirty_busy` proves that either dirty flag on a mapped
 channel returns `-16` before cursor access, leaving state and output intact.
-After disarm, `discard_stream_backlog_ops_confirm` proves the discard
-acknowledges only `available & !31` bytes, skipping zero. The second
-cursor must report zero bytes, no overflow and `put & 31 == 0`. Otherwise
-cleanup returns `-11`. Cursor errors propagate and leave the client
-unchanged, even if the driver already consumed bytes. Success sets
-`get = put % buf_size` exactly, clears the backlog and resets the partial sample,
-timestamps, overflow flags and LTS clock. The Start proofs place discard
-before setup, preserve the reconciled cursor on success and rule out setup
-after a failed discard.
+After disarm, `stream_start_slot_ops_always_reconciles_before_setup`
+covers both values of `backlog_dirty`. A failed discard returns its error
+and state without setup. On success, `discard_stream_backlog_ops_success`
+identifies the two hardware reads and the acknowledgement of
+`available & !31` bytes between them when that amount is positive.
+The confirming read must report zero bytes, no overflow and
+`put & 31 == 0`. Otherwise Start returns `-11` or the driver error.
+Setup receives the confirmed OS state. The collector sets
+`get = put % buf_size` and clears the partial sample, timestamps,
+overflow flags and LTS clock.
+
+`discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow` proves that a
+failed discard leaves the backlog dirty after any acknowledgement attempt
+or overflow on either successful read. `discard_stream_backlog_ops_preserves_gen_owned`
+covers every return. The MIR proofs place the dirty write before the
+acknowledgement, before rechecking a first-read overflow and before
+returning an overflow error on the second read. Every path from Start
+entry to setup passes through discard.
+
+`stream_start_slot_ops_late_stopped_packets` starts from a clean stopped
+channel with no pending tail. When the first read reports whole packets,
+checked Start acknowledges them and confirms the cursor before setup.
+If discard fails after that read,
+the collector stays stopped with no armed units and Drain returns `-16`
+without changing the output.
 
 `stream_start_slot_ops_active_busy` proves that a valid restart returns
 `-16` with the entire slot and OS state unchanged when streaming or
@@ -598,26 +614,27 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,755 |
+| Verified safe Rust modules (`src/core/`) | 9,760 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,294 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,257 |
+| Total | 33,262 |
 
-The verified core accounts for **29.33%** of production SLOC. The native
-TCB accounts for **23,502 SLOC (70.67%)**, including the 113-line atomic
+The verified core accounts for **29.34%** of production SLOC. The native
+TCB accounts for **23,502 SLOC (70.66%)**, including the 113-line atomic
 adapter and 23,389 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.417. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
-complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
+complexity of 20. The same method gives 17 for `stream_start_slot_ops`,
+10 for `discard_stream_backlog_ops`,
 3 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
 The drain helpers reach 18 in `drain_client_ops` and 13 in
 `drain_batches_ops`. The others score at most 10.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 57 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 58 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

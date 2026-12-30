@@ -1755,7 +1755,7 @@ pub fn drain_client_ops<O: CounterOs>(
     drain_passes_ops(os, client, channel, peak, avail, out)
 }
 
-/// After disarming, discard failed activation records or gap remnants without decoding them.
+/// Discard stopped-channel packets, including late DMA after an empty tail drain.
 /// Reconcile the software cursor only after a second, clean hardware read.
 pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
     let Some(channel) = client.channel else {
@@ -1777,6 +1777,8 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     }
     let avail = cur.available & !31;
     if avail > 0 {
+        // Block drains until confirmation, even if the acknowledgement fails.
+        client.stream.backlog_dirty = true;
         let mut ack = Cursor::empty();
         ack.channel = channel;
         ack.consumed = avail;
@@ -1784,6 +1786,8 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
         if arc != 0 {
             return arc;
         }
+    } else if cur.overflow != 0 {
+        client.stream.backlog_dirty = true;
     }
     let mut check = Cursor::empty();
     check.channel = channel;
@@ -1794,7 +1798,11 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     if crc != 0 {
         return crc;
     }
-    if check.available != 0 || check.overflow != 0 || (check.put & 31) != 0 {
+    if check.overflow != 0 {
+        client.stream.backlog_dirty = true;
+        return -11;
+    }
+    if check.available != 0 || (check.put & 31) != 0 {
         return -11;
     }
     client.stream.get = check.put.checked_rem(size).unwrap_or(0);
@@ -1855,11 +1863,9 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         }
         client.armed_count = 0;
     }
-    if client.stream.backlog_dirty {
-        let brc = discard_stream_backlog_ops(os, client);
-        if brc != 0 {
-            return brc;
-        }
+    let brc = discard_stream_backlog_ops(os, client);
+    if brc != 0 {
+        return brc;
     }
     let mut armed = [0u32; 13];
     let (rc, armed_count, trigger_dirty, backlog_dirty) = exec_periodic_setup_ops(

@@ -29,13 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,713 theorems across 26,653 audited declarations |
+| Lean audit | 2,722 theorems across 26,673 audited declarations |
 | Extracted functions | 569/569 production, 795/795 including 226 loop definitions and bodies |
-| Control flow | 2,610 MIR bodies and 33,998 blocks across 44/44 Rust files, 1,209 `Requires` claims in 1,207 theorems |
-| Production code | 33,257 SLOC, including 9,755 verified core (29.33%) and 23,502 native TCB (70.67%) |
+| Control flow | 2,610 MIR bodies and 33,999 blocks across 44/44 Rust files, 1,210 `Requires` claims in 1,208 theorems |
+| Production code | 33,262 SLOC, including 9,760 verified core (29.34%) and 23,502 native TCB (70.66%) |
 | Native code | 23,389 FFI/C SLOC (2,294 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Rust tests | 48 collector, 3 CUPTI and 57 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Stream cyclomatic complexity | 17 for `stream_start_slot_ops` and 10 for `discard_stream_backlog_ops` |
+| Rust tests | 48 collector, 3 CUPTI and 58 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
@@ -50,6 +51,15 @@ confirmation, terminal overflow or late packets. A checked drain took
 the first of three late triggers. Unchecked drains of capacity zero and
 one both failed, and the checked reader recovered the remaining timestamps
 at 200,000 and 300,000 ns.
+
+When checked Start ran before another drain, it discarded all 128 late
+bytes, including a 3,917,000 kHz LTS record. A rejected acknowledgement
+and overflow on the confirming read each blocked Drain with `-EBUSY`.
+Neither attempt wrote registers. A clean retry resumed at byte 128 with
+zero samples, timestamps and LTS peak. The next 96 bytes produced only
+the new timestamps at 2,000,000 and 2,100,000 ns and the new peak of
+92,016,000,000 sectors/s. With zero bytes available, overflow on the
+first read followed by a query error also blocked Drain.
 
 The mock driver committed unit writes before returning incorrect counts
 or an ioctl error.
