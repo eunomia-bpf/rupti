@@ -3,6 +3,39 @@ import Rupti.Extraction
 open Aeneas Aeneas.Std RustM WP rupti
 namespace ActivityConfig
 
+-- Query, synchronize and wait use the first argument. Event recording
+-- uses the second. Event-only and context/device calls have no stream.
+theorem sync_stream_slots :
+    activity.etbl_stream_arg_slot 6#u32 125#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 126#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 295#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 436#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 439#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 440#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 131#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 132#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 147#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 239#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 240#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 247#u32 = ok 0#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 119#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 441#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 587#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 588#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 135#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 242#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 370#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 371#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 17#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 120#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 121#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 800#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 126#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 137#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 138#u32 = ok (-1)#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 165#u32 = ok (-1)#i32 := by
+  repeat' constructor
+
 theorem scope (c s rc rs : U32) :
     activity.flush_matches c s rc rs ⦃ b => b = true ↔
       (c = 0#u32 ∨ c = rc) ∧ (s = 0#u32 ∨ s = rs) ⦄ := by

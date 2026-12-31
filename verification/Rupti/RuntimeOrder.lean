@@ -2842,15 +2842,15 @@ theorem etbl_acquire_ring_find_before_ring_at :
 
 theorem etbl_acquire_ring_at_before_pin :
     Requires «cupti_etbl_acquire_ring» 3 "core::sync::atomic::fetch_add" "rupti_cupti::etbl::ring_at" :=
-  requires_of_cut _ _ _ _ [0, 1, 17] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 20] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_acquire_pin_before_ctx_verify :
     Requires «cupti_etbl_acquire_ring» 4 "core::sync::atomic::load" "core::sync::atomic::fetch_add" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 14, 15, 16, 17] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 17, 18, 19, 20] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_acquire_verify_before_unpin :
     Requires «cupti_etbl_acquire_ring» 6 "core::sync::atomic::fetch_sub" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 14, 15, 16, 17] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 17, 18, 19, 20] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_abort_held_ring_at_before_storage :
     Requires «cupti_etbl_abort_held_ring» 3 "core::cell::get" "rupti_cupti::etbl::ring_at" :=
@@ -2866,43 +2866,43 @@ theorem etbl_init_ring_bounds_before_load_fn :
 
 theorem etbl_init_ring_load_before_alloc :
     Requires «cupti_etbl_init_claimed_ring» 9 "Indirect" "rupti_cupti::dyn_graph::load_fn" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_alloc_before_zero :
     Requires «cupti_etbl_init_claimed_ring» 36 "core::ptr::write_bytes" "Indirect" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_zero_before_mmap :
     Requires «cupti_etbl_init_claimed_ring» 38 "rupti_cupti::ffi::mmap_anon" "core::ptr::write_bytes" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 83, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_mmap_before_calibrate :
     Requires «cupti_etbl_init_claimed_ring» 48 "rupti_cupti::etbl::calibrate_ring" "rupti_cupti::ffi::mmap_anon" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 83, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_cal_before_remember_ctx :
     Requires «cupti_etbl_init_claimed_ring» 50 "rupti_cupti::ffi::remember_context" "rupti_cupti::etbl::calibrate_ring" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_remember_before_qmd_init :
     Requires «cupti_etbl_init_claimed_ring» 57 "rupti_cupti::qmd::qmd_init_ring" "rupti_cupti::ffi::remember_context" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_init_ring_qmd_init_before_tls :
     Requires «cupti_etbl_init_claimed_ring» 62 "rupti_cupti::etbl::tls_ptr" "rupti_cupti::qmd::qmd_init_ring" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_ensure_ring_fork_before_errno :
-    Requires «cupti_etbl_ensure_ring_stream» 26 "rupti_cupti::common::new" "rupti_cupti::ffi::in_fork_child" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 25, 46, 47, 54] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_ensure_ring_stream» 27 "rupti_cupti::common::new" "rupti_cupti::ffi::in_fork_child" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 26, 47, 54, 55, 56] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_ensure_ring_cap_before_errno :
-    Requires «cupti_etbl_ensure_ring_stream» 26 "rupti_cupti::common::new" "rupti_cupti::etbl::etbl_stream_capturing" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 46, 47, 54] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_ensure_ring_stream» 27 "rupti_cupti::common::new" "rupti_cupti::etbl::etbl_stream_capturing" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 26, 47, 54, 55, 56] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_ensure_ring_cas_before_init :
-    Requires «cupti_etbl_ensure_ring_stream» 42 "rupti_cupti::etbl::init_claimed_ring" "core::sync::atomic::compare_exchange" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_ensure_ring_stream» 43 "rupti_cupti::etbl::init_claimed_ring" "core::sync::atomic::compare_exchange" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_retire_drain_bounded_lock :
     Requires cupti_etbl_acquire_drain_lock 1 "rupti_cupti::state::acquire" "Switch" :=
@@ -3013,12 +3013,12 @@ theorem etbl_commit_slot_ring_before_storage :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_inst_budget_before_ensure :
-    Requires «cupti_etbl_graph_begin_inst» 26 "rupti_cupti::etbl::ensure_ring" "rupti_cupti::graphs::graph_budget_val" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 37, 39, 40] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_begin_inst» 27 "rupti_cupti::etbl::ensure_ring" "rupti_cupti::graphs::graph_budget_val" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 38, 40, 41, 42] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_inst_ensure_before_begin :
-    Requires «cupti_etbl_graph_begin_inst» 32 "rupti_cupti::graphs::etbl_graph_inst_begin" "rupti_cupti::etbl::ensure_ring" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 36, 37, 39, 40] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_begin_inst» 33 "rupti_cupti::graphs::etbl_graph_inst_begin" "rupti_cupti::etbl::ensure_ring" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 37, 38, 40, 41, 42] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_whole_cap_before_gpu_begin :
     Requires cupti_etbl_graph_launch_whole 21 "rupti_cupti::timing::gpu_begin" "rupti_cupti::ffi::dyn_capturing" :=
@@ -3033,20 +3033,20 @@ theorem etbl_graph_qmd_ring_before_has_tramp :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 35] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_begin_lock_before_whole :
-    Requires «cupti_etbl_graph_begin_launch» 24 "rupti_cupti::etbl::graph_launch_whole" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 67, 68, 69, 70] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_begin_launch» 25 "rupti_cupti::etbl::graph_launch_whole" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 68, 69, 70, 71, 72] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_begin_lock_before_qmd :
-    Requires «cupti_etbl_graph_begin_launch» 35 "rupti_cupti::etbl::graph_launch_qmd" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 67, 68, 69, 70] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_begin_launch» 36 "rupti_cupti::etbl::graph_launch_qmd" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 68, 69, 70, 71, 72] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_begin_lock_before_dyn :
-    Requires «cupti_etbl_graph_begin_launch» 43 "rupti_cupti::graphs::etbl_graph_launch_begin_dyn" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 67, 68, 69, 70] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_begin_launch» 44 "rupti_cupti::graphs::etbl_graph_launch_begin_dyn" "rupti_cupti::graphs::etbl_graph_launch_lock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 68, 69, 70, 71, 72] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_graph_end_in_alloc_before_gpu_end :
-    Requires «cupti_etbl_graph_end_launch» 3 "rupti_cupti::timing::gpu_end_rs" "rupti_cupti::etbl::etbl_set_in_alloc" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_graph_end_launch» 4 "rupti_cupti::timing::gpu_end_rs" "rupti_cupti::etbl::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_update_end_null_before_update_node :
     Requires «cupti_etbl_update_end» 62 "rupti_cupti::graphs::etbl_graph_update_node" "core::ptr::const_ptr::is_null" :=
@@ -3057,16 +3057,16 @@ theorem etbl_api_stream_slot_before_ptsz :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 37, 38] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_capture_leaf_stream_before_load :
-    Requires «cupti_etbl_capture_leaf» 24 "rupti_cupti::dyn_graph::load_fn" "rupti_cupti::etbl::api_stream" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 49, 50] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_capture_leaf» 13 "rupti_cupti::dyn_graph::load_fn" "rupti_cupti::etbl::api_stream" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_capture_leaf_in_alloc_before_call :
-    Requires «cupti_etbl_capture_leaf» 29 "Indirect" "rupti_cupti::etbl::etbl_set_in_alloc" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 46, 47, 48, 49, 50] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_capture_leaf» 18 "Indirect" "rupti_cupti::etbl::etbl_set_in_alloc" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 35, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_capture_leaf_call_before_capture :
-    Requires «cupti_etbl_capture_leaf» 39 "rupti_cupti::graphs::capture_stream" "Indirect" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 46, 47, 48, 49, 50] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_capture_leaf» 28 "rupti_cupti::graphs::capture_stream" "Indirect" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 35, 36, 37, 38, 39] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_check_cap_in_alloc_before_query :
     Requires «cupti_etbl_check_stream_capture_add» 1 "rupti_cupti::ffi::dyn_capturing" "rupti_cupti::etbl::etbl_set_in_alloc" :=
@@ -3078,11 +3078,11 @@ theorem etbl_check_cap_query_before_add :
 
 theorem etbl_drv_exit_cap_rm_before_del :
     Requires «cupti_etbl_driver_exit_capture» 27 "rupti_cupti::etbl::cap_stream_del" "rupti::activity::capture_should_remove_stream" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_drv_exit_cap_change_before_sync :
-    Requires «cupti_etbl_driver_exit_capture» 14 "rupti_cupti::etbl::etbl_sync_domains" "rupti_cupti::ffi::capture_change" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_driver_exit_capture» 15 "rupti_cupti::etbl::etbl_sync_domains" "rupti_cupti::ffi::capture_change" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_emit_sync_ptsz_before_resolve :
     Requires cupti_etbl_emit_sync 26 "rupti_cupti::etbl::resolve_stream" "rupti::hw_stamp::etbl_is_ptsz_api" :=
@@ -3190,19 +3190,19 @@ theorem etbl_on_cb_fork_before_tls :
 
 theorem etbl_on_cb_exiting_before_tls :
     Requires «cupti_etbl_etbl_on_callback» 8 "rupti_cupti::etbl::tls_ptr" "rupti_cupti::ffi::users_exiting" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 7, 29, 30] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 7, 31, 32] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_on_cb_tid_before_on_api :
-    Requires «cupti_etbl_etbl_on_callback» 17 "rupti_cupti::etbl::on_api" "rupti_cupti::ffi::ensure_tid_pid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_etbl_on_callback» 18 "rupti_cupti::etbl::on_api" "rupti_cupti::ffi::ensure_tid_pid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 30, 31, 32] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_on_cb_tid_before_hw_domain :
-    Requires «cupti_etbl_etbl_on_callback» 23 "rupti_cupti::etbl::on_hw_domain" "rupti_cupti::ffi::ensure_tid_pid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_etbl_on_callback» 24 "rupti_cupti::etbl::on_hw_domain" "rupti_cupti::ffi::ensure_tid_pid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 30, 31, 32] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_on_cb_tid_before_aux_domain :
-    Requires «cupti_etbl_etbl_on_callback» 25 "rupti_cupti::etbl::on_aux_domain" "rupti_cupti::ffi::ensure_tid_pid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_etbl_etbl_on_callback» 26 "rupti_cupti::etbl::on_aux_domain" "rupti_cupti::ffi::ensure_tid_pid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 30, 31, 32] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_fetch_core_tables_before_probe :
     Requires «cupti_etbl_fetch_core_tables» 9 "rupti_cupti::etbl::probe_ptimer" "rupti_cupti::etbl::fetch_table" :=
@@ -3261,16 +3261,16 @@ theorem etbl_sync_once_want_api_before_diff :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 67, 68, 69] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_sync_domains_sigs_before_lock :
-    Requires cupti_etbl_etbl_sync_domains 16 "rupti_cupti::etbl::lock_sync" "rupti_cupti::etbl::compute_sigs" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 37, 38, 39, 40] (by decide +kernel) (by decide +kernel)
+    Requires cupti_etbl_etbl_sync_domains 17 "rupti_cupti::etbl::lock_sync" "rupti_cupti::etbl::compute_sigs" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 38, 39, 40, 41, 42] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_sync_domains_lock_before_step :
-    Requires cupti_etbl_etbl_sync_domains 27 "rupti_cupti::etbl::sync_domains_once" "rupti_cupti::etbl::lock_sync" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 36, 37, 38, 39, 40] (by decide +kernel) (by decide +kernel)
+    Requires cupti_etbl_etbl_sync_domains 28 "rupti_cupti::etbl::sync_domains_once" "rupti_cupti::etbl::lock_sync" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 37, 38, 39, 40, 41, 42] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_sync_domains_lock_before_unlock :
-    Requires cupti_etbl_etbl_sync_domains 33 "rupti_cupti::etbl::unlock_sync" "rupti_cupti::etbl::lock_sync" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 36, 37, 38, 39, 40] (by decide +kernel) (by decide +kernel)
+    Requires cupti_etbl_etbl_sync_domains 34 "rupti_cupti::etbl::unlock_sync" "rupti_cupti::etbl::lock_sync" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 37, 38, 39, 40, 41, 42] (by decide +kernel) (by decide +kernel)
 
 theorem etbl_finalize_clear_before_active :
     Requires cupti_etbl_etbl_finalize 2 "rupti_cupti::etbl::etbl_active" "rupti_cupti::etbl::cap_stream_clear" :=
@@ -3403,24 +3403,24 @@ theorem state_shutdown_child_skips_profiler {trace k}
   excludes_walk [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] (by decide +kernel) path (by decide +kernel)
 
 theorem state_tls_alloc_tls_core_before_setspecific :
-    Requires cupti_state_tls_page_alloc 69 "rupti_cupti::ffi::tls_set_specific" "rupti_cupti::state::tls_core" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_tls_page_alloc 57 "rupti_cupti::ffi::tls_set_specific" "rupti_cupti::state::tls_core" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 62, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73] (by decide +kernel) (by decide +kernel)
 
 theorem state_tls_alloc_null_check_before_mmap :
-    Requires cupti_state_tls_page_alloc 51 "rupti_cupti::ffi::mmap_anon" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_tls_page_alloc 47 "rupti_cupti::ffi::mmap_anon" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73] (by decide +kernel) (by decide +kernel)
 
 theorem state_tls_dtor_null_check_before_zero :
-    Requires «cupti_state_tls_page_dtor» 13 "core::ptr::write_bytes" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 26] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_state_tls_page_dtor» 10 "core::ptr::write_bytes" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem state_tls_dtor_zero_before_clear_slot :
-    Requires «cupti_state_tls_page_dtor» 16 "core::sync::atomic::store" "core::ptr::write_bytes" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 21, 22, 23, 24, 25, 26] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_state_tls_page_dtor» 13 "core::sync::atomic::store" "core::ptr::write_bytes" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, 20, 21, 22, 23] (by decide +kernel) (by decide +kernel)
 
 theorem state_tls_dtor_null_check_before_munmap :
-    Requires «cupti_state_tls_page_dtor» 22 "rupti_cupti::ffi::munmap_anon" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 26] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_state_tls_page_dtor» 19 "rupti_cupti::ffi::munmap_anon" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem state_flush_all_begin_before_etbl_drain :
     Requires cupti_state_flush_scope 32 "rupti_cupti::etbl::etbl_drain" "rupti_cupti::state::begin" :=
@@ -3483,20 +3483,20 @@ theorem state_push_ext_fork_before_exiting :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem state_push_ext_inside_before_stack :
-    Requires «cupti_state_rs_cupti_activity_push_ext_corr» 9 "rupti_cupti::state::ext_stack" "rupti_cupti::state::inside_or_resolve" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 6, 7, 13, 14] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_state_rs_cupti_activity_push_ext_corr» 8 "rupti_cupti::state::ext_stack" "rupti_cupti::state::inside_or_resolve" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 6, 7, 14, 15] (by decide +kernel) (by decide +kernel)
 
 theorem state_push_ext_stack_before_push :
     Requires «cupti_state_rs_cupti_activity_push_ext_corr» 10 "rupti::correlation::push" "rupti_cupti::state::ext_stack" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15] (by decide +kernel) (by decide +kernel)
 
 theorem state_pop_ext_inside_before_stack :
-    Requires «cupti_state_rs_cupti_activity_pop_ext_corr» 13 "rupti_cupti::state::ext_stack" "rupti_cupti::state::inside_or_resolve" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 23, 24, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_state_rs_cupti_activity_pop_ext_corr» 12 "rupti_cupti::state::ext_stack" "rupti_cupti::state::inside_or_resolve" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 24, 25, 26, 27, 28] (by decide +kernel) (by decide +kernel)
 
 theorem state_pop_ext_stack_before_pop :
     Requires «cupti_state_rs_cupti_activity_pop_ext_corr» 14 "rupti::correlation::pop" "rupti_cupti::state::ext_stack" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 23, 24, 25, 26, 27] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 24, 25, 26, 27, 28] (by decide +kernel) (by decide +kernel)
 
 theorem buffers_deliver_can_call_before_indirect :
     Requires cupti_buffers_deliver 7 "Indirect" "rupti_cupti::state::can_call" :=
@@ -3556,15 +3556,15 @@ theorem buffers_dropped_valid_before_swap :
 
 theorem registries_mapped_id_fork_before_hash :
     Requires cupti_registries_mapped_id 5 "rupti_cupti::registries::handle_hash" "rupti_cupti::state::in_fork_child" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 4, 55, 56] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 4, 57, 58] (by decide +kernel) (by decide +kernel)
 
 theorem registries_mapped_id_hash_before_lock :
     Requires cupti_registries_mapped_id 9 "rupti_cupti::state::acquire" "rupti_cupti::registries::handle_hash" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 55, 56, 57] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 57, 58, 59] (by decide +kernel) (by decide +kernel)
 
 theorem registries_mapped_id_lock_before_alloc :
-    Requires cupti_registries_mapped_id 40 "rupti_cupti::registries::alloc_handle_id" "rupti_cupti::state::acquire" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 53, 54, 55, 56, 57] (by decide +kernel) (by decide +kernel)
+    Requires cupti_registries_mapped_id 42 "rupti_cupti::registries::alloc_handle_id" "rupti_cupti::state::acquire" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 55, 56, 57, 58, 59] (by decide +kernel) (by decide +kernel)
 
 theorem registries_ctx_dev_fork_before_hash :
     Requires cupti_registries_context_device 7 "rupti_cupti::registries::handle_hash" "rupti_cupti::state::in_fork_child" :=
@@ -3580,11 +3580,11 @@ theorem registries_forget_ctx_null_before_epoch :
 
 theorem registries_forget_ctx_epoch_before_clear_tls :
     Requires «cupti_registries_forget_context» 24 "rupti_cupti::state::clear_cached_ctx" "core::sync::atomic::fetch_add" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30] (by decide +kernel) (by decide +kernel)
 
 theorem registries_forget_ctx_clear_tls_before_forget_id :
-    Requires «cupti_registries_forget_context» 25 "rupti_cupti::registries::forget_id" "rupti_cupti::state::clear_cached_ctx" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 29] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_registries_forget_context» 26 "rupti_cupti::registries::forget_id" "rupti_cupti::state::clear_cached_ctx" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 28, 29, 30] (by decide +kernel) (by decide +kernel)
 
 theorem registries_remember_prio_hash_before_cas :
     Requires «cupti_registries_remember_stream_prio» 20 "core::sync::atomic::compare_exchange" "rupti_cupti::registries::handle_hash" :=
@@ -3972,27 +3972,31 @@ theorem dispatch_leave_load_sub_before_cb_leave :
 
 theorem dispatch_etbl_fork_before_begin :
     Requires «cupti_dispatch_etbl_dispatch» 5 "rupti_cupti::state::begin" "rupti_cupti::state::in_fork_child" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_etbl_begin_before_reader_inc :
-    Requires «cupti_dispatch_etbl_dispatch» 7 "core::sync::atomic::fetch_add" "rupti_cupti::state::begin" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dispatch_etbl_dispatch» 9 "core::sync::atomic::fetch_add" "rupti_cupti::state::begin" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_etbl_reader_inc_before_detaching_load :
-    Requires «cupti_dispatch_etbl_dispatch» 8 "core::sync::atomic::load" "core::sync::atomic::fetch_add" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dispatch_etbl_dispatch» 10 "core::sync::atomic::load" "core::sync::atomic::fetch_add" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_etbl_detaching_load_before_on_cb :
-    Requires «cupti_dispatch_etbl_dispatch» 36 "rupti_cupti::etbl::etbl_on_callback" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dispatch_etbl_dispatch» 37 "rupti_cupti::etbl::etbl_on_callback" "core::sync::atomic::load" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_etbl_detaching_load_before_meta :
-    Requires «cupti_dispatch_etbl_dispatch» 33 "rupti_cupti::dispatch::dispatch_metadata" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dispatch_etbl_dispatch» 34 "rupti_cupti::dispatch::dispatch_metadata" "core::sync::atomic::load" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_etbl_reader_inc_before_finish :
-    Requires «cupti_dispatch_etbl_dispatch» 39 "rupti_cupti::state::finish" "core::sync::atomic::fetch_add" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 41, 42, 43] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_dispatch_etbl_dispatch» 40 "rupti_cupti::state::finish" "core::sync::atomic::fetch_add" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 42, 43, 44, 45, 46] (by decide +kernel) (by decide +kernel)
+
+theorem dispatch_etbl_begin_before_missing_tls_finish :
+    Requires «cupti_dispatch_etbl_dispatch» 42 "rupti_cupti::state::finish" "rupti_cupti::state::begin" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 44, 45, 46] (by decide +kernel) (by decide +kernel)
 
 theorem dispatch_detach_store_before_wait_load :
     Requires cupti_dispatch_detach_driver 5 "core::sync::atomic::load" "core::sync::atomic::store" :=
@@ -4383,12 +4387,12 @@ theorem last_error_taken_before_return :
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem last_error_slot_before_clear :
-    Requires cupti_state_take_last_error 4 "core::sync::atomic::swap" "rupti_cupti::state::last_error_slot" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 6, 7] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_take_last_error 5 "core::sync::atomic::swap" "rupti_cupti::state::last_error_slot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 8, 9] (by decide +kernel) (by decide +kernel)
 
 theorem last_error_slot_before_store :
-    Requires cupti_state_set_last_error 5 "core::sync::atomic::store" "rupti_cupti::state::last_error_slot" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 7, 8, 9, 10] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_set_last_error 6 "core::sync::atomic::store" "rupti_cupti::state::last_error_slot" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 9, 10, 11, 12] (by decide +kernel) (by decide +kernel)
 
 theorem thread_id_fork_before_store :
     Requires «cupti_api_rs_cupti_set_thread_id_type» 6 "core::sync::atomic::store" "rupti_cupti::state::in_fork_child" :=

@@ -853,7 +853,7 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
       b = true ↔
         (domain = 7#u32 ∧
           (id = 214#u32 ∨ id = 225#u32 ∨ id = 228#u32 ∨ id = 235#u32 ∨
-           id = 236#u32 ∨ id = 239#u32 ∨ id = 242#u32 ∨ id = 244#u32 ∨
+           id = 236#u32 ∨ id = 239#u32 ∨ id = 240#u32 ∨ id = 242#u32 ∨ id = 244#u32 ∨
            id = 246#u32 ∨ id = 247#u32 ∨ id = 250#u32 ∨ id = 270#u32 ∨
            id = 371#u32 ∨ id = 431#u32 ∨ id = 442#u32 ∨ id = 506#u32)) ∨
         (domain ≠ 7#u32 ∧
@@ -869,6 +869,7 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
     by_cases h4 : id = 235#u32; · simp [h4, spec_ok]
     by_cases h5 : id = 236#u32; · simp [h5, spec_ok]
     by_cases h6 : id = 239#u32; · simp [h6, spec_ok]
+    by_cases hq : id = 240#u32; · simp [hq, spec_ok]
     by_cases h7 : id = 242#u32; · simp [h7, spec_ok]
     by_cases h8 : id = 244#u32; · simp [h8, spec_ok]
     by_cases h9 : id = 246#u32; · simp [h9, spec_ok]
@@ -880,7 +881,7 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
     by_cases h15 : id = 442#u32; · simp [h15, spec_ok]
     by_cases h16 : id = 506#u32
     · simp [h16, spec_ok]
-    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, spec_ok]
+    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, hq, spec_ok]
   · simp only [hd, ↓reduceIte, false_and, false_or, ne_eq, not_false_eq_true, true_and]
     by_cases hr : id >= 418#u32 ∧ id <= 442#u32
     · have hlo : id >= 418#u32 := hr.1

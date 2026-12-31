@@ -118,6 +118,66 @@ theorem activity_thread_before_enter_callback :
     Requires cupti_dispatch_enter 36 "rupti_cupti::dispatch::invoke_enter_callback" "rupti_cupti::state::record_tid" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 40, 41] (by decide +kernel) (by decide +kernel)
 
+-- Tie the extracted slot table to the pointer load and the frame used at exit.
+theorem activity_stream_argument :
+    let f := cupti_etbl_api_stream
+    blockMatches f 4 "rupti::activity::etbl_stream_arg_slot" [5, 38]
+      ["_10 = copy domain", "_11 = copy id", "slot = etbl_stream_arg_slot(move _10, move _11)"] ∧
+    blockMatches f 5 "Switch" [6, 16] ["_13 = copy slot", "_12 = move _13 >= const 0i32", "if move _12"] ∧
+    blockMatches f 6 "core::ptr::const_ptr::add" [7, 38]
+      ["_16 = copy args", "_18 = copy slot", "_17 = cast<usize>(move _18)", "(move _16, move _17)"] ∧
+    blockMatches f 7 "core::ptr::mut_ptr::is_null" [8, 38] ["raw = copy (*_15)", "_21 = copy raw"] ∧
+    blockMatches f 8 "Switch" [9, 13] ["if move _20"] ∧
+    blockMatches f 13 "Goto" [14] ["goto bb14"] ∧
+    blockMatches f 14 "Goto" [15] ["_19 = copy raw"] ∧
+    blockMatches f 15 "Goto" [35] ["(*out) = move _19", "_0 = const true"] := by
+  decide +kernel
+
+theorem activity_stream_frame :
+    let f := cupti_etbl_init_outer_stream
+    let g := cupti_etbl_record_api_frame
+    blockMatches f 1 "rupti_cupti::etbl::api_stream" [2, 43]
+      ["_7 = copy domain", "_8 = copy norm_cbid", "_9 = copy (*cb).function_params", "_11 = &mut api_s"] ∧
+    blockMatches f 2 "Switch" [3, 22] ["if move _6"] ∧
+    blockMatches f 3 "Switch" [4, 10] ["_12 = copy api_s", "(*tls).api_stream_handle = move _12"] ∧
+    blockMatches g 42 "Switch" [43, 45]
+      ["frame_stream = copy (*tls).api_stream_handle", "_69 = copy di", "_68 = move _69 != const 0usize"] ∧
+    blockMatches g 43 "rupti_cupti::etbl::api_stream" [44, 60]
+      ["_72 = copy pub_dom", "_73 = copy norm_cbid", "_74 = copy (*cb).function_params", "_76 = &mut frame_stream"] ∧
+    blockMatches g 46 "Assert" [47, 60] ["_77 = copy frame_stream", "_78 = copy di"] ∧
+    blockMatches g 47 "core::convert::num::from" [48, 60] ["(*tls).frame_stream[copy _78] = move _77"] := by
+  decide +kernel
+
+theorem activity_sync_skips_capture_leaf :
+    let f := cupti_etbl_capture_leaf
+    blockMatches f 6 "rupti::activity::etbl_sync_stream_arg_slot" [7, 39]
+      ["_10 = copy domain", "_11 = copy id", "_9 = etbl_sync_stream_arg_slot(move _10, move _11)"] ∧
+    blockMatches f 7 "Switch" [8, 10] ["_8 = move _9 >= const 0i32", "if move _8"] ∧
+    blockMatches f 8 "Goto" [9] ["goto bb9"] ∧
+    blockMatches f 9 "Goto" [38] ["goto bb38"] ∧
+    blockMatches f 38 "Return" [] ["return;"] := by
+  decide +kernel
+
+theorem activity_capture_update :
+    let f := cupti_dispatch_capture_change_call_mut
+    blockMatches cupti_dispatch_capture_change 0 "core::sync::atomic::try_update" [1, 2]
+      ["_5 = &CAPTURE_DEPTH", "_9 = &rc", "_10 = &begin", "_0: move _9, _1: move _10"] ∧
+    blockMatches f 0 "rupti::activity::capture" [1, 3]
+      ["_5 = copy depth", "_6 = copy (*(*_1)._0)", "_7 = copy (*(*_1)._1)", "next = capture(move _5, move _6, move _7)"] ∧
+    blockMatches f 1 "core::bool::then_some" [2, 3]
+      ["_9 = copy next", "_10 = copy depth", "_8 = move _9 != move _10", "_11 = copy next", "(move _8, move _11)"] := by
+  decide +kernel
+
+theorem activity_saturating_drops :
+    let f := cupti_buffers_count_drops
+    blockMatches f 7 "core::sync::atomic::store" [8, 20]
+      ["_32 = &DROPS", "move _31, read core::num::{usize}::MAX, move _33"] ∧
+    blockMatches f 11 "core::num::saturating_add" [12, 20]
+      ["_18 = copy prev", "_19 = copy count", "saturating_add(move _18, move _19)"] ∧
+    blockMatches f 12 "core::sync::atomic::compare_exchange" [13, 20]
+      ["_22 = &DROPS", "_23 = copy prev", "_24 = copy next", "move _21, move _23, move _24"] := by
+  decide +kernel
+
 theorem activity_private_frame_entry :
     let f := cupti_etbl_record_api_frame
     blockMatches f 40 "rupti_cupti::state::current_record_tid" [41, 60]

@@ -670,6 +670,24 @@ theorem nvtx_should_shift_spec (pos cur home cap : U32) :
       simp [hnpow]
 
 
+private theorem sync_slot_range (domain id : U32) :
+    ∃ s, activity.etbl_sync_stream_arg_slot domain id = ok s ∧ (-2 ≤ s.val ∧ s.val ≤ 8) := by
+  unfold activity.etbl_sync_stream_arg_slot
+  split
+  · split <;> exact ⟨_, rfl, by decide⟩
+  · split
+    · split <;> exact ⟨_, rfl, by decide⟩
+    · exact ⟨_, rfl, by decide⟩
+
+private theorem stream_slot_range (domain id : U32) :
+    ∃ s, activity.etbl_stream_arg_slot domain id = ok s ∧ (-2 ≤ s.val ∧ s.val ≤ 8) := by
+  unfold activity.etbl_stream_arg_slot
+  split
+  · split <;> first | exact ⟨_, rfl, by decide⟩ | exact sync_slot_range domain id
+  · split
+    · split <;> first | exact ⟨_, rfl, by decide⟩ | exact sync_slot_range domain id
+    · exact ⟨_, rfl, by decide⟩
+
 theorem etbl_stream_arg_slot_spec (domain id : U32) :
     activity.etbl_stream_arg_slot domain id ⦃ s =>
       (-2 ≤ s.val ∧ s.val ≤ 8) ∧
@@ -681,52 +699,19 @@ theorem etbl_stream_arg_slot_spec (domain id : U32) :
       (domain = 6#u32 ∧ (id = 776#u32 ∨ id = 777#u32) → s = 8#i32) ∧
       ((domain = 6#u32 ∧ (id = 652#u32 ∨ id = 653#u32)) ∨
        (domain = 7#u32 ∧ (id = 430#u32 ∨ id = 431#u32)) → s = (-2)#i32) ⦄ := by
-  unfold activity.etbl_stream_arg_slot
-  by_cases h7 : domain = 7#u32
-  · subst h7
-    simp only [↓reduceIte]
-    split <;> simp only [spec_ok] <;>
-      first
-      | decide
-      | (refine ⟨by decide, by intro h; exact (h.2 rfl).elim,
-                 by rintro ⟨h, _⟩; exact absurd h (by decide),
-                 by rintro ⟨h, _⟩; exact absurd h (by decide),
-                 by rintro ⟨h, _⟩; exact absurd h (by decide),
-                 by rintro ⟨h, _⟩; exact absurd h (by decide),
-                 by rintro ⟨h, _⟩; exact absurd h (by decide), ?_⟩
-         rintro (⟨h, _⟩ | ⟨_, rfl | rfl⟩)
-         · exact absurd h (by decide)
-         · exact (‹430#u32 = 430#u32 → False› rfl).elim
-         · exact (‹431#u32 = 431#u32 → False› rfl).elim)
-  · simp only [h7, ↓reduceIte]
-    by_cases h6 : domain = 6#u32
-    · subst h6
-      simp only [↓reduceIte]
-      split <;> simp only [spec_ok] <;>
-        first
-        | decide
-        | (refine ⟨by decide, by intro h; exact (h.1 rfl).elim, ?_, ?_, ?_, ?_, ?_, ?_⟩
-           · rintro ⟨_, rfl | rfl⟩
-             · exact (‹62#u32 = 62#u32 → False› rfl).elim
-             · exact (‹64#u32 = 64#u32 → False› rfl).elim
-           · rintro ⟨_, rfl | rfl | rfl⟩
-             · exact (‹67#u32 = 67#u32 → False› rfl).elim
-             · exact (‹798#u32 = 798#u32 → False› rfl).elim
-             · exact (‹799#u32 = 799#u32 → False› rfl).elim
-           · rintro ⟨_, rfl | rfl⟩
-             · exact (‹778#u32 = 778#u32 → False› rfl).elim
-             · exact (‹779#u32 = 779#u32 → False› rfl).elim
-           · rintro ⟨_, rfl | rfl⟩
-             · exact (‹796#u32 = 796#u32 → False› rfl).elim
-             · exact (‹797#u32 = 797#u32 → False› rfl).elim
-           · rintro ⟨_, rfl | rfl⟩
-             · exact (‹776#u32 = 776#u32 → False› rfl).elim
-             · exact (‹777#u32 = 777#u32 → False› rfl).elim
-           · rintro (⟨_, rfl | rfl⟩ | ⟨h, _⟩)
-             · exact (‹652#u32 = 652#u32 → False› rfl).elim
-             · exact (‹653#u32 = 653#u32 → False› rfl).elim
-             · exact absurd h (by decide))
-    · simp [h6, h7, spec_ok]
+  obtain ⟨s, ret, bounds⟩ := stream_slot_range domain id
+  rw [ret, spec_ok]
+  refine ⟨bounds, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rintro ⟨h6, h7⟩
+    unfold activity.etbl_stream_arg_slot at ret
+    rw [ite_eq_right h7, ite_eq_right h6] at ret
+    exact RustM.ok_injective ret.symm
+  · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
+  · rintro ⟨rfl, rfl | rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
+  · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
+  · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
+  · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
+  · rintro (⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl | rfl⟩) <;> exact RustM.ok_injective ret.symm
 
 
 private theorem min_mul_min (x y m : Nat) : min (min x m * y) m = min (x * y) m := by

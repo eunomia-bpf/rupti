@@ -1265,16 +1265,50 @@ def activity.region (base : Std.Usize) (len : Std.Usize) : RustM Bool := do
     else ok false
   else ok false
 
+/-- [rupti::activity::etbl_sync_stream_arg_slot]:
+    Source: 'src/core/activity.rs', lines 508:0-524:1
+    Visibility: public -/
+def activity.etbl_sync_stream_arg_slot
+  (domain : Std.U32) (id : Std.U32) : RustM Std.I32 := do
+  if domain = 6#u32
+  then
+    match id with
+    | 125#uscalar => ok 0#i32
+    | 126#uscalar => ok 0#i32
+    | 295#uscalar => ok 0#i32
+    | 436#uscalar => ok 0#i32
+    | 439#uscalar => ok 0#i32
+    | 440#uscalar => ok 0#i32
+    | 119#uscalar => ok 1#i32
+    | 441#uscalar => ok 1#i32
+    | 587#uscalar => ok 1#i32
+    | 588#uscalar => ok 1#i32
+    | _ => ok (-1)#i32
+  else
+    if domain = 7#u32
+    then
+      match id with
+      | 131#uscalar => ok 0#i32
+      | 132#uscalar => ok 0#i32
+      | 147#uscalar => ok 0#i32
+      | 239#uscalar => ok 0#i32
+      | 240#uscalar => ok 0#i32
+      | 247#uscalar => ok 0#i32
+      | 135#uscalar => ok 1#i32
+      | 242#uscalar => ok 1#i32
+      | 370#uscalar => ok 1#i32
+      | 371#uscalar => ok 1#i32
+      | _ => ok (-1)#i32
+    else ok (-1)#i32
+
 /-- [rupti::activity::etbl_stream_arg_slot]:
-    Source: 'src/core/activity.rs', lines 511:0-542:1
+    Source: 'src/core/activity.rs', lines 531:0-560:1
     Visibility: public -/
 def activity.etbl_stream_arg_slot
   (domain : Std.U32) (id : Std.U32) : RustM Std.I32 := do
   if domain = 7#u32
   then
     match id with
-    | 147#uscalar => ok 0#i32
-    | 247#uscalar => ok 0#i32
     | 145#uscalar => ok 1#i32
     | 163#uscalar => ok 1#i32
     | 246#uscalar => ok 1#i32
@@ -1298,13 +1332,11 @@ def activity.etbl_stream_arg_slot
     | 244#uscalar => ok 8#i32
     | 430#uscalar => ok (-2)#i32
     | 431#uscalar => ok (-2)#i32
-    | _ => ok (-1)#i32
+    | _ => activity.etbl_sync_stream_arg_slot domain id
   else
     if domain = 6#u32
     then
       match id with
-      | 295#uscalar => ok 0#i32
-      | 436#uscalar => ok 0#i32
       | 68#uscalar => ok 1#i32
       | 69#uscalar => ok 1#i32
       | 70#uscalar => ok 1#i32
@@ -1354,11 +1386,11 @@ def activity.etbl_stream_arg_slot
       | 777#uscalar => ok 8#i32
       | 652#uscalar => ok (-2)#i32
       | 653#uscalar => ok (-2)#i32
-      | _ => ok (-1)#i32
+      | _ => activity.etbl_sync_stream_arg_slot domain id
     else ok (-1)#i32
 
 /-- [rupti::activity::buffer_is_ordered_kind]:
-    Source: 'src/core/activity.rs', lines 547:0-549:1
+    Source: 'src/core/activity.rs', lines 565:0-567:1
     Visibility: public -/
 def activity.buffer_is_ordered_kind (kind : Std.U32) : RustM Bool := do
   if kind = 12#u32
@@ -1366,7 +1398,7 @@ def activity.buffer_is_ordered_kind (kind : Std.U32) : RustM Bool := do
   else ok (kind = 13#u32)
 
 /-- [rupti::activity::buffer_probe_count]:
-    Source: 'src/core/activity.rs', lines 555:0-566:1
+    Source: 'src/core/activity.rs', lines 573:0-584:1
     Visibility: public -/
 def activity.buffer_probe_count
   (pool : Std.Usize) (ordered : Bool) (reserve_ordered : Bool) :
@@ -1388,7 +1420,7 @@ def activity.buffer_probe_count
       else ok p
 
 /-- [rupti::activity::buffer_probe_slot]:
-    Source: 'src/core/activity.rs', lines 571:0-590:1
+    Source: 'src/core/activity.rs', lines 589:0-608:1
     Visibility: public -/
 def activity.buffer_probe_slot
   (pool : Std.Usize) (step : Std.Usize) (tid : Std.Usize) (per_thread : Bool)
@@ -1423,7 +1455,7 @@ def activity.buffer_probe_slot
         i1 % p
 
 /-- [rupti::activity::sync_mem_op_kind]:
-    Source: 'src/core/activity.rs', lines 606:0-638:1
+    Source: 'src/core/activity.rs', lines 624:0-656:1
     Visibility: public -/
 def activity.sync_mem_op_kind
   (domain : Std.U32) (id : Std.U32) : RustM Std.U32 := do
@@ -1461,7 +1493,7 @@ def activity.sync_mem_op_kind
     else ok 0#u32
 
 /-- [rupti::activity::sat_mul_u64]:
-    Source: 'src/core/activity.rs', lines 641:0-649:1
+    Source: 'src/core/activity.rs', lines 659:0-667:1
     Visibility: public -/
 def activity.sat_mul_u64 (a : Std.U64) (b : Std.U64) : RustM Std.U64 := do
   if a = 0#u64
@@ -1476,7 +1508,7 @@ def activity.sat_mul_u64 (a : Std.U64) (b : Std.U64) : RustM Std.U64 := do
       else a * b
 
 /-- [rupti::activity::alloc_extent_bytes]:
-    Source: 'src/core/activity.rs', lines 652:0-654:1
+    Source: 'src/core/activity.rs', lines 670:0-672:1
     Visibility: public -/
 def activity.alloc_extent_bytes
   (row : Std.U64) (h : Std.U64) (d : Std.U64) (elem : Std.U64) :
@@ -1487,7 +1519,7 @@ def activity.alloc_extent_bytes
   activity.sat_mul_u64 i1 elem
 
 /-- [rupti::activity::channel_elem_bytes]:
-    Source: 'src/core/activity.rs', lines 659:0-665:1
+    Source: 'src/core/activity.rs', lines 677:0-683:1
     Visibility: public -/
 def activity.channel_elem_bytes
   (x : Std.I32) (y : Std.I32) (z : Std.I32) (w : Std.I32) : RustM Std.U64 := do
@@ -1510,7 +1542,7 @@ def activity.channel_elem_bytes
   i3 / 8#u64
 
 /-- [rupti::activity::mem_class]:
-    Source: 'src/core/activity.rs', lines 667:0-674:1 -/
+    Source: 'src/core/activity.rs', lines 685:0-692:1 -/
 def activity.mem_class (m : Std.U32) : RustM Std.U32 := do
   match m with
   | 1#uscalar => ok 1#u32
@@ -1523,7 +1555,7 @@ def activity.mem_class (m : Std.U32) : RustM Std.U32 := do
   | _ => ok 0#u32
 
 /-- [rupti::activity::runtime_memcpy_dir]:
-    Source: 'src/core/activity.rs', lines 678:0-698:1
+    Source: 'src/core/activity.rs', lines 696:0-716:1
     Visibility: public -/
 def activity.runtime_memcpy_dir
   (cuda_kind : Std.U32) (src_mem : Std.U32) (dst_mem : Std.U32) :
@@ -1560,7 +1592,7 @@ def activity.runtime_memcpy_dir
   | _ => ok 0#u32
 
 /-- [rupti::activity::sanitize_shared_memory_config]:
-    Source: 'src/core/activity.rs', lines 701:0-707:1
+    Source: 'src/core/activity.rs', lines 719:0-725:1
     Visibility: public -/
 def activity.sanitize_shared_memory_config (cfg : Std.U32) : RustM Std.U8 := do
   if cfg <= 2#u32
@@ -1568,7 +1600,7 @@ def activity.sanitize_shared_memory_config (cfg : Std.U32) : RustM Std.U8 := do
   else ok 0#u8
 
 /-- [rupti::activity::snap_carveout]:
-    Source: 'src/core/activity.rs', lines 709:0-736:1 -/
+    Source: 'src/core/activity.rs', lines 727:0-754:1 -/
 def activity.snap_carveout
   (target : Std.U32) (max_cap : Std.U32) : RustM Std.U32 := do
   let step ←
@@ -1619,7 +1651,7 @@ def activity.snap_carveout
   else ok max_cap
 
 /-- [rupti::activity::sm_carveout_cap]:
-    Source: 'src/core/activity.rs', lines 738:0-754:1 -/
+    Source: 'src/core/activity.rs', lines 756:0-772:1 -/
 def activity.sm_carveout_cap
   (cc_major : Std.U32) (cc_minor : Std.U32) (max_optin : Std.U32) :
   RustM Std.U32
@@ -1647,7 +1679,7 @@ def activity.sm_carveout_cap
   | _ => ok 0#u32
 
 /-- [rupti::activity::sm_shared_memory_executed]:
-    Source: 'src/core/activity.rs', lines 758:0-794:1
+    Source: 'src/core/activity.rs', lines 776:0-812:1
     Visibility: public -/
 def activity.sm_shared_memory_executed
   (cc_major : Std.U32) (cc_minor : Std.U32) (max_optin : Std.U32)
@@ -1691,7 +1723,7 @@ def activity.sm_shared_memory_executed
          else ok 49152#u32
 
 /-- [rupti::activity::resolve_stream_id]:
-    Source: 'src/core/activity.rs', lines 798:0-815:1
+    Source: 'src/core/activity.rs', lines 816:0-833:1
     Visibility: public -/
 def activity.resolve_stream_id
   (api_known : Bool) (api_handle : Std.U64) (drv_handle : Std.U64)
@@ -1715,7 +1747,7 @@ def activity.resolve_stream_id
       else ok mapped_id
 
 /-- [rupti::activity::kernel_local_memory_total]:
-    Source: 'src/core/activity.rs', lines 818:0-832:1
+    Source: 'src/core/activity.rs', lines 836:0-850:1
     Visibility: public -/
 def activity.kernel_local_memory_total
   (local_per_thread : Std.U32) (grid : Array Std.U32 3#usize)
@@ -1732,7 +1764,7 @@ def activity.kernel_local_memory_total
   else ok dev_total
 
 /-- [rupti::activity::kernel_shmem_limit_config]:
-    Source: 'src/core/activity.rs', lines 836:0-853:1
+    Source: 'src/core/activity.rs', lines 854:0-871:1
     Visibility: public -/
 def activity.kernel_shmem_limit_config
   (static_smem : Std.U32) (dynamic_smem : Std.U32)
@@ -1754,7 +1786,7 @@ def activity.kernel_shmem_limit_config
        else ok 0#u8
 
 /-- [rupti::activity::apply_kernel_extra]:
-    Source: 'src/core/activity.rs', lines 857:0-870:1
+    Source: 'src/core/activity.rs', lines 875:0-888:1
     Visibility: public -/
 def activity.apply_kernel_extra
   (r : Array Std.U64 28#usize) (ext : activity.KernelExtra) :
@@ -1800,7 +1832,7 @@ def activity.apply_kernel_extra
   Array.update r4 27#usize i16
 
 /-- [rupti::activity::apply_mem_extra]:
-    Source: 'src/core/activity.rs', lines 874:0-885:1
+    Source: 'src/core/activity.rs', lines 892:0-903:1
     Visibility: public -/
 def activity.apply_mem_extra
   (r : Array Std.U64 28#usize) (graph_node : Std.U64) (graph_id : Std.U32)
@@ -1814,7 +1846,7 @@ def activity.apply_mem_extra
   Array.update r2 10#usize i1
 
 /-- [rupti::activity::encode_work]:
-    Source: 'src/core/activity.rs', lines 889:0-903:1
+    Source: 'src/core/activity.rs', lines 907:0-921:1
     Visibility: public -/
 def activity.encode_work
   (w : activity.Work) (start : Std.U64) («end» : Std.U64) (result : Std.I32)
@@ -1892,7 +1924,7 @@ def correlation.Stack.peek
   else ok core.option.Option.None
 
 /-- [rupti::activity::pack_api_records]: loop body 0:
-    Source: 'src/core/activity.rs', lines 916:4-928:5
+    Source: 'src/core/activity.rs', lines 934:4-946:5
     Visibility: public -/
 @[rust_loop_body]
 def activity.pack_api_records_loop.body
@@ -1933,7 +1965,7 @@ def activity.pack_api_records_loop.body
   else ok (done (buf, used, count))
 
 /-- [rupti::activity::pack_api_records]: loop 0:
-    Source: 'src/core/activity.rs', lines 916:4-928:5
+    Source: 'src/core/activity.rs', lines 934:4-946:5
     Visibility: public -/
 @[rust_loop]
 def activity.pack_api_records_loop
@@ -1948,7 +1980,7 @@ def activity.pack_api_records_loop
     (buf, used, count, k)
 
 /-- [rupti::activity::pack_api_records]:
-    Source: 'src/core/activity.rs', lines 908:0-937:1
+    Source: 'src/core/activity.rs', lines 926:0-955:1
     Visibility: public -/
 def activity.pack_api_records
   (api : Array Std.U64 5#usize) (stack : correlation.Stack) :
@@ -1981,7 +2013,7 @@ def activity.pack_api_records
   ok (buf2, i1, count)
 
 /-- [rupti::activity::flush_matches]:
-    Source: 'src/core/activity.rs', lines 940:0-942:1
+    Source: 'src/core/activity.rs', lines 958:0-960:1
     Visibility: public -/
 def activity.flush_matches
   (context : Std.U32) (stream : Std.U32) (record_context : Std.U32)
@@ -2000,7 +2032,7 @@ def activity.flush_matches
     else ok false
 
 /-- [rupti::activity::kernel_latency]:
-    Source: 'src/core/activity.rs', lines 946:0-954:1
+    Source: 'src/core/activity.rs', lines 964:0-972:1
     Visibility: public -/
 def activity.kernel_latency
   (entry : Std.U64) (submit : Std.U64) : RustM (Std.U64 × Std.U64) := do
@@ -2011,7 +2043,7 @@ def activity.kernel_latency
        else ok (entry, submit)
 
 /-- [rupti::activity::launch_flags]:
-    Source: 'src/core/activity.rs', lines 958:0-965:1
+    Source: 'src/core/activity.rs', lines 976:0-983:1
     Visibility: public -/
 def activity.launch_flags
   (cooperative : Std.U32) (policy : Std.U32) : RustM Std.U32 := do
@@ -2024,7 +2056,7 @@ def activity.launch_flags
   else ok launch
 
 /-- [rupti::activity::kernel_fields]:
-    Source: 'src/core/activity.rs', lines 969:0-977:1
+    Source: 'src/core/activity.rs', lines 987:0-995:1
     Visibility: public -/
 def activity.kernel_fields
   (words : Array Std.U64 28#usize) (entry : Std.U64) (submit : Std.U64)
@@ -2048,7 +2080,7 @@ def activity.kernel_fields
   Array.update words4 23#usize i8
 
 /-- [rupti::activity::launch_priority]:
-    Source: 'src/core/activity.rs', lines 981:0-987:1
+    Source: 'src/core/activity.rs', lines 999:0-1005:1
     Visibility: public -/
 def activity.launch_priority
   (present : Bool) (priority : Std.U32) (stream : Std.I32) :
@@ -19104,7 +19136,7 @@ def hw_stamp.runtime_sync_action (cbid : Std.U32) : RustM Std.U32 := do
                          else ok 0#u32
 
 /-- [rupti::hw_stamp::runtime_ptsz]:
-    Source: 'src/core/hw_stamp.rs', lines 166:0-183:1 -/
+    Source: 'src/core/hw_stamp.rs', lines 166:0-184:1 -/
 def hw_stamp.runtime_ptsz (id : Std.U32) : RustM Bool := do
   if id = 214#u32
   then ok true
@@ -19124,36 +19156,39 @@ def hw_stamp.runtime_ptsz (id : Std.U32) : RustM Bool := do
             if id = 239#u32
             then ok true
             else
-              if id = 242#u32
+              if id = 240#u32
               then ok true
               else
-                if id = 244#u32
+                if id = 242#u32
                 then ok true
                 else
-                  if id = 246#u32
+                  if id = 244#u32
                   then ok true
                   else
-                    if id = 247#u32
+                    if id = 246#u32
                     then ok true
                     else
-                      if id = 250#u32
+                      if id = 247#u32
                       then ok true
                       else
-                        if id = 270#u32
+                        if id = 250#u32
                         then ok true
                         else
-                          if id = 371#u32
+                          if id = 270#u32
                           then ok true
                           else
-                            if id = 431#u32
+                            if id = 371#u32
                             then ok true
                             else
-                              if id = 442#u32
+                              if id = 431#u32
                               then ok true
-                              else ok (id = 506#u32)
+                              else
+                                if id = 442#u32
+                                then ok true
+                                else ok (id = 506#u32)
 
 /-- [rupti::hw_stamp::sync_action]:
-    Source: 'src/core/hw_stamp.rs', lines 187:0-207:1
+    Source: 'src/core/hw_stamp.rs', lines 188:0-208:1
     Visibility: public -/
 def hw_stamp.sync_action
   (domain : Std.U32) (cbid : Std.U32) : RustM Std.U32 := do
@@ -19197,7 +19232,7 @@ def hw_stamp.sync_action
     else ok 0#u32
 
 /-- [rupti::hw_stamp::graph_stamp_offset]:
-    Source: 'src/core/hw_stamp.rs', lines 210:0-215:1
+    Source: 'src/core/hw_stamp.rs', lines 211:0-216:1
     Visibility: public -/
 def hw_stamp.graph_stamp_offset
   (bank : Std.Usize) (slot : Std.Usize) (row_slots : Std.Usize) :
@@ -19220,7 +19255,7 @@ def hw_stamp.graph_stamp_offset
           ok (core.option.Option.Some i1)
 
 /-- [rupti::hw_stamp::qmd_trampoline_arch]:
-    Source: 'src/core/hw_stamp.rs', lines 219:0-233:1
+    Source: 'src/core/hw_stamp.rs', lines 220:0-234:1
     Visibility: public -/
 def hw_stamp.qmd_trampoline_arch
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -19245,7 +19280,7 @@ def hw_stamp.qmd_trampoline_arch
              else ok 0#u32
 
 /-- [rupti::hw_stamp::qmd::qmd_trampoline_arch]:
-    Source: 'src/core/hw_stamp.rs', lines 237:4-243:5
+    Source: 'src/core/hw_stamp.rs', lines 238:4-244:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_trampoline_arch
   (major : Std.U32) (minor : Std.U32) : RustM Std.U32 := do
@@ -19263,7 +19298,7 @@ def hw_stamp.qmd.qmd_trampoline_arch
   else hw_stamp.qmd_trampoline_arch major minor
 
 /-- [rupti::hw_stamp::qmd_cb0_ts_offset]:
-    Source: 'src/core/hw_stamp.rs', lines 320:0-330:1
+    Source: 'src/core/hw_stamp.rs', lines 321:0-331:1
     Visibility: public -/
 def hw_stamp.qmd_cb0_ts_offset
   (qmd_ver : Std.U16) : RustM (core.option.Option Std.U64) := do
@@ -19281,7 +19316,7 @@ def hw_stamp.qmd_cb0_ts_offset
         else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd::qmd_cb0_ts_offset]:
-    Source: 'src/core/hw_stamp.rs', lines 245:4-251:5
+    Source: 'src/core/hw_stamp.rs', lines 246:4-252:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_cb0_ts_offset
   (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
@@ -19296,7 +19331,7 @@ def hw_stamp.qmd.qmd_cb0_ts_offset
       else hw_stamp.qmd_cb0_ts_offset ver
 
 /-- [rupti::hw_stamp::qmd::qmd_cb0_pc_offset]:
-    Source: 'src/core/hw_stamp.rs', lines 255:4-265:5
+    Source: 'src/core/hw_stamp.rs', lines 256:4-266:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_cb0_pc_offset
   (ver : Std.U16) : RustM (core.option.Option Std.U64) := do
@@ -19323,7 +19358,7 @@ def hw_stamp.qmd.qmd_cb0_pc_offset
               else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd::qmd_decode_prog]:
-    Source: 'src/core/hw_stamp.rs', lines 268:4-293:5
+    Source: 'src/core/hw_stamp.rs', lines 269:4-294:5
     Visibility: public -/
 def hw_stamp.qmd.qmd_decode_prog
   (ver : Std.U16) (lo : Std.U32) (hi : Std.U32) :
@@ -19433,7 +19468,7 @@ def hw_stamp.qmd.qmd_decode_prog
               else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_cb0_va]:
-    Source: 'src/core/hw_stamp.rs', lines 297:0-317:1
+    Source: 'src/core/hw_stamp.rs', lines 298:0-318:1
     Visibility: public -/
 def hw_stamp.qmd_cb0_va
   (qmd_ver : Std.U16) (w_lo : Std.U32) (w_hi : Std.U32) :
@@ -19521,7 +19556,7 @@ def hw_stamp.qmd_cb0_va
               else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_patch_prog]:
-    Source: 'src/core/hw_stamp.rs', lines 334:0-353:1
+    Source: 'src/core/hw_stamp.rs', lines 335:0-354:1
     Visibility: public -/
 def hw_stamp.qmd_patch_prog
   (qmd_ver : Std.U16) (tramp_va : Std.U64) (orig_hi : Std.U32) :
@@ -19607,7 +19642,7 @@ def hw_stamp.qmd_patch_prog
                   else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_patch_rel]:
-    Source: 'src/core/hw_stamp.rs', lines 357:0-382:1
+    Source: 'src/core/hw_stamp.rs', lines 358:0-383:1
     Visibility: public -/
 def hw_stamp.qmd_patch_rel
   (qmd_ver : Std.U16) (end_va : Std.U64) (orig_hi : Std.U32)
@@ -19703,7 +19738,7 @@ def hw_stamp.qmd_patch_rel
                   else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_prepare_slot]:
-    Source: 'src/core/hw_stamp.rs', lines 385:0-402:1
+    Source: 'src/core/hw_stamp.rs', lines 386:0-403:1
     Visibility: public -/
 def hw_stamp.qmd_prepare_slot
   (ver : Std.U16) (base : Std.U64) (slot : Std.Usize) (hi : Std.U32)
@@ -19802,7 +19837,7 @@ def hw_stamp.qmd_prepare_slot
                     (Std.U64 × Std.U32 × Std.U32 × Std.U32) residual
 
 /-- [rupti::hw_stamp::decode_qmd_pair]:
-    Source: 'src/core/hw_stamp.rs', lines 405:0-411:1
+    Source: 'src/core/hw_stamp.rs', lines 406:0-412:1
     Visibility: public -/
 def hw_stamp.decode_qmd_pair
   (begin_ts : Std.U64) (end_ts : Std.U64) :
@@ -19819,7 +19854,7 @@ def hw_stamp.decode_qmd_pair
       else ok (core.option.Option.Some (begin_ts, end_ts))
 
 /-- [rupti::hw_stamp::qmd_dim]:
-    Source: 'src/core/hw_stamp.rs', lines 414:0-420:1
+    Source: 'src/core/hw_stamp.rs', lines 415:0-421:1
     Visibility: public -/
 def hw_stamp.qmd_dim (x : Std.U32) : RustM Std.U32 := do
   if x = 0#u32
@@ -19827,7 +19862,7 @@ def hw_stamp.qmd_dim (x : Std.U32) : RustM Std.U32 := do
   else ok x
 
 /-- [rupti::hw_stamp::qmd_extract_dims]:
-    Source: 'src/core/hw_stamp.rs', lines 423:0-444:1
+    Source: 'src/core/hw_stamp.rs', lines 424:0-445:1
     Visibility: public -/
 def hw_stamp.qmd_extract_dims
   (legacy : Bool) (x : Std.U32) (y : Std.U32) (z : Std.U32) (a : Std.U32)
@@ -19859,7 +19894,7 @@ def hw_stamp.qmd_extract_dims
   ok (i, i2, i4, i5, i6, i7)
 
 /-- [rupti::hw_stamp::qmd_decode_rel_va]:
-    Source: 'src/core/hw_stamp.rs', lines 447:0-455:1
+    Source: 'src/core/hw_stamp.rs', lines 448:0-456:1
     Visibility: public -/
 def hw_stamp.qmd_decode_rel_va
   (qmd_ver : Std.U16) (lo : Std.U32) (hi : Std.U32) : RustM Std.U64 := do
@@ -19921,7 +19956,7 @@ def hw_stamp.qmd_decode_rel_va
               else ok 0#u64
 
 /-- [rupti::hw_stamp::qmd_rel0_armed]:
-    Source: 'src/core/hw_stamp.rs', lines 458:0-468:1
+    Source: 'src/core/hw_stamp.rs', lines 459:0-469:1
     Visibility: public -/
 def hw_stamp.qmd_rel0_armed
   (qmd_ver : Std.U16) (orig_hi : Std.U32) (orig_ctrl : Std.U32) :
@@ -19957,7 +19992,7 @@ def hw_stamp.qmd_rel0_armed
               else ok true
 
 /-- [rupti::hw_stamp::qmd_va_in_ring]:
-    Source: 'src/core/hw_stamp.rs', lines 471:0-473:1
+    Source: 'src/core/hw_stamp.rs', lines 472:0-474:1
     Visibility: public -/
 def hw_stamp.qmd_va_in_ring
   (va : Std.U64) (ring_base : Std.U64) (ring_bytes : Std.U64) :
@@ -19975,7 +20010,7 @@ def hw_stamp.qmd_va_in_ring
   else ok false
 
 /-- [rupti::hw_stamp::qmd_can_patch_rel0]:
-    Source: 'src/core/hw_stamp.rs', lines 477:0-494:1
+    Source: 'src/core/hw_stamp.rs', lines 478:0-495:1
     Visibility: public -/
 def hw_stamp.qmd_can_patch_rel0
   (qmd_ver : Std.U16) (ring_base : Std.U64) (ring_bytes : Std.U64)
@@ -19990,7 +20025,7 @@ def hw_stamp.qmd_can_patch_rel0
   else ok true
 
 /-- [rupti::hw_stamp::dom3_calibrate]:
-    Source: 'src/core/hw_stamp.rs', lines 501:0-527:1
+    Source: 'src/core/hw_stamp.rs', lines 502:0-528:1
     Visibility: public -/
 def hw_stamp.dom3_calibrate
   (w5 : Std.U64) (w6 : Std.U64) (w7 : Std.U64) (grid : Array Std.U32 3#usize)
@@ -20072,7 +20107,7 @@ def hw_stamp.dom3_calibrate
        else ok 0#u8
 
 /-- [rupti::hw_stamp::dom3_decode_dims]:
-    Source: 'src/core/hw_stamp.rs', lines 532:0-554:1
+    Source: 'src/core/hw_stamp.rs', lines 533:0-555:1
     Visibility: public -/
 def hw_stamp.dom3_decode_dims
   (layout : Std.U8) (w5 : Std.U64) (w6 : Std.U64) (w7 : Std.U64) :
@@ -20100,7 +20135,7 @@ def hw_stamp.dom3_decode_dims
     ok (Array.make 6#usize [ gx, gy, i2, i3, i5, i6 ])
 
 /-- [rupti::hw_stamp::qmd_disarm_can_clear]:
-    Source: 'src/core/hw_stamp.rs', lines 559:0-561:1
+    Source: 'src/core/hw_stamp.rs', lines 560:0-562:1
     Visibility: public -/
 def hw_stamp.qmd_disarm_can_clear
   (active : Bool) (seq_before : Std.U32) (seq_now : Std.U32) (err : Std.I32) :
@@ -20113,7 +20148,7 @@ def hw_stamp.qmd_disarm_can_clear
   else ok false
 
 /-- [rupti::hw_stamp::retire_wait_action]:
-    Source: 'src/core/hw_stamp.rs', lines 567:0-575:1
+    Source: 'src/core/hw_stamp.rs', lines 568:0-576:1
     Visibility: public -/
 def hw_stamp.retire_wait_action
   (active : Std.U32) (elapsed_ns : Std.U64) (limit_ns : Std.U64) :
@@ -20126,7 +20161,7 @@ def hw_stamp.retire_wait_action
        else ok 1#u32
 
 /-- [rupti::hw_stamp::qmd_is_legacy]:
-    Source: 'src/core/hw_stamp.rs', lines 578:0-580:1
+    Source: 'src/core/hw_stamp.rs', lines 579:0-581:1
     Visibility: public -/
 def hw_stamp.qmd_is_legacy (ver : Std.U16) : RustM Bool := do
   if ver = 2#u16
@@ -20139,7 +20174,7 @@ def hw_stamp.qmd_is_legacy (ver : Std.U16) : RustM Bool := do
          else ok (ver = 3#u16)
 
 /-- [rupti::hw_stamp::qmd_ver_supported]:
-    Source: 'src/core/hw_stamp.rs', lines 583:0-585:1
+    Source: 'src/core/hw_stamp.rs', lines 584:0-586:1
     Visibility: public -/
 def hw_stamp.qmd_ver_supported (ver : Std.U16) : RustM Bool := do
   let b ← hw_stamp.qmd_is_legacy ver
@@ -20153,7 +20188,7 @@ def hw_stamp.qmd_ver_supported (ver : Std.U16) : RustM Bool := do
          else ok (ver = 5#u16)
 
 /-- [rupti::hw_stamp::qmd_layout_offsets]:
-    Source: 'src/core/hw_stamp.rs', lines 589:0-601:1
+    Source: 'src/core/hw_stamp.rs', lines 590:0-602:1
     Visibility: public -/
 def hw_stamp.qmd_layout_offsets
   (ver : Std.U16) : RustM (core.option.Option (Array Std.U16 6#usize)) := do
@@ -20208,7 +20243,7 @@ def hw_stamp.qmd_layout_offsets
               else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_clamp]:
-    Source: 'src/core/hw_stamp.rs', lines 604:0-612:1
+    Source: 'src/core/hw_stamp.rs', lines 605:0-613:1
     Visibility: public -/
 def hw_stamp.qmd_clamp (v : Std.U32) (hi : Std.U32) : RustM Std.U32 := do
   if v = 0#u32
@@ -20218,7 +20253,7 @@ def hw_stamp.qmd_clamp (v : Std.U32) (hi : Std.U32) : RustM Std.U32 := do
        else ok v
 
 /-- [rupti::hw_stamp::qmd_clamp_dims]:
-    Source: 'src/core/hw_stamp.rs', lines 616:0-625:1
+    Source: 'src/core/hw_stamp.rs', lines 617:0-626:1
     Visibility: public -/
 def hw_stamp.qmd_clamp_dims
   (grid : Array Std.U32 3#usize) (block : Array Std.U32 3#usize) :
@@ -20245,7 +20280,7 @@ def hw_stamp.qmd_clamp_dims
   ok (Array.make 3#usize [ gx, gy, gz ], Array.make 3#usize [ bx, «by», bz ])
 
 /-- [rupti::hw_stamp::qmd_ring_va_valid]:
-    Source: 'src/core/hw_stamp.rs', lines 629:0-635:1
+    Source: 'src/core/hw_stamp.rs', lines 630:0-636:1
     Visibility: public -/
 def hw_stamp.qmd_ring_va_valid
   (arch : Std.U32) (gpu_va : Std.U64) (ring_bytes : Std.U64) : RustM Bool := do
@@ -20269,7 +20304,7 @@ def hw_stamp.qmd_ring_va_valid
   else ok false
 
 /-- [rupti::hw_stamp::qmd_tramp_va_valid]:
-    Source: 'src/core/hw_stamp.rs', lines 639:0-642:1
+    Source: 'src/core/hw_stamp.rs', lines 640:0-643:1
     Visibility: public -/
 def hw_stamp.qmd_tramp_va_valid
   (arch : Std.U32) (va : Std.U64) : RustM Bool := do
@@ -20285,7 +20320,7 @@ def hw_stamp.qmd_tramp_va_valid
   else ok false
 
 /-- [rupti::hw_stamp::qmd_cubin_params]:
-    Source: 'src/core/hw_stamp.rs', lines 646:0-656:1
+    Source: 'src/core/hw_stamp.rs', lines 647:0-657:1
     Visibility: public -/
 def hw_stamp.qmd_cubin_params
   (arch : Std.U32) :
@@ -20301,7 +20336,7 @@ def hw_stamp.qmd_cubin_params
   | _ => ok core.option.Option.None
 
 /-- [rupti::hw_stamp::qmd_hash_slot]:
-    Source: 'src/core/hw_stamp.rs', lines 659:0-665:1
+    Source: 'src/core/hw_stamp.rs', lines 660:0-666:1
     Visibility: public -/
 def hw_stamp.qmd_hash_slot
   (addr : Std.Usize) (shift_hi : Std.U32) (mask : Std.Usize) :
@@ -20316,7 +20351,7 @@ def hw_stamp.qmd_hash_slot
     ok (i2 &&& mask)
 
 /-- [rupti::hw_stamp::qmd_orig_need_record]:
-    Source: 'src/core/hw_stamp.rs', lines 668:0-670:1
+    Source: 'src/core/hw_stamp.rs', lines 669:0-671:1
     Visibility: public -/
 def hw_stamp.qmd_orig_need_record
   (prog_dirty : Bool) (orig_pc : Std.U64) (tramp_va : Std.U64) :
@@ -20327,7 +20362,7 @@ def hw_stamp.qmd_orig_need_record
   else ok false
 
 /-- [rupti::hw_stamp::etbl_bit_pos]:
-    Source: 'src/core/hw_stamp.rs', lines 675:0-683:1
+    Source: 'src/core/hw_stamp.rs', lines 676:0-684:1
     Visibility: public -/
 def hw_stamp.etbl_bit_pos
   (pub_dom : Std.U32) (id : Std.U32) :
@@ -20351,7 +20386,7 @@ def hw_stamp.etbl_bit_pos
         ok (core.option.Option.Some (dom_idx, word_idx, mask))
 
 /-- [rupti::hw_stamp::etbl_cbid_alias]:
-    Source: 'src/core/hw_stamp.rs', lines 686:0-694:1
+    Source: 'src/core/hw_stamp.rs', lines 687:0-695:1
     Visibility: public -/
 def hw_stamp.etbl_cbid_alias
   (pub_dom : Std.U32) (id : Std.U32) : RustM (core.option.Option Std.U32) := do
@@ -20375,7 +20410,7 @@ def hw_stamp.etbl_cbid_alias
     else ok core.option.Option.None
 
 /-- [rupti::hw_stamp::etbl_is_runtime_memcpy]:
-    Source: 'src/core/hw_stamp.rs', lines 697:0-699:1
+    Source: 'src/core/hw_stamp.rs', lines 698:0-700:1
     Visibility: public -/
 def hw_stamp.etbl_is_runtime_memcpy (cbid : Std.U32) : RustM Bool := do
   if cbid = 31#u32
@@ -20388,7 +20423,7 @@ def hw_stamp.etbl_is_runtime_memcpy (cbid : Std.U32) : RustM Bool := do
          else ok (cbid = 225#u32)
 
 /-- [rupti::hw_stamp::etbl_is_graph_inst]:
-    Source: 'src/core/hw_stamp.rs', lines 702:0-704:1
+    Source: 'src/core/hw_stamp.rs', lines 703:0-705:1
     Visibility: public -/
 def hw_stamp.etbl_is_graph_inst (cbid : Std.U32) : RustM Bool := do
   if cbid = 513#u32
@@ -20404,7 +20439,7 @@ def hw_stamp.etbl_is_graph_inst (cbid : Std.U32) : RustM Bool := do
            else ok (cbid = 657#u32)
 
 /-- [rupti::hw_stamp::etbl_is_graph_update]:
-    Source: 'src/core/hw_stamp.rs', lines 707:0-716:1
+    Source: 'src/core/hw_stamp.rs', lines 708:0-717:1
     Visibility: public -/
 def hw_stamp.etbl_is_graph_update (id : Std.U32) : RustM Bool := do
   if id = 561#u32
@@ -20429,7 +20464,7 @@ def hw_stamp.etbl_is_graph_update (id : Std.U32) : RustM Bool := do
                  else ok (id = 714#u32)
 
 /-- [rupti::hw_stamp::etbl_is_ptsz_api]:
-    Source: 'src/core/hw_stamp.rs', lines 720:0-733:1
+    Source: 'src/core/hw_stamp.rs', lines 721:0-734:1
     Visibility: public -/
 def hw_stamp.etbl_is_ptsz_api
   (domain : Std.U32) (id : Std.U32) : RustM Bool := do
@@ -20478,7 +20513,7 @@ def hw_stamp.etbl_is_ptsz_api
                    else ok (id = 799#u32)
 
 /-- [rupti::hw_stamp::etbl_want_fixed_mask]:
-    Source: 'src/core/hw_stamp.rs', lines 736:0-771:1
+    Source: 'src/core/hw_stamp.rs', lines 737:0-772:1
     Visibility: public -/
 def hw_stamp.etbl_want_fixed_mask
   (kinds : Std.U64) (qmd_ready : Bool) (qmd_disarm : Bool) (force_all : Bool)
@@ -20587,7 +20622,7 @@ def hw_stamp.etbl_want_fixed_mask
   else ok mask5
 
 /-- [rupti::hw_stamp::etbl_update_v2_dispatch]:
-    Source: 'src/core/hw_stamp.rs', lines 775:0-783:1
+    Source: 'src/core/hw_stamp.rs', lines 776:0-784:1
     Visibility: public -/
 def hw_stamp.etbl_update_v2_dispatch
   (node_type : Std.I32) :
@@ -20601,7 +20636,7 @@ def hw_stamp.etbl_update_v2_dispatch
   | _ => ok core.option.Option.None
 
 /-- [rupti::hw_stamp::etbl_ring_next_state]:
-    Source: 'src/core/hw_stamp.rs', lines 786:0-792:1
+    Source: 'src/core/hw_stamp.rs', lines 787:0-793:1
     Visibility: public -/
 def hw_stamp.etbl_ring_next_state (advancing : Bool) : RustM Std.U8 := do
   if advancing
