@@ -157,6 +157,8 @@ int rupti_pm_stop(const rupti_rm *, uint32_t channel, int pc_window);
 int rupti_pm_update(const rupti_rm *, rupti_cursor *);
 int rupti_pm_credits(const rupti_rm *, uint32_t channel, const uint16_t *, size_t);
 int rupti_pm_stream_enable(const rupti_rm *, const rupti_profile *, const rupti_topology *);
+int rupti_pm_supported_counters(uint32_t ordinal, uint64_t generation);
+int rupti_pm_stream_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_topology_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_exec(const rupti_rm *, const rupti_profile *, rupti_batch *);
 int rupti_pc_program(const rupti_rm *, const rupti_profile *, rupti_batch *, uint32_t channel,

@@ -29,15 +29,47 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,797 theorems across 27,406 audited declarations |
-| Extracted functions | 579/579 production, 807/807 including 228 loop definitions and bodies |
-| Control flow | 2,622 MIR bodies and 34,359 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,569 SLOC, including 10,064 verified core (29.98%) and 23,505 native TCB (70.02%) |
-| Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 49 collector, 3 CUPTI and 71 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Lean audit | 2,813 theorems across 27,774 audited declarations |
+| Extracted functions | 598/598 production, 828/828 including 230 loop definitions and bodies |
+| Control flow | 2,641 MIR bodies and 34,654 blocks across 44/44 Rust files, 1,215 `Requires` claims in 1,213 theorems |
+| Production code | 33,823 SLOC, including 10,264 verified core (30.35%) and 23,559 native TCB (69.65%) |
+| Native code | 23,446 FFI/C SLOC (2,327 FFI, 20,910 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Stream cyclomatic complexity | 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 50 collector, 3 CUPTI and 77 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+### Periodic counter configuration
+
+CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
+dependencies and configuration images for all five chips. The table
+lists the selected signal bytes in register order. Each L1TEX row uses
+two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
+
+| Chip | L1TEX words at +0x50, +0x40, +0x48 | LTS total selector | PCIe | NVLink |
+| --- | --- | --- | --- | --- |
+| GH100 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `3938` | Excluded |
+| GB100, GB110 | `79787776 7d7c7b7a 00007f7e` | `1c6350=21` | `1617` | `3646` |
+| GB202 | `89888786 9291908a 00009493` | `17e350=21` | `5958` | Absent |
+| GB20B | `89888786 9291908a 00009493` | `1c6350=21` | Absent | Absent |
+
+The five stall numerators are long scoreboard, wait, barrier, short
+scoreboard and math pipe throttle. GH100 and GB100/GB110 use the pass
+with three five-input groups. The fourth group needs another pass.
+GB202 and GB20B use four groups of four. Long scoreboard keeps the
+`0x86` mux component and omits the separate `0x8b` component.
+These samples cover selected TPCs and partitions. Extra passes and
+device-wide `.sum` scaling remain open in [#86](https://github.com/eunomia-bpf/rupti/issues/86).
+
+GH100 has separate NVLink units with the same signal number. This
+stream programs only PCIe at `0x260000`. GB20B has no discrete FBPA
+DRAM route. All five targets exclude L2 hit rate from periodic sampling
+because the hit selector conflicts with total sectors. DRAM byte versus
+sector scaling still requires a known-size transfer on live hardware
+(P2-01). The configuration comparison establishes register contents
+only. It provides no new performance or accuracy measurements.
+
+### Collector regression tests
 
 The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
 on GH100 and GB100. It also checked sparse TPC placement and mux rejection

@@ -85,13 +85,19 @@ impl Rm {
         crate::rm_proto::status(r as i64, status(p))
     }
     pub(super) fn alloc<T>(&self, class: u32, p: &mut T) -> i32 {
+        self.alloc_prefix(class, p, size_of::<T>() as u32)
+    }
+    pub(super) fn alloc_prefix<T>(&self, class: u32, p: &mut T, len: u32) -> i32 {
+        if len as usize > size_of::<T>() {
+            return -22;
+        }
         let mut a = Alloc {
             client: self.client,
             parent: self.parent,
             object: self.object,
             class,
             params: p as *mut _ as u64,
-            len: size_of::<T>() as u32,
+            len,
             status: u32::MAX,
         };
         self.io(0xc020462b, &mut a, |p| p.status)
@@ -585,9 +591,23 @@ pub unsafe extern "C" fn rupti_pm_topology_credits(
     borrow!(r,top;);
     pm_topology_credits_ops(&mut SysProfilerOs, r.ids(), c, top)
 }
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_credits(
+    r: *const Rm,
+    c: u32,
+    top: *const Topology,
+) -> i32 {
+    borrow!(r, top;);
+    set_stream_credits(r, c, top)
+}
 pub(super) fn set_stream_credits(r: &Rm, c: u32, top: &Topology) -> i32 {
     set_stream_credits_ops(&mut SysProfilerOs, r.ids(), c, top)
 }
-pub(super) fn release_domains(r: &Rm, v: pma::Variant, p: &ChipProfile) -> i32 {
-    release_domains_ops(&mut SysProfilerOs, r.ids(), v, p)
+pub(super) fn release_domains(
+    r: &Rm,
+    v: pma::Variant,
+    p: &ChipProfile,
+    topo: (u32, u32, &[u32; 32]),
+) -> i32 {
+    release_domains_ops(&mut SysProfilerOs, r.ids(), v, p, topo)
 }

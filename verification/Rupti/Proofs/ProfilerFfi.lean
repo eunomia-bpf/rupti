@@ -554,7 +554,7 @@ theorem pm_topology_credits_ops_rejects_bad_channel {O : Type} (inst : profiler_
 
 theorem extra_credit_sys_ops_propagates_err (s : ProfLog) (r : profiler_ops.RmIds)
     (herr : s.poolsRc ≠ 0#i32) :
-    profiler_ops.extra_credit_sys_ops profLogInst s r ⦃ res => res = (.None, s) ⦄ := by
+    profiler_ops.extra_credit_sys_ops profLogInst s r ⦃ res => res = ((s.poolsRc, .None), s) ⦄ := by
   unfold profiler_ops.extra_credit_sys_ops
   have hne : s.poolsRc.val ≠ 0 := i32_val_ne_zero herr
   simp [profLogInst, hne]
@@ -567,8 +567,9 @@ theorem set_stream_credits_ops_rejects_bad_channel {O : Type} (inst : profiler_o
 
 theorem release_domains_ops_rejects_legacy {O : Type} (inst : profiler_ops.ProfilerOs O)
     (os : O) (r : profiler_ops.RmIds) (profile : pma.ChipProfile) :
-    profiler_ops.release_domains_ops inst os r .Legacy profile ⦃ res => res = ((-95)#i32, os) ⦄ := by
-  unfold profiler_ops.release_domains_ops pma.pmm_domains
-  simp
+    ∀ topo, profiler_ops.release_domains_ops inst os r .Legacy profile topo ⦃ res => res = ((-95)#i32, os) ⦄ := by
+  rintro ⟨g,t,a⟩
+  unfold profiler_ops.release_domains_ops pma.initial_domains pma.pmm_domains
+  simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch, core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
 
 end ProfilerFfiProof

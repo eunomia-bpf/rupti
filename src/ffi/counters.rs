@@ -313,8 +313,7 @@ impl CounterOs for SysCounterOs {
         page: u64,
         attr2: u64,
     ) -> i32 {
-        // Drivers before 545 do not know v545's trailing numaNode field and
-        // reject the 128-byte parameter block; retry with the 120-byte one.
+        // Class-based copies can span 128 bytes even with the legacy wire length.
         let mut mem = [0u64; 16];
         mem[0] = dev_obj as u64;
         mem[1] = 0xc000;
@@ -327,13 +326,16 @@ impl CounterOs for SysCounterOs {
             object: obj,
             ..rm_from_ids(root)
         };
-        let rc = rm.alloc(0x3e, &mut mem);
+        let mut legacy = mem;
+        let rc = rm.alloc_prefix(0x3e, &mut mem, 128);
         if rc != 0x40 && rc != 0x3a {
             return rc;
         }
-        let mut legacy = [0u64; 15];
-        legacy.copy_from_slice(&mem[..15]);
-        rm.alloc(0x3e, &mut legacy)
+        if rm.alloc_prefix(0x3e, &mut legacy, 120) == 0 {
+            0
+        } else {
+            rc
+        }
     }
     fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology) {
         let mut top = Topology::default();
@@ -392,8 +394,14 @@ impl CounterOs for SysCounterOs {
         map.address = m.address as usize;
         rc
     }
-    fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32 {
-        release_domains(&rm_from_ids(prof), v, bounds)
+    fn release_domains(
+        &mut self,
+        prof: RmIds,
+        v: pma::Variant,
+        bounds: &ChipProfile,
+        topo: (u32, u32, &[u32; 32]),
+    ) -> i32 {
+        release_domains(&rm_from_ids(prof), v, bounds, topo)
     }
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
         let mut time = Sample::default();
@@ -762,6 +770,19 @@ fn access_gen(
     })
 }
 
+/// Query the owned collector under the same generation lock as Start.
+#[no_mangle]
+pub extern "C" fn rupti_pm_supported_counters(ordinal: u32, generation: u64) -> i32 {
+    access_gen(ordinal, generation, |_, state| {
+        let Some(active) = state else { return -19 };
+        match active.owned.as_ref().and_then(|c| c.programmed) {
+            Some(v) => pma::pmm_supported_counter_mask(v) as i32,
+            None if active.peak != 0 => crate::cupti_ops::PM_ALL_METRICS as i32,
+            None => crate::cupti_ops::PM_BASIC_METRICS as i32,
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
     auto_close_inner(ordinal, 0)
@@ -781,17 +802,6 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
-        if state
-            .as_ref()
-            .and_then(|a| a.owned.as_ref())
-            .is_some_and(|c| c.stream.streaming || c.armed_count > 0)
-        {
-            // Both close variants may disarm the collector they are destroying.
-            let stop_rc = stream_stop_slot_ops(&mut os, state, true);
-            if stop_rc != 0 {
-                return stop_rc;
-            }
-        }
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {
             clear_peaks(slot);

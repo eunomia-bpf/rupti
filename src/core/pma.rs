@@ -187,6 +187,26 @@ pub fn variant(arch: u32, implementation: u32) -> Option<Variant> {
     }
 }
 
+pub fn bank_capacity(v: Variant) -> u32 {
+    match v {
+        Variant::Gb202 => 16,
+        Variant::Gb100 => 10,
+        Variant::Hopper => 9,
+        _ => 6,
+    }
+}
+
+/// Stream banks end before the first fixed FBP or SYS unit. GB202 has
+/// eight selectors per split stream bank, separate from the PC layout.
+pub fn stream_topology_valid(v: Variant, gpcs: u32, max: u32) -> bool {
+    let (groups, selectors) = match v {
+        Variant::Gb202 => (24, 8),
+        Variant::Hopper | Variant::Gb100 => (16, bank_capacity(v)),
+        _ => (32, bank_capacity(v)),
+    };
+    gpcs != 0 && gpcs <= groups && max != 0 && max <= selectors
+}
+
 /// Physical selectors may contain holes even when logical counts are dense.
 pub fn sm_base_for(
     v: Variant,
@@ -199,12 +219,7 @@ pub fn sm_base_for(
     if g >= 63 || sm >= 2 || phys_tpc >= max || count > max || max > 16 {
         return None;
     }
-    let capacity = match v {
-        Variant::Gb202 => 16,
-        Variant::Gb100 => 10,
-        Variant::Hopper => 9,
-        _ => 6,
-    };
+    let capacity = bank_capacity(v);
     if max > capacity {
         return None;
     }
@@ -366,6 +381,20 @@ pub fn gpc_router_reset(v: Variant, g: u32, i: u32) -> Option<(u32, u32)> {
     }
 }
 
+/// Resolve the first active GPC and physical TPC for the initial PMM program.
+pub fn initial_domains(v: Variant, gpcs: u32, max: u32, masks: &[u32; 32]) -> Option<[u32; 4]> {
+    let [mut a, mut b, fbp, sys] = pmm_domains(v)?;
+    if matches!(
+        v,
+        Variant::Hopper | Variant::Gb100 | Variant::Gb202 | Variant::Gb20b
+    ) {
+        let (g, t, _) = pmm_stream_tpc_slot(gpcs, max, masks, 0)?;
+        a = sm_base_for(v, g, t, 0, 1, max)?;
+        b = sm_base_for(v, g, t, 1, 1, max)?;
+    }
+    Some([a, b, fbp, sys])
+}
+
 /// SM0, SM1, FBP and SYS (GPC on GB202) PMM units.
 pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
     match v {
@@ -403,7 +432,14 @@ pub fn pmm_program_write(base: u32, i: u32) -> Option<(u32, u32)> {
 }
 
 pub fn pmm_counter_profile(v: Variant) -> Option<[u32; 9]> {
-    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    pmm_counter_profile_at(pmm_domains(v)?)
+}
+
+pub fn pmm_counter_profile_at(domains: [u32; 4]) -> Option<[u32; 9]> {
+    let [sm0, sm1, fbp, sys] = domains;
+    if (sm0 | sm1 | fbp | sys) > 0x1fff_ffff {
+        return None;
+    }
     Some([
         sm0 + 0x9c,
         5,
@@ -734,7 +770,14 @@ pub fn peak_warps(v: Variant, sm_count: u32) -> u32 {
 /// counters across SM0, SM1, FBP and SYS domains so built-in auto-open covers
 /// all 21 CUPTI PM Sampling metrics on Volta through Blackwell.
 pub fn pmm_extra_registers(v: Variant) -> Option<[u32; 15]> {
-    let [sm0, sm1, fbp, sys] = pmm_domains(v)?;
+    pmm_extra_registers_at(pmm_domains(v)?)
+}
+
+pub fn pmm_extra_registers_at(domains: [u32; 4]) -> Option<[u32; 15]> {
+    let [sm0, sm1, fbp, sys] = domains;
+    if (sm0 | sm1 | fbp | sys) > 0x1fff_ffff {
+        return None;
+    }
     Some([
         sm0 + 0x70,
         sm1 + 0x70,
@@ -771,8 +814,7 @@ pub fn pm_periodic_ticks(v: Variant, interval_ns: u64) -> Option<u64> {
 /// Indexed PMASYS-only register-op writes `(offset, value, mask)` that arm
 /// Hopper, Ada, and Blackwell autonomous hardware periodic PMA DMA streaming.
 /// Individual PMM stream units are programmed exclusively by `pmm_stream_unit`
-/// so no legacy domain base can collide on stream tags (e.g. `GB202`
-/// `0x20_0000` vs `0x26_3000`).
+/// with a dedicated SYS tag on GB202 at 0x263000.
 pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(u32, u32, u32)> {
     let ticks = pm_periodic_ticks(v, interval_ns)?;
     let all = u32::MAX;
@@ -884,16 +926,18 @@ pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
     match i {
         0 => 1 << 2,
         1 => 0x01ff,
-        2 | 4 => (1 << 10) | (1 << 11),
+        2 | 4 => 1 << 10,
         3 => 1 << 9,
-        // PCIe and both NVLink directions share the one SYS packet.
-        5..=17 => 1 << 12,
+        5 => 1 << 12,
+        6..=9 => 1 << 11,
         _ => 0,
     }
 }
 
 pub fn mux_slots_for(v: Variant, i: u32) -> u32 {
     match v {
+        Variant::Gb20b if i == 3 => 1 << 10,
+        Variant::Ada if i == 6 => 1 << 12,
         Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b if i == 4 || i == 5 => {
             1 << 9
         }
@@ -947,26 +991,13 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             3 => Some((0x9a01e0, 0x5a1, 0xff1)),
             4 => Some((0x17e378, 0, 0x7e0)),
             5 => Some((0x879e0, 0x8000_0000, 0x8000_3fff)),
-            6 => Some((0xa0ed00, 0x8000_0000, 0x8000_0000)),
-            7 => Some((0xa0ed04, 0, 0xff)),
-            8 => Some((0xa4ed00, 0x8000_0000, 0x8000_0000)),
-            9 => Some((0xa4ed04, 0, 0xff)),
-            10 => Some((0xa8ed00, 0x8000_0000, 0x8000_0000)),
-            11 => Some((0xa8ed04, 0, 0xff)),
-            12 => Some((0xa0e500, 0x8000_0000, 0x8000_0000)),
-            13 => Some((0xa0e504, 0, 0xff)),
-            14 => Some((0xa4e500, 0x8000_0000, 0x8000_0000)),
-            15 => Some((0xa4e504, 0, 0xff)),
-            16 => Some((0xa8e500, 0x8000_0000, 0x8000_0000)),
-            17 => Some((0xa8e504, 0, 0xff)),
             _ => None,
         },
         Variant::Gb20b => match i {
             0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
             1 => Some((0x424304, 0x0080_8081, 0x00ff_ffff)),
-            2 => Some((0x140350, 0x21, 0x1fff)),
-            3 => Some((0x140550, 1, 0x1fff)),
-            4 => Some((0x1c6350, 0x21, 0x1fff)),
+            2 => Some((0x1c6350, 0x21, 0x1fff)),
+            3 => Some((0x1c6378, 0, 0xfe0)),
             _ => None,
         },
         Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => match i {
@@ -983,17 +1014,24 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     }
 }
 
-/// Select the LTS hit path when the plan requests the hit-rate numerator.
-pub fn stream_mux_write(v: Variant, i: u32, required: u32) -> Option<(u32, u32, u32)> {
-    if i == 2 && required & (1 << 8) != 0 {
-        match v {
-            Variant::Gb202 => return Some((0x17e350, 0x25, 0x1fff)),
-            Variant::Gb100 => return Some((0x1c6350, 0x25, 0x1fff)),
-            Variant::Hopper => return Some((0x17e350, 3, 0x7ff)),
-            _ => {}
-        }
+/// Periodic plans have a single LTS selector. Slot 8 needs another pass.
+/// GH100's two NVLink units are outside the programmed SYS route.
+pub fn pmm_supported_counter_mask(v: Variant) -> u32 {
+    match v {
+        Variant::Gb100 => 0xffeff,
+        Variant::Hopper | Variant::Gb202 | Variant::Ada => 0xfe6ff,
+        Variant::Gb20b => 0xf80f7,
+        _ => 0,
     }
-    pmm_unit_mux_write(v, i)
+}
+
+/// Slot 11 qualifies NVLink in the shared GB100 SYS packet (slot 12).
+pub fn stream_routes(v: Variant, required: u32) -> u32 {
+    match v {
+        Variant::Gb20b => 0x5ff,
+        Variant::Gb100 if required == 0 || required & 0x1800 != 0 => 0x1fff,
+        _ => 0x17ff,
+    }
 }
 
 /// CPOL SM_PM_CTRL fields for one metric. Inactive bytes carry 0x80.
@@ -1101,9 +1139,7 @@ pub fn pmm_stream_tpc_slot(
     None
 }
 
-/// Stream PMM unit descriptors `(base, profile, perfmon_id)` for slots `0..13`
-/// at `(gpc, local_tpc)`, covering all 20 metric counter words (21 CUPTI PM
-/// Sampling metrics) with `sm__cycles_active` co-located in slot `0` (`SM0`).
+/// Physical PMM descriptors. Slot 11 is a routing dependency only.
 pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
     if gpc >= 63 || local_tpc >= 16 {
         return None;
@@ -1137,14 +1173,22 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
         8 => Some((sm1, 7, 0x3fe)),
         9 => Some((dram, 8, 0x54f)),
         10 => Some((lts, 9, 0x551)),
-        11 => Some((lts + 0x200, 10, 0x552)),
         12 => Some((sys, 11, 0x3f4)),
         _ => None,
     }
 }
 
+/// Slot 11 is a prerequisite for SYS counters, never a standalone unit.
+pub fn routed_units(armed: u32, muxes: u32) -> u32 {
+    if armed & 0x1000 != 0 {
+        armed | (muxes & 0x800)
+    } else {
+        armed
+    }
+}
+
 /// FullSnapshot slots supplied by the successfully armed PMM stream units.
-/// The hit rate needs both the LTS total and the separate hit count.
+/// The SYS unit needs the additional NVLink mux group for counters 11 and 12.
 pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     let mut counters = 0;
     if unit_mask & 1 != 0 {
@@ -1166,17 +1210,17 @@ pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     }
     if unit_mask & (1 << 10) != 0 {
         counters |= 1 << 2;
-        if unit_mask & (1 << 11) != 0 {
-            counters |= 1 << 8;
-        }
     }
     if unit_mask & (1 << 12) != 0 {
-        counters |= (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+        counters |= 0x6000;
+        if unit_mask & (1 << 11) != 0 {
+            counters |= 0x1800;
+        }
     }
     counters
 }
 
-/// Counter dependencies, including both inputs to the LTS hit rate.
+/// Counter dependencies including the NVLink prerequisite.
 pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
     match slot {
         0 => (1 << 0) | (1 << 4) | (1 << 6),
@@ -1189,10 +1233,20 @@ pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
         7 => 1 << 18,
         8 => 1 << 19,
         9 => (1 << 3) | (1 << 9) | (1 << 10),
-        10 => (1 << 2) | (1 << 8),
-        11 => 1 << 8,
+        10 => 1 << 2,
+        11 => 0x1800,
         12 => (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
         _ => 0,
+    }
+}
+
+/// Only a fully routed GB100 SYS packet carries NVLink events.
+pub fn routed_unit(v: Variant, g: u32, t: u32, slot: u32, routes: u32) -> Option<(u32, u32, u32)> {
+    let (base, profile, tag) = pmm_stream_unit(v, g, t, slot)?;
+    if slot == 12 && routes & 0x800 == 0 {
+        Some((base, profile, 0x3f3))
+    } else {
+        Some((base, profile, tag))
     }
 }
 
@@ -1292,34 +1346,34 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
         1 => (if dc { 0x7464_5444 } else { 0x8474_6454 }, 0, 0, 0),
         2 => {
             if dc {
-                (0x7978_7776, 0x7e7d_7c7b, 0, 0)
-            } else if matches!(v, Variant::Ada) {
-                (0x8988_8786, 0x9291_908a, 0x9493, 0)
+                (0x7978_7776, 0x7d7c_7b7a, 0x7f7e, 0)
             } else {
-                (0x8988_8786, 0x9392_9190, 0, 0)
+                (0x8988_8786, 0x9291_908a, 0x9493, 0)
             }
         }
+        // SM_A on GH100/GB100/GB110 packs three groups of five.
+        // The fourth group needs a second pass (#86).
         3 => (if dc { 0x6f5f_4f3f } else { 0x7f6f_5f4f }, 0, 0, 0),
         4 => (0x16, 0, 0, 0),
         5 => {
             if matches!(v, Variant::Hopper) && tag == 0x3fa {
-                (0x4342_4140, 0x5352_5150, 0x6362_6160, 0x7372_7170)
+                (0x4342_4140, 0x5251_5044, 0x6160_5453, 0x0064_6362)
             } else if dc {
-                (0x3e3d_3c3b, 0x4e4d_4c4b, 0x5e5d_5c5b, 0x6e6d_6c6b)
+                (0x3e3d_3c3b, 0x4d4c_4b3f, 0x5c5b_4f4e, 0x005f_5e5d)
             } else {
                 (0x4e4d_4c4b, 0x5e5d_5c5b, 0x6e6d_6c6b, 0x7e7d_7c7b)
             }
         }
         6 => {
             if dc {
-                (0x4342_4140, 0x5352_5150, 0x6362_6160, 0x7372_7170)
+                (0x4342_4140, 0x5251_5044, 0x6160_5453, 0x0064_6362)
             } else {
                 (0x5352_5150, 0x6362_6160, 0x7372_7170, 0x8382_8180)
             }
         }
         7 => {
             if dc {
-                (0x3938_3736, 0x4948_4746, 0x5958_5756, 0x6968_6766)
+                (0x3938_3736, 0x4847_463a, 0x5756_4a49, 0x005a_5958)
             } else {
                 (0x4948_4746, 0x5958_5756, 0x6968_6766, 0x7978_7776)
             }
@@ -1329,8 +1383,9 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
         10 => (0x1c, 0, 0, 0),
         // SYS event order is PCIe read/write followed by NVLink RX/TX.
         _ => match v {
+            Variant::Gb100 if tag == 0x3f3 => (0x1617, 0, 0, 0),
             Variant::Gb100 => (0x3646_1617, 0, 0, 0),
-            Variant::Hopper => (0x1919_3938, 0, 0, 0),
+            Variant::Hopper => (0x3938, 0, 0, 0),
             Variant::Gb20b => (0, 0, 0, 0),
             _ => (0x5958, 0, 0, 0),
         },
@@ -1339,7 +1394,8 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
 
 fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
     let signals = watchbus(v, profile, tag);
-    let nvl = matches!(v, Variant::Hopper | Variant::Gb100);
+    let nvl = matches!(v, Variant::Gb100) && tag != 0x3f3;
+    let five = matches!(v, Variant::Hopper | Variant::Gb100);
     match i {
         0 => 0,
         1 => 1,
@@ -1372,38 +1428,30 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
         13 => match profile {
             0 => 0x0c10_003f,
             1 | 3 | 4 | 8 | 10 | 11 => 0x0008_0001,
-            2 => {
-                if matches!(v, Variant::Ada) {
-                    0x0c10_001f
-                } else {
-                    0x0c10_000f
-                }
-            }
+            2 => 0x0c10_001f,
+            5..=7 if five => 0x0c10_001f,
             5..=7 => 0x0c10_000f,
             _ => 0x0010_000f,
         },
         14 => match profile {
             0 => 0x0c40_0001,
             1 | 3 | 8 | 11 => 0x0208_0001,
-            2 => {
-                if matches!(v, Variant::Ada) {
-                    0x0c38_001f
-                } else {
-                    0x0c30_000f
-                }
-            }
+            2 => 0x0c38_001f,
+            5..=7 if five => 0x0c38_001f,
             5..=7 => 0x0c30_000f,
             _ => 0,
         },
         15 => match profile {
             1 | 3 => 0x0408_0001,
             11 if nvl => 0x0408_0001,
+            5..=7 if five => 0x0c60_001f,
             5..=7 => 0x0c50_000f,
             _ => 0,
         },
         16 => match profile {
             1 | 3 => 0x0608_0001,
             11 if nvl => 0x0608_0001,
+            5..=7 if five => 0,
             5..=7 => 0x0c70_000f,
             _ => 0,
         },
@@ -1488,6 +1536,7 @@ pub fn pmm_metric_program_write_for(
     Some((base + offset, value))
 }
 
+pub const PMA_TAG_PCIE: u32 = 0x1f3;
 pub const PMA_TAG_SYS: u32 = 0x1f4;
 pub const PMA_TAG_SM0: u32 = 0x1f5;
 pub const PMA_TAG_SM1: u32 = 0x1f6;
@@ -1615,10 +1664,13 @@ pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
         true
     } else if rec.tag == PMA_TAG_FBP_LTS {
         acc[2] = acc[2].wrapping_add(rec.ev0);
-        acc[8] = acc[8].wrapping_add(rec.ev1);
         true
     } else if rec.tag == PMA_TAG_FBP_LTS_HIT {
-        acc[8] = acc[8].wrapping_add(rec.ev0 << 2);
+        acc[8] = acc[8].wrapping_add(rec.ev0);
+        true
+    } else if rec.tag == PMA_TAG_PCIE {
+        acc[13] = acc[13].wrapping_add(rec.ev0);
+        acc[14] = acc[14].wrapping_add(rec.ev1);
         true
     } else if rec.tag == PMA_TAG_SYS {
         acc[13] = acc[13].wrapping_add(rec.ev0);

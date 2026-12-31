@@ -70,6 +70,18 @@ def bankCapacity : pma.Variant → Nat
   | .Gb100 => 10
   | .Gb20b => 6
 
+theorem bank_capacity_exact (v : pma.Variant) :
+    pma.bank_capacity v ⦃ n => n.val = bankCapacity v ⦄ := by
+  cases v <;> simp [pma.bank_capacity,bankCapacity,global_simps]
+
+theorem stream_capacity (v : pma.Variant) (g t : U32) :
+    pma.stream_topology_valid v g t ⦃ b => b = true →
+      0 < g.val ∧ g.val ≤ 32 ∧ 0 < t.val ∧ t.val ≤ bankCapacity v ∧
+      (v = .Gb202 → t.val ≤ 8 ∧ g.val ≤ 24) ∧
+      (v = .Gb100 ∨ v = .Hopper → g.val ≤ 16) ⦄ := by
+  cases v <;> simp [pma.stream_topology_valid,pma.bank_capacity,bankCapacity,global_simps] <;>
+    split_ifs <;> simp_all [global_simps] <;> omega
+
 -- A sparse physical selector can exceed the active count on Hopper and Blackwell.
 def selectorLimit (v : pma.Variant) (count limit : Nat) : Nat :=
   match v with
@@ -92,7 +104,7 @@ theorem sm_base (v : pma.Variant) (g t s count limit : U32) :
       t.val < selectorLimit v count.val limit.val ∧ limit.val ≤ bankCapacity v ∧
       a.val = smAddress v g.val t.val s.val count.val limit.val ∧
       a.val % 512 = 0 ∧ a.val + 0x128 < 0x400000 ⦄ := by
-  cases v <;> unfold pma.sm_base_for pma.sm_base smAddress bankCapacity selectorLimit <;> step*
+  cases v <;> unfold pma.sm_base_for pma.bank_capacity pma.sm_base smAddress bankCapacity selectorLimit <;> step*
   all_goals try (split <;> step*)
   all_goals simp_all [global_simps]
   all_goals omega
@@ -136,7 +148,7 @@ def profileList : pma.Variant → List U32
 theorem profile (v : pma.Variant) :
     pma.pmm_counter_profile v ⦃ r => (r = .None ↔ v = .Legacy) ∧
       ∀ a, r = .Some a → a.val = profileList v ⦄ := by
-  cases v <;> simp [pma.pmm_counter_profile,pma.pmm_domains,profileList,
+  cases v <;> simp [pma.pmm_counter_profile,pma.pmm_counter_profile_at,pma.pmm_domains,profileList,
     core.option.Option.Insts.CoreOpsTry_traitTry.branch,
     core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual,
@@ -332,7 +344,7 @@ theorem hopper_nine_tpc_accepted (g t s count limit : U32)
     (hc : count.val ≤ limit.val) (hl : limit.val ≤ 9) :
     pma.sm_base_for .Hopper g t s count limit ⦃ r =>
       ∃ a, r = .Some a ∧ a.val = smAddress .Hopper g.val t.val s.val count.val limit.val ⦄ := by
-  unfold pma.sm_base_for smAddress
+  unfold pma.sm_base_for pma.bank_capacity smAddress
   step*
   by_cases hs0 : s = 0#u32
   · simp only [hs0, ite_true, bind_ok]
@@ -344,7 +356,7 @@ theorem hopper_nine_tpc_accepted (g t s count limit : U32)
 
 theorem hopper_above_nine_rejected (g t s count limit : U32) (hl : 9 < limit.val) :
     pma.sm_base_for .Hopper g t s count limit ⦃ r => r = .None ⦄ := by
-  unfold pma.sm_base_for
+  unfold pma.sm_base_for pma.bank_capacity
   step*
 
 

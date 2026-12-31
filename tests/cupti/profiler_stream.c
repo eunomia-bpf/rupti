@@ -14,6 +14,7 @@ struct refresh_control {
     enum operation race;
     unsigned atomic_opens, gen_closes, gen_drain_attempts, rejected;
     uint32_t required_mask;
+    int supported;
     int gen_owned, zero_generation, overflow_only, drain_error, restart_after_drain;
     unsigned batch_snapshots, blocked_restarts;
     int error_after_batch, overflow_after_batch, confirm_empty, stopped;
@@ -440,6 +441,13 @@ int rupti_pm_stream_drain(uint32_t ordinal, rupti_full_snapshot *out, size_t max
 }
 
 #ifdef PM_GENERATION
+int rupti_pm_supported_counters(uint32_t ordinal, uint64_t generation) {
+    if (ordinal != REFRESH_GPU || !pm_refresh.supported)
+        return 0xfffff;
+    assert(generation == pm_refresh.generation);
+    return pm_refresh.supported;
+}
+
 int pm_refresh_opened(void) {
     return opened[REFRESH_GPU];
 }
@@ -2835,6 +2843,21 @@ static void check_generation_dispatch(void) {
     assert(state && external_close);
     MetricPlan plan = {0x52555032, 1u << 3};
     check_availability_close(state);
+    for (int mask = 0; mask < 3; ++mask) {
+        int supported[] = {0xffeff, 0xfe6ff, 0xf80f7};
+        *state = (struct refresh_control){.supported = supported[mask]};
+        MetricPlan plan = {0};
+        PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
+        assert(!cuptiPmSamplingGetCounterAvailability(&avail));
+        assert(plan.mask == (uint32_t)supported[mask] && state->gen_closes == 1);
+    }
+    *state = (struct refresh_control){.supported = -EBUSY, .close_error = -EBUSY};
+    PmSamplingEnable rejected = {sizeof rejected, NULL, REFRESH_GPU, NULL};
+    assert(cuptiPmSamplingEnable(&rejected) == 13 && !rejected.pPmSamplingObject);
+    assert(state->gen_closes == 1);
+    state->close_error = state->supported = 0;
+    check_reenable(state);
+    assert(state->gen_closes == 3);
     check_live_generation(lib, state);
     check_stopped_generation(lib, state, 0);
     check_stopped_generation(lib, state, 1);

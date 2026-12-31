@@ -211,7 +211,7 @@ structure profiler_ops.MapState where
   address : Std.Usize
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 86:0-99:1
+    Source: 'src/core/counter_ops.rs', lines 86:0-100:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -225,10 +225,11 @@ structure counter_ops.ClientState where
   max_tpc : Std.U32
   armed_bases : Array Std.U32 13#usize
   armed_count : Std.Usize
+  mux_dirty : Std.U32
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 101:0-107:1
+    Source: 'src/core/counter_ops.rs', lines 102:0-108:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -264,7 +265,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 123:0-150:1
+    Source: 'src/core/counter_ops.rs', lines 124:0-151:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -360,7 +361,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 152:0-179:1
+    Source: 'src/core/counter_ops.rs', lines 153:0-186:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -389,7 +390,8 @@ structure counter_ops.CounterOs (Self : Type _) where
   rm_unmap : Self → profiler_ops.RmIds → profiler_ops.MapState → RustM
     (Std.I32 × Self × profiler_ops.MapState)
   release_domains : Self → profiler_ops.RmIds → pma.Variant →
-    pma.ChipProfile → RustM (Std.I32 × Self)
+    pma.ChipProfile → (Std.U32 × Std.U32 × (Array Std.U32 32#usize)) →
+    RustM (Std.I32 × Self)
   rm_sample_gpu : Self → Std.I32 → Std.U32 → Std.U32 → RustM ((Std.I32
     × Std.U64) × Self)
   acquire_fence : Self → RustM Self
@@ -397,7 +399,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1201:0-1205:1
+    Source: 'src/core/pma.rs', lines 1255:0-1259:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -405,7 +407,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1513:0-1523:1
+    Source: 'src/core/pma.rs', lines 1562:0-1572:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -664,7 +666,7 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pma::SampleRing]
-    Source: 'src/core/pma.rs', lines 467:0-470:1
+    Source: 'src/core/pma.rs', lines 503:0-506:1
     Visibility: public -/
 structure pma.SampleRing where
   read : Std.U64

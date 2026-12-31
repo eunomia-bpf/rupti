@@ -326,7 +326,8 @@ pub fn rm_topology_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<Topo
     let mut i = 0usize;
     let mut err = 0i32;
     while err == 0 && i < 32 && gpcs != 0 {
-        let (trc, tpc_mask) = os.rm_tpc_mask(r, trailing_zeros_u32(gpcs));
+        let g = trailing_zeros_u32(gpcs);
+        let (trc, tpc_mask) = os.rm_tpc_mask(r, g);
         if trc != 0 {
             err = trc;
         } else {
@@ -334,9 +335,18 @@ pub fn rm_topology_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<Topo
             if count < 1 || count > max_tpc || (tpc_mask >> max_tpc) != 0 {
                 err = -71;
             } else {
-                snapshot.masks[i] = tpc_mask;
-                snapshot.counts[i] = count as u16;
-                snapshot.gpcs += 1;
+                // Keep physical GPC holes for the PMM address calculation.
+                let index = if blackwell || arch[0] == 0x180 {
+                    g as usize
+                } else {
+                    i
+                };
+                if index >= snapshot.masks.len() {
+                    return (-71, None);
+                }
+                snapshot.masks[index] = tpc_mask;
+                snapshot.counts[index] = count as u16;
+                snapshot.gpcs = index as u32 + 1;
                 snapshot.sms += count * sm_per_tpc;
                 gpcs &= gpcs - 1;
                 i += 1;
@@ -354,7 +364,7 @@ pub fn topology_variant(top: &Topology) -> (i32, Option<pma::Variant>) {
     let Some(v) = pma::variant(top.architecture, top.implementation) else {
         return (-95, None);
     };
-    if top.gpcs < 1 || top.gpcs > 32 || top.max_tpc < 1 || top.max_tpc > 16 {
+    if top.gpcs < 1 || top.gpcs > 32 || top.max_tpc < 1 || top.max_tpc > pma::bank_capacity(v) {
         return (-22, None);
     }
     let mut sms = 0u32;
@@ -364,18 +374,14 @@ pub fn topology_variant(top: &Topology) -> (i32, Option<pma::Variant>) {
     while ok && i < gpcs && i < 32 {
         let count = top.counts[i] as u32;
         let mask = top.masks[i];
-        if count == 0
-            || count > top.max_tpc
-            || mask.count_ones() != count
-            || (mask >> top.max_tpc) != 0
-        {
+        if count > top.max_tpc || mask.count_ones() != count || (mask >> top.max_tpc) != 0 {
             ok = false;
         } else {
             sms = sms.saturating_add(count.saturating_mul(2));
             i += 1;
         }
     }
-    if !ok || sms != top.sms {
+    if !ok || sms == 0 || sms != top.sms {
         (-22, None)
     } else {
         (0, Some(v))
@@ -889,8 +895,16 @@ pub fn program_pc_routers_ops<O: ProfilerOs>(
     let gpcs = top.gpcs as usize;
     let mut g = 0usize;
     while err == 0 && g < gpcs && g < 32 {
-        err =
-            program_pc_router_gpc_ops(os, r, profile, b, v, (g as u32, top.masks[g], top.max_tpc));
+        if top.masks[g] != 0 {
+            err = program_pc_router_gpc_ops(
+                os,
+                r,
+                profile,
+                b,
+                v,
+                (g as u32, top.masks[g], top.max_tpc),
+            );
+        }
         g += 1;
     }
     err
@@ -1057,16 +1071,21 @@ pub fn pm_program_ops<O: ProfilerOs>(
     let Some(v) = vo else {
         return (vrc, None);
     };
-    let Some(domains) = pma::pmm_domains(v) else {
+    let Some(domains) = pma::initial_domains(v, top.gpcs, top.max_tpc, &top.masks) else {
         return (-95, None);
     };
-    let Some(counter_profile) = pma::pmm_counter_profile(v) else {
+    let Some(counter_profile) = pma::pmm_counter_profile_at(domains) else {
         return (-95, None);
     };
     let mut b = Batch::empty(1);
     let mut err = 0i32;
     let mut d = 0usize;
-    while err == 0 && d < 4 {
+    let limit = if matches!(v, pma::Variant::Gb20b) {
+        2
+    } else {
+        4
+    };
+    while err == 0 && d < limit {
         let base = domains[d];
         let mut i = 0u32;
         while err == 0 && i < 9 {
@@ -1087,7 +1106,7 @@ pub fn pm_program_ops<O: ProfilerOs>(
         b.count = 0;
         let mut rd = 0usize;
         let mut rb_err = 0i32;
-        while rb_err == 0 && rd < 4 {
+        while rb_err == 0 && rd < limit {
             rb_err = batch_write_ops(os, r, profile, &mut b, domains[rd] + 0x9c, 0, 0);
             rd += 1;
         }
@@ -1219,12 +1238,26 @@ pub fn query_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, out: &mut [u16]) -
     }
 }
 
+// RM credit indices are dense even when the physical GPC mask has holes.
+fn logical_counts(top: &Topology) -> (usize, [u16; 32]) {
+    let mut counts = [0; 32];
+    let mut i = 0usize;
+    let mut n = 0usize;
+    while i < top.gpcs as usize && i < 32 {
+        if top.counts[i] != 0 && n < counts.len() {
+            counts[n] = top.counts[i];
+            n += 1;
+        }
+        i += 1;
+    }
+    (n, counts)
+}
+
 pub fn pm_topology_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: &Topology) -> i32 {
     if c > 255 || topology_variant(top).1.is_none() {
         return -22;
     }
-    let mut counts = top.counts;
-    let n = top.gpcs as usize;
+    let (n, mut counts) = logical_counts(top);
     let Some(entries) = counts.get_mut(..n) else {
         return -22;
     };
@@ -1238,10 +1271,10 @@ pub fn pm_topology_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top:
     pm_credits_ops(os, r, c, slice)
 }
 
-pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> Option<u16> {
+pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<u16>) {
     let (rc, pools) = os.rm_credit_pools(r);
     if rc != 0 {
-        return None;
+        return (rc, None);
     }
     let mut found = false;
     let mut sys = 16u16;
@@ -1257,11 +1290,7 @@ pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> Option<u16> 
         }
         i += 1;
     }
-    if found {
-        Some(sys)
-    } else {
-        None
-    }
+    (0, if found { Some(sys) } else { None })
 }
 
 fn query_stream_counts_ops<O: ProfilerOs>(
@@ -1281,17 +1310,21 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
     if c > 255 || topology_variant(top).1.is_none() {
         return -22;
     }
-    let n = top.gpcs as usize;
-    let (qrc, counts, fbp_credits, sys_credits) = if let Some(sys) = extra_credit_sys_ops(os, r) {
-        let (rc, shares) = query_stream_counts_ops(os, r, n, top.counts);
+    let (n, logical) = logical_counts(top);
+    let (pool_rc, sys) = extra_credit_sys_ops(os, r);
+    if pool_rc != 0 && !unsupported_rc(pool_rc) {
+        return pool_rc;
+    }
+    let (qrc, counts, fbp_credits, sys_credits) = if let Some(sys) = sys {
+        let (rc, shares) = query_stream_counts_ops(os, r, n, logical);
         (rc, shares, 16, sys)
-    } else if top.architecture == 0x180 {
+    } else if matches!(top.architecture, 0x180 | 0x1a0 | 0x1b0) {
         // R535 exposes one total. Reserve a share for FBP and SYS as well as each GPC.
         let (rc, total) = os.rm_total_credits(r);
         if rc != 0 {
-            return pm_topology_credits_ops(os, r, c, top);
+            return rc;
         }
-        let share = credit_share(total, top.gpcs + 2) as u16;
+        let share = credit_share(total, n as u32 + 2) as u16;
         if share == 0 {
             return -28;
         }
@@ -1301,12 +1334,6 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
     };
     if qrc != 0 {
         return qrc;
-    }
-    if n + 2 > 63 {
-        let Some(slice) = counts.get(..n) else {
-            return -22;
-        };
-        return pm_credits_ops(os, r, c, slice);
     }
     let mut p = Credits {
         channel: c as u8,
@@ -1320,19 +1347,17 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
         p.entries[i] = [2 | ((i as u16) << 8), counts[i]];
         i += 1;
     }
-    if n + 1 >= 63 {
+    if n > counts.len() {
         return -22;
     }
     p.entries[n] = [1, fbp_credits];
     p.entries[n + 1] = [3, sys_credits];
     let rc = os.rm_cmd_credits(r, &mut p);
-    if rc == 0 && p.status == 0 {
-        0
+    // SET_CREDITS replaces all allocations. Never retry with a subset.
+    if rc == 0 && p.status != 0 {
+        -5
     } else {
-        let Some(slice) = counts.get(..n) else {
-            return -22;
-        };
-        pm_credits_ops(os, r, c, slice)
+        rc
     }
 }
 
@@ -1341,14 +1366,20 @@ pub fn release_domains_ops<O: ProfilerOs>(
     r: RmIds,
     v: pma::Variant,
     profile: &ChipProfile,
+    topo: (u32, u32, &[u32; 32]),
 ) -> i32 {
-    let Some(domains) = pma::pmm_domains(v) else {
+    let Some(domains) = pma::initial_domains(v, topo.0, topo.1, topo.2) else {
         return -95;
     };
     let mut b = Batch::empty(1);
     let mut err = 0i32;
     let mut d = 0usize;
-    while err == 0 && d < 4 {
+    let limit = if matches!(v, pma::Variant::Gb20b) {
+        2
+    } else {
+        4
+    };
+    while err == 0 && d < limit {
         err = batch_write_ops(os, r, profile, &mut b, domains[d] + 0x9c, 0, 0);
         d += 1;
     }

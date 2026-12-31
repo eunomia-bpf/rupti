@@ -336,7 +336,12 @@ reply with a register error confirms rejection of the batch. An ioctl
 error or a count mismatch leaves the unit unavailable for the plan, but
 the collector retains its base for rollback and shutdown. Start passes
 the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
-LTS sectors require unit 10. The hit rate also requires unit 11.
+LTS sectors require unit 10. Single-pass sampling excludes bit 8
+(`lts__t_sector_hit_rate.pct`) because total sectors and hits require
+different selectors. Unit 12 supplies PCIe. Slot 11 qualifies NVLink
+on GB100/GB110 only. PCIe-only plans skip those NVLink writes.
+The collector clears unused mux fields in reverse order and retries
+failed cleanup before releasing the collector.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. When a required counter is missing,
 the backend attempts to disarm all recorded bases and skips activation.
@@ -585,30 +590,43 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 
-Periodic sampling selects the SM and L1TEX signals for each chip. GH100
-and GB100/GB110 use bit 31 of `SM_PM_CTRL`. GB202 and GB20B use the low
-24 bits. On GH100 the PMM unit follows the physical TPC even when a
-disabled TPC leaves a gap in the mask.
+When the backend exports `rupti_pm_supported_counters`, availability
+intersects the provider mask with the chip mask for the open generation.
+Legacy providers retain their snapshot capabilities. Start also checks
+the mask against the units that armed successfully.
 
-The [verification results](../docs/verification.md) cover 579/579 core
-functions (807/807 including 228 loop definitions and bodies), with
-2,797 theorems across 27,406 audited declarations.
-Control-flow checks span 2,622 MIR bodies and 34,359 blocks in 44/44
-Rust files, with 1,214 `Requires` claims in 1,212 theorems.
-The [source budget](../tests/budget.sh) counts 33,569 production
-SLOC. The verified core accounts for 10,064 (29.98%) and the native
-TCB for 23,505 (70.02%). The latter includes 113 atomic adapter SLOC
-and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers).
-The C ABI exports 54 functions, including all 48 baseline symbols.
+| Periodic backend | Mask | SYS events | Discrete DRAM |
+| --- | --- | --- | --- |
+| GH100 | `0xfe6ff` | PCIe read/write | Yes |
+| GB100, GB110 | `0xffeff` | PCIe read/write and NVLink RX/TX | Yes |
+| GB202 | `0xfe6ff` | PCIe read/write | Yes |
+| GB20B | `0xf80f7` | None | No |
+
+The PMM banks follow physical selectors on sparse Hopper and Blackwell
+devices. The single-pass sampler observes selected TPCs and partitions.
+Additional stall components and whole-device `.sum` scaling remain
+open in [#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
+byte versus sector scaling awaits a live transfer measurement.
+
+The [verification results](../docs/verification.md) cover 598/598 core
+functions (828/828 including 230 loop definitions and bodies), with
+2,813 theorems across 27,774 audited declarations.
+Control-flow checks span 2,641 MIR bodies and 34,654 blocks in 44/44
+Rust files, with 1,215 `Requires` claims in 1,213 theorems.
+The [source budget](../tests/budget.sh) counts 33,823 production
+SLOC. The verified core accounts for 10,264 (30.35%) and the native
+TCB for 23,559 (69.65%). The latter includes 113 atomic adapter SLOC
+and 23,446 FFI/C SLOC (2,327 FFI, 20,910 CUPTI and 209 headers).
+The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,862 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
 Their maximum cyclomatic complexity is 20. In the core, `stream_start_slot_ops`
-scores 18 and `discard_stream_backlog_ops` scores 12.
+scores 13, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 71 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 77 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

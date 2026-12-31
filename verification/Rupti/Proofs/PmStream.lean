@@ -1,20 +1,11 @@
 import Rupti.Extraction
+import Rupti.Proofs.Blackwell
 import Rupti.Proofs.Completeness
 
 open Aeneas Aeneas.Std RustM WP rupti
 
 namespace PmStreamProof
 open pma
-
-private lemma pmm_domains_bounds (v : Variant) :
-    pmm_domains v ⦃ r =>
-      (v = .Legacy ↔ r = .None) ∧
-      ∀ a, r = .Some a →
-        (a.val[0]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[0]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
-        (a.val[1]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[1]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
-        (a.val[2]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[2]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
-        (a.val[3]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[3]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ⦄ := by
-  cases v <;> simp [pmm_domains, global_simps]
 
 theorem max_warps_per_sm_spec (v : Variant) :
     max_warps_per_sm v ⦃ w =>
@@ -51,6 +42,18 @@ theorem peak_warps_spec (v : Variant) (sm_count : U32) :
          rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
          exact hpos)
 
+private lemma pmm_domains_bounds (v : Variant) :
+    pmm_domains v ⦃ r =>
+      (v = .Legacy ↔ r = .None) ∧
+      ∀ a, r = .Some a →
+        (a.val[0]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[0]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
+        (a.val[1]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[1]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
+        (a.val[2]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[2]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
+        (a.val[3]'(by simp [a.property])).val % 4 = 0 ∧ (a.val[3]'(by simp [a.property])).val + 0x130 ≤ 0x2000000 ∧
+        ¬ ((a.val[0]'(by simp [a.property])) ||| (a.val[1]'(by simp [a.property])) |||
+           (a.val[2]'(by simp [a.property])) ||| (a.val[3]'(by simp [a.property]))) > 536870911#u32 ⦄ := by
+  cases v <;> simp [pmm_domains, global_simps]
+
 theorem pmm_extra_registers_spec (v : Variant) :
     pmm_extra_registers v ⦃ r =>
       (v = .Legacy ↔ r = .None) ∧
@@ -64,8 +67,9 @@ theorem pmm_extra_registers_spec (v : Variant) :
       CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
       global_simps, hleg]
   | some d =>
-    obtain ⟨h0a, h0b, h1a, h1b, h2a, h2b, h3a, h3b⟩ := hdoms d rfl
+    obtain ⟨h0a, h0b, h1a, h1b, h2a, h2b, h3a, h3b, hbound⟩ := hdoms d rfl
     simp only [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, bind_ok]
+    unfold pmm_extra_registers_at
     step; step; step; step
     have hsm0b : sm0.val + 0x130 ≤ 0x2000000 := by rw [sm0_post1]; exact h0b
     have hsm1b : sm1.val + 0x130 ≤ 0x2000000 := by rw [sm1_post1]; exact h1b
@@ -75,6 +79,8 @@ theorem pmm_extra_registers_spec (v : Variant) :
     have hsm1a : sm1.val % 4 = 0 := by rw [sm1_post1]; exact h1a
     have hfbpa : fbp.val % 4 = 0 := by rw [fbp_post1]; exact h2a
     have hsysa : sys.val % 4 = 0 := by rw [sys_post1]; exact h3a
+    rw [← sm0_post1, ← sm1_post1, ← fbp_post1, ← sys_post1] at hbound
+    simp only [lift, bind_ok, hbound, ↓reduceIte]
     step*
     refine ⟨by simp [hleg], ?_⟩
     intro a ha x hx
@@ -116,7 +122,7 @@ theorem pm_periodic_ticks_spec (v : Variant) (interval_ns : U64) :
 /-- Every write emitted by `pm_periodic_setup_write` is aligned, in-bounds,
     properly masked, and strictly restricted to PMASYS register blocks
     (`0x24a620..=0x24a72c` on Ada, `0x24aa20..=0x24ab5c` on Hopper or `0x2b0a10..=0x2b117c` on Blackwell),
-    mechanically guaranteeing zero collision with PMM stream unit bases. -/
+    covering the setup offsets only. -/
 private def setupOk (i off val mask : U32) : Prop :=
   i.val < 27 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
   ((0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x24aa20 ≤ off.val ∧ off.val ≤ 0x24ab5c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) ∧
@@ -323,34 +329,30 @@ theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
 
-def chipBounds : Variant → ChipProfile
-  | .Gb100 => ⟨0#u32, 0x2000000#u32, 0x2928514#u32⟩
-  | _ => ⟨0#u32, 0x2000000#u32, 0x2000000#u32⟩
+def chipBounds (v : Variant) (off : U32) : ChipProfile :=
+  match v with
+  | .Gb100 => if off ≥ 0x2928500#u32 then ⟨0x2928500#u32, 0#u32, 0x2928514#u32⟩ else counter_ops.BOUNDS
+  | _ => counter_ops.BOUNDS
 
-theorem profile_for_exact (v : Variant) :
-    counter_ops.profile_for v = ok (chipBounds v) := by cases v <;> simp [counter_ops.profile_for, chipBounds, counter_ops.BOUNDS]
+theorem profile_for_exact (v : Variant) (off : U32) :
+    counter_ops.profile_for v off = ok (chipBounds v off) := by
+  cases v <;> simp [counter_ops.profile_for, chipBounds]; split <;> rfl
+
+theorem write_window (v : Variant) (off : U32) :
+    ((chipBounds v off).first.val ≤ off.val ∧ off.val + 4 ≤ (chipBounds v off).write_end.val) ↔
+    off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514) := by
+  cases v <;> simp [chipBounds, counter_ops.BOUNDS,global_simps]; split <;> simp [global_simps] <;> scalar_tac
 
 private abbrev muxOk (v : Variant) (i off val mask : U32) :=
-  i.val < 18 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ (chipBounds v).write_end.val ∧
+  i.val < 10 ∧ off.val % 4 = 0 ∧
+  (off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514)) ∧
   mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32
 
 theorem pmm_unit_mux_write_spec (v : Variant) (i : U32) :
     pmm_unit_mux_write v i ⦃ r =>
       ∀ off val mask, r = .Some (off, val, mask) → muxOk v i off val mask ⦄ := by
   cases v <;> simp only [pmm_unit_mux_write]
-  all_goals first | (solve | simp [global_simps]) | (split <;> simp [global_simps] <;> decide)
-
-theorem stream_mux_write_spec (v : Variant) (i required : U32) :
-    stream_mux_write v i required ⦃ r =>
-      ∀ off val mask, r = .Some (off, val, mask) → muxOk v i off val mask ⦄ := by
-  unfold stream_mux_write
-  split
-  · subst i
-    simp only [show 1#u32 <<< 8#i32 = ok 256#u32 by rfl, lift, bind_ok]
-    split
-    · cases v <;> first | (solve | apply pmm_unit_mux_write_spec) | (simp [global_simps]; decide)
-    · apply pmm_unit_mux_write_spec
-  · apply pmm_unit_mux_write_spec
+  all_goals first | (solve | simp [global_simps]) | (split <;> simp [muxOk,global_simps] <;> decide)
 
 private def smMask : Variant → U32
   | .Gb100 | .Hopper => 0x80ffffff#u32
@@ -405,25 +407,44 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
           · first | (solve | simp) | exact fun _ => hv.2.2 (by simp)
           · intro _; exact ⟨by scalar_tac, by scalar_tac⟩
 
+-- Count only enabled selectors. This rank identifies the logical TPC
+-- even when a whole GPC is missing.
+def enabledBefore (masks : Array U32 32#usize) (g : Nat) : Nat → Nat
+  | 0 => 0
+  | p+1 => enabledBefore masks g p +
+      if h : g < 32 then
+        if (masks.val[g]'(by simp [masks.property]; exact h)).bv &&& (1#32 <<< p) ≠ 0#32 then 1 else 0
+      else 0
+
+def priorGpcs (masks : Array U32 32#usize) (m : Nat) : Nat → Nat
+  | 0 => 0
+  | g+1 => priorGpcs masks m g + enabledBefore masks g m
+
 theorem pmm_stream_tpc_slot_loop_spec
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32)
     (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 6)
     (g phys loc seen : U32)
     (hg : g.val ≤ gpcs.val) (hp : phys.val ≤ max_tpc.val)
-    (hl : loc.val ≤ phys.val) (hs : seen.val ≤ target.val) :
+    (hl : loc.val ≤ phys.val) (hs : seen.val ≤ target.val)
+    (localRank : loc.val = enabledBefore masks g.val phys.val)
+    (rank : seen.val = priorGpcs masks max_tpc.val g.val + loc.val) :
     pmm_stream_tpc_slot_loop gpcs max_tpc masks target g phys loc seen ⦃ r =>
       ∀ g' phys' loc', r = .Some (g', phys', loc') →
         g'.val < gpcs.val ∧ g'.val < 32 ∧
         phys'.val < max_tpc.val ∧ phys'.val < 16 ∧
         loc'.val ≤ phys'.val ∧
+        loc'.val = enabledBefore masks g'.val phys'.val ∧
+        target.val = priorGpcs masks max_tpc.val g'.val + loc'.val ∧
         ∀ (hg' : g'.val < 32),
           ((masks.val[g'.val]'(by simp [masks.property]; exact hg')).bv &&& (1#32 <<< phys'.val)) ≠ 0#32 ⦄ := by
   unfold pmm_stream_tpc_slot_loop
   apply loop.spec_decr_nat
     (fun s => (gpcs.val - s.1.val) * (max_tpc.val + 1) + (max_tpc.val - s.2.1.val))
-    (fun s => s.1.val ≤ gpcs.val ∧ s.2.1.val ≤ max_tpc.val ∧ s.2.2.1.val ≤ s.2.1.val ∧ s.2.2.2.val ≤ target.val)
-  · rintro ⟨g0, p0, l0, s0⟩ ⟨hg0, hp0, hl0, hs0⟩
-    dsimp only at hg0 hp0 hl0 hs0
+    (fun s => s.1.val ≤ gpcs.val ∧ s.2.1.val ≤ max_tpc.val ∧ s.2.2.1.val ≤ s.2.1.val ∧ s.2.2.2.val ≤ target.val ∧
+      s.2.2.1.val = enabledBefore masks s.1.val s.2.1.val ∧
+      s.2.2.2.val = priorGpcs masks max_tpc.val s.1.val + s.2.2.1.val)
+  · rintro ⟨g0, p0, l0, s0⟩ ⟨hg0, hp0, hl0, hs0, lr, sr⟩
+    dsimp only at hg0 hp0 hl0 hs0 lr sr
     unfold pmm_stream_tpc_slot_loop.body
     by_cases hc1 : g0 < gpcs
     · simp only [hc1, ↓reduceIte]
@@ -434,7 +455,8 @@ theorem pmm_stream_tpc_slot_loop_spec
       · simp only [hc3, ↓reduceIte]
         have hp0eq : p0.val = max_tpc.val := by scalar_tac
         step*
-        refine ⟨by scalar_tac, by scalar_tac, by scalar_tac, hs0, ?_⟩
+        refine ⟨by scalar_tac, by scalar_tac, by scalar_tac, hs0, rfl, ?_, ?_⟩
+        · simp [priorGpcs, global_simps, *]
         have hstep : gpcs.val - (g0.val + 1) + 1 = gpcs.val - g0.val := by omega
         have hmul : (gpcs.val - g0.val) * (max_tpc.val + 1) =
             (gpcs.val - (g0.val + 1)) * (max_tpc.val + 1) + (max_tpc.val + 1) := by
@@ -445,20 +467,44 @@ theorem pmm_stream_tpc_slot_loop_spec
         have hc4 : ¬(p0 >= 16#u32) := by scalar_tac
         simp only [hc4, ↓reduceIte]
         step; step; step; step
+        have hi : i.val = g0.val := by scalar_tac
+        have hi1 : i1 = masks.val[g0.val]'(by simp [masks.property]; omega) := by
+          simpa only [hi] using i1_post1
+        have next : enabledBefore masks g0.val (p0.val+1) =
+            l0.val + if i3 != 0#u32 then 1 else 0 := by
+          have bit : (i3 != 0#u32) = true ↔ i3.bv ≠ 0#32 := by
+            rw [bne_iff_ne]
+            exact not_congr ⟨fun h => by rw [h]; rfl, fun h => by cases i3; congr⟩
+          simp only [enabledBefore, ← lr, show g0.val < 32 by omega, ↓reduceDIte, bit,
+            i3_post1, i2_post1, hi1]
+          rfl
         by_cases hbit : (i3 != 0#u32) = true
         · simp only [hbit, ↓reduceIte]
           by_cases hseen : s0 = target
           · simp only [hseen, ↓reduceIte]
             step*
+            intro g' phys' loc' he
+            cases he
+            refine ⟨hg0lt, by omega, hp0lt, by omega, hl0, lr, by rw [← hseen, sr], ?_⟩
+            intro _
+            rw [← hi1, ← show i2.bv = 1#32 <<< p0.val from i2_post1, ← i3_post1]
+            intro hz
+            apply bne_iff_ne.mp hbit
+            cases i3
+            congr
           · simp only [hseen, ↓reduceIte]
             have hs0lt : s0.val < target.val := by
               have : s0.val ≠ target.val := fun h => hseen (UScalar.eq_of_val_eq h)
               omega
             step*
+            rw [phys1_post, next, ite_eq_left hbit]
+            omega
         · simp only [hbit, Bool.false_eq_true, ↓reduceIte]
           step*
+          rw [phys1_post, next, ite_eq_right hbit]
+          omega
     · simp [hc1, global_simps]
-  · exact ⟨hg, hp, hl, hs⟩
+  · exact ⟨hg, hp, hl, hs, localRank, rank⟩
 
 theorem pmm_stream_tpc_slot_spec
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32) :
@@ -467,6 +513,8 @@ theorem pmm_stream_tpc_slot_spec
         g.val < gpcs.val ∧ g.val < 32 ∧
         phys.val < max_tpc.val ∧ phys.val < 16 ∧
         loc.val ≤ phys.val ∧ target.val < 6 ∧
+        loc.val = enabledBefore masks g.val phys.val ∧
+        target.val = priorGpcs masks max_tpc.val g.val + loc.val ∧
         ∀ (hg' : g.val < 32),
           ((masks.val[g.val]'(by simp [masks.property]; exact hg')).bv &&& (1#32 <<< phys.val)) ≠ 0#32 ⦄ := by
   unfold pmm_stream_tpc_slot
@@ -490,10 +538,72 @@ theorem pmm_stream_tpc_slot_spec
             have htgt : target.val < 6 := by scalar_tac
             apply spec_mono (pmm_stream_tpc_slot_loop_spec gpcs max_tpc masks target
               hgpcs_hi hmax_hi htgt 0#u32 0#u32 0#u32 0#u32
-              (by scalar_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac))
+              (by scalar_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac) rfl rfl)
             intro r hr g phys loc heq
             obtain ⟨a, b, c, d, e, f⟩ := hr g phys loc heq
             exact ⟨a, b, c, d, e, htgt, f⟩
+
+-- Each SM bank has its own physical selector. A peripheral has a single
+-- address independent of the selector passed to the slot decoder.
+inductive UnitLocation where
+  | sm0 (g t : Nat)
+  | sm1 (g t : Nat)
+  | dram | lts | sys
+
+def location (g t : Nat) : Nat → UnitLocation
+  | 0 | 2 | 5 | 6 | 7 => .sm0 g t
+  | 1 | 3 | 4 | 8 => .sm1 g t
+  | 9 => .dram
+  | 10 => .lts
+  | _ => .sys
+
+def unitAddress (v : Variant) (loc : UnitLocation) : Nat :=
+  let (a,b,stride,d,l,s) : Nat × Nat × Nat × Nat × Nat × Nat :=
+    match v with
+    | .Gb202 => (0x200800,0x201800,0x4000,0x180400,0x180800,0x263000)
+    | .Gb100 => (0x180a00,0x181e00,0x8000,0x201800,0x201c00,0x24c000)
+    | .Hopper => (0x180a00,0x181c00,0x8000,0x200800,0x200c00,0x260000)
+    | _ => (0x180400,0x181000,0x4000,0x200200,0x200600,0x240000)
+  match loc with
+  | .sm0 g t => a + g * stride + t * 0x200
+  | .sm1 g t => b + g * stride + t * 0x200
+  | .dram => d
+  | .lts => l
+  | .sys => s
+
+def inTopology (gpcs maxTpc : Nat) : UnitLocation → Prop
+  | .sm0 g t | .sm1 g t => g < gpcs ∧ t < maxTpc
+  | _ => True
+
+set_option maxHeartbeats 2400000 in
+theorem pairwise_disjoint (v : Variant) (g m : U32) (a b : UnitLocation)
+    (ha : inTopology g.val m.val a) (hb : inTopology g.val m.val b) (hne : a ≠ b) :
+    stream_topology_valid v g m ⦃ valid => valid = true →
+      unitAddress v a + 0x130 ≤ unitAddress v b ∨
+      unitAddress v b + 0x130 ≤ unitAddress v a ⦄ := by
+  apply spec_mono (BlackwellProof.stream_capacity v g m)
+  intro valid hv h
+  have bounds := hv h
+  clear hv
+  cases v <;> simp [BlackwellProof.bankCapacity] at bounds <;>
+    cases a <;> cases b <;> simp [inTopology, unitAddress] at ha hb hne ⊢ <;> omega
+
+def groupFor : Nat → Nat
+  | 0 | 1 => 0
+  | 2 | 3 => 1
+  | 4 => 2
+  | 5 => 3
+  | 6 => 4
+  | _ => 5
+
+def slotFor (rank : Nat → Nat → Nat) : UnitLocation → Nat
+  | .sm0 g t => match rank g t with
+    | 0 => 0 | 1 => 2 | 3 => 5 | 4 => 6 | _ => 7
+  | .sm1 g t => match rank g t with
+    | 0 => 1 | 1 => 3 | 2 => 4 | _ => 8
+  | .dram => 9
+  | .lts => 10
+  | .sys => 12
 
 private def unitSpec (v : Variant) (gpc local_tpc slot : U32) : Prop :=
     pmm_stream_unit v gpc local_tpc slot ⦃ r =>
@@ -502,7 +612,9 @@ private def unitSpec (v : Variant) (gpc local_tpc slot : U32) : Prop :=
         base.val % 4 = 0 ∧ base.val + 0x130 ≤ 0x2000000 ∧
         profile.val < 12 ∧ tag.val ≤ 0x0fff ∧
         (tag.val % 512 = 0x1f4 ↔ slot.val = 12) ∧
-        (v = .Gb202 → tag.val % 512 = 0x1f4 → base.val = 0x263000) ⦄
+        (v = .Gb202 → tag.val % 512 = 0x1f4 → base.val = 0x263000) ∧
+        base.val = unitAddress v (location gpc.val local_tpc.val slot.val) ∧
+        slot.val ≠ 11 ⦄
 
 local macro "unit_bounds " gpc:ident local_tpc:ident : tactic => `(tactic| (
   unfold unitSpec
@@ -519,8 +631,21 @@ local macro "unit_bounds " gpc:ident local_tpc:ident : tactic => `(tactic| (
       split <;> first
         | (simp [global_simps]; done)
         | (step*; intro b p t h; cases h
-           refine ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide, by decide, ?_⟩
-           simp [global_simps])))
+           refine ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide, by decide, ?_, ?_, by decide⟩
+           · simp [global_simps]
+           · simp [global_simps,location,unitAddress,
+               show (0#32#uscalar : U32).val = 0 by rfl,
+               show (1#32#uscalar : U32).val = 1 by rfl,
+               show (2#32#uscalar : U32).val = 2 by rfl,
+               show (3#32#uscalar : U32).val = 3 by rfl,
+               show (4#32#uscalar : U32).val = 4 by rfl,
+               show (5#32#uscalar : U32).val = 5 by rfl,
+               show (6#32#uscalar : U32).val = 6 by rfl,
+               show (7#32#uscalar : U32).val = 7 by rfl,
+               show (8#32#uscalar : U32).val = 8 by rfl,
+               show (9#32#uscalar : U32).val = 9 by rfl,
+               show (10#32#uscalar : U32).val = 10 by rfl,
+               show (12#32#uscalar : U32).val = 12 by rfl] <;> scalar_tac)))
 
 private lemma unitsGb202 (gpc local_tpc slot : U32) : unitSpec .Gb202 gpc local_tpc slot := by
   unit_bounds gpc local_tpc
@@ -550,7 +675,7 @@ theorem pmm_stream_unit_spec (v : Variant) (gpc local_tpc slot : U32) :
 theorem pmm_stream_slot_tpc_spec (slot : U32) :
     pmm_stream_slot_tpc slot ⦃ r =>
       (r = .None ↔ slot.val ≥ 9) ∧
-      ∀ t, r = .Some t → slot.val < 9 ∧ t.val < 6 ⦄ := by
+      ∀ t, r = .Some t → slot.val < 9 ∧ t.val < 6 ∧ t.val = groupFor slot.val ⦄ := by
   unfold pmm_stream_slot_tpc
   split
   · simp [global_simps]; decide
@@ -580,6 +705,90 @@ theorem pmm_stream_slot_tpc_spec (slot : U32) :
     · exact h7 (UScalar.eq_of_val_eq he)
     · exact h8 (UScalar.eq_of_val_eq he)
 
+-- These are the two successful selection paths in program_stream_units_ops.
+-- Peripheral slots do not need a TPC. A selected SM uses the physical
+-- index on Hopper and Blackwell and the compact local index on Ada.
+def selectedSlot (v : Variant) (groups limit : U32) (masks : Array U32 32#usize)
+    (slot base : U32) : Prop :=
+  ∃ g t routes profile tag,
+    routed_unit v g t slot routes = ok (.Some (base,profile,tag)) ∧
+    (pmm_stream_slot_tpc slot = ok .None ∨
+     ∃ target phys loc, pmm_stream_slot_tpc slot = ok (.Some target) ∧
+       pmm_stream_tpc_slot groups limit masks target = ok (.Some (g,phys,loc)) ∧
+       t = match v with
+         | .Hopper | .Gb100 | .Gb202 | .Gb20b => phys
+         | _ => loc)
+
+def tpcRank (v : Variant) (limit : U32) (masks : Array U32 32#usize) (g t : Nat) :=
+  priorGpcs masks limit.val g +
+    match v with
+    | .Hopper | .Gb100 | .Gb202 | .Gb20b => enabledBefore masks g t
+    | _ => t
+
+private theorem slotLocation (v : Variant) (groups limit : U32) (masks : Array U32 32#usize)
+    (slot base : U32) (sel : selectedSlot v groups limit masks slot base) :
+    ∃ l, inTopology groups.val limit.val l ∧ base.val = unitAddress v l ∧
+      slotFor (tpcRank v limit masks) l = slot.val := by
+  obtain ⟨g,t,routes,profile,tag,unit,pick⟩ := sel
+  have spec := pmm_stream_unit_spec v g t slot
+  unfold unitSpec at spec
+  obtain ⟨o, ret, facts⟩ := spec_imp_exists spec
+  unfold routed_unit at unit
+  rw [ret] at unit
+  cases o with
+  | none =>
+    simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+      CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual] at unit
+  | some desc =>
+    obtain ⟨addr,p,k⟩ := desc
+    have eq : addr = base := by
+      simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, lift] at unit
+      split_ifs at unit <;> simp at unit <;> exact unit.1
+    subst addr
+    obtain ⟨_,_,bound,_,_,_,_,_,_,addr,ne⟩ := facts _ _ _ rfl
+    refine ⟨location g.val t.val slot.val, ?_⟩
+    simp only [addr, true_and]
+    obtain ⟨idx,hi,hs,hg⟩ := spec_imp_exists (pmm_stream_slot_tpc_spec slot)
+    rcases pick with none | ⟨target,phys,loc,group,tpc,ht⟩
+    · simp [none] at hi
+      subst idx
+      have h := hs.mp rfl
+      have hslots : slot.val = 9 ∨ slot.val = 10 ∨ slot.val = 12 := by omega
+      rcases hslots with h | h | h <;> simp [h,location,inTopology,slotFor]
+    · obtain ⟨res,hr,hf⟩ := spec_imp_exists (pmm_stream_tpc_slot_spec groups limit masks target)
+      simp [tpc] at hr
+      subst res
+      obtain ⟨gg,_,pp,_,ll,_,localRank,rank,_⟩ := hf _ _ _ rfl
+      have tt : t.val < limit.val := by cases v <;> simp only at ht <;> subst t <;> omega
+      constructor
+      · unfold location
+        split <;> simp [inTopology,gg,tt]
+      ·  simp [group] at hi
+         subst idx
+         obtain ⟨small,_,which⟩ := hg _ rfl
+         have key : tpcRank v limit masks g.val t.val = groupFor slot.val := by
+           rw [← which,rank,ht]
+           cases v <;> simp [tpcRank,← localRank]
+         have hslots : slot.val = 0 ∨ slot.val = 1 ∨ slot.val = 2 ∨ slot.val = 3 ∨
+             slot.val = 4 ∨ slot.val = 5 ∨ slot.val = 6 ∨ slot.val = 7 ∨ slot.val = 8 := by omega
+         rcases hslots with h | h | h | h | h | h | h | h | h <;>
+           simp [h,groupFor] at key <;> simp [h,location,slotFor,key]
+
+theorem selected_slots_disjoint (v : Variant) (groups limit : U32)
+    (masks : Array U32 32#usize) (i j a b : U32)
+    (left : selectedSlot v groups limit masks i a)
+    (right : selectedSlot v groups limit masks j b) (different : i ≠ j) :
+    stream_topology_valid v groups limit ⦃ valid => valid = true →
+      a.val + 0x130 ≤ b.val ∨ b.val + 0x130 ≤ a.val ⦄ := by
+  obtain ⟨l,hl,al,sl⟩ := slotLocation _ _ _ _ _ _ left
+  obtain ⟨r,hr,br,sr⟩ := slotLocation _ _ _ _ _ _ right
+  have distinct : l ≠ r := by
+    intro same
+    subst r
+    exact different (UScalar.eq_of_val_eq (sl.symm.trans sr))
+  rw [al,br]
+  exact pairwise_disjoint v groups limit l r hl hr distinct
+
 private lemma dc_total (v : Variant) :
     (match v with
      | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b => ok false
@@ -603,8 +812,14 @@ private lemma metric_value_total (v : Variant) (profile tag i : U32) :
   unfold metric_value
   apply spec_bind (signals_total v profile tag)
   rintro ⟨a,b,c,d⟩ _
-  apply spec_bind (dc_total v)
+  apply spec_bind (show (match v with
+    | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Hopper | .Ada | .Gb202 => ok false
+    | .Gb100 => ok true | .Gb20b => ok false : RustM Bool) ⦃ _ => True ⦄ by cases v <;> simp [global_simps])
+  intro hasNvl _
+  apply spec_bind (show (if hasNvl then ok (tag != 1011#u32) else ok false : RustM Bool) ⦃ _ => True ⦄ by cases hasNvl <;> simp [global_simps])
   intro nvl _
+  apply spec_bind (dc_total v)
+  intro five _
   split <;> first
     | (solve | simp [global_simps])
     | (split <;> first
@@ -681,14 +896,14 @@ def allows (p : ChipProfile) (off val mask : U32) : Prop :=
     ⦃ accepted => accepted = true ⦄
 
 private lemma accepts (v : Variant) (off val mask : U32)
-    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ (chipBounds v).write_end.val)
+    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514))
     (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
-    allows (chipBounds v) off val mask := by
+    allows (chipBounds v off) off val mask := by
   unfold allows
   apply spec_mono (Completeness.reg _ _)
   intro b h
   apply h.mpr
-  have low : (chipBounds v).first.val = 0 := by cases v <;> rfl
+  obtain ⟨low, high⟩ := (write_window v off).mpr bound
   have ha : off &&& 3#u32 = 0#u32 := by
     apply UScalar.eq_of_val_eq
     change off.val &&& 3 = 0
@@ -696,18 +911,16 @@ private lemma accepts (v : Variant) (off val mask : U32)
     exact aligned
   have hn : mask.val ≠ 0 := fun h0 => nz (UScalar.eq_of_val_eq h0)
   refine ⟨⟨by change 1 ≤ 1; decide, by change 0 ≤ 1; decide, ha, ?_, hn, ?_⟩, rfl, rfl, Or.inr ?_⟩
-  · rw [low]; exact Nat.zero_le _
-  · exact bound
+  · exact low
+  · exact high
   · exact UScalar.eq_of_val_eq (congrArg BitVec.toNat masked)
 
 private lemma ordinary (v : Variant) (off val mask : U32)
     (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000)
     (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
-    allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask := by
-  have large : 0x2000000 ≤ (chipBounds v).write_end.val := by cases v <;> decide
-  refine ⟨accepts v off val mask aligned (bound.trans large) nz masked, ?_⟩
-  rw [counter_ops.BOUNDS]
-  exact accepts .Gb202 off val mask aligned bound nz masked
+    allows (chipBounds v off) off val mask ∧ allows counter_ops.BOUNDS off val mask := by
+  exact ⟨accepts v off val mask aligned (.inl bound) nz masked,
+    accepts .Gb202 off val mask aligned (.inl bound) nz masked⟩
 
 private lemma full_mask (val : U32) :
     val.bv &&& ~~~CoreModels.core.num.U32.MAX.bv = 0#32 := by
@@ -716,23 +929,15 @@ private lemma full_mask (val : U32) :
 
 theorem broadcast_allowed (v : Variant) (i : U32) :
     pmm_unit_mux_write v i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
-      allows (chipBounds v) off val mask ⦄ := by
+      allows (chipBounds v off) off val mask ⦄ := by
   apply spec_mono (pmm_unit_mux_write_spec v i)
-  intro r h off val mask hr
-  obtain ⟨_,a,b,n,m⟩ := h off val mask hr
-  exact accepts v off val mask a b n m
-
-theorem plan_mux_allowed (v : Variant) (i required : U32) :
-    stream_mux_write v i required ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
-      allows (chipBounds v) off val mask ⦄ := by
-  apply spec_mono (stream_mux_write_spec v i required)
   intro r h off val mask hr
   obtain ⟨_,a,b,n,m⟩ := h off val mask hr
   exact accepts v off val mask a b n m
 
 theorem unicast_allowed (v : Variant) (g t group : U32) :
     pmm_tpc_mux_write v g t group ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
-      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+      allows (chipBounds v off) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
   apply spec_mono (pmm_tpc_mux_write_spec v g t group)
   intro r h off val mask hr
   obtain ⟨_,_,_,a,b,rfl,m,_⟩ := h off val mask hr
@@ -740,7 +945,7 @@ theorem unicast_allowed (v : Variant) (g t group : U32) :
 
 theorem setup_allowed (v : Variant) (ns : U64) (i : U32) :
     pm_periodic_setup_write v ns i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
-      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+      allows (chipBounds v off) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
   apply spec_mono (pm_periodic_setup_write_spec v ns i)
   intro r h off val mask hr
   obtain ⟨_,a,b,_,n,m⟩ := h off val mask hr
@@ -751,18 +956,18 @@ theorem setup_allowed (v : Variant) (ns : U64) (i : U32) :
 
 theorem stop_allowed (v : Variant) (i : U32) :
     pm_periodic_stop_write v i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
-      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+      allows (chipBounds v off) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
   apply spec_mono (pm_periodic_stop_write_spec v i)
   intro r h off val mask hr
   obtain ⟨_,a,b,rfl,rfl,_⟩ := h off val mask hr
   exact ordinary v off _ _ a b (by decide) (by decide)
 
-/-- Every unit, including both LTS banks, has room for the complete program. -/
+/-- Every unit, including the total-sector LTS unit, has room for the complete program. -/
 theorem metric_program_allowed (v : Variant) (g t slot i : U32) :
     pmm_stream_unit v g t slot ⦃ r => ∀ base profile tag, r = .Some (base,profile,tag) →
-      allows (chipBounds v) base 0#u32 CoreModels.core.num.U32.MAX ∧
+      allows (chipBounds v base) base 0#u32 CoreModels.core.num.U32.MAX ∧
       (pmm_metric_program_write_for v base profile tag i ⦃ w => ∀ off val, w = .Some (off,val) →
-        allows (chipBounds v) off val CoreModels.core.num.U32.MAX ∧
+        allows (chipBounds v off) off val CoreModels.core.num.U32.MAX ∧
         allows counter_ops.BOUNDS off val CoreModels.core.num.U32.MAX ⦄) ⦄ := by
   have units := pmm_stream_unit_spec v g t slot
   unfold unitSpec at units
@@ -784,7 +989,7 @@ theorem gb202_unique_sys (g t slot : U32) :
   unfold unitSpec at units
   apply spec_mono units
   intro r h base profile tag hr
-  obtain ⟨_,_,_,_,_,_,_,unique,addr⟩ := h base profile tag hr
+  obtain ⟨_,_,_,_,_,_,_,unique,addr,_⟩ := h base profile tag hr
   rw [PMA_TAG_SYS]
   refine ⟨unique, fun hs => ?_⟩
   have hb := addr rfl (unique.mpr hs)
@@ -808,7 +1013,7 @@ theorem pma_record_apply_spec (acc : Array U32 20#usize) (rec : PmaRecord) :
           rec.tag = PMA_TAG_SM_STALL_WAIT ∨ rec.tag = PMA_TAG_SM_STALL_BAR ∨
           rec.tag = PMA_TAG_SM_STALL_SSB ∨ rec.tag = PMA_TAG_SM_STALL_MATH ∨
           rec.tag = PMA_TAG_FBP ∨ rec.tag = PMA_TAG_FBP_LTS ∨
-          rec.tag = PMA_TAG_FBP_LTS_HIT ∨ rec.tag = PMA_TAG_SYS))) ∧
+          rec.tag = PMA_TAG_FBP_LTS_HIT ∨ rec.tag = PMA_TAG_PCIE ∨ rec.tag = PMA_TAG_SYS))) ∧
       (rec.kind = 2#u8 → rec.tag = PMA_TAG_SM0 →
         (p.2.val[0]'(by simp [p.2.property])).val = ((acc.val[0]'(by simp [acc.property])).val + rec.ev1.val) % 2^32 ∧
         (p.2.val[4]'(by simp [p.2.property])).val = ((acc.val[4]'(by simp [acc.property])).val + rec.elapsed.val) % 2^32 ∧

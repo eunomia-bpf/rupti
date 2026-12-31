@@ -142,7 +142,7 @@ def cntLogInst : counter_ops.CounterOs CntLog where
   pm_update s _ _ := ok (s.pmUpdateRc, s, s.pmUpdateCur)
   rm_map s _ _ m := ok (s.rmMapRc, s, m)
   rm_unmap s _ m := ok (s.rmUnmapRc, { s with unmaps := s.unmaps + 1 }, { m with address := 0#usize })
-  release_domains s _ _ _ := ok (s.relDomRc, { s with relDoms := s.relDoms + 1 })
+  release_domains s _ _ _ _ := ok (s.relDomRc, { s with relDoms := s.relDoms + 1 })
   rm_sample_gpu s _ _ _ := ok ((s.sampleGpuRc, s.sampleGpuVal), s)
   acquire_fence s := ok s
   read_pma_packet s _ _ := ok s.pmaPkt
@@ -986,70 +986,57 @@ theorem record_stream_error_exact (errors : SlotErrors) (slots : U32) (rc : I32)
     show (0#usize).val = 0 from rfl, Nat.sub_zero]
 
 theorem program_stream_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
-    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
-    (masks : Array U32 32#usize) (final : O) (required bits seq seq' : U32) (es es' : SlotErrors) :
-    counter_ops.program_stream_muxes_ops inst os p v gpcs maxTpc masks required es seq = ok (bits, final, es', seq') ↔
-      ∃ state mid midway broadcast,
-        counter_ops.program_stream_muxes_ops_loop0 inst os p v required es seq 8191#u32 0#u32 = ok (state, mid, midway, broadcast) ∧
-        counter_ops.program_stream_muxes_ops_loop1 inst state p v gpcs maxTpc masks mid midway broadcast 0#u32 =
-          ok (bits, final, es', seq') := by
-  unfold counter_ops.program_stream_muxes_ops
-  constructor
-  · intro h
-    obtain ⟨⟨state, mid, midway, broadcast⟩, first, second⟩ := bind_success h
-    exact ⟨state, mid, midway, broadcast, first, second⟩
-  · rintro ⟨state, mid, midway, broadcast, first, second⟩
-    simp only [first, bind_ok]
-    exact second
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (required seq dirty routes : U32) (es : SlotErrors)
+    (plan : pma.stream_routes v required = ok routes) :
+    counter_ops.program_stream_muxes_ops inst os p v (g,m,a) required es seq dirty =
+      counter_ops.program_stream_muxes_ops_loop inst os p v g m a es seq dirty routes 0#u32 := by
+  simp [counter_ops.program_stream_muxes_ops, plan]
 
-theorem broadcast_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
-    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (required bits i off val mask : U32)
-    (es : SlotErrors) (seq : U32) (ioctl uncertain : Bool) (empty batch reply : rm_proto.Batch) (rc : I32) (bound : i < 18#u32)
-    (write : pma.stream_mux_write v i required = ok (.Some (off, val, mask)))
-    (init : rm_proto.Batch.empty 0#u32 = ok empty)
-    (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_stream_batch_ops inst os p batch (PmStreamProof.chipBounds v) = ok ((rc, ioctl, uncertain), final, reply)) :
-    counter_ops.program_stream_muxes_ops_loop0.body inst p v required os es seq bits i ⦃ r =>
-      ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
-        if rc = 0#i32 then es else recorded es (PmaProof.muxSlots v i) ⟨rc, nextSeq seq, ioctl⟩,
-        if rc = 0#i32 then seq else nextSeq seq,
-        if rc = 0#i32 then bits else bits &&& ~~~(PmaProof.muxSlots v i), j) ⦄ := by
-  by_cases good : rc = 0#i32
-  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, PmStreamProof.profile_for_exact, exec, good]
-    step*
-  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, PmStreamProof.profile_for_exact, exec,
-      good, i32_val_ne_zero good, PmaProof.mux_slots_exact, record_stream_error_exact, lift]
-    step*
+theorem mux_skip_disabled {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (es : SlotErrors) (seq dirty routes i j slots : U32)
+    (bound : i < 16#u32) (step : i + 1#u32 = ok j)
+    (group : counter_ops.mux_slots v i = ok slots) (off : routes &&& slots = 0#u32) :
+    counter_ops.program_stream_muxes_ops_loop.body inst p v g m a os es seq dirty routes i =
+      ok (.cont (os,es,seq,dirty,routes,j)) := by
+  simp only [counter_ops.program_stream_muxes_ops_loop.body, bound, group, lift, bind_ok, off]
+  simp [step]
 
-theorem tpc_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
-    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
-    (masks : Array U32 32#usize) (bits i g phys t off val mask : U32)
-    (es : SlotErrors) (seq : U32) (ioctl uncertain : Bool) (empty batch reply : rm_proto.Batch) (rc : I32) (bound : i < 6#u32)
-    (slot : pma.pmm_stream_tpc_slot gpcs maxTpc masks i = ok (.Some (g, phys, t)))
-    (write : pma.pmm_tpc_mux_write v g t i = ok (.Some (off, val, mask)))
-    (init : rm_proto.Batch.empty 0#u32 = ok empty)
-    (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS = ok ((rc, ioctl, uncertain), final, reply)) :
-    counter_ops.program_stream_muxes_ops_loop1.body inst p v gpcs maxTpc masks os es seq bits i ⦃ r =>
-      ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
-        if rc = 0#i32 then es else recorded es (PmaProof.tpcSlots i) ⟨rc, nextSeq seq, ioctl⟩,
-        if rc = 0#i32 then seq else nextSeq seq,
-        if rc = 0#i32 then bits else bits &&& ~~~(PmaProof.tpcSlots i), j) ⦄ := by
-  by_cases good : rc = 0#i32 <;>
-    simp [counter_ops.program_stream_muxes_ops_loop1.body, bound, slot, write, init, push, exec,
-      good, PmaProof.pmm_tpc_mux_slot_mask_exact, record_stream_error_exact, lift] <;> step*
+theorem mux_journal {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (es : SlotErrors) (seq dirty routes i j slots bit : U32)
+    (op : U32 × U32 × U32) (rc : I32) (ioctl uncertain : Bool)
+    (bound : i < 16#u32) (step : i + 1#u32 = ok j) (shift : 1#u32 <<< i = ok bit)
+    (group : counter_ops.mux_slots v i = ok slots) (enabled : routes &&& slots ≠ 0#u32)
+    (select : counter_ops.mux_op v (g,m,a) i = ok (.Some op))
+    (write : counter_ops.write_mux inst os p v op = ok ((rc,ioctl,uncertain),final)) :
+    counter_ops.program_stream_muxes_ops_loop.body inst p v g m a os es seq dirty routes i =
+      if rc = 0#i32 then ok (.cont (final,es,seq,dirty ||| bit,routes,j))
+      else ok (.cont (final,recorded es slots ⟨rc,nextSeq seq,ioctl⟩,nextSeq seq,
+        if uncertain then dirty ||| bit else dirty,routes &&& ~~~slots,j)) := by
+  simp only [counter_ops.program_stream_muxes_ops_loop.body, bound, group, lift, bind_ok,
+    bne_iff_ne.mpr enabled, ite_true, select, write]
+  by_cases success : rc = 0#i32
+  · simp [success, shift, step]
+  · cases uncertain <;> simp [i32_val_ne_zero success, shift, step, record_stream_error_exact]
 
-theorem tpc_mux_missing {O : Type} (inst : counter_ops.CounterOs O)
-    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
-    (masks : Array U32 32#usize) (bits i : U32) (bound : i < 6#u32)
-    (es : SlotErrors) (seq : U32) (missing : pma.pmm_stream_tpc_slot gpcs maxTpc masks i = ok .None ∨
-      ∃ g phys t, pma.pmm_stream_tpc_slot gpcs maxTpc masks i = ok (.Some (g, phys, t)) ∧
-        pma.pmm_tpc_mux_write v g t i = ok .None) :
-    counter_ops.program_stream_muxes_ops_loop1.body inst p v gpcs maxTpc masks os es seq bits i ⦃ r =>
-      ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (os, es, seq, bits &&& ~~~(PmaProof.tpcSlots i), j) ⦄ := by
-  rcases missing with h | ⟨g, phys, t, h, w⟩ <;>
-    simp [*, counter_ops.program_stream_muxes_ops_loop1.body, PmaProof.pmm_tpc_mux_slot_mask_exact, lift] <;>
-    step*
+theorem mux_clear_reverse {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (keep dirty i j slots bit off val mask : U32)
+    (first rc : I32) (ioctl uncertain : Bool)
+    (bound : i > 0#u32) (step : i - 1#u32 = ok j) (shift : 1#u32 <<< j = ok bit)
+    (group : counter_ops.mux_slots v j = ok slots) (pending : dirty &&& bit ≠ 0#u32)
+    (unused : keep &&& slots = 0#u32)
+    (select : counter_ops.mux_op v (g,m,a) j = ok (.Some (off,val,mask)))
+    (write : counter_ops.write_mux inst os p v (off,0#u32,mask) = ok ((rc,ioctl,uncertain),final)) :
+    counter_ops.clear_muxes_ops_loop.body inst p v g m a keep os dirty i first =
+      if rc = 0#i32 then ok (.cont (final,dirty &&& ~~~bit,j,first))
+      else ok (.cont (final,dirty,j,if first = 0#i32 then rc else first)) := by
+  simp only [counter_ops.clear_muxes_ops_loop.body, bound, group, step, shift, lift, bind_ok,
+    bne_iff_ne.mpr pending, ite_true, unused, select]
+  simp [write]
+  split_ifs <;> rfl
 
 theorem program_stream_units_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
@@ -1172,7 +1159,7 @@ theorem program_stream_units_ops_subset {O : Type} (inst : counter_ops.CounterOs
     final bases count units (by change mux.bv &&& 0#32 = 0#32; simp) run
 
 private def streamTpc (v : pma.Variant) (phys t : U32) :=
-  match v with | .Hopper => phys | _ => t
+  match v with | .Hopper | .Gb100 | .Gb202 | .Gb20b => phys | _ => t
 
 -- A selected slot has space because each earlier slot contributes at most one base.
 theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
@@ -1190,7 +1177,7 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
         match unit with
         | .None => ok (false, 0#u32, 0#u32)
         | .Some triple => let (g, phys, t) := triple; ok (true, g, streamTpc v phys t)) = ok (true, gpc, tpc))
-    (unit : pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base, profile, tag)))
+    (unit : pma.routed_unit v gpc tpc slot muxBits = ok (.Some (base, profile, tag)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.program_stream_units_ops_loop0_loop0 v base profile tag empty 0#u32 true = ok batch)
     (exec : counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS = ok ((rc, ioctl, uncertain), os', reply)) :
@@ -1340,7 +1327,7 @@ theorem client_release_ops_full_active_teardown (s : CntLog) (client : counter_o
   apply spec_bind htk1; rintro ⟨o, o1⟩ hp; cases hp
   simp only [harmed0, lt_self_iff_false, ite_false, bind_ok]
   have hstep2 : (do
-        let (rel, os5) ← cntLogInst.release_domains { s with unmaps := s.unmaps + 1 } prof v counter_ops.BOUNDS
+        let (rel, os5) ← cntLogInst.release_domains { s with unmaps := s.unmaps + 1 } prof v counter_ops.BOUNDS (client.gpcs, client.max_tpc, client.gpc_masks)
         let i2 ← if s.rmUnmapRc = 0#i32 then ok rel else ok s.rmUnmapRc
         ok (os5, (core.option.Option.None : core.option.Option pma.Variant), 0#usize, i2)) ⦃ p =>
       p.1 = { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } ∧
@@ -1481,7 +1468,7 @@ theorem auto_close_slot_ops_borrowed_preserves (s : CntLog) (active : counter_op
 
 theorem auto_close_slot_ops_owned_drops (s : CntLog) (active : counter_ops.ActiveState)
     (client : counter_ops.ClientState)
-    (hown : active.owned = .Some client)
+    (hown : active.owned = .Some client) (mux : client.mux_dirty = 0#u32)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false) (empty : client.armed_count = 0#usize)
     (haddr : client.mapping.address = 0#usize)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
@@ -1494,6 +1481,8 @@ theorem auto_close_slot_ops_owned_drops (s : CntLog) (active : counter_ops.Activ
     dsimp only at hown; subst hown
     unfold counter_ops.auto_close_slot_ops
     simp only [CoreModels.core.option.Option.is_some, CoreModels.core.option.Option.take, bind_ok]
+    simp [counter_ops.stream_stop_slot_ops, core.option.Option.as_mut,
+      counter_ops.client_stop_periodic_ops, hidle, clean, empty, counter_ops.cleanup_idle_muxes, mux]
     change ((counter_ops.client_drop_ops cntLogInst s client) >>= _) ⦃ _ ⦄
     apply spec_bind (client_drop_ops_closes_all_fds s client hidle clean empty haddr hprog hchan hroot hmapfd hgpu hrfd)
     rintro ⟨_, os1, _⟩ ⟨hcl, _, _, _⟩
@@ -1517,31 +1506,33 @@ private theorem interval_out_of_range (ns : U64)
 
 theorem prepare_periodic_setup_ops_unknown_mask {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
-    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize)
-    (ns : U64) (required : U32) (bad : required &&& ~~~1048575#u32 ≠ 0#u32) :
-    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
-      ok (((-95)#i32, 0#usize, 0#u32), os, armed) := by
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : U32)
+    (ns : U64) (required : U32) (bad : required &&& ~~~(PmaProof.supported v) ≠ 0#u32) :
+    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
+      ok (((-95)#i32, 0#usize, 0#u32), os, armed, dirty) := by
   unfold counter_ops.prepare_periodic_setup_ops
-  simp only [PmaProof.all_metrics_exact, lift, bind_ok, bne_iff_ne.mpr bad]
+  simp only [PmaProof.supported_exact, lift, bind_ok, bne_iff_ne.mpr bad]
   rfl
 
 theorem prepare_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
-    (gpcs max_tpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (ns : U64)
-    (required : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : U32) (ns : U64)
+    (required : U32) (top : pma.stream_topology_valid v gpcs maxTpc = ok true)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
-    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, max_tpc, masks) ns required armed ⦃ res =>
-      res.1 = ((-22)#i32, 0#usize, 0#u32) ∧ res.2.1 = os ∧ res.2.2 = armed ⦄ := by
+    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty ⦃ res =>
+      res.1 = ((-22)#i32, 0#usize, 0#u32) ∧ res.2.1 = os ∧ res.2.2 = (armed,dirty) ⦄ := by
   unfold counter_ops.prepare_periodic_setup_ops
-  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
-  simp [pma.pm_periodic_ticks, interval_out_of_range ns bad,
+  simp only [PmaProof.supported_exact, lift, bind_ok, valid]
+  simp [top, pma.pm_periodic_ticks, interval_out_of_range ns bad,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
 
 /-- No confirmed unit means rollback, even with zero required bits and nonempty bases. -/
 theorem prepare_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops.CounterOs O)
     (os prepared muxed programmed disarmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
     (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
-    (required muxBits : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (required muxBits : U32) (top : pma.stream_topology_valid v gpcs maxTpc = ok true)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (trigger : pma.pm_periodic_start_index v = ok (.Some start))
@@ -1551,22 +1542,24 @@ theorem prepare_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (dirty pending : U32)
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, 0#u32), programmed, bases, errors, finalSeq))
     (drc : I32) (rollback : counter_ops.disarm_stream_units_ops inst programmed p bases n = ok (drc, disarmed)) :
-    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
-      ok ((PmaProof.programmingError required 0#u32 errors (-5)#i32, if drc = 0#i32 then 0#usize else n, 0#u32), disarmed, bases) := by
+    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
+      ok ((PmaProof.programmingError required 0#u32 errors (-5)#i32, if drc = 0#i32 then 0#usize else n, 0#u32), disarmed, bases,pending) := by
   unfold counter_ops.prepare_periodic_setup_ops
-  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
-  simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+  simp only [PmaProof.supported_exact, lift, bind_ok, valid]
+  simp [top, period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, PmaProof.pmm_programming_error_exact, rollback]
   split <;> rfl
 
 theorem prepare_periodic_setup_ops_missing_required {O : Type} (inst : counter_ops.CounterOs O)
     (os prepared muxed programmed disarmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
     (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
-    (required muxBits bits : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (required muxBits bits : U32) (top : pma.stream_topology_valid v gpcs maxTpc = ok true)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (trigger : pma.pm_periodic_start_index v = ok (.Some start))
@@ -1576,25 +1569,27 @@ theorem prepare_periodic_setup_ops_missing_required {O : Type} (inst : counter_o
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (dirty pending : U32)
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (nonzero : bits ≠ 0#u32)
-    (missing : required &&& ~~~(PmaProof.armedCounters bits) ≠ 0#u32)
+    (missing : required &&& ~~~(PmaProof.armedCounters (PmaProof.routed bits muxBits) &&& PmaProof.supported v) ≠ 0#u32)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, bits), programmed, bases, errors, finalSeq))
     (drc : I32) (rollback : counter_ops.disarm_stream_units_ops inst programmed p bases n = ok (drc, disarmed)) :
-    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
-      ok ((PmaProof.programmingError required bits errors (-95)#i32, if drc = 0#i32 then 0#usize else n, 0#u32), disarmed, bases) := by
+    counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
+      ok ((PmaProof.programmingError required (PmaProof.routed bits muxBits) errors (-95)#i32, if drc = 0#i32 then 0#usize else n, 0#u32), disarmed, bases,pending) := by
   simp at missing
   unfold counter_ops.prepare_periodic_setup_ops
-  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
-  simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.pmm_armed_counter_mask_exact, missing, PmaProof.pmm_programming_error_exact, rollback]
+  simp only [PmaProof.supported_exact, lift, bind_ok, valid]
+  simp [top, period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.routed_exact, PmaProof.pmm_armed_counter_mask_exact, missing, PmaProof.pmm_programming_error_exact, rollback]
   split <;> rfl
 
 theorem prepare_periodic_setup_ops_ready {O : Type} (inst : counter_ops.CounterOs O)
     (os prepared muxed programmed : O) (p : profiler_ops.RmIds) (v : pma.Variant)
     (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed bases : Array U32 13#usize)
-    (required muxBits bits : U32) (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (required muxBits bits : U32) (top : pma.stream_topology_valid v gpcs maxTpc = ok true)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (ns ticks : U64) (start idx : U32) (empty setup cleared : rm_proto.Batch)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
     (trigger : pma.pm_periodic_start_index v = ok (.Some start))
@@ -1604,19 +1599,23 @@ theorem prepare_periodic_setup_ops_ready {O : Type} (inst : counter_ops.CounterO
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (dirty pending : U32)
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (nonzero : bits ≠ 0#u32)
-    (covered : required &&& ~~~(PmaProof.armedCounters bits) = 0#u32)
+    (covered : required &&& ~~~(PmaProof.armedCounters (PmaProof.routed bits muxBits) &&& PmaProof.supported v) = 0#u32)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, bits), programmed, bases, errors, finalSeq))
-    : counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed =
-      ok ((0#i32, n, idx), programmed, bases) := by
+    (final : O) (left : U32)
+    (clean : counter_ops.clear_muxes_ops inst programmed p v (gpcs,maxTpc,masks) pending
+      (PmaProof.routed bits muxBits) = ok (0#i32,final,left))
+    : counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
+      ok ((0#i32, n, idx), final, bases,left) := by
   have coveredVal := congrArg UScalar.val covered
   simp at coveredVal
   unfold counter_ops.prepare_periodic_setup_ops
-  simp only [PmaProof.all_metrics_exact, lift, bind_ok, valid]
-  simp [period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.pmm_armed_counter_mask_exact, coveredVal]
+  simp only [PmaProof.supported_exact, lift, bind_ok, valid]
+  simp [top, period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
+    trigger, init, build, exec, PmaProof.no_failure_exact, clear, mux, units, nonzero, PmaProof.routed_exact, PmaProof.pmm_armed_counter_mask_exact, coveredVal, clean]
 
 /-- After programming the units, either failing precondition rolls back
     exactly the armed bases. No trigger operation intervenes. -/
@@ -1668,96 +1667,160 @@ private theorem control_allowed {α : Type} {owner checked : Bool}
     (if owner then if checked then x else y else z) = (if owner then x else z) := by
   cases owner <;> simp_all
 
-theorem stream_start_slot_ops_unknown_mask (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem cleanup_idle_muxes_retains_pending {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (client : counter_ops.ClientState) (v : pma.Variant)
+    (prof : profiler_ops.RmIds) (rc : I32) (pending : U32)
+    (dirty : client.mux_dirty ≠ 0#u32) (idle : client.stream.streaming = false)
+    (empty : client.armed_count = 0#usize) (safe : client.stream.trigger_dirty = false)
+    (programmed : client.programmed = .Some v) (ids : counter_ops.client_profiler client.root = ok prof)
+    (clear : counter_ops.clear_muxes_ops inst os prof v
+      (client.gpcs,client.max_tpc,client.gpc_masks) client.mux_dirty 0#u32 = ok (rc,final,pending)) :
+    counter_ops.cleanup_idle_muxes inst os client = ok (rc,final,{ client with mux_dirty := pending }) := by
+  simp [counter_ops.cleanup_idle_muxes, dirty, idle, empty, safe, programmed, ids, clear]
+
+theorem stream_start_slot_ops_rollback {O : Type} (inst : counter_ops.CounterOs O)
+    (os mid final : O) (active result : counter_ops.ActiveState)
+    (client failed cleaned : counter_ops.ClientState) (v : pma.Variant)
+    (ns : U64) (required : U32) (rc clear : I32)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
+    (clean : client.mux_dirty = 0#u32)
+    (attempt : counter_ops.start_attempt_ops inst os (.Some active) ns required true =
+      ok (rc,mid,.Some result)) (bad : rc ≠ 0#i32) (returned : result.owned = .Some failed)
+    (cleanup : counter_ops.cleanup_idle_muxes inst mid failed = ok (clear,final,cleaned)) :
+    counter_ops.stream_start_slot_ops inst os (.Some active) ns required true =
+      ok (rc,final,.Some { result with owned := .Some cleaned }) := by
+  cases active
+  simp only at owned
+  subst owned
+  have mask := congrArg UScalar.val valid
+  simp at mask
+  simp [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut,
+    programmed, PmaProof.supported_exact, lift, mask, clean, attempt, i32_val_ne_zero bad,
+    returned, cleanup]
+
+theorem auto_close_slot_ops_retains_on_failure {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (rc : I32) (result : CoreModels.core.option.Option counter_ops.ActiveState)
+    (owned : active.owned = .Some client)
+    (stop : counter_ops.stream_stop_slot_ops inst os (.Some active) true = ok (rc,final,result))
+    (failed : rc ≠ 0#i32) :
+    counter_ops.auto_close_slot_ops inst os (.Some active) = ok (rc,final,result) := by
+  simp [counter_ops.auto_close_slot_ops, CoreModels.core.option.Option.is_some, owned,
+    stop, i32_val_ne_zero failed]
+
+/-- Unsupported plans cannot even replay a retained mux cleanup. -/
+theorem stream_start_slot_ops_unsupported {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
+    (v : pma.Variant) (ns : U64) (required : U32)
+    (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
+    (bad : required &&& ~~~(PmaProof.supported v) ≠ 0#u32) :
+    counter_ops.stream_start_slot_ops inst os (.Some active) ns required true =
+      ok ((-95)#i32, os, .Some active) := by
+  cases active
+  simp only at owned
+  subst owned
+  simp at bad
+  simp [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut,
+    programmed, PmaProof.supported_exact, lift, bad]
+
+theorem start_attempt_ops_unknown_mask (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (ns ticks : U64) (required : U32)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (bad : required &&& ~~~1048575#u32 ≠ 0#u32) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    (bad : required &&& ~~~(PmaProof.supported v) ≠ 0#u32) :
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok ((-95)#i32, os, .Some active) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, bne_iff_ne.mpr bad]
-  simp [control_allowed allowed, programmed, period]
+    PmaProof.supported_exact, lift]
+  simp at bad
+  simp [control_allowed allowed, programmed, period, bad]
 
-theorem stream_start_slot_ops_active_busy (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_active_busy (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (ns ticks : U64) (required : U32)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
     (busy : client.stream.streaming = true ∨ client.stream.tail_pending = true)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32) :
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok ((-16)#i32, os, .Some active) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
   rcases busy with h | h
-  · simp [programmed, period, h]
-  · cases hs : client.stream.streaming <;> simp [programmed, period, h, hs]
+  · simp [programmed, period, validVal, h]
+  · cases hs : client.stream.streaming <;> simp [programmed, period, validVal, h, hs]
 
-theorem stream_start_slot_ops_retry (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_retry (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
     (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (clean : client.stream.trigger_dirty = false) (retained : client.armed_count > 0#usize) (drc : I32)
     (retry : counter_ops.disarm_stream_units_ops inst os p client.armed_bases client.armed_count =
       ok (drc, final)) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       if drc = 0#i32 then
-        counter_ops.stream_start_slot_ops inst final
+        counter_ops.start_attempt_ops inst final
           (.Some { active with owned := .Some { client with armed_count := 0#usize } }) ns required checked
       else ok (drc, final, .Some active) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
   have positive : 0 < client.armed_count.val := by scalar_tac
   by_cases good : drc = 0#i32
-  · simp [control_allowed allowed, programmed, period, stopped, drained, prof, clean, positive, retry, good]
-  · simp [control_allowed allowed, programmed, period, stopped, drained, prof, clean, positive, retry, good, i32_val_ne_zero good]
+  · simp [control_allowed allowed, programmed, period, validVal, stopped, drained, prof, clean, positive, retry, good]
+  · simp [control_allowed allowed, programmed, period, validVal, stopped, drained, prof, clean, positive, retry, good, i32_val_ne_zero good]
 
-theorem stream_start_slot_ops_dirty_retry (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_dirty_retry (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (allowed : client.stream.gen_owned = true → checked = true)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
     (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (dirty : client.stream.trigger_dirty = true) (drc : I32)
     (retry : counter_ops.disarm_periodic_ops inst os p v client.armed_bases client.armed_count =
       ok (drc, final)) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       if drc = 0#i32 then
-        counter_ops.stream_start_slot_ops inst final
+        counter_ops.start_attempt_ops inst final
           (.Some { active with owned := .Some { client with armed_count := 0#usize, stream := { client.stream with trigger_dirty := false } } }) ns required checked
       else ok (drc, final, .Some active) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
   by_cases good : drc = 0#i32
-  · simp [control_allowed allowed, programmed, period, stopped, drained, prof, dirty, retry, good]
-  · simp [control_allowed allowed, programmed, period, stopped, drained, prof, dirty, retry, good, i32_val_ne_zero good]
+  · simp [control_allowed allowed, programmed, period, validVal, stopped, drained, prof, dirty, retry, good]
+  · simp [control_allowed allowed, programmed, period, validVal, stopped, drained, prof, dirty, retry, good, i32_val_ne_zero good]
 
 theorem discard_stream_backlog_ops_invalid {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (client : counter_ops.ClientState)
@@ -2181,7 +2244,7 @@ def startOutcome {O : Type} (inst : counter_ops.CounterOs O) (prepared final : O
 /-- Once validation and any disarm retries have succeeded, every Start
     returns the discard failure verbatim or runs setup in the confirmed OS
     state. No hypothesis about the previous backlog flag is required. -/
-theorem stream_start_slot_ops_always_reconciles_before_setup (checked : Bool) {O : Type}
+theorem start_attempt_ops_always_reconciles_before_setup (checked : Bool) {O : Type}
     (inst : counter_ops.CounterOs O) (os final : O) (active result : counter_ops.ActiveState)
     (client next : counter_ops.ClientState) (v : pma.Variant) (p : profiler_ops.RmIds)
     (ns ticks : U64) (required : U32) (rc : I32)
@@ -2190,26 +2253,28 @@ theorem stream_start_slot_ops_always_reconciles_before_setup (checked : Bool) {O
     (clean : client.stream.trigger_dirty = false) (idle : client.armed_count = 0#usize)
     (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (rc, final, .Some result)) (returned : result.owned = .Some next) :
     (rc ≠ 0#i32 ∧ counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next) ∧
       result = { active with owned := .Some next }) ∨
-    ∃ after cur check empty status n idx prepared bases,
+    ∃ after cur check empty status n idx prepared bases journal,
       counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, reconciled client cur check) ∧
       confirmedDiscard inst os after client p cur check ∧
       core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty ∧
       counter_ops.prepare_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required empty = ok ((status, n, idx), prepared, bases) ∧
-      startOutcome inst prepared final (reconciled client cur check) next v ns idx bases n status rc := by
+        ns required empty client.mux_dirty = ok ((status, n, idx), prepared, bases,journal) ∧
+      startOutcome inst prepared final { reconciled client cur check with mux_dirty := journal } next v ns idx bases n status rc := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid] at run
-  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained] at run
+    PmaProof.supported_exact, lift] at run
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
+  simp [control_allowed allowed, programmed, period, validVal, prof, clean, idle, stopped, drained] at run
   obtain ⟨⟨brc, after, cleaned⟩, discard, run⟩ := bind_success run
   by_cases success : brc = 0#i32
   case neg =>
@@ -2223,10 +2288,10 @@ theorem stream_start_slot_ops_always_reconciles_before_setup (checked : Bool) {O
     discard_stream_backlog_ops_success inst os after client cleaned p prof discard
   simp at run
   obtain ⟨empty, init, run⟩ := bind_success run
-  obtain ⟨⟨⟨status, n, idx⟩, prepared, bases⟩, setup, run⟩ := bind_success run
-  refine .inr ⟨after, cur, check, empty, status, n, idx, prepared, bases, discard, confirmed, init, setup, ?_⟩
+  obtain ⟨⟨⟨status, n, idx⟩, prepared, bases,journal⟩, setup, run⟩ := bind_success run
+  refine .inr ⟨after, cur, check, empty, status, n, idx, prepared, bases, journal, discard, confirmed, init, setup, ?_⟩
   obtain ⟨⟨last, c, code, kept, dirty, backlog, ts⟩, activation, run⟩ := bind_success run
-  let first := reconciled client cur check
+  let first := { reconciled client cur check with mux_dirty := journal }
   have phase : (if status = 0#i32 then
       counter_ops.activate_periodic_stream_ops inst prepared first v ns idx bases n =
         ok ((code, kept, dirty, backlog, ts), last, c)
@@ -2260,7 +2325,7 @@ theorem stream_start_slot_ops_always_reconciles_before_setup (checked : Bool) {O
 
 /-- A successful start uses the cursor confirmed after setup and publishes
     the timestamp read between that confirmation and trigger submission. -/
-theorem stream_start_slot_ops_session_clock (checked : Bool) {O : Type}
+theorem start_attempt_ops_session_clock (checked : Bool) {O : Type}
     (inst : counter_ops.CounterOs O) (os final : O) (active result : counter_ops.ActiveState)
     (client next : counter_ops.ClientState) (v : pma.Variant) (p : profiler_ops.RmIds)
     (ns ticks : U64) (required : U32)
@@ -2269,28 +2334,28 @@ theorem stream_start_slot_ops_session_clock (checked : Bool) {O : Type}
     (clean : client.stream.trigger_dirty = false) (idle : client.armed_count = 0#usize)
     (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (0#i32, final, .Some result)) (returned : result.owned = .Some next) :
     next.stream.streaming = true ∧ next.stream.lts_clk_khz = 0#u32 ∧
     next.stream.prev_ts = 0#u64 ∧ next.stream.cur_ts = 0#u64 ∧
-    ∃ initial first before empty n idx prepared bases data second after sampled batch trigger reply,
+    ∃ initial first before empty n idx prepared bases journal data second after sampled batch trigger reply,
       confirmedDiscard inst os before client p initial first ∧
       core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty ∧
       counter_ops.prepare_periodic_setup_ops inst before p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required empty = ok ((0#i32, n, idx), prepared, bases) ∧
-      confirmedDiscard inst prepared after (reconciled client initial first) p data second ∧
+        ns required empty client.mux_dirty = ok ((0#i32, n, idx), prepared, bases,journal) ∧
+      confirmedDiscard inst prepared after { reconciled client initial first with mux_dirty := journal } p data second ∧
       next.stream.get = (⟨second.put.bv % client.stream.buf_size.bv⟩ : U64) ∧
       inst.rm_sample_gpu after client.root.fd client.root.client counter_ops.SUB =
         ok ((0#i32, next.stream.min_ts), sampled) ∧
       rm_proto.Batch.empty 0#u32 = ok batch ∧
       counter_ops.activate_periodic_stream_ops_loop v ns idx 0#i32 batch true = ok (0#i32, trigger) ∧
       counter_ops.exec_batch_ops inst sampled p trigger true = ok (0#i32, final, reply) := by
-  rcases stream_start_slot_ops_always_reconciles_before_setup checked inst os final active result
+  rcases start_attempt_ops_always_reconciles_before_setup checked inst os final active result
     client next v p ns ticks required _ allowed owned programmed clean idle stopped drained period
     valid prof run returned with ⟨err, _⟩ |
-      ⟨before, initial, first, empty, status, n, idx, prepared, bases, _, confirmed, init, setup, outcome⟩
+      ⟨before, initial, first, empty, status, n, idx, prepared, bases, journal, _, confirmed, init, setup, outcome⟩
   · exact (err rfl).elim
   obtain ⟨c, kept, dirty, backlog, ts, activation, cursor, fields⟩ := outcome
   rw [ite_eq_left rfl] at fields
@@ -2302,11 +2367,11 @@ theorem stream_start_slot_ops_session_clock (checked : Bool) {O : Type}
   rename_i good
   subst status
   obtain ⟨after, data, second, sampled, batch, trigger, reply, confirmed', rfl, sample, fresh, fill, send, _⟩ :=
-    activate_periodic_stream_ops_success inst prepared final (reconciled client initial first) c p v ns ts idx bases n kept dirty backlog prof activation
-  exact ⟨live, peak, prev, now, initial, first, before, empty, n, idx, prepared, bases, data, second, after, sampled,
+    activate_periodic_stream_ops_success inst prepared final { reconciled client initial first with mux_dirty := journal } c p v ns ts idx bases n kept dirty backlog prof activation
+  exact ⟨live, peak, prev, now, initial, first, before, empty, n, idx, prepared, bases, journal, data, second, after, sampled,
     batch, trigger, reply, confirmed, init, setup, confirmed', cursor, by rw [clock]; exact sample, fresh, fill, send⟩
 
-theorem stream_start_slot_ops_discard_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_discard_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (cleaned : counter_ops.ClientState)
@@ -2315,21 +2380,23 @@ theorem stream_start_slot_ops_discard_failure (checked : Bool) {O : Type} (inst 
     (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (rc : I32) (err : rc ≠ 0#i32)
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, cleaned)) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (rc, final, .Some { active with owned := .Some cleaned }) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
-  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained, discard, i32_val_ne_zero err]
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
+  simp [control_allowed allowed, programmed, period, validVal, prof, clean, idle, stopped, drained, discard, i32_val_ne_zero err]
 
-theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_discard_before_setup (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os after final : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (cleaned : counter_ops.ClientState)
@@ -2338,18 +2405,18 @@ theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (
     (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (empty bases : Array U32 13#usize) (n : Usize) (live : n > 0#usize)
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
     (prepared : O) (idx : U32) (ready : counter_ops.ClientState) (ts : U64)
-    (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty =
-        ok ((0#i32, n, idx), prepared, bases))
-    (activate : counter_ops.activate_periodic_stream_ops inst prepared cleaned v ns idx bases n =
+    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty =
+        ok ((0#i32, n, idx), prepared, bases,journal))
+    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux_dirty := journal } v ns idx bases n =
       ok ((0#i32, n, false, false, ts), final, ready)) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (0#i32, final, .Some { active with owned := .Some { ready with
         armed_bases := bases, armed_count := n, stream := { ready.stream with
             streaming := true, gen_owned := checked || ready.stream.gen_owned, tail_pending := true,
@@ -2359,15 +2426,17 @@ theorem stream_start_slot_ops_discard_before_setup (checked : Bool) {O : Type} (
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
+    PmaProof.supported_exact, lift]
   obtain ⟨_, clear, rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   have positive : 0 < n.val := by scalar_tac
-  simp [control_allowed allowed, programmed, period, prof, clean, idle, stopped, drained, discard, init, setup, activate, positive, clear]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
+  simp [control_allowed allowed, programmed, period, validVal, prof, clean, idle, stopped, drained, discard, init, setup, activate, positive, clear]
   cases checked <;> simp
 
-theorem stream_start_slot_ops_retains_rollback (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_retains_rollback (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os after final : O) (cleaned : counter_ops.ClientState) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (empty bases : Array U32 13#usize) (rc : I32) (n : Usize) (dirty backlog : Bool) (live : n > 0#usize)
@@ -2376,31 +2445,35 @@ theorem stream_start_slot_ops_retains_rollback (checked : Bool) {O : Type} (inst
     (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
     (prepared : O) (idx : U32) (count : Usize) (ready : counter_ops.ClientState) (ts : U64)
-    (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty = ok ((0#i32, count, idx), prepared, bases))
-    (activate : counter_ops.activate_periodic_stream_ops inst prepared cleaned v ns idx bases count =
+    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty = ok ((0#i32, count, idx), prepared, bases,journal))
+    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux_dirty := journal } v ns idx bases count =
       ok ((rc, n, dirty, backlog, ts), final, ready))
     (error : rc ≠ 0#i32) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (rc, final, .Some { active with owned := .Some { ready with armed_bases := bases, armed_count := n, stream :=
         { ready.stream with
           trigger_dirty := dirty || ready.stream.trigger_dirty, backlog_dirty := backlog || ready.stream.backlog_dirty } } }) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
   have positive : 0 < n.val := by scalar_tac
-  simp [control_allowed allowed, programmed, period, prof, clean, discard, idle, stopped, drained, init, setup, activate, positive, error]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
+  simp [control_allowed allowed, programmed, period, validVal, prof, clean, discard, idle, stopped, drained, init, setup, activate, positive, error]
   cases dirty <;> cases backlog <;> simp
 
-theorem stream_start_slot_ops_setup_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_setup_failure (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os after final : O) (cleaned : counter_ops.ClientState) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (p : profiler_ops.RmIds) (ns ticks : U64) (required : U32)
     (empty bases : Array U32 13#usize) (rc : I32) (idx : U32) (n : Usize)
@@ -2409,46 +2482,48 @@ theorem stream_start_slot_ops_setup_failure (checked : Bool) {O : Type} (inst : 
     (clean : client.stream.trigger_dirty = false)
     (idle : client.armed_count = 0#usize) (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
-    (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty = ok ((rc, n, idx), final, bases))
+    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty = ok ((rc, n, idx), final, bases,journal))
     (error : rc ≠ 0#i32) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required checked =
-      ok (rc, final, .Some { active with owned := .Some (if n > 0#usize then { cleaned with armed_bases := bases, armed_count := n } else cleaned) }) := by
+    counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
+      ok (rc, final, .Some { active with owned := .Some (if n > 0#usize then { cleaned with mux_dirty := journal, armed_bases := bases, armed_count := n } else { cleaned with mux_dirty := journal }) }) := by
   cases active
   simp only at owned
   subst owned
-  simp only [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut, bind_ok,
+  simp only [counter_ops.start_attempt_ops, CoreModels.core.option.Option.as_mut, bind_ok,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
-    PmaProof.all_metrics_exact, lift, valid]
-  simp [control_allowed allowed, programmed, period, prof, clean, discard, idle,
+    PmaProof.supported_exact, lift]
+  have validVal := congrArg UScalar.val valid
+  simp at validVal
+  simp [control_allowed allowed, programmed, period, validVal, prof, clean, discard, idle,
     stopped, drained, init, setup, error]
   split <;> simp
 
 /-- An invalid period leaves the active stream and its armed units unchanged. -/
-theorem stream_start_slot_ops_bad_interval_preserves_armed (checked : Bool) (s : CntLog) (required : U32)
+theorem start_attempt_ops_bad_interval_preserves_armed (checked : Bool) (s : CntLog) (required : U32)
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState) (v : pma.Variant)
     (allowed : client.stream.gen_owned = true → checked = true)
     (hown : active.owned = .Some client) (hprog : client.programmed = .Some v) (ns : U64)
     (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
-    counter_ops.stream_start_slot_ops cntLogInst s (.Some active) ns required checked ⦃ res =>
+    counter_ops.start_attempt_ops cntLogInst s (.Some active) ns required checked ⦃ res =>
       res.1 = (-22)#i32 ∧ res.2.1 = s ∧ res.2.2 = .Some active ∧ res.2.1.execs = s.execs ⦄ := by
   cases active
   simp only at hown
   subst hown
   have period : pma.pm_periodic_ticks v ns = ok .None := by
     simp [pma.pm_periodic_ticks, interval_out_of_range ns bad]
-  simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, control_allowed allowed,
+  simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, control_allowed allowed,
     hprog, period, CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some]
 
-theorem stream_start_slot_ops_requires_slot (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O) (os : O)
+theorem start_attempt_ops_requires_slot (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (interval_ns : U64) (required : U32) :
-    counter_ops.stream_start_slot_ops inst os .None interval_ns required checked ⦃ res =>
+    counter_ops.start_attempt_ops inst os .None interval_ns required checked ⦃ res =>
       res = ((-19)#i32, os, .None) ⦄ := by
-  unfold counter_ops.stream_start_slot_ops
+  unfold counter_ops.start_attempt_ops
   simp [CoreModels.core.option.Option.as_mut]
 
 theorem stream_stop_slot_ops_requires_slot (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O) (os : O) :
@@ -2464,16 +2539,16 @@ theorem stream_drain_slot_ops_requires_slot (checked : Bool) {O : Type} (inst : 
   unfold counter_ops.stream_drain_slot_ops
   simp [CoreModels.core.option.Option.as_mut]
 
-theorem stream_start_slot_ops_unchecked_busy {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_unchecked_busy {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (ns : U64) (required : U32) (owned : active.owned = .Some client)
     (bound : client.stream.gen_owned = true) :
-    counter_ops.stream_start_slot_ops inst os (.Some active) ns required false =
+    counter_ops.start_attempt_ops inst os (.Some active) ns required false =
       ok ((-16)#i32, os, .Some active) := by
   cases active
   simp only at owned
   subst owned
-  simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, bound]
+  simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, bound]
 
 theorem stream_stop_slot_ops_unchecked_busy {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -2510,7 +2585,7 @@ theorem drain_client_ops_dirty_busy {O : Type} (inst : counter_ops.CounterOs O)
 /-- Late packets on a previously confirmed stopped channel. A failed
     discard leaves the collector stopped and the next drain busy. Otherwise
     setup receives the state after acknowledgement and clean confirmation. -/
-theorem stream_start_slot_ops_late_stopped_packets {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_late_stopped_packets {O : Type} (inst : counter_ops.CounterOs O)
     (os queried final : O) (active result : counter_ops.ActiveState)
     (client next : counter_ops.ClientState) (v : pma.Variant) (p : profiler_ops.RmIds)
     (ns ticks : U64) (required channel : U32) (rc : I32) (empty cur : rm_proto.Cursor)
@@ -2519,21 +2594,21 @@ theorem stream_start_slot_ops_late_stopped_packets {O : Type} (inst : counter_op
     (stopped : client.stream.streaming = false) (drained : client.stream.tail_pending = false)
     (fresh : client.stream.backlog_dirty = false)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32)
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (prof : counter_ops.client_profiler client.root = ok p)
     (chan : client.channel = .Some channel) (size : ¬ client.stream.buf_size < 32#u64)
     (mapped : client.mapping.address ≠ 0#usize) (init : rm_proto.Cursor.empty = ok empty)
     (query : inst.pm_update os p
       { empty with update := 1#u8, wait := 1#u8, request := 1#u8, channel } = ok (0#i32, queried, cur))
     (late : cur.available &&& (~~~ 31#u64) > 0#u64)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns required true =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns required true =
       ok (rc, final, .Some result)) (returned : result.owned = .Some next) :
     (rc ≠ 0#i32 ∧ counter_ops.discard_stream_backlog_ops inst os client = ok (rc, final, next) ∧
       next.stream.streaming = false ∧ next.armed_count = 0#usize ∧
       next.stream.backlog_dirty = true ∧ next.stream.backlog_dirty ≠ client.stream.backlog_dirty ∧
       ∀ out, counter_ops.drain_client_ops inst final result out =
         ok (((-16)#i32, 0#usize, false), final, result, out)) ∨
-    ∃ acked reply after check armed status n idx prepared bases,
+    ∃ acked reply after check armed status n idx prepared bases journal,
       inst.pm_update queried p { empty with consumed := cur.available &&& (~~~ 31#u64), channel } =
         ok (0#i32, acked, reply) ∧
       inst.pm_update acked p
@@ -2541,12 +2616,12 @@ theorem stream_start_slot_ops_late_stopped_packets {O : Type} (inst : counter_op
           ok (0#i32, after, check) ∧
       check.overflow = 0#u8 ∧ check.available = 0#u64 ∧ check.put &&& 31#u64 = 0#u64 ∧ check.put = cur.put ∧
       counter_ops.prepare_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required armed = ok ((status, n, idx), prepared, bases) ∧
-      startOutcome inst prepared final (reconciled client cur check) next v ns idx bases n status rc := by
-  rcases stream_start_slot_ops_always_reconciles_before_setup true inst os final active result
+        ns required armed client.mux_dirty = ok ((status, n, idx), prepared, bases,journal) ∧
+      startOutcome inst prepared final { reconciled client cur check with mux_dirty := journal } next v ns idx bases n status rc := by
+  rcases start_attempt_ops_always_reconciles_before_setup true inst os final active result
     client next v p ns ticks required rc (fun _ => rfl) owned programmed clean idle stopped drained
     period valid prof run returned with ⟨err, discard, _⟩ |
-      ⟨after, data, check, armed, status, n, idx, prepared, bases, _, confirmed, _, setup, frame⟩
+      ⟨after, data, check, armed, status, n, idx, prepared, bases, journal, _, confirmed, _, setup, frame⟩
   · obtain ⟨marked, rfl⟩ := discard_stream_backlog_ops_marks_dirty_on_ack_or_overflow inst os
       queried client channel p empty cur chan size prof init query rc final next discard err (.inl late)
     refine .inl ⟨err, discard, stopped, idle, marked, by simp [fresh], ?_⟩
@@ -2562,7 +2637,7 @@ theorem stream_start_slot_ops_late_stopped_packets {O : Type} (inst : counter_op
     simp only [RustM.ok.injEq, Prod.mk.injEq] at read
     obtain ⟨_, rfl, rfl⟩ := read
     rw [ite_eq_left late] at ack
-    exact .inr ⟨acked, reply, after, check, armed, status, n, idx, prepared, bases, ack, recheck,
+    exact .inr ⟨acked, reply, after, check, armed, status, n, idx, prepared, bases, journal, ack, recheck,
       clear, none, aligned, same, setup, frame⟩
 
 private theorem snapshot_write_length (out : Slice counter_ops.FullSnapshot) (n : Usize)
@@ -3777,19 +3852,19 @@ private def startClocks {O : Type} (previous : counter_ops.StreamAcc)
 
 /-- Include rejected controls, failed shutdown retries, either discard,
     failed setup or sample and uncertain activation, for either entry point. -/
-theorem stream_start_slot_ops_failure_clocks {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_failure_clocks {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active result : counter_ops.ActiveState) (client next : counter_ops.ClientState)
     (ns : U64) (mask : U32) (checked : Bool) (rc : I32)
     (owned : active.owned = .Some client) (returned : result.owned = .Some next)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns mask checked =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns mask checked =
       ok (rc, final, .Some result)) (err : rc ≠ 0#i32) :
     next.stream.lts_clk_khz = client.stream.lts_clk_khz ∧ next.stream.min_ts = client.stream.min_ts := by
-  suffices all : onReturn (counter_ops.stream_start_slot_ops inst os (.Some active) ns mask checked)
+  suffices all : onReturn (counter_ops.start_attempt_ops inst os (.Some active) ns mask checked)
       (startClocks client.stream) by
     simpa [startClocks, returned, i32_val_ne_zero err] using all _ run
   clear run returned err
   cases h : client.programmed <;>
-    simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, owned, h]
+    simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, owned, h]
   all_goals simp [-Bool.forall_bool, onReturn_bind, onReturn_if, onReturn_ok, Prod.forall, startClocks]
   repeat' first | (intro) | apply And.intro
   all_goals
@@ -3812,21 +3887,21 @@ private def startBacklog {O : Type} (r : I32 × O × core.option.Option counter_
 
 /-- A dirty channel is released exactly on successful Start, even when
     either cursor reconciliation succeeds before a later error. -/
-theorem stream_start_slot_ops_dirty_until_success {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_dirty_until_success {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active result : counter_ops.ActiveState) (client next : counter_ops.ClientState)
     (ns : U64) (mask : U32) (checked : Bool) (rc : I32)
     (owned : active.owned = .Some client) (returned : result.owned = .Some next)
     (dirty : client.stream.backlog_dirty = true)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns mask checked =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns mask checked =
       ok (rc, final, .Some result)) :
     next.stream.backlog_dirty = false ↔ rc = 0#i32 := by
-  suffices all : onReturn (counter_ops.stream_start_slot_ops inst os (.Some active) ns mask checked)
+  suffices all : onReturn (counter_ops.start_attempt_ops inst os (.Some active) ns mask checked)
       startBacklog by
     have zero : rc.val = 0 ↔ rc = 0#i32 := by scalar_tac
     simpa [startBacklog, returned, zero] using all _ run
   clear run returned
   cases h : client.programmed <;>
-    simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, owned, h]
+    simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, owned, h]
   all_goals simp [-Bool.forall_bool, onReturn_bind, onReturn_if, onReturn_ok, Prod.forall, startBacklog, dirty]
   repeat' first | (intro) | apply And.intro
   all_goals
@@ -3857,10 +3932,10 @@ private theorem start_claimed {O : Type} (inst : counter_ops.CounterOs O) (os : 
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (ns : U64) (mask : U32) (owned : active.owned = .Some client)
     (g : client.stream.gen_owned = true) :
-    onReturn (counter_ops.stream_start_slot_ops inst os (.Some active) ns mask true)
+    onReturn (counter_ops.start_attempt_ops inst os (.Some active) ns mask true)
       (startOwner client.stream.gen_owned) := by
   cases h : client.programmed <;>
-    simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, owned, h, g]
+    simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, owned, h, g]
   all_goals simp [-Bool.forall_bool,
       onReturn_bind, onReturn_if, onReturn_ok, Prod.forall, startOwner, g]
   repeat' first | (intro) | apply And.intro
@@ -3876,10 +3951,10 @@ private theorem start_unclaimed {O : Type} (inst : counter_ops.CounterOs O) (os 
     (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (ns : U64) (mask : U32) (owned : active.owned = .Some client)
     (g : client.stream.gen_owned = false) :
-    onReturn (counter_ops.stream_start_slot_ops inst os (.Some active) ns mask true)
+    onReturn (counter_ops.start_attempt_ops inst os (.Some active) ns mask true)
       (startOwner client.stream.gen_owned) := by
   cases h : client.programmed <;>
-    simp [counter_ops.stream_start_slot_ops, core.option.Option.as_mut, owned, h, g]
+    simp [counter_ops.start_attempt_ops, core.option.Option.as_mut, owned, h, g]
   all_goals simp [-Bool.forall_bool,
       onReturn_bind, onReturn_if, onReturn_ok, Prod.forall, startOwner, g]
   repeat' first | (intro) | apply And.intro | assumption
@@ -3894,11 +3969,11 @@ private theorem start_unclaimed {O : Type} (inst : counter_ops.CounterOs O) (os 
 
 /-- A checked Start claims the collector on success and preserves its prior
     ownership on every failure, including failed rollback and stale backlog. -/
-theorem stream_start_slot_ops_monotone {O : Type} (inst : counter_ops.CounterOs O)
+theorem start_attempt_ops_monotone {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active result : counter_ops.ActiveState) (client next : counter_ops.ClientState)
     (ns : U64) (mask : U32) (rc : I32)
     (owned : active.owned = .Some client) (returned : result.owned = .Some next)
-    (run : counter_ops.stream_start_slot_ops inst os (.Some active) ns mask true =
+    (run : counter_ops.start_attempt_ops inst os (.Some active) ns mask true =
       ok (rc, final, .Some result)) :
     next.stream.gen_owned = (decide (rc = 0#i32) || client.stream.gen_owned) := by
   have claim : startOwner client.stream.gen_owned (rc, final, .Some result) := by
@@ -3928,18 +4003,32 @@ theorem stream_stop_slot_ops_monotone {O : Type} (inst : counter_ops.CounterOs O
     (run : counter_ops.stream_stop_slot_ops inst os (.Some active) true =
       ok (rc, final, .Some result)) :
     next.stream.gen_owned = client.stream.gen_owned := by
-  simp [counter_ops.stream_stop_slot_ops, core.option.Option.as_mut, owned] at run
-  obtain ⟨⟨_, _, _⟩, stop, eq⟩ := bind_success run
-  simp at eq
-  obtain ⟨rfl, rfl, rfl⟩ := eq
-  simp at returned
-  subst next
   have frame : onReturn (counter_ops.client_stop_periodic_ops inst os client)
       (fun r => r.2.2.stream.gen_owned = client.stream.gen_owned) := by
     cases h : client.programmed <;>
       simp [counter_ops.client_stop_periodic_ops, h, onReturn_bind, onReturn_if, onReturn_ok,
         Prod.forall]
-  exact frame _ stop
+  simp [counter_ops.stream_stop_slot_ops, core.option.Option.as_mut, owned] at run
+  obtain ⟨⟨code, mid, stopped⟩, stop, eq⟩ := bind_success run
+  have kept : stopped.stream.gen_owned = client.stream.gen_owned := frame _ stop
+  simp at eq
+  split at eq
+  · obtain ⟨⟨_, _, clean⟩, clear, done⟩ := bind_success eq
+    simp at done
+    obtain ⟨rfl, rfl, rfl⟩ := done
+    simp at returned
+    subst next
+    have same : onReturn (counter_ops.cleanup_idle_muxes inst mid stopped)
+        (fun r => r.2.2.stream.gen_owned = stopped.stream.gen_owned) := by
+      cases h : stopped.programmed <;>
+        simp [counter_ops.cleanup_idle_muxes, h, onReturn_bind, onReturn_if, onReturn_ok, Prod.forall]
+    exact (same _ clear).trans kept
+
+  · simp at eq
+    obtain ⟨rfl, rfl, rfl⟩ := eq
+    simp at returned
+    subst next
+    exact kept
 
 /-- External stop, drain and replacement start all return the live slot
     untouched, so the three calls can be chained in any order. -/
@@ -3947,19 +4036,19 @@ theorem checked_start_excludes_unchecked_controls {O : Type} (inst : counter_ops
     (os live : O) (active result : counter_ops.ActiveState) (client running : counter_ops.ClientState)
     (ns other : U64) (mask : U32) (out : Slice counter_ops.FullSnapshot)
     (owned : active.owned = .Some client) (returned : result.owned = .Some running)
-    (start : counter_ops.stream_start_slot_ops inst os (.Some active) ns mask true =
+    (start : counter_ops.start_attempt_ops inst os (.Some active) ns mask true =
       ok (0#i32, live, .Some result)) :
     counter_ops.stream_stop_slot_ops inst live (.Some result) false =
       ok ((-16)#i32, live, .Some result) ∧
     counter_ops.stream_drain_slot_ops inst live (.Some result) out false =
       ok (((-16)#i32, 0#usize, false), live, .Some result, out) ∧
-    counter_ops.stream_start_slot_ops inst live (.Some result) other 0#u32 false =
+    counter_ops.start_attempt_ops inst live (.Some result) other 0#u32 false =
       ok ((-16)#i32, live, .Some result) := by
   have held : running.stream.gen_owned = true :=
-    stream_start_slot_ops_monotone inst os live active result client running ns mask _ owned returned start
+    start_attempt_ops_monotone inst os live active result client running ns mask _ owned returned start
   exact ⟨stream_stop_slot_ops_unchecked_busy inst live result running returned held,
     stream_drain_slot_ops_unchecked_busy inst live result running out returned held,
-    stream_start_slot_ops_unchecked_busy inst live result running other _ returned held⟩
+    start_attempt_ops_unchecked_busy inst live result running other _ returned held⟩
 
 /-- An empty confirmation followed by a late one-snapshot read cannot
     expose the remaining packets to any unchecked reader, at any capacity. -/
@@ -3969,7 +4058,7 @@ theorem checked_empty_then_late_packet_excludes_unchecked {O : Type}
     (ns : U64) (mask : U32) (out buf one data : Slice counter_ops.FullSnapshot)
     (ha : a.owned = .Some initial) (hb : b.owned = .Some running) (hc : c.owned = .Some idle)
     (hd : d.owned = .Some confirmed) (he : e.owned = .Some late)
-    (start : counter_ops.stream_start_slot_ops inst os (.Some a) ns mask true =
+    (start : counter_ops.start_attempt_ops inst os (.Some a) ns mask true =
       ok (0#i32, live, .Some b))
     (stop : counter_ops.stream_stop_slot_ops inst live (.Some b) true =
       ok (0#i32, stopped, .Some c))
@@ -3980,7 +4069,7 @@ theorem checked_empty_then_late_packet_excludes_unchecked {O : Type}
     late.stream.gen_owned = true ∧ ∀ probe,
       counter_ops.stream_drain_slot_ops inst final (.Some e) probe false =
         ok (((-16)#i32, 0#usize, false), final, .Some e, probe) := by
-  have claimed := stream_start_slot_ops_monotone inst os live a b initial running ns mask _ ha hb start
+  have claimed := start_attempt_ops_monotone inst os live a b initial running ns mask _ ha hb start
   have disarmed := stream_stop_slot_ops_monotone inst live stopped b c running idle _ hb hc stop
   have cleared := stream_drain_slot_ops_monotone inst stopped empty c d idle confirmed out buf _ hc hd confirm
   have rearmed := stream_drain_slot_ops_monotone inst empty final d e confirmed late one data _ hd he packet
@@ -4014,9 +4103,9 @@ theorem drain_client_ops_nonempty_blocks_start {O : Type} (inst : counter_ops.Co
     (v : pma.Variant) (ns ticks : U64) (required : U32)
     (programmed : next.programmed = .Some v)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
-    (valid : required &&& ~~~1048575#u32 = 0#u32) :
+    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32) :
     next.stream.tail_pending = true ∧
-    counter_ops.stream_start_slot_ops inst final (.Some result) ns required checked =
+    counter_ops.start_attempt_ops inst final (.Some result) ns required checked =
       ok ((-16)#i32, final, .Some result) := by
   have tail := (drain_client_ops_retry inst os final active result client next out buf rc n
     owned returned ov run).2.2.2 stopped
@@ -4025,7 +4114,7 @@ theorem drain_client_ops_nonempty_blocks_start {O : Type} (inst : counter_ops.Co
     · exact tail (.inl (by scalar_tac))
     · exact tail (.inr (.inl retry))
     · exact tail (.inr (.inr (.inr gap)))
-  exact ⟨blocked, stream_start_slot_ops_active_busy checked inst final result next v ns ticks required
+  exact ⟨blocked, start_attempt_ops_active_busy checked inst final result next v ns ticks required
     returned programmed (.inr blocked) period valid⟩
 
 /-- An exhausted output buffer, a partial decode or a live stream ends the pass
@@ -4696,7 +4785,7 @@ def containerOsInst : counter_ops.CounterOs ContainerOs where
   pm_update s _ c := ok (0#i32, s, c)
   rm_map s _ _ m := ok (0#i32, s, m)
   rm_unmap s _ m := ok (0#i32, s, m)
-  release_domains s _ _ _ := ok (0#i32, s)
+  release_domains s _ _ _ _ := ok (0#i32, s)
   rm_sample_gpu s _ _ _ := ok ((0#i32, 0#u64), s)
   acquire_fence s := ok s
   read_pma_packet _ _ _ := ok (Array.repeat 8#usize 0#u32)

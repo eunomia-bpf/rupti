@@ -204,10 +204,14 @@ static int alloc_pma(int fd, uint32_t client, uint32_t hdev, uint32_t hmem,
     nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2a000000u,
                         .attr2 = available ? 0x400009u : 9u,
                         .size = bytes, .alignment = pgsz};
+    /* PAGE_SIZE_DEFAULT fixes R535's 0x40 on 4 KiB pages. */
+    _Static_assert(sizeof m == 128 && offsetof(nv_mem_alloc_t, numaNode) == 120, "RM lengths");
+    nv_mem_alloc_t legacy = m;
     int rc = rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
-    /* Pre-545 drivers accept the 120-byte prefix ending before numaNode. */
-    if (rc == 0x40 || rc == 0x3a)
-        rc = rm_alloc(fd, client, hdev, hmem, 0x3e, &m, offsetof(nv_mem_alloc_t, numaNode), NULL);
+    /* A length-checking pre-545 RM may accept only the prefix. */
+    if ((rc == 0x40 || rc == 0x3a) &&
+        !rm_alloc(fd, client, hdev, hmem, 0x3e, &legacy, offsetof(nv_mem_alloc_t, numaNode), NULL))
+        return 0;
     return rc;
 }
 
@@ -707,7 +711,8 @@ int main(int argc, char **argv) {
                 }
                 // Query chiplet credit pools and their logical GPC mapping after bind.
                 if (!crc)
-                    crc = rupti_pm_topology_credits(&rm_pm, pma.channel, &topology);
+                    crc = pc_stream ? rupti_pm_topology_credits(&rm_pm, pma.channel, &topology)
+                                    : rupti_pm_stream_credits(&rm_pm, pma.channel, &topology);
                 if (crc) {
                     stream_rc = crc;
                 } else if (pm) {

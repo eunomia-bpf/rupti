@@ -22,10 +22,11 @@ def broadcastSlots (i : U32) : U32 :=
   match i with
   | 0#uscalar => 4#u32
   | 1#uscalar => 511#u32
-  | 2#uscalar => 3072#u32
-  | 4#uscalar => 3072#u32
+  | 2#uscalar => 1024#u32
+  | 4#uscalar => 1024#u32
   | 3#uscalar => 512#u32
-  | _ => if 5#u32 ≤ i then (if i ≤ 17#u32 then 4096#u32 else 0#u32) else 0#u32
+  | 5#uscalar => 4096#u32
+  | _ => if 6#u32 ≤ i then (if i ≤ 9#u32 then 2048#u32 else 0#u32) else 0#u32
 
 def tpcSlots (group : U32) : U32 :=
   match group with
@@ -40,7 +41,7 @@ def tpcSlots (group : U32) : U32 :=
 theorem pmm_unit_mux_slot_mask_exact (i : U32) :
     pma.pmm_unit_mux_slot_mask i = ok (broadcastSlots i) := by
   unfold pma.pmm_unit_mux_slot_mask broadcastSlots
-  simp only [bind_ok,
+  simp only [
     show 1#u32 <<< 10#i32 = ok 1024#u32 from rfl,
     show 1#u32 <<< 11#i32 = ok 2048#u32 from rfl]
   split <;> try rfl
@@ -48,7 +49,9 @@ theorem pmm_unit_mux_slot_mask_exact (i : U32) :
 
 def muxSlots (v : pma.Variant) (i : U32) : U32 :=
   match v with
-  | .Ada | .Ampere | .Ga10x | .Ga10b =>
+  | .Gb20b => if i = 3#u32 then 1024#u32 else broadcastSlots i
+  | .Ada => if i = 6#u32 then 4096#u32 else if i = 4#u32 then 512#u32 else if i = 5#u32 then 512#u32 else broadcastSlots i
+  | .Ampere | .Ga10x | .Ga10b =>
     if i = 4#u32 then 512#u32 else if i = 5#u32 then 512#u32 else broadcastSlots i
   | _ => broadcastSlots i
 
@@ -71,6 +74,16 @@ theorem pmm_tpc_mux_slot_mask_exact (group : U32) :
   split <;> first | contradiction | rfl
 
 -- Counter positions in a FullSnapshot, indexed by the physical stream units.
+def routed (armed muxes : U32) : U32 :=
+  if armed &&& 4096#u32 = 0#u32 then armed else armed ||| (muxes &&& 2048#u32)
+
+theorem routed_exact (armed muxes : U32) :
+    pma.routed_units armed muxes = ok (routed armed muxes) := by
+  unfold routed
+  split <;> rename_i h
+  · simp only [pma.routed_units, lift, bind_ok, h]; rfl
+  · simp only [pma.routed_units, lift, bind_ok, bne_iff_ne.mpr h, ite_true]
+
 def armedCounters (u : U32) : U32 :=
   let sm := if u &&& 1#u32 != 0#u32 then 81#u32 else 0#u32
   let sm := if u &&& 2#u32 != 0#u32 then sm ||| 32#u32 else sm
@@ -79,11 +92,26 @@ def armedCounters (u : U32) : U32 :=
   let stalls : U32 := ⟨(u.bv &&& 496#32) <<< 11⟩
   let c := sm ||| stalls
   let c := if u &&& 512#u32 != 0#u32 then c ||| 1544#u32 else c
-  let c := if u &&& 1024#u32 != 0#u32 then
-    let total := c ||| 4#u32
-    if u &&& 2048#u32 != 0#u32 then total ||| 256#u32 else total
-    else c
-  if u &&& 4096#u32 != 0#u32 then c ||| 30720#u32 else c
+  let c := if u &&& 1024#u32 != 0#u32 then c ||| 4#u32 else c
+  if u &&& 4096#u32 != 0#u32 then
+    let pci := c ||| 24576#u32
+    if u &&& 2048#u32 != 0#u32 then pci ||| 6144#u32 else pci
+  else c
+
+def supported : pma.Variant → U32
+  | .Gb100 => 0xffeff#u32
+  | .Hopper | .Gb202 | .Ada => 0xfe6ff#u32
+  | .Gb20b => 0xf80f7#u32
+  | _ => 0#u32
+
+theorem supported_exact (v : pma.Variant) :
+    pma.pmm_supported_counter_mask v = ok (supported v) := by cases v <;> rfl
+
+theorem single_pass_limits (v : pma.Variant) :
+    supported v &&& 256#u32 = 0#u32 ∧
+    (supported v &&& 0x1800#u32 ≠ 0#u32 ↔ v = .Gb100) ∧
+    (v = .Gb20b → supported v &&& 0x7e08#u32 = 0#u32) := by
+  cases v <;> simp [supported] <;> decide
 
 private theorem select_ok (p : Prop) [Decidable p] (a b : U32) :
     (if p then ok a else ok b) = ok (if p then a else b) := by split <;> rfl
@@ -100,12 +128,9 @@ theorem pmm_armed_counter_mask_exact (u : U32) :
     show 1#u32 <<< 5#i32 = ok 32#u32 from rfl,
     show 1#u32 <<< 6#i32 = ok 64#u32 from rfl,
     show 1#u32 <<< 7#i32 = ok 128#u32 from rfl,
-    show 1#u32 <<< 8#i32 = ok 256#u32 from rfl,
     show 1#u32 <<< 9#i32 = ok 512#u32 from rfl,
     show 1#u32 <<< 10#i32 = ok 1024#u32 from rfl,
-    show 1#u32 <<< 12#i32 = ok 4096#u32 from rfl,
-    show 1#u32 <<< 13#i32 = ok 8192#u32 from rfl,
-    show 1#u32 <<< 14#i32 = ok 16384#u32 from rfl]
+    show 1#u32 <<< 12#i32 = ok 4096#u32 from rfl]
   rfl
 
 theorem all_metrics_exact : cupti_ops.PM_ALL_METRICS = ok 1048575#u32 := by
@@ -117,8 +142,8 @@ theorem all_metrics_exact : cupti_ops.PM_ALL_METRICS = ok 1048575#u32 := by
 
 theorem pmm_armed_counter_mask_limits :
     pma.pmm_armed_counter_mask 0#u32 = ok 0#u32 ∧
-    pma.pmm_armed_counter_mask 8191#u32 = cupti_ops.PM_ALL_METRICS := by
-  rw [pmm_armed_counter_mask_exact, pmm_armed_counter_mask_exact, all_metrics_exact]
+    pma.pmm_armed_counter_mask 8191#u32 = ok 0xffeff#u32 := by
+  rw [pmm_armed_counter_mask_exact, pmm_armed_counter_mask_exact]
   constructor <;> rfl
 
 def unitCounters (slot : U32) : U32 :=
@@ -133,8 +158,8 @@ def unitCounters (slot : U32) : U32 :=
   | 7#uscalar => 262144#u32
   | 8#uscalar => 524288#u32
   | 9#uscalar => 1544#u32
-  | 10#uscalar => 260#u32
-  | 11#uscalar => 256#u32
+  | 10#uscalar => 4#u32
+  | 11#uscalar => 6144#u32
   | 12#uscalar => 30720#u32
   | _ => 0#u32
 
@@ -149,7 +174,6 @@ theorem pmm_unit_counter_mask_exact (slot : U32) :
     show 1#u32 <<< 9#i32 = ok 512#u32 from rfl,
     show 1#u32 <<< 10#i32 = ok 1024#u32 from rfl,
     show 1#u32 <<< 2#i32 = ok 4#u32 from rfl,
-    show 1#u32 <<< 8#i32 = ok 256#u32 from rfl,
     show 1#u32 <<< 11#i32 = ok 2048#u32 from rfl,
     show 1#u32 <<< 12#i32 = ok 4096#u32 from rfl,
     show 1#u32 <<< 13#i32 = ok 8192#u32 from rfl,
@@ -337,7 +361,7 @@ theorem datacenter_sm_mux (v : pma.Variant) (chip : v = .Gb100 ∨ v = .Hopper) 
 
 theorem datacenter_signals (v : pma.Variant) (chip : v = .Gb100 ∨ v = .Hopper) :
     pma.watchbus v (1#32#uscalar) 0x3f6#u32 = ok (0x74645444#u32,0#u32,0#u32,0#u32) ∧
-    pma.watchbus v (2#32#uscalar) 0x3f7#u32 = ok (0x79787776#u32,0x7e7d7c7b#u32,0#u32,0#u32) ∧
+    pma.watchbus v (2#32#uscalar) 0x3f7#u32 = ok (0x79787776#u32,0x7d7c7b7a#u32,0x7f7e#u32,0#u32) ∧
     pma.watchbus v (3#32#uscalar) 0x3f8#u32 = ok (0x6f5f4f3f#u32,0#u32,0#u32,0#u32) ∧
     pma.watchbus v (8#32#uscalar) 0x54f#u32 = ok (0x1716#u32,0#u32,0#u32,0#u32) ∧
     pma.watchbus v (9#32#uscalar) 0x551#u32 = ok (0x19181716#u32,0x1c#u32,0#u32,0#u32) ∧
@@ -346,7 +370,7 @@ theorem datacenter_signals (v : pma.Variant) (chip : v = .Gb100 ∨ v = .Hopper)
 
 theorem sys_directions :
     pma.watchbus .Gb100 (11#32#uscalar) 0x3f4#u32 = ok (0x36461617#u32,0#u32,0#u32,0#u32) ∧
-    pma.watchbus .Hopper (11#32#uscalar) 0x3f4#u32 = ok (0x19193938#u32,0#u32,0#u32,0#u32) := by
+    pma.watchbus .Hopper (11#32#uscalar) 0x3f4#u32 = ok (0x3938#u32,0#u32,0#u32,0#u32) := by
   simp [pma.watchbus]
 
 theorem gb100_peripheral_selectors :
@@ -363,25 +387,54 @@ theorem gb100_peripheral_selectors :
 theorem hopper_peripheral_selectors :
     pma.pmm_unit_mux_write .Hopper (2#32#uscalar) = ok (.Some (0x17e350#u32,0x1#u32,0x7ff#u32)) ∧
     pma.pmm_unit_mux_write .Hopper (3#32#uscalar) = ok (.Some (0x9a01e0#u32,0x5a1#u32,0xff1#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (4#32#uscalar) = ok (.Some (0x17e378#u32,0x0#u32,0x7e0#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (5#32#uscalar) = ok (.Some (0x879e0#u32,0x80000000#u32,0x80003fff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (6#32#uscalar) = ok (.Some (0xa0ed00#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (7#32#uscalar) = ok (.Some (0xa0ed04#u32,0x0#u32,0xff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (8#32#uscalar) = ok (.Some (0xa4ed00#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (9#32#uscalar) = ok (.Some (0xa4ed04#u32,0x0#u32,0xff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (10#32#uscalar) = ok (.Some (0xa8ed00#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (11#32#uscalar) = ok (.Some (0xa8ed04#u32,0x0#u32,0xff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (12#32#uscalar) = ok (.Some (0xa0e500#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (13#32#uscalar) = ok (.Some (0xa0e504#u32,0x0#u32,0xff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (14#32#uscalar) = ok (.Some (0xa4e500#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (15#32#uscalar) = ok (.Some (0xa4e504#u32,0x0#u32,0xff#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (16#32#uscalar) = ok (.Some (0xa8e500#u32,0x80000000#u32,0x80000000#u32)) ∧
-    pma.pmm_unit_mux_write .Hopper (17#32#uscalar) = ok (.Some (0xa8e504#u32,0x0#u32,0xff#u32)) := by
+    pma.pmm_unit_mux_write .Hopper (4#32#uscalar) = ok (.Some (0x17e378#u32,0x0#u32,0x7e0#u32)) := by
   simp [pma.pmm_unit_mux_write]
 
-theorem hit_selectors :
-    pma.stream_mux_write .Gb100 2#u32 256#u32 = ok (.Some (0x1c6350#u32,0x25#u32,0x1fff#u32)) ∧
-    pma.stream_mux_write .Hopper 2#u32 256#u32 = ok (.Some (0x17e350#u32,3#u32,0x7ff#u32)) := by
-  simp [pma.stream_mux_write, show 1#u32 <<< 8#i32 = ok 256#u32 by rfl, lift]
+theorem gb20b_selectors :
+    pma.pmm_unit_mux_write .Gb20b 2#u32 = ok (.Some (0x1c6350#u32,0x21#u32,0x1fff#u32)) ∧
+    pma.pmm_unit_mux_write .Gb20b 3#u32 = ok (.Some (0x1c6378#u32,0#u32,0xfe0#u32)) := by
+  constructor <;> rfl
+
+private def tailSignals : pma.Variant → U32
+  | .Hopper | .Gb100 => 0x7f7e#u32
+  | _ => 0x9493#u32
+
+theorem l1_inputs (v : pma.Variant)
+    (chip : v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) :
+    pma.metric_value v (2#32#uscalar) 0x3f7#u32 (13#32#uscalar) = ok 0xc10001f#u32 ∧
+    pma.metric_value v (2#32#uscalar) 0x3f7#u32 (14#32#uscalar) = ok 0xc38001f#u32 ∧
+    pma.metric_value v (2#32#uscalar) 0x3f7#u32 (19#32#uscalar) = ok (tailSignals v) := by
+  unfold pma.metric_value
+  rcases chip with rfl | rfl | rfl | rfl <;> simp [pma.watchbus,tailSignals]
+
+theorem stall_inputs (v : pma.Variant) (p tag : U32)
+    (chip : v = .Hopper ∨ v = .Gb100)
+    (metric : p = (5#32#uscalar : U32) ∨ p = (6#32#uscalar : U32) ∨ p = (7#32#uscalar : U32)) :
+    pma.metric_value v p tag (13#32#uscalar) = ok 0xc10001f#u32 ∧
+    pma.metric_value v p tag (14#32#uscalar) = ok 0xc38001f#u32 ∧
+    pma.metric_value v p tag (15#32#uscalar) = ok 0xc60001f#u32 ∧
+    pma.metric_value v p tag (16#32#uscalar) = ok 0#u32 := by
+  unfold pma.metric_value
+  rcases chip with rfl | rfl <;> rcases metric with rfl | rfl | rfl <;>
+    simp [pma.watchbus] <;> split <;> simp_all [show (5#32#uscalar : U32).val = 5 by rfl,
+      show (6#32#uscalar : U32).val = 6 by rfl, show (7#32#uscalar : U32).val = 7 by rfl]
+
+theorem datacenter_stall_words (v : pma.Variant) (chip : v = .Hopper ∨ v = .Gb100) :
+    pma.watchbus v (6#32#uscalar) 0x3fb#u32 =
+      ok (0x43424140#u32,0x52515044#u32,0x61605453#u32,0x646362#u32) ∧
+    pma.watchbus v (7#32#uscalar) 0x3fc#u32 =
+      ok (0x39383736#u32,0x4847463a#u32,0x57564a49#u32,0x5a5958#u32) ∧
+    pma.watchbus v (5#32#uscalar) 0x3fd#u32 =
+      ok (0x3e3d3c3b#u32,0x4d4c4b3f#u32,0x5c5b4f4e#u32,0x5f5e5d#u32) ∧
+    pma.watchbus v (7#32#uscalar) 0x3fe#u32 =
+      ok (0x39383736#u32,0x4847463a#u32,0x57564a49#u32,0x5a5958#u32) := by
+  rcases chip with rfl | rfl <;> simp [pma.watchbus]
+
+theorem long_scoreboard_words :
+    pma.watchbus .Hopper (5#32#uscalar) 0x3fa#u32 =
+      ok (0x43424140#u32,0x52515044#u32,0x61605453#u32,0x646362#u32) ∧
+    pma.watchbus .Gb100 (5#32#uscalar) 0x3fa#u32 =
+      ok (0x3e3d3c3b#u32,0x4d4c4b3f#u32,0x5c5b4f4e#u32,0x5f5e5d#u32) := by
+  simp [pma.watchbus]
 
 end PmaProof

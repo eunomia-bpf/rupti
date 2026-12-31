@@ -654,6 +654,7 @@ static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; 
 static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
 static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+static SYM_SUPPORTED: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -941,8 +942,8 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
 
 unsafe fn open_reader(
     ordinal: u32,
-    out_reader: &mut Reader,
-    out_avail: &mut u32,
+    cfg: &mut RunConfig,
+    ctrl: &mut CtrlState,
     peaks: &mut [u64; 3],
 ) -> c_int {
     let mut r = Reader::empty();
@@ -982,12 +983,35 @@ unsafe fn open_reader(
             return 13; // Retry the snapshot to borrow the concurrent opener's collector.
         }
     }
-    *out_reader = r;
-    *out_avail = if r.close.is_some() || reading.peak_warps != 0 {
+    cfg.reader = r;
+    ctrl.available = if r.close.is_some() || reading.peak_warps != 0 {
         PM_ALL_METRICS
     } else {
         PM_BASIC_METRICS
     };
+    if rc == 0 {
+        let query: Option<extern "C" fn(u32, u64) -> i32> = unsafe {
+            fn_from_ptr(ffi::load_rupti_sym(
+                &SYM_SUPPORTED,
+                c"rupti_pm_supported_counters",
+            ))
+        };
+        if let Some(query) = query {
+            let supported = query(ordinal, peaks[2]);
+            if supported < 0 {
+                // A successful auto-open still owns the collector on query failure.
+                if r.close.is_some() {
+                    cfg.device = ordinal;
+                    if unsafe { capture_owned_peaks(cfg, ctrl, *peaks) } == 0 {
+                        ctrl.pending_close = true;
+                        unsafe { retry_pending_close(cfg, ctrl) };
+                    }
+                }
+                return profiler_pm_status(supported);
+            }
+            ctrl.available &= supported as u32;
+        }
+    }
     profiler_pm_status(rc)
 }
 
@@ -1968,19 +1992,18 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     }
     cfg.device = p.device_index as u32;
     let mut peaks = [0; 3];
-    let mut mask = 0;
-    let rc = unsafe { open_reader(cfg.device, &mut cfg.reader, &mut mask, &mut peaks) };
+    let rc = unsafe { open_reader(cfg.device, cfg, ctrl, &mut peaks) };
     if rc != 0 {
         return rc;
     }
     if cfg.reader.close.is_none() && cfg.reader.close_gen.is_none() {
-        return unsafe { write_availability(p, mask) };
+        return unsafe { write_availability(p, ctrl.available) };
     }
     let identity = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
     if identity != 0 {
         return identity;
     }
-    let status = unsafe { write_availability(p, mask) };
+    let status = unsafe { write_availability(p, ctrl.available) };
     ctrl.pending_close = true;
     let close_rc = unsafe { retry_pending_close(cfg, ctrl) };
     if close_rc != 0 {
@@ -2004,7 +2027,7 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return pending;
     }
     let mut peaks = [0; 3];
-    let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available, &mut peaks) };
+    let rc = unsafe { open_reader(dev, cfg, ctrl, &mut peaks) };
     if rc != 0 {
         return rc;
     }
