@@ -60,7 +60,7 @@ theorem activity_fork_marker_setup :
 
 theorem activity_fork_marker_read :
     Requires cupti_state_in_fork_child 6 "rupti_cupti::state::on_fork" "core::ptr::mut_ptr::read_volatile" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 9, 10, 11, 12] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 9, 10, 11] (by decide +kernel) (by decide +kernel)
 
 theorem activity_controller_claim :
     Requires cupti_periodic_configure 6 "rupti_cupti::periodic::change" "core::sync::atomic::swap" :=
