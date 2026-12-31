@@ -212,7 +212,7 @@ rupti/
 │   ├── core/                  # 16 #![forbid(unsafe_code)] Lean-extracted state machines
 │   └── ffi/                   # Thin OS/ioctl/DMA/atomic boundary (7 files)
 ├── cupti/
-│   ├── c/                     # 214-line C11 ABI/TLS shim (shim.c) & API table (apis)
+│   ├── c/                     # 218-line C11 ABI/TLS shim (shim.c) & API table (apis)
 │   └── src/
 │       ├── lib.rs             # CUPTI crate root & record encoders
 │       ├── runtime/           # api.rs, buffers.rs, dispatch.rs, etbl.rs, loader.rs, periodic.rs, registries.rs, state.rs, symbols.rs, timing.rs

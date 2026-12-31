@@ -21,7 +21,7 @@ The build checks **3,075 theorems** across **30,259 audited declarations**.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
-  assembly, remaining FFI internals and the 214-line C shim stay in the
+  assembly, remaining FFI internals and the 218-line C shim stay in the
   trust boundary.
 
 ## CUPTI activity controls
