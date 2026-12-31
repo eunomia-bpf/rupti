@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,951 theorems** across **29,570 audited declarations**.
+The build checks **2,957 theorems** across **29,632 audited declarations**.
 
 - **Executable value semantics** cover **629/629 production functions**
   (**883/883** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,709 distinct MIR bodies** and
-  **35,529 blocks** across
+  **35,534 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,229** kernel-checked `Requires` claims in **1,227** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,232** kernel-checked `Requires` claims in **1,230** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -800,12 +800,20 @@ status 2 on the detailed drain when the stopped restart guard clears.
 callback. `terminal_gap_after_publication` places the status test at the
 exit of the capped snapshot loop, before the short-read check.
 `terminal_gap_all_counts` and `terminal_gap_no_next_round` show that
-status 2 clears `dma_ov_empty` and `more_out` for every count and limit,
-with no further drain in the pull. `terminal_gap_commit` and
-`terminal_gap_session_isolation` check that the stopped consumer stores
-the cleared `dma_more` flag and skips the drain on subsequent pulls.
-This holds for either prior retry state, even if the collector restarts
-immediately with the same generation.
+status 2 sets `dma_terminal` and clears `dma_ov_empty` and `more_out`
+for every count and limit, with no further drain in the pull.
+`terminal_gap_commit` checks the write to `dma_more`. The three
+`terminal_gap_guard_before_*` proofs locate the terminal checks on all
+paths to the drain and stop calls. `terminal_gap_session_isolation`
+excludes the next drain from both entry guards for either value of
+`stopped` and `dma_more`. `terminal_gap_no_provider_stop` excludes a
+hardware stop after the gap. This matters when Stop failed after disarming
+the trigger or the collector stopped externally. A replacement stream
+can already use the same generation. `terminal_gap_preserved` checks
+that Stop, Decode and their DMA helpers never reset the flag directly.
+Enable uses a slot initialized by `CtrlState::new`. Disable resets it
+after collector cleanup. A successful Start clears the flag on an
+existing object only after the backend starts.
 `drain_passes_ops_retry` and `drain_client_ops_retry` check the observable
 return status. A non-overflow success clears `overflow_seen`, even when a
 later internal pass failed after a committed prefix. An error preserves it,
@@ -814,7 +822,8 @@ including a failed confirmation after a trigger produced no output.
 With a saved identity, every path to an unchecked `stop_stream` in
 `stop_worker` passes through `collector_status`, including SM-only Stop
 retries. An error returns before the hardware call. A generation-bound
-SM-only Stop skips the extra query. Stop still queries throughput plans.
+SM-only Stop skips the extra query. Before a terminal gap, Stop still
+queries throughput plans.
 `profiler_generation_bound_disable_no_query` shows that Disable and
 Finalize skip the separate query for every plan when the stop callback
 validates the generation. This allows teardown to finish when an external
@@ -908,23 +917,25 @@ sets the retry bit and keeps the tail open. An error changes neither the
 retry bit nor the earlier rounds. `profiler_dma_stopped_retry_lockstep`
 checks that the collector and CUPTI preserve equal retry bits across
 errors, clean reads and empty overflows. A live short read still ends the pull.
-Stop requires a fresh check even if a live read was short.
+A short live read without terminal status still requires a fresh check at Stop.
 Once the tail and peak are both confirmed, Decode skips hardware reads
 and peak queries for the rest of the ring.
 
 The Decode proofs check the DMA guard on the skipped-drain flag and
-the pull. The completion proofs cover all 16 combinations of `dma_stream`,
-`dma_more`, `stopped` and the skipped drain. `profiler_polling_end_of_records`
+the pull. The completion proofs cover all 32 combinations of `dma_stream`,
+`dma_terminal`, `dma_more`, `stopped` and the skipped drain.
+`profiler_polling_end_of_records`
 shows that `more_hw` is always false for polling. With room
 left, the ordinary reason helper selects `END_OF_RECORDS` (2), including
-during live polling. A skipped live DMA read can miss new packets. After
-Stop, only `dma_more` indicates a pending DMA drain. With space left, Decode
-reports `OTHER` (0) for a pending drain and `END_OF_RECORDS` (2) otherwise.
+during live polling. Before a terminal gap, a skipped live DMA read can miss
+new packets. After Stop, only `dma_more` indicates a pending DMA drain.
+With space left, Decode reports `OTHER` (0) for a pending drain and `END_OF_RECORDS` (2) otherwise.
 A full image takes precedence and yields `COUNTER_DATA_FULL` (1).
 A stopped stream with a confirmed tail releases the ring as soon as the
 reader reaches the published end, including on a successful peak retry.
 `profiler_decode_final_retry` checks this case with DMA enabled, a skipped
-drain and `dma_more` clear. Start and release clear both DMA flags.
+drain and `dma_more` clear. Start and release clear `dma_more` and `dma_ov_empty`.
+Ring release preserves `dma_terminal`.
 
 The first append replaces both peaks. Later appends retain the larger LTS
 rate. A full image keeps its original peaks.
@@ -943,13 +954,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 10,823 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,006 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,017 |
 | Public headers | 211 |
-| Total | 34,610 |
+| Total | 34,621 |
 
-The verified core accounts for **31.27%** of production SLOC. The native
-TCB accounts for **23,787 SLOC (68.73%)**, including the 113-line atomic
-adapter and 23,674 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **31.26%** of production SLOC. The native
+TCB accounts for **23,798 SLOC (68.74%)**, including the 113-line atomic
+adapter and 23,685 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.457. Rust FFI and CUPTI contain
 **1,869** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
@@ -957,7 +968,9 @@ complexity of 20. Counting the core as well gives the same maximum.
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
 13 for `activate_periodic_stream_ops`, 4 for `stream_stop_slot_ops` and 5 for `stream_drain_slot_ops`.
 Programming scores 14 in `program_rank_ops`. The drain helpers reach 20 in `drain_client_ops`, 16 in
-`drain_batches_ops` and 16 in `drain_span_ops`. Other drain helpers score at most 10.
+`drain_batches_ops` and 16 in `drain_span_ops`. Other core drain helpers score at
+most 10. In CUPTI, `drain_dma_samples` scores 18, `pull_dma_samples` 10,
+`stop_worker` 13 and `decode_completion` 8.
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). Live-GPU
 SM-per-TPC roll-up calibration, multi-FBP addresses, NVLink routing,
 Tensor utilization percentages and DRAM unit verification remain open.

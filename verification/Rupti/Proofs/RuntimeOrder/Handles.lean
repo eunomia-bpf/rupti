@@ -580,12 +580,12 @@ theorem profiler_size_failure_preserves_output {pc trace k}
     exact regionAll_walk [7, 10, 18, 19, 20, 24, 25, 26] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_drain_null_check_before_prev_borrow :
-    Requires «cupti_profiler_drain_dma_samples» 9 "core::cell::get" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_drain_dma_samples» 10 "core::cell::get" "core::ptr::mut_ptr::is_null" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_drain_deltas_before_publish :
-    Requires «cupti_profiler_drain_dma_samples» 38 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
-  requires_of_cut _ _ _ _ (List.range 38 ++ List.range' 40 29) (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_drain_dma_samples» 39 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
+  requires_of_cut _ _ _ _ (List.range 39 ++ List.range' 41 29) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_worker_quit_no_collect {trace k}
     (path : Walk «cupti_profiler_sample_worker»
@@ -669,8 +669,8 @@ theorem profiler_worker_sleep_before_catchup :
   requires_of_cut _ _ _ _ (List.range 17 ++ [40, 41, 42, 51]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_quit_before_join :
-    Requires cupti_profiler_stop_worker 21 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ (List.range 21 ++ [24, 33, 34, 35, 36]) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_stop_worker 24 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ (List.range 24 ++ [27, 36, 37, 38, 39]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_null_checks_before_retry :
     Requires cupti_profiler_cleanup_pm_slot_locked 5 "rupti_cupti::profiler::retry_pending_close" "core::ptr::mut_ptr::is_null" :=

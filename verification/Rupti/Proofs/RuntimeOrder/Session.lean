@@ -467,68 +467,68 @@ theorem profiler_decode_session_rejection {pc trace k} (gate : pc = 12 ∨ pc = 
 -- The pull latches every successful round before propagating a later read error.
 theorem profiler_dma_nonempty_round :
     let f := cupti_profiler_drain_dma_samples
-    (f.code[23]?).map (chipCall "Switch" "copy rc_49; _58 = move _59 != const 0i32; if move _58 -> bb24 else -> bb27") = some true ∧
-    (f.code[27]?).map (containsOperand
-      "copy count; _61 = move _62 != const 0usize; storage_dead(_62); (*drained_out) = copy (*drained_out) | move _61") = some true := by
+    (f.code[24]?).map (chipCall "Switch" "copy rc_50; _59 = move _60 != const 0i32; if move _59 -> bb25 else -> bb28") = some true ∧
+    (f.code[28]?).map (containsOperand
+      "copy count; _62 = move _63 != const 0usize; storage_dead(_63); (*drained_out) = copy (*drained_out) | move _62") = some true := by
   decide +kernel
 
 theorem profiler_dma_error_preserves_rounds {trace k}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 23 true) trace k) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 24 true) trace k) :
     ∀ b ∈ trace, (!containsOperand "(*" b) = true :=
-  regionAll_walk [24, 25, 26, 64, 66, 67, 68] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [25, 26, 27, 65, 67, 68, 69] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_pull_peak_guards :
     let f := cupti_profiler_pull_dma_samples
-    (f.code[2]?).map (chipCall "Switch" "copy (*ctrl_4).stopped; if move _12 -> bb3 else -> bb5") = some true ∧
-    (f.code[3]?).map (chipCall "Switch" "copy (*ctrl_4).dma_more; if move _13 -> bb5 else -> bb4") = some true ∧
-    (f.code[4]?).map (containsOperand "_0 = const 0i32") = some true ∧
-    blockMatches f 5 "Switch" [6, 8] ["copy (*ctrl_4).peaks_ok; if move _15"] ∧
-    blockMatches f 6 "core::option::is_none" [7, 19]
-      ["_16 = &(*cfg).reader.stream_drain_gen; check_owner = is_none", "(move _16) -> bb7"] ∧
-    blockMatches f 7 "Goto" [9] [] ∧
-    blockMatches f 8 "Goto" [9] ["check_owner = const false"] := by
+    (f.code[3]?).map (chipCall "Switch" "copy (*ctrl_4).stopped; if move _13 -> bb4 else -> bb6") = some true ∧
+    (f.code[4]?).map (chipCall "Switch" "copy (*ctrl_4).dma_more; if move _14 -> bb6 else -> bb5") = some true ∧
+    (f.code[5]?).map (containsOperand "_0 = const 0i32") = some true ∧
+    blockMatches f 6 "Switch" [7, 9] ["copy (*ctrl_4).peaks_ok; if move _16"] ∧
+    blockMatches f 7 "core::option::is_none" [8, 20]
+      ["_17 = &(*cfg).reader.stream_drain_gen; check_owner = is_none", "(move _17) -> bb8"] ∧
+    blockMatches f 8 "Goto" [10] [] ∧
+    blockMatches f 9 "Goto" [10] ["check_owner = const false"] := by
   decide +kernel
 
 theorem profiler_pull_ownership_dispatch :
     let f := cupti_profiler_pull_dma_samples
     (cupti_profiler_op_stop_pm.code[11]?).map (containsOperand "move _29, const false) -> bb12") = some true ∧
     (cupti_profiler_op_decode.code[23]?).map (containsOperand "move _84, const true) -> bb24") = some true ∧
-    blockMatches f 9 "rupti_cupti::profiler::drain_dma_samples" [10, 19]
-      ["_23 = copy check_owner", "(move _22, move _23,"] := by
+    blockMatches f 10 "rupti_cupti::profiler::drain_dma_samples" [11, 20]
+      ["_24 = copy check_owner", "(move _23, move _24,"] := by
   decide +kernel
 
 -- With a saved identity only the absence of a guarded callback requests a query.
 theorem profiler_pull_unchecked_requires_owner {trace}
     (path : Walk cupti_profiler_pull_dma_samples
-      (branchTarget cupti_profiler_pull_dma_samples 5 true) trace 9) :
+      (branchTarget cupti_profiler_pull_dma_samples 6 true) trace 10) :
     ∃ b ∈ trace, chipCall "core::option::is_none" "reader.stream_drain_gen; check_owner = is_none" b = true :=
-  Flow.precedesBy _ _ _ [6] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [7] (by decide +kernel) path
 
 -- Both the initial path and every path from one read to the next pass the
 -- same guard. Its true edge must pass the query and the successful result.
-theorem profiler_dma_each_read_checks_guard {pc trace} (start : pc = 0 ∨ pc = 23)
-    (path : Walk cupti_profiler_drain_dma_samples pc trace 22) :
-    ∃ b ∈ trace, chipCall "Switch" "copy check_owner; if move _38 -> bb17 else -> bb22" b = true := by
+theorem profiler_dma_each_read_checks_guard {pc trace} (start : pc = 0 ∨ pc = 24)
+    (path : Walk cupti_profiler_drain_dma_samples pc trace 23) :
+    ∃ b ∈ trace, chipCall "Switch" "copy check_owner; if move _39 -> bb18 else -> bb23" b = true := by
   rcases start with rfl | rfl
-  · exact Flow.precedesBy _ _ _ (List.range 17 ++ [58, 61, 62, 63, 64, 65, 66, 67, 68]) (by decide +kernel) path
-  · exact Flow.precedesBy _ _ _ (List.range' 11 6 ++ List.range' 23 46) (by decide +kernel) path
+  · exact Flow.precedesBy _ _ _ (List.range 18 ++ [59, 62, 63, 64, 65, 66, 67, 68, 69]) (by decide +kernel) path
+  · exact Flow.precedesBy _ _ _ (List.range' 12 6 ++ List.range' 24 46) (by decide +kernel) path
 
 theorem profiler_dma_check_before_read {trace}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 16 true) trace 22) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 17 true) trace 23) :
     ∃ b ∈ trace, b.event = "rupti_cupti::profiler::checked_peaks" :=
-  Flow.precedes _ _ _ [17] (by decide +kernel) path
+  Flow.precedes _ _ _ [18] (by decide +kernel) path
 
 -- The Err edge has no errno filter. Its payload is the mapper's argument and
 -- the mapped value is the function result, including on permission failure.
 theorem profiler_dma_ownership_status :
     let f := cupti_profiler_drain_dma_samples
-    blockMatches f 17 "rupti_cupti::profiler::checked_peaks" [18, 68]
-      ["copy (*cfg).device; _39 = checked_peaks"] ∧
-    blockMatches f 18 "Switch" [19, 21] ["@discriminant(_39); switch move _42 -> 1isize: bb19, otherwise: bb21"] ∧
-    blockMatches f 19 "rupti::cupti_ops::profiler_pm_status" [20, 68]
-      ["rc_43 = copy (_39 as variant Result::Err)._0", "_44 = copy rc_43; _0 = profiler_pm_status(move _44)"] ∧
-    blockMatches f 20 "Goto" [26] [] ∧ blockMatches f 21 "Goto" [22] [] ∧
-    (f.code[22]?).map Block.next = some [23, 68] := by
+    blockMatches f 18 "rupti_cupti::profiler::checked_peaks" [19, 69]
+      ["copy (*cfg).device; _40 = checked_peaks"] ∧
+    blockMatches f 19 "Switch" [20, 22] ["@discriminant(_40); switch move _43 -> 1isize: bb20, otherwise: bb22"] ∧
+    blockMatches f 20 "rupti::cupti_ops::profiler_pm_status" [21, 69]
+      ["rc_44 = copy (_40 as variant Result::Err)._0", "_45 = copy rc_44; _0 = profiler_pm_status(move _45)"] ∧
+    blockMatches f 21 "Goto" [27] [] ∧ blockMatches f 22 "Goto" [23] [] ∧
+    (f.code[23]?).map Block.next = some [24, 69] := by
   decide +kernel
 
 -- The same decision tree as profiler_pm_status_spec: EACCES selects 35,
@@ -563,19 +563,19 @@ theorem profiler_dma_ownership_errno_part3 :
   decide +kernel
 
 theorem profiler_dma_rejection_maps_before_return {trace}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 18 true) trace 67) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 19 true) trace 68) :
     ∃ b ∈ trace, b.event = "rupti::cupti_ops::profiler_pm_status" :=
-  Flow.precedes _ _ _ [19] (by decide +kernel) path
+  Flow.precedes _ _ _ [20] (by decide +kernel) path
 
 theorem profiler_dma_rejection_no_read_or_mutation {trace k}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 18 true) trace k) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 19 true) trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_round" && !containsOperand "(*" b) = true :=
-  regionAll_walk [19, 20, 26, 64, 66, 67, 68] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [20, 21, 27, 65, 67, 68, 69] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_dma_mapped_status_preserved {trace k}
-    (path : Walk cupti_profiler_drain_dma_samples 20 trace k) :
+    (path : Walk cupti_profiler_drain_dma_samples 21 trace k) :
     ∀ b ∈ trace, (!containsOperand "_0 =" b) = true :=
-  regionAll_walk [20, 26, 64, 66, 67] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [21, 27, 65, 67, 68] (by decide +kernel) path (by decide +kernel)
 
 -- The pull status is discarded. Both DMA paths start with success, and only
 -- the non-DMA snapshot decision can select collect_sample.
@@ -602,27 +602,27 @@ theorem profiler_pull_error_skips_decode_completion {trace k}
   regionAll_walk [29, 38, 77, 79, 80] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_pull_drain_before_latch :
-    Requires cupti_profiler_pull_dma_samples 11 "Switch" "rupti_cupti::profiler::drain_dma_samples" :=
-  requires_of_cut _ _ _ _ (List.range 10 ++ [18, 19]) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_pull_dma_samples 12 "Switch" "rupti_cupti::profiler::drain_dma_samples" :=
+  requires_of_cut _ _ _ _ (List.range 11 ++ [19, 20]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_pull_latch_before_return {trace}
-    (path : Walk cupti_profiler_pull_dma_samples 9 trace 18) :
+    (path : Walk cupti_profiler_pull_dma_samples 10 trace 19) :
     ∃ b ∈ trace, (chipCall "Switch"
-      "copy overflow; (*ctrl_30).dma_overflow = copy (*ctrl_30).dma_overflow | move _34" b &&
-      containsOperand "copy more; (*ctrl_30).dma_more = move _35" b &&
-      containsOperand "copy check_owner; if move _36 -> bb12 else -> bb17" b) = true :=
-  Flow.precedesBy _ _ _ [9, 10, 11, 19] (by decide +kernel) path
+      "copy overflow; (*ctrl_31).dma_overflow = copy (*ctrl_31).dma_overflow | move _35" b &&
+      containsOperand "copy more; (*ctrl_31).dma_more = move _36" b &&
+      containsOperand "copy check_owner; if move _37 -> bb13 else -> bb18" b) = true :=
+  Flow.precedesBy _ _ _ [10, 11, 12, 20] (by decide +kernel) path
 
 theorem profiler_pull_pending_dispatch :
     let f := cupti_profiler_pull_dma_samples
-    (f.code[9]?).map (containsOperand "_27 = &mut more; _26 = &two-phase-mut (*_27)") = some true ∧
-    (f.code[9]?).map (containsOperand "_29 = &mut drained; _28 = &two-phase-mut (*_29); rc = drain_dma_samples") = some true ∧
-    (f.code[9]?).map (containsOperand "(move _22, move _23, move _24, move _26, move _28) -> bb10") = some true ∧
-    (f.code[12]?).map (chipCall "Switch" "copy drained; if move _37 -> bb16 else -> bb13") = some true ∧
-    (f.code[13]?).map (chipCall "Switch" "copy overflow; if move _38 -> bb16 else -> bb14") = some true ∧
-    (f.code[14]?).map (chipCall "Switch" "copy (*ctrl_30).stopped; if move _39 -> bb15 else -> bb17") = some true ∧
-    (f.code[15]?).map (chipCall "Switch" "copy more; if move _40 -> bb17 else -> bb16") = some true ∧
-    (f.code[17]?).map (containsOperand "_0 = copy rc") = some true := by
+    (f.code[10]?).map (containsOperand "_28 = &mut more; _27 = &two-phase-mut (*_28)") = some true ∧
+    (f.code[10]?).map (containsOperand "_30 = &mut drained; _29 = &two-phase-mut (*_30); rc = drain_dma_samples") = some true ∧
+    (f.code[10]?).map (containsOperand "(move _23, move _24, move _25, move _27, move _29) -> bb11") = some true ∧
+    (f.code[13]?).map (chipCall "Switch" "copy drained; if move _38 -> bb17 else -> bb14") = some true ∧
+    (f.code[14]?).map (chipCall "Switch" "copy overflow; if move _39 -> bb17 else -> bb15") = some true ∧
+    (f.code[15]?).map (chipCall "Switch" "copy (*ctrl_31).stopped; if move _40 -> bb16 else -> bb18") = some true ∧
+    (f.code[16]?).map (chipCall "Switch" "copy more; if move _41 -> bb18 else -> bb17") = some true ∧
+    (f.code[18]?).map (containsOperand "_0 = copy rc") = some true := by
   decide +kernel
 
 end Flow.RuntimeOrder

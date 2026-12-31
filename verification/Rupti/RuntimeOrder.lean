@@ -15,6 +15,23 @@ namespace Flow.RuntimeOrder
 
 open Flow Flow.Runtime
 
+-- These sites dominate the provider calls from entry. The terminal edges
+-- proved in Decode bypass the calls regardless of the local Stop state.
+theorem terminal_gap_guard_before_pull :
+    Requires cupti_profiler_pull_dma_samples 10 "rupti_cupti::profiler::drain_dma_samples" "Switch" :=
+  requires_of_site _ _ _ _ 2 "copy (*ctrl_4).dma_terminal; if move _12"
+    [0, 1, 2, 20] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem terminal_gap_guard_before_round :
+    Requires cupti_profiler_drain_dma_samples 23 "rupti_cupti::profiler::drain_round" "Switch" :=
+  requires_of_site _ _ _ _ 7 "copy (*ctrl).dma_terminal; if move _20"
+    (List.range 8 ++ List.range' 64 6) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
+theorem terminal_gap_guard_before_stop :
+    Requires cupti_profiler_stop_worker 17 "rupti_cupti::profiler::stop_stream" "Switch" :=
+  requires_of_site _ _ _ _ 4 "copy (*ctrl).dma_terminal; if move _15"
+    (List.range 5 ++ List.range' 23 17) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+
 theorem ring_pop_validates_before_ref :
     Requires «rupti_ring_pop» 2 "rupti::ring_ref" "rupti::common::valid" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)

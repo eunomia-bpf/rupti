@@ -23,33 +23,33 @@ theorem profiler_peak_slots :
 -- Follow the extracted short-circuit branches to the pending write or return.
 private def pendingTarget (checkOwner drained overflow stopped more : Bool) : Nat :=
   let f := cupti_profiler_pull_dma_samples
-  let guard := branchTarget f 11 checkOwner
-  let batch := if guard == 12 then branchTarget f guard drained else guard
-  let loss := if batch == 13 then branchTarget f batch overflow else batch
-  let tail := if loss == 14 then branchTarget f loss stopped else loss
-  if tail == 15 then branchTarget f tail more else tail
+  let guard := branchTarget f 12 checkOwner
+  let batch := if guard == 13 then branchTarget f guard drained else guard
+  let loss := if batch == 14 then branchTarget f batch overflow else batch
+  let tail := if loss == 15 then branchTarget f loss stopped else loss
+  if tail == 16 then branchTarget f tail more else tail
 
 theorem profiler_peak_refresh_dispatch :
     ∀ checkOwner drained overflow stopped more : Bool,
       pendingTarget checkOwner drained overflow stopped more =
-        if checkOwner && (drained || overflow || (stopped && !more)) then 16 else 17 := by
+        if checkOwner && (drained || overflow || (stopped && !more)) then 17 else 18 := by
   decide +kernel
 
 theorem profiler_overflow_only_pending (stopped more : Bool) :
-    pendingTarget true false true stopped more = 16 := by
+    pendingTarget true false true stopped more = 17 := by
   rw [profiler_peak_refresh_dispatch]
   rfl
 
 theorem profiler_pull_pending_write {trace}
-    (path : Walk cupti_profiler_pull_dma_samples 16 trace 18) :
-    ∃ b ∈ trace, containsOperand "(*ctrl_30).peak_pending = const true; goto bb17" b = true :=
-  Flow.precedesBy _ _ _ [16] (by decide +kernel) path
+    (path : Walk cupti_profiler_pull_dma_samples 17 trace 19) :
+    ∃ b ∈ trace, containsOperand "(*ctrl_31).peak_pending = const true; goto bb18" b = true :=
+  Flow.precedesBy _ _ _ [17] (by decide +kernel) path
 
-theorem profiler_pull_no_new_peak {pc trace k} (gate : pc = 4 ∨ pc = 17)
+theorem profiler_pull_no_new_peak {pc trace k} (gate : pc = 5 ∨ pc = 18)
     (path : Walk cupti_profiler_pull_dma_samples pc trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_dma_samples" && !containsOperand "peak_pending" b) = true := by
   rcases gate with rfl | rfl <;>
-    exact regionAll_walk [4, 17, 18] (by decide +kernel) path (by decide +kernel)
+    exact regionAll_walk [5, 18, 19] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_decode_peak_guards :
     let f := cupti_profiler_op_decode
@@ -376,90 +376,139 @@ theorem profiler_dma_drain_budget :
     (cupti_profiler_DMA_DRAIN_ROUNDS.code[0]?).map (containsOperand "_0 = const 16usize") = some true ∧
     (cupti_ops_DMA_DRAIN_BATCH.code[0]?).map (containsOperand "_0 = const 256usize") = some true ∧
     (f.code[0]?).map (containsOperand "(*more_out) = const false; (*drained_out) = const false") = some true ∧
-    (f.code[7]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _20 -> bb8 else -> bb9") = some true ∧
-    (f.code[8]?).map (chipCall "Switch" "copy (*ctrl).dma_more; if move _21 -> bb9 else -> bb63") = some true ∧
-    (f.code[10]?).map (containsOperand "(*more_out) = const true; storage_live(round); round = const 0usize") = some true ∧
-    (f.code[11]?).map (chipCall "Switch" "copy round; _27 = move _28 < read DMA_DRAIN_ROUNDS; if move _27 -> bb12 else -> bb61") = some true ∧
-    blockMatches f 46 "Switch" [47, 59] ["copy count; storage_live(_100); _100 = copy limit; _98 = move _99 < move _100"] ∧
-    blockMatches f 59 "Goto" [60] [] ∧
-    blockMatches f 60 "Goto" [11] ["(*ctrl).dma_ov_empty = const false", "round = copy round wrap.+ const 1usize"] := by
+    (f.code[8]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _21 -> bb9 else -> bb10") = some true ∧
+    (f.code[9]?).map (chipCall "Switch" "copy (*ctrl).dma_more; if move _22 -> bb10 else -> bb64") = some true ∧
+    (f.code[11]?).map (containsOperand "(*more_out) = const true; storage_live(round); round = const 0usize") = some true ∧
+    (f.code[12]?).map (chipCall "Switch" "copy round; _28 = move _29 < read DMA_DRAIN_ROUNDS; if move _28 -> bb13 else -> bb62") = some true ∧
+    blockMatches f 47 "Switch" [48, 60] ["copy count; storage_live(_101); _101 = copy limit; _99 = move _100 < move _101"] ∧
+    blockMatches f 60 "Goto" [61] [] ∧
+    blockMatches f 61 "Goto" [12] ["(*ctrl).dma_ov_empty = const false", "round = copy round wrap.+ const 1usize"] := by
   decide +kernel
 
 -- The exit from the capped publication loop tests status before count.
 theorem terminal_gap_after_publication :
     let f := cupti_profiler_drain_dma_samples
-    branchTarget f 32 false = 44 ∧
-    blockMatches f 44 "Switch" [45, 46]
-      ["_97 = copy ov; _96 = move _97 == read TERMINAL_GAP; if move _96"] ∧
-    blockMatches f 45 "Goto" [57] ["(*ctrl).dma_ov_empty = const false; (*more_out) = const false"] ∧
-    blockMatches f 57 "Goto" [58] [] ∧ blockMatches f 58 "Goto" [62] [] ∧
-    blockMatches f 62 "Goto" [67] ["_0 = const 0i32"] ∧ blockMatches f 67 "Return" [] [] := by
+    branchTarget f 33 false = 45 ∧
+    blockMatches f 45 "Switch" [46, 47]
+      ["_98 = copy ov; _97 = move _98 == read TERMINAL_GAP; if move _97"] ∧
+    blockMatches f 46 "Goto" [58]
+      ["(*ctrl).dma_terminal = const true; (*ctrl).dma_ov_empty = const false; (*more_out) = const false"] ∧
+    blockMatches f 58 "Goto" [59] [] ∧ blockMatches f 59 "Goto" [63] [] ∧
+    blockMatches f 63 "Goto" [68] ["_0 = const 0i32"] ∧ blockMatches f 68 "Return" [] [] := by
   decide +kernel
 
 theorem terminal_gap_no_next_round {trace k}
     (path : Walk cupti_profiler_drain_dma_samples
-      (branchTarget cupti_profiler_drain_dma_samples 44 true) trace k) :
+      (branchTarget cupti_profiler_drain_dma_samples 45 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_round" :=
-  excludes_walk [45, 57, 58, 62, 67] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [46, 58, 59, 63, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_dma_short_read_dispatch :
     let f := cupti_profiler_drain_dma_samples
-    blockMatches f 47 "Switch" [48, 52]
-      ["_102 = copy ov", "_103 = copy (*ctrl).stopped", "_104 = copy count",
-       "_101 = (move _102, move _103, move _104)", "switch copy _101._0 -> 0i32: bb48"] ∧
-    blockMatches f 48 "Switch" [49, 51] ["if copy _101._1"] ∧
-    blockMatches f 49 "Switch" [50, 51] ["_105 = const 1usize <= copy _101._2; if move _105"] ∧
-    blockMatches f 50 "Goto" [60] [] ∧
-    blockMatches f 51 "Goto" [56] ["(*ctrl).dma_ov_empty = const false; (*more_out) = const false"] := by
+    blockMatches f 48 "Switch" [49, 53]
+      ["_103 = copy ov", "_104 = copy (*ctrl).stopped", "_105 = copy count",
+       "_102 = (move _103, move _104, move _105)", "switch copy _102._0 -> 0i32: bb49"] ∧
+    blockMatches f 49 "Switch" [50, 52] ["if copy _102._1"] ∧
+    blockMatches f 50 "Switch" [51, 52] ["_106 = const 1usize <= copy _102._2; if move _106"] ∧
+    blockMatches f 51 "Goto" [61] [] ∧
+    blockMatches f 52 "Goto" [57] ["(*ctrl).dma_ov_empty = const false; (*more_out) = const false"] := by
   decide +kernel
 
 theorem profiler_dma_stopped_overflow_termination :
     let f := cupti_profiler_drain_dma_samples
-    blockMatches f 52 "Switch" [53, 55] ["if copy _101._1"] ∧
-    blockMatches f 53 "Switch" [54, 55] ["switch copy _101._2 -> 0usize: bb54"] ∧
-    blockMatches f 54 "Goto" [56]
-      ["_106 = copy (*ctrl).dma_ov_empty; (*ctrl).dma_ov_empty = ~(move _106)",
-       "_107 = copy (*ctrl).dma_ov_empty; (*more_out) = move _107"] ∧
-    blockMatches f 55 "Goto" [56] ["(*ctrl).dma_ov_empty = const false"] := by
+    blockMatches f 53 "Switch" [54, 56] ["if copy _102._1"] ∧
+    blockMatches f 54 "Switch" [55, 56] ["switch copy _102._2 -> 0usize: bb55"] ∧
+    blockMatches f 55 "Goto" [57]
+      ["_107 = copy (*ctrl).dma_ov_empty; (*ctrl).dma_ov_empty = ~(move _107)",
+       "_108 = copy (*ctrl).dma_ov_empty; (*more_out) = move _108"] ∧
+    blockMatches f 56 "Goto" [57] ["(*ctrl).dma_ov_empty = const false"] := by
   decide +kernel
 
 -- Follow the extracted branches for stopped reads. The two outputs are the
 -- retry bit and more_out, in that order. The leaf assignments are checked above.
 private def stoppedRead (short overflow empty seen : Bool) (terminal : Bool := false) : Bool × Bool :=
   let f := cupti_profiler_drain_dma_samples
-  let status := branchTarget f 44 terminal
-  let next := if status == 46 then branchTarget f status short else status
-  let kind := if next == 47 then branchTarget f next (!overflow) else next
-  let stopped := if kind == 48 || kind == 52 then branchTarget f kind true else kind
-  let leaf := if stopped == 49 then branchTarget f stopped (!empty)
-              else if stopped == 53 then branchTarget f stopped empty else stopped
-  if leaf == 45 || leaf == 51 then (false, false)
-  else if leaf == 54 then (!seen, !seen)
+  let status := branchTarget f 45 terminal
+  let next := if status == 47 then branchTarget f status short else status
+  let kind := if next == 48 then branchTarget f next (!overflow) else next
+  let stopped := if kind == 49 || kind == 53 then branchTarget f kind true else kind
+  let leaf := if stopped == 50 then branchTarget f stopped (!empty)
+              else if stopped == 54 then branchTarget f stopped empty else stopped
+  if leaf == 46 || leaf == 52 then (false, false)
+  else if leaf == 55 then (!seen, !seen)
   else (false, true)
 
+-- At i = capped the exit edge is the same even when capped is zero or limit.
+def terminalBatchExit (count limit : Nat) : Nat :=
+  let f := cupti_profiler_drain_dma_samples
+  let capped := min count limit
+  branchTarget f (branchTarget f 33 (decide (capped < capped))) true
+
 theorem terminal_gap_all_counts (count limit : Nat) (seen : Bool) :
-    stoppedRead (decide (count < limit)) true (decide (count = 0)) seen true = (false, false) := by
-  rfl
+    (stoppedRead (decide (count < limit)) true (decide (count = 0)) seen true = (false, false)) ∧
+    blockMatches cupti_profiler_drain_dma_samples (terminalBatchExit count limit) "Goto" [58]
+      ["(*ctrl).dma_terminal = const true; (*ctrl).dma_ov_empty = const false; (*more_out) = const false"] := by
+  refine ⟨rfl, ?_⟩
+  simp only [terminalBatchExit, decide_eq_false (Nat.lt_irrefl _)]
+  exact terminal_gap_after_publication.2.2.1
 
 theorem terminal_gap_commit :
     let f := cupti_profiler_pull_dma_samples
     blockMatches counter_ops_TERMINAL_GAP 0 "Return" [] ["_0 = const 2i32"] ∧
-    blockMatches f 11 "Switch" [12, 17] ["copy overflow", "(*ctrl_30).dma_overflow =",
-      "_35 = copy more", "(*ctrl_30).dma_more = move _35"] ∧
-    blockMatches f 2 "Switch" [3, 5] ["copy (*ctrl_4).stopped"] ∧
-    blockMatches f 3 "Switch" [5, 4] ["copy (*ctrl_4).dma_more"] ∧
-    blockMatches f 4 "Goto" [18] ["_0 = const 0i32"] := by
+    blockMatches f 12 "Switch" [13, 18] ["copy overflow", "(*ctrl_31).dma_overflow =",
+      "_36 = copy more", "(*ctrl_31).dma_more = move _36"] ∧
+    blockMatches f 2 "Switch" [5, 3] ["_12 = copy (*ctrl_4).dma_terminal; if move _12"] ∧
+    blockMatches f 5 "Goto" [19] ["_0 = const 0i32"] ∧
+    blockMatches cupti_profiler_drain_dma_samples 7 "Switch" [64, 8]
+      ["_20 = copy (*ctrl).dma_terminal; if move _20"] ∧
+    blockMatches cupti_profiler_drain_dma_samples 64 "Goto" [65] ["_0 = const 0i32"] := by
   decide +kernel
 
--- Once the terminal gap has been reported, every subsequent stopped
--- pull exits before the provider can supply replacement-session data.
-theorem terminal_gap_session_isolation (count limit : Nat) (seen : Bool) {trace k}
-    (path : Walk cupti_profiler_pull_dma_samples
-      (branchTarget cupti_profiler_pull_dma_samples 3
-        (stoppedRead (decide (count < limit)) true (decide (count = 0)) seen true).2) trace k) :
-    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_dma_samples" := by
-  rw [terminal_gap_all_counts] at path
-  exact excludes_walk [4, 18] (by decide +kernel) path (by decide +kernel)
+-- Both guards test terminal before stopped and dma_more. Follow the actual
+-- short-circuit edges even for inconsistent values left by a failed Stop.
+def dmaGuardTarget (f : Body) (pc : Nat) (terminal stopped more : Bool) : Nat :=
+  let first := branchTarget f pc terminal
+  let second := if first == pc + 1 then branchTarget f first stopped else first
+  if second == pc + 2 then branchTarget f second more else second
+
+theorem terminal_gap_session_isolation (stopped more : Bool) :
+    (∀ {trace k}, Walk cupti_profiler_pull_dma_samples
+      (dmaGuardTarget cupti_profiler_pull_dma_samples 2 true stopped more) trace k →
+      ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_dma_samples") ∧
+    (∀ {trace k}, Walk cupti_profiler_drain_dma_samples
+      (dmaGuardTarget cupti_profiler_drain_dma_samples 7 true stopped more) trace k →
+      ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_round") := by
+  constructor
+  · intro trace k path
+    change Walk _ 5 trace k at path
+    exact excludes_walk [5, 19] (by decide +kernel) path (by decide +kernel)
+  · intro trace k path
+    change Walk _ 64 trace k at path
+    exact excludes_walk [64, 65, 67, 68] (by decide +kernel) path (by decide +kernel)
+
+theorem terminal_gap_no_provider_stop {trace k}
+    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 4 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::stop_stream" :=
+  excludes_walk [22, 36, 37, 38] (by decide +kernel) path (by decide +kernel)
+
+theorem terminal_gap_initialization :
+    blockMatches cupti_profiler_new 2 "Return" [] ["dma_terminal: const false"] ∧
+    blockMatches cupti_profiler_op_start_pm 63 "rupti_cupti::profiler::next_session_id" [64, 70]
+      ["(*ctrl_103).dma_terminal = const false"] := by
+  decide +kernel
+
+-- No direct assignment in either operation or its DMA helpers resets
+-- the flag, including on early returns and release of the finished ring.
+private def keepsTerminal (f : Body) : Bool :=
+  f.code.all fun b => !containsOperand ".dma_terminal =" b ||
+    containsOperand "(*ctrl).dma_terminal = const true" b
+
+set_option maxHeartbeats 4000000 in
+theorem terminal_gap_preserved :
+    keepsTerminal cupti_profiler_stop_worker ∧ keepsTerminal cupti_profiler_op_stop_pm ∧
+    keepsTerminal cupti_profiler_op_decode ∧ keepsTerminal cupti_profiler_pull_dma_samples ∧
+    keepsTerminal cupti_profiler_drain_dma_samples ∧ keepsTerminal cupti_profiler_release_ring := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
     (positiveLimit : empty = true → short = true) :
@@ -488,12 +537,12 @@ theorem profiler_dma_stopped_retry_lockstep (failed overflow short empty seen : 
 
 theorem profiler_dma_stopped_short_continues {trace}
     (path : Walk cupti_profiler_drain_dma_samples
-      (branchTarget cupti_profiler_drain_dma_samples 49 true) trace 11) :
+      (branchTarget cupti_profiler_drain_dma_samples 50 true) trace 12) :
     ∃ b ∈ trace, containsOperand "(*ctrl).dma_ov_empty = const false; round = copy round wrap.+ const 1usize" b = true :=
-  Flow.precedesBy _ _ _ [50, 60] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [51, 61] (by decide +kernel) path
 
 theorem profiler_dma_stopped_short_preserves_more :
-    [50, 60].all (fun pc => cupti_profiler_drain_dma_samples.code[pc]?.any
+    [51, 61].all (fun pc => cupti_profiler_drain_dma_samples.code[pc]?.any
       (fun b => !containsOperand "(*more_out)" b)) = true := by
   decide +kernel
 
@@ -505,62 +554,62 @@ theorem profiler_dma_second_empty_overflow_finishes :
 
 theorem profiler_dma_overflow_exits_round {trace k}
     (path : Walk cupti_profiler_drain_dma_samples
-      (branchTarget cupti_profiler_drain_dma_samples 47 false) trace k) :
+      (branchTarget cupti_profiler_drain_dma_samples 48 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_round" :=
-  excludes_walk [52, 53, 54, 55, 56, 57, 58, 62, 67] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [53, 54, 55, 56, 57, 58, 59, 63, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_dma_stopped_empty_no_read {trace k}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 8 false) trace k) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 9 false) trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_round" && !containsOperand "(*drained_out)" b && !containsOperand "(*more_out)" b) = true :=
-  regionAll_walk [63, 64, 66, 67] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [64, 65, 67, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_dma_cursor_before_limit :
-    Requires cupti_profiler_drain_dma_samples 13 "rupti::cupti_ops::profiler_dma_limit" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ (List.range 13 ++ List.range' 61 8) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_drain_dma_samples 14 "rupti::cupti_ops::profiler_dma_limit" "core::sync::atomic::load" :=
+  requires_of_cut _ _ _ _ (List.range 14 ++ List.range' 62 8) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_dma_limit_before_read :
-    Requires cupti_profiler_drain_dma_samples 22 "rupti_cupti::profiler::drain_round" "rupti::cupti_ops::profiler_dma_limit" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 61, 62, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_drain_dma_samples 23 "rupti_cupti::profiler::drain_round" "rupti::cupti_ops::profiler_dma_limit" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
 
 -- Each new round samples the cursor again, including after a full batch.
 theorem profiler_dma_read_bound :
     let f := cupti_profiler_drain_dma_samples
-    (f.code[12]?).map (chipCall "core::sync::atomic::load"
-      "_30 = copy (*cfg).capacity; storage_live(_31); storage_live(_32); _32 = &(*slot).published; storage_live(_33); _33 = core::sync::atomic::Ordering::SeqCst") = some true ∧
-    (f.code[13]?).map (chipCall "rupti::cupti_ops::profiler_dma_limit"
-      "_34 = copy (*ctrl).consumed; storage_live(_35); _35 = copy (*ctrl).dma_primed; limit = profiler_dma_limit(move _30, move _31, move _34, move _35)") = some true ∧
-    (f.code[14]?).map (chipCall "Switch" "copy limit; _36 = move _37 == const 0usize; if move _36 -> bb15 else -> bb16") = some true ∧
-    (f.code[22]?).map (containsOperand "_53 = copy limit") = some true ∧
-    (f.code[22]?).map (chipCall "rupti_cupti::profiler::drain_round"
-      "(move _50, move _51, move _52, move _53, move _54, move _56) -> bb23") = some true := by
+    (f.code[13]?).map (chipCall "core::sync::atomic::load"
+      "_31 = copy (*cfg).capacity; storage_live(_32); storage_live(_33); _33 = &(*slot).published; storage_live(_34); _34 = core::sync::atomic::Ordering::SeqCst") = some true ∧
+    (f.code[14]?).map (chipCall "rupti::cupti_ops::profiler_dma_limit"
+      "_35 = copy (*ctrl).consumed; storage_live(_36); _36 = copy (*ctrl).dma_primed; limit = profiler_dma_limit(move _31, move _32, move _35, move _36)") = some true ∧
+    (f.code[15]?).map (chipCall "Switch" "copy limit; _37 = move _38 == const 0usize; if move _37 -> bb16 else -> bb17") = some true ∧
+    (f.code[23]?).map (containsOperand "_54 = copy limit") = some true ∧
+    (f.code[23]?).map (chipCall "rupti_cupti::profiler::drain_round"
+      "(move _51, move _52, move _53, move _54, move _55, move _57) -> bb24") = some true := by
   decide +kernel
 
 -- Neither a zero limit nor budget exhaustion signals a short read.
-theorem profiler_dma_deferred_tail {pc trace k} (gate : pc = 15 ∨ pc = 61)
+theorem profiler_dma_deferred_tail {pc trace k} (gate : pc = 16 ∨ pc = 62)
     (path : Walk cupti_profiler_drain_dma_samples pc trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_round" && !containsOperand "(*more_out)" b) = true := by
   rcases gate with rfl | rfl <;>
-    exact regionAll_walk [15, 58, 61, 62, 67] (by decide +kernel) path (by decide +kernel)
+    exact regionAll_walk [16, 59, 62, 63, 68] (by decide +kernel) path (by decide +kernel)
 
 -- At most one publication per capped snapshot. Priming consumes one without publishing.
 theorem profiler_dma_publish_bound :
     let f := cupti_profiler_drain_dma_samples
-    (f.code[27]?).map (chipCall "Switch" "copy ov; _63 = move _64 != const 0i32; if move _63 -> bb28") = some true ∧
-    (f.code[28]?).map (containsOperand "(*overflow_out) = const true; (*ctrl).dma_primed = const false") = some true ∧
-    (f.code[30]?).map (chipCall "core::cmp::impls::min"
-      "copy count; storage_live(_67); _67 = copy limit; capped = impl_Ord_for_usize::min(move _66, move _67)") = some true ∧
-    (f.code[31]?).map (containsOperand "i = const 0usize") = some true ∧
-    (f.code[32]?).map (chipCall "Switch" "copy i; storage_live(_71); _71 = copy capped; _69 = move _70 < move _71; if move _69 -> bb33 else -> bb44") = some true ∧
-    (f.code[35]?).map (chipCall "Switch" "copy (*ctrl).dma_primed; if move _76 -> bb36 else -> bb42") = some true ∧
-    (f.code[42]?).map (containsOperand "(*ctrl).dma_primed = const true; goto bb43") = some true ∧
-    (f.code[43]?).map (containsOperand "i = copy i wrap.+ const 1usize") = some true ∧
-    (f.code[43]?).map Block.next = some [32] := by
+    (f.code[28]?).map (chipCall "Switch" "copy ov; _64 = move _65 != const 0i32; if move _64 -> bb29") = some true ∧
+    (f.code[29]?).map (containsOperand "(*overflow_out) = const true; (*ctrl).dma_primed = const false") = some true ∧
+    (f.code[31]?).map (chipCall "core::cmp::impls::min"
+      "copy count; storage_live(_68); _68 = copy limit; capped = impl_Ord_for_usize::min(move _67, move _68)") = some true ∧
+    (f.code[32]?).map (containsOperand "i = const 0usize") = some true ∧
+    (f.code[33]?).map (chipCall "Switch" "copy i; storage_live(_72); _72 = copy capped; _70 = move _71 < move _72; if move _70 -> bb34 else -> bb45") = some true ∧
+    (f.code[36]?).map (chipCall "Switch" "copy (*ctrl).dma_primed; if move _77 -> bb37 else -> bb43") = some true ∧
+    (f.code[43]?).map (containsOperand "(*ctrl).dma_primed = const true; goto bb44") = some true ∧
+    (f.code[44]?).map (containsOperand "i = copy i wrap.+ const 1usize") = some true ∧
+    (f.code[44]?).map Block.next = some [33] := by
   decide +kernel
 
 theorem profiler_dma_publish_advances {trace}
-    (path : Walk cupti_profiler_drain_dma_samples 39 trace 38) :
+    (path : Walk cupti_profiler_drain_dma_samples 40 trace 39) :
     ∃ b ∈ trace, containsOperand "i = copy i wrap.+ const 1usize" b = true :=
-  Flow.precedesBy _ _ _ [39, 41, 43] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [40, 42, 44] (by decide +kernel) path
 
 -- Read the assignments selected by the actual short-circuit edges.
 private def completionMore (dma dmaMore stopped skipped : Bool) : Option Bool :=
@@ -571,52 +620,54 @@ private def completionMore (dma dmaMore stopped skipped : Bool) : Option Bool :=
   match (f.code[leaf]?).map Block.operations with
   | some "more_hw = const true; goto bb7;" => some true
   | some "more_hw = const false; goto bb6;" => some false
-  | some "more_hw = const false; goto bb9;" => some false
+  | some "storage_dead(_9); storage_dead(_8); more_hw = const false; goto bb9;" => some false
   | some "more_hw = copy skipped_drain; goto bb6;" => some skipped
   | _ => none
 
-theorem profiler_decode_more_hw (dma dmaMore stopped skipped : Bool) :
-    completionMore dma dmaMore stopped skipped = some (dma && (dmaMore || (!stopped && skipped))) := by
-  cases dma <;> cases dmaMore <;> cases stopped <;> cases skipped <;> decide +kernel
+theorem profiler_decode_more_hw (dma terminal dmaMore stopped skipped : Bool) :
+    completionMore (dma && !terminal) dmaMore stopped skipped =
+      some (dma && !terminal && (dmaMore || (!stopped && skipped))) := by
+  cases dma <;> cases terminal <;> cases dmaMore <;> cases stopped <;> cases skipped <;> decide +kernel
 
 theorem profiler_decode_release_guards :
     let f := cupti_profiler_decode_completion
-    (f.code[0]?).map (chipCall "Switch" "copy (*ctrl).dma_stream; if move _7 -> bb1 else -> bb8") = some true ∧
+    blockMatches f 0 "Switch" [1, 8] ["_8 = copy (*ctrl).dma_stream",
+      "_10 = copy (*ctrl).dma_terminal; _9 = ~(move _10)", "_7 = move _8 & move _9; if move _7"] ∧
     (f.code[7]?).map Block.next = some [9] ∧
-    (f.code[1]?).map (chipCall "Switch" "copy (*ctrl).dma_more; if move _8 -> bb2 else -> bb3") = some true ∧
-    (f.code[3]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _9 -> bb4 else -> bb5") = some true ∧
+    (f.code[1]?).map (chipCall "Switch" "copy (*ctrl).dma_more; if move _11 -> bb2 else -> bb3") = some true ∧
+    (f.code[3]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _12 -> bb4 else -> bb5") = some true ∧
     (f.code[6]?).map Block.next = some [7] ∧
-    (f.code[9]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _11 -> bb10 else -> bb12") = some true ∧
-    (f.code[10]?).map (chipCall "Switch" "copy more_hw; if move _12 -> bb12 else -> bb11") = some true ∧
-    (f.code[11]?).map (containsOperand "copy (*ctrl).consumed; storage_live(_14); _14 = copy end; done = move _13 == move _14") = some true ∧
+    (f.code[9]?).map (chipCall "Switch" "copy (*ctrl).stopped; if move _14 -> bb10 else -> bb12") = some true ∧
+    (f.code[10]?).map (chipCall "Switch" "copy more_hw; if move _15 -> bb12 else -> bb11") = some true ∧
+    (f.code[11]?).map (containsOperand "copy (*ctrl).consumed; storage_live(_17); _17 = copy end; done = move _16 == move _17") = some true ∧
     (f.code[12]?).map (containsOperand "done = const false; goto bb13") = some true := by
   decide +kernel
 
 theorem profiler_decode_pending_reason :
     let f := cupti_profiler_decode_completion
     (f.code[13]?).map (chipCall "Switch"
-      "copy count; storage_live(_18); _18 = copy capacity; _16 = move _17 < move _18; if move _16 -> bb14 else -> bb16") = some true ∧
-    (f.code[14]?).map (chipCall "Switch" "copy more_hw; if move _19 -> bb15 else -> bb17") = some true ∧
+      "copy count; storage_live(_21); _21 = copy capacity; _19 = move _20 < move _21; if move _19 -> bb14 else -> bb16") = some true ∧
+    (f.code[14]?).map (chipCall "Switch" "copy more_hw; if move _22 -> bb15 else -> bb17") = some true ∧
     (f.code[15]?).map (containsOperand "stop_reason = const 0u32; goto bb19") = some true ∧
     (f.code[16]?).map Block.next = some [17] ∧
     (f.code[17]?).map (chipCall "rupti::cupti_ops::profiler_decode_stop_reason"
-      "copy count; storage_live(_21); _21 = copy capacity; stop_reason = profiler_decode_stop_reason(move _20, move _21)") = some true ∧
+      "copy count; storage_live(_24); _24 = copy capacity; stop_reason = profiler_decode_stop_reason(move _23, move _24)") = some true ∧
     (f.code[19]?).map (chipCall "Return"
-      "copy done; storage_live(_23); _23 = copy stop_reason; _0 = (move _22, move _23)") = some true := by
+      "copy done; storage_live(_26); _26 = copy stop_reason; _0 = (move _25, move _26)") = some true := by
   decide +kernel
 
 -- Only the stopped, drained case tests cursor equality. A full image always
 -- takes the ordinary reason branch, even when the hardware tail is unknown.
-theorem profiler_decode_outcomes (dma dmaMore stopped skipped : Bool) :
+theorem profiler_decode_outcomes (dma terminal dmaMore stopped skipped : Bool) :
     let f := cupti_profiler_decode_completion
-    let more := dma && (dmaMore || (!stopped && skipped))
+    let more := dma && !terminal && (dmaMore || (!stopped && skipped))
     let check := branchTarget f 9 stopped
     (if check == 10 then branchTarget f check more else check) =
-      (if stopped && !(dma && dmaMore) then 11 else 12) ∧
+      (if stopped && !(dma && !terminal && dmaMore) then 11 else 12) ∧
     branchTarget f 13 true = 14 ∧
     branchTarget f 14 more = (if more then 15 else 17) ∧
     branchTarget f 13 false = 16 := by
-  cases dma <;> cases dmaMore <;> cases stopped <;> cases skipped <;> decide +kernel
+  cases dma <;> cases terminal <;> cases dmaMore <;> cases stopped <;> cases skipped <;> decide +kernel
 
 -- With space left, count < capacity also selects the unequal arm in the helper.
 theorem profiler_polling_end_of_records (dmaMore stopped skipped : Bool)

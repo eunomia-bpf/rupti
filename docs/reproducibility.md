@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,951 theorems across 29,570 audited declarations |
+| Byte-identical extraction and proof audit | 2,957 theorems across 29,632 audited declarations |
 | Executable value semantics | 629/629 functions and 254/254 loop definitions and bodies (883/883 total) |
-| Control flow | 2,709 distinct MIR bodies and 35,529 blocks from 44/44 Rust files, 1,229 `Requires` claims in 1,227 theorems |
-| Production code | 34,610 SLOC, including 10,823 verified core (31.27%) and 23,787 native TCB (68.73%) |
-| Native code | 23,674 FFI/C SLOC (2,457 FFI, 21,006 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,709 distinct MIR bodies and 35,534 blocks from 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
+| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
+| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
@@ -734,11 +734,22 @@ GB10. The sizing cases use an unchanged `SIZE_MAX` sentinel on error
 and expect 240 bytes for two duration-only intervals, including on
 `0x80`. The borrowed provider sizes all 20 snapshot metrics.
 
-`tests/cupti/stopped_tail.c` exercises an empty terminal gap with the
-OpenRM fixture. Its status-aware provider variant returns 3 and 256
-snapshots in separate stopped streams with a 256-snapshot read limit
-and a 512-cell ring. Verify 2 and 255 intervals respectively, overflow
-only on the first Decode and exactly one provider read per stream.
+`tests/cupti/stopped_tail.c` runs on CUPTI 12 and 13. Publish an
+incomplete Hopper trigger and stop with `rupti_pm_stream_stop_gen`.
+Decode once before restarting the same generation and publishing two
+snapshots. Both Decode calls must return zero samples and `END_OF_RECORDS`,
+with overflow only on the first. Issue CUPTI Stop and read the replacement
+stream directly. Both snapshots must remain available with a delta of 10.
+Also repeat with CUPTI Stop before the restart and both Decode calls.
+
+For the status-aware provider, use a 256-snapshot limit and a 512-cell
+ring. Return status 2 with 0, 3 or 256 snapshots after a successful Stop,
+without a CUPTI Stop and after a Stop that disarms the trigger but returns
+13. Expect 0, 2 or 255 intervals respectively. Check one drain across three
+Decode calls and any Stop retry. Start again on the same object and verify
+one new drain. Decode into a one-interval image and then a fresh large
+image before Stop. The second image must contain the remaining 0, 1 or
+254 intervals and report `END_OF_RECORDS` without overflow. Then Disable.
 
 On both CUDA profiles, attempt unchecked stop, drain and start while CUPTI
 is running. Expect `-EBUSY` from all three and unchanged drain outputs.

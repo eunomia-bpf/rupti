@@ -19,7 +19,7 @@ struct refresh_control {
     int supported;
     int gen_owned, zero_generation, overflow_only, drain_error, restart_after_drain;
     unsigned batch_snapshots, blocked_restarts;
-    int error_after_batch, overflow_after_batch, confirm_empty, stopped;
+    int error_after_batch, overflow_after_batch, confirm_empty, stopped, fail_after_stop;
     atomic_uint poll_snapshots;
     atomic_int snapshot_busy, snapshot_error;
     unsigned reset_tick, extra_ticks;
@@ -296,6 +296,9 @@ static int stop_packets(uint32_t ordinal) {
             pm_refresh.error = pm_refresh.after_stop;
         pm_refresh.after_stop = 0;
         pm_refresh.stopped = 1;
+        // Simulate a mux restore failure after the trigger has been disarmed.
+        if (pm_refresh.fail_after_stop)
+            return -EBUSY;
         return 0;
     }
     if (ordinal == FULL_IMAGE_GPU || ordinal == BACKLOG_GPU) {
@@ -540,10 +543,11 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     return rc;
 }
 #ifdef PM_STATUS
-static unsigned terminal_batch;
+static int terminal_batch = -1;
 
-const unsigned *pm_terminal_batch(unsigned snapshots) {
-    pm_refresh = (struct refresh_control){.batch_snapshots = snapshots};
+const unsigned *pm_terminal_batch(unsigned snapshots, int fail_stop) {
+    pm_refresh = (struct refresh_control){.batch_snapshots = snapshots, .empty = !snapshots,
+                                          .fail_after_stop = fail_stop};
     terminal_batch = snapshots;
     return &pm_refresh.gen_drain_attempts;
 }
@@ -551,9 +555,12 @@ const unsigned *pm_terminal_batch(unsigned snapshots) {
 int rupti_pm_stream_drain_status_gen(uint32_t ordinal, uint64_t expected, rupti_full_snapshot *out,
                                      size_t limit, size_t *count, int *status, uint64_t *lts_peak_out) {
     int rc = rupti_pm_stream_drain_gen(ordinal, expected, out, limit, count, status, lts_peak_out);
-    if (terminal_batch) {
-        assert(!rc && pm_refresh.stopped && pm_refresh.gen_drain_attempts == 1);
-        assert(limit == 256 && *count == terminal_batch);
+    if (terminal_batch >= 0) {
+        assert(!rc && pm_refresh.gen_drain_attempts == pm_refresh.starts);
+        assert(limit == 256 && *count == (unsigned)terminal_batch);
+        // The collector has stopped, even if CUPTI never saw Stop succeed.
+        pm_refresh.stopped = 1;
+        pm_refresh.stop_error = -EIO; // A stale Stop must stay local.
         *status = 2;
     }
     if (!rc && *status && pm_refresh.stopped && pm_refresh.overflow_only == 2)

@@ -380,21 +380,21 @@ A pre-drain ownership check that returns `-EACCES` makes Decode return
 Stop and the post-drain peak check use the same status. Contention
 (`-EBUSY` or `-EAGAIN`) returns 13. Loss or I/O failure returns 27.
 
-Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
-validates an SM-only stop. If the hardware stop is busy, Stop returns 13
-and the session stays running. Retry Stop. Once the hardware stops, Stop
-returns `CUPTI_SUCCESS` (0) even if its first drain fails. Stop defers
-the drain while a peak check is pending or the ring holds confirmed
-intervals or overflow.
+Before a terminal gap, Stop checks ownership on each attempt unless
+`rupti_pm_stream_stop_gen` validates an SM-only stop. A busy hardware
+stop returns 13 and leaves the session running. Retry Stop. Once the
+hardware stops, Stop returns `CUPTI_SUCCESS` (0) even if its first
+drain fails. Stop defers the drain while a peak check is pending or the
+ring holds confirmed intervals or overflow.
 
 Decode reports confirmed intervals and overflow before reading hardware
 again. With space left, it reports `OTHER` (0) when it skips a live DMA
-read or still needs to read the stopped tail. If a generation-bound
-read succeeds and a later read fails, Decode still delivers the confirmed
-results. Once those results are consumed, the next Decode retries the
-read. It returns 13 if still busy or 27 on replacement. A fallback batch,
-including an overflow with no samples, stays unavailable until the peak
-check succeeds.
+read before a terminal gap or still needs to read the stopped tail.
+If a generation-bound read succeeds and a later read fails, Decode still
+delivers the confirmed results. Once those results are consumed, the next
+Decode retries the read. It returns 13 if still busy or 27 on replacement.
+A fallback batch, including an overflow with no samples, stays unavailable
+until the peak check succeeds.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -470,7 +470,8 @@ query. An unchecked callback still requires a check of any saved identity.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
 rate confirms loss. Loss detected before hardware stop returns 27.
-Disable and Finalize release local state without closing a replacement.
+After confirmed loss, Disable and Finalize release local state without
+closing a replacement collector.
 
 If a provider exports `rupti_pm_auto_close_gen` but lacks
 `rupti_pm_stream_stop_gen`, an external close can leave peaks busy
@@ -588,11 +589,15 @@ A clean empty read, a second consecutive empty overflow or an explicit
 terminal gap confirms stopped exhaustion. The status-aware drain reports
 2 when the collector releases the restart guard on a gap, including the
 first read of a confirmed incomplete final trigger. For any provider,
-CUPTI processes the committed snapshots first, then clears `dma_ov_empty`
-and `dma_more` on status 2. An empty, short or full terminal batch ends
-the pull immediately. Decode delivers buffered intervals, reports
-overflow once and finishes locally without reading a replacement stream
-on the same generation. Older Boolean drains cannot signal early termination.
+CUPTI processes committed snapshots first. Status 2 sets `dma_terminal`,
+clears `dma_ov_empty` and `dma_more`, and ends the pull for an empty,
+short or full batch. Decode delivers buffered intervals and reports
+overflow once. Even if the collector stopped externally or a Stop failed
+after disarming the trigger, later Decode and Stop calls neither drain
+nor stop a replacement stream on that generation. Stop completes locally.
+Disable and Finalize still close the owned collector, which can stop any
+stream using it. A successful Start begins a fresh session.
+Older Boolean drains cannot signal early termination.
 The confirming call must have output capacity. A zero-capacity probe
 preserves a pending tail and leaves a clean, idle stream available.
 Late packets, a partial read, failed confirmation or first hardware overflow
@@ -741,13 +746,13 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 629/629 core
 functions (883/883 including 254 loop definitions and bodies), with
-2,951 theorems across 29,570 audited declarations.
-Control-flow checks span 2,709 MIR bodies and 35,529 blocks in 44/44
-Rust files, with 1,229 `Requires` claims in 1,227 theorems.
-The [source budget](../tests/budget.sh) counts 34,610 production
-SLOC. The verified core accounts for 10,823 (31.27%) and the native
-TCB for 23,787 (68.73%). The latter includes 113 atomic adapter SLOC
-and 23,674 FFI/C SLOC (2,457 FFI, 21,006 CUPTI and 211 headers).
+2,957 theorems across 29,632 audited declarations.
+Control-flow checks span 2,709 MIR bodies and 35,534 blocks in 44/44
+Rust files, with 1,232 `Requires` claims in 1,230 theorems.
+The [source budget](../tests/budget.sh) counts 34,621 production
+SLOC. The verified core accounts for 10,823 (31.26%) and the native
+TCB for 23,798 (68.74%). The latter includes 113 atomic adapter SLOC
+and 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,869 `unsafe` blocks and zero `transmute` uses.

@@ -613,6 +613,7 @@ struct CtrlState {
     dma_primed: bool,
     dma_overflow: bool,
     dma_more: bool,
+    dma_terminal: bool,
     dma_ov_empty: bool,
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
@@ -643,6 +644,7 @@ impl CtrlState {
             dma_primed: false,
             dma_overflow: false,
             dma_more: false,
+            dma_terminal: false,
             dma_ov_empty: false,
             peak_gen: 0,
             peak_pending: false,
@@ -1278,7 +1280,11 @@ unsafe fn drain_dma_samples(
     let Some(drain) = cfg.reader.stream_drain else {
         return 0;
     };
-    if !ctrl.dma_stream || ctrl.dma_batch.is_null() || (ctrl.stopped && !ctrl.dma_more) {
+    if !ctrl.dma_stream
+        || ctrl.dma_batch.is_null()
+        || ctrl.dma_terminal
+        || (ctrl.stopped && !ctrl.dma_more)
+    {
         return 0;
     }
     let prev = unsafe { &mut *slot.previous.get() };
@@ -1334,6 +1340,7 @@ unsafe fn drain_dma_samples(
         // A terminal batch can carry committed snapshots. The collector
         // may already belong to a new stream, even after a full batch.
         if ov == TERMINAL_GAP {
+            ctrl.dma_terminal = true;
             ctrl.dma_ov_empty = false;
             *more_out = false;
             break;
@@ -1379,7 +1386,7 @@ fn checked_peaks(ctrl: &CtrlState, device: u32) -> Result<[u64; 3], i32> {
 // Stop and Decode only pull when no earlier batch is awaiting a peak.
 unsafe fn pull_dma_samples(slot: &ProfilerSlot, _decoding: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
-    if ctrl.stopped && !ctrl.dma_more {
+    if ctrl.dma_terminal || (ctrl.stopped && !ctrl.dma_more) {
         return 0;
     }
     // A generation-bound drain returns its own peak under the collector lock.
@@ -1426,20 +1433,24 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            // During teardown peaks can be busy until stop completes. A checked
-            // stop validates ownership under the slot lock even while closing.
-            if ctrl.peaks_ok
-                && (cfg.reader.stream_stop_gen.is_none()
-                    || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
-            {
-                let status = collector_status(ctrl, cfg.device);
-                if status != 0 {
-                    return status;
+            // A terminal gap retires this stream even if Stop failed or ran
+            // externally. The same collector generation can already be reused.
+            if !ctrl.dma_terminal {
+                // During teardown peaks can be busy until stop completes. A checked
+                // stop validates ownership under the slot lock even while closing.
+                if ctrl.peaks_ok
+                    && (cfg.reader.stream_stop_gen.is_none()
+                        || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
+                {
+                    let status = collector_status(ctrl, cfg.device);
+                    if status != 0 {
+                        return status;
+                    }
                 }
-            }
-            let rc = unsafe { stop_stream(&cfg.reader, cfg.device, ctrl.peak_gen) };
-            if rc != 0 {
-                return rc;
+                let rc = unsafe { stop_stream(&cfg.reader, cfg.device, ctrl.peak_gen) };
+                if rc != 0 {
+                    return rc;
+                }
             }
         } else {
             slot.quit.store(true, Ordering::SeqCst);
@@ -1454,7 +1465,7 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
         }
         // A busy pre-close check can leave this ring available for Decode.
         ctrl.stopped = true;
-        ctrl.dma_more = ctrl.dma_stream;
+        ctrl.dma_more = ctrl.dma_stream & !ctrl.dma_terminal;
         ctrl.running = false;
     }
     0
@@ -2367,6 +2378,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         return start_rc;
     }
     let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.dma_terminal = false;
     ctrl.session = next_session_id(!ctrl.dma_stream);
     ctrl.running = true;
     0
@@ -2466,7 +2478,8 @@ fn decode_completion(
     capacity: usize,
 ) -> (bool, u32) {
     // An empty non-overflow read remains conclusive across peak retries only after Stop.
-    let more_hw = ctrl.dma_stream && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
+    let more_hw = (ctrl.dma_stream & !ctrl.dma_terminal)
+        && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
     let done = ctrl.stopped && !more_hw && ctrl.consumed == end;
     let stop_reason = if count < capacity && more_hw {
         0 // CUPTI_PM_SAMPLING_DECODE_STOP_REASON_OTHER
