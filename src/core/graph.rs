@@ -1,7 +1,11 @@
 //! Topological ranks. Reserve three virtual slots per original node.
 //! Keep each original edge and add a dependency between its outer endpoints.
 #![forbid(unsafe_code)]
-pub const MAX_GRAPH_NODES: usize = 4096;
+pub const MAX_GRAPH_NODES: usize = 16384;
+pub const GRAPH_CAP: usize = 4096;
+pub const GRAPH_CHUNK: usize = 64;
+pub const GRAPH_CHUNKS: usize = 64;
+pub const STAMP_REPLAY_CAP: usize = 256;
 
 /// Dynamic PTX planner. The fixed-size event ABI below has a separate layout.
 pub mod scale {
@@ -53,7 +57,7 @@ pub fn bracket(rank: usize, n: usize, used: usize, budget: usize) -> Option<(usi
     }
 }
 pub fn bridge(src: usize, dst: usize, n: usize, left: bool, right: bool) -> Option<(usize, usize)> {
-    if src >= dst || dst >= n || n > 4096 {
+    if src >= dst || dst >= n || n > MAX_GRAPH_NODES {
         None
     } else {
         Some((
@@ -323,10 +327,20 @@ pub fn terminal(sinks: usize, last_end: u64) -> u64 {
 }
 
 pub fn capacity(requested: usize) -> usize {
-    if requested == 0 || requested > 256 {
-        256
+    if requested == 0 || requested > GRAPH_CAP {
+        GRAPH_CAP
     } else {
         requested
+    }
+}
+
+/// Map a live graph-registry index (`0..GRAPH_CAP`) into `(chunk, offset)`
+/// coordinates for lazily `mmap`-backed 64-entry chunks.
+pub fn graph_chunk_coords(idx: usize) -> Option<(usize, usize)> {
+    if idx >= GRAPH_CAP {
+        None
+    } else {
+        Some((idx / GRAPH_CHUNK, idx % GRAPH_CHUNK))
     }
 }
 
@@ -362,7 +376,7 @@ pub fn transition(mut q: StampRing, submit: bool) -> StampRing {
             return q;
         }
         q.submitted += 1;
-        if q.pending < 64 {
+        if q.pending < STAMP_REPLAY_CAP as u64 {
             q.pending += 1;
             return q;
         }
@@ -374,7 +388,11 @@ pub fn transition(mut q: StampRing, submit: bool) -> StampRing {
         q.pending -= 1;
         q.drained = q.drained.saturating_add(1);
     }
-    q.head = if q.head < 63 { q.head + 1 } else { 0 };
+    q.head = if q.head < (STAMP_REPLAY_CAP - 1) as u64 {
+        q.head + 1
+    } else {
+        0
+    };
     q
 }
 
@@ -993,7 +1011,7 @@ fn trailing_zeros_u32(mut x: u32) -> u32 {
 }
 
 /// Hash-table starting slot for a graph node handle inside the `2 * MAX_GRAPH_NODES`
-/// open-addressing index table (always `< 2 * MAX_GRAPH_NODES = 8192`).
+/// open-addressing index table (always `< 2 * MAX_GRAPH_NODES`).
 pub fn dyn_bucket_start(handle: u64) -> usize {
     let h = handle ^ (handle >> 8) ^ (handle >> 17);
     (h as usize) & (2 * MAX_GRAPH_NODES - 1)
@@ -1131,13 +1149,13 @@ pub fn capture_bucket_start(node: u64) -> usize {
     (h as usize) & (CAPTURE_CAP - 1)
 }
 
-/// Split a contiguous 64-entry circular stamp-buffer DtoH copy starting at `head`
-/// into `(first, second)` contiguous wrap segments.
+/// Split a contiguous circular stamp-buffer DtoH copy starting at `head`
+/// (`< STAMP_REPLAY_CAP`) into `(first, second)` contiguous wrap segments.
 pub fn ptx_drain_split(head: usize, count: usize) -> Option<(usize, usize)> {
-    if head >= 64 || count == 0 || count > 64 {
+    if head >= STAMP_REPLAY_CAP || count == 0 || count > STAMP_REPLAY_CAP {
         return None;
     }
-    let tail = 64 - head;
+    let tail = STAMP_REPLAY_CAP - head;
     let first = if count < tail { count } else { tail };
     let second = count - first;
     Some((first, second))
@@ -1207,8 +1225,12 @@ pub fn write_small_dec(val: usize, out: &mut [u8; 80], mut pos: usize) -> usize 
     if val > MAX_GRAPH_NODES || pos > 70 {
         return pos;
     }
+    if val >= 10000 {
+        out[pos] = b'0' + (val / 10000) as u8;
+        pos += 1;
+    }
     if val >= 1000 {
-        out[pos] = b'0' + (val / 1000) as u8;
+        out[pos] = b'0' + ((val / 1000) % 10) as u8;
         pos += 1;
     }
     if val >= 100 {

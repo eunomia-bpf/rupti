@@ -309,6 +309,7 @@ pub(crate) extern "C" fn forget_context(ctx: *mut c_void) {
     }
     CONTEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
     state::clear_cached_ctx();
+    crate::scopes::retire_context(ctx);
     let _ = mapped_id(ctx, HandleKind::DefaultStream, true);
     let _ = mapped_id(ctx, HandleKind::Context, true);
 }

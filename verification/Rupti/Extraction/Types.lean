@@ -446,14 +446,14 @@ structure pma.PmaRecord where
   ev3 : Std.U32
 
 /-- [rupti::cupti_ops::NvtxFrame]
-    Source: 'src/core/cupti_ops.rs', lines 23:0-26:1
+    Source: 'src/core/cupti_ops.rs', lines 24:0-27:1
     Visibility: public -/
 structure cupti_ops.NvtxFrame where
   domain : Std.U64
   key : Std.U32
 
 /-- [rupti::cupti_ops::NvtxStartSlot]
-    Source: 'src/core/cupti_ops.rs', lines 31:0-35:1
+    Source: 'src/core/cupti_ops.rs', lines 32:0-36:1
     Visibility: public -/
 structure cupti_ops.NvtxStartSlot where
   gen : Std.U32
@@ -544,7 +544,7 @@ inductive fecs.Poll where
 | Acquire : Std.U32 → Std.U32 → fecs.Poll
 
 /-- [rupti::graph::Slot]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 77:0-78:60
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 81:0-82:60
     Visibility: public -/
 structure graph.Slot where
   node : Std.U64
@@ -553,7 +553,7 @@ structure graph.Slot where
   «end» : Std.U64
 
 /-- [rupti::graph::Replay]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 106:0-109:62
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 110:0-113:62
     Visibility: public -/
 structure graph.Replay where
   owner : Std.U64
@@ -575,7 +575,7 @@ structure ring.Record where
   d : Std.U64
 
 /-- [rupti::graph::StampRing]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 355:0-356:84
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/graph.rs', lines 369:0-370:84
     Visibility: public -/
 structure graph.StampRing where
   head : Std.U64
@@ -585,7 +585,7 @@ structure graph.StampRing where
   lost : Std.U64
 
 /-- [rupti::graph::GraphCore]
-    Source: 'src/core/graph.rs', lines 399:0-414:1
+    Source: 'src/core/graph.rs', lines 417:0-432:1
     Visibility: public -/
 structure graph.GraphCore where
   state : graph.Replay
@@ -604,7 +604,7 @@ structure graph.GraphCore where
   incoming : Array Std.U32 32#usize
 
 /-- [rupti::graph::GraphTopology]
-    Source: 'src/core/graph.rs', lines 416:0-421:1
+    Source: 'src/core/graph.rs', lines 434:0-439:1
     Visibility: public -/
 structure graph.GraphTopology where
   n : Std.Usize
@@ -613,7 +613,7 @@ structure graph.GraphTopology where
   kinds : Array Std.I32 32#usize
 
 /-- Trait declaration: [rupti::graph::GraphOs]
-    Source: 'src/core/graph.rs', lines 423:0-450:1
+    Source: 'src/core/graph.rs', lines 441:0-468:1
     Visibility: public -/
 structure graph.GraphOs (Self : Type _) where
   pid : Self → RustM Std.U64

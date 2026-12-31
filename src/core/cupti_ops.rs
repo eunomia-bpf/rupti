@@ -4,7 +4,8 @@
 
 use crate::activity::nvtx_should_shift;
 
-pub const SCOPE_CAP: usize = 64;
+pub const SCOPE_CAP: usize = 256;
+pub const SCOPE_TOMBSTONE: usize = usize::MAX;
 pub const ALLOC_CAP: usize = 65536;
 pub const NVTX_STACK_CAP: usize = 64;
 pub const NVTX_INTERN_CAP: usize = 65536;
@@ -43,7 +44,23 @@ const _: () = {
 // --- Scopes & callback domain masks ---
 
 pub fn scope_slot(uid: u32, step: usize) -> usize {
-    (uid as usize).wrapping_add(step) & 63
+    (uid as usize).wrapping_add(step) & (SCOPE_CAP - 1)
+}
+
+/// Classify an open-addressing scope table probe step:
+/// `0` = empty (end of probe chain), `1` = matched `target`,
+/// `2` = retired tombstone (reusable on insert, skip on lookup),
+/// `3` = occupied by another context (continue probing).
+pub fn scope_probe_action(slot_key: usize, target: usize) -> u8 {
+    if slot_key == 0 {
+        0
+    } else if slot_key == target && target != SCOPE_TOMBSTONE {
+        1
+    } else if slot_key == SCOPE_TOMBSTONE {
+        2
+    } else {
+        3
+    }
 }
 
 pub fn apply_scope_mask(mask: u64, enabled: u64, disabled: u64) -> u64 {

@@ -288,7 +288,7 @@ int cuCtxPopCurrent_v2(Handle *out) {
   return 0;
 }
 int cuMemAlloc_v2(Q *out, size_t bytes) {
-  assert(!device_stamps && bytes == 8 * (1 + 64 * 64));
+  assert(!device_stamps && bytes == 8 * (1 + 256 * 64));
   allocation_context = context;
   *out = (uintptr_t)(device_stamps = malloc(bytes));
   return !device_stamps;
@@ -300,7 +300,7 @@ int cuMemFree_v2(Q ptr) {
   return 0;
 }
 int cuMemsetD8_v2(Q ptr, unsigned char value, size_t bytes) {
-  assert(ptr == (uintptr_t)device_stamps && bytes == 8 * (1 + 64 * 64) && !value);
+  assert(ptr == (uintptr_t)device_stamps && bytes == 8 * (1 + 256 * 64) && !value);
   memset(device_stamps, value, bytes);
   return 0;
 }
@@ -309,18 +309,18 @@ void refuse_stamp_copy(void) { refuse_copy = 1; }
 int cuMemcpyDtoH_v2(void *out, Q ptr, size_t bytes) {
   assert(context == allocation_context);
   assert(ptr >= (uintptr_t)(device_stamps + 1) && bytes && bytes % 512 == 0);
-  assert(ptr + bytes <= (uintptr_t)(device_stamps + 1 + 64 * 64));
+  assert(ptr + bytes <= (uintptr_t)(device_stamps + 1 + 256 * 64));
   if (refuse_copy) return 1;
   memcpy(out, (void *)(uintptr_t)ptr, bytes);
   return 0;
 }
 #define STAMP_BASE device_stamps
 #define STAMP_STRIDE 64
-#define HOST_BYTES 512
+#define HOST_BYTES 2048
 #else
 #define STAMP_BASE mapped
 #define STAMP_STRIDE 65
-#define HOST_BYTES (8 * (1 + 64 * 65))
+#define HOST_BYTES (8 * (1 + 256 * 65))
 #endif
 static U stamps;
 static Q *unpublished;
@@ -584,7 +584,7 @@ void mock_replay(void) {
 int cuGraphLaunch(Handle exec, Handle stream) {
   if (exec == (Handle)1008) {
     if (stamps) {
-      Q slot = *STAMP_BASE % 64;
+      Q slot = *STAMP_BASE % 256;
       Q *row = STAMP_BASE + 1 + slot * STAMP_STRIDE;
       for (U i = 0; i < 9; ++i) row[i] = 10000 + 100 * *STAMP_BASE + i;
       ++*STAMP_BASE;
@@ -611,6 +611,21 @@ int cuGraphLaunch(Handle exec, Handle stream) {
 }
 static void (*before_destroy)(void);
 void mock_destroy_hook(void (*hook)(void)) { before_destroy = hook; }
+int cuGraphExecKernelNodeSetParams(Handle x, Handle node, const void *params) {
+  assert((x == (Handle)88 || (uintptr_t)x > 1000) && node && params);
+  return 0;
+}
+int cuGraphExecUpdate(Handle x, Handle g, Handle *err, int *res) {
+  assert((x == (Handle)88 || (uintptr_t)x > 1000) && g == (Handle)8);
+  if (err) *err = NULL;
+  if (res) *res = 0;
+  return 0;
+}
+int cuGraphExecUpdate_v2(Handle x, Handle g, void *info) {
+  assert((x == (Handle)88 || (uintptr_t)x > 1000) && g == (Handle)8);
+  if (info) *(int *)info = 0;
+  return 0;
+}
 int cuGraphExecDestroy(Handle exec) {
   if (before_destroy && exec == (Handle)88)
     before_destroy();

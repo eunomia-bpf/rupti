@@ -26,7 +26,7 @@ use crate::scopes;
 use crate::timing;
 
 pub(crate) const HW_RING_CAP: usize = 65536;
-const HW_MAX_CTXS: usize = 16;
+const HW_MAX_CTXS: usize = hw_stamp::HW_MAX_CTXS;
 const HW_ST_FREE: u8 = 0;
 const HW_ST_LIVE: u8 = 1;
 const HW_ST_ABORT: u8 = 2;
@@ -38,7 +38,7 @@ const ETBL_CTX_DEFERRED: usize = 2;
 const ETBL_RETIRE_WAIT_NS: u64 = 100_000_000;
 const CLOCK_MONOTONIC: c_int = 1;
 const CLOCK_MONOTONIC_RAW: c_int = 4;
-const GRAPH_MAX_NODES: usize = 4096;
+const GRAPH_MAX_NODES: usize = rupti::graph::MAX_GRAPH_NODES;
 
 use crate::state::{TLS_OFF_DISPATCH, TLS_OFF_ETBL};
 
@@ -287,6 +287,7 @@ struct EtblTls {
     api_capturing_known: bool,
     in_graph_replay: bool,
     capture_driver: bool,
+    update_driver: bool,
     outer_reported: bool,
     in_memcpy: bool,
     api_mc_bytes: u64,
@@ -1263,6 +1264,9 @@ fn retire_one_ring(
 }
 
 pub(crate) fn etbl_retire_ctx(ctx: *mut c_void, dev_ord: c_int) {
+    if !ctx.is_null() {
+        scopes::retire_context(ctx);
+    }
     if !etbl_active() || ffi::in_fork_child() {
         return;
     }
@@ -1854,6 +1858,7 @@ fn driver_enter_hooks(cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, mask: u6
     } else if cbid == 514 || cbid == 515 {
         graph_begin_launch(6, cbid, cb, tls, tid);
     } else if hw_stamp::etbl_is_graph_update(cbid) {
+        unsafe { (*tls).update_driver = true };
         update_begin(cbid, cb.function_params, tls);
     } else if cbid == 11 || cbid == 322 {
         if !cb.function_params.is_null() {
@@ -2134,6 +2139,7 @@ fn on_api_enter_outer(
         (*tls).api_stream_known = false;
         (*tls).api_capturing = false;
         (*tls).api_capturing_known = false;
+        (*tls).update_driver = false;
     }
     init_outer_stream(domain, norm_cbid, cb, tls);
     if domain == 7 && hw_stamp::etbl_is_runtime_memcpy(norm_cbid) && !cb.function_params.is_null() {
@@ -2255,6 +2261,8 @@ fn on_api_enter(
         driver_enter_hooks(cbid, cb, tls, mask, tid);
     } else if domain == 7 && matches!(norm_cbid, 311 | 312) {
         graph_begin_launch(domain, norm_cbid, cb, tls, tid);
+    } else if domain == 7 && hw_stamp::etbl_runtime_graph_update_to_driver(norm_cbid).is_some() {
+        unsafe { (*tls).update_driver = false };
     }
     if cb_on && ffi::can_call() {
         invoke_sub(
@@ -2270,6 +2278,22 @@ fn on_api_enter(
     }
 }
 
+fn maybe_runtime_graph_update(
+    norm_cbid: u32,
+    rc: c_int,
+    params: *const c_void,
+    tls: *mut EtblTls,
+) -> bool {
+    let Some(drv_id) = hw_stamp::etbl_runtime_graph_update_to_driver(norm_cbid) else {
+        return false;
+    };
+    if !unsafe { (*tls).update_driver } {
+        update_end(drv_id, params, rc, tls);
+    }
+    unsafe { (*tls).update_driver = false };
+    true
+}
+
 fn runtime_exit_hooks(
     cbid: u32,
     norm_cbid: u32,
@@ -2279,6 +2303,9 @@ fn runtime_exit_hooks(
 ) {
     if matches!(norm_cbid, 311 | 312) {
         graph_end_launch(rc);
+        return;
+    }
+    if maybe_runtime_graph_update(norm_cbid, rc, params, tls) {
         return;
     }
     if unsafe { (*tls).depth } != 1 {
@@ -3411,7 +3438,13 @@ fn build_want_api(
         }
     }
     if need_gpu {
-        want_bits_slice(&mut want_api, 2, &[311, 312, 315, 316, 319, 320, 452, 453]);
+        want_bits_slice(
+            &mut want_api,
+            2,
+            &[
+                311, 312, 315, 316, 319, 320, 326, 333, 335, 361, 447, 452, 453,
+            ],
+        );
         if cap_active {
             want_bits_slice(
                 &mut want_api,

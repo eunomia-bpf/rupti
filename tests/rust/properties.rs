@@ -181,8 +181,11 @@ fn hw_stamp_invariants() {
 
     assert_eq!(graph_stamp_offset(0, 0, 144), Some(0));
     assert_eq!(graph_stamp_offset(7, 143, 144), Some(7 * 144 + 143));
-    assert_eq!(graph_stamp_offset(64, 0, 144), None);
+    assert_eq!(graph_stamp_offset(255, 143, 144), Some(255 * 144 + 143));
+    assert_eq!(graph_stamp_offset(256, 0, 144), None);
     assert_eq!(graph_stamp_offset(0, 144, 144), None);
+    assert_eq!(graph_stamp_offset(0, 32768, 32769), Some(32768));
+    assert_eq!(graph_stamp_offset(0, 0, 32770), None);
 }
 
 #[test]
@@ -1903,7 +1906,7 @@ fn pr_e1_verified_qmd_ops() {
 #[test]
 fn pr_e2a_verified_dyn_graph_ops() {
     use rupti::graph::*;
-    assert!(dyn_bucket_start(0xdead_beef_cafe_babe) < 8192);
+    assert!(dyn_bucket_start(0xdead_beef_cafe_babe) < 2 * MAX_GRAPH_NODES);
     assert_eq!(dyn_memcpy_dir(1, 2), 1);
     assert_eq!(dyn_memcpy_dir(2, 1), 2);
     assert_eq!(dyn_memcpy_dir(1, 1), 9);
@@ -1949,24 +1952,25 @@ fn pr_e2a_verified_dyn_graph_ops() {
 
     assert!(!dyn_row_slots_valid(0));
     assert!(dyn_row_slots_valid(1));
-    assert!(dyn_row_slots_valid(8193));
-    assert!(!dyn_row_slots_valid(8194));
+    assert!(dyn_row_slots_valid((2 * MAX_GRAPH_NODES + 1) as u32));
+    assert!(!dyn_row_slots_valid((2 * MAX_GRAPH_NODES + 2) as u32));
 }
 
 #[test]
 fn pr_e2b_verified_graph_ops() {
     use rupti::graph::{
-        bank_next, capture_bucket_start, format_graph_label, graph_child_range,
-        graph_describe_kind, graph_storage_bytes, parse_budget_step, ptx_drain_split,
-        ptx_is_linear_step, write_small_dec, CAPTURE_CAP, MAX_GRAPH_NODES,
+        bank_next, capacity, capture_bucket_start, format_graph_label, graph_child_range,
+        graph_chunk_coords, graph_describe_kind, graph_storage_bytes, parse_budget_step,
+        ptx_drain_split, ptx_is_linear_step, write_small_dec, CAPTURE_CAP, GRAPH_CAP,
+        MAX_GRAPH_NODES,
     };
 
     assert_eq!(parse_budget_step(0, b'3'), Some(3));
     assert_eq!(parse_budget_step(3, b'2'), Some(32));
     assert_eq!(parse_budget_step(32, b'x'), None);
     assert_eq!(parse_budget_step(32, b'/'), None);
-    assert_eq!(parse_budget_step(409, b'7'), Some(MAX_GRAPH_NODES as u32));
-    assert_eq!(parse_budget_step(4096, b'9'), Some(MAX_GRAPH_NODES as u32));
+    assert_eq!(parse_budget_step(1638, b'5'), Some(MAX_GRAPH_NODES as u32));
+    assert_eq!(parse_budget_step(16384, b'9'), Some(MAX_GRAPH_NODES as u32));
 
     assert_eq!(graph_storage_bytes(0, 96), None);
     assert_eq!(graph_storage_bytes(MAX_GRAPH_NODES + 1, 96), None);
@@ -1978,12 +1982,60 @@ fn pr_e2b_verified_graph_ops() {
         assert!(capture_bucket_start(h) < CAPTURE_CAP);
     }
 
-    assert_eq!(ptx_drain_split(64, 1), None);
+    assert_eq!(ptx_drain_split(256, 1), None);
     assert_eq!(ptx_drain_split(0, 0), None);
-    assert_eq!(ptx_drain_split(0, 65), None);
+    assert_eq!(ptx_drain_split(0, 257), None);
     assert_eq!(ptx_drain_split(10, 5), Some((5, 0)));
-    assert_eq!(ptx_drain_split(60, 10), Some((4, 6)));
-    assert_eq!(ptx_drain_split(63, 64), Some((1, 63)));
+    assert_eq!(ptx_drain_split(250, 10), Some((6, 4)));
+    assert_eq!(ptx_drain_split(255, 256), Some((1, 255)));
+
+    assert_eq!(capacity(0), GRAPH_CAP);
+    assert_eq!(capacity(512), 512);
+    assert_eq!(capacity(GRAPH_CAP + 1), GRAPH_CAP);
+    assert_eq!(graph_chunk_coords(0), Some((0, 0)));
+    assert_eq!(graph_chunk_coords(65), Some((1, 1)));
+    assert_eq!(graph_chunk_coords(GRAPH_CAP - 1), Some((63, 63)));
+    assert_eq!(graph_chunk_coords(GRAPH_CAP), None);
+
+    assert_eq!(rupti::cupti_ops::scope_slot(255, 1), 0);
+    assert_eq!(rupti::cupti_ops::scope_probe_action(0, 0x1000), 0);
+    assert_eq!(rupti::cupti_ops::scope_probe_action(0x1000, 0x1000), 1);
+    assert_eq!(rupti::cupti_ops::scope_probe_action(usize::MAX, 0x1000), 2);
+    assert_eq!(rupti::cupti_ops::scope_probe_action(0x2000, 0x1000), 3);
+    assert_eq!(
+        rupti::cupti_ops::scope_probe_action(usize::MAX, usize::MAX),
+        2
+    );
+
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(326),
+        Some(538)
+    );
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(332),
+        None
+    );
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(335),
+        Some(696)
+    );
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(333),
+        Some(563)
+    );
+
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(361),
+        Some(586)
+    );
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(447),
+        Some(714)
+    );
+    assert_eq!(
+        rupti::hw_stamp::etbl_runtime_graph_update_to_driver(1),
+        None
+    );
 
     assert_eq!(bank_next(0, 1), None);
     assert_eq!(bank_next(0, 9), None);
@@ -2012,12 +2064,14 @@ fn pr_e2b_verified_graph_ops() {
     assert_eq!(&buf[..1], b"0");
     assert_eq!(write_small_dec(4096, &mut buf, 0), 4);
     assert_eq!(&buf[..4], b"4096");
+    assert_eq!(write_small_dec(16384, &mut buf, 0), 5);
+    assert_eq!(&buf[..5], b"16384");
     let len = format_graph_label(120, 48, &mut buf);
     assert_eq!(&buf[..len], b"<graph:120_nodes,48_kernels>");
     assert_eq!(buf[len], 0);
     let len0 = format_graph_label(0, 0, &mut buf);
     assert_eq!(&buf[..len0], b"<graph:0_nodes,0_kernels>");
-    assert_eq!(format_graph_label(4097, 0, &mut buf), 0);
+    assert_eq!(format_graph_label(MAX_GRAPH_NODES + 1, 0, &mut buf), 0);
     assert_eq!(buf[0], 0);
 }
 

@@ -1,4 +1,4 @@
-//! Dynamic 64-bank HBM shadow-marker PTX backend for general CUDA Graphs (1..=4096 nodes,
+//! Dynamic 256-bank HBM shadow-marker PTX backend for general CUDA Graphs (1..=16384 nodes,
 //! covering kernel, memcpy, memset, and child-graph nodes).
 //!
 //! Coalesced fan-out and fan-in markers stay strictly off the critical path; topology
@@ -12,17 +12,19 @@ use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use rupti::activity::{self, Work};
-use rupti::graph::{self, StampRing, MAX_GRAPH_NODES};
+use rupti::graph::{
+    self, StampRing, GRAPH_CAP, GRAPH_CHUNK, GRAPH_CHUNKS, MAX_GRAPH_NODES, STAMP_REPLAY_CAP,
+};
 use rupti::hw_stamp;
 
 use crate::{emit_work_rs, ffi, fn_from_ptr, graph_work_rs, timing};
 
 const DYN_MAX_NODES: usize = MAX_GRAPH_NODES;
 const DYN_MAX_INJECTED: usize = 2 * DYN_MAX_NODES + 2;
-const DYN_BANKS: usize = 64;
+const DYN_BANKS: usize = STAMP_REPLAY_CAP;
 const DYN_MAX_FANIN: usize = 4;
-const DYN_MODULE_CAP: usize = 16;
-const DYN_STAMP_CAP: usize = 256;
+const DYN_MODULE_CAP: usize = hw_stamp::HW_MAX_CTXS;
+const DYN_STAMP_CAP: usize = GRAPH_CAP;
 
 const DYN_STAMP_PTX: &CStr = c".version 6.0\n.target sm_60\n.address_size 64\n\
 .visible .entry rupti_dyn_probe(.param .u64 dst) {\n\
@@ -32,7 +34,7 @@ st.global.u64 [i],t; ret; }\n\
 .reg .b64 b,q,o,a,t; .reg .b32 r,s;\n\
 mov.u64 t,%globaltimer;\n\
 ld.param.u64 b,[base]; ld.param.u32 r,[rs]; ld.param.u32 s,[slot];\n\
-atom.global.add.u64 q,[b],1; and.b64 q,q,63;\n\
+atom.global.add.u64 q,[b],1; and.b64 q,q,255;\n\
 cvt.u64.u32 o,r; mul.lo.u64 o,q,o; cvt.u64.u32 a,s; add.u64 o,o,a;\n\
 mul.lo.u64 o,o,8; add.u64 a,b,8; add.u64 a,a,o;\n\
 st.global.u64 [a],t; ret; }\n\
@@ -40,7 +42,7 @@ st.global.u64 [a],t; ret; }\n\
 .reg .b64 b,q,o,a,t; .reg .b32 r,s;\n\
 mov.u64 t,%globaltimer;\n\
 ld.param.u64 b,[base]; ld.param.u32 r,[rs]; ld.param.u32 s,[slot];\n\
-ld.global.u64 q,[b]; sub.u64 q,q,1; and.b64 q,q,63;\n\
+ld.global.u64 q,[b]; sub.u64 q,q,1; and.b64 q,q,255;\n\
 cvt.u64.u32 o,r; mul.lo.u64 o,q,o; cvt.u64.u32 a,s; add.u64 o,o,a;\n\
 mul.lo.u64 o,o,8; add.u64 a,b,8; add.u64 a,a,o;\n\
 st.global.u64 [a],t; ret; }\n\
@@ -50,7 +52,7 @@ st.global.u64 [a],t; ret; }\n\
 mov.u64 t,%globaltimer;\n\
 ld.param.u64 b,[base]; ld.param.u32 r,[rs]; ld.param.u32 s,[slot]; \
 ld.param.u64 d,[completed];\n\
-ld.global.u64 q,[b]; sub.u64 q,q,1; and.b64 k,q,63;\n\
+ld.global.u64 q,[b]; sub.u64 q,q,1; and.b64 k,q,255;\n\
 setp.ge.u32 skip,s,r; @skip bra pub;\n\
 cvt.u64.u32 o,r; mul.lo.u64 o,k,o; cvt.u64.u32 a,s; add.u64 o,o,a;\n\
 mul.lo.u64 o,o,8; add.u64 a,b,8; add.u64 a,a,o;\n\
@@ -71,23 +73,23 @@ pub(crate) struct KernelParams {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DynMemsetParams {
-    dst: u64,
-    pitch: usize,
-    value: c_uint,
-    element_size: c_uint,
-    width: usize,
-    height: usize,
+pub(crate) struct DynMemsetParams {
+    pub(crate) dst: u64,
+    pub(crate) pitch: usize,
+    pub(crate) value: c_uint,
+    pub(crate) element_size: c_uint,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DynMemcpy3D {
+pub(crate) struct DynMemcpy3D {
     src_x: usize,
     src_y: usize,
     src_z: usize,
     src_lod: usize,
-    src_type: c_uint,
+    pub(crate) src_type: c_uint,
     src_host: *const c_void,
     src_dev: u64,
     src_arr: *mut c_void,
@@ -98,16 +100,16 @@ struct DynMemcpy3D {
     dst_y: usize,
     dst_z: usize,
     dst_lod: usize,
-    dst_type: c_uint,
+    pub(crate) dst_type: c_uint,
     dst_host: *mut c_void,
     dst_dev: u64,
     dst_arr: *mut c_void,
     res1: *mut c_void,
     dst_pitch: usize,
     dst_height: usize,
-    width_in_bytes: usize,
-    height: usize,
-    depth: usize,
+    pub(crate) width_in_bytes: usize,
+    pub(crate) height: usize,
+    pub(crate) depth: usize,
 }
 
 const _: () = assert!(
@@ -286,7 +288,7 @@ pub struct DynStamps {
     kcount: u32,
     kernels: *mut DynKernel,
     raw: *mut u64,
-    cached: u64,
+    cached: [u64; DYN_BANKS / 64],
     ring: StampRing,
     work: [Work; DYN_BANKS],
     history: [*mut Work; DYN_BANKS],
@@ -305,7 +307,7 @@ impl DynStamps {
             kcount: 0,
             kernels: null_mut(),
             raw: null_mut(),
-            cached: 0,
+            cached: [0; DYN_BANKS / 64],
             ring: StampRing {
                 head: 0,
                 pending: 0,
@@ -319,6 +321,30 @@ impl DynStamps {
             hw_ring_idx: 0,
         }
     }
+
+    #[inline]
+    fn bank_is_cached(cached: &[u64; DYN_BANKS / 64], bank: usize) -> bool {
+        let b = bank & (DYN_BANKS - 1);
+        cached
+            .get(b >> 6)
+            .is_some_and(|w| (*w & (1u64 << (b & 63))) != 0)
+    }
+
+    #[inline]
+    fn bank_set_cached(cached: &mut [u64; DYN_BANKS / 64], bank: usize) {
+        let b = bank & (DYN_BANKS - 1);
+        if let Some(w) = cached.get_mut(b >> 6) {
+            *w |= 1u64 << (b & 63);
+        }
+    }
+
+    #[inline]
+    fn bank_clear_cached(cached: &mut [u64; DYN_BANKS / 64], bank: usize) {
+        let b = bank & (DYN_BANKS - 1);
+        if let Some(w) = cached.get_mut(b >> 6) {
+            *w &= !(1u64 << (b & 63));
+        }
+    }
 }
 
 struct SyncStampsSlot {
@@ -329,15 +355,6 @@ struct SyncStampsSlot {
 // Safety: each active `DynStamps` slot is exclusively owned by a single `Graph` slot
 // (serialized by `graph_locks[slot]` and `graph_busy`), and claimed/released via `in_use`.
 unsafe impl Sync for SyncStampsSlot {}
-
-impl SyncStampsSlot {
-    const fn new() -> Self {
-        Self {
-            in_use: AtomicBool::new(false),
-            inner: UnsafeCell::new(DynStamps::empty()),
-        }
-    }
-}
 
 // Static scratch arrays serialized by `graph_busy` (keeps stack frames < 1536 bytes).
 struct DynScratch {
@@ -370,8 +387,36 @@ unsafe impl Sync for SyncScratch {}
 static DYN_MOD_LOCK: AtomicBool = AtomicBool::new(false);
 static DYN_MODULES: [DynModuleSlot; DYN_MODULE_CAP] =
     [const { DynModuleSlot::new() }; DYN_MODULE_CAP];
-static DYN_STAMPS: [SyncStampsSlot; DYN_STAMP_CAP] =
-    [const { SyncStampsSlot::new() }; DYN_STAMP_CAP];
+static DYN_STAMP_CHUNKS: [AtomicPtr<SyncStampsSlot>; GRAPH_CHUNKS] =
+    [const { AtomicPtr::new(null_mut()) }; GRAPH_CHUNKS];
+
+fn dyn_stamps_chunk_get(chunk: usize) -> *mut SyncStampsSlot {
+    DYN_STAMP_CHUNKS
+        .get(chunk)
+        .map_or(null_mut(), |p| p.load(Ordering::Acquire))
+}
+
+fn dyn_stamps_chunk_ensure(chunk: usize) -> *mut SyncStampsSlot {
+    let Some(slot) = DYN_STAMP_CHUNKS.get(chunk) else {
+        return null_mut();
+    };
+    let cur = slot.load(Ordering::Acquire);
+    if !cur.is_null() {
+        return cur;
+    }
+    let bytes = GRAPH_CHUNK * size_of::<SyncStampsSlot>();
+    let mem = ffi::mmap_anon(bytes).cast::<SyncStampsSlot>();
+    if mem.is_null() {
+        return null_mut();
+    }
+    match slot.compare_exchange(null_mut(), mem, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => mem,
+        Err(existing) => {
+            unsafe { ffi::munmap_anon(mem.cast(), bytes) };
+            existing
+        }
+    }
+}
 
 static DYN_SCRATCH: SyncScratch = SyncScratch(UnsafeCell::new(DynScratch {
     nodes: [0; DYN_MAX_NODES],
@@ -793,10 +838,8 @@ unsafe fn get_or_load_module(
 ) -> Option<*const DynModuleSlot> {
     let clk = ffi::dyn_clock_fn();
     lock_modules();
-    let mut free_idx: Option<usize> = None;
-    let mut i = 0usize;
-    while i < DYN_MODULE_CAP {
-        let slot = &DYN_MODULES[i];
+    let mut free_slot: Option<&'static DynModuleSlot> = None;
+    for slot in &DYN_MODULES {
         let d = unsafe { *slot.data.get() };
         if d.ctx == ctx && d.clock == clk && !slot.retired.load(Ordering::Acquire) {
             slot.refs.fetch_add(1, Ordering::AcqRel);
@@ -804,22 +847,24 @@ unsafe fn get_or_load_module(
             return Some(slot as *const DynModuleSlot);
         }
         if d.ctx.is_null() && slot.refs.load(Ordering::Acquire) == 0 {
-            free_idx = Some(i);
+            free_slot = Some(slot);
         }
-        i += 1;
     }
-    let Some(idx) = free_idx else {
+    let Some(slot) = free_slot else {
         unlock_modules();
         return None;
     };
-    let slot = &DYN_MODULES[idx];
     // Reserve the empty slot (`refs = 1`, `ctx = null`) while releasing `DYN_MOD_LOCK` across
     // CUDA driver calls so no concurrent caller reuses it; reset on failure.
     slot.refs.store(1, Ordering::Release);
     slot.retired.store(false, Ordering::Release);
     unlock_modules();
 
-    let loaded = unsafe { load_dyn_module_inner(ds, ctx, clk, fns) };
+    let loaded = if ffi::dyn_capturing(null_mut()) {
+        None
+    } else {
+        unsafe { load_dyn_module_inner(ds, ctx, clk, fns) }
+    };
     lock_modules();
     match loaded {
         Some(data) => {
@@ -1058,12 +1103,20 @@ unsafe fn fill_work(sc: &DynScratch, i: usize, sfns: &DynSpliceFns) -> Option<Wo
 }
 
 fn find_stamps_slot(ds: *mut DynStamps) -> Option<&'static SyncStampsSlot> {
-    let mut i = 0usize;
-    while i < DYN_STAMP_CAP {
-        if core::ptr::eq(DYN_STAMPS[i].inner.get(), ds) {
-            return Some(&DYN_STAMPS[i]);
+    let mut c = 0usize;
+    while c < GRAPH_CHUNKS {
+        let base = dyn_stamps_chunk_get(c);
+        if !base.is_null() {
+            let mut o = 0usize;
+            while o < GRAPH_CHUNK {
+                let slot = unsafe { &*base.add(o) };
+                if core::ptr::eq(slot.inner.get(), ds) {
+                    return Some(slot);
+                }
+                o += 1;
+            }
         }
-        i += 1;
+        c += 1;
     }
     None
 }
@@ -1130,8 +1183,14 @@ unsafe fn free_partial(ds: *mut DynStamps, fns: &DynDriverFns) {
 fn claim_stamps_slot() -> Option<*mut DynStamps> {
     let mut i = 0usize;
     while i < DYN_STAMP_CAP {
-        if !DYN_STAMPS[i].in_use.swap(true, Ordering::AcqRel) {
-            return Some(DYN_STAMPS[i].inner.get());
+        let (chunk, off) = graph::graph_chunk_coords(i)?;
+        let base = dyn_stamps_chunk_ensure(chunk);
+        if base.is_null() {
+            return None;
+        }
+        let slot = unsafe { &*base.add(off) };
+        if !slot.in_use.swap(true, Ordering::AcqRel) {
+            return Some(slot.inner.get());
         }
         i += 1;
     }
@@ -1438,7 +1497,7 @@ unsafe fn wire_end_markers(
 
 unsafe fn forget_bank(ds: &mut DynStamps, bank: usize) {
     let bank = bank & (DYN_BANKS - 1);
-    ds.cached &= !(1 << bank);
+    DynStamps::bank_clear_cached(&mut ds.cached, bank);
     let h = ds.history[bank];
     if !h.is_null() {
         unsafe { ffi::munmap_anon(h.cast(), (ds.kcount as usize) * size_of::<Work>()) };
@@ -1477,7 +1536,7 @@ unsafe fn emit_bank_records(
     for k in 0..ds.kcount as usize {
         let word = unsafe { delivered.add(k / 64) };
         let bit = 1u64 << (k % 64);
-        if ds.cached & (1 << bank) != 0 && unsafe { *word } & bit != 0 {
+        if DynStamps::bank_is_cached(&ds.cached, bank) && unsafe { *word } & bit != 0 {
             continue;
         }
         let dk = unsafe { &*ds.kernels.add(k) };
@@ -1499,7 +1558,7 @@ unsafe fn emit_bank_records(
             retained = true;
             continue;
         }
-        if ds.cached & (1 << bank) == 0 {
+        if !DynStamps::bank_is_cached(&ds.cached, bank) {
             if !copy.is_some_and(|f| unsafe { copy_bank(ds, bank, raw, f) }) {
                 // A scoped request cannot retire a shared row on copy failure.
                 if filter != (0, 0) {
@@ -1509,7 +1568,7 @@ unsafe fn emit_bank_records(
                 return true;
             }
             unsafe { delivered.write_bytes(0, (ds.kcount as usize).div_ceil(64)) };
-            ds.cached |= 1 << bank;
+            DynStamps::bank_set_cached(&mut ds.cached, bank);
         }
         unsafe { *word |= bit };
         let mut s_raw: u64 = 0;
@@ -1591,7 +1650,7 @@ pub(crate) unsafe fn dyn_splice_graph(
 ) -> *mut DynStamps {
     let sc = unsafe { &mut *DYN_SCRATCH.0.get() };
     sc.n_injected = 0;
-    if target_graph.is_null() || ctx.is_null() || budget == 0 || ffi::dyn_capturing(null_mut()) {
+    if target_graph.is_null() || ctx.is_null() || budget == 0 {
         return null_mut();
     }
     let Some(fns) = (unsafe { load_driver_fns() }) else {
@@ -1690,7 +1749,7 @@ unsafe fn drain_selected(ds_ptr: *mut DynStamps, filter: (u32, u32)) {
         }
         unsafe { forget_bank(ds, bank) };
         ds.launch_mask[bank] = 0;
-        // The head and bank are both physical indices, including 63 -> 0.
+        // The head and bank are both physical indices, including 255 -> 0.
         if ds.ring.head as usize == bank {
             timing::stamp_shift_rs(&mut ds.ring, false);
         }

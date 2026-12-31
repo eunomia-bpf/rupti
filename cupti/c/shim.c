@@ -182,6 +182,10 @@ extern int with_flags(const Call *, int (*)(void **, void *, uint64_t), void **,
 extern int with_params(const Call *, int (*)(void **, void *, void *), void **, void *, void *);
 extern int replay(Call *, int (*)(void *, void *), void *, void *);
 extern int destroy_exec(int (*)(void *), void *);
+extern int update_exec(int (*)(void *, void *, void **, int *), void *, void *, void **, int *);
+extern int update_exec_v2(int (*)(void *, void *, void *), void *, void *, void *);
+extern int update_node(uint32_t, int (*)(void *, void *, const void *), void *, void *, const void *);
+extern int update_node4(uint32_t, int (*)(void *, void *, const void *, void *), void *, void *, const void *, void *);
 extern void enter(Call *, Site *, uint64_t, Operation, const void *);
 extern void leave(Call *, int);
 extern void redirect(int, const char *, void **, uint64_t, const int *, bool);
