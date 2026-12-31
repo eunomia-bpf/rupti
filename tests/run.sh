@@ -38,14 +38,15 @@ native)
     cc -std=c11 -Wall -Wextra -Werror -I"$NVPERF_INCLUDE" tests/abi/cpol_sm0.c \
       -L"$NVPERF_LIB" -Wl,-rpath,"$NVPERF_LIB" -lnvperf_host -l:libcupti.so.13 -o target/cpol_sm0
     for chip in gh100 gb100 gb110 gb202 gb20b ad102 ad103; do
-      groups="cpol tensor"
-      case $chip in ad102|ad103) groups="$groups inst l1tex dram lts pcie";; esac
+      groups="cpol inst l1tex tensor lts"
+      # GB20B has no periodic DRAM or PCIe unit.
+      if [ "$chip" != gb20b ]; then groups="$groups dram pcie"; fi
       for group in $groups; do
         target/cpol_sm0 "$chip" "$group" > "$RUPTI_CPOL_DIR/$chip.$group"
       done
     done
   fi
-  cargo test --test properties cpol_watchbus_and_mux_fields
+  cargo test --test properties cpol_watchbus_and_mux_fields -- --nocapture
   cargo test --release -p rupti --test pm
   cargo rustc --release -p rupti --no-default-features --features c-abi --crate-type staticlib,cdylib
   ;;

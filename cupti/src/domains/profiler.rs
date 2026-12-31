@@ -1360,11 +1360,11 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            // Only a generation-bound stop can skip the SM-only ownership check.
+            // During teardown peaks can be busy until stop completes. A checked
+            // stop validates ownership under the slot lock even while closing.
             if ctrl.peaks_ok
                 && (cfg.reader.stream_stop_gen.is_none()
-                    || disabling
-                    || ctrl.config.mask & PM_PEAK_SLOT_MASK != 0)
+                    || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
             {
                 let status = collector_status(ctrl, cfg.device);
                 if status != 0 {
@@ -1996,6 +1996,10 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
         if ctrl.pending_close {
             return 13;
         }
+        let status = collector_status(ctrl, p.device_index as u32);
+        if status != 0 {
+            return profiler_pm_status(status);
+        }
         return unsafe { write_availability(p, ctrl.available) };
     }
     let cfg = unsafe { &mut *slot.cfg.get() };
@@ -2069,6 +2073,9 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
             addr_of!((*params).trigger_mode).read(),
         )
     };
+    if ctrl.pending_close {
+        return 13;
+    }
     if ctrl.running
         || ctrl.stopped
         || interval == 0
@@ -2195,6 +2202,9 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
     {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
+        if ctrl.pending_close {
+            return 13;
+        }
         if ctrl.running
             || ctrl.stopped
             || !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)

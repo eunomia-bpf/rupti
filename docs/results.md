@@ -29,11 +29,11 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,852 theorems across 28,548 audited declarations |
+| Lean audit | 2,856 theorems across 28,621 audited declarations |
 | Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
-| Control flow | 2,671 MIR bodies and 34,966 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,158 SLOC, including 10,497 verified core (30.73%) and 23,661 native TCB (69.27%) |
-| Native code | 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,671 MIR bodies and 34,975 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,167 SLOC, including 10,497 verified core (30.72%) and 23,670 native TCB (69.28%) |
+| Native code | 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
@@ -42,7 +42,11 @@ to any later revision.
 ### Periodic counter configuration
 
 CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
-dependencies and configuration images for all seven chips. The table
+dependencies and configuration images for all seven chips. The automated
+comparison matched 752/752 programming words and 52/52 masked selector
+records. Six chips contributed seven images each and GB20B contributed
+five. Each image supplied 16 words and a selector. The five non-Ada
+LTS images each supplied a second selector. The table
 lists the selected signal bytes in register order. Each L1TEX row uses
 two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
 
@@ -145,6 +149,14 @@ An unknown ID rejected the request without submission.
 A recording C backend checked the sparse four-domain GB202 profile
 and two-domain GB20B profile, including cleanup after a failed stop.
 Explicit offsets selected all four registers on both profiles.
+
+Both CUDA profiles returned 12 from Enable for a published handle,
+including after a busy Disable. With no published handle, contention
+during open or a closing collector returned 13. While close was pending,
+Start and SetConfig returned 13 with zero DMA starts. An external close
+returning `-ENODEV` during DMA left peaks busy. GetCounterAvailability
+returned 13 and left the mask untouched. Disable and Finalize each
+stopped DMA and closed both test descriptors by generation.
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
 start, stop and drain to matching `_gen` calls until collector teardown

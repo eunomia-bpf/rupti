@@ -22,7 +22,6 @@ int main(int argc, char **argv) {
     if (cuptiGetVersion(&version) != CUPTI_SUCCESS || version != 130001)
         return 1;
     const char *chip = argv[1];
-    const int ada = !strcmp(chip, "ad102") || !strcmp(chip, "ad103");
     CALL(NVPW_InitializeHost, init, .pPriv = NULL);
     CALL(NVPW_CUDA_MetricsEvaluator_CalculateScratchBufferSize, size, .pChipName = chip);
     uint8_t *scratch = calloc(1, size.scratchBufferSize);
@@ -43,7 +42,7 @@ int main(int argc, char **argv) {
         {"tensor", 32, {"sm__pipe_tensor_cycles_active.sum", "sm__cycles_elapsed.sum"}},
         {"inst", 32, {"sm__inst_issued.sum"}},
         {"l1tex", 32, {"l1tex__t_sectors.sum"}},
-        {"dram", 9, {"dram__bytes_read.sum", "dram__bytes_write.sum"}},
+        {"dram", 9, {"dram__bytes.sum"}},
         {"lts", 23, {"lts__t_sectors.sum"}},
         {"pcie", 29, {"pcie__read_bytes.sum", "pcie__write_bytes.sum"}},
     };
@@ -69,7 +68,7 @@ int main(int argc, char **argv) {
              .pMetricsEvaluator = eval.pMetricsEvaluator, .pMetricEvalRequests = &req,
              .numMetricEvalRequests = 1, .metricEvalRequestStructSize = NVPW_MetricEvalRequest_STRUCT_SIZE,
              .metricEvalRequestStrideSize = sizeof req, .ppRawDependencies = raw, .numRawDependencies = 2);
-        if (deps.numRawDependencies != (ada && !strcmp(profile, "l1tex") ? 2u : 1u))
+        if (deps.numRawDependencies != (!strcmp(profile, "l1tex") || !strcmp(profile, "dram") ? 2u : 1u))
             return 1;
         for (size_t j = 0; j < deps.numRawDependencies; ++j) {
             NVPW_RawCounterRequest request = {.pRawCounterName = raw[j], .keepInstances = 1,

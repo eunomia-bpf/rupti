@@ -2918,11 +2918,11 @@ fn cpol_watchbus_and_mux_fields() {
     };
     assert_eq!(periodic_metric_slot_mask(4), 1 << 1);
     assert_eq!(periodic_metric_slot_mask(5), 0);
-    for (chip, arch, imp) in cpol::CHIPS {
+    if let Some(dir) = std::env::var_os("RUPTI_CPOL_DIR") {
+        cpol::check(std::path::Path::new(&dir));
+    }
+    for (_, arch, imp) in cpol::CHIPS {
         let v = variant(arch, imp).unwrap();
-        if let Some(dir) = std::env::var_os("RUPTI_CPOL_DIR") {
-            cpol::check(std::path::Path::new(&dir), chip, v);
-        }
         let dc = matches!(v, Gb100 | Hopper);
         let high = if dc { 0x8000_0000 } else { 0 };
         let tensor = if matches!(v, Hopper | Ada) {

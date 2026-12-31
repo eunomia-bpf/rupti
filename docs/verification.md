@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,852 theorems** across **28,548 audited declarations**.
+The build checks **2,856 theorems** across **28,621 audited declarations**.
 
 - **Executable value semantics** cover **609/609 production functions**
   (**851/851** including 242 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,671 distinct MIR bodies** and
-  **34,966 blocks** across
+  **34,975 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
@@ -112,7 +112,11 @@ opener and tries the legacy callback. If an atomic provider reports success
 with generation zero, it calls legacy close on the same ordinal when
 available and returns `-ENODEV`. A generation-only provider requires
 atomic open and a nonzero generation to close the collector. A competing open
-returns 13 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
+returns 13 before the reader is copied out. Without a published handle,
+Enable and GetCounterAvailability also return 13 for a closing collector.
+Enable returns 12 when a handle is already published, even during pending
+teardown. `profiler_published_availability` checks the identity query and
+status dispatch before the profiler writes a cached mask.
 The four generation-bound exports reject zero with `-EINVAL` before
 entering their shared implementations. Drain validates the count and overflow outputs,
 the snapshot span for a nonzero capacity and any non-null seventh
@@ -324,14 +328,21 @@ and both credit paths return `-22` with unchanged OS state.
 through budget discovery, wire construction and validation to the
 `rm_cmd_credits` call, including ioctl failure. `submitted_bound` proves
 that every entry is positive and within its router limit. The request
-has exactly `n + 2` entries, including FBP and SYS. Their sum fits the
-total returned by `rm_total_credits`. If that query is unsupported, the
-collector requires a complete mapping and uses the 32-bit maximum.
+has exactly `n + 2` entries, including FBP and SYS. `request_layout`
+proves from the extracted serialization loop that column 0 of every
+entry contains `kind | (index << 8)` for the router at that position.
+The sum of the allocations fits the total returned by `rm_total_credits`.
+If that query is unsupported, the collector requires a complete mapping
+and uses the 32-bit maximum.
 
 `stream_budget_origin` links the actual pool reply, `stream_mapping`,
 `rm_credit_mapping` and `stream_limits` in OS call order. For each pool
 row, `submitted_pools` sums column 1 of the submitted entries at the
-indices in `poolIndices`. A successful mapping selects exactly the reply
+indices in `poolIndices`. The query construction proof checks kind and
+index in every outgoing row. `routerIdentity` ties both fields of each
+accepted reply row to the same router as the submitted word. A GPC-only
+query has `n` rows. A complete mapping also covers FBP and SYS.
+A successful mapping selects exactly the reply
 rows whose columns 0 and 2 match the pool kind and ID. `counted_members`
 proves that the extracted loop counts this same set. Without mapping
 support, each pool is charged for every router of its kind. The pool
@@ -684,9 +695,11 @@ including a failed confirmation after a trigger produced no output.
 With a saved identity, every path to an unchecked `stop_stream` in
 `stop_worker` passes through `collector_status`, including SM-only Stop
 retries. An error returns before the hardware call. A generation-bound
-SM-only Stop skips the extra query. Throughput plans and Disable still
-check every identified DMA stream. Each available generation-bound
-callback receives the saved generation.
+SM-only Stop skips the extra query. Stop still queries throughput plans.
+`profiler_generation_bound_disable_no_query` shows that Disable and
+Finalize skip the separate query for every plan when the stop callback
+validates the generation. This allows teardown to finish when an external
+close leaves peaks busy. Each checked callback receives the saved generation.
 The proofs check the arguments and exclude a second, unchecked call
 after an error. A provider without the corresponding export uses the
 original callback. A legacy provider can replace the collector between
@@ -708,8 +721,10 @@ independent confirmation because an ioctl can fail on a live collector. A matchi
 identity returns 27 and an inconclusive check propagates its status.
 Both leave cleanup retryable. Disable sets `pending_close` before the
 close callback. While that handle owes a close, GetCounterAvailability
-returns 13 without writing a mask. Disable and Finalize can retry by
-generation even when the peak query continues to return `-EBUSY`.
+returns 13 without writing a mask. `profiler_pending_close_rejects_start_and_config`
+checks that Start and SetConfig return 13 before changing the session.
+Disable and Finalize can retry by generation even when the peak query
+continues to return `-EBUSY`.
 
 For a legacy collector, the stop or close errno must be `-ENODEV`
 before cleanup probes the full or basic snapshot callback. A second
@@ -797,13 +812,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 10,497 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,420 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,919 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,928 |
 | Public headers | 209 |
-| Total | 34,158 |
+| Total | 34,167 |
 
-The verified core accounts for **30.73%** of production SLOC. The native
-TCB accounts for **23,661 SLOC (69.27%)**, including the 113-line atomic
-adapter and 23,548 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **30.72%** of production SLOC. The native
+TCB accounts for **23,670 SLOC (69.28%)**, including the 113-line atomic
+adapter and 23,557 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.446. Rust FFI and CUPTI contain
 **1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.

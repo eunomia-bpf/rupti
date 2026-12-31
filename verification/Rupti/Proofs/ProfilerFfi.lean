@@ -752,19 +752,90 @@ private theorem count_bound (top : rm_proto.Topology) (n : Usize) (counts : Arra
   rw [run,spec_ok] at spec
   exact spec
 
-private theorem request_count (c : U32) (n : Usize) (b : StreamBudget) (p : rm_proto.Credits)
-    (small : n.val ≤ 32) (run : stream_request c n b = ok p) : p.count.val = n.val + 2 := by
+/-- SET_CREDITS packs kind in the low byte and index in the high byte. -/
+def wireRouters (a : WireEntries) (n : Usize) (count : Nat) : Prop :=
+  ∀ j : Usize, j.val < count → ∃ kind index, router j n = ok (kind,index) ∧
+    a.val[j.val]!.val[0]!.val = kind.val ||| (index.val <<< 8)
+
+abbrev Queries := Array (Array U8 3#usize) 63#usize
+
+def queryRouters (a : Queries) (n : Usize) (count : Nat) : Prop :=
+  ∀ j : Usize, j.val < count → ∃ kind index, router j n = ok (kind,index) ∧
+    a.val[j.val]!.val[0]! = kind ∧ a.val[j.val]!.val[1]! = index
+
+private theorem router_total (i n : Usize) : ∃ kind index, router i n = ok (kind,index) := by
+  unfold router
+  split_ifs <;> simp [lift]
+
+private theorem wire_prefix (n : Usize) (b : StreamBudget) (a : WireEntries)
+    (small : n.val ≤ 32) :
+    stream_request_loop n b a 0#usize ⦃ out => wireRouters out n (n.val + 2) ⦄ := by
+  unfold stream_request_loop
+  apply loop.spec_decr_nat (fun s => 63 - s.2.val)
+    (fun ⟨rows,i⟩ => wireRouters rows n i.val)
+  · rintro ⟨rows,i⟩ prev
+    dsimp only [stream_request_loop.body]
+    obtain ⟨kind,index,route⟩ := router_total i n
+    simp only [route,lift,bind_ok]
+    step*
+    · refine ⟨?_, by scalar_tac⟩
+      intro j hj
+      by_cases same : j = i
+      · subst j
+        refine ⟨kind,index,route,?_⟩
+        have sh : i4.val = index.val <<< 8 := by
+          rw [i4_post,show (UScalar.cast .U16 index).val = index.val by scalar_tac,
+            Nat.mod_eq_of_lt]
+          rw [Nat.shiftLeft_eq]
+          scalar_tac
+        have hi : i.val < 63 := by simpa using i6_post
+        simp [a1_post,global_simps,sh,hi]
+      have ne : j.val ≠ i.val := by scalar_tac
+      rw [show a1.val[j.val]! = rows.val[j.val]! by simp [a1_post,global_simps,ne]]
+      exact prev j (by scalar_tac)
+    · intro j hj
+      exact prev j (by scalar_tac)
+  · simp [wireRouters]
+
+private theorem query_prefix (n count : Usize) (a : Queries) (small : count.val ≤ 34) :
+    stream_mapping_loop1 n a 0#usize count ⦃ out => queryRouters out n count.val ⦄ := by
+  unfold stream_mapping_loop1
+  apply loop.spec_decr_nat (fun s => 63 - s.2.val)
+    (fun ⟨rows,i⟩ => queryRouters rows n i.val)
+  · rintro ⟨rows,i⟩ prev
+    dsimp only [stream_mapping_loop1.body]
+    obtain ⟨kind,index,route⟩ := router_total i n
+    simp only [route,bind_ok]
+    step*
+    · refine ⟨?_, by scalar_tac⟩
+      intro j hj
+      by_cases same : j = i
+      · subst j
+        refine ⟨kind,index,route,?_⟩
+        simp [a1_post,global_simps,show i.val < 63 by scalar_tac]
+      have ne : j.val ≠ i.val := by scalar_tac
+      rw [show a1.val[j.val]! = rows.val[j.val]! by simp [a1_post,global_simps,ne]]
+      exact prev j (by scalar_tac)
+    · intro j hj
+      exact prev j (by scalar_tac)
+  · simp [queryRouters]
+
+theorem request_layout (c : U32) (n : Usize) (b : StreamBudget) (p : rm_proto.Credits)
+    (small : n.val ≤ 32) (run : stream_request c n b = ok p) :
+    p.count.val = n.val + 2 ∧ wireRouters p.entries n (n.val + 2) := by
   unfold stream_request at run
   simp only [lift,bind_ok] at run
   obtain ⟨k,add,run⟩ := bind_result run
   have plus := @UScalar.add_equiv .Usize n 2#usize
   simp only [add,RustM.match.ok] at plus
   obtain ⟨_,_,run⟩ := bind_result run
-  obtain ⟨_,_,run⟩ := bind_result run
-  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨initial,_,run⟩ := bind_result run
+  obtain ⟨rows,build,run⟩ := bind_result run
   simp at run
   subst p
-  scalar_tac
+  have spec := wire_prefix n b initial small
+  rw [build,spec_ok] at spec
+  exact ⟨by scalar_tac,spec⟩
 
 /-- A pool is a row in the returned prefix, including its actual capacity. -/
 def present (pools : rm_proto.CreditPools) (pool : rm_proto.CreditPool) : Prop :=
@@ -1079,13 +1150,47 @@ private theorem per_member (pools : rm_proto.CreditPools) (map : rm_proto.Credit
   simp only [poolIndices,ite_true,counted_members map pool.kind pool.id q m (by omega) hid count]
   exact le_trans share (scanned_cap _ _ _ _ _ _ row (fun _ => rfl) scan)
 
+/-- All submitted entries identify their router. Only the queried prefix
+    has reply rows when RM reports GPC pools alone. -/
+def routerIdentity (p : rm_proto.Credits) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped : Bool) : Prop :=
+  ∀ j : Usize, j.val < n.val + 2 → ∃ kind index,
+    router j n = ok (kind,index) ∧
+    p.entries.val[j.val]!.val[0]!.val = kind.val ||| (index.val <<< 8) ∧
+    (mapped = true → j.val < map.count.val →
+      map.queries.val[j.val]!.val[0]! = kind ∧ map.queries.val[j.val]!.val[1]! = index)
+
 theorem submitted_pools (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
     (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget) (p : rm_proto.Credits)
     (limits : stream_limits pools map n mapped complete initial = ok (0#i32,budget))
     (small : n.val ≤ 32) (cover : coversPools pools map n)
+    (wire : wireRouters p.entries n (n.val + 2))
     (fit : withinBudget p.entries budget.limits (n.val + 2) budget.total.val) :
+    routerIdentity p map n mapped ∧
     ∀ pool, present pools pool →
       ((poolIndices map n mapped pool).map (allocation p.entries)).sum ≤ pool.total.val := by
+  constructor
+  · intro j active
+    obtain ⟨kind,index,route,word⟩ := wire j active
+    refine ⟨kind,index,route,word,?_⟩
+    intro enabled covered
+    subst mapped
+    have js : j.val < 63 := by omega
+    obtain ⟨_,_,limit,_,chosen,_⟩ := selected_limit _ _ _ _ _ _ _ limits j js active covered
+    simp only [ite_true] at chosen
+    obtain ⟨k,idx,q,_,_,_,_,r,read,hk,hi,_⟩ := mapped_share _ _ _ _ limit chosen
+    rw [route] at r
+    simp only [RustM.ok.injEq,Prod.mk.injEq] at r
+    obtain ⟨rfl,rfl⟩ := r
+    have query : Array.index_usize map.queries j ⦃ x => x = map.queries.val[j.val]! ⦄ := by
+      step*; simp_all [global_simps]
+    have a : Array.index_usize q 0#usize ⦃ x => x = q.val[0]! ⦄ := by step*; simp_all [global_simps]
+    have b : Array.index_usize q 1#usize ⦃ x => x = q.val[1]! ⦄ := by step*; simp_all [global_simps]
+    rw [read,spec_ok] at query
+    rw [hk,spec_ok] at a
+    rw [hi,spec_ok] at b
+    rw [←query]
+    exact ⟨a.symm,b.symm⟩
   intro pool row
   let js := poolIndices map n mapped pool
   by_cases empty : js.length = 0
@@ -1121,9 +1226,11 @@ theorem submitted_pools (pools : rm_proto.CreditPools) (map : rm_proto.CreditMap
     On an unsupported query the collector restores the requested count
     and does not use any returned pool IDs. -/
 def mappingReply {O : Type} (inst : ProfilerOs O) (os next : O) (r : RmIds)
-    (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping) (rc : I32) : Prop :=
+    (pools : rm_proto.CreditPools) (n : Usize) (map : rm_proto.CreditMapping) (rc : I32) : Prop :=
   (pools.count = 0#u32 ∧ rc = (-95)#i32 ∧ next = os) ∨
   ∃ request response, inst.rm_credit_mapping os r request = ok (rc,next,response) ∧
+    queryRouters request.queries n request.count.val ∧
+    map.count = request.count ∧
     map = (if rc = 0#i32 then response else {response with count := request.count})
 
 private theorem mapping_origin {O : Type} (inst : ProfilerOs O) (os next : O) (r : RmIds)
@@ -1131,7 +1238,7 @@ private theorem mapping_origin {O : Type} (inst : ProfilerOs O) (os next : O) (r
     (init : rm_proto.CreditMapping.empty = ok empty)
     (small : n.val ≤ 32) (accepted : rc ≠ (-71)#i32)
     (run : stream_mapping inst os r pools n empty = ok (rc,next,map)) :
-    mappingReply inst os next r pools map rc ∧ coversPools pools map n := by
+    mappingReply inst os next r pools n map rc ∧ coversPools pools map n := by
   unfold stream_mapping at run
   split at run
   · rename_i none
@@ -1164,16 +1271,19 @@ private theorem mapping_origin {O : Type} (inst : ProfilerOs O) (os next : O) (r
     intro kind
     rw [eq,length,extra_covered _ _ _ size row kind scan,ite_eq_left rfl]
   simp only [lift,bind_ok] at run
-  obtain ⟨a,_,run⟩ := bind_result run
+  obtain ⟨a,build,run⟩ := bind_result run
+  have bound : count.val ≤ 34 := by split_ifs at length <;> omega
+  have keys := query_prefix n count empty.queries bound
+  rw [build,spec_ok] at keys
+  have narrow : (UScalar.cast .U16 count).val = count.val := by scalar_tac
   obtain ⟨⟨code,after,reply⟩,query,run⟩ := bind_result run
   change (if code != 0#i32 then _ else _) = _ at run
   split at run
   · rename_i bad
     simp at run
     obtain ⟨rfl,rfl,rfl⟩ := run
-    refine ⟨Or.inr ⟨_,_,query,by rw [ite_eq_right (bne_iff_ne.mp bad)]⟩,covered _ ?_⟩
-    have bound : count.val ≤ 34 := by split_ifs at length <;> omega
-    scalar_tac
+    refine ⟨Or.inr ⟨_,_,query,?_,rfl,by rw [ite_eq_right (bne_iff_ne.mp bad)]⟩,covered _ narrow⟩
+    exact narrow.symm ▸ keys
   rename_i good
   have hz : code = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
   subst code
@@ -1184,9 +1294,9 @@ private theorem mapping_origin {O : Type} (inst : ProfilerOs O) (os next : O) (r
   rename_i goodCount
   simp at run
   obtain ⟨rfl,rfl,rfl⟩ := run
-  refine ⟨Or.inr ⟨_,_,query,by simp⟩,covered _ ?_⟩
   simp at goodCount
-  scalar_tac
+  refine ⟨Or.inr ⟨_,_,query,?_,by scalar_tac,by simp⟩,covered _ (by scalar_tac)⟩
+  exact narrow.symm ▸ keys
 
 /-- A successful budget uses the returned total verbatim. Only an
     unsupported total query with complete mapping can omit this cap. -/
@@ -1197,10 +1307,11 @@ def discovered {O : Type} (inst : ProfilerOs O) (r : RmIds) (os ready : O)
     rm_proto.CreditMapping.empty = ok empty ∧
     (if rc = 0#i32 then
        stream_mapping inst next r pools n empty = ok (mrc,before,map) ∧
-       mappingReply inst next before r pools map mrc ∧ coversPools pools map n ∧
+       mappingReply inst next before r pools n map mrc ∧ coversPools pools map n ∧
+       routerIdentity p map n (decide (mrc = 0#i32)) ∧
        ∀ pool, present pools pool →
          ((poolIndices map n (decide (mrc = 0#i32)) pool).map (allocation p.entries)).sum ≤ pool.total.val
-     else mrc = rc ∧ before = next ∧ map = empty) ∧
+     else mrc = rc ∧ before = next ∧ map = empty ∧ wireRouters p.entries n (n.val + 2)) ∧
     complete = (decide (mrc = 0#i32) && decide (map.count.val = n.val + 2)) ∧
     stream_limits pools map n (decide (mrc = 0#i32)) complete
       {initial with total := budget.total} = ok (0#i32,budget) ∧
@@ -1225,6 +1336,7 @@ private lemma limits_total (pools : rm_proto.CreditPools) (map : rm_proto.Credit
 theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
     (r : RmIds) (n : Usize) (initial budget : StreamBudget)
     (p : rm_proto.Credits) (small : n.val ≤ 32)
+    (wire : wireRouters p.entries n (n.val + 2))
     (fit : withinBudget p.entries budget.limits (n.val + 2) budget.total.val)
     (run : stream_budget inst os r n initial = ok (0#i32,ready,budget)) :
     discovered inst r os ready n initial budget p := by
@@ -1303,8 +1415,8 @@ theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
         · rename_i h
           rw [ite_eq_left h]
           obtain ⟨reply,cover⟩ := mapping_origin _ _ _ _ _ _ _ _ _ init small accepted source
-          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover fit⟩
-        · rename_i h; rwa [ite_eq_right h]
+          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover wire fit⟩
+        · rename_i h; rw [ite_eq_right h]; exact ⟨source.1,source.2.1,source.2.2,wire⟩
       · rw [←eq]; exact limits
     · rename_i good
       have eq : trc = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
@@ -1319,8 +1431,8 @@ theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
         · rename_i h
           rw [ite_eq_left h]
           obtain ⟨reply,cover⟩ := mapping_origin _ _ _ _ _ _ _ _ _ init small accepted source
-          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover fit⟩
-        · rename_i h; rwa [ite_eq_right h]
+          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover wire fit⟩
+        · rename_i h; rw [ite_eq_right h]; exact ⟨source.1,source.2.1,source.2.2,wire⟩
       · rw [←eq]; exact limits
       · rw [←eq]; exact query
 
@@ -1337,7 +1449,7 @@ theorem set_stream_credits_ops_bounded {O : Type} (inst : ProfilerOs O) (os : O)
       ((status ≠ 0#i32 ∧ rc = status ∧ final = ready) ∨
        (status = 0#i32 ∧ ∃ p, stream_request c n budget = ok p ∧
         ((credits_fit p budget = ok false ∧ rc = (-28)#i32 ∧ final = ready) ∨
-         (p.count.val = n.val + 2 ∧
+         (p.count.val = n.val + 2 ∧ wireRouters p.entries n (n.val + 2) ∧
           withinBudget p.entries budget.limits (n.val + 2) budget.total.val ∧
           discovered inst r os ready n ⟨zero,0#u32⟩ budget p ∧
           ∃ reply updated, inst.rm_cmd_credits ready r p = ok (reply,final,updated))))) := by
@@ -1372,10 +1484,10 @@ theorem set_stream_credits_ops_bounded {O : Type} (inst : ProfilerOs O) (os : O)
   obtain ⟨⟨reply,after,updated⟩,submit,run⟩ := bind_result run
   right
   have small := count_bound _ _ _ hc
-  have count := request_count _ _ _ _ small hp
+  obtain ⟨count,wire⟩ := request_layout _ _ _ _ small hp
   have fit := submitted_bound _ _ hf
   rw [count] at fit
-  refine ⟨count,fit,stream_budget_origin _ _ _ _ _ _ _ _ small fit hb,reply,updated,?_⟩
+  refine ⟨count,wire,fit,stream_budget_origin _ _ _ _ _ _ _ _ small wire fit hb,reply,updated,?_⟩
   change (if reply = 0#i32 then (if updated.status != 0#u8 then ok ((-5)#i32, after) else ok (reply,after)) else ok (reply,after)) = _ at run
   split_ifs at run <;> simp at run <;> rw [←run.2] <;> exact submit
 

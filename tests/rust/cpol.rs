@@ -2,7 +2,7 @@
 // This decoder is specific to these test configurations, outside the collector.
 use rupti::pma::{
     pmm_metric_program_write_for, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, sm_mux,
-    Variant,
+    variant, Variant,
 };
 use std::path::Path;
 
@@ -60,35 +60,53 @@ impl Image {
     }
 }
 
-pub fn check(dir: &Path, chip: &str, v: Variant) {
-    let load = |group: &str| Image(std::fs::read(dir.join(format!("{chip}.{group}"))).unwrap());
-    let image = load("cpol");
-    check_words(&image, chip, v, 0, 0x19);
-    check_selector(&image, v, 0);
-    let tensor = load("tensor");
-    check_selector(&tensor, v, 3);
-    if matches!(v, Variant::Ada) {
-        check_words(&tensor, chip, v, 3, 0x04);
-        for (group, slot, unit, mux) in [
-            ("inst", 1, 0x04, 0),
-            ("l1tex", 2, 0x19, 0),
-            ("dram", 9, 0x1e, 3),
-            ("lts", 10, 0x1b, 2),
-            ("pcie", 12, 0x0c, 5),
+pub fn check(dir: &Path) {
+    let (mut words, mut selectors) = (0, 0);
+    for (chip, arch, imp) in CHIPS {
+        let v = variant(arch, imp).unwrap();
+        for (group, slot, unit) in [
+            ("cpol", 0, 0x19),
+            ("inst", 1, 0x04),
+            ("l1tex", 2, 0x19),
+            ("tensor", 3, 0x04),
+            ("dram", 9, 0x1e),
+            ("lts", 10, 0x1b),
+            ("pcie", 12, 0x0c),
         ] {
-            let image = load(group);
-            check_words(&image, chip, v, slot, unit);
-            if mux == 0 {
-                check_selector(&image, v, slot);
-            } else {
+            if matches!(v, Variant::Gb20b) && matches!(slot, 9 | 12) {
+                continue;
+            }
+            let image = Image(std::fs::read(dir.join(format!("{chip}.{group}"))).unwrap());
+            words += check_words(&image, chip, v, slot, unit);
+            let muxes: &[u32] = match slot {
+                9 => &[3],
+                10 => match v {
+                    Variant::Ada => &[2],
+                    Variant::Gb20b => &[2, 3],
+                    _ => &[2, 4],
+                },
+                12 => &[5],
+                _ => {
+                    check_selector(&image, v, slot);
+                    selectors += 1;
+                    continue;
+                }
+            };
+            for &mux in muxes {
                 let (offset, value, mask) = pmm_unit_mux_write(v, mux).unwrap();
                 assert_eq!((value, mask), image.selector(offset), "{chip} {group}");
+                selectors += 1;
             }
         }
     }
+    assert_eq!((words, selectors), (752, 52));
+    println!(
+        "API 130001: {words} programming words and {selectors} masked selectors on {} chips",
+        CHIPS.len()
+    );
 }
 
-fn check_words(image: &Image, chip: &str, v: Variant, slot: u32, unit: u32) {
+fn check_words(image: &Image, chip: &str, v: Variant, slot: u32, unit: u32) -> usize {
     let (_, profile, tag) = pmm_stream_unit(v, 0, 0, slot).unwrap();
     assert_eq!(&image.0[4..8], b"LOPC");
     let root = image.target(0);
@@ -128,6 +146,7 @@ fn check_words(image: &Image, chip: &str, v: Variant, slot: u32, unit: u32) {
             "{chip} slot {slot} +{off:#x}"
         );
     }
+    words.len()
 }
 
 fn check_selector(image: &Image, v: Variant, profile: u32) {
@@ -135,14 +154,16 @@ fn check_selector(image: &Image, v: Variant, profile: u32) {
     let (value, mask) = image.selector(if ada { 0x419b04 } else { 0x424304 });
     let group = profile / 2;
     let (_, unicast, writable) = pmm_tpc_mux_write(v, 0, group, group).unwrap();
-    assert_ne!(mask, 0);
+    let high = if matches!(v, Variant::Hopper | Variant::Gb100) {
+        0x8000_0000
+    } else {
+        0
+    };
+    assert_eq!(
+        mask,
+        high | [0x8080ff, 0x80ff80, 0xff8080, 0x80ff80][profile as usize]
+    );
     assert_eq!(writable & mask, mask);
     assert_eq!(unicast & mask, value);
-    if ada {
-        assert_eq!(
-            mask,
-            [0x8080ff, 0x80ff80, 0xff8080, 0x80ff80][profile as usize]
-        );
-        assert_eq!(sm_mux(v, profile), value);
-    }
+    assert_eq!(sm_mux(v, profile), value);
 }

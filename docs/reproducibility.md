@@ -92,11 +92,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,852 theorems across 28,548 audited declarations |
+| Byte-identical extraction and proof audit | 2,856 theorems across 28,621 audited declarations |
 | Executable value semantics | 609/609 functions and 242/242 loop definitions and bodies (851/851 total) |
-| Control flow | 2,671 distinct MIR bodies and 34,966 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,158 SLOC, including 10,497 verified core (30.73%) and 23,661 native TCB (69.27%) |
-| Native code | 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,671 distinct MIR bodies and 34,975 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,167 SLOC, including 10,497 verified core (30.72%) and 23,670 native TCB (69.28%) |
+| Native code | 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 50 collector and 3 CUPTI tests, plus 85 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
@@ -436,14 +436,15 @@ GB100, GB110, GB202, GB20B, AD102 and AD103, it combines
 `sm__cycles_elapsed.sum` in realtime sampling mode, then pairs
 `sm__pipe_tensor_cycles_active.sum` with `sm__cycles_elapsed.sum`.
 These use SM_A (domain 32) except for elapsed cycles on GB202 and
-GB20B (domain 33). The Rust test compares 16 SM0 words and the two
-groups' masked selectors. Without images it uses fixed expected values.
+GB20B (domain 33). The remaining images use `sm__inst_issued.sum` and
+both raw dependencies of `l1tex__t_sectors.sum` in domain 32, LTS sectors
+in domain 23 and, except on GB20B, both dependencies of `dram__bytes.sum`
+in domain 9 and PCIe read/write bytes in domain 29.
 
-On both Ada chips the test also compares all 16 words for each remaining
-periodic unit and checks the mux records. The additional images use
-`sm__inst_issued.sum` and both raw dependencies of `l1tex__t_sectors.sum`
-in domain 32, DRAM read/write bytes in domain 9, LTS sectors in domain
-23 and PCIe read/write bytes in domain 29. The mock checks the actual
+The Rust test compares 16 words per image across all 47 images (752
+words). It checks 52 masked selector records, including a second LTS
+record on each non-Ada chip. Without images it uses fixed expected
+values. On Ada the mock checks the actual
 unicast writes and that the selector alias `0x419b04` stays untouched.
 The snapshot has no separate elapsed word for group 1. Both Tensor
 percentage aliases are excluded pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
@@ -656,13 +657,25 @@ symbol. After a failed backend Start and replacement, Start returns 27
 without calling the backend again. Disable leaves generation 2 open.
 
 The stream tests install a collector between the snapshot and atomic
-open. Enable and GetCounterAvailability return 13 and leave it open.
-The next Enable borrows it. A busy availability close returns 13 after
+open. Without a published handle, Enable and GetCounterAvailability
+return 13 on that conflict or a closing collector. The next Enable can
+borrow the live collector. A busy availability close returns 13 after
 writing the mask. Separate runs retry through Enable, Finalize,
 Deinitialize and GetCounterAvailability, checking the original 64-bit
 generation and snapshot count. An I/O error and a live `-ENODEV` retain
 the pending close. If the check after `-ENODEV` returns `-EBUSY`, Enable
 returns 13. A later retry leaves a confirmed replacement open.
+
+On CUDA 12 and 13, `check_external_close` starts DMA, verifies the live
+mask `0x66ff` and injects `-ENODEV` from external auto-close. Peaks remain
+busy. GetCounterAvailability returns 13 without writing the mask.
+Disable on a throughput plan and Finalize on an SM-only plan each stop
+once and close both test descriptors without another peak query.
+`check_idle_pending_close` forces a busy Disable on a configured handle.
+Enable returns 12 because the handle remains published. Start and
+SetConfig return 13 without a peak query or DMA start. Separate runs
+retry the close through Disable and Finalize.
+
 For both CUDA profiles, `check_teardown_retry` exercises a published
 handle and a probe without a handle. Close repeatedly returns `-ENODEV`
 and peaks stay busy. Disable or GetCounterAvailability preserves the
@@ -710,8 +723,10 @@ a DRAM rate of 4,200,000 bytes/s at open. Enable succeeds with zero
 peak queries. The provider replaces the collector at each of the four
 callback entries in separate runs. Each stale operation returns
 `-ENODEV` without starting, draining, stopping or closing the replacement.
-An I/O error on the first ownership query makes Disable return 27
-with zero stop and close calls. The same handle succeeds after recovery.
+A throughput Stop returns 27 on a peak query I/O error. Disable then
+stops and closes by generation while the query still fails. On the
+fallback provider, Disable returns 27 without a stop or close until the
+query recovers.
 After a successful stop, a peak query would return `-EIO`. Disable
 closes by generation without making that query. A close that returns
 `-ENODEV` still triggers an independent check, including its error path.

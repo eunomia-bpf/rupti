@@ -239,8 +239,8 @@ generation. Its high word mixes the loader count and instance address
 to distinguish reloads at the same address and simultaneous mappings.
 The bounded seqlock returns `-EBUSY` after four unsuccessful attempts.
 For CUPTI 12 and 13, backend `-EBUSY` and `-EAGAIN` map to
-`CUPTI_ERROR_NOT_READY` (13). An occupied profiler slot or exhausted
-handle table returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12).
+`CUPTI_ERROR_NOT_READY` (13). Contention for the CUPTI slot itself
+or an exhausted handle table returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12).
 `cuptiGetResultString` distinguishes both codes.
 
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
@@ -252,8 +252,11 @@ provider must return a nonzero identity. Without the query symbol,
 Enable uses `rupti_pm_auto_open` or returns 27 if that is missing too.
 For an occupied live slot, `rupti_pm_auto_open` returns 0 and
 `rupti_pm_auto_open_peaks` returns `-EEXIST` without writing output.
-During teardown both return `-EBUSY`. Enable and GetCounterAvailability
-return 13. A retry can borrow the collector without taking responsibility for closing it.
+During teardown both return `-EBUSY`. With no published handle, Enable and
+GetCounterAvailability return 13 on a competing atomic open or a closing
+collector. A retry can borrow a live collector without taking responsibility
+for closing it. If the device already has a published handle, Enable returns
+12 (`CUPTI_ERROR_MAX_LIMIT_REACHED`), including during pending teardown.
 Each available `_gen` callback checks the saved generation under
 the collector lock before start, stop, drain or close. This includes
 SM-only reads and every round of a multi-batch drain. A mismatch leaves
@@ -279,9 +282,12 @@ pending, even when the close itself reported `-ENODEV`.
 Both auto-close exports stop an owned DMA stream before teardown. A stop
 failure preserves the DMA mapping and generation for another close attempt.
 Once close begins, Stop and close can retry cleanup. Start, drain and
-`rupti_pm_peaks` return `-EBUSY`. Capabilities return `-ENODEV`. After
-a failed Disable close, GetCounterAvailability returns 13 without
-writing a stale mask. Disable and Finalize retry the checked close
+`rupti_pm_peaks` return `-EBUSY`. Capabilities return `-ENODEV`.
+GetCounterAvailability checks the saved identity before returning the
+cached mask. If an external close leaves peaks busy, the call returns 13
+without writing the mask.
+While a failed Disable leaves a close pending, GetCounterAvailability,
+Start and SetConfig return 13. Disable and Finalize can retry cleanup
 using the saved generation, even while peaks remain busy. Each completed
 RM release advances a cursor so a retry starts at the failed command.
 If a later release step fails, close retains the descriptors and generation
@@ -401,9 +407,11 @@ monotonic device clock in the same units for both timestamps. In-flight
 old triggers must predate the sample and their counters must precede the
 first new trigger in DMA order.
 
-Stop checks ownership before stopping a throughput plan. Disable and
-Finalize check identified streams before stopping them. After a successful stop, `rupti_pm_auto_close_gen` checks
-ownership under lock and needs no separate pre-close peak query.
+Stop checks ownership before stopping a throughput plan. During Disable
+and Finalize, `rupti_pm_stream_stop_gen` checks ownership under the slot
+lock for every plan. After a successful stop, `rupti_pm_auto_close_gen`
+checks ownership under lock as well. Neither step needs a separate peak
+query. An unchecked callback still requires a check of any saved identity.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
 rate confirms loss. Loss detected before hardware stop returns 27.
@@ -638,13 +646,13 @@ byte versus sector scaling awaits a live transfer measurement.
 
 The [verification results](../docs/verification.md) cover 609/609 core
 functions (851/851 including 242 loop definitions and bodies), with
-2,852 theorems across 28,548 audited declarations.
-Control-flow checks span 2,671 MIR bodies and 34,966 blocks in 44/44
+2,856 theorems across 28,621 audited declarations.
+Control-flow checks span 2,671 MIR bodies and 34,975 blocks in 44/44
 Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,158 production
-SLOC. The verified core accounts for 10,497 (30.73%) and the native
-TCB for 23,661 (69.27%). The latter includes 113 atomic adapter SLOC
-and 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI and 209 headers).
+The [source budget](../tests/budget.sh) counts 34,167 production
+SLOC. The verified core accounts for 10,497 (30.72%) and the native
+TCB for 23,670 (69.28%). The latter includes 113 atomic adapter SLOC
+and 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
