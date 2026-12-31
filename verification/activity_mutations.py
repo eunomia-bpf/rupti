@@ -1,10 +1,18 @@
 """Recheck the same proof against an original and a mutated MIR body on stdin."""
 import json
+import os
 from pathlib import Path
 import subprocess
 
-runtime = Path("Rupti/Runtime.lean").read_text()
-proofs = Path("Rupti/Proofs/RuntimeOrder/ActivityConfig.lean").read_text()
+ROOT = Path(__file__).resolve().parent
+# Standalone invocations need the same project and dependency paths as lake env.
+env = os.environ.copy()
+env["LEAN_PATH"] = subprocess.check_output(
+    ["lake", "env", "printenv", "LEAN_PATH"], cwd=ROOT, text=True
+).strip()
+
+runtime = (ROOT / "Rupti/Runtime.lean").read_text()
+proofs = (ROOT / "Rupti/Proofs/RuntimeOrder/ActivityConfig.lean").read_text()
 cases = (
     ("periodic_join", "join_edges", "_25 = move _26 == const 0i32", "_25 = move _26 != const 0i32"),
     ("periodic_configure", "controller_edges", "move _6, const true, move _8", "move _6, const false, move _8"),
@@ -29,7 +37,7 @@ open Flow Flow.Runtime
 {theorem}
 end Flow.RuntimeOrder
 """
-        run = subprocess.run(["lean", "--stdin", "--json"], input=source,
+        run = subprocess.run(["lean", "--stdin", "--json"], cwd=ROOT, env=env, input=source,
                              capture_output=True, text=True)
         errors = [m for m in map(json.loads, run.stdout.splitlines()) if m["severity"] == "error"]
         if not mutate and run.returncode == 0:
