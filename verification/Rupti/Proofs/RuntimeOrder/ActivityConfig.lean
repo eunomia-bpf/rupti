@@ -62,6 +62,28 @@ theorem activity_fork_marker_read :
     Requires cupti_state_in_fork_child 6 "rupti_cupti::state::on_fork" "core::ptr::mut_ptr::read_volatile" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 9, 10, 11] (by decide +kernel) (by decide +kernel)
 
+-- Null, wiped (after on_fork), and intact markers all reach the same load at bb9.
+theorem activity_fork_generation :
+    let f := cupti_state_in_fork_child
+    blockMatches f 0 "core::sync::atomic::load" [1, 11]
+      ["_3 = &FORK_MARKER", "_2 = &(*_3)", "_4 = core::sync::atomic::Ordering::Acquire",
+       "marker = core::sync::atomic::", "(move _2, move _4)"] ∧
+    blockMatches f 1 "core::ptr::mut_ptr::is_null" [2, 11]
+      ["_6 = copy marker", "_5 = core::ptr::mut_ptr::", "is_null<u8>(move _6)"] ∧
+    blockMatches f 2 "Switch" [3, 4] ["if move _5"] ∧
+    blockMatches f 3 "Goto" [9] ["goto bb9"] ∧
+    blockMatches f 4 "core::ptr::mut_ptr::read_volatile" [5, 11]
+      ["_9 = copy marker", "_8 = read_volatile<u8>", "(move _9)"] ∧
+    blockMatches f 5 "Switch" [6, 8] ["_7 = move _8 == const 0u8", "if move _7"] ∧
+    blockMatches f 6 "rupti_cupti::state::on_fork" [7, 11] ["on_fork()"] ∧
+    blockMatches f 7 "Goto" [9] ["goto bb9"] ∧
+    blockMatches f 8 "Goto" [9] ["goto bb9"] ∧
+    blockMatches f 9 "core::sync::atomic::load" [10, 11]
+      ["_13 = &GENERATION", "_12 = &(*_13)", "_14 = core::sync::atomic::Ordering::Relaxed",
+       "_11 = core::sync::atomic::", "(move _12, move _14)"] ∧
+    blockMatches f 10 "Return" [] ["_0 = move _11 == read core::num::{u32}::MAX", "return;"] := by
+  decide +kernel
+
 theorem activity_controller_claim :
     Requires cupti_periodic_configure 6 "rupti_cupti::periodic::change" "core::sync::atomic::swap" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 14, 15, 16] (by decide +kernel) (by decide +kernel)
