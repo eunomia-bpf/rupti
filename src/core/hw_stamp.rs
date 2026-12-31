@@ -147,23 +147,46 @@ pub fn map_driver_domain(internal: u32) -> u32 {
     }
 }
 
+fn runtime_sync_action(cbid: u32) -> u32 {
+    if cbid == 135 || cbid == 242 || cbid == 370 || cbid == 371 {
+        5
+    } else if cbid == 137 {
+        1
+    } else if cbid == 147 || cbid == 247 {
+        2
+    } else if cbid == 131 || cbid == 239 {
+        3
+    } else if cbid == 165 || cbid == 126 {
+        4
+    } else {
+        0
+    }
+}
+
+fn runtime_ptsz(id: u32) -> bool {
+    id == 214
+        || id == 225
+        || id == 228
+        || id == 235
+        || id == 236
+        || id == 239
+        || id == 242
+        || id == 244
+        || id == 246
+        || id == 247
+        || id == 250
+        || id == 270
+        || id == 371
+        || id == 431
+        || id == 442
+        || id == 506
+}
+
 /// Map a `(public_domain, cbid)` pair to a synchronization action:
 /// 0=none, 1=EventSync, 2=StreamWaitEvent, 3=StreamSync, 4=Context/DeviceSync, 5=EventRecord.
 pub fn sync_action(domain: u32, cbid: u32) -> u32 {
     if domain == 2 {
-        if cbid == 135 || cbid == 242 || cbid == 370 || cbid == 371 {
-            5
-        } else if cbid == 137 {
-            1
-        } else if cbid == 147 || cbid == 247 {
-            2
-        } else if cbid == 131 || cbid == 239 {
-            3
-        } else if cbid == 165 || cbid == 126 {
-            4
-        } else {
-            0
-        }
+        runtime_sync_action(cbid)
     } else if domain == 1 {
         if cbid == 119 || cbid == 441 || cbid == 587 || cbid == 588 {
             5
@@ -696,22 +719,7 @@ pub fn etbl_is_graph_update(id: u32) -> bool {
 #[allow(clippy::manual_range_contains)]
 pub fn etbl_is_ptsz_api(domain: u32, id: u32) -> bool {
     if domain == 7 {
-        id == 214
-            || id == 225
-            || id == 228
-            || id == 235
-            || id == 236
-            || id == 239
-            || id == 242
-            || id == 244
-            || id == 246
-            || id == 247
-            || id == 250
-            || id == 270
-            || id == 371
-            || id == 431
-            || id == 442
-            || id == 506
+        runtime_ptsz(id)
     } else {
         (id >= 418 && id <= 442)
             || id == 478

@@ -1,5 +1,5 @@
-// Command offsets, values and five configured global counters come from
-// the target's PMM profile. They are not part of the PMA packet format.
+// Only an explicit event profile supplies the five event registers.
+// Automatic profiles expose domain clocks at +0x78.
 #include "../../tests/abi/profiler_params.h"
 
 static int pmm_command(const rupti_rm *rm, const char *name, const uint32_t *pair) {
@@ -95,8 +95,35 @@ done:
     return rc;
 }
 
+static unsigned pm_domain_count(const rupti_topology *top) {
+    return top->architecture == 0x1b0 && top->implementation == 0xb ? 2 : 4;
+}
+
+static int stop_programmed(const rupti_rm *rm, const uint32_t profile[9],
+                           const rupti_topology *top) {
+    int rc = 0;
+    // Words 0..3 are START/RELEASE pairs for SM0. Words 4..7 are
+    // the selected domains' clock offsets, each at base + 0x78.
+    for (unsigned d = 0; d < pm_domain_count(top); ++d) {
+        uint32_t base = profile[4 + d] - 0x78;
+        uint32_t pair[] = {base + 0x9c, 0};
+        int status = pmm_command(rm, "STOP PMM", pair);
+        if (!rc)
+            rc = status;
+    }
+    return rc;
+}
+
 static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile,
-                        const rupti_topology *top) {
+                       unsigned domains) {
+    // Only the caller-supplied event profile goes through CUPTI.
+    if (domains != 0) {
+        uint32_t prev[4] = {0};
+        int rc = counters(rm, profile + 4, prev, domains, 1);
+        if (!rc)
+            rc = workload();
+        return rc ? rc : counters(rm, profile + 4, prev, domains, 0);
+    }
     // Use the same shared collector instance that the CUPTI shim resolves.
     void *lib = dlopen("librupti_cupti.so", RTLD_NOW | RTLD_GLOBAL);
     void *host = dlopen("librupti.so", RTLD_NOW | RTLD_GLOBAL);
@@ -119,18 +146,6 @@ static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile
         }
     } else {
         fprintf(stderr, "[PM] missing librupti.so or librupti_cupti.so in loader path\n");
-    }
-    const uint32_t gb202[] = {0x200800, 0x200a00, 0x180400, 0x200000};
-    const uint32_t gb100[] = {0x180a00, 0x181e00, 0x201800, 0x24c000};
-    const uint32_t gb20b[] = {0x180400, 0x181000, 0x200200, 0x240000};
-    const uint32_t hopper[] = {0x180400, 0x181000, 0x200800, 0x244000};
-    const uint32_t *domains = top->architecture == 0x1a0 ? gb100 :
-        top->architecture == 0x1b0 ? (top->implementation == 0xb ? gb20b : gb202) :
-        top->architecture == 0x180 ? hopper : gb20b;
-    for (unsigned i = 0; domains && i < 4; ++i) {
-        uint32_t pair[] = {domains[i] + 0x9c, 0};
-        int status = pmm_command(rm, "STOP PMM", pair);
-        if (!rc) rc = status;
     }
     if (host)
         dlclose(host);

@@ -15,8 +15,8 @@ use rupti::cupti_ops::{
     PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_metric_with_peaks, lts_window_representable, metric_slot_mask, sysclk_cycles_to_ns,
-    throughput_window_representable, SampleRing,
+    eval_metric_with_peaks, lts_window_representable, periodic_metric_slot_mask,
+    sysclk_cycles_to_ns, throughput_window_representable, SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -35,6 +35,7 @@ const CLOCK_MONOTONIC_RAW: c_int = 4;
 const TIMER_ABSTIME: c_int = 1;
 const EINTR: c_int = 4;
 const EACCES: c_int = 13;
+const EBUSY: c_int = 16;
 const ENODEV: c_int = 19;
 
 // Thin pointers give callers a contiguous C array. All entries point to
@@ -91,7 +92,7 @@ static METRICS: [MetricGroup; 3] = [
         c"sm__warps_active", c"Active warps relative to peak", c"sm", c"percent",
             [c".avg.pct_of_peak_sustained_active" => 3];
         c"sm__pipe_tensor_cycles_active", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+            [c".sum" => 4];
         c"l1tex__t_sectors", c"L1 texture cache sectors", c"l1tex", c"sector",
             [c".sum" => 6];
         c"lts__t_sectors", c"L2 cache sectors", c"lts", c"sector",
@@ -111,7 +112,7 @@ static METRICS: [MetricGroup; 3] = [
         c"pcie__write_bytes", c"PCIe bytes written", c"pcie", c"byte",
             [c".sum" => 15, c".sum.per_second" => 30];
         c"sm__pipe_tensor_cycles_active_realtime", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+            [c".sum" => 4];
         c"dramc__bytes", c"DRAM bytes transferred", c"dram", c"byte",
             [c".sum" => 9, c".sum.per_second" => 24];
         c"dramc__bytes_read", c"DRAM bytes read", c"dram", c"byte",
@@ -526,6 +527,10 @@ struct Reader {
 }
 
 impl Reader {
+    fn owns_collector(&self) -> bool {
+        self.close.is_some() || self.close_gen.is_some()
+    }
+
     const fn empty() -> Self {
         Self {
             full: None,
@@ -566,7 +571,7 @@ struct CtrlState {
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
-    pending_close: bool, // Unpublished reader still needs closing.
+    pending_close: bool, // Close is owed until success or confirmed loss.
     available: u32,
     consumed: u64,
     session: u32,
@@ -654,6 +659,7 @@ static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; 
 static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
 static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+static SYM_SUPPORTED: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -738,7 +744,7 @@ unsafe fn select_metrics(
         let Some(id) = buf.get(..len).and_then(find_metric) else {
             return 27;
         };
-        let slot_mask = metric_slot_mask(id);
+        let slot_mask = periodic_metric_slot_mask(id);
         if slot_mask == 0 {
             return 27;
         }
@@ -917,13 +923,16 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
             fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_CLOSE, c"rupti_pm_auto_close")),
         )
     };
-    let Some(stop_fn) = stop else {
+    // A generation-only close needs an atomic open returning its identity.
+    if stop.is_none() && (close_gen.is_none() || r.auto_open_peaks.is_none()) {
         return -ENODEV;
-    };
+    }
     let rc = if let Some(open) = r.auto_open_peaks {
         let status = unsafe { open(ordinal, peaks) };
         if status == 0 && peaks[2] == 0 {
-            unsafe { stop_fn(ordinal) };
+            if let Some(stop_fn) = stop {
+                unsafe { stop_fn(ordinal) };
+            }
             return -ENODEV;
         }
         status
@@ -933,7 +942,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
         return -ENODEV;
     };
     if rc == 0 {
-        r.close = Some(stop_fn);
+        r.close = stop;
         r.close_gen = close_gen;
     }
     rc
@@ -941,8 +950,8 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
 
 unsafe fn open_reader(
     ordinal: u32,
-    out_reader: &mut Reader,
-    out_avail: &mut u32,
+    cfg: &mut RunConfig,
+    ctrl: &mut CtrlState,
     peaks: &mut [u64; 3],
 ) -> c_int {
     let mut r = Reader::empty();
@@ -982,12 +991,35 @@ unsafe fn open_reader(
             return 13; // Retry the snapshot to borrow the concurrent opener's collector.
         }
     }
-    *out_reader = r;
-    *out_avail = if r.close.is_some() || reading.peak_warps != 0 {
+    cfg.reader = r;
+    ctrl.available = if r.owns_collector() || reading.peak_warps != 0 {
         PM_ALL_METRICS
     } else {
         PM_BASIC_METRICS
     };
+    if rc == 0 {
+        let query: Option<extern "C" fn(u32, u64) -> i32> = unsafe {
+            fn_from_ptr(ffi::load_rupti_sym(
+                &SYM_SUPPORTED,
+                c"rupti_pm_supported_counters",
+            ))
+        };
+        if let Some(query) = query {
+            let supported = query(ordinal, peaks[2]);
+            if supported < 0 {
+                // A successful auto-open still owns the collector on query failure.
+                if r.close.is_some() || r.close_gen.is_some() {
+                    cfg.device = ordinal;
+                    if unsafe { capture_owned_peaks(cfg, ctrl, *peaks) } == 0 {
+                        ctrl.pending_close = true;
+                        unsafe { retry_pending_close(cfg, ctrl) };
+                    }
+                }
+                return profiler_pm_status(supported);
+            }
+            ctrl.available &= supported as u32;
+        }
+    }
     profiler_pm_status(rc)
 }
 
@@ -1329,11 +1361,11 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            // Only a generation-bound stop can skip the SM-only ownership check.
+            // During teardown peaks can be busy until stop completes. A checked
+            // stop validates ownership under the slot lock even while closing.
             if ctrl.peaks_ok
                 && (cfg.reader.stream_stop_gen.is_none()
-                    || disabling
-                    || ctrl.config.mask & PM_PEAK_SLOT_MASK != 0)
+                    || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
             {
                 let status = collector_status(ctrl, cfg.device);
                 if status != 0 {
@@ -1373,7 +1405,7 @@ fn legacy_collector_missing(cfg: &RunConfig) -> bool {
 }
 
 fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
-    // After a successful stop, close_gen checks ownership under the slot lock.
+    // The bound close checks ownership under the slot lock, even with DMA still running.
     if rc == 0 && ctrl.peaks_ok && cfg.reader.close_gen.is_some() {
         return 0;
     }
@@ -1384,17 +1416,34 @@ fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
 }
 
 unsafe fn disable_pm_slot(slot: &ProfilerSlot, unloading: bool) -> c_int {
-    let rc = unsafe { stop_worker(slot, true, unloading) };
+    let stop_rc = unsafe { stop_worker(slot, true, unloading) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    // An external close can leave peaks busy, blocking unchecked stop.
+    // Let close_gen stop DMA under the slot lock. Keep running set until
+    // the close succeeds or the identity check confirms loss.
+    let rc = if stop_rc == -EBUSY
+        && ctrl.dma_stream
+        && ctrl.running
+        && ctrl.peaks_ok
+        && cfg.reader.stream_stop_gen.is_none()
+        && cfg.reader.close_gen.is_some()
+    {
+        0
+    } else {
+        stop_rc
+    };
     if rc != 0 && rc != -ENODEV {
         return profiler_pm_status(rc);
     }
     // Even ENODEV can come from the ioctl while the original client is live.
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
     let owner = cleanup_status(ctrl, cfg, rc);
     if owner == 0 {
         if rc != 0 {
             return profiler_pm_status(rc);
         }
+        // Keep the handle and identity for Disable or Finalize on any
+        // unconfirmed failure, including ENODEV followed by busy peaks.
+        ctrl.pending_close = true;
         let close_rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
         if close_rc == -ENODEV {
             let status = cleanup_status(ctrl, cfg, close_rc);
@@ -1959,6 +2008,13 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
     let ctrl = unsafe { &mut *slot.ctrl.get() };
     if !slot.object.load(Ordering::Acquire).is_null() {
+        if ctrl.pending_close {
+            return 13;
+        }
+        let status = collector_status(ctrl, p.device_index as u32);
+        if status != 0 {
+            return profiler_pm_status(status);
+        }
         return unsafe { write_availability(p, ctrl.available) };
     }
     let cfg = unsafe { &mut *slot.cfg.get() };
@@ -1968,19 +2024,18 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     }
     cfg.device = p.device_index as u32;
     let mut peaks = [0; 3];
-    let mut mask = 0;
-    let rc = unsafe { open_reader(cfg.device, &mut cfg.reader, &mut mask, &mut peaks) };
+    let rc = unsafe { open_reader(cfg.device, cfg, ctrl, &mut peaks) };
     if rc != 0 {
         return rc;
     }
     if cfg.reader.close.is_none() && cfg.reader.close_gen.is_none() {
-        return unsafe { write_availability(p, mask) };
+        return unsafe { write_availability(p, ctrl.available) };
     }
     let identity = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
     if identity != 0 {
         return identity;
     }
-    let status = unsafe { write_availability(p, mask) };
+    let status = unsafe { write_availability(p, ctrl.available) };
     ctrl.pending_close = true;
     let close_rc = unsafe { retry_pending_close(cfg, ctrl) };
     if close_rc != 0 {
@@ -2004,12 +2059,12 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return pending;
     }
     let mut peaks = [0; 3];
-    let rc = unsafe { open_reader(dev, &mut cfg.reader, &mut ctrl.available, &mut peaks) };
+    let rc = unsafe { open_reader(dev, cfg, ctrl, &mut peaks) };
     if rc != 0 {
         return rc;
     }
     cfg.device = dev;
-    if cfg.reader.close.is_some() {
+    if cfg.reader.owns_collector() {
         let status = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
         if status != 0 {
             return status;
@@ -2033,6 +2088,9 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
             addr_of!((*params).trigger_mode).read(),
         )
     };
+    if ctrl.pending_close {
+        return 13;
+    }
     if ctrl.running
         || ctrl.stopped
         || interval == 0
@@ -2103,7 +2161,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let ctrl = &*slot.ctrl.get();
         (ctrl.peak_gen, ctrl.config.mask)
     };
-    let owned = reader.close.is_some();
+    let owned = reader.owns_collector();
     let dma = owned && reader.stream_stop.is_some() && reader.stream_drain.is_some();
     let status = profiler_backend_status(owned, dma);
     if status != 0 {
@@ -2159,6 +2217,9 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let slot = unsafe { &*slot };
     {
         let ctrl = unsafe { &mut *slot.ctrl.get() };
+        if ctrl.pending_close {
+            return 13;
+        }
         if ctrl.running
             || ctrl.stopped
             || !profiler_valid_plan(ctrl.config.signature, ctrl.config.mask)
@@ -2168,7 +2229,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg` or `previous`.
         let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
         // DMA primes from its first packet. Only borrowed collectors need a baseline.
-        if cfg.reader.close.is_some() {
+        if cfg.reader.owns_collector() {
             match checked_peaks(ctrl, cfg.device) {
                 Ok([dram, _, generation]) => {
                     ctrl.peak_gen = generation;
@@ -2259,7 +2320,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if err == 0
         && profiler_stop_snapshot(
-            cfg.reader.close.is_some(),
+            cfg.reader.owns_collector(),
             dma_stream,
             slot.published.load(Ordering::SeqCst),
         )

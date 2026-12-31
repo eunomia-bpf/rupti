@@ -125,6 +125,10 @@ int rupti_pm_attach_full(const rupti_counter_source *, const uint32_t extra[15],
 int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_snapshot *);
 int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
+/* Both opens, Start, drain and peaks return -EBUSY during teardown.
+ * Capabilities and snapshots return -ENODEV. Keep the original generation
+ * for a checked close retry. On a live slot auto_open returns 0 and
+ * auto_open_peaks returns -EEXIST. */
 int rupti_pm_auto_close(uint32_t ordinal);
 /* out[0] DRAM bytes/s, out[1] LTS sectors/s (zero rates mean unavailable),
  * out[2] nonzero collector generation. All three belong to one publication. */
@@ -157,6 +161,10 @@ int rupti_pm_stop(const rupti_rm *, uint32_t channel, int pc_window);
 int rupti_pm_update(const rupti_rm *, rupti_cursor *);
 int rupti_pm_credits(const rupti_rm *, uint32_t channel, const uint16_t *, size_t);
 int rupti_pm_stream_enable(const rupti_rm *, const rupti_profile *, const rupti_topology *);
+/* Mask bits select snapshot words. Bit 5 is issued instructions.
+ * Tensor cycles (bit 1) and elapsed cycles (bit 4) use different TPCs. */
+int rupti_pm_supported_counters(uint32_t ordinal, uint64_t generation);
+int rupti_pm_stream_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_topology_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_exec(const rupti_rm *, const rupti_profile *, rupti_batch *);
 int rupti_pc_program(const rupti_rm *, const rupti_profile *, rupti_batch *, uint32_t channel,

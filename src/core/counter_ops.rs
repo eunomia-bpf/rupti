@@ -12,6 +12,10 @@ pub const BOUNDS: ChipProfile = ChipProfile {
     read_end: 0x2000000,
     write_end: 0x2000000,
 };
+/// All supported muxes lie inside the ordinary RM register window.
+pub fn profile_for(_v: pma::Variant, _offset: u32) -> ChipProfile {
+    BOUNDS
+}
 pub const DEVICE: u32 = 0x10000001;
 pub const SUB: u32 = 0x10000002;
 pub const PROFILER_OBJ: u32 = 0x30000001;
@@ -72,7 +76,15 @@ pub struct StreamAcc {
     pub cur_sm0_parts: u32,
 }
 
+pub struct MuxJournal {
+    pub available: u32,
+    pub dirty: u32,
+    pub saved: [u32; 16],
+}
+
 pub struct ClientState {
+    pub closing: bool,
+    pub release_remaining: u8,
     pub root: RmIds,
     pub gpu: i32,
     pub map_fd: i32,
@@ -84,6 +96,7 @@ pub struct ClientState {
     pub max_tpc: u32,
     pub armed_bases: [u32; 13],
     pub armed_count: usize,
+    pub mux: MuxJournal,
     pub stream: StreamAcc,
 }
 
@@ -153,15 +166,27 @@ pub trait CounterOs: GpuOs {
     fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology);
     fn pm_open(&mut self, prof: RmIds) -> i32;
     fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32;
-    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32;
+    fn pm_stop(&mut self, prof: RmIds, channel: u32, remaining: &mut u8) -> i32;
     fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32;
-    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]);
+    fn pm_program(
+        &mut self,
+        prof: RmIds,
+        bounds: &ChipProfile,
+        top: &Topology,
+    ) -> (i32, [u32; 9], u32);
     fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32;
     fn pm_exec(&mut self, prof: RmIds, bounds: &ChipProfile, batch: &mut Batch) -> i32;
     fn pm_update(&mut self, prof: RmIds, cur: &mut Cursor) -> i32;
     fn rm_map(&mut self, root: RmIds, fd: i32, map: &mut MapState) -> i32;
     fn rm_unmap(&mut self, root: RmIds, map: &mut MapState) -> i32;
-    fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32;
+    fn release_domains(
+        &mut self,
+        prof: RmIds,
+        v: pma::Variant,
+        bounds: &ChipProfile,
+        topo: (u32, u32, &[u32; 32]),
+        available: u32,
+    ) -> i32;
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64);
     fn acquire_fence(&mut self);
     fn read_pma_packet(&self, base: usize, offset: u64) -> [u32; 8];
@@ -249,8 +274,8 @@ pub fn read_snapshot_ops<O: CounterOs>(
     active: &ActiveState,
 ) -> (i32, Option<FullSnapshot>) {
     // Owned PMM profiles expose domain clocks at +0x78. Only DMA carries events.
-    if active.owned.is_some() {
-        return (-95, None);
+    if let Some(client) = active.owned.as_ref() {
+        return (if client.closing { -19 } else { -95 }, None);
     }
     let src = &active.source;
     let bounds = ChipProfile {
@@ -382,6 +407,8 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
     (
         0,
         Some(ClientState {
+            closing: false,
+            release_remaining: 5,
             root: RmIds {
                 fd,
                 client: obj,
@@ -404,6 +431,11 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
             max_tpc: 0,
             armed_bases: [0; 13],
             armed_count: 0,
+            mux: MuxJournal {
+                available: 0,
+                dirty: 0,
+                saved: [0; 16],
+            },
             stream: StreamAcc::default(),
         }),
     )
@@ -825,48 +857,52 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
 }
 
 pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    client.closing = true;
     let profiler = client_profiler(client.root);
-    let mut rc = client_stop_periodic_ops(os, client);
-    if client.mapping.address != 0 {
-        let unmap = os.rm_unmap(client.root, &mut client.mapping);
-        if rc == 0 {
-            rc = unmap;
-        }
+    let rc = client_stop_periodic_ops(os, client);
+    if rc != 0 {
+        return rc;
     }
-    if let Some(v) = client.programmed.take() {
-        if client.armed_count > 0 {
-            let drc =
-                disarm_stream_units_ops(os, profiler, &client.armed_bases, client.armed_count);
-            if rc == 0 {
-                rc = drc;
-            }
-            if drc == 0 {
-                client.armed_count = 0;
-            }
+    // Retire each handle only after its release succeeds. A failed RM
+    // unmap can still own the linear mapping after munmap succeeded.
+    if client.mapping.address != 0 || client.mapping.linear != 0 {
+        let rc = os.rm_unmap(client.root, &mut client.mapping);
+        if rc != 0 {
+            return rc;
         }
-        let rel = os.release_domains(profiler, v, &BOUNDS);
-        if rc == 0 {
-            rc = rel;
-        }
+        client.mapping.linear = 0;
     }
-    if let Some(channel) = client.channel.take() {
-        let stop = os.pm_stop(profiler, channel);
-        if rc == 0 {
-            rc = stop;
+    if let Some(v) = client.programmed {
+        let rc = os.release_domains(
+            profiler,
+            v,
+            &BOUNDS,
+            (client.gpcs, client.max_tpc, &client.gpc_masks),
+            client.mux.available,
+        );
+        if rc != 0 {
+            return rc;
         }
+        client.programmed = None;
+    }
+    if let Some(channel) = client.channel {
+        let rc = os.pm_stop(profiler, channel, &mut client.release_remaining);
+        if rc != 0 {
+            return rc;
+        }
+        client.channel = None;
     }
     if client.root.client != 0 {
-        let free = os.rm_free(client.root);
-        client.root.client = 0;
-        if rc == 0 {
-            rc = free;
+        let rc = os.rm_free(client.root);
+        if rc != 0 {
+            return rc;
         }
+        client.root.client = 0;
     }
-    rc
+    0
 }
 
-pub fn client_drop_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
-    let rc = client_release_ops(os, client);
+fn close_client_fds<O: CounterOs>(os: &mut O, client: &mut ClientState) {
     if client.map_fd >= 0 {
         os.close_fd(client.map_fd);
         client.map_fd = -1;
@@ -879,6 +915,12 @@ pub fn client_drop_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i3
         os.close_fd(client.root.fd);
         client.root.fd = -1;
     }
+}
+
+/// Failed construction has no published slot to retry. Always release its fds.
+pub fn client_drop_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    let rc = client_release_ops(os, client);
+    close_client_fds(os, client);
     rc
 }
 
@@ -957,16 +999,25 @@ fn client_setup_program_map_ops<O: CounterOs>(
     buf_size: u64,
 ) -> (i32, [u32; 5], [u32; 15], u32) {
     let profiler = client_profiler(client.root);
-    let (pr_rc, profile) = os.pm_program(profiler, &BOUNDS, top);
+    let (pr_rc, profile, available) = os.pm_program(profiler, &BOUNDS, top);
     if pr_rc != 0 {
         return (pr_rc, [0; 5], [0; 15], 0);
     }
+    client.mux.available = available;
     client.programmed = Some(v);
-    let en_rc = os.pm_stream_enable(profiler, &BOUNDS, top);
+    // Periodic collectors arm only after mapping, reconciliation and PTIMER.
+    let en_rc = if pma::pm_periodic_start_index(v).is_some() {
+        0
+    } else {
+        os.pm_stream_enable(profiler, &BOUNDS, top)
+    };
     if en_rc != 0 {
         return (en_rc, [0; 5], [0; 15], 0);
     }
-    let Some(extra) = pma::pmm_extra_registers(v) else {
+    let Some(domains) = pma::initial_domains(v, top.gpcs, top.max_tpc, &top.masks) else {
+        return (-95, [0; 5], [0; 15], 0);
+    };
+    let Some(extra) = pma::pmm_extra_registers_at(domains) else {
         return (-95, [0; 5], [0; 15], 0);
     };
     if count_topology_sms(top) == 0 {
@@ -1012,6 +1063,9 @@ fn client_setup_inner_ops<O: CounterOs>(
     let Some(v) = pma::variant(top.architecture, top.implementation) else {
         return (-95, [0; 5], [0; 15], 0);
     };
+    if !pma::stream_topology_valid(v, top.gpcs, top.max_tpc) {
+        return (-22, [0; 5], [0; 15], 0);
+    }
     let (src, buf_size) = client_setup_stream_ops(os, client, &top, v);
     if src != 0 {
         return (src, [0; 5], [0; 15], 0);
@@ -1070,20 +1124,28 @@ pub fn auto_open_slot_ops<O: CounterOs>(
 }
 
 pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
-    let has_owned = match slot {
-        Some(s) => s.owned.is_some(),
-        None => false,
-    };
-    if !has_owned {
+    let Some(active) = slot.as_mut() else {
         return 0;
+    };
+    let Some(client) = active.owned.as_mut() else {
+        return 0;
+    };
+    client.closing = true;
+    let stop = stream_stop_slot_ops(os, slot, true);
+    if stop != 0 {
+        return stop;
     }
-    let mut rc = 0i32;
-    if let Some(active) = slot.take() {
-        if let Some(mut client) = active.owned {
-            rc = client_drop_ops(os, &mut client);
+    if let Some(active) = slot {
+        if let Some(client) = active.owned.as_mut() {
+            let rc = client_release_ops(os, client);
+            if rc != 0 {
+                return rc;
+            }
+            close_client_fds(os, client);
         }
     }
-    rc
+    *slot = None;
+    0
 }
 
 fn record_stream_error(
@@ -1114,12 +1176,13 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     batch: &mut Batch,
+    bounds: &ChipProfile,
 ) -> (i32, bool, bool) {
     let submitted = batch.count;
     if submitted == 0 {
         return (0, false, false);
     }
-    let rc = os.pm_exec(profiler, &BOUNDS, batch);
+    let rc = os.pm_exec(profiler, bounds, batch);
     let returned = batch.count;
     batch.count = 0;
     if rc != 0 {
@@ -1143,58 +1206,127 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
     }
 }
 
+// Journal bits 0..9 are broadcast muxes and 10..15 are TPC unicasts.
+// Reconstruct offsets from the immutable topology during teardown.
+fn mux_op(v: pma::Variant, topo: (u32, u32, &[u32; 32]), i: u32) -> Option<(u32, u32, u32)> {
+    if i < 10 {
+        return pma::pmm_unit_mux_write(v, i);
+    }
+    let group = i - 10;
+    let (g, _, local) = pma::pmm_stream_tpc_slot(topo.0, topo.1, topo.2, group)?;
+    pma::pmm_tpc_mux_write(v, g, local, group)
+}
+
+fn mux_slots(v: pma::Variant, i: u32) -> u32 {
+    if i < 10 {
+        pma::mux_slots_for(v, i)
+    } else {
+        pma::pmm_tpc_mux_slot_mask(i - 10)
+    }
+}
+
+fn write_mux<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    op: (u32, u32, u32),
+) -> (i32, bool, bool) {
+    let (off, val, mask) = op;
+    let mut batch = Batch::empty(0);
+    let _ = push_write_ops(&mut batch, off, val, mask);
+    exec_stream_batch_ops(os, profiler, &mut batch, &profile_for(v, off))
+}
+
+// A failed read cannot have modified the register, even on a short reply.
+fn program_mux<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    op: (u32, u32, u32),
+    journal: &mut MuxJournal,
+    i: u32,
+) -> (i32, bool, bool) {
+    if journal.dirty & (1u32 << i) == 0 {
+        let mut batch = Batch::empty(0);
+        batch.count = 1;
+        batch.ops[0].op = 0;
+        batch.ops[0].offset = op.0;
+        batch.ops[0].mask = u32::MAX;
+        let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch, &BOUNDS);
+        if rc != 0 {
+            return (rc, ioctl, false);
+        }
+        journal.saved[i as usize] = batch.ops[0].value;
+    }
+    write_mux(os, profiler, v, op)
+}
+
+pub fn clear_muxes_ops<O: CounterOs>(
+    os: &mut O,
+    profiler: RmIds,
+    v: pma::Variant,
+    topo: (u32, u32, &[u32; 32]),
+    journal: &mut MuxJournal,
+    keep: u32,
+) -> i32 {
+    let mut i = 16u32;
+    let mut first = 0;
+    while i > 0 {
+        i -= 1;
+        let bit = 1u32 << i;
+        if journal.dirty & bit != 0 && keep & mux_slots(v, i) == 0 {
+            let rc = if let Some((off, _, mask)) = mux_op(v, topo, i) {
+                write_mux(
+                    os,
+                    profiler,
+                    v,
+                    (off, journal.saved[i as usize] & mask, mask),
+                )
+                .0
+            } else {
+                -22
+            };
+            if rc == 0 {
+                journal.dirty &= !bit;
+            } else if first == 0 {
+                first = rc;
+            }
+        }
+    }
+    first
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn program_stream_muxes_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     v: pma::Variant,
-    gpcs: u32,
-    max_tpc: u32,
-    masks: &[u32; 32],
+    topo: (u32, u32, &[u32; 32]),
     slot_errors: &mut [SlotFailure; 13],
     seq: &mut u32,
+    journal: &mut MuxJournal,
 ) -> u32 {
-    let mut mux_units = 0x1fffu32;
+    let mut routes = pma::stream_routes(v, journal.available);
     let mut i = 0u32;
-    while i < 7 {
-        if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
-            let mut batch = Batch::empty(0);
-            let _ = push_write_ops(&mut batch, off, val, mask);
-            let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
-            if rc != 0 {
-                let slots = pma::pmm_unit_mux_slot_mask(i);
-                mux_units &= !slots;
-                record_stream_error(slot_errors, slots, rc, ioctl, seq);
+    while i < 16 {
+        let slots = mux_slots(v, i);
+        if routes & slots != 0 {
+            if let Some(op) = mux_op(v, topo, i) {
+                let (rc, ioctl, uncertain) = program_mux(os, profiler, v, op, journal, i);
+                if rc == 0 || uncertain {
+                    journal.dirty |= 1u32 << i;
+                }
+                if rc != 0 {
+                    routes &= !slots;
+                    record_stream_error(slot_errors, slots, rc, ioctl, seq);
+                }
+            } else if i >= 10 {
+                routes &= !slots;
             }
         }
         i += 1;
     }
-    let mut group = 0u32;
-    while group < 6 {
-        let mut ok = false;
-        if let Some((gpc, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
-            if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
-                let mut batch = Batch::empty(0);
-                let _ = push_write_ops(&mut batch, off, val, mask);
-                let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
-                ok = rc == 0;
-                if !ok {
-                    record_stream_error(
-                        slot_errors,
-                        pma::pmm_tpc_mux_slot_mask(group),
-                        rc,
-                        ioctl,
-                        seq,
-                    );
-                }
-            }
-        }
-        if !ok {
-            mux_units &= !pma::pmm_tpc_mux_slot_mask(group);
-        }
-        group += 1;
-    }
-    mux_units
+    routes
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1220,24 +1352,32 @@ pub fn program_stream_units_ops<O: CounterOs>(
         }
         let mut have_tpc = true;
         let mut gpc = 0u32;
-        let mut local_tpc = 0u32;
+        let mut tpc = 0u32;
         if let Some(group) = pma::pmm_stream_slot_tpc(slot) {
-            if let Some((g, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
+            if let Some((g, physical, local)) =
+                pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group)
+            {
                 gpc = g;
-                local_tpc = local;
+                tpc = match v {
+                    pma::Variant::Hopper
+                    | pma::Variant::Gb100
+                    | pma::Variant::Gb202
+                    | pma::Variant::Gb20b => physical,
+                    _ => local,
+                };
             } else {
                 have_tpc = false;
             }
         }
         if have_tpc {
-            if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) {
+            if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, tpc, slot) {
                 // Each optional unit is programmed all-or-none, independently of its peers.
                 let mut batch = Batch::empty(0);
                 let mut step = 0u32;
                 let mut more = true;
                 while more {
                     if let Some((off, val)) =
-                        pma::pmm_metric_program_write(base, profile, tag, step)
+                        pma::pmm_metric_program_write_for(v, base, profile, tag, step)
                     {
                         let _ = push_write_ops(&mut batch, off, val, u32::MAX);
                         step = step.saturating_add(1);
@@ -1245,7 +1385,8 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let (rc, ioctl, maybe_committed) = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl, maybe_committed) =
+                    exec_stream_batch_ops(os, profiler, &mut batch, &BOUNDS);
                 if rc != 0 {
                     record_stream_error(slot_errors, 1u32 << slot, rc, ioctl, seq);
                     if maybe_committed && armed_count < 13 {
@@ -1264,6 +1405,7 @@ pub fn program_stream_units_ops<O: CounterOs>(
     (armed_count, armed_units)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_periodic_setup_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
@@ -1272,11 +1414,16 @@ pub fn prepare_periodic_setup_ops<O: CounterOs>(
     interval_ns: u64,
     required_mask: u32,
     armed: &mut [u32; 13],
+    journal: &mut MuxJournal,
 ) -> (i32, usize, u32) {
-    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+    let supported = pma::pmm_supported_counter_mask(v);
+    if required_mask & !supported != 0 {
         return (-95, 0, 0);
     }
     let (gpcs, max_tpc, masks) = topo;
+    if !pma::stream_topology_valid(v, gpcs, max_tpc) {
+        return (-95, 0, 0);
+    }
     if pma::pm_periodic_ticks(v, interval_ns).is_none() {
         return (
             if pma::pm_interval_valid(interval_ns) {
@@ -1315,16 +1462,8 @@ pub fn prepare_periodic_setup_ops<O: CounterOs>(
     }
     let mut slot_errors = [SlotFailure::none(); 13];
     let mut seq = 0;
-    let mux_units = program_stream_muxes_ops(
-        os,
-        profiler,
-        v,
-        gpcs,
-        max_tpc,
-        masks,
-        &mut slot_errors,
-        &mut seq,
-    );
+    let mux_units =
+        program_stream_muxes_ops(os, profiler, v, topo, &mut slot_errors, &mut seq, journal);
     let (armed_count, armed_units) = program_stream_units_ops(
         os,
         profiler,
@@ -1342,10 +1481,16 @@ pub fn prepare_periodic_setup_ops<O: CounterOs>(
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
     }
-    if required_mask & !pma::pmm_armed_counter_mask(armed_units) != 0 {
-        let fail_rc = pma::pmm_programming_error(required_mask, armed_units, &slot_errors, -95);
+    let routed = pma::routed_units(armed_units, mux_units);
+    if required_mask & !(pma::pmm_armed_counter_mask(routed) & supported) != 0 {
+        let fail_rc = pma::pmm_programming_error(required_mask, routed, &slot_errors, -95);
         let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
         return (fail_rc, if drc == 0 { 0 } else { armed_count }, 0);
+    }
+    let clear = clear_muxes_ops(os, profiler, v, topo, journal, routed);
+    if clear != 0 {
+        let drc = disarm_stream_units_ops(os, profiler, armed, armed_count);
+        return (clear, if drc == 0 { 0 } else { armed_count }, 0);
     }
     (0, armed_count, idx)
 }
@@ -1831,7 +1976,7 @@ pub fn drain_client_ops<O: CounterOs>(
     if (cur.available & 31) == 0 {
         client.stream.overflow_remnant = false;
     } else if !streaming
-        && (avail == 0 || (!client.stream.overflow_seen && !client.stream.overflow_remnant))
+        && (avail == 0 || !(client.stream.overflow_seen | client.stream.overflow_remnant))
     {
         // Ordinary partial tails wait intact. After a gap, decode any late
         // complete packets and let the confirmation handle the new suffix.
@@ -1903,7 +2048,74 @@ pub fn discard_stream_backlog_ops<O: CounterOs>(os: &mut O, client: &mut ClientS
     0
 }
 
+fn cleanup_idle_muxes<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    if client.mux.dirty == 0
+        || client.stream.streaming
+        || client.armed_count != 0
+        || client.stream.trigger_dirty
+    {
+        return 0;
+    }
+    let Some(v) = client.programmed else {
+        return -95;
+    };
+    clear_muxes_ops(
+        os,
+        client_profiler(client.root),
+        v,
+        (client.gpcs, client.max_tpc, &client.gpc_masks),
+        &mut client.mux,
+        0,
+    )
+}
+
 pub fn stream_start_slot_ops<O: CounterOs>(
+    os: &mut O,
+    slot: &mut Option<ActiveState>,
+    ns: u64,
+    required: u32,
+    checked: bool,
+) -> i32 {
+    // A rejected plan must not even retry a previous shutdown.
+    if let Some(active) = slot.as_mut() {
+        if let Some(client) = active.owned.as_mut() {
+            if client.closing || (client.stream.gen_owned && !checked) {
+                return -16;
+            }
+            if let Some(v) = client.programmed {
+                if required
+                    & !pma::topology_counter_mask(
+                        v,
+                        client.gpcs,
+                        client.max_tpc,
+                        &client.gpc_masks,
+                        client.mux.available,
+                    )
+                    != 0
+                {
+                    return -95;
+                }
+            }
+            if client.mux.dirty != 0 && !client.stream.streaming {
+                let rc = stream_stop_slot_ops(os, slot, checked);
+                if rc != 0 {
+                    return rc;
+                }
+            }
+        }
+    }
+    let rc = start_attempt_ops(os, slot, ns, required, checked);
+    if rc != 0 {
+        if let Some(active) = slot.as_mut() {
+            if let Some(client) = active.owned.as_mut() {
+                let _ = cleanup_idle_muxes(os, client);
+            }
+        }
+    }
+    rc
+}
+
+fn start_attempt_ops<O: CounterOs>(
     os: &mut O,
     slot: &mut Option<ActiveState>,
     interval_ns: u64,
@@ -1926,7 +2138,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         return -22;
     }
     // Reject unknown slots before disarming an earlier configuration.
-    if required_mask & !crate::cupti_ops::PM_ALL_METRICS != 0 {
+    if required_mask & !pma::pmm_supported_counter_mask(v) != 0 {
         return -95;
     }
     if client.stream.streaming || client.stream.tail_pending {
@@ -1960,6 +2172,7 @@ pub fn stream_start_slot_ops<O: CounterOs>(
         interval_ns,
         required_mask,
         &mut armed,
+        &mut client.mux,
     );
     let (rc, armed_count, trigger_dirty, backlog_dirty, start_ts) = if setup_rc == 0 {
         activate_periodic_stream_ops(os, client, v, interval_ns, idx, &armed, count)
@@ -2014,7 +2227,11 @@ pub fn stream_stop_slot_ops<O: CounterOs>(
     if client.stream.gen_owned && !gen_checked {
         return -16;
     }
-    client_stop_periodic_ops(os, client)
+    let rc = client_stop_periodic_ops(os, client);
+    if rc != 0 {
+        return rc;
+    }
+    cleanup_idle_muxes(os, client)
 }
 
 pub fn stream_drain_slot_ops<O: CounterOs>(
@@ -2027,7 +2244,7 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
         return (-19, 0, false);
     };
     if let Some(client) = active.owned.as_ref() {
-        if client.stream.gen_owned && !gen_checked {
+        if client.closing || (client.stream.gen_owned && !gen_checked) {
             return (-16, 0, false);
         }
     }

@@ -450,9 +450,38 @@ pub trait GraphOs {
 }
 
 impl GraphCore {
+    fn outgoing_counts(&self, n: usize) -> [usize; 32] {
+        let mut outgoing = [0usize; 32];
+        let mut i = 0usize;
+        while i < n && i < 32 {
+            let mask = self.incoming[i];
+            let mut bit = 0usize;
+            while bit < 32 {
+                if (mask & (1u32 << bit)) != 0 {
+                    outgoing[bit] += 1;
+                }
+                bit += 1;
+            }
+            i += 1;
+        }
+        outgoing
+    }
+
+    fn sink_count(top: &GraphTopology) -> usize {
+        let mut sinks = 0usize;
+        let mut i = 0usize;
+        while i < top.n && i < 32 {
+            if top.outgoing[i] == 0 {
+                sinks += 1;
+            }
+            i += 1;
+        }
+        sinks
+    }
+
     pub fn inspect_ops<O: GraphOs>(&mut self, os: &mut O, g: u64) -> Option<GraphTopology> {
         let n = os.query_node_count(g)?;
-        if !per_node(n) || n > 32 {
+        if !per_node(n) {
             return None;
         }
         let m = os.query_edge_count(g)?;
@@ -460,7 +489,7 @@ impl GraphCore {
             return None;
         }
         let n = os.fill_nodes(g, &mut self.nodes, n)?;
-        if !per_node(n) || n > 32 {
+        if !per_node(n) {
             return None;
         }
         let m = os.fill_edges(g, &mut self.from, &mut self.to, m)?;
@@ -483,19 +512,7 @@ impl GraphCore {
         if !ok {
             return None;
         }
-        let mut outgoing = [0usize; 32];
-        let mut i = 0usize;
-        while i < n && i < 32 {
-            let mask = self.incoming[i];
-            let mut bit = 0usize;
-            while bit < 32 {
-                if (mask & (1u32 << bit)) != 0 {
-                    outgoing[bit] += 1;
-                }
-                bit += 1;
-            }
-            i += 1;
-        }
+        let outgoing = self.outgoing_counts(n);
         let mut kinds = [0i32; 32];
         let mut k = 0usize;
         let mut kinds_ok = true;
@@ -651,14 +668,7 @@ impl GraphCore {
             return None;
         }
         self.splice_edges_ops(os, g, top.n, top.m)?;
-        let mut sinks = 0usize;
-        let mut i = 0usize;
-        while i < top.n && i < 32 {
-            if top.outgoing[i] == 0 {
-                sinks += 1;
-            }
-            i += 1;
-        }
+        let sinks = Self::sink_count(&top);
         let last_idx = top.n.checked_sub(1)?;
         if last_idx >= 32 {
             return None;

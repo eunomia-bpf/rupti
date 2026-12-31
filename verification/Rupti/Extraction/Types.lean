@@ -125,6 +125,23 @@ structure pma.ChipProfile where
   read_end : Std.U32
   write_end : Std.U32
 
+/-- [rupti::pma::Variant]
+    Source: 'src/core/pma.rs', lines 159:0-172:1
+    Visibility: public -/
+@[discriminant isize]
+inductive pma.Variant where
+| Legacy : pma.Variant
+| Volta : pma.Variant
+| Turing : pma.Variant
+| Ampere : pma.Variant
+| Ga10x : pma.Variant
+| Ga10b : pma.Variant
+| Hopper : pma.Variant
+| Ada : pma.Variant
+| Gb202 : pma.Variant
+| Gb100 : pma.Variant
+| Gb20b : pma.Variant
+
 /-- [rupti::profiler_ops::RmIds]
     Source: 'src/core/profiler_ops.rs', lines 11:0-16:1
     Visibility: public -/
@@ -135,7 +152,7 @@ structure profiler_ops.RmIds where
   object : Std.U32
 
 /-- [rupti::counter_ops::Source]
-    Source: 'src/core/counter_ops.rs', lines 23:0-29:1
+    Source: 'src/core/counter_ops.rs', lines 27:0-33:1
     Visibility: public -/
 structure counter_ops.Source where
   profiler : profiler_ops.RmIds
@@ -145,7 +162,7 @@ structure counter_ops.Source where
   read_end : Std.U32
 
 /-- [rupti::counter_ops::Snapshot]
-    Source: 'src/core/counter_ops.rs', lines 33:0-37:1
+    Source: 'src/core/counter_ops.rs', lines 37:0-41:1
     Visibility: public -/
 structure counter_ops.Snapshot where
   time : Std.U64
@@ -153,7 +170,7 @@ structure counter_ops.Snapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::FullSnapshot]
-    Source: 'src/core/counter_ops.rs', lines 41:0-46:1
+    Source: 'src/core/counter_ops.rs', lines 45:0-50:1
     Visibility: public -/
 structure counter_ops.FullSnapshot where
   time : Std.U64
@@ -162,7 +179,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-73:1
+    Source: 'src/core/counter_ops.rs', lines 53:0-77:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
@@ -183,6 +200,14 @@ structure counter_ops.StreamAcc where
   cur_words : Array Std.U32 20#usize
   cur_sm0_parts : Std.U32
 
+/-- [rupti::counter_ops::MuxJournal]
+    Source: 'src/core/counter_ops.rs', lines 79:0-83:1
+    Visibility: public -/
+structure counter_ops.MuxJournal where
+  available : Std.U32
+  dirty : Std.U32
+  saved : Array Std.U32 16#usize
+
 /-- [rupti::profiler_ops::MapState]
     Source: 'src/core/profiler_ops.rs', lines 19:0-25:1
     Visibility: public -/
@@ -193,27 +218,12 @@ structure profiler_ops.MapState where
   linear : Std.U64
   address : Std.Usize
 
-/-- [rupti::pma::Variant]
-    Source: 'src/core/pma.rs', lines 159:0-172:1
-    Visibility: public -/
-@[discriminant isize]
-inductive pma.Variant where
-| Legacy : pma.Variant
-| Volta : pma.Variant
-| Turing : pma.Variant
-| Ampere : pma.Variant
-| Ga10x : pma.Variant
-| Ga10b : pma.Variant
-| Hopper : pma.Variant
-| Ada : pma.Variant
-| Gb202 : pma.Variant
-| Gb100 : pma.Variant
-| Gb20b : pma.Variant
-
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 75:0-88:1
+    Source: 'src/core/counter_ops.rs', lines 85:0-101:1
     Visibility: public -/
 structure counter_ops.ClientState where
+  closing : Bool
+  release_remaining : Std.U8
   root : profiler_ops.RmIds
   gpu : Std.I32
   map_fd : Std.I32
@@ -225,10 +235,11 @@ structure counter_ops.ClientState where
   max_tpc : Std.U32
   armed_bases : Array Std.U32 13#usize
   armed_count : Std.Usize
+  mux : counter_ops.MuxJournal
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 90:0-96:1
+    Source: 'src/core/counter_ops.rs', lines 103:0-109:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -264,7 +275,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 112:0-139:1
+    Source: 'src/core/counter_ops.rs', lines 125:0-152:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -360,7 +371,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 141:0-168:1
+    Source: 'src/core/counter_ops.rs', lines 154:0-193:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -373,11 +384,13 @@ structure counter_ops.CounterOs (Self : Type _) where
   pm_open : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
   pm_start : Self → profiler_ops.RmIds → rm_proto.Stream → RustM (Std.I32
     × Self × rm_proto.Stream)
-  pm_stop : Self → profiler_ops.RmIds → Std.U32 → RustM (Std.I32 × Self)
+  pm_stop : Self → profiler_ops.RmIds → Std.U32 → Std.U8 → RustM
+    (Std.I32 × Self × Std.U8)
   set_stream_credits : Self → profiler_ops.RmIds → Std.U32 →
     rm_proto.Topology → RustM (Std.I32 × Self)
   pm_program : Self → profiler_ops.RmIds → pma.ChipProfile →
-    rm_proto.Topology → RustM ((Std.I32 × (Array Std.U32 9#usize)) × Self)
+    rm_proto.Topology → RustM ((Std.I32 × (Array Std.U32 9#usize) ×
+    Std.U32) × Self)
   pm_stream_enable : Self → profiler_ops.RmIds → pma.ChipProfile →
     rm_proto.Topology → RustM (Std.I32 × Self)
   pm_exec : Self → profiler_ops.RmIds → pma.ChipProfile → rm_proto.Batch
@@ -389,7 +402,8 @@ structure counter_ops.CounterOs (Self : Type _) where
   rm_unmap : Self → profiler_ops.RmIds → profiler_ops.MapState → RustM
     (Std.I32 × Self × profiler_ops.MapState)
   release_domains : Self → profiler_ops.RmIds → pma.Variant →
-    pma.ChipProfile → RustM (Std.I32 × Self)
+    pma.ChipProfile → (Std.U32 × Std.U32 × (Array Std.U32 32#usize)) →
+    Std.U32 → RustM (Std.I32 × Self)
   rm_sample_gpu : Self → Std.I32 → Std.U32 → Std.U32 → RustM ((Std.I32
     × Std.U64) × Self)
   acquire_fence : Self → RustM Self
@@ -397,7 +411,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1062:0-1066:1
+    Source: 'src/core/pma.rs', lines 1264:0-1268:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -405,7 +419,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1308:0-1318:1
+    Source: 'src/core/pma.rs', lines 1578:0-1588:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -664,7 +678,7 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pma::SampleRing]
-    Source: 'src/core/pma.rs', lines 445:0-448:1
+    Source: 'src/core/pma.rs', lines 503:0-506:1
     Visibility: public -/
 structure pma.SampleRing where
   read : Std.U64
@@ -809,6 +823,13 @@ structure profiler_ops.ProfilerOs (Self : Type _) where
   rm_total_credits : Self → profiler_ops.RmIds → RustM ((Std.I32 ×
     Std.U32) × Self)
   probe_batch : Self → rm_proto.Batch → RustM Self
+
+/-- [rupti::profiler_ops::StreamBudget]
+    Source: 'src/core/profiler_ops.rs', lines 1413:0-1416:1
+    Visibility: public -/
+structure profiler_ops.StreamBudget where
+  limits : Array Std.U16 63#usize
+  total : Std.U32
 
 /-- Trait declaration: [rupti::ring::RingOps]
     Source: 'src/core/ring.rs', lines 134:0-146:1
