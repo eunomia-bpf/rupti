@@ -92,14 +92,15 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,856 theorems across 28,621 audited declarations |
+| Byte-identical extraction and proof audit | 2,861 theorems across 28,638 audited declarations |
 | Executable value semantics | 609/609 functions and 242/242 loop definitions and bodies (851/851 total) |
-| Control flow | 2,671 distinct MIR bodies and 34,975 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,167 SLOC, including 10,497 verified core (30.72%) and 23,670 native TCB (69.28%) |
-| Native code | 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,672 distinct MIR bodies and 34,989 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
+| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 50 collector and 3 CUPTI tests, plus 85 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 56 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 51 spellings and 34 formulas. The longest name uses 63 bytes before the NUL. |
@@ -669,8 +670,21 @@ returns 13. A later retry leaves a confirmed replacement open.
 On CUDA 12 and 13, `check_external_close` starts DMA, verifies the live
 mask `0x66ff` and injects `-ENODEV` from external auto-close. Peaks remain
 busy. GetCounterAvailability returns 13 without writing the mask.
-Disable on a throughput plan and Finalize on an SM-only plan each stop
-once and close both test descriptors without another peak query.
+With both generation callbacks, Disable on a throughput plan and
+Finalize on an SM-only plan each stop once and close both test
+descriptors without another peak query.
+
+The `partial` fixture exports `rupti_pm_auto_close_gen` and omits
+`rupti_pm_stream_stop_gen`. On each profile, `check_partial_provider`
+runs Disable and Finalize with immediate success and with a failed
+first checked close. In the latter case, inject `-ENODEV` during the
+internal stop and keep peaks busy. Expect 13, both mappings and both
+descriptors still live, and Start blocked with 13. Retry with the
+stop error cleared. Each successful teardown releases both mappings
+and closes both descriptors with zero unchecked stops. Two further
+runs inject `-EIO` before replacing the collector either before stop
+or at checked close. The replacement remains available to Enable.
+
 `check_idle_pending_close` forces a busy Disable on a configured handle.
 Enable returns 12 because the handle remains published. Start and
 SetConfig return 13 without a peak query or DMA start. Separate runs

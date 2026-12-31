@@ -43,11 +43,13 @@ unset NVTX_INJECTION64_PATH RUPTI_GRAPH_TIMING RUPTI_TEST_SM RUPTI_TEST_HIGH_VA 
 dir=$out/cupti-tests
 mkdir -p "$dir"
 compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -Itests/abi "$@"; }
-mkdir -p "$dir/gen-only" "$dir/pm" "$dir/legacy" "$dir/generation" "$dir/missing-peaks"
+mkdir -p "$dir/gen-only" "$dir/pm" "$dir/legacy" "$dir/generation" "$dir/partial" "$dir/missing-peaks"
 compile -DPM_PROVIDER -DPM_GENERATION -Drupti_pm_peaks=unused_peaks -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/missing-peaks/librupti.so"
 compile -DPM_PROVIDER -DPM_GENERATION -Drupti_pm_auto_close=provider_close -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/gen-only/librupti.so"
+compile -DPM_PROVIDER -DPM_GENERATION -DPM_NO_STOP_GEN -shared -fPIC tests/cupti/profiler_stream.c \
+  -Wl,-soname,librupti.so -o "$dir/partial/librupti.so"
 compile -DPM_PROVIDER -DPM_GENERATION -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/generation/librupti.so"
 compile -DPM_PROVIDER -Drupti_pm_peaks=legacy_unused -shared -fPIC tests/cupti/profiler_stream.c \
@@ -97,6 +99,7 @@ for major in 12 13; do
   run LD_LIBRARY_PATH="$dir/missing-peaks" "$dir/profiler" missing-peaks
   run LD_LIBRARY_PATH="$dir/gen-only" "$dir/profiler" gen-only
   run LD_LIBRARY_PATH="$dir/generation" "$dir/profiler" generation
+  run LD_LIBRARY_PATH="$dir/partial" "$dir/profiler" partial
   run LD_LIBRARY_PATH="$dir/legacy" "$dir/profiler" "$dir/late_peaks.so"
   readelf -d "$out/libcupti.so.$major" | grep -F 'Library runpath: [$ORIGIN]'
   rm -rf "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"

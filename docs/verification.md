@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,856 theorems** across **28,621 audited declarations**.
+The build checks **2,861 theorems** across **28,638 audited declarations**.
 
 - **Executable value semantics** cover **609/609 production functions**
   (**851/851** including 242 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,671 distinct MIR bodies** and
-  **34,975 blocks** across
+- **Control-flow dominance** covers **2,672 distinct MIR bodies** and
+  **34,989 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
@@ -701,16 +701,27 @@ Finalize skip the separate query for every plan when the stop callback
 validates the generation. This allows teardown to finish when an external
 close leaves peaks busy. Each checked callback receives the saved generation.
 The proofs check the arguments and exclude a second, unchecked call
-after an error. A provider without the corresponding export uses the
-original callback. A legacy provider can replace the collector between
-the query and the call.
+after an error. With a legacy callback, the provider can replace
+the collector between the query and the call.
 
-Only `-ENODEV` from the identity check confirms loss. This includes a
-missing collector, generation zero and a generation or DRAM mismatch.
-`collector_status` propagates every other error unchanged. A busy query
-returns 13 and an I/O error returns 27 at the public boundary. Both paths
-preserve the ring and handle. If the check fails before stop, no stop or
-close runs. If it fails after stop, retry skips the completed stop.
+For a provider with `rupti_pm_auto_close_gen` but no
+`rupti_pm_stream_stop_gen`, busy peaks still block unchecked stop.
+`profiler_disable_busy_dma_guard` and `profiler_disable_partial_callbacks`
+check the `-EBUSY` branch, running DMA, saved identity and both callback
+tests. `profiler_disable_partial_close_dispatch` follows the branch to
+the same checked close used after successful stop. Auto-close validates
+the generation and stops the stream under the slot lock.
+`profiler_disable_no_early_idle` excludes a direct stop call or a write
+to `running` in Disable. A checked close returning `-ENODEV` followed
+by busy peaks leaves the session running with close pending and returns
+13. Disable or Finalize can retry with the original ring and handle.
+
+`profiler_disable_other_stop_status` checks that each failed guard
+preserves the original stop status. Only `-ENODEV` from the identity
+check confirms loss. This includes a missing collector, generation zero
+and a generation or DRAM mismatch. Other busy checks return 13 and
+I/O errors return 27. Both preserve the ring and handle. If the check
+fails after stop, retry skips the completed stop.
 
 Disable releases the ring and clears the handle after confirmed loss
 or a successful stop and close. For a successful stop with a known
@@ -812,14 +823,14 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 10,497 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,420 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,928 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,940 |
 | Public headers | 209 |
-| Total | 34,167 |
+| Total | 34,179 |
 
-The verified core accounts for **30.72%** of production SLOC. The native
-TCB accounts for **23,670 SLOC (69.28%)**, including the 113-line atomic
-adapter and 23,557 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.446. Rust FFI and CUPTI contain
+The verified core accounts for **30.71%** of production SLOC. The native
+TCB accounts for **23,682 SLOC (69.29%)**, including the 113-line atomic
+adapter and 23,569 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.445. Rust FFI and CUPTI contain
 **1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
@@ -832,8 +843,11 @@ transfer on live hardware.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 85 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
-and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
+All 50 collector, 3 CUPTI and 85 standalone OpenRM tests pass.
+The native suites pass 371/371 C ABI and DMA negative cases and 209/209
+negative cases per CUPTI profile. Six additional cases per profile cover
+the partial provider, including retries and replacement. The profiler
+regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and
 replacement at an unchanged DRAM rate, a full 299-sample ring on retry

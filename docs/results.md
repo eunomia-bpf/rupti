@@ -29,11 +29,11 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,856 theorems across 28,621 audited declarations |
+| Lean audit | 2,861 theorems across 28,638 audited declarations |
 | Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
-| Control flow | 2,671 MIR bodies and 34,975 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,167 SLOC, including 10,497 verified core (30.72%) and 23,670 native TCB (69.28%) |
-| Native code | 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,672 MIR bodies and 34,989 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
+| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
@@ -157,6 +157,14 @@ Start and SetConfig returned 13 with zero DMA starts. An external close
 returning `-ENODEV` during DMA left peaks busy. GetCounterAvailability
 returned 13 and left the mask untouched. Disable and Finalize each
 stopped DMA and closed both test descriptors by generation.
+
+The partial provider exported `rupti_pm_auto_close_gen` without
+`rupti_pm_stream_stop_gen`. All six cases per CUDA profile passed
+with zero unchecked stop calls. Disable and Finalize each succeeded
+both directly and after a retry. When checked close returned `-ENODEV`
+and peaks stayed busy, cleanup returned 13 and retained both mappings
+and both descriptors until retry. The other two cases preserved a replacement
+installed before stop or at checked close.
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
 start, stop and drain to matching `_gen` calls until collector teardown

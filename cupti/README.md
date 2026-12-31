@@ -417,9 +417,16 @@ A missing collector, generation zero, or a change in generation or DRAM
 rate confirms loss. Loss detected before hardware stop returns 27.
 Disable and Finalize release local state without closing a replacement.
 
-Other query failures preserve the handle and buffers. A busy query
-returns 13 and an I/O error returns 27 before the corresponding stop
-or close. Retry on the same handle. A failed stop, including an ioctl returning
+If a provider exports `rupti_pm_auto_close_gen` but lacks
+`rupti_pm_stream_stop_gen`, an external close can leave peaks busy
+during DMA. Disable and Finalize skip the unchecked stop and pass the
+saved generation to auto-close. It checks ownership and stops DMA under
+the slot lock. If it returns `-ENODEV` and peaks remain busy, cleanup
+returns 13 with the session still running and close pending. Retry
+Disable or Finalize on the same session.
+
+Other busy ownership checks return 13 and I/O errors return 27.
+Both preserve the handle and buffers. A failed stop, including an ioctl returning
 `-ENODEV`, keeps the session and buffers live unless a separate ownership
 check confirms loss. If close fails, the handle and identity survive for
 another Disable or Finalize. A busy close returns 13. A close returning
@@ -646,13 +653,13 @@ byte versus sector scaling awaits a live transfer measurement.
 
 The [verification results](../docs/verification.md) cover 609/609 core
 functions (851/851 including 242 loop definitions and bodies), with
-2,856 theorems across 28,621 audited declarations.
-Control-flow checks span 2,671 MIR bodies and 34,975 blocks in 44/44
+2,861 theorems across 28,638 audited declarations.
+Control-flow checks span 2,672 MIR bodies and 34,989 blocks in 44/44
 Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,167 production
-SLOC. The verified core accounts for 10,497 (30.72%) and the native
-TCB for 23,670 (69.28%). The latter includes 113 atomic adapter SLOC
-and 23,557 FFI/C SLOC (2,420 FFI, 20,928 CUPTI and 209 headers).
+The [source budget](../tests/budget.sh) counts 34,179 production
+SLOC. The verified core accounts for 10,497 (30.71%) and the native
+TCB for 23,682 (69.29%). The latter includes 113 atomic adapter SLOC
+and 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
@@ -662,8 +669,10 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 85 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
-and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
+All 50 collector, 3 CUPTI and 85 standalone OpenRM tests pass.
+The native suites pass 371/371 C ABI and DMA negative cases and 209/209
+cases for each of CUPTI 12 and 13. Each profile also passes six
+partial-provider teardown cases with zero unchecked stops.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned
 million-call loop. `tests/cupti.sh aarch64` runs the cross-build checks.

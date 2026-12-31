@@ -35,6 +35,7 @@ const CLOCK_MONOTONIC_RAW: c_int = 4;
 const TIMER_ABSTIME: c_int = 1;
 const EINTR: c_int = 4;
 const EACCES: c_int = 13;
+const EBUSY: c_int = 16;
 const ENODEV: c_int = 19;
 
 // Thin pointers give callers a contiguous C array. All entries point to
@@ -1404,7 +1405,7 @@ fn legacy_collector_missing(cfg: &RunConfig) -> bool {
 }
 
 fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
-    // After a successful stop, close_gen checks ownership under the slot lock.
+    // The bound close checks ownership under the slot lock, even with DMA still running.
     if rc == 0 && ctrl.peaks_ok && cfg.reader.close_gen.is_some() {
         return 0;
     }
@@ -1415,12 +1416,26 @@ fn cleanup_status(ctrl: &CtrlState, cfg: &RunConfig, rc: c_int) -> c_int {
 }
 
 unsafe fn disable_pm_slot(slot: &ProfilerSlot, unloading: bool) -> c_int {
-    let rc = unsafe { stop_worker(slot, true, unloading) };
+    let stop_rc = unsafe { stop_worker(slot, true, unloading) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    // An external close can leave peaks busy, blocking unchecked stop.
+    // Let close_gen stop DMA under the slot lock. Keep running set until
+    // the close succeeds or the identity check confirms loss.
+    let rc = if stop_rc == -EBUSY
+        && ctrl.dma_stream
+        && ctrl.running
+        && ctrl.peaks_ok
+        && cfg.reader.stream_stop_gen.is_none()
+        && cfg.reader.close_gen.is_some()
+    {
+        0
+    } else {
+        stop_rc
+    };
     if rc != 0 && rc != -ENODEV {
         return profiler_pm_status(rc);
     }
     // Even ENODEV can come from the ioctl while the original client is live.
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     let owner = cleanup_status(ctrl, cfg, rc);
     if owner == 0 {
         if rc != 0 {
