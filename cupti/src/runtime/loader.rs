@@ -240,12 +240,18 @@ pub(crate) fn load_rupti_sym(
 
 #[inline]
 pub(crate) fn resolve_nvtx(cache: &'static AtomicPtr<c_void>, name: &'static CStr) -> *mut c_void {
-    unsafe {
+    // resolve returns the winning cache entry, including a concurrent miss.
+    let sym = unsafe {
         resolve(
             (cache as *const AtomicPtr<c_void>).cast_mut(),
             name.as_ptr(),
             c"libnvToolsExt.so.1".as_ptr(),
         )
+    };
+    if sym == core::ptr::dangling_mut() {
+        null_mut()
+    } else {
+        sym
     }
 }
 

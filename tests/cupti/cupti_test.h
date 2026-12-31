@@ -78,7 +78,9 @@ int cuGraphLaunch(Handle, Handle);
 int cuGraphExecDestroy(Handle);
 #define GRID ((Dim){7, 2, 3})
 #define BLOCK ((Dim){32, 4, 1})
+// Legacy packets encode handle 9, which must stay distinct from the default for context 8.
 #define STREAM ((Handle)9)
+#define QUERY_STREAM ((Handle)0x7777)
 #define FUNC ((Handle)43)
 #define LAUNCH() cudaLaunchKernel(FUNC, GRID, BLOCK, NULL, 16, STREAM)
 int cuptiActivityEnableContext(Handle, U);

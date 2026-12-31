@@ -7,7 +7,12 @@ use rupti::{activity, cupti_ops};
 
 use crate::state;
 
-pub(crate) use uid as context_id;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandleKind {
+    Object,
+    Context,
+    DefaultStream,
+}
 
 const ID_SHARDS: usize = 256;
 const ID_SLOTS: usize = 256;
@@ -19,11 +24,16 @@ const EVENT_SLOTS: usize = 4096;
 struct HandleSlot {
     key: usize,
     id: u32,
+    kind: HandleKind,
 }
 
 impl HandleSlot {
     const fn empty() -> Self {
-        Self { key: 0, id: 0 }
+        Self {
+            key: 0,
+            id: 0,
+            kind: HandleKind::Object,
+        }
     }
 }
 
@@ -74,7 +84,7 @@ pub(crate) fn handle_hash(key: usize) -> u32 {
 
 fn alloc_handle_id() -> u32 {
     let mut last = LAST_HANDLE.load(Ordering::Relaxed);
-    loop {
+    for _ in 0..256 {
         let id = activity::next_handle(last);
         if id == 0 {
             return 0;
@@ -84,9 +94,10 @@ fn alloc_handle_id() -> u32 {
             Err(cur) => last = cur,
         }
     }
+    0
 }
 
-fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
+fn mapped_id(object: *mut c_void, kind: HandleKind, remove: bool) -> u32 {
     let key = object as usize;
     if key == 0 || state::in_fork_child() {
         return 0;
@@ -96,8 +107,8 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
     let Some(shard) = IDENTIFIERS.get(shard_idx) else {
         return 0;
     };
-    while shard.busy.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
+    if !state::acquire(&shard.busy) {
+        return 0;
     }
     let mut id = 0u32;
     let mut empty_pos: Option<usize> = None;
@@ -114,6 +125,9 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
         if slot.key == 0 {
             break;
         }
+        if slot.kind != kind {
+            continue;
+        }
         id = activity::lookup_handle(key as u64, slot.key as u64, slot.id);
         if id != 0 {
             if remove {
@@ -127,7 +141,7 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
             id = alloc_handle_id();
             if id != 0 {
                 if let Some(slot) = slots.get_mut(pos) {
-                    *slot = HandleSlot { key, id };
+                    *slot = HandleSlot { key, id, kind };
                 }
             }
         }
@@ -144,20 +158,21 @@ pub(crate) fn uid(object: *mut c_void) -> u32 {
     if raw == 2 {
         return state::gettid_u32();
     }
-    mapped_id(object, false)
+    mapped_id(object, HandleKind::Object, false)
 }
 
 #[no_mangle]
 pub(crate) extern "C" fn forget_id(object: *mut c_void) {
-    let _ = mapped_id(object, true);
+    let _ = mapped_id(object, HandleKind::Object, true);
+}
+
+pub(crate) fn context_id(ctx: *mut c_void) -> u32 {
+    mapped_id(ctx, HandleKind::Context, false)
 }
 
 pub(crate) fn ctx_default_stream_id(ctx: *mut c_void) -> u32 {
-    if ctx.is_null() {
-        0
-    } else {
-        mapped_id(((ctx as usize) | 1) as *mut c_void, false)
-    }
+    // A context and an explicit handle can have any bit pattern in common.
+    mapped_id(ctx, HandleKind::DefaultStream, false)
 }
 
 pub(crate) fn remember_stream_prio(sid: u32, prio: c_int) {
@@ -213,7 +228,7 @@ pub(crate) fn context_device(ctx: *mut c_void, out: &mut u32, record: bool) -> b
         return false;
     }
     let hash = handle_hash(key) as usize;
-    loop {
+    for _ in 0..256 {
         let mut free_idx: Option<(usize, usize)> = None;
         for i in 0..CONTEXT_CAP {
             let idx = (hash.wrapping_add(i)) % CONTEXT_CAP;
@@ -254,6 +269,7 @@ pub(crate) fn context_device(ctx: *mut c_void, out: &mut u32, record: bool) -> b
             return true;
         }
     }
+    false
 }
 
 #[no_mangle]
@@ -293,7 +309,8 @@ pub(crate) extern "C" fn forget_context(ctx: *mut c_void) {
     }
     CONTEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
     state::clear_cached_ctx();
-    forget_id(ctx);
+    let _ = mapped_id(ctx, HandleKind::DefaultStream, true);
+    let _ = mapped_id(ctx, HandleKind::Context, true);
 }
 
 #[no_mangle]

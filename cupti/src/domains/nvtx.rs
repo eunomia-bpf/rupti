@@ -358,6 +358,9 @@ unsafe fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, 
     let (mut dp, mut gp, mut ep) = (null_mut(), null_mut(), null_mut());
     let (frames, depth, rgen, repoch) = unsafe {
         let fp = ffi::nvtx_tls(&mut dp, &mut gp, &mut ep);
+        if fp.is_null() {
+            return;
+        }
         (
             core::slice::from_raw_parts_mut(fp, NVTX_STACK_CAP),
             &mut *dp,
@@ -403,7 +406,7 @@ unsafe fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, 
             detail: activity::nvtx_marker_detail(id),
             id: key,
             dynamic: ffi::owner_pid(),
-            stream: ffi::gettid(),
+            stream: crate::state::current_record_tid(),
             name: unsafe { marker_name(text) } as usize,
             ..crate::empty_work()
         };
@@ -450,7 +453,7 @@ unsafe fn next_nvtx_sym<F: Copy>(
             .flatten();
     }
     let sym = ffi::resolve_nvtx(cache, name);
-    if sym.is_null() {
+    if sym.is_null() || sym == core::ptr::dangling_mut() {
         let _ = cache.compare_exchange(
             null_mut(),
             core::ptr::dangling_mut::<c_void>(),

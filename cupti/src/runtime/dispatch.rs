@@ -20,6 +20,8 @@ const EXTENT_OFFSET: usize = 80;
 #[derive(Clone, Copy)]
 pub(crate) struct DispatchState {
     cluster: Dimensions,
+    launch_flags: u32,
+    launch_priority: u32,
     launch_grid: Dimensions,
     launch_block: Dimensions,
     epoch: u32,
@@ -37,6 +39,8 @@ impl DispatchState {
     fn zeroed(epoch: u32) -> Self {
         Self {
             cluster: Dimensions::default(),
+            launch_flags: 0,
+            launch_priority: 0,
             launch_grid: Dimensions::default(),
             launch_block: Dimensions::default(),
             epoch,
@@ -68,12 +72,8 @@ fn empty_op() -> Operation {
 }
 
 #[inline]
-fn dispatch_state_ptr() -> *mut DispatchState {
-    unsafe {
-        state::tls_page()
-            .add(TLS_OFF_DISPATCH)
-            .cast::<DispatchState>()
-    }
+fn dispatch_state_ptr() -> Option<*mut DispatchState> {
+    Some(unsafe { state::tls_page()?.add(TLS_OFF_DISPATCH).cast() })
 }
 
 pub(crate) fn capture_depth() -> u32 {
@@ -82,18 +82,11 @@ pub(crate) fn capture_depth() -> u32 {
 
 #[no_mangle]
 pub(crate) extern "C" fn capture_change(rc: c_int, begin: bool) {
-    let mut depth = CAPTURE_DEPTH.load(Ordering::Relaxed);
-    loop {
+    // Recompute on contention so a successful begin/end is never discarded.
+    let _ = CAPTURE_DEPTH.try_update(Ordering::AcqRel, Ordering::Relaxed, |depth| {
         let next = activity::capture(depth, rc, begin);
-        if next == depth {
-            return;
-        }
-        match CAPTURE_DEPTH.compare_exchange_weak(depth, next, Ordering::AcqRel, Ordering::Relaxed)
-        {
-            Ok(_) => return,
-            Err(cur) => depth = cur,
-        }
-    }
+        (next != depth).then_some(next)
+    });
 }
 
 pub(crate) fn capturing(stream: *mut c_void) -> bool {
@@ -150,7 +143,8 @@ pub(crate) unsafe extern "C" fn runtime_launch(
         cfg.shared_bytes as u64,
         cfg.stream,
     );
-    op.cluster = symbols::launch_cluster(cfg.attributes.cast(), cfg.count);
+    (op.cluster, op.work.event, op.work.detail) =
+        symbols::launch_attributes(cfg.attributes.cast(), cfg.count);
     op
 }
 
@@ -170,7 +164,8 @@ pub(crate) unsafe extern "C" fn driver_launch(
         cfg.shared_bytes as u64,
         cfg.stream,
     );
-    op.cluster = symbols::launch_cluster(cfg.attributes.cast(), cfg.count);
+    (op.cluster, op.work.event, op.work.detail) =
+        symbols::launch_attributes(cfg.attributes.cast(), cfg.count);
     op
 }
 
@@ -562,18 +557,22 @@ fn populate_enter_work(
     context: &mut *mut c_void,
 ) -> u32 {
     let need_ctx = c.work.kind != 0
+        || (mask & ((1 << 4) | (1 << 5) | (1 << 38))) != 0
         || c.callback.is_some()
         || (mask & ((1u64 << 45) | (1u64 << 49) | (1u64 << 37))) != 0;
     if context.is_null() && need_ctx {
         *context = loader::current_context();
     }
     c.context = *context;
+    if op.stream as usize <= 1 && c.work.stream != u32::MAX {
+        c.work.stream = registries::ctx_default_stream_id(*context);
+    }
     if op.work.kind == 38 && (1..=4).contains(&op.work.detail) {
         timing::gpu_break_chain(*context as usize);
     }
     let dev = unsafe { (*state::tls_core()).device };
     c.work.context = if !context.is_null() {
-        registries::uid(*context)
+        registries::context_id(*context)
     } else {
         1
     };
@@ -676,7 +675,7 @@ pub(crate) unsafe extern "C" fn enter(
         start: 0,
         end: 0,
         pid,
-        tid,
+        tid: state::record_tid(tid),
         id,
         result: 0,
     };
@@ -710,6 +709,43 @@ pub(crate) unsafe extern "C" fn enter(
     c.api.start = state::timestamp();
 }
 
+pub(crate) fn implicit(mask: u64, domain: u32, id: u32) -> bool {
+    let enabled = crate::api::ALL_SYNC_RECORDS.load(Ordering::Relaxed);
+    let transition = domain == 1 && matches!(id, 15 | 303 | 324 | 248 | 305 | 408);
+    cupti_ops::implicit_sync(enabled, mask, domain, id)
+        || (enabled && transition && mask & (1 << 38) != 0)
+}
+
+pub(crate) fn query_action(domain: u32, id: u32) -> u32 {
+    match (domain, id) {
+        (1, 120) | (2, 138) => 1,
+        (1, 125 | 439) | (2, 132 | 240) => 3,
+        _ => 0,
+    }
+}
+
+pub(crate) fn report_sync(domain: u32, id: u32, rc: c_int) -> bool {
+    rc == 0
+        || (rc == 600
+            && query_action(domain, id) != 0
+            && crate::api::ALL_SYNC_RECORDS.load(Ordering::Acquire))
+}
+
+fn emit_implicit(c: &Call) {
+    if c.api.result == 0 && implicit(c.mask, c.api.kind.wrapping_sub(3), c.api.cbid) {
+        let w = Work {
+            kind: 38,
+            detail: 4,
+            id: c.api.id,
+            context: c.work.context,
+            stream: u32::MAX,
+            event: u32::MAX,
+            ..crate::empty_work()
+        };
+        crate::emit_work_rs(&w, c.api.start, c.api.end, c.api.result);
+    }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
     if call.is_null() {
@@ -720,13 +756,19 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
     c.api.end = end.max(c.api.start);
     c.api.result = rc;
     if c.ticket != 0 {
-        unsafe { timing::gpu_end_rs(c.ticket, rc == 0) };
+        unsafe { timing::gpu_end_rs(c.ticket, rc == 0, c.api.start, c.api.end) };
     }
     if c.api.kind < 64 && (c.mask & (1u64 << c.api.kind)) != 0 {
         let stack_ptr = state::ext_stack_reset_and_get((c.mask & (1u64 << 39)) != 0);
         let api_words: [u64; 5] =
             unsafe { core::ptr::read(core::ptr::addr_of!(c.api).cast::<[u64; 5]>()) };
-        unsafe { crate::emit_api_rs(&api_words, stack_ptr.as_ref()) };
+        unsafe {
+            crate::emit_api_rs(
+                &api_words,
+                stack_ptr.as_ref(),
+                (c.work.context, c.work.stream),
+            )
+        };
     }
     if rc == 0 && !c.site.is_null() {
         let ev = cupti_ops::sync_callback_event(c.work.detail, unsafe { (*c.site).id });
@@ -735,13 +777,14 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
             unsafe { scopes::report_callback(4, ev, sync.as_ptr().cast()) };
         }
     }
-    if c.work.kind == 38 {
+    emit_implicit(c);
+    if c.work.kind == 38 && report_sync(c.api.kind.wrapping_sub(3), c.api.cbid, rc) {
         crate::emit_work_rs(&c.work, c.api.start, c.api.end, rc);
     }
     if c.event_record && rc == 0 && (c.mask & ((1u64 << 36) | (1u64 << 38))) != 0 {
         registries::event_seq_store(c.work.event, c.work.sequence);
     }
-    if c.work.kind == 36 && rc == 0 && !state::EVENT_TIME.load(Ordering::Relaxed) {
+    if c.work.kind == 36 && rc == 0 && c.ticket == 0 {
         crate::emit_work_rs(&c.work, 0, 0, 0);
     }
     if let Some(cb) = c.callback {
@@ -761,11 +804,16 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
 }
 
 pub(crate) fn dispatch_shared_bytes() -> u32 {
-    unsafe { (*dispatch_state_ptr()).shared }
+    let Some(s) = dispatch_state_ptr() else {
+        return 0;
+    };
+    unsafe { (*s).shared }
 }
 
 pub(crate) fn dispatch_transfer_detail() -> u32 {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return 0;
+    };
     unsafe {
         if (*s).transfer.kind == 1 {
             (*s).transfer.detail
@@ -780,7 +828,9 @@ pub(crate) fn dispatch_launch_dims(
     block: &mut [u32; 3],
     shared: &mut u32,
 ) -> bool {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return false;
+    };
     unsafe {
         if !(*s).launch_dims_valid {
             return false;
@@ -803,7 +853,7 @@ fn collect_site_metadata_bits(
     strm_on: bool,
     k: u64,
 ) {
-    let xfer_on = all || (k & 6) != 0;
+    let xfer_on = all || (k & (6 | (1 << 38))) != 0;
     let kern_on = all || (k & ((1u64 << 3) | (1u64 << 10))) != 0;
     let mut site = state::sites_ptr();
     while !site.is_null() && unsafe { !(*site).name.is_null() } {
@@ -823,7 +873,7 @@ fn collect_site_metadata_bits(
 
 pub(crate) fn collect_metadata_bits(want: &mut [[u64; 16]; 2], k: u64) {
     let all = scopes::scope_is_scoped();
-    let mem_on = all || (k & ((1u64 << 45) | (1u64 << 49))) != 0;
+    let mem_on = all || (k & ((1u64 << 38) | (1u64 << 45) | (1u64 << 49))) != 0;
     let strm_on = all || (k & (1u64 << 37)) != 0 || scopes::domain_bits(3) != 0;
     collect_site_metadata_bits(want, all, mem_on, strm_on, k);
     if mem_on {
@@ -860,13 +910,7 @@ unsafe fn driver_metadata(id: u32, p: *const usize) {
         return;
     }
     match cupti_ops::driver_meta_action(id) {
-        1 => {
-            let ctx = unsafe { *p } as *mut c_void;
-            registries::forget_context(ctx);
-            if !ctx.is_null() {
-                registries::forget_id(((ctx as usize) | 1) as *mut c_void);
-            }
-        }
+        1 => registries::forget_context(unsafe { *p } as *mut c_void),
         2 => symbols::invalidate_symbols(unsafe { *p } as *mut c_void),
         3 => registries::forget_id(unsafe { *p } as *mut c_void),
         4 => {
@@ -1136,7 +1180,7 @@ unsafe fn dispatch_exit_transfer(
         {
             let mut tr = unsafe { (*s).transfer };
             tr.id = corr_id;
-            tr.context = registries::uid(cb.context);
+            tr.context = registries::context_id(cb.context);
             if tr.stream == 0 && !cb.context.is_null() {
                 tr.stream = registries::ctx_default_stream_id(cb.context);
             }
@@ -1251,7 +1295,7 @@ unsafe fn dispatch_exit(s: *mut DispatchState, cb: &etbl::EtblApiCbData, d: u32,
     if !ok || p.is_null() {
         return;
     }
-    let ctx_uid = registries::uid(cb.context);
+    let ctx_uid = registries::context_id(cb.context);
     let aflags = cupti_ops::async_alloc_flags(d, id);
     if aflags != 0 {
         unsafe { dispatch_exit_async_alloc(mask, corr_id, ctx_uid, dev, aflags, p) };
@@ -1287,6 +1331,8 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
             };
             unsafe {
                 (*s).cluster = op.cluster;
+                (*s).launch_flags = op.work.event;
+                (*s).launch_priority = op.work.detail;
                 (*s).launch_grid = grid;
                 (*s).launch_block = block;
                 (*s).shared = op.work.dynamic;
@@ -1314,6 +1360,8 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
             let op = unsafe { runtime_launch((*p) as *const RuntimeLaunchConfig, null_mut()) };
             unsafe {
                 (*s).cluster = op.cluster;
+                (*s).launch_flags = op.work.event;
+                (*s).launch_priority = op.work.detail;
                 (*s).launch_grid = Dimensions {
                     x: op.work.grid[0],
                     y: op.work.grid[1],
@@ -1353,7 +1401,9 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
 }
 
 unsafe fn dispatch_metadata(domain: u32, id: u32, cb: &etbl::EtblApiCbData) {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return;
+    };
     let d = domain - 5;
     let p = cb.function_params.cast::<usize>();
     let core = state::tls_core();
@@ -1373,6 +1423,8 @@ unsafe fn dispatch_metadata(domain: u32, id: u32, cb: &etbl::EtblApiCbData) {
     if etbl::etbl_tls_depth() == 0 {
         unsafe {
             (*s).cluster = Dimensions::default();
+            (*s).launch_flags = 0;
+            (*s).launch_priority = 0;
             (*s).launch_grid = Dimensions::default();
             (*s).launch_block = Dimensions::default();
             (*s).shared = 0;
@@ -1393,9 +1445,12 @@ unsafe extern "C" fn etbl_dispatch(ud: *mut c_void, domain: u32, id: u32, data: 
     if data.is_null() || state::in_fork_child() || !state::begin() {
         return;
     }
+    let Some(st) = dispatch_state_ptr() else {
+        state::finish();
+        return;
+    };
     DISPATCH_READERS.fetch_add(1, Ordering::SeqCst);
     if !DETACHING.load(Ordering::SeqCst) && etbl::etbl_active() && !etbl::etbl_in_internal_cb() {
-        let st = dispatch_state_ptr();
         let cur_ep = DISPATCH_EPOCH.load(Ordering::Acquire);
         if unsafe { (*st).epoch } != cur_ep {
             etbl::etbl_tls_reset_epoch();
@@ -1422,21 +1477,33 @@ pub(crate) fn etbl_dispatch_fn() -> *const c_void {
     etbl_dispatch as *const c_void
 }
 
-pub(crate) fn detach_driver() {
+pub(crate) fn detach_driver() -> bool {
     DETACHING.store(true, Ordering::SeqCst);
-    while DISPATCH_READERS.load(Ordering::SeqCst) != 0 {
+    for _ in 0..1_000_000 {
+        if DISPATCH_READERS.load(Ordering::SeqCst) == 0 {
+            break;
+        }
         crate::ffi::yield_now();
     }
+    if DISPATCH_READERS.load(Ordering::SeqCst) != 0 {
+        DETACHING.store(false, Ordering::SeqCst);
+        return false;
+    }
     DISPATCH_EPOCH.fetch_add(1, Ordering::SeqCst);
-    etbl::etbl_unsubscribe_driver();
+    let detached = etbl::etbl_unsubscribe_driver();
     DETACHING.store(false, Ordering::SeqCst);
+    detached
 }
 
 pub(crate) fn stamp_metadata(w: &mut Work) {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return;
+    };
     if w.kind == 10 || w.kind == 3 {
         if etbl::etbl_tls_depth() != 0 {
             symbols::set_cluster(w, unsafe { (*s).cluster });
+            w.event = unsafe { (*s).launch_flags };
+            w.detail = unsafe { (*s).launch_priority };
         }
     } else if unsafe { (*s).transfer.kind } == w.kind {
         unsafe { (*s).stamped = true };

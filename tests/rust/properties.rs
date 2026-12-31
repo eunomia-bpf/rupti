@@ -1358,6 +1358,12 @@ fn pr_c_verified_cupti_ops() {
         stream_id_route(false, false, 0, 0, false, true, 99, 0, 0),
         (0, 99)
     );
+    for (stream, alias) in [(0, false), (1, false), (0x1000, true)] {
+        assert_eq!(
+            stream_id_route(false, false, 0, stream, alias, true, 0, 0, 42),
+            (12, 0)
+        );
+    }
     assert_eq!(
         stream_id_route(false, false, 0, 0x1000, false, true, 99, 0, 0),
         (12, 0)
@@ -2896,7 +2902,8 @@ fn cupti_query_boundaries() {
     for x in 0..=255 {
         let size = match x {
             0 | 2 => Some(size_of::<usize>()),
-            9 | 17 => Some(1),
+            5 | 9 | 15..=18 => Some(1),
+            21 => Some(4),
             _ => None,
         };
         assert_eq!(activity_attr_size(x), size);

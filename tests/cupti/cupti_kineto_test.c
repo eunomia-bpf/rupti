@@ -25,6 +25,12 @@ static U handle_id(uintptr_t raw) {
   assert(id);
   return id;
 }
+static U context_id(void) {
+  U id;
+  OK(cuptiGetContextId((Handle)8, &id));
+  assert(id);
+  return id;
+}
 static volatile sig_atomic_t reentered;
 static void interrupt(int signo) {
   int saved = errno;
@@ -39,7 +45,7 @@ static void callback(Handle data, U domain, U id, const Info *info) {
   const char *name;
   OK(cuptiGetCallbackName(domain, id, &name));
   assert(!strcmp(name, info->name) && info->context == (Handle)8 &&
-         info->uid == handle_id(8));
+         info->uid == context_id());
   if (!info->site) {
     assert(info->id == ++calls && !info->result && calls < 128);
     if ((domain == 1 && id == 514) || (domain == 2 && id == 311)) {
@@ -99,7 +105,7 @@ static void check(uint8_t *p) {
     id = word(p, 92);
     assert(id && id <= calls && api[id]);
     assert(wide(p, 16) > BASE && wide(p, 24) - wide(p, 16) == 125000);
-    assert(word(p, 40) == 2 && word(p, 44) == handle_id(8) && word(p, 48) == stream_id);
+    assert(word(p, 40) == 2 && word(p, 44) == context_id() && word(p, 48) == stream_id);
     const char *name = (const char *)wide(p, 104);
     assert(word(p, 156) == graph_id[id]);
     U graph = graph_raw[id];
@@ -136,7 +142,7 @@ static void check(uint8_t *p) {
     assert(id <= calls && api[id] == (k == 1 ? 41 : 51));
     assert(wide(p, 8) == 32 && wide(p, 16) > BASE &&
            wide(p, 24) - wide(p, 16) == 125000);
-    assert(word(p, 32) == 2 && word(p, 36) == handle_id(8) && word(p, 40) == stream_id);
+    assert(word(p, 32) == 2 && word(p, 36) == context_id() && word(p, 40) == stream_id);
     if (k == 1)
       assert(p[4] == 1 && p[6] == 3 && p[7] == 1 && word(p, 48) == id &&
              (PROFILE == 12 || wide(p, 88) == 1));
@@ -393,7 +399,7 @@ static void extra_done(Handle ctx, U stream, uint8_t *p, size_t capacity, size_t
             assert(wide(cursor, 24) > wide(cursor, 16));
         }
         if (kind == 45) assert(wide(cursor, 16) == 128);
-        if (kind == 49) assert(wide(cursor, 24) == 128 && word(cursor, 56) == handle_id(8));
+        if (kind == 49) assert(wide(cursor, 24) == 128 && word(cursor, 56) == context_id());
         if (kind == 37) assert(word(cursor, 8) == stream_id);
         if (kind == 22) assert(wide(cursor, 8) == 256 && word(cursor, 44) == 1);
     }
@@ -1085,7 +1091,7 @@ static void modern_queries(void) {
   U id, type;
   assert(cuptiGetContextId(NULL, &id) == 3);
   OK(cuptiGetContextId((Handle)8, &id));
-  assert(id == handle_id(8));
+  assert(id && id != handle_id(8));
   pthread_t thread;
   assert(!pthread_create(&thread, NULL, thread_error, NULL));
   assert(!pthread_join(thread, NULL));
@@ -1102,7 +1108,7 @@ static void modern_queries(void) {
   OK(cuptiDeviceVirtualizationMode(0, &type));
   assert(!type);
   OK(cuptiGetThreadIdType(&type));
-  assert(type == 1);
+  assert(type == 0);
   OK(cuptiSetThreadIdType(0));
   OK(cuptiGetThreadIdType(&type));
   assert(type == 0);
@@ -1112,11 +1118,11 @@ static void modern_queries(void) {
   OK(cuptiActivityEnableLaunchAttributes(1));
   OK(cuptiActivityEnableAllSyncRecords(1));
   for (U attr = 0; attr <= 2; attr += 2) {
-    size_t n = 0, v = 123, got = 0;
+    size_t n = 0, v = attr ? 64 : 123, got = 0;
     assert(cuptiActivityGetAttribute(attr, &n, &got) == 10 && n == sizeof v && !got);
     OK(cuptiActivitySetAttribute(attr, &n, &v));
     OK(cuptiActivityGetAttribute(attr, &n, &got));
-    assert(got == (attr ? 64 : v));
+    assert(got == v);
   }
   for (U attr = 9; attr <= 17; attr += 8) {
     uint8_t enabled = 1, got = 0;
@@ -1126,10 +1132,10 @@ static void modern_queries(void) {
     OK(cuptiActivityGetAttribute(attr, &n, &got));
     assert(n == 1 && got == 1);
   }
-  OK(cuptiActivityFlush((Handle)8, UINT32_MAX, 1));
+  assert(cuptiActivityFlush((Handle)8, UINT32_MAX, 1) == 7);
   OK(cuptiFinalize());
   OK(cuptiGetThreadIdType(&type));
-  assert(type == 1);
+  assert(type == 0);
 
   size_t count;
   const U *domains;

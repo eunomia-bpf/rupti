@@ -8,21 +8,79 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,958 theorems** across **29,645 audited declarations**.
+The build checks **3,072 theorems** across **30,140 audited declarations**.
 
-- **Executable value semantics** cover **629/629 production functions**
-  (**883/883** including 254 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **639/639 production functions**
+  (**893/893** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,709 distinct MIR bodies** and
-  **35,534 blocks** across
-  **44/44 production Rust files** under `src/` and `cupti/src/`, including all
+- **Control-flow dominance** covers **2,773 distinct MIR bodies** and
+  **36,516 blocks** across
+  **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,232** kernel-checked `Requires` claims in **1,230** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,273** kernel-checked `Requires` claims in **1,271** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
-  assembly, remaining FFI internals and the 215-line C shim stay in the
+  assembly, remaining FFI internals and the 214-line C shim stay in the
   trust boundary.
+
+## CUPTI activity controls
+
+[ActivityConfig](../verification/Rupti/Proofs/ActivityConfig.lean) proves
+scope matching, latency bounds, launch flag encoding, signed priority
+selection (including −3) and preservation of word 27. The
+[record proofs](../verification/Rupti/Proofs/Records.lean) place the priority
+bits in that word. Only Kernel11 transmits it.
+The stream table proof checks driver queries (125 and 439) and runtime
+queries (132 and 240). Like stream synchronization and stream waits,
+they use slot 0. Event recording and graph launches use slot 1.
+The latter covers driver CBIDs 514 and 515 and runtime CBIDs 311 and 312.
+Event queries carry no stream argument.
+[CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean) covers supported
+attribute widths and values, thread selection, the blocking-operation
+predicate and the worker deadline. Its stream routing proof gives status
+12 when a non-null context needs a default ID and the registry returns
+zero. The per-thread route remains separate.
+
+[Callback proofs](../verification/Rupti/Proofs/RuntimeOrder/ActivityCallbacks.lean)
+check the child branch before TLS access, acquisition and release around
+the pair snapshot, storage of the matching completion before the request,
+and use of the saved completion. They check the missing-page paths,
+the client zeroing flag and the allocation size passed to completion.
+[Activity control flow](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
+checks the selected coordinates, forced bit, priority operands, successful
+implicit sync branch, controller acquisition, join result and retry paths.
+It checks the direct stream load, the stream saved in the API frame and
+the branch that keeps synchronization calls from replacing a captured
+graph leaf. Runtime graph launches enter the timing hook for 311 and
+312. The depth checks skip nested timing and reserve completion for the
+owning frame. The registry checks distinguish context and explicit stream
+keys and verify that context destruction removes the context and default
+stream IDs.
+
+The graph proofs check the captured or fallback stream passed to selection
+and emission, the cached row and delivery bits, and the wrapped bank
+comparison before retirement. They check the false return on a failed
+scoped copy, which keeps a dynamic bank pending for retry. For public
+PTX, they check that the global copy failure passes the undelivered count
+to the drop counter and that the row predicate excludes cleared kinds.
+The [host tests](results.md#activity-delivery) exercise these paths on
+both profiles.
+[`Shadow.retireHead`](../verification/Rupti/Verification/Graph.lean)
+proves that retiring a nonempty valid ring advances its head modulo 64,
+decrements the pending count and preserves the loss count.
+The control-flow proofs also check the saturating drop update and the operands of
+the capture depth transition. The native atomic update retries on
+contention and recomputes depth from the latest observed value.
+[Finalization](../verification/Rupti/RuntimeOrder.lean) checks propagation
+of the worker stop error. The [mutation tests](../verification/activity_mutations.py)
+invert the join success test, acquire the controller with false, and
+replace the selected stream with zero. All three fail kernel checking.
+
+These checks constrain the extracted control flow and specific operands.
+They assume native atomic and thread semantics, valid client allocations
+and callback lifetimes, clock behavior and driver results. They do not
+prove scheduler progress, every thread interleaving or hardware completion.
 
 ## Memory throughput
 
@@ -951,18 +1009,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,823 |
+| Verified safe Rust modules (`src/core/`) | 10,906 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,017 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,723 |
 | Public headers | 211 |
-| Total | 34,621 |
+| Total | 35,410 |
 
-The verified core accounts for **31.26%** of production SLOC. The native
-TCB accounts for **23,798 SLOC (68.74%)**, including the 113-line atomic
-adapter and 23,685 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.457. Rust FFI and CUPTI contain
-**1,869** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **30.80%** of production SLOC. The native
+TCB accounts for **24,504 SLOC (69.20%)**, including the 113-line atomic
+adapter and 24,391 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.447. Rust FFI and CUPTI contain
+**1,927** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
@@ -977,10 +1035,10 @@ Tensor utilization percentages and DRAM unit verification remain open.
 The inherited snapshot worker calls `pthread_join` without a timeout.
 Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of
-`PT_TLS` and **22,528 bytes** of `.data`.
+`PT_TLS` and **23,104 bytes** of `.data`.
 
 All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
-The native suites pass 371/371 C ABI and DMA negative cases and 209/209
+The native suites pass 371/371 C ABI and DMA negative cases and 212/212
 negative cases per CUPTI profile. Six additional cases per profile cover
 the partial provider, including retries and replacement. The profiler
 regressions also exercise
@@ -1051,8 +1109,9 @@ verification/check.sh
 ```
 
 This extracts to a temporary directory, compares the definitions, external
-declarations and package pins byte for byte, checks for proof holes, and runs
-`lake build`. To refresh after a Rust change, use the following from the root,
+declarations and package pins byte for byte, checks for proof holes, then runs
+`lake build` and the three activity mutation tests. To refresh after a Rust
+change, use the following from the root,
 review the generated diff and update the proofs.
 
 ```sh
@@ -1253,12 +1312,30 @@ device cache maintenance are outside the proof.
   already past its check can finish. Shutdown does not wait for it.
   Pairing admitted calls with normal returns and the correct thread is
   a caller and adapter obligation. `forkHandler` preserves the parent
-  epoch and permanently disables admission on registration failure or
-  in the child. Finalization saturates the epoch. Release sequences order work
-  before reclamation. A guarded trace tolerates arbitrary signal insertions.
-  The child handler must have run before new collection calls. The contract
-  excludes raw clone, fork inside a callback or borrowed frame that resumes
-  in the child, and effects of application-issued CUDA calls through cached targets.
+  epoch on successful registration and permanently disables admission on
+  registration failure or a child event. Finalization saturates the epoch.
+  Release sequences order work before reclamation. A guarded trace tolerates
+  arbitrary signal insertions.
+  The [initialization proofs](../verification/Rupti/RuntimeOrder.lean)
+  check that marker setup precedes `pthread_atfork`, that only the child
+  receives `on_fork`, and that registration precedes the owner PID check.
+  A foreign PID or failed handler registration disables admission even
+  when marker setup reports success.
+
+  Linux 4.14 and later can clear the `MADV_WIPEONFORK` marker before
+  userspace runs. The child-only handler covers ordinary `fork()` on
+  older kernels and QEMU linux-user before 8.0. QEMU 7.2 can accept
+  the advice without clearing the page. The
+  [marker proofs](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
+  check that a volatile read precedes `on_fork` for a wiped marker.
+  After that call, execution reaches the same relaxed `GENERATION` load
+  and comparison with `u32::MAX` as the null and intact marker paths.
+  Admission reads the marker and generation without a syscall.
+  Only a working wipe covers raw `clone(SIGCHLD)` and earlier child
+  handlers. Kernel and libc behavior remain assumptions. The proof
+  excludes raw clone, fork inside a callback or borrowed frame that
+  resumes in the child, and effects of application-issued CUDA calls
+  through cached targets.
 
 ### Queue ordering and progress
 
@@ -1339,12 +1416,12 @@ tools remain outside the proof.
 
 | Rule | Guarantee and boundary |
 | --- | --- |
-| Fork | The pthread fork handler disables collection in the child. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
+| Fork | Collection requires successful child-only `pthread_atfork` registration. A kernel-cleared marker protects the child even before the handler runs. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
 | Signal reentry | An interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
 | Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
-| Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
+| Bounded output | Shim effects exclude stdio, disk writes and heap allocation. The drop counter saturates on overflow or after 256 conflicting updates and clears on read. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
 | Native ABI | CI checks 57 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
@@ -1365,7 +1442,7 @@ The checks cover libc-only dependencies, GLIBC through 2.34, forbidden
 imports, absence of the panic target, the Rust no_std declaration and
 local static TLS for the shim. The 1,536-byte frame limit is a compiler
 diagnostic enforced as an error. Total stack depth remains unbounded by that check. Source checks
-verify the four users-word operations and their orders, fork registration
+verify the four users-word operations and their orders, both fork registrations
 and the relative order of the cursor, fence, data and credit operations.
 Lean does not parse binaries or prove that the toolchain preserved these
 operations. The evidence applies only to the builds named by the receipts.
@@ -1384,6 +1461,8 @@ headers. The [ProfilerHost layout checks](../tests/abi/profiler_layout.cpp)
 compare every field offset and structure size for the six discovery queries.
 The CUDA 13 check also verifies the subscriber prefix. Compile-time bounds
 reserve bytes 600–603 of the existing 4 KiB thread page for the last error.
+Without a private page, the error read returns zero and the write is skipped.
+Correlation push and pop return 12 without accessing a stack.
 The MIR proofs check the order of validation, registry lookups, driver calls,
 atomic updates and output writes on selected paths. Both toolkits contain
 the 56-byte CudaEvent2 layout. The test reads bytes

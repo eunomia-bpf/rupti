@@ -753,7 +753,15 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
     rc == 0
 }
 
-unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
+// Scoped delivery clears kind even when an earlier row still pins the head.
+fn undelivered(ts: &Stamps, count: usize) -> usize {
+    let head = ts.ring.head as usize;
+    (0..count)
+        .filter(|&j| ts.work[(head + j) & (STAMP_SLOTS - 1)].kind != 0)
+        .count()
+}
+
+unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry, filter: (u32, u32)) {
     let Some(mslot) = stamp_module_slot(ts.module_idx) else {
         return;
     };
@@ -763,21 +771,28 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
         return;
     }
     if ts.device && !unsafe { copy_device_rows(ts, md.ctx, (ts.ring.head as usize) & 63, count) } {
-        ffi::dyn_count_drops(count);
+        if filter != (0, 0) {
+            return;
+        }
+        ffi::dyn_count_drops(undelivered(ts, count));
         for _ in 0..count {
             timing::stamp_shift_rs(&mut ts.ring, false);
         }
         return;
     }
     let node_count = (g.count as usize).min(EVENT_NODES).min(g.capacity);
+    let head = ts.ring.head as usize;
     for j in 0..count {
-        let head_idx = (ts.ring.head as usize) & (STAMP_SLOTS - 1);
+        let head_idx = (head + j) & (STAMP_SLOTS - 1);
+        let launch = ts.work[head_idx];
+        if launch.kind != 0 && !crate::buffers::selected(filter, (launch.context, launch.stream)) {
+            continue;
+        }
         let row: &[u64; STAMP_SLOTS] = if ts.device {
             unsafe { &*ts.raw.cast::<[u64; STAMP_SLOTS]>().add(j) }
         } else {
             unsafe { &(*ts.host.cast::<StampBuffer>()).rows[head_idx].raw }
         };
-        let launch = ts.work[head_idx];
         if launch.kind != 0 && !g.nodes.is_null() {
             for i in 0..node_count {
                 let mut w = unsafe { *g.nodes.add(i) };
@@ -788,7 +803,10 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry) {
                 }
             }
         }
-        timing::stamp_shift_rs(&mut ts.ring, false);
+        ts.work[head_idx].kind = 0;
+        if (ts.ring.head as usize) & (STAMP_SLOTS - 1) == head_idx {
+            timing::stamp_shift_rs(&mut ts.ring, false);
+        }
     }
 }
 
@@ -797,19 +815,25 @@ pub(crate) unsafe fn drain_stamps(slot_idx: usize, g: &GraphEntry) {
         return;
     };
     let ts = unsafe { &mut *ts_cell.0.get() };
-    unsafe { drain_stamps_inner(ts, g) };
+    unsafe { drain_stamps_inner(ts, g, (0, 0)) };
 }
 
-pub(crate) unsafe fn poll_stamps(slot_idx: usize, g: &GraphEntry, release: bool) {
-    unsafe { drain_stamps(slot_idx, g) };
+pub(crate) unsafe fn poll_stamps(
+    slot_idx: usize,
+    g: &GraphEntry,
+    release: bool,
+    filter: (u32, u32),
+) {
+    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+        return;
+    };
+    let ts = unsafe { &mut *ts_cell.0.get() };
+    unsafe { drain_stamps_inner(ts, g, filter) };
     if release {
-        if let Some(ts_cell) = STAMPS.get(slot_idx) {
-            let ts = unsafe { &mut *ts_cell.0.get() };
-            let pending = ts.ring.pending as usize;
-            ffi::dyn_count_drops(pending);
-            for _ in 0..pending {
-                timing::stamp_shift_rs(&mut ts.ring, false);
-            }
+        let pending = ts.ring.pending as usize;
+        ffi::dyn_count_drops(undelivered(ts, pending));
+        for _ in 0..pending {
+            timing::stamp_shift_rs(&mut ts.ring, false);
         }
     }
 }
@@ -866,9 +890,9 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
             if unsafe { enter_ctx(m_ctx, b.push_context, b.pop_context, &mut pushed) } {
                 if ts.ring.pending != 0 {
                     let _ = unsafe { (b.sync_context)() };
-                    unsafe { drain_stamps_inner(ts, g) };
+                    unsafe { drain_stamps_inner(ts, g, (0, 0)) };
                 }
-                ffi::dyn_count_drops(ts.ring.pending as usize);
+                ffi::dyn_count_drops(undelivered(ts, ts.ring.pending as usize));
                 if ts.device && ts.gpu != 0 {
                     if let Some(dm) = dev_mem {
                         let _ = unsafe { (dm.free_device)(ts.gpu) };
@@ -888,7 +912,7 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
             }
         }
     }
-    ffi::dyn_count_drops(ts.ring.pending as usize);
+    ffi::dyn_count_drops(undelivered(ts, ts.ring.pending as usize));
     if let Some(ref b) = base {
         if !ts.host.is_null() {
             let _ = unsafe { (b.free_host)(ts.host) };

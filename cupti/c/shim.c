@@ -110,7 +110,7 @@ typedef struct {
     void *cached_ctx;
     size_t lane;
     uint32_t callback_depth, epoch, pid, tid, ctx_epoch, device;
-    uint32_t nvtx_depth, nvtx_range_gen, nvtx_range_ep;
+    uint32_t nvtx_depth, nvtx_range_gen, nvtx_range_ep, scoped_drain;
 } ShimTlsCore;
 
 _Static_assert(sizeof(CallbackInfo) == 72 && offsetof(CallbackInfo, id) == 64 &&
@@ -194,7 +194,6 @@ atomic_bool *shim_tls_inside_ptr(void) { return &inside; }
 atomic_bool *shim_tls_in_resolve_ptr(void) { return &in_resolve; }
 Site *shim_sites_ptr(void) { return sites; }
 const DriverHook *shim_hooks_ptr(void) { return hooks; }
-void shim_write_stderr(const uint8_t *buf, size_t len) { (void)syscall(SYS_write, 2, buf, len); }
 
 // The driver accepts flags in cuStreamCreate. Some loaders use the runtime spelling.
 int cuStreamCreateWithFlags(void **out, uint32_t flags) {
