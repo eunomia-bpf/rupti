@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,851 theorems across 28,353 audited declarations |
+| Byte-identical extraction and proof audit | 2,852 theorems across 28,548 audited declarations |
 | Executable value semantics | 609/609 functions and 242/242 loop definitions and bodies (851/851 total) |
-| Control flow | 2,671 distinct MIR bodies and 34,951 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,136 SLOC, including 10,482 verified core (30.71%) and 23,654 native TCB (69.29%) |
-| Native code | 23,541 FFI/C SLOC (2,417 FFI, 20,915 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,671 distinct MIR bodies and 34,966 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,158 SLOC, including 10,497 verified core (30.73%) and 23,661 native TCB (69.27%) |
+| Native code | 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector and 3 CUPTI tests, plus 84 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 50 collector and 3 CUPTI tests, plus 85 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 56 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 51 spellings and 34 formulas. The longest name uses 63 bytes before the NUL. |
@@ -120,7 +120,7 @@ generation-bound operations, `rupti_pm_stream_credits` and
 snapshot and counter sample remain 32, 96 and 104 bytes respectively.
 
 [The generation test](../tests/abi/pm_generation.c) checks null and
-misaligned outputs. On an attached ordinal, `rupti_pm_auto_open` succeeds
+misaligned outputs. On a live attached ordinal, `rupti_pm_auto_open` succeeds
 and `rupti_pm_auto_open_peaks` returns `-EEXIST` with all three sentinel
 words and the published peaks unchanged. The test detaches and reattaches
 on the same ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
@@ -405,7 +405,9 @@ FBP and GPC records. Remapping FBP0 to ID 7 requires 343 total credits
 and caps FBP0 at 16. Unknown ID 6 must fail before submission.
 
 The sparse tests enable TPC 5 on each of two GPCs and check that
-group 1 lands on the second GPC across all five chips. GB202 tests
+group 1 lands on the second GPC across all seven chips. The mock
+checks local rank 0 for Ada's periodic PMM and physical selector 5
+for Hopper and Blackwell. GB202 tests
 disable GPC 0 and select TPCs 1, 3 and 5 or just TPC 1. Initial,
 periodic and release writes must agree on both split banks.
 A GB100 topology with 17 GPCs and ten TPCs per bank must fail before
@@ -415,33 +417,34 @@ Subtract `0x78` to recover each base and add `0x9c` for Stop. GB20B
 uses only words 4 and 5. The first four words are SM0 command pairs.
 With `--stream --counters REG0 REG1 REG2 REG3` all four offsets are read.
 
-The optional [SM0 register comparison](results.md#periodic-counter-configuration)
-uses CUDA 13.0 Update 1 headers and matching NVIDIA libraries. Set
-`NVPERF_INCLUDE` and `NVPERF_LIB` to their directories. Run from the
-repository root without a CUPTI preload. No GPU is required.
+The [register comparison](results.md#periodic-counter-configuration)
+uses CUDA 13.0 Update 1 headers and matching NVIDIA libraries. Export
+`NVPERF_INCLUDE` and `NVPERF_LIB` with their directory paths, then run
+`tests/run.sh` from the repository root without a CUPTI preload. No
+GPU is required. The native suite compiles `tests/abi/cpol_sm0.c`,
+generates the images and runs `cpol_watchbus_and_mux_fields`. To repeat
+just the Rust comparison, run the following command with the default
+output directory.
 
 ```sh
-set -e
-export RUPTI_CPOL_DIR="$(mktemp -d)"
-cc -std=c11 -Wall -Wextra -Werror -I"$NVPERF_INCLUDE" tests/abi/cpol_sm0.c \
-  -L"$NVPERF_LIB" -Wl,-rpath,"$NVPERF_LIB" -lnvperf_host -l:libcupti.so.13 \
-  -o "$RUPTI_CPOL_DIR/cpol_sm0"
-for chip in gh100 gb100 gb110 gb202 gb20b; do
-  "$RUPTI_CPOL_DIR/cpol_sm0" "$chip" > "$RUPTI_CPOL_DIR/$chip.cpol"
-  "$RUPTI_CPOL_DIR/cpol_sm0" "$chip" tensor > "$RUPTI_CPOL_DIR/$chip.tensor"
-done
-cargo test --test properties cpol_watchbus_and_mux_fields
+RUPTI_CPOL_DIR="$PWD/target/cpol" cargo test --test properties cpol_watchbus_and_mux_fields
 ```
 
-The helper checks API 130001 and a single pass for both configurations.
-It combines `sm__warps_active.sum`, `sm__cycles_active.sum` and
+The helper requires API 130001 and one pass per image. For GH100,
+GB100, GB110, GB202, GB20B, AD102 and AD103, it combines
+`sm__warps_active.sum`, `sm__cycles_active.sum` and
 `sm__cycles_elapsed.sum` in realtime sampling mode, then pairs
 `sm__pipe_tensor_cycles_active.sum` with `sm__cycles_elapsed.sum`.
-These requests use SM_A (domain 32) except for elapsed cycles on GB202
-and GB20B (domain 33). The Rust test decodes 16 control, auxiliary and
-watchbus words for comparison with SM0 writes 9–24. It also checks the
-two group selectors against their respective CPOL masks. With
-`RUPTI_CPOL_DIR` unset it uses fixed expected register pairs.
+These use SM_A (domain 32) except for elapsed cycles on GB202 and
+GB20B (domain 33). The Rust test compares 16 SM0 words and the two
+groups' masked selectors. Without images it uses fixed expected values.
+
+On both Ada chips the test also compares all 16 words for each remaining
+periodic unit and checks the mux records. The additional images use
+`sm__inst_issued.sum` and both raw dependencies of `l1tex__t_sectors.sum`
+in domain 32, DRAM read/write bytes in domain 9, LTS sectors in domain
+23 and PCIe read/write bytes in domain 29. The mock checks the actual
+unicast writes and that the selector alias `0x419b04` stays untouched.
 The snapshot has no separate elapsed word for group 1. Both Tensor
 percentage aliases are excluded pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
 
@@ -455,15 +458,18 @@ masks and the active fields of `0x424304`. Use automatic domain
 selection for LTS, DRAM, PCIe and NVLink. On GB100 and GB110,
 compare domains 29, 26 and 28 for PCIe, RX and TX. Requesting either
 NVLink dependency in domain 29 returns status 8. Multi-pass stalls,
-L2 hit rate and separate NVLink units are tracked in [#86](https://github.com/eunomia-bpf/rupti/issues/86). The existing `0x42440c`
-enable and unicast address translations are collector setup, outside
-the per-metric mux records. To calibrate DRAM units, resolve `dram__bytes.sum` and `dram__sectors.sum`
+L2 hit rate and separate NVLink units are tracked in [#86](https://github.com/eunomia-bpf/rupti/issues/86).
+The `0x419c0c` (Ada) and `0x42440c` (Hopper and Blackwell) enables and
+unicast address translations are collector setup, outside the per-metric
+mux records. To calibrate DRAM units, resolve `dram__bytes.sum` and `dram__sectors.sum`
 on each discrete chip. They share raw dependencies. Compare periodic
 counts with known transfer sizes on live hardware before inferring units.
 
-A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
-the two auto-close exports. Both failures preserve the mapping, streaming
-state and private generation. Peak reads return `-ENODEV` during cleanup.
+A separate test injects `-ENODEV`, `-EBUSY` and `-EIO` into DMA shutdown through
+the two auto-close exports. All three failures preserve the mapping, streaming
+state and private generation. Peak reads and both opens return `-EBUSY`
+during cleanup. The Ada mock also injects `-ENODEV` at the RM
+stream-free ioctl and checks that the peak output stays untouched.
 A successful close with the same generation
 unmaps the buffer once and clears the peaks.
 
@@ -657,6 +663,11 @@ Deinitialize and GetCounterAvailability, checking the original 64-bit
 generation and snapshot count. An I/O error and a live `-ENODEV` retain
 the pending close. If the check after `-ENODEV` returns `-EBUSY`, Enable
 returns 13. A later retry leaves a confirmed replacement open.
+For both CUDA profiles, `check_teardown_retry` exercises a published
+handle and a probe without a handle. Close repeatedly returns `-ENODEV`
+and peaks stay busy. Disable or GetCounterAvailability preserves the
+original reader. Finalize retries twice, succeeding on the fourth close
+attempt without opening a second collector.
 
 The fallback provider exposes peaks and an unchecked close. On ordinal 0,
 an initial missing collector leaves the availability mask untouched.

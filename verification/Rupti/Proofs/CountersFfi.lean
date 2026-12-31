@@ -5906,9 +5906,9 @@ theorem client_device_ops_fd_conservation
     The only writes to that selector are per physical TPC. -/
 theorem mux_op_no_sm_broadcast (v : pma.Variant) (g m i off value mask : U32)
     (a : Array U32 32#usize)
-    (chip : v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b)
+    (chip : v = .Ada ∨ v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b)
     (selected : counter_ops.mux_op v (g,m,a) i = ok (.Some (off,value,mask))) :
-    off.val ≠ 0x424304 := by
+    off.val ≠ 0x424304 ∧ (v = .Ada → off.val ≠ 0x419b04) := by
   unfold counter_ops.mux_op at selected
   split at selected
   · change pma.pmm_unit_mux_write v i = _ at selected
@@ -5930,9 +5930,12 @@ theorem mux_op_no_sm_broadcast (v : pma.Variant) (g m i off value mask : U32)
     obtain ⟨_,eq,h⟩ := spec_imp_exists (PmStreamProof.pmm_tpc_mux_write_spec v x z group)
     have same := eq.symm.trans selected
     simp at same
-    obtain ⟨_,_,_,_,_,_,_,_,physical⟩ := h _ _ _ same
-    have := (physical chip).1
-    omega
+    obtain ⟨_,_,_,_,_,_,_,_,ada,physical⟩ := h _ _ _ same
+    rcases chip with hv | hv
+    · have := ada hv
+      omega
+    · have := (physical hv).1
+      omega
 
 /-- Once the CPU mapping and domains are gone the retry starts directly
     at the saved RM stage. Failure preserves the new cursor and channel. -/

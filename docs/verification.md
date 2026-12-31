@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,851 theorems** across **28,353 audited declarations**.
+The build checks **2,852 theorems** across **28,548 audited declarations**.
 
 - **Executable value semantics** cover **609/609 production functions**
   (**851/851** including 242 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,671 distinct MIR bodies** and
-  **34,951 blocks** across
+  **34,966 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
@@ -76,8 +76,10 @@ The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
 check the bounded seqlock around peak publication, clearing and LTS updates.
 `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
 bytes/s, LTS sectors/s and a nonzero collector generation in that order.
-The sequence number changes on publication, LTS update and clearing.
-Close invalidates the PID before teardown to hide the retained generation. The collector generation
+The sequence number changes on publication, LTS update, entry into
+teardown and clearing. Close publishes the negative owner PID before
+teardown. The owner sees `-EBUSY` without output until the slot clears,
+while a different process still sees `-ENODEV`. The collector generation
 changes only on replacement and clears on close or detach. The proofs
 place its publication and clearing between the odd and even sequence
 increments. LTS updates preserve both the generation and the DRAM rate.
@@ -99,10 +101,12 @@ monotonic nanoseconds replace it in the same calculation. The seed has
 nonzero guarantee does not imply global uniqueness.
 
 `rupti_pm_auto_open_peaks` validates the output span before `access`.
-Inside the lock, an occupied slot returns `-EEXIST` without calling the
-opener, publishing peaks or writing output. The original `rupti_pm_auto_open`
-still returns success for that slot. Only a successful new open with a
-nonzero generation reaches the three-word write. The CUPTI reader installs close
+On a live occupied slot, `rupti_pm_auto_open` returns 0 and
+`rupti_pm_auto_open_peaks` returns `-EEXIST` without calling the opener,
+publishing peaks or writing output. During teardown (`closing`), both
+`rupti_pm_auto_open` and `rupti_pm_auto_open_peaks` return `-EBUSY`.
+Only a successful new open with a nonzero generation reaches the
+three-word write. The CUPTI reader installs close
 callbacks only on success. Without `rupti_pm_peaks`, it skips the atomic
 opener and tries the legacy callback. If an atomic provider reports success
 with generation zero, it calls legacy close on the same ordinal when
@@ -122,7 +126,8 @@ Inside the generation guard, `auto_close_slot_ops` calls
 `stream_stop_slot_ops` for every owned client. A stop or release failure
 retains the slot for retry. `closing_rejects_io` proves that Start, drain
 and snapshot reject the closing state with unchanged OS state. The FFI
-hides peaks and supported counters while keeping the generation for cleanup.
+returns `-EBUSY` for peaks and `-ENODEV` for supported counters while
+keeping the generation for cleanup.
 `client_release_resume` preserves the RM cursor on failure.
 `release_stream_step` decreases it only on success. `release_suffix`
 proves that responses to completed commands cannot affect a retry and
@@ -298,10 +303,13 @@ and `metric_value_exact` give the exact signal and control values.
 the register sequence. The proofs also check the L1TEX tail and both
 five-input controls, the three datacenter stall controls, datacenter
 SM control bit 31 and the GH100, GB100 and GB20B peripheral selectors.
+`ada_periodic_signals` and `ada_mux` cover the AD102/AD103 issue, L1TEX,
+Tensor, DRAM, LTS and PCIe signal words and peripheral muxes.
+`tensor_mux` checks the Ada Tensor selector `0x0080ff80`.
 
 `stream_capacity` bounds GH100 at nine physical selectors per bank,
 GB100/GB110 at ten, GB202 at eight in the split stream layout and
-GB20B at six. The extracted unit specification identifies each base
+GB20B and Ada at six. The extracted unit specification identifies each base
 with its bank, GPC and selector or fixed peripheral address.
 `pairwise_disjoint` separates the full 0x130-byte windows of distinct
 locations within these bounds, including SM versus peripheral units.
@@ -315,15 +323,22 @@ and both credit paths return `-22` with unchanged OS state.
 `set_stream_credits_ops_bounded` follows the extracted stream allocation
 through budget discovery, wire construction and validation to the
 `rm_cmd_credits` call, including ioctl failure. `submitted_bound` proves
-that every entry is positive and within its router limit and the sum
-fits the total. `stream_budget_origin` ties that total to the actual
-`rm_total_credits` result. `limits_mapped` follows each mapped router's
-kind, index and pool ID through the limit array. `pool_limit_capacity` bounds the per-router share times
-membership by the scanned pool capacity. `submitted_pools` bounds the
-sum of the submitted entries assigned those shares. The pool identity,
-membership and capacity inputs depend on the RM replies. Where a total
-is unavailable, a complete mapping is required and only the individual
-pool bounds constrain the sum.
+that every entry is positive and within its router limit. The request
+has exactly `n + 2` entries, including FBP and SYS. Their sum fits the
+total returned by `rm_total_credits`. If that query is unsupported, the
+collector requires a complete mapping and uses the 32-bit maximum.
+
+`stream_budget_origin` links the actual pool reply, `stream_mapping`,
+`rm_credit_mapping` and `stream_limits` in OS call order. For each pool
+row, `submitted_pools` sums column 1 of the submitted entries at the
+indices in `poolIndices`. A successful mapping selects exactly the reply
+rows whose columns 0 and 2 match the pool kind and ID. `counted_members`
+proves that the extracted loop counts this same set. Without mapping
+support, each pool is charged for every router of its kind. The pool
+scan bounds the share by the smallest matching capacity. The sum fits
+each returned pool's own total in either case, including when the final
+submission fails. If pool discovery itself is unsupported there are no
+reported pool bounds and the aggregate limit still applies.
 
 `mux_slots_exact` and `pmm_tpc_mux_slot_mask_exact` give the dependent
 slots for each broadcast write and logical TPC group.
@@ -335,8 +350,9 @@ preserves the saved word. Cleanup writes the saved bits under the
 original mask. `mux_restore_mask` proves that the masked write restores
 the original bits and preserves all bits outside the mask.
 `mux_op_no_sm_broadcast` excludes the `0x424304` alias in both branches
-of the periodic mux selector on all five chips. Each SM selector has
-its own physical TPC address and saved word.
+of the periodic mux selector on all seven chips. On AD102 and AD103 it
+also excludes `0x419b04`. Each SM selector has its own physical TPC
+address and saved word.
 A rejection removes the dependent routes.
 `mux_clear_reverse` decrements the index before cleanup, clears a bit
 only on success and retains both failed bits and the first error.
@@ -690,7 +706,10 @@ The close checks the saved generation under lock. An unchecked close
 still requires the separate ownership check. A backend `-ENODEV` requires
 independent confirmation because an ioctl can fail on a live collector. A matching
 identity returns 27 and an inconclusive check propagates its status.
-Both leave cleanup retryable.
+Both leave cleanup retryable. Disable sets `pending_close` before the
+close callback. While that handle owes a close, GetCounterAvailability
+returns 13 without writing a mask. Disable and Finalize can retry by
+generation even when the peak query continues to return `-EBUSY`.
 
 For a legacy collector, the stop or close errno must be `-ENODEV`
 before cleanup probes the full or basic snapshot callback. A second
@@ -775,17 +794,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,482 |
+| Verified safe Rust modules (`src/core/`) | 10,497 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,417 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,915 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,420 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,919 |
 | Public headers | 209 |
-| Total | 34,136 |
+| Total | 34,158 |
 
-The verified core accounts for **30.71%** of production SLOC. The native
-TCB accounts for **23,654 SLOC (69.29%)**, including the 113-line atomic
-adapter and 23,541 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.445. Rust FFI and CUPTI contain
+The verified core accounts for **30.73%** of production SLOC. The native
+TCB accounts for **23,661 SLOC (69.27%)**, including the 113-line atomic
+adapter and 23,548 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.446. Rust FFI and CUPTI contain
 **1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
@@ -798,7 +817,7 @@ transfer on live hardware.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 84 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 85 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

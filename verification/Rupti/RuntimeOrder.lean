@@ -739,19 +739,19 @@ theorem profiler_init_data_cap_before_write :
 
 theorem profiler_availability_retry_before_open :
     Requires cupti_profiler_op_availability 9 "rupti_cupti::profiler::open_reader" "rupti_cupti::profiler::retry_pending_close" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 31, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 31, 32, 33, 34, 35, 36, 37, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_availability_open_before_close :
     Requires cupti_profiler_op_availability 24 "rupti_cupti::profiler::retry_pending_close" "rupti_cupti::profiler::open_reader" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 29, 31, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 29, 31, 32, 33, 34, 35, 36, 37, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_availability_identity_before_write :
     Requires cupti_profiler_op_availability 23 "rupti_cupti::profiler::write_availability" "rupti_cupti::profiler::capture_owned_peaks" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 28, 29, 31, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_availability_write_before_close :
     Requires cupti_profiler_op_availability 24 "rupti_cupti::profiler::retry_pending_close" "rupti_cupti::profiler::write_availability" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 27, 28, 29, 31, 33, 34, 35] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 27, 28, 29, 31, 32, 33, 35, 36, 37, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_availability_valid_before_write :
     Requires cupti_profiler_write_availability 10 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::common::valid" :=
@@ -3429,7 +3429,7 @@ theorem profiler_stop_and_disable_status :
     (f.code[2]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'50>(move _8, const false, const false) -> bb3") = some true ∧
     (f.code[3]?).map (chipCall "Switch" "copy rc; _9 = move _10 != const 0i32; if move _9 -> bb4 else -> bb6") = some true ∧
     (f.code[4]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy rc; _0 = profiler_pm_status(move _11)") = some true ∧
-    (d.code[0]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'41>(move _4, const true, move _5) -> bb1") = some true ∧
+    (d.code[0]?).map (chipCall "rupti_cupti::profiler::stop_worker" "rc = stop_worker<'42>(move _4, const true, move _5) -> bb1") = some true ∧
     (d.code[1]?).map (chipCall "Switch" "copy rc; _6 = move _7 != const 0i32; if move _6 -> bb2 else -> bb6") = some true ∧
     (d.code[2]?).map (chipCall "Switch" "_10 = wrap.-(read ENODEV); _8 = move _9 != move _10; if move _8 -> bb3 else -> bb5") = some true ∧
     (d.code[3]?).map (chipCall "rupti::cupti_ops::profiler_pm_status" "copy rc; _0 = profiler_pm_status(move _11)") = some true := by
@@ -3545,7 +3545,7 @@ theorem profiler_failed_disable_no_release_or_close {pc trace k} (retry : pc = 2
 theorem profiler_disable_close_status_part1 :
     let f := cupti_profiler_disable_pm_slot
     blockMatches f 14 "rupti_cupti::profiler::close_reader" [15, 43]
-      ["_33 = &(*ctrl)", "_34 = copy (*cfg).device; close_rc = close_reader", "(move _31, move _33, move _34)"] ∧
+      ["(*ctrl).pending_close = const true", "_33 = &(*ctrl)", "_34 = copy (*cfg).device; close_rc = close_reader", "(move _31, move _33, move _34)"] ∧
     blockMatches f 15 "Switch" [16, 24]
       ["_36 = copy close_rc", "_37 = wrap.-(read ENODEV); _35 = move _36 == move _37"] ∧
     blockMatches f 16 "rupti_cupti::profiler::cleanup_status" [17, 43]
@@ -4010,27 +4010,29 @@ theorem profiler_drain_round_uses_current_control :
 
 theorem profiler_availability_pending_dispatch_part1 :
     let f := cupti_profiler_op_availability
-    blockMatches f 3 "core::ptr::mut_ptr::is_null" [4, 35] ["_14 = core"] ∧
+    blockMatches f 3 "core::ptr::mut_ptr::is_null" [4, 38] ["_14 = core"] ∧
     blockMatches f 4 "Switch" [5, 31] ["if move _14"] ∧
-    blockMatches f 6 "rupti_cupti::profiler::retry_pending_close" [7, 35] ["pending = retry_pending_close"] ∧
-    blockMatches f 7 "Switch" [8, 9] ["copy pending; _27 = move _28 != const 0i32"] := by
+    blockMatches f 31 "Switch" [32, 33] ["copy (*ctrl).pending_close"] ∧
+    blockMatches f 32 "Goto" [35] ["_0 = const 13i32"] ∧
+    blockMatches f 6 "rupti_cupti::profiler::retry_pending_close" [7, 38] ["pending = retry_pending_close"] ∧
+    blockMatches f 7 "Switch" [8, 9] ["copy pending; _28 = move _29 != const 0i32"] := by
   decide +kernel
 
 theorem profiler_availability_pending_dispatch_part2 :
     let f := cupti_profiler_op_availability
     blockMatches f 8 "Goto" [29] ["_0 = copy pending"] ∧
-    blockMatches f 9 "rupti_cupti::profiler::open_reader" [10, 35] ["copy (*p).device_index; (*cfg).device = cast<u32>", "copy (*cfg).device", "&two-phase-mut (*cfg)", "&mut peaks", "rc = open_reader"] ∧
-    blockMatches f 10 "Switch" [11, 12] ["copy rc; _37 = move _38 != const 0i32"] ∧
+    blockMatches f 9 "rupti_cupti::profiler::open_reader" [10, 38] ["copy (*p).device_index; (*cfg).device = cast<u32>", "copy (*cfg).device", "&two-phase-mut (*cfg)", "&mut peaks", "rc = open_reader"] ∧
+    blockMatches f 10 "Switch" [11, 12] ["copy rc; _38 = move _39 != const 0i32"] ∧
     blockMatches f 11 "Goto" [28] ["_0 = copy rc"] := by
   decide +kernel
 
 theorem profiler_availability_generation_close_part1 :
     let f := cupti_profiler_op_availability
-    blockMatches f 12 "core::option::is_none" [13, 35] ["&(*cfg).reader.close; _39 = is_none"] ∧
-    blockMatches f 13 "Switch" [14, 19] ["if move _39"] ∧
-    blockMatches f 14 "core::option::is_none" [15, 35] ["&(*cfg).reader.close_gen; _41 = is_none"] ∧
-    blockMatches f 15 "Switch" [16, 18] ["if move _41"] ∧
-    blockMatches f 16 "rupti_cupti::profiler::write_availability" [17, 35] ["copy (*ctrl).available"] := by
+    blockMatches f 12 "core::option::is_none" [13, 38] ["&(*cfg).reader.close; _40 = is_none"] ∧
+    blockMatches f 13 "Switch" [14, 19] ["if move _40"] ∧
+    blockMatches f 14 "core::option::is_none" [15, 38] ["&(*cfg).reader.close_gen; _42 = is_none"] ∧
+    blockMatches f 15 "Switch" [16, 18] ["if move _42"] ∧
+    blockMatches f 16 "rupti_cupti::profiler::write_availability" [17, 38] ["copy (*ctrl).available"] := by
   decide +kernel
 
 theorem profiler_availability_generation_close_part2 :
@@ -4038,16 +4040,16 @@ theorem profiler_availability_generation_close_part2 :
     blockMatches f 17 "Goto" [28] [] ∧
     blockMatches f 18 "Goto" [20] [] ∧
     blockMatches f 19 "Goto" [20] [] ∧
-    blockMatches f 20 "rupti_cupti::profiler::capture_owned_peaks" [21, 35] ["&two-phase-mut (*cfg)", "&two-phase-mut (*ctrl)", "copy peaks; identity = capture_owned_peaks"] ∧
-    blockMatches f 21 "Switch" [22, 23] ["copy identity; _49 = move _50 != const 0i32"] := by
+    blockMatches f 20 "rupti_cupti::profiler::capture_owned_peaks" [21, 38] ["&two-phase-mut (*cfg)", "&two-phase-mut (*ctrl)", "copy peaks; identity = capture_owned_peaks"] ∧
+    blockMatches f 21 "Switch" [22, 23] ["copy identity; _50 = move _51 != const 0i32"] := by
   decide +kernel
 
 theorem profiler_availability_generation_close_part3 :
     let f := cupti_profiler_op_availability
     blockMatches f 22 "Goto" [27] ["_0 = copy identity"] ∧
-    blockMatches f 23 "rupti_cupti::profiler::write_availability" [24, 35] ["copy (*ctrl).available; status = write_availability"] ∧
-    blockMatches f 24 "rupti_cupti::profiler::retry_pending_close" [25, 35] ["(*ctrl).pending_close = const true", "&two-phase-mut (*cfg)", "&two-phase-mut (*ctrl)", "close_rc = retry_pending_close"] ∧
-    blockMatches f 25 "Switch" [26, 30] ["copy close_rc; _57 = move _58 != const 0i32"] ∧
+    blockMatches f 23 "rupti_cupti::profiler::write_availability" [24, 38] ["copy (*ctrl).available; status = write_availability"] ∧
+    blockMatches f 24 "rupti_cupti::profiler::retry_pending_close" [25, 38] ["(*ctrl).pending_close = const true", "&two-phase-mut (*cfg)", "&two-phase-mut (*ctrl)", "close_rc = retry_pending_close"] ∧
+    blockMatches f 25 "Switch" [26, 30] ["copy close_rc; _58 = move _59 != const 0i32"] ∧
     blockMatches f 26 "Goto" [27] ["_0 = copy close_rc"] := by
   decide +kernel
 
@@ -4057,7 +4059,7 @@ theorem profiler_availability_error_preserves_slot {pc trace k}
     (path : Walk cupti_profiler_op_availability (branchTarget cupti_profiler_op_availability pc true) trace k) :
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true := by
   rcases err with rfl | rfl | rfl | rfl <;>
-    exact regionAll_walk [8, 11, 22, 26, 27, 28, 29, 33, 34] (by decide +kernel) path (by decide +kernel)
+    exact regionAll_walk [8, 11, 22, 26, 27, 28, 29, 36, 37] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_enable_error_no_publish {pc trace k} (err : pc = 9 ∨ pc = 12 ∨ pc = 17)
     (path : Walk cupti_profiler_op_enable_pm (branchTarget cupti_profiler_op_enable_pm pc true) trace k) :
@@ -5547,7 +5549,8 @@ theorem peaks_reader_calls :
       ["rupti::common::valid", "Switch", "core::slice::get", "Switch",
        "rupti::counters::getpid", "core::iter::traits::collect::into_iter", "Goto",
        "core::iter::range::next", "Switch", "Goto", "core::sync::atomic::load",
-       "Switch", "Goto", "core::sync::atomic::load", "Switch", "Goto",
+       "Switch", "Goto", "core::sync::atomic::load", "Switch", "Assert", "Switch",
+       "Goto", "Goto", "Goto",
        "core::sync::atomic::load", "core::sync::atomic::load", "core::sync::atomic::load",
        "core::sync::atomic::fence", "core::sync::atomic::load", "Switch", "Switch", "Goto",
        "core::ptr::mut_ptr::write", "Goto", "Goto",
@@ -5557,13 +5560,13 @@ theorem peaks_reader_calls :
 theorem peaks_reader_bounded_retry :
     let code := counters_rupti_pm_peaks.code
     (code[5]?).map (containsOperand "Range { start: const 0i32, end: const 4i32 }") = some true ∧
-    (code[8]?).map Block.next = some [9, 10, 29] ∧
+    (code[8]?).map Block.next = some [9, 10, 33] ∧
     (code[9]?).map (containsOperand "_0 = const -16i32") = some true ∧
     (code[11]?).map (fun b => (containsOperand "& const 1u64" b, b.next)) = some (true, [12, 13]) ∧
     (code[12]?).map Block.next = some [7] ∧
-    (code[21]?).map (fun b => (containsOperand "copy seq1; _44 = move _45 == move _48" b, b.next)) =
-      some (true, [22, 28]) ∧
-    (code[28]?).map Block.next = some [7] := by decide +kernel
+    (code[25]?).map (fun b => (containsOperand "copy seq1; _50 = move _51 == move _54" b, b.next)) =
+      some (true, [26, 32]) ∧
+    (code[32]?).map Block.next = some [7] := by decide +kernel
 
 private def generationChange (ordering : String) (b : Block) : Bool :=
   chipCall "core::sync::atomic::fetch_add" ".peak_seq" b &&
@@ -5576,10 +5579,11 @@ private def generationPair (f : Body) (enter exit : Nat) : Bool :=
 theorem peaks_generation_orderings :
     generationPair counters_publish_peaks 9 14 = true ∧
     generationPair counters_clear_peaks 0 5 = true ∧
+    generationPair counters_auto_close_inner_call_once 3 6 = true ∧
     generationPair counters_update_lts_peak 2 4 = true := by decide +kernel
 
 theorem peaks_reader_acquires :
-    [10, 13, 16, 17, 18, 19, 20].all (fun i =>
+    [10, 13, 20, 21, 22, 23, 24].all (fun i =>
       (counters_rupti_pm_peaks.code[i]?).any (containsOperand "Ordering::Acquire")) = true :=
   by decide +kernel
 
@@ -5689,14 +5693,16 @@ theorem peaks_update_preserves_identity :
 
 theorem peaks_reader_identity :
     let f := counters_rupti_pm_peaks
-    (f.code[14]?).map (chipCall "Switch" "copy pid; _28 = move _29 != move _32; if move _28 -> bb15 else -> bb16") = some true ∧
-    (f.code[15]?).map (containsOperand "_0 = const -19i32") = some true ∧
-    (f.code[18]?).map (chipCall "core::sync::atomic::load" "_40 = &(*slot).peak_gen") = some true ∧
-    (f.code[18]?).map (containsOperand "generation = core::sync::atomic") = some true ∧
-    (f.code[22]?).map (chipCall "Switch" "copy generation; _49 = move _50 == const 0u64; if move _49 -> bb23 else -> bb24") = some true ∧
-    (f.code[23]?).map (containsOperand "_0 = const -19i32") = some true ∧
-    (f.code[24]?).map (chipCall "core::ptr::mut_ptr::write"
-      "_54 = copy dram; storage_live(_55); _55 = copy lts; storage_live(_56); _56 = copy generation; _53 = [move _54, move _55, move _56]") = some true := by
+    (f.code[14]?).map (chipCall "Switch" "copy pid; _31 = move _32 != move _33; if move _31 -> bb15 else -> bb20") = some true ∧
+    (f.code[16]?).map (chipCall "Switch" "wrap.-(move _37); storage_dead(_37); _34 = move _35 == move _36; if move _34 -> bb17 else -> bb18") = some true ∧
+    (f.code[17]?).map (containsOperand "_0 = const -16i32") = some true ∧
+    (f.code[18]?).map (containsOperand "_0 = const -19i32") = some true ∧
+    (f.code[22]?).map (chipCall "core::sync::atomic::load" "_46 = &(*slot).peak_gen") = some true ∧
+    (f.code[22]?).map (containsOperand "generation = core::sync::atomic") = some true ∧
+    (f.code[26]?).map (chipCall "Switch" "copy generation; _55 = move _56 == const 0u64; if move _55 -> bb27 else -> bb28") = some true ∧
+    (f.code[27]?).map (containsOperand "_0 = const -19i32") = some true ∧
+    (f.code[28]?).map (chipCall "core::ptr::mut_ptr::write"
+      "_60 = copy dram; storage_live(_61); _61 = copy lts; storage_live(_62); _62 = copy generation; _59 = [move _60, move _61, move _62]") = some true := by
   decide +kernel
 
 theorem memory_driver_before_lookup :
@@ -5866,7 +5872,7 @@ theorem pm_auto_close_gen_guard :
     blockMatches counters_auto_close_inner 0 "rupti::counters::access_gen" [1, 2]
       ["_7 = copy expected_gen", "access_gen<rupti::counters::auto_close_inner::{closure}",
        "](move _6, move _7, move _8)"] ∧
-    blockMatches counters_auto_close_inner_call_once 6 "rupti::counter_ops::auto_close_slot_ops" [7, 13] ["&two-phase-mut (*state)", "auto_close_slot_ops"] := by
+    blockMatches counters_auto_close_inner_call_once 8 "rupti::counter_ops::auto_close_slot_ops" [9, 15] ["&two-phase-mut (*state)", "auto_close_slot_ops"] := by
   decide +kernel
 
 theorem pm_auto_close_checks_owned_stream :
@@ -6168,8 +6174,8 @@ theorem peaks_detach_before_clear :
   requires_of_cut _ _ _ _ [0,1,2,3,10,11] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_close_before_clear :
-    Requires counters_auto_close_inner_call_once 9 "rupti::counters::clear_peaks" "rupti::counter_ops::auto_close_slot_ops" :=
-  requires_of_cut _ _ _ _ [0,1,2,3,4,5,6,13] (by decide +kernel) (by decide +kernel)
+    Requires counters_auto_close_inner_call_once 11 "rupti::counters::clear_peaks" "rupti::counter_ops::auto_close_slot_ops" :=
+  requires_of_cut _ _ _ _ [0,1,2,3,4,5,6,7,8,15] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_clear_odd_before_pid :
     Requires «counters_clear_peaks» 1 "core::sync::atomic::store" "core::sync::atomic::fetch_add" :=
@@ -6213,55 +6219,55 @@ theorem peaks_valid_before_slot :
 
 theorem peaks_slot_before_pid :
     Requires «counters_rupti_pm_peaks» 4 "rupti::counters::getpid" "core::slice::get" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 35, 36, 37] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_pid_before_sequence :
     Requires «counters_rupti_pm_peaks» 10 "core::sync::atomic::load" "rupti::counters::getpid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_attempt_before_sequence :
     Requires «counters_rupti_pm_peaks» 10 "core::sync::atomic::load" "core::iter::range::next" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_sequence_before_pid_check :
     Requires «counters_rupti_pm_peaks» 13 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 10 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  requires_of_site _ _ _ _ 10 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_check_before_dram :
-    Requires «counters_rupti_pm_peaks» 16 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 13 ".peak_pid" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 20 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 13 ".peak_pid" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_dram_before_lts :
-    Requires «counters_rupti_pm_peaks» 17 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 16 ".peak_dram_bps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 21 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 20 ".peak_dram_bps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_sequence_before_generation :
-    Requires «counters_rupti_pm_peaks» 18 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 10 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 22 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 10 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_lts_before_generation :
-    Requires «counters_rupti_pm_peaks» 18 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 17 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 22 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 21 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_generation_before_fence :
-    Requires «counters_rupti_pm_peaks» 19 "core::sync::atomic::fence" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 18 ".peak_gen" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 23 "core::sync::atomic::fence" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 22 ".peak_gen" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_generation_before_recheck :
-    Requires «counters_rupti_pm_peaks» 20 "core::sync::atomic::load" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 18 ".peak_gen" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 24 "core::sync::atomic::load" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 22 ".peak_gen" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_lts_before_fence :
-    Requires «counters_rupti_pm_peaks» 19 "core::sync::atomic::fence" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 17 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 23 "core::sync::atomic::fence" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 21 ".peak_lts_sps" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_fence_before_recheck :
-    Requires «counters_rupti_pm_peaks» 20 "core::sync::atomic::load" "core::sync::atomic::fence" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 24 "core::sync::atomic::load" "core::sync::atomic::fence" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_recheck_before_write :
-    Requires «counters_rupti_pm_peaks» 24 "core::ptr::mut_ptr::write" "core::sync::atomic::load" :=
-  requires_of_site _ _ _ _ 20 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 27, 29, 30, 31, 32, 33] (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires «counters_rupti_pm_peaks» 28 "core::ptr::mut_ptr::write" "core::sync::atomic::load" :=
+  requires_of_site _ _ _ _ 24 ".peak_seq" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 31, 33, 34, 35, 36, 37] (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_resolve_before_query :
     Requires «cupti_profiler_image_peaks» 3 "Indirect" "rupti_cupti::fn_from_ptr" :=

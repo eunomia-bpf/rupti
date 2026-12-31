@@ -465,6 +465,7 @@ fn pma_extra_and_periodic_stream_contract() {
         }
         let expected_mux = match v {
             Variant::Gb20b => 3,
+            Variant::Ada => 4,
             Variant::Gb100 => 5,
             Variant::Hopper => 5,
             Variant::Gb202 => 5,
@@ -2917,20 +2918,14 @@ fn cpol_watchbus_and_mux_fields() {
     };
     assert_eq!(periodic_metric_slot_mask(4), 1 << 1);
     assert_eq!(periodic_metric_slot_mask(5), 0);
-    for (chip, arch, imp) in [
-        ("gh100", 0x180, 0),
-        ("gb100", 0x1a0, 0),
-        ("gb110", 0x1a0, 3),
-        ("gb202", 0x1b0, 2),
-        ("gb20b", 0x1b0, 0xb),
-    ] {
+    for (chip, arch, imp) in cpol::CHIPS {
         let v = variant(arch, imp).unwrap();
         if let Some(dir) = std::env::var_os("RUPTI_CPOL_DIR") {
             cpol::check(std::path::Path::new(&dir), chip, v);
         }
         let dc = matches!(v, Gb100 | Hopper);
         let high = if dc { 0x8000_0000 } else { 0 };
-        let tensor = if matches!(v, Hopper) {
+        let tensor = if matches!(v, Hopper | Ada) {
             0x80ff80
         } else {
             0x80fe80
@@ -2976,21 +2971,36 @@ fn cpol_watchbus_and_mux_fields() {
         assert_eq!(word(4, 0x3f9, 21), 0x16);
         assert_eq!(
             word(1, 0x3f6, 21),
-            if dc { 0x7464_5444 } else { 0x8474_6454 }
+            match v {
+                Ada => 0x7262_5242,
+                Hopper | Gb100 => 0x7464_5444,
+                _ => 0x8474_6454,
+            }
         );
         assert_eq!(
             word(3, 0x3f8, 21),
-            if dc { 0x6f5f_4f3f } else { 0x7f6f_5f4f }
+            if dc || matches!(v, Ada) {
+                0x6f5f_4f3f
+            } else {
+                0x7f6f_5f4f
+            }
         );
         assert_eq!(
             (word(2, 0x3f7, 21), word(2, 0x3f7, 17)),
-            if dc {
+            if dc || matches!(v, Ada) {
                 (0x7978_7776, 0x7d7c_7b7a)
             } else {
                 (0x8988_8786, 0x9291_908a)
             }
         );
-        assert_eq!(word(2, 0x3f7, 19), if dc { 0x7f7e } else { 0x9493 });
+        assert_eq!(
+            word(2, 0x3f7, 19),
+            if dc || matches!(v, Ada) {
+                0x7f7e
+            } else {
+                0x9493
+            }
+        );
         assert_eq!(
             [13, 14].map(|i| word(2, 0x3f7, i)),
             [0x0c10001f, 0x0c38001f]
@@ -3027,11 +3037,19 @@ fn cpol_watchbus_and_mux_fields() {
             );
         }
         assert_eq!(word(8, 0x54f, 21), 0x1716);
-        assert_eq!(word(9, 0x551, 21), 0x1918_1716);
+        assert_eq!(
+            [21, 17].map(|i| word(9, 0x551, i)),
+            if matches!(v, Ada) {
+                [0x5958_5756, 0x17]
+            } else {
+                [0x1918_1716, 0x1c]
+            }
+        );
         assert_eq!(word(10, 0x552, 21), 0x1c);
         let sys = match v {
             Gb100 => 0x1617,
             Hopper => 0x3938,
+            Ada => 0x1a34,
             Gb202 => 0x5958,
             _ => 0,
         };
@@ -3040,13 +3058,14 @@ fn cpol_watchbus_and_mux_fields() {
         assert_eq!(word(11, 0x3f3, 11), 0);
         assert_eq!(word(11, 0x3f3, 12), 0);
         let (a, b) = match v {
-            Hopper => ((0x17e350, 1, 0x7ff), (0x17e378, 0, 0x7e0)),
+            Hopper | Ada => ((0x17e350, 1, 0x7ff), (0x17e378, 0, 0x7e0)),
             Gb100 | Gb20b => ((0x1c6350, 0x21, 0x1fff), (0x1c6378, 0, 0xfe0)),
             _ => ((0x17e350, 0x21, 0x1fff), (0x17e378, 0, 0xfe0)),
         };
         assert_eq!(pmm_unit_mux_write(v, 1), None);
         assert_eq!(pmm_unit_mux_write(v, 2), Some(a));
         let dram = match v {
+            Ada => (0x9a01e0, 0xe1, 0xff1),
             Hopper => (0x9a01e0, 0x5a1, 0xff1),
             Gb100 => (0x9a01e0, 0x561, 0x1ff1),
             _ => (0x9a01e0, 0x6c1, 0x1ff1),
@@ -3055,6 +3074,7 @@ fn cpol_watchbus_and_mux_fields() {
             assert_eq!(pmm_unit_mux_write(v, 3), Some(dram));
         }
         let pcie = match v {
+            Ada => Some((0x884f4, 0x800001cb, 0x800003ff)),
             Gb100 => Some((0xe6e0b4, 0x108, 0x17f)),
             Gb20b => None,
             _ => Some((0x879e0, 0x80000000, 0x80003fff)),
@@ -3065,7 +3085,7 @@ fn cpol_watchbus_and_mux_fields() {
         }
         assert_eq!(
             pmm_unit_mux_write(v, if matches!(v, Gb20b) { 3 } else { 4 }),
-            Some(b)
+            if matches!(v, Ada) { None } else { Some(b) }
         );
     }
 }

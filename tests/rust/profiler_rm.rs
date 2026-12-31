@@ -468,6 +468,7 @@ struct Driver {
     total: u32,
     fb_counts: [u32; 3],
     fail_release: u32,
+    release_enodev: bool,
     stream_freed: bool,
     unmap_error: u32,
     reject_read: Option<u32>,
@@ -573,6 +574,7 @@ impl Default for Driver {
             total: 352,
             fb_counts: [8, 8, 16],
             fail_release: 0,
+            release_enodev: false,
             stream_freed: false,
             unmap_error: 0,
             reject_read: None,
@@ -766,6 +768,9 @@ mod rm {
         let mut unit_reply = None;
         if request == RM_CONTROL {
             let c = &*(arg as *const Control);
+            if c.cmd == 0xb0cc0106 && DRIVER.with_borrow_mut(|d| std::mem::take(&mut d.release_enodev)) {
+                return -19;
+            }
             if c.cmd == 0xb0cc0109 && (*(c.params as *const Cursor)).update != 0
                 && DRIVER.with_borrow_mut(|d| {
                     if d.fail_query == 0 {
@@ -1482,8 +1487,8 @@ fn auto_close_retries_dma_stop_on_same_generation() {
     assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) }, 0);
     assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 0), 0);
     let active = counters::stream_state();
-    let mut current = [0; 3];
-    for error in [-16, -5] {
+    let mut current = peaks;
+    for error in [-19, -16, -5] {
         DRIVER.with_borrow_mut(|d| d.batch_error = error as isize);
         let rc = if error == -16 {
             counters::rupti_pm_auto_close(0)
@@ -1492,7 +1497,9 @@ fn auto_close_retries_dma_stop_on_same_generation() {
         };
         assert_eq!(rc, error);
         assert_eq!(counters::stream_state(), active);
-        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, -19);
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, -16);
+        assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut current) }, -16);
+        assert_eq!(current, peaks);
         DRIVER.with_borrow(|d| assert_eq!(d.unmapped, 0));
     }
     assert_eq!(counters::rupti_pm_auto_close_gen(0, peaks[2]), 0);
@@ -4063,6 +4070,47 @@ fn r535_legacy_mem_params_fallback() {
 }
 
 #[test]
+fn ada_periodic_muxes_and_release_retry() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for impl_id in [2, 3] {
+        DRIVER.replace(Driver {
+            card_info: true,
+            mode: 1,
+            arch: 0x190,
+            impl_id,
+            extra_pools: true,
+            ..Default::default()
+        });
+        let mut peaks = [0; 3];
+        assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) }, 0);
+        assert_eq!(counters::rupti_pm_supported_counters(0, peaks[2]), 0x66ff);
+        assert_eq!(counters::rupti_pm_stream_start_gen(0, 100_000, peaks[2], 0x66ff), 0);
+        DRIVER.with_borrow_mut(|d| {
+            for write in [
+                (0x504304, 0x808281), (0x504b04, 0xb1ff80),
+                (0x180440, 0x171d1c), (0x181050, 0x72625242),
+                (0x180650, 0x79787776), (0x181250, 0x6f5f4f3f),
+                (0x17e350, 1), (0x9a01e0, 0xe1), (0x884f4, 0x800001cb),
+                (0x200250, 0x1716), (0x200650, 0x59585756), (0x240050, 0x1a34),
+            ] {
+                assert!(d.writes.contains(&write), "missing Ada write {write:x?}");
+            }
+            assert!(!d.writes.iter().any(|&(off, _)| off == 0x419b04));
+            d.release_enodev = true;
+        });
+        assert_eq!(counters::rupti_pm_auto_close_gen(0, peaks[2]), -19);
+        let mut out = [u64::MAX; 3];
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut out) }, -16);
+        assert_eq!(out, [u64::MAX; 3]);
+        assert_eq!(counters::rupti_pm_auto_close_gen(0, peaks[2]), 0);
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut out) }, -19);
+        let d = DRIVER.take();
+        assert_eq!(d.opened.len(), d.closed.len());
+        assert_eq!(d.freed, 1);
+    }
+}
+
+#[test]
 fn hopper_gh100_periodic_pma_dma_stream() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     let packets = vec![
@@ -4409,9 +4457,11 @@ fn release_failure_keeps_fds_and_generation_until_retry() {
         } else {
             assert_ne!(rc, 0);
         }
-        let mut current = [0; 3];
+        let mut current = peaks;
         let calls = DRIVER.with_borrow(|d| d.calls.len());
-        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, -19);
+        assert_eq!(unsafe { counters::rupti_pm_peaks(0, &mut current) }, -16);
+        assert_eq!(unsafe { counters::rupti_pm_auto_open_peaks(0, &mut current) }, -16);
+        assert_eq!(current, peaks);
         assert_eq!(counters::rupti_pm_auto_open(0), -16);
         assert_eq!(counters::rupti_pm_supported_counters(0, peaks[2]), -19);
         assert_eq!(
@@ -4569,6 +4619,8 @@ fn sparse_stream_spills_across_families() {
     let _guard = AUTO_ORD0_LOCK.lock().unwrap();
     for (arch, imp, stride, sm0, sm1) in [
         (0x180, 0, 0x8000, 0x180a00, 0x181c00),
+        (0x190, 2, 0x4000, 0x180400, 0x181000),
+        (0x190, 3, 0x4000, 0x180400, 0x181000),
         (0x1a0, 0, 0x8000, 0x180a00, 0x181e00),
         (0x1a0, 1, 0x8000, 0x180a00, 0x181e00),
         (0x1b0, 2, 0x4000, 0x200800, 0x201800),
@@ -4583,12 +4635,14 @@ fn sparse_stream_spills_across_families() {
         assert_eq!(counters::rupti_pm_stream_start(0, 100_000), 0);
         let bases = counters::armed_bases();
         assert_eq!(bases.len(), if imp == 11 {5} else {7});
-        let last = 5;
+        // Ada indexes the periodic PMM by local rank. The other banks use the physical bit.
+        let last = if arch == 0x190 { 0 } else { 5 };
         assert!(bases.contains(&(sm0 + stride + last * 0x200)));
         assert!(bases.contains(&(sm1 + stride + last * 0x200)));
         DRIVER.with_borrow(|d| {
             let mux = sm_mux(variant(arch,imp).unwrap(), 2) | sm_mux(variant(arch,imp).unwrap(), 3);
-            assert!(d.writes.contains(&(0x515304, mux)));
+            let second_gpc = if arch == 0x190 { 0x50c304 } else { 0x515304 };
+            assert!(d.writes.contains(&(second_gpc, mux)));
         });
         assert_eq!(counters::rupti_pm_stream_stop(0), 0);
         assert_eq!(counters::rupti_pm_auto_close(0), 0);

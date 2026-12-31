@@ -250,8 +250,9 @@ one lock. A successful atomic open with generation zero returns 27
 and invokes `rupti_pm_auto_close` if available. A generation-only
 provider must return a nonzero identity. Without the query symbol,
 Enable uses `rupti_pm_auto_open` or returns 27 if that is missing too.
-If another collector appeared after the snapshot probe, atomic open
-returns `-EEXIST` without writing the output. Enable and GetCounterAvailability
+For an occupied live slot, `rupti_pm_auto_open` returns 0 and
+`rupti_pm_auto_open_peaks` returns `-EEXIST` without writing output.
+During teardown both return `-EBUSY`. Enable and GetCounterAvailability
 return 13. A retry can borrow the collector without taking responsibility for closing it.
 Each available `_gen` callback checks the saved generation under
 the collector lock before start, stop, drain or close. This includes
@@ -277,8 +278,11 @@ pending, even when the close itself reported `-ENODEV`.
 
 Both auto-close exports stop an owned DMA stream before teardown. A stop
 failure preserves the DMA mapping and generation for another close attempt.
-Once close begins, Stop and close can retry cleanup. Start and drain return
-`-EBUSY`, and the collector hides its peaks and capabilities. Each completed
+Once close begins, Stop and close can retry cleanup. Start, drain and
+`rupti_pm_peaks` return `-EBUSY`. Capabilities return `-ENODEV`. After
+a failed Disable close, GetCounterAvailability returns 13 without
+writing a stale mask. Disable and Finalize retry the checked close
+using the saved generation, even while peaks remain busy. Each completed
 RM release advances a cursor so a retry starts at the failed command.
 If a later release step fails, close retains the descriptors and generation
 and retries from the first unfinished step.
@@ -611,6 +615,7 @@ the mask against the units that armed successfully.
 
 | Periodic backend | Mask | SYS events | Discrete DRAM |
 | --- | --- | --- | --- |
+| AD102, AD103 | `0x66ff` | PCIe read/write | Yes |
 | GH100 | `0x66ff` | PCIe read/write | Yes |
 | GB100, GB110 | `0x66ff` | PCIe read/write | Yes |
 | GB202 | `0x66ff` | PCIe read/write | Yes |
@@ -633,13 +638,13 @@ byte versus sector scaling awaits a live transfer measurement.
 
 The [verification results](../docs/verification.md) cover 609/609 core
 functions (851/851 including 242 loop definitions and bodies), with
-2,851 theorems across 28,353 audited declarations.
-Control-flow checks span 2,671 MIR bodies and 34,951 blocks in 44/44
+2,852 theorems across 28,548 audited declarations.
+Control-flow checks span 2,671 MIR bodies and 34,966 blocks in 44/44
 Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,136 production
-SLOC. The verified core accounts for 10,482 (30.71%) and the native
-TCB for 23,654 (69.29%). The latter includes 113 atomic adapter SLOC
-and 23,541 FFI/C SLOC (2,417 FFI, 20,915 CUPTI and 209 headers).
+The [source budget](../tests/budget.sh) counts 34,158 production
+SLOC. The verified core accounts for 10,497 (30.73%) and the native
+TCB for 23,661 (69.27%). The latter includes 113 atomic adapter SLOC
+and 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
 Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
@@ -649,7 +654,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 84 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 85 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

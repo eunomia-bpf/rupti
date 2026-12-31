@@ -2392,6 +2392,35 @@ static void check_discovery(void) {
     assert(cuptiProfilerHostGetRangeName(&range) == 27 && !range.pRangeName);
 }
 
+static void check_teardown_retry(struct refresh_control *state) {
+    for (int published = 0; published <= 1; ++published) {
+        *state = (struct refresh_control){.close_error = -ENODEV, .error = -EBUSY};
+        MetricPlan plan = {0};
+        PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
+        PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
+        if (published) {
+            assert(!cuptiPmSamplingEnable(&enable));
+            PmSamplingDisable disable = {sizeof disable, NULL, enable.pPmSamplingObject};
+            assert(cuptiPmSamplingDisable(&disable) == 13);
+            assert(state->gen_closes == 1 && state->queries == 1);
+            assert(cuptiPmSamplingGetCounterAvailability(&avail) == 13 && !plan.mask);
+            assert(cuptiPmSamplingDisable(&disable) == 13);
+        } else {
+            assert(cuptiPmSamplingGetCounterAvailability(&avail) == 13 && plan.mask);
+            assert(state->gen_closes == 1 && state->queries == 1);
+            plan.mask = 0;
+            assert(cuptiPmSamplingGetCounterAvailability(&avail) == 13 && !plan.mask);
+        }
+        assert(state->gen_closes == 2 && state->queries == 2 && state->atomic_opens == 1);
+        assert(cuptiFinalize() == 13 && state->gen_closes == 3 && state->queries == 3);
+        state->close_error = 0; // Peaks stay busy until the generation-bound close succeeds.
+        assert(!cuptiFinalize() && state->gen_closes == 4 && state->queries == 3);
+        assert(!cuptiProfilerInitialize(&(ProfilerInitialize){sizeof(ProfilerInitialize), NULL}));
+        state->error = 0;
+        check_reenable(state);
+    }
+}
+
 static void check_availability_close(struct refresh_control *state) {
     MetricPlan plan = {0};
     PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
@@ -2851,6 +2880,7 @@ static void check_generation_dispatch(void) {
     external_close = dlsym(lib, "rupti_pm_auto_close");
     assert(state && external_close);
     MetricPlan plan = {0x52555032, 1u << 3};
+    check_teardown_retry(state);
     check_availability_close(state);
     for (int mask = 0; mask < 3; ++mask) {
         int supported[] = {0x66ff, 0x667d, 0xf7};

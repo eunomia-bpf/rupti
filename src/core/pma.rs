@@ -945,10 +945,7 @@ pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
 pub fn mux_slots_for(v: Variant, i: u32) -> u32 {
     match v {
         Variant::Gb20b if i == 3 => 1 << 10,
-        Variant::Ada if i == 6 => 1 << 12,
-        Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b if i == 4 || i == 5 => {
-            1 << 9
-        }
+        Variant::Ampere | Variant::Ga10x | Variant::Ga10b if i == 4 || i == 5 => 1 << 9,
         _ => pmm_unit_mux_slot_mask(i),
     }
 }
@@ -1001,7 +998,14 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             3 => Some((0x1c6378, 0, 0xfe0)),
             _ => None,
         },
-        Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => match i {
+        Variant::Ada => match i {
+            0 => Some((0x419c0c, 0x3000_6f6f, 0x3000_ffff)),
+            2 => Some((0x17e350, 1, 0x7ff)),
+            3 => Some((0x9a01e0, 0xe1, 0xff1)),
+            5 => Some((0x884f4, 0x8000_01cb, 0x8000_03ff)),
+            _ => None,
+        },
+        Variant::Ampere | Variant::Ga10x | Variant::Ga10b => match i {
             0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
             1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
             2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
@@ -1074,7 +1078,7 @@ pub fn sm_mux(v: Variant, profile: u32) -> u32 {
         1 => 0x0080_8280,
         2 => 0x00b1_8080,
         3 => {
-            if matches!(v, Variant::Hopper) {
+            if matches!(v, Variant::Hopper | Variant::Ada) {
                 0x0080_ff80
             } else {
                 0x0080_fe80
@@ -1128,7 +1132,7 @@ pub fn pmm_tpc_mux_write(
         )),
         Variant::Ada => Some((
             0x0050_4304 + gpc * 0x8000 + local_tpc * 0x0800,
-            val | 0x00b1_0081,
+            val,
             0x00ff_ffff,
         )),
         _ => None,
@@ -1338,19 +1342,19 @@ pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {
 fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
     let dc = matches!(v, Variant::Gb100 | Variant::Hopper);
     match profile {
-        0 => (
-            0x1b1a_1918,
-            if matches!(v, Variant::Ada) {
-                0x00ae_1d1c
-            } else {
-                0x0017_1d1c
+        0 => (0x1b1a_1918, 0x0017_1d1c, 0, 0),
+        1 => (
+            match v {
+                Variant::Ada => 0x7262_5242,
+                Variant::Gb100 | Variant::Hopper => 0x7464_5444,
+                _ => 0x8474_6454,
             },
             0,
             0,
+            0,
         ),
-        1 => (if dc { 0x7464_5444 } else { 0x8474_6454 }, 0, 0, 0),
         2 => {
-            if dc {
+            if dc || matches!(v, Variant::Ada) {
                 (0x7978_7776, 0x7d7c_7b7a, 0x7f7e, 0)
             } else {
                 (0x8988_8786, 0x9291_908a, 0x9493, 0)
@@ -1358,7 +1362,16 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
         }
         // SM_A on GH100/GB100/GB110 packs three groups of five.
         // The fourth group needs a second pass (#86).
-        3 => (if dc { 0x6f5f_4f3f } else { 0x7f6f_5f4f }, 0, 0, 0),
+        3 => (
+            if dc || matches!(v, Variant::Ada) {
+                0x6f5f_4f3f
+            } else {
+                0x7f6f_5f4f
+            },
+            0,
+            0,
+            0,
+        ),
         4 => (0x16, 0, 0, 0),
         5 => {
             if matches!(v, Variant::Hopper) && tag == 0x3fa {
@@ -1384,11 +1397,13 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
             }
         }
         8 => (0x1716, 0, 0, 0),
+        9 if matches!(v, Variant::Ada) => (0x5958_5756, 0x17, 0, 0),
         9 => (0x1918_1716, 0x1c, 0, 0),
         10 => (0x1c, 0, 0, 0),
         // Only PCIe belongs to this unit. NVLink RX/TX use separate PMMs.
         _ => match v {
             Variant::Gb100 => (0x1617, 0, 0, 0),
+            Variant::Ada => (0x1a34, 0, 0, 0),
             Variant::Hopper => (0x3938, 0, 0, 0),
             Variant::Gb20b => (0, 0, 0, 0),
             _ => (0x5958, 0, 0, 0),

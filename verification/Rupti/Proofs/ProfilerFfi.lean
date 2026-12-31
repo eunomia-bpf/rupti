@@ -735,41 +735,147 @@ theorem pool_limit_capacity (pools : rm_proto.CreditPools) (kind id : U8)
   simp [read] at run
   split_ifs at run <;> simp_all <;> scalar_tac
 
-/-- For any set of indices assigned to a pool, bound their wire sum by
-    the capacity scanned for that pool. Unmapped fallback may reserve
-    shares for more routers than are ultimately assigned. -/
-def poolSums (p : rm_proto.Credits) (b : StreamBudget) : Prop :=
-  ∀ pools kind id mapped (members : U32) (cap limit : U16) hits (js : List Nat),
-    pool_limit_loop pools kind id mapped core.num.U16.MAX 0#i32 0#usize = ok (cap,hits) →
-    pool_limit pools kind id mapped members = ok (0#i32,limit) →
-    js.length ≤ members.val →
-    (∀ j ∈ js, j < p.count.val ∧ b.limits.val[j]!.val ≤ limit.val) →
-    (js.map (allocation p.entries)).sum ≤ cap.val
+private theorem count_bound (top : rm_proto.Topology) (n : Usize) (counts : Array U16 32#usize)
+    (run : logical_counts top = ok (n,counts)) : n.val ≤ 32 := by
+  unfold logical_counts at run
+  obtain ⟨initial,_,run⟩ := bind_result run
+  have spec : logical_counts_loop top initial 0#usize 0#usize ⦃ r => r.1.val ≤ 32 ⦄ := by
+    unfold logical_counts_loop
+    apply loop.spec_decr_nat (fun s => 32 - s.2.1.val)
+      (fun ⟨_, i, k⟩ => k.val ≤ i.val ∧ i.val ≤ 32)
+    · rintro ⟨a,i,k⟩ ⟨hk,hi⟩
+      dsimp only [logical_counts_loop.body,core.array.Array.as_slice,core.slice.Slice.len,
+        rust_primitives.slice.slice_length,rust_primitives.slice.array_as_slice,bind_ok]
+      step*
+      split_ifs <;> step*
+    · simp
+  rw [run,spec_ok] at spec
+  exact spec
 
-theorem submitted_pools (p : rm_proto.Credits) (b : StreamBudget)
-    (pass : credits_fit p b = ok true) : poolSums p b := by
-  intro pools kind id mapped members cap limit hits js scan run size assigned
-  have bound := pool_limit_capacity pools kind id mapped members cap limit hits scan run
-  apply le_trans _ (le_trans (Nat.mul_le_mul_left limit.val size) bound)
-  clear size
-  induction js with
-  | nil => simp
-  | cons j js ih =>
-    obtain ⟨valid,small⟩ := assigned j (by simp)
-    have first := le_trans ((submitted_bound p b pass).2 j valid).2 small
-    have rest := ih (fun k hk => assigned k (List.mem_cons_of_mem j hk))
-    simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.mul_succ]
-    omega
+private theorem request_count (c : U32) (n : Usize) (b : StreamBudget) (p : rm_proto.Credits)
+    (small : n.val ≤ 32) (run : stream_request c n b = ok p) : p.count.val = n.val + 2 := by
+  unfold stream_request at run
+  simp only [lift,bind_ok] at run
+  obtain ⟨k,add,run⟩ := bind_result run
+  have plus := @UScalar.add_equiv .Usize n 2#usize
+  simp only [add,RustM.match.ok] at plus
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  simp at run
+  subst p
+  scalar_tac
 
-/-- In the mapped prefix the limit at j is the share selected for j's
+/-- A pool is a row in the returned prefix, including its actual capacity. -/
+def present (pools : rm_proto.CreditPools) (pool : rm_proto.CreditPool) : Prop :=
+  ∃ k : Usize, k.val < pools.count.val ∧ k.val < 30 ∧ Array.index_usize pools.pools k = ok pool
+
+private theorem scanned_cap (pools : rm_proto.CreditPools) (pool : rm_proto.CreditPool)
+    (mapped : Bool) (id : U8) (cap : U16) (hits : I32) (row : present pools pool)
+    (key : mapped = true → id = pool.id)
+    (scan : pool_limit_loop pools pool.kind id mapped core.num.U16.MAX 0#i32 0#usize = ok (cap,hits)) :
+    cap.val ≤ pool.total.val := by
+  obtain ⟨k,hk,ks,read⟩ := row
+  have spec : pool_limit_loop pools pool.kind id mapped core.num.U16.MAX 0#i32 0#usize
+      ⦃ r => r.1.val ≤ pool.total.val ⦄ := by
+    unfold pool_limit_loop
+    apply loop.spec_decr_nat (fun s => 30 - s.2.2.val)
+      (fun ⟨v,h,i⟩ => h.val ≤ i.val ∧ i.val ≤ 30 ∧ (k.val < i.val → v.val ≤ pool.total.val))
+    · rintro ⟨v,h,i⟩ ⟨hh,hi,prev⟩
+      dsimp only [pool_limit_loop.body]
+      by_cases same : i = k
+      · subst i
+        simp only [lift,bind_ok,read,show k < UScalar.cast .Usize pools.count by scalar_tac,
+          show k < 30#usize by scalar_tac,ite_true]
+        cases mapped
+        · simp only [Bool.false_eq_true,ite_false]
+          split <;> step* <;> scalar_tac
+        · rw [key rfl]
+          simp only [ite_true]
+          split <;> step* <;> scalar_tac
+      step*
+      split_ifs <;> step* <;> scalar_tac
+    · simp
+  rw [scan,spec_ok] at spec
+  exact spec
+
+private theorem extra_covered (pools : rm_proto.CreditPools) (pool : rm_proto.CreditPool)
+    (extras : Bool) (small : pools.count.val ≤ 30) (row : present pools pool)
+    (kind : pool.kind = 1#u8 ∨ pool.kind = 3#u8)
+    (scan : stream_mapping_loop0 pools.pools pools.count false 0#usize = ok extras) :
+    extras = true := by
+  obtain ⟨k,hk,_,read⟩ := row
+  have spec : stream_mapping_loop0 pools.pools pools.count false 0#usize ⦃ x => x = true ⦄ := by
+    unfold stream_mapping_loop0
+    apply loop.spec_decr_nat (fun s => 30 - s.2.val)
+      (fun ⟨x,i⟩ => k.val < i.val → x = true)
+    · rintro ⟨x,i⟩ prev
+      dsimp only [stream_mapping_loop0.body]
+      change k.val < i.val → x = true at prev
+      by_cases same : i = k
+      · subst i
+        simp only [lift,bind_ok,read]
+        rcases kind with h | h <;> simp [h] <;> step*
+      step*
+      split_ifs <;> step*
+      exact ⟨fun lt => prev (by scalar_tac),by scalar_tac⟩
+    · simp
+  rw [scan,spec_ok] at spec
+  exact spec
+
+def inPool (map : rm_proto.CreditMapping) (kind id : U8) (j : Nat) : Bool :=
+  let q := map.queries.val[j]!
+  q.val[0]! == kind && q.val[2]! == id
+
+private theorem counted_members (map : rm_proto.CreditMapping) (kind id : U8)
+    (q : Array U8 3#usize) (members : U32) (small : map.count.val ≤ 63)
+    (key : Array.index_usize q 2#usize = ok id)
+    (run : mapped_limit_loop map.count map.queries kind q 0#u32 0#usize = ok members) :
+    ((List.range map.count.val).filter (inPool map kind id)).length = members.val := by
+  let matching := inPool map kind id
+  have spec : mapped_limit_loop map.count map.queries kind q 0#u32 0#usize
+      ⦃ m => ((List.range map.count.val).filter matching).length = m.val ⦄ := by
+    unfold mapped_limit_loop
+    apply loop.spec_decr_nat (fun s => 63 - s.2.val)
+      (fun ⟨m,i⟩ => i.val ≤ map.count.val ∧ ((List.range i.val).filter matching).length = m.val)
+    · rintro ⟨m,i⟩ ⟨hi,prev⟩
+      dsimp only [mapped_limit_loop.body]
+      have bound := List.length_filter_le matching (List.range i.val)
+      rw [List.length_range,prev] at bound
+      have extend : ((List.range (i.val + 1)).filter matching).length =
+          m.val + (if matching i.val then 1 else 0) := by
+        simp [List.range_succ,List.filter_append,List.filter_cons,prev]
+        split <;> simp
+      simp only [lift,bind_ok,key]
+      by_cases lt : i < UScalar.cast .Usize map.count
+      · have is : i.val < 63 := by scalar_tac
+        have read : Array.index_usize map.queries i ⦃ x => x = map.queries.val[i.val]! ⦄ := by
+          step*; simp_all [global_simps]
+        obtain ⟨_,eq,rfl⟩ := spec_imp_exists read
+        simp only [lt,ite_true,eq,bind_ok,show i < 63#usize by scalar_tac]
+        step*
+        split <;> step*
+        all_goals try (split <;> step*)
+        all_goals simp_all [matching,inPool,global_simps]
+        all_goals scalar_tac
+      simp [lt,show i.val = map.count.val by scalar_tac] at prev ⊢
+      exact prev
+    · simp
+  rw [run,spec_ok] at spec
+  exact spec
+
+/-- In the queried prefix the limit at j is the share selected for j's
     router, possibly reduced by the shared total. Later iterations leave
     the completed prefix unchanged. -/
-private theorem mapped_prefix (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
-    (n : Usize) (complete : Bool) (a out : Limits) (shared : U16) (i j : Usize)
+private theorem limits_prefix (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped complete : Bool) (a out : Limits) (shared : U16) (i j : Usize)
     (small : j.val < 63) (active : j.val < n.val + 2) (covered : j.val < map.count.val)
-    (run : stream_limits_loop pools map n true complete a shared i = ok (0#i32,out)) :
+    (run : stream_limits_loop pools map n mapped complete a shared i = ok (0#i32,out)) :
     (j.val < i.val → out.val[j.val]! = a.val[j.val]!) ∧
-    (i.val ≤ j.val → ∃ limit, mapped_limit pools map j n = ok (0#i32,limit) ∧
+    (i.val ≤ j.val → ∃ kind index limit, router j n = ok (kind,index) ∧
+      (if mapped then mapped_limit pools map j n
+       else pool_limit pools kind 0#u8 false (if j < n then UScalar.cast .U32 n else 1#u32)) =
+         ok (0#i32,limit) ∧
       out.val[j.val]!.val ≤ limit.val) := by
   unfold stream_limits_loop at run
   rw [loop.eq_def] at run
@@ -780,7 +886,7 @@ private theorem mapped_prefix (pools : rm_proto.CreditPools) (map : rm_proto.Cre
   simp only [inc, RustM.match.ok] at plus
   split at body
   · split at body
-    · obtain ⟨⟨kind,_⟩,_,body⟩ := bind_result body
+    · obtain ⟨⟨kind,index⟩,route,body⟩ := bind_result body
       obtain ⟨⟨rc,limit⟩,chosen,body⟩ := bind_result body
       change (if rc != 0#i32 then _ else _) = _ at body
       split at body
@@ -800,7 +906,7 @@ private theorem mapped_prefix (pools : rm_proto.CreditPools) (map : rm_proto.Cre
       have decrease : 63 - k.val < 63 - i.val := by scalar_tac
       simp only [RustM.ok.injEq] at body
       subst result
-      obtain ⟨prev,next⟩ := mapped_prefix pools map n complete a' out shared k j small active covered tail
+      obtain ⟨prev,next⟩ := limits_prefix pools map n mapped complete a' out shared k j small active covered tail
       have write : Array.update a i x ⦃ b =>
           b.val[i.val]! = x ∧ ∀ z : Nat, z ≠ i.val → b.val[z]! = a.val[z]! ⦄ := by
         step*
@@ -812,9 +918,8 @@ private theorem mapped_prefix (pools : rm_proto.CreditPools) (map : rm_proto.Cre
       · intro later
         by_cases same : i = j
         · subst i
-          have here : j < UScalar.cast .Usize map.count := by scalar_tac
-          simp only [ite_true,lift,bind_ok,here] at chosen
-          refine ⟨limit,chosen,?_⟩
+          refine ⟨kind,index,limit,route,?_,?_⟩
+          · cases mapped <;> by_cases h : j < n <;> simpa [lift,covered,h] using chosen
           rw [prev (by scalar_tac),write.1]
           split_ifs at sel <;> simp at sel <;> subst x <;> scalar_tac
         exact next (by scalar_tac)
@@ -863,16 +968,14 @@ private theorem mapped_share (pools : rm_proto.CreditPools) (map : rm_proto.Cred
   exact ⟨kind,index,q,id,members,cap,hits,route,query,ha,hb,pool,count,scan,
     pool_limit_capacity _ _ _ _ _ _ _ _ scan run⟩
 
-def matchedLimits (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
-    (n : Usize) (b : StreamBudget) : Prop :=
-  ∀ j : Usize, j.val < 63 → j.val < n.val + 2 → j.val < map.count.val →
-    ∃ limit, routerShare pools map j n limit ∧ b.limits.val[j.val]!.val ≤ limit.val
-
-theorem limits_mapped (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+private theorem selected_limit (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
     (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget)
     (run : stream_limits pools map n mapped complete initial = ok (0#i32,budget))
-    (known : mapped = true) : matchedLimits pools map n budget := by
-  subst mapped
+    (j : Usize) (small : j.val < 63) (active : j.val < n.val + 2) (covered : j.val < map.count.val) :
+    ∃ kind index limit, router j n = ok (kind,index) ∧
+      (if mapped then mapped_limit pools map j n
+       else pool_limit pools kind 0#u8 false (if j < n then UScalar.cast .U32 n else 1#u32)) =
+         ok (0#i32,limit) ∧ budget.limits.val[j.val]!.val ≤ limit.val := by
   unfold stream_limits at run
   obtain ⟨_,_,run⟩ := bind_result run
   obtain ⟨_,_,run⟩ := bind_result run
@@ -881,19 +984,226 @@ theorem limits_mapped (pools : rm_proto.CreditPools) (map : rm_proto.CreditMappi
   obtain ⟨⟨code,out⟩,scan,run⟩ := bind_result run
   simp at run
   obtain ⟨rfl,rfl⟩ := run
-  intro j small active covered
-  obtain ⟨limit,chosen,bound⟩ := (mapped_prefix pools map n complete _ out shared _ j
+  exact (limits_prefix pools map n mapped complete _ out shared _ j
     small active covered scan).2 (Nat.zero_le _)
-  exact ⟨limit,mapped_share _ _ _ _ _ chosen,bound⟩
+
+/-- GPC routers occupy the first n entries, followed by FBP and SYS.
+    When mapping is unavailable, charge every router of the kind to
+    each candidate pool, even when several pools share that kind. -/
+def poolIndices (map : rm_proto.CreditMapping) (n : Usize) (mapped : Bool)
+    (pool : rm_proto.CreditPool) : List Nat :=
+  if mapped then (List.range map.count.val).filter (inPool map pool.kind pool.id)
+  else if pool.kind = 2#u8 then List.range n.val
+  else if pool.kind = 1#u8 then [n.val]
+  else if pool.kind = 3#u8 then [n.val + 1]
+  else []
+
+def coversPools (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping) (n : Usize) : Prop :=
+  map.count.val ≤ n.val + 2 ∧
+  ∀ pool, present pools pool → n.val ≤ map.count.val ∧
+    (pool.kind = 1#u8 ∨ pool.kind = 3#u8 → map.count.val = n.val + 2)
+
+private theorem fallback_member (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (pool : rm_proto.CreditPool) (j : Usize) (small : n.val ≤ 32)
+    (cover : coversPools pools map n) (row : present pools pool)
+    (mem : j.val ∈ poolIndices map n false pool) :
+    j.val < map.count.val ∧ (∃ idx, router j n = ok (pool.kind,idx)) ∧
+    (poolIndices map n false pool).length = (if j < n then UScalar.cast .U32 n else 1#u32).val := by
+  obtain ⟨lo,extra⟩ := cover.2 pool row
+  simp only [poolIndices,Bool.false_eq_true,ite_false] at mem ⊢
+  split at mem
+  · rename_i h
+    simp at mem
+    have lt : j < n := by scalar_tac
+    simp [h,router,lt,lift]
+    scalar_tac
+  split at mem
+  · rename_i h
+    have eq := extra (Or.inl h)
+    simp at mem
+    have same : j = n := UScalar.eq_of_val_eq mem
+    simp [h,router,same,eq]
+  split at mem
+  · rename_i h
+    have eq := extra (Or.inr h)
+    simp at mem
+    have ne : j ≠ n := by scalar_tac
+    have ge : ¬j < n := by scalar_tac
+    simp [h,router,ne,ge,eq,mem]
+  simp at mem
+
+private theorem per_member (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget)
+    (limits : stream_limits pools map n mapped complete initial = ok (0#i32,budget))
+    (small : n.val ≤ 32) (cover : coversPools pools map n)
+    (pool : rm_proto.CreditPool) (row : present pools pool) (j : Usize)
+    (mem : j.val ∈ poolIndices map n mapped pool) :
+    j.val < n.val + 2 ∧
+    budget.limits.val[j.val]!.val * (poolIndices map n mapped pool).length ≤ pool.total.val := by
+  have maxCount := cover.1
+  have lt : j.val < map.count.val := by
+    cases mapped
+    · exact (fallback_member pools map n pool j small cover row mem).1
+    simp [poolIndices] at mem
+    exact mem.1
+  obtain ⟨kind,index,limit,route,chosen,bound⟩ :=
+    selected_limit _ _ _ _ _ _ _ limits j (by omega) (by omega) lt
+  refine ⟨by omega, le_trans (Nat.mul_le_mul_right _ bound) ?_⟩
+  cases mapped
+  · obtain ⟨_,⟨idx,r⟩,size⟩ := fallback_member pools map n pool j small cover row mem
+    rw [route] at r
+    simp only [RustM.ok.injEq,Prod.mk.injEq] at r
+    have same := r.1
+    subst kind
+    simp only [Bool.false_eq_true,ite_false] at chosen
+    have scan := chosen
+    unfold pool_limit at scan
+    obtain ⟨⟨cap,hits⟩,scan,_⟩ := bind_result scan
+    rw [size]
+    exact le_trans (pool_limit_capacity _ _ _ _ _ _ _ _ scan chosen)
+      (scanned_cap _ _ _ _ _ _ row (by simp) scan)
+  simp only [ite_true] at chosen
+  obtain ⟨k,idx,q,id,m,cap,hits,_,read,hk,_,hid,count,scan,share⟩ :=
+    mapped_share _ _ _ _ _ chosen
+  have query : Array.index_usize map.queries j ⦃ x => x = map.queries.val[j.val]! ⦄ := by
+    have js : j.val < 63 := by omega
+    step*; simp_all [global_simps]
+  have a : Array.index_usize q 0#usize ⦃ x => x = q.val[0]! ⦄ := by step*; simp_all [global_simps]
+  have b : Array.index_usize q 2#usize ⦃ x => x = q.val[2]! ⦄ := by step*; simp_all [global_simps]
+  rw [read,spec_ok] at query
+  rw [hk,spec_ok] at a
+  rw [hid,spec_ok] at b
+  simp only [poolIndices,ite_true,List.mem_filter,inPool,←query,←a,←b,Bool.and_eq_true,
+    beq_iff_eq] at mem
+  obtain ⟨_,rfl,rfl⟩ := mem
+  simp only [poolIndices,ite_true,counted_members map pool.kind pool.id q m (by omega) hid count]
+  exact le_trans share (scanned_cap _ _ _ _ _ _ row (fun _ => rfl) scan)
+
+theorem submitted_pools (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget) (p : rm_proto.Credits)
+    (limits : stream_limits pools map n mapped complete initial = ok (0#i32,budget))
+    (small : n.val ≤ 32) (cover : coversPools pools map n)
+    (fit : withinBudget p.entries budget.limits (n.val + 2) budget.total.val) :
+    ∀ pool, present pools pool →
+      ((poolIndices map n mapped pool).map (allocation p.entries)).sum ≤ pool.total.val := by
+  intro pool row
+  let js := poolIndices map n mapped pool
+  by_cases empty : js.length = 0
+  · change (js.map _).sum ≤ _
+    rw [List.length_eq_zero_iff.mp empty]
+    simp
+  have pos : 0 < js.length := by omega
+  have bound : ∀ i ∈ js, allocation p.entries i ≤ pool.total.val / js.length := by
+    intro i hi
+    have si : i ≤ 34 := by
+      have mc := cover.1
+      unfold js poolIndices at hi
+      split_ifs at hi <;> simp at hi <;> omega
+    let j : Usize := UScalar.ofNat i (by scalar_tac)
+    have eq : j.val = i := by unfold j; scalar_tac
+    obtain ⟨lt,h⟩ := per_member _ _ _ _ _ _ _ limits small cover pool row j (by rwa [eq])
+    rw [eq] at lt h
+    exact (Nat.le_div_iff_mul_le pos).mpr (le_trans (Nat.mul_le_mul_right _ (fit.2 i lt).2) h)
+  have sum : ∀ xs : List Nat, (∀ i ∈ xs, allocation p.entries i ≤ pool.total.val / js.length) →
+      (xs.map (allocation p.entries)).sum ≤ pool.total.val / js.length * xs.length := by
+    intro xs
+    induction xs with
+    | nil => simp
+    | cons i xs ih =>
+      intro each
+      simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.mul_succ]
+      have first := each i (by simp)
+      have rest := ih (fun k h => each k (List.mem_cons_of_mem i h))
+      omega
+  exact le_trans (sum js bound) (Nat.div_mul_le_self _ _)
+
+/-- For a successful mapping the driver reply is used verbatim.
+    On an unsupported query the collector restores the requested count
+    and does not use any returned pool IDs. -/
+def mappingReply {O : Type} (inst : ProfilerOs O) (os next : O) (r : RmIds)
+    (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping) (rc : I32) : Prop :=
+  (pools.count = 0#u32 ∧ rc = (-95)#i32 ∧ next = os) ∨
+  ∃ request response, inst.rm_credit_mapping os r request = ok (rc,next,response) ∧
+    map = (if rc = 0#i32 then response else {response with count := request.count})
+
+private theorem mapping_origin {O : Type} (inst : ProfilerOs O) (os next : O) (r : RmIds)
+    (pools : rm_proto.CreditPools) (n : Usize) (empty map : rm_proto.CreditMapping) (rc : I32)
+    (init : rm_proto.CreditMapping.empty = ok empty)
+    (small : n.val ≤ 32) (accepted : rc ≠ (-71)#i32)
+    (run : stream_mapping inst os r pools n empty = ok (rc,next,map)) :
+    mappingReply inst os next r pools map rc ∧ coversPools pools map n := by
+  unfold stream_mapping at run
+  split at run
+  · rename_i none
+    simp at run
+    obtain ⟨rfl,rfl,rfl⟩ := run
+    unfold rm_proto.CreditMapping.empty at init
+    obtain ⟨_,_,init⟩ := bind_result init
+    obtain ⟨_,_,init⟩ := bind_result init
+    simp at init
+    subst empty
+    exact ⟨Or.inl ⟨none,rfl,rfl⟩,by simp [coversPools,present,none]⟩
+  split at run
+  · simp at run
+    exact (accepted run.1.symm).elim
+  have size : pools.count.val ≤ 30 := by scalar_tac
+  obtain ⟨extras,scan,run⟩ := bind_result run
+  obtain ⟨count,choice,run⟩ := bind_result run
+  have length : count.val = (if extras then n.val + 2 else n.val) := by
+    cases extras
+    · simp at choice; simp [←choice]
+    simp only [ite_true] at choice
+    have plus := @UScalar.add_equiv .Usize n 2#usize
+    simp only [choice,RustM.match.ok] at plus
+    scalar_tac
+  have covered : ∀ m : rm_proto.CreditMapping, m.count.val = count.val → coversPools pools m n := by
+    intro m eq
+    refine ⟨by split_ifs at length <;> omega,?_⟩
+    intro pool row
+    refine ⟨by split_ifs at length <;> omega,?_⟩
+    intro kind
+    rw [eq,length,extra_covered _ _ _ size row kind scan,ite_eq_left rfl]
+  simp only [lift,bind_ok] at run
+  obtain ⟨a,_,run⟩ := bind_result run
+  obtain ⟨⟨code,after,reply⟩,query,run⟩ := bind_result run
+  change (if code != 0#i32 then _ else _) = _ at run
+  split at run
+  · rename_i bad
+    simp at run
+    obtain ⟨rfl,rfl,rfl⟩ := run
+    refine ⟨Or.inr ⟨_,_,query,by rw [ite_eq_right (bne_iff_ne.mp bad)]⟩,covered _ ?_⟩
+    have bound : count.val ≤ 34 := by split_ifs at length <;> omega
+    scalar_tac
+  rename_i good
+  have hz : code = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
+  subst code
+  split at run
+  · simp at run; exact (accepted run.1.symm).elim
+  split at run
+  · simp at run; exact (accepted run.1.symm).elim
+  rename_i goodCount
+  simp at run
+  obtain ⟨rfl,rfl,rfl⟩ := run
+  refine ⟨Or.inr ⟨_,_,query,by simp⟩,covered _ ?_⟩
+  simp at goodCount
+  scalar_tac
 
 /-- A successful budget uses the returned total verbatim. Only an
     unsupported total query with complete mapping can omit this cap. -/
 def discovered {O : Type} (inst : ProfilerOs O) (r : RmIds) (os ready : O)
-    (n : Usize) (initial budget : StreamBudget) : Prop :=
-  ∃ before pools map mapped complete,
-    (∃ rc next, inst.rm_credit_pools os r = ok ((rc,pools),next)) ∧
-    (mapped = true → matchedLimits pools map n budget) ∧
-    stream_limits pools map n mapped complete {initial with total := budget.total} = ok (0#i32,budget) ∧
+    (n : Usize) (initial budget : StreamBudget) (p : rm_proto.Credits) : Prop :=
+  ∃ rc pools next empty mrc before map complete,
+    inst.rm_credit_pools os r = ok ((rc,pools),next) ∧
+    rm_proto.CreditMapping.empty = ok empty ∧
+    (if rc = 0#i32 then
+       stream_mapping inst next r pools n empty = ok (mrc,before,map) ∧
+       mappingReply inst next before r pools map mrc ∧ coversPools pools map n ∧
+       ∀ pool, present pools pool →
+         ((poolIndices map n (decide (mrc = 0#i32)) pool).map (allocation p.entries)).sum ≤ pool.total.val
+     else mrc = rc ∧ before = next ∧ map = empty) ∧
+    complete = (decide (mrc = 0#i32) && decide (map.count.val = n.val + 2)) ∧
+    stream_limits pools map n (decide (mrc = 0#i32)) complete
+      {initial with total := budget.total} = ok (0#i32,budget) ∧
     (inst.rm_total_credits before r = ok ((0#i32,budget.total),ready) ∨
       (complete = true ∧ budget.total = core.num.U32.MAX ∧
        ∃ code value, inst.rm_total_credits before r = ok ((code,value),ready) ∧
@@ -914,8 +1224,10 @@ private lemma limits_total (pools : rm_proto.CreditPools) (map : rm_proto.Credit
 
 theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
     (r : RmIds) (n : Usize) (initial budget : StreamBudget)
+    (p : rm_proto.Credits) (small : n.val ≤ 32)
+    (fit : withinBudget p.entries budget.limits (n.val + 2) budget.total.val)
     (run : stream_budget inst os r n initial = ok (0#i32,ready,budget)) :
-    discovered inst r os ready n initial budget := by
+    discovered inst r os ready n initial budget p := by
   unfold stream_budget at run
   obtain ⟨⟨⟨rc,pools⟩,os1⟩,input,run⟩ := bind_result run
   change (if rc != 0#i32 then _ else _) = _ at run
@@ -926,18 +1238,51 @@ theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
     · simp at run; exact (bne_iff_ne.mp bad run.1).elim
     simp only [ite_true] at run
   all_goals
-    obtain ⟨_,_,run⟩ := bind_result run
-    obtain ⟨⟨before,_,mrc⟩,_,run⟩ := bind_result run
+    obtain ⟨empty,init,run⟩ := bind_result run
+    obtain ⟨⟨before,reply,mrc⟩,origin,run⟩ := bind_result run
+    have source : if rc = 0#i32 then stream_mapping inst os1 r pools n empty = ok (mrc,before,reply)
+        else mrc = rc ∧ before = os1 ∧ reply = empty := by
+      split at origin
+      · rename_i h
+        obtain ⟨⟨a,b,d⟩,call,origin⟩ := bind_result origin
+        simp at origin
+        obtain ⟨rfl,rfl,rfl⟩ := origin
+        rwa [ite_eq_left h]
+      rename_i h
+      rw [ite_eq_right h]
+      simp at origin
+      exact ⟨origin.2.2.symm,origin.1.symm,origin.2.1.symm⟩
     change (if mrc != 0#i32 then _ else _) = _ at run
     split at run
     case' isTrue bad =>
-      obtain ⟨support,_,run⟩ := bind_result run
+      obtain ⟨support,allowed,run⟩ := bind_result run
       cases support
       · simp at run; exact (bne_iff_ne.mp bad run.1).elim
       simp only [ite_true] at run
+      have accepted : mrc ≠ (-71)#i32 := by
+        intro e; rw [e] at allowed; simp [unsupported_rc] at allowed
+    case' isFalse good =>
+      have accepted : mrc ≠ (-71)#i32 := by scalar_tac
   all_goals
     obtain ⟨⟨⟨trc,total⟩,after⟩,query,run⟩ := bind_result run
-    obtain ⟨⟨map,complete⟩,_,run⟩ := bind_result run
+    obtain ⟨⟨map,complete⟩,check,run⟩ := bind_result run
+    have identity : map = reply ∧
+        complete = (decide (mrc = 0#i32) && decide (map.count.val = n.val + 2)) := by
+      split at check
+      · rename_i h
+        simp only [lift,bind_ok] at check
+        obtain ⟨k,add,check⟩ := bind_result check
+        have plus := @UScalar.add_equiv .Usize n 2#usize
+        simp only [add,RustM.match.ok] at plus
+        simp at check
+        obtain ⟨rfl,rfl⟩ := check
+        simp [h]; scalar_tac
+      rename_i h
+      simp at check
+      obtain ⟨rfl,rfl⟩ := check
+      simp [h]
+    have exactCount := identity.2
+    rw [←identity.1] at source
     change (if trc != 0#i32 then _ else _) = _ at run
     split at run
     case' isTrue bad =>
@@ -952,10 +1297,15 @@ theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
       simp at run
       obtain ⟨rfl,rfl,rfl⟩ := run
       have eq := limits_total _ _ _ _ _ _ _ limits
-      refine ⟨before,pools,map,decide (mrc = 0#i32),true,⟨rc,os1,input⟩,
-        limits_mapped _ _ _ _ _ _ _ limits,?_,Or.inr ⟨rfl,eq.symm,trc,total,query,unsupported⟩⟩
-      rw [←eq]
-      exact limits
+      refine ⟨rc,pools,os1,empty,mrc,before,map,true,input,init,?_,exactCount,?_,
+        Or.inr ⟨rfl,eq.symm,trc,total,query,unsupported⟩⟩
+      · split at source
+        · rename_i h
+          rw [ite_eq_left h]
+          obtain ⟨reply,cover⟩ := mapping_origin _ _ _ _ _ _ _ _ _ init small accepted source
+          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover fit⟩
+        · rename_i h; rwa [ite_eq_right h]
+      · rw [←eq]; exact limits
     · rename_i good
       have eq : trc = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
       subst trc
@@ -964,8 +1314,13 @@ theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
       simp at run
       obtain ⟨rfl,rfl,rfl⟩ := run
       have eq := limits_total _ _ _ _ _ _ _ limits
-      refine ⟨before,pools,map,decide (mrc = 0#i32),complete,⟨rc,os1,input⟩,
-        limits_mapped _ _ _ _ _ _ _ limits,?_,Or.inl ?_⟩
+      refine ⟨rc,pools,os1,empty,mrc,before,map,complete,input,init,?_,exactCount,?_,Or.inl ?_⟩
+      · split at source
+        · rename_i h
+          rw [ite_eq_left h]
+          obtain ⟨reply,cover⟩ := mapping_origin _ _ _ _ _ _ _ _ _ init small accepted source
+          exact ⟨source,reply,cover,submitted_pools _ _ _ _ _ _ _ _ limits small cover fit⟩
+        · rename_i h; rwa [ite_eq_right h]
       · rw [←eq]; exact limits
       · rw [←eq]; exact query
 
@@ -982,9 +1337,10 @@ theorem set_stream_credits_ops_bounded {O : Type} (inst : ProfilerOs O) (os : O)
       ((status ≠ 0#i32 ∧ rc = status ∧ final = ready) ∨
        (status = 0#i32 ∧ ∃ p, stream_request c n budget = ok p ∧
         ((credits_fit p budget = ok false ∧ rc = (-28)#i32 ∧ final = ready) ∨
-         (withinBudget p.entries budget.limits p.count.val budget.total.val ∧
-          discovered inst r os ready n ⟨zero,0#u32⟩ budget ∧
-          poolSums p budget ∧ ∃ reply updated, inst.rm_cmd_credits ready r p = ok (reply,final,updated))))) := by
+         (p.count.val = n.val + 2 ∧
+          withinBudget p.entries budget.limits (n.val + 2) budget.total.val ∧
+          discovered inst r os ready n ⟨zero,0#u32⟩ budget p ∧
+          ∃ reply updated, inst.rm_cmd_credits ready r p = ok (reply,final,updated))))) := by
   unfold set_stream_credits_ops at run
   split at run
   · left; simpa [eq_comm] using run
@@ -1015,8 +1371,11 @@ theorem set_stream_credits_ops_bounded {O : Type} (inst : ProfilerOs O) (os : O)
   simp only [ite_true] at run
   obtain ⟨⟨reply,after,updated⟩,submit,run⟩ := bind_result run
   right
-  refine ⟨submitted_bound _ _ hf,stream_budget_origin _ _ _ _ _ _ _ hb,
-    submitted_pools _ _ hf,reply,updated,?_⟩
+  have small := count_bound _ _ _ hc
+  have count := request_count _ _ _ _ small hp
+  have fit := submitted_bound _ _ hf
+  rw [count] at fit
+  refine ⟨count,fit,stream_budget_origin _ _ _ _ _ _ _ _ small fit hb,reply,updated,?_⟩
   change (if reply = 0#i32 then (if updated.status != 0#u8 then ok ((-5)#i32, after) else ok (reply,after)) else ok (reply,after)) = _ at run
   split_ifs at run <;> simp at run <;> rw [←run.2] <;> exact submit
 

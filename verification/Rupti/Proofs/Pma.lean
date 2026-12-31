@@ -48,7 +48,6 @@ theorem pmm_unit_mux_slot_mask_exact (i : U32) :
 def muxSlots (v : pma.Variant) (i : U32) : U32 :=
   match v with
   | .Gb20b => if i = 3#u32 then 1024#u32 else broadcastSlots i
-  | .Ada => if i = 6#u32 then 4096#u32 else if i = 4#u32 then 512#u32 else if i = 5#u32 then 512#u32 else broadcastSlots i
   | .Ampere | .Ga10x | .Ga10b =>
     if i = 4#u32 then 512#u32 else if i = 5#u32 then 512#u32 else broadcastSlots i
   | _ => broadcastSlots i
@@ -305,14 +304,14 @@ theorem default_metric_program (base profile tag i : U32) :
   rfl
 
 theorem sm0_active_signal (v : pma.Variant)
-    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper) :
+    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper ∨ v = .Ada) :
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (17#32#uscalar) = ok 0x00171d1c#u32 ∧
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (21#32#uscalar) = ok 0x1b1a1918#u32 := by
   unfold pma.metric_value
-  rcases chip with rfl | rfl | rfl | rfl <;> simp [pma.watchbus]
+  rcases chip with rfl | rfl | rfl | rfl | rfl <;> simp [pma.watchbus]
 
 theorem sm0_program_word (v : pma.Variant) (base : U32)
-    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper)
+    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper ∨ v = .Ada)
     (aligned : base &&& 3#u32 = 0#u32) (bound : base.val + 0x130 ≤ 4294967295) :
     pma.pmm_metric_program_write_for v base (0#32#uscalar) 0x3f5#u32 (17#32#uscalar)
       ⦃ r => ∃ off, r = .Some (off, 0x00171d1c#u32) ∧ off.val = base.val + 0x40 ⦄ := by
@@ -323,7 +322,24 @@ theorem sm0_program_word (v : pma.Variant) (base : U32)
     show (0#32#uscalar : U32).val = 0 by rfl, show (17#32#uscalar : U32).val = 17 by rfl]
   omega
 
+theorem ada_periodic_signals :
+    pma.watchbus .Ada (1#32#uscalar) 0x3f6#u32 = ok (0x72625242#u32,0#u32,0#u32,0#u32) ∧
+    pma.watchbus .Ada (2#32#uscalar) 0x3f7#u32 = ok (0x79787776#u32,0x7d7c7b7a#u32,0x7f7e#u32,0#u32) ∧
+    pma.watchbus .Ada (3#32#uscalar) 0x3f8#u32 = ok (0x6f5f4f3f#u32,0#u32,0#u32,0#u32) ∧
+    pma.watchbus .Ada (8#32#uscalar) 0x54f#u32 = ok (0x1716#u32,0#u32,0#u32,0#u32) ∧
+    pma.watchbus .Ada (9#32#uscalar) 0x551#u32 = ok (0x59585756#u32,0x17#u32,0#u32,0#u32) ∧
+    pma.watchbus .Ada (11#32#uscalar) 0x3f3#u32 = ok (0x1a34#u32,0#u32,0#u32,0#u32) := by
+  simp [pma.watchbus]
+
+theorem ada_mux :
+    pma.pmm_unit_mux_write .Ada 1#u32 = ok .None ∧
+    pma.pmm_unit_mux_write .Ada 2#u32 = ok (.Some (0x17e350#u32,1#u32,0x7ff#u32)) ∧
+    pma.pmm_unit_mux_write .Ada 3#u32 = ok (.Some (0x9a01e0#u32,0xe1#u32,0xff1#u32)) ∧
+    pma.pmm_unit_mux_write .Ada 5#u32 = ok (.Some (0x884f4#u32,0x800001cb#u32,0x800003ff#u32)) := by
+  repeat' constructor
+
 theorem tensor_mux :
+    pma.sm_mux .Ada (3#32#uscalar) = ok 0x0080ff80#u32 ∧
     pma.sm_mux .Gb100 (3#32#uscalar) = ok 0x8080fe80#u32 ∧
     pma.sm_mux .Hopper (3#32#uscalar) = ok 0x8080ff80#u32 := by
   simp [pma.sm_mux]
@@ -423,13 +439,13 @@ theorem one_tpc_mask (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
     pmm_tpc_mux_slot_mask_exact, lift, supported_exact, pmm_armed_counter_mask_exact] <;> rfl
 
 theorem sm0_cpol_controls (v : pma.Variant)
-    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper) :
+    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper ∨ v = .Ada) :
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (10#32#uscalar) = ok 0x08000000#u32 ∧
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (13#32#uscalar) = ok 0x0c10003f#u32 ∧
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (14#32#uscalar) = ok 0x02080001#u32 ∧
     pma.metric_value v (0#32#uscalar) 0x3f5#u32 (18#32#uscalar) = ok 0xff00#u32 := by
   unfold pma.metric_value
-  rcases chip with rfl | rfl | rfl | rfl <;> simp [pma.watchbus,pma.metric_control] <;> exact ⟨rfl,rfl⟩
+  rcases chip with rfl | rfl | rfl | rfl | rfl <;> simp [pma.watchbus,pma.metric_control] <;> exact ⟨rfl,rfl⟩
 
 theorem periodic_tensor_sum_only :
     pma.periodic_metric_slot_mask 4#u32 = ok 2#u32 ∧

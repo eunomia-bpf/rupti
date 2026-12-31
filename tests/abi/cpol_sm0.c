@@ -16,12 +16,13 @@
     } while (0)
 
 int main(int argc, char **argv) {
-    if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "tensor")))
+    if (argc < 2 || argc > 3)
         return 2;
     uint32_t version;
     if (cuptiGetVersion(&version) != CUPTI_SUCCESS || version != 130001)
         return 1;
     const char *chip = argv[1];
+    const int ada = !strcmp(chip, "ad102") || !strcmp(chip, "ad103");
     CALL(NVPW_InitializeHost, init, .pPriv = NULL);
     CALL(NVPW_CUDA_MetricsEvaluator_CalculateScratchBufferSize, size, .pChipName = chip);
     uint8_t *scratch = calloc(1, size.scratchBufferSize);
@@ -32,31 +33,51 @@ int main(int argc, char **argv) {
     CALL(NVPW_CUDA_RawCounterConfig_Create, create, .pChipName = chip,
          .activityKind = NVPA_ACTIVITY_KIND_REALTIME_SAMPLED);
     NVPW_RawCounterConfig *cfg = create.pRawCounterConfig;
+    const char *profile = argc == 3 ? argv[2] : "cpol";
+    const struct {
+        const char *name;
+        NVPW_RawCounterDomain domain;
+        const char *metrics[3];
+    } groups[] = {
+        {"cpol", 32, {"sm__warps_active.sum", "sm__cycles_active.sum", "sm__cycles_elapsed.sum"}},
+        {"tensor", 32, {"sm__pipe_tensor_cycles_active.sum", "sm__cycles_elapsed.sum"}},
+        {"inst", 32, {"sm__inst_issued.sum"}},
+        {"l1tex", 32, {"l1tex__t_sectors.sum"}},
+        {"dram", 9, {"dram__bytes_read.sum", "dram__bytes_write.sum"}},
+        {"lts", 23, {"lts__t_sectors.sum"}},
+        {"pcie", 29, {"pcie__read_bytes.sum", "pcie__write_bytes.sum"}},
+    };
+    size_t group = 0;
+    while (strcmp(profile, groups[group].name))
+        if (++group == sizeof groups / sizeof groups[0])
+            return 2;
     // GB202 and GB20B put elapsed cycles in domain 33.
-    const NVPW_RawCounterDomain domains[] = {32, 33};
-    size_t count = (!strcmp(chip, "gb202") || !strcmp(chip, "gb20b")) ? 2 : 1;
+    const NVPW_RawCounterDomain domains[] = {groups[group].domain, 33};
+    size_t count = group < 2 && (!strcmp(chip, "gb202") || !strcmp(chip, "gb20b")) ? 2 : 1;
     CALL(NVPW_RawCounterConfig_BeginPassGroup, begin, .pRawCounterConfig = cfg,
          .numDomains = count, .pDomains = domains);
-    const char *sm[] = {"sm__warps_active.sum", "sm__cycles_active.sum", "sm__cycles_elapsed.sum"};
-    const char *tensor[] = {"sm__pipe_tensor_cycles_active.sum", "sm__cycles_elapsed.sum"};
-    size_t metrics = argc == 3 ? 2 : 3;
+    size_t metrics = 0;
+    while (metrics < 3 && groups[group].metrics[metrics])
+        ++metrics;
     for (size_t i = 0; i < metrics; ++i) {
         NVPW_MetricEvalRequest req;
         CALL(NVPW_MetricsEvaluator_ConvertMetricNameToMetricEvalRequest, convert,
-             .pMetricsEvaluator = eval.pMetricsEvaluator, .pMetricName = argc == 3 ? tensor[i] : sm[i],
+             .pMetricsEvaluator = eval.pMetricsEvaluator, .pMetricName = groups[group].metrics[i],
              .pMetricEvalRequest = &req, .metricEvalRequestStructSize = NVPW_MetricEvalRequest_STRUCT_SIZE);
-        const char *raw[8];
+        const char *raw[2];
         CALL(NVPW_MetricsEvaluator_GetMetricRawDependencies, deps,
              .pMetricsEvaluator = eval.pMetricsEvaluator, .pMetricEvalRequests = &req,
              .numMetricEvalRequests = 1, .metricEvalRequestStructSize = NVPW_MetricEvalRequest_STRUCT_SIZE,
-             .metricEvalRequestStrideSize = sizeof req, .ppRawDependencies = raw, .numRawDependencies = 8);
-        if (deps.numRawDependencies != 1)
+             .metricEvalRequestStrideSize = sizeof req, .ppRawDependencies = raw, .numRawDependencies = 2);
+        if (deps.numRawDependencies != (ada && !strcmp(profile, "l1tex") ? 2u : 1u))
             return 1;
-        NVPW_RawCounterRequest request = {.pRawCounterName = raw[0], .keepInstances = 1,
-            .domain = i + 1 == metrics ? domains[count - 1] : domains[0]};
-        CALL(NVPW_RawCounterConfig_AddRawCounters, add, .pRawCounterConfig = cfg,
-             .rawCounterRequestStructSize = NVPW_RAW_COUNTER_REQUEST_STRUCT_SIZE,
-             .numRawCounterRequests = 1, .pRawCounterRequests = &request);
+        for (size_t j = 0; j < deps.numRawDependencies; ++j) {
+            NVPW_RawCounterRequest request = {.pRawCounterName = raw[j], .keepInstances = 1,
+                .domain = i + 1 == metrics ? domains[count - 1] : domains[0]};
+            CALL(NVPW_RawCounterConfig_AddRawCounters, add, .pRawCounterConfig = cfg,
+                 .rawCounterRequestStructSize = NVPW_RAW_COUNTER_REQUEST_STRUCT_SIZE,
+                 .numRawCounterRequests = 1, .pRawCounterRequests = &request);
+        }
     }
     CALL(NVPW_RawCounterConfig_EndPassGroup, end, .pRawCounterConfig = cfg,
          .numDomains = count, .pDomains = domains);

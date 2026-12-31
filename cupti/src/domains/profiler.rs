@@ -570,7 +570,7 @@ struct CtrlState {
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
     peaks_ok: bool,
-    pending_close: bool, // Unpublished reader still needs closing.
+    pending_close: bool, // Close is owed until success or confirmed loss.
     available: u32,
     consumed: u64,
     session: u32,
@@ -1420,12 +1420,15 @@ unsafe fn disable_pm_slot(slot: &ProfilerSlot, unloading: bool) -> c_int {
         return profiler_pm_status(rc);
     }
     // Even ENODEV can come from the ioctl while the original client is live.
-    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
+    let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     let owner = cleanup_status(ctrl, cfg, rc);
     if owner == 0 {
         if rc != 0 {
             return profiler_pm_status(rc);
         }
+        // Keep the handle and identity for Disable or Finalize on any
+        // unconfirmed failure, including ENODEV followed by busy peaks.
+        ctrl.pending_close = true;
         let close_rc = unsafe { close_reader(&cfg.reader, ctrl, cfg.device) };
         if close_rc == -ENODEV {
             let status = cleanup_status(ctrl, cfg, close_rc);
@@ -1990,6 +1993,9 @@ unsafe fn op_availability(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<PmSamplingGetCounterAvailability>()) };
     let ctrl = unsafe { &mut *slot.ctrl.get() };
     if !slot.object.load(Ordering::Acquire).is_null() {
+        if ctrl.pending_close {
+            return 13;
+        }
         return unsafe { write_availability(p, ctrl.available) };
     }
     let cfg = unsafe { &mut *slot.cfg.get() };

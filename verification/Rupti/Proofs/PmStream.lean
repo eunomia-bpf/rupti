@@ -339,8 +339,9 @@ theorem write_window (v : Variant) (off : U32) :
     off.val + 4 ≤ 0x2000000 := by
   simp [chipBounds, counter_ops.BOUNDS,global_simps]
 
-private abbrev muxOk (_v : Variant) (i off val mask : U32) :=
-  off.val ≠ 0x424304 ∧ i.val < 10 ∧ off.val % 4 = 0 ∧
+private abbrev muxOk (v : Variant) (i off val mask : U32) :=
+  (off.val ≠ 0x424304 ∧ (v = .Ada → off.val ≠ 0x419b04)) ∧
+  i.val < 10 ∧ off.val % 4 = 0 ∧
   (off.val + 4 ≤ 0x2000000) ∧
   mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32
 
@@ -363,7 +364,6 @@ private lemma tpc_values (v : Variant) (slot : U32) :
      | 4#uscalar => sm_mux v (7#32#uscalar : U32)
      | _ => sm_mux v (8#32#uscalar : U32))
     ⦃ x => (x &&& ~~~(smMask v)) = 0#u32 ∧
-      (v = .Ada → ((x ||| 11600001#u32) &&& ~~~(16777215#u32)) = 0#u32) ∧
       (v = .Hopper ∨ v = .Gb100 → x &&& 0x80000000#u32 = 0x80000000#u32) ⦄ := by
   split <;> cases v <;> simp [sm_mux, global_simps] <;> decide
 
@@ -374,6 +374,7 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
         off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
         mask = smMask v ∧ (val.bv &&& ~~~mask.bv) = 0#32 ∧
         ((v = .Gb100 ∨ v = .Hopper) → val &&& 0x80000000#u32 = 0x80000000#u32) ∧
+        (v = .Ada → off.val = 0x504304 + gpc.val * 0x8000 + local_tpc.val * 0x800) ∧
         ((v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) →
           off.val = 0x505304 + gpc.val * 0x10000 + local_tpc.val * 0x1000 ∧
           off.val ≠ 0x504304 + gpc.val * 0x10000) ⦄ := by
@@ -394,13 +395,13 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
         intro val hv
         cases v <;> try (solve | simp [global_simps])
         all_goals
-          simp only [lift, bind_ok]
           step*
           intro off v' mask h
           cases h
-          refine ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, ?_, ?_, ?_⟩
-          · first | exact congrArg UScalar.bv hv.1 | exact congrArg UScalar.bv (hv.2.1 rfl)
-          · first | (solve | simp) | exact fun _ => hv.2.2 (by simp)
+          refine ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, ?_, ?_, ?_, ?_⟩
+          · exact congrArg UScalar.bv hv.1
+          · first | (solve | simp) | exact fun _ => hv.2 (by simp)
+          · first | (solve | simp) | scalar_tac
           · intro _; exact ⟨by scalar_tac, by scalar_tac⟩
 
 -- Count only enabled selectors. This rank identifies the logical TPC
@@ -781,17 +782,21 @@ private def fiveInput : Variant → Bool
   | .Hopper | .Gb100 => true
   | _ => false
 
+private def matchesAda : Variant → Bool
+  | .Ada => true
+  | _ => false
+
 /-- Watchbus signal bytes in register order +50, +40, +48, +58. -/
 def signalWords (v : Variant) (p tag : U32) : U32 × U32 × U32 × U32 :=
   let dc := fiveInput v
   match p with
-  | 0#uscalar => (0x1b1a1918#u32, match v with
-      | .Ada => 0xae1d1c#u32
-      | _ => 0x171d1c#u32, 0#u32, 0#u32)
-  | 1#uscalar => (if dc then 0x74645444#u32 else 0x84746454#u32, 0#u32, 0#u32, 0#u32)
-  | 2#uscalar => if dc then (0x79787776#u32,0x7d7c7b7a#u32,0x7f7e#u32,0#u32)
+  | 0#uscalar => (0x1b1a1918#u32,0x171d1c#u32,0#u32,0#u32)
+  | 1#uscalar => (match v with
+      | .Ada => 0x72625242#u32
+      | _ => if dc then 0x74645444#u32 else 0x84746454#u32, 0#u32, 0#u32, 0#u32)
+  | 2#uscalar => if dc || matchesAda v then (0x79787776#u32,0x7d7c7b7a#u32,0x7f7e#u32,0#u32)
                  else (0x89888786#u32,0x9291908a#u32,0x9493#u32,0#u32)
-  | 3#uscalar => (if dc then 0x6f5f4f3f#u32 else 0x7f6f5f4f#u32, 0#u32, 0#u32, 0#u32)
+  | 3#uscalar => (if dc || matchesAda v then 0x6f5f4f3f#u32 else 0x7f6f5f4f#u32, 0#u32, 0#u32, 0#u32)
   | 4#uscalar => (0x16#u32,0#u32,0#u32,0#u32)
   | 5#uscalar =>
     let normal := if dc then (0x3e3d3c3b#u32,0x4d4c4b3f#u32,0x5c5b4f4e#u32,0x5f5e5d#u32)
@@ -805,10 +810,12 @@ def signalWords (v : Variant) (p tag : U32) : U32 × U32 × U32 × U32 :=
   | 7#uscalar => if dc then (0x39383736#u32,0x4847463a#u32,0x57564a49#u32,0x5a5958#u32)
                  else (0x49484746#u32,0x59585756#u32,0x69686766#u32,0x79787776#u32)
   | 8#uscalar => (0x1716#u32,0#u32,0#u32,0#u32)
-  | 9#uscalar => (0x19181716#u32,0x1c#u32,0#u32,0#u32)
+  | 9#uscalar => if matchesAda v then (0x59585756#u32,0x17#u32,0#u32,0#u32)
+                 else (0x19181716#u32,0x1c#u32,0#u32,0#u32)
   | 10#uscalar => (0x1c#u32,0#u32,0#u32,0#u32)
   | _ => (match v with
       | .Gb100 => 0x1617#u32
+      | .Ada => 0x1a34#u32
       | .Hopper => 0x3938#u32
       | .Gb20b => 0#u32
       | _ => 0x5958#u32, 0#u32,0#u32,0#u32)
@@ -824,7 +831,7 @@ private lemma dc_exact (v : Variant) :
 
 theorem signals_exact (v : Variant) (profile tag : U32) :
     watchbus v profile tag ⦃ r => r = signalWords v profile tag ⦄ := by
-  cases v <;> simp only [watchbus,signalWords,fiveInput,bind_ok] <;>
+  cases v <;> simp only [watchbus,signalWords,fiveInput,matchesAda,bind_ok] <;>
     split <;> simp [global_simps]; split <;> simp_all [global_simps]
 
 def controlWord (p : U32) (five : Bool) (i : U32) : U32 :=

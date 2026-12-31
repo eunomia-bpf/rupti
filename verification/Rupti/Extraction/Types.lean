@@ -411,7 +411,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1260:0-1264:1
+    Source: 'src/core/pma.rs', lines 1264:0-1268:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -419,7 +419,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1563:0-1573:1
+    Source: 'src/core/pma.rs', lines 1578:0-1588:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

@@ -29,25 +29,26 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,851 theorems across 28,353 audited declarations |
+| Lean audit | 2,852 theorems across 28,548 audited declarations |
 | Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
-| Control flow | 2,671 MIR bodies and 34,951 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,136 SLOC, including 10,482 verified core (30.71%) and 23,654 native TCB (69.29%) |
-| Native code | 23,541 FFI/C SLOC (2,417 FFI, 20,915 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,671 MIR bodies and 34,966 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,158 SLOC, including 10,497 verified core (30.73%) and 23,661 native TCB (69.27%) |
+| Native code | 23,548 FFI/C SLOC (2,420 FFI, 20,919 CUPTI, 209 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector, 3 CUPTI and 84 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 ### Periodic counter configuration
 
 CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
-dependencies and configuration images for all five chips. The table
+dependencies and configuration images for all seven chips. The table
 lists the selected signal bytes in register order. Each L1TEX row uses
 two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
 
 | Chip | L1TEX words at +0x50, +0x40, +0x48 | LTS total selector | PCIe | NVLink |
 | --- | --- | --- | --- | --- |
+| AD102, AD103 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `1a34` | Excluded |
 | GH100 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `3938` | Excluded |
 | GB100, GB110 | `79787776 7d7c7b7a 00007f7e` | `1c6350=21` | `1617` | Excluded |
 | GB202 | `89888786 9291908a 00009493` | `17e350=21` | `5958` | Absent |
@@ -61,7 +62,15 @@ are `0x0c10003f` and `0x02080001`. The active-cycle auxiliary words are
 `0x08000000` at +0x04 and `0xff00` at +0x44. The watchbus words are
 `0x1b1a1918` at +0x50 and `0x00171d1c` at +0x40.
 
-The CPOL record for `0x424304` describes a common SM selector. The group-0
+For AD102 and AD103 the test compared all 16 words on each of seven
+units per chip, 224 words in total. Issued instructions use `0x72625242`
+and Tensor uses `0x6f5f4f3f` at +0x50. LTS uses `0x59585756` at +0x50
+and `0x17` at +0x40. The DRAM and PCIe mux records are `9a01e0=e1`
+and `884f4=800001cb`. The four SM selectors from `0x419b04` combine
+into unicast values `0x00808281` and `0x00b1ff80`. Each matches its
+constituent selectors under the corresponding CPOL masks.
+
+On Hopper and Blackwell, `0x424304` describes a common SM selector. The group-0
 unicast value matches its active fields under mask `0x808080ff` on GH100
 and GB100/GB110 or `0x008080ff` on GB202 and GB20B. The periodic path
 writes the selected TPCs directly to avoid changing every TPC through
@@ -71,7 +80,7 @@ and GB20B. These host checks establish field equivalence.
 Live validation of the unicast sequence remains open.
 
 NVIDIA also scheduled Tensor active cycles plus elapsed in one pass.
-Active cycles use SM_A (32). Elapsed uses 32 on GH100 and GB100/GB110
+Active cycles use SM_A (32). Elapsed uses 32 on AD102/AD103, GH100 and GB100/GB110
 and 33 on GB202 and GB20B. The collector's 96-byte snapshot has only
 one elapsed slot, from group 0. It therefore exposes the group-1 Tensor
 sum and omits utilization (metric 5). Raw slot 5 is issued instructions.
@@ -94,7 +103,7 @@ The periodic collector therefore omits all five percentages (bits
 15–19), NVLink (11–12) and L2 hit rate (8), whose hit selector
 conflicts with total sectors. [#86](https://github.com/eunomia-bpf/rupti/issues/86)
 tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks are
-`0x66ff` on GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
+`0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
 A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
 These are upper bounds. Owned collectors query active FBP, FBPA and LTC
 counts with OpenRM `FB_GET_INFO_V2`. Zero or unavailable FBP disables
@@ -117,7 +126,10 @@ only. It provides no new performance or accuracy measurements.
 
 The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
 on GH100 and GB100. It also checked sparse TPC placement and mux rejection
-on GB202, GB20B, GB100 and GH100. These are host tests. The hardware
+on GB202, GB20B, GB100 and GH100. The AD102/AD103 mock checked the
+full periodic mask, unicast writes, peripheral muxes and a stream-free
+ioctl returning `-ENODEV`. The same generation remained closable while
+peak reads returned `-EBUSY`. These are host tests. The hardware
 measurements below predate the register changes.
 
 The mock modeled the broadcast alias and verified that two TPCs retained

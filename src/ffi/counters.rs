@@ -35,6 +35,7 @@ struct Slot {
     busy: AtomicBool,
     // Writers hold busy. Odd sequence numbers cover changes to collector identity or rates.
     peak_seq: AtomicU64,
+    // Positive owner PID while live, its negative during teardown, zero when empty.
     peak_pid: AtomicI32,
     peak_gen: AtomicU64,
     peak_dram_bps: AtomicU64,
@@ -735,8 +736,9 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32
         if seq1 & 1 != 0 {
             continue;
         }
-        if slot.peak_pid.load(Ordering::Acquire) != pid {
-            return -19;
+        let owner = slot.peak_pid.load(Ordering::Acquire);
+        if owner != pid {
+            return if owner == -pid { -16 } else { -19 };
         }
         let dram = slot.peak_dram_bps.load(Ordering::Acquire);
         let lts = slot.peak_lts_sps.load(Ordering::Acquire);
@@ -863,8 +865,10 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
     };
     access_gen(ordinal, expected_gen, |slot, state| {
         // Invalidate lock-free peak reads but retain the generation for cleanup.
-        if state.as_ref().is_some_and(|a| a.owned.is_some()) {
-            slot.peak_pid.store(0, Ordering::Release);
+        if let Some(active) = state.as_ref().filter(|a| a.owned.is_some()) {
+            slot.peak_seq.fetch_add(1, Ordering::AcqRel);
+            slot.peak_pid.store(-active.pid, Ordering::Release);
+            slot.peak_seq.fetch_add(1, Ordering::Release);
         }
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {

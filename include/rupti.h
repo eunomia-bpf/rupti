@@ -125,9 +125,10 @@ int rupti_pm_attach_full(const rupti_counter_source *, const uint32_t extra[15],
 int rupti_pm_snapshot_full(uint32_t ordinal, uint64_t (*now)(void), rupti_full_snapshot *);
 int rupti_pm_detach(uint32_t ordinal);
 int rupti_pm_auto_open(uint32_t ordinal);
-/* Once teardown begins, only Stop and close may retry cleanup. Start
- * and drain return -EBUSY. Peaks, capabilities and snapshots return
- * -ENODEV. Keep the original generation for a checked close retry. */
+/* Both opens, Start, drain and peaks return -EBUSY during teardown.
+ * Capabilities and snapshots return -ENODEV. Keep the original generation
+ * for a checked close retry. On a live slot auto_open returns 0 and
+ * auto_open_peaks returns -EEXIST. */
 int rupti_pm_auto_close(uint32_t ordinal);
 /* out[0] DRAM bytes/s, out[1] LTS sectors/s (zero rates mean unavailable),
  * out[2] nonzero collector generation. All three belong to one publication. */
