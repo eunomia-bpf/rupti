@@ -36,6 +36,7 @@ rupti_pm_stop
 rupti_pm_stream_credits
 rupti_pm_stream_drain
 rupti_pm_stream_drain_gen
+rupti_pm_stream_drain_status_gen
 rupti_pm_stream_enable
 rupti_pm_stream_start
 rupti_pm_stream_start_gen

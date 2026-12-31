@@ -526,44 +526,40 @@ impl SampleRing {
 
 /// Exact rational percentage. Zero exposure yields zero. Clamp inconsistent
 /// hardware snapshots before scaling. The largest product fits in 40 bits.
-pub fn percentage(events: u32, exposure: u64) -> (u64, u64) {
+pub fn percentage(events: u32, exposure: u64) -> (u64, u128) {
     if exposure == 0 {
         (0, 1)
     } else if events as u64 >= exposure {
         (100, 1)
     } else {
-        (events as u64 * 100, exposure)
+        (events as u64 * 100, exposure as u128)
     }
 }
 
 /// Exact rational rate in events/second over `elapsed_ns`. Zero duration yields
 /// `(0, 1)`. Since `events <= u32::MAX`, `events * 1_000_000_000 < 2^62` and
 /// never overflows `u64`.
-pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u64) {
+pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u128) {
     if elapsed_ns == 0 {
         (0, 1)
     } else {
-        (events as u64 * 1_000_000_000, elapsed_ns)
+        (events as u64 * 1_000_000_000, elapsed_ns as u128)
     }
 }
 
 /// Exact rational average per-partition rate in events/second over `elapsed_ns`,
-/// normalizing by `partitions` (clamped to `>= 1`) without overflowing `u64`.
+/// normalizing by `partitions` (clamped to `>= 1`) with a denominator of at most 96 bits.
 /// Zero duration yields `(0, 1)`.
-pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u64, u64) {
+pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u64, u128) {
     if elapsed_ns == 0 {
         return (0, 1);
     }
     let parts = if partitions == 0 {
-        1u64
+        1u128
     } else {
-        partitions as u64
+        partitions as u128
     };
-    if elapsed_ns <= u64::MAX / parts {
-        (events as u64 * 1_000_000_000, elapsed_ns * parts)
-    } else {
-        ((events as u64 / parts) * 1_000_000_000, elapsed_ns)
-    }
+    (events as u64 * 1_000_000_000, elapsed_ns as u128 * parts)
 }
 
 /// Values outside the representable range are unavailable.
@@ -625,7 +621,7 @@ pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
             <= (u32::MAX as u128) * 1_000_000_000 / (LTS_BURST_HEADROOM as u128)
 }
 
-fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u128) {
     if !throughput_window_representable(peak_per_sec, elapsed_ns) {
         return (0, 1);
     }
@@ -634,7 +630,7 @@ fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u
 
 /// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
 /// Comparing before narrowing preserves strict sub-peak results.
-pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u128) {
     let exposure = peak_per_sec as u128 * elapsed_ns as u128;
     if exposure == 0 {
         return (0, 1);
@@ -699,7 +695,7 @@ pub fn eval_metric(
     peak_warps: u32,
     elapsed_ns: u64,
     sm0_partitions: u32,
-) -> (u64, u64) {
+) -> (u64, u128) {
     eval_metric_with_peaks(metric, d, peak_warps, elapsed_ns, sm0_partitions, 0, 0)
 }
 
@@ -718,7 +714,7 @@ pub fn eval_metric_with_peaks(
     sm0_partitions: u32,
     peak_dram_bps: u64,
     peak_lts_sps: u64,
-) -> (u64, u64) {
+) -> (u64, u128) {
     match metric {
         0 => (d[0] as u64, 1),
         1 => (d[4] as u64, 1),
@@ -752,6 +748,71 @@ pub fn eval_metric_with_peaks(
         32 => sampled_throughput(d[3], peak_dram_bps, elapsed_ns),
         33 => sampled_throughput(d[9], peak_dram_bps, elapsed_ns),
         34 => sampled_throughput(d[10], peak_dram_bps, elapsed_ns),
+        _ => (0, 1),
+    }
+}
+
+/// Canonical formulas are distinct from the physical counter bitmap in
+/// the wire format. Duration depends only on the sample timestamps.
+#[derive(Clone, Copy)]
+pub enum Formula {
+    Counter(u32),
+    Duration,
+    PcieTotal,
+    ActiveWarps,
+    Rate(u32),
+}
+
+pub fn formula(id: u32) -> Option<Formula> {
+    match id {
+        35 => Some(Formula::Duration),
+        36 => Some(Formula::PcieTotal),
+        37 => Some(Formula::ActiveWarps),
+        38 => Some(Formula::Rate(0)),
+        39 => Some(Formula::Rate(5)),
+        40 => Some(Formula::Rate(7)),
+        41 => Some(Formula::Rate(2)),
+        _ if periodic_metric_slot_mask(id) != 0 => Some(Formula::Counter(id)),
+        _ => None,
+    }
+}
+
+pub fn formula_bit(id: u32) -> u64 {
+    if id < 64 && formula(id).is_some() {
+        1u64 << id
+    } else {
+        0
+    }
+}
+
+pub fn formula_slots(f: Formula) -> u32 {
+    match f {
+        Formula::Counter(id) => periodic_metric_slot_mask(id),
+        Formula::Duration => 0,
+        Formula::PcieTotal => (1 << 13) | (1 << 14),
+        Formula::ActiveWarps => 1 << 6,
+        Formula::Rate(slot) if slot < 20 => 1 << slot,
+        _ => 0,
+    }
+}
+
+pub fn eval_formula(
+    id: u32,
+    d: &[u32; 20],
+    peak: u32,
+    ns: u64,
+    parts: u32,
+    dram: u64,
+    lts: u64,
+) -> (u64, u128) {
+    match formula(id) {
+        Some(Formula::Duration) => (ns, 1),
+        Some(Formula::PcieTotal) => (d[13] as u64 + d[14] as u64, 1),
+        Some(Formula::ActiveWarps) => (d[6] as u64, 1),
+        Some(Formula::Rate(slot)) if slot < 20 => rate_per_second(d[slot as usize], ns),
+        Some(Formula::Counter(metric)) => {
+            eval_metric_with_peaks(metric, d, peak, ns, parts, dram, lts)
+        }
         _ => (0, 1),
     }
 }
@@ -1139,16 +1200,16 @@ pub fn pmm_tpc_mux_write(
     }
 }
 
-/// Resolve logical stream TPC group `target` (`0..6`) to `(gpc, phys_tpc,
+/// Resolve logical stream TPC rank `target` (`0..192`) to `(gpc, phys_tpc,
 /// local_tpc)` by scanning active TPC bits across `masks[0..gpcs]`, spilling
-/// cleanly onto GPC 1+ whenever earlier GPCs have fewer than 6 active TPCs.
+/// cleanly onto GPC 1+ whenever earlier GPCs are sparse.
 pub fn pmm_stream_tpc_slot(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
     target: u32,
 ) -> Option<(u32, u32, u32)> {
-    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 6 {
+    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 192 {
         return None;
     }
     let mut g = 0u32;
@@ -1172,6 +1233,27 @@ pub fn pmm_stream_tpc_slot(
         }
     }
     None
+}
+
+/// Zero is the unfiltered diagnostic probe. An explicit plan selects one
+/// configuration per physical bank. Slots 0/2 and 1/3 alias, and instruction
+/// and tensor signals require different values of the same selector byte.
+pub fn requested_routes(available: u32, required: u32) -> u32 {
+    if required == 0 {
+        return available;
+    }
+    let mut selected = 0;
+    let mut slot = 0u32;
+    while slot < 13 {
+        if required & pmm_unit_counter_mask(slot) != 0 {
+            selected |= 1u32 << slot;
+        }
+        slot += 1;
+    }
+    if selected & 3 != 0 && selected & 12 != 0 {
+        return 0;
+    }
+    selected & available
 }
 
 /// Physical PMM descriptors. Slot 11 is reserved. Slot 12 carries PCIe only.
@@ -1697,4 +1779,144 @@ pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
     } else {
         false
     }
+}
+
+/// Packet budgets follow the seven periodic tags in any order within
+/// one trigger. A zero mask is the unfiltered diagnostic stream.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+pub struct Tick {
+    pub seq: u32,
+    remaining: [u32; 7],
+    words: [u32; 20],
+}
+
+pub fn begin_tick(seq: u32, required: u32, tpcs: u32) -> Tick {
+    Tick {
+        seq,
+        remaining: [
+            if required & 0x51 != 0 { tpcs } else { 0 },
+            if required & 0x20 != 0 { tpcs } else { 0 },
+            if required & 0x80 != 0 { tpcs } else { 0 },
+            if required & 2 != 0 { tpcs } else { 0 },
+            u32::from(required & 0x608 != 0),
+            u32::from(required & 4 != 0),
+            u32::from(required & 0x6000 != 0),
+        ],
+        words: [0; 20],
+    }
+}
+
+pub fn complete_tick(tick: &Tick) -> bool {
+    let mut i = 0;
+    while i < 7 {
+        if tick.remaining[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn consume_tag(tick: &mut Tick, tag: u32) -> bool {
+    let i = match tag {
+        PMA_TAG_SM0 => 0,
+        PMA_TAG_SM1 => 1,
+        PMA_TAG_SM_L1 => 2,
+        PMA_TAG_SM_TENSOR => 3,
+        PMA_TAG_FBP => 4,
+        PMA_TAG_FBP_LTS => 5,
+        PMA_TAG_PCIE => 6,
+        _ => return false,
+    };
+    if tick.remaining[i] == 0 {
+        return false;
+    }
+    tick.remaining[i] -= 1;
+    true
+}
+
+pub fn tick_sum(current: u32, delta: u32) -> Option<u32> {
+    if delta > u32::MAX - current {
+        None
+    } else {
+        Some(current + delta)
+    }
+}
+
+fn packet_fits(rec: &PmaRecord, required: u32) -> bool {
+    // Individual directions are already u32. Only check the combined
+    // count when its own slot is requested, or in diagnostic mode.
+    let pair = rec.ev0 as u64 + rec.ev1 as u64;
+    match rec.tag {
+        PMA_TAG_FBP => (required != 0 && required & 8 == 0) || pair <= u32::MAX as u64,
+        PMA_TAG_SM_L1 => (required != 0 && required & 128 == 0) || pair <= u32::MAX as u64,
+        PMA_TAG_SM1 | PMA_TAG_SM_TENSOR | PMA_TAG_SM_STALL_LSB..=PMA_TAG_SM_STALL_MATH => {
+            let mask = match rec.tag {
+                PMA_TAG_SM1 => 32,
+                PMA_TAG_SM_TENSOR => 2,
+                _ => 1 << (15 + rec.tag - PMA_TAG_SM_STALL_LSB),
+            };
+            (required != 0 && required & mask == 0)
+                || pair + rec.ev2 as u64 + rec.ev3 as u64 <= u32::MAX as u64
+        }
+        _ => true,
+    }
+}
+
+fn selected_delta(required: u32, slot: usize, delta: u32) -> u32 {
+    if required == 0 || required & (1 << slot) != 0 {
+        delta
+    } else {
+        0
+    }
+}
+
+/// The wire snapshots are cumulative modulo 2^32. Check each *interval*
+/// separately so a subtraction recovers the exact delta, even across wrap.
+pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
+    if rec.seq != tick.seq || !packet_fits(rec, required) {
+        return false;
+    }
+    if required != 0 && !consume_tag(tick, rec.tag) {
+        return false;
+    }
+    let mut delta = [0; 20];
+    if !pma_record_apply(&mut delta, rec) {
+        return required == 0;
+    }
+    let mut i = 0;
+    while i < 20 {
+        let Some(total) = tick_sum(tick.words[i], selected_delta(required, i, delta[i])) else {
+            return false;
+        };
+        tick.words[i] = total;
+        i += 1;
+    }
+    true
+}
+
+/// Index in CUPTI SUPPORTED_CHIPS. Index 6 is GB203 (metadata spelling).
+/// The host accepts the old GB103 spelling at that same index. Both 6 and
+/// 7 use the GB202 periodic mask for planning, not device identification.
+/// Indices 8 and 9 are GB20B and its GB10 alias.
+pub fn chip_supported_mask(index: usize) -> u32 {
+    pmm_supported_counter_mask(match index {
+        0 => Variant::Ampere,
+        1 | 2 => Variant::Ada,
+        3 => Variant::Hopper,
+        4 | 5 => Variant::Gb100,
+        6 | 7 => Variant::Gb202,
+        8 | 9 => Variant::Gb20b,
+        _ => Variant::Legacy,
+    })
+}
+
+/// Every requested word must have a source in the same periodic pass.
+pub fn periodic_mask_feasible(mask: u32, available: u32) -> bool {
+    if mask == 0 || mask > crate::cupti_ops::PM_ALL_METRICS || mask & !available != 0 {
+        return false;
+    }
+    let routes = requested_routes(u32::MAX, mask);
+    routes != 0 && mask & !pmm_armed_counter_mask(routes) == 0
 }

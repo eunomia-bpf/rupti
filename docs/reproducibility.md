@@ -92,18 +92,18 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,861 theorems across 28,638 audited declarations |
-| Executable value semantics | 609/609 functions and 242/242 loop definitions and bodies (851/851 total) |
-| Control flow | 2,672 distinct MIR bodies and 34,989 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
-| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 2,958 theorems across 29,645 audited declarations |
+| Executable value semantics | 629/629 functions and 254/254 loop definitions and bodies (883/883 total) |
+| Control flow | 2,709 distinct MIR bodies and 35,534 blocks from 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
+| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
+| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector and 3 CUPTI tests, plus 85 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
-| Pinned exports | 56 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
-| CUPTI discovery | 36 bases, 51 spellings and 34 formulas. The longest name uses 63 bytes before the NUL. |
+| Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
+| CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
 
 The [verification scope](verification.md) describes the coverage calculation.
@@ -115,9 +115,9 @@ with 4,096 detach and attach cycles and 100,000 concurrent read attempts.
 It checks each successful triple of DRAM bytes/s, LTS sectors/s and collector
 generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI preserves all
-48 upstream exports and adds the peak query, atomic open, four
+48 upstream exports and adds the peak query, atomic open, five
 generation-bound operations, `rupti_pm_stream_credits` and
-`rupti_pm_supported_counters`, for 56 total. The basic snapshot, full
+`rupti_pm_supported_counters`, for 57 total. The basic snapshot, full
 snapshot and counter sample remain 32, 96 and 104 bytes respectively.
 
 [The generation test](../tests/abi/pm_generation.c) checks null and
@@ -126,7 +126,8 @@ and `rupti_pm_auto_open_peaks` returns `-EEXIST` with all three sentinel
 words and the published peaks unchanged. The test detaches and reattaches
 on the same ordinal. Zero returns `-EINVAL` and the stale generation returns `-ENODEV`
 for `rupti_pm_auto_close_gen`, `rupti_pm_stream_start_gen`,
-`rupti_pm_stream_stop_gen` and `rupti_pm_stream_drain_gen`. Invalid drain
+`rupti_pm_stream_stop_gen`, `rupti_pm_stream_drain_gen` and
+`rupti_pm_stream_drain_status_gen`. Invalid drain
 pointers, including a misaligned optional `lts_peak_out`, take precedence
 over a stale generation. The packet, count, overflow flag, LTS output
 and current peak triple remain unchanged.
@@ -159,7 +160,7 @@ The tests reject each broadcast mux in turn (5 on GB202, 3 on GB20B,
 They check that dependent units receive no arm writes, that
 missing required counters prevent triggering and that an unrelated plan
 still starts. Rejecting all muxes returns `-EIO`. A separate DRAM failure
-combined with a rejected disarm preserves 6 bases. Stop and close retry
+combined with a rejected disarm preserves 72 bases. Stop and close retry
 cleanup. Once close begins, Start returns `-EBUSY` even after the fault
 clears. Both start exports return `-EBUSY` on an active stream with a pending interval,
 preserving the buffer and issuing no register writes.
@@ -172,7 +173,9 @@ bases. An intact retry disables the trigger and clears the armed count.
 
 The mock applies all 29 unit writes, then reports a count of 28 or 125
 or an ioctl error of `-EBUSY`. A required DRAM slot forces rollback.
-An SM-only plan can start and retains the DRAM base for shutdown.
+The diagnostic `start(0)` requests no specific slots. When other units
+succeed, it starts and retains the uncertain DRAM base for shutdown.
+An explicit SM-only request omits the DRAM bank.
 With all 7 completions uncertain and no required mask, the trigger stays
 off. A failed disarm retains all 7 bases for retry.
 
@@ -301,6 +304,16 @@ snapshot. Start returns `-EBUSY` and preserves the pending 200,000 ns
 snapshot. Read that snapshot and confirm empty before restarting.
 The suite also injects late partial packets, full or empty output,
 query and acknowledgement errors, overflow and skew.
+
+The native CUPTI suite links [the stopped-tail test](../tests/cupti/stopped_tail.c)
+to the same two-TPC Hopper mock as the Rust collector test. Publish one
+SM0 packet for the final trigger, stop and check the empty gap. Restart
+on the same generation and publish two complete ticks. Both profiles must
+return `END_OF_RECORDS` twice on the old object with zero samples and
+overflow only once. Drain the replacement and check both snapshots and
+the delta of 10. The generation provider repeats the test with a
+replacement peak of 2,000,000 sectors/s and counts provider calls. Only
+the original Stop may drain on behalf of the old session.
 
 The stopped-tail regression blocks both start calls before a drain and
 after a drain that fills its output exactly. It checks the accumulated
@@ -715,6 +728,29 @@ Both profiles check `cuptiGetResultString` for `CUPTI_ERROR_OUT_OF_MEMORY`
 (8), `CUPTI_ERROR_NOT_READY` (13) for retryable backend contention and
 `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) for an occupied slot or handle limit.
 
+On each profile, `check_host_plans` in `tests/cupti/profiler_stream.c`
+checks that an explicit `0x66ff` image cannot enable DRAM on GB20B or
+GB10. The sizing cases use an unchanged `SIZE_MAX` sentinel on error
+and expect 240 bytes for two duration-only intervals, including on
+`0x80`. The borrowed provider sizes all 20 snapshot metrics.
+
+`tests/cupti/stopped_tail.c` runs on CUPTI 12 and 13. Publish an
+incomplete Hopper trigger and stop with `rupti_pm_stream_stop_gen`.
+Decode once before restarting the same generation and publishing two
+snapshots. Both Decode calls must return zero samples and `END_OF_RECORDS`,
+with overflow only on the first. Issue CUPTI Stop and read the replacement
+stream directly. Both snapshots must remain available with a delta of 10.
+Also repeat with CUPTI Stop before the restart and both Decode calls.
+
+For the status-aware provider, use a 256-snapshot limit and a 512-cell
+ring. Return status 2 with 0, 3 or 256 snapshots after a successful Stop,
+without a CUPTI Stop and after a Stop that disarms the trigger but returns
+13. Expect 0, 2 or 255 intervals respectively. Check one drain across three
+Decode calls and any Stop retry. Start again on the same object and verify
+one new drain. Decode into a one-interval image and then a fresh large
+image before Stop. The second image must contain the remaining 0, 1 or
+254 intervals and report `END_OF_RECORDS` without overflow. Then Disable.
+
 On both CUDA profiles, attempt unchecked stop, drain and start while CUPTI
 is running. Expect `-EBUSY` from all three and unchanged drain outputs.
 Live Decode returns the 100,000–200,000 ns interval. Stop and final Decode
@@ -819,7 +855,7 @@ records. Document migrations and review any baseline changes explicitly.
 
 [The layout reader](../tests/abi/abi.py) checks each public struct's size and
 alignment and each member's offset and size against [layout.abi](../tests/abi/layout.abi).
-[rupti.abi](../tests/abi/rupti.abi) fixes the 56 C exports.
+[rupti.abi](../tests/abi/rupti.abi) fixes the 57 C exports.
 [cupti.abi](../tests/abi/cupti.abi) fixes 75 CUPTI names and their default
 versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
 interposition hooks are separate. The tests compare real binaries and

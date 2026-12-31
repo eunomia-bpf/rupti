@@ -46,7 +46,7 @@ compile() { "$cc" -std=gnu11 -O2 -Wall -Werror -Wextra -Iinclude -Itests/cupti -
 mkdir -p "$dir/gen-only" "$dir/pm" "$dir/legacy" "$dir/generation" "$dir/partial" "$dir/missing-peaks"
 compile -DPM_PROVIDER -DPM_GENERATION -Drupti_pm_peaks=unused_peaks -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/missing-peaks/librupti.so"
-compile -DPM_PROVIDER -DPM_GENERATION -Drupti_pm_auto_close=provider_close -shared -fPIC tests/cupti/profiler_stream.c \
+compile -DPM_PROVIDER -DPM_GENERATION -DPM_STATUS -Drupti_pm_auto_close=provider_close -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/gen-only/librupti.so"
 compile -DPM_PROVIDER -DPM_GENERATION -DPM_NO_STOP_GEN -shared -fPIC tests/cupti/profiler_stream.c \
   -Wl,-soname,librupti.so -o "$dir/partial/librupti.so"
@@ -92,7 +92,22 @@ int main(int argc, char **argv) {
 }
 EOF
 compile "$dir/sibling_origin.c" -ldl -o "$dir/sibling_origin"
+if [ "${1:-native}" = native ]; then
+  mkdir -p "$dir/rm"
+  cargo build --lib -p rupti
+  rustc --edition=2021 --crate-type=cdylib --cfg cupti_fixture -C panic=abort \
+    -A unused_imports -A unused_macros --extern rupti=target/debug/librupti.rlib \
+    tests/rust/profiler_rm.rs -o "$dir/rm/librupti.so"
+fi
 for major in 12 13; do
+  if [ "${1:-native}" = native ]; then
+    compile tests/cupti/stopped_tail.c -L"$dir/rm" -lrupti -L"$out" -l:libcupti.so.$major \
+      -Wl,-rpath,'$ORIGIN/..' -o "$dir/stopped_tail"
+    run LD_LIBRARY_PATH="$dir/rm" "$dir/stopped_tail"
+  fi
+  compile -DPM_STATUS tests/cupti/stopped_tail.c -L"$dir/gen-only" -lrupti -L"$out" -l:libcupti.so.$major \
+    -Wl,-rpath,'$ORIGIN/..' -o "$dir/stopped_tail"
+  run LD_LIBRARY_PATH="$dir/gen-only" "$dir/stopped_tail"
   compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"

@@ -40,6 +40,8 @@ int main(int argc, char **argv) {
     } groups[] = {
         {"cpol", 32, {"sm__warps_active.sum", "sm__cycles_active.sum", "sm__cycles_elapsed.sum"}},
         {"tensor", 32, {"sm__pipe_tensor_cycles_active.sum", "sm__cycles_elapsed.sum"}},
+        {"sectors", 9, {"dram__sectors_read.sum", "dram__sectors_write.sum"}},
+        {"split", 23, {"lts__t_sectors_op_read.sum", "lts__t_sectors_op_write.sum"}},
         {"inst", 32, {"sm__inst_issued.sum"}},
         {"l1tex", 32, {"l1tex__t_sectors.sum"}},
         {"dram", 9, {"dram__bytes.sum"}},
@@ -69,6 +71,12 @@ int main(int argc, char **argv) {
              .numMetricEvalRequests = 1, .metricEvalRequestStructSize = NVPW_MetricEvalRequest_STRUCT_SIZE,
              .metricEvalRequestStrideSize = sizeof req, .ppRawDependencies = raw, .numRawDependencies = 2);
         if (deps.numRawDependencies != (!strcmp(profile, "l1tex") || !strcmp(profile, "dram") ? 2u : 1u))
+            return 1;
+        // The two operation-specific dependencies must remain distinguishable.
+        static const char *const sectors[] = {"0xe42e76f09e2bbb05", "0x7171b3448135ef04"};
+        static const char *const split[] = {"0xb028eda14ac130e6", "0x85eee319237489af"};
+        if ((!strcmp(profile, "split") && (i >= 2 || strcmp(raw[0], split[i]))) ||
+            (!strcmp(profile, "sectors") && (i >= 2 || strcmp(raw[0], sectors[i]))))
             return 1;
         for (size_t j = 0; j < deps.numRawDependencies; ++j) {
             NVPW_RawCounterRequest request = {.pRawCounterName = raw[j], .keepInstances = 1,

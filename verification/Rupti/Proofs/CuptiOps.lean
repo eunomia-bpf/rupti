@@ -569,11 +569,11 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
 @[step] theorem profiler_image_capacity_spec (bytes : Usize) :
     profiler_image_capacity bytes ⦃ r =>
       (∀ cap, r = .Some cap →
-        1 ≤ cap.val ∧ cap.val ≤ 65536 ∧ bytes.val = 32 + cap.val * 104) ∧
+        1 ≤ cap.val ∧ cap.val ≤ 4294967294 ∧ bytes.val = 32 + cap.val * 104) ∧
       (r = .None ↔
         bytes.val < 32 ∨ (bytes.val - 32) / 104 = 0 ∨
-        (bytes.val - 32) / 104 > 65536 ∨ (bytes.val - 32) % 104 ≠ 0) ⦄ := by
-  unfold profiler_image_capacity PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
+        (bytes.val - 32) / 104 > 4294967294 ∨ (bytes.val - 32) % 104 ≠ 0) ⦄ := by
+  unfold profiler_image_capacity PM_HEADER_SIZE PM_SAMPLE_SIZE PM_COUNT_LIMIT
   step*
   refine ⟨fun cap hc => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
   cases hc
@@ -585,12 +585,12 @@ theorem profiler_image_sizes_disjoint (a b : Nat) :
 @[step] theorem profiler_image_layout_spec (bytes : Usize) :
     profiler_image_layout bytes ⦃ r =>
       (∀ h c, r = .Some (h, c) →
-        (h.val = 32 ∨ h.val = 16) ∧ 1 ≤ c.val ∧ c.val ≤ 65536 ∧
+        (h.val = 32 ∨ h.val = 16) ∧ 1 ≤ c.val ∧ c.val ≤ 4294967294 ∧
         bytes.val = h.val + c.val * 104) ∧
-      (r = .None ↔ bytes.val / 104 = 0 ∨ bytes.val / 104 > 65536 ∨
+      (r = .None ↔ bytes.val / 104 = 0 ∨ bytes.val / 104 > 4294967294 ∨
         (bytes.val % 104 ≠ 32 ∧ bytes.val % 104 ≠ 16)) ∧
       (∀ a b : Nat, bytes.val = 32 + a * 104 → bytes.val ≠ 16 + b * 104) ⦄ := by
-  unfold profiler_image_layout PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  unfold profiler_image_layout PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_COUNT_LIMIT
   step*
   all_goals simp_all [global_simps, profiler_image_sizes_disjoint]
   all_goals omega
@@ -598,9 +598,11 @@ theorem profiler_image_sizes_disjoint (a b : Nat) :
 @[step] theorem profiler_sample_offset_in_spec (header index : Usize) :
     profiler_sample_offset_in header index ⦃ r =>
       (∀ off, r = .Some off → off.val = header.val + index.val * 104) ∧
-      (r ≠ .None ↔ (header.val = 32 ∨ header.val = 16) ∧ index.val < 65536) ⦄ := by
-  unfold profiler_sample_offset_in PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_MAX_SAMPLES
+      (r ≠ .None ↔ (header.val = 32 ∨ header.val = 16) ∧ index.val < 4294967294 ∧ 32 + index.val * 104 ≤ Usize.max) ⦄ := by
+  have hmax : CoreModels.core.num.Usize.MAX.val = Usize.max := by scalar_tac
+  unfold profiler_sample_offset_in PM_HEADER_SIZE PM_HEADER_SIZE_V1 PM_SAMPLE_SIZE PM_COUNT_LIMIT
   step*
+  all_goals simp_all [global_simps]; omega
 
 @[step] theorem profiler_image_header_valid_for_spec
     (size : Usize) (signature mask : U32) (count capacity : Usize) :
@@ -633,9 +635,10 @@ theorem truncated_v2_rejected (mask : U32) (count capacity : Usize) :
 @[step] theorem profiler_data_size_spec (max_samples : U32) :
     profiler_data_size max_samples ⦃ r =>
       (∀ sz, r = .Some sz →
-        1 ≤ max_samples.val ∧ max_samples.val ≤ 65536 ∧ sz.val = 32 + max_samples.val * 104) ∧
-      (r = .None ↔ max_samples.val = 0 ∨ max_samples.val > 65536) ⦄ := by
-  unfold profiler_data_size PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
+        1 ≤ max_samples.val ∧ max_samples.val ≤ 4294967294 ∧ sz.val = 32 + max_samples.val * 104) ∧
+      (r = .None ↔ max_samples.val = 0 ∨ max_samples.val > 4294967294 ∨ 32 + max_samples.val * 104 > Usize.max) ⦄ := by
+  have hmax : CoreModels.core.num.Usize.MAX.val = Usize.max := by scalar_tac
+  unfold profiler_data_size PM_HEADER_SIZE PM_SAMPLE_SIZE PM_COUNT_LIMIT
   have hc := cast_usize_u32 max_samples
   step*
   refine ⟨fun sz h => ?_, ⟨fun h => (by cases h), fun h => (by exfalso; scalar_tac)⟩⟩
@@ -644,10 +647,64 @@ theorem truncated_v2_rejected (mask : U32) (count capacity : Usize) :
 
 @[step] theorem profiler_sample_offset_spec (index : Usize) :
     profiler_sample_offset index ⦃ r =>
-      (∀ off, r = .Some off → index.val < 65536 ∧ off.val = 32 + index.val * 104) ∧
-      (r = .None ↔ index.val ≥ 65536) ⦄ := by
-  unfold profiler_sample_offset PM_HEADER_SIZE PM_SAMPLE_SIZE PM_MAX_SAMPLES
-  step*
+      (∀ off, r = .Some off → index.val < 4294967294 ∧ off.val = 32 + index.val * 104) ∧
+      (r = .None ↔ index.val ≥ 4294967294 ∨ 32 + index.val * 104 > Usize.max) ⦄ := by
+  unfold profiler_sample_offset
+  apply spec_mono (profiler_sample_offset_in_spec _ _)
+  intro r hr
+  simp [PM_HEADER_SIZE, global_simps] at hr
+  cases r <;> simp_all ; omega
+
+theorem image_index_roundtrip (h c i : Nat) (inRange : i < c) :
+    let pos := h + i * 104
+    (pos - h) / 104 = i ∧ pos + 104 ≤ h + c * 104 ∧
+    ∀ j : Nat, h + j * 104 = pos ↔ j = i := by
+  dsimp
+  refine ⟨by omega, by omega, fun j => by omega⟩
+
+theorem host_pool_bounds (i : Usize) (h : i < PM_MAX_HOSTS) :
+    i.val < 256 ∧ i.val + PM_MAX_GPUS.val < 272 := by
+  unfold PM_MAX_HOSTS at h
+  unfold PM_MAX_GPUS
+  scalar_tac
+
+/-- A slot is accessed under the busy exchange in reserve_host or
+    claim_object. The serial supplied by the caller must be fresh. -/
+abbrev HostPool := Fin 256 → Option Nat
+
+def uniqueHosts (slots : HostPool) :=
+  ∀ i j h, slots i = some h → slots j = some h → i = j
+
+def hostClaim (slots : HostPool) (i : Fin 256) (h : Nat) : Option HostPool :=
+  if slots i = none then some (Function.update slots i (some h)) else none
+
+def hostRelease (slots : HostPool) (i : Fin 256) : HostPool :=
+  Function.update slots i none
+
+theorem host_claim_release (slots : HostPool) (i : Fin 256) (h : Nat)
+    (unique : uniqueHosts slots) (free : slots i = none) (fresh : ∀ j, slots j ≠ some h) :
+    ∃ next, hostClaim slots i h = some next ∧ uniqueHosts next ∧ next i = some h ∧
+      (∀ other, hostClaim next i other = none) ∧
+      (∀ j, j ≠ i → next j = slots j) ∧ hostRelease next i = slots := by
+  refine ⟨Function.update slots i (some h), by simp [hostClaim, free], ?_,
+    by simp, by simp [hostClaim], fun j ne => Function.update_of_ne ne _ _, ?_⟩
+  · intro j k obj left right
+    unfold uniqueHosts at unique
+    by_cases a : j = i <;> by_cases b : k = i <;>
+      simp [a,b,Function.update_of_ne] at left right <;> grind
+  · funext j
+    by_cases a : j = i <;> simp [hostRelease,a,free]
+
+theorem host_disjoint (slots : HostPool) (i j : Fin 256) (ne : i ≠ j)
+    (a b : Option Nat) :
+    i.val < PM_MAX_HOSTS.val ∧ j.val < PM_MAX_HOSTS.val ∧
+    Function.update (Function.update slots i a) j b =
+      Function.update (Function.update slots j b) i a ∧
+    hostRelease slots i j = slots j := by
+  unfold PM_MAX_HOSTS
+  refine ⟨i.isLt, j.isLt, ?_, Function.update_of_ne ne.symm _ _⟩
+  funext k
+  by_cases hi : k = i <;> by_cases hj : k = j <;> simp_all
 
 @[step] theorem profiler_pm_status_spec (rc : I32) :
     profiler_pm_status rc ⦃ r =>
@@ -701,7 +758,7 @@ theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Us
       (r.1 = 0#i32 →
         1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
         r.2.val = min (hw_buf_bytes.val / 104) 65536) ⦄ := by
-  unfold profiler_configure_check profiler_continuous PM_SAMPLE_SIZE PM_MAX_SAMPLES
+  unfold profiler_configure_check profiler_continuous PM_SAMPLE_SIZE PM_RING_MAX_SAMPLES
   step*
   have hmask : plan_mask &&& ~~~available = 0#u32 := by
     have hi0 : i1 = 0#u32 := by scalar_tac

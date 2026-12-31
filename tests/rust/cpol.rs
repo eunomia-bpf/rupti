@@ -64,6 +64,21 @@ pub fn check(dir: &Path) {
     let (mut words, mut selectors) = (0, 0);
     for (chip, arch, imp) in CHIPS {
         let v = variant(arch, imp).unwrap();
+        let mut unicast = std::collections::BTreeSet::new();
+        let (groups, limit) = match v {
+            Variant::Hopper => (16, 9),
+            Variant::Gb100 => (16, 10),
+            Variant::Gb202 => (24, 8),
+            _ => (32, 6),
+        };
+        for g in 0..groups {
+            for t in 0..limit {
+                let (addr, _, _) = pmm_tpc_mux_write(v, g, t, 0).unwrap();
+                assert!(!matches!(addr, 0x424304 | 0x419b04));
+                assert!(unicast.insert(addr), "{chip} {g} {t}");
+                assert_eq!(pmm_tpc_mux_write(v, g, t, 1).unwrap().0, addr);
+            }
+        }
         for (group, slot, unit) in [
             ("cpol", 0, 0x19),
             ("inst", 1, 0x04),
@@ -77,6 +92,18 @@ pub fn check(dir: &Path) {
                 continue;
             }
             let image = Image(std::fs::read(dir.join(format!("{chip}.{group}"))).unwrap());
+            if slot == 9 && !matches!(v, Variant::Gb202) {
+                let sectors = std::fs::read(dir.join(format!("{chip}.sectors"))).unwrap();
+                assert_eq!(sectors, image.0, "{chip} DRAM dependencies");
+            }
+            if slot == 10 {
+                let split = Image(std::fs::read(dir.join(format!("{chip}.split"))).unwrap());
+                assert_ne!(
+                    bus_signals(&split),
+                    bus_signals(&image),
+                    "{chip} LTS operations"
+                );
+            }
             words += check_words(&image, chip, v, slot, unit);
             let muxes: &[u32] = match slot {
                 9 => &[3],
@@ -104,6 +131,15 @@ pub fn check(dir: &Path) {
         "API 130001: {words} programming words and {selectors} masked selectors on {} chips",
         CHIPS.len()
     );
+}
+
+fn bus_signals(image: &Image) -> [u32; 4] {
+    let pass = image.item(image.target(0), 1, 0);
+    let group = image.item(pass, 1, 0);
+    let config = image.target(image.field(group, 2).unwrap());
+    let table = image.item(config, 3, 0);
+    assert_eq!(image.word(image.field(table, 0).unwrap()), 0x1b);
+    std::array::from_fn(|i| image.signal(image.item(table, 1, i)))
 }
 
 fn check_words(image: &Image, chip: &str, v: Variant, slot: u32, unit: u32) -> usize {

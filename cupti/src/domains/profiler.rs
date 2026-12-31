@@ -4,7 +4,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
-use rupti::counter_ops::{FullSnapshot, Snapshot};
+use rupti::counter_ops::{FullSnapshot, Snapshot, TERMINAL_GAP};
 use rupti::cupti_ops::{
     fnv1a_bytes, profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_dma_limit,
@@ -12,11 +12,12 @@ use rupti::cupti_ops::{
     profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_sample_offset_in,
     profiler_stop_snapshot, profiler_type_valid, profiler_valid_plan, DMA_DRAIN_BATCH,
     IMAGE_SIGNATURE_V2, PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_COUNTER_SLOTS,
-    PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_SAMPLE_SIZE,
+    PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_MAX_HOSTS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_metric_with_peaks, lts_window_representable, periodic_metric_slot_mask,
-    sysclk_cycles_to_ns, throughput_window_representable, SampleRing,
+    chip_supported_mask, eval_formula, formula, formula_bit, formula_slots,
+    lts_window_representable, periodic_mask_feasible, sysclk_cycles_to_ns,
+    throughput_window_representable, SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -48,8 +49,10 @@ macro_rules! names {
     ($($name:literal),+ $(,)?) => { &[$(Name($name.as_ptr())),+] };
 }
 
-static SUPPORTED_CHIPS: &[Name] =
-    names![c"GA100", c"AD102", c"GH100", c"GB100", c"GB103", c"GB202", c"GB20B", c"GB10",];
+static SUPPORTED_CHIPS: &[Name] = names![
+    c"GA100", c"AD102", c"AD103", c"GH100", c"GB100", c"GB110", c"GB203", c"GB202", c"GB20B",
+    c"GB10",
+];
 
 struct Metric {
     base: &'static CStr,
@@ -84,19 +87,23 @@ static METRICS: [MetricGroup; 3] = [
     // Counters
     metric_group! {
         c"sm__cycles_active", c"Active SM cycles", c"sm", c"cycle",
-            [c".sum" => 0, c".avg.pct_of_peak_sustained_elapsed" => 21];
+            [c".sum" => 0, c".sum.per_second" => 38, c".avg.pct_of_peak_sustained_elapsed" => 21];
         c"sm__cycles_elapsed", c"Elapsed cycles", c"sm", c"cycle",
             [c".sum" => 1, c".avg.per_second" => 23];
         c"sm__inst_issued", c"Instructions issued", c"sm", c"instruction",
-            [c".sum" => 2];
-        c"sm__warps_active", c"Active warps relative to peak", c"sm", c"percent",
-            [c".avg.pct_of_peak_sustained_active" => 3];
+            [c".sum" => 2, c".sum.per_second" => 39];
+        c"sm__warps_active", c"Active warps", c"sm", c"warp",
+            [c".avg.pct_of_peak_sustained_active" => 3, c".sum" => 37];
         c"sm__pipe_tensor_cycles_active", c"Active tensor pipeline cycles", c"sm", c"cycle",
             [c".sum" => 4];
         c"l1tex__t_sectors", c"L1 texture cache sectors", c"l1tex", c"sector",
-            [c".sum" => 6];
+            [c".sum" => 6, c".sum.per_second" => 40];
         c"lts__t_sectors", c"L2 cache sectors", c"lts", c"sector",
-            [c".sum" => 7, c".avg.pct_of_peak_sustained_elapsed" => 31];
+            [c".sum" => 7, c".avg.pct_of_peak_sustained_elapsed" => 31, c".sum.per_second" => 41];
+        c"gpu__time_duration", c"Time between sample timestamps", c"gpu", c"nsecond",
+            [c".sum" => 35];
+        c"pcie__bytes", c"PCIe bytes read and written", c"pcie", c"byte",
+            [c".sum" => 36];
         c"dram__bytes", c"DRAM bytes transferred", c"dram", c"byte",
             [c".sum" => 9, c".sum.per_second" => 24];
         c"dram__bytes_read", c"DRAM bytes read", c"dram", c"byte",
@@ -415,12 +422,51 @@ struct ProfilerHostEvaluateToGpuValues {
     num_metrics: usize,
     p_metric_values: *mut f64,
 }
+// Keep the selected formulas on the host. Only raw dependencies cross
+// the configuration ABI so existing providers can consume new formulas.
+struct MetricPlan {
+    mask: u64,
+}
+
+impl MetricPlan {
+    fn dependencies(&self) -> u32 {
+        let mut slots = 0;
+        for id in 0..64 {
+            if self.mask & (1u64 << id) != 0 {
+                if let Some(f) = formula(id) {
+                    slots |= formula_slots(f);
+                }
+            }
+        }
+        slots
+    }
+
+    fn wire(&self) -> WirePlan {
+        let slots = self.dependencies();
+        // Timestamp-only sampling still needs a physical trigger source.
+        WirePlan {
+            signature: PLAN_SIGNATURE,
+            mask: if slots == 0 && self.mask != 0 {
+                1 << 4
+            } else {
+                slots
+            },
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct MetricPlan {
+struct WirePlan {
     signature: u32,
     mask: u32,
 }
+impl WirePlan {
+    fn feasible(self, available: u32) -> bool {
+        self.signature == PLAN_SIGNATURE && periodic_mask_feasible(self.mask, available)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CounterSample {
@@ -433,13 +479,13 @@ struct CounterSample {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ImageHeaderV1 {
-    plan: MetricPlan,
+    plan: WirePlan,
     count: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ImageHeader {
-    plan: MetricPlan,
+    plan: WirePlan,
     count: u32,
     session: u32,
     peak_dram_bps: u64,
@@ -453,7 +499,7 @@ struct SampleCell {
 
 const _: () = {
     assert!(size_of::<ImageHeaderV1>() == PM_HEADER_SIZE_V1);
-    assert!(size_of::<MetricPlan>() == 8 && size_of::<ImageHeader>() == PM_HEADER_SIZE);
+    assert!(size_of::<WirePlan>() == 8 && size_of::<ImageHeader>() == PM_HEADER_SIZE);
     assert!(size_of::<CounterSample>() == PM_SAMPLE_SIZE && PM_SAMPLE_SIZE == SAMPLE_WORDS * 8);
     assert!(size_of::<SampleCell>() == (SAMPLE_WORDS + 1) * 8);
     assert!(size_of::<ParamHeader>() == 16 && size_of::<ObjParam>() == 24);
@@ -560,13 +606,14 @@ struct RunConfig {
 /// Control-plane state exclusively accessed under `busy` (never touched by `sample_worker`).
 struct CtrlState {
     plan: MetricPlan,
-    config: MetricPlan,
+    config: WirePlan,
     running: bool,
     stopped: bool,
     dma_stream: bool,
     dma_primed: bool,
     dma_overflow: bool,
     dma_more: bool,
+    dma_terminal: bool,
     dma_ov_empty: bool,
     peak_gen: u64,
     peak_pending: bool, // A batch or stopped tail still needs confirmation.
@@ -584,12 +631,12 @@ struct CtrlState {
 
 impl CtrlState {
     const fn new() -> Self {
-        let zero_plan = MetricPlan {
+        let zero_plan = WirePlan {
             signature: 0,
             mask: 0,
         };
         Self {
-            plan: zero_plan,
+            plan: MetricPlan { mask: 0 },
             config: zero_plan,
             running: false,
             stopped: false,
@@ -597,6 +644,7 @@ impl CtrlState {
             dma_primed: false,
             dma_overflow: false,
             dma_more: false,
+            dma_terminal: false,
             dma_ov_empty: false,
             peak_gen: 0,
             peak_pending: false,
@@ -656,7 +704,7 @@ impl ProfilerSlot {
 }
 
 static PROFILERS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
-static HOSTS: [ProfilerSlot; PM_MAX_GPUS] = [const { ProfilerSlot::new() }; PM_MAX_GPUS];
+static HOSTS: [ProfilerSlot; PM_MAX_HOSTS] = [const { ProfilerSlot::new() }; PM_MAX_HOSTS];
 static PROFILER_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 static SYM_SUPPORTED: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -665,6 +713,7 @@ static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_START_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_STOP_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_DRAIN_STATUS_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_DRAIN_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_FULL: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_BASIC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -721,7 +770,7 @@ fn find_metric(name: &[u8]) -> Option<u32> {
 unsafe fn select_metrics(
     names: *const *const c_char,
     count: usize,
-    mask: &mut u32,
+    mask: &mut u64,
     sample: Option<(&CounterSample, &ImageHeader)>,
     values: *mut f64,
 ) -> c_int {
@@ -731,7 +780,7 @@ unsafe fn select_metrics(
     if sample.is_some() && !common::valid::<f64>(values, count) {
         return 1;
     }
-    let (mut selected, mut result, mut i) = (0u32, [0.0f64; MAX_EVAL_METRICS], 0usize);
+    let (mut selected, mut result, mut i) = (0u64, [0.0f64; MAX_EVAL_METRICS], 0usize);
     while i < count {
         let ptr = unsafe { *names.add(i) };
         if !common::valid::<u8>(ptr.cast(), 1) {
@@ -744,17 +793,18 @@ unsafe fn select_metrics(
         let Some(id) = buf.get(..len).and_then(find_metric) else {
             return 27;
         };
-        let slot_mask = periodic_metric_slot_mask(id);
-        if slot_mask == 0 {
+        let bit = formula_bit(id);
+        if bit == 0 {
             return 27;
         }
-        selected |= slot_mask;
+        selected |= bit;
         if let Some((s, header)) = sample {
             let elapsed_ns = s.end.saturating_sub(s.start);
             // A post-read timestamp cannot bound the interval between polled reads.
             let wrap_risk = match id {
-                31..=34 if header.session & SESSION_UNBOUNDED != 0 => true,
-                // Missing peaks retain the zero result for legacy images.
+                31..=34 | 41 if header.session & SESSION_UNBOUNDED != 0 => true,
+                41 => !lts_window_representable(header.peak_lts_sps, elapsed_ns),
+                // Missing peaks retain the zero percentage for legacy images.
                 31 => {
                     header.peak_lts_sps != 0
                         && !lts_window_representable(header.peak_lts_sps, elapsed_ns)
@@ -768,7 +818,7 @@ unsafe fn select_metrics(
             if wrap_risk {
                 return 27;
             }
-            let (num, den) = eval_metric_with_peaks(
+            let (num, den) = eval_formula(
                 id,
                 &s.delta,
                 s.peak_warps,
@@ -784,7 +834,8 @@ unsafe fn select_metrics(
         i += 1;
     }
     if sample.is_some() {
-        if (selected & !*mask) != 0 {
+        let available = *mask as u32;
+        if (MetricPlan { mask: selected }).dependencies() & !available != 0 {
             return 27;
         }
         unsafe { copy_nonoverlapping(result.as_ptr(), values, count) };
@@ -888,6 +939,18 @@ fn load_snap_fns(r: &mut Reader) {
     }
 }
 
+fn load_generation_drain() -> *mut c_void {
+    let status = ffi::load_rupti_sym(
+        &SYM_STREAM_DRAIN_STATUS_GEN,
+        c"rupti_pm_stream_drain_status_gen",
+    );
+    if status.is_null() {
+        ffi::load_rupti_sym(&SYM_STREAM_DRAIN_GEN, c"rupti_pm_stream_drain_gen")
+    } else {
+        status
+    }
+}
+
 unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c_int {
     let close_gen;
     unsafe {
@@ -912,10 +975,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
             &SYM_STREAM_STOP_GEN,
             c"rupti_pm_stream_stop_gen",
         ));
-        r.stream_drain_gen = fn_from_ptr(ffi::load_rupti_sym(
-            &SYM_STREAM_DRAIN_GEN,
-            c"rupti_pm_stream_drain_gen",
-        ));
+        r.stream_drain_gen = fn_from_ptr(load_generation_drain());
     }
     let (start, stop): (Option<UnitDevFn>, Option<UnitDevFn>) = unsafe {
         (
@@ -1220,7 +1280,11 @@ unsafe fn drain_dma_samples(
     let Some(drain) = cfg.reader.stream_drain else {
         return 0;
     };
-    if !ctrl.dma_stream || ctrl.dma_batch.is_null() || (ctrl.stopped && !ctrl.dma_more) {
+    if !ctrl.dma_stream
+        || ctrl.dma_batch.is_null()
+        || ctrl.dma_terminal
+        || (ctrl.stopped && !ctrl.dma_more)
+    {
         return 0;
     }
     let prev = unsafe { &mut *slot.previous.get() };
@@ -1273,6 +1337,14 @@ unsafe fn drain_dma_samples(
             }
             i += 1;
         }
+        // A terminal batch can carry committed snapshots. The collector
+        // may already belong to a new stream, even after a full batch.
+        if ov == TERMINAL_GAP {
+            ctrl.dma_terminal = true;
+            ctrl.dma_ov_empty = false;
+            *more_out = false;
+            break;
+        }
         if count < limit {
             match (ov, ctrl.stopped, count) {
                 // A stopped short read can be a committed prefix before a fault.
@@ -1314,7 +1386,7 @@ fn checked_peaks(ctrl: &CtrlState, device: u32) -> Result<[u64; 3], i32> {
 // Stop and Decode only pull when no earlier batch is awaiting a peak.
 unsafe fn pull_dma_samples(slot: &ProfilerSlot, _decoding: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &*slot.ctrl.get()) };
-    if ctrl.stopped && !ctrl.dma_more {
+    if ctrl.dma_terminal || (ctrl.stopped && !ctrl.dma_more) {
         return 0;
     }
     // A generation-bound drain returns its own peak under the collector lock.
@@ -1361,20 +1433,24 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if ctrl.running {
         if ctrl.dma_stream {
-            // During teardown peaks can be busy until stop completes. A checked
-            // stop validates ownership under the slot lock even while closing.
-            if ctrl.peaks_ok
-                && (cfg.reader.stream_stop_gen.is_none()
-                    || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
-            {
-                let status = collector_status(ctrl, cfg.device);
-                if status != 0 {
-                    return status;
+            // A terminal gap retires this stream even if Stop failed or ran
+            // externally. The same collector generation can already be reused.
+            if !ctrl.dma_terminal {
+                // During teardown peaks can be busy until stop completes. A checked
+                // stop validates ownership under the slot lock even while closing.
+                if ctrl.peaks_ok
+                    && (cfg.reader.stream_stop_gen.is_none()
+                        || (!disabling && ctrl.config.mask & PM_PEAK_SLOT_MASK != 0))
+                {
+                    let status = collector_status(ctrl, cfg.device);
+                    if status != 0 {
+                        return status;
+                    }
                 }
-            }
-            let rc = unsafe { stop_stream(&cfg.reader, cfg.device, ctrl.peak_gen) };
-            if rc != 0 {
-                return rc;
+                let rc = unsafe { stop_stream(&cfg.reader, cfg.device, ctrl.peak_gen) };
+                if rc != 0 {
+                    return rc;
+                }
             }
         } else {
             slot.quit.store(true, Ordering::SeqCst);
@@ -1389,7 +1465,7 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
         }
         // A busy pre-close check can leave this ring available for Decode.
         ctrl.stopped = true;
-        ctrl.dma_more = ctrl.dma_stream;
+        ctrl.dma_more = ctrl.dma_stream & !ctrl.dma_terminal;
         ctrl.running = false;
     }
     0
@@ -1608,40 +1684,20 @@ unsafe fn op_initialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int 
 }
 
 unsafe fn op_deinitialize(_slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
-    let mut held: [*const ProfilerSlot; 2 * PM_MAX_GPUS] = [core::ptr::null(); 2 * PM_MAX_GPUS];
-    let (mut n, mut i) = (0usize, 0usize);
-    while i < PM_MAX_GPUS {
-        let (Some(h), Some(p)) = (HOSTS.get(i), PROFILERS.get(i)) else {
+    let mut n = 0usize;
+    for slot in HOSTS.iter().chain(PROFILERS.iter()) {
+        if slot.busy.swap(true, Ordering::AcqRel) {
             break;
-        };
-        if h.busy.swap(true, Ordering::AcqRel) {
-            break;
-        }
-        if let Some(dst) = held.get_mut(n) {
-            *dst = h;
         }
         n += 1;
-        if p.busy.swap(true, Ordering::AcqRel) {
-            break;
-        }
-        if let Some(dst) = held.get_mut(n) {
-            *dst = p;
-        }
-        n += 1;
-        i += 1;
     }
-    let rc = if n == 2 * PM_MAX_GPUS {
+    let rc = if n == PM_MAX_HOSTS + PM_MAX_GPUS {
         unsafe { profiler_cleanup_locked() }
     } else {
         12
     };
-    while n > 0 {
-        n -= 1;
-        if let Some(&ptr) = held.get(n) {
-            if !ptr.is_null() {
-                unsafe { (*ptr).busy.store(false, Ordering::Release) };
-            }
-        }
+    for slot in HOSTS.iter().chain(PROFILERS.iter()).take(n) {
+        slot.busy.store(false, Ordering::Release);
     }
     rc
 }
@@ -1700,8 +1756,10 @@ unsafe fn op_metric_properties(_: *const ProfilerSlot, raw: *mut c_void) -> c_in
         return 17;
     };
     let dimension = match variant {
-        Some(5 | 21 | 31..=34) => c"percent",
-        Some(23) => c"cycle/second",
+        Some(3 | 5 | 21 | 31..=34) => c"percent",
+        Some(23 | 38) => c"cycle/second",
+        Some(39) => c"instruction/second",
+        Some(40 | 41) => c"sector/second",
         Some(24..=30) => c"byte/second",
         _ => metric.dimension,
     };
@@ -1722,19 +1780,8 @@ unsafe fn op_max_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if p.profiler_type == 0 {
         return 27;
     }
-    if !p.p_chip_name.is_null() {
-        let mut buf = [0u8; MAX_METRIC_NAME_LEN];
-        let Some(name) =
-            (unsafe { read_cstr_bounded(p.p_chip_name, &mut buf) }).and_then(|n| buf.get(..n))
-        else {
-            return 46;
-        };
-        if !SUPPORTED_CHIPS
-            .iter()
-            .any(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
-        {
-            return 46;
-        }
+    if !p.p_chip_name.is_null() && unsafe { supported_chip(p.p_chip_name) }.is_none() {
+        return 46;
     }
     p.max_metrics_per_pass = PM_COUNTER_SLOTS;
     0
@@ -1750,24 +1797,54 @@ unsafe fn op_range_name(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     27
 }
 
+unsafe fn supported_chip(chip: *const c_char) -> Option<usize> {
+    let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+    let len = unsafe { read_cstr_bounded(chip, &mut buf) }?;
+    let name = buf.get(..len)?;
+    // Keep accepting the spelling returned by earlier host discovery.
+    let name = if name == b"GB103" { b"GB203" } else { name };
+    SUPPORTED_CHIPS
+        .iter()
+        .position(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
+}
+
 unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<ProfilerHostInitialize>()) };
     if p.profiler_type != 1 {
         return 27;
     }
-    if !common::valid::<u8>(p.p_chip_name.cast(), 1) || unsafe { *p.p_chip_name } == 0 {
+    if !common::valid::<u8>(p.p_chip_name.cast(), 1)
+        || (p.p_chip_name as usize) < 4096
+        || unsafe { *p.p_chip_name } == 0
+    {
         return 1;
     }
+    let Some(chip) = (unsafe { supported_chip(p.p_chip_name) }) else {
+        return 46;
+    };
+    // The host ABI has no length field. A supplied availability image
+    // points to one complete, potentially unaligned wire record.
+    let image = p.p_counter_availability_image;
+    let chip_mask = chip_supported_mask(chip);
+    let available = if image.is_null() {
+        chip_mask
+    } else {
+        if !common::valid::<u8>(image, size_of::<WirePlan>()) {
+            return 1;
+        }
+        let plan = unsafe { image.cast::<WirePlan>().read_unaligned() };
+        if plan.signature != PLAN_SIGNATURE || plan.mask & !PM_ALL_METRICS != 0 {
+            return 27;
+        }
+        plan.mask & chip_mask
+    };
     if !slot.object.load(Ordering::Acquire).is_null() {
         return 12;
     }
     let obj = ffi::next_serial() as *mut c_void;
-    unsafe {
-        (*slot.ctrl.get()).plan = MetricPlan {
-            signature: PLAN_SIGNATURE,
-            mask: 0,
-        }
-    };
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.plan = MetricPlan { mask: 0 };
+    ctrl.available = available;
     slot.object.store(obj, Ordering::Release);
     p.p_host_object = obj;
     0
@@ -1785,7 +1862,7 @@ unsafe fn op_add_metrics(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
             &*raw.cast::<ProfilerHostConfigAddMetrics>(),
         )
     };
-    let mut mask = 0u32;
+    let mut mask = 0u64;
     let rc = unsafe {
         select_metrics(
             p.pp_metric_names,
@@ -1796,7 +1873,13 @@ unsafe fn op_add_metrics(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         )
     };
     if rc == 0 {
-        ctrl.plan.mask |= mask;
+        let combined = MetricPlan {
+            mask: ctrl.plan.mask | mask,
+        };
+        if !combined.wire().feasible(ctrl.available) {
+            return 27;
+        }
+        ctrl.plan = combined;
     }
     rc
 }
@@ -1811,7 +1894,7 @@ unsafe fn op_config_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if ctrl.plan.mask == 0 {
         return 1;
     }
-    p.config_image_size = size_of::<MetricPlan>();
+    p.config_image_size = size_of::<WirePlan>();
     0
 }
 
@@ -1823,28 +1906,28 @@ unsafe fn op_config_image(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
         )
     };
     if ctrl.plan.mask == 0
-        || p.config_image_size < size_of::<MetricPlan>()
-        || !common::valid::<u8>(p.p_config_image, size_of::<MetricPlan>())
+        || p.config_image_size < size_of::<WirePlan>()
+        || !common::valid::<u8>(p.p_config_image, size_of::<WirePlan>())
     {
         return 1;
     }
-    unsafe {
-        p.p_config_image
-            .cast::<MetricPlan>()
-            .write_unaligned(ctrl.plan)
-    };
+    let plan = ctrl.plan.wire();
+    if !plan.feasible(ctrl.available) {
+        return 27;
+    }
+    unsafe { p.p_config_image.cast::<WirePlan>().write_unaligned(plan) };
     0
 }
 
 unsafe fn op_passes(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let p = unsafe { &mut *raw.cast::<ProfilerHostGetNumOfPasses>() };
-    if p.config_image_size != size_of::<MetricPlan>()
-        || !common::valid::<u8>(p.p_config_image, size_of::<MetricPlan>())
+    if p.config_image_size != size_of::<WirePlan>()
+        || !common::valid::<u8>(p.p_config_image, size_of::<WirePlan>())
     {
         return 1;
     }
-    let plan = unsafe { p.p_config_image.cast::<MetricPlan>().read_unaligned() };
-    if !profiler_valid_plan(plan.signature, plan.mask) {
+    let plan = unsafe { p.p_config_image.cast::<WirePlan>().read_unaligned() };
+    if !plan.feasible(PM_ALL_METRICS) {
         return 27;
     }
     p.num_of_passes = 1;
@@ -1862,7 +1945,7 @@ unsafe fn op_evaluate(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     }) else {
         return 1;
     };
-    let mut mask = header.plan.mask;
+    let mut mask = header.plan.mask as u64;
     unsafe {
         select_metrics(
             p.pp_metric_names,
@@ -1884,13 +1967,19 @@ unsafe fn op_data_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let Some(total_bytes) = profiler_data_size(p.max_samples) else {
         return 1;
     };
-    let mut mask = 0u32;
+    let mut mask = 0u64;
     let rc =
         unsafe { select_metrics(p.p_metric_names, p.num_metrics, &mut mask, None, null_mut()) };
     if rc != 0 {
         return rc;
     }
-    if (mask & !ctrl.available) != 0 {
+    let deps = (MetricPlan { mask }).dependencies();
+    if (deps & !ctrl.available) != 0 {
+        return 27;
+    }
+    // Timestamps need no counter route. Borrowed readers supply snapshots.
+    let cfg = unsafe { &*(*slot).cfg.get() };
+    if cfg.reader.owns_collector() && deps != 0 && !periodic_mask_feasible(deps, ctrl.available) {
         return 27;
     }
     p.counter_data_size = total_bytes;
@@ -1910,7 +1999,7 @@ unsafe fn op_init_data(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return 1;
     }
     let header = ImageHeader {
-        plan: MetricPlan {
+        plan: WirePlan {
             signature: IMAGE_SIGNATURE_V2,
             mask: ctrl.config.mask,
         },
@@ -1957,23 +2046,23 @@ unsafe fn op_sample_info(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
 }
 
 unsafe fn write_availability(p: &mut PmSamplingGetCounterAvailability, mask: u32) -> c_int {
-    let avail = MetricPlan {
+    let avail = WirePlan {
         signature: PLAN_SIGNATURE,
         mask,
     };
     if !p.p_counter_availability_image.is_null() {
-        if p.counter_availability_image_size < size_of::<MetricPlan>()
-            || !common::valid::<u8>(p.p_counter_availability_image, size_of::<MetricPlan>())
+        if p.counter_availability_image_size < size_of::<WirePlan>()
+            || !common::valid::<u8>(p.p_counter_availability_image, size_of::<WirePlan>())
         {
             return 1;
         }
         unsafe {
             p.p_counter_availability_image
-                .cast::<MetricPlan>()
+                .cast::<WirePlan>()
                 .write_unaligned(avail)
         };
     }
-    p.counter_availability_image_size = size_of::<MetricPlan>();
+    p.counter_availability_image_size = size_of::<WirePlan>();
     0
 }
 
@@ -2095,12 +2184,12 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
         || ctrl.stopped
         || interval == 0
         || hw_buf == 0
-        || cfg_sz != size_of::<MetricPlan>()
-        || !common::valid::<u8>(p_cfg, size_of::<MetricPlan>())
+        || cfg_sz != size_of::<WirePlan>()
+        || !common::valid::<u8>(p_cfg, size_of::<WirePlan>())
     {
         return 1;
     }
-    let plan = unsafe { p_cfg.cast::<MetricPlan>().read_unaligned() };
+    let plan = unsafe { p_cfg.cast::<WirePlan>().read_unaligned() };
     let interval = if trigger == 0 {
         let device = unsafe { (*(*slot).cfg.get()).device };
         let Some(khz) = crate::metadata::sysclk_khz(device) else {
@@ -2128,6 +2217,9 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     }
     // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg`.
     let cfg = unsafe { &mut *(*slot).cfg.get() };
+    if cfg.reader.owns_collector() && !plan.feasible(ctrl.available) {
+        return 27;
+    }
     cfg.capacity = cap;
     cfg.interval = interval;
     ctrl.config = plan;
@@ -2286,6 +2378,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         return start_rc;
     }
     let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.dma_terminal = false;
     ctrl.session = next_session_id(!ctrl.dma_stream);
     ctrl.running = true;
     0
@@ -2385,7 +2478,8 @@ fn decode_completion(
     capacity: usize,
 ) -> (bool, u32) {
     // An empty non-overflow read remains conclusive across peak retries only after Stop.
-    let more_hw = ctrl.dma_stream && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
+    let more_hw = (ctrl.dma_stream & !ctrl.dma_terminal)
+        && (ctrl.dma_more || (!ctrl.stopped && skipped_drain));
     let done = ctrl.stopped && !more_hw && ctrl.consumed == end;
     let stop_reason = if count < capacity && more_hw {
         0 // CUPTI_PM_SAMPLING_DECODE_STOP_REASON_OTHER
@@ -2519,14 +2613,14 @@ fn claim_device(ordinal: usize) -> Result<*const ProfilerSlot, c_int> {
 }
 
 fn claim_object(
-    table: &'static [ProfilerSlot; PM_MAX_GPUS],
+    table: &'static [ProfilerSlot],
     object: *mut c_void,
 ) -> Result<*const ProfilerSlot, c_int> {
     if object.is_null() {
         return Err(19);
     }
     let mut i = 0usize;
-    while i < PM_MAX_GPUS {
+    while i < table.len() {
         if let Some(slot) = table.get(i) {
             if slot.object.load(Ordering::Acquire) == object {
                 if slot.busy.swap(true, Ordering::AcqRel) {
@@ -2546,7 +2640,7 @@ fn claim_object(
 
 fn reserve_host() -> Result<*const ProfilerSlot, c_int> {
     let mut i = 0usize;
-    while i < PM_MAX_GPUS {
+    while i < PM_MAX_HOSTS {
         if let Some(slot) = HOSTS.get(i) {
             if slot.object.load(Ordering::Acquire).is_null()
                 && !slot.busy.swap(true, Ordering::AcqRel)
