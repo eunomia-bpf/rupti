@@ -35,14 +35,23 @@ Both profiles reset these settings on successful finalization.
   use the nonzero ID from a successful `cuptiGetStreamId(ctx, NULL)`
   with a live context. If the registry cannot allocate that ID, the call
   returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) and leaves the output
-  unchanged. Destroying a context retires its default ID independently
-  of explicit streams in other contexts.
+  unchanged. Destroying a context retires its context and default-stream
+  IDs. An explicit stream in another context keeps its ID and queued
+  records even if its handle equals the destroyed context handle.
   A stream query and its API record share the queried stream and correlation ID.
 * Graph launch API records and whole-replay kernels use the launch stream.
-  For dynamic PTX timing, a node uses its captured stream when available
-  and falls back to the launch stream. The first matching flush copies
-  the timestamp row. A per-node bitmap keeps the other nodes pending
-  for later flushes without another device copy.
+  Standalone runtime callbacks (311 and 312) and driver callbacks (514
+  and 515) both start timing. When a runtime call enters the driver,
+  only the outer launch owns the timing state. Each successful whole
+  replay produces one kernel with kernel activity enabled.
+* Dynamic PTX nodes use their captured stream when available and otherwise
+  use the launch stream. The first successful matching copy caches the
+  timestamp row. A bitmap tracks delivered nodes so subsequent flushes
+  can deliver the remaining nodes without recopying the row.
+  A failed scoped timestamp copy leaves the entire bank pending and
+  reports no drop. This also applies to the public PTX backend, which
+  selects by launch stream. If a global copy fails, only undelivered
+  replays count as drops, even behind a pending ring head.
 * A scoped drain retains unrelated records.
   Each slot indexes up to 4,096 records. Splitting a mixed buffer may need
   another client allocation. If refused, undelivered records in that
@@ -835,16 +844,17 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 639/639 core
 functions (893/893 including 254 loop definitions and bodies), with
-3,064 theorems across 30,111 audited declarations.
-Control-flow checks span 2,766 MIR bodies and 36,474 blocks in 45/45
+3,069 theorems across 30,133 audited declarations.
+Control-flow checks span 2,773 MIR bodies and 36,515 blocks in 45/45
 Rust files, with 1,272 `Requires` claims in 1,270 theorems.
-The [source budget](../tests/budget.sh) counts 35,372 production
-SLOC. The verified core accounts for 10,906 (30.83%) and the native
-TCB for 24,466 (69.17%). The latter includes 113 atomic adapter SLOC
-and 24,353 FFI/C SLOC (2,457 FFI, 21,685 CUPTI and 211 headers).
+The [source budget](../tests/budget.sh) counts 35,404 production
+SLOC. The verified core accounts for 10,906 (30.80%) and the native
+TCB for 24,498 (69.20%). The latter includes 113 atomic adapter SLOC
+and 24,385 FFI/C SLOC (2,457 FFI, 21,717 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
-Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,922 `unsafe` blocks and zero `transmute` uses.
+Each CUPTI profile exports 75. Both x86-64 profiles use 66 bytes of
+`PT_TLS` and 23,104 bytes of `.data`.
+Rust FFI and CUPTI contain 1,925 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 

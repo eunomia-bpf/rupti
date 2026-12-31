@@ -94,12 +94,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,064 theorems across 30,111 audited declarations |
+| Byte-identical extraction and proof audit | 3,069 theorems across 30,133 audited declarations |
 | Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
-| Control flow | 2,766 distinct MIR bodies and 36,474 blocks from 45/45 Rust files, 1,272 `Requires` claims in 1,270 theorems |
-| Production code | 35,372 SLOC, including 10,906 verified core (30.83%) and 24,466 native TCB (69.17%) |
-| Native code | 24,353 FFI/C SLOC (2,457 FFI, 21,685 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,922 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,773 distinct MIR bodies and 36,515 blocks from 45/45 Rust files, 1,272 `Requires` claims in 1,270 theorems |
+| Production code | 35,404 SLOC, including 10,906 verified core (30.80%) and 24,498 native TCB (69.20%) |
+| Native code | 24,385 FFI/C SLOC (2,457 FFI, 21,717 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,925 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
@@ -127,17 +127,26 @@ and periodic delivery. They check that handles 9 and `0x7777` in context 8
 flush separately from the default stream, and that incomplete queries
 produce 2, 0 and 2 records by default, when disabled and when re-enabled.
 The private tests destroy context 8 with driver CBIDs 11 and 322 while
-stream 9 belongs to another live context. Both records must remain
-flushable with the original ID. They then fill a registry shard and
-request a default ID for the same key that failed explicit allocation.
+another live context owns stream 8 or 9. Each stream must keep its
+original ID and deliver both queued records, including when the stream
+handle equals the destroyed context handle. The tests then fill a registry
+shard and request a default ID for the same key that failed explicit allocation.
 Expect status 12 and an unchanged output.
 
 The header checks compile stream offsets for driver CBIDs 514 and 515
-and runtime CBIDs 311 and 312 against both pinned toolkits. The whole
-replay case flushes the default ID before stream 9. The simulated SM61
-case flushes captured stream 27 first, then tests bank reuse across
-63 + 2 launches. The 512-node case splits delivery between streams 22
-and 21 and refuses further device copies after the first matching flush.
+and runtime CBIDs 311 and 312 against both pinned toolkits. For whole
+replays, run all four callbacks alone and the nested pairs 311 → 514
+and 312 → 515. Flushing the default ID first must deliver nothing.
+Stream 9 must deliver one kernel and, with API reporting enabled, one API
+record. Null per-thread launches use the thread ID.
+
+The simulated SM61 case flushes captured stream 27 first and checks
+bank reuse across 63 + 2 launches. One 512-node replay tests cached
+delivery after a parameter update. A second refuses the first matching
+copy on stream 22. Restore copies and flush streams 21 and 22 in order.
+Expect 256 unique nodes each and zero drops. For public PTX, launch
+eight nodes each on streams 9 and 27, flush 27, then refuse the global
+copy. Expect eight delivered kernels and one dropped replay.
 
 The buffer callback checks the unused tail of a dirty 4,096-byte allocation
 under a 512-byte cap in both zeroing modes. The concurrency test pauses

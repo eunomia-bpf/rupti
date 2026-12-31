@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,064 theorems** across **30,111 audited declarations**.
+The build checks **3,069 theorems** across **30,133 audited declarations**.
 
 - **Executable value semantics** cover **639/639 production functions**
   (**893/893** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,766 distinct MIR bodies** and
-  **36,474 blocks** across
+- **Control-flow dominance** covers **2,773 distinct MIR bodies** and
+  **36,515 blocks** across
   **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,272** kernel-checked `Requires` claims in **1,270** theorems.
@@ -52,9 +52,20 @@ checks the selected coordinates, forced bit, priority operands, successful
 implicit sync branch, controller acquisition, join result and retry paths.
 It checks the direct stream load, the stream saved in the API frame and
 the branch that keeps synchronization calls from replacing a captured
-graph leaf. It checks the context destruction branch, the captured or
-fallback stream passed to selection and emission, the cached row and
-delivery bit tests, and the wrapped bank comparison before retirement.
+graph leaf. Runtime graph launches enter the timing hook for 311 and
+312. The depth checks skip nested timing and reserve completion for the
+owning frame. The registry checks distinguish context and explicit stream
+keys and verify that context destruction removes the context and default
+stream IDs.
+
+The graph proofs check the captured or fallback stream passed to selection
+and emission, the cached row and delivery bits, and the wrapped bank
+comparison before retirement. They check the false return on a failed
+scoped copy, which keeps a dynamic bank pending for retry. For public
+PTX, they check that the global copy failure passes the undelivered count
+to the drop counter and that the row predicate excludes cleared kinds.
+The [host tests](results.md#activity-delivery) exercise these paths on
+both profiles.
 [`Shadow.retireHead`](../verification/Rupti/Verification/Graph.lean)
 proves that retiring a nonempty valid ring advances its head modulo 64,
 decrements the pending count and preserves the loss count.
@@ -1001,15 +1012,15 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 10,906 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,685 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,717 |
 | Public headers | 211 |
-| Total | 35,372 |
+| Total | 35,404 |
 
-The verified core accounts for **30.83%** of production SLOC. The native
-TCB accounts for **24,466 SLOC (69.17%)**, including the 113-line atomic
-adapter and 24,353 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.448. Rust FFI and CUPTI contain
-**1,922** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **30.80%** of production SLOC. The native
+TCB accounts for **24,498 SLOC (69.20%)**, including the 113-line atomic
+adapter and 24,385 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.447. Rust FFI and CUPTI contain
+**1,925** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
