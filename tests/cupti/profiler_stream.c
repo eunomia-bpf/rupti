@@ -540,9 +540,22 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     return rc;
 }
 #ifdef PM_STATUS
+static unsigned terminal_batch;
+
+const unsigned *pm_terminal_batch(unsigned snapshots) {
+    pm_refresh = (struct refresh_control){.batch_snapshots = snapshots};
+    terminal_batch = snapshots;
+    return &pm_refresh.gen_drain_attempts;
+}
+
 int rupti_pm_stream_drain_status_gen(uint32_t ordinal, uint64_t expected, rupti_full_snapshot *out,
                                      size_t limit, size_t *count, int *status, uint64_t *lts_peak_out) {
     int rc = rupti_pm_stream_drain_gen(ordinal, expected, out, limit, count, status, lts_peak_out);
+    if (terminal_batch) {
+        assert(!rc && pm_refresh.stopped && pm_refresh.gen_drain_attempts == 1);
+        assert(limit == 256 && *count == terminal_batch);
+        *status = 2;
+    }
     if (!rc && *status && pm_refresh.stopped && pm_refresh.overflow_only == 2)
         *status = 2;
     return rc;
@@ -2157,10 +2170,11 @@ static void *stream(void *arg) {
     assert(cuptiPmSamplingSetConfig(&set) == 1);
     set.samplingInterval = gpu ? 50000 : 1000000;
     assert(!cuptiPmSamplingSetConfig(&set));
+    // Borrowed readers can size all snapshot words, including NVLink and stalls.
     PmSamplingGetCounterDataSize size = {sizeof size, NULL, obj, names, 20, 2, 0};
     assert(!cuptiPmSamplingGetCounterDataSize(&size));
     uint8_t data[sizeof(ImageHeader) + 2 * sizeof(CounterSample)];
-    assert(size.counterDataSize == sizeof data);
+    assert(size.counterDataSize == sizeof data && size.counterDataSize == 240);
     PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     PmSamplingStart start = {sizeof start, NULL, obj};
@@ -2427,12 +2441,16 @@ static void check_host_plans(struct refresh_control *state) {
     assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
     assert(!cuptiProfilerHostDeinitialize(&close));
 
-    for (unsigned i = 0; i < 2; ++i) {
-        host.pChipName = i ? "GB10" : "GB20B";
+    available.mask = 0x66ff;
+    for (unsigned i = 0; i < 4; ++i) {
+        host.pChipName = (i & 1) ? "GB10" : "GB20B";
+        host.pCounterAvailabilityImage = i < 2 ? NULL : (uint8_t *)&available;
         assert(!cuptiProfilerHostInitialize(&host));
         add.pHostObject = close.pHostObject = image.pHostObject = host.pHostObject;
-        add.ppMetricNames = names + 6;
+        add.ppMetricNames = names + 8; // dram__bytes.sum alone
         add.numMetrics = 1;
+        assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
+        add.ppMetricNames = names + 6;
         assert(!cuptiProfilerHostConfigAddMetrics(&add));
         add.ppMetricNames = names + 8;
         assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
@@ -2440,8 +2458,38 @@ static void check_host_plans(struct refresh_control *state) {
         assert(!cuptiProfilerHostDeinitialize(&close));
     }
 
-    *state = (struct refresh_control){.supported = 0xfffff};
+    // Index 6 uses the desktop mask. Keep the old discovery spelling usable.
+    const char *chips[] = {"GB203", "GB103", "GA100"};
+    for (unsigned i = 0; i < 3; ++i) {
+        host.pChipName = chips[i];
+        host.pCounterAvailabilityImage = (uint8_t *)&available;
+        assert(!cuptiProfilerHostInitialize(&host));
+        add.pHostObject = close.pHostObject = host.pHostObject;
+        add.ppMetricNames = names + 8;
+        assert(cuptiProfilerHostConfigAddMetrics(&add) == (i == 2 ? 27 : 0));
+        assert(!cuptiProfilerHostDeinitialize(&close));
+    }
+
     PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
+    const int masks[] = {0x66ff, 0xf7, 0xfffff, 0x80};
+    for (unsigned i = 0; i < 4; ++i) {
+        *state = (struct refresh_control){.supported = masks[i]};
+        assert(!cuptiPmSamplingEnable(&enable));
+        void *obj = enable.pPmSamplingObject;
+        const char *unknown = "unknown__metric.sum";
+        PmSamplingGetCounterDataSize size = {sizeof size, NULL, obj, &unknown, 1, 2, SIZE_MAX};
+        assert(cuptiPmSamplingGetCounterDataSize(&size) == 27 && size.counterDataSize == SIZE_MAX);
+        size.pMetricNames = i == 2 ? mixed : conflict;
+        size.numMetrics = 2;
+        assert(cuptiPmSamplingGetCounterDataSize(&size) == 27 && size.counterDataSize == SIZE_MAX);
+        size.pMetricNames = &duration;
+        size.numMetrics = 1;
+        assert(!cuptiPmSamplingGetCounterDataSize(&size) && size.counterDataSize == 240);
+        assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    }
+
+    *state = (struct refresh_control){.supported = 0xfffff};
+    enable = (PmSamplingEnable){sizeof enable, NULL, REFRESH_GPU, NULL};
     assert(!cuptiPmSamplingEnable(&enable));
     void *obj = enable.pPmSamplingObject;
     PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof plan, (uint8_t *)&plan,
@@ -2463,7 +2511,7 @@ static void check_host_plans(struct refresh_control *state) {
 static void check_discovery(void) {
     check_host_pool();
     static const char *const expected[] = {
-        "GA100", "AD102", "AD103", "GH100", "GB100", "GB110", "GB103", "GB202", "GB20B", "GB10"
+        "GA100", "AD102", "AD103", "GH100", "GB100", "GB110", "GB203", "GB202", "GB20B", "GB10"
     };
     ProfilerHostGetSupportedChips chips = {.structSize = sizeof chips};
     assert(!cuptiProfilerHostGetSupportedChips(&chips));
@@ -3566,8 +3614,8 @@ int main(int argc, char **argv) {
     double derived_res[22] = {0};
     ProfilerHostConfigAddMetrics md = {sizeof md, NULL, h4, derived_names, 22};
     assert(cuptiProfilerHostConfigAddMetrics(&md) == 27);
-    PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 22, 2, 0};
-    assert(!cuptiPmSamplingGetCounterDataSize(&szd));
+    PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 22, 2, SIZE_MAX};
+    assert(cuptiPmSamplingGetCounterDataSize(&szd) == 27 && szd.counterDataSize == SIZE_MAX);
     ProfilerHostEvaluateToGpuValues evd = {sizeof evd, NULL, h4, full_data, sizeof full_data,
                                            0, derived_names, 22, derived_res};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&evd));

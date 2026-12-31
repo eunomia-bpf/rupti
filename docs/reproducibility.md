@@ -92,12 +92,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,937 theorems across 29,522 audited declarations |
+| Byte-identical extraction and proof audit | 2,951 theorems across 29,570 audited declarations |
 | Executable value semantics | 629/629 functions and 254/254 loop definitions and bodies (883/883 total) |
-| Control flow | 2,708 distinct MIR bodies and 35,510 blocks from 44/44 Rust files, 1,227 `Requires` claims in 1,225 theorems |
-| Production code | 34,598 SLOC, including 10,823 verified core (31.28%) and 23,775 native TCB (68.72%) |
-| Native code | 23,662 FFI/C SLOC (2,457 FFI, 20,994 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,868 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,709 distinct MIR bodies and 35,529 blocks from 44/44 Rust files, 1,229 `Requires` claims in 1,227 theorems |
+| Production code | 34,610 SLOC, including 10,823 verified core (31.27%) and 23,787 native TCB (68.73%) |
+| Native code | 23,674 FFI/C SLOC (2,457 FFI, 21,006 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
@@ -727,6 +727,18 @@ are released and Stop reports an idle object. Start succeeds on retry.
 Both profiles check `cuptiGetResultString` for `CUPTI_ERROR_OUT_OF_MEMORY`
 (8), `CUPTI_ERROR_NOT_READY` (13) for retryable backend contention and
 `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) for an occupied slot or handle limit.
+
+On each profile, `check_host_plans` in `tests/cupti/profiler_stream.c`
+checks that an explicit `0x66ff` image cannot enable DRAM on GB20B or
+GB10. The sizing cases use an unchanged `SIZE_MAX` sentinel on error
+and expect 240 bytes for two duration-only intervals, including on
+`0x80`. The borrowed provider sizes all 20 snapshot metrics.
+
+`tests/cupti/stopped_tail.c` exercises an empty terminal gap with the
+OpenRM fixture. Its status-aware provider variant returns 3 and 256
+snapshots in separate stopped streams with a 256-snapshot read limit
+and a 512-cell ring. Verify 2 and 255 intervals respectively, overflow
+only on the first Decode and exactly one provider read per stream.
 
 On both CUDA profiles, attempt unchecked stop, drain and start while CUPTI
 is running. Expect `-EBUSY` from all three and unchanged drain outputs.

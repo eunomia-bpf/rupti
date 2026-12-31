@@ -50,7 +50,7 @@ macro_rules! names {
 }
 
 static SUPPORTED_CHIPS: &[Name] = names![
-    c"GA100", c"AD102", c"AD103", c"GH100", c"GB100", c"GB110", c"GB103", c"GB202", c"GB20B",
+    c"GA100", c"AD102", c"AD103", c"GH100", c"GB100", c"GB110", c"GB203", c"GB202", c"GB20B",
     c"GB10",
 ];
 
@@ -1331,6 +1331,13 @@ unsafe fn drain_dma_samples(
             }
             i += 1;
         }
+        // A terminal batch can carry committed snapshots. The collector
+        // may already belong to a new stream, even after a full batch.
+        if ov == TERMINAL_GAP {
+            ctrl.dma_ov_empty = false;
+            *more_out = false;
+            break;
+        }
         if count < limit {
             match (ov, ctrl.stopped, count) {
                 // A stopped short read can be a committed prefix before a fault.
@@ -1341,9 +1348,7 @@ unsafe fn drain_dma_samples(
                     break;
                 }
                 (_, true, 0) => {
-                    // The collector releases its restart guard atomically
-                    // with a terminal gap. Never read that session again.
-                    ctrl.dma_ov_empty = !ctrl.dma_ov_empty & (ov != TERMINAL_GAP);
+                    ctrl.dma_ov_empty = !ctrl.dma_ov_empty;
                     *more_out = ctrl.dma_ov_empty;
                     break;
                 }
@@ -1785,6 +1790,8 @@ unsafe fn supported_chip(chip: *const c_char) -> Option<usize> {
     let mut buf = [0u8; MAX_METRIC_NAME_LEN];
     let len = unsafe { read_cstr_bounded(chip, &mut buf) }?;
     let name = buf.get(..len)?;
+    // Keep accepting the spelling returned by earlier host discovery.
+    let name = if name == b"GB103" { b"GB203" } else { name };
     SUPPORTED_CHIPS
         .iter()
         .position(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
@@ -1807,8 +1814,9 @@ unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     // The host ABI has no length field. A supplied availability image
     // points to one complete, potentially unaligned wire record.
     let image = p.p_counter_availability_image;
+    let chip_mask = chip_supported_mask(chip);
     let available = if image.is_null() {
-        chip_supported_mask(chip)
+        chip_mask
     } else {
         if !common::valid::<u8>(image, size_of::<WirePlan>()) {
             return 1;
@@ -1817,7 +1825,7 @@ unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         if plan.signature != PLAN_SIGNATURE || plan.mask & !PM_ALL_METRICS != 0 {
             return 27;
         }
-        plan.mask
+        plan.mask & chip_mask
     };
     if !slot.object.load(Ordering::Acquire).is_null() {
         return 12;
@@ -1954,7 +1962,13 @@ unsafe fn op_data_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if rc != 0 {
         return rc;
     }
-    if ((MetricPlan { mask }).dependencies() & !ctrl.available) != 0 {
+    let deps = (MetricPlan { mask }).dependencies();
+    if (deps & !ctrl.available) != 0 {
+        return 27;
+    }
+    // Timestamps need no counter route. Borrowed readers supply snapshots.
+    let cfg = unsafe { &*(*slot).cfg.get() };
+    if cfg.reader.owns_collector() && deps != 0 && !periodic_mask_feasible(deps, ctrl.available) {
         return 27;
     }
     p.counter_data_size = total_bytes;

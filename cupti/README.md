@@ -180,12 +180,30 @@ projects to a subset of the 20 physical snapshot words. The eight-byte
 ConfigImage retains the v1 signature and a 32-bit physical slot mask.
 Host initialization requires a nonempty chip name. A missing or empty name
 returns 1 and an unknown name returns 46. The maximum metric count query
-allows a null name. The host copies the eight-byte availability image mask
-when provided, otherwise it uses the chip limit. GB20B excludes DRAM.
-AddMetrics, GetConfigImage, GetNumOfPasses and owned SetConfig require
-every requested word to be available and routable in one pass. SM0 with
-L1 and NVLink with LTS both return `CUPTI_ERROR_NOT_SUPPORTED` (27).
-Borrowed snapshot providers can supply additional words to SetConfig.
+allows a null name.
+
+The host planner uses the chip's periodic mask. When given an eight-byte
+availability image, it validates the signature and 20-bit mask and stores
+`image.mask & chip_mask`. A supplied image can only narrow the chip limit.
+GA100 has mask zero. AD102, AD103, GH100, GB100, GB110, GB203 and GB202
+use `0x66ff`. GB20B and GB10 use `0xf7`.
+Both GB20B and GB10 reject DRAM even with a `0x66ff` image.
+
+Discovery index 6 uses the `GB203` spelling from the device metadata table.
+Commit `28a636f` listed `GB103` and tested that spelling. Host queries still
+accept it as an alias for `GB203`. The GB202 mask applies to GB203 for
+host planning only. The backend table below lists the separately tested
+periodic profiles.
+
+AddMetrics and GetConfigImage require a single periodic pass within the
+stored mask. GetNumOfPasses checks whether the plan fits one periodic
+pass without a chip argument. Owned SetConfig and GetCounterDataSize check
+the reader's availability and require one pass for nonzero counter
+dependencies. SM0 with L1 and NVLink with LTS return
+`CUPTI_ERROR_NOT_SUPPORTED` (27). Borrowed readers can configure and
+size snapshot-only words within their availability mask. Sizing errors
+leave the output unchanged.
+
 A standalone duration plan selects elapsed slot 4 to start sampling.
 Sizing and evaluating `gpu__time_duration.sum` use timestamps alone,
 including on Tensor-only and L1-only streams.
@@ -569,15 +587,17 @@ unchanged.
 A clean empty read, a second consecutive empty overflow or an explicit
 terminal gap confirms stopped exhaustion. The status-aware drain reports
 2 when the collector releases the restart guard on a gap, including the
-first read of a confirmed incomplete final trigger. CUPTI clears `dma_more`,
-reports overflow once and ends an empty ring with `END_OF_RECORDS`.
-This prevents a later Decode from reading a replacement stream on the
-same generation. Older Boolean drains cannot signal early termination.
+first read of a confirmed incomplete final trigger. For any provider,
+CUPTI processes the committed snapshots first, then clears `dma_ov_empty`
+and `dma_more` on status 2. An empty, short or full terminal batch ends
+the pull immediately. Decode delivers buffered intervals, reports
+overflow once and finishes locally without reading a replacement stream
+on the same generation. Older Boolean drains cannot signal early termination.
 The confirming call must have output capacity. A zero-capacity probe
 preserves a pending tail and leaves a clean, idle stream available.
 Late packets, a partial read, failed confirmation or first hardware overflow
 re-arm the restart guard after a previous empty read. A
-nonempty short read keeps `tail_pending` set even if it flushes the last
+clean nonempty short read keeps `tail_pending` set even if it flushes the last
 snapshot. A matching collector Start returns `-EBUSY` until the confirming
 `(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
 point. Until then it reads again in the same pull if ring space and the
@@ -721,16 +741,16 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 629/629 core
 functions (883/883 including 254 loop definitions and bodies), with
-2,937 theorems across 29,522 audited declarations.
-Control-flow checks span 2,708 MIR bodies and 35,510 blocks in 44/44
-Rust files, with 1,227 `Requires` claims in 1,225 theorems.
-The [source budget](../tests/budget.sh) counts 34,598 production
-SLOC. The verified core accounts for 10,823 (31.28%) and the native
-TCB for 23,775 (68.72%). The latter includes 113 atomic adapter SLOC
-and 23,662 FFI/C SLOC (2,457 FFI, 20,994 CUPTI and 211 headers).
+2,951 theorems across 29,570 audited declarations.
+Control-flow checks span 2,709 MIR bodies and 35,529 blocks in 44/44
+Rust files, with 1,229 `Requires` claims in 1,227 theorems.
+The [source budget](../tests/budget.sh) counts 34,610 production
+SLOC. The verified core accounts for 10,823 (31.27%) and the native
+TCB for 23,787 (68.73%). The latter includes 113 atomic adapter SLOC
+and 23,674 FFI/C SLOC (2,457 FFI, 21,006 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,868 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,869 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 

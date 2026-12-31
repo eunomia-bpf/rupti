@@ -22653,7 +22653,7 @@ def pma.Tick.Insts.CoreDefaultDefault : core.default.Default pma.Tick := {
 }
 
 /-- [rupti::pma::chip_supported_mask]:
-    Source: 'src/core/pma.rs', lines 1900:0-1910:1
+    Source: 'src/core/pma.rs', lines 1903:0-1913:1
     Visibility: public -/
 def pma.chip_supported_mask (index : Std.Usize) : RustM Std.U32 := do
   let v ←
@@ -22672,7 +22672,7 @@ def pma.chip_supported_mask (index : Std.Usize) : RustM Std.U32 := do
   pma.pmm_supported_counter_mask v
 
 /-- [rupti::pma::periodic_mask_feasible]:
-    Source: 'src/core/pma.rs', lines 1913:0-1919:1
+    Source: 'src/core/pma.rs', lines 1916:0-1922:1
     Visibility: public -/
 def pma.periodic_mask_feasible
   (mask : Std.U32) (available : Std.U32) : RustM Bool := do

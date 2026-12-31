@@ -1896,7 +1896,10 @@ pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
     true
 }
 
-/// Index in the CUPTI supported-chip list. GB10 is the GB20B SoC.
+/// Index in CUPTI SUPPORTED_CHIPS. Index 6 is GB203 (metadata spelling).
+/// The host accepts the old GB103 spelling at that same index. Both 6 and
+/// 7 use the GB202 periodic mask for planning, not device identification.
+/// Indices 8 and 9 are GB20B and its GB10 alias.
 pub fn chip_supported_mask(index: usize) -> u32 {
     pmm_supported_counter_mask(match index {
         0 => Variant::Ampere,

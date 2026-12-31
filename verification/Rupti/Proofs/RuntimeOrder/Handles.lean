@@ -515,13 +515,77 @@ theorem profiler_collect_deltas_before_publish :
     Requires «cupti_profiler_collect_sample» 18 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
   requires_of_cut _ _ _ _ (List.range 18 ++ [20, 21]) (by decide +kernel) (by decide +kernel)
 
+-- The chip limit is computed before the optional wire record is inspected.
+theorem profiler_host_availability :
+    let f := cupti_profiler_op_host_init
+    blockMatches f 12 "rupti::pma::chip_supported_mask" [13, 43]
+      ["_26 = copy chip; chip_mask = chip_supported_mask(move _26)"] ∧
+    blockMatches f 13 "core::ptr::const_ptr::is_null" [14, 43]
+      ["_29 = copy image; _28 =", "is_null<u8>(move _29)"] ∧
+    blockMatches f 14 "Switch" [15, 16] ["if move _28"] ∧
+    blockMatches f 15 "Goto" [27] ["available = copy chip_mask"] ∧
+    blockMatches f 26 "Goto" [27]
+      ["_42 = copy plan.mask", "_43 = copy chip_mask; available = move _42 & move _43"] ∧
+    blockMatches f 32 "core::sync::atomic::store" [33, 43]
+      ["_55 = copy available; (*ctrl).available = move _55", "Ordering::Release"] := by
+  decide +kernel
+
+theorem profiler_host_explicit_intersection {trace}
+    (path : Walk cupti_profiler_op_host_init
+      (branchTarget cupti_profiler_op_host_init 14 false) trace 32) :
+    ∃ b ∈ trace, containsOperand "available = move _42 & move _43" b = true :=
+  Flow.precedesBy _ _ _ (List.range' 16 11 ++ List.range' 35 9) (by decide +kernel) path
+
+theorem profiler_size_availability :
+    let f := cupti_profiler_op_data_size
+    blockMatches f 6 "Switch" [7, 8] ["copy rc; _24 = move _25 != const 0i32"] ∧
+    blockMatches f 7 "Goto" [20] ["_0 = copy rc"] ∧
+    blockMatches f 9 "Switch" [10, 11]
+      ["_32 = copy deps", "_34 = copy (*ctrl).available; _33 = ~(move _34)",
+       "_31 = move _32 & move _33", "_30 = move _31 != const 0u32"] ∧
+    blockMatches f 10 "Goto" [19] ["_0 = const 27i32"] ∧
+    blockMatches f 11 "core::cell::get" [12, 27] ["_37 = &(*slot).cfg"] ∧
+    blockMatches f 12 "rupti_cupti::profiler::owns_collector" [13, 27]
+      ["_39 = &(*cfg).reader; _38 = owns_collector"] := by
+  decide +kernel
+
+theorem profiler_size_periodic_guard :
+    let f := cupti_profiler_op_data_size
+    blockMatches f 13 "Switch" [14, 22] ["if move _38"] ∧
+    blockMatches f 14 "Switch" [15, 21] ["_41 = copy deps; _40 = move _41 != const 0u32"] ∧
+    blockMatches f 15 "rupti::pma::periodic_mask_feasible" [16, 27]
+      ["_43 = copy deps", "_44 = copy (*ctrl).available; _42 = periodic_mask_feasible(move _43, move _44)"] ∧
+    blockMatches f 16 "Switch" [17, 18] ["if move _42"] ∧
+    blockMatches f 18 "Goto" [19] ["_0 = const 27i32"] ∧
+    [17, 21, 22].all (fun pc => blockMatches f pc "Goto" [23] []) = true ∧
+    blockMatches f 23 "Goto" [26] ["_45 = copy total_bytes; (*p).counter_data_size = move _45", "_0 = const 0i32"] := by
+  decide +kernel
+
+-- Follow the availability, ownership, dependency and routing branches.
+theorem profiler_size_dispatch (missing owned nonzero feasible : Bool) :
+    let f := cupti_profiler_op_data_size
+    let availability := branchTarget f 9 missing
+    let owner := if availability == 11 then branchTarget f 13 owned else availability
+    let deps := if owner == 14 then branchTarget f 14 nonzero else owner
+    let leaf := if deps == 15 then branchTarget f 16 feasible else deps
+    (f.code[leaf]?).map Block.next =
+      some (if missing || (owned && nonzero && !feasible) then [19] else [23]) := by
+  cases missing <;> cases owned <;> cases nonzero <;> cases feasible <;> decide +kernel
+
+theorem profiler_size_failure_preserves_output {pc trace k}
+    (failure : pc = 7 ∨ pc = 10 ∨ pc = 18 ∨ pc = 24)
+    (path : Walk cupti_profiler_op_data_size pc trace k) :
+    ∀ b ∈ trace, (!containsOperand "(*p).counter_data_size" b) = true := by
+  rcases failure with rfl | rfl | rfl | rfl <;>
+    exact regionAll_walk [7, 10, 18, 19, 20, 24, 25, 26] (by decide +kernel) path (by decide +kernel)
+
 theorem profiler_drain_null_check_before_prev_borrow :
     Requires «cupti_profiler_drain_dma_samples» 9 "core::cell::get" "core::ptr::mut_ptr::is_null" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 60, 61, 62, 63, 64, 65] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 63, 64, 65, 66, 67, 68] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_drain_deltas_before_publish :
     Requires «cupti_profiler_drain_dma_samples» 38 "rupti_cupti::profiler::publish_sample" "rupti::cupti_ops::profiler_sample_deltas" :=
-  requires_of_cut _ _ _ _ (List.range 38 ++ List.range' 40 26) (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 38 ++ List.range' 40 29) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_worker_quit_no_collect {trace k}
     (path : Walk «cupti_profiler_sample_worker»

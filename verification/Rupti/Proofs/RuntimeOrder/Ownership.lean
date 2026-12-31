@@ -693,7 +693,7 @@ theorem profiler_drain_generation_peak :
 
 theorem profiler_drain_round_uses_current_control :
     let f := cupti_profiler_drain_dma_samples
-    blockMatches f 22 "rupti_cupti::profiler::drain_round" [23, 65]
+    blockMatches f 22 "rupti_cupti::profiler::drain_round" [23, 68]
       ["_50 = &(*cfg)", "_51 = &two-phase-mut (*ctrl)", "_52 = copy drain", "rc_49 = drain_round", "(move _50, move _51, move _52, move _53, move _54, move _56)"] := by
   decide +kernel
 

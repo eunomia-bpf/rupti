@@ -105,6 +105,9 @@ for major in 12 13; do
       -Wl,-rpath,'$ORIGIN/..' -o "$dir/stopped_tail"
     run LD_LIBRARY_PATH="$dir/rm" "$dir/stopped_tail"
   fi
+  compile -DPM_STATUS tests/cupti/stopped_tail.c -L"$dir/gen-only" -lrupti -L"$out" -l:libcupti.so.$major \
+    -Wl,-rpath,'$ORIGIN/..' -o "$dir/stopped_tail"
+  run LD_LIBRARY_PATH="$dir/gen-only" "$dir/stopped_tail"
   compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"

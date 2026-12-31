@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,937 theorems** across **29,522 audited declarations**.
+The build checks **2,951 theorems** across **29,570 audited declarations**.
 
 - **Executable value semantics** cover **629/629 production functions**
   (**883/883** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,708 distinct MIR bodies** and
-  **35,510 blocks** across
+- **Control-flow dominance** covers **2,709 distinct MIR bodies** and
+  **35,529 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,227** kernel-checked `Requires` claims in **1,225** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,229** kernel-checked `Requires` claims in **1,227** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -73,8 +73,23 @@ and restores the prior pool on release. `host_disjoint` proves updates at
 distinct indices commute. The MIR checks `host_reservation`,
 `host_claim_before_success` and `host_release` cover the busy exchange,
 object recheck and release stores. The availability-image read follows
-pointer validation. A feasibility check precedes the host plan update,
-configuration write and one-pass result.
+pointer validation. `profiler_host_availability` checks that the host
+stores the chip limit when no image is supplied. With an image,
+`profiler_host_explicit_intersection` requires every path to publication
+to pass through the bitwise intersection of the image and chip masks.
+`profiler_host_integrated_excludes_dram` proves that intersecting any
+supplied mask with `0xf7` clears the DRAM bit.
+`profiler_host_plan_uses_availability` checks that AddMetrics and
+GetConfigImage pass the stored mask to the feasibility check. A feasibility
+check precedes the host plan update, configuration write and one-pass result.
+
+For GetCounterDataSize, `profiler_size_availability` checks the dependency
+subset test. `profiler_size_periodic_guard` and `profiler_size_dispatch`
+check that an available request reaches the size write for borrowed readers,
+zero dependencies or a feasible periodic route. An owned reader with
+nonzero, unroutable dependencies returns 27. `profiler_size_failure_preserves_output`
+excludes the size write after invalid sample counts, metric selection errors,
+unavailable words and infeasible routes.
 
 In [Sampling.lean](../verification/Rupti/Proofs/Sampling.lean),
 `descriptor_slots` bounds each dependency mask to 20 bits.
@@ -193,11 +208,13 @@ ring allocation and backend startup. Only a missing query symbol and
 an unidentified reader together allow fallback. The DMA path maps the
 batch before starting the stream. A null ring or batch mapping returns
 status 8. The batch failure path reaches neither start nor stop. The
-result index proof maps 8 to index 10 in the 12-name table, where
-`cuptiGetResultString` finds `CUPTI_ERROR_OUT_OF_MEMORY`. It maps
-`CUPTI_ERROR_NOT_READY` (13) to index 11 and
-`CUPTI_ERROR_MAX_LIMIT_REACHED` (12) to index 3. The latter covers
-slot and handle limits.
+18-entry table used by `cuptiGetResultString` follows the zero-based
+indices in `cupti_result_index_spec`. Slot and handle limits return
+`CUPTI_ERROR_MAX_LIMIT_REACHED` (12) at index 3. Retryable contention
+uses `CUPTI_ERROR_NOT_READY` (13) at index 13. Allocation failure uses
+`CUPTI_ERROR_OUT_OF_MEMORY` (8) at index 17. The `modern_queries` test
+checks the exact result strings for all 18 codes in both profiles.
+
 A failed start unmaps the batch before mapping the exact
 backend errno to a public status. `profiler_pm_status_spec` maps both
 `-EBUSY` and `-EAGAIN` to 13. Start then releases the ring and preserves
@@ -442,11 +459,17 @@ The empty mask yields zero and `0x1fff` yields `0x66ff`.
 Slot 10 supplies total LTS sectors and slot 12 supplies PCIe alone.
 Slot 11 is unused. L2 hit rate, NVLink and stall percentages remain
 outside the periodic mask pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
-`supported_exact` fixes the chip limits (`0x66ff` or `0xf7` on GB20B).
-`chip_supported_mask_exact` maps the supported chip indices to these limits.
+`supported_exact` fixes the periodic masks by variant.
+`chip_supported_mask_exact` gives zero for index 0 (GA100) and out-of-range
+indices, `0x66ff` for indices 1–7 (AD102, AD103, GH100, GB100, GB110,
+GB203, GB202) and `0xf7` for indices 8–9 (GB20B, GB10). The discovery test
+checks this name order. `profiler_chip_compatibility_alias` checks the
+MIR branch that maps the historical `GB103` spelling to `GB203` before
+lookup. The index proof concerns planning masks only.
 `periodic_mask_feasible_coverage` requires all requested slots to be available
-and covered by one set of routes. The host plan checks and owned SetConfig
-apply this condition. Duration sizing uses the timestamp dependencies.
+and covered by one set of routes. The host plan checks, owned SetConfig
+and owned sizing with nonzero dependencies apply this condition.
+Duration sizing needs only timestamps.
 `one_tpc_mask` removes bits 1 and 7 without a second TPC.
 `periodic_tensor_sum_only` excludes metric 5 because group 1 has no
 elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
@@ -774,10 +797,15 @@ and `tail_pending`. Earlier committed snapshots take priority.
 `stopped_gap_status` preserves status 1 on the original drain and gives
 status 2 on the detailed drain when the stopped restart guard clears.
 `pm_stopped_gap_status_under_lock` checks the status inputs in the slot
-callback. `terminal_gap_commit` and `terminal_gap_session_isolation` check
-that the stopped consumer clears both retry flags and its subsequent pull
-cannot reach a provider drain. This holds for either prior retry state,
-even if the collector restarts immediately with the same generation.
+callback. `terminal_gap_after_publication` places the status test at the
+exit of the capped snapshot loop, before the short-read check.
+`terminal_gap_all_counts` and `terminal_gap_no_next_round` show that
+status 2 clears `dma_ov_empty` and `more_out` for every count and limit,
+with no further drain in the pull. `terminal_gap_commit` and
+`terminal_gap_session_isolation` check that the stopped consumer stores
+the cleared `dma_more` flag and skips the drain on subsequent pulls.
+This holds for either prior retry state, even if the collector restarts
+immediately with the same generation.
 `drain_passes_ops_retry` and `drain_client_ops_retry` check the observable
 return status. A non-overflow success clears `overflow_seen`, even when a
 later internal pass failed after a committed prefix. An error preserves it,
@@ -915,15 +943,15 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 10,823 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,994 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,006 |
 | Public headers | 211 |
-| Total | 34,598 |
+| Total | 34,610 |
 
-The verified core accounts for **31.28%** of production SLOC. The native
-TCB accounts for **23,775 SLOC (68.72%)**, including the 113-line atomic
-adapter and 23,662 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **31.27%** of production SLOC. The native
+TCB accounts for **23,787 SLOC (68.73%)**, including the 113-line atomic
+adapter and 23,674 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.457. Rust FFI and CUPTI contain
-**1,868** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,869** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,

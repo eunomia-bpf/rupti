@@ -29,12 +29,12 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,937 theorems across 29,522 audited declarations |
+| Lean audit | 2,951 theorems across 29,570 audited declarations |
 | Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
-| Control flow | 2,708 MIR bodies and 35,510 blocks across 44/44 Rust files, 1,227 `Requires` claims in 1,225 theorems |
-| Production code | 34,598 SLOC, including 10,823 verified core (31.28%) and 23,775 native TCB (68.72%) |
-| Native code | 23,662 FFI/C SLOC (2,457 FFI, 20,994 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,868 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,709 MIR bodies and 35,529 blocks across 44/44 Rust files, 1,229 `Requires` claims in 1,227 theorems |
+| Production code | 34,610 SLOC, including 10,823 verified core (31.27%) and 23,787 native TCB (68.73%) |
+| Native code | 23,674 FFI/C SLOC (2,457 FFI, 21,006 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
@@ -165,12 +165,21 @@ CUPTI profiles, two subsequent Decode calls on the old object returned
 The replacement retained both snapshots and their delta of 10. A second
 provider test recorded no additional drains from the old object and kept
 the replacement peak of 2,000,000 sectors/s out of the old image.
+With a read limit of 256, a status-aware provider returned 3 or 256
+snapshots with status 2. Both profiles preserved all 2 or 255 intervals
+respectively, with a delta of 10 in each. Stop, two Decode calls and
+Disable together issued exactly one drain per case.
 An elapsed-only GB100 request
 across 80 TPCs returned 160,000,000 cycles without overflow despite
 5,120,000,000 unrequested active warps. Both CUPTI profiles accepted
 duration with Tensor cycles or L1 sectors in one pass and rejected SM0
 plus L1 with status 27, including a direct SetConfig. The same checks
-rejected NVLink with LTS on GH100 and DRAM on GB20B. Both profiles
+rejected NVLink with LTS on GH100. GB20B and GB10 rejected DRAM both
+with and without an explicit `0x66ff` availability image. Owned sizing
+rejected SM0 with L1 on `0x66ff` and `0xf7`, and NVLink RX with LTS on
+`0xfffff`. These failures and unknown metrics returned 27 with the size
+untouched. Two intervals required 240 bytes for duration alone on `0x80`
+and for all 20 snapshot metrics on a borrowed reader. Both profiles
 rejected missing or empty host chip names with 1 and unknown names with 46.
 LTS sector rate evaluation with no peak returned 27 on v1 and v2 images
 without changing the output. With elapsed unavailable, both plans started,

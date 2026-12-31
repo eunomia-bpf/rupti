@@ -475,7 +475,7 @@ theorem profiler_dma_nonempty_round :
 theorem profiler_dma_error_preserves_rounds {trace k}
     (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 23 true) trace k) :
     ∀ b ∈ trace, (!containsOperand "(*" b) = true :=
-  regionAll_walk [24, 25, 26, 61, 63, 64, 65] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [24, 25, 26, 64, 66, 67, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_pull_peak_guards :
     let f := cupti_profiler_pull_dma_samples
@@ -510,8 +510,8 @@ theorem profiler_dma_each_read_checks_guard {pc trace} (start : pc = 0 ∨ pc = 
     (path : Walk cupti_profiler_drain_dma_samples pc trace 22) :
     ∃ b ∈ trace, chipCall "Switch" "copy check_owner; if move _38 -> bb17 else -> bb22" b = true := by
   rcases start with rfl | rfl
-  · exact Flow.precedesBy _ _ _ (List.range 17 ++ [55, 58, 59, 60, 61, 62, 63, 64, 65]) (by decide +kernel) path
-  · exact Flow.precedesBy _ _ _ (List.range' 11 6 ++ List.range' 23 43) (by decide +kernel) path
+  · exact Flow.precedesBy _ _ _ (List.range 17 ++ [58, 61, 62, 63, 64, 65, 66, 67, 68]) (by decide +kernel) path
+  · exact Flow.precedesBy _ _ _ (List.range' 11 6 ++ List.range' 23 46) (by decide +kernel) path
 
 theorem profiler_dma_check_before_read {trace}
     (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 16 true) trace 22) :
@@ -522,13 +522,13 @@ theorem profiler_dma_check_before_read {trace}
 -- the mapped value is the function result, including on permission failure.
 theorem profiler_dma_ownership_status :
     let f := cupti_profiler_drain_dma_samples
-    blockMatches f 17 "rupti_cupti::profiler::checked_peaks" [18, 65]
+    blockMatches f 17 "rupti_cupti::profiler::checked_peaks" [18, 68]
       ["copy (*cfg).device; _39 = checked_peaks"] ∧
     blockMatches f 18 "Switch" [19, 21] ["@discriminant(_39); switch move _42 -> 1isize: bb19, otherwise: bb21"] ∧
-    blockMatches f 19 "rupti::cupti_ops::profiler_pm_status" [20, 65]
+    blockMatches f 19 "rupti::cupti_ops::profiler_pm_status" [20, 68]
       ["rc_43 = copy (_39 as variant Result::Err)._0", "_44 = copy rc_43; _0 = profiler_pm_status(move _44)"] ∧
     blockMatches f 20 "Goto" [26] [] ∧ blockMatches f 21 "Goto" [22] [] ∧
-    (f.code[22]?).map Block.next = some [23, 65] := by
+    (f.code[22]?).map Block.next = some [23, 68] := by
   decide +kernel
 
 -- The same decision tree as profiler_pm_status_spec: EACCES selects 35,
@@ -563,19 +563,19 @@ theorem profiler_dma_ownership_errno_part3 :
   decide +kernel
 
 theorem profiler_dma_rejection_maps_before_return {trace}
-    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 18 true) trace 64) :
+    (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 18 true) trace 67) :
     ∃ b ∈ trace, b.event = "rupti::cupti_ops::profiler_pm_status" :=
   Flow.precedes _ _ _ [19] (by decide +kernel) path
 
 theorem profiler_dma_rejection_no_read_or_mutation {trace k}
     (path : Walk cupti_profiler_drain_dma_samples (branchTarget cupti_profiler_drain_dma_samples 18 true) trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::profiler::drain_round" && !containsOperand "(*" b) = true :=
-  regionAll_walk [19, 20, 26, 61, 63, 64, 65] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [19, 20, 26, 64, 66, 67, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_dma_mapped_status_preserved {trace k}
     (path : Walk cupti_profiler_drain_dma_samples 20 trace k) :
     ∀ b ∈ trace, (!containsOperand "_0 =" b) = true :=
-  regionAll_walk [20, 26, 61, 63, 64] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [20, 26, 64, 66, 67] (by decide +kernel) path (by decide +kernel)
 
 -- The pull status is discarded. Both DMA paths start with success, and only
 -- the non-DMA snapshot decision can select collect_sample.

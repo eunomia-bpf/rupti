@@ -723,6 +723,10 @@ theorem profiler_host_init_chip_before_serial :
     Requires cupti_profiler_op_host_init 30 "rupti_cupti::ffi::next_serial" "rupti_cupti::profiler::supported_chip" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 39, 40, 41, 42, 43] (by decide +kernel) (by decide +kernel)
 
+theorem profiler_host_init_limit_before_publish :
+    Requires cupti_profiler_op_host_init 32 "core::sync::atomic::store" "rupti::pma::chip_supported_mask" :=
+  requires_of_cut _ _ _ _ (List.range 13 ++ List.range' 38 6) (by decide +kernel) (by decide +kernel)
+
 theorem profiler_host_init_valid_before_read :
     Requires cupti_profiler_op_host_init 20 "core::ptr::const_ptr::read_unaligned" "rupti_cupti::common::valid" :=
   requires_of_site _ _ _ _ 17 "valid<u8>" [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43] (by decide +kernel) (by decide +kernel) (by decide +kernel)
@@ -734,6 +738,25 @@ theorem profiler_config_image_valid_before_write :
 theorem profiler_config_image_feasible_before_write :
     Requires cupti_profiler_op_config_image 14 "core::ptr::mut_ptr::write_unaligned" "rupti_cupti::profiler::feasible" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 19, 20, 21] (by decide +kernel) (by decide +kernel)
+
+-- GB20B and GB10 use mask 0xf7. No supplied mask can add DRAM (bit 3).
+theorem profiler_host_integrated_excludes_dram (supplied : UInt32) :
+    (supplied &&& 0xf7) &&& 0x8 = 0 := by
+  rw [UInt32.and_assoc, show (0xf7 : UInt32) &&& 0x8 = 0 from rfl, UInt32.and_zero]
+
+theorem profiler_host_plan_uses_availability :
+    let add := cupti_profiler_op_add_metrics
+    let image := cupti_profiler_op_config_image
+    blockMatches add 6 "rupti_cupti::profiler::feasible" [7, 13]
+      ["_29 = copy (*ctrl).available; _26 = feasible(move _27, move _29)"] ∧
+    blockMatches add 7 "Switch" [8, 9] ["if move _26"] ∧
+    blockMatches add 8 "Goto" [11] ["_30 = move combined; (*ctrl).plan = move _30"] ∧
+    blockMatches add 9 "Goto" [12] ["_0 = const 27i32"] ∧
+    blockMatches image 11 "rupti_cupti::profiler::feasible" [12, 21]
+      ["_25 = copy (*ctrl).available; _23 = feasible(move _24, move _25)"] ∧
+    blockMatches image 12 "Switch" [13, 16] ["if move _23"] ∧
+    blockMatches image 16 "Goto" [19] ["_0 = const 27i32"] := by
+  decide +kernel
 
 theorem profiler_add_feasible_before_commit :
     Requires cupti_profiler_op_add_metrics 8 "Goto" "rupti_cupti::profiler::feasible" :=
@@ -761,11 +784,15 @@ theorem periodic_coverage_after_routing :
 
 theorem profiler_size_checks_dependencies :
     Requires cupti_profiler_op_data_size 9 "Switch" "rupti_cupti::profiler::dependencies" :=
-  requires_of_cut _ _ _ _ (List.range 9 ++ [11, 13, 14, 15, 16]) (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 9 ++ [20, 24, 25, 26, 27]) (by decide +kernel) (by decide +kernel)
+
+theorem profiler_size_owner_before_routes :
+    Requires cupti_profiler_op_data_size 15 "rupti::pma::periodic_mask_feasible" "rupti_cupti::profiler::owns_collector" :=
+  requires_of_cut _ _ _ _ (List.range 13 ++ [19, 20, 24, 25, 26, 27]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_data_size_checks_size_before_metrics :
     Requires cupti_profiler_op_data_size 5 "rupti_cupti::profiler::select_metrics" "rupti::cupti_ops::profiler_data_size" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 16] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 27] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_init_data_valid_plan_before_cap :
     Requires «cupti_profiler_op_init_data» 4 "rupti_cupti::profiler::capacity_of" "rupti::cupti_ops::profiler_valid_plan" :=
@@ -4401,8 +4428,23 @@ theorem max_metrics_validate_before_chip :
   requires_of_cut _ _ _ _ [0, 1, 17] (by decide +kernel) (by decide +kernel)
 
 theorem max_metrics_bounded_name_before_search :
-    Requires cupti_profiler_supported_chip 7 "core::slice::iter::position" "rupti_cupti::profiler::read_cstr_bounded" :=
+    Requires cupti_profiler_supported_chip 11 "core::slice::iter::position" "rupti_cupti::profiler::read_cstr_bounded" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+
+-- Normalize GB103 to GB203 before searching the shared discovery list.
+theorem profiler_chip_compatibility_alias :
+    let f := cupti_profiler_supported_chip
+    blockMatches cupti_profiler_supported_chip_PromotedConst 0 "Return" []
+      ["[const 71u8, const 66u8, const 49u8, const 48u8, const 51u8]"] ∧
+    blockMatches f 6 "core::cmp::impls::eq" [7, 21]
+      ["_26 = &name_13", "supported_chip::{promoted_const}; _27 = &(*_36); _25 =", "(move _26, move _27)"] ∧
+    blockMatches f 7 "Switch" [8, 9] ["if move _25"] ∧
+    blockMatches f 8 "Goto" [10]
+      ["[const 71u8, const 66u8, const 50u8, const 48u8, const 51u8]", "name_24 = unsize_cast"] ∧
+    blockMatches f 9 "Goto" [10] ["name_24 = copy name_13"] ∧
+    blockMatches f 10 "core::slice::iter" [11, 21] ["&SUPPORTED_CHIPS"] ∧
+    blockMatches f 11 "core::slice::iter::position" [12, 21] ["_35 = &name_24"] := by
+  decide +kernel
 
 theorem range_check_image_before_null :
     Requires «cupti_profiler_op_range_name» 7 "core::ptr::null" "core::ptr::const_ptr::is_null" :=
