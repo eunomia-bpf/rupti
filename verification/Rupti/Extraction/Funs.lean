@@ -2047,6 +2047,17 @@ def activity.kernel_fields
   let i8 ← lift (i7 ||| i6)
   Array.update words4 23#usize i8
 
+/-- [rupti::activity::launch_priority]:
+    Source: 'src/core/activity.rs', lines 981:0-987:1
+    Visibility: public -/
+def activity.launch_priority
+  (present : Bool) (priority : Std.U32) (stream : Std.I32) :
+  RustM Std.I32
+  := do
+  if present
+  then ok (UScalar.hcast .I32 priority)
+  else ok stream
+
 /-- [rupti::clock::{impl core::clone::Clone for rupti::clock::Clock}::clone]:
     Source: 'src/core/clock.rs', lines 3:9-3:14
     Visibility: public -/
@@ -13851,42 +13862,19 @@ def cupti_ops.callback_query_valid
     Visibility: public -/
 def cupti_ops.activity_attr_size
   (attr : Std.U32) : RustM (core.option.Option Std.Usize) := do
-  if 0#u32 <= attr
-  then
-    if attr <= 4#u32
-    then ok (core.option.Option.Some 8#usize)
-    else
-      match attr with
-      | 6#uscalar => ok (core.option.Option.Some 8#usize)
-      | 7#uscalar => ok (core.option.Option.Some 8#usize)
-      | 10#uscalar => ok (core.option.Option.Some 8#usize)
-      | 5#uscalar => ok (core.option.Option.Some 1#usize)
-      | 8#uscalar => ok (core.option.Option.Some 1#usize)
-      | 9#uscalar => ok (core.option.Option.Some 1#usize)
-      | 21#uscalar => ok (core.option.Option.Some 4#usize)
-      | _ =>
-        if 15#u32 <= attr
-        then
-          if attr <= 18#u32
-          then ok (core.option.Option.Some 1#usize)
-          else ok core.option.Option.None
-        else ok core.option.Option.None
-  else
-    match attr with
-    | 6#uscalar => ok (core.option.Option.Some 8#usize)
-    | 7#uscalar => ok (core.option.Option.Some 8#usize)
-    | 10#uscalar => ok (core.option.Option.Some 8#usize)
-    | 5#uscalar => ok (core.option.Option.Some 1#usize)
-    | 8#uscalar => ok (core.option.Option.Some 1#usize)
-    | 9#uscalar => ok (core.option.Option.Some 1#usize)
-    | 21#uscalar => ok (core.option.Option.Some 4#usize)
-    | _ =>
-      if 15#u32 <= attr
-      then
-        if attr <= 18#u32
-        then ok (core.option.Option.Some 1#usize)
-        else ok core.option.Option.None
+  match attr with
+  | 0#uscalar => ok (core.option.Option.Some 8#usize)
+  | 2#uscalar => ok (core.option.Option.Some 8#usize)
+  | 5#uscalar => ok (core.option.Option.Some 1#usize)
+  | 9#uscalar => ok (core.option.Option.Some 1#usize)
+  | 21#uscalar => ok (core.option.Option.Some 4#usize)
+  | _ =>
+    if 15#u32 <= attr
+    then
+      if attr <= 18#u32
+      then ok (core.option.Option.Some 1#usize)
       else ok core.option.Option.None
+    else ok core.option.Option.None
 
 /-- [rupti::cupti_ops::compute_capability_supported]:
     Source: 'src/core/cupti_ops.rs', lines 649:0-651:1
@@ -14770,7 +14758,7 @@ def cupti_ops.activity_thread_id
   else ok system
 
 /-- [rupti::cupti_ops::activity_attr_valid]:
-    Source: 'src/core/cupti_ops.rs', lines 1044:0-1052:1
+    Source: 'src/core/cupti_ops.rs', lines 1044:0-1051:1
     Visibility: public -/
 def cupti_ops.activity_attr_valid
   (attr : Std.U32) (value : Std.Usize) (limit : Std.Usize) : RustM Bool := do
@@ -14781,44 +14769,21 @@ def cupti_ops.activity_attr_valid
       let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
       ok (value <= i)
     else ok false
-  | 1#uscalar =>
-    if value >= 8#usize
-    then
-      let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
-      ok (value <= i)
-    else ok false
-  | 10#uscalar =>
-    if value >= 8#usize
-    then
-      let i ← lift (IScalar.hcast .Usize core.num.Isize.MAX)
-      ok (value <= i)
-    else ok false
-  | 6#uscalar => ok (value < limit)
-  | 7#uscalar => ok (value < limit)
+  | 2#uscalar => if value != 0#usize
+                 then ok (value <= limit)
+                 else ok false
   | 5#uscalar => ok (value <= 1#usize)
-  | 8#uscalar => ok (value <= 1#usize)
   | 9#uscalar => ok (value <= 1#usize)
   | 21#uscalar => ok (value <= 1#usize)
   | _ =>
-    if 2#u32 <= attr
-    then
-      if attr <= 4#u32
-      then ok (value != 0#usize)
-      else
-        if 15#u32 <= attr
-        then if attr <= 18#u32
-             then ok (value <= 1#usize)
-             else ok false
-        else ok false
-    else
-      if 15#u32 <= attr
-      then if attr <= 18#u32
-           then ok (value <= 1#usize)
-           else ok false
-      else ok false
+    if 15#u32 <= attr
+    then if attr <= 18#u32
+         then ok (value <= 1#usize)
+         else ok false
+    else ok false
 
 /-- [rupti::cupti_ops::implicit_sync]:
-    Source: 'src/core/cupti_ops.rs', lines 1054:0-1058:1
+    Source: 'src/core/cupti_ops.rs', lines 1053:0-1057:1
     Visibility: public -/
 def cupti_ops.implicit_sync
   (enabled : Bool) (mask : Std.U64) (domain : Std.U32) (id : Std.U32) :
@@ -14838,7 +14803,7 @@ def cupti_ops.implicit_sync
   else ok false
 
 /-- [rupti::cupti_ops::flush_due]:
-    Source: 'src/core/cupti_ops.rs', lines 1060:0-1062:1
+    Source: 'src/core/cupti_ops.rs', lines 1059:0-1061:1
     Visibility: public -/
 def cupti_ops.flush_due
   (period : Std.U32) (generation : Std.U32) (current : Std.U32) (now : Std.U64)

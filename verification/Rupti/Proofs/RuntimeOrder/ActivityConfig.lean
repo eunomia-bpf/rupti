@@ -1,4 +1,4 @@
-import Rupti.Proofs.RuntimeOrder.OperandBytes
+import Rupti.Proofs.RuntimeOrder.ActivityCallbacks
 
 namespace Flow.RuntimeOrder
 
@@ -7,23 +7,24 @@ open Flow Flow.Runtime
 -- Pin the forwarding operands, including the stream and forced-flush bit.
 theorem activity_flush_coordinates :
     blockMatches cupti_state_rs_cupti_activity_flush 0 "rupti_cupti::state::flush_scope" [1,3]
-      ["copy ctx", "copy stream", "copy flags", "flush_scope(move _5, move _6, move _7)"] ∧
-    blockMatches cupti_state_flush_scope 38 "rupti_cupti::buffers::flush_buffers" [39,45]
-      ["copy context", "copy stream", "_42 = (move _43, move _44)", "flush_buffers(move _42)"] := by
+      ["_5 = copy ctx", "_6 = copy stream", "_7 = copy flags", "_4 = flush_scope(move _5, move _6, move _7)"] ∧
+    blockMatches cupti_state_flush_scope 42 "rupti_cupti::buffers::flush_buffers" [43,55]
+      ["_66 = copy context", "_67 = copy stream", "_65 = (move _66, move _67)", "flush_buffers(move _65)"] := by
   decide +kernel
 
 -- A rejected key cannot reach a client copy without testing another key.
 theorem activity_filter_branch :
     let f := cupti_buffers_flush_slot
-    blockMatches f 26 "rupti_cupti::buffers::selected" [27,57]
-      ["copy filter", "copy key", "_59 = selected(move _60, move _61)"] ∧
-    blockMatches f 27 "Switch" [28,40] ["if move _59"] := by
+    blockMatches f 23 "rupti_cupti::buffers::selected" [24,52]
+      ["_53 = copy filter", "_54 = copy key", "_52 = selected(move _53, move _54)"] ∧
+    blockMatches f 24 "Switch" [25,37] ["if move _52"] := by
   decide +kernel
 
 theorem activity_deadline_branch :
     let f := cupti_periodic_run
     blockMatches f 19 "rupti::cupti_ops::flush_due" [20,29]
-      ["copy period", "copy generation", "copy current", "copy now", "copy deadline", "_30 = flush_due"] ∧
+      ["_31 = copy period", "_32 = copy generation", "_33 = copy current", "_34 = copy now",
+       "_35 = copy deadline", "_30 = flush_due(move _31, move _32, move _33, move _34, move _35)"] ∧
     blockMatches f 20 "Switch" [21,25] ["if move _30"] ∧
     blockMatches f 21 "rupti_cupti::state::activity_flush_all_rs" [22,29] ["const 0u32"] := by
   decide +kernel
@@ -42,16 +43,16 @@ theorem activity_filter_before_refill :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 13, 14] (by decide +kernel) (by decide +kernel)
 
 theorem activity_claim_before_staging :
-    Requires cupti_buffers_append_record_rs 46 "rupti_cupti::buffers::can_stage" "core::sync::atomic::swap" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 62, 63, 64, 65, 66, 67, 68, 69, 70] (by decide +kernel) (by decide +kernel)
+    Requires cupti_buffers_append_record_rs 69 "rupti_cupti::buffers::can_stage" "core::sync::atomic::swap" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 86, 87, 88, 89, 90, 91, 92] (by decide +kernel) (by decide +kernel)
 
 theorem activity_filter_owner :
-    Requires cupti_state_flush_scope 17 "rupti_cupti::state::set_drain_filter" "rupti_cupti::state::begin" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 48] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_flush_scope 20 "rupti_cupti::state::set_drain_filter" "rupti_cupti::state::begin" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 58] (by decide +kernel) (by decide +kernel)
 
 theorem activity_flush_before_finish :
-    Requires cupti_state_flush_scope 39 "rupti_cupti::state::finish" "rupti_cupti::buffers::flush_buffers" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 45, 46, 47, 48, 49] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_flush_scope 43 "rupti_cupti::state::finish" "rupti_cupti::buffers::flush_buffers" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59] (by decide +kernel) (by decide +kernel)
 
 theorem activity_fork_marker_setup :
     Requires cupti_state_install_fork_marker 12 "core::sync::atomic::store" "rupti_cupti::state::madvise" :=
@@ -82,24 +83,24 @@ theorem activity_worker_deadline :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 29] (by decide +kernel) (by decide +kernel)
 
 theorem activity_signal_before_join :
-    Requires cupti_periodic_join 10 "rupti_cupti::periodic::pthread_tryjoin_np" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+    Requires cupti_periodic_join 16 "rupti_cupti::periodic::pthread_tryjoin_np" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 27, 31] (by decide +kernel) (by decide +kernel)
 
 theorem activity_join_before_unpin :
-    Requires cupti_periodic_join 15 "rupti_cupti::ffi::dlclose_handle" "rupti_cupti::periodic::pthread_tryjoin_np" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 21, 22] (by decide +kernel) (by decide +kernel)
+    Requires cupti_periodic_join 21 "rupti_cupti::ffi::dlclose_handle" "rupti_cupti::periodic::pthread_tryjoin_np" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 26, 27, 30, 31] (by decide +kernel) (by decide +kernel)
 
-theorem activity_stop_before_epoch :
-    Requires cupti_api_reset_finalize_state 33 "rupti::ring::fork_gen" "rupti_cupti::periodic::stop" :=
-  requires_of_cut _ _ _ _ [0, 1, 37] (by decide +kernel) (by decide +kernel)
+theorem activity_stop_before_reset :
+    Requires cupti_api_rs_cupti_finalize 48 "rupti_cupti::api::reset_finalize_state" "rupti_cupti::periodic::stop" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 70, 71, 72, 73, 74, 75] (by decide +kernel) (by decide +kernel)
 
 theorem activity_scope_before_copy :
-    Requires cupti_buffers_flush_slot 38 "core::ptr::copy_nonoverlapping" "rupti_cupti::buffers::selected" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 50, 51, 52, 53, 54, 55, 56, 57] (by decide +kernel) (by decide +kernel)
+    Requires cupti_buffers_flush_slot 35 "core::ptr::copy_nonoverlapping" "rupti_cupti::buffers::selected" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 47, 48, 49, 50, 51, 52] (by decide +kernel) (by decide +kernel)
 
 theorem activity_scope_before_retain :
-    Requires cupti_buffers_flush_slot 43 "core::ptr::copy" "rupti_cupti::buffers::selected" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 50, 51, 52, 53, 54, 55, 56, 57] (by decide +kernel) (by decide +kernel)
+    Requires cupti_buffers_flush_slot 40 "core::ptr::copy" "rupti_cupti::buffers::selected" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 47, 48, 49, 50, 51, 52] (by decide +kernel) (by decide +kernel)
 
 theorem activity_scope_predicate :
     Requires cupti_buffers_selected 1 "Return" "rupti::activity::flush_matches" :=
@@ -117,13 +118,32 @@ theorem activity_thread_before_enter_callback :
     Requires cupti_dispatch_enter 36 "rupti_cupti::dispatch::invoke_enter_callback" "rupti_cupti::state::record_tid" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 40, 41] (by decide +kernel) (by decide +kernel)
 
-theorem activity_thread_before_api :
-    Requires cupti_etbl_emit_api_record 3 "rupti_cupti::emit_api_rs" "rupti_cupti::state::record_tid" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+theorem activity_private_frame_entry :
+    let f := cupti_etbl_record_api_frame
+    blockMatches f 40 "rupti_cupti::state::current_record_tid" [41, 60]
+      ["_64 = current_record_tid()"] ∧
+    blockMatches f 41 "Assert" [42, 60] ["_65 = copy di", "_66 = copy _65 < const 4usize"] ∧
+    blockMatches f 42 "Switch" [43, 45] ["(*tls).api_tid[copy _65] = move _64"] := by
+  decide +kernel
+
+theorem activity_private_frame_exit :
+    let f := cupti_etbl_on_api_exit
+    blockMatches f 51 "Switch" [52, 54]
+      ["_108 = copy d; _107 = move _108 < const 4u32; if move _107"] ∧
+    blockMatches f 52 "Assert" [53, 83] ["_109 = copy di", "_110 = copy _109 < const 4usize"] ∧
+    blockMatches f 53 "Goto" [56] ["_106 = copy (*tls).api_tid[copy _109]"] ∧
+    blockMatches f 56 "rupti_cupti::etbl::ctx_uid" [57, 83] ["_112 = copy corr_id"] ∧
+    blockMatches f 57 "rupti_cupti::etbl::emit_api_record" [58, 83]
+      ["emit_api_record(move _101, move _102, move _103, move _104, move _105, move _106, move _112, move _113, move _114, move _115)"] := by
+  decide +kernel
+
+theorem activity_thread_capture_before_frame :
+    Requires cupti_etbl_record_api_frame 53 "rupti_cupti::etbl::extract_sync_args" "rupti_cupti::state::current_record_tid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 59, 60] (by decide +kernel) (by decide +kernel)
 
 theorem activity_launch_before_encoding :
-    Requires cupti_emit_work_rs 15 "rupti::activity::kernel_fields" "rupti::activity::encode_work" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30] (by decide +kernel) (by decide +kernel)
+    Requires cupti_emit_work_rs 22 "rupti::activity::kernel_fields" "rupti::activity::encode_work" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 37] (by decide +kernel) (by decide +kernel)
 
 theorem activity_driver_launch_config :
     Requires cupti_dispatch_driver_launch 6 "rupti_cupti::symbols::launch_attributes" "rupti_cupti::dispatch::kernel" :=
@@ -135,68 +155,68 @@ theorem activity_runtime_launch_config :
 
 theorem activity_launch_flag_before_parse :
     Requires cupti_symbols_launch_attributes 5 "rupti_cupti::common::valid" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ [0, 1, 30] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 36] (by decide +kernel) (by decide +kernel)
 
 theorem activity_cooperative_before_read :
-    Requires cupti_symbols_launch_attributes 16 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires cupti_symbols_launch_attributes 19 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 33, 34, 35, 36] (by decide +kernel) (by decide +kernel)
 
 theorem activity_cluster_before_read :
-    Requires cupti_symbols_launch_attributes 19 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires cupti_symbols_launch_attributes 22 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 33, 34, 35, 36] (by decide +kernel) (by decide +kernel)
 
 theorem activity_policy_before_read :
-    Requires cupti_symbols_launch_attributes 22 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 27, 28, 29, 30] (by decide +kernel) (by decide +kernel)
+    Requires cupti_symbols_launch_attributes 25 "core::ptr::const_ptr::read" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 33, 34, 35, 36] (by decide +kernel) (by decide +kernel)
 
 theorem activity_latency_before_commit :
     Requires cupti_timing_gpu_end_rs 19 "rupti::timeline::finish_ops" "core::sync::atomic::load" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 22, 23, 24] (by decide +kernel) (by decide +kernel)
 
 theorem activity_sync_mode :
-    Requires cupti_dispatch_implicit 1 "rupti::cupti_ops::implicit_sync" "core::sync::atomic::load" :=
+    Requires cupti_dispatch_implicit 6 "rupti::cupti_ops::implicit_sync" "core::sync::atomic::load" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
 theorem activity_sync_before_record :
-    Requires cupti_dispatch_emit_implicit 4 "rupti_cupti::emit_work_rs" "rupti_cupti::dispatch::implicit" :=
-  requires_of_cut _ _ _ _ [0, 1, 8] (by decide +kernel) (by decide +kernel)
+    Requires cupti_dispatch_emit_implicit 5 "rupti_cupti::emit_work_rs" "rupti_cupti::dispatch::implicit" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 8, 9, 10, 11] (by decide +kernel) (by decide +kernel)
 
 theorem activity_sync_before_explicit :
     Requires cupti_etbl_record_api_frame 12 "rupti::hw_stamp::sync_action" "rupti_cupti::dispatch::implicit" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_width_before_span :
-    Requires cupti_api_rs_cupti_activity_set_attribute 15 "rupti::ring::valid_span" "rupti::cupti_ops::activity_attr_size" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 16 "rupti::ring::valid_span" "rupti::cupti_ops::activity_attr_size" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_span_before_byte :
-    Requires cupti_api_rs_cupti_activity_set_attribute 19 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 20 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_span_before_enum :
-    Requires cupti_api_rs_cupti_activity_set_attribute 22 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 23 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_span_before_word :
-    Requires cupti_api_rs_cupti_activity_set_attribute 25 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 26 "core::ptr::mut_ptr::read" "rupti::ring::valid_span" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_validate_byte :
-    Requires cupti_api_rs_cupti_activity_set_attribute 35 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 32 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_validate_enum :
-    Requires cupti_api_rs_cupti_activity_set_attribute 37 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 34 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_attr_validate_word :
-    Requires cupti_api_rs_cupti_activity_set_attribute 44 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69] (by decide +kernel) (by decide +kernel)
+    Requires cupti_api_rs_cupti_activity_set_attribute 37 "core::sync::atomic::store" "rupti::cupti_ops::activity_attr_valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51] (by decide +kernel) (by decide +kernel)
 
 theorem activity_retained_recheck {trace}
-    (path : Walk cupti_buffers_flush_slot (branchTarget cupti_buffers_flush_slot 27 false) trace 38) :
+    (path : Walk cupti_buffers_flush_slot (branchTarget cupti_buffers_flush_slot 24 false) trace 35) :
     ∃ b ∈ trace, b.event = "rupti_cupti::buffers::selected" :=
-  Flow.precedes _ _ _ [18, 19, 20, 21, 22, 23, 24, 25, 26, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 56, 57] (by decide +kernel) path
+  Flow.precedes _ _ _ [15, 16, 17, 18, 19, 20, 21, 22, 23, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52] (by decide +kernel) path
 
 theorem activity_deadline_recheck {trace}
     (path : Walk cupti_periodic_run (branchTarget cupti_periodic_run 20 false) trace 21) :
@@ -206,16 +226,205 @@ theorem activity_deadline_recheck {trace}
 theorem activity_no_attrs {trace k}
     (path : Walk cupti_symbols_launch_attributes (branchTarget cupti_symbols_launch_attributes 2 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "core::ptr::const_ptr::add" :=
-  excludes_walk [27, 28, 29] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [33, 34, 35] (by decide +kernel) path (by decide +kernel)
 
 theorem activity_explicit_only {trace k}
-    (path : Walk cupti_dispatch_emit_implicit (branchTarget cupti_dispatch_emit_implicit 2 false) trace k) :
+    (path : Walk cupti_dispatch_emit_implicit (branchTarget cupti_dispatch_emit_implicit 3 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::emit_work_rs" :=
-  excludes_walk [6, 7] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [7, 10, 11] (by decide +kernel) path (by decide +kernel)
 
 theorem activity_no_latency {trace k}
     (path : Walk cupti_etbl_on_kernel_begin (branchTarget cupti_etbl_on_kernel_begin 40 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::ffi::timestamp" :=
   excludes_walk [46, 47, 48, 49, 50, 53, 54] (by decide +kernel) path (by decide +kernel)
+
+theorem activity_selected_coordinates :
+    let f := cupti_buffers_selected
+    blockMatches f 0 "rupti::activity::flush_matches" [1, 2]
+      ["_3 = copy filter._0", "_4 = copy filter._1", "_5 = copy key._0", "_6 = copy key._1", "_0 = flush_matches(move _3, move _4, move _5, move _6)"] := by
+  decide +kernel
+
+theorem activity_controller_edges :
+    let f := cupti_periodic_configure
+    blockMatches f 3 "core::sync::atomic::swap" [4, 12]
+      ["_7 = &CONTROL; _6 = &(*_7)", "_8 = core::sync::atomic::Ordering::Acquire", "_5 = core::sync::atomic::", "move _6, const true, move _8"] ∧
+    blockMatches f 4 "Switch" [5, 6]
+      ["if move _5 -> bb5 else -> bb6"] ∧
+    blockMatches f 5 "Goto" [9]
+      ["result = const 12i32"] ∧
+    blockMatches f 6 "rupti_cupti::periodic::change" [7, 12]
+      ["_10 = copy ms; rc = change(move _10)"] ∧
+    blockMatches f 7 "core::sync::atomic::store" [8, 12]
+      ["_13 = &CONTROL; _12 = &(*_13)", "_14 = core::sync::atomic::Ordering::Release", "move _12, const false, move _14"] ∧
+    blockMatches f 8 "Goto" [9]
+      ["result = copy rc"] ∧
+    blockMatches f 9 "rupti_cupti::state::finish" [10, 12] ["fake_read(result)"] ∧
+    blockMatches f 10 "Drop" [11, 16] ["_0 = copy result"] := by
+  decide +kernel
+
+theorem activity_busy_controller {trace k}
+    (path : Walk cupti_periodic_configure (branchTarget cupti_periodic_configure 4 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::periodic::change" :=
+  excludes_walk [5, 9, 10, 11, 12, 13, 15, 16] (by decide +kernel) path (by decide +kernel)
+
+theorem activity_join_edges :
+    let f := cupti_periodic_join
+    blockMatches f 0 "rupti_cupti::state::in_fork_child" [1, 31]
+      ["_1 = rupti_cupti::state::in_fork_child()"] ∧
+    blockMatches f 1 "Switch" [2, 3]
+      ["if move _1"] ∧
+    blockMatches f 2 "Goto" [27]
+      ["_0 = const 12i32"] ∧
+    blockMatches f 3 "core::sync::atomic::store" [4, 31]
+      ["_4 = &PERIOD; _3 = &(*_4)", "_5 = core::sync::atomic::Ordering::Release", "move _3, const 0u32, move _5"] ∧
+    blockMatches f 4 "core::sync::atomic::load" [5, 31]
+      ["_8 = &THREAD; _7 = &(*_8)", "thread = core::sync::atomic::", "(move _7, move _9)"] ∧
+    blockMatches f 5 "Switch" [6, 7]
+      ["_11 = copy thread; _10 = move _11 == const 0usize; if move _10"] ∧
+    blockMatches f 6 "Goto" [26] ["_0 = const 0i32"] ∧
+    blockMatches f 7 "rupti_cupti::periodic::pthread_self" [8, 31]
+      ["_13 = copy thread", "_14 = rupti_cupti::periodic::pthread_self()"] ∧
+    blockMatches f 8 "Switch" [9, 10]
+      ["_12 = move _13 == move _14; if move _12"] ∧
+    blockMatches f 9 "Goto" [26]
+      ["_0 = const 12i32"] ∧
+    blockMatches f 10 "core::iter::traits::collect::into_iter" [11, 31]
+      ["end: const 200i32"] ∧
+    blockMatches f 14 "Goto" [27]
+      ["_0 = const 12i32"] ∧
+    blockMatches f 15 "core::ptr::null_mut" [16, 31]
+      ["_23 = copy thread"] ∧
+    blockMatches f 16 "rupti_cupti::periodic::pthread_tryjoin_np" [17, 31]
+      ["rc = pthread_tryjoin_np(move _23, move _24)"] ∧
+    blockMatches f 17 "Switch" [18, 23]
+      ["_26 = copy rc; _25 = move _26 == const 0i32; if move _25 -> bb18 else -> bb23"] ∧
+    blockMatches f 18 "core::sync::atomic::store" [19, 31]
+      ["_29 = &THREAD; _28 = &(*_29)", "move _28, const 0usize, move _30"] ∧
+    blockMatches f 19 "core::ptr::null_mut" [20, 31]
+      ["_34 = &PIN; _33 = &(*_34)", "_35 = null_mut"] ∧
+    blockMatches f 20 "core::sync::atomic::swap" [21, 31]
+      ["_32 = core::sync::atomic::", "move _33, move _35, move _36"] ∧
+    blockMatches f 21 "rupti_cupti::ffi::dlclose_handle" [22, 31]
+      ["dlclose_handle(move _32)"] ∧
+    blockMatches f 22 "Goto" [25]
+      ["_0 = const 0i32"] ∧
+    blockMatches f 23 "Switch" [24, 28]
+      ["_38 = copy rc; _37 = move _38 != const 16i32; if move _37"] ∧
+    blockMatches f 24 "Goto" [25]
+      ["_0 = const 12i32"] := by
+  dsimp only [blockMatches]
+  literal_ops cupti_periodic_join
+  decide +kernel
+
+theorem activity_join_budget :
+    let f := cupti_periodic_join
+    blockMatches f 11 "Goto" [12] ["iter = move _15"] ∧
+    blockMatches f 12 "core::iter::range::next" [13, 31]
+      ["_20 = &mut iter; _19 = &two-phase-mut (*_20)", "_18 = impl_Iterator_for_Range::next", "(move _19)"] ∧
+    blockMatches f 13 "Switch" [14, 15, 30]
+      ["_21 = @discriminant(_18); switch move _21 -> 0isize: bb14, 1isize: bb15"] ∧
+    blockMatches f 28 "rupti_cupti::periodic::sleep" [29, 31] ["sleep(const 1000000u64)"] ∧
+    blockMatches f 29 "Goto" [12] ["goto bb12"] ∧
+    blockMatches f 27 "Return" [] ["return;"] := by
+  decide +kernel
+
+theorem activity_no_child_join {trace k}
+    (path : Walk cupti_periodic_join (branchTarget cupti_periodic_join 1 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::periodic::pthread_tryjoin_np" :=
+  excludes_walk [2, 27] (by decide +kernel) path (by decide +kernel)
+
+theorem activity_no_self_join {trace k}
+    (path : Walk cupti_periodic_join (branchTarget cupti_periodic_join 8 true) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::periodic::pthread_tryjoin_np" :=
+  excludes_walk [9, 26, 27] (by decide +kernel) path (by decide +kernel)
+
+-- Even on a retry, the path from a failed join to unpin must retest the join.
+theorem activity_join_retry {trace}
+    (path : Walk cupti_periodic_join (branchTarget cupti_periodic_join 17 false) trace 21) :
+    ∃ b ∈ trace, b.event = "rupti_cupti::periodic::pthread_tryjoin_np" :=
+  Flow.precedes _ _ _ [12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31] (by decide +kernel) path
+
+theorem activity_stop_edges :
+    let f := cupti_periodic_stop
+    blockMatches f 0 "rupti_cupti::state::in_fork_child" [1, 5]
+      ["_1 = rupti_cupti::state::in_fork_child()"] ∧
+    blockMatches f 1 "Switch" [2, 3]
+      ["if move _1"] ∧
+    blockMatches f 2 "Goto" [4]
+      ["_0 = const 12i32"] ∧
+    blockMatches f 3 "rupti_cupti::periodic::join" [4, 5]
+      ["_0 = join()"] := by
+  decide +kernel
+
+theorem activity_priority_decode :
+    let f := cupti_symbols_launch_attributes
+    blockMatches f 17 "Switch" [18, 21, 24, 27, 30]
+      ["_33 = copy (*a).id; switch copy _33", "8u32: bb27"] ∧
+    blockMatches f 27 "core::ptr::const_ptr::cast" [28, 36]
+      ["_46 = copy value", "_45 = core::ptr::const_ptr::", "u32>", "(move _46)"] ∧
+    blockMatches f 28 "core::ptr::const_ptr::read" [29, 36]
+      ["_44 = core::ptr::const_ptr::", "read<u32>", "(move _45)"] ∧
+    blockMatches f 29 "Goto" [30]
+      ["_43 = Option::Some { _0: move _44 }; storage_dead(_44); priority = move _43"] := by
+  decide +kernel
+
+theorem activity_priority_presence :
+    let f := cupti_symbols_launch_attributes
+    blockMatches f 11 "rupti::activity::launch_flags" [12, 36]
+      ["_49 = copy cooperative", "_50 = copy policy", "_48 = launch_flags(move _49, move _50)"] ∧
+    blockMatches f 12 "core::option::is_some" [13, 36]
+      ["_54 = &priority; _53 = is_some", "(move _54)"] ∧
+    blockMatches f 13 "core::convert::num::from" [14, 36]
+      ["_52 = impl_From_bool_for_u32::from(move _53)"] ∧
+    blockMatches f 14 "core::option::unwrap_or" [15, 36]
+      ["_51 = move _52 wrap.<< const 16i32", "flags = move _48 | move _51",
+       "_56 = copy flags", "_58 = copy priority; _57 =", "(move _58, const 0u32)"] ∧
+    blockMatches f 15 "Goto" [35] ["_0 = (move _55, move _56, move _57)"] := by
+  dsimp only [blockMatches]
+  literal_ops cupti_symbols_launch_attributes
+  decide +kernel
+
+theorem activity_priority_output :
+    let f := cupti_emit_work_rs
+    blockMatches f 9 "Switch" [10, 11]
+      ["_30 = copy (*w_1).graph; _29 = move _30 == const 0u32; if move _29"] ∧
+    blockMatches f 10 "Goto" [12]
+      ["_32 = copy (*w_1).event", "_33 = const 1u32 wrap.<< const 16i32; _31 = move _32 & move _33",
+       "_28 = move _31 != const 0u32"] ∧
+    blockMatches f 11 "Goto" [12] ["_28 = const false"] ∧
+    blockMatches f 12 "rupti::activity::launch_priority" [13, 37]
+      ["_34 = copy (*w_1).detail", "_35 = copy kext.priority",
+       "_27 = launch_priority(move _28, move _34, move _35)"] ∧
+    blockMatches f 13 "rupti::activity::set_kernel" [14, 37] ["kext.priority = move _27"] ∧
+    blockMatches f 14 "Goto" [16] ["w_8 = &packet"] ∧
+    blockMatches f 16 "rupti::activity::encode_work" [17, 37]
+      ["_43 = &(*w_8)", "_48 = &kext; _47 = &(*_48)", "(move _43, move _44, move _45, move _46, move _47)"] ∧
+    blockMatches f 22 "rupti::activity::kernel_fields" [23, 37]
+      ["_57 = copy (*input).event; _56 = move _57 & const 65535u32",
+       "kernel_fields(move _53, move _54, move _55, move _56)"] := by
+  dsimp only [blockMatches]
+  literal_ops cupti_emit_work_rs
+  decide +kernel
+
+theorem activity_force_coordinates :
+    let f := cupti_state_flush_scope
+    blockMatches f 32 "rupti_cupti::etbl::etbl_drain" [33, 55]
+      ["_42 = copy flags; _41 = move _42 & const 1u32; storage_dead(_42); _40 = move _41 != const 0u32", "etbl_drain(move _40)"] ∧
+    blockMatches f 33 "rupti_cupti::timing::gpu_flush" [34, 55]
+      ["_45 = copy context", "_46 = copy stream", "_44 = (move _45, move _46)", "_49 = copy flags; _48 = move _49 & const 1u32; storage_dead(_49); _47 = move _48 != const 0u32", "gpu_flush(const false, move _44, move _47)"] ∧
+    blockMatches f 34 "rupti_cupti::graphs::poll_graphs" [35, 55]
+      ["_52 = copy context", "_53 = copy stream", "_51 = (move _52, move _53)", "_56 = copy flags; _55 = move _56 & const 1u32; storage_dead(_56); _54 = move _55 != const 0u32", "poll_graphs(const false, move _51, move _54)"] := by
+  decide +kernel
+
+theorem activity_sync_success :
+    let f := cupti_dispatch_emit_implicit
+    blockMatches f 0 "Switch" [1, 9]
+      ["_3 = copy (*c).api.result; _2 = move _3 == const 0i32; if move _2"] := by
+  decide +kernel
+
+theorem activity_failed_implicit {trace k}
+    (path : Walk cupti_dispatch_emit_implicit (branchTarget cupti_dispatch_emit_implicit 0 false) trace k) :
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::emit_work_rs" :=
+  excludes_walk [9, 10, 11] (by decide +kernel) path (by decide +kernel)
 
 end Flow.RuntimeOrder

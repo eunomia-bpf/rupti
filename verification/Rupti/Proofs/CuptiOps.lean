@@ -1099,29 +1099,24 @@ private theorem attr_eq (a b : U32) : a = b ↔ a.val = b.val :=
 
 @[step] theorem activity_attr_size_spec (attr : U32) :
     activity_attr_size attr ⦃ r =>
-      r = if attr.val ≤ 4 ∨ attr.val = 6 ∨ attr.val = 7 ∨ attr.val = 10 then .Some 8#usize
-          else if attr.val = 5 ∨ attr.val = 8 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18)
+      r = if attr.val = 0 ∨ attr.val = 2 then .Some 8#usize
+          else if attr.val = 5 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18)
             then .Some 1#usize
           else if attr.val = 21 then .Some 4#usize else .None ⦄ := by
   unfold activity_attr_size
-  rw [ite_eq_left (by scalar_tac)]
-  split
-  · apply ok_spec; rw [ite_eq_left (by scalar_tac)]
   split <;> try (apply ok_spec; decide)
   simp [attr_eq, attr_literal] at *
   split_ifs <;> apply ok_spec <;> first | rfl | exfalso; scalar_tac
 
 @[step] theorem activity_attr_valid_spec (attr : U32) (v lim : Usize) :
     activity_attr_valid attr v lim ⦃ b => b = true ↔
-      ((attr.val = 0 ∨ attr.val = 1 ∨ attr.val = 10) ∧ 8 ≤ v.val ∧
+      (attr.val = 0 ∧ 8 ≤ v.val ∧
         v ≤ IScalar.hcast .Usize core.num.Isize.MAX) ∨
-      (2 ≤ attr.val ∧ attr.val ≤ 4 ∧ v.val ≠ 0) ∨
-      ((attr.val = 6 ∨ attr.val = 7) ∧ v.val < lim.val) ∨
-      ((attr.val = 5 ∨ attr.val = 8 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18) ∨
+      (attr.val = 2 ∧ v.val ≠ 0 ∧ v.val ≤ lim.val) ∨
+      ((attr.val = 5 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18) ∨
         attr.val = 21) ∧ v.val ≤ 1) ⦄ := by
   unfold activity_attr_valid
   split <;> step* <;> simp_all [attr_eq, attr_literal, global_simps]
-  scalar_tac
 
 @[step] theorem activity_thread_id_spec (kind pthread system : U32) :
     activity_thread_id kind pthread system ⦃ t =>

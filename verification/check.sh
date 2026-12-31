@@ -16,3 +16,4 @@ else
   test "$?" -eq 1
 fi
 lake build
+lake env python3 activity_mutations.py
