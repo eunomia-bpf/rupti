@@ -94,19 +94,19 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,069 theorems across 30,133 audited declarations |
+| Byte-identical extraction and proof audit | 3,071 theorems across 30,138 audited declarations |
 | Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
-| Control flow | 2,773 distinct MIR bodies and 36,515 blocks from 45/45 Rust files, 1,272 `Requires` claims in 1,270 theorems |
-| Production code | 35,404 SLOC, including 10,906 verified core (30.80%) and 24,498 native TCB (69.20%) |
-| Native code | 24,385 FFI/C SLOC (2,457 FFI, 21,717 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,925 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,773 distinct MIR bodies and 36,519 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
+| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
 | Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 23,104 bytes of `.data`. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 23,104 bytes of `.data` on x86-64 and 23,080 on AArch64. |
 
 The 52 collector tests also passed under Miri with eight integer-to-pointer
 cast warnings in the profiler tests.
@@ -119,6 +119,15 @@ After the build, `verification/check.sh` replays three original and three
 mutated proof inputs in memory. Each original must pass and each mutation
 must fail at the proof step. The two standalone invocations above use the
 same local build and produce identical output.
+
+To exercise the fork fallback, run `tests/cupti.sh aarch64` with Debian
+Bookworm's QEMU 7.2. In public parity, the child must get 12 from both
+`cuptiActivityFlushPeriod(0)` and `cuptiActivityFlushAll(0)`. The parent
+must still stop the worker and flush manually. Linux 4.14 and later can
+wipe a `MADV_WIPEONFORK` marker before child code runs. On older kernels
+and QEMU linux-user before 8.0, the child-only `pthread_atfork` handler
+covers ordinary `fork()` even if the wipe request silently succeeds.
+Dispatch checks the marker and generation without system calls.
 
 `tests/cupti.sh` builds public and private simulated driver cases for each
 profile. The parity tests exercise one-slot scoped drains, default stream

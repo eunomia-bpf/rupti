@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,069 theorems across 30,133 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,071 theorems across 30,138 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
-| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,966,692 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,863,204 KiB (core) and 5,315,468 KiB (runtime). |
+| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
 | Extracted functions | 639/639 production, 893/893 including 254 loop definitions and bodies |
-| Control flow | 2,773 MIR bodies and 36,515 blocks across 45/45 Rust files, 1,272 `Requires` claims in 1,270 theorems |
-| Production code | 35,404 SLOC, including 10,906 verified core (30.80%) and 24,498 native TCB (69.20%) |
-| Native code | 24,385 FFI/C SLOC (2,457 FFI, 21,717 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,925 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,773 MIR bodies and 36,519 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
+| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Native ABI | 57 collector exports and 75 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 23,104 bytes of `.data`. |
@@ -698,10 +698,20 @@ the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.
 
+Both profiles passed private and public parity on native x86-64 and
+AArch64 under Debian Bookworm's QEMU 7.2.22. In a separate probe,
+`madvise` returned zero for `MADV_WIPEONFORK` on both. The child read zero
+natively and retained the parent's byte (1) under QEMU. In public parity,
+both child flush calls returned 12 and the parent resumed manual
+delivery. The child-only `pthread_atfork` handler covers ordinary `fork()`
+on pre-4.14 Linux and QEMU linux-user before 8.0. Where the kernel wipes
+the marker, it also protects calls before that handler runs. Neither
+check requires a system call during dispatch.
+
 ### Negative cases
 
 [The negative suite](../tests/c/negative_security.c) passed **795/795 = 100%** (371 C ABI/DMA + 212 CUDA 12 + 212 CUDA 13)
-on native x86-64 with the expanded ABI.
+on both native x86-64 and emulated AArch64 with the expanded ABI.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
