@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,056 theorems** across **30,062 audited declarations**.
+The build checks **3,064 theorems** across **30,111 audited declarations**.
 
 - **Executable value semantics** cover **639/639 production functions**
   (**893/893** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,759 distinct MIR bodies** and
-  **36,432 blocks** across
+- **Control-flow dominance** covers **2,766 distinct MIR bodies** and
+  **36,474 blocks** across
   **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,270** kernel-checked `Requires` claims in **1,268** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,272** kernel-checked `Requires` claims in **1,270** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -33,11 +33,14 @@ selection (including −3) and preservation of word 27. The
 bits in that word. Only Kernel11 transmits it.
 The stream table proof checks driver queries (125 and 439) and runtime
 queries (132 and 240). Like stream synchronization and stream waits,
-they use slot 0. Event records use slot 1. Event queries carry no stream
-argument.
+they use slot 0. Event recording and graph launches use slot 1.
+The latter covers driver CBIDs 514 and 515 and runtime CBIDs 311 and 312.
+Event queries carry no stream argument.
 [CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean) covers supported
 attribute widths and values, thread selection, the blocking-operation
-predicate and the worker deadline.
+predicate and the worker deadline. Its stream routing proof gives status
+12 when a non-null context needs a default ID and the registry returns
+zero. The per-thread route remains separate.
 
 [Callback proofs](../verification/Rupti/Proofs/RuntimeOrder/ActivityCallbacks.lean)
 check the child branch before TLS access, acquisition and release around
@@ -49,7 +52,13 @@ checks the selected coordinates, forced bit, priority operands, successful
 implicit sync branch, controller acquisition, join result and retry paths.
 It checks the direct stream load, the stream saved in the API frame and
 the branch that keeps synchronization calls from replacing a captured
-graph leaf. It also checks the saturating drop update and the operands of
+graph leaf. It checks the context destruction branch, the captured or
+fallback stream passed to selection and emission, the cached row and
+delivery bit tests, and the wrapped bank comparison before retirement.
+[`Shadow.retireHead`](../verification/Rupti/Verification/Graph.lean)
+proves that retiring a nonempty valid ring advances its head modulo 64,
+decrements the pending count and preserves the loss count.
+The control-flow proofs also check the saturating drop update and the operands of
 the capture depth transition. The native atomic update retries on
 contention and recomputes depth from the latest observed value.
 [Finalization](../verification/Rupti/RuntimeOrder.lean) checks propagation
@@ -989,18 +998,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,899 |
+| Verified safe Rust modules (`src/core/`) | 10,906 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,662 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,685 |
 | Public headers | 211 |
-| Total | 35,342 |
+| Total | 35,372 |
 
-The verified core accounts for **30.84%** of production SLOC. The native
-TCB accounts for **24,443 SLOC (69.16%)**, including the 113-line atomic
-adapter and 24,330 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **30.83%** of production SLOC. The native
+TCB accounts for **24,466 SLOC (69.17%)**, including the 113-line atomic
+adapter and 24,353 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.448. Rust FFI and CUPTI contain
-**1,916** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,922** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,

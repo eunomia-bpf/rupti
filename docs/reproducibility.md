@@ -72,6 +72,8 @@ cargo test --release --locked --offline -p rupti
 cargo +nightly-2026-11-25 miri test --locked --offline -p rupti --tests
 (cd verification && lake build)
 verification/check.sh
+python3 verification/activity_mutations.py
+(cd verification && python3 activity_mutations.py)
 tests/budget.sh
 for arch in native aarch64; do
     tests/run.sh "$arch"
@@ -92,12 +94,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,056 theorems across 30,062 audited declarations |
+| Byte-identical extraction and proof audit | 3,064 theorems across 30,111 audited declarations |
 | Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
-| Control flow | 2,759 distinct MIR bodies and 36,432 blocks from 45/45 Rust files, 1,270 `Requires` claims in 1,268 theorems |
-| Production code | 35,342 SLOC, including 10,899 verified core (30.84%) and 24,443 native TCB (69.16%) |
-| Native code | 24,330 FFI/C SLOC (2,457 FFI, 21,662 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,916 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,766 distinct MIR bodies and 36,474 blocks from 45/45 Rust files, 1,272 `Requires` claims in 1,270 theorems |
+| Production code | 35,372 SLOC, including 10,906 verified core (30.83%) and 24,466 native TCB (69.17%) |
+| Native code | 24,353 FFI/C SLOC (2,457 FFI, 21,685 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,922 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
@@ -111,11 +113,12 @@ cast warnings in the profiler tests.
 
 For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each
 compiler process and recheck cached modules with `/usr/bin/time`.
-The largest measured peak was 7.61 GiB. All 59 local `.olean` files
+The largest measured peak was 7.60 GiB. All 59 local `.olean` files
 matched their build traces and recomputed `Lake.computeFileHash` values.
 After the build, `verification/check.sh` replays three original and three
 mutated proof inputs in memory. Each original must pass and each mutation
-must fail at the proof step.
+must fail at the proof step. The two standalone invocations above use the
+same local build and produce identical output.
 
 `tests/cupti.sh` builds public and private simulated driver cases for each
 profile. The parity tests exercise one-slot scoped drains, default stream
@@ -123,6 +126,19 @@ IDs, forced delivery, every accepted attribute, thread IDs, nested frames
 and periodic delivery. They check that handles 9 and `0x7777` in context 8
 flush separately from the default stream, and that incomplete queries
 produce 2, 0 and 2 records by default, when disabled and when re-enabled.
+The private tests destroy context 8 with driver CBIDs 11 and 322 while
+stream 9 belongs to another live context. Both records must remain
+flushable with the original ID. They then fill a registry shard and
+request a default ID for the same key that failed explicit allocation.
+Expect status 12 and an unchanged output.
+
+The header checks compile stream offsets for driver CBIDs 514 and 515
+and runtime CBIDs 311 and 312 against both pinned toolkits. The whole
+replay case flushes the default ID before stream 9. The simulated SM61
+case flushes captured stream 27 first, then tests bank reuse across
+63 + 2 launches. The 512-node case splits delivery between streams 22
+and 21 and refuses further device copies after the first matching flush.
+
 The buffer callback checks the unused tail of a dirty 4,096-byte allocation
 under a 512-byte cap in both zeroing modes. The concurrency test pauses
 TLS key creation during two callers’ error and correlation operations

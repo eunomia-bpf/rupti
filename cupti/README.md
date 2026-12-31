@@ -32,10 +32,18 @@ Both profiles reset these settings on successful finalization.
   cap returns `size = 4096` and `validSize ≤ 512`.
 * `cuptiActivityFlush(ctx, streamId, flags)` uses independent wildcards
   for a null context and stream ID zero. For the default stream alone,
-  use the nonzero ID from `cuptiGetStreamId(ctx, NULL)`. The default
-  ID is keyed by context separately from explicit stream handles. A
-  scoped drain retains unrelated records. A stream query and its API
-  record share the queried stream and correlation ID.
+  use the nonzero ID from a successful `cuptiGetStreamId(ctx, NULL)`
+  with a live context. If the registry cannot allocate that ID, the call
+  returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12) and leaves the output
+  unchanged. Destroying a context retires its default ID independently
+  of explicit streams in other contexts.
+  A stream query and its API record share the queried stream and correlation ID.
+* Graph launch API records and whole-replay kernels use the launch stream.
+  For dynamic PTX timing, a node uses its captured stream when available
+  and falls back to the launch stream. The first matching flush copies
+  the timestamp row. A per-node bitmap keeps the other nodes pending
+  for later flushes without another device copy.
+* A scoped drain retains unrelated records.
   Each slot indexes up to 4,096 records. Splitting a mixed buffer may need
   another client allocation. If refused, undelivered records in that
   buffer remain available for retry and the flush returns 12.
@@ -198,9 +206,12 @@ need their own calling convention and argument forwarding.
   fresh starts at branches gate kernels. A shadow boundary can run after
   the next kernel starts, so durations estimate intervals between ordered
   observations. A final system fence publishes the replay sequence.
-  Each executable buffers 64 replays. Flush, destruction and ring pressure
-  collect complete rows. An unfinished row overwritten on wrap counts as a
-  drop. Stream and context synchronization leave the rows buffered.
+  Each executable buffers 64 replays. The dynamic PTX backend reserves
+  host space for 64 timestamp rows and their delivery bitmaps, up to
+  4,227,584 bytes per executable at 8,193 timestamps and 4,096 nodes.
+  A scoped flush can retire a later row before an earlier one. The ring
+  head advances past consecutive retired rows modulo 64. An unfinished
+  row overwritten on wrap counts as a drop. Stream and context synchronization leave the rows buffered.
   Calibration uses one probe per context. Destroy live executables through
   the intercepted API even after finalization, since they still reference
   their mapped memory. Use whole-replay timing for graphs updated via
@@ -824,16 +835,16 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 639/639 core
 functions (893/893 including 254 loop definitions and bodies), with
-3,056 theorems across 30,062 audited declarations.
-Control-flow checks span 2,759 MIR bodies and 36,432 blocks in 45/45
-Rust files, with 1,270 `Requires` claims in 1,268 theorems.
-The [source budget](../tests/budget.sh) counts 35,342 production
-SLOC. The verified core accounts for 10,899 (30.84%) and the native
-TCB for 24,443 (69.16%). The latter includes 113 atomic adapter SLOC
-and 24,330 FFI/C SLOC (2,457 FFI, 21,662 CUPTI and 211 headers).
+3,064 theorems across 30,111 audited declarations.
+Control-flow checks span 2,766 MIR bodies and 36,474 blocks in 45/45
+Rust files, with 1,272 `Requires` claims in 1,270 theorems.
+The [source budget](../tests/budget.sh) counts 35,372 production
+SLOC. The verified core accounts for 10,906 (30.83%) and the native
+TCB for 24,466 (69.17%). The latter includes 113 atomic adapter SLOC
+and 24,353 FFI/C SLOC (2,457 FFI, 21,685 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,916 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,922 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 
