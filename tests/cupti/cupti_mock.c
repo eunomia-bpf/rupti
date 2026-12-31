@@ -304,10 +304,13 @@ int cuMemsetD8_v2(Q ptr, unsigned char value, size_t bytes) {
   memset(device_stamps, value, bytes);
   return 0;
 }
+static int refuse_copy;
+void refuse_stamp_copy(void) { refuse_copy = 1; }
 int cuMemcpyDtoH_v2(void *out, Q ptr, size_t bytes) {
   assert(context == allocation_context);
   assert(ptr >= (uintptr_t)(device_stamps + 1) && bytes && bytes % 512 == 0);
   assert(ptr + bytes <= (uintptr_t)(device_stamps + 1 + 64 * 64));
+  if (refuse_copy) return 1;
   memcpy(out, (void *)(uintptr_t)ptr, bytes);
   return 0;
 }

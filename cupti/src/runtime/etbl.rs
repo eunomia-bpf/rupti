@@ -294,6 +294,7 @@ struct EtblTls {
     g_inst_slot: *mut GraphEntry,
     g_inst_out: *mut *mut c_void,
     g_inst_dyn: *mut DynStamps,
+    g_launch_depth: u32,
     g_launch_slot: *mut GraphEntry,
     updating: *mut GraphEntry,
     replacement: *mut DynStamps,
@@ -552,6 +553,7 @@ pub(crate) fn etbl_tls_reset_epoch() {
     unsafe {
         abort_held_rings(tls);
         (*tls).depth = 0;
+        (*tls).g_launch_depth = 0;
         (*tls).outer_reported = false;
     }
 }
@@ -890,7 +892,8 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
     }
     ffi::remember_context(ctx, dev_ord as u32);
     r.dev.store(dev_ord, Ordering::Release);
-    r.ctx_uid.store(ffi::uid(ctx), Ordering::Release);
+    r.ctx_uid
+        .store(crate::registries::context_id(ctx), Ordering::Release);
     r.default_stream_ptr.store(0, Ordering::Relaxed);
     unsafe {
         *r.storage.get() = RingStorage {
@@ -1516,7 +1519,7 @@ fn graph_launch_whole(
     let dev =
         ring_at(find_ring(ctx)).map_or_else(ffi::tls_device, |r| r.dev.load(Ordering::Acquire));
     whole.device = dev.max(0) as u32;
-    whole.context = ffi::uid(ctx);
+    whole.context = crate::registries::context_id(ctx);
     whole.stream = resolve_stream(
         ctx,
         ring_at(find_ring(ctx)),
@@ -1588,22 +1591,29 @@ fn graph_launch_qmd(
     true
 }
 
-fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid: u32, cbid: u32) {
-    let Some(tls) = tls_ptr() else { return };
+fn graph_begin_launch(domain: u32, cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, tid: u32) {
+    // Runtime and driver launches share the exec/stream ABI. Only the frame
+    // that starts timing may use the TLS ticket or lock the graph entry.
+    if unsafe { (*tls).g_launch_depth } != 0 {
+        return;
+    }
+    let ctx = cb.context;
+    let params = cb.function_params;
+    let mut strm = null_mut();
+    if !api_stream(domain, cbid, params, &mut strm) {
+        return;
+    }
+    let exec = unsafe { *params.cast::<*mut c_void>() };
+    if exec.is_null() {
+        return;
+    }
+    let corr_id = unsafe { (*tls).corr_id };
     unsafe {
+        (*tls).g_launch_depth = (*tls).depth;
         (*tls).g_launch_slot = null_mut();
         (*tls).in_graph_replay = false;
         (*tls).in_graph_qmd = false;
         (*tls).g_node_seq = 0;
-    }
-    if params.is_null() {
-        return;
-    }
-    let p = params.cast::<*mut c_void>();
-    let exec = unsafe { *p };
-    let mut strm = null_mut();
-    if !api_stream(6, cbid, params, &mut strm) || exec.is_null() {
-        return;
     }
     let mut info = EtblGraphLaunchInfo::zeroed();
     let slot = unsafe { graphs::etbl_graph_launch_lock(exec, &mut info) };
@@ -1634,7 +1644,11 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
     w.kind = kernel_kind_from_mask(mask);
     w.id = corr_id;
     w.device = r_ref.map_or(0, |r| r.dev.load(Ordering::Acquire) as u32);
-    w.context = if ctx.is_null() { 1 } else { ffi::uid(ctx) };
+    w.context = if ctx.is_null() {
+        1
+    } else {
+        crate::registries::context_id(ctx)
+    };
     w.stream = resolve_stream(ctx, r_ref, true, strm, strm, tid);
     w.graph = ffi::uid(exec).max(1);
     unsafe {
@@ -1647,6 +1661,10 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
 
 fn graph_end_launch(rc: c_int) {
     let Some(tls) = tls_ptr() else { return };
+    if unsafe { (*tls).g_launch_depth != (*tls).depth } {
+        return;
+    }
+    unsafe { (*tls).g_launch_depth = 0 };
     let ticket = unsafe { (*tls).whole_ticket };
     if ticket != 0 {
         let prev = etbl_set_in_alloc(true);
@@ -1699,7 +1717,7 @@ fn ctx_uid(tls: *mut EtblTls, ctx: *mut c_void) -> u32 {
             }
         }
     }
-    ffi::uid(ctx)
+    crate::registries::context_id(ctx)
 }
 
 fn update_begin(id: u32, params: *const c_void, tls: *mut EtblTls) {
@@ -1834,13 +1852,7 @@ fn driver_enter_hooks(cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, mask: u6
     if hw_stamp::etbl_is_graph_inst(cbid) {
         graph_begin_inst(cb.context, cb.function_params, mask);
     } else if cbid == 514 || cbid == 515 {
-        graph_begin_launch(
-            cb.context,
-            cb.function_params,
-            unsafe { (*tls).corr_id },
-            tid,
-            cbid,
-        );
+        graph_begin_launch(6, cbid, cb, tls, tid);
     } else if hw_stamp::etbl_is_graph_update(cbid) {
         update_begin(cbid, cb.function_params, tls);
     } else if cbid == 11 || cbid == 322 {
@@ -2241,6 +2253,8 @@ fn on_api_enter(
     unsafe { (*tls).depth = d + 1 };
     if domain == 6 && (cbid >= 495 || cbid == 11 || cbid == 322 || cbid == 389) {
         driver_enter_hooks(cbid, cb, tls, mask, tid);
+    } else if domain == 7 && matches!(norm_cbid, 311 | 312) {
+        graph_begin_launch(domain, norm_cbid, cb, tls, tid);
     }
     if cb_on && ffi::can_call() {
         invoke_sub(
@@ -2256,13 +2270,20 @@ fn on_api_enter(
     }
 }
 
-fn on_runtime_exit_capture(
+fn runtime_exit_hooks(
     cbid: u32,
     norm_cbid: u32,
     rc: c_int,
     params: *const c_void,
     tls: *mut EtblTls,
 ) {
+    if matches!(norm_cbid, 311 | 312) {
+        graph_end_launch(rc);
+        return;
+    }
+    if unsafe { (*tls).depth } != 1 {
+        return;
+    }
     let begin = matches!(cbid, 315 | 316 | 452 | 453);
     let end = cbid == 319 || cbid == 320;
     if !unsafe { (*tls).capture_driver }
@@ -2347,8 +2368,8 @@ fn on_api_exit(
     if domain == 6 && (cbid >= 495 || ffi::capture_depth() != 0) {
         driver_exit_hooks(cbid, rc, cb.function_params);
     }
-    if domain == 7 && unsafe { (*tls).depth } == 1 {
-        on_runtime_exit_capture(cbid, norm_cbid, rc, cb.function_params, tls);
+    if domain == 7 {
+        runtime_exit_hooks(cbid, norm_cbid, rc, cb.function_params, tls);
     }
     let d = unsafe { (*tls).depth }.saturating_sub(1);
     unsafe { (*tls).depth = d };
@@ -3390,7 +3411,7 @@ fn build_want_api(
         }
     }
     if need_gpu {
-        want_bits_slice(&mut want_api, 2, &[315, 316, 319, 320, 452, 453]);
+        want_bits_slice(&mut want_api, 2, &[311, 312, 315, 316, 319, 320, 452, 453]);
         if cap_active {
             want_bits_slice(
                 &mut want_api,

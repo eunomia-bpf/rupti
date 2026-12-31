@@ -572,7 +572,7 @@ fn populate_enter_work(
     }
     let dev = unsafe { (*state::tls_core()).device };
     c.work.context = if !context.is_null() {
-        registries::uid(*context)
+        registries::context_id(*context)
     } else {
         1
     };
@@ -1180,7 +1180,7 @@ unsafe fn dispatch_exit_transfer(
         {
             let mut tr = unsafe { (*s).transfer };
             tr.id = corr_id;
-            tr.context = registries::uid(cb.context);
+            tr.context = registries::context_id(cb.context);
             if tr.stream == 0 && !cb.context.is_null() {
                 tr.stream = registries::ctx_default_stream_id(cb.context);
             }
@@ -1295,7 +1295,7 @@ unsafe fn dispatch_exit(s: *mut DispatchState, cb: &etbl::EtblApiCbData, d: u32,
     if !ok || p.is_null() {
         return;
     }
-    let ctx_uid = registries::uid(cb.context);
+    let ctx_uid = registries::context_id(cb.context);
     let aflags = cupti_ops::async_alloc_flags(d, id);
     if aflags != 0 {
         unsafe { dispatch_exit_async_alloc(mask, corr_id, ctx_uid, dev, aflags, p) };

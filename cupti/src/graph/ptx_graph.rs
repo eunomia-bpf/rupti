@@ -753,6 +753,14 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
     rc == 0
 }
 
+// Scoped delivery clears kind even when an earlier row still pins the head.
+fn undelivered(ts: &Stamps, count: usize) -> usize {
+    let head = ts.ring.head as usize;
+    (0..count)
+        .filter(|&j| ts.work[(head + j) & (STAMP_SLOTS - 1)].kind != 0)
+        .count()
+}
+
 unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry, filter: (u32, u32)) {
     let Some(mslot) = stamp_module_slot(ts.module_idx) else {
         return;
@@ -766,7 +774,7 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry, filter: (u32, u32)
         if filter != (0, 0) {
             return;
         }
-        ffi::dyn_count_drops(count);
+        ffi::dyn_count_drops(undelivered(ts, count));
         for _ in 0..count {
             timing::stamp_shift_rs(&mut ts.ring, false);
         }
@@ -823,7 +831,7 @@ pub(crate) unsafe fn poll_stamps(
     unsafe { drain_stamps_inner(ts, g, filter) };
     if release {
         let pending = ts.ring.pending as usize;
-        ffi::dyn_count_drops(pending);
+        ffi::dyn_count_drops(undelivered(ts, pending));
         for _ in 0..pending {
             timing::stamp_shift_rs(&mut ts.ring, false);
         }
@@ -884,7 +892,7 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
                     let _ = unsafe { (b.sync_context)() };
                     unsafe { drain_stamps_inner(ts, g, (0, 0)) };
                 }
-                ffi::dyn_count_drops(ts.ring.pending as usize);
+                ffi::dyn_count_drops(undelivered(ts, ts.ring.pending as usize));
                 if ts.device && ts.gpu != 0 {
                     if let Some(dm) = dev_mem {
                         let _ = unsafe { (dm.free_device)(ts.gpu) };
@@ -904,7 +912,7 @@ pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: b
             }
         }
     }
-    ffi::dyn_count_drops(ts.ring.pending as usize);
+    ffi::dyn_count_drops(undelivered(ts, ts.ring.pending as usize));
     if let Some(ref b) = base {
         if !ts.host.is_null() {
             let _ = unsafe { (b.free_host)(ts.host) };

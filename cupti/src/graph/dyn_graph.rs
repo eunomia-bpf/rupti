@@ -1501,6 +1501,10 @@ unsafe fn emit_bank_records(
         }
         if ds.cached & (1 << bank) == 0 {
             if !copy.is_some_and(|f| unsafe { copy_bank(ds, bank, raw, f) }) {
+                // A scoped request cannot retire a shared row on copy failure.
+                if filter != (0, 0) {
+                    return false;
+                }
                 ffi::dyn_lost_graph();
                 return true;
             }

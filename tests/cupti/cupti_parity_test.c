@@ -373,11 +373,11 @@ static void contexts_test(void) {
     OK(API(cuptiGetDeviceId)((Handle)8,&dev)); assert(!dev);
     OK(FN(cuCtxSetCurrent,Handle)((Handle)8));
     OK(API(cuptiGetDeviceId)(second,&dev)); assert(dev==1);
-    OK(API(cuptiGetGraphId)((Handle)8,&a));
-    OK(API(cuptiGetGraphId)(second,&b)); assert(b>a);
+    OK(API(cuptiGetContextId)((Handle)8,&a));
+    OK(API(cuptiGetContextId)(second,&b)); assert(b>a);
     OK(FN(cuCtxDestroy_v2,Handle)(second));
     assert(API(cuptiGetDeviceId)(second,&dev)==3);
-    OK(API(cuptiGetGraphId)(second,&c)); assert(c>b);
+    OK(API(cuptiGetContextId)(second,&c)); assert(c>b);
     OK(API(cuptiGetStreamId)(NULL,NULL,&a)); assert(!a);
     OK(API(cuptiGetStreamIdEx)(NULL,NULL,1,&a));
     OK(API(cuptiGetStreamId)(NULL,(Handle)2,&b)); assert(a && a==b);
@@ -644,31 +644,42 @@ static void query_scope(void) {
     query_id=frames=0;
 }
 
-static void registry_scope(Handle live) {
+static void destroy_other_context(Handle live, Handle stream) {
     void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
-    int (*bind)(Handle)=dlsym(driver,"cuCtxSetCurrent");
-    Handle ctx=(Handle)8, stream=STREAM;
-    OK(bind(live));
-    exact_setup();
-    OK(API(cuptiActivityEnable)(38));
-    query_id=125;
-    OK(API(cuptiActivityEnableDriverApi)(query_id,1));
+    Handle ctx=(Handle)8;
+    assert(live && live!=ctx);
     OK(API(cuptiGetStreamId)(live,stream,&query_sid));
     const U destroy[]={11,322};
     for (U i=0;i<2;++i) {
-        U def, after, next, before=syncs;
+        U def, after, next, old_ctx, new_ctx, before=syncs;
+        OK(API(cuptiGetContextId)(ctx,&old_ctx));
         frames=api_corr=sync_corr=0;
         OK(API(cuptiGetStreamId)(ctx,NULL,&def));
         frame(6,query_id,0,&stream,0);
         frame(6,query_id,1,&stream,0);
         frame(6,destroy[i],0,&ctx,0);
         frame(6,destroy[i],1,&ctx,0);
+        OK(API(cuptiGetContextId)(ctx,&new_ctx));
+        assert(old_ctx!=query_sid && new_ctx!=old_ctx);
         OK(API(cuptiGetStreamId)(ctx,NULL,&next));
         OK(API(cuptiGetStreamId)(live,stream,&after));
         assert(def && next!=def && after==query_sid && !frames && syncs==before);
         OK(API(cuptiActivityFlush)(live,after,0));
         assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
     }
+}
+
+static void registry_scope(Handle live) {
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    int (*bind)(Handle)=dlsym(driver,"cuCtxSetCurrent");
+    Handle stream=STREAM;
+    OK(bind(live));
+    exact_setup();
+    OK(API(cuptiActivityEnable)(38));
+    query_id=125;
+    OK(API(cuptiActivityEnableDriverApi)(query_id,1));
+    destroy_other_context(live,(Handle)8);
+    destroy_other_context(live,stream);
 
     // Fill a registry shard. The same key in the default-stream namespace
     // hashes to that full shard, without relying on a particular hash function.

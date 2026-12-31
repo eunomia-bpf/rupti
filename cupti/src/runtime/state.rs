@@ -929,7 +929,7 @@ fn flush_scope(ctx: *mut c_void, stream: u32, flags: u32) -> c_int {
             return other.err().unwrap_or(7);
         }
     }
-    let context = crate::registries::uid(ctx);
+    let context = crate::registries::context_id(ctx);
     let scoped = !ctx.is_null() || stream != 0;
     if (!ctx.is_null() && context == 0) || (scoped && !set_drain_filter((context, stream))) {
         finish();

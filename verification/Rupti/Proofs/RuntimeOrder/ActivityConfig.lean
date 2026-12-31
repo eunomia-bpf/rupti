@@ -188,13 +188,13 @@ theorem activity_private_frame_entry :
 
 theorem activity_private_frame_exit :
     let f := cupti_etbl_on_api_exit
-    blockMatches f 51 "Switch" [52, 54]
-      ["_108 = copy d; _107 = move _108 < const 4u32; if move _107"] ∧
-    blockMatches f 52 "Assert" [53, 83] ["_109 = copy di", "_110 = copy _109 < const 4usize"] ∧
-    blockMatches f 53 "Goto" [56] ["_106 = copy (*tls).api_tid[copy _109]"] ∧
-    blockMatches f 56 "rupti_cupti::etbl::ctx_uid" [57, 83] ["_112 = copy corr_id"] ∧
-    blockMatches f 57 "rupti_cupti::etbl::emit_api_record" [58, 83]
-      ["emit_api_record(move _101, move _102, move _103, move _104, move _105, move _106, move _112, move _113, move _114, move _115)"] := by
+    blockMatches f 49 "Switch" [50, 52]
+      ["_106 = copy d; _105 = move _106 < const 4u32; if move _105"] ∧
+    blockMatches f 50 "Assert" [51, 81] ["_107 = copy di", "_108 = copy _107 < const 4usize"] ∧
+    blockMatches f 51 "Goto" [54] ["_104 = copy (*tls).api_tid[copy _107]"] ∧
+    blockMatches f 54 "rupti_cupti::etbl::ctx_uid" [55, 81] ["_110 = copy corr_id"] ∧
+    blockMatches f 55 "rupti_cupti::etbl::emit_api_record" [56, 81]
+      ["emit_api_record(move _99, move _100, move _101, move _102, move _103, move _104, move _110, move _111, move _112, move _113)"] := by
   decide +kernel
 
 theorem activity_thread_capture_before_frame :
@@ -494,14 +494,14 @@ theorem activity_graph_node_scope :
       ["_77 = copy w.stream", "_76 = move _77 != const 0u32", "if move _76"] ∧
     blockMatches f 30 "Goto" [32] ["strm = copy w.stream"] ∧
     blockMatches f 31 "Goto" [32] ["strm = copy (*launch).stream"] ∧
-    blockMatches f 32 "rupti_cupti::buffers::selected" [33, 83]
+    blockMatches f 32 "rupti_cupti::buffers::selected" [33, 87]
       ["_79 = copy filter", "_81 = copy (*launch).context", "_82 = copy strm",
        "_80 = (move _81, move _82)", "_78 = selected(move _79, move _80)"] ∧
-    blockMatches f 33 "Switch" [34, 78] ["if move _78"] ∧
-    blockMatches f 78 "Goto" [80] ["retained = const true"] ∧
-    blockMatches f 12 "Goto" [43] ["_164 = copy retained", "_0 = ~(move _164)"] ∧
-    blockMatches f 55 "rupti_cupti::graph_work_rs" [56, 83]
-      ["_133 = copy strm", "(move _129, move _131, move _132, move _133)"] := by
+    blockMatches f 33 "Switch" [34, 82] ["if move _78"] ∧
+    blockMatches f 82 "Goto" [84] ["retained = const true"] ∧
+    blockMatches f 12 "Goto" [47] ["_167 = copy retained", "_0 = ~(move _167)"] ∧
+    blockMatches f 59 "rupti_cupti::graph_work_rs" [60, 87]
+      ["_136 = copy strm", "(move _132, move _134, move _135, move _136)"] := by
   decide +kernel
 
 theorem activity_graph_cached_row :
@@ -509,19 +509,19 @@ theorem activity_graph_cached_row :
     blockMatches f 17 "Switch" [18, 19]
       ["_58 = copy (*word)", "_59 = copy bit", "_57 = move _58 & move _59",
        "_56 = move _57 != const 0u64", "if move _56"] ∧
-    blockMatches f 18 "Goto" [81] ["goto bb81"] ∧
-    blockMatches f 81 "Goto" [10] ["goto bb10"] ∧
-    blockMatches f 34 "Switch" [35, 44]
+    blockMatches f 18 "Goto" [85] ["goto bb85"] ∧
+    blockMatches f 85 "Goto" [10] ["goto bb10"] ∧
+    blockMatches f 34 "Switch" [35, 48]
       ["_85 = copy (*ds).cached", "_87 = copy bank_6", "_86 = const 1u64 wrap.<< move _87",
        "_84 = move _85 & move _86", "_83 = move _84 == const 0u64", "if move _83"] ∧
-    blockMatches f 35 "core::option::is_some_and" [36, 83]
+    blockMatches f 35 "core::option::is_some_and" [36, 87]
       ["_91 = &(*ds)", "_92 = &bank_6", "_93 = &raw", "_88 = is_some_and"] ∧
     blockMatches cupti_dyn_graph_emit_bank_records_call_once 0 "rupti_cupti::dyn_graph::copy_bank" [1, 2]
       ["_7 = copy f", "(move _4, move _5, move _6, move _7)"] ∧
     blockMatches f 36 "Switch" [37, 40] ["if move _88"] ∧
-    blockMatches f 39 "Goto" [45] ["(*ds).cached = copy (*ds).cached | move _100"] ∧
-    blockMatches f 44 "Goto" [45] ["goto bb45"] ∧
-    blockMatches f 45 "core::cmp::impls::min" [46, 83] ["_102 = copy bit", "(*word) = copy (*word) | move _102"] := by
+    blockMatches f 39 "Goto" [49] ["(*ds).cached = copy (*ds).cached | move _103"] ∧
+    blockMatches f 48 "Goto" [49] ["goto bb49"] ∧
+    blockMatches f 49 "core::cmp::impls::min" [50, 87] ["_105 = copy bit", "(*word) = copy (*word) | move _105"] := by
   decide +kernel
 
 theorem activity_graph_wrapped_head :
@@ -551,6 +551,87 @@ theorem activity_destroy_context_only :
     blockMatches f 6 "Goto" [25] ["goto bb25"] ∧
     blockMatches f 25 "Goto" [26] ["goto bb26"] ∧
     blockMatches f 26 "Return" [] ["return;"] := by
+  decide +kernel
+
+-- The runtime frame enters the same timing hook as the driver frame.
+theorem activity_runtime_graph_launch :
+    let f := cupti_etbl_on_api_enter
+    let g := cupti_etbl_runtime_exit_hooks
+    blockMatches f 37 "Switch" [38, 39] ["311u32: bb38, 312u32: bb38"] ∧
+    blockMatches f 38 "Goto" [40] ["_70 = const true"] ∧
+    blockMatches f 40 "Switch" [41, 44] ["if move _70"] ∧
+    blockMatches f 41 "rupti_cupti::etbl::graph_begin_launch" [42, 53]
+      ["_72 = copy domain", "_73 = copy norm_cbid", "(move _72, move _73, move _74, move _75, move _76)"] ∧
+    blockMatches g 0 "Switch" [1, 2] ["311u32: bb1, 312u32: bb1"] ∧
+    blockMatches g 1 "Goto" [3] ["_6 = const true"] ∧
+    blockMatches g 3 "Switch" [4, 6] ["if move _6"] ∧
+    blockMatches g 4 "rupti_cupti::etbl::graph_end_launch" [5, 65]
+      ["_8 = copy rc", "graph_end_launch(move _8)"] := by
+  decide +kernel
+
+theorem activity_graph_launch_owner :
+    let f := cupti_etbl_graph_begin_launch
+    let g := cupti_etbl_graph_end_launch
+    blockMatches f 0 "Switch" [1, 2]
+      ["_7 = copy (*tls).g_launch_depth", "_6 = move _7 != const 0u32", "if move _6"] ∧
+    blockMatches f 1 "Goto" [70] ["goto bb70"] ∧
+    blockMatches f 70 "Return" [] ["return;"] ∧
+    blockMatches f 9 "core::ptr::null_mut" [10, 71]
+      ["_23 = copy (*tls).depth", "(*tls).g_launch_depth = move _23"] ∧
+    blockMatches g 2 "Switch" [3, 4]
+      ["_6 = copy (*tls).g_launch_depth", "_7 = copy (*tls).depth", "_5 = move _6 != move _7", "if move _5"] ∧
+    blockMatches g 3 "Goto" [18] ["goto bb18"] ∧
+    blockMatches g 18 "Return" [] ["return;"] ∧
+    blockMatches g 4 "Switch" [5, 9] ["(*tls).g_launch_depth = const 0u32"] := by
+  decide +kernel
+
+theorem activity_graph_copy_retry :
+    let f := cupti_dyn_graph_emit_bank_records
+    blockMatches f 36 "Switch" [37, 40] ["if move _88"] ∧
+    blockMatches cupti_dyn_graph_emit_bank_records_PromotedConst 0 "Return" []
+      ["_1 = (const 0u32, const 0u32)", "_0 = &_1"] ∧
+    blockMatches f 40 "core::tuple::ne" [41, 87]
+      ["_95 = &filter", "_168 = read rupti_cupti::dyn_graph::emit_bank_records::{promoted_const}",
+       "_96 = &(*_168)", "_94 = impl_PartialEq_tuple_for_tuple::ne", "(move _95, move _96)"] ∧
+    blockMatches f 41 "Switch" [42, 43] ["if move _94"] ∧
+    blockMatches f 42 "Goto" [45] ["_0 = const false"] ∧
+    blockMatches f 43 "rupti_cupti::ffi::dyn_lost_graph" [44, 87] ["dyn_lost_graph()"] ∧
+    blockMatches f 44 "Goto" [45] ["_0 = const true"] ∧
+    blockMatches f 45 "Goto" [46] ["goto bb46"] ∧
+    blockMatches f 46 "Goto" [47] ["goto bb47"] ∧
+    blockMatches f 47 "Return" [] ["return;"] := by
+  decide +kernel
+
+theorem activity_ptx_undelivered :
+    let f := cupti_ptx_graph_drain_stamps_inner
+    let pred := cupti_ptx_graph_undelivered_call_mut
+    blockMatches f 10 "Switch" [11, 12] ["if move _23"] ∧
+    blockMatches f 12 "rupti_cupti::ptx_graph::undelivered" [13, 75]
+      ["_28 = &(*ts)", "_29 = copy count", "_27 = undelivered", "(move _28, move _29)"] ∧
+    blockMatches f 13 "rupti_cupti::ffi::dyn_count_drops" [14, 75] ["dyn_count_drops(move _27)"] ∧
+    blockMatches pred 0 "Assert" [1, 2]
+      ["_8 = copy (*(*_1)._1)", "_9 = copy j", "_7 = move _8 wrap.+ move _9",
+       "_10 = read STAMP_SLOTS wrap.- const 1usize", "_6 = move _7 & move _10"] ∧
+    blockMatches pred 1 "Return" []
+      ["_5 = copy (*(*_1)._0).work[copy _6].kind", "_0 = move _5 != const 0u32"] := by
+  decide +kernel
+
+theorem activity_handle_namespaces :
+    let f := cupti_registries_mapped_id
+    let g := cupti_registries_forget_context
+    blockMatches cupti_registries_context_id 0 "rupti_cupti::registries::mapped_id" [1, 2]
+      ["_3 = HandleKind::Context", "mapped_id(move _2, move _3, const false)"] ∧
+    blockMatches cupti_registries_uid 6 "rupti_cupti::registries::mapped_id" [7, 9]
+      ["_10 = HandleKind::Object", "mapped_id(move _9, move _10, const false)"] ∧
+    blockMatches f 28 "core::cmp::PartialEq::ne" [29, 60]
+      ["_64 = &(*slot_49).kind", "_65 = &kind", "_63 = core::cmp::PartialEq::ne", "(move _64, move _65)"] ∧
+    blockMatches f 29 "Switch" [30, 31] ["if move _63"] ∧
+    blockMatches f 30 "Goto" [15] ["goto bb15"] ∧
+    blockMatches f 31 "rupti::activity::lookup_handle" [32, 60] ["_68 = copy key"] ∧
+    blockMatches g 25 "rupti_cupti::registries::mapped_id" [26, 30]
+      ["_50 = HandleKind::DefaultStream", "mapped_id(move _49, move _50, const true)"] ∧
+    blockMatches g 26 "rupti_cupti::registries::mapped_id" [27, 30]
+      ["_53 = HandleKind::Context", "mapped_id(move _52, move _53, const true)"] := by
   decide +kernel
 
 end Flow.RuntimeOrder

@@ -151,8 +151,10 @@ int cuMemFree_v2(Q ptr) {
 }
 static U refused, refuse;
 U refuse_copies(U on) {
+    U count = refused;
+    refused = 0;
     refuse = on;
-    return refused;
+    return count;
 }
 int cuMemcpyDtoH_v2(void *dst, Q src, size_t n) {
     if (refuse) {
@@ -329,26 +331,40 @@ static void qmd(U ver, U updated) {
     else
         assert(d[ver == 5 ? 9 : 10] & 0x10000);
 }
-static void whole_scope(void) {
+static void whole_case(U outer, U nested, Q stream, U api_on) {
     Handle ctx = (Handle)8;
     U def;
-    assert(!cuptiGetStreamId(ctx, NULL, &def) && def && def != sid(9));
-    const U ids[] = {514, 515, 311, 312};
-    for (U i = 0; i < 4; ++i) {
-        launch_id = ids[i];
-        if (i < 2)
-            assert(!cuptiActivityEnableDriverApi(launch_id, 1));
-        else
-            assert(!cuptiActivityEnableRuntimeApi(launch_id, 1));
-        for (U j = 0; j <= (i & 1); ++j) {
-            Q args[] = {EXEC, j ? 0 : 9};
-            expected_stream = sid(j ? 2 : 9);
-            api_records = records = 0;
-            call(launch_id, args);
-            assert(!cuptiActivityFlush(ctx, def, 0) && !api_records && !records);
-            assert(!cuptiActivityFlush(ctx, expected_stream, 0));
-            assert(api_records == 1 && records == (i < 2));
-            assert(!cuptiActivityFlushAll(1) && api_records == 1 && records == (i < 2));
+    Q args[] = {EXEC, stream};
+    launch_id = outer;
+    expected_stream = sid(stream ? stream : 2);
+    assert(!cuptiGetStreamId(ctx, NULL, &def) && def && def != expected_stream);
+    api_records = records = 0;
+    api(outer, 0, args, 0);
+    if (nested)
+        call(nested, args);
+    api(outer, 1, args, 0);
+    assert(!cuptiActivityFlush(ctx, def, 0) && !api_records && !records);
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0));
+    assert(api_records == api_on && records == 1);
+    assert(!cuptiActivityFlushAll(1) && api_records == api_on && records == 1);
+}
+
+static void whole_scope(void) {
+    const struct { U outer, nested; } cases[] = {
+        {514, 0}, {515, 0}, {311, 0}, {312, 0}, {311, 514}, {312, 515}};
+    // Exercise both nested dispatch paths, with and without API activity.
+    for (U api_on = 0; api_on <= 1; ++api_on) {
+        for (U i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            U outer = cases[i].outer;
+            if (api_on) {
+                if (outer >= 514)
+                    assert(!cuptiActivityEnableDriverApi(outer, 1));
+                else
+                    assert(!cuptiActivityEnableRuntimeApi(outer, 1));
+            }
+            whole_case(outer, cases[i].nested, 9, api_on);
+            if (outer == 515 || outer == 312)
+                whole_case(outer, cases[i].nested, 0, api_on);
         }
     }
 }
@@ -378,6 +394,24 @@ static void wrap_scope(void) {
     assert(!refuse_copies(0));
     assert(!cuptiActivityFlushAll(0) && records == 129);
     records = 0;
+}
+static void retry_scope(void) {
+    Handle ctx = (Handle)8;
+    size_t drops;
+    memset(seen, 0, sizeof seen);
+    launch_dynamic(512);
+    expected_stream = sid(22);
+    assert(!refuse_copies(1));
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && !records);
+    assert(refuse_copies(0) == 1);
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
+    expected_stream = sid(21);
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && records == 256);
+    expected_stream = sid(22);
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && records == 512);
+    assert(!cuptiActivityFlushAll(1) && records == 512);
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
+    expected_stream = records = 0;
 }
 static void mixed_scope(void) {
     Handle ctx = (Handle)8;
@@ -437,8 +471,10 @@ static void exercise(U n, U ver) {
     call(513, inst);
     if (dynamic && n == 1)
         wrap_scope();
-    if (dynamic && n == 512)
+    if (dynamic && n == 512) {
         mixed_scope();
+        retry_scope();
+    }
     replay(n, ver);
     Params kp = {(Handle)44, {13, 2, 3}, {32, 4, 2}, 17, NULL, NULL};
     Q update[] = {exec, n == 1 ? LEAF : NODE(0), (Q)&kp, 0};
