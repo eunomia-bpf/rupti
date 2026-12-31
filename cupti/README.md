@@ -746,7 +746,7 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 629/629 core
 functions (883/883 including 254 loop definitions and bodies), with
-2,957 theorems across 29,632 audited declarations.
+2,958 theorems across 29,645 audited declarations.
 Control-flow checks span 2,709 MIR bodies and 35,534 blocks in 44/44
 Rust files, with 1,232 `Requires` claims in 1,230 theorems.
 The [source budget](../tests/budget.sh) counts 34,621 production

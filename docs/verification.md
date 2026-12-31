@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,957 theorems** across **29,632 audited declarations**.
+The build checks **2,958 theorems** across **29,645 audited declarations**.
 
 - **Executable value semantics** cover **629/629 production functions**
   (**883/883** including 254 generated loop definitions and bodies). All 16

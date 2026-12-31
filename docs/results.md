@@ -29,7 +29,7 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,957 theorems across 29,632 audited declarations |
+| Lean audit | 2,958 theorems across 29,645 audited declarations |
 | Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
 | Control flow | 2,709 MIR bodies and 35,534 blocks across 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
 | Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |

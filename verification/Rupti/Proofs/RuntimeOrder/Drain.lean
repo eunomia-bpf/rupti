@@ -1,4 +1,4 @@
-import Rupti.Proofs.RuntimeOrder.Common
+import Rupti.Proofs.RuntimeOrder.OperandBytes
 
 namespace Flow.RuntimeOrder
 
@@ -64,11 +64,14 @@ theorem counter_drain_unchecked_no_update {trace k}
 theorem counter_start_only_claims_generation :
     (counter_ops_start_attempt_ops.code.filter (containsOperand "gen_owned =")).map
       Block.operations = ["(*client).stream.gen_owned = const true; goto bb52;"] := by
+  literal_ops counter_ops_start_attempt_ops
   decide +kernel
 
 theorem counter_stop_drain_never_write_generation :
     counter_ops_stream_stop_slot_ops.code.any (containsOperand "gen_owned =") = false ∧
     counter_ops_stream_drain_slot_ops.code.any (containsOperand "gen_owned =") = false := by
+  literal_ops counter_ops_stream_stop_slot_ops
+  literal_ops counter_ops_stream_drain_slot_ops
   decide +kernel
 
 theorem counter_drain_query_error_rearms :

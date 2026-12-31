@@ -3,7 +3,7 @@
 [![CI](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml/badge.svg)](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
-[![Verification of 2,957 theorems](https://img.shields.io/badge/Verification-2%2C957%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
+[![Verification of 2,958 theorems](https://img.shields.io/badge/Verification-2%2C958%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
 **Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 215-line C11 ABI shim and zero C++ runtime dependencies.**
 
@@ -11,7 +11,7 @@
 
 - **2.2×–28× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including pre-captured and multi-stream graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
-- **Formal verification** covers **2,957 theorems** across **29,632 audited declarations**. The proofs cover **629/629** extracted production functions (**883/883** including loops). Control-flow verification spans **2,709** MIR bodies and **35,534** blocks across **44/44** production Rust files, with **1,232** kernel-checked `Requires` claims in **1,230** theorems.
+- **Formal verification** covers **2,958 theorems** across **29,645 audited declarations**. The proofs cover **629/629** extracted production functions (**883/883** including loops). Control-flow verification spans **2,709** MIR bodies and **35,534** blocks across **44/44** production Rust files, with **1,232** kernel-checked `Requires` claims in **1,230** theorems.
 - **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 22,528 B`.
 
 ---

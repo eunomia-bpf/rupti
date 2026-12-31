@@ -1,4 +1,4 @@
-import Rupti.Proofs.RuntimeOrder.Common
+import Rupti.Proofs.RuntimeOrder.OperandBytes
 
 namespace Flow.RuntimeOrder
 
@@ -109,6 +109,8 @@ theorem pm_stream_start_gen_guard :
     blockMatches counters_stream_start_inner_call_once 2 "Switch" [3, 4] ["_7 = move _8 == const 0u32", "if move _7 -> bb3 else -> bb4"] ∧
     blockMatches counters_stream_start_inner_call_once 3 "Goto" [12] ["_0 = const -95i32"] ∧
     blockMatches counters_stream_start_inner_call_once 6 "rupti::counter_ops::stream_start_slot_ops" [7, 13] ["_12 = &mut (*_1._1)", "_11 = &two-phase-mut (*_12)", "_13 = &two-phase-mut (*state)", "_14 = copy (*_1._2)", "_15 = copy (*_1._0)", "_17 = copy (*_1._3)", "_16 = move _17 != const 0u64", "(move _11, move _13, move _14, move _15, move _16) -> bb7 (unwind: bb13)"] := by
+  dsimp only [blockMatches]
+  literal_ops counters_stream_start_inner
   decide +kernel
 
 theorem pm_stream_stop_gen_entry :
@@ -148,6 +150,8 @@ theorem pm_stream_drain_gen_guard :
        "](move _28, move _29, move _30)"] ∧
     blockMatches counters_stream_drain_inner_call_once 5 "rupti::counter_ops::stream_drain_slot_ops" [6, 26]
       ["_23 = copy (*_1._3); _22 = move _23 != const 0u64", "(move _18, move _20, move _21, move _22)"] := by
+  dsimp only [blockMatches]
+  literal_ops counters_stream_drain_inner
   decide +kernel
 
 theorem pm_drain_gen_validation_part1 :
@@ -1026,6 +1030,8 @@ theorem profiler_deinitialize_locked_dispatch_part2 :
     blockMatches f 15 "core::iter::traits::iterator::Iterator::chain" [16, 27] ["(move _30, move _34) -> bb16 (unwind: bb27)"] ∧
     blockMatches f 16 "core::iter::traits::iterator::Iterator::take" [17, 27] ["_38 = copy n", "(move _29, move _38) -> bb17 (unwind: bb27)"] ∧
     blockMatches f 22 "core::sync::atomic::store" [23, 27] ["slot_44 = copy (_40 as variant Option::Some)._0", "_46 = &(*slot_44).busy", "_47 = core::sync::atomic::Ordering::Release {  }", "_45 = core::sync::atomic::{Atomic<bool>[{built_in impl Sized for bool}, impl_Ato"] := by
+  dsimp only [blockMatches]
+  literal_ops cupti_profiler_op_deinitialize
   decide +kernel
 
 theorem profiler_deinitialize_no_reclaim :

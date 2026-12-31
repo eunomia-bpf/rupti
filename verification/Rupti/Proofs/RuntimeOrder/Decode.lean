@@ -1,4 +1,4 @@
-import Rupti.Proofs.RuntimeOrder.Common
+import Rupti.Proofs.RuntimeOrder.OperandBytes
 
 namespace Flow.RuntimeOrder
 
@@ -63,6 +63,8 @@ theorem profiler_decode_peak_guards :
     blockMatches f 24 "Switch" [25, 30] ["copy pull_rc; _85 = move _86 != const 0i32; if move _85"] ∧
     blockMatches f 29 "Goto" [38] ["_0 = copy pull_rc"] ∧
     blockMatches f 34 "Switch" [35, 40] ["copy (*ctrl_94).peak_pending; if move _102"] := by
+  dsimp only [blockMatches]
+  literal_ops cupti_profiler_op_decode
   decide +kernel
 
 -- After a stopped short read the next pull skips hardware and leaves a clear bit clear.
@@ -333,6 +335,7 @@ theorem profiler_release_keeps_identity :
     cupti_profiler_release_ring.code.all (fun b =>
       !containsOperand "peaks_ok" b && !containsOperand "peak_gen" b &&
       !containsOperand "peak_dram_bps" b) = true := by
+  literal_ops cupti_profiler_release_ring
   decide +kernel
 
 theorem profiler_disable_reset_before_release_object :
@@ -503,12 +506,43 @@ private def keepsTerminal (f : Body) : Bool :=
   f.code.all fun b => !containsOperand ".dma_terminal =" b ||
     containsOperand "(*ctrl).dma_terminal = const true" b
 
-set_option maxHeartbeats 4000000 in
+-- Keep each full-body scan in a separate kernel check.
+private theorem stop_worker_keeps_terminal : keepsTerminal cupti_profiler_stop_worker := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_stop_worker
+  decide +kernel
+
+private theorem op_stop_pm_keeps_terminal : keepsTerminal cupti_profiler_op_stop_pm := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_op_stop_pm
+  decide +kernel
+
+private theorem op_decode_keeps_terminal : keepsTerminal cupti_profiler_op_decode := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_op_decode
+  decide +kernel
+
+private theorem pull_dma_samples_keeps_terminal : keepsTerminal cupti_profiler_pull_dma_samples := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_pull_dma_samples
+  decide +kernel
+
+private theorem drain_dma_samples_keeps_terminal : keepsTerminal cupti_profiler_drain_dma_samples := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_drain_dma_samples
+  decide +kernel
+
+private theorem release_ring_keeps_terminal : keepsTerminal cupti_profiler_release_ring := by
+  unfold keepsTerminal
+  literal_ops cupti_profiler_release_ring
+  decide +kernel
+
 theorem terminal_gap_preserved :
     keepsTerminal cupti_profiler_stop_worker ∧ keepsTerminal cupti_profiler_op_stop_pm ∧
     keepsTerminal cupti_profiler_op_decode ∧ keepsTerminal cupti_profiler_pull_dma_samples ∧
-    keepsTerminal cupti_profiler_drain_dma_samples ∧ keepsTerminal cupti_profiler_release_ring := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+    keepsTerminal cupti_profiler_drain_dma_samples ∧ keepsTerminal cupti_profiler_release_ring :=
+  ⟨stop_worker_keeps_terminal, op_stop_pm_keeps_terminal, op_decode_keeps_terminal,
+    pull_dma_samples_keeps_terminal, drain_dma_samples_keeps_terminal, release_ring_keeps_terminal⟩
 
 theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
     (positiveLimit : empty = true → short = true) :
@@ -582,6 +616,8 @@ theorem profiler_dma_read_bound :
     (f.code[23]?).map (containsOperand "_54 = copy limit") = some true ∧
     (f.code[23]?).map (chipCall "rupti_cupti::profiler::drain_round"
       "(move _51, move _52, move _53, move _54, move _55, move _57) -> bb24") = some true := by
+  dsimp only
+  literal_ops cupti_profiler_drain_dma_samples
   decide +kernel
 
 -- Neither a zero limit nor budget exhaustion signals a short read.
