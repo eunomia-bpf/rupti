@@ -77,11 +77,14 @@ pub struct StreamAcc {
 }
 
 pub struct MuxJournal {
+    pub available: u32,
     pub dirty: u32,
     pub saved: [u32; 16],
 }
 
 pub struct ClientState {
+    pub closing: bool,
+    pub release_remaining: u8,
     pub root: RmIds,
     pub gpu: i32,
     pub map_fd: i32,
@@ -163,9 +166,14 @@ pub trait CounterOs: GpuOs {
     fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology);
     fn pm_open(&mut self, prof: RmIds) -> i32;
     fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32;
-    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32;
+    fn pm_stop(&mut self, prof: RmIds, channel: u32, remaining: &mut u8) -> i32;
     fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32;
-    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]);
+    fn pm_program(
+        &mut self,
+        prof: RmIds,
+        bounds: &ChipProfile,
+        top: &Topology,
+    ) -> (i32, [u32; 9], u32);
     fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32;
     fn pm_exec(&mut self, prof: RmIds, bounds: &ChipProfile, batch: &mut Batch) -> i32;
     fn pm_update(&mut self, prof: RmIds, cur: &mut Cursor) -> i32;
@@ -177,6 +185,7 @@ pub trait CounterOs: GpuOs {
         v: pma::Variant,
         bounds: &ChipProfile,
         topo: (u32, u32, &[u32; 32]),
+        available: u32,
     ) -> i32;
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64);
     fn acquire_fence(&mut self);
@@ -265,8 +274,8 @@ pub fn read_snapshot_ops<O: CounterOs>(
     active: &ActiveState,
 ) -> (i32, Option<FullSnapshot>) {
     // Owned PMM profiles expose domain clocks at +0x78. Only DMA carries events.
-    if active.owned.is_some() {
-        return (-95, None);
+    if let Some(client) = active.owned.as_ref() {
+        return (if client.closing { -19 } else { -95 }, None);
     }
     let src = &active.source;
     let bounds = ChipProfile {
@@ -398,6 +407,8 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
     (
         0,
         Some(ClientState {
+            closing: false,
+            release_remaining: 5,
             root: RmIds {
                 fd,
                 client: obj,
@@ -421,6 +432,7 @@ pub fn client_create_ops<O: GpuOs>(os: &mut O) -> (i32, Option<ClientState>) {
             armed_bases: [0; 13],
             armed_count: 0,
             mux: MuxJournal {
+                available: 0,
                 dirty: 0,
                 saved: [0; 16],
             },
@@ -845,6 +857,7 @@ pub fn client_stop_periodic_ops<O: CounterOs>(os: &mut O, client: &mut ClientSta
 }
 
 pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) -> i32 {
+    client.closing = true;
     let profiler = client_profiler(client.root);
     let rc = client_stop_periodic_ops(os, client);
     if rc != 0 {
@@ -865,6 +878,7 @@ pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) ->
             v,
             &BOUNDS,
             (client.gpcs, client.max_tpc, &client.gpc_masks),
+            client.mux.available,
         );
         if rc != 0 {
             return rc;
@@ -872,7 +886,7 @@ pub fn client_release_ops<O: CounterOs>(os: &mut O, client: &mut ClientState) ->
         client.programmed = None;
     }
     if let Some(channel) = client.channel {
-        let rc = os.pm_stop(profiler, channel);
+        let rc = os.pm_stop(profiler, channel, &mut client.release_remaining);
         if rc != 0 {
             return rc;
         }
@@ -985,10 +999,11 @@ fn client_setup_program_map_ops<O: CounterOs>(
     buf_size: u64,
 ) -> (i32, [u32; 5], [u32; 15], u32) {
     let profiler = client_profiler(client.root);
-    let (pr_rc, profile) = os.pm_program(profiler, &BOUNDS, top);
+    let (pr_rc, profile, available) = os.pm_program(profiler, &BOUNDS, top);
     if pr_rc != 0 {
         return (pr_rc, [0; 5], [0; 15], 0);
     }
+    client.mux.available = available;
     client.programmed = Some(v);
     // Periodic collectors arm only after mapping, reconciliation and PTIMER.
     let en_rc = if pma::pm_periodic_start_index(v).is_some() {
@@ -1109,13 +1124,13 @@ pub fn auto_open_slot_ops<O: CounterOs>(
 }
 
 pub fn auto_close_slot_ops<O: CounterOs>(os: &mut O, slot: &mut Option<ActiveState>) -> i32 {
-    let has_owned = match slot {
-        Some(s) => s.owned.is_some(),
-        None => false,
-    };
-    if !has_owned {
+    let Some(active) = slot.as_mut() else {
         return 0;
-    }
+    };
+    let Some(client) = active.owned.as_mut() else {
+        return 0;
+    };
+    client.closing = true;
     let stop = stream_stop_slot_ops(os, slot, true);
     if stop != 0 {
         return stop;
@@ -1287,12 +1302,11 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     profiler: RmIds,
     v: pma::Variant,
     topo: (u32, u32, &[u32; 32]),
-    required: u32,
     slot_errors: &mut [SlotFailure; 13],
     seq: &mut u32,
     journal: &mut MuxJournal,
 ) -> u32 {
-    let mut routes = pma::stream_routes(v, required);
+    let mut routes = pma::stream_routes(v, journal.available);
     let mut i = 0u32;
     while i < 16 {
         let slots = mux_slots(v, i);
@@ -1448,16 +1462,8 @@ pub fn prepare_periodic_setup_ops<O: CounterOs>(
     }
     let mut slot_errors = [SlotFailure::none(); 13];
     let mut seq = 0;
-    let mux_units = program_stream_muxes_ops(
-        os,
-        profiler,
-        v,
-        topo,
-        required_mask,
-        &mut slot_errors,
-        &mut seq,
-        journal,
-    );
+    let mux_units =
+        program_stream_muxes_ops(os, profiler, v, topo, &mut slot_errors, &mut seq, journal);
     let (armed_count, armed_units) = program_stream_units_ops(
         os,
         profiler,
@@ -2073,12 +2079,18 @@ pub fn stream_start_slot_ops<O: CounterOs>(
     // A rejected plan must not even retry a previous shutdown.
     if let Some(active) = slot.as_mut() {
         if let Some(client) = active.owned.as_mut() {
-            if client.stream.gen_owned && !checked {
+            if client.closing || (client.stream.gen_owned && !checked) {
                 return -16;
             }
             if let Some(v) = client.programmed {
                 if required
-                    & !pma::topology_counter_mask(v, client.gpcs, client.max_tpc, &client.gpc_masks)
+                    & !pma::topology_counter_mask(
+                        v,
+                        client.gpcs,
+                        client.max_tpc,
+                        &client.gpc_masks,
+                        client.mux.available,
+                    )
                     != 0
                 {
                     return -95;
@@ -2232,7 +2244,7 @@ pub fn stream_drain_slot_ops<O: CounterOs>(
         return (-19, 0, false);
     };
     if let Some(client) = active.owned.as_ref() {
-        if client.stream.gen_owned && !gen_checked {
+        if client.closing || (client.stream.gen_owned && !gen_checked) {
             return (-16, 0, false);
         }
     }

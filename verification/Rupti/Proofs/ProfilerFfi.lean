@@ -496,7 +496,7 @@ theorem pc_program_topology_ops_rejects_zero_gpcs {O : Type} (inst : profiler_op
 theorem pm_program_ops_rejects_zero_gpcs {O : Type} (inst : profiler_ops.ProfilerOs O)
     (os : O) (r : profiler_ops.RmIds) (profile : pma.ChipProfile) (top : rm_proto.Topology)
     (h0 : top.gpcs = 0#u32) :
-    profiler_ops.pm_program_ops inst os r profile top ⦃ res =>
+    profiler_ops.pm_program_ops inst os r profile top 0x160f#u32 ⦃ res =>
       res.1.1 ≠ 0#i32 ∧ res.1.2 = .None ∧ res.2 = os ⦄ := by
   unfold profiler_ops.pm_program_ops
   apply spec_bind (topology_variant_rejects_zero_gpcs top h0)
@@ -552,13 +552,6 @@ theorem pm_topology_credits_ops_rejects_bad_channel {O : Type} (inst : profiler_
   unfold profiler_ops.pm_topology_credits_ops
   simp [hc]
 
-theorem extra_credit_sys_ops_propagates_err (s : ProfLog) (r : profiler_ops.RmIds)
-    (herr : s.poolsRc ≠ 0#i32) :
-    profiler_ops.extra_credit_sys_ops profLogInst s r ⦃ res => res = ((s.poolsRc, .None), s) ⦄ := by
-  unfold profiler_ops.extra_credit_sys_ops
-  have hne : s.poolsRc.val ≠ 0 := i32_val_ne_zero herr
-  simp [profLogInst, hne]
-
 theorem set_stream_credits_ops_rejects_bad_channel {O : Type} (inst : profiler_ops.ProfilerOs O)
     (os : O) (r : profiler_ops.RmIds) (c : U32) (top : rm_proto.Topology) (hc : c > 255#u32) :
     profiler_ops.set_stream_credits_ops inst os r c top ⦃ res => res = ((-22)#i32, os) ⦄ := by
@@ -567,7 +560,7 @@ theorem set_stream_credits_ops_rejects_bad_channel {O : Type} (inst : profiler_o
 
 theorem release_domains_ops_rejects_legacy {O : Type} (inst : profiler_ops.ProfilerOs O)
     (os : O) (r : profiler_ops.RmIds) (profile : pma.ChipProfile) :
-    ∀ topo, profiler_ops.release_domains_ops inst os r .Legacy profile topo ⦃ res => res = ((-95)#i32, os) ⦄ := by
+    ∀ topo, profiler_ops.release_domains_ops inst os r .Legacy profile topo 0x160f#u32 ⦃ res => res = ((-95)#i32, os) ⦄ := by
   rintro ⟨g,t,a⟩
   unfold profiler_ops.release_domains_ops pma.initial_domains pma.pmm_domains
   simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch, core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
@@ -583,18 +576,13 @@ theorem invalid_topology_no_io {O : Type} (inst : profiler_ops.ProfilerOs O)
     (top : rm_proto.Topology) (v : pma.Variant) (channel : U32)
     (variant : pma.variant top.architecture top.implementation = ok (.Some v))
     (invalid : pma.stream_topology_valid v top.gpcs top.max_tpc = ok false) :
-    profiler_ops.pm_program_ops inst os r profile top = ok (((-22)#i32, .None), os) ∧
+    profiler_ops.pm_program_ops inst os r profile top 0x160f#u32 = ok (((-22)#i32, .None), os) ∧
     profiler_ops.pm_topology_credits_ops inst os r channel top = ok ((-22)#i32, os) ∧
     profiler_ops.set_stream_credits_ops inst os r channel top = ok ((-22)#i32, os) := by
   have rejected := topology_rejects_overlapping_groups top v variant invalid
   simp [profiler_ops.pm_program_ops, profiler_ops.pm_topology_credits_ops,
     profiler_ops.set_stream_credits_ops, rejected, CoreModels.core.option.Option.is_none,
     CoreModels.core.option.Option.is_some]
-
-theorem separate_pool_bound (cap : U16) :
-    profiler_ops.extra_share cap ⦃ r => r.val = min 16 cap.val ⦄ := by
-  unfold profiler_ops.extra_share
-  step*
 
 theorem shared_pool_includes_fbp_sys (total routers : U32) (n : Nat)
     (hr : routers.val = n + 2) :
@@ -604,5 +592,475 @@ theorem shared_pool_includes_fbp_sys (total routers : U32) (n : Nat)
   rintro r ⟨_, bound, _⟩ f s hf hs
   rw [hr, Nat.mul_add, Nat.mul_two] at bound
   omega
+
+open profiler_ops
+
+/-- The remaining counter strictly decreases on a successful command.
+    A failed command leaves that exact stage for the next invocation. -/
+theorem release_stream_step {O : Type} (inst : ProfilerOs O)
+    (s s' : O) (r : RmIds) (ch : U32) (n : U8) (rc : I32)
+    (pending : n ≠ 0#u8) (cmd : inst.rm_cmd_stop_step s r ch false n = ok (rc,s')) :
+    release_stream_ops inst s r ch n =
+      if rc = 0#i32 then do
+        let next ← n - 1#u8
+        release_stream_ops inst s' r ch next
+      else ok (rc,s',n) := by
+  unfold release_stream_ops release_stream_ops_loop
+  rw [loop.eq_def]
+  have nz : n.val ≠ 0 := by scalar_tac
+  have dec : (n - 1#u8) ⦃ j => j.val + 1 = n.val ⦄ := by step*
+  obtain ⟨j,d,_⟩ := spec_imp_exists dec
+  by_cases h : rc = 0#i32
+  · simp [release_stream_ops_loop.body,nz,cmd,h,d]
+  · simp [release_stream_ops_loop.body,nz,cmd,h,show rc.val ≠ 0 by scalar_tac]
+
+theorem release_finished {O : Type} (inst : ProfilerOs O) (s : O) (r : RmIds) (ch : U32) :
+    release_stream_ops inst s r ch 0#u8 = ok (0#i32,s,0#u8) := by
+  unfold release_stream_ops release_stream_ops_loop
+  rw [loop.eq_def]
+  simp [release_stream_ops_loop.body]
+
+/-- Inductive retry invariant. After success at stage n, every later
+    command, including one after any number of failures, is below n. -/
+theorem release_no_duplicate {O : Type} (inst : ProfilerOs O) (s t : O) (r : RmIds)
+    (ch : U32) (n : U8) (pending : n ≠ 0#u8)
+    (cmd : inst.rm_cmd_stop_step s r ch false n = ok (0#i32,t)) :
+    ∃ next : U8, next.val + 1 = n.val ∧
+      release_stream_ops inst s r ch n = release_stream_ops inst t r ch next := by
+  have dec : (n - 1#u8) ⦃ j => j.val + 1 = n.val ⦄ := by step*
+  obtain ⟨j,d,h⟩ := spec_imp_exists dec
+  exact ⟨j,h, by rw [release_stream_step inst s t r ch n _ pending cmd]; simp [d]⟩
+
+abbrev WireEntries := Array (Array U16 2#usize) 63#usize
+abbrev Limits := Array U16 63#usize
+
+def allocation (a : WireEntries) (k : Nat) : Nat := a.val[k]!.val[1]!.val
+
+def allocated (a : WireEntries) : Nat → Nat
+  | 0 => 0
+  | k+1 => allocated a k + allocation a k
+
+def withinBudget (a : WireEntries) (caps : Limits) (n total : Nat) : Prop :=
+  allocated a n ≤ total ∧
+    ∀ j < n, 0 < allocation a j ∧ allocation a j ≤ caps.val[j]!.val
+
+private lemma no_fit (a : WireEntries) (caps : Limits) (left : U32) (i : Usize) :
+    credits_fit_loop a caps left i false = ok false := by
+  unfold credits_fit_loop
+  rw [loop.eq_def]
+  simp [credits_fit_loop.body]
+
+private theorem fit_bound (a : WireEntries) (caps : Limits) (left : U32) (i : Usize)
+    (small : i.val ≤ 63) (pass : credits_fit_loop a caps left i true = ok true) :
+    withinBudget a caps i.val left.val := by
+  unfold credits_fit_loop at pass
+  rw [loop.eq_def] at pass
+  by_cases z : i = 0#usize
+  · subst i; simp [withinBudget,allocated]
+  have dec : (i - 1#usize) ⦃ j => j.val + 1 = i.val ⦄ := by step*
+  obtain ⟨j,d,hj⟩ := spec_imp_exists dec
+  have entry : Array.index_usize a j ⦃ x => x = a.val[j.val]! ⦄ := by
+    step*; simp_all [global_simps,show j.val < 63 by omega]
+  have read : Array.index_usize a.val[j.val]! 1#usize ⦃ x => x = a.val[j.val]!.val[1]! ⦄ := by
+    step*; simp_all [global_simps]
+  have limit : Array.index_usize caps j ⦃ x => x = caps.val[j.val]! ⦄ := by
+    step*; simp_all [global_simps,show j.val < 63 by omega]
+  obtain ⟨_,e,rfl⟩ := spec_imp_exists entry
+  obtain ⟨_,x,rfl⟩ := spec_imp_exists read
+  obtain ⟨_,l,rfl⟩ := spec_imp_exists limit
+  let cost := a.val[j.val]!.val[1]!
+  let u := UScalar.cast .U32 cost
+  have cast : u.val = allocation a j.val := by unfold u cost allocation; scalar_tac
+  conv at pass => lhs; arg 1; unfold credits_fit_loop.body
+  simp only [bne_iff_ne, ne_eq, z, not_false_eq_true, ite_true, d, bind_ok, e, x, l, lift] at pass
+  have reject : credits_fit_loop a caps left j false ≠ ok true := by simp [no_fit]
+  split at pass
+  · simp only [bind_ok] at pass; exact False.elim (reject pass)
+  split at pass
+  · simp only [bind_ok] at pass; exact False.elim (reject pass)
+  split at pass
+  · simp only [bind_ok] at pass; exact False.elim (reject pass)
+  have le : ¬ u > left := by assumption
+  have sub : (left - u) ⦃ t => t.val + u.val = left.val ⦄ := by step*
+  obtain ⟨t,sub,ht⟩ := spec_imp_exists sub
+  simp only [show UScalar.cast .U32 a.val[j.val]!.val[1]! = u from rfl,sub,bind_ok] at pass
+  obtain ⟨sum,each⟩ := fit_bound a caps t j (by omega) pass
+  rw [←hj]
+  constructor
+  · rw [allocated]; omega
+  · intro k hk
+    by_cases same : k = j.val
+    · subst k; unfold allocation; scalar_tac
+    exact each k (by omega)
+termination_by i.val
+decreasing_by omega
+
+theorem submitted_bound (p : rm_proto.Credits) (b : StreamBudget)
+    (pass : credits_fit p b = ok true) :
+    withinBudget p.entries b.limits p.count.val b.total.val := by
+  unfold credits_fit at pass
+  simp only [lift, bind_ok] at pass
+  let i := UScalar.cast .Usize p.count
+  have eq : i.val = p.count.val := by unfold i; scalar_tac
+  rw [←eq]
+  by_cases h : i ≤ 63#usize
+  · apply fit_bound _ _ _ i (by scalar_tac)
+    simpa [i,show (UScalar.cast .Usize p.count) ≤ 63#usize from h] using pass
+  · have bad : ¬ p.count.val ≤ 63 := by scalar_tac
+    simp [bad,no_fit] at pass
+
+private theorem bind_result {α β : Type} {x : RustM α} {k : α → RustM β} {z : β}
+    (h : (x >>= k) = ok z) : ∃ y, x = ok y ∧ k y = ok z := by
+  cases x with
+  | ret a => exact ⟨a, rfl, by simpa using h⟩
+  | vis i k => simp at h
+  | div => simp at h
+
+/-- Even if every router consumes its full share, their total fits
+    the capacity returned by the scan for this pool. -/
+theorem pool_limit_capacity (pools : rm_proto.CreditPools) (kind id : U8)
+    (mapped : Bool) (members : U32) (cap limit : U16) (hits : I32)
+    (scan : pool_limit_loop pools kind id mapped core.num.U16.MAX 0#i32 0#usize = ok (cap,hits))
+    (run : pool_limit pools kind id mapped members = ok (0#i32,limit)) :
+    limit.val * members.val ≤ cap.val := by
+  obtain ⟨x,read,small,bound,_⟩ := spec_imp_exists (RmProof.pool_budget (UScalar.cast .U32 cap) members)
+  have narrow : (UScalar.cast .U16 x).val = x.val := by scalar_tac
+  have wide : (UScalar.cast .U32 cap).val = cap.val := by scalar_tac
+  rw [wide] at bound
+  apply le_trans _ bound
+  apply Nat.mul_le_mul_right
+  unfold pool_limit at run
+  rw [scan,bind_ok] at run
+  simp only [lift,bind_ok] at run
+  simp [read] at run
+  split_ifs at run <;> simp_all <;> scalar_tac
+
+/-- For any set of indices assigned to a pool, bound their wire sum by
+    the capacity scanned for that pool. Unmapped fallback may reserve
+    shares for more routers than are ultimately assigned. -/
+def poolSums (p : rm_proto.Credits) (b : StreamBudget) : Prop :=
+  ∀ pools kind id mapped (members : U32) (cap limit : U16) hits (js : List Nat),
+    pool_limit_loop pools kind id mapped core.num.U16.MAX 0#i32 0#usize = ok (cap,hits) →
+    pool_limit pools kind id mapped members = ok (0#i32,limit) →
+    js.length ≤ members.val →
+    (∀ j ∈ js, j < p.count.val ∧ b.limits.val[j]!.val ≤ limit.val) →
+    (js.map (allocation p.entries)).sum ≤ cap.val
+
+theorem submitted_pools (p : rm_proto.Credits) (b : StreamBudget)
+    (pass : credits_fit p b = ok true) : poolSums p b := by
+  intro pools kind id mapped members cap limit hits js scan run size assigned
+  have bound := pool_limit_capacity pools kind id mapped members cap limit hits scan run
+  apply le_trans _ (le_trans (Nat.mul_le_mul_left limit.val size) bound)
+  clear size
+  induction js with
+  | nil => simp
+  | cons j js ih =>
+    obtain ⟨valid,small⟩ := assigned j (by simp)
+    have first := le_trans ((submitted_bound p b pass).2 j valid).2 small
+    have rest := ih (fun k hk => assigned k (List.mem_cons_of_mem j hk))
+    simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.mul_succ]
+    omega
+
+/-- In the mapped prefix the limit at j is the share selected for j's
+    router, possibly reduced by the shared total. Later iterations leave
+    the completed prefix unchanged. -/
+private theorem mapped_prefix (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (complete : Bool) (a out : Limits) (shared : U16) (i j : Usize)
+    (small : j.val < 63) (active : j.val < n.val + 2) (covered : j.val < map.count.val)
+    (run : stream_limits_loop pools map n true complete a shared i = ok (0#i32,out)) :
+    (j.val < i.val → out.val[j.val]! = a.val[j.val]!) ∧
+    (i.val ≤ j.val → ∃ limit, mapped_limit pools map j n = ok (0#i32,limit) ∧
+      out.val[j.val]!.val ≤ limit.val) := by
+  unfold stream_limits_loop at run
+  rw [loop.eq_def] at run
+  obtain ⟨result,body,tail⟩ := bind_result run
+  dsimp only [stream_limits_loop.body] at body
+  obtain ⟨stop,inc,body⟩ := bind_result body
+  have plus := @UScalar.add_equiv .Usize n 2#usize
+  simp only [inc, RustM.match.ok] at plus
+  split at body
+  · split at body
+    · obtain ⟨⟨kind,_⟩,_,body⟩ := bind_result body
+      obtain ⟨⟨rc,limit⟩,chosen,body⟩ := bind_result body
+      change (if rc != 0#i32 then _ else _) = _ at body
+      split at body
+      · rename_i bad
+        simp only [RustM.ok.injEq] at body
+        subst result
+        simp at tail
+        exact (bne_iff_ne.mp bad tail.1).elim
+      rename_i good
+      have zero : rc = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
+      subst rc
+      obtain ⟨x,sel,body⟩ := bind_result body
+      obtain ⟨a',upd,body⟩ := bind_result body
+      obtain ⟨k,step,body⟩ := bind_result body
+      have inc' := @UScalar.add_equiv .Usize i 1#usize
+      simp only [step, RustM.match.ok] at inc'
+      have decrease : 63 - k.val < 63 - i.val := by scalar_tac
+      simp only [RustM.ok.injEq] at body
+      subst result
+      obtain ⟨prev,next⟩ := mapped_prefix pools map n complete a' out shared k j small active covered tail
+      have write : Array.update a i x ⦃ b =>
+          b.val[i.val]! = x ∧ ∀ z : Nat, z ≠ i.val → b.val[z]! = a.val[z]! ⦄ := by
+        step*
+        simp_all [global_simps]
+      rw [upd,spec_ok] at write
+      constructor
+      · intro earlier
+        exact (prev (by scalar_tac)).trans (write.2 _ (by omega))
+      · intro later
+        by_cases same : i = j
+        · subst i
+          have here : j < UScalar.cast .Usize map.count := by scalar_tac
+          simp only [ite_true,lift,bind_ok,here] at chosen
+          refine ⟨limit,chosen,?_⟩
+          rw [prev (by scalar_tac),write.1]
+          split_ifs at sel <;> simp at sel <;> subst x <;> scalar_tac
+        exact next (by scalar_tac)
+    · simp at body; subst result; simp at tail; rw [←tail]
+      exact ⟨fun _ => rfl,fun h => False.elim (by scalar_tac)⟩
+  · simp at body; subst result; simp at tail; rw [←tail]
+    exact ⟨fun _ => rfl,fun h => False.elim (by scalar_tac)⟩
+termination_by 63 - i.val
+decreasing_by exact decrease
+
+/-- The pool identity comes from column 2 of this router's reply.
+    Multiplying its limit by the actual membership fits that pool. -/
+def routerShare (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (j n : Usize) (limit : U16) : Prop :=
+  ∃ kind index q id members cap hits,
+    router j n = ok (kind,index) ∧ Array.index_usize map.queries j = ok q ∧
+    Array.index_usize q 0#usize = ok kind ∧ Array.index_usize q 1#usize = ok index ∧
+    Array.index_usize q 2#usize = ok id ∧
+    mapped_limit_loop map.count map.queries kind q 0#u32 0#usize = ok members ∧
+    pool_limit_loop pools kind id true core.num.U16.MAX 0#i32 0#usize = ok (cap,hits) ∧
+    limit.val * members.val ≤ cap.val
+
+private theorem mapped_share (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (j n : Usize) (limit : U16) (run : mapped_limit pools map j n = ok (0#i32,limit)) :
+    routerShare pools map j n limit := by
+  unfold mapped_limit at run
+  obtain ⟨⟨kind,index⟩,route,run⟩ := bind_result run
+  obtain ⟨q,query,run⟩ := bind_result run
+  obtain ⟨a,ha,run⟩ := bind_result run
+  split at run
+  · simp at run
+  rename_i good
+  have h : a = kind := by simpa only [bne_iff_ne,ne_eq,not_not] using good
+  subst a
+  obtain ⟨b,hb,run⟩ := bind_result run
+  split at run
+  · simp at run
+  rename_i right
+  have h : b = index := by simpa only [bne_iff_ne,ne_eq,not_not] using right
+  subst b
+  obtain ⟨members,count,run⟩ := bind_result run
+  obtain ⟨id,pool,run⟩ := bind_result run
+  have read := run
+  unfold pool_limit at read
+  obtain ⟨⟨cap,hits⟩,scan,_⟩ := bind_result read
+  exact ⟨kind,index,q,id,members,cap,hits,route,query,ha,hb,pool,count,scan,
+    pool_limit_capacity _ _ _ _ _ _ _ _ scan run⟩
+
+def matchedLimits (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (b : StreamBudget) : Prop :=
+  ∀ j : Usize, j.val < 63 → j.val < n.val + 2 → j.val < map.count.val →
+    ∃ limit, routerShare pools map j n limit ∧ b.limits.val[j.val]!.val ≤ limit.val
+
+theorem limits_mapped (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget)
+    (run : stream_limits pools map n mapped complete initial = ok (0#i32,budget))
+    (known : mapped = true) : matchedLimits pools map n budget := by
+  subst mapped
+  unfold stream_limits at run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨shared,_,run⟩ := bind_result run
+  obtain ⟨⟨code,out⟩,scan,run⟩ := bind_result run
+  simp at run
+  obtain ⟨rfl,rfl⟩ := run
+  intro j small active covered
+  obtain ⟨limit,chosen,bound⟩ := (mapped_prefix pools map n complete _ out shared _ j
+    small active covered scan).2 (Nat.zero_le _)
+  exact ⟨limit,mapped_share _ _ _ _ _ chosen,bound⟩
+
+/-- A successful budget uses the returned total verbatim. Only an
+    unsupported total query with complete mapping can omit this cap. -/
+def discovered {O : Type} (inst : ProfilerOs O) (r : RmIds) (os ready : O)
+    (n : Usize) (initial budget : StreamBudget) : Prop :=
+  ∃ before pools map mapped complete,
+    (∃ rc next, inst.rm_credit_pools os r = ok ((rc,pools),next)) ∧
+    (mapped = true → matchedLimits pools map n budget) ∧
+    stream_limits pools map n mapped complete {initial with total := budget.total} = ok (0#i32,budget) ∧
+    (inst.rm_total_credits before r = ok ((0#i32,budget.total),ready) ∨
+      (complete = true ∧ budget.total = core.num.U32.MAX ∧
+       ∃ code value, inst.rm_total_credits before r = ok ((code,value),ready) ∧
+         unsupported_rc code = ok true))
+
+private lemma limits_total (pools : rm_proto.CreditPools) (map : rm_proto.CreditMapping)
+    (n : Usize) (mapped complete : Bool) (initial budget : StreamBudget)
+    (run : stream_limits pools map n mapped complete initial = ok (0#i32,budget)) :
+    initial.total = budget.total := by
+  unfold stream_limits at run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨_,_,run⟩ := bind_result run
+  obtain ⟨⟨_,_⟩,_,run⟩ := bind_result run
+  simp at run
+  rw [←run.2]
+
+theorem stream_budget_origin {O : Type} (inst : ProfilerOs O) (os ready : O)
+    (r : RmIds) (n : Usize) (initial budget : StreamBudget)
+    (run : stream_budget inst os r n initial = ok (0#i32,ready,budget)) :
+    discovered inst r os ready n initial budget := by
+  unfold stream_budget at run
+  obtain ⟨⟨⟨rc,pools⟩,os1⟩,input,run⟩ := bind_result run
+  change (if rc != 0#i32 then _ else _) = _ at run
+  split at run
+  case' isTrue bad =>
+    obtain ⟨support,_,run⟩ := bind_result run
+    cases support
+    · simp at run; exact (bne_iff_ne.mp bad run.1).elim
+    simp only [ite_true] at run
+  all_goals
+    obtain ⟨_,_,run⟩ := bind_result run
+    obtain ⟨⟨before,_,mrc⟩,_,run⟩ := bind_result run
+    change (if mrc != 0#i32 then _ else _) = _ at run
+    split at run
+    case' isTrue bad =>
+      obtain ⟨support,_,run⟩ := bind_result run
+      cases support
+      · simp at run; exact (bne_iff_ne.mp bad run.1).elim
+      simp only [ite_true] at run
+  all_goals
+    obtain ⟨⟨⟨trc,total⟩,after⟩,query,run⟩ := bind_result run
+    obtain ⟨⟨map,complete⟩,_,run⟩ := bind_result run
+    change (if trc != 0#i32 then _ else _) = _ at run
+    split at run
+    case' isTrue bad =>
+      cases complete
+      · simp at run; exact (bne_iff_ne.mp bad run.1).elim
+      simp only [ite_true] at run
+      obtain ⟨support,unsupported,run⟩ := bind_result run
+      cases support
+      · simp at run; exact (bne_iff_ne.mp bad run.1).elim
+      simp only [ite_true,ite_eq_right (bne_iff_ne.mp bad),bind_ok] at run
+      obtain ⟨⟨code,b⟩,limits,run⟩ := bind_result run
+      simp at run
+      obtain ⟨rfl,rfl,rfl⟩ := run
+      have eq := limits_total _ _ _ _ _ _ _ limits
+      refine ⟨before,pools,map,decide (mrc = 0#i32),true,⟨rc,os1,input⟩,
+        limits_mapped _ _ _ _ _ _ _ limits,?_,Or.inr ⟨rfl,eq.symm,trc,total,query,unsupported⟩⟩
+      rw [←eq]
+      exact limits
+    · rename_i good
+      have eq : trc = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
+      subst trc
+      simp only [ite_true,bind_ok] at run
+      obtain ⟨⟨code,b⟩,limits,run⟩ := bind_result run
+      simp at run
+      obtain ⟨rfl,rfl,rfl⟩ := run
+      have eq := limits_total _ _ _ _ _ _ _ limits
+      refine ⟨before,pools,map,decide (mrc = 0#i32),complete,⟨rc,os1,input⟩,
+        limits_mapped _ _ _ _ _ _ _ limits,?_,Or.inl ?_⟩
+      · rw [←eq]; exact limits
+      · rw [←eq]; exact query
+
+/-- Every path from discovery to SET_CREDITS checks the entire request,
+    including a submission that returns an ioctl or firmware error. -/
+theorem set_stream_credits_ops_bounded {O : Type} (inst : ProfilerOs O) (os : O)
+    (r : RmIds) (c : U32) (top : rm_proto.Topology) (rc : I32) (final : O)
+    (run : set_stream_credits_ops inst os r c top = ok (rc, final)) :
+    (rc = (-22)#i32 ∧ final = os) ∨
+    ∃ n counts zero status ready budget,
+      logical_counts top = ok (n,counts) ∧
+      core.array.repeat 63#usize core.U16.Insts.CoreCloneClone 0#u16 = ok zero ∧
+      stream_budget inst os r n ⟨zero,0#u32⟩ = ok (status,ready,budget) ∧
+      ((status ≠ 0#i32 ∧ rc = status ∧ final = ready) ∨
+       (status = 0#i32 ∧ ∃ p, stream_request c n budget = ok p ∧
+        ((credits_fit p budget = ok false ∧ rc = (-28)#i32 ∧ final = ready) ∨
+         (withinBudget p.entries budget.limits p.count.val budget.total.val ∧
+          discovered inst r os ready n ⟨zero,0#u32⟩ budget ∧
+          poolSums p budget ∧ ∃ reply updated, inst.rm_cmd_credits ready r p = ok (reply,final,updated))))) := by
+  unfold set_stream_credits_ops at run
+  split at run
+  · left; simpa [eq_comm] using run
+  obtain ⟨⟨_,_⟩,_,run⟩ := bind_result run
+  obtain ⟨b,_,run⟩ := bind_result run
+  split at run
+  · left; simpa [eq_comm] using run
+  obtain ⟨⟨n,counts⟩,hc,run⟩ := bind_result run
+  obtain ⟨zero,hz,run⟩ := bind_result run
+  obtain ⟨⟨status,ready,budget⟩,hb,run⟩ := bind_result run
+  right
+  refine ⟨n,counts,zero,status,ready,budget,hc,hz,hb,?_⟩
+  change (if status != 0#i32 then ok (status,ready) else _) = _ at run
+  split at run
+  · rename_i bad
+    left
+    exact ⟨bne_iff_ne.mp bad, by simpa [eq_comm] using run⟩
+  rename_i good
+  right
+  have hzrc : status = 0#i32 := by simpa only [bne_iff_ne,ne_eq,not_not] using good
+  subst status
+  refine ⟨rfl,?_⟩
+  obtain ⟨p,hp,run⟩ := bind_result run
+  obtain ⟨pass,hf,run⟩ := bind_result run
+  refine ⟨p,hp,?_⟩
+  cases pass
+  · left; exact ⟨hf, by simpa [eq_comm] using run⟩
+  simp only [ite_true] at run
+  obtain ⟨⟨reply,after,updated⟩,submit,run⟩ := bind_result run
+  right
+  refine ⟨submitted_bound _ _ hf,stream_budget_origin _ _ _ _ _ _ _ hb,
+    submitted_pools _ _ hf,reply,updated,?_⟩
+  change (if reply = 0#i32 then (if updated.status != 0#u8 then ok ((-5)#i32, after) else ok (reply,after)) else ok (reply,after)) = _ at run
+  split_ifs at run <;> simp at run <;> rw [←run.2] <;> exact submit
+
+/-- After a power release failure the entire retry is one command. -/
+theorem retry_power_only {O : Type} (inst : ProfilerOs O) (s t u : O) (r : RmIds)
+    (ch : U32) (rc : I32) (bad : rc ≠ 0#i32)
+    (failed : inst.rm_cmd_stop_step s r ch false 1#u8 = ok (rc,t))
+    (retry : inst.rm_cmd_stop_step t r ch false 1#u8 = ok (0#i32,u)) :
+    release_stream_ops inst s r ch 1#u8 = ok (rc,t,1#u8) ∧
+    release_stream_ops inst t r ch 1#u8 = ok (0#i32,u,0#u8) := by
+  obtain ⟨j,h,step⟩ := release_no_duplicate inst t u r ch _ (by decide) retry
+  have hz : j = 0#u8 := by scalar_tac
+  rw [release_stream_step inst s t r ch _ _ (by decide) failed, ite_eq_right bad,
+    step,hz,release_finished]
+  exact ⟨rfl,rfl⟩
+
+/-- The saved cursor bounds every command of a retry. Changing the
+    response to any completed command has no effect, even on errors.
+    The next retry can only use a smaller or equal cursor. -/
+theorem release_suffix {O : Type} (inst other : ProfilerOs O) (s : O) (r : RmIds)
+    (ch : U32) (n : U8)
+    (responds : ∀ t (j : U8), j.val ≤ n.val → ∃ rc u, inst.rm_cmd_stop_step t r ch false j = ok (rc,u))
+    (agree : ∀ t (j : U8), j.val ≤ n.val →
+      inst.rm_cmd_stop_step t r ch false j = other.rm_cmd_stop_step t r ch false j) :
+    ∃ rc t k, release_stream_ops inst s r ch n = ok (rc,t,k) ∧
+      release_stream_ops other s r ch n = ok (rc,t,k) ∧ k.val ≤ n.val := by
+  by_cases z : n = 0#u8
+  · subst n; exact ⟨_,_,_,release_finished ..,release_finished ..,le_rfl⟩
+  obtain ⟨rc,u,cmd⟩ := responds s n le_rfl
+  have same := (agree s n le_rfl).symm.trans cmd
+  by_cases good : rc = 0#i32
+  · subst rc
+    obtain ⟨k,d,step⟩ := release_no_duplicate inst s u r ch n z cmd
+    obtain ⟨j,e,next⟩ := release_no_duplicate other s u r ch n z same
+    have eq : j = k := UScalar.eq_of_val_eq (by omega)
+    subst j
+    rw [step,next]
+    obtain ⟨code,v,last,h1,h2,le⟩ := release_suffix inst other u r ch k
+      (fun t i h => responds t i (by omega)) (fun t i h => agree t i (by omega))
+    exact ⟨code,v,last,h1,h2,by omega⟩
+  · rw [release_stream_step inst s u r ch n rc z cmd,
+      release_stream_step other s u r ch n rc z same, ite_eq_right good, ite_eq_right good]
+    exact ⟨rc,u,n,rfl,rfl,le_rfl⟩
+termination_by n.val
+decreasing_by omega
 
 end ProfilerFfiProof

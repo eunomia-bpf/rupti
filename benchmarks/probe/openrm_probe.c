@@ -245,10 +245,10 @@ static int batch_status(const char *phase, int rc, const rupti_batch *batch) {
 /* Called before the static probe reuses the scratch batch. */
 void probe_batch(const rupti_batch *batch) { batch_status("EXEC_REG_OPS", 0, batch); }
 
-/* The read-only counter register offsets come from the chip profile.
- * The packet ring is not a counter image. */
+/* A clock profile selects two or four domains. Explicit offsets always select four registers. */
 static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4],
-                    unsigned domains, int baseline) {
+                    unsigned clock_domains, int baseline) {
+    unsigned domains = clock_domains ? clock_domains : 4;
     rupti_batch b = {.count = domains, .mode = 1};
     uint32_t words[4] = {0}, delta[4];
     const uint32_t offsets[] = {0, 4, 8, 12};
@@ -266,10 +266,13 @@ static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4]
         words[i] = b.ops[i].value;
     }
     rc = rupti_counter_deltas(words, 4, prev, offsets, delta);
-    if (!rc && !baseline && domains == 2)
-        printf("[stream] counter_delta sm=%u tensor=%u\n", delta[0], delta[1]);
+    if (!rc && !baseline && !clock_domains)
+        printf("[stream] register_delta reg0=%u reg1=%u reg2=%u reg3=%u\n",
+               delta[0], delta[1], delta[2], delta[3]);
+    else if (!rc && !baseline && domains == 2)
+        printf("[stream] clock_delta sm0_clk=%u sm1_clk=%u\n", delta[0], delta[1]);
     else if (!rc && !baseline)
-        printf("[stream] counter_delta sm=%u tensor=%u l2=%u hbm=%u\n", delta[0], delta[1],
+        printf("[stream] clock_delta sm0_clk=%u sm1_clk=%u fbp_clk=%u sys_clk=%u\n", delta[0], delta[1],
                delta[2], delta[3]);
     return rc;
 }
@@ -290,9 +293,9 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     size_t gpcs = top->gpcs;
     int blackwell = top->blackwell;
     int rc = 0;
-    unsigned domains = pc ? 4 : pm_domain_count(top);
+
     uint32_t prev[4] = {0};
-    if (regs && (rc = counters(rm, regs, prev, domains, 1)))
+    if (regs && (rc = counters(rm, regs, prev, 0, 1)))
         return rc;
     Trigger queue = {.instance = instance};
     bool active = trigger || (kernel && !(top->architecture == 0x1b0 && top->implementation == 0xb));
@@ -383,7 +386,7 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
         get = span[2] - pending;
     }
     if (!rc && regs)
-        rc = counters(rm, regs, prev, domains, 0);
+        rc = counters(rm, regs, prev, 0, 0);
     if (queue.count) {
         int cleanup = close_trigger(&queue);
         fprintf(stderr, "[trigger] submissions=%u cleanup rc=%d\n", queue.serial, cleanup);
@@ -422,7 +425,8 @@ int main(int argc, char **argv) {
     int live = standalone || (argc > 2 && !strcmp(argv[2], "--cuda-pc-stream"));
     int pc_stream = live || (argc > 2 && !strcmp(argv[2], "--pc-stream"));
     int trigger = argc > 2 && !strcmp(argv[2], "--pm-trigger");
-    int stream = pm || trigger || pc_stream || (argc > 2 && !strcmp(argv[2], "--pma-stream"));
+    int stream = pm || trigger || pc_stream ||
+                 (argc > 2 && (!strcmp(argv[2], "--pma-stream") || !strcmp(argv[2], "--stream")));
     uint32_t duration = 3;
     int read_regs = argc == 8 && stream && !strcmp(argv[3], "--counters");
     if ((trigger && !read_regs) ||
@@ -430,9 +434,8 @@ int main(int argc, char **argv) {
          (!parse_u32(argv[1], &duration) || !duration || duration > INT_MAX)) ||
         (!pm && argc > 2 && !(argc == 3 && stream) && !read_regs)) {
         fprintf(stderr,
-                "usage: %s [seconds [--pma-stream|--pc-stream|--pm-trigger|--cuda-pc-stream "
-                "[--counters SM "
-                "TENSOR L2 HBM]]]\n",
+                "usage: %s [seconds [--pma-stream|--stream|--pc-stream|--pm-trigger|--cuda-pc-stream "
+                "[--counters REG0 REG1 REG2 REG3]]]\n",
                 argv[0]);
         return 2;
     }
@@ -731,7 +734,7 @@ int main(int argc, char **argv) {
                     if (!stream_rc) {
                         if (pm) {
                             stream_rc = pm_counters(&rm_pm, hsub, profile,
-                                                    program ? pm_domain_count(&topology) : 4);
+                                                    program ? pm_domain_count(&topology) : 0);
                         } else if (mb_rc || !map_buf.address) {
                             stream_rc = mb_rc ? mb_rc : -EFAULT;
                         } else if (pma.size != pma_size) {

@@ -117,7 +117,7 @@ extern "C" {
     fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn munmap(p: *mut u8, len: usize) -> i32;
 }
-struct SysProfilerOs;
+pub(super) struct SysProfilerOs;
 impl ProfilerOs for SysProfilerOs {
     fn rm_free(&mut self, r: RmIds) -> i32 {
         Rm::from_ids(r).io(
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn rupti_pm_program(
     out: *mut [u32; 9],
 ) -> i32 {
     borrow!(r,p,top;out);
-    let (rc, prof) = pm_program_ops(&mut SysProfilerOs, r.ids(), p, top);
+    let (rc, prof) = pm_program_ops(&mut SysProfilerOs, r.ids(), p, top, u32::MAX);
     if let Some(vals) = prof {
         *out = vals;
     }
@@ -608,6 +608,7 @@ pub(super) fn release_domains(
     v: pma::Variant,
     p: &ChipProfile,
     topo: (u32, u32, &[u32; 32]),
+    available: u32,
 ) -> i32 {
-    release_domains_ops(&mut SysProfilerOs, r.ids(), v, p, topo)
+    release_domains_ops(&mut SysProfilerOs, r.ids(), v, p, topo, available)
 }

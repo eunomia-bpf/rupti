@@ -14,8 +14,10 @@ int record_exec(const rupti_rm *rm, const rupti_profile *bounds, rupti_batch *b)
     (void)bounds;
     if (b->ops[0].op == 0) {
         assert(b->count == domains);
-        for (unsigned i = 0; i < domains; ++i)
+        for (unsigned i = 0; i < domains; ++i) {
+            b->ops[i].value = (reads + 1) * (i + 1);
             assert(b->ops[i].op == 0 && b->ops[i].offset == selected[i]);
+        }
         ++reads;
         return 0;
     }
@@ -32,8 +34,15 @@ static void check(rupti_topology top, const uint32_t profile[9], unsigned expect
     domains = expected;
     stops = reads = 0;
     assert(counters(&rm, selected, prev, pm_domain_count(&top), 1) == 0);
+    assert(counters(&rm, selected, prev, domains, 0) == 0);
     assert(stop_programmed(&rm, profile, &top) == -EIO);
-    assert(stops == expected && reads == 1);
+    assert(stops == expected && reads == 2);
+    const uint32_t explicit_regs[] = {0x10, 0x20, 0x30, 0x40};
+    selected = explicit_regs;
+    domains = 4;
+    assert(counters(&rm, selected, prev, 0, 1) == 0);
+    assert(counters(&rm, selected, prev, 0, 0) == 0);
+    assert(reads == 4);
 }
 
 int main(void) {

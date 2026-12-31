@@ -1,5 +1,5 @@
-// Command offsets, values and five configured global counters come from
-// the target's PMM profile. They are not part of the PMA packet format.
+// Only an explicit event profile supplies the five event registers.
+// Automatic profiles expose domain clocks at +0x78.
 #include "../../tests/abi/profiler_params.h"
 
 static int pmm_command(const rupti_rm *rm, const char *name, const uint32_t *pair) {
@@ -103,7 +103,7 @@ static int stop_programmed(const rupti_rm *rm, const uint32_t profile[9],
                            const rupti_topology *top) {
     int rc = 0;
     // Words 0..3 are START/RELEASE pairs for SM0. Words 4..7 are
-    // the selected domains' counter offsets, each at base + 0x78.
+    // the selected domains' clock offsets, each at base + 0x78.
     for (unsigned d = 0; d < pm_domain_count(top); ++d) {
         uint32_t base = profile[4 + d] - 0x78;
         uint32_t pair[] = {base + 0x9c, 0};
@@ -116,13 +116,13 @@ static int stop_programmed(const rupti_rm *rm, const uint32_t profile[9],
 
 static int pm_counters(const rupti_rm *rm, uint32_t sub, const uint32_t *profile,
                        unsigned domains) {
-    // The five-register attachment would read two unprogrammed domains on GB20B.
-    if (domains == 2) {
+    // Only the caller-supplied event profile goes through CUPTI.
+    if (domains != 0) {
         uint32_t prev[4] = {0};
-        int rc = counters(rm, profile + 4, prev, 2, 1);
+        int rc = counters(rm, profile + 4, prev, domains, 1);
         if (!rc)
             rc = workload();
-        return rc ? rc : counters(rm, profile + 4, prev, 2, 0);
+        return rc ? rc : counters(rm, profile + 4, prev, domains, 0);
     }
     // Use the same shared collector instance that the CUPTI shim resolves.
     void *lib = dlopen("librupti_cupti.so", RTLD_NOW | RTLD_GLOBAL);

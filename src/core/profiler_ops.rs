@@ -77,6 +77,24 @@ pub fn pm_stop_stage_ops<O: ProfilerOs>(
     rc
 }
 
+/// An owned stream releases a strict suffix in reverse acquisition order.
+/// The cursor always identifies the next outstanding RM command.
+pub fn release_stream_ops<O: ProfilerOs>(
+    os: &mut O,
+    r: RmIds,
+    channel: u32,
+    remaining: &mut u8,
+) -> i32 {
+    while *remaining != 0 {
+        let rc = os.rm_cmd_stop_step(r, channel, false, *remaining);
+        if rc != 0 {
+            return rc;
+        }
+        *remaining -= 1;
+    }
+    0
+}
+
 pub fn pm_stop_ops<O: ProfilerOs>(os: &mut O, r: RmIds, channel: u32, pc_flag: i32) -> i32 {
     if pc_flag < 0 || pc_flag > 1 {
         return -22;
@@ -1065,11 +1083,20 @@ pub fn pc_program_topology_ops<O: ProfilerOs>(
     batch_flush_ops(os, r, profile, &mut b, false)
 }
 
+fn domain_present(d: usize, available: u32) -> bool {
+    match d {
+        2 => available & (1 << 9) != 0,
+        3 => available & (1 << 12) != 0,
+        _ => true,
+    }
+}
+
 pub fn pm_program_ops<O: ProfilerOs>(
     os: &mut O,
     r: RmIds,
     profile: &ChipProfile,
     top: &Topology,
+    available: u32,
 ) -> (i32, Option<[u32; 9]>) {
     let (vrc, vo) = topology_variant(top);
     let Some(v) = vo else {
@@ -1090,6 +1117,10 @@ pub fn pm_program_ops<O: ProfilerOs>(
         4
     };
     while err == 0 && d < limit {
+        if !domain_present(d, available) {
+            d += 1;
+            continue;
+        }
         let base = domains[d];
         let mut i = 0u32;
         while err == 0 && i < 9 {
@@ -1111,6 +1142,10 @@ pub fn pm_program_ops<O: ProfilerOs>(
         let mut rd = 0usize;
         let mut rb_err = 0i32;
         while rb_err == 0 && rd < limit {
+            if !domain_present(rd, available) {
+                rd += 1;
+                continue;
+            }
             rb_err = batch_write_ops(os, r, profile, &mut b, domains[rd] + 0x9c, 0, 0);
             rd += 1;
         }
@@ -1283,95 +1318,178 @@ pub fn pm_topology_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top:
     pm_credits_ops(os, r, c, slice)
 }
 
-fn extra_share(capacity: u16) -> u16 {
-    if capacity < 16 {
-        capacity
+// RM identifies pools by (router kind, opaque ID). The stream uses
+// logical GPCs 0..n and one router each for FBP and SYS.
+fn router(i: usize, n: usize) -> (u8, u8) {
+    if i < n {
+        (2, i as u8)
+    } else if i == n {
+        (1, 0)
     } else {
-        16
+        (3, 0)
     }
 }
 
-pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<(u16, u16)>) {
-    let (rc, pools) = os.rm_credit_pools(r);
-    if rc != 0 {
-        return (rc, None);
-    }
-    if pools.count > 30 {
-        return (-71, None);
-    }
-    let (mut fbp, mut sys) = (0, 0);
-    let mut seen = false;
-    let mut i = 0usize;
-    while i < pools.count as usize {
-        let pool = &pools.pools[i];
-        if pool.kind == 1 {
-            seen = true;
-            fbp = extra_share(pool.total);
-        } else if pool.kind == 3 {
-            seen = true;
-            sys = extra_share(pool.total);
+fn pool_limit(pools: &CreditPools, kind: u8, id: u8, mapped: bool, members: u32) -> (i32, u16) {
+    let mut cap = u16::MAX;
+    let mut matches = 0;
+    let mut i = 0;
+    while i < pools.count as usize && i < 30 {
+        let p = &pools.pools[i];
+        if p.kind == kind && (!mapped || p.id == id) {
+            if p.total < cap {
+                cap = p.total;
+            }
+            matches += 1;
         }
         i += 1;
     }
-    if !seen {
-        (0, None)
-    } else if fbp == 0 || sys == 0 {
-        (-28, None)
-    } else {
-        (0, Some((fbp, sys)))
+    if matches == 0 || (mapped && matches != 1) {
+        return (-71, 0);
     }
+    let limit = credit_share(cap as u32, members) as u16;
+    (0, if kind != 2 && limit > 16 { 16 } else { limit })
 }
 
-fn stream_shares<O: ProfilerOs>(
+fn mapped_limit(pools: &CreditPools, map: &CreditMapping, i: usize, n: usize) -> (i32, u16) {
+    let (kind, index) = router(i, n);
+    let q = map.queries[i];
+    if q[0] != kind || q[1] != index {
+        return (-71, 0);
+    }
+    let mut members = 0;
+    let mut j = 0;
+    while j < map.count as usize && j < 63 {
+        let other = map.queries[j];
+        if other[0] == kind && other[2] == q[2] {
+            members += 1;
+        }
+        j += 1;
+    }
+    pool_limit(pools, kind, q[2], true, members)
+}
+
+fn stream_mapping<O: ProfilerOs>(
     os: &mut O,
     r: RmIds,
+    pools: &CreditPools,
     n: usize,
-    caps: Option<(u16, u16)>,
-) -> (i32, [u16; 32], u16, u16) {
-    let mut counts = [0; 32];
-    if let Some((fbp, sys)) = caps {
-        let Some(entries) = counts.get_mut(..n) else {
-            return (-22, counts, 0, 0);
-        };
-        let rc = mapped_credits_ops(os, r, entries);
-        if !unsupported_rc(rc) {
-            return (rc, counts, fbp, sys);
+    map: &mut CreditMapping,
+) -> i32 {
+    if pools.count == 0 {
+        return -95;
+    }
+    if pools.count > 30 {
+        return -71;
+    }
+    let mut extras = false;
+    let mut i = 0;
+    while i < pools.count as usize {
+        let kind = pools.pools[i].kind;
+        if kind == 1 || kind == 3 {
+            extras = true;
         }
+        i += 1;
     }
-    // A single total covers all routers, even if only the mapping is missing.
-    let (rc, total) = os.rm_total_credits(r);
+    let count = if extras { n + 2 } else { n };
+    map.count = count as u16;
+    i = 0;
+    while i < count && i < 63 {
+        let (kind, index) = router(i, n);
+        map.queries[i] = [kind, index, 0xff];
+        i += 1;
+    }
+    let rc = os.rm_credit_mapping(r, map);
     if rc != 0 {
-        return (rc, counts, 0, 0);
+        map.count = count as u16;
+        return rc;
     }
-    let share = credit_share(total, n as u32 + 2) as u16;
-    if share == 0 {
-        return (-28, counts, 0, 0);
+    if map.status != 0 || map.count as usize != count {
+        return -71;
     }
-    let (fbp, sys) = caps.unwrap_or((16, 16));
-    (
-        0,
-        [share; 32],
-        if fbp < share { fbp } else { share },
-        if sys < share { sys } else { share },
-    )
+    rc
 }
 
-pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: &Topology) -> i32 {
-    if c > 255 || topology_variant(top).1.is_none() {
-        return -22;
+pub struct StreamBudget {
+    pub limits: [u16; 63],
+    pub total: u32,
+}
+
+fn stream_budget<O: ProfilerOs>(os: &mut O, r: RmIds, n: usize, b: &mut StreamBudget) -> i32 {
+    let (rc, pools) = os.rm_credit_pools(r);
+    if rc != 0 && !unsupported_rc(rc) {
+        return rc;
     }
-    let (n, _) = logical_counts(top);
-    let (pool_rc, caps) = extra_credit_sys_ops(os, r);
-    if pool_rc != 0 && !unsupported_rc(pool_rc) {
-        return pool_rc;
+    let mut map = CreditMapping::empty();
+    let mrc = if rc == 0 {
+        stream_mapping(os, r, &pools, n, &mut map)
+    } else {
+        rc
+    };
+    if mrc != 0 && !unsupported_rc(mrc) {
+        return mrc;
     }
-    if caps.is_none() && !matches!(top.architecture, 0x180 | 0x1a0 | 0x1b0) {
-        return pm_topology_credits_ops(os, r, c, top);
+    let (trc, total) = os.rm_total_credits(r);
+    let complete = mrc == 0 && map.count as usize == n + 2;
+    if trc != 0 && (!complete || !unsupported_rc(trc)) {
+        return trc;
     }
-    let (qrc, counts, fbp_credits, sys_credits) = stream_shares(os, r, n, caps);
-    if qrc != 0 {
-        return qrc;
+    b.total = if trc == 0 { total } else { u32::MAX };
+    stream_limits(&pools, &map, n, mrc == 0, complete, b)
+}
+
+fn stream_limits(
+    pools: &CreditPools,
+    map: &CreditMapping,
+    n: usize,
+    mapped: bool,
+    complete: bool,
+    b: &mut StreamBudget,
+) -> i32 {
+    let shared = credit_share(b.total, n as u32 + 2) as u16;
+    let mut i = 0;
+    while i < n + 2 && i < 63 {
+        let (kind, _) = router(i, n);
+        let (err, limit) = if mapped && i < map.count as usize {
+            mapped_limit(pools, map, i, n)
+        } else if i < map.count as usize {
+            // Without IDs, budget for every router of this kind sharing
+            // the smallest possible pool.
+            pool_limit(pools, kind, 0, false, if i < n { n as u32 } else { 1 })
+        } else {
+            (0, if i < n { 40 } else { 16 })
+        };
+        if err != 0 {
+            return err;
+        }
+        b.limits[i] = if !complete && shared < limit {
+            shared
+        } else {
+            limit
+        };
+        i += 1;
     }
+    0
+}
+
+// Validate the final wire entries, including both non-GPC routers.
+fn credits_fit(p: &Credits, b: &StreamBudget) -> bool {
+    let mut left = b.total;
+    let mut i = p.count as usize;
+    let mut fits = i <= 63;
+    while fits && i != 0 {
+        i -= 1;
+        let x = p.entries[i][1];
+        if x == 0 || x > b.limits[i] || x as u32 > left {
+            fits = false;
+        } else {
+            left -= x as u32;
+        }
+    }
+    fits
+}
+
+fn stream_request(c: u32, n: usize, b: &StreamBudget) -> Credits {
     let mut p = Credits {
         channel: c as u8,
         count: (n + 2) as u8,
@@ -1379,16 +1497,32 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
         index: 0,
         entries: [[0; 2]; 63],
     };
-    let mut i = 0usize;
-    while i < n && i < 32 && i < 61 {
-        p.entries[i] = [2 | ((i as u16) << 8), counts[i]];
+    let mut i = 0;
+    while i < n + 2 && i < 63 {
+        let (kind, index) = router(i, n);
+        p.entries[i] = [kind as u16 | ((index as u16) << 8), b.limits[i]];
         i += 1;
     }
-    if n > counts.len() {
+    p
+}
+
+pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: &Topology) -> i32 {
+    if c > 255 || topology_variant(top).1.is_none() {
         return -22;
     }
-    p.entries[n] = [1, fbp_credits];
-    p.entries[n + 1] = [3, sys_credits];
+    let (n, _) = logical_counts(top);
+    let mut budget = StreamBudget {
+        limits: [0; 63],
+        total: 0,
+    };
+    let rc = stream_budget(os, r, n, &mut budget);
+    if rc != 0 {
+        return rc;
+    }
+    let mut p = stream_request(c, n, &budget);
+    if !credits_fit(&p, &budget) {
+        return -28;
+    }
     let rc = os.rm_cmd_credits(r, &mut p);
     // SET_CREDITS replaces all allocations. Never retry with a subset.
     if rc == 0 && p.status != 0 {
@@ -1404,6 +1538,7 @@ pub fn release_domains_ops<O: ProfilerOs>(
     v: pma::Variant,
     profile: &ChipProfile,
     topo: (u32, u32, &[u32; 32]),
+    available: u32,
 ) -> i32 {
     let Some(domains) = pma::initial_domains(v, topo.0, topo.1, topo.2) else {
         return -95;
@@ -1417,6 +1552,10 @@ pub fn release_domains_ops<O: ProfilerOs>(
         4
     };
     while err == 0 && d < limit {
+        if !domain_present(d, available) {
+            d += 1;
+            continue;
+        }
         err = batch_write_ops(os, r, profile, &mut b, domains[d] + 0x9c, 0, 0);
         d += 1;
     }

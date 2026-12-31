@@ -165,7 +165,7 @@ need their own calling convention and argument forwarding.
 
 Host discovery lists eight chips and 36 base metrics across 21 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
-suffixes yields 53 accepted spellings. The longest is 72 bytes. The metric
+suffixes yields 51 accepted spellings. The longest is 63 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
 `lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
 percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
@@ -199,7 +199,7 @@ v2 image to evaluation or counter data info returns `CUPTI_ERROR_INVALID_PARAMET
 and rates retain their values. Legacy headers lack peak rates, so DRAM and
 LTS throughput percentages evaluate to 0%. Vendor images remain incompatible.
 
-Supported metric groups (53 standard CUPTI/NVPW spellings across 35 verified
+Supported metric groups (51 standard CUPTI/NVPW spellings across 34 verified
 formulas, up to 127-byte names):
 
 * SM compute & issue: `sm__cycles_active.sum`,
@@ -209,8 +209,8 @@ formulas, up to 127-byte names):
   partitions aggregated in each sample), `sm__inst_issued.sum`,
   `sm__issue_active.avg.pct_of_peak_sustained_elapsed`,
   `sm__warps_active.avg.pct_of_peak_sustained_active`,
-  `sm__pipe_tensor_cycles_active{.sum,.avg.pct_of_peak_sustained_elapsed}` and
-  `sm__pipe_tensor_cycles_active_realtime{.sum,.avg.pct_of_peak_sustained_elapsed}`.
+  `sm__pipe_tensor_cycles_active.sum` and
+  `sm__pipe_tensor_cycles_active_realtime.sum`.
 * Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
   `lts__t_sector_hit_rate.pct`, and `dram__`/`dramc__`
   `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`.
@@ -225,6 +225,10 @@ formulas, up to 127-byte names):
 
 This list describes formula discovery. The periodic backend excludes
 NVLink, stall percentages and L2 hit rate even when a formula resolves.
+Tensor utilization (metric 5) is absent from discovery. Both Tensor aliases
+offer only the sum. The 96-byte snapshot holds elapsed cycles for TPC
+group 0, while the Tensor numerator comes from group 1. Snapshot bit 5
+still selects issued instructions.
 
 ### Interpreting memory throughput
 
@@ -273,6 +277,9 @@ pending, even when the close itself reported `-ENODEV`.
 
 Both auto-close exports stop an owned DMA stream before teardown. A stop
 failure preserves the DMA mapping and generation for another close attempt.
+Once close begins, Stop and close can retry cleanup. Start and drain return
+`-EBUSY`, and the collector hides its peaks and capabilities. Each completed
+RM release advances a cursor so a retry starts at the failed command.
 If a later release step fails, close retains the descriptors and generation
 and retries from the first unfinished step.
 
@@ -609,37 +616,40 @@ the mask against the units that armed successfully.
 | GB202 | `0x66ff` | PCIe read/write | Yes |
 | GB20B | `0xf7` | None | No |
 
-These masks assume two active TPCs. With one, the second TPC group
-is absent and bits 1 and 7 disappear (`0x667d` or `0x75`).
+These maximum masks assume two active TPCs and all listed peripherals.
+Zero FBP or LTC count disables LTS. DRAM needs a discrete device with
+active FBP and FBPA units. Integrated devices omit PCIe.
+With only one active TPC, the second group is absent and bits 1 and 7
+disappear (`0x667d` or `0x75`).
 The PMM banks follow physical selectors on sparse Hopper and Blackwell
 devices. GB100/GB110 uses PCIe signal `0x1617` alone at `0x24c000`.
 NVLink RX and TX require separate units `0x59` and `0x58`. Stall
 percentages need every signal group and an active-warps denominator
 from the same TPC population. Periodic Start rejects bits 8, 11–12
 and 15–19 before writing registers. Multi-pass L2 hit rate and stalls,
-separate NVLink collection and device-wide sums remain open in
+Tensor utilization, separate NVLink collection and device-wide sums remain open in
 [#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
 byte versus sector scaling awaits a live transfer measurement.
 
-The [verification results](../docs/verification.md) cover 604/604 core
-functions (836/836 including 232 loop definitions and bodies), with
-2,833 theorems across 27,888 audited declarations.
-Control-flow checks span 2,656 MIR bodies and 34,694 blocks in 44/44
+The [verification results](../docs/verification.md) cover 609/609 core
+functions (851/851 including 242 loop definitions and bodies), with
+2,851 theorems across 28,353 audited declarations.
+Control-flow checks span 2,671 MIR bodies and 34,951 blocks in 44/44
 Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 33,926 production
-SLOC. The verified core accounts for 10,321 (30.42%) and the native
-TCB for 23,605 (69.58%). The latter includes 113 atomic adapter SLOC
-and 23,492 FFI/C SLOC (2,368 FFI, 20,915 CUPTI and 209 headers).
+The [source budget](../tests/budget.sh) counts 34,136 production
+SLOC. The verified core accounts for 10,482 (30.71%) and the native
+TCB for 23,654 (69.29%). The latter includes 113 atomic adapter SLOC
+and 23,541 FFI/C SLOC (2,417 FFI, 20,915 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,866 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
-scores 13, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
+scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 81 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 84 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

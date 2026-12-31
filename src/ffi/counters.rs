@@ -9,11 +9,11 @@ use super::{
         MAX_GPUS,
     },
     profiler::{
-        release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
-        rupti_pm_stop, rupti_pm_stream_enable, rupti_pm_update, rupti_rm_free, rupti_rm_map,
-        rupti_rm_topology, rupti_rm_unmap, set_stream_credits, Mapping, Rm,
+        release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_start, rupti_pm_stream_enable,
+        rupti_pm_update, rupti_rm_free, rupti_rm_map, rupti_rm_topology, rupti_rm_unmap,
+        set_stream_credits, Mapping, Rm, SysProfilerOs,
     },
-    profiler_ops::{MapState, RmIds},
+    profiler_ops::{pm_program_ops, release_stream_ops, MapState, RmIds},
     rm::rupti_rm_sample,
     SavedErrno,
 };
@@ -357,16 +357,39 @@ impl CounterOs for SysCounterOs {
     fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32 {
         unsafe { rupti_pm_start(&rm_from_ids(prof), stream, 0) }
     }
-    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32 {
-        unsafe { rupti_pm_stop(&rm_from_ids(prof), channel, 0) }
+    fn pm_stop(&mut self, prof: RmIds, channel: u32, remaining: &mut u8) -> i32 {
+        release_stream_ops(&mut SysProfilerOs, prof, channel, remaining)
     }
     fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32 {
         set_stream_credits(&rm_from_ids(prof), channel, top)
     }
-    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]) {
-        let mut profile = [0u32; 9];
-        let rc = unsafe { rupti_pm_program(&rm_from_ids(prof), bounds, top, &mut profile) };
-        (rc, profile)
+    fn pm_program(
+        &mut self,
+        prof: RmIds,
+        bounds: &ChipProfile,
+        top: &Topology,
+    ) -> (i32, [u32; 9], u32) {
+        let sub = Rm {
+            object: prof.parent,
+            ..rm_from_ids(prof)
+        };
+        let v = pma::variant(top.architecture, top.implementation);
+        let mut integrated = 0;
+        let discrete = pma::is_discrete_dram_device(
+            v,
+            self.cuda.ok().and_then(|(attr, dev)| {
+                (unsafe { attr(&mut integrated, 18, dev) } == 0).then_some(integrated as u32)
+            }),
+        );
+        // FB_GET_INFO_V2: active FBP, partition (FBPA), and LTC counts.
+        let available = pma::available_units(
+            fb_query(&sub, 0x19),
+            fb_query(&sub, 4),
+            fb_query(&sub, 0x22),
+            discrete,
+        );
+        let (rc, profile) = pm_program_ops(&mut SysProfilerOs, prof, bounds, top, available);
+        (rc, profile.unwrap_or_default(), available)
     }
     fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32 {
         unsafe { rupti_pm_stream_enable(&rm_from_ids(prof), bounds, top) }
@@ -409,8 +432,9 @@ impl CounterOs for SysCounterOs {
         v: pma::Variant,
         bounds: &ChipProfile,
         topo: (u32, u32, &[u32; 32]),
+        available: u32,
     ) -> i32 {
-        release_domains(&rm_from_ids(prof), v, bounds, topo)
+        release_domains(&rm_from_ids(prof), v, bounds, topo, available)
     }
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
         let mut time = Sample::default();
@@ -468,6 +492,9 @@ fn attach(source: Source, extra: [u32; 15], peak: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn rupti_pm_detach(ordinal: u32) -> i32 {
     access(ordinal, |slot, state| {
+        if closing(state) {
+            return -16;
+        }
         let rc = detach_slot_ops(state);
         if state.is_none() {
             clear_peaks(slot);
@@ -547,11 +574,15 @@ pub unsafe extern "C" fn rupti_pm_snapshot(
 }
 
 fn fb_info(src: &Source, index: u32) -> u32 {
-    use crate::rm_proto::{FbInfoEntry, FbInfoV2, FB_GET_INFO_V2};
     let sub = Rm {
         object: src.subdevice,
         ..rm_from_ids(src.profiler)
     };
+    fb_query(&sub, index)
+}
+
+fn fb_query(sub: &Rm, index: u32) -> u32 {
+    use crate::rm_proto::{FbInfoEntry, FbInfoV2, FB_GET_INFO_V2};
     // Request independently so an unsupported index cannot hide the other result.
     let mut frame = FbInfoV2 {
         list_size: 1,
@@ -722,7 +753,17 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32
     -16
 }
 
+fn closing(state: &Option<ActiveState>) -> bool {
+    state
+        .as_ref()
+        .and_then(|a| a.owned.as_ref())
+        .is_some_and(|c| c.closing)
+}
+
 fn auto_open_inner(ordinal: u32, slot: &Slot, state: &mut Option<ActiveState>) -> i32 {
+    if closing(state) {
+        return -16;
+    }
     if state.is_some() {
         return 0;
     }
@@ -747,6 +788,9 @@ pub unsafe extern "C" fn rupti_pm_auto_open_peaks(ordinal: u32, out: *mut [u64; 
         return -22;
     }
     access(ordinal, |slot, state| {
+        if closing(state) {
+            return -16;
+        }
         if state.is_some() {
             return -17; // EEXIST: only a new collector transfers ownership.
         }
@@ -785,8 +829,12 @@ pub extern "C" fn rupti_pm_supported_counters(ordinal: u32, generation: u64) -> 
     access_gen(ordinal, generation, |_, state| {
         let Some(active) = state else { return -19 };
         match active.owned.as_ref() {
+            Some(c) if c.closing => -19,
             Some(c) => match c.programmed {
-                Some(v) => pma::topology_counter_mask(v, c.gpcs, c.max_tpc, &c.gpc_masks) as i32,
+                Some(v) => {
+                    pma::topology_counter_mask(v, c.gpcs, c.max_tpc, &c.gpc_masks, c.mux.available)
+                        as i32
+                }
                 None => -19,
             },
             None if active.peak != 0 => crate::cupti_ops::PM_ALL_METRICS as i32,
@@ -814,6 +862,10 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
+        // Invalidate lock-free peak reads but retain the generation for cleanup.
+        if state.as_ref().is_some_and(|a| a.owned.is_some()) {
+            slot.peak_pid.store(0, Ordering::Release);
+        }
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {
             clear_peaks(slot);

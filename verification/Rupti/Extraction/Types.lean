@@ -201,9 +201,10 @@ structure counter_ops.StreamAcc where
   cur_sm0_parts : Std.U32
 
 /-- [rupti::counter_ops::MuxJournal]
-    Source: 'src/core/counter_ops.rs', lines 79:0-82:1
+    Source: 'src/core/counter_ops.rs', lines 79:0-83:1
     Visibility: public -/
 structure counter_ops.MuxJournal where
+  available : Std.U32
   dirty : Std.U32
   saved : Array Std.U32 16#usize
 
@@ -218,9 +219,11 @@ structure profiler_ops.MapState where
   address : Std.Usize
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 84:0-98:1
+    Source: 'src/core/counter_ops.rs', lines 85:0-101:1
     Visibility: public -/
 structure counter_ops.ClientState where
+  closing : Bool
+  release_remaining : Std.U8
   root : profiler_ops.RmIds
   gpu : Std.I32
   map_fd : Std.I32
@@ -236,7 +239,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 100:0-106:1
+    Source: 'src/core/counter_ops.rs', lines 103:0-109:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -272,7 +275,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 122:0-149:1
+    Source: 'src/core/counter_ops.rs', lines 125:0-152:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -368,7 +371,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 151:0-184:1
+    Source: 'src/core/counter_ops.rs', lines 154:0-193:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -381,11 +384,13 @@ structure counter_ops.CounterOs (Self : Type _) where
   pm_open : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
   pm_start : Self → profiler_ops.RmIds → rm_proto.Stream → RustM (Std.I32
     × Self × rm_proto.Stream)
-  pm_stop : Self → profiler_ops.RmIds → Std.U32 → RustM (Std.I32 × Self)
+  pm_stop : Self → profiler_ops.RmIds → Std.U32 → Std.U8 → RustM
+    (Std.I32 × Self × Std.U8)
   set_stream_credits : Self → profiler_ops.RmIds → Std.U32 →
     rm_proto.Topology → RustM (Std.I32 × Self)
   pm_program : Self → profiler_ops.RmIds → pma.ChipProfile →
-    rm_proto.Topology → RustM ((Std.I32 × (Array Std.U32 9#usize)) × Self)
+    rm_proto.Topology → RustM ((Std.I32 × (Array Std.U32 9#usize) ×
+    Std.U32) × Self)
   pm_stream_enable : Self → profiler_ops.RmIds → pma.ChipProfile →
     rm_proto.Topology → RustM (Std.I32 × Self)
   pm_exec : Self → profiler_ops.RmIds → pma.ChipProfile → rm_proto.Batch
@@ -398,7 +403,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     (Std.I32 × Self × profiler_ops.MapState)
   release_domains : Self → profiler_ops.RmIds → pma.Variant →
     pma.ChipProfile → (Std.U32 × Std.U32 × (Array Std.U32 32#usize)) →
-    RustM (Std.I32 × Self)
+    Std.U32 → RustM (Std.I32 × Self)
   rm_sample_gpu : Self → Std.I32 → Std.U32 → Std.U32 → RustM ((Std.I32
     × Std.U64) × Self)
   acquire_fence : Self → RustM Self
@@ -406,7 +411,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1230:0-1234:1
+    Source: 'src/core/pma.rs', lines 1260:0-1264:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -414,7 +419,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1532:0-1542:1
+    Source: 'src/core/pma.rs', lines 1563:0-1573:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -818,6 +823,13 @@ structure profiler_ops.ProfilerOs (Self : Type _) where
   rm_total_credits : Self → profiler_ops.RmIds → RustM ((Std.I32 ×
     Std.U32) × Self)
   probe_batch : Self → rm_proto.Batch → RustM Self
+
+/-- [rupti::profiler_ops::StreamBudget]
+    Source: 'src/core/profiler_ops.rs', lines 1413:0-1416:1
+    Visibility: public -/
+structure profiler_ops.StreamBudget where
+  limits : Array Std.U16 63#usize
+  total : Std.U32
 
 /-- Trait declaration: [rupti::ring::RingOps]
     Source: 'src/core/ring.rs', lines 134:0-146:1

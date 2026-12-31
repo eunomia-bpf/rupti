@@ -647,6 +647,16 @@ pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) ->
     }
 }
 
+/// A periodic image has one elapsed word (group 0). Tensor cycles
+/// come from group 1, so only their raw sum has a valid plan (#86).
+pub fn periodic_metric_slot_mask(metric: u32) -> u32 {
+    if metric == 5 {
+        0
+    } else {
+        metric_slot_mask(metric)
+    }
+}
+
 /// Bitmask of hardware counter slots (`delta[0..20]`) required to evaluate
 /// canonical metric `metric`. Returns `0` for unknown metric IDs so metric
 /// spellings and aliases decouple cleanly from the 20-bit counter-slot plan.
@@ -958,11 +968,11 @@ pub fn pmm_tpc_mux_slot_mask(group: u32) -> u32 {
 
 /// Broadcast unit-level PM signal-generator enables `(offset, value, mask)`
 /// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
+/// SM_PM_CTRL is set exclusively by the group-specific unicast writes.
 pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     match v {
         Variant::Gb202 => match i {
             0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x424304, 0x0080_8081, 0x00ff_ffff)),
             2 => Some((0x17e350, 0x21, 0x1fff)),
             3 => Some((0x9a01e0, 0x6c1, 0x1ff1)),
             4 => Some((0x17e378, 0, 0xfe0)),
@@ -971,7 +981,6 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
         },
         Variant::Gb100 => match i {
             0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x424304, 0x8080_8081, 0x80ff_ffff)),
             2 => Some((0x1c6350, 0x21, 0x1fff)),
             3 => Some((0x9a01e0, 0x561, 0x1ff1)),
             4 => Some((0x1c6378, 0, 0xfe0)),
@@ -980,7 +989,6 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
         },
         Variant::Hopper => match i {
             0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x424304, 0x8080_8081, 0x80ff_ffff)),
             2 => Some((0x17e350, 1, 0x7ff)),
             3 => Some((0x9a01e0, 0x5a1, 0xff1)),
             4 => Some((0x17e378, 0, 0x7e0)),
@@ -989,7 +997,6 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
         },
         Variant::Gb20b => match i {
             0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x424304, 0x0080_8081, 0x00ff_ffff)),
             2 => Some((0x1c6350, 0x21, 0x1fff)),
             3 => Some((0x1c6378, 0, 0xfe0)),
             _ => None,
@@ -1019,15 +1026,38 @@ pub fn pmm_supported_counter_mask(v: Variant) -> u32 {
 }
 
 /// Only groups 0 and 1 supply complete single-pass counters.
-pub fn stream_routes(v: Variant, _required: u32) -> u32 {
-    match v {
-        Variant::Gb20b => 0x40f,
-        _ => 0x160f,
-    }
+pub fn stream_routes(v: Variant, available: u32) -> u32 {
+    available
+        & match v {
+            Variant::Gb20b => 0x40f,
+            _ => 0x160f,
+        }
 }
 
-pub fn topology_counter_mask(v: Variant, gpcs: u32, max: u32, masks: &[u32; 32]) -> u32 {
-    let mut units = stream_routes(v, 0);
+/// Physical PMM slots. DRAM needs an active FBPA, LTS a live LTC,
+/// and both need a framebuffer partition. SYS PCIe is discrete only.
+pub fn available_units(fbp: u32, fbpa: u32, ltc: u32, discrete: bool) -> u32 {
+    let mut units = 0xf;
+    if fbp != 0 && fbpa != 0 && discrete {
+        units |= 1 << 9;
+    }
+    if fbp != 0 && ltc != 0 {
+        units |= 1 << 10;
+    }
+    if discrete {
+        units |= 1 << 12;
+    }
+    units
+}
+
+pub fn topology_counter_mask(
+    v: Variant,
+    gpcs: u32,
+    max: u32,
+    masks: &[u32; 32],
+    available: u32,
+) -> u32 {
+    let mut units = stream_routes(v, available);
     if pmm_stream_tpc_slot(gpcs, max, masks, 0).is_none() {
         units &= !pmm_tpc_mux_slot_mask(0);
     }
@@ -1377,7 +1407,7 @@ fn metric_control(profile: u32, five: bool, i: u32) -> u32 {
             _ => 0x0010_000f,
         },
         14 => match profile {
-            0 => 0x0c40_0001,
+            0 => 0x0208_0001,
             1 | 3 | 8 | 11 => 0x0208_0001,
             2 => 0x0c38_001f,
             5..=7 if five => 0x0c38_001f,
@@ -1415,6 +1445,7 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
             _ => 0,
         },
         10 => match profile {
+            0 => 0x0800_0000,
             1 | 3 | 8 | 11 => 0x0300_0000,
             _ => 0,
         },
@@ -1429,7 +1460,7 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
         13..=16 => metric_control(profile, five, i),
         17 => signals.1,
         18 => match profile {
-            1 | 3 | 8 | 11 => 0x0000_ff00,
+            0 | 1 | 3 | 8 | 11 => 0x0000_ff00,
             _ => 0,
         },
         19 => signals.2,

@@ -15,8 +15,8 @@ use rupti::cupti_ops::{
     PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_metric_with_peaks, lts_window_representable, metric_slot_mask, sysclk_cycles_to_ns,
-    throughput_window_representable, SampleRing,
+    eval_metric_with_peaks, lts_window_representable, periodic_metric_slot_mask,
+    sysclk_cycles_to_ns, throughput_window_representable, SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -91,7 +91,7 @@ static METRICS: [MetricGroup; 3] = [
         c"sm__warps_active", c"Active warps relative to peak", c"sm", c"percent",
             [c".avg.pct_of_peak_sustained_active" => 3];
         c"sm__pipe_tensor_cycles_active", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+            [c".sum" => 4];
         c"l1tex__t_sectors", c"L1 texture cache sectors", c"l1tex", c"sector",
             [c".sum" => 6];
         c"lts__t_sectors", c"L2 cache sectors", c"lts", c"sector",
@@ -111,7 +111,7 @@ static METRICS: [MetricGroup; 3] = [
         c"pcie__write_bytes", c"PCIe bytes written", c"pcie", c"byte",
             [c".sum" => 15, c".sum.per_second" => 30];
         c"sm__pipe_tensor_cycles_active_realtime", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4, c".avg.pct_of_peak_sustained_elapsed" => 5];
+            [c".sum" => 4];
         c"dramc__bytes", c"DRAM bytes transferred", c"dram", c"byte",
             [c".sum" => 9, c".sum.per_second" => 24];
         c"dramc__bytes_read", c"DRAM bytes read", c"dram", c"byte",
@@ -743,7 +743,7 @@ unsafe fn select_metrics(
         let Some(id) = buf.get(..len).and_then(find_metric) else {
             return 27;
         };
-        let slot_mask = metric_slot_mask(id);
+        let slot_mask = periodic_metric_slot_mask(id);
         if slot_mask == 0 {
             return 27;
         }

@@ -64,7 +64,10 @@ diff -u tests/abi/layout.abi "$out/layout.abi"
 CC="$cc" benchmarks/build_probe.sh "$out/openrm_probe" "${triple:-}"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -Iinclude tests/c/probe_domains.c \
     -Wl,--gc-sections "$archive" -ldl -o "$out/probe_domains"
-run "$out/probe_domains"
+run "$out/probe_domains" > "$out/probe_domains.log"
+grep -Fx '[stream] clock_delta sm0_clk=1 sm1_clk=2 fbp_clk=3 sys_clk=4' "$out/probe_domains.log"
+grep -Fx '[stream] clock_delta sm0_clk=1 sm1_clk=2' "$out/probe_domains.log"
+grep -Fx '[stream] register_delta reg0=1 reg1=2 reg2=3 reg3=4' "$out/probe_domains.log"
 # Force every archive member into the link.
 echo 'int main(void){return 0;}' | "$cc" -x c - -x none -Wl,--whole-archive "$archive" -Wl,--no-whole-archive,-z,defs -pthread -o "$out/link"
 run "$out/link"

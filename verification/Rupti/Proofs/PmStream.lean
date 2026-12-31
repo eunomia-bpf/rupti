@@ -340,7 +340,7 @@ theorem write_window (v : Variant) (off : U32) :
   simp [chipBounds, counter_ops.BOUNDS,global_simps]
 
 private abbrev muxOk (_v : Variant) (i off val mask : U32) :=
-  i.val < 10 ∧ off.val % 4 = 0 ∧
+  off.val ≠ 0x424304 ∧ i.val < 10 ∧ off.val % 4 = 0 ∧
   (off.val + 4 ≤ 0x2000000) ∧
   mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32
 
@@ -777,38 +777,162 @@ theorem selected_slots_disjoint (v : Variant) (groups limit : U32)
   rw [al,br]
   exact pairwise_disjoint v groups limit l r hl hr distinct
 
-private lemma dc_total (v : Variant) :
+private def fiveInput : Variant → Bool
+  | .Hopper | .Gb100 => true
+  | _ => false
+
+/-- Watchbus signal bytes in register order +50, +40, +48, +58. -/
+def signalWords (v : Variant) (p tag : U32) : U32 × U32 × U32 × U32 :=
+  let dc := fiveInput v
+  match p with
+  | 0#uscalar => (0x1b1a1918#u32, match v with
+      | .Ada => 0xae1d1c#u32
+      | _ => 0x171d1c#u32, 0#u32, 0#u32)
+  | 1#uscalar => (if dc then 0x74645444#u32 else 0x84746454#u32, 0#u32, 0#u32, 0#u32)
+  | 2#uscalar => if dc then (0x79787776#u32,0x7d7c7b7a#u32,0x7f7e#u32,0#u32)
+                 else (0x89888786#u32,0x9291908a#u32,0x9493#u32,0#u32)
+  | 3#uscalar => (if dc then 0x6f5f4f3f#u32 else 0x7f6f5f4f#u32, 0#u32, 0#u32, 0#u32)
+  | 4#uscalar => (0x16#u32,0#u32,0#u32,0#u32)
+  | 5#uscalar =>
+    let normal := if dc then (0x3e3d3c3b#u32,0x4d4c4b3f#u32,0x5c5b4f4e#u32,0x5f5e5d#u32)
+                  else (0x4e4d4c4b#u32,0x5e5d5c5b#u32,0x6e6d6c6b#u32,0x7e7d7c7b#u32)
+    match v with
+    | .Hopper => if tag = 0x3fa#u32 then (0x43424140#u32,0x52515044#u32,0x61605453#u32,0x646362#u32)
+                 else normal
+    | _ => normal
+  | 6#uscalar => if dc then (0x43424140#u32,0x52515044#u32,0x61605453#u32,0x646362#u32)
+                 else (0x53525150#u32,0x63626160#u32,0x73727170#u32,0x83828180#u32)
+  | 7#uscalar => if dc then (0x39383736#u32,0x4847463a#u32,0x57564a49#u32,0x5a5958#u32)
+                 else (0x49484746#u32,0x59585756#u32,0x69686766#u32,0x79787776#u32)
+  | 8#uscalar => (0x1716#u32,0#u32,0#u32,0#u32)
+  | 9#uscalar => (0x19181716#u32,0x1c#u32,0#u32,0#u32)
+  | 10#uscalar => (0x1c#u32,0#u32,0#u32,0#u32)
+  | _ => (match v with
+      | .Gb100 => 0x1617#u32
+      | .Hopper => 0x3938#u32
+      | .Gb20b => 0#u32
+      | _ => 0x5958#u32, 0#u32,0#u32,0#u32)
+
+private lemma dc_exact (v : Variant) :
     (match v with
      | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b => ok false
      | .Hopper => ok true
      | .Ada | .Gb202 => ok false
      | .Gb100 => ok true
-     | .Gb20b => ok false : RustM Bool) ⦃ _ => True ⦄ := by
-  cases v <;> simp [global_simps]
+     | .Gb20b => ok false : RustM Bool) ⦃ b => b = fiveInput v ⦄ := by
+  cases v <;> simp [global_simps,fiveInput]
 
-private lemma signals_total (v : Variant) (profile tag : U32) :
-    watchbus v profile tag ⦃ _ => True ⦄ := by
-  unfold watchbus
-  apply spec_bind (dc_total v)
-  intro dc _
-  split <;> first
-    | (solve | split_ifs <;> simp [global_simps])
-    | (cases v <;> simp [global_simps] <;> split_ifs <;> simp [global_simps])
+theorem signals_exact (v : Variant) (profile tag : U32) :
+    watchbus v profile tag ⦃ r => r = signalWords v profile tag ⦄ := by
+  cases v <;> simp only [watchbus,signalWords,fiveInput,bind_ok] <;>
+    split <;> simp [global_simps]; split <;> simp_all [global_simps]
 
-private lemma metric_value_total (v : Variant) (profile tag i : U32) :
-    metric_value v profile tag i ⦃ _ => True ⦄ := by
+def controlWord (p : U32) (five : Bool) (i : U32) : U32 :=
+  match i with
+  | 13#uscalar => match p with
+    | 0#uscalar => 0x0c10003f#u32
+    | 1#uscalar | 3#uscalar | 4#uscalar | 8#uscalar | 10#uscalar | 11#uscalar => 0x80001#u32
+    | 2#uscalar => 0x0c10001f#u32
+    | _ => if 5#u32 ≤ p ∧ p ≤ 7#u32 then (if five then 0x0c10001f#u32 else 0x0c10000f#u32)
+           else 0x10000f#u32
+  | 14#uscalar => match p with
+    | 0#uscalar | 1#uscalar | 3#uscalar | 8#uscalar | 11#uscalar => 0x02080001#u32
+    | 2#uscalar => 0x0c38001f#u32
+    | _ => if 5#u32 ≤ p ∧ p ≤ 7#u32 then (if five then 0x0c38001f#u32 else 0x0c30000f#u32)
+           else 0#u32
+  | 15#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0x04080001#u32
+    | _ => if 5#u32 ≤ p ∧ p ≤ 7#u32 then (if five then 0x0c60001f#u32 else 0x0c50000f#u32)
+           else 0#u32
+  | 16#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0x06080001#u32
+    | _ => if 5#u32 ≤ p ∧ p ≤ 7#u32 then (if five then 0#u32 else 0x0c70000f#u32)
+           else 0#u32
+  | _ => 0#u32
+
+theorem control_exact (p i : U32) (five : Bool) :
+    metric_control p five i ⦃ x => x = controlWord p five i ⦄ := by
+  unfold metric_control controlWord
+  split <;> first | (solve | simp [global_simps]) | (split <;> split_ifs <;> simp_all [global_simps])
+
+private def registerWord (w : U32 × U32 × U32 × U32) (five : Bool) (p tag i : U32) : U32 :=
+  match i with
+  | 1#uscalar => 1#u32
+  | 0#uscalar => 0#u32
+  | 6#uscalar => 0x100#u32
+  | 7#uscalar => 0x08000000#u32
+  | 8#uscalar => 0x0a000000#u32
+  | 9#uscalar => match p with
+    | 1#uscalar | 3#uscalar | 4#uscalar | 8#uscalar | 10#uscalar | 11#uscalar => 0x02000000#u32
+    | 9#uscalar => 0x06000000#u32
+    | _ => 0#u32
+  | 10#uscalar => match p with
+    | 0#uscalar => 0x08000000#u32
+    | 1#uscalar | 3#uscalar | 8#uscalar | 11#uscalar => 0x03000000#u32
+    | _ => 0#u32
+  | 11#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0x04000000#u32
+    | _ => 0#u32
+  | 12#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0x05000000#u32
+    | _ => 0#u32
+  | 17#uscalar => w.2.1
+  | 18#uscalar => match p with
+    | 0#uscalar | 1#uscalar | 3#uscalar | 8#uscalar | 11#uscalar => 0xff00#u32
+    | _ => 0#u32
+  | 19#uscalar => w.2.2.1
+  | 20#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0xff00#u32
+    | _ => 0#u32
+  | 21#uscalar => w.1
+  | 22#uscalar => match p with
+    | 1#uscalar | 3#uscalar | 4#uscalar | 8#uscalar | 9#uscalar | 10#uscalar | 11#uscalar => 0xff00#u32
+    | _ => 0#u32
+  | 23#uscalar => w.2.2.2
+  | 24#uscalar => match p with
+    | 1#uscalar | 3#uscalar => 0xff00#u32
+    | _ => 0#u32
+  | 25#uscalar => 2#u32
+  | 26#uscalar => 0x04000000#u32
+  | 27#uscalar => tag
+  | _ => if 2#u32 ≤ i ∧ i ≤ 5#u32 then 0#u32
+         else if 13#u32 ≤ i ∧ i ≤ 16#u32 then controlWord p five i else 5#u32
+
+def programWord (v : Variant) (p tag i : U32) : U32 :=
+  registerWord (signalWords v p tag) (fiveInput v) p tag i
+
+set_option maxHeartbeats 1000000 in
+theorem metric_value_exact (v : Variant) (profile tag i : U32) :
+    metric_value v profile tag i ⦃ value => value = programWord v profile tag i ⦄ := by
   unfold metric_value
-  apply spec_bind (signals_total v profile tag)
-  rintro ⟨a,b,c,d⟩ _
-  apply spec_bind (dc_total v)
-  intro five _
-  have ctrl : metric_control profile five i ⦃ _ => True ⦄ := by
-    unfold metric_control
-    split <;> first | (solve | simp [global_simps]) | (split <;> (try split_ifs) <;> simp [global_simps])
-  split <;> first
-    | (solve | simp [global_simps])
-    | (solve | split <;> simp [global_simps])
-    | (split_ifs <;> first | exact ctrl | simp [global_simps])
+  apply spec_bind (signals_exact v profile tag)
+  intro w hw
+  apply spec_bind (dc_exact v)
+  intro five hf
+  unfold programWord
+  simp only [← hw, ← hf]
+  clear hw hf
+  unfold registerWord
+  rcases w with ⟨a,b,c,d⟩
+  split
+  all_goals try (solve | simp only [spec_ok])
+  all_goals try (solve | split <;> simp only [spec_ok])
+  all_goals try (solve | exact (spec_ok _).mpr rfl)
+  split_ifs <;> simp_all only [spec_ok, not_true_eq_false, and_self, and_false, false_and] <;>
+    apply control_exact
+
+def programOffset (i : U32) : U32 :=
+  match i with
+  | 0#uscalar => 156#u32 | 1#uscalar => 236#u32 | 2#uscalar => 264#u32
+  | 3#uscalar => 272#u32 | 4#uscalar => 256#u32 | 5#uscalar => 292#u32
+  | 6#uscalar => 200#u32 | 7#uscalar => 48#u32 | 8#uscalar => 52#u32
+  | 9#uscalar => 0#u32 | 10#uscalar => 4#u32 | 11#uscalar => 8#u32
+  | 12#uscalar => 12#u32 | 13#uscalar => 32#u32 | 14#uscalar => 36#u32
+  | 15#uscalar => 40#u32 | 16#uscalar => 44#u32 | 17#uscalar => 64#u32
+  | 18#uscalar => 68#u32 | 19#uscalar => 72#u32 | 20#uscalar => 76#u32
+  | 21#uscalar => 80#u32 | 22#uscalar => 84#u32 | 23#uscalar => 88#u32
+  | 24#uscalar => 92#u32 | 25#uscalar => 108#u32 | 26#uscalar => 264#u32
+  | 27#uscalar => 296#u32 | _ => 156#u32
 
 private lemma metric_offset_bounds (i : U32) :
     (match i with
@@ -822,7 +946,8 @@ private lemma metric_offset_bounds (i : U32) :
       | 21#uscalar => ok 80#u32 | 22#uscalar => ok 84#u32 | 23#uscalar => ok 88#u32
       | 24#uscalar => ok 92#u32 | 25#uscalar => ok 108#u32 | 26#uscalar => ok 264#u32
       | 27#uscalar => ok 296#u32 | _ => ok 156#u32)
-    ⦃ o => o.val % 4 = 0 ∧ o.val + 4 ≤ 0x130 ⦄ := by
+    ⦃ o => o.val % 4 = 0 ∧ o.val + 4 ≤ 0x130 ∧ o = programOffset i ⦄ := by
+  unfold programOffset
   split <;> simp [global_simps]
 
 theorem pmm_metric_program_write_spec (v : Variant) (base profile tag i : U32) :
@@ -830,7 +955,8 @@ theorem pmm_metric_program_write_spec (v : Variant) (base profile tag i : U32) :
       ∀ off val, r = .Some (off, val) →
         base.val % 4 = 0 ∧ base.val + 0x130 ≤ 4294967295 ∧
         profile.val < 12 ∧ tag.val ≤ 0x0fff ∧ i.val < 29 ∧
-        off.val % 4 = 0 ∧ base.val ≤ off.val ∧ off.val + 4 ≤ base.val + 0x130 ⦄ := by
+        off.val % 4 = 0 ∧ base.val ≤ off.val ∧ off.val + 4 ≤ base.val + 0x130 ∧
+        off.val = base.val + (programOffset i).val ∧ val = programWord v profile tag i ⦄ := by
   unfold pmm_metric_program_write_for
   step
   by_cases ha : (i1 != 0#u32) = true
@@ -866,13 +992,13 @@ theorem pmm_metric_program_write_spec (v : Variant) (base profile tag i : U32) :
             have hprof : profile.val < 12 := by scalar_tac
             have htag : tag.val ≤ 0x0fff := by scalar_tac
             have hilt : i.val < 29 := by scalar_tac
-            apply spec_bind (metric_value_total v profile tag i)
-            intro value _
+            apply spec_bind (metric_value_exact v profile tag i)
+            intro value exactValue
             apply spec_bind (metric_offset_bounds i)
-            intro offset ⟨ho1, ho2⟩
+            intro offset ⟨ho1, ho2, rfl⟩
             step*
             intro off val h; cases h
-            exact ⟨hbase_mod, hbase_hi, hprof, htag, hilt, by omega, by omega, by omega⟩
+            exact ⟨hbase_mod, hbase_hi, hprof, htag, hilt, by omega, by omega, by omega, by omega, exactValue⟩
 
 /-- Acceptance by the extracted validator for a 32-bit global register write. -/
 def allows (p : ChipProfile) (off val mask : U32) : Prop :=
@@ -916,7 +1042,7 @@ theorem broadcast_allowed (v : Variant) (i : U32) :
       allows (chipBounds v off) off val mask ⦄ := by
   apply spec_mono (pmm_unit_mux_write_spec v i)
   intro r h off val mask hr
-  obtain ⟨_,a,b,n,m⟩ := h off val mask hr
+  obtain ⟨_,_,a,b,n,m⟩ := h off val mask hr
   exact accepts v off val mask a b n m
 
 theorem unicast_allowed (v : Variant) (g t group : U32) :
@@ -962,7 +1088,7 @@ theorem metric_program_allowed (v : Variant) (g t slot i : U32) :
   · exact (ordinary v base 0#u32 _ a (by omega) (by decide) (full_mask _)).1
   apply spec_mono (pmm_metric_program_write_spec v base profile tag i)
   intro w hw off val he
-  obtain ⟨_,_,_,_,_,align,_,bound⟩ := hw off val he
+  obtain ⟨_,_,_,_,_,align,_,bound,_⟩ := hw off val he
   exact ordinary v off val _ align (bound.trans b) (by decide) (full_mask val)
 
 theorem gb202_unique_sys (g t slot : U32) :

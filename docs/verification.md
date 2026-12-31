@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,833 theorems** across **27,888 audited declarations**.
+The build checks **2,851 theorems** across **28,353 audited declarations**.
 
-- **Executable value semantics** cover **604/604 production functions**
-  (**836/836** including 232 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **609/609 production functions**
+  (**851/851** including 242 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,656 distinct MIR bodies** and
-  **34,694 blocks** across
+- **Control-flow dominance** covers **2,671 distinct MIR bodies** and
+  **34,951 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
@@ -76,7 +76,8 @@ The [control-flow proofs](../verification/Rupti/RuntimeOrder.lean)
 check the bounded seqlock around peak publication, clearing and LTS updates.
 `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
 bytes/s, LTS sectors/s and a nonzero collector generation in that order.
-The sequence number changes on every write. The collector generation
+The sequence number changes on publication, LTS update and clearing.
+Close invalidates the PID before teardown to hide the retained generation. The collector generation
 changes only on replacement and clears on close or detach. The proofs
 place its publication and clearing between the odd and even sequence
 increments. LTS updates preserve both the generation and the DRAM rate.
@@ -119,7 +120,14 @@ The original exports use zero internally to bypass the comparison.
 
 Inside the generation guard, `auto_close_slot_ops` calls
 `stream_stop_slot_ops` for every owned client. A stop or release failure
-retains the slot for retry. Only a completed release closes the
+retains the slot for retry. `closing_rejects_io` proves that Start, drain
+and snapshot reject the closing state with unchanged OS state. The FFI
+hides peaks and supported counters while keeping the generation for cleanup.
+`client_release_resume` preserves the RM cursor on failure.
+`release_stream_step` decreases it only on success. `release_suffix`
+proves that responses to completed commands cannot affect a retry and
+that the cursor cannot increase. `retry_power_only` reduces the last
+retry to the power command. Only a completed release closes the
 descriptors and removes the owned client. The idle drop proof requires
 an empty mux journal. Only an empty slot after close reaches `clear_peaks`.
 
@@ -279,9 +287,15 @@ values. The exclusive end is `0x2000000` on every chip.
 `gb202_initial_matches_periodic` ties both initial SM bases to the
 selected periodic banks. `probe_counter_offsets` proves that profile
 words 4–7 recover the stop registers for bounded input bases.
-The C probe itself is covered by a recording backend test. GB100/GB110 programs PCIe alone at `0x24c000`.
+The recording C backend checks +0x78 domain clock labels, both SM domains
+on GB20B, all four domains elsewhere and four explicit register offsets. GB100/GB110 programs PCIe alone at `0x24c000`.
 [Pma](../verification/Rupti/Proofs/Pma.lean)
-checks the combined SM0 word `0x00171d1c`, the L1TEX tail and both
+checks the SM0 watchbus words `0x00171d1c` and `0x1b1a1918`.
+`sm0_cpol_controls` checks controls `0x0c10003f` and `0x02080001` and
+auxiliary words `0x08000000` and `0xff00`. `signals_exact`, `control_exact`
+and `metric_value_exact` give the exact signal and control values.
+`pmm_metric_program_write_spec` ties each accepted offset and value to
+the register sequence. The proofs also check the L1TEX tail and both
 five-input controls, the three datacenter stall controls, datacenter
 SM control bit 31 and the GH100, GB100 and GB20B peripheral selectors.
 
@@ -297,9 +311,19 @@ bits in earlier GPCs and in the current GPC to recover the logical group,
 including when the physical mask has holes.
 `topology_rejects_overlapping_groups` carries failed stream bounds
 into the topology check. `invalid_topology_no_io` proves that programming
-and both credit paths return `-22` with unchanged OS state. `separate_pool_bound` proves the 16-credit
-cap and `shared_pool_includes_fbp_sys` bounds the GPC, FBP and SYS
-sum when the router count is the number of GPCs plus two.
+and both credit paths return `-22` with unchanged OS state.
+`set_stream_credits_ops_bounded` follows the extracted stream allocation
+through budget discovery, wire construction and validation to the
+`rm_cmd_credits` call, including ioctl failure. `submitted_bound` proves
+that every entry is positive and within its router limit and the sum
+fits the total. `stream_budget_origin` ties that total to the actual
+`rm_total_credits` result. `limits_mapped` follows each mapped router's
+kind, index and pool ID through the limit array. `pool_limit_capacity` bounds the per-router share times
+membership by the scanned pool capacity. `submitted_pools` bounds the
+sum of the submitted entries assigned those shares. The pool identity,
+membership and capacity inputs depend on the RM replies. Where a total
+is unavailable, a complete mapping is required and only the individual
+pool bounds constrain the sum.
 
 `mux_slots_exact` and `pmm_tpc_mux_slot_mask_exact` give the dependent
 slots for each broadcast write and logical TPC group.
@@ -310,6 +334,9 @@ word before a write. Failed reads skip the write and repeated programming
 preserves the saved word. Cleanup writes the saved bits under the
 original mask. `mux_restore_mask` proves that the masked write restores
 the original bits and preserves all bits outside the mask.
+`mux_op_no_sm_broadcast` excludes the `0x424304` alias in both branches
+of the periodic mux selector on all five chips. Each SM selector has
+its own physical TPC address and saved word.
 A rejection removes the dependent routes.
 `mux_clear_reverse` decrements the index before cleanup, clears a bit
 only on success and retains both failed bits and the first error.
@@ -338,6 +365,18 @@ Slot 11 is unused. L2 hit rate, NVLink and stall percentages remain
 outside the periodic mask pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
 `supported_exact` fixes the chip limits (`0x66ff` or `0xf7` on GB20B).
 `one_tpc_mask` removes bits 1 and 7 without a second TPC.
+`periodic_tensor_sum_only` excludes metric 5 because group 1 has no
+elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
+`sparse_peripherals` checks the availability mask. The owned collector
+queries OpenRM `FB_GET_INFO_V2` indices `0x19` (FBP), `4` (FBPA) and
+`0x22` (LTC). A failed query counts as zero. DRAM requires active FBP
+and FBPA units on a discrete GPU. LTS requires active FBP and LTC units.
+The public `rupti_topology` layout carries only GPC/TPC geometry for routing.
+The low-level `rupti_pm_program` uses the chip profile for peripheral
+presence. No separate PCIe PMM presence bit is exposed by the queried
+OpenRM controls. The owned path assumes PCIe on supported discrete
+chips, excludes integrated devices via CUDA attribute 18 and uses the
+chip classification when that attribute is unavailable. GB20B is integrated.
 Setup intersects the armed and supported masks. `stream_start_slot_ops_unsupported` proves
 that an unsupported generation-checked request returns `-95` before
 a retained cleanup can write registers. Legacy start supplies zero.
@@ -736,29 +775,30 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,321 |
+| Verified safe Rust modules (`src/core/`) | 10,482 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,368 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,417 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,915 |
 | Public headers | 209 |
-| Total | 33,926 |
+| Total | 34,136 |
 
-The verified core accounts for **30.42%** of production SLOC. The native
-TCB accounts for **23,605 SLOC (69.58%)**, including the 113-line atomic
-adapter and 23,492 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.439. Rust FFI and CUPTI contain
-**1,866** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **30.71%** of production SLOC. The native
+TCB accounts for **23,654 SLOC (69.29%)**, including the 113-line atomic
+adapter and 23,541 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.445. Rust FFI and CUPTI contain
+**1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
-`metric_value` and `metric_control` each score 10. The same method gives 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
+`metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
-13 for `activate_periodic_stream_ops`, 4 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
+13 for `activate_periodic_stream_ops`, 4 for `stream_stop_slot_ops` and 5 for `stream_drain_slot_ops`.
 The drain helpers reach 20 in `drain_client_ops`, 16 in
 `drain_batches_ops` and 13 in `drain_span_ops`. The others score at most 10.
-Register proofs do not determine DRAM byte versus sector scaling. P2-01 requires a live transfer check.
+Calibrating DRAM byte versus sector scaling still requires a known-size
+transfer on live hardware.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 81 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 84 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

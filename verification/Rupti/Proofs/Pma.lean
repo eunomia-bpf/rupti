@@ -335,7 +335,7 @@ theorem datacenter_sm_mux (v : pma.Variant) (chip : v = .Gb100 ∨ v = .Hopper) 
     pma.sm_mux v (2#32#uscalar) = ok 0x80b18080#u32 ∧
     pma.sm_mux v (4#32#uscalar) = ok 0x80808086#u32 ∧
     pma.pmm_unit_mux_write v (1#32#uscalar) =
-      ok (.Some (0x424304#u32, 0x80808081#u32, 0x80ffffff#u32)) := by
+      ok .None := by
   rcases chip with rfl | rfl <;> simp [pma.sm_mux, pma.pmm_unit_mux_write] <;> decide
 
 theorem datacenter_signals (v : pma.Variant) (chip : v = .Gb100 ∨ v = .Hopper) :
@@ -417,9 +417,31 @@ theorem one_tpc_mask (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
     (t : U32 × U32 × U32)
     (first : pma.pmm_stream_tpc_slot g m a 0#u32 = ok (.Some t))
     (missing : pma.pmm_stream_tpc_slot g m a 1#u32 = ok .None) :
-    pma.topology_counter_mask v g m a = ok (supported v &&& 0x667d#u32) := by
+    pma.topology_counter_mask v g m a 0x160f#u32 = ok (supported v &&& 0x667d#u32) := by
   cases v <;> simp [pma.topology_counter_mask, pma.stream_routes, first, missing,
     CoreModels.core.option.Option.is_none, CoreModels.core.option.Option.is_some,
     pmm_tpc_mux_slot_mask_exact, lift, supported_exact, pmm_armed_counter_mask_exact] <;> rfl
+
+theorem sm0_cpol_controls (v : pma.Variant)
+    (chip : v = .Gb202 ∨ v = .Gb20b ∨ v = .Gb100 ∨ v = .Hopper) :
+    pma.metric_value v (0#32#uscalar) 0x3f5#u32 (10#32#uscalar) = ok 0x08000000#u32 ∧
+    pma.metric_value v (0#32#uscalar) 0x3f5#u32 (13#32#uscalar) = ok 0x0c10003f#u32 ∧
+    pma.metric_value v (0#32#uscalar) 0x3f5#u32 (14#32#uscalar) = ok 0x02080001#u32 ∧
+    pma.metric_value v (0#32#uscalar) 0x3f5#u32 (18#32#uscalar) = ok 0xff00#u32 := by
+  unfold pma.metric_value
+  rcases chip with rfl | rfl | rfl | rfl <;> simp [pma.watchbus,pma.metric_control] <;> exact ⟨rfl,rfl⟩
+
+theorem periodic_tensor_sum_only :
+    pma.periodic_metric_slot_mask 4#u32 = ok 2#u32 ∧
+    pma.periodic_metric_slot_mask 5#u32 = ok 0#u32 ∧
+    pma.periodic_metric_slot_mask 2#u32 = ok 32#u32 := by
+  exact ⟨rfl,rfl,rfl⟩
+
+theorem sparse_peripherals (a b : U32) :
+    pma.available_units 0#u32 a b true = ok 0x100f#u32 ∧
+    pma.available_units a b 0#u32 false = ok 0xf#u32 := by
+  simp [pma.available_units]
+  have h : (1#u32 <<< 12#i32 : RustM U32) = ok 4096#u32 := by rfl
+  simp only [h, bind_ok]; congr 1
 
 end PmaProof

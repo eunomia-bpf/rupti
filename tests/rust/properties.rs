@@ -1,3 +1,4 @@
+mod cpol;
 mod rm_handles;
 use rupti::{
     clock::Clock,
@@ -447,7 +448,11 @@ fn pma_extra_and_periodic_stream_contract() {
         // Unit muxes, per-GPC/TPC unicast muxes, and all defined metric stream PMM units must validate.
 
         let mut ui = 0;
-        while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
+        for idx in 0..10 {
+            let Some((off, val, mask)) = pmm_unit_mux_write(v, idx) else {
+                continue;
+            };
+            assert_ne!(off, 0x424304);
             let op = RegOp {
                 op: 1,
                 offset: off,
@@ -459,10 +464,10 @@ fn pma_extra_and_periodic_stream_contract() {
             ui += 1;
         }
         let expected_mux = match v {
-            Variant::Gb20b => 4,
-            Variant::Gb100 => 6,
-            Variant::Hopper => 6,
-            Variant::Gb202 => 6,
+            Variant::Gb20b => 3,
+            Variant::Gb100 => 5,
+            Variant::Hopper => 5,
+            Variant::Gb202 => 5,
             _ => 7,
         };
         assert_eq!(ui, expected_mux);
@@ -546,10 +551,10 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(pmm_stream_tpc_slot(0, 4, &masks4, 0), None);
     assert_eq!(pmm_stream_tpc_slot(33, 4, &masks4, 0), None);
 
-    // Profile 0 co-locates sm__cycles_active (0x17) in ev1 (0x24 = 0x0c40_0001, 0x40 = 0x0017_1d1c).
+    // Profile 0 co-locates sm__cycles_active (0x17) in ev1 (0x24 = 0x0208_0001, 0x40 = 0x0017_1d1c).
     assert_eq!(
         pmm_metric_program_write(0x20_0800, 0, 0x3f5, 14),
-        Some((0x20_0824, 0x0c40_0001))
+        Some((0x20_0824, 0x0208_0001))
     );
     assert_eq!(
         pmm_metric_program_write(0x20_0800, 0, 0x3f5, 17),
@@ -2419,14 +2424,14 @@ fn issue_76_hopper_container_and_sibling_path() {
         fn pm_start(&mut self, _: RmIds, _: &mut Stream) -> i32 {
             0
         }
-        fn pm_stop(&mut self, _: RmIds, _: u32) -> i32 {
+        fn pm_stop(&mut self, _: RmIds, _: u32, _: &mut u8) -> i32 {
             0
         }
         fn set_stream_credits(&mut self, _: RmIds, _: u32, _: &Topology) -> i32 {
             0
         }
-        fn pm_program(&mut self, _: RmIds, _: &ChipProfile, _: &Topology) -> (i32, [u32; 9]) {
-            (0, [0; 9])
+        fn pm_program(&mut self, _: RmIds, _: &ChipProfile, _: &Topology) -> (i32, [u32; 9], u32) {
+            (0, [0; 9], u32::MAX)
         }
         fn pm_stream_enable(&mut self, _: RmIds, _: &ChipProfile, _: &Topology) -> i32 {
             0
@@ -2449,6 +2454,7 @@ fn issue_76_hopper_container_and_sibling_path() {
             _: Variant,
             _: &ChipProfile,
             _: (u32, u32, &[u32; 32]),
+            _: u32,
         ) -> i32 {
             0
         }
@@ -2905,8 +2911,23 @@ fn cupti_query_boundaries() {
 
 #[test]
 fn cpol_watchbus_and_mux_fields() {
-    use rupti::pma::{pmm_metric_program_write_for, pmm_unit_mux_write, sm_mux, Variant::*};
-    for v in [Gb202, Gb20b, Gb100, Hopper] {
+    use rupti::pma::{
+        periodic_metric_slot_mask, pmm_metric_program_write_for, pmm_unit_mux_write, sm_mux,
+        variant, Variant::*,
+    };
+    assert_eq!(periodic_metric_slot_mask(4), 1 << 1);
+    assert_eq!(periodic_metric_slot_mask(5), 0);
+    for (chip, arch, imp) in [
+        ("gh100", 0x180, 0),
+        ("gb100", 0x1a0, 0),
+        ("gb110", 0x1a0, 3),
+        ("gb202", 0x1b0, 2),
+        ("gb20b", 0x1b0, 0xb),
+    ] {
+        let v = variant(arch, imp).unwrap();
+        if let Some(dir) = std::env::var_os("RUPTI_CPOL_DIR") {
+            cpol::check(std::path::Path::new(&dir), chip, v);
+        }
         let dc = matches!(v, Gb100 | Hopper);
         let high = if dc { 0x8000_0000 } else { 0 };
         let tensor = if matches!(v, Hopper) {
@@ -2927,8 +2948,31 @@ fn cpol_watchbus_and_mux_fields() {
                 .unwrap()
                 .1
         };
-        assert_eq!(word(0, 0x3f5, 17), 0x0017_1d1c);
-        assert_eq!(word(0, 0x3f5, 21), 0x1b1a_1918);
+        // API 130001, realtime SM_A, warps_active + cycles_active + cycles_elapsed.
+        let sm0 = [
+            (0x00, 0),
+            (0x04, 0x0800_0000),
+            (0x08, 0),
+            (0x0c, 0),
+            (0x20, 0x0c10_003f),
+            (0x24, 0x0208_0001),
+            (0x28, 0),
+            (0x2c, 0),
+            (0x40, 0x0017_1d1c),
+            (0x44, 0xff00),
+            (0x48, 0),
+            (0x4c, 0),
+            (0x50, 0x1b1a_1918),
+            (0x54, 0),
+            (0x58, 0),
+            (0x5c, 0),
+        ];
+        for (i, pair) in sm0.into_iter().enumerate() {
+            assert_eq!(
+                pmm_metric_program_write_for(v, 0, 0, 0x3f5, 9 + i as u32),
+                Some(pair)
+            );
+        }
         assert_eq!(word(4, 0x3f9, 21), 0x16);
         assert_eq!(
             word(1, 0x3f6, 21),
@@ -3000,10 +3044,7 @@ fn cpol_watchbus_and_mux_fields() {
             Gb100 | Gb20b => ((0x1c6350, 0x21, 0x1fff), (0x1c6378, 0, 0xfe0)),
             _ => ((0x17e350, 0x21, 0x1fff), (0x17e378, 0, 0xfe0)),
         };
-        assert_eq!(
-            pmm_unit_mux_write(v, 1),
-            Some((0x424304, high | 0x808081, high | 0xffffff))
-        );
+        assert_eq!(pmm_unit_mux_write(v, 1), None);
         assert_eq!(pmm_unit_mux_write(v, 2), Some(a));
         let dram = match v {
             Hopper => (0x9a01e0, 0x5a1, 0xff1),
