@@ -703,6 +703,13 @@ static void *thread_frames(void *unused) {
     }
     return NULL;
 }
+// Change the mode after the public wrapper has entered the API frame.
+// The new mode must first appear in the following call.
+static void switch_on_entry(Handle user,U domain,U id,const Info *info) {
+    assert(!user && domain==1 && id==17 && info);
+    if (!info->site) OK(API(cuptiSetThreadIdType)(1));
+}
+
 static void thread_test(void) {
     exact_setup();
     if (private_mode) {
@@ -741,6 +748,14 @@ static void thread_test(void) {
             assert(frames==4 && batches==1+pt && !memcmp(expected,frame_ids,sizeof expected));
             assert(frame_ids[3]==(U)pthread_self());
         }
+        frames=0;
+        OK(API(cuptiSubscribe)(&sub,switch_on_entry,NULL));
+        OK(API(cuptiEnableCallback)(1,sub,1,17));
+        OK(FN(cuCtxSynchronize,void)());
+        OK(FN(cuCtxSynchronize,void)());
+        OK(flush(0));
+        assert(frames==2 && frame_ids[0]==(U)pthread_self() && frame_ids[1]==(U)gettid());
+        OK(unsubscribe(sub));
     }
     OK(API(cuptiFinalize)());
 }

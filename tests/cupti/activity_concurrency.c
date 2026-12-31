@@ -119,6 +119,14 @@ int main(void) {
     assert(!cuptiActivityFlushAll(0));
     assert(accepted && completions == 12000 && requests == completions && !mismatches);
 
+    // Keep an allocation from pair 1 live across a successful replacement.
+    assert(!cuptiActivityRegisterCallbacks(request1, done1));
+    nvtxMarkA("retained");
+    assert(requests == 12001 && completions == 12000);
+    assert(!cuptiActivityRegisterCallbacks(request2, done2));
+    assert(!cuptiActivityFlushAll(0));
+    assert(completions == 12001 && !mismatches);
+
     assert(!pthread_key_create(&slow_key, destructor));
     delay = 1;
     nvtxMarkA("teardown");
