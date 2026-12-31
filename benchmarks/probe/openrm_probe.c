@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -200,10 +201,14 @@ static int rm_alloc_sysmem(int fd, uint32_t client, uint32_t parent, uint32_t cl
 /* PMA DMA needs coherent write-back memory and the native RM page alignment. */
 static int alloc_pma(int fd, uint32_t client, uint32_t hdev, uint32_t hmem,
                      uint64_t bytes, size_t pgsz, int available) {
-    nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2b000000u,
+    nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2a000000u,
                         .attr2 = available ? 0x400009u : 9u,
                         .size = bytes, .alignment = pgsz};
-    return rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
+    int rc = rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
+    /* Pre-545 drivers accept the 120-byte prefix ending before numaNode. */
+    if (rc == 0x40 || rc == 0x3a)
+        rc = rm_alloc(fd, client, hdev, hmem, 0x3e, &m, offsetof(nv_mem_alloc_t, numaNode), NULL);
+    return rc;
 }
 
 static const rupti_profile register_bounds = {0, 0x2000000, 0x2000000};

@@ -656,23 +656,23 @@ theorem exec_batch_ops_zero_reply {O : Type} (inst : counter_ops.CounterOs O) (o
     (fun h => nonempty (h.symm.trans empty))
 
 theorem exec_stream_batch_ops_count_mismatch {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
-    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (p : profiler_ops.RmIds) (bounds : pma.ChipProfile) (batch reply : rm_proto.Batch)
     (nonempty : batch.count ≠ 0#u32)
-    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (issued : inst.pm_exec os p bounds batch = ok (0#i32, os', reply))
     (mismatch : reply.count ≠ batch.count) :
-    counter_ops.exec_stream_batch_ops inst os p batch =
+    counter_ops.exec_stream_batch_ops inst os p batch bounds =
       ok (((-95)#i32, false, true), os', { reply with count := 0#u32 }) := by
   have diff : reply.count.val ≠ batch.count.val := by scalar_tac
   simp [counter_ops.exec_stream_batch_ops, nonempty, issued, lift, mismatch, diff, reject_stream_count]
 
 theorem exec_stream_batch_ops_zero_reply {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
-    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch)
+    (p : profiler_ops.RmIds) (bounds : pma.ChipProfile) (batch reply : rm_proto.Batch)
     (nonempty : batch.count ≠ 0#u32)
-    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (0#i32, os', reply))
+    (issued : inst.pm_exec os p bounds batch = ok (0#i32, os', reply))
     (empty : reply.count = 0#u32) :
-    counter_ops.exec_stream_batch_ops inst os p batch =
+    counter_ops.exec_stream_batch_ops inst os p batch bounds =
       ok (((-95)#i32, false, true), os', { reply with count := 0#u32 }) := by
-  exact exec_stream_batch_ops_count_mismatch inst os os' p batch reply nonempty issued
+  exact exec_stream_batch_ops_count_mismatch inst os os' p bounds batch reply nonempty issued
     (fun h => nonempty (h.symm.trans empty))
 
 theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
@@ -709,15 +709,15 @@ theorem strict_batch_status {O : Type} (inst : counter_ops.CounterOs O) (os os' 
     simp [hn]
 
 theorem exec_stream_batch_ops_empty_noop {O : Type} (inst : counter_ops.CounterOs O) (os : O)
-    (p : profiler_ops.RmIds) (b : rm_proto.Batch) (h0 : b.count = 0#u32) :
-    counter_ops.exec_stream_batch_ops inst os p b = ok ((0#i32, false, false), os, b) := by
+    (p : profiler_ops.RmIds) (bounds : pma.ChipProfile) (b : rm_proto.Batch) (h0 : b.count = 0#u32) :
+    counter_ops.exec_stream_batch_ops inst os p b bounds = ok ((0#i32, false, false), os, b) := by
   simp [counter_ops.exec_stream_batch_ops, h0]
 
 theorem exec_stream_batch_ops_status {O : Type} (inst : counter_ops.CounterOs O) (os os' : O)
-    (p : profiler_ops.RmIds) (batch reply : rm_proto.Batch) (rc : I32)
+    (p : profiler_ops.RmIds) (bounds : pma.ChipProfile) (batch reply : rm_proto.Batch) (rc : I32)
     (nonempty : batch.count ≠ 0#u32)
-    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
-    counter_ops.exec_stream_batch_ops inst os p batch ⦃ r =>
+    (issued : inst.pm_exec os p bounds batch = ok (rc, os', reply)) :
+    counter_ops.exec_stream_batch_ops inst os p batch bounds ⦃ r =>
       r.2.1 = os' ∧ r.2.2 = { reply with count := 0#u32 } ∧
       (rc ≠ 0#i32 → r.1 = (rc, true, true)) ∧
       (r.1.2.2 = false ↔ rc = 0#i32 ∧ reply.count = batch.count ∧ reply.count.val ≤ 124) ∧
@@ -800,8 +800,8 @@ private theorem trigger_batch_mode (v : pma.Variant) (b : rm_proto.Batch) :
     · exact (spec_ok _).mpr h
   · rfl
 
-private theorem unit_batch_mode (base profile tag : U32) (b : rm_proto.Batch) :
-    counter_ops.program_stream_units_ops_loop0_loop0 base profile tag b 0#u32 true
+private theorem unit_batch_mode (v : pma.Variant) (base profile tag : U32) (b : rm_proto.Batch) :
+    counter_ops.program_stream_units_ops_loop0_loop0 v base profile tag b 0#u32 true
       ⦃ r => r.mode = b.mode ⦄ := by
   unfold counter_ops.program_stream_units_ops_loop0_loop0
   apply loop.spec_decr_nat (fun s => if s.2.2 then 30 - s.2.1.val else 0)
@@ -812,7 +812,7 @@ private theorem unit_batch_mode (base profile tag : U32) (b : rm_proto.Batch) :
     cases more
     · exact (spec_ok _).mpr hm
     simp only [ite_true]
-    apply spec_bind (PmStreamProof.pmm_metric_program_write_spec base profile tag i)
+    apply spec_bind (PmStreamProof.pmm_metric_program_write_spec v base profile tag i)
     rintro (_ | ⟨off, val⟩) hw
     · simp [hm, hi]
       omega
@@ -987,10 +987,10 @@ theorem record_stream_error_exact (errors : SlotErrors) (slots : U32) (rc : I32)
 
 theorem program_stream_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
-    (masks : Array U32 32#usize) (final : O) (bits seq seq' : U32) (es es' : SlotErrors) :
-    counter_ops.program_stream_muxes_ops inst os p v gpcs maxTpc masks es seq = ok (bits, final, es', seq') ↔
+    (masks : Array U32 32#usize) (final : O) (required bits seq seq' : U32) (es es' : SlotErrors) :
+    counter_ops.program_stream_muxes_ops inst os p v gpcs maxTpc masks required es seq = ok (bits, final, es', seq') ↔
       ∃ state mid midway broadcast,
-        counter_ops.program_stream_muxes_ops_loop0 inst os p v es seq 8191#u32 0#u32 = ok (state, mid, midway, broadcast) ∧
+        counter_ops.program_stream_muxes_ops_loop0 inst os p v required es seq 8191#u32 0#u32 = ok (state, mid, midway, broadcast) ∧
         counter_ops.program_stream_muxes_ops_loop1 inst state p v gpcs maxTpc masks mid midway broadcast 0#u32 =
           ok (bits, final, es', seq') := by
   unfold counter_ops.program_stream_muxes_ops
@@ -1003,22 +1003,22 @@ theorem program_stream_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs 
     exact second
 
 theorem broadcast_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
-    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (bits i off val mask : U32)
-    (es : SlotErrors) (seq : U32) (ioctl uncertain : Bool) (empty batch reply : rm_proto.Batch) (rc : I32) (bound : i < 7#u32)
-    (write : pma.pmm_unit_mux_write v i = ok (.Some (off, val, mask)))
+    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (required bits i off val mask : U32)
+    (es : SlotErrors) (seq : U32) (ioctl uncertain : Bool) (empty batch reply : rm_proto.Batch) (rc : I32) (bound : i < 18#u32)
+    (write : pma.stream_mux_write v i required = ok (.Some (off, val, mask)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok ((rc, ioctl, uncertain), final, reply)) :
-    counter_ops.program_stream_muxes_ops_loop0.body inst p v os es seq bits i ⦃ r =>
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch (PmStreamProof.chipBounds v) = ok ((rc, ioctl, uncertain), final, reply)) :
+    counter_ops.program_stream_muxes_ops_loop0.body inst p v required os es seq bits i ⦃ r =>
       ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
-        if rc = 0#i32 then es else recorded es (PmaProof.broadcastSlots i) ⟨rc, nextSeq seq, ioctl⟩,
+        if rc = 0#i32 then es else recorded es (PmaProof.muxSlots v i) ⟨rc, nextSeq seq, ioctl⟩,
         if rc = 0#i32 then seq else nextSeq seq,
-        if rc = 0#i32 then bits else bits &&& ~~~(PmaProof.broadcastSlots i), j) ⦄ := by
+        if rc = 0#i32 then bits else bits &&& ~~~(PmaProof.muxSlots v i), j) ⦄ := by
   by_cases good : rc = 0#i32
-  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, exec, good]
+  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, PmStreamProof.profile_for_exact, exec, good]
     step*
-  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, exec,
-      good, i32_val_ne_zero good, PmaProof.pmm_unit_mux_slot_mask_exact, record_stream_error_exact, lift]
+  · simp [counter_ops.program_stream_muxes_ops_loop0.body, bound, write, init, push, PmStreamProof.profile_for_exact, exec,
+      good, i32_val_ne_zero good, PmaProof.mux_slots_exact, record_stream_error_exact, lift]
     step*
 
 theorem tpc_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
@@ -1029,7 +1029,7 @@ theorem tpc_mux_checked {O : Type} (inst : counter_ops.CounterOs O)
     (write : pma.pmm_tpc_mux_write v g t i = ok (.Some (off, val, mask)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (push : counter_ops.push_write_ops empty off val mask = ok (true, batch))
-    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok ((rc, ioctl, uncertain), final, reply)) :
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS = ok ((rc, ioctl, uncertain), final, reply)) :
     counter_ops.program_stream_muxes_ops_loop1.body inst p v gpcs maxTpc masks os es seq bits i ⦃ r =>
       ∃ j : U32, j.val = i.val + 1 ∧ r = .cont (final,
         if rc = 0#i32 then es else recorded es (PmaProof.tpcSlots i) ⟨rc, nextSeq seq, ioctl⟩,
@@ -1103,34 +1103,34 @@ private theorem unit_loop_subset {O : Type} (inst : counter_ops.CounterOs O)
   dsimp only [counter_ops.program_stream_units_ops_loop0.body] at body
   split at body
   · rename_i bound
-    have next : ∀ (state : O) (a : Array U32 13#usize) (e : SlotErrors) (q : U32) (k : Usize) (u : U32),
+    have next : ∀ (state : O) (variant : pma.Variant) (a : Array U32 13#usize) (e : SlotErrors) (q : U32) (k : Usize) (u : U32),
         mux.bv &&& u.bv = u.bv →
-        (do let j ← slot + 1#u32; ok (ControlFlow.cont (state, a, e, q, k, u, j))) = ok r →
+        (do let j ← slot + 1#u32; ok (ControlFlow.cont (state, variant, a, e, q, k, u, j))) = ok r →
         mux.bv &&& units.bv = units.bv := by
-      intro state a e q k u subset advance
+      intro state variant a e q k u subset advance
       obtain ⟨j, inc, eq⟩ := bind_success advance
       simp only [RustM.ok.injEq] at eq
       subst r
       have add := @UScalar.add_equiv .U32 slot 1#u32
       simp only [inc, RustM.match.ok] at add
       have decrease : 13 - j.val < 13 - slot.val := by scalar_tac
-      exact unit_loop_subset inst p v gpcs maxTpc masks mux state a e es' q seq' k u j final bases count units subset tail
+      exact unit_loop_subset inst p variant gpcs maxTpc masks mux state a e es' q seq' k u j final bases count units subset tail
     simp only [slot_shift slot bound, lift, bind_ok] at body
     split at body
-    · exact next _ _ _ _ _ _ inv body
+    · exact next _ _ _ _ _ _ _ inv body
     rename_i enabled
     obtain ⟨_, _, body⟩ := bind_success body
-    obtain ⟨⟨haveTpc, g, t⟩, _, body⟩ := bind_success body
+    obtain ⟨⟨v1, haveTpc, g, t⟩, _, body⟩ := bind_success body
     cases haveTpc
-    · exact next os armed es seq n bits inv body
+    · exact next os v1 armed es seq n bits inv body
     obtain ⟨unit, _, body⟩ := bind_success body
     rcases unit with _ | ⟨base, profile, tag⟩
-    · exact next os armed es seq n bits inv body
+    · exact next os v1 armed es seq n bits inv body
     obtain ⟨_, _, body⟩ := bind_success body
     obtain ⟨_, _, body⟩ := bind_success body
     obtain ⟨⟨⟨rc, ioctl, uncertain⟩, state, reply⟩, _, body⟩ := bind_success body
     obtain ⟨⟨o, a, e, q, k, u⟩, update, body⟩ := bind_success body
-    apply next o a e q k u _ body
+    apply next o v1 a e q k u _ body
     by_cases good : rc = 0#i32
     · by_cases room : n < 13#usize
       · simp only [good, bne_self_eq_false, Bool.false_eq_true, ite_false, room, ite_true] at update
@@ -1171,6 +1171,9 @@ theorem program_stream_units_ops_subset {O : Type} (inst : counter_ops.CounterOs
   exact unit_loop_subset inst p v gpcs maxTpc masks mux os armed es es' seq seq' 0#usize 0#u32 0#u32
     final bases count units (by change mux.bv &&& 0#32 = 0#32; simp) run
 
+private def streamTpc (v : pma.Variant) (phys t : U32) :=
+  match v with | .Hopper => phys | _ => t
+
 -- A selected slot has space because each earlier slot contributes at most one base.
 theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
     (os os' : O) (p : profiler_ops.RmIds) (v : pma.Variant) (gpcs maxTpc : U32)
@@ -1186,15 +1189,16 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
         let unit ← pma.pmm_stream_tpc_slot gpcs maxTpc masks index
         match unit with
         | .None => ok (false, 0#u32, 0#u32)
-        | .Some triple => let (g, _, t) := triple; ok (true, g, t)) = ok (true, gpc, tpc))
+        | .Some triple => let (g, phys, t) := triple; ok (true, g, streamTpc v phys t)) = ok (true, gpc, tpc))
     (unit : pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base, profile, tag)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
-    (writes : counter_ops.program_stream_units_ops_loop0_loop0 base profile tag empty 0#u32 true = ok batch)
-    (exec : counter_ops.exec_stream_batch_ops inst os p batch = ok ((rc, ioctl, uncertain), os', reply)) :
-    counter_ops.program_stream_units_ops_loop0.body inst p v gpcs maxTpc masks muxBits os armed es seq n bits slot
+    (writes : counter_ops.program_stream_units_ops_loop0_loop0 v base profile tag empty 0#u32 true = ok batch)
+    (exec : counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS = ok ((rc, ioctl, uncertain), os', reply)) :
+    counter_ops.program_stream_units_ops_loop0.body inst p gpcs maxTpc masks muxBits os v armed es seq n bits slot
       ⦃ r => batch.mode = 0#u32 ∧ match r with
         | .done _ => False
-        | .cont (state, bases, es', seq', count, units, next) =>
+        | .cont (state, chip, bases, es', seq', count, units, next) =>
+          chip = v ∧
           es' = (if rc = 0#i32 then es else recorded es ⟨1#32 <<< slot.val⟩ ⟨rc, nextSeq seq, ioctl⟩) ∧
           seq' = (if rc = 0#i32 then seq else nextSeq seq) ∧
           state = os' ∧ next.val = slot.val + 1 ∧ count.val ≤ next.val ∧
@@ -1203,7 +1207,7 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
           (rc ≠ 0#i32 → units = bits ∧
             if uncertain then bases = armed.set n base else bases = armed ∧ count = n) ⦄ := by
   have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
-  have m := unit_batch_mode base profile tag empty
+  have m := unit_batch_mode v base profile tag empty
   rw [init, spec_ok] at h
   rw [writes, spec_ok] at m
   have mode := m.trans h.2
@@ -1221,11 +1225,15 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
     · cases uncertain <;> simp [good, i32_val_ne_zero good, unit, writes, exec, record_stream_error_exact] <;> step*
   | some index =>
     obtain ⟨result, ht, rest⟩ := bind_success rest
-    rcases result with _ | ⟨g, _, t⟩
+    rcases result with _ | ⟨g, phys, t⟩
     · simp at rest
     simp at rest
     obtain ⟨rfl, rfl⟩ := rest
-    simp only [hg, ht, bind_ok, ite_true, init, hn]
+    simp only [hg, ht, bind_ok]
+    apply spec_bind (Pₘ := fun x => x = (v, true, g, streamTpc v phys t))
+    · cases v <;> simp [streamTpc]
+    rintro _ rfl
+    simp only [ite_true, init, hn]
     by_cases good : rc = 0#i32
     · simp [good, unit, writes, exec]; step*
     · cases uncertain <;> simp [good, i32_val_ne_zero good, unit, writes, exec, record_stream_error_exact] <;> step*
@@ -1543,7 +1551,7 @@ theorem prepare_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
     (n : Usize) (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, 0#u32), programmed, bases, errors, finalSeq))
     (drc : I32) (rollback : counter_ops.disarm_stream_units_ops inst programmed p bases n = ok (drc, disarmed)) :
@@ -1568,7 +1576,7 @@ theorem prepare_periodic_setup_ops_missing_required {O : Type} (inst : counter_o
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
     (n : Usize) (nonzero : bits ≠ 0#u32)
     (missing : required &&& ~~~(PmaProof.armedCounters bits) ≠ 0#u32)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
@@ -1596,7 +1604,7 @@ theorem prepare_periodic_setup_ops_ready {O : Type} (inst : counter_ops.CounterO
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks zero 0#u32 = ok (muxBits, muxed, es, seq))
+    (mux : counter_ops.program_stream_muxes_ops inst prepared p v gpcs maxTpc masks required zero 0#u32 = ok (muxBits, muxed, es, seq))
     (n : Usize) (nonzero : bits ≠ 0#u32)
     (covered : required &&& ~~~(PmaProof.armedCounters bits) = 0#u32)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =

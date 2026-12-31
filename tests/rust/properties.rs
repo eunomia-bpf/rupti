@@ -324,11 +324,12 @@ fn pma_extra_and_periodic_stream_contract() {
         decode_pma_packet, eval_metric_with_peaks, max_warps_per_sm, peak_warps,
         pm_periodic_setup_write, pm_periodic_start_index, pm_periodic_stop_write,
         pm_periodic_ticks, pma_record_apply, pmm_domains, pmm_extra_registers,
-        pmm_metric_program_write, pmm_stream_slot_tpc, pmm_stream_tpc_slot, pmm_stream_unit,
-        pmm_tpc_mux_write, pmm_unit_mux_write, valid, ChipProfile, RegOp, Variant, PMA_TAG_FBP,
-        PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT, PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE,
-        PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR, PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH,
-        PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT, PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
+        pmm_metric_program_write, pmm_metric_program_write_for, pmm_stream_slot_tpc,
+        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, valid,
+        ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT,
+        PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE, PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR,
+        PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT,
+        PMA_TAG_SM_TENSOR, PMA_TAG_SYS,
     };
     let bounds = ChipProfile {
         first: 0,
@@ -372,11 +373,25 @@ fn pma_extra_and_periodic_stream_contract() {
         assert_eq!(pm_periodic_ticks(v, 50_000), Some(5_400));
         assert_eq!(pm_periodic_ticks(v, 100_000_000), Some(10_800_000));
         assert!(pm_periodic_ticks(v, 100_000_001).is_none());
-        if matches!(v, Variant::Hopper | Variant::Ada) {
+        if matches!(v, Variant::Ada) {
             assert_eq!(
                 pm_periodic_setup_write(v, 100_000_000, 21),
                 Some((0x24a698, 10_800_000, u32::MAX))
             );
+        } else if matches!(v, Variant::Hopper) {
+            for i in 0..23 {
+                let (off, val, mask) =
+                    pm_periodic_setup_write(Variant::Gb100, 100_000_000, i).unwrap();
+                let addr = match off {
+                    0x2b0a24 => 0x24aa44,
+                    0x2b0a10 => 0x24aa20,
+                    _ => off - 0x66620,
+                };
+                assert_eq!(
+                    pm_periodic_setup_write(v, 100_000_000, i),
+                    Some((addr, val, mask))
+                );
+            }
         } else {
             assert_eq!(
                 pm_periodic_setup_write(v, 100_000_000, 16),
@@ -388,11 +403,11 @@ fn pma_extra_and_periodic_stream_contract() {
             );
         }
         let expected_len = match v {
-            Variant::Hopper | Variant::Ada => 27,
+            Variant::Ada => 27,
             _ => 23,
         };
         let expected_start = match v {
-            Variant::Hopper | Variant::Ada => 26,
+            Variant::Ada => 26,
             _ => 21,
         };
         assert_eq!(pm_periodic_start_index(v), Some(expected_start));
@@ -430,6 +445,7 @@ fn pma_extra_and_periodic_stream_contract() {
         assert!(pm_periodic_stop_write(v, 2).is_none());
 
         // Unit muxes, per-GPC/TPC unicast muxes, and all 13 metric stream PMM units must validate.
+        let bounds = rupti::counter_ops::profile_for(v);
         let mut ui = 0;
         while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
             let op = RegOp {
@@ -442,7 +458,13 @@ fn pma_extra_and_periodic_stream_contract() {
             assert!(valid(&bounds, &op));
             ui += 1;
         }
-        let expected_mux = if matches!(v, Variant::Gb20b) { 4 } else { 7 };
+        let expected_mux = match v {
+            Variant::Gb20b => 5,
+            Variant::Gb100 => 10,
+            Variant::Hopper => 18,
+            Variant::Gb202 => 6,
+            _ => 7,
+        };
         assert_eq!(ui, expected_mux);
         for gpc in [0u32, 1u32] {
             for slot in 0..6 {
@@ -460,7 +482,7 @@ fn pma_extra_and_periodic_stream_contract() {
         let (off_g0, _, _) = pmm_tpc_mux_write(v, 0, 0, 0).unwrap();
         let (off_g1, _, _) = pmm_tpc_mux_write(v, 1, 0, 0).unwrap();
         let (expected_base, expected_gpc_stride) = match v {
-            Variant::Hopper | Variant::Ada => (0x0050_4304, 0x8000),
+            Variant::Ada => (0x0050_4304, 0x8000),
             _ => (0x0050_5304, 0x10000),
         };
         assert_eq!(off_g0, expected_base);
@@ -485,7 +507,7 @@ fn pma_extra_and_periodic_stream_contract() {
             assert!(seen_tags.insert(tag), "duplicate tag 0x{tag:x}");
             assert!(seen_bases.insert(base), "duplicate base 0x{base:x}");
             for step in 0..29 {
-                let (off, val) = pmm_metric_program_write(base, profile, tag, step).unwrap();
+                let (off, val) = pmm_metric_program_write_for(v, base, profile, tag, step).unwrap();
                 let op = RegOp {
                     op: 1,
                     offset: off,
@@ -495,7 +517,7 @@ fn pma_extra_and_periodic_stream_contract() {
                 };
                 assert!(valid(&bounds, &op));
             }
-            assert!(pmm_metric_program_write(base, profile, tag, 29).is_none());
+            assert!(pmm_metric_program_write_for(v, base, profile, tag, 29).is_none());
         }
         assert!(pmm_stream_unit(v, 0, 0, 13).is_none());
         assert!(pmm_stream_unit(v, 63, 0, 0).is_none());
@@ -524,14 +546,14 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(pmm_stream_tpc_slot(0, 4, &masks4, 0), None);
     assert_eq!(pmm_stream_tpc_slot(33, 4, &masks4, 0), None);
 
-    // Profile 0 co-locates sm__cycles_active (0xae) in ev1 (0x24 = 0x0c40_0001, 0x40 = 0x00ae_1d1c).
+    // Profile 0 co-locates sm__cycles_active (0xae) in ev1 (0x24 = 0x0c40_0001, 0x40 = 0x0017_1d1c).
     assert_eq!(
         pmm_metric_program_write(0x20_0800, 0, 0x3f5, 14),
         Some((0x20_0824, 0x0c40_0001))
     );
     assert_eq!(
         pmm_metric_program_write(0x20_0800, 0, 0x3f5, 17),
-        Some((0x20_0840, 0x00ae_1d1c))
+        Some((0x20_0840, 0x0017_1d1c))
     );
 
     // Real silicon packet shapes: trigger (0x0e), GPC/SYS (0x06), and FBP (0x0a).
@@ -2209,7 +2231,7 @@ fn issue_76_hopper_container_and_sibling_path() {
         hdom[1]
     );
     assert!(sm_base_for(Variant::Hopper, 0, 0, 0, 1, 10).is_none());
-    assert!(sm_base_for(Variant::Hopper, 0, 7, 0, 7, 9).is_none());
+    assert_eq!(sm_base_for(Variant::Hopper, 0, 7, 0, 7, 9), Some(0x181800));
 
     // 2. Sibling library path formatter: NUL-terminated, overflow-safe, traversal-free.
     let mut out = [0xAAu8; 64];
@@ -2872,5 +2894,87 @@ fn cupti_query_boundaries() {
         for minor in [0, 1, 9, i32::MAX] {
             assert_eq!(compute_capability_supported(major, minor), major >= 6);
         }
+    }
+}
+
+#[test]
+fn cpol_watchbus_and_mux_fields() {
+    use rupti::pma::{pmm_metric_program_write_for, sm_mux, stream_mux_write, Variant::*};
+    for v in [Gb202, Gb20b, Gb100, Hopper] {
+        let dc = matches!(v, Gb100 | Hopper);
+        let high = if dc { 0x8000_0000 } else { 0 };
+        let tensor = if matches!(v, Hopper) {
+            0x80ff80
+        } else {
+            0x80fe80
+        };
+        for (profile, expected) in [
+            0x808081, 0x808280, 0xb18080, tensor, 0x808086, 0x808680, 0x808a80, 0x808580, 0x808980,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(sm_mux(v, profile as u32), high | expected);
+        }
+        let word = |profile, tag, i| {
+            pmm_metric_program_write_for(v, 0x180a00, profile, tag, i)
+                .unwrap()
+                .1
+        };
+        assert_eq!(word(0, 0x3f5, 17), 0x0017_1d1c);
+        assert_eq!(word(0, 0x3f5, 21), 0x1b1a_1918);
+        assert_eq!(word(4, 0x3f9, 21), 0x16);
+        assert_eq!(
+            word(1, 0x3f6, 21),
+            if dc { 0x7464_5444 } else { 0x8474_6454 }
+        );
+        assert_eq!(
+            word(3, 0x3f8, 21),
+            if dc { 0x6f5f_4f3f } else { 0x7f6f_5f4f }
+        );
+        assert_eq!(
+            (word(2, 0x3f7, 21), word(2, 0x3f7, 17)),
+            if dc {
+                (0x7978_7776, 0x7e7d_7c7b)
+            } else {
+                (0x8988_8786, 0x9392_9190)
+            }
+        );
+        for (profile, tag, first) in [
+            (
+                5,
+                0x3fa,
+                match v {
+                    Hopper => 0x4342_4140,
+                    Gb100 => 0x3e3d_3c3b,
+                    _ => 0x4e4d_4c4b,
+                },
+            ),
+            (6, 0x3fb, if dc { 0x4342_4140 } else { 0x5352_5150 }),
+            (7, 0x3fc, if dc { 0x3938_3736 } else { 0x4948_4746 }),
+            (5, 0x3fd, if dc { 0x3e3d_3c3b } else { 0x4e4d_4c4b }),
+            (7, 0x3fe, if dc { 0x3938_3736 } else { 0x4948_4746 }),
+        ] {
+            for (n, step) in [21, 17, 19, 23].into_iter().enumerate() {
+                assert_eq!(word(profile, tag, step), first + n as u32 * 0x1010_1010);
+            }
+        }
+        assert_eq!(word(8, 0x54f, 21), 0x1716);
+        assert_eq!(word(9, 0x551, 21), 0x1918_1716);
+        assert_eq!(word(10, 0x552, 21), 0x1c);
+        let sys = match v {
+            Gb100 => 0x3646_1617,
+            Hopper => 0x1919_3938,
+            Gb202 => 0x5958,
+            _ => 0,
+        };
+        assert_eq!(word(11, 0x3f4, 21), sys);
+        let hits = match v {
+            Hopper => (0x17e350, 3, 0x7ff),
+            Gb100 => (0x1c6350, 0x25, 0x1fff),
+            Gb20b => (0x140350, 0x21, 0x1fff),
+            _ => (0x17e350, 0x25, 0x1fff),
+        };
+        assert_eq!(stream_mux_write(v, 2, 1 << 8), Some(hits));
     }
 }

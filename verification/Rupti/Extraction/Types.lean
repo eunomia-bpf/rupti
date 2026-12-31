@@ -125,6 +125,23 @@ structure pma.ChipProfile where
   read_end : Std.U32
   write_end : Std.U32
 
+/-- [rupti::pma::Variant]
+    Source: 'src/core/pma.rs', lines 159:0-172:1
+    Visibility: public -/
+@[discriminant isize]
+inductive pma.Variant where
+| Legacy : pma.Variant
+| Volta : pma.Variant
+| Turing : pma.Variant
+| Ampere : pma.Variant
+| Ga10x : pma.Variant
+| Ga10b : pma.Variant
+| Hopper : pma.Variant
+| Ada : pma.Variant
+| Gb202 : pma.Variant
+| Gb100 : pma.Variant
+| Gb20b : pma.Variant
+
 /-- [rupti::profiler_ops::RmIds]
     Source: 'src/core/profiler_ops.rs', lines 11:0-16:1
     Visibility: public -/
@@ -135,7 +152,7 @@ structure profiler_ops.RmIds where
   object : Std.U32
 
 /-- [rupti::counter_ops::Source]
-    Source: 'src/core/counter_ops.rs', lines 23:0-29:1
+    Source: 'src/core/counter_ops.rs', lines 34:0-40:1
     Visibility: public -/
 structure counter_ops.Source where
   profiler : profiler_ops.RmIds
@@ -145,7 +162,7 @@ structure counter_ops.Source where
   read_end : Std.U32
 
 /-- [rupti::counter_ops::Snapshot]
-    Source: 'src/core/counter_ops.rs', lines 33:0-37:1
+    Source: 'src/core/counter_ops.rs', lines 44:0-48:1
     Visibility: public -/
 structure counter_ops.Snapshot where
   time : Std.U64
@@ -153,7 +170,7 @@ structure counter_ops.Snapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::FullSnapshot]
-    Source: 'src/core/counter_ops.rs', lines 41:0-46:1
+    Source: 'src/core/counter_ops.rs', lines 52:0-57:1
     Visibility: public -/
 structure counter_ops.FullSnapshot where
   time : Std.U64
@@ -162,7 +179,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 49:0-73:1
+    Source: 'src/core/counter_ops.rs', lines 60:0-84:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
@@ -193,25 +210,8 @@ structure profiler_ops.MapState where
   linear : Std.U64
   address : Std.Usize
 
-/-- [rupti::pma::Variant]
-    Source: 'src/core/pma.rs', lines 159:0-172:1
-    Visibility: public -/
-@[discriminant isize]
-inductive pma.Variant where
-| Legacy : pma.Variant
-| Volta : pma.Variant
-| Turing : pma.Variant
-| Ampere : pma.Variant
-| Ga10x : pma.Variant
-| Ga10b : pma.Variant
-| Hopper : pma.Variant
-| Ada : pma.Variant
-| Gb202 : pma.Variant
-| Gb100 : pma.Variant
-| Gb20b : pma.Variant
-
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 75:0-88:1
+    Source: 'src/core/counter_ops.rs', lines 86:0-99:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -228,7 +228,7 @@ structure counter_ops.ClientState where
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 90:0-96:1
+    Source: 'src/core/counter_ops.rs', lines 101:0-107:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -264,7 +264,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 112:0-139:1
+    Source: 'src/core/counter_ops.rs', lines 123:0-150:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -360,7 +360,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 141:0-168:1
+    Source: 'src/core/counter_ops.rs', lines 152:0-179:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -397,7 +397,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1062:0-1066:1
+    Source: 'src/core/pma.rs', lines 1201:0-1205:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -405,7 +405,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1308:0-1318:1
+    Source: 'src/core/pma.rs', lines 1513:0-1523:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -664,7 +664,7 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pma::SampleRing]
-    Source: 'src/core/pma.rs', lines 445:0-448:1
+    Source: 'src/core/pma.rs', lines 467:0-470:1
     Visibility: public -/
 structure pma.SampleRing where
   read : Std.U64

@@ -584,14 +584,20 @@ places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
 Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
-The [verification results](../docs/verification.md) cover 571/571 core
-functions (797/797 including 226 loop definitions and bodies), with
-2,774 theorems across 26,826 audited declarations.
-Control-flow checks span 2,613 MIR bodies and 34,078 blocks in 44/44
+
+Periodic sampling selects the SM and L1TEX signals for each chip. GH100
+and GB100/GB110 use bit 31 of `SM_PM_CTRL`. GB202 and GB20B use the low
+24 bits. On GH100 the PMM unit follows the physical TPC even when a
+disabled TPC leaves a gap in the mask.
+
+The [verification results](../docs/verification.md) cover 579/579 core
+functions (807/807 including 228 loop definitions and bodies), with
+2,797 theorems across 27,406 audited declarations.
+Control-flow checks span 2,622 MIR bodies and 34,359 blocks in 44/44
 Rust files, with 1,214 `Requires` claims in 1,212 theorems.
-The [source budget](../tests/budget.sh) counts 33,344 production
-SLOC. The verified core accounts for 9,839 (29.51%) and the native
-TCB for 23,505 (70.49%). The latter includes 113 atomic adapter SLOC
+The [source budget](../tests/budget.sh) counts 33,569 production
+SLOC. The verified core accounts for 10,064 (29.98%) and the native
+TCB for 23,505 (70.02%). The latter includes 113 atomic adapter SLOC
 and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers).
 The C ABI exports 54 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
@@ -602,7 +608,7 @@ Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 70 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 71 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

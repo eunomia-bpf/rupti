@@ -1,7 +1,7 @@
 import Rupti.Extraction
+import Rupti.Proofs.Completeness
 
 open Aeneas Aeneas.Std RustM WP rupti
-set_option maxHeartbeats 2000000
 
 namespace PmStreamProof
 open pma
@@ -115,11 +115,11 @@ theorem pm_periodic_ticks_spec (v : Variant) (interval_ns : U64) :
 
 /-- Every write emitted by `pm_periodic_setup_write` is aligned, in-bounds,
     properly masked, and strictly restricted to PMASYS register blocks
-    (`0x24a620..=0x24a72c` on Hopper/Ada or `0x2b0a10..=0x2b117c` on Blackwell),
+    (`0x24a620..=0x24a72c` on Ada, `0x24aa20..=0x24ab5c` on Hopper or `0x2b0a10..=0x2b117c` on Blackwell),
     mechanically guaranteeing zero collision with PMM stream unit bases. -/
 private def setupOk (i off val mask : U32) : Prop :=
   i.val < 27 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
-  ((0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) ∧
+  ((0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x24aa20 ≤ off.val ∧ off.val ≤ 0x24ab5c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) ∧
   mask ≠ 0#u32 ∧
   (mask = CoreModels.core.num.U32.MAX ∨
    (val = 0#u32 ∧ mask = 1#u32) ∨
@@ -129,11 +129,11 @@ private def setupOk (i off val mask : U32) : Prop :=
 
 private lemma setupOk_max (i off val : U32)
     (hi : i.val < 27) (ha : off.val % 4 = 0) (hb : off.val + 4 ≤ 0x2000000)
-    (hpma : (0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) :
+    (hpma : (0x24a620 ≤ off.val ∧ off.val ≤ 0x24a72c) ∨ (0x24aa20 ≤ off.val ∧ off.val ≤ 0x24ab5c) ∨ (0x2b0a10 ≤ off.val ∧ off.val ≤ 0x2b117c)) :
     setupOk i off val CoreModels.core.num.U32.MAX :=
   ⟨hi, ha, hb, hpma, by decide, Or.inl rfl⟩
 
-private lemma setup_hopper_arm (t : U64) (i : U32) :
+private lemma setup_ada_arm (t : U64) (i : U32) :
     (match i with
       | 0#uscalar => ok (CoreModels.core.option.Option.Some (2401940#u32, 0#u32, 1#u32))
       | 1#uscalar => ok (CoreModels.core.option.Option.Some (2401824#u32, 0#u32, 1#u32))
@@ -230,6 +230,45 @@ private lemma setup_blackwell_arm (t : U64) (i : U32) :
     | (simp [global_simps, setupOk]; decide)
     | (step*; intro off val mask h; cases h; apply setupOk_max <;> decide)
 
+private lemma setup_hopper_arm (t : U64) (i : U32) :
+    (match i with
+      | 0#uscalar => ok (CoreModels.core.option.Option.Some (2403068#u32, 0#u32, 1#u32))
+      | 1#uscalar => ok (CoreModels.core.option.Option.Some (2402884#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 2#uscalar => ok (CoreModels.core.option.Option.Some (2402848#u32, 2147483650#u32, CoreModels.core.num.U32.MAX))
+      | 3#uscalar => ok (CoreModels.core.option.Option.Some (2403068#u32, 1048576#u32, 1048576#u32))
+      | 4#uscalar => ok (CoreModels.core.option.Option.Some (2403128#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 5#uscalar => ok (CoreModels.core.option.Option.Some (2403132#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 6#uscalar => ok (CoreModels.core.option.Option.Some (2403152#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 7#uscalar => ok (CoreModels.core.option.Option.Some (2403080#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 8#uscalar => ok (CoreModels.core.option.Option.Some (2403084#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 9#uscalar => ok (CoreModels.core.option.Option.Some (2403088#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 10#uscalar => ok (CoreModels.core.option.Option.Some (2403092#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 11#uscalar => ok (CoreModels.core.option.Option.Some (2403104#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 12#uscalar => ok (CoreModels.core.option.Option.Some (2403108#u32, CoreModels.core.num.U32.MAX, CoreModels.core.num.U32.MAX))
+      | 13#uscalar => ok (CoreModels.core.option.Option.Some (2403156#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 14#uscalar => ok (CoreModels.core.option.Option.Some (2403160#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 15#uscalar => ok (CoreModels.core.option.Option.Some (2403164#u32, 0#u32, CoreModels.core.num.U32.MAX))
+      | 16#uscalar => do
+        let i1 ← lift (UScalar.cast .U32 t)
+        ok (CoreModels.core.option.Option.Some (2403072#u32, i1, CoreModels.core.num.U32.MAX))
+      | 17#uscalar => do
+        let i1 ← t >>> 32#i32
+        let i2 ← lift (UScalar.cast .U32 i1)
+        ok (CoreModels.core.option.Option.Some (2403076#u32, i2, CoreModels.core.num.U32.MAX))
+      | 18#uscalar => ok (CoreModels.core.option.Option.Some (2403068#u32, 1048838#u32, CoreModels.core.num.U32.MAX))
+      | 19#uscalar => ok (CoreModels.core.option.Option.Some (2402884#u32, 67108864#u32, CoreModels.core.num.U32.MAX))
+      | 20#uscalar => ok (CoreModels.core.option.Option.Some (2402848#u32, 2147483650#u32, CoreModels.core.num.U32.MAX))
+      | 21#uscalar => ok (CoreModels.core.option.Option.Some (2402884#u32, 1#u32, 1#u32))
+      | 22#uscalar => ok (CoreModels.core.option.Option.Some (2403068#u32, 1#u32, 1#u32))
+      | _ => ok CoreModels.core.option.Option.None)
+    ⦃ r => ∀ off val mask, r = .Some (off, val, mask) → setupOk i off val mask ⦄ := by
+  split
+  all_goals
+    first
+    | (simp [global_simps]; done)
+    | (simp [global_simps, setupOk]; decide)
+    | (step*; intro off val mask h; cases h; apply setupOk_max <;> decide)
+
 theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32) :
     pm_periodic_setup_write v interval_ns i ⦃ r =>
       ∀ off val mask, r = .Some (off, val, mask) → setupOk i off val mask ⦄ := by
@@ -251,7 +290,7 @@ theorem pm_periodic_setup_write_spec (v : Variant) (interval_ns : U64) (i : U32)
     · simp [global_simps]
     · simp [global_simps]
     · exact setup_hopper_arm t i
-    · exact setup_hopper_arm t i
+    · exact setup_ada_arm t i
     · exact setup_blackwell_arm t i
     · exact setup_blackwell_arm t i
     · exact setup_blackwell_arm t i
@@ -260,8 +299,8 @@ theorem pm_periodic_start_index_spec (v : Variant) :
     pm_periodic_start_index v ⦃ r =>
       (r = .None ↔ v = .Legacy ∨ v = .Volta ∨ v = .Turing ∨ v = .Ampere ∨ v = .Ga10x ∨ v = .Ga10b) ∧
       ∀ idx, r = .Some idx →
-        ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ∧ idx = 21#u32) ∨
-        ((v = .Hopper ∨ v = .Ada) ∧ idx = 26#u32) ⦄ := by
+        ((v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) ∧ idx = 21#u32) ∨
+        (v = .Ada ∧ idx = 26#u32) ⦄ := by
   cases v <;> simp [pm_periodic_start_index, global_simps]
 
 theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
@@ -284,32 +323,60 @@ theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
 
+def chipBounds : Variant → ChipProfile
+  | .Gb100 => ⟨0#u32, 0x2000000#u32, 0x2928514#u32⟩
+  | _ => ⟨0#u32, 0x2000000#u32, 0x2000000#u32⟩
+
+theorem profile_for_exact (v : Variant) :
+    counter_ops.profile_for v = ok (chipBounds v) := by cases v <;> simp [counter_ops.profile_for, chipBounds, counter_ops.BOUNDS]
+
+private abbrev muxOk (v : Variant) (i off val mask : U32) :=
+  i.val < 18 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ (chipBounds v).write_end.val ∧
+  mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32
+
 theorem pmm_unit_mux_write_spec (v : Variant) (i : U32) :
     pmm_unit_mux_write v i ⦃ r =>
-      ∀ off val mask, r = .Some (off, val, mask) →
-        i.val < 7 ∧ off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
-        mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32 ⦄ := by
-  unfold pmm_unit_mux_write
-  cases v <;> dsimp only
-  · simp [global_simps]
-  · simp [global_simps]
-  · simp [global_simps]
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
-  · split <;> simp [global_simps] <;> decide
+      ∀ off val mask, r = .Some (off, val, mask) → muxOk v i off val mask ⦄ := by
+  cases v <;> simp only [pmm_unit_mux_write]
+  all_goals first | (solve | simp [global_simps]) | (split <;> simp [global_simps] <;> decide)
+
+theorem stream_mux_write_spec (v : Variant) (i required : U32) :
+    stream_mux_write v i required ⦃ r =>
+      ∀ off val mask, r = .Some (off, val, mask) → muxOk v i off val mask ⦄ := by
+  unfold stream_mux_write
+  split
+  · subst i
+    simp only [show 1#u32 <<< 8#i32 = ok 256#u32 by rfl, lift, bind_ok]
+    split
+    · cases v <;> first | (solve | apply pmm_unit_mux_write_spec) | (simp [global_simps]; decide)
+    · apply pmm_unit_mux_write_spec
+  · apply pmm_unit_mux_write_spec
+
+private def smMask : Variant → U32
+  | .Gb100 | .Hopper => 0x80ffffff#u32
+  | _ => 0x00ffffff#u32
+
+private lemma tpc_values (v : Variant) (slot : U32) :
+    (match slot with
+     | 0#uscalar => do let a ← sm_mux v (0#32#uscalar : U32); let b ← sm_mux v (1#32#uscalar : U32); ok (a ||| b)
+     | 1#uscalar => do let a ← sm_mux v (2#32#uscalar : U32); let b ← sm_mux v (3#32#uscalar : U32); ok (a ||| b)
+     | 2#uscalar => sm_mux v (5#32#uscalar : U32)
+     | 3#uscalar => sm_mux v (6#32#uscalar : U32)
+     | 4#uscalar => sm_mux v (7#32#uscalar : U32)
+     | _ => sm_mux v (8#32#uscalar : U32))
+    ⦃ x => (x &&& ~~~(smMask v)) = 0#u32 ∧
+      (v = .Ada → ((x ||| 11600001#u32) &&& ~~~(16777215#u32)) = 0#u32) ∧
+      (v = .Hopper ∨ v = .Gb100 → x &&& 0x80000000#u32 = 0x80000000#u32) ⦄ := by
+  split <;> cases v <;> simp [sm_mux, global_simps] <;> decide
 
 theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
     pmm_tpc_mux_write v gpc local_tpc slot ⦃ r =>
       ∀ off val mask, r = .Some (off, val, mask) →
         gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 6 ∧
         off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
-        mask = 0x00ffffff#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32 ∧
-        ((v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) →
+        mask = smMask v ∧ (val.bv &&& ~~~mask.bv) = 0#32 ∧
+        ((v = .Gb100 ∨ v = .Hopper) → val &&& 0x80000000#u32 = 0x80000000#u32) ∧
+        ((v = .Hopper ∨ v = .Gb100 ∨ v = .Gb202 ∨ v = .Gb20b) →
           off.val = 0x505304 + gpc.val * 0x10000 + local_tpc.val * 0x1000 ∧
           off.val ≠ 0x504304 + gpc.val * 0x10000) ⦄ := by
   unfold pmm_tpc_mux_write
@@ -325,29 +392,18 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
         have hglt : gpc.val < 63 := by scalar_tac
         have hplt : local_tpc.val < 16 := by scalar_tac
         have hslt : slot.val < 6 := by scalar_tac
-        have hval :
-            (match slot with
-              | 0#uscalar => ok 11633281#u32
-              | 1#uscalar => ok 11665025#u32
-              | 2#uscalar => ok 11634305#u32
-              | 3#uscalar => ok 11635329#u32
-              | 4#uscalar => ok 11634049#u32
-              | _ => ok 11635073#u32) ⦃ val => (val.bv &&& ~~~(16777215#u32).bv) = 0#32 ⦄ := by
-          split <;> simp [global_simps]
-        apply spec_bind hval
-        intro val hval_ok
-        cases v
-        · simp [global_simps]
-        · simp [global_simps]
-        · simp [global_simps]
-        · simp [global_simps]
-        · simp [global_simps]
-        · simp [global_simps]
-        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun h => by rcases h with h | h | h <;> cases h⟩
-        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun h => by rcases h with h | h | h <;> cases h⟩
-        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
-        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
-        · step*; intro off v' mask h; cases h; exact ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, hval_ok, fun _ => ⟨by scalar_tac, by scalar_tac⟩⟩
+        apply spec_bind (tpc_values v slot)
+        intro val hv
+        cases v <;> try (solve | simp [global_simps])
+        all_goals
+          simp only [lift, bind_ok]
+          step*
+          intro off v' mask h
+          cases h
+          refine ⟨hglt, hplt, hslt, by scalar_tac, by scalar_tac, rfl, ?_, ?_, ?_⟩
+          · first | exact congrArg UScalar.bv hv.1 | exact congrArg UScalar.bv (hv.2.1 rfl)
+          · first | (solve | simp) | exact fun _ => hv.2.2 (by simp)
+          · intro _; exact ⟨by scalar_tac, by scalar_tac⟩
 
 theorem pmm_stream_tpc_slot_loop_spec
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32)
@@ -439,48 +495,57 @@ theorem pmm_stream_tpc_slot_spec
             obtain ⟨a, b, c, d, e, f⟩ := hr g phys loc heq
             exact ⟨a, b, c, d, e, htgt, f⟩
 
-theorem pmm_stream_unit_spec (v : Variant) (gpc local_tpc slot : U32) :
+private def unitSpec (v : Variant) (gpc local_tpc slot : U32) : Prop :=
     pmm_stream_unit v gpc local_tpc slot ⦃ r =>
       ∀ base profile tag, r = .Some (base, profile, tag) →
         gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 13 ∧
         base.val % 4 = 0 ∧ base.val + 0x130 ≤ 0x2000000 ∧
-        profile.val < 12 ∧ tag.val ≤ 0x0fff ⦄ := by
+        profile.val < 12 ∧ tag.val ≤ 0x0fff ∧
+        (tag.val % 512 = 0x1f4 ↔ slot.val = 12) ∧
+        (v = .Gb202 → tag.val % 512 = 0x1f4 → base.val = 0x263000) ⦄
+
+local macro "unit_bounds " gpc:ident local_tpc:ident : tactic => `(tactic| (
+  unfold unitSpec
   unfold pmm_stream_unit
-  by_cases hg : gpc ≥ 63#u32
+  by_cases hg : $gpc ≥ 63#u32
   · simp [hg, global_simps]
   · simp only [hg, ↓reduceIte]
-    by_cases ht : local_tpc ≥ 16#u32
+    by_cases ht : $local_tpc ≥ 16#u32
     · simp [ht, global_simps]
     · simp only [ht, ↓reduceIte]
-      have hglt : gpc.val < 63 := by scalar_tac
-      have htlt : local_tpc.val < 16 := by scalar_tac
-      cases v <;> dsimp only
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · simp [global_simps]
-      · step; step; step; step; step; step
-        split <;> first
-          | (simp [global_simps]; done)
-          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
-      · step; step; step; step; step; step
-        split <;> first
-          | (simp [global_simps]; done)
-          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
-      · step; step; step; step; step; step
-        split <;> first
-          | (simp [global_simps]; done)
-          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
-      · step; step; step; step; step; step
-        split <;> first
-          | (simp [global_simps]; done)
-          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
-      · step; step; step; step; step; step
-        split <;> first
-          | (simp [global_simps]; done)
-          | (step*; intro b p t h; cases h; exact ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide⟩)
+      have hglt : UScalar.val $gpc < 63 := by scalar_tac
+      have htlt : UScalar.val $local_tpc < 16 := by scalar_tac
+      step; step; step; step; step; step
+      split <;> first
+        | (simp [global_simps]; done)
+        | (step*; intro b p t h; cases h
+           refine ⟨hglt, htlt, by decide, by scalar_tac, by scalar_tac, by decide, by decide, by decide, ?_⟩
+           simp [global_simps])))
+
+private lemma unitsGb202 (gpc local_tpc slot : U32) : unitSpec .Gb202 gpc local_tpc slot := by
+  unit_bounds gpc local_tpc
+
+private lemma unitsGb100 (gpc local_tpc slot : U32) : unitSpec .Gb100 gpc local_tpc slot := by
+  unit_bounds gpc local_tpc
+
+private lemma unitsHopper (gpc local_tpc slot : U32) : unitSpec .Hopper gpc local_tpc slot := by
+  unit_bounds gpc local_tpc
+
+private lemma unitsGb20b (gpc local_tpc slot : U32) : unitSpec .Gb20b gpc local_tpc slot := by
+  unit_bounds gpc local_tpc
+
+private lemma unitsAda (gpc local_tpc slot : U32) : unitSpec .Ada gpc local_tpc slot := by
+  unit_bounds gpc local_tpc
+
+theorem pmm_stream_unit_spec (v : Variant) (gpc local_tpc slot : U32) :
+    unitSpec v gpc local_tpc slot := by
+  cases v
+  case Hopper => exact unitsHopper gpc local_tpc slot
+  case Ada => exact unitsAda gpc local_tpc slot
+  case Gb202 => exact unitsGb202 gpc local_tpc slot
+  case Gb100 => exact unitsGb100 gpc local_tpc slot
+  case Gb20b => exact unitsGb20b gpc local_tpc slot
+  all_goals simp only [unitSpec, pmm_stream_unit]; split_ifs <;> simp [global_simps]
 
 theorem pmm_stream_slot_tpc_spec (slot : U32) :
     pmm_stream_slot_tpc slot ⦃ r =>
@@ -515,112 +580,36 @@ theorem pmm_stream_slot_tpc_spec (slot : U32) :
     · exact h7 (UScalar.eq_of_val_eq he)
     · exact h8 (UScalar.eq_of_val_eq he)
 
-private lemma metric_value_total (profile tag i : U32) :
-    (match i with
-      | 0#uscalar => ok 0#u32
-      | 1#uscalar => ok 1#u32
-      | 2#uscalar => ok 0#u32
-      | 3#uscalar => ok 0#u32
-      | 4#uscalar => ok 0#u32
-      | 5#uscalar => ok 0#u32
-      | 6#uscalar => ok 256#u32
-      | 7#uscalar => ok 134217728#u32
-      | 8#uscalar => ok 167772160#u32
-      | 9#uscalar =>
-        match profile with
-        | 1#uscalar => ok 33554432#u32 | 3#uscalar => ok 33554432#u32
-        | 4#uscalar => ok 33554432#u32 | 8#uscalar => ok 33554432#u32
-        | 10#uscalar => ok 33554432#u32 | 11#uscalar => ok 33554432#u32
-        | 9#uscalar => ok 100663296#u32 | _ => ok 0#u32
-      | 10#uscalar =>
-        match profile with
-        | 1#uscalar => ok 50331648#u32 | 3#uscalar => ok 50331648#u32
-        | 8#uscalar => ok 50331648#u32 | 11#uscalar => ok 50331648#u32
-        | _ => ok 0#u32
-      | 11#uscalar =>
-        match profile with
-        | 1#uscalar => ok 67108864#u32 | 3#uscalar => ok 67108864#u32 | _ => ok 0#u32
-      | 12#uscalar =>
-        match profile with
-        | 1#uscalar => ok 83886080#u32 | 3#uscalar => ok 83886080#u32 | _ => ok 0#u32
-      | 13#uscalar =>
-        match profile with
-        | 0#uscalar => ok 202375231#u32 | 1#uscalar => ok 524289#u32
-        | 3#uscalar => ok 524289#u32 | 4#uscalar => ok 524289#u32
-        | 8#uscalar => ok 524289#u32 | 10#uscalar => ok 524289#u32
-        | 11#uscalar => ok 524289#u32 | 2#uscalar => ok 202375199#u32
-        | _ =>
-          if 5#u32 <= profile then
-            if profile <= 7#u32 then ok 202375183#u32 else ok 1048591#u32
-          else ok 1048591#u32
-      | 14#uscalar =>
-        match profile with
-        | 0#uscalar => ok 205520897#u32
-        | 1#uscalar => ok 34078721#u32 | 3#uscalar => ok 34078721#u32
-        | 8#uscalar => ok 34078721#u32 | 11#uscalar => ok 34078721#u32
-        | 2#uscalar => ok 204996639#u32
-        | _ =>
-          if 5#u32 <= profile then
-            if profile <= 7#u32 then ok 204472335#u32 else ok 0#u32
-          else ok 0#u32
-      | 15#uscalar =>
-        match profile with
-        | 1#uscalar => ok 67633153#u32 | 3#uscalar => ok 67633153#u32
-        | _ =>
-          if 5#u32 <= profile then
-            if profile <= 7#u32 then ok 206569487#u32 else ok 0#u32
-          else ok 0#u32
-      | 16#uscalar =>
-        match profile with
-        | 1#uscalar => ok 101187585#u32 | 3#uscalar => ok 101187585#u32
-        | _ =>
-          if 5#u32 <= profile then
-            if profile <= 7#u32 then ok 208666639#u32 else ok 0#u32
-          else ok 0#u32
-      | 17#uscalar =>
-        match profile with
-        | 0#uscalar => ok 11410716#u32 | 2#uscalar => ok 2459013258#u32
-        | 5#uscalar => ok 1583176795#u32 | 6#uscalar => ok 1667391840#u32
-        | 7#uscalar => ok 1498961750#u32 | 9#uscalar => ok 28#u32 | _ => ok 0#u32
-      | 18#uscalar =>
-        match profile with
-        | 1#uscalar => ok 65280#u32 | 3#uscalar => ok 65280#u32
-        | 8#uscalar => ok 65280#u32 | 11#uscalar => ok 65280#u32 | _ => ok 0#u32
-      | 19#uscalar =>
-        match profile with
-        | 2#uscalar => ok 38035#u32 | 5#uscalar => ok 1852664939#u32
-        | 6#uscalar => ok 1936879984#u32 | 7#uscalar => ok 1768449894#u32 | _ => ok 0#u32
-      | 20#uscalar =>
-        match profile with
-        | 1#uscalar => ok 65280#u32 | 3#uscalar => ok 65280#u32 | _ => ok 0#u32
-      | 21#uscalar =>
-        match profile with
-        | 0#uscalar => ok 454695192#u32 | 1#uscalar => ok 2222220372#u32
-        | 2#uscalar => ok 2307426182#u32 | 3#uscalar => ok 2138005327#u32
-        | 4#uscalar => ok 174#u32 | 5#uscalar => ok 1313688651#u32
-        | 6#uscalar => ok 1397903696#u32 | 7#uscalar => ok 1229473606#u32
-        | 8#uscalar => ok 5910#u32 | 9#uscalar => ok 421009174#u32
-        | 10#uscalar => ok 28#u32 | _ => ok 22872#u32
-      | 22#uscalar =>
-        match profile with
-        | 1#uscalar => ok 65280#u32 | 3#uscalar => ok 65280#u32
-        | 4#uscalar => ok 65280#u32 | 8#uscalar => ok 65280#u32
-        | 9#uscalar => ok 65280#u32 | 10#uscalar => ok 65280#u32
-        | 11#uscalar => ok 65280#u32 | _ => ok 0#u32
-      | 23#uscalar =>
-        match profile with
-        | 5#uscalar => ok 2122153083#u32 | 6#uscalar => ok 2206368128#u32
-        | 7#uscalar => ok 2037938038#u32 | _ => ok 0#u32
-      | 24#uscalar =>
-        match profile with
-        | 1#uscalar => ok 65280#u32 | 3#uscalar => ok 65280#u32 | _ => ok 0#u32
-      | 25#uscalar => ok 2#u32
-      | 26#uscalar => ok 67108864#u32
-      | 27#uscalar => ok tag
-      | _ => ok 5#u32) ⦃ _ => True ⦄ := by
+private lemma dc_total (v : Variant) :
+    (match v with
+     | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b => ok false
+     | .Hopper => ok true
+     | .Ada | .Gb202 => ok false
+     | .Gb100 => ok true
+     | .Gb20b => ok false : RustM Bool) ⦃ _ => True ⦄ := by
+  cases v <;> simp [global_simps]
+
+private lemma signals_total (v : Variant) (profile tag : U32) :
+    watchbus v profile tag ⦃ _ => True ⦄ := by
+  unfold watchbus
+  apply spec_bind (dc_total v)
+  intro dc _
   split <;> first
-    | (split <;> first | (split_ifs <;> simp [global_simps]) | simp [global_simps])
-    | simp [global_simps]
+    | (solve | split_ifs <;> simp [global_simps])
+    | (cases v <;> simp [global_simps] <;> split_ifs <;> simp [global_simps])
+
+private lemma metric_value_total (v : Variant) (profile tag i : U32) :
+    metric_value v profile tag i ⦃ _ => True ⦄ := by
+  unfold metric_value
+  apply spec_bind (signals_total v profile tag)
+  rintro ⟨a,b,c,d⟩ _
+  apply spec_bind (dc_total v)
+  intro nvl _
+  split <;> first
+    | (solve | simp [global_simps])
+    | (split <;> first
+       | (solve | split_ifs <;> simp [global_simps])
+       | (cases v <;> simp [global_simps]))
 
 private lemma metric_offset_bounds (i : U32) :
     (match i with
@@ -637,13 +626,13 @@ private lemma metric_offset_bounds (i : U32) :
     ⦃ o => o.val % 4 = 0 ∧ o.val + 4 ≤ 0x130 ⦄ := by
   split <;> simp [global_simps]
 
-theorem pmm_metric_program_write_spec (base profile tag i : U32) :
-    pmm_metric_program_write base profile tag i ⦃ r =>
+theorem pmm_metric_program_write_spec (v : Variant) (base profile tag i : U32) :
+    pmm_metric_program_write_for v base profile tag i ⦃ r =>
       ∀ off val, r = .Some (off, val) →
         base.val % 4 = 0 ∧ base.val + 0x130 ≤ 4294967295 ∧
         profile.val < 12 ∧ tag.val ≤ 0x0fff ∧ i.val < 29 ∧
         off.val % 4 = 0 ∧ base.val ≤ off.val ∧ off.val + 4 ≤ base.val + 0x130 ⦄ := by
-  unfold pmm_metric_program_write
+  unfold pmm_metric_program_write_for
   step
   by_cases ha : (i1 != 0#u32) = true
   · simp [ha, global_simps]
@@ -678,13 +667,128 @@ theorem pmm_metric_program_write_spec (base profile tag i : U32) :
             have hprof : profile.val < 12 := by scalar_tac
             have htag : tag.val ≤ 0x0fff := by scalar_tac
             have hilt : i.val < 29 := by scalar_tac
-            apply spec_bind (metric_value_total profile tag i)
+            apply spec_bind (metric_value_total v profile tag i)
             intro value _
             apply spec_bind (metric_offset_bounds i)
             intro offset ⟨ho1, ho2⟩
             step*
             intro off val h; cases h
             exact ⟨hbase_mod, hbase_hi, hprof, htag, hilt, by omega, by omega, by omega⟩
+
+/-- Acceptance by the extracted validator for a 32-bit global register write. -/
+def allows (p : ChipProfile) (off val mask : U32) : Prop :=
+  valid p ⟨1#u8, 0#u8, 0#u8, 0#u8, 0#u32, 0#u32, off, 0#u32, val, 0#u32, mask⟩
+    ⦃ accepted => accepted = true ⦄
+
+private lemma accepts (v : Variant) (off val mask : U32)
+    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ (chipBounds v).write_end.val)
+    (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
+    allows (chipBounds v) off val mask := by
+  unfold allows
+  apply spec_mono (Completeness.reg _ _)
+  intro b h
+  apply h.mpr
+  have low : (chipBounds v).first.val = 0 := by cases v <;> rfl
+  have ha : off &&& 3#u32 = 0#u32 := by
+    apply UScalar.eq_of_val_eq
+    change off.val &&& 3 = 0
+    rw [Nat.and_two_pow_sub_one_eq_mod off.val 2]
+    exact aligned
+  have hn : mask.val ≠ 0 := fun h0 => nz (UScalar.eq_of_val_eq h0)
+  refine ⟨⟨by change 1 ≤ 1; decide, by change 0 ≤ 1; decide, ha, ?_, hn, ?_⟩, rfl, rfl, Or.inr ?_⟩
+  · rw [low]; exact Nat.zero_le _
+  · exact bound
+  · exact UScalar.eq_of_val_eq (congrArg BitVec.toNat masked)
+
+private lemma ordinary (v : Variant) (off val mask : U32)
+    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000)
+    (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
+    allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask := by
+  have large : 0x2000000 ≤ (chipBounds v).write_end.val := by cases v <;> decide
+  refine ⟨accepts v off val mask aligned (bound.trans large) nz masked, ?_⟩
+  rw [counter_ops.BOUNDS]
+  exact accepts .Gb202 off val mask aligned bound nz masked
+
+private lemma full_mask (val : U32) :
+    val.bv &&& ~~~CoreModels.core.num.U32.MAX.bv = 0#32 := by
+  change (val.bv : BitVec 32) &&& 0#32 = 0#32
+  simp
+
+theorem broadcast_allowed (v : Variant) (i : U32) :
+    pmm_unit_mux_write v i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
+      allows (chipBounds v) off val mask ⦄ := by
+  apply spec_mono (pmm_unit_mux_write_spec v i)
+  intro r h off val mask hr
+  obtain ⟨_,a,b,n,m⟩ := h off val mask hr
+  exact accepts v off val mask a b n m
+
+theorem plan_mux_allowed (v : Variant) (i required : U32) :
+    stream_mux_write v i required ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
+      allows (chipBounds v) off val mask ⦄ := by
+  apply spec_mono (stream_mux_write_spec v i required)
+  intro r h off val mask hr
+  obtain ⟨_,a,b,n,m⟩ := h off val mask hr
+  exact accepts v off val mask a b n m
+
+theorem unicast_allowed (v : Variant) (g t group : U32) :
+    pmm_tpc_mux_write v g t group ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
+      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+  apply spec_mono (pmm_tpc_mux_write_spec v g t group)
+  intro r h off val mask hr
+  obtain ⟨_,_,_,a,b,rfl,m,_⟩ := h off val mask hr
+  exact ordinary v off val _ a b (by cases v <;> decide) m
+
+theorem setup_allowed (v : Variant) (ns : U64) (i : U32) :
+    pm_periodic_setup_write v ns i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
+      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+  apply spec_mono (pm_periodic_setup_write_spec v ns i)
+  intro r h off val mask hr
+  obtain ⟨_,a,b,_,n,m⟩ := h off val mask hr
+  apply ordinary v off val mask a b n
+  rcases m with rfl | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · exact full_mask val
+  all_goals decide
+
+theorem stop_allowed (v : Variant) (i : U32) :
+    pm_periodic_stop_write v i ⦃ r => ∀ off val mask, r = .Some (off,val,mask) →
+      allows (chipBounds v) off val mask ∧ allows counter_ops.BOUNDS off val mask ⦄ := by
+  apply spec_mono (pm_periodic_stop_write_spec v i)
+  intro r h off val mask hr
+  obtain ⟨_,a,b,rfl,rfl,_⟩ := h off val mask hr
+  exact ordinary v off _ _ a b (by decide) (by decide)
+
+/-- Every unit, including both LTS banks, has room for the complete program. -/
+theorem metric_program_allowed (v : Variant) (g t slot i : U32) :
+    pmm_stream_unit v g t slot ⦃ r => ∀ base profile tag, r = .Some (base,profile,tag) →
+      allows (chipBounds v) base 0#u32 CoreModels.core.num.U32.MAX ∧
+      (pmm_metric_program_write_for v base profile tag i ⦃ w => ∀ off val, w = .Some (off,val) →
+        allows (chipBounds v) off val CoreModels.core.num.U32.MAX ∧
+        allows counter_ops.BOUNDS off val CoreModels.core.num.U32.MAX ⦄) ⦄ := by
+  have units := pmm_stream_unit_spec v g t slot
+  unfold unitSpec at units
+  apply spec_mono units
+  intro r h base profile tag hr
+  obtain ⟨_,_,_,a,b,_⟩ := h base profile tag hr
+  constructor
+  · exact (ordinary v base 0#u32 _ a (by omega) (by decide) (full_mask _)).1
+  apply spec_mono (pmm_metric_program_write_spec v base profile tag i)
+  intro w hw off val he
+  obtain ⟨_,_,_,_,_,align,_,bound⟩ := hw off val he
+  exact ordinary v off val _ align (bound.trans b) (by decide) (full_mask val)
+
+theorem gb202_unique_sys (g t slot : U32) :
+    pmm_stream_unit .Gb202 g t slot ⦃ r => ∀ base profile tag, r = .Some (base,profile,tag) →
+      (tag.val % 512 = PMA_TAG_SYS.val ↔ slot.val = 12) ∧
+      (slot.val = 12 → base.val = 0x263000 ∧ base.val ≠ 0x200000) ⦄ := by
+  have units := unitsGb202 g t slot
+  unfold unitSpec at units
+  apply spec_mono units
+  intro r h base profile tag hr
+  obtain ⟨_,_,_,_,_,_,_,unique,addr⟩ := h base profile tag hr
+  rw [PMA_TAG_SYS]
+  refine ⟨unique, fun hs => ?_⟩
+  have hb := addr rfl (unique.mpr hs)
+  omega
 
 theorem decode_pma_packet_spec (w : Array U32 8#usize) :
     decode_pma_packet w ⦃ r =>

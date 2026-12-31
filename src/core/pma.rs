@@ -217,15 +217,7 @@ pub fn sm_base_for(
         | Variant::Ga10b
         | Variant::Ada => sm_base(false, g, phys_tpc, sm, count, max),
         Variant::Hopper => {
-            if phys_tpc >= count {
-                return None;
-            }
-            Some(
-                0x180000
-                    + g * 0x4000
-                    + (max - count + phys_tpc) * 0x200
-                    + if sm == 0 { 0x400 } else { 0x1600 },
-            )
+            Some(0x180000 + g * 0x8000 + (if sm == 0 { 0xa00 } else { 0x1c00 }) + phys_tpc * 0x200)
         }
         Variant::Gb202 => Some(0x200000 + g * 0x4000 + 0x800 + (phys_tpc * 2 + sm) * 0x200),
         Variant::Gb100 => {
@@ -248,9 +240,26 @@ pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
         | Variant::Ampere
         | Variant::Ga10x
         | Variant::Ga10b
-        | Variant::Hopper
         | Variant::Ada => return global_write(false, i, n),
         Variant::Gb202 => return global_write(true, i, n),
+        Variant::Hopper => {
+            return match i {
+                0 => Some((0x24ab38, 0)),
+                1 => Some((0x24ab3c, 0)),
+                2 => Some((0x24ab50, 0)),
+                3..=8 => Some((
+                    0x24ab08 + (i - 3) * 4,
+                    if i & 1 == 1 { 0x1e000000 } else { 0x800 },
+                )),
+                9 => Some((0x24ab20, 0)),
+                10 => Some((0x24ab24, 0)),
+                11 => Some((0x424304, 0)),
+                12 => Some((0x424304, 0x8080_808a)),
+                13 => Some((0x24aa44, 0x04000001)),
+                14 => Some((0x24aa20, 0x80000002)),
+                _ => None,
+            }
+        }
         Variant::Gb100 => (0x1e000000, 0x800),
         Variant::Gb20b => (0x8, 0x400),
     };
@@ -268,7 +277,14 @@ pub fn global_write_for(v: Variant, i: u32, n: u32) -> Option<(u32, u32)> {
         9 => Some((0x2b1140, 0)),
         10 => Some((0x2b1144, 0)),
         11 => Some((0x424304, 0)),
-        12 => Some((0x424304, 0x80808a)),
+        12 => Some((
+            0x424304,
+            if matches!(v, Variant::Gb100) {
+                0x8080_808a
+            } else {
+                0x80808a
+            },
+        )),
         13 => Some((0x2b0a24, 0x04000001)),
         14 => Some((0x2b0a10, 0x80000002)),
         _ => None,
@@ -356,7 +372,7 @@ pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
         Variant::Legacy => None,
         Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
-        Variant::Hopper => Some([0x180400, 0x181600, 0x200800, 0x244000]),
+        Variant::Hopper => Some([0x180a00, 0x181c00, 0x200800, 0x260000]),
         Variant::Volta
         | Variant::Turing
         | Variant::Ampere
@@ -415,6 +431,12 @@ pub fn pm_stream_enable_write(v: Variant, i: u32) -> Option<(u32, u32)> {
             0 => Some((0x2b111c, 1)),
             1 => Some((0x2b0a24, 0x04000001)),
             2 => Some((0x2b0a10, 0x80000002)),
+            _ => None,
+        },
+        Variant::Hopper => match i {
+            0 => Some((0x24aafc, 1)),
+            1 => Some((0x24aa44, 0x04000001)),
+            2 => Some((0x24aa20, 0x80000002)),
             _ => None,
         },
         _ if i == 0 => Some((0x24a620, 0x02000007)),
@@ -781,7 +803,33 @@ pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(
             22 => Some((0x2b111c, 1, 1)),
             _ => None,
         },
-        Variant::Hopper | Variant::Ada => match i {
+        Variant::Hopper => match i {
+            0 => Some((0x24aafc, 0, 1)),
+            1 => Some((0x24aa44, 0, all)),
+            2 => Some((0x24aa20, 0x8000_0002, all)),
+            3 => Some((0x24aafc, 0x0010_0000, 0x0010_0000)),
+            4 => Some((0x24ab38, 0, all)),
+            5 => Some((0x24ab3c, 0, all)),
+            6 => Some((0x24ab50, 0, all)),
+            7 => Some((0x24ab08, all, all)),
+            8 => Some((0x24ab0c, all, all)),
+            9 => Some((0x24ab10, all, all)),
+            10 => Some((0x24ab14, all, all)),
+            11 => Some((0x24ab20, all, all)),
+            12 => Some((0x24ab24, all, all)),
+            13 => Some((0x24ab54, 0, all)),
+            14 => Some((0x24ab58, 0, all)),
+            15 => Some((0x24ab5c, 0, all)),
+            16 => Some((0x24ab00, ticks as u32, all)),
+            17 => Some((0x24ab04, (ticks >> 32) as u32, all)),
+            18 => Some((0x24aafc, 0x0010_0106, all)),
+            19 => Some((0x24aa44, 0x0400_0000, all)),
+            20 => Some((0x24aa20, 0x8000_0002, all)),
+            21 => Some((0x24aa44, 1, 1)),
+            22 => Some((0x24aafc, 1, 1)),
+            _ => None,
+        },
+        Variant::Ada => match i {
             0 => Some((0x24a694, 0, 1)),
             1 => Some((0x24a620, 0, 1)),
             2 => Some((0x24a63c, 0x0000_1700, 0x0000_3f00)),
@@ -802,8 +850,8 @@ pub fn pm_periodic_setup_write(v: Variant, interval_ns: u64, i: u32) -> Option<(
 /// First `pm_periodic_setup_write` index that arms the periodic trigger pulse.
 pub fn pm_periodic_start_index(v: Variant) -> Option<u32> {
     match v {
-        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => Some(21),
-        Variant::Hopper | Variant::Ada => Some(26),
+        Variant::Gb100 | Variant::Gb202 | Variant::Gb20b | Variant::Hopper => Some(21),
+        Variant::Ada => Some(26),
         _ => None,
     }
 }
@@ -817,7 +865,12 @@ pub fn pm_periodic_stop_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             1 => Some((0x2b0a24, 0, 1)),
             _ => None,
         },
-        Variant::Hopper | Variant::Ada => match i {
+        Variant::Hopper => match i {
+            0 => Some((0x24aafc, 0, 1)),
+            1 => Some((0x24aa44, 0, 1)),
+            _ => None,
+        },
+        Variant::Ada => match i {
             0 => Some((0x24a694, 0, 1)),
             1 => Some((0x24a620, 0, 1)),
             _ => None,
@@ -831,10 +884,20 @@ pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
     match i {
         0 => 1 << 2,
         1 => 0x01ff,
-        2 => (1 << 10) | (1 << 11),
-        3..=5 => 1 << 9,
-        6 => 1 << 12,
+        2 | 4 => (1 << 10) | (1 << 11),
+        3 => 1 << 9,
+        // PCIe and both NVLink directions share the one SYS packet.
+        5..=17 => 1 << 12,
         _ => 0,
+    }
+}
+
+pub fn mux_slots_for(v: Variant, i: u32) -> u32 {
+    match v {
+        Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b if i == 4 || i == 5 => {
+            1 << 9
+        }
+        _ => pmm_unit_mux_slot_mask(i),
     }
 }
 
@@ -855,9 +918,60 @@ pub fn pmm_tpc_mux_slot_mask(group: u32) -> u32 {
 /// that expose SM, L1TEX, LTS, FBPA/DRAM and PCIe events on PMM watchbuses.
 pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     match v {
-        Variant::Gb202 | Variant::Gb100 => match i {
-            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
+        Variant::Gb202 => match i {
+            0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x424304, 0x0080_8081, 0x00ff_ffff)),
+            2 => Some((0x17e350, 0x21, 0x1fff)),
+            3 => Some((0x9a01e0, 0x6c1, 0x1ff1)),
+            4 => Some((0x17e378, 0, 0xfe0)),
+            5 => Some((0x879e0, 0x8000_0000, 0x8000_3fff)),
+            _ => None,
+        },
+        Variant::Gb100 => match i {
+            0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x424304, 0x8080_8081, 0x80ff_ffff)),
+            2 => Some((0x1c6350, 0x21, 0x1fff)),
+            3 => Some((0x9a01e0, 0x561, 0x1ff1)),
+            4 => Some((0x1c6378, 0, 0xfe0)),
+            5 => Some((0xe6e0b4, 0x108, 0x17f)),
+            6 => Some((0x2928500, 0x8000_0000, 0x8000_0000)),
+            7 => Some((0x2928510, 0, 0xff)),
+            8 => Some((0x2928500, 0x1000_0000, 0x1000_0000)),
+            9 => Some((0x2928504, 0, 0xff)),
+            _ => None,
+        },
+        Variant::Hopper => match i {
+            0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x424304, 0x8080_8081, 0x80ff_ffff)),
+            2 => Some((0x17e350, 1, 0x7ff)),
+            3 => Some((0x9a01e0, 0x5a1, 0xff1)),
+            4 => Some((0x17e378, 0, 0x7e0)),
+            5 => Some((0x879e0, 0x8000_0000, 0x8000_3fff)),
+            6 => Some((0xa0ed00, 0x8000_0000, 0x8000_0000)),
+            7 => Some((0xa0ed04, 0, 0xff)),
+            8 => Some((0xa4ed00, 0x8000_0000, 0x8000_0000)),
+            9 => Some((0xa4ed04, 0, 0xff)),
+            10 => Some((0xa8ed00, 0x8000_0000, 0x8000_0000)),
+            11 => Some((0xa8ed04, 0, 0xff)),
+            12 => Some((0xa0e500, 0x8000_0000, 0x8000_0000)),
+            13 => Some((0xa0e504, 0, 0xff)),
+            14 => Some((0xa4e500, 0x8000_0000, 0x8000_0000)),
+            15 => Some((0xa4e504, 0, 0xff)),
+            16 => Some((0xa8e500, 0x8000_0000, 0x8000_0000)),
+            17 => Some((0xa8e504, 0, 0xff)),
+            _ => None,
+        },
+        Variant::Gb20b => match i {
+            0 => Some((0x42440c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x424304, 0x0080_8081, 0x00ff_ffff)),
+            2 => Some((0x140350, 0x21, 0x1fff)),
+            3 => Some((0x140550, 1, 0x1fff)),
+            4 => Some((0x1c6350, 0x21, 0x1fff)),
+            _ => None,
+        },
+        Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => match i {
+            0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
+            1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
             2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
             3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
             4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
@@ -865,26 +979,45 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
             _ => None,
         },
-        Variant::Gb20b => match i {
-            0 => Some((0x0042_440c, 0x3000_6f6f, 0x3000_ffff)),
-            1 => Some((0x0042_4304, 0x00b1_8281, 0x00ff_ffff)),
-            2 => Some((0x0014_0350, 0x0000_0021, 0x0000_1fff)),
-            3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
-            _ => None,
-        },
-        Variant::Hopper | Variant::Ada | Variant::Ampere | Variant::Ga10x | Variant::Ga10b => {
-            match i {
-                0 => Some((0x0041_9c0c, 0x3000_6f6f, 0x3000_ffff)),
-                1 => Some((0x0041_9b04, 0x00b1_8281, 0x00ff_ffff)),
-                2 => Some((0x0017_e350, 0x0000_0021, 0x0000_1fff)),
-                3 => Some((0x0014_0550, 0x0000_0001, 0x0000_1fff)),
-                4 => Some((0x009a_01e0, 0x0000_06c1, 0x0000_1ff1)),
-                5 => Some((0x009a_01e4, 0x0000_06c1, 0x0000_1ff1)),
-                6 => Some((0x0008_79e0, 0x8000_0000, 0x8000_3fff)),
-                _ => None,
+        _ => None,
+    }
+}
+
+/// Select the LTS hit path when the plan requests the hit-rate numerator.
+pub fn stream_mux_write(v: Variant, i: u32, required: u32) -> Option<(u32, u32, u32)> {
+    if i == 2 && required & (1 << 8) != 0 {
+        match v {
+            Variant::Gb202 => return Some((0x17e350, 0x25, 0x1fff)),
+            Variant::Gb100 => return Some((0x1c6350, 0x25, 0x1fff)),
+            Variant::Hopper => return Some((0x17e350, 3, 0x7ff)),
+            _ => {}
+        }
+    }
+    pmm_unit_mux_write(v, i)
+}
+
+/// CPOL SM_PM_CTRL fields for one metric. Inactive bytes carry 0x80.
+pub fn sm_mux(v: Variant, profile: u32) -> u32 {
+    let low = match profile {
+        0 => 0x0080_8081,
+        1 => 0x0080_8280,
+        2 => 0x00b1_8080,
+        3 => {
+            if matches!(v, Variant::Hopper) {
+                0x0080_ff80
+            } else {
+                0x0080_fe80
             }
         }
-        _ => None,
+        4 => 0x0080_8086,
+        5 => 0x0080_8680,
+        6 => 0x0080_8a80,
+        7 => 0x0080_8580,
+        _ => 0x0080_8980,
+    };
+    match v {
+        Variant::Hopper | Variant::Gb100 => low | 0x8000_0000,
+        _ => low,
     }
 }
 
@@ -904,23 +1037,29 @@ pub fn pmm_tpc_mux_write(
     if gpc >= 63 || local_tpc >= 16 || slot >= 6 {
         return None;
     }
+    // Only the first two groups combine independent watchbus fields.
     let val = match slot {
-        0 => 0x00b1_8281,
-        1 => 0x00b1_fe81,
-        2 => 0x00b1_8681,
-        3 => 0x00b1_8a81,
-        4 => 0x00b1_8581,
-        _ => 0x00b1_8981,
+        0 => sm_mux(v, 0) | sm_mux(v, 1),
+        1 => sm_mux(v, 2) | sm_mux(v, 3),
+        2 => sm_mux(v, 5),
+        3 => sm_mux(v, 6),
+        4 => sm_mux(v, 7),
+        _ => sm_mux(v, 8),
     };
     match v {
-        Variant::Gb202 | Variant::Gb100 | Variant::Gb20b => Some((
+        Variant::Gb202 | Variant::Gb20b => Some((
             0x0050_5304 + gpc * 0x10000 + local_tpc * 0x1000,
             val,
             0x00ff_ffff,
         )),
-        Variant::Hopper | Variant::Ada => Some((
-            0x0050_4304 + gpc * 0x8000 + local_tpc * 0x0800,
+        Variant::Gb100 | Variant::Hopper => Some((
+            0x0050_5304 + gpc * 0x10000 + local_tpc * 0x1000,
             val,
+            0x80ff_ffff,
+        )),
+        Variant::Ada => Some((
+            0x0050_4304 + gpc * 0x8000 + local_tpc * 0x0800,
+            val | 0x00b1_0081,
             0x00ff_ffff,
         )),
         _ => None,
@@ -977,7 +1116,7 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
             0x18_0a00, 0x18_1e00, 0x8000, 0x20_1800, 0x20_1c00, 0x24_c000,
         ),
         Variant::Hopper => (
-            0x18_0400, 0x18_1600, 0x4000, 0x20_0800, 0x20_0c00, 0x24_4000,
+            0x18_0a00, 0x18_1c00, 0x8000, 0x20_0800, 0x20_0c00, 0x26_0000,
         ),
         Variant::Ada | Variant::Gb20b => (
             0x18_0400, 0x18_1000, 0x4000, 0x20_0200, 0x20_0600, 0x24_0000,
@@ -1135,13 +1274,73 @@ pub fn pmm_stream_slot_tpc(slot: u32) -> Option<u32> {
     }
 }
 
-/// Per-metric Mode-E PMM register program `(offset, value)` for `profile`
-/// `0..12`, resetting stale mux state before arming `tag`.
-pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Option<(u32, u32)> {
-    if base & 3 != 0 || base > u32::MAX - 0x130 || profile >= 12 || tag > 0x0fff || i >= 29 {
-        return None;
+/// CPOL signal bytes in hardware watchbus order (+50, +40, +48, +58).
+/// The two scoreboard slots share a counter layout but differ on GH100.
+fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
+    let dc = matches!(v, Variant::Gb100 | Variant::Hopper);
+    match profile {
+        0 => (
+            0x1b1a_1918,
+            if matches!(v, Variant::Ada) {
+                0x00ae_1d1c
+            } else {
+                0x0017_1d1c
+            },
+            0,
+            0,
+        ),
+        1 => (if dc { 0x7464_5444 } else { 0x8474_6454 }, 0, 0, 0),
+        2 => {
+            if dc {
+                (0x7978_7776, 0x7e7d_7c7b, 0, 0)
+            } else if matches!(v, Variant::Ada) {
+                (0x8988_8786, 0x9291_908a, 0x9493, 0)
+            } else {
+                (0x8988_8786, 0x9392_9190, 0, 0)
+            }
+        }
+        3 => (if dc { 0x6f5f_4f3f } else { 0x7f6f_5f4f }, 0, 0, 0),
+        4 => (0x16, 0, 0, 0),
+        5 => {
+            if matches!(v, Variant::Hopper) && tag == 0x3fa {
+                (0x4342_4140, 0x5352_5150, 0x6362_6160, 0x7372_7170)
+            } else if dc {
+                (0x3e3d_3c3b, 0x4e4d_4c4b, 0x5e5d_5c5b, 0x6e6d_6c6b)
+            } else {
+                (0x4e4d_4c4b, 0x5e5d_5c5b, 0x6e6d_6c6b, 0x7e7d_7c7b)
+            }
+        }
+        6 => {
+            if dc {
+                (0x4342_4140, 0x5352_5150, 0x6362_6160, 0x7372_7170)
+            } else {
+                (0x5352_5150, 0x6362_6160, 0x7372_7170, 0x8382_8180)
+            }
+        }
+        7 => {
+            if dc {
+                (0x3938_3736, 0x4948_4746, 0x5958_5756, 0x6968_6766)
+            } else {
+                (0x4948_4746, 0x5958_5756, 0x6968_6766, 0x7978_7776)
+            }
+        }
+        8 => (0x1716, 0, 0, 0),
+        9 => (0x1918_1716, 0x1c, 0, 0),
+        10 => (0x1c, 0, 0, 0),
+        // SYS event order is PCIe read/write followed by NVLink RX/TX.
+        _ => match v {
+            Variant::Gb100 => (0x3646_1617, 0, 0, 0),
+            Variant::Hopper => (0x1919_3938, 0, 0, 0),
+            Variant::Gb20b => (0, 0, 0, 0),
+            _ => (0x5958, 0, 0, 0),
+        },
     }
-    let value = match i {
+}
+
+fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
+    let signals = watchbus(v, profile, tag);
+    let nvl = matches!(v, Variant::Hopper | Variant::Gb100);
+    match i {
         0 => 0,
         1 => 1,
         2 => 0,
@@ -1162,93 +1361,99 @@ pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Op
         },
         11 => match profile {
             1 | 3 => 0x0400_0000,
+            11 if nvl => 0x0400_0000,
             _ => 0,
         },
         12 => match profile {
             1 | 3 => 0x0500_0000,
+            11 if nvl => 0x0500_0000,
             _ => 0,
         },
         13 => match profile {
             0 => 0x0c10_003f,
             1 | 3 | 4 | 8 | 10 | 11 => 0x0008_0001,
-            2 => 0x0c10_001f,
+            2 => {
+                if matches!(v, Variant::Ada) {
+                    0x0c10_001f
+                } else {
+                    0x0c10_000f
+                }
+            }
             5..=7 => 0x0c10_000f,
             _ => 0x0010_000f,
         },
         14 => match profile {
             0 => 0x0c40_0001,
             1 | 3 | 8 | 11 => 0x0208_0001,
-            2 => 0x0c38_001f,
+            2 => {
+                if matches!(v, Variant::Ada) {
+                    0x0c38_001f
+                } else {
+                    0x0c30_000f
+                }
+            }
             5..=7 => 0x0c30_000f,
             _ => 0,
         },
         15 => match profile {
             1 | 3 => 0x0408_0001,
+            11 if nvl => 0x0408_0001,
             5..=7 => 0x0c50_000f,
             _ => 0,
         },
         16 => match profile {
             1 | 3 => 0x0608_0001,
+            11 if nvl => 0x0608_0001,
             5..=7 => 0x0c70_000f,
             _ => 0,
         },
-        17 => match profile {
-            0 => 0x00ae_1d1c,
-            2 => 0x9291_908a,
-            5 => 0x5e5d_5c5b,
-            6 => 0x6362_6160,
-            7 => 0x5958_5756,
-            9 => 0x0000_001c,
-            _ => 0,
-        },
+        17 => signals.1,
         18 => match profile {
             1 | 3 | 8 | 11 => 0x0000_ff00,
             _ => 0,
         },
-        19 => match profile {
-            2 => 0x0000_9493,
-            5 => 0x6e6d_6c6b,
-            6 => 0x7372_7170,
-            7 => 0x6968_6766,
-            _ => 0,
-        },
+        19 => signals.2,
         20 => match profile {
             1 | 3 => 0x0000_ff00,
+            11 if nvl => 0x0000_ff00,
             _ => 0,
         },
-        21 => match profile {
-            0 => 0x1b1a_1918,
-            1 => 0x8474_6454,
-            2 => 0x8988_8786,
-            3 => 0x7f6f_5f4f,
-            4 => 0x0000_00ae,
-            5 => 0x4e4d_4c4b,
-            6 => 0x5352_5150,
-            7 => 0x4948_4746,
-            8 => 0x0000_1716,
-            9 => 0x1918_1716,
-            10 => 0x0000_001c,
-            _ => 0x0000_5958,
-        },
+        21 => signals.0,
         22 => match profile {
             1 | 3 | 4 | 8 | 9 | 10 | 11 => 0x0000_ff00,
             _ => 0,
         },
-        23 => match profile {
-            5 => 0x7e7d_7c7b,
-            6 => 0x8382_8180,
-            7 => 0x7978_7776,
-            _ => 0,
-        },
+        23 => signals.3,
         24 => match profile {
             1 | 3 => 0x0000_ff00,
+            11 if nvl => 0x0000_ff00,
             _ => 0,
         },
         25 => 2,
         26 => 0x0400_0000,
         27 => tag,
         _ => 5,
-    };
+    }
+}
+
+/// Default program for clients using the GB202 layout.
+pub fn pmm_metric_program_write(base: u32, profile: u32, tag: u32, i: u32) -> Option<(u32, u32)> {
+    pmm_metric_program_write_for(Variant::Gb202, base, profile, tag, i)
+}
+
+/// Per-metric Mode-E PMM register program `(offset, value)` for `profile`
+/// `0..12`, resetting stale mux state before arming `tag`.
+pub fn pmm_metric_program_write_for(
+    v: Variant,
+    base: u32,
+    profile: u32,
+    tag: u32,
+    i: u32,
+) -> Option<(u32, u32)> {
+    if base & 3 != 0 || base > u32::MAX - 0x130 || profile >= 12 || tag > 0x0fff || i >= 29 {
+        return None;
+    }
+    let value = metric_value(v, profile, tag, i);
     let offset = match i {
         0 => 0x9c,
         1 => 0xec,

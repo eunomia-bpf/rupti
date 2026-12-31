@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,774 theorems across 26,826 audited declarations |
-| Executable value semantics | 571/571 functions and 226/226 loop definitions and bodies (797/797 total) |
-| Control flow | 2,613 distinct MIR bodies and 34,078 blocks from 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
+| Byte-identical extraction and proof audit | 2,797 theorems across 27,406 audited declarations |
+| Executable value semantics | 579/579 functions and 228/228 loop definitions and bodies (807/807 total) |
+| Control flow | 2,622 distinct MIR bodies and 34,359 blocks from 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,569 SLOC, including 10,064 verified core (29.98%) and 23,505 native TCB (70.02%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector and 3 CUPTI tests, plus 70 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 49 collector and 3 CUPTI tests, plus 71 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 54 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -138,7 +138,7 @@ namespace before either instance attaches. Both set bit 32 and produce
 different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
-One of the 70 OpenRM tests compares all 8,192 unit masks with the
+One of the 71 OpenRM tests compares all 8,192 unit masks with the
 packet decoder. Each counter requires every tag that contributes to its word.
 Shutdown cases include an ioctl failure and separate rejections of
 a trigger write and a unit-disarm write. Each failed shutdown retains the
@@ -147,15 +147,17 @@ succeeds and the pending snapshot drains once. Rejecting either
 `+0x9c` or `+0x108` on the second Hopper LTS unit leaves the entire unit
 untouched and absent from shutdown. The other units start and stop normally.
 Rejecting every unit batch returns `-EIO` with streaming off, zero armed
-units and no enable write to `0x24a694`. Rejecting DRAM or the second LTS
+units and no enable write to `0x24aa44` or `0x24aafc`.
+Rejecting DRAM or the second LTS
 unit returns `-EOPNOTSUPP` for a DRAM or hit-rate plan. The tests check
 the disarm writes for every successful unit and retry with an SM-only or
 LTS-sector plan. Bit 20 returns `-EOPNOTSUPP` without register writes.
 The GB202 trigger test rejects each enable write in turn, at `0x2b0a24`
 and `0x2b111c`. Both enable bits remain clear, Start returns `-EIO` and
 the test checks both disarm registers for every previously armed unit.
-The GB202 cases reject each of seven broadcast muxes and six TPC writes
-in turn. They check that dependent units receive no arm writes, that
+The tests reject each broadcast mux in turn (6 on GB202, 5 on GB20B,
+10 on GB100 and 18 on GH100) and each of six TPC writes per chip.
+They check that dependent units receive no arm writes, that
 missing required counters prevent triggering and that an unrelated plan
 still starts. Rejecting all muxes returns `-EIO`. A separate DRAM failure
 combined with a rejected disarm preserves 12 bases. Stop, close and
@@ -175,7 +177,7 @@ An SM-only plan can start and retains the DRAM base for shutdown.
 With all 13 completions uncertain and no required mask, the trigger stays
 off. A failed disarm retains all 13 bases for retry.
 
-The activation regression commits the Hopper enable write before returning
+The activation regression commits both Hopper enable writes before returning
 a count of zero. Start reports `-EIO`. The test compares the complete
 shutdown request against both trigger writes and both disarm writes for
 each armed base. It forces rollback and retry failures, verifies that
@@ -368,8 +370,11 @@ mask and a required mask return `-EBUSY`. The generation-bound CUPTI test
 checks that Start maps both retryable errors to 13, unmaps the ring and
 DMA batch, leaves the handle idle and succeeds on immediate retry.
 
-The R535 mock rejects the 128-byte memory allocation and accepts the
-120-byte retry.
+The R535 mock checks `attr = 0x2a000000` on the 128-byte request and
+120-byte retry for both DMA allocations. It rejects forced big pages
+with status `0x40`. A separate test enables physical TPCs 1, 3 and 5 on
+each of two GPCs. The sixth group selects physical TPC 5 on GH100 and
+local TPC 2 on GB100, GB110, GB202 and GB20B.
 
 A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
 the two auto-close exports. Both failures preserve the mapping, streaming

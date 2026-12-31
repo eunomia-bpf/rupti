@@ -12,6 +12,17 @@ pub const BOUNDS: ChipProfile = ChipProfile {
     read_end: 0x2000000,
     write_end: 0x2000000,
 };
+/// Only GB100/GB110 broadcast writes reach the NVLink block.
+pub fn profile_for(v: pma::Variant) -> ChipProfile {
+    match v {
+        pma::Variant::Gb100 => ChipProfile {
+            first: 0,
+            read_end: 0x2000000,
+            write_end: 0x2928514,
+        },
+        _ => BOUNDS,
+    }
+}
 pub const DEVICE: u32 = 0x10000001;
 pub const SUB: u32 = 0x10000002;
 pub const PROFILER_OBJ: u32 = 0x30000001;
@@ -1114,12 +1125,13 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
     os: &mut O,
     profiler: RmIds,
     batch: &mut Batch,
+    bounds: &ChipProfile,
 ) -> (i32, bool, bool) {
     let submitted = batch.count;
     if submitted == 0 {
         return (0, false, false);
     }
-    let rc = os.pm_exec(profiler, &BOUNDS, batch);
+    let rc = os.pm_exec(profiler, bounds, batch);
     let returned = batch.count;
     batch.count = 0;
     if rc != 0 {
@@ -1151,18 +1163,19 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
+    required: u32,
     slot_errors: &mut [SlotFailure; 13],
     seq: &mut u32,
 ) -> u32 {
     let mut mux_units = 0x1fffu32;
     let mut i = 0u32;
-    while i < 7 {
-        if let Some((off, val, mask)) = pma::pmm_unit_mux_write(v, i) {
+    while i < 18 {
+        if let Some((off, val, mask)) = pma::stream_mux_write(v, i, required) {
             let mut batch = Batch::empty(0);
             let _ = push_write_ops(&mut batch, off, val, mask);
-            let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
+            let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch, &profile_for(v));
             if rc != 0 {
-                let slots = pma::pmm_unit_mux_slot_mask(i);
+                let slots = pma::mux_slots_for(v, i);
                 mux_units &= !slots;
                 record_stream_error(slot_errors, slots, rc, ioctl, seq);
             }
@@ -1176,7 +1189,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
             if let Some((off, val, mask)) = pma::pmm_tpc_mux_write(v, gpc, local, group) {
                 let mut batch = Batch::empty(0);
                 let _ = push_write_ops(&mut batch, off, val, mask);
-                let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl, _) = exec_stream_batch_ops(os, profiler, &mut batch, &BOUNDS);
                 ok = rc == 0;
                 if !ok {
                     record_stream_error(
@@ -1220,24 +1233,29 @@ pub fn program_stream_units_ops<O: CounterOs>(
         }
         let mut have_tpc = true;
         let mut gpc = 0u32;
-        let mut local_tpc = 0u32;
+        let mut tpc = 0u32;
         if let Some(group) = pma::pmm_stream_slot_tpc(slot) {
-            if let Some((g, _, local)) = pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group) {
+            if let Some((g, physical, local)) =
+                pma::pmm_stream_tpc_slot(gpcs, max_tpc, masks, group)
+            {
                 gpc = g;
-                local_tpc = local;
+                tpc = match v {
+                    pma::Variant::Hopper => physical,
+                    _ => local,
+                };
             } else {
                 have_tpc = false;
             }
         }
         if have_tpc {
-            if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, local_tpc, slot) {
+            if let Some((base, profile, tag)) = pma::pmm_stream_unit(v, gpc, tpc, slot) {
                 // Each optional unit is programmed all-or-none, independently of its peers.
                 let mut batch = Batch::empty(0);
                 let mut step = 0u32;
                 let mut more = true;
                 while more {
                     if let Some((off, val)) =
-                        pma::pmm_metric_program_write(base, profile, tag, step)
+                        pma::pmm_metric_program_write_for(v, base, profile, tag, step)
                     {
                         let _ = push_write_ops(&mut batch, off, val, u32::MAX);
                         step = step.saturating_add(1);
@@ -1245,7 +1263,8 @@ pub fn program_stream_units_ops<O: CounterOs>(
                         more = false;
                     }
                 }
-                let (rc, ioctl, maybe_committed) = exec_stream_batch_ops(os, profiler, &mut batch);
+                let (rc, ioctl, maybe_committed) =
+                    exec_stream_batch_ops(os, profiler, &mut batch, &BOUNDS);
                 if rc != 0 {
                     record_stream_error(slot_errors, 1u32 << slot, rc, ioctl, seq);
                     if maybe_committed && armed_count < 13 {
@@ -1322,6 +1341,7 @@ pub fn prepare_periodic_setup_ops<O: CounterOs>(
         gpcs,
         max_tpc,
         masks,
+        required_mask,
         &mut slot_errors,
         &mut seq,
     );

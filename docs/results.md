@@ -29,15 +29,20 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,774 theorems across 26,826 audited declarations |
-| Extracted functions | 571/571 production, 797/797 including 226 loop definitions and bodies |
-| Control flow | 2,613 MIR bodies and 34,078 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
+| Lean audit | 2,797 theorems across 27,406 audited declarations |
+| Extracted functions | 579/579 production, 807/807 including 228 loop definitions and bodies |
+| Control flow | 2,622 MIR bodies and 34,359 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
+| Production code | 33,569 SLOC, including 10,064 verified core (29.98%) and 23,505 native TCB (70.02%) |
 | Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector, 3 CUPTI and 70 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 49 collector, 3 CUPTI and 71 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
+on GH100 and GB100. It also checked sparse TPC placement and mux rejection
+on GB202, GB20B, GB100 and GH100. These are host tests. The hardware
+measurements below predate the register changes.
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
 start, stop and drain to matching `_gen` calls until collector teardown
@@ -407,6 +412,9 @@ The repository validates three major capabilities across four distinct Linux GPU
    `attr = 0x2b000000`, `attr2 = 9 / 0x400009`) enables live PMA DMA on 64 KiB-page AArch64
    GB300, and `rupti_pm_program` programs all four PMM domains (`Gb202`, `Gb100`, `Gb20b`)
    automatically for zero-argument `openrm_probe --pm-counters`.
+
+The measured GB300 run used the allocation flags above. The current probe
+and collector use `attr = 0x2a000000` so the driver selects the page size.
 
 ### Four-GPU Hardware Summary
 

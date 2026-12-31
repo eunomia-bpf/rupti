@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,774 theorems** across **26,826 audited declarations**.
+The build checks **2,797 theorems** across **27,406 audited declarations**.
 
-- **Executable value semantics** cover **571/571 production functions**
-  (**797/797** including 226 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **579/579 production functions**
+  (**807/807** including 228 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,613 distinct MIR bodies** and
-  **34,078 blocks** across
+- **Control-flow dominance** covers **2,622 distinct MIR bodies** and
+  **34,359 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   contains **1,214** kernel-checked `Requires` claims in **1,212** theorems.
@@ -270,7 +270,17 @@ strict batches. Both zero-reply lemmas specialize this result to nonempty
 submissions. The MIR checks locate the saved count before the call and the
 returned count before the reset.
 
-`pmm_unit_mux_slot_mask_exact` and `pmm_tpc_mux_slot_mask_exact` give
+[PmStream](../verification/Rupti/Proofs/PmStream.lean) proves that the
+register validator accepts every broadcast and unicast mux write, every
+metric write for a selected unit, and every periodic setup and stop write.
+The proofs check alignment, four-byte bounds, nonzero masks and masked
+values. Only GB100/GB110 broadcast writes use the extended exclusive
+limit `0x2928514` for NVLink. `gb202_unique_sys` places the sole SYS tag
+in slot 12 at `0x263000`. [Pma](../verification/Rupti/Proofs/Pma.lean)
+checks the packed SM0 active signal `0x00171d1c`, datacenter SM control
+bit 31 and the GH100 and GB100 peripheral selectors.
+
+`mux_slots_exact` and `pmm_tpc_mux_slot_mask_exact` give
 the dependent slots for each broadcast write and logical TPC group.
 `program_stream_muxes_ops_exact` starts with all 13 bits set and passes
 the broadcast result to the TPC loop. The step proofs cover strict write
@@ -319,7 +329,7 @@ The returned count is zero on successful disarm and the full armed
 count on failure. `periodic_activation_all_or_none` proves that the
 activation loop preserves mode 0. The MIR proofs distinguish the mode-1
 pre-arm batch from the fresh mode-0 batch passed to the strict trigger
-call. On Blackwell both enable writes therefore share one all-or-none
+call. On Hopper and Blackwell both enable writes therefore share one all-or-none
 request. Atomic rejection depends on OpenRM enforcing that mode.
 `activate_periodic_stream_ops_trigger_failure` distinguishes a failure building
 the trigger batch from a failure after submission. Before submission,
@@ -420,7 +430,8 @@ keeps the selected error (default `-5`) and retains all recorded bases
 if disarm fails. With no bases, disarm issues no ioctl. The MIR proof
 follows the zero-mask path through disarm and return without activation.
 
-The allocation proof checks
+`counter_rm_default_page_size` checks the low allocation word `0x2a000000`
+combined with `attr2` in the upper half. The MIR proofs also check
 that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
 only on status `0x40` or `0x3a`, using the first 15 words (120 bytes)
 for pre-545 drivers.
@@ -685,17 +696,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 9,839 |
+| Verified safe Rust modules (`src/core/`) | 10,064 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,297 |
 | CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,888 |
 | Public headers | 207 |
-| Total | 33,344 |
+| Total | 33,569 |
 
-The verified core accounts for **29.51%** of production SLOC. The native
-TCB accounts for **23,505 SLOC (70.49%)**, including the 113-line atomic
+The verified core accounts for **29.98%** of production SLOC. The native
+TCB accounts for **23,505 SLOC (70.02%)**, including the 113-line atomic
 adapter and 23,392 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.421. Rust FFI and CUPTI contain
+to FFI/C is 0.430. Rust FFI and CUPTI contain
 **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. The same method gives 18 for `stream_start_slot_ops`,
 12 for `discard_stream_backlog_ops`, 15 for `prepare_periodic_setup_ops`,
@@ -705,7 +716,7 @@ The drain helpers reach 21 in `drain_client_ops`, 16 in
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 70 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 71 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

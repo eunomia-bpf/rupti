@@ -318,7 +318,8 @@ impl CounterOs for SysCounterOs {
         let mut mem = [0u64; 16];
         mem[0] = dev_obj as u64;
         mem[1] = 0xc000;
-        mem[3] = 0x2b000000 | (attr2 << 32);
+        // PAGE_SIZE_DEFAULT lets RM use the host page size, including 4 KiB on R535.
+        mem[3] = 0x2a000000 | (attr2 << 32);
         mem[8] = size;
         mem[9] = page;
         let rm = Rm {

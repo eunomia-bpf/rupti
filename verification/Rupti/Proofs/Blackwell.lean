@@ -1,6 +1,5 @@
 import Rupti.Extraction
 open Aeneas Aeneas.Std RustM WP rupti CoreModels
-set_option maxHeartbeats 6000000
 namespace BlackwellProof
 
 -- Normalize the scalar patterns emitted by the extractor before splitting indices.
@@ -58,7 +57,7 @@ theorem variant (a i : U32) : pma.variant a i ⦃ r => r = chip a i ⦄ := by
 def smAddress (v : pma.Variant) (g t s count limit : Nat) : Nat :=
   match v with
   | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1000
-  | .Hopper => 0x180000 + g*0x4000 + (limit-count+t)*0x200 + if s = 0 then 0x400 else 0x1600
+  | .Hopper => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1c00) + t*0x200
   | .Gb202 => 0x200000 + g*0x4000 + 0x800 + (t*2+s)*0x200
   | .Gb100 => 0x180000 + g*0x8000 + (if s = 0 then 0xa00 else 0x1e00) + t*0x200
   | .Gb20b => 0x180000 + g*0x4000 + (if s = 0 then 0x400 else 0x1000) + t*0x200
@@ -71,10 +70,10 @@ def bankCapacity : pma.Variant → Nat
   | .Gb100 => 10
   | .Gb20b => 6
 
--- A sparse physical selector can exceed the active count on Blackwell.
+-- A sparse physical selector can exceed the active count on Hopper and Blackwell.
 def selectorLimit (v : pma.Variant) (count limit : Nat) : Nat :=
   match v with
-  | .Gb202 | .Gb100 | .Gb20b => limit
+  | .Hopper | .Gb202 | .Gb100 | .Gb20b => limit
   | _ => count
 
 theorem sm_disjoint (v : pma.Variant) (g h t u sm other count limit : Nat)
@@ -109,7 +108,7 @@ theorem gb10_registers (g t s count limit : U32) (topology : g.val < 32) :
 
 def domainList : pma.Variant → List U32
   | .Legacy => []
-  | .Hopper => [0x180400#u32,0x181600#u32,0x200800#u32,0x244000#u32]
+  | .Hopper => [0x180a00#u32,0x181c00#u32,0x200800#u32,0x260000#u32]
   | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
   | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
   | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
@@ -125,8 +124,8 @@ theorem domains_disjoint (v : pma.Variant) :
 
 def profileList : pma.Variant → List U32
   | .Legacy => []
-  | .Hopper => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181678#u32,
-      0x200878#u32,0x244078#u32,0x1804bc#u32]
+  | .Hopper => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181c78#u32,
+      0x200878#u32,0x260078#u32,0x180abc#u32]
   | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x200a78#u32,
       0x180478#u32,0x200078#u32,0x2008bc#u32]
   | .Gb100 => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181e78#u32,
@@ -214,32 +213,71 @@ theorem router (v : pma.Variant) (g i : U32) :
           step
           split <;> (try step) <;> simp_all [global_simps] <;> omega
 
-theorem global_program (v : pma.Variant) (i n : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
-    pma.global_write_for v i n ⦃ r => ∀ a value, r = .Some (a,value) →
+private theorem global_program_Gb100 (i n : U32) :
+    pma.global_write_for .Gb100 i n ⦃ r => ∀ a value, r = .Some (a,value) →
       0 < n.val ∧ n.val ≤ 63 ∧ a.val % 4 = 0 ∧ a.val + 4 < 0x500000 ∧ i.val < 15 ⦄ := by
-  rcases modern with rfl|rfl
-  all_goals simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
-  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
+  repeat' (first | (solve | simp [global_simps]) | split)
   all_goals (step*; simp_all [global_simps]; scalar_tac)
 
-theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
-    pma.sm_write_for v g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
+private theorem global_program_Gb20b (i n : U32) :
+    pma.global_write_for .Gb20b i n ⦃ r => ∀ a value, r = .Some (a,value) →
+      0 < n.val ∧ n.val ≤ 63 ∧ a.val % 4 = 0 ∧ a.val + 4 < 0x500000 ∧ i.val < 15 ⦄ := by
+  simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
+  repeat' (first | (solve | simp [global_simps]) | split)
+  all_goals (step*; simp_all [global_simps]; scalar_tac)
+
+private theorem global_program_Hopper (i n : U32) :
+    pma.global_write_for .Hopper i n ⦃ r => ∀ a value, r = .Some (a,value) →
+      0 < n.val ∧ n.val ≤ 63 ∧ a.val % 4 = 0 ∧ a.val + 4 < 0x500000 ∧ i.val < 15 ⦄ := by
+  simp only [pma.global_write_for,Aeneas.Std.lift,bind_ok]
+  repeat' (first | (solve | simp [global_simps]) | split)
+  all_goals (step*; simp_all [global_simps]; scalar_tac)
+
+theorem global_program (v : pma.Variant) (i n : U32) (modern : v = .Gb100 ∨ v = .Gb20b ∨ v = .Hopper) :
+    pma.global_write_for v i n ⦃ r => ∀ a value, r = .Some (a,value) →
+      0 < n.val ∧ n.val ≤ 63 ∧ a.val % 4 = 0 ∧ a.val + 4 < 0x500000 ∧ i.val < 15 ⦄ := by
+  rcases modern with rfl | rfl | rfl
+  · exact global_program_Gb100 i n
+  · exact global_program_Gb20b i n
+  · exact global_program_Hopper i n
+
+private theorem sm_program_Gb100 (g t sm i : U32) :
+    pma.sm_write_for .Gb100 g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
       g.val < 63 ∧ t.val < 16 ∧ sm.val < 2 ∧ a.val % 4 = 0 ∧ a.val ≤ 0x128 ∧ i.val < 21 ⦄ := by
-  rcases modern with rfl|rfl
-  all_goals simp only [pma.sm_write_for,Aeneas.Std.lift,bind_ok]
-  all_goals repeat' (first | (solve | simp_all [global_simps]) | split)
+  simp only [pma.sm_write_for,Aeneas.Std.lift,bind_ok]
+  repeat' (first | (solve | simp [global_simps]) | split)
   all_goals step*
   all_goals simp_all [global_simps]
   all_goals scalar_tac
 
+private theorem sm_program_Gb20b (g t sm i : U32) :
+    pma.sm_write_for .Gb20b g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
+      g.val < 63 ∧ t.val < 16 ∧ sm.val < 2 ∧ a.val % 4 = 0 ∧ a.val ≤ 0x128 ∧ i.val < 21 ⦄ := by
+  simp only [pma.sm_write_for,Aeneas.Std.lift,bind_ok]
+  repeat' (first | (solve | simp [global_simps]) | split)
+  all_goals step*
+  all_goals simp_all [global_simps]
+  all_goals scalar_tac
 
-def preBlackwell : pma.Variant → Bool
-  | .Gb100 | .Gb202 | .Gb20b => false
+theorem sm_program (v : pma.Variant) (g t sm i : U32) (modern : v = .Gb100 ∨ v = .Gb20b) :
+    pma.sm_write_for v g t sm i ⦃ r => ∀ a value, r = .Some (a,value) →
+      g.val < 63 ∧ t.val < 16 ∧ sm.val < 2 ∧ a.val % 4 = 0 ∧ a.val ≤ 0x128 ∧ i.val < 21 ⦄ := by
+  rcases modern with rfl | rfl
+  · exact sm_program_Gb100 g t sm i
+  · exact sm_program_Gb20b g t sm i
+
+def legacyGr : pma.Variant → Bool
+  | .Hopper | .Gb100 | .Gb202 | .Gb20b => false
   | _ => true
 
-theorem global_legacy (v : pma.Variant) (h : preBlackwell v) (i n : U32) :
+theorem legacy_gr_exact (v : pma.Variant) :
+    profiler_ops.legacy_gr v = ok (legacyGr v) := by
+  cases v <;> simp [profiler_ops.legacy_gr, profiler_ops.pre_blackwell, legacyGr]
+
+theorem global_legacy (v : pma.Variant) (h : legacyGr v) (i n : U32) :
     pma.global_write_for v i n = pma.global_write false i n := by
-  cases v <;> simp_all [preBlackwell]
+  cases v <;> simp_all [legacyGr]
   all_goals simp [pma.global_write_for,pma.global_write]
   all_goals simp_all [global_simps]
 
@@ -248,9 +286,9 @@ theorem global_gb202 (i n : U32) :
   simp [pma.global_write_for,pma.global_write]
   simp_all [global_simps]
 
-theorem sm_legacy (v : pma.Variant) (h : preBlackwell v) (g t sm i : U32) :
+theorem sm_legacy (v : pma.Variant) (h : legacyGr v ∨ v = .Hopper) (g t sm i : U32) :
     pma.sm_write_for v g t sm i = pma.sm_write false g t sm i := by
-  cases v <;> simp_all [preBlackwell]
+  cases v <;> simp_all [legacyGr]
   all_goals simp [pma.sm_write_for,pma.sm_write]
   all_goals simp_all [global_simps]
 
@@ -265,8 +303,8 @@ theorem periodic_registers_100ms :
       ⦃ r => r = .Some (0x2b1120#u32, 10800000#u32, 0xffffffff#u32) ⦄) ∧
     (pma.pm_periodic_setup_write .Gb100 100000000#u64 (17#32#uscalar)
       ⦃ r => r = .Some (0x2b1124#u32, 0#u32, 0xffffffff#u32) ⦄) ∧
-    (pma.pm_periodic_setup_write .Hopper 100000000#u64 (21#32#uscalar)
-      ⦃ r => r = .Some (0x24a698#u32, 10800000#u32, 0xffffffff#u32) ⦄) ∧
+    (pma.pm_periodic_setup_write .Hopper 100000000#u64 (16#32#uscalar)
+      ⦃ r => r = .Some (0x24ab00#u32, 10800000#u32, 0xffffffff#u32) ⦄) ∧
     (pma.pm_periodic_setup_write .Ada 100000000#u64 (21#32#uscalar)
       ⦃ r => r = .Some (0x24a698#u32, 10800000#u32, 0xffffffff#u32) ⦄) := by
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -282,15 +320,15 @@ theorem periodic_registers_100ms :
 
 theorem trigger (v : pma.Variant) (i : U32) :
     pma.pm_stream_enable_write v i ⦃ r =>
-      (r ≠ .None ↔ i.val < (if preBlackwell v then 1 else 3)) ∧
+      (r ≠ .None ↔ i.val < (if legacyGr v then 1 else 3)) ∧
       ∀ a value, r = .Some (a,value) → a.val % 4 = 0 ∧ a.val < 0x300000 ⦄ := by
-  cases v <;> simp only [pma.pm_stream_enable_write,preBlackwell]
+  cases v <;> simp only [pma.pm_stream_enable_write,legacyGr]
   all_goals split <;> simp_all [global_simps]
   all_goals omega
 
 
 theorem hopper_nine_tpc_accepted (g t s count limit : U32)
-    (hg : g.val < 63) (hs : s.val < 2) (ht : t.val < count.val)
+    (hg : g.val < 63) (hs : s.val < 2) (ht : t.val < limit.val)
     (hc : count.val ≤ limit.val) (hl : limit.val ≤ 9) :
     pma.sm_base_for .Hopper g t s count limit ⦃ r =>
       ∃ a, r = .Some a ∧ a.val = smAddress .Hopper g.val t.val s.val count.val limit.val ⦄ := by

@@ -3,7 +3,7 @@
 [![CI](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml/badge.svg)](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
-[![Verification of 2,774 theorems](https://img.shields.io/badge/Verification-2%2C774%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
+[![Verification of 2,797 theorems](https://img.shields.io/badge/Verification-2%2C797%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
 **Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 215-line C11 ABI shim and zero C++ runtime dependencies.**
 
@@ -11,7 +11,7 @@
 
 - **2.2×–28× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
 - **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including pre-captured and multi-stream graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
-- **Formal verification** covers **2,774 theorems** across **26,826 audited declarations**. The proofs cover **571/571** extracted production functions (**797/797** including loops). Control-flow verification spans **2,613** MIR bodies and **34,078** blocks across **44/44** production Rust files, with **1,214** kernel-checked `Requires` claims in **1,212** theorems.
+- **Formal verification** covers **2,797 theorems** across **27,406 audited declarations**. The proofs cover **579/579** extracted production functions (**807/807** including loops). Control-flow verification spans **2,622** MIR bodies and **34,359** blocks across **44/44** production Rust files, with **1,214** kernel-checked `Requires` claims in **1,212** theorems.
 - **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 22,528 B`.
 
 ---
@@ -161,14 +161,14 @@ The [verification suite](verification/check.sh) checks extracted functions and c
 
 | Layer | Scope | Coverage & Method |
 | --- | --- | --- |
-| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **571/571** production functions (**797/797** including 226 generated loop definitions and bodies) |
-| **MIR control-flow dominance** | **44/44** Rust files under `src/` and `cupti/src/` | **2,613** MIR bodies and **34,078** blocks. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,214** `Requires` claims in **1,212** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
+| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **579/579** production functions (**807/807** including 228 generated loop definitions and bodies) |
+| **MIR control-flow dominance** | **44/44** Rust files under `src/` and `cupti/src/` | **2,622** MIR bodies and **34,359** blocks. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,214** `Requires` claims in **1,212** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
 | **Native C / ABI glue** | `cupti/c/shim.c` (215 lines) and `src/ffi/atomic.rs` (113 SLOC) | Static ABI checks, 66 B of initial-exec TLS, generated wrappers, symbol versioning and [layout tests](tests/abi/check_cupti_layout.py) |
 
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and checks that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.
-- **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent MPMC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register/batch & Blackwell SKU address-range soundness (`Gb202`, `Gb100`, `Gb20b`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
-- The [source budget](tests/budget.sh) counts **33,344 production SLOC**. The verified core accounts for **9,839** (29.51%) and the native TCB for **23,505** (70.49%). The native TCB includes 113 atomic adapter SLOC and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers). Rust FFI and CUPTI contain **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic complexity of 20. The same measure gives 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops`.
-- **Negative and ABI tests** — 70 standalone OpenRM tests, 371/371 C ABI and DMA cases and 209/209 cases for each of CUPTI 12 and 13, including 128-signal reentry storms and `fork()` safety. The export lists pin 54 `librupti.so` functions (including all 48 baseline symbols) and 75 versioned functions per CUPTI profile.
+- **Properties proved**: universal non-destruction across arbitrary finite traces (`NonDestruction.universal_non_destruction`), concurrent MPMC ring ticket/slot disjointness & wait-free publication, 128-bit affine PTIMER calibration bounds, OpenRM register and batch validation for Hopper and Blackwell PMA streams (`GH100`, `GB100/GB110`, `GB202`, `GB20B`), PMA ring wrap/overflow spans, Blackwell 8/9-byte PC packet reassembly & Space-Saving error bounds, graph stamp slot/generation bounds, fork/signal reentry safety, and loader recursion safety.
+- The [source budget](tests/budget.sh) counts **33,569 production SLOC**. The verified core accounts for **10,064** (29.98%) and the native TCB for **23,505** (70.02%). The native TCB includes 113 atomic adapter SLOC and 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI and 207 headers). Rust FFI and CUPTI contain **1,862** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic complexity of 20. The same measure gives 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops`.
+- **Negative and ABI tests** — 71 standalone OpenRM tests, 371/371 C ABI and DMA cases and 209/209 cases for each of CUPTI 12 and 13, including 128-signal reentry storms and `fork()` safety. The export lists pin 54 `librupti.so` functions (including all 48 baseline symbols) and 75 versioned functions per CUPTI profile.
 
 See [docs/verification.md](docs/verification.md) for the theorem index and trust boundaries.
 

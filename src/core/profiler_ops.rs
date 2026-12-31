@@ -757,6 +757,10 @@ pub fn pc_program_legacy_ops<O: ProfilerOs>(
     legacy_flush_ops(os, r, profile, b, bw, false)
 }
 
+fn legacy_gr(v: pma::Variant) -> bool {
+    pre_blackwell(v) && !matches!(v, pma::Variant::Hopper)
+}
+
 pub fn program_pc_globals_ops<O: ProfilerOs>(
     os: &mut O,
     r: RmIds,
@@ -766,7 +770,7 @@ pub fn program_pc_globals_ops<O: ProfilerOs>(
     top: &Topology,
 ) -> i32 {
     let mut err = 0i32;
-    if pre_blackwell(v) {
+    if legacy_gr(v) {
         let mut g = 0u32;
         while err == 0 && g < top.gpcs {
             if !b.write(0x244000 + g * 0x200, 0x100, 0x100, 0) {
@@ -932,7 +936,7 @@ fn program_pc_sm_gpc_ops<O: ProfilerOs>(
     let mut physical = 0u32;
     while err == 0 && physical < max_tpc {
         if (mask & (1u32 << physical)) != 0 {
-            let t = if pre_blackwell(v) { logical } else { physical };
+            let t = if legacy_gr(v) { logical } else { physical };
             err = program_pc_sm_single_ops(
                 os,
                 r,
@@ -999,7 +1003,7 @@ pub fn pc_program_topology_ops<O: ProfilerOs>(
     if pma::sm_base_for(v, 0, 0, 0, 1, top.max_tpc).is_none() {
         return -95;
     }
-    let gr = if pre_blackwell(v) {
+    let gr = if legacy_gr(v) {
         0x419800u32
     } else {
         0x424000u32
@@ -1021,7 +1025,7 @@ pub fn pc_program_topology_ops<O: ProfilerOs>(
     if rc != 0 {
         return rc;
     }
-    if pre_blackwell(v) || matches!(v, pma::Variant::Gb202) {
+    if legacy_gr(v) || matches!(v, pma::Variant::Gb202) {
         let rc = batch_write_ops(os, r, profile, &mut b, gr + 0x304, 0x80808a, 0);
         if rc != 0 {
             return rc;
@@ -1277,11 +1281,24 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
     if c > 255 || topology_variant(top).1.is_none() {
         return -22;
     }
-    let Some(sys_credits) = extra_credit_sys_ops(os, r) else {
+    let n = top.gpcs as usize;
+    let (qrc, counts, fbp_credits, sys_credits) = if let Some(sys) = extra_credit_sys_ops(os, r) {
+        let (rc, shares) = query_stream_counts_ops(os, r, n, top.counts);
+        (rc, shares, 16, sys)
+    } else if top.architecture == 0x180 {
+        // R535 exposes one total. Reserve a share for FBP and SYS as well as each GPC.
+        let (rc, total) = os.rm_total_credits(r);
+        if rc != 0 {
+            return pm_topology_credits_ops(os, r, c, top);
+        }
+        let share = credit_share(total, top.gpcs + 2) as u16;
+        if share == 0 {
+            return -28;
+        }
+        (0, [share; 32], share, share)
+    } else {
         return pm_topology_credits_ops(os, r, c, top);
     };
-    let n = top.gpcs as usize;
-    let (qrc, counts) = query_stream_counts_ops(os, r, n, top.counts);
     if qrc != 0 {
         return qrc;
     }
@@ -1306,7 +1323,7 @@ pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: 
     if n + 1 >= 63 {
         return -22;
     }
-    p.entries[n] = [1, 16];
+    p.entries[n] = [1, fbp_credits];
     p.entries[n + 1] = [3, sys_credits];
     let rc = os.rm_cmd_credits(r, &mut p);
     if rc == 0 && p.status == 0 {
