@@ -2313,9 +2313,26 @@ static void check_minimal_driver(void) {
     assert(!dlclose(driver));
 }
 
+static void check_host_pool(void) {
+    ProfilerHostInitialize host = {sizeof host, NULL, 1, "GB100", NULL, NULL};
+    void *objects[256];
+    for (size_t i = 0; i < 256; ++i) {
+        assert(!cuptiProfilerHostInitialize(&host));
+        objects[i] = host.pHostObject;
+        for (size_t j = 0; j < i; ++j) assert(objects[i] != objects[j]);
+    }
+    assert(cuptiProfilerHostInitialize(&host) == 12);
+    for (size_t i = 256; i; --i) {
+        ProfilerHostDeinitialize close = {sizeof close, NULL, objects[i-1]};
+        assert(!cuptiProfilerHostDeinitialize(&close));
+        assert(cuptiProfilerHostDeinitialize(&close) == 19);
+    }
+}
+
 static void check_discovery(void) {
+    check_host_pool();
     static const char *const expected[] = {
-        "GA100", "AD102", "GH100", "GB100", "GB103", "GB202", "GB20B", "GB10"
+        "GA100", "AD102", "AD103", "GH100", "GB100", "GB110", "GB103", "GB202", "GB20B", "GB10"
     };
     ProfilerHostGetSupportedChips chips = {.structSize = sizeof chips};
     assert(!cuptiProfilerHostGetSupportedChips(&chips));
@@ -2376,10 +2393,10 @@ static void check_discovery(void) {
             }
         }
     }
-    assert(total == 51);
+    assert(total == 58);
     sub.metricType = 0;
     sub.pMetricName = "lts__t_sectors";
-    assert(!cuptiProfilerHostGetSubMetrics(&sub) && sub.numOfSubmetrics == 2);
+    assert(!cuptiProfilerHostGetSubMetrics(&sub) && sub.numOfSubmetrics == 3);
     assert(!strcmp(sub.ppSubMetrics[0], ".sum"));
     assert(!strcmp(sub.ppSubMetrics[1], ".avg.pct_of_peak_sustained_elapsed"));
     prop.pMetricName = "lts__t_sectors.sum";
@@ -3231,6 +3248,31 @@ int main(int argc, char **argv) {
     PmSamplingSetConfig set4 = {sizeof set4, NULL, obj4, sizeof cfg4, cfg4,
                                 512 * sizeof(CounterSample), 200000, 0, 0};
     assert(!cuptiPmSamplingSetConfig(&set4));
+    PmSamplingGetCounterDataSize big = {sizeof big, NULL, obj4, names, 1, UINT32_MAX, 0};
+    assert(cuptiPmSamplingGetCounterDataSize(&big) == 1);
+    for (uint32_t n = 100000; n <= 1000000; n *= 10) {
+        big.maxSamples = n;
+        assert(!cuptiPmSamplingGetCounterDataSize(&big));
+        assert(big.counterDataSize == sizeof(ImageHeader) + n * sizeof(CounterSample));
+        uint8_t *buf = malloc(big.counterDataSize);
+        assert(buf);
+        PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj4, big.counterDataSize, buf};
+        assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+        PmSamplingGetCounterDataInfo info = {sizeof info, NULL, buf, big.counterDataSize, 0, 0, 0};
+        assert(!cuptiPmSamplingGetCounterDataInfo(&info));
+        assert(info.numTotalSamples == n && !info.numPopulatedSamples);
+        ((ImageHeader *)buf)->count = n;
+        CounterSample last = {.start = 123, .end = 789};
+        memcpy(buf + big.counterDataSize - sizeof last, &last, sizeof last);
+        PmSamplingCounterDataGetSampleInfo get = {sizeof get, NULL, obj4, buf, big.counterDataSize, n-1, 0, 0};
+        assert(!cuptiPmSamplingCounterDataGetSampleInfo(&get));
+        assert(get.startTimestamp == 123 && get.endTimestamp == 789);
+        get.sampleIndex = n;
+        assert(cuptiPmSamplingCounterDataGetSampleInfo(&get) == 1);
+        --init.counterDataSize;
+        assert(cuptiPmSamplingCounterDataImageInitialize(&init) == 1);
+        free(buf);
+    }
     PmSamplingStart start4 = {sizeof start4, NULL, obj4};
     assert(!cuptiPmSamplingStart(&start4));
     uint8_t data4[sizeof(ImageHeader) + 512 * sizeof(CounterSample)];
@@ -3356,17 +3398,41 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 9; ++i)
         assert(values[i] == expected_pct[i]);
 
-    // All 51 names fit in one request and share the same 20 counter slots.
-    const char *all[51];
-    double results[51] = {0};
+    const char *extra[] = {
+        "gpu__time_duration.sum", "pcie__bytes.sum", "sm__warps_active.sum",
+        "sm__cycles_active.sum.per_second", "sm__inst_issued.sum.per_second",
+        "l1tex__t_sectors.sum.per_second", "lts__t_sectors.sum.per_second"
+    };
+    const double extra_values[] = {100000, 27, 100, 100000, 150000, 500000, 800000};
+    ProfilerHostConfigAddMetrics add_extra = {sizeof add_extra, NULL, h4, extra, 7};
+    assert(!cuptiProfilerHostConfigAddMetrics(&add_extra));
+    const char *missing[] = {
+        "sm__throughput.avg.pct_of_peak_sustained_elapsed",
+        "lts__t_sectors_op_read.sum", "lts__t_sectors_op_write.sum",
+        "dram__sectors_read.sum", "dram__sectors_write.sum",
+        "nvlrx__throughput.avg.pct_of_peak_sustained_elapsed",
+        "nvltx__throughput.avg.pct_of_peak_sustained_elapsed"
+    };
+    for (unsigned i = 0; i < sizeof missing / sizeof *missing; ++i) {
+        ProfilerHostConfigAddMetrics bad = {sizeof bad, NULL, h4, missing+i, 1};
+        assert(cuptiProfilerHostConfigAddMetrics(&bad) == 27);
+        double untouched = -1;
+        ProfilerHostEvaluateToGpuValues ev = {sizeof ev, NULL, h4, data4, sizeof data4,
+                                              0, missing+i, 1, &untouched};
+        assert(cuptiProfilerHostEvaluateToGpuValues(&ev) == 27 && untouched == -1);
+    }
+    // All spellings share the same 20 physical slots.
+    const char *all[58];
+    double results[58] = {0};
     for (unsigned i = 0; i < 20; ++i)
         all[i] = names[i];
     for (unsigned i = 0; i < 22; ++i)
         all[20 + i] = derived_names[i];
     for (unsigned i = 0; i < 9; ++i)
         all[42 + i] = throughput[i];
+    memcpy(all + 51, extra, sizeof extra);
     ProfilerHostEvaluateToGpuValues batch = {sizeof batch, NULL, h4, data4, sizeof data4,
-                                             0, all, 51, results};
+                                             0, all, 58, results};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
     for (unsigned i = 0; i < 20; ++i)
         assert(results[i] == exp4[i]);
@@ -3374,6 +3440,8 @@ int main(int argc, char **argv) {
         assert(results[20 + i] == derived_exp[i]);
     for (unsigned i = 0; i < 9; ++i)
         assert(results[42 + i] == expected_pct[i]);
+    for (unsigned i = 0; i < 7; ++i)
+        assert(results[51 + i] == extra_values[i]);
 
     // Legacy samples start immediately after the plan and count.
     MetricPlan config;
@@ -3392,7 +3460,7 @@ int main(int argc, char **argv) {
     assert(old_sample.startTimestamp == 100000 && old_sample.endTimestamp == 200000);
     batch.pCounterDataImage = old;
     batch.counterDataImageSize = sizeof legacy;
-    for (unsigned i = 0; i < 51; ++i)
+    for (unsigned i = 0; i < 58; ++i)
         results[i] = -1;
     assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
     for (unsigned i = 0; i < 20; ++i)
@@ -3401,6 +3469,8 @@ int main(int argc, char **argv) {
         assert(results[20 + i] == derived_exp[i]);
     for (unsigned i = 42; i < 51; ++i)
         assert(results[i] == 0.0);
+    for (unsigned i = 0; i < 7; ++i)
+        assert(results[51 + i] == extra_values[i]);
     PmSamplingCounterDataImageInitialize old_init = {sizeof old_init, NULL, obj4, sizeof legacy, old};
     PmSamplingDecodeData old_decode = {sizeof old_decode, NULL, obj4, old, sizeof legacy, 0, 0};
     assert(cuptiPmSamplingCounterDataImageInitialize(&old_init) == 1);

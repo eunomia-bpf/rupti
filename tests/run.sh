@@ -38,7 +38,8 @@ native)
     cc -std=c11 -Wall -Wextra -Werror -I"$NVPERF_INCLUDE" tests/abi/cpol_sm0.c \
       -L"$NVPERF_LIB" -Wl,-rpath,"$NVPERF_LIB" -lnvperf_host -l:libcupti.so.13 -o target/cpol_sm0
     for chip in gh100 gb100 gb110 gb202 gb20b ad102 ad103; do
-      groups="cpol inst l1tex tensor lts"
+      groups="cpol inst l1tex tensor lts split"
+      case "$chip" in gb202|gb20b) ;; *) groups="$groups sectors" ;; esac
       # GB20B has no periodic DRAM or PCIe unit.
       if [ "$chip" != gb20b ]; then groups="$groups dram pcie"; fi
       for group in $groups; do

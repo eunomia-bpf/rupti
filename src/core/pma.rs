@@ -756,6 +756,71 @@ pub fn eval_metric_with_peaks(
     }
 }
 
+/// Canonical formulas are distinct from the physical counter bitmap in
+/// the wire format. Duration uses the elapsed stream as a timing source.
+#[derive(Clone, Copy)]
+pub enum Formula {
+    Counter(u32),
+    Duration,
+    PcieTotal,
+    ActiveWarps,
+    Rate(u32),
+}
+
+pub fn formula(id: u32) -> Option<Formula> {
+    match id {
+        35 => Some(Formula::Duration),
+        36 => Some(Formula::PcieTotal),
+        37 => Some(Formula::ActiveWarps),
+        38 => Some(Formula::Rate(0)),
+        39 => Some(Formula::Rate(5)),
+        40 => Some(Formula::Rate(7)),
+        41 => Some(Formula::Rate(2)),
+        _ if periodic_metric_slot_mask(id) != 0 => Some(Formula::Counter(id)),
+        _ => None,
+    }
+}
+
+pub fn formula_bit(id: u32) -> u64 {
+    if id < 64 && formula(id).is_some() {
+        1u64 << id
+    } else {
+        0
+    }
+}
+
+pub fn formula_slots(f: Formula) -> u32 {
+    match f {
+        Formula::Counter(id) => periodic_metric_slot_mask(id),
+        Formula::Duration => 1 << 4,
+        Formula::PcieTotal => (1 << 13) | (1 << 14),
+        Formula::ActiveWarps => 1 << 6,
+        Formula::Rate(slot) if slot < 20 => 1 << slot,
+        _ => 0,
+    }
+}
+
+pub fn eval_formula(
+    id: u32,
+    d: &[u32; 20],
+    peak: u32,
+    ns: u64,
+    parts: u32,
+    dram: u64,
+    lts: u64,
+) -> (u64, u64) {
+    match formula(id) {
+        Some(Formula::Duration) => (ns, 1),
+        Some(Formula::PcieTotal) => (d[13] as u64 + d[14] as u64, 1),
+        Some(Formula::ActiveWarps) => (d[6] as u64, 1),
+        Some(Formula::Rate(slot)) if slot < 20 => rate_per_second(d[slot as usize], ns),
+        Some(Formula::Counter(metric)) => {
+            eval_metric_with_peaks(metric, d, peak, ns, parts, dram, lts)
+        }
+        _ => (0, 1),
+    }
+}
+
 /// Maximum resident warps per SM for each supported GPU family.
 pub fn max_warps_per_sm(v: Variant) -> u32 {
     match v {
@@ -1139,16 +1204,16 @@ pub fn pmm_tpc_mux_write(
     }
 }
 
-/// Resolve logical stream TPC group `target` (`0..6`) to `(gpc, phys_tpc,
+/// Resolve logical stream TPC rank `target` (`0..192`) to `(gpc, phys_tpc,
 /// local_tpc)` by scanning active TPC bits across `masks[0..gpcs]`, spilling
-/// cleanly onto GPC 1+ whenever earlier GPCs have fewer than 6 active TPCs.
+/// cleanly onto GPC 1+ whenever earlier GPCs are sparse.
 pub fn pmm_stream_tpc_slot(
     gpcs: u32,
     max_tpc: u32,
     masks: &[u32; 32],
     target: u32,
 ) -> Option<(u32, u32, u32)> {
-    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 6 {
+    if gpcs == 0 || gpcs > 32 || max_tpc == 0 || max_tpc > 16 || target >= 192 {
         return None;
     }
     let mut g = 0u32;
@@ -1172,6 +1237,27 @@ pub fn pmm_stream_tpc_slot(
         }
     }
     None
+}
+
+/// Zero is the unfiltered diagnostic probe. An explicit plan selects one
+/// configuration per physical bank. Slots 0/2 and 1/3 alias, and instruction
+/// and tensor signals require different values of the same selector byte.
+pub fn requested_routes(available: u32, required: u32) -> u32 {
+    if required == 0 {
+        return available;
+    }
+    let mut selected = 0;
+    let mut slot = 0u32;
+    while slot < 13 {
+        if required & pmm_unit_counter_mask(slot) != 0 {
+            selected |= 1u32 << slot;
+        }
+        slot += 1;
+    }
+    if selected & 3 != 0 && selected & 12 != 0 {
+        return 0;
+    }
+    selected & available
 }
 
 /// Physical PMM descriptors. Slot 11 is reserved. Slot 12 carries PCIe only.
@@ -1697,4 +1783,102 @@ pub fn pma_record_apply(acc: &mut [u32; 20], rec: &PmaRecord) -> bool {
     } else {
         false
     }
+}
+
+/// Packet budgets follow the seven periodic tags in any order within
+/// one trigger. A zero mask is the unfiltered diagnostic stream.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
+pub struct Tick {
+    pub seq: u32,
+    remaining: [u32; 7],
+    words: [u32; 20],
+}
+
+pub fn begin_tick(seq: u32, required: u32, tpcs: u32) -> Tick {
+    Tick {
+        seq,
+        remaining: [
+            if required & 0x51 != 0 { tpcs } else { 0 },
+            if required & 0x20 != 0 { tpcs } else { 0 },
+            if required & 0x80 != 0 { tpcs } else { 0 },
+            if required & 2 != 0 { tpcs } else { 0 },
+            u32::from(required & 0x608 != 0),
+            u32::from(required & 4 != 0),
+            u32::from(required & 0x6000 != 0),
+        ],
+        words: [0; 20],
+    }
+}
+
+pub fn complete_tick(tick: &Tick) -> bool {
+    let mut i = 0;
+    while i < 7 {
+        if tick.remaining[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn consume_tag(tick: &mut Tick, tag: u32) -> bool {
+    let i = match tag {
+        PMA_TAG_SM0 => 0,
+        PMA_TAG_SM1 => 1,
+        PMA_TAG_SM_L1 => 2,
+        PMA_TAG_SM_TENSOR => 3,
+        PMA_TAG_FBP => 4,
+        PMA_TAG_FBP_LTS => 5,
+        PMA_TAG_PCIE => 6,
+        _ => return false,
+    };
+    if tick.remaining[i] == 0 {
+        return false;
+    }
+    tick.remaining[i] -= 1;
+    true
+}
+
+pub fn tick_sum(current: u32, delta: u32) -> Option<u32> {
+    if delta > u32::MAX - current {
+        None
+    } else {
+        Some(current + delta)
+    }
+}
+
+fn packet_fits(rec: &PmaRecord) -> bool {
+    let pair = rec.ev0 as u64 + rec.ev1 as u64;
+    match rec.tag {
+        PMA_TAG_SM_L1 | PMA_TAG_FBP => pair <= u32::MAX as u64,
+        PMA_TAG_SM1 | PMA_TAG_SM_TENSOR | PMA_TAG_SM_STALL_LSB..=PMA_TAG_SM_STALL_MATH => {
+            pair + rec.ev2 as u64 + rec.ev3 as u64 <= u32::MAX as u64
+        }
+        _ => true,
+    }
+}
+
+/// The wire snapshots are cumulative modulo 2^32. Check each *interval*
+/// separately so a subtraction recovers the exact delta, even across wrap.
+pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
+    if rec.seq != tick.seq || !packet_fits(rec) {
+        return false;
+    }
+    if required != 0 && !consume_tag(tick, rec.tag) {
+        return false;
+    }
+    let mut delta = [0; 20];
+    if !pma_record_apply(&mut delta, rec) {
+        return required == 0;
+    }
+    let mut i = 0;
+    while i < 20 {
+        let Some(total) = tick_sum(tick.words[i], delta[i]) else {
+            return false;
+        };
+        tick.words[i] = total;
+        i += 1;
+    }
+    true
 }

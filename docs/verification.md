@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,861 theorems** across **28,638 audited declarations**.
+The build checks **2,890 theorems** across **29,063 audited declarations**.
 
-- **Executable value semantics** cover **609/609 production functions**
-  (**851/851** including 242 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **624/624 production functions**
+  (**878/878** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,672 distinct MIR bodies** and
-  **34,989 blocks** across
+- **Control-flow dominance** covers **2,696 distinct MIR bodies** and
+  **35,338 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,216** kernel-checked `Requires` claims in **1,214** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -60,7 +60,15 @@ The [image proofs](../verification/Rupti/Proofs/CuptiOps.lean) pair the
 v1 header with `PLAN_SIGNATURE` (`0x52555032`), also used for configuration.
 A v2 prefix truncated to a v1 size cannot validate. Readers accept both
 matching layouts and writers use v2. The proofs also cover sample offsets
-and the 65,536-sample limit.
+and both directions of the index mapping. A 32-bit snapshot count
+allows up to 4,294,967,294 intervals plus priming. The arithmetic checks
+the target word size before multiplying. `host_pool_bounds` covers
+256 host slots and the combined 272-slot cleanup walk.
+
+`descriptor_slots` bounds each dependency mask to 20 bits.
+`formula_deterministic` proves that evaluation produces a unique
+numerator and positive denominator for arbitrary sample and peak inputs.
+The string catalog and C layout are checked separately by ABI tests.
 
 The [stream proofs](../verification/Rupti/Proofs/CountersFfi.lean) show that
 an LTS packet retains the maximum of the previous clock and the clock from
@@ -375,15 +383,23 @@ passes through the failed stop result without dropping the slot.
 `program_stream_units_ops_subset` proves by induction that the returned
 armed mask is a subset of the mux mask for every successful loop return.
 
-`program_stream_unit_checked` covers a selected slot with at most one
-armed base per earlier slot. It proves that the programming batch retains
+`journal_capacity` bounds the active geometry at 192 TPCs, with room
+for two banks per TPC and three peripheral banks. `ranked_bank` connects
+a returned TPC to its active rank. `ranked_windows_disjoint` separates
+the 0x130-byte windows for distinct ranks. `pairwise_disjoint` also
+covers distinct banks at one rank and the three peripheral locations.
+These statements concern the address formulas in the implementation.
+They cannot establish physical routing on new hardware.
+
+`program_stream_unit_checked` covers a selected slot with space in
+the 387-entry journal. It proves that the programming batch retains
 mode 0 (ALL_OR_NONE) and that the strict execution result controls the
 update. Success appends the base, increments the count and sets the slot
 bit. An uncertain failure appends the base for cleanup and increments the
 count without setting the bit. A confirmed rejection preserves the array,
-count and mask. `program_stream_units_ops_exact`
-relates both returned values to the loop starting at slot zero with no
-armed units. All three outcomes preserve the count bound for the next slot.
+count and mask. `program_rank_ops_exact` relates one rank to the inner
+loop with the previous journal length. `program_rank_ops_subset` and
+`program_stream_units_ops_subset` bound the confirmed bits at both levels.
 
 `pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
 The empty mask yields zero and `0x1fff` yields `0x66ff`.
@@ -395,8 +411,9 @@ outside the periodic mask pending [#86](https://github.com/eunomia-bpf/rupti/iss
 `periodic_tensor_sum_only` excludes metric 5 because group 1 has no
 elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
 `sparse_peripherals` checks the availability mask. The owned collector
-queries OpenRM `FB_GET_INFO_V2` indices `0x19` (FBP), `4` (FBPA) and
-`0x22` (LTC). A failed query counts as zero. DRAM requires active FBP
+queries OpenRM `FB_GET_INFO_V2` indices `0x19` (FBP count), `0x1a` (FBP mask), `4` (FBPA)
+and `0x22` (LTC). Only count 1 and mask 1 establish the supported
+FBP0 layout. A failed query counts as zero. DRAM requires active FBP
 and FBPA units on a discrete GPU. LTS requires active FBP and LTC units.
 The public `rupti_topology` layout carries only GPC/TPC geometry for routing.
 The low-level `rupti_pm_program` uses the chip profile for peripheral
@@ -436,8 +453,11 @@ request. Atomic rejection depends on OpenRM enforcing that mode.
 the trigger batch from a failure after submission. Before submission,
 `disarm_stream_units_ops_strict` covers the unit-only rollback. After
 submission, even an error can mean the trigger writes reached the device.
-`disarm_periodic_ops_strict` links the combined trigger and unit writes to
-one strict mode-0 batch. Setup preserves the activation error and returns
+`disarm_periodic_ops_strict` links trigger shutdown to the first strict
+mode-0 batch. `disarm_batch_terminal` stops on an error or a final batch.
+`disarm_batch_continue` reduces the remaining count by 61 after success.
+`disarm_pass_bound` gives at most seven batches of at most 124 writes,
+including both trigger writes in the first batch. Setup preserves the activation error and returns
 zero armed bases and a clear `trigger_dirty` on successful rollback. On
 failure it returns the original armed count and sets `trigger_dirty`.
 Either rollback outcome leaves `backlog_dirty` set after failed submission.
@@ -492,9 +512,13 @@ covers both discards and failures during setup, sampling or activation.
 floor or an orphan counter advances one packet without changing the
 accumulator or output. An orphan has no pending trigger and `cur_ts = 0`,
 as at session start or just after overflow recovery.
-`drain_span_ops_first_trigger` starts a new window by clearing word 4
-and the SM0 part count. It preserves
-the other 19 words and copies the last trigger time into `prev_ts`,
+`consume_tag_exact` proves that each of the seven periodic tags consumes
+only its own packet budget and rejects an exhausted budget.
+`complete_tick_exact` requires zero remaining packets for every tag.
+`wrong_sequence` rejects a foreign trigger sequence. `tick_sum_exact`
+checks additions and `partition_sum` proves exact totals on a successful
+accumulation. `drain_span_ops_first_trigger` resets per-tick state,
+preserves all 20 cumulative words and copies the last trigger time into `prev_ts`,
 even after a stopped flush. Start and overflow recovery clear both
 timestamps, preventing an LTS measurement across a session boundary
 or gap. This boundary relies on the
@@ -820,30 +844,30 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,497 |
+| Verified safe Rust modules (`src/core/`) | 10,764 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,420 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,940 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,425 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,943 |
 | Public headers | 209 |
-| Total | 34,179 |
+| Total | 34,454 |
 
-The verified core accounts for **30.71%** of production SLOC. The native
-TCB accounts for **23,682 SLOC (69.29%)**, including the 113-line atomic
-adapter and 23,569 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.445. Rust FFI and CUPTI contain
-**1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **31.24%** of production SLOC. The native
+TCB accounts for **23,690 SLOC (68.76%)**, including the 113-line atomic
+adapter and 23,577 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.457. Rust FFI and CUPTI contain
+**1,864** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
 13 for `activate_periodic_stream_ops`, 4 for `stream_stop_slot_ops` and 5 for `stream_drain_slot_ops`.
-The drain helpers reach 20 in `drain_client_ops`, 16 in
-`drain_batches_ops` and 13 in `drain_span_ops`. The others score at most 10.
+Programming scores 14 in `program_rank_ops`. The drain helpers reach 20 in `drain_client_ops`, 16 in
+`drain_batches_ops` and 16 in `drain_span_ops`. Other drain helpers score at most 10.
 Calibrating DRAM byte versus sector scaling still requires a known-size
 transfer on live hardware.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 50 collector, 3 CUPTI and 85 standalone OpenRM tests pass.
+All 52 collector, 3 CUPTI and 88 standalone OpenRM tests pass.
 The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 negative cases per CUPTI profile. Six additional cases per profile cover
 the partial provider, including retries and replacement. The profiler

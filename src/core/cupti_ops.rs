@@ -419,7 +419,9 @@ pub fn fnv1a_bytes(bytes: &[u8]) -> u32 {
 
 pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
 pub const IMAGE_SIGNATURE_V2: u32 = 0x5255_5033;
-pub const PM_MAX_SAMPLES: usize = 65_536;
+// A u32 count must also accommodate the priming snapshot.
+pub const PM_COUNT_LIMIT: usize = 4_294_967_294;
+pub const PM_MAX_HOSTS: usize = 256;
 pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
 pub const PM_ALL_METRICS: u32 = (1u32 << PM_COUNTER_SLOTS) - 1;
@@ -439,7 +441,7 @@ pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
     }
     let payload = bytes - PM_HEADER_SIZE;
     let cap = payload / PM_SAMPLE_SIZE;
-    if cap == 0 || cap > PM_MAX_SAMPLES || payload % PM_SAMPLE_SIZE != 0 {
+    if cap == 0 || cap > PM_COUNT_LIMIT || payload % PM_SAMPLE_SIZE != 0 {
         return None;
     }
     Some(cap)
@@ -449,7 +451,7 @@ pub fn profiler_image_capacity(bytes: usize) -> Option<usize> {
 pub fn profiler_image_layout(bytes: usize) -> Option<(usize, usize)> {
     let header = bytes % PM_SAMPLE_SIZE;
     let cap = bytes / PM_SAMPLE_SIZE;
-    if (header == PM_HEADER_SIZE || header == PM_HEADER_SIZE_V1) && cap > 0 && cap <= PM_MAX_SAMPLES
+    if (header == PM_HEADER_SIZE || header == PM_HEADER_SIZE_V1) && cap > 0 && cap <= PM_COUNT_LIMIT
     {
         Some((header, cap))
     } else {
@@ -458,7 +460,9 @@ pub fn profiler_image_layout(bytes: usize) -> Option<(usize, usize)> {
 }
 
 pub fn profiler_sample_offset_in(header_size: usize, index: usize) -> Option<usize> {
-    if (header_size == PM_HEADER_SIZE || header_size == PM_HEADER_SIZE_V1) && index < PM_MAX_SAMPLES
+    if (header_size == PM_HEADER_SIZE || header_size == PM_HEADER_SIZE_V1)
+        && index < PM_COUNT_LIMIT
+        && index <= (usize::MAX - PM_HEADER_SIZE) / PM_SAMPLE_SIZE
     {
         Some(header_size + index * PM_SAMPLE_SIZE)
     } else {
@@ -491,7 +495,7 @@ pub fn profiler_image_header_valid_for(
 
 pub fn profiler_data_size(max_samples: u32) -> Option<usize> {
     let n = max_samples as usize;
-    if n == 0 || n > PM_MAX_SAMPLES {
+    if n == 0 || n > PM_COUNT_LIMIT || n > (usize::MAX - PM_HEADER_SIZE) / PM_SAMPLE_SIZE {
         None
     } else {
         Some(PM_HEADER_SIZE + n * PM_SAMPLE_SIZE)
@@ -499,11 +503,7 @@ pub fn profiler_data_size(max_samples: u32) -> Option<usize> {
 }
 
 pub fn profiler_sample_offset(index: usize) -> Option<usize> {
-    if index < PM_MAX_SAMPLES {
-        Some(PM_HEADER_SIZE + index * PM_SAMPLE_SIZE)
-    } else {
-        None
-    }
+    profiler_sample_offset_in(PM_HEADER_SIZE, index)
 }
 
 pub fn profiler_pm_status(rc: i32) -> i32 {
@@ -560,8 +560,8 @@ pub fn profiler_configure_check(
     if cap == 0 {
         return (1, 0);
     }
-    let clamped = if cap > PM_MAX_SAMPLES {
-        PM_MAX_SAMPLES
+    let clamped = if cap > PM_COUNT_LIMIT {
+        PM_COUNT_LIMIT
     } else {
         cap
     };

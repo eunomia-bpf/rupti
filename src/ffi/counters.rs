@@ -383,8 +383,12 @@ impl CounterOs for SysCounterOs {
             }),
         );
         // FB_GET_INFO_V2: active FBP, partition (FBPA), and LTC counts.
+        // The published per-chip windows cover FBP0. A count alone does
+        // not establish the physical index or a stride for further FBPs.
+        let count = fb_query(&sub, 0x19);
+        let fbp0 = count == 1 && fb_query(&sub, 0x1a) == 1;
         let available = pma::available_units(
-            fb_query(&sub, 0x19),
+            u32::from(fbp0),
             fb_query(&sub, 4),
             fb_query(&sub, 0x22),
             discrete,
@@ -913,6 +917,9 @@ fn stream_start_inner(
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
+        if required_mask != 0 && pma::requested_routes(u32::MAX, required_mask) == 0 {
+            return -95;
+        }
         let rc = stream_start_slot_ops(
             &mut os,
             state,

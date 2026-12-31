@@ -867,4 +867,74 @@ theorem eval_metric_slot_mask_sound (i : U32) (d1 d2 : Array U32 20#usize)
   all_goals rw [hit _ (by decide) (by decide)]
   all_goals rw [hit _ (by decide) (by decide)]
 
+
+@[local step] theorem periodic_slots_bound (i : U32) :
+    pma.periodic_metric_slot_mask i ⦃ m => m.val < 2^20 ⦄ := by
+  unfold pma.periodic_metric_slot_mask
+  split
+  · step*
+  apply spec_mono (metric_slot_mask_spec i)
+  intro m hm
+  omega
+
+@[local step] theorem descriptor_valid (i : U32) :
+    pma.formula i ⦃ result => ∀ slot, result = .Some (.Rate slot) → slot.val < 20 ⦄ := by
+  unfold pma.formula
+  split <;> step*
+
+theorem formula_selected (i : U32) :
+    pma.formula_bit i ⦃ b => b ≠ 0#u64 → i.val < 64 ⦄ := by
+  unfold pma.formula_bit
+  split
+  · apply spec_bind (descriptor_valid i)
+    intro r _
+    cases r <;> simp [CoreModels.core.option.Option.is_some]; step*
+  · simp
+
+theorem descriptor_slots (f : pma.Formula) :
+    pma.formula_slots f ⦃ m => m.val < 2^20 ⦄ := by
+  cases f with
+  | Counter i => exact periodic_slots_bound i
+  | Rate s =>
+    simp only [pma.formula_slots]
+    split
+    · rename_i h
+      have bound : s.val < 20 := by scalar_tac
+      have finite : ∀ k : Fin 20, (1#32 <<< k.val).toNat < 2^20 := by decide
+      have shift : 1#u32 <<< s = ok (⟨1#32 <<< s.val⟩ : U32) := by
+        simp only [HShiftLeft.hShiftLeft, UScalar.shiftLeft_UScalar, UScalar.shiftLeft]
+        split
+        · rfl
+        · scalar_tac
+      rw [shift, spec_ok]
+      exact finite ⟨s.val, bound⟩
+    · step*
+  | Duration => change ok 16#u32 ⦃ m => m.val < 2^20 ⦄; step*
+  | ActiveWarps => change ok 64#u32 ⦃ m => m.val < 2^20 ⦄; step*
+  | PcieTotal =>
+    simp only [pma.formula_slots, show 1#u32 <<< 13#i32 = ok 8192#u32 by rfl,
+      show 1#u32 <<< 14#i32 = ok 16384#u32 by rfl, bind_ok, spec_ok]
+    decide
+
+theorem formula_evaluation (i : U32) (d : Array U32 20#usize) (peak : U32)
+    (ns : U64) (parts : U32) (dram lts : U64) :
+    pma.eval_formula i d peak ns parts dram lts ⦃ r => 0 < r.2.val ⦄ := by
+  unfold pma.eval_formula
+  apply spec_bind (descriptor_valid i)
+  intro r _
+  cases r with
+  | none => step*
+  | some f =>
+    cases f with
+    | Counter id =>
+      apply spec_mono (evaluate id d peak ns parts dram lts)
+      exact fun _ h => h.1
+    | _ => step*
+
+theorem formula_deterministic (i : U32) (d : Array U32 20#usize) (peak : U32)
+    (ns : U64) (parts : U32) (dram lts : U64) :
+    ∃! r, pma.eval_formula i d peak ns parts dram lts = ok r ∧ 0 < r.2.val := by
+  obtain ⟨r, run, positive⟩ := spec_imp_exists (formula_evaluation i d peak ns parts dram lts)
+  exact ⟨r, ⟨run, positive⟩, fun _ h => RustM.ok_injective (h.1.symm.trans run)⟩
+
 end SamplingProof

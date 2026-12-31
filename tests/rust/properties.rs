@@ -544,7 +544,7 @@ fn pma_extra_and_periodic_stream_contract() {
     assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 3), Some((0, 3, 3)));
     assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 4), Some((1, 1, 0)));
     assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 5), Some((1, 2, 1)));
-    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 6), None);
+    assert_eq!(pmm_stream_tpc_slot(2, 5, &masks4, 6), Some((1, 4, 2)));
     let mut masks_small = [0u32; 32];
     masks_small[0] = 0b0111;
     assert_eq!(pmm_stream_tpc_slot(1, 4, &masks_small, 2), Some((0, 2, 2)));
@@ -1514,7 +1514,7 @@ fn counter_image_layouts() {
             ));
             assert!(!profiler_image_header_valid_for(size, signature, 1, 2, 1));
         }
-        for cap in 1..=PM_MAX_SAMPLES {
+        for cap in (1..=65536).chain([65537, 100_000, 1_000_000, PM_COUNT_LIMIT]) {
             let bytes = size + cap * PM_SAMPLE_SIZE;
             assert_eq!(profiler_image_layout(bytes), Some((size, cap)));
             assert_eq!(
@@ -1528,10 +1528,10 @@ fn counter_image_layouts() {
         }
         assert_eq!(profiler_image_layout(size), None);
         assert_eq!(
-            profiler_image_layout(size + (PM_MAX_SAMPLES + 1) * PM_SAMPLE_SIZE),
+            profiler_image_layout(size + (PM_COUNT_LIMIT + 1) * PM_SAMPLE_SIZE),
             None
         );
-        assert_eq!(profiler_sample_offset_in(size, PM_MAX_SAMPLES), None);
+        assert_eq!(profiler_sample_offset_in(size, PM_COUNT_LIMIT), None);
     }
     for invalid in [0, 15, 17, 31, 33, usize::MAX] {
         assert_eq!(
@@ -1548,8 +1548,8 @@ fn pr_d_verified_profiler_ops() {
         profiler_configure_check, profiler_data_size, profiler_deadline_catchup,
         profiler_decode_stop_reason, profiler_image_capacity, profiler_image_header_valid,
         profiler_pm_status, profiler_sample_deltas, profiler_sample_offset, profiler_valid_plan,
-        IMAGE_SIGNATURE_V2, PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_HEADER_SIZE,
-        PM_MAX_SAMPLES, PM_SAMPLE_SIZE,
+        IMAGE_SIGNATURE_V2, PLAN_SIGNATURE, PM_ALL_METRICS, PM_BASIC_METRICS, PM_COUNT_LIMIT,
+        PM_HEADER_SIZE, PM_SAMPLE_SIZE,
     };
 
     assert!(profiler_valid_plan(PLAN_SIGNATURE, 1));
@@ -1569,11 +1569,11 @@ fn pr_d_verified_profiler_ops() {
         Some(1)
     );
     assert_eq!(
-        profiler_image_capacity(PM_HEADER_SIZE + PM_MAX_SAMPLES * PM_SAMPLE_SIZE),
-        Some(PM_MAX_SAMPLES)
+        profiler_image_capacity(PM_HEADER_SIZE + PM_COUNT_LIMIT * PM_SAMPLE_SIZE),
+        Some(PM_COUNT_LIMIT)
     );
     assert_eq!(
-        profiler_image_capacity(PM_HEADER_SIZE + (PM_MAX_SAMPLES + 1) * PM_SAMPLE_SIZE),
+        profiler_image_capacity(PM_HEADER_SIZE + (PM_COUNT_LIMIT + 1) * PM_SAMPLE_SIZE),
         None
     );
 
@@ -1586,17 +1586,17 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(profiler_data_size(0), None);
     assert_eq!(profiler_data_size(1), Some(PM_HEADER_SIZE + PM_SAMPLE_SIZE));
     assert_eq!(
-        profiler_data_size(PM_MAX_SAMPLES as u32),
-        Some(PM_HEADER_SIZE + PM_MAX_SAMPLES * PM_SAMPLE_SIZE)
+        profiler_data_size(PM_COUNT_LIMIT as u32),
+        Some(PM_HEADER_SIZE + PM_COUNT_LIMIT * PM_SAMPLE_SIZE)
     );
-    assert_eq!(profiler_data_size(PM_MAX_SAMPLES as u32 + 1), None);
+    assert_eq!(profiler_data_size(PM_COUNT_LIMIT as u32 + 1), None);
 
     assert_eq!(profiler_sample_offset(0), Some(PM_HEADER_SIZE));
     assert_eq!(
-        profiler_sample_offset(PM_MAX_SAMPLES - 1),
-        Some(PM_HEADER_SIZE + (PM_MAX_SAMPLES - 1) * PM_SAMPLE_SIZE)
+        profiler_sample_offset(PM_COUNT_LIMIT - 1),
+        Some(PM_HEADER_SIZE + (PM_COUNT_LIMIT - 1) * PM_SAMPLE_SIZE)
     );
-    assert_eq!(profiler_sample_offset(PM_MAX_SAMPLES), None);
+    assert_eq!(profiler_sample_offset(PM_COUNT_LIMIT), None);
 
     assert_eq!(profiler_pm_status(0), 0);
     assert_eq!(profiler_pm_status(-13), 35);
@@ -1687,7 +1687,7 @@ fn pr_d_verified_profiler_ops() {
             0,
             PM_ALL_METRICS
         ),
-        (0, PM_MAX_SAMPLES as u64)
+        (0, 100_000)
     );
     assert_eq!(
         profiler_configure_check(false, false, 50, 1, PLAN_SIGNATURE, 1, 1, PM_ALL_METRICS),
@@ -3109,4 +3109,75 @@ fn stream_write_windows() {
             assert!(!valid(&profile_for(v, offset), &op));
         }
     }
+}
+
+#[test]
+fn partition_tick_requires_exact_counts_and_representable_deltas() {
+    use rupti::pma::*;
+    let packet =
+        |seq, tag, n| decode_pma_packet(&[100, 0x0600_0000u32 | (tag << 8), n, n, 0, 0, seq, 0]);
+    let mask = 0x71;
+    let mut tick = begin_tick(17, mask, 2);
+    let mut totals = [0; 20];
+    assert!(!accept_packet(
+        &mut tick,
+        &packet(16, PMA_TAG_SM0, 10),
+        mask
+    ));
+    for tag in [PMA_TAG_SM1, PMA_TAG_SM0, PMA_TAG_SM0, PMA_TAG_SM1] {
+        assert!(!complete_tick(&tick));
+        assert!(accept_packet(&mut tick, &packet(17, tag, 10), mask));
+        assert!(pma_record_apply(&mut totals, &packet(17, tag, 10)));
+    }
+    assert!(complete_tick(&tick));
+    assert!(!accept_packet(&mut tick, &packet(17, PMA_TAG_SM1, 1), mask));
+    assert_eq!((totals[0], totals[4], totals[5]), (20, 200, 40));
+    assert_eq!(eval_formula(21, &totals, 64, 1000, 2, 0, 0), (2000, 200));
+    assert_eq!(tick_sum(u32::MAX - 1, 1), Some(u32::MAX));
+    assert_eq!(tick_sum(u32::MAX, 1), None);
+    let mut overflow = begin_tick(1, 1, 2);
+    assert!(accept_packet(
+        &mut overflow,
+        &packet(1, PMA_TAG_SM0, u32::MAX),
+        1
+    ));
+    assert!(!accept_packet(&mut overflow, &packet(1, PMA_TAG_SM0, 1), 1));
+    assert!(!accept_packet(
+        &mut begin_tick(1, 32, 1),
+        &packet(1, PMA_TAG_SM1, u32::MAX),
+        32
+    ));
+    assert_eq!(requested_routes(u32::MAX, 0x83), 0);
+    assert_eq!(requested_routes(u32::MAX, 0x71), 3);
+    assert_eq!(requested_routes(u32::MAX, 0x82), 12);
+}
+
+#[test]
+fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
+    use rupti::pma::*;
+    let mut selected = 0;
+    for id in (0..=64).chain([u32::MAX]) {
+        let enabled = id <= 41 && id != 5;
+        assert_eq!(formula(id).is_some(), enabled);
+        let bit = formula_bit(id);
+        if enabled {
+            assert_eq!(bit, 1u64 << id);
+            assert_eq!(selected & bit, 0);
+            selected |= bit;
+            let slots = formula_slots(formula(id).unwrap());
+            assert!((1..1 << 20).contains(&slots));
+            assert_ne!(eval_formula(id, &[u32::MAX; 20], 0, 0, 0, 0, 0).1, 0);
+        } else {
+            assert_eq!(bit, 0);
+        }
+    }
+    assert_eq!(selected.count_ones(), 41);
+    assert_eq!(
+        eval_formula(36, &[u32::MAX; 20], 0, 1, 0, 0, 0),
+        (2 * u64::from(u32::MAX), 1)
+    );
+    assert_eq!(
+        eval_formula(35, &[0; 20], 0, u64::MAX, 0, 0, 0),
+        (u64::MAX, 1)
+    );
 }

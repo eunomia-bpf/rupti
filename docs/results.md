@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,861 theorems across 28,638 audited declarations |
-| Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
-| Control flow | 2,672 MIR bodies and 34,989 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
-| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 2,890 theorems across 29,063 audited declarations |
+| Extracted functions | 624/624 production, 878/878 including 254 loop definitions and bodies |
+| Control flow | 2,696 MIR bodies and 35,338 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,454 SLOC, including 10,764 verified core (31.24%) and 23,690 native TCB (68.76%) |
+| Native code | 23,577 FFI/C SLOC (2,425 FFI, 20,943 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,864 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 52 collector, 3 CUPTI and 88 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 ### Periodic counter configuration
@@ -44,8 +44,8 @@ to any later revision.
 CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
 dependencies and configuration images for all seven chips. The automated
 comparison matched 752/752 programming words and 52/52 masked selector
-records. Six chips contributed seven images each and GB20B contributed
-five. Each image supplied 16 words and a selector. The five non-Ada
+records from 47 production comparisons. Six chips contributed seven
+images each and GB20B contributed five. Each supplied 16 words and a selector. The five non-Ada
 LTS images each supplied a second selector. The table
 lists the selected signal bytes in register order. Each L1TEX row uses
 two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
@@ -83,6 +83,14 @@ under `0x8080ff80` on GH100 and GB100/GB110 or `0x0080ff80` on GB202
 and GB20B. These host checks establish field equivalence.
 Live validation of the unicast sequence remains open.
 
+Twelve additional comparisons brought the total to 59 images. All
+seven split LTS read/write configurations used different watchbus
+signals from total sectors. The five DRAM read/write sector configurations
+on AD102, AD103, GH100, GB100 and GB110 matched their byte configurations
+byte for byte. The tests leave the split LTS packet interpretation and
+the DRAM conversion unresolved. API 130001 rejected the separate DRAM
+sector request on GB202 and the DRAM pass group on GB20B.
+
 NVIDIA also scheduled Tensor active cycles plus elapsed in one pass.
 Active cycles use SM_A (32). Elapsed uses 32 on AD102/AD103, GH100 and GB100/GB110
 and 33 on GB202 and GB20B. The collector's 96-byte snapshot has only
@@ -110,9 +118,10 @@ tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks 
 `0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
 A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
 These are upper bounds. Owned collectors query active FBP, FBPA and LTC
-counts with OpenRM `FB_GET_INFO_V2`. Zero or unavailable FBP disables
-both DRAM and LTS. Missing FBPA disables DRAM and missing LTC disables
-LTS. The topology controls used here expose no separate PCIe PMM presence
+counts with OpenRM `FB_GET_INFO_V2`. The collector accepts FBP0 alone
+(count 1, mask 1). It rejects additional or unlocated partitions for
+DRAM and LTS because their unicast addresses remain unverified. Missing FBPA disables
+DRAM and missing LTC disables LTS. The topology controls used here expose no separate PCIe PMM presence
 bit. We assume the PCIe route exists on the supported discrete chips.
 CUDA's integrated attribute suppresses PCIe and discrete DRAM. If the
 attribute is unavailable the chip classification applies, including
@@ -127,6 +136,18 @@ The configuration comparison establishes register contents
 only. It provides no new performance or accuracy measurements.
 
 ### Collector regression tests
+
+Synthetic 78-, 132-, 148- and 160-SM geometries used 39, 66, 74 and 80
+active TPCs. The first three included holes in the first GPC. Only three TPCs supplied
+nonzero work. Both tag orders produced the expected totals and elapsed
+cycles for the full population. The tests checked active-cycle and issue
+percentages from the differences between consecutive snapshots. On the
+160-SM geometry, a rejected third shutdown batch retained all 160 banks
+for a successful retry. A short reply and an ioctl failure on
+TPC 66 each rolled back all 66 units and restored the muxes in reverse
+order. A missing packet at a DMA boundary produced a gap without a sample.
+The C tests exercised 100,000- and 1,000,000-interval images, rejected
+`UINT32_MAX` and held 256 distinct host objects concurrently.
 
 The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
 on GH100 and GB100. It also checked sparse TPC placement and mux rejection
@@ -591,7 +612,7 @@ Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
-The native tests enumerate all 51 PM metric spellings and submit each to
+The native tests enumerate all 58 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.

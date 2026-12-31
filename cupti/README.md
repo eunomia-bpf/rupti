@@ -163,9 +163,9 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists eight chips and 36 base metrics across 21 counters,
+Host discovery lists nine chip names and 38 base metrics across 23 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
-suffixes yields 51 accepted spellings. The longest is 63 bytes. The metric
+suffixes yields 58 accepted spellings. The longest is 63 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
 `lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
 percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
@@ -175,9 +175,12 @@ CUDA 13.5 collection scope field untouched. PM sampling images contain no named 
 so `cuptiProfilerHostGetRangeName` clears the output and returns
 `CUPTI_ERROR_NOT_SUPPORTED`.
 
-The host API builds a one-pass plan backed by a 20-bit hardware counter-slot
-mask (`MetricPlan.mask`), decoupling metric spellings and derived rollups from
-the underlying counter slots. When an external collector is not already
+The host API tracks canonical formulas in a 64-bit set. Each descriptor
+projects to a subset of the 20 physical snapshot words. The eight-byte
+ConfigImage retains the v1 signature and a 32-bit physical slot mask.
+Evaluation checks that all requested inputs exist before copying any
+results. Aliases share a formula. The library supports 256 simultaneous
+host objects independently of its 16 device slots. When no external collector is
 attached via `rupti_pm_attach`, `cuptiPmSamplingEnable` opens `librupti.so`
 and programs hardware counters automatically via `rupti_pm_auto_open` (falling
 back to the 5-word basic snapshot interface when only `rupti_pm_snapshot` is
@@ -187,7 +190,10 @@ Both trigger modes sample periodically. Mode 0 takes an interval in SYSCLK
 cycles and mode 1 takes nanoseconds. The converted interval must be between
 50 µs and 100 ms inclusive. `cuptiPmSamplingStart` requires PMA DMA streaming
 for an automatically opened collector. A borrowed collector uses a periodic
-snapshot worker. The caller provides space for up to 65,536 samples.
+snapshot worker. The caller chooses the image capacity. The size query
+checks the header and sample arithmetic and accepts 1 through
+4,294,967,294 intervals on 64-bit systems. One count is reserved for
+the priming snapshot. A zero request or `UINT32_MAX` returns status 1.
 Recalculate the buffer size before initializing or decoding a new image.
 
 New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
@@ -199,9 +205,14 @@ v2 image to evaluation or counter data info returns `CUPTI_ERROR_INVALID_PARAMET
 and rates retain their values. Legacy headers lack peak rates, so DRAM and
 LTS throughput percentages evaluate to 0%. Vendor images remain incompatible.
 
-Supported metric groups (51 standard CUPTI/NVPW spellings across 34 verified
+Supported metric groups (58 spellings across 41
 formulas, up to 127-byte names):
 
+* `gpu__time_duration.sum` gives the interval between timestamps in
+  nanoseconds. `pcie__bytes.sum` adds the read and write words in 64 bits.
+  `sm__warps_active.sum` returns the accumulated active warps. The
+  `.sum.per_second` suffix is also available for `sm__cycles_active`,
+  `sm__inst_issued`, `l1tex__t_sectors` and `lts__t_sectors`.
 * SM compute & issue: `sm__cycles_active.sum`,
   `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
   `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
@@ -229,6 +240,15 @@ Tensor utilization (metric 5) is absent from discovery. Both Tensor aliases
 offer only the sum. The 96-byte snapshot holds elapsed cycles for TPC
 group 0, while the Tensor numerator comes from group 1. Snapshot bit 5
 still selects issued instructions.
+
+ConfigAddMetrics and EvaluateToGpuValues return
+`CUPTI_ERROR_NOT_SUPPORTED` (27) for Tensor utilization,
+`sm__throughput.avg.pct_of_peak_sustained_elapsed`,
+`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum`,
+`dram__sectors_read.sum`, `dram__sectors_write.sum` and the NVLink
+RX and TX throughput percentages. A failed evaluation leaves the
+output array untouched. The [configuration comparisons](../docs/results.md#periodic-counter-configuration)
+explain which counter inputs and unit conversions remain unresolved.
 
 ### Interpreting memory throughput
 
@@ -381,11 +401,12 @@ Both low-level start calls return `-EBUSY` on a running collector or
 one with a deferred tail, preserving the buffer, LTS peak and hardware.
 A separate all-or-none batch enables periodic triggering. On Blackwell
 both enable writes share that batch. An error or a malformed reply can
-leave activation uncertain. Setup then disables both trigger registers
-and all armed units together. If rollback fails, the collector retains
-the armed bases and records whether activation was attempted. Stop, close
+leave activation uncertain. The first shutdown batch disables both
+trigger registers and up to 61 units. Additional batches cover the
+remaining units, working backwards through the journal. If rollback
+fails, the collector retains the armed bases and records whether activation was attempted. Stop, close
 and the next start retry the corresponding shutdown before proceeding.
-The all-or-none shutdown batch covers every confirmed or uncertain unit.
+Every confirmed or uncertain unit stays in the journal until all batches succeed.
 A count mismatch here returns `-EIO` (CUPTI status 27) and preserves streaming and the armed bases for retry.
 
 Start finishes any pending shutdown, then discards late DMA before setup
@@ -488,8 +509,8 @@ fresh pair. Counters before the first valid trigger or immediately after
 a gap are ignored.
 
 If another trigger arrives after the flush, it starts a new window with
-the same cumulative counters and the last trigger time. Only the SM elapsed
-word and the SM0 record count restart at zero. Overflow recovery clears
+the same cumulative counters and the last trigger time. The elapsed
+word stays cumulative. The per-trigger SM0 record count restarts at zero. Overflow recovery clears
 both trigger timestamps so the LTS clock never spans a gap.
 
 The collector remembers an overflow bit even if a cursor query or consume
@@ -636,7 +657,18 @@ the mask against the units that armed successfully.
 | GB202 | `0x66ff` | PCIe read/write | Yes |
 | GB20B | `0xf7` | None | No |
 
-These maximum masks assume two active TPCs and all listed peripherals.
+The masks describe individual capabilities. A nonzero request programs
+one profile across all active TPCs. The active/elapsed/warps and issued
+banks conflict with the L1/Tensor profile. Mixing those profiles returns
+status 27. The legacy zero-mask start retains diagnostic routing.
+Tags may interleave within a trigger. The collector checks the sequence,
+per-tag packet counts and 32-bit interval totals before publication.
+The packet format cannot identify two same-tag packets from the same
+partition if one replaces a missing packet from a different partition.
+
+These maximum masks assume at least two active TPCs and all listed peripherals.
+For DRAM and LTS the owned backend requires FBP count 1 and mask 1.
+Other FBP layouts lack verified unicast offsets.
 Zero FBP or LTC count disables LTS. DRAM needs a discrete device with
 active FBP and FBPA units. Integrated devices omit PCIe.
 With only one active TPC, the second group is absent and bits 1 and 7
@@ -647,29 +679,29 @@ NVLink RX and TX require separate units `0x59` and `0x58`. Stall
 percentages need every signal group and an active-warps denominator
 from the same TPC population. Periodic Start rejects bits 8, 11–12
 and 15–19 before writing registers. Multi-pass L2 hit rate and stalls,
-Tensor utilization, separate NVLink collection and device-wide sums remain open in
+Tensor utilization, separate NVLink collection and multi-FBP sums remain open in
 [#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
 byte versus sector scaling awaits a live transfer measurement.
 
-The [verification results](../docs/verification.md) cover 609/609 core
-functions (851/851 including 242 loop definitions and bodies), with
-2,861 theorems across 28,638 audited declarations.
-Control-flow checks span 2,672 MIR bodies and 34,989 blocks in 44/44
+The [verification results](../docs/verification.md) cover 624/624 core
+functions (878/878 including 254 loop definitions and bodies), with
+2,890 theorems across 29,063 audited declarations.
+Control-flow checks span 2,696 MIR bodies and 35,338 blocks in 44/44
 Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,179 production
-SLOC. The verified core accounts for 10,497 (30.71%) and the native
-TCB for 23,682 (69.29%). The latter includes 113 atomic adapter SLOC
-and 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI and 209 headers).
+The [source budget](../tests/budget.sh) counts 34,454 production
+SLOC. The verified core accounts for 10,764 (31.24%) and the native
+TCB for 23,690 (68.76%). The latter includes 113 atomic adapter SLOC
+and 23,577 FFI/C SLOC (2,425 FFI, 20,943 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,864 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 50 collector, 3 CUPTI and 85 standalone OpenRM tests pass.
+All 52 collector, 3 CUPTI and 88 standalone OpenRM tests pass.
 The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.

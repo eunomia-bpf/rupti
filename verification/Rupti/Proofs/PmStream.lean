@@ -419,7 +419,7 @@ def priorGpcs (masks : Array U32 32#usize) (m : Nat) : Nat → Nat
 
 theorem pmm_stream_tpc_slot_loop_spec
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32)
-    (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 6)
+    (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 192)
     (g phys loc seen : U32)
     (hg : g.val ≤ gpcs.val) (hp : phys.val ≤ max_tpc.val)
     (hl : loc.val ≤ phys.val) (hs : seen.val ≤ target.val)
@@ -509,7 +509,7 @@ theorem pmm_stream_tpc_slot_spec
       ∀ g phys loc, r = .Some (g, phys, loc) →
         g.val < gpcs.val ∧ g.val < 32 ∧
         phys.val < max_tpc.val ∧ phys.val < 16 ∧
-        loc.val ≤ phys.val ∧ target.val < 6 ∧
+        loc.val ≤ phys.val ∧ target.val < 192 ∧
         loc.val = enabledBefore masks g.val phys.val ∧
         target.val = priorGpcs masks max_tpc.val g.val + loc.val ∧
         ∀ (hg' : g.val < 32),
@@ -527,12 +527,12 @@ theorem pmm_stream_tpc_slot_spec
         by_cases h4 : max_tpc > 16#u32
         · simp [h4, global_simps]
         · simp only [h4, ↓reduceIte]
-          by_cases h5 : target >= 6#u32
+          by_cases h5 : target >= 192#u32
           · simp [h5, global_simps]
           · simp only [h5, ↓reduceIte]
             have hgpcs_hi : gpcs.val ≤ 32 := by scalar_tac
             have hmax_hi : max_tpc.val ≤ 16 := by scalar_tac
-            have htgt : target.val < 6 := by scalar_tac
+            have htgt : target.val < 192 := by scalar_tac
             apply spec_mono (pmm_stream_tpc_slot_loop_spec gpcs max_tpc masks target
               hgpcs_hi hmax_hi htgt 0#u32 0#u32 0#u32 0#u32
               (by scalar_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac) rfl rfl)
@@ -1141,5 +1141,183 @@ theorem pma_record_apply_spec (acc : Array U32 20#usize) (rec : PmaRecord) :
   have hbits : 2 ^ U32.numBits = 4294967296 := by simp [U32.numBits]
   simp [acc3_post, acc2_post, acc1_post, i6_post1, i4_post1, i2_post1, Array.set_val_eq, U32.size, hbits]
 
-end PmStreamProof
 
+/-- The fixed journal permits two distinct banks at every possible active
+    TPC rank plus one DRAM, LTS and SYS bank. -/
+theorem journal_capacity (v : Variant) (groups limit : U32) :
+    stream_topology_valid v groups limit ⦃ valid => valid = true →
+      groups.val * limit.val ≤ 192 ∧ 2 * (groups.val * limit.val) + 3 ≤ 387 ⦄ := by
+  apply spec_mono (BlackwellProof.stream_capacity v groups limit)
+  intro valid hv h
+  have bounds := hv h
+  have bound : groups.val * limit.val ≤ 192 := by
+    rcases bounds with ⟨_,g,_,t,ga,gh⟩
+    cases v <;> simp [BlackwellProof.bankCapacity] at t ga gh <;>
+      first | exact Nat.mul_le_mul g t
+            | exact (Nat.mul_le_mul gh t).trans (by decide)
+            | exact Nat.mul_le_mul ga.2 ga.1
+  omega
+
+theorem ranked_bank (v : Variant) (groups limit rank g phys loc : U32)
+    (masks : Array U32 32#usize)
+    (selected : pmm_stream_tpc_slot groups limit masks rank = ok (.Some (g,phys,loc))) :
+    let t := match v with
+      | .Hopper | .Gb100 | .Gb202 | .Gb20b => phys
+      | _ => loc
+    g.val < groups.val ∧ t.val < limit.val ∧ rank.val < 192 ∧
+      tpcRank v limit masks g.val t.val = rank.val := by
+  have spec := pmm_stream_tpc_slot_spec groups limit masks rank
+  rw [selected, spec_ok] at spec
+  obtain ⟨hg,_,hp,_,hl,hr,hlocal,hrank,_⟩ := spec _ _ _ rfl
+  cases v <;> simp [tpcRank,hrank,← hlocal] <;> omega
+
+theorem tick_sum_exact (a b : U32) :
+    tick_sum a b ⦃ r => match r with
+      | .None => 2^32 ≤ a.val + b.val
+      | .Some c => c.val = a.val + b.val ∧ a.val ≤ c.val ∧ c.val < 2^32 ⦄ := by
+  unfold tick_sum
+  rw [show CoreModels.core.num.U32.MAX = 4294967295#u32 from UScalar.eq_of_val_eq u32_max_val]
+  step*
+
+theorem wrong_sequence (tick : Tick) (rec : PmaRecord) (required : U32)
+    (stale : rec.seq ≠ tick.seq) :
+    accept_packet tick rec required = ok (false,tick) := by
+  simp only [accept_packet, bne_iff_ne.mpr stale, ite_true]
+
+private theorem tag_budget_step (tick : Tick) (i : Usize) (bound : i.val < 7) :
+    (do
+      let n ← Array.index_usize tick.remaining i
+      if n = 0#u32 then ok (false, tick)
+      else
+        let m ← n - 1#u32
+        let a ← Array.update tick.remaining i m
+        ok (true, {tick with remaining := a})) ⦃ r =>
+      (r.1 = true ↔ tick.remaining.val[i.val]! ≠ 0#u32) ∧
+      r.2.words = tick.words ∧ r.2.seq = tick.seq ∧
+      ∀ j : Nat, j < 7 → r.2.remaining.val[j]!.val =
+        tick.remaining.val[j]!.val - (if i.val = j then 1 else 0) ⦄ := by
+  step*
+  all_goals simp_all [global_simps, Array.set_val_eq] ; grind
+
+theorem consume_tag_exact (tick : Tick) (tag : U32) (i : Nat)
+    (route : (tag,i) ∈ [(PMA_TAG_SM0,0), (PMA_TAG_SM1,1), (PMA_TAG_SM_L1,2),
+      (PMA_TAG_SM_TENSOR,3), (PMA_TAG_FBP,4), (PMA_TAG_FBP_LTS,5), (PMA_TAG_PCIE,6)]) :
+    consume_tag tick tag ⦃ r =>
+      (r.1 = true ↔ tick.remaining.val[i]! ≠ 0#u32) ∧
+      r.2.words = tick.words ∧ r.2.seq = tick.seq ∧
+      ∀ j : Nat, j < 7 → r.2.remaining.val[j]!.val =
+        tick.remaining.val[j]!.val - (if i = j then 1 else 0) ⦄ := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at route
+  rcases route with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ |
+    ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · unfold PMA_TAG_SM0
+    exact tag_budget_step tick 0#usize (by decide)
+  · unfold PMA_TAG_SM1
+    exact tag_budget_step tick 1#usize (by decide)
+  · unfold PMA_TAG_SM_L1
+    exact tag_budget_step tick 2#usize (by decide)
+  · unfold PMA_TAG_SM_TENSOR
+    exact tag_budget_step tick 3#usize (by decide)
+  · unfold PMA_TAG_FBP
+    exact tag_budget_step tick 4#usize (by decide)
+  · unfold PMA_TAG_FBP_LTS
+    exact tag_budget_step tick 5#usize (by decide)
+  · unfold PMA_TAG_PCIE
+    exact tag_budget_step tick 6#usize (by decide)
+
+theorem complete_tick_exact (tick : Tick) :
+    complete_tick tick ⦃ b => b = true ↔ ∀ j : Nat, j < 7 → tick.remaining.val[j]! = 0#u32 ⦄ := by
+  unfold complete_tick complete_tick_loop
+  apply loop.spec_decr_nat (fun i => 7 - i.val)
+    (fun i => ∀ j : Nat, j < i.val → tick.remaining.val[j]! = 0#u32)
+  · intro i inv
+    unfold complete_tick_loop.body
+    by_cases hi : i < 7#usize
+    · simp only [hi, ite_true]
+      step*
+      all_goals simp_all [global_simps]; grind
+    · simp [hi]
+      intro j hj
+      simpa using inv j (by scalar_tac)
+  · simp
+
+theorem partition_sum (tick : Tick) (delta : Array U32 20#usize) :
+    accept_packet_loop0 tick delta 0#usize ⦃ result => result.1 = true →
+      ∀ j : Nat, j < 20 → result.2.words.val[j]!.val =
+        tick.words.val[j]!.val + delta.val[j]!.val ⦄ := by
+  unfold accept_packet_loop0
+  apply loop.spec_decr_nat (fun s => 20 - s.2.val)
+    (fun s => ∀ j : Nat, j < 20 → s.1.words.val[j]!.val =
+      tick.words.val[j]!.val + (if j < s.2.val then delta.val[j]!.val else 0))
+  · rintro ⟨t,i⟩ inv
+    dsimp only at inv
+    unfold accept_packet_loop0.body
+    by_cases hi : i < 20#usize
+    · simp only [hi, ite_true]
+      step
+      step
+      apply spec_bind (tick_sum_exact _ _)
+      intro total ht
+      cases total with
+      | none => simp
+      | some c =>
+        simp only at ht
+        step*
+        simp_all [global_simps, Array.set_val_eq]
+        grind
+    · simp [hi]
+      intro j hj
+      simpa [show j < i.val by scalar_tac] using inv j hj
+  · simp
+
+theorem ranked_windows_disjoint (v : Variant) (groups limit : U32)
+    (masks : Array U32 32#usize) (r s g p a h q b : U32)
+    (left : pmm_stream_tpc_slot groups limit masks r = ok (.Some (g,p,a)))
+    (right : pmm_stream_tpc_slot groups limit masks s = ok (.Some (h,q,b)))
+    (distinct : r ≠ s) (bank bank' : Bool) :
+    let t := match v with | .Hopper | .Gb100 | .Gb202 | .Gb20b => p | _ => a
+    let u := match v with | .Hopper | .Gb100 | .Gb202 | .Gb20b => q | _ => b
+    let l := if bank then UnitLocation.sm0 g.val t.val else .sm1 g.val t.val
+    let k := if bank' then UnitLocation.sm0 h.val u.val else .sm1 h.val u.val
+    stream_topology_valid v groups limit ⦃ valid => valid = true →
+      unitAddress v l + 0x130 ≤ unitAddress v k ∨ unitAddress v k + 0x130 ≤ unitAddress v l ⦄ := by
+  obtain ⟨hg,ht,_,hr⟩ := ranked_bank v groups limit r g p a masks left
+  obtain ⟨hh,hu,_,hs⟩ := ranked_bank v groups limit s h q b masks right
+  have diff : r.val ≠ s.val := fun eq => distinct (UScalar.eq_of_val_eq eq)
+  dsimp only
+  apply pairwise_disjoint
+  · cases v <;> cases bank <;> exact ⟨hg, ht⟩
+  · cases v <;> cases bank' <;> exact ⟨hh, hu⟩
+  · cases bank <;> cases bank' <;> simp <;> grind
+
+theorem packet_four_lane_bound (rec : PmaRecord)
+    (tag : rec.tag = PMA_TAG_SM1 ∨ rec.tag = PMA_TAG_SM_TENSOR) :
+    packet_fits rec ⦃ valid => valid = true ↔
+      rec.ev0.val + rec.ev1.val + rec.ev2.val + rec.ev3.val < 2^32 ⦄ := by
+  have maxEq : CoreModels.core.num.U32.MAX = 4294967295#u32 := UScalar.eq_of_val_eq u32_max_val
+  unfold PMA_TAG_SM1 PMA_TAG_SM_TENSOR at tag
+  cases tag with
+  | inl tag | inr tag =>
+    simp only [packet_fits, tag, maxEq, lift, bind_ok]
+    change (do
+      let x ← UScalar.cast .U64 rec.ev0 + UScalar.cast .U64 rec.ev1
+      let y ← x + UScalar.cast .U64 rec.ev2
+      let z ← y + UScalar.cast .U64 rec.ev3
+      ok (decide (z <= 4294967295#u64))) ⦃ valid => valid = true ↔
+        rec.ev0.val + rec.ev1.val + rec.ev2.val + rec.ev3.val < 2^32 ⦄
+    step*
+
+theorem packet_pair_bound (rec : PmaRecord)
+    (tag : rec.tag = PMA_TAG_FBP ∨ rec.tag = PMA_TAG_SM_L1) :
+    packet_fits rec ⦃ valid => valid = true ↔ rec.ev0.val + rec.ev1.val < 2^32 ⦄ := by
+  have maxEq : CoreModels.core.num.U32.MAX = 4294967295#u32 := UScalar.eq_of_val_eq u32_max_val
+  unfold PMA_TAG_FBP PMA_TAG_SM_L1 at tag
+  cases tag with
+  | inl tag | inr tag =>
+    simp only [packet_fits, tag, maxEq, lift, bind_ok]
+    change (do
+      let x ← UScalar.cast .U64 rec.ev0 + UScalar.cast .U64 rec.ev1
+      ok (decide (x <= 4294967295#u64))) ⦃ valid => valid = true ↔ rec.ev0.val + rec.ev1.val < 2^32 ⦄
+    step*
+
+end PmStreamProof
