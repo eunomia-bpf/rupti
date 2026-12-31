@@ -12,8 +12,11 @@ subscriber’s name on a conflict. One subscriber can query or enable callbacks
 across the driver, runtime, resource, synchronization and NVTX domains.
 
 `cuptiGetLastError` reads and clears the calling thread’s last failure.
-Successful calls preserve it. `cuptiGetContextId` shares the activity
-record ID registry. Device support starts at compute capability 6.0.
+Successful calls preserve it. If the thread cannot obtain a private page,
+errors go unrecorded and this call returns zero. External correlation
+push and pop return 12 in that case. Retry once a page is available.
+`cuptiGetContextId` shares the activity record ID registry.
+Device support starts at compute capability 6.0.
 
 ## Activity controls
 
@@ -24,10 +27,15 @@ Both profiles reset these settings on successful finalization.
   callbacks together. Each allocation retains its original completion
   callback, even across replacements. Keep old callbacks and their state
   valid until all outstanding calls and allocations have returned.
+  Completion reports the original allocation in `size`. The byte cap
+  limits `validSize`. For example, a 4,096-byte allocation with a 512-byte
+  cap returns `size = 4096` and `validSize ≤ 512`.
 * `cuptiActivityFlush(ctx, streamId, flags)` uses independent wildcards
   for a null context and stream ID zero. For the default stream alone,
-  use the nonzero ID from `cuptiGetStreamId(ctx, NULL)`. A scoped drain
-  selects work before emission and retains unrelated buffered records.
+  use the nonzero ID from `cuptiGetStreamId(ctx, NULL)`. The default
+  ID is keyed by context separately from explicit stream handles. A
+  scoped drain retains unrelated records. A stream query and its API
+  record share the queried stream and correlation ID.
   Each slot indexes up to 4,096 records. Splitting a mixed buffer may need
   another client allocation. If refused, undelivered records in that
   buffer remain available for retry and the flush returns 12.
@@ -61,10 +69,12 @@ Both profiles reset these settings on successful finalization.
   selected mode. Join kernel and API records by correlation ID.
 * With synchronization activity enabled, successful explicit sync calls
   and successful event and stream queries emit records.
-  `cuptiActivityEnableAllSyncRecords(1)` adds queries returning
-  `CUDA_ERROR_NOT_READY` and successful intercepted blocking memory
-  operations and context transitions such as set and pop. Other failed
-  calls emit no synchronization record.
+  By default both profiles also report queries returning
+  `CUDA_ERROR_NOT_READY`, successful intercepted blocking memory operations
+  and successful context transitions such as set and pop.
+  `cuptiActivityEnableAllSyncRecords(0)` suppresses those extra records.
+  Passing 1 or successfully finalizing restores the default. Other failed
+  calls, including failed allocations, emit no synchronization record.
 
 ### Attribute contract
 
@@ -75,12 +85,12 @@ return 1. The supported IDs are listed below.
 
 | ID | Width | Effect |
 | --- | --- | --- |
-| 0 | `size_t` | Caps newly requested buffers at 8 through `isize::MAX` bytes |
+| 0 | `size_t` | Caps record writes in new buffers at 8 through `isize::MAX` bytes |
 | 2 | `size_t` | Selects 1 through 64 staging slots, default 64 |
-| 5 | `uint8_t` | Zeroes the usable buffer before the first write |
+| 5 | `uint8_t` | 0 (default) clears the full allocation before first use. 1 trusts the client to have cleared it |
 | 9 | `uint8_t` | Separates producing threads, off by default on CUDA 12 and on for CUDA 13 |
 | 15 | `uint8_t` | Records direct kernel latency timestamps |
-| 16 | `uint8_t` | Enables additional synchronization records |
+| 16 | `uint8_t` | Includes additional synchronization records by default |
 | 17 | `uint8_t` | Enables CUDA event device timestamps on both dispatch paths |
 | 18 | `uint8_t` | Enables launch attributes |
 | 21 | 32-bit enum | Chooses the thread ID representation |
@@ -220,6 +230,7 @@ need their own calling convention and argument forwarding.
 * With per-thread buffers enabled, a change of slot owner returns the
   previous allocation before a new thread can write. Ordered markers
   serialize on slot zero. The drop count is process-wide and clears on read.
+  It reports `SIZE_MAX` on overflow or after 256 conflicting updates.
 * Context overrides use a fixed table of 64 entries. The device query
   resolves the current context. `cuptiDeviceGetChipName` returns official
   chip names via OpenRM lookup (e.g. `GB202`), falling back to compute
@@ -811,18 +822,18 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 638/638 core
-functions (892/892 including 254 loop definitions and bodies), with
-3,046 theorems across 30,021 audited declarations.
-Control-flow checks span 2,762 MIR bodies and 36,362 blocks in 45/45
-Rust files, with 1,269 `Requires` claims in 1,267 theorems.
-The [source budget](../tests/budget.sh) counts 35,306 production
-SLOC. The verified core accounts for 10,883 (30.82%) and the native
-TCB for 24,423 (69.18%). The latter includes 113 atomic adapter SLOC
-and 24,310 FFI/C SLOC (2,457 FFI, 21,642 CUPTI and 211 headers).
+The [verification results](../docs/verification.md) cover 639/639 core
+functions (893/893 including 254 loop definitions and bodies), with
+3,056 theorems across 30,062 audited declarations.
+Control-flow checks span 2,759 MIR bodies and 36,432 blocks in 45/45
+Rust files, with 1,270 `Requires` claims in 1,268 theorems.
+The [source budget](../tests/budget.sh) counts 35,342 production
+SLOC. The verified core accounts for 10,899 (30.84%) and the native
+TCB for 24,443 (69.16%). The latter includes 113 atomic adapter SLOC
+and 24,330 FFI/C SLOC (2,457 FFI, 21,662 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,915 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,916 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 

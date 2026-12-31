@@ -29,18 +29,20 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,046 theorems across 30,021 audited declarations |
-| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,903,836 KiB (7.54 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,807,552 KiB (core) and 3,773,624 KiB (runtime). |
-| Extracted functions | 638/638 production, 892/892 including 254 loop definitions and bodies |
-| Control flow | 2,762 MIR bodies and 36,362 blocks across 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
-| Production code | 35,306 SLOC, including 10,883 verified core (30.82%) and 24,423 native TCB (69.18%) |
-| Native code | 24,310 FFI/C SLOC (2,457 FFI, 21,642 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,915 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 3,056 theorems across 30,062 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
+| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,979,472 KiB (7.61 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,695,048 KiB (core) and 4,361,872 KiB (runtime). |
+| Extracted functions | 639/639 production, 893/893 including 254 loop definitions and bodies |
+| Control flow | 2,759 MIR bodies and 36,432 blocks across 45/45 Rust files, 1,270 `Requires` claims in 1,268 theorems |
+| Production code | 35,342 SLOC, including 10,899 verified core (30.84%) and 24,443 native TCB (69.16%) |
+| Native code | 24,330 FFI/C SLOC (2,457 FFI, 21,662 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,916 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
 
-Miri passed all 52 tests in the `rupti` workspace crate. The 91 standalone
+Miri passed all 52 tests in the `rupti` workspace crate with eight
+integer-to-pointer cast warnings in the profiler tests. The 91 standalone
 OpenRM mock tests passed natively through `tests/run.sh`.
 
 ### Activity delivery
@@ -50,13 +52,15 @@ delivery and error handling. They provide no new GPU timing measurements.
 
 | Scenario | Result on each profile |
 | --- | --- |
-| Fork during key initialization | The original child hit its alarm. The corrected child returned 12 before the one-second alarm. |
-| Callback replacement | The original reproducer observed a wrong callback on each profile. The repeat delivered 100,000 of 100,000 buffers per profile with zero mismatches. |
-| Cold NVTX resolution | The original run crashed on both profiles. Each of 10 stress runs delivered 12,000 buffers from 12 producers with zero mismatches while four threads changed callbacks. Periodic and manual flushing ran concurrently. A further 25 cold starts passed. |
+| TLS key creation paused | Push of ID 12345 and a second thread’s pop both returned 12. The invalid flush returned 1. Neither thread observed a stored error. The pop preserved its output. Push and pop succeeded after key creation. |
+| Fork during key initialization | Child finalization returned 12 before the one-second alarm. |
+| Cold NVTX and callback replacement | Twelve producers delivered 12,000 buffers with zero mismatches during periodic and manual flushing. Four writers each attempted 20,000 replacements. An outstanding allocation also returned to its original callback after replacement. |
+| Buffer contract | The callback reported 4,096 allocated bytes and at most 512 valid bytes. Sixteen sync records took two completions. All unused bytes were zero with attribute 5 at 0 and retained `0xAA` at 1. |
 | One slot and one record | The unrelated flush delivered nothing. The selected flush returned the API record and kernel with zero drops. |
 | Default stream | Flushing the queried default ID delivered both API and kernel records on public and private dispatch. |
 | Incomplete kernel | Normal flush delivered zero. Forced flush delivered one with zero start and end timestamps. Both scoped and global APIs passed. |
-| Synchronization | Failed calls emitted zero records. Two incomplete queries and three successful context or memory transitions emitted zero with the flag off and five with it on. Both successful queries emitted in either mode. |
+| Scoped queries | In context 8 the default flush delivered zero records for explicit handles 9 and `0x7777`. Each explicit flush delivered one API and one synchronization record with the same nonzero correlation ID. Private dispatch covered CBIDs 125, 439, 132 and 240, including null per-thread streams for the two `_ptsz` calls. |
+| Synchronization | On public and private dispatch, two incomplete queries produced 2 records by default, 0 after disabling and 2 after enabling, both initially and after finalization. Failed allocation produced zero in every mode. |
 | Worker teardown | Finalization returned 12 while a worker destructor was blocked. Retrying after release succeeded. |
 
 Two successive markers arrived at a 20 ms period, each within one second.

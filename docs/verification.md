@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,046 theorems** across **30,021 audited declarations**.
+The build checks **3,056 theorems** across **30,062 audited declarations**.
 
-- **Executable value semantics** cover **638/638 production functions**
-  (**892/892** including 254 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **639/639 production functions**
+  (**893/893** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,762 distinct MIR bodies** and
-  **36,362 blocks** across
+- **Control-flow dominance** covers **2,759 distinct MIR bodies** and
+  **36,432 blocks** across
   **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,269** kernel-checked `Requires` claims in **1,267** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,270** kernel-checked `Requires` claims in **1,268** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -31,6 +31,10 @@ scope matching, latency bounds, launch flag encoding, signed priority
 selection (including −3) and preservation of word 27. The
 [record proofs](../verification/Rupti/Proofs/Records.lean) place the priority
 bits in that word. Only Kernel11 transmits it.
+The stream table proof checks driver queries (125 and 439) and runtime
+queries (132 and 240). Like stream synchronization and stream waits,
+they use slot 0. Event records use slot 1. Event queries carry no stream
+argument.
 [CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean) covers supported
 attribute widths and values, thread selection, the blocking-operation
 predicate and the worker deadline.
@@ -38,9 +42,16 @@ predicate and the worker deadline.
 [Callback proofs](../verification/Rupti/Proofs/RuntimeOrder/ActivityCallbacks.lean)
 check the child branch before TLS access, acquisition and release around
 the pair snapshot, storage of the matching completion before the request,
-and use of the saved completion. [Activity control flow](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
+and use of the saved completion. They check the missing-page paths,
+the client zeroing flag and the allocation size passed to completion.
+[Activity control flow](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
 checks the selected coordinates, forced bit, priority operands, successful
 implicit sync branch, controller acquisition, join result and retry paths.
+It checks the direct stream load, the stream saved in the API frame and
+the branch that keeps synchronization calls from replacing a captured
+graph leaf. It also checks the saturating drop update and the operands of
+the capture depth transition. The native atomic update retries on
+contention and recomputes depth from the latest observed value.
 [Finalization](../verification/Rupti/RuntimeOrder.lean) checks propagation
 of the worker stop error. The [mutation tests](../verification/activity_mutations.py)
 invert the join success test, acquire the controller with false, and
@@ -978,18 +989,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,883 |
+| Verified safe Rust modules (`src/core/`) | 10,899 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,642 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,662 |
 | Public headers | 211 |
-| Total | 35,306 |
+| Total | 35,342 |
 
-The verified core accounts for **30.82%** of production SLOC. The native
-TCB accounts for **24,423 SLOC (69.18%)**, including the 113-line atomic
-adapter and 24,310 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **30.84%** of production SLOC. The native
+TCB accounts for **24,443 SLOC (69.16%)**, including the 113-line atomic
+adapter and 24,330 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.448. Rust FFI and CUPTI contain
-**1,915** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,916** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
@@ -1372,7 +1383,7 @@ tools remain outside the proof.
 | Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
-| Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
+| Bounded output | Shim effects exclude stdio, disk writes and heap allocation. The drop counter saturates on overflow or after 256 conflicting updates and clears on read. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
 | Native ABI | CI checks 57 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
@@ -1412,6 +1423,8 @@ headers. The [ProfilerHost layout checks](../tests/abi/profiler_layout.cpp)
 compare every field offset and structure size for the six discovery queries.
 The CUDA 13 check also verifies the subscriber prefix. Compile-time bounds
 reserve bytes 600–603 of the existing 4 KiB thread page for the last error.
+Without a private page, the error read returns zero and the write is skipped.
+Correlation push and pop return 12 without accessing a stack.
 The MIR proofs check the order of validation, registry lookups, driver calls,
 atomic updates and output writes on selected paths. Both toolkits contain
 the 56-byte CudaEvent2 layout. The test reads bytes
