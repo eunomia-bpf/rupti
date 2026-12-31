@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,013 theorems** across **29,943 audited declarations**.
+The build checks **3,046 theorems** across **30,021 audited declarations**.
 
-- **Executable value semantics** cover **637/637 production functions**
-  (**891/891** including 254 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **638/638 production functions**
+  (**892/892** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,751 distinct MIR bodies** and
-  **36,001 blocks** across
+- **Control-flow dominance** covers **2,762 distinct MIR bodies** and
+  **36,362 blocks** across
   **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,269** kernel-checked `Requires` claims in **1,267** theorems.
@@ -27,15 +27,29 @@ The build checks **3,013 theorems** across **29,943 audited declarations**.
 ## CUPTI activity controls
 
 [ActivityConfig](../verification/Rupti/Proofs/ActivityConfig.lean) proves
-the two wildcard predicates, zero and monotonic latency results, launch
-flag encoding and the affected kernel words. [CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean)
-checks attribute widths and values, thread selection, the blocking-operation
-predicate and the period, generation and deadline test.
-[RuntimeOrder](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
-checks the forwarding operands, filter and refill paths, flag checks,
-timestamp sources, validated loads and stores, and worker lifetime ordering.
-These results depend on the native adapter for clock readings, thread
-identity, callback behavior, client buffer ownership and scheduler progress.
+scope matching, latency bounds, launch flag encoding, signed priority
+selection (including −3) and preservation of word 27. The
+[record proofs](../verification/Rupti/Proofs/Records.lean) place the priority
+bits in that word. Only Kernel11 transmits it.
+[CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean) covers supported
+attribute widths and values, thread selection, the blocking-operation
+predicate and the worker deadline.
+
+[Callback proofs](../verification/Rupti/Proofs/RuntimeOrder/ActivityCallbacks.lean)
+check the child branch before TLS access, acquisition and release around
+the pair snapshot, storage of the matching completion before the request,
+and use of the saved completion. [Activity control flow](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
+checks the selected coordinates, forced bit, priority operands, successful
+implicit sync branch, controller acquisition, join result and retry paths.
+[Finalization](../verification/Rupti/RuntimeOrder.lean) checks propagation
+of the worker stop error. The [mutation tests](../verification/activity_mutations.py)
+invert the join success test, acquire the controller with false, and
+replace the selected stream with zero. All three fail kernel checking.
+
+These checks constrain the extracted control flow and specific operands.
+They assume native atomic and thread semantics, valid client allocations
+and callback lifetimes, clock behavior and driver results. They do not
+prove scheduler progress, every thread interleaving or hardware completion.
 
 ## Memory throughput
 
@@ -964,18 +978,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,877 |
+| Verified safe Rust modules (`src/core/`) | 10,883 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,330 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,642 |
 | Public headers | 211 |
-| Total | 34,988 |
+| Total | 35,306 |
 
-The verified core accounts for **31.09%** of production SLOC. The native
-TCB accounts for **24,111 SLOC (68.91%)**, including the 113-line atomic
-adapter and 23,998 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.453. Rust FFI and CUPTI contain
-**1,897** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **30.82%** of production SLOC. The native
+TCB accounts for **24,423 SLOC (69.18%)**, including the 113-line atomic
+adapter and 24,310 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.448. Rust FFI and CUPTI contain
+**1,915** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
@@ -990,7 +1004,7 @@ Tensor utilization percentages and DRAM unit verification remain open.
 The inherited snapshot worker calls `pthread_join` without a timeout.
 Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of
-`PT_TLS` and **22,560 bytes** of `.data`.
+`PT_TLS` and **23,104 bytes** of `.data`.
 
 All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
 The native suites pass 371/371 C ABI and DMA negative cases and 212/212
@@ -1064,8 +1078,9 @@ verification/check.sh
 ```
 
 This extracts to a temporary directory, compares the definitions, external
-declarations and package pins byte for byte, checks for proof holes, and runs
-`lake build`. To refresh after a Rust change, use the following from the root,
+declarations and package pins byte for byte, checks for proof holes, then runs
+`lake build` and the three activity mutation tests. To refresh after a Rust
+change, use the following from the root,
 review the generated diff and update the proofs.
 
 ```sh

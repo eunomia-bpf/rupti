@@ -92,32 +92,40 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,013 theorems across 29,943 audited declarations |
-| Executable value semantics | 637/637 functions and 254/254 loop definitions and bodies (891/891 total) |
-| Control flow | 2,751 distinct MIR bodies and 36,001 blocks from 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
-| Production code | 34,988 SLOC, including 10,877 verified core (31.09%) and 24,111 native TCB (68.91%) |
-| Native code | 23,998 FFI/C SLOC (2,457 FFI, 21,330 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,897 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 3,046 theorems across 30,021 audited declarations |
+| Executable value semantics | 638/638 functions and 254/254 loop definitions and bodies (892/892 total) |
+| Control flow | 2,762 distinct MIR bodies and 36,362 blocks from 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
+| Production code | 35,306 SLOC, including 10,883 verified core (30.82%) and 24,423 native TCB (69.18%) |
+| Native code | 24,310 FFI/C SLOC (2,457 FFI, 21,642 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,915 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
 | Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,560 bytes of `.data`. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 23,104 bytes of `.data`. |
 
-The activity verification run tracked each compiler process using
-`VmHWM` in `/proc/<pid>/status` and recorded maximum resident set size
-for individual rechecks with `/usr/bin/time`. The largest observed module
-used 7.60 GiB. All 58 local `.olean` files matched their build traces and
-hash sidecars when recomputed with `Lake.computeFileHash`.
+For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each
+compiler process and recheck cached modules with `/usr/bin/time`.
+The largest measured peak was 7.54 GiB. All 59 local `.olean` files
+matched their build traces and recomputed `Lake.computeFileHash` values.
+After the build, `verification/check.sh` replays three original and three
+mutated proof inputs in memory. Each original must pass and each mutation
+must fail at the proof step.
 
-The public and private parity cases in `tests/cupti.sh` use a simulated
-driver. They check flag-dependent kernel fields and API thread IDs on both
-profiles. The public case also checks a mixed buffer and a one-record
-buffer, recovery after a refused buffer request, exact sync counts,
-attribute round trips, a 20 ms period with no
-manual flush, a live fork, stopping delivery and finalization after restart.
+`tests/cupti.sh` builds public and private simulated driver cases for each
+profile. The parity tests exercise one-slot scoped drains, default stream
+IDs, forced delivery, every accepted attribute, failed calls, query results,
+thread ID changes, nested frames and periodic delivery. The concurrency
+test pauses TLS key creation across a fork, races 12 cold marker producers
+against four callback writers, and holds a worker destructor across the
+join budget. See [activity results](results.md#activity-delivery).
+
+The layout checks use pinned 12.9 and 13.5 headers. Separate compile checks
+against the 12.6 and 13.0 CUPTI headers verified the shared buffer IDs,
+flush bit, error numbers and Kernel9 and Kernel10 sizes. The 13.5 checks
+also cover the extended attribute IDs and Kernel11 priority offset.
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream

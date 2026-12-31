@@ -29,13 +29,13 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,013 theorems across 29,943 audited declarations |
-| Module checks | All 58 compiled module hashes matched. The largest observed peak RSS was 7,968,676 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. |
-| Extracted functions | 637/637 production, 891/891 including 254 loop definitions and bodies |
-| Control flow | 2,751 MIR bodies and 36,001 blocks across 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
-| Production code | 34,988 SLOC, including 10,877 verified core (31.09%) and 24,111 native TCB (68.91%) |
-| Native code | 23,998 FFI/C SLOC (2,457 FFI, 21,330 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,897 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 3,046 theorems across 30,021 audited declarations |
+| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,903,836 KiB (7.54 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,807,552 KiB (core) and 3,773,624 KiB (runtime). |
+| Extracted functions | 638/638 production, 892/892 including 254 loop definitions and bodies |
+| Control flow | 2,762 MIR bodies and 36,362 blocks across 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
+| Production code | 35,306 SLOC, including 10,883 verified core (30.82%) and 24,423 native TCB (69.18%) |
+| Native code | 24,310 FFI/C SLOC (2,457 FFI, 21,642 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,915 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
@@ -45,14 +45,25 @@ OpenRM mock tests passed natively through `tests/run.sh`.
 
 ### Activity delivery
 
-The simulated CUDA 12 and 13 clients each received one explicit sync
-record with implicit recording disabled and four records with it enabled.
-Both received two successive markers at a 20 ms flush period, each within
-one second and without a manual flush.
-After stopping the worker, the next marker stayed buffered for the full
-100 ms observation window. Crossed context and stream filters returned
-no records. A one-record buffer also preserved unrelated activity when
-the flush polled a completed kernel.
+These are x86-64 host tests with simulated drivers. They measure record
+delivery and error handling. They provide no new GPU timing measurements.
+
+| Scenario | Result on each profile |
+| --- | --- |
+| Fork during key initialization | The original child hit its alarm. The corrected child returned 12 before the one-second alarm. |
+| Callback replacement | The original reproducer observed a wrong callback on each profile. The repeat delivered 100,000 of 100,000 buffers per profile with zero mismatches. |
+| Cold NVTX resolution | The original run crashed on both profiles. Each of 10 stress runs delivered 12,000 buffers from 12 producers with zero mismatches while four threads changed callbacks. Periodic and manual flushing ran concurrently. A further 25 cold starts passed. |
+| One slot and one record | The unrelated flush delivered nothing. The selected flush returned the API record and kernel with zero drops. |
+| Default stream | Flushing the queried default ID delivered both API and kernel records on public and private dispatch. |
+| Incomplete kernel | Normal flush delivered zero. Forced flush delivered one with zero start and end timestamps. Both scoped and global APIs passed. |
+| Synchronization | Failed calls emitted zero records. Two incomplete queries and three successful context or memory transitions emitted zero with the flag off and five with it on. Both successful queries emitted in either mode. |
+| Worker teardown | Finalization returned 12 while a worker destructor was blocked. Retrying after release succeeded. |
+
+Two successive markers arrived at a 20 ms period, each within one second.
+After stopping the worker, a third stayed buffered for 100 ms. Tests also
+checked cross-thread ID changes, a mode change in an entry callback, nested
+private frames, zeroing and slot ownership. The default CUDA 13 build recorded launch priority −3 at byte
+216. CUDA 12 Kernel9 has no priority field.
 
 ### Periodic counter configuration
 
