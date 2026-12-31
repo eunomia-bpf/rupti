@@ -152,6 +152,11 @@ int rupti_pm_stream_stop_gen(uint32_t ordinal, uint64_t expected_gen);
  * the drain lock, or zero if its clock is unavailable. */
 int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
                               size_t max_out, size_t *count_out, int *overflow_out, uint64_t *lts_peak_out);
+/* Same lock and peak contract as drain_gen. Status is 0 for no loss,
+ * 1 for a gap or 2 for a terminal stopped gap. After 2 the consumer must
+ * finish locally because another stream may already own the collector. */
+int rupti_pm_stream_drain_status_gen(uint32_t ordinal, uint64_t expected_gen, rupti_full_snapshot *out,
+                                     size_t max_out, size_t *count_out, int *status, uint64_t *lts_peak_out);
 int rupti_pm_open(const rupti_rm *, uint32_t context_subdevice, uint32_t target_client,
                   uint32_t target_context);
 int rupti_rm_free(const rupti_rm *);
@@ -162,7 +167,8 @@ int rupti_pm_update(const rupti_rm *, rupti_cursor *);
 int rupti_pm_credits(const rupti_rm *, uint32_t channel, const uint16_t *, size_t);
 int rupti_pm_stream_enable(const rupti_rm *, const rupti_profile *, const rupti_topology *);
 /* Mask bits select snapshot words. Bit 5 is issued instructions.
- * Tensor cycles (bit 1) and elapsed cycles (bit 4) use different TPCs. */
+ * A single pass programs compatible banks across all active TPCs.
+ * Tensor cycles (bit 1) and elapsed cycles (bit 4) require separate passes. */
 int rupti_pm_supported_counters(uint32_t ordinal, uint64_t generation);
 int rupti_pm_stream_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);
 int rupti_pm_topology_credits(const rupti_rm *, uint32_t channel, const rupti_topology *);

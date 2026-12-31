@@ -29,23 +29,26 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,861 theorems across 28,638 audited declarations |
-| Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
-| Control flow | 2,672 MIR bodies and 34,989 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
-| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 2,958 theorems across 29,645 audited declarations |
+| Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
+| Control flow | 2,709 MIR bodies and 35,534 blocks across 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
+| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
+| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+Miri passed all 52 tests in the `rupti` workspace crate. The 91 standalone
+OpenRM mock tests passed natively through `tests/run.sh`.
 
 ### Periodic counter configuration
 
 CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
 dependencies and configuration images for all seven chips. The automated
 comparison matched 752/752 programming words and 52/52 masked selector
-records. Six chips contributed seven images each and GB20B contributed
-five. Each image supplied 16 words and a selector. The five non-Ada
+records from 47 production comparisons. Six chips contributed seven
+images each and GB20B contributed five. Each supplied 16 words and a selector. The five non-Ada
 LTS images each supplied a second selector. The table
 lists the selected signal bytes in register order. Each L1TEX row uses
 two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
@@ -83,6 +86,14 @@ under `0x8080ff80` on GH100 and GB100/GB110 or `0x0080ff80` on GB202
 and GB20B. These host checks establish field equivalence.
 Live validation of the unicast sequence remains open.
 
+Twelve additional comparisons brought the total to 59 images. All
+seven split LTS read/write configurations used different watchbus
+signals from total sectors. The five DRAM read/write sector configurations
+on AD102, AD103, GH100, GB100 and GB110 matched their byte configurations
+byte for byte. The tests leave the split LTS packet interpretation and
+the DRAM conversion unresolved. API 130001 rejected the separate DRAM
+sector request on GB202 and the DRAM pass group on GB20B.
+
 NVIDIA also scheduled Tensor active cycles plus elapsed in one pass.
 Active cycles use SM_A (32). Elapsed uses 32 on AD102/AD103, GH100 and GB100/GB110
 and 33 on GB202 and GB20B. The collector's 96-byte snapshot has only
@@ -110,9 +121,10 @@ tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks 
 `0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
 A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
 These are upper bounds. Owned collectors query active FBP, FBPA and LTC
-counts with OpenRM `FB_GET_INFO_V2`. Zero or unavailable FBP disables
-both DRAM and LTS. Missing FBPA disables DRAM and missing LTC disables
-LTS. The topology controls used here expose no separate PCIe PMM presence
+counts with OpenRM `FB_GET_INFO_V2`. The collector accepts FBP0 alone
+(count 1, mask 1). It rejects additional or unlocated partitions for
+DRAM and LTS because their unicast addresses remain unverified. Missing FBPA disables
+DRAM and missing LTC disables LTS. The topology controls used here expose no separate PCIe PMM presence
 bit. We assume the PCIe route exists on the supported discrete chips.
 CUDA's integrated attribute suppresses PCIe and discrete DRAM. If the
 attribute is unavailable the chip classification applies, including
@@ -126,7 +138,62 @@ byte versus sector scale still requires a known-size transfer on live hardware.
 The configuration comparison establishes register contents
 only. It provides no new performance or accuracy measurements.
 
+### Outstanding hardware and shutdown checks
+
+Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
+open for live-GPU SM-per-TPC roll-up calibration, multi-FBP unicast addresses,
+NVLink routing, Tensor utilization percentages and DRAM unit verification.
+No new live-GPU measurements were taken. The inherited snapshot worker
+can wait indefinitely in `pthread_join` during shutdown. Bounding that
+wait remains a separate follow-up.
+
 ### Collector regression tests
+
+Synthetic 78-, 132-, 148- and 160-SM geometries used 39, 66, 74 and 80
+active TPCs. The first three included holes in the first GPC. Only three TPCs supplied
+nonzero work. Both tag orders produced the expected totals and elapsed
+cycles for the full population. The tests checked active-cycle and issue
+percentages from the differences between consecutive snapshots. On the
+160-SM geometry, a rejected third shutdown batch retained all 160 banks
+for a successful retry. A short reply and an ioctl failure on
+TPC 66 each rolled back all 66 units and restored the muxes in reverse
+order. A missing packet at a DMA boundary produced a gap without a sample.
+A stopped two-TPC Hopper trace with one SM0 packet reported overflow on
+the first drain and restarted successfully on the same generation. In both
+CUPTI profiles, two subsequent Decode calls on the old object returned
+`END_OF_RECORDS` with zero samples. Only the first reported overflow.
+The replacement retained both snapshots and their delta of 10. The same
+result held when the collector stopped externally, the first Decode
+observed the gap before restart and CUPTI Stop followed the second Decode.
+A second provider test recorded no additional drains from the old object
+and kept the replacement peak of 2,000,000 sectors/s out of the old image.
+With a read limit of 256, a status-aware provider returned 0, 3 or 256
+snapshots with status 2. Both profiles delivered 0, 2 or 255 intervals
+respectively, each with a delta of 10. The test covered successful Stop,
+external stop and a failed Stop after disarming the trigger. Across three
+Decode calls and any Stop retry, each session issued exactly one drain.
+A fresh Start on the same object permitted one new drain. After decoding
+into a one-interval image, the next image received the remaining 0, 1 or
+254 intervals and reported `END_OF_RECORDS` before Stop.
+An elapsed-only GB100 request
+across 80 TPCs returned 160,000,000 cycles without overflow despite
+5,120,000,000 unrequested active warps. Both CUPTI profiles accepted
+duration with Tensor cycles or L1 sectors in one pass and rejected SM0
+plus L1 with status 27, including a direct SetConfig. The same checks
+rejected NVLink with LTS on GH100. GB20B and GB10 rejected DRAM both
+with and without an explicit `0x66ff` availability image. Owned sizing
+rejected SM0 with L1 on `0x66ff` and `0xf7`, and NVLink RX with LTS on
+`0xfffff`. These failures and unknown metrics returned 27 with the size
+untouched. Two intervals required 240 bytes for duration alone on `0x80`
+and for all 20 snapshot metrics on a borrowed reader. Both profiles
+rejected missing or empty host chip names with 1 and unknown names with 46.
+LTS sector rate evaluation with no peak returned 27 on v1 and v2 images
+without changing the output. With elapsed unavailable, both plans started,
+sized a duration-only image and
+returned 100,000 ns from the mock provider’s timestamps. A 100,000-sample image and a hardware buffer
+request for 4,294,967,294 cells produced a 65,536-cell worker ring.
+The C tests exercised 100,000- and 1,000,000-interval images, rejected
+`UINT32_MAX` and held 256 distinct host objects concurrently.
 
 The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
 on GH100 and GB100. It also checked sparse TPC placement and mux rejection
@@ -591,7 +658,7 @@ Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
-The native tests enumerate all 51 PM metric spellings and submit each to
+The native tests enumerate all 58 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.

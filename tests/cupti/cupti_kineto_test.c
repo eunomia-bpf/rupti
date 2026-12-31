@@ -309,9 +309,9 @@ static void timeline(Handle driver) {
 static void sampling(void) {
     ProfilerInitialize init = {sizeof init, NULL};
     OK(cuptiProfilerInitialize(&init));
-    ProfilerHostInitialize host = {sizeof host, NULL, 1, "sm_90", NULL, NULL};
+    ProfilerHostInitialize host = {sizeof host, NULL, 1, "GH100", NULL, NULL};
     OK(cuptiProfilerHostInitialize(&host));
-    const char *names[] = {"sm__cycles_active.sum", "sm__pipe_tensor_cycles_active.sum",
+    const char *names[] = {"sm__cycles_active.sum", "gpu__time_duration.sum",
                            "lts__t_sectors.sum", "dram__bytes.sum", "sm__cycles_elapsed.sum"};
     ProfilerHostConfigAddMetrics metrics = {sizeof metrics, NULL, host.pHostObject, names, 5};
     OK(cuptiProfilerHostConfigAddMetrics(&metrics));
@@ -366,7 +366,7 @@ static void sampling(void) {
         ProfilerHostEvaluateToGpuValues evaluate = {
             sizeof evaluate, NULL, host.pHostObject, data, n, 0, names, 5, values};
         OK(cuptiProfilerHostEvaluateToGpuValues(&evaluate));
-        for (U i = 0; i < 5; ++i) assert(values[i] == i + 1);
+        for (U i = 0; i < 5; ++i) assert(values[i] == (i == 1 ? 500 : i + 1));
         evaluate.rangeIndex = SIZE_MAX;
         assert(cuptiProfilerHostEvaluateToGpuValues(&evaluate) == 1);
         PmSamplingDisable disable = {sizeof disable, NULL, object};
@@ -1054,14 +1054,33 @@ static void *thread_error(void *arg) {
 }
 
 static void modern_queries(void) {
-  const int codes[] = {0, 1, 2, 3, 7, 10, 12, 13, 15, 17, 18, 19, 21, 27, 35, 39, 46};
+  // In the zero-based order of cupti_result_index_spec.
+  static const struct { int code; const char *name; } results[] = {
+    {0, "CUPTI_SUCCESS"},
+    {1, "CUPTI_ERROR_INVALID_PARAMETER"},
+    {3, "CUPTI_ERROR_INVALID_CONTEXT"},
+    {12, "CUPTI_ERROR_MAX_LIMIT_REACHED"},
+    {18, "CUPTI_ERROR_QUEUE_EMPTY"},
+    {19, "CUPTI_ERROR_INVALID_HANDLE"},
+    {21, "CUPTI_ERROR_INVALID_KIND"},
+    {27, "CUPTI_ERROR_NOT_SUPPORTED"},
+    {35, "CUPTI_ERROR_INSUFFICIENT_PRIVILEGES"},
+    {39, "CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED"},
+    {2, "CUPTI_ERROR_INVALID_DEVICE"},
+    {7, "CUPTI_ERROR_INVALID_OPERATION"},
+    {10, "CUPTI_ERROR_PARAMETER_SIZE_NOT_SUFFICIENT"},
+    {13, "CUPTI_ERROR_NOT_READY"},
+    {15, "CUPTI_ERROR_NOT_INITIALIZED"},
+    {17, "CUPTI_ERROR_INVALID_METRIC_NAME"},
+    {46, "CUPTI_ERROR_INVALID_CHIP_NAME"},
+    {8, "CUPTI_ERROR_OUT_OF_MEMORY"},
+  };
   const char *msg, *name;
-  for (size_t i = 0; i < sizeof codes / sizeof *codes; ++i) {
-    OK(cuptiGetErrorMessage(codes[i], &msg));
-    OK(cuptiGetResultString(codes[i], &name));
-    assert(*msg && !strncmp(name, "CUPTI_", 6));
+  for (size_t i = 0; i < sizeof results / sizeof *results; ++i) {
+    OK(cuptiGetErrorMessage(results[i].code, &msg));
+    OK(cuptiGetResultString(results[i].code, &name));
+    assert(*msg && !strcmp(name, results[i].name));
   }
-  assert(!strcmp(name, "CUPTI_ERROR_INVALID_CHIP_NAME"));
   assert(cuptiGetErrorMessage(-1, &msg) == 1 && !strcmp(msg, "Unknown CUPTI error"));
   U id, type;
   assert(cuptiGetContextId(NULL, &id) == 3);

@@ -1,3 +1,4 @@
+import Rupti.Proofs.Storage
 import Rupti.Extraction
 import Rupti.Proofs.Blackwell
 import Rupti.Proofs.Completeness
@@ -419,7 +420,7 @@ def priorGpcs (masks : Array U32 32#usize) (m : Nat) : Nat → Nat
 
 theorem pmm_stream_tpc_slot_loop_spec
     (gpcs max_tpc : U32) (masks : Array U32 32#usize) (target : U32)
-    (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 6)
+    (hgpcs_hi : gpcs.val ≤ 32) (hmax_hi : max_tpc.val ≤ 16) (htgt : target.val < 192)
     (g phys loc seen : U32)
     (hg : g.val ≤ gpcs.val) (hp : phys.val ≤ max_tpc.val)
     (hl : loc.val ≤ phys.val) (hs : seen.val ≤ target.val)
@@ -509,7 +510,7 @@ theorem pmm_stream_tpc_slot_spec
       ∀ g phys loc, r = .Some (g, phys, loc) →
         g.val < gpcs.val ∧ g.val < 32 ∧
         phys.val < max_tpc.val ∧ phys.val < 16 ∧
-        loc.val ≤ phys.val ∧ target.val < 6 ∧
+        loc.val ≤ phys.val ∧ target.val < 192 ∧
         loc.val = enabledBefore masks g.val phys.val ∧
         target.val = priorGpcs masks max_tpc.val g.val + loc.val ∧
         ∀ (hg' : g.val < 32),
@@ -527,12 +528,12 @@ theorem pmm_stream_tpc_slot_spec
         by_cases h4 : max_tpc > 16#u32
         · simp [h4, global_simps]
         · simp only [h4, ↓reduceIte]
-          by_cases h5 : target >= 6#u32
+          by_cases h5 : target >= 192#u32
           · simp [h5, global_simps]
           · simp only [h5, ↓reduceIte]
             have hgpcs_hi : gpcs.val ≤ 32 := by scalar_tac
             have hmax_hi : max_tpc.val ≤ 16 := by scalar_tac
-            have htgt : target.val < 6 := by scalar_tac
+            have htgt : target.val < 192 := by scalar_tac
             apply spec_mono (pmm_stream_tpc_slot_loop_spec gpcs max_tpc masks target
               hgpcs_hi hmax_hi htgt 0#u32 0#u32 0#u32 0#u32
               (by scalar_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac) rfl rfl)
@@ -1141,5 +1142,377 @@ theorem pma_record_apply_spec (acc : Array U32 20#usize) (rec : PmaRecord) :
   have hbits : 2 ^ U32.numBits = 4294967296 := by simp [U32.numBits]
   simp [acc3_post, acc2_post, acc1_post, i6_post1, i4_post1, i2_post1, Array.set_val_eq, U32.size, hbits]
 
-end PmStreamProof
 
+/-- The fixed journal permits two distinct banks at every possible active
+    TPC rank plus one DRAM, LTS and SYS bank. -/
+theorem journal_capacity (v : Variant) (groups limit : U32) :
+    stream_topology_valid v groups limit ⦃ valid => valid = true →
+      groups.val * limit.val ≤ 192 ∧ 2 * (groups.val * limit.val) + 3 ≤ 387 ⦄ := by
+  apply spec_mono (BlackwellProof.stream_capacity v groups limit)
+  intro valid hv h
+  have bounds := hv h
+  have bound : groups.val * limit.val ≤ 192 := by
+    rcases bounds with ⟨_,g,_,t,ga,gh⟩
+    cases v <;> simp [BlackwellProof.bankCapacity] at t ga gh <;>
+      first | exact Nat.mul_le_mul g t
+            | exact (Nat.mul_le_mul gh t).trans (by decide)
+            | exact Nat.mul_le_mul ga.2 ga.1
+  omega
+
+theorem ranked_bank (v : Variant) (groups limit rank g phys loc : U32)
+    (masks : Array U32 32#usize)
+    (selected : pmm_stream_tpc_slot groups limit masks rank = ok (.Some (g,phys,loc))) :
+    let t := match v with
+      | .Hopper | .Gb100 | .Gb202 | .Gb20b => phys
+      | _ => loc
+    g.val < groups.val ∧ t.val < limit.val ∧ rank.val < 192 ∧
+      tpcRank v limit masks g.val t.val = rank.val := by
+  have spec := pmm_stream_tpc_slot_spec groups limit masks rank
+  rw [selected, spec_ok] at spec
+  obtain ⟨hg,_,hp,_,hl,hr,hlocal,hrank,_⟩ := spec _ _ _ rfl
+  cases v <;> simp [tpcRank,hrank,← hlocal] <;> omega
+
+theorem tick_sum_exact (a b : U32) :
+    tick_sum a b ⦃ r => match r with
+      | .None => 2^32 ≤ a.val + b.val
+      | .Some c => c.val = a.val + b.val ∧ a.val ≤ c.val ∧ c.val < 2^32 ⦄ := by
+  unfold tick_sum
+  rw [show CoreModels.core.num.U32.MAX = 4294967295#u32 from UScalar.eq_of_val_eq u32_max_val]
+  step*
+
+theorem wrong_sequence (tick : Tick) (rec : PmaRecord) (required : U32)
+    (stale : rec.seq ≠ tick.seq) :
+    accept_packet tick rec required = ok (false,tick) := by
+  simp only [accept_packet, bne_iff_ne.mpr stale, ite_true]
+
+private theorem tag_budget_step (tick : Tick) (i : Usize) (bound : i.val < 7) :
+    (do
+      let n ← Array.index_usize tick.remaining i
+      if n = 0#u32 then ok (false, tick)
+      else
+        let m ← n - 1#u32
+        let a ← Array.update tick.remaining i m
+        ok (true, {tick with remaining := a})) ⦃ r =>
+      (r.1 = true ↔ tick.remaining.val[i.val]! ≠ 0#u32) ∧
+      r.2.words = tick.words ∧ r.2.seq = tick.seq ∧
+      ∀ j : Nat, j < 7 → r.2.remaining.val[j]!.val =
+        tick.remaining.val[j]!.val - (if i.val = j then 1 else 0) ⦄ := by
+  step*
+  all_goals simp_all [global_simps, Array.set_val_eq] ; grind
+
+theorem consume_tag_exact (tick : Tick) (tag : U32) (i : Nat)
+    (route : (tag,i) ∈ [(PMA_TAG_SM0,0), (PMA_TAG_SM1,1), (PMA_TAG_SM_L1,2),
+      (PMA_TAG_SM_TENSOR,3), (PMA_TAG_FBP,4), (PMA_TAG_FBP_LTS,5), (PMA_TAG_PCIE,6)]) :
+    consume_tag tick tag ⦃ r =>
+      (r.1 = true ↔ tick.remaining.val[i]! ≠ 0#u32) ∧
+      r.2.words = tick.words ∧ r.2.seq = tick.seq ∧
+      ∀ j : Nat, j < 7 → r.2.remaining.val[j]!.val =
+        tick.remaining.val[j]!.val - (if i = j then 1 else 0) ⦄ := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at route
+  rcases route with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ |
+    ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+  · unfold PMA_TAG_SM0
+    exact tag_budget_step tick 0#usize (by decide)
+  · unfold PMA_TAG_SM1
+    exact tag_budget_step tick 1#usize (by decide)
+  · unfold PMA_TAG_SM_L1
+    exact tag_budget_step tick 2#usize (by decide)
+  · unfold PMA_TAG_SM_TENSOR
+    exact tag_budget_step tick 3#usize (by decide)
+  · unfold PMA_TAG_FBP
+    exact tag_budget_step tick 4#usize (by decide)
+  · unfold PMA_TAG_FBP_LTS
+    exact tag_budget_step tick 5#usize (by decide)
+  · unfold PMA_TAG_PCIE
+    exact tag_budget_step tick 6#usize (by decide)
+
+theorem complete_tick_exact (tick : Tick) :
+    complete_tick tick ⦃ b => b = true ↔ ∀ j : Nat, j < 7 → tick.remaining.val[j]! = 0#u32 ⦄ := by
+  unfold complete_tick complete_tick_loop
+  apply loop.spec_decr_nat (fun i => 7 - i.val)
+    (fun i => ∀ j : Nat, j < i.val → tick.remaining.val[j]! = 0#u32)
+  · intro i inv
+    unfold complete_tick_loop.body
+    by_cases hi : i < 7#usize
+    · simp only [hi, ite_true]
+      step*
+      all_goals simp_all [global_simps]; grind
+    · simp [hi]
+      intro j hj
+      simpa using inv j (by scalar_tac)
+  · simp
+
+def selectedWord (required : U32) (j : Nat) : Bool :=
+  required == 0#u32 || (required &&& (⟨1#32 <<< j⟩ : U32)) != 0#u32
+
+def contribution (required : U32) (delta : Array U32 20#usize) (j : Nat) :=
+  if selectedWord required j then delta.val[j]!.val else 0
+
+theorem selective_delta (required x : U32) (i : Usize) (h : i.val < 20) :
+    selected_delta required i x =
+      ok (if selectedWord required i.val then x else 0#u32) := by
+  have shift : 1#u32 <<< i = ok (⟨1#32 <<< i.val⟩ : U32) := by
+    simp only [HShiftLeft.hShiftLeft, UScalar.shiftLeft_UScalar, UScalar.shiftLeft]
+    split
+    · rfl
+    · scalar_tac
+  by_cases zero : required = 0#u32 <;> simp [selected_delta, selectedWord, zero, shift, lift]
+  split <;> rfl
+
+set_option maxHeartbeats 1000000 in
+theorem partition_sum (tick : Tick) (required : U32) (delta : Array U32 20#usize) :
+    accept_packet_loop0 tick required delta 0#usize ⦃ result =>
+      result.2.remaining = tick.remaining ∧
+      (result.1 = false → ∃ j < 20, 2^32 ≤ tick.words.val[j]!.val + contribution required delta j) ∧
+      (result.1 = true → ∀ j < 20, result.2.words.val[j]!.val =
+        tick.words.val[j]!.val + contribution required delta j) ⦄ := by
+  unfold accept_packet_loop0
+  apply loop.spec_decr_nat (fun s => 20 - s.2.val)
+    (fun s => s.1.remaining = tick.remaining ∧ ∀ j : Nat, j < 20 → s.1.words.val[j]!.val =
+      tick.words.val[j]!.val + (if j < s.2.val then contribution required delta j else 0))
+  · rintro ⟨t,i⟩ ⟨same,inv⟩
+    dsimp only at inv same
+    unfold accept_packet_loop0.body
+    by_cases hi : i < 20#usize
+    · have bound : i.val < 20 := by scalar_tac
+      simp only [hi, ite_true]
+      step
+      step
+      rw [selective_delta _ _ _ bound, bind_ok]
+      apply spec_bind (tick_sum_exact _ _)
+      intro total ht
+      cases total with
+      | none =>
+        simp only at ht
+        simp [same]
+        refine ⟨i.val,bound,?_⟩
+        have old := inv i.val bound
+        simp_all [global_simps, contribution]
+        split_ifs at * <;> simp_all
+      | some c =>
+        simp only at ht
+        step*
+        simp_all [global_simps, Array.set_val_eq, contribution]
+        split_ifs at ht <;> grind
+    · simp [hi, same]
+      intro j hj
+      simpa [show j < i.val by scalar_tac] using inv j hj
+  · simp
+
+open CoreModels in
+private theorem zero_words :
+    core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32 =
+      ok (Array.repeat 20#usize 0#u32) := by
+  have h : core.array.repeat 20#usize core.U32.Insts.CoreCloneClone 0#u32
+      ⦃ a => a = Array.repeat 20#usize 0#u32 ⦄ := by
+    apply StorageProof.triple
+    apply core.array.repeat_spec
+    intro y
+    simp [core.U32.Insts.CoreCloneClone.clone, Std.Do.Triple, Std.Do.WP.wp, Std.Do.PredTrans.apply]
+  obtain ⟨_,h,rfl⟩ := spec_imp_exists h
+  exact h
+
+def budget (req tpcs : U32) : List U32 :=
+  let active := fun (mask weight : U32) => if req &&& mask != 0#u32 then weight else 0#u32
+  [active 81#u32 tpcs, active 32#u32 tpcs, active 128#u32 tpcs, active 2#u32 tpcs,
+   active 1544#u32 1#u32, active 4#u32 1#u32, active 24576#u32 1#u32]
+
+private theorem choose_budget (b : Bool) (x : U32) :
+    (if b then ok x else ok 0#u32) = ok (if b then x else 0#u32) := by cases b <;> rfl
+
+theorem initial_budget (seq req tpcs : U32) :
+    begin_tick seq req tpcs ⦃ t => t.remaining.val = budget req tpcs ∧
+      ∀ j < 20, t.words.val[j]!.val = 0 ⦄ := by
+  simp only [begin_tick, lift, bind_ok, zero_words, CoreModels.core.U32.Insts.CoreConvertFromBool.from,
+    choose_budget, spec_ok]
+  constructor
+  · rfl
+  · intro j h
+    rw [Array.repeat_val, getElem!_pos _ _ (by simp; omega), List.getElem_replicate]; rfl
+
+def tagIndex (tag : U32) (k : Nat) :=
+  (tag,k) ∈ [(PMA_TAG_SM0,0), (PMA_TAG_SM1,1), (PMA_TAG_SM_L1,2),
+      (PMA_TAG_SM_TENSOR,3), (PMA_TAG_FBP,4), (PMA_TAG_FBP_LTS,5), (PMA_TAG_PCIE,6)]
+
+/-- A history contains one entry per accepted packet in reverse arrival
+    order. Its delta is the extracted record decoder's actual output. -/
+inductive Accepted (req tpcs seq : U32) : Tick → List (Nat × Array U32 20#usize) → Prop where
+  | start {t} (init : begin_tick seq req tpcs = ok t) : Accepted req tpcs seq t []
+  | packet {t u history} {rec : PmaRecord} {k d} (prev : Accepted req tpcs seq t history)
+      (route : tagIndex rec.tag k)
+      (decode : pma_record_apply (Array.repeat 20#usize 0#u32) rec = ok (true,d))
+      (run : accept_packet t rec req = ok (true,u)) :
+      Accepted req tpcs seq u ((k,d) :: history)
+
+theorem tick_accounting {req tpcs seq : U32} {t history}
+    (plan : req ≠ 0#u32) (h : Accepted req tpcs seq t history) :
+    (∀ j < 7, t.remaining.val[j]!.val + (history.map Prod.fst).count j =
+      (budget req tpcs)[j]!.val) ∧
+    (∀ j < 20, t.words.val[j]!.val =
+      (history.map fun x => contribution req x.2 j).sum) := by
+  induction h with
+  | start init =>
+    have start := initial_budget seq req tpcs
+    rw [init,spec_ok] at start
+    exact ⟨fun j _ => by simp [start.1], fun j hj => by rw [start.2 j hj]; rfl⟩
+  | @packet t u history rec k d _ route decode run ih =>
+    have spend := consume_tag_exact t rec.tag k route
+    obtain ⟨⟨b,v⟩,used,can,words,_,left⟩ := spec_imp_exists spend
+    unfold accept_packet at run
+    split at run
+    · simp at run
+    cases fits : packet_fits rec req with
+    | div | vis => simp [fits] at run
+    | ret okFit =>
+      cases okFit <;> cases b <;>
+        simp only [fits, bind_ok, Bool.false_eq_true, ite_false, bne_iff_ne.mpr plan, ite_true,
+          used, zero_words, decode] at run <;> try solve | simp at run
+      change accept_packet_loop0 v req d 0#usize = ok (true,u) at run
+      have exactSum := partition_sum v req d
+      rw [run, spec_ok] at exactSum
+      dsimp only at can words left exactSum
+      constructor
+      · intro j hj
+        have old := ih.1 j hj
+        rw [exactSum.1, left j hj, List.map_cons, List.count_cons]
+        by_cases eq : k = j
+        · subst k
+          have nz : 0 < t.remaining.val[j]!.val := by
+            have ne := can.mp rfl
+            scalar_tac
+          simp at old nz ⊢; omega
+        · simpa [eq] using old
+      · intro j hj
+        rw [exactSum.2.2 rfl j hj, words, ih.2 j hj]
+        simp [Nat.add_comm]
+
+theorem complete_tick_iff_counts {req tpcs seq : U32} {t history}
+    (plan : req ≠ 0#u32) (h : Accepted req tpcs seq t history) :
+    complete_tick t ⦃ b => b = true ↔ ∀ j < 7,
+      (history.map Prod.fst).count j = (budget req tpcs)[j]!.val ⦄ := by
+  apply spec_mono (complete_tick_exact t)
+  intro b hb
+  rw [hb]
+  apply forall_congr'
+  intro j
+  apply forall_congr'
+  intro hj
+  have exactCount := (tick_accounting plan h).1 j hj
+  constructor
+  · intro zero
+    simpa [zero] using exactCount
+  · intro full
+    apply UScalar.eq_of_val_eq
+    change _ = 0
+    omega
+
+theorem ranked_windows_disjoint (v : Variant) (groups limit : U32)
+    (masks : Array U32 32#usize) (r s g p a h q b : U32)
+    (left : pmm_stream_tpc_slot groups limit masks r = ok (.Some (g,p,a)))
+    (right : pmm_stream_tpc_slot groups limit masks s = ok (.Some (h,q,b)))
+    (distinct : r ≠ s) (bank bank' : Bool) :
+    let t := match v with | .Hopper | .Gb100 | .Gb202 | .Gb20b => p | _ => a
+    let u := match v with | .Hopper | .Gb100 | .Gb202 | .Gb20b => q | _ => b
+    let l := if bank then UnitLocation.sm0 g.val t.val else .sm1 g.val t.val
+    let k := if bank' then UnitLocation.sm0 h.val u.val else .sm1 h.val u.val
+    stream_topology_valid v groups limit ⦃ valid => valid = true →
+      unitAddress v l + 0x130 ≤ unitAddress v k ∨ unitAddress v k + 0x130 ≤ unitAddress v l ⦄ := by
+  obtain ⟨hg,ht,_,hr⟩ := ranked_bank v groups limit r g p a masks left
+  obtain ⟨hh,hu,_,hs⟩ := ranked_bank v groups limit s h q b masks right
+  have diff : r.val ≠ s.val := fun eq => distinct (UScalar.eq_of_val_eq eq)
+  dsimp only
+  apply pairwise_disjoint
+  · cases v <;> cases bank <;> exact ⟨hg, ht⟩
+  · cases v <;> cases bank' <;> exact ⟨hh, hu⟩
+  · cases bank <;> cases bank' <;> simp <;> grind
+
+theorem packet_four_lane_bound (rec : PmaRecord)
+    (tag : rec.tag = PMA_TAG_SM1 ∨ rec.tag = PMA_TAG_SM_TENSOR) :
+    packet_fits rec 0#u32 ⦃ valid => valid = true ↔
+      rec.ev0.val + rec.ev1.val + rec.ev2.val + rec.ev3.val < 2^32 ⦄ := by
+  have maxEq : CoreModels.core.num.U32.MAX = 4294967295#u32 := UScalar.eq_of_val_eq u32_max_val
+  unfold PMA_TAG_SM1 PMA_TAG_SM_TENSOR at tag
+  cases tag with
+  | inl tag | inr tag =>
+    simp only [packet_fits, tag, maxEq, lift, bind_ok,
+      show (502#u32 : U32) = (502#32#uscalar : U32) by rfl,
+      show (504#u32 : U32) = (504#32#uscalar : U32) by rfl, bne_self_eq_false, Bool.false_eq_true, ite_false]
+    change (do
+      let x ← UScalar.cast .U64 rec.ev0 + UScalar.cast .U64 rec.ev1
+      let y ← x + UScalar.cast .U64 rec.ev2
+      let z ← y + UScalar.cast .U64 rec.ev3
+      ok (decide (z <= 4294967295#u64))) ⦃ valid => valid = true ↔
+        rec.ev0.val + rec.ev1.val + rec.ev2.val + rec.ev3.val < 2^32 ⦄
+    step*
+
+theorem packet_pair_bound (rec : PmaRecord)
+    (tag : rec.tag = PMA_TAG_FBP ∨ rec.tag = PMA_TAG_SM_L1) :
+    packet_fits rec 0#u32 ⦃ valid => valid = true ↔ rec.ev0.val + rec.ev1.val < 2^32 ⦄ := by
+  have maxEq : CoreModels.core.num.U32.MAX = 4294967295#u32 := UScalar.eq_of_val_eq u32_max_val
+  unfold PMA_TAG_FBP PMA_TAG_SM_L1 at tag
+  cases tag with
+  | inl tag | inr tag =>
+    simp only [packet_fits, tag, maxEq, lift, bind_ok]
+    change (do
+      let x ← UScalar.cast .U64 rec.ev0 + UScalar.cast .U64 rec.ev1
+      ok (decide (x <= 4294967295#u64))) ⦃ valid => valid = true ↔ rec.ev0.val + rec.ev1.val < 2^32 ⦄
+    step*
+
+set_option maxHeartbeats 1500000 in
+theorem fbp_directional_packet (rec : PmaRecord) (required : U32)
+    (tag : rec.tag = PMA_TAG_FBP) (plan : required ≠ 0#u32)
+    (single : required &&& 8#u32 = 0#u32) :
+    packet_fits rec required ⦃ valid => valid = true ⦄ := by
+  unfold PMA_TAG_FBP at tag
+  simp only [packet_fits, tag, lift, bind_ok, bne_iff_ne.mpr plan, single, ite_true,
+    show (335#u32 : U32) = (335#32#uscalar : U32) by rfl]
+  step*
+
+theorem selected_overflow_iff (tick : Tick) (required : U32) (delta : Array U32 20#usize) :
+    accept_packet_loop0 tick required delta 0#usize ⦃ result =>
+      result.1 = false ↔ ∃ j < 20, selectedWord required j = true ∧
+        2^32 ≤ tick.words.val[j]!.val + delta.val[j]!.val ⦄ := by
+  apply spec_mono (partition_sum tick required delta)
+  rintro ⟨okBit,t⟩ ⟨_,bad,good⟩
+  constructor
+  · intro failed
+    obtain ⟨j,h,overflow⟩ := bad failed
+    have small : tick.words.val[j]!.val < 2^32 := by scalar_tac
+    unfold contribution at overflow
+    split at overflow
+    · exact ⟨j,h,by assumption,overflow⟩
+    · omega
+  · rintro ⟨j,h,onBit,overflow⟩
+    by_contra ne
+    have exactSum := good (by simpa using ne) j h
+    have small : t.words.val[j]!.val < 2^32 := by scalar_tac
+    simp only [contribution,onBit,ite_true] at exactSum
+    omega
+
+theorem elapsed_only_fits (tick : Tick) (delta : Array U32 20#usize)
+    (fits : tick.words.val[4]!.val + delta.val[4]!.val < 2^32) :
+    accept_packet_loop0 tick 16#u32 delta 0#usize ⦃ result =>
+      result.1 = true ∧ result.2.words.val[4]!.val =
+        tick.words.val[4]!.val + delta.val[4]!.val ⦄ := by
+  obtain ⟨r,run,h⟩ := spec_imp_exists (selected_overflow_iff tick 16#u32 delta)
+  have totals := partition_sum tick 16#u32 delta
+  rw [run,spec_ok] at totals ⊢
+  have success : r.1 = true := by
+    by_contra ne
+    obtain ⟨j,hj,onBit,big⟩ := h.mp (by simpa using ne)
+    have wanted : ∀ i : Fin 20, selectedWord 16#u32 i.val = true → i.val = 4 := by decide +kernel
+    have eq : j = 4 := wanted ⟨j,hj⟩ onBit
+    subst j; omega
+  exact ⟨success,totals.2.2 success 4 (by decide)⟩
+
+set_option maxHeartbeats 1500000 in
+theorem sm0_independent_words (rec : PmaRecord) (required : U32)
+    (tag : rec.tag = PMA_TAG_SM0) : packet_fits rec required ⦃ valid => valid = true ⦄ := by
+  unfold PMA_TAG_SM0 at tag
+  simp only [packet_fits, tag, lift, bind_ok]
+  change (do
+    let _ ← UScalar.cast .U64 rec.ev0 + UScalar.cast .U64 rec.ev1
+    ok true) ⦃ valid => valid = true ⦄
+  step*
+
+end PmStreamProof

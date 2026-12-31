@@ -163,9 +163,9 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists eight chips and 36 base metrics across 21 counters,
+Host discovery lists ten chip names and 38 base metrics across 23 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
-suffixes yields 51 accepted spellings. The longest is 63 bytes. The metric
+suffixes yields 58 accepted spellings. The longest is 63 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
 `lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
 percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
@@ -175,9 +175,41 @@ CUDA 13.5 collection scope field untouched. PM sampling images contain no named 
 so `cuptiProfilerHostGetRangeName` clears the output and returns
 `CUPTI_ERROR_NOT_SUPPORTED`.
 
-The host API builds a one-pass plan backed by a 20-bit hardware counter-slot
-mask (`MetricPlan.mask`), decoupling metric spellings and derived rollups from
-the underlying counter slots. When an external collector is not already
+The host API tracks canonical formulas in a 64-bit set. Each descriptor
+projects to a subset of the 20 physical snapshot words. The eight-byte
+ConfigImage retains the v1 signature and a 32-bit physical slot mask.
+Host initialization requires a nonempty chip name. A missing or empty name
+returns 1 and an unknown name returns 46. The maximum metric count query
+allows a null name.
+
+The host planner uses the chip's periodic mask. When given an eight-byte
+availability image, it validates the signature and 20-bit mask and stores
+`image.mask & chip_mask`. A supplied image can only narrow the chip limit.
+GA100 has mask zero. AD102, AD103, GH100, GB100, GB110, GB203 and GB202
+use `0x66ff`. GB20B and GB10 use `0xf7`.
+Both GB20B and GB10 reject DRAM even with a `0x66ff` image.
+
+Discovery index 6 uses the `GB203` spelling from the device metadata table.
+Commit `28a636f` listed `GB103` and tested that spelling. Host queries still
+accept it as an alias for `GB203`. The GB202 mask applies to GB203 for
+host planning only. The backend table below lists the separately tested
+periodic profiles.
+
+AddMetrics and GetConfigImage require a single periodic pass within the
+stored mask. GetNumOfPasses checks whether the plan fits one periodic
+pass without a chip argument. Owned SetConfig and GetCounterDataSize check
+the reader's availability and require one pass for nonzero counter
+dependencies. SM0 with L1 and NVLink with LTS return
+`CUPTI_ERROR_NOT_SUPPORTED` (27). Borrowed readers can configure and
+size snapshot-only words within their availability mask. Sizing errors
+leave the output unchanged.
+
+A standalone duration plan selects elapsed slot 4 to start sampling.
+Sizing and evaluating `gpu__time_duration.sum` use timestamps alone,
+including on Tensor-only and L1-only streams.
+Evaluation checks that all requested inputs exist before copying any
+results. Aliases share a formula. The library supports 256 simultaneous
+host objects independently of its 16 device slots. When no external collector is
 attached via `rupti_pm_attach`, `cuptiPmSamplingEnable` opens `librupti.so`
 and programs hardware counters automatically via `rupti_pm_auto_open` (falling
 back to the 5-word basic snapshot interface when only `rupti_pm_snapshot` is
@@ -187,21 +219,33 @@ Both trigger modes sample periodically. Mode 0 takes an interval in SYSCLK
 cycles and mode 1 takes nanoseconds. The converted interval must be between
 50 µs and 100 ms inclusive. `cuptiPmSamplingStart` requires PMA DMA streaming
 for an automatically opened collector. A borrowed collector uses a periodic
-snapshot worker. The caller provides space for up to 65,536 samples.
+snapshot worker. The caller chooses the image capacity. The size query
+checks the header and sample arithmetic and accepts 1 through
+4,294,967,294 intervals on 64-bit systems. One count is reserved for
+the priming snapshot. A zero request or `UINT32_MAX` returns status 1.
 Recalculate the buffer size before initializing or decoding a new image.
+Start sizes its internal ring from the hardware buffer request and caps it
+at 65,536 cells. A larger caller-owned image can still receive samples
+across multiple drains.
 
 New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
 (`0x52555033`) followed by 104-byte samples. Configuration plans and
 16-byte v1 headers retain `PLAN_SIGNATURE` (`0x52555032`). Readers check
 both header size and signature. Passing the first 120 bytes of a 136-byte
 v2 image to evaluation or counter data info returns `CUPTI_ERROR_INVALID_PARAMETER`
-(1). A genuine 120-byte v1 image remains readable. Raw counters, SM metrics
-and rates retain their values. Legacy headers lack peak rates, so DRAM and
-LTS throughput percentages evaluate to 0%. Vendor images remain incompatible.
+(1). A genuine 120-byte v1 image remains readable. Raw counters and SM
+metrics retain their values. Legacy headers lack peak rates, so DRAM and
+LTS throughput percentages evaluate to 0% and the LTS sector rate returns
+27. Vendor images remain incompatible.
 
-Supported metric groups (51 standard CUPTI/NVPW spellings across 34 verified
+Supported metric groups (58 spellings across 41
 formulas, up to 127-byte names):
 
+* `gpu__time_duration.sum` gives the interval between timestamps in
+  nanoseconds. `pcie__bytes.sum` adds the read and write words in 64 bits.
+  `sm__warps_active.sum` returns the accumulated active warps. The
+  `.sum.per_second` suffix is also available for `sm__cycles_active`,
+  `sm__inst_issued`, `l1tex__t_sectors` and `lts__t_sectors`.
 * SM compute & issue: `sm__cycles_active.sum`,
   `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
   `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
@@ -229,6 +273,15 @@ Tensor utilization (metric 5) is absent from discovery. Both Tensor aliases
 offer only the sum. The 96-byte snapshot holds elapsed cycles for TPC
 group 0, while the Tensor numerator comes from group 1. Snapshot bit 5
 still selects issued instructions.
+
+ConfigAddMetrics and EvaluateToGpuValues return
+`CUPTI_ERROR_NOT_SUPPORTED` (27) for Tensor utilization,
+`sm__throughput.avg.pct_of_peak_sustained_elapsed`,
+`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum`,
+`dram__sectors_read.sum`, `dram__sectors_write.sum` and the NVLink
+RX and TX throughput percentages. A failed evaluation leaves the
+output array untouched. The [configuration comparisons](../docs/results.md#periodic-counter-configuration)
+explain which counter inputs and unit conversions remain unresolved.
 
 ### Interpreting memory throughput
 
@@ -305,7 +358,8 @@ calling start or stop. A failed backend start releases both mappings and
 retains the identity for retry on the same object. Each Start resets LTS
 to zero.
 
-For an identified session, `rupti_pm_stream_drain_gen` checks the generation
+For an identified session, CUPTI prefers `rupti_pm_stream_drain_status_gen`
+and falls back to `rupti_pm_stream_drain_gen`. Each checks the generation
 and writes the stream’s LTS rate through its optional seventh argument,
 `uint64_t *lts_peak_out`, under the same slot lock. A successful read
 reports zero if the clock is unavailable. CUPTI keeps the maximum rate
@@ -313,7 +367,7 @@ across successful rounds without a separate peak query. This includes
 deferred tails and empty final reads. Restarting DMA on that collector
 cannot change the peak already captured for the stopped session.
 
-Without this callback, CUPTI checks a saved identity before every read,
+Without either callback, CUPTI checks a saved identity before every read,
 up to 16 times per pull. A nonempty batch, overflow or empty stopped read
 requires another check of the generation and DRAM rate before Decode
 copies samples or reports completion. A failed check preserves the image,
@@ -326,21 +380,21 @@ A pre-drain ownership check that returns `-EACCES` makes Decode return
 Stop and the post-drain peak check use the same status. Contention
 (`-EBUSY` or `-EAGAIN`) returns 13. Loss or I/O failure returns 27.
 
-Stop checks ownership before each attempt unless `rupti_pm_stream_stop_gen`
-validates an SM-only stop. If the hardware stop is busy, Stop returns 13
-and the session stays running. Retry Stop. Once the hardware stops, Stop
-returns `CUPTI_SUCCESS` (0) even if its first drain fails. Stop defers
-the drain while a peak check is pending or the ring holds confirmed
-intervals or overflow.
+Before a terminal gap, Stop checks ownership on each attempt unless
+`rupti_pm_stream_stop_gen` validates an SM-only stop. A busy hardware
+stop returns 13 and leaves the session running. Retry Stop. Once the
+hardware stops, Stop returns `CUPTI_SUCCESS` (0) even if its first
+drain fails. Stop defers the drain while a peak check is pending or the
+ring holds confirmed intervals or overflow.
 
 Decode reports confirmed intervals and overflow before reading hardware
 again. With space left, it reports `OTHER` (0) when it skips a live DMA
-read or still needs to read the stopped tail. If a generation-bound
-read succeeds and a later read fails, Decode still delivers the confirmed
-results. Once those results are consumed, the next Decode retries the
-read. It returns 13 if still busy or 27 on replacement. A fallback batch,
-including an overflow with no samples, stays unavailable until the peak
-check succeeds.
+read before a terminal gap or still needs to read the stopped tail.
+If a generation-bound read succeeds and a later read fails, Decode still
+delivers the confirmed results. Once those results are consumed, the next
+Decode retries the read. It returns 13 if still busy or 27 on replacement.
+A fallback batch, including an overflow with no samples, stays unavailable
+until the peak check succeeds.
 
 Stop and Decode limit each DMA read to 256 snapshots and the available
 space in the software ring. The first snapshot sets the baseline without
@@ -381,11 +435,12 @@ Both low-level start calls return `-EBUSY` on a running collector or
 one with a deferred tail, preserving the buffer, LTS peak and hardware.
 A separate all-or-none batch enables periodic triggering. On Blackwell
 both enable writes share that batch. An error or a malformed reply can
-leave activation uncertain. Setup then disables both trigger registers
-and all armed units together. If rollback fails, the collector retains
-the armed bases and records whether activation was attempted. Stop, close
+leave activation uncertain. The first shutdown batch disables both
+trigger registers and up to 61 units. Additional batches cover the
+remaining units, working backwards through the journal. If rollback
+fails, the collector retains the armed bases and records whether activation was attempted. Stop, close
 and the next start retry the corresponding shutdown before proceeding.
-The all-or-none shutdown batch covers every confirmed or uncertain unit.
+Every confirmed or uncertain unit stays in the journal until all batches succeed.
 A count mismatch here returns `-EIO` (CUPTI status 27) and preserves streaming and the armed bases for retry.
 
 Start finishes any pending shutdown, then discards late DMA before setup
@@ -415,7 +470,8 @@ query. An unchecked callback still requires a check of any saved identity.
 On older providers the collector can change between a check and the call.
 A missing collector, generation zero, or a change in generation or DRAM
 rate confirms loss. Loss detected before hardware stop returns 27.
-Disable and Finalize release local state without closing a replacement.
+After confirmed loss, Disable and Finalize release local state without
+closing a replacement collector.
 
 If a provider exports `rupti_pm_auto_close_gen` but lacks
 `rupti_pm_stream_stop_gen`, an external close can leave peaks busy
@@ -458,7 +514,7 @@ to decide what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
-  The first empty overflow after Stop keeps the tail open for one more
+  The first retryable empty overflow after Stop keeps the tail open for one more
   drain. A full ring or 16 rounds also defer completion.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
@@ -479,6 +535,13 @@ overflow-free cursor allows the flush. A query error, overflow, partial packet o
 data after 16 passes leaves the tail pending. The drain returns committed
 snapshots first and remembers overflow for recovery. Live drains use one pass.
 
+A final trigger missing a required packet at confirmed exhaustion produces
+an overflow on that same drain when it has output space and no committed
+prefix. The collector clears the incomplete tick and permits restart.
+A committed prefix is delivered first. A zero-capacity probe preserves
+the restart guard. During accumulation, only requested words must fit
+in 32 bits. Read and write directions can fit even if their sum overflows.
+
 A counter that arrives after its trigger was flushed cannot update the
 published snapshot. The collector acknowledges the packet, latches overflow
 and skips any wrapped span. It returns the committed snapshots or
@@ -488,8 +551,8 @@ fresh pair. Counters before the first valid trigger or immediately after
 a gap are ignored.
 
 If another trigger arrives after the flush, it starts a new window with
-the same cumulative counters and the last trigger time. Only the SM elapsed
-word and the SM0 record count restart at zero. Overflow recovery clears
+the same cumulative counters and the last trigger time. The elapsed
+word stays cumulative. The per-trigger SM0 record count restarts at zero. Overflow recovery clears
 both trigger timestamps so the LTS clock never spans a gap.
 
 The collector remembers an overflow bit even if a cursor query or consume
@@ -498,7 +561,7 @@ and the stopped flush. It returns the committed prefix or `-EAGAIN` for
 an empty prefix. The next successful recovery reports overflow even if
 the driver has cleared the bit.
 
-If Stop receives a generation-bound overflow with no packets and the ring
+If Stop receives a retryable generation-bound overflow with no packets and the ring
 is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
 without another read. The second Decode retries the tail. A replacement
 returns 27 with the image, overflow and stop reason unchanged. A second
@@ -522,14 +585,25 @@ empty confirmation, terminal overflow and late packets. It ends when
 A stale generation then returns `-ENODEV`. A failed Start leaves ownership
 unchanged.
 
-**Stopped exhaustion requires an empty non-overflow read** (`count == 0`
-and `ov == 0`) **or a second consecutive stopped empty overflow**.
+A clean empty read, a second consecutive empty overflow or an explicit
+terminal gap confirms stopped exhaustion. The status-aware drain reports
+2 when the collector releases the restart guard on a gap, including the
+first read of a confirmed incomplete final trigger. For any provider,
+CUPTI processes committed snapshots first. Status 2 sets `dma_terminal`,
+clears `dma_ov_empty` and `dma_more`, and ends the pull for an empty,
+short or full batch. Decode delivers buffered intervals and reports
+overflow once. Even if the collector stopped externally or a Stop failed
+after disarming the trigger, later Decode and Stop calls neither drain
+nor stop a replacement stream on that generation. Stop completes locally.
+Disable and Finalize still close the owned collector, which can stop any
+stream using it. A successful Start begins a fresh session.
+Older Boolean drains cannot signal early termination.
 The confirming call must have output capacity. A zero-capacity probe
 preserves a pending tail and leaves a clean, idle stream available.
-Late packets, a partial read, failed confirmation or first overflow
+Late packets, a partial read, failed confirmation or first hardware overflow
 re-arm the restart guard after a previous empty read. A
-nonempty short read keeps `tail_pending` set even if it flushes the last
-snapshot. A matching Start returns `-EBUSY` until the confirming
+clean nonempty short read keeps `tail_pending` set even if it flushes the last
+snapshot. A matching collector Start returns `-EBUSY` until the confirming
 `(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
 point. Until then it reads again in the same pull if ring space and the
 16-round budget permit. A read error preserves the overflow retry count. A successful
@@ -542,7 +616,8 @@ peak retry can release it on that same call, even if the image fills exactly.
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
 between counter reads. CUPTI skips peak queries and marks the interval
-as unbounded. All nine DRAM and LTS throughput percentage names return
+as unbounded. All nine DRAM and LTS throughput percentage names and
+`lts__t_sectors.sum.per_second` return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
 
@@ -606,7 +681,7 @@ release succeeds as a no-op.
 
 **Choose a window that fits the 32-bit counters.** DRAM uses the physical
 DDR wire rate. LTS reserves 4× sustained throughput for mixed-port bursts.
-For each requested percentage, the corresponding bound times the actual
+For each requested percentage and the LTS sector rate, the bound times the actual
 duration in nanoseconds must fit within `(2³² − 1) × 10⁹`. A failed check
 returns `CUPTI_ERROR_NOT_SUPPORTED` (27) with the entire output unchanged.
 Shorten the interval and collect again.
@@ -616,7 +691,10 @@ LTS sectors/s, 100 µs and 900 µs pass. At 3.9 ms a 102% burst would wrap
 to 5,998,568 sectors, so evaluation rejects that window. The LTS denominator
 remains the sustained rate.
 
-For DMA images, missing peaks or zero elapsed time give 0%.
+For DMA percentage metrics, missing peaks or zero elapsed time give 0%.
+The LTS sector rate (ID 41) requires a nonzero peak to bound wrap.
+Both v1 images and v2 images with a zero LTS peak return 27 for that rate
+and leave the entire output array unchanged.
 Percentages are clamped to [0, 100] and rounded down to eight decimal
 places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
@@ -636,7 +714,18 @@ the mask against the units that armed successfully.
 | GB202 | `0x66ff` | PCIe read/write | Yes |
 | GB20B | `0xf7` | None | No |
 
-These maximum masks assume two active TPCs and all listed peripherals.
+The masks describe individual capabilities. A nonzero request programs
+one profile across all active TPCs. The active/elapsed/warps and issued
+banks conflict with the L1/Tensor profile. Mixing those profiles returns
+status 27. The legacy zero-mask start retains diagnostic routing.
+Tags may interleave within a trigger. The collector checks the sequence,
+per-tag packet counts and 32-bit interval totals before publication.
+The packet format cannot identify two same-tag packets from the same
+partition if one replaces a missing packet from a different partition.
+
+These maximum masks assume at least two active TPCs and all listed peripherals.
+For DRAM and LTS the owned backend requires FBP count 1 and mask 1.
+Other FBP layouts lack verified unicast offsets.
 Zero FBP or LTC count disables LTS. DRAM needs a discrete device with
 active FBP and FBPA units. Integrated devices omit PCIe.
 With only one active TPC, the second group is absent and bits 1 and 7
@@ -646,30 +735,33 @@ devices. GB100/GB110 uses PCIe signal `0x1617` alone at `0x24c000`.
 NVLink RX and TX require separate units `0x59` and `0x58`. Stall
 percentages need every signal group and an active-warps denominator
 from the same TPC population. Periodic Start rejects bits 8, 11–12
-and 15–19 before writing registers. Multi-pass L2 hit rate and stalls,
-Tensor utilization, separate NVLink collection and device-wide sums remain open in
-[#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
-byte versus sector scaling awaits a live transfer measurement.
+and 15–19 before writing registers.
 
-The [verification results](../docs/verification.md) cover 609/609 core
-functions (851/851 including 242 loop definitions and bodies), with
-2,861 theorems across 28,638 audited declarations.
-Control-flow checks span 2,672 MIR bodies and 34,989 blocks in 44/44
-Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,179 production
-SLOC. The verified core accounts for 10,497 (30.71%) and the native
-TCB for 23,682 (69.29%). The latter includes 113 atomic adapter SLOC
-and 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI and 209 headers).
-The C ABI exports 56 functions, including all 48 baseline symbols.
+Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
+open for multi-pass L2 hit rate and stalls, live-GPU SM-per-TPC roll-up
+calibration, multi-FBP unicast addresses, NVLink routing, Tensor utilization
+percentages and DRAM byte versus sector scaling. The inherited snapshot
+worker uses `pthread_join` without a timeout. Bounding that shutdown wait
+is a separate follow-up.
+
+The [verification results](../docs/verification.md) cover 629/629 core
+functions (883/883 including 254 loop definitions and bodies), with
+2,958 theorems across 29,645 audited declarations.
+Control-flow checks span 2,709 MIR bodies and 35,534 blocks in 44/44
+Rust files, with 1,232 `Requires` claims in 1,230 theorems.
+The [source budget](../tests/budget.sh) counts 34,621 production
+SLOC. The verified core accounts for 10,823 (31.26%) and the native
+TCB for 23,798 (68.74%). The latter includes 113 atomic adapter SLOC
+and 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI and 211 headers).
+The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,869 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
-Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 50 collector, 3 CUPTI and 85 standalone OpenRM tests pass.
+All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
 The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.

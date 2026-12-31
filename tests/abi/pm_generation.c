@@ -79,20 +79,26 @@ int main(void) {
     assert(!rupti_pm_attach(&src));
     assert(!rupti_pm_peaks(0, current) && current[2] && current[2] != original[2]);
 
+    typedef int (*drain_fn)(uint32_t, uint64_t, rupti_full_snapshot *, size_t, size_t *, int *, uint64_t *);
+    const drain_fn drains[] = {rupti_pm_stream_drain_gen, rupti_pm_stream_drain_status_gen};
     for (int stale = 0; stale <= 1; ++stale) {
         uint64_t gen = stale ? original[2] : 0;
         int expected = stale ? -ENODEV : -EINVAL;
         assert(rupti_pm_auto_close_gen(0, gen) == expected);
         assert(rupti_pm_stream_start_gen(0, 100000, gen, 0) == expected);
         assert(rupti_pm_stream_stop_gen(0, gen) == expected);
-        assert(rupti_pm_stream_drain_gen(0, gen, &packet, 1, &count, &overflow, &peak) == expected);
+        for (size_t i = 0; i < sizeof drains / sizeof *drains; ++i)
+            assert(drains[i](0, gen, &packet, 1, &count, &overflow, &peak) == expected);
     }
-    assert(rupti_pm_stream_drain_gen(0, original[2], NULL, 1, &count, &overflow, NULL) == -EINVAL);
-    assert(rupti_pm_stream_drain_gen(0, original[2], &packet, 1, NULL, &overflow, NULL) == -EINVAL);
-    assert(rupti_pm_stream_drain_gen(0, original[2], &packet, 1, &count, NULL, NULL) == -EINVAL);
-    assert(rupti_pm_stream_drain_gen(0, original[2], NULL, 0, &count, &overflow, NULL) == -ENODEV);
-    assert(rupti_pm_stream_drain_gen(0, original[2], &packet, 1, &count, &overflow,
-                                     (uint64_t *)((char *)storage + 1)) == -EINVAL);
+    for (size_t i = 0; i < sizeof drains / sizeof *drains; ++i) {
+        drain_fn drain = drains[i];
+        assert(drain(0, original[2], NULL, 1, &count, &overflow, NULL) == -EINVAL);
+        assert(drain(0, original[2], &packet, 1, NULL, &overflow, NULL) == -EINVAL);
+        assert(drain(0, original[2], &packet, 1, &count, NULL, NULL) == -EINVAL);
+        assert(drain(0, original[2], NULL, 0, &count, &overflow, NULL) == -ENODEV);
+        assert(drain(0, original[2], &packet, 1, &count, &overflow,
+                     (uint64_t *)((char *)storage + 1)) == -EINVAL);
+    }
     assert(packet.time == 99 && count == 17 && overflow == 23 && peak == 42);
     assert(!rupti_pm_peaks(0, check) && !memcmp(check, current, sizeof check));
     assert(!rupti_pm_auto_close_gen(0, current[2])); // Borrowed, still attached.
