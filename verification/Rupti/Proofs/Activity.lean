@@ -692,6 +692,8 @@ theorem etbl_stream_arg_slot_spec (domain id : U32) :
     activity.etbl_stream_arg_slot domain id ⦃ s =>
       (-2 ≤ s.val ∧ s.val ≤ 8) ∧
       (domain ≠ 6#u32 ∧ domain ≠ 7#u32 → s = (-1)#i32) ∧
+      ((domain = 6#u32 ∧ (id = 514#u32 ∨ id = 515#u32)) ∨
+       (domain = 7#u32 ∧ (id = 311#u32 ∨ id = 312#u32)) → s = 1#i32) ∧
       (domain = 6#u32 ∧ (id = 62#u32 ∨ id = 64#u32) → s = 2#i32) ∧
       (domain = 6#u32 ∧ (id = 67#u32 ∨ id = 798#u32 ∨ id = 799#u32) → s = 3#i32) ∧
       (domain = 6#u32 ∧ (id = 778#u32 ∨ id = 779#u32) → s = 4#i32) ∧
@@ -701,11 +703,12 @@ theorem etbl_stream_arg_slot_spec (domain id : U32) :
        (domain = 7#u32 ∧ (id = 430#u32 ∨ id = 431#u32)) → s = (-2)#i32) ⦄ := by
   obtain ⟨s, ret, bounds⟩ := stream_slot_range domain id
   rw [ret, spec_ok]
-  refine ⟨bounds, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨bounds, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rintro ⟨h6, h7⟩
     unfold activity.etbl_stream_arg_slot at ret
     rw [ite_eq_right h7, ite_eq_right h6] at ret
     exact RustM.ok_injective ret.symm
+  · rintro (⟨rfl, rfl | rfl⟩ | ⟨rfl, rfl | rfl⟩) <;> exact RustM.ok_injective ret.symm
   · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
   · rintro ⟨rfl, rfl | rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm
   · rintro ⟨rfl, rfl | rfl⟩ <;> exact RustM.ok_injective ret.symm

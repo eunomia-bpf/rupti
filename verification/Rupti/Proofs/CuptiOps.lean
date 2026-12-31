@@ -164,15 +164,20 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
         ¬(stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) →
         (stream.val ≤ 1 ∨ is_default = true) →
-        p.1 = 0#i32 ∧ (has_ctx = true → p.2 = ctx_def)) ∧
+        (has_ctx = false → p.1 = 0#i32) ∧
+        (has_ctx = true → ctx_def ≠ 0#u32 → p = (0#i32, ctx_def)) ∧
+        (has_ctx = true → ctx_def = 0#u32 → p = (12#i32, 0#u32))) ∧
       (p.1 = 12#i32 ↔
         ¬in_fork ∧ ¬invalid_out ∧ thread_default.val ≤ 1 ∧
-        stream.val > 2 ∧ is_default = false ∧ stream_uid = 0#u32) ∧
+        ((stream.val > 2 ∧ is_default = false ∧ stream_uid = 0#u32) ∨
+         (¬(stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) ∧
+          (stream.val ≤ 1 ∨ is_default = true) ∧ has_ctx = true ∧ ctx_def = 0#u32))) ∧
       (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
         stream.val > 2 → is_default = false → stream_uid ≠ 0#u32 →
         p = (0#i32, stream_uid)) ⦄ := by
   unfold stream_id_route
   cases in_fork <;> cases invalid_out <;> cases is_default <;> cases has_ctx <;> step*
+  all_goals simp_all [global_simps]
 
 @[step] theorem metadata_handle_status_spec
     (in_fork null_handle invalid_out : Bool) (resolved_uid : U32) :

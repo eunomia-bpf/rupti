@@ -487,4 +487,70 @@ theorem activity_failed_implicit {trace k}
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::emit_work_rs" :=
   excludes_walk [9, 10, 11] (by decide +kernel) path (by decide +kernel)
 
+-- The stream used by the selector is also the one written to the record.
+theorem activity_graph_node_scope :
+    let f := cupti_dyn_graph_emit_bank_records
+    blockMatches f 29 "Switch" [30, 31]
+      ["_77 = copy w.stream", "_76 = move _77 != const 0u32", "if move _76"] ∧
+    blockMatches f 30 "Goto" [32] ["strm = copy w.stream"] ∧
+    blockMatches f 31 "Goto" [32] ["strm = copy (*launch).stream"] ∧
+    blockMatches f 32 "rupti_cupti::buffers::selected" [33, 83]
+      ["_79 = copy filter", "_81 = copy (*launch).context", "_82 = copy strm",
+       "_80 = (move _81, move _82)", "_78 = selected(move _79, move _80)"] ∧
+    blockMatches f 33 "Switch" [34, 78] ["if move _78"] ∧
+    blockMatches f 78 "Goto" [80] ["retained = const true"] ∧
+    blockMatches f 12 "Goto" [43] ["_164 = copy retained", "_0 = ~(move _164)"] ∧
+    blockMatches f 55 "rupti_cupti::graph_work_rs" [56, 83]
+      ["_133 = copy strm", "(move _129, move _131, move _132, move _133)"] := by
+  decide +kernel
+
+theorem activity_graph_cached_row :
+    let f := cupti_dyn_graph_emit_bank_records
+    blockMatches f 17 "Switch" [18, 19]
+      ["_58 = copy (*word)", "_59 = copy bit", "_57 = move _58 & move _59",
+       "_56 = move _57 != const 0u64", "if move _56"] ∧
+    blockMatches f 18 "Goto" [81] ["goto bb81"] ∧
+    blockMatches f 81 "Goto" [10] ["goto bb10"] ∧
+    blockMatches f 34 "Switch" [35, 44]
+      ["_85 = copy (*ds).cached", "_87 = copy bank_6", "_86 = const 1u64 wrap.<< move _87",
+       "_84 = move _85 & move _86", "_83 = move _84 == const 0u64", "if move _83"] ∧
+    blockMatches f 35 "core::option::is_some_and" [36, 83]
+      ["_91 = &(*ds)", "_92 = &bank_6", "_93 = &raw", "_88 = is_some_and"] ∧
+    blockMatches cupti_dyn_graph_emit_bank_records_call_once 0 "rupti_cupti::dyn_graph::copy_bank" [1, 2]
+      ["_7 = copy f", "(move _4, move _5, move _6, move _7)"] ∧
+    blockMatches f 36 "Switch" [37, 40] ["if move _88"] ∧
+    blockMatches f 39 "Goto" [45] ["(*ds).cached = copy (*ds).cached | move _100"] ∧
+    blockMatches f 44 "Goto" [45] ["goto bb45"] ∧
+    blockMatches f 45 "core::cmp::impls::min" [46, 83] ["_102 = copy bit", "(*word) = copy (*word) | move _102"] := by
+  decide +kernel
+
+theorem activity_graph_wrapped_head :
+    let f := cupti_dyn_graph_drain_selected
+    blockMatches cupti_dyn_graph_DYN_BANKS 0 "Return" [] ["_0 = const 64usize"] ∧
+    blockMatches f 30 "core::num::wrapping_add" [31, 46]
+      ["_60 = copy head", "_61 = copy j", "wrapping_add(move _60, move _61)"] ∧
+    blockMatches f 31 "core::bool::then_some" [32, 46]
+      ["_58 = cast<usize>(move _59)", "_62 = read DYN_BANKS wrap.- const 1usize",
+       "bank_57 = move _58 & move _62", "_65 = copy bank_57", "_67 = copy filter", "_69 = copy entered"] ∧
+    blockMatches f 32 "rupti_cupti::dyn_graph::emit_bank_records" [33, 46]
+      ["_63 = emit_bank_records", "(move _64, move _65, move _66, move _67, move _68)"] ∧
+    blockMatches f 33 "Switch" [34, 41] ["if move _63"] ∧
+    blockMatches f 41 "Goto" [23] ["goto bb23"] ∧
+    blockMatches f 36 "Switch" [37, 39]
+      ["_78 = copy (*ds).ring.head", "_77 = cast<usize>(move _78)", "_79 = copy bank_57",
+       "_76 = move _77 == move _79", "if move _76"] ∧
+    blockMatches f 37 "rupti_cupti::timing::stamp_shift_rs" [38, 46]
+      ["_82 = &mut (*ds).ring", "(move _81, const false)"] := by
+  decide +kernel
+
+theorem activity_destroy_context_only :
+    let f := cupti_dispatch_driver_metadata
+    blockMatches f 4 "Switch" [5, 7, 9, 11, 14, 21, 24] ["1u8: bb5"] ∧
+    blockMatches f 5 "rupti_cupti::registries::forget_context" [6, 27]
+      ["_8 = copy (*p)", "_7 = cast_with_exposed<*mut c_void>(move _8)", "forget_context(move _7)"] ∧
+    blockMatches f 6 "Goto" [25] ["goto bb25"] ∧
+    blockMatches f 25 "Goto" [26] ["goto bb26"] ∧
+    blockMatches f 26 "Return" [] ["return;"] := by
+  decide +kernel
+
 end Flow.RuntimeOrder

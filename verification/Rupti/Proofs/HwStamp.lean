@@ -855,10 +855,10 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
           (id = 214#u32 ∨ id = 225#u32 ∨ id = 228#u32 ∨ id = 235#u32 ∨
            id = 236#u32 ∨ id = 239#u32 ∨ id = 240#u32 ∨ id = 242#u32 ∨ id = 244#u32 ∨
            id = 246#u32 ∨ id = 247#u32 ∨ id = 250#u32 ∨ id = 270#u32 ∨
-           id = 371#u32 ∨ id = 431#u32 ∨ id = 442#u32 ∨ id = 506#u32)) ∨
+           id = 312#u32 ∨ id = 371#u32 ∨ id = 431#u32 ∨ id = 442#u32 ∨ id = 506#u32)) ∨
         (domain ≠ 7#u32 ∧
           ((418 ≤ id.val ∧ id.val ≤ 442) ∨
-           id = 478#u32 ∨ id = 588#u32 ∨ id = 653#u32 ∨ id = 777#u32 ∨
+           id = 478#u32 ∨ id = 515#u32 ∨ id = 588#u32 ∨ id = 653#u32 ∨ id = 777#u32 ∨
            id = 779#u32 ∨ id = 797#u32 ∨ id = 799#u32)) ⦄ := by
   unfold etbl_is_ptsz_api runtime_ptsz
   by_cases hd : domain = 7#u32
@@ -876,12 +876,13 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
     by_cases h10 : id = 247#u32; · simp [h10, spec_ok]
     by_cases h11 : id = 250#u32; · simp [h11, spec_ok]
     by_cases h12 : id = 270#u32; · simp [h12, spec_ok]
+    by_cases hg : id = 312#u32; · simp [hg, spec_ok]
     by_cases h13 : id = 371#u32; · simp [h13, spec_ok]
     by_cases h14 : id = 431#u32; · simp [h14, spec_ok]
     by_cases h15 : id = 442#u32; · simp [h15, spec_ok]
     by_cases h16 : id = 506#u32
     · simp [h16, spec_ok]
-    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, hq, spec_ok]
+    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, hq, hg, spec_ok]
   · simp only [hd, ↓reduceIte, false_and, false_or, ne_eq, not_false_eq_true, true_and]
     by_cases hr : id >= 418#u32 ∧ id <= 442#u32
     · have hlo : id >= 418#u32 := hr.1
@@ -891,6 +892,7 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
     · have hnv : ¬(418 ≤ id.val ∧ id.val ≤ 442) := by
         intro h; exact hr ⟨by scalar_tac, by scalar_tac⟩
       by_cases h1 : id = 478#u32; · simp [h1, spec_ok]
+      by_cases hg : id = 515#u32; · simp [hg, spec_ok]
       by_cases h2 : id = 588#u32; · simp [h2, spec_ok]
       by_cases h3 : id = 653#u32; · simp [h3, spec_ok]
       by_cases h4 : id = 777#u32; · simp [h4, spec_ok]
@@ -899,8 +901,8 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
       by_cases h7 : id = 799#u32; · simp [h7, spec_ok]
       by_cases hlo : id >= 418#u32
       · have hnhi : ¬(id <= 442#u32) := fun hh => hr ⟨hlo, hh⟩
-        simp [hlo, hnhi, hnv, h1, h2, h3, h4, h5, h6, h7, spec_ok]
-      · simp [hlo, hnv, h1, h2, h3, h4, h5, h6, h7, spec_ok]
+        simp [hlo, hnhi, hnv, h1, hg, h2, h3, h4, h5, h6, h7, spec_ok]
+      · simp [hlo, hnv, h1, hg, h2, h3, h4, h5, h6, h7, spec_ok]
 
 theorem etbl_update_v2_dispatch_spec (node_type : I32) :
     etbl_update_v2_dispatch node_type ⦃ res =>

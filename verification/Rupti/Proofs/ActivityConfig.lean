@@ -3,6 +3,14 @@ import Rupti.Extraction
 open Aeneas Aeneas.Std RustM WP rupti
 namespace ActivityConfig
 
+-- Both graph launch ABIs pass the stream immediately after the executable.
+theorem graph_launch_slots :
+    activity.etbl_stream_arg_slot 6#u32 514#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 6#u32 515#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 311#u32 = ok 1#i32 ∧
+    activity.etbl_stream_arg_slot 7#u32 312#u32 = ok 1#i32 := by
+  repeat' constructor
+
 -- Query, synchronize and wait use the first argument. Event recording
 -- uses the second. Event-only and context/device calls have no stream.
 theorem sync_stream_slots :
