@@ -3374,13 +3374,26 @@ theorem state_measure_clock_can_call_before_first_read :
     Requires «cupti_state_measure_clock_rate» 3 "Indirect" "rupti_cupti::state::can_call" :=
   requires_of_cut _ _ _ _ [0, 1, 42] (by decide +kernel) (by decide +kernel)
 
-theorem state_init_foreign_pid_before_fork_marker :
-    Requires «cupti_state_rust_cupti_init» 3 "rupti_cupti::state::install_fork_marker" "rupti_cupti::state::foreign_pid" :=
+theorem state_init_marker_before_atfork :
+    Requires cupti_state_rust_cupti_init 1 "rupti_cupti::state::pthread_atfork" "rupti_cupti::state::install_fork_marker" :=
   requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 
+theorem state_init_atfork_before_foreign_pid :
+    Requires cupti_state_rust_cupti_init 2 "rupti_cupti::state::foreign_pid" "rupti_cupti::state::pthread_atfork" :=
+  requires_of_cut _ _ _ _ [0, 1, 33] (by decide +kernel) (by decide +kernel)
+
+theorem state_init_child_handler :
+    let f := cupti_state_rust_cupti_init
+    blockMatches f 0 "rupti_cupti::state::install_fork_marker" [1, 33] ["marker_ok = install_fork_marker()"] ∧
+    blockMatches f 1 "rupti_cupti::state::pthread_atfork" [2, 33]
+      ["_4 = Option::None", "_5 = Option::None", "_7 = fn_def_to_fn_ptr(const on_fork)",
+       "_6 = Option::Some { _0: move _7 }", "_3 = pthread_atfork(move _4, move _5, move _6)"] ∧
+    blockMatches f 2 "rupti_cupti::state::foreign_pid" [3, 33] ["atfork_ok = move _3 == const 0i32"] := by
+  decide +kernel
+
 theorem state_init_foreign_pid_before_nvtx_env :
-    Requires «cupti_state_rust_cupti_init» 26 "rupti_cupti::state::configure_nvtx_injection_env" "rupti_cupti::state::foreign_pid" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_rust_cupti_init 31 "rupti_cupti::state::configure_nvtx_injection_env" "rupti_cupti::state::foreign_pid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 33] (by decide +kernel) (by decide +kernel)
 
 theorem state_shutdown_gate_before_fetch_or :
     Requires «cupti_state_rust_cupti_shutdown» 1 "core::sync::atomic::fetch_or" "rupti::ring::gate_operand" :=
