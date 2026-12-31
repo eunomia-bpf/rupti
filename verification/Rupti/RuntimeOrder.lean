@@ -3380,20 +3380,30 @@ theorem state_init_marker_before_atfork :
 
 theorem state_init_atfork_before_foreign_pid :
     Requires cupti_state_rust_cupti_init 2 "rupti_cupti::state::foreign_pid" "rupti_cupti::state::pthread_atfork" :=
-  requires_of_cut _ _ _ _ [0, 1, 33] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 30] (by decide +kernel) (by decide +kernel)
 
 theorem state_init_child_handler :
     let f := cupti_state_rust_cupti_init
-    blockMatches f 0 "rupti_cupti::state::install_fork_marker" [1, 33] ["marker_ok = install_fork_marker()"] ∧
-    blockMatches f 1 "rupti_cupti::state::pthread_atfork" [2, 33]
+    blockMatches f 0 "rupti_cupti::state::install_fork_marker" [1, 30] ["_1 = install_fork_marker()"] ∧
+    blockMatches f 1 "rupti_cupti::state::pthread_atfork" [2, 30]
       ["_4 = Option::None", "_5 = Option::None", "_7 = fn_def_to_fn_ptr(const on_fork)",
        "_6 = Option::Some { _0: move _7 }", "_3 = pthread_atfork(move _4, move _5, move _6)"] ∧
-    blockMatches f 2 "rupti_cupti::state::foreign_pid" [3, 33] ["atfork_ok = move _3 == const 0i32"] := by
+    blockMatches f 2 "rupti_cupti::state::foreign_pid" [3, 30]
+      ["atfork_ok = move _3 == const 0i32", "_9 = rupti_cupti::state::foreign_pid()"] ∧
+    blockMatches f 3 "Switch" [4, 5] ["if move _9"] ∧
+    blockMatches f 4 "Goto" [6] ["registered = const false"] ∧
+    blockMatches f 5 "Goto" [6] ["registered = copy atfork_ok"] ∧
+    blockMatches f 6 "Switch" [11, 7] ["_10 = copy registered", "if move _10"] ∧
+    blockMatches f 7 "core::sync::atomic::load" [8, 30]
+      ["_14 = &GENERATION", "_13 = &(*_14)", "_12 = core::sync::atomic::", "(move _13, move _15)"] ∧
+    blockMatches f 8 "rupti::ring::fork_event" [9, 30] ["g = fork_event(move _12, const false, const false)"] ∧
+    blockMatches f 9 "core::sync::atomic::store" [10, 30]
+      ["_18 = &GENERATION", "_17 = &(*_18)", "_19 = copy g", "(move _17, move _19, move _20)"] := by
   decide +kernel
 
 theorem state_init_foreign_pid_before_nvtx_env :
-    Requires cupti_state_rust_cupti_init 31 "rupti_cupti::state::configure_nvtx_injection_env" "rupti_cupti::state::foreign_pid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 33] (by decide +kernel) (by decide +kernel)
+    Requires cupti_state_rust_cupti_init 28 "rupti_cupti::state::configure_nvtx_injection_env" "rupti_cupti::state::foreign_pid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 30] (by decide +kernel) (by decide +kernel)
 
 theorem state_shutdown_gate_before_fetch_or :
     Requires «cupti_state_rust_cupti_shutdown» 1 "core::sync::atomic::fetch_or" "rupti::ring::gate_operand" :=

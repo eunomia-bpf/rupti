@@ -826,10 +826,12 @@ fn configure_nvtx_injection_env() {
 
 #[no_mangle]
 pub(crate) extern "C" fn rust_cupti_init() {
-    // Older QEMU can report success without wiping the page. Always register both.
-    let marker_ok = install_fork_marker();
+    // Older QEMU can report madvise success without wiping the page.
+    // Always install the wipe marker as the primary pre-userspace signal,
+    // and require child-only pthread_atfork registration to succeed.
+    let _ = install_fork_marker();
     let atfork_ok = unsafe { pthread_atfork(None, None, Some(on_fork)) } == 0;
-    let registered = !foreign_pid() && (marker_ok || atfork_ok);
+    let registered = !foreign_pid() && atfork_ok;
     if !registered {
         let g = ring::fork_event(GENERATION.load(Ordering::Relaxed), false, false);
         GENERATION.store(g, Ordering::SeqCst);
