@@ -178,13 +178,17 @@ so `cuptiProfilerHostGetRangeName` clears the output and returns
 The host API tracks canonical formulas in a 64-bit set. Each descriptor
 projects to a subset of the 20 physical snapshot words. The eight-byte
 ConfigImage retains the v1 signature and a 32-bit physical slot mask.
-Host initialization validates a supplied chip name and copies the mask
-from a supplied eight-byte counter availability image. The API has no
-length field for that pointer. AddMetrics checks the combined mask before
-changing the host plan. Conflicting routes such as SM0 and L1 return
-`CUPTI_ERROR_NOT_SUPPORTED` (27), including when querying the pass count
-of an incompatible image. `gpu__time_duration.sum` uses the sample timestamps.
-Only a duration-only plan needs elapsed slot 4 as its timing source.
+Host initialization requires a nonempty chip name. A missing or empty name
+returns 1 and an unknown name returns 46. The maximum metric count query
+allows a null name. The host copies the eight-byte availability image mask
+when provided, otherwise it uses the chip limit. GB20B excludes DRAM.
+AddMetrics, GetConfigImage, GetNumOfPasses and owned SetConfig require
+every requested word to be available and routable in one pass. SM0 with
+L1 and NVLink with LTS both return `CUPTI_ERROR_NOT_SUPPORTED` (27).
+Borrowed snapshot providers can supply additional words to SetConfig.
+A standalone duration plan selects elapsed slot 4 to start sampling.
+Sizing and evaluating `gpu__time_duration.sum` use timestamps alone,
+including on Tensor-only and L1-only streams.
 Evaluation checks that all requested inputs exist before copying any
 results. Aliases share a formula. The library supports 256 simultaneous
 host objects independently of its 16 device slots. When no external collector is
@@ -211,9 +215,10 @@ New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
 16-byte v1 headers retain `PLAN_SIGNATURE` (`0x52555032`). Readers check
 both header size and signature. Passing the first 120 bytes of a 136-byte
 v2 image to evaluation or counter data info returns `CUPTI_ERROR_INVALID_PARAMETER`
-(1). A genuine 120-byte v1 image remains readable. Raw counters, SM metrics
-and rates retain their values. Legacy headers lack peak rates, so DRAM and
-LTS throughput percentages evaluate to 0%. Vendor images remain incompatible.
+(1). A genuine 120-byte v1 image remains readable. Raw counters and SM
+metrics retain their values. Legacy headers lack peak rates, so DRAM and
+LTS throughput percentages evaluate to 0% and the LTS sector rate returns
+27. Vendor images remain incompatible.
 
 Supported metric groups (58 spellings across 41
 formulas, up to 127-byte names):
@@ -335,7 +340,8 @@ calling start or stop. A failed backend start releases both mappings and
 retains the identity for retry on the same object. Each Start resets LTS
 to zero.
 
-For an identified session, `rupti_pm_stream_drain_gen` checks the generation
+For an identified session, CUPTI prefers `rupti_pm_stream_drain_status_gen`
+and falls back to `rupti_pm_stream_drain_gen`. Each checks the generation
 and writes the stream’s LTS rate through its optional seventh argument,
 `uint64_t *lts_peak_out`, under the same slot lock. A successful read
 reports zero if the clock is unavailable. CUPTI keeps the maximum rate
@@ -343,7 +349,7 @@ across successful rounds without a separate peak query. This includes
 deferred tails and empty final reads. Restarting DMA on that collector
 cannot change the peak already captured for the stopped session.
 
-Without this callback, CUPTI checks a saved identity before every read,
+Without either callback, CUPTI checks a saved identity before every read,
 up to 16 times per pull. A nonempty batch, overflow or empty stopped read
 requires another check of the generation and DRAM rate before Decode
 copies samples or reports completion. A failed check preserves the image,
@@ -489,7 +495,7 @@ to decide what to do next.
 
 * `OTHER` (0) means the image has space and a hardware drain is still
   pending. Call Decode again. Stop can skip a drain to retry a peak.
-  The first empty overflow after Stop keeps the tail open for one more
+  The first retryable empty overflow after Stop keeps the tail open for one more
   drain. A full ring or 16 rounds also defer completion.
 * `COUNTER_DATA_FULL` (1) takes precedence when the image is full.
   Continue with a fresh image.
@@ -536,7 +542,7 @@ and the stopped flush. It returns the committed prefix or `-EAGAIN` for
 an empty prefix. The next successful recovery reports overflow even if
 the driver has cleared the bit.
 
-If Stop receives a generation-bound overflow with no packets and the ring
+If Stop receives a retryable generation-bound overflow with no packets and the ring
 is empty, the first Decode on an empty image returns `overflow = 1`, zero samples and `OTHER`
 without another read. The second Decode retries the tail. A replacement
 returns 27 with the image, overflow and stop reason unchanged. A second
@@ -560,15 +566,19 @@ empty confirmation, terminal overflow and late packets. It ends when
 A stale generation then returns `-ENODEV`. A failed Start leaves ownership
 unchanged.
 
-**CUPTI confirms stopped exhaustion with an empty non-overflow read** (`count == 0`
-and `ov == 0`) **or a second consecutive stopped empty overflow**.
+A clean empty read, a second consecutive empty overflow or an explicit
+terminal gap confirms stopped exhaustion. The status-aware drain reports
+2 when the collector releases the restart guard on a gap, including the
+first read of a confirmed incomplete final trigger. CUPTI clears `dma_more`,
+reports overflow once and ends an empty ring with `END_OF_RECORDS`.
+This prevents a later Decode from reading a replacement stream on the
+same generation. Older Boolean drains cannot signal early termination.
 The confirming call must have output capacity. A zero-capacity probe
 preserves a pending tail and leaves a clean, idle stream available.
 Late packets, a partial read, failed confirmation or first hardware overflow
 re-arm the restart guard after a previous empty read. A
 nonempty short read keeps `tail_pending` set even if it flushes the last
-snapshot. Apart from a confirmed incomplete final trigger,
-a matching collector Start returns `-EBUSY` until the confirming
+snapshot. A matching collector Start returns `-EBUSY` until the confirming
 `(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
 point. Until then it reads again in the same pull if ring space and the
 16-round budget permit. A read error preserves the overflow retry count. A successful
@@ -656,7 +666,10 @@ LTS sectors/s, 100 µs and 900 µs pass. At 3.9 ms a 102% burst would wrap
 to 5,998,568 sectors, so evaluation rejects that window. The LTS denominator
 remains the sustained rate.
 
-For DMA images, missing peaks or zero elapsed time give 0%.
+For DMA percentage metrics, missing peaks or zero elapsed time give 0%.
+The LTS sector rate (ID 41) requires a nonzero peak to bound wrap.
+Both v1 images and v2 images with a zero LTS peak return 27 for that rate
+and leave the entire output array unchanged.
 Percentages are clamped to [0, 100] and rounded down to eight decimal
 places. Nsight Compute can exceed 100% on mixed-port L2 microbenchmarks.
 
@@ -706,18 +719,18 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 626/626 core
-functions (880/880 including 254 loop definitions and bodies), with
-2,922 theorems across 29,422 audited declarations.
-Control-flow checks span 2,702 MIR bodies and 35,432 blocks in 44/44
-Rust files, with 1,223 `Requires` claims in 1,221 theorems.
-The [source budget](../tests/budget.sh) counts 34,523 production
-SLOC. The verified core accounts for 10,795 (31.27%) and the native
-TCB for 23,728 (68.73%). The latter includes 113 atomic adapter SLOC
-and 23,615 FFI/C SLOC (2,425 FFI, 20,981 CUPTI and 209 headers).
-The C ABI exports 56 functions, including all 48 baseline symbols.
+The [verification results](../docs/verification.md) cover 629/629 core
+functions (883/883 including 254 loop definitions and bodies), with
+2,937 theorems across 29,522 audited declarations.
+Control-flow checks span 2,708 MIR bodies and 35,510 blocks in 44/44
+Rust files, with 1,227 `Requires` claims in 1,225 theorems.
+The [source budget](../tests/budget.sh) counts 34,598 production
+SLOC. The verified core accounts for 10,823 (31.28%) and the native
+TCB for 23,775 (68.72%). The latter includes 113 atomic adapter SLOC
+and 23,662 FFI/C SLOC (2,457 FFI, 20,994 CUPTI and 211 headers).
+The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,866 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,868 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 

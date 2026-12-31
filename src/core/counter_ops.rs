@@ -2403,3 +2403,17 @@ pub fn cuda_pci_status(rc: i32) -> i32 {
         _ => -5,
     }
 }
+
+/// Status-aware readers can distinguish a gap that released the restart
+/// guard from an ordinary overflow requiring a follow-up read.
+pub const TERMINAL_GAP: i32 = 2;
+
+pub fn drain_status(overflow: bool, streaming: bool, tail_pending: bool, detailed: bool) -> i32 {
+    if !overflow {
+        0
+    } else if detailed && !streaming && !tail_pending {
+        TERMINAL_GAP
+    } else {
+        1
+    }
+}

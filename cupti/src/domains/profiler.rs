@@ -4,7 +4,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 
-use rupti::counter_ops::{FullSnapshot, Snapshot};
+use rupti::counter_ops::{FullSnapshot, Snapshot, TERMINAL_GAP};
 use rupti::cupti_ops::{
     fnv1a_bytes, profiler_backend_status, profiler_configure_check, profiler_data_size,
     profiler_deadline_catchup, profiler_decode_stop_reason, profiler_dma_limit,
@@ -15,8 +15,9 @@ use rupti::cupti_ops::{
     PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_MAX_HOSTS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_formula, formula, formula_bit, formula_slots, lts_window_representable, requested_routes,
-    sysclk_cycles_to_ns, throughput_window_representable, SampleRing,
+    chip_supported_mask, eval_formula, formula, formula_bit, formula_slots,
+    lts_window_representable, periodic_mask_feasible, sysclk_cycles_to_ns,
+    throughput_window_representable, SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -462,9 +463,7 @@ struct WirePlan {
 }
 impl WirePlan {
     fn feasible(self, available: u32) -> bool {
-        profiler_valid_plan(self.signature, self.mask)
-            && self.mask & !available == 0
-            && requested_routes(u32::MAX, self.mask) != 0
+        self.signature == PLAN_SIGNATURE && periodic_mask_feasible(self.mask, available)
     }
 }
 
@@ -712,6 +711,7 @@ static SYM_AUTO_OPEN_PEAKS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CLOSE_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_START_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_STOP_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static SYM_STREAM_DRAIN_STATUS_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_STREAM_DRAIN_GEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_FULL: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_BASIC: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -801,8 +801,9 @@ unsafe fn select_metrics(
             // A post-read timestamp cannot bound the interval between polled reads.
             let wrap_risk = match id {
                 31..=34 | 41 if header.session & SESSION_UNBOUNDED != 0 => true,
-                // Missing peaks retain the zero result for legacy images.
-                31 | 41 => {
+                41 => !lts_window_representable(header.peak_lts_sps, elapsed_ns),
+                // Missing peaks retain the zero percentage for legacy images.
+                31 => {
                     header.peak_lts_sps != 0
                         && !lts_window_representable(header.peak_lts_sps, elapsed_ns)
                 }
@@ -936,6 +937,18 @@ fn load_snap_fns(r: &mut Reader) {
     }
 }
 
+fn load_generation_drain() -> *mut c_void {
+    let status = ffi::load_rupti_sym(
+        &SYM_STREAM_DRAIN_STATUS_GEN,
+        c"rupti_pm_stream_drain_status_gen",
+    );
+    if status.is_null() {
+        ffi::load_rupti_sym(&SYM_STREAM_DRAIN_GEN, c"rupti_pm_stream_drain_gen")
+    } else {
+        status
+    }
+}
+
 unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c_int {
     let close_gen;
     unsafe {
@@ -960,10 +973,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
             &SYM_STREAM_STOP_GEN,
             c"rupti_pm_stream_stop_gen",
         ));
-        r.stream_drain_gen = fn_from_ptr(ffi::load_rupti_sym(
-            &SYM_STREAM_DRAIN_GEN,
-            c"rupti_pm_stream_drain_gen",
-        ));
+        r.stream_drain_gen = fn_from_ptr(load_generation_drain());
     }
     let (start, stop): (Option<UnitDevFn>, Option<UnitDevFn>) = unsafe {
         (
@@ -1331,7 +1341,9 @@ unsafe fn drain_dma_samples(
                     break;
                 }
                 (_, true, 0) => {
-                    ctrl.dma_ov_empty = !ctrl.dma_ov_empty;
+                    // The collector releases its restart guard atomically
+                    // with a terminal gap. Never read that session again.
+                    ctrl.dma_ov_empty = !ctrl.dma_ov_empty & (ov != TERMINAL_GAP);
                     *more_out = ctrl.dma_ov_empty;
                     break;
                 }
@@ -1752,7 +1764,7 @@ unsafe fn op_max_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if p.profiler_type == 0 {
         return 27;
     }
-    if !unsafe { supported_chip(p.p_chip_name) } {
+    if !p.p_chip_name.is_null() && unsafe { supported_chip(p.p_chip_name) }.is_none() {
         return 46;
     }
     p.max_metrics_per_pass = PM_COUNTER_SLOTS;
@@ -1769,18 +1781,13 @@ unsafe fn op_range_name(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     27
 }
 
-unsafe fn supported_chip(chip: *const c_char) -> bool {
-    if chip.is_null() {
-        return true;
-    }
+unsafe fn supported_chip(chip: *const c_char) -> Option<usize> {
     let mut buf = [0u8; MAX_METRIC_NAME_LEN];
-    let Some(name) = (unsafe { read_cstr_bounded(chip, &mut buf) }).and_then(|n| buf.get(..n))
-    else {
-        return false;
-    };
+    let len = unsafe { read_cstr_bounded(chip, &mut buf) }?;
+    let name = buf.get(..len)?;
     SUPPORTED_CHIPS
         .iter()
-        .any(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
+        .position(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
 }
 
 unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
@@ -1788,14 +1795,20 @@ unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if p.profiler_type != 1 {
         return 27;
     }
-    if !unsafe { supported_chip(p.p_chip_name) } {
-        return 46;
+    if !common::valid::<u8>(p.p_chip_name.cast(), 1)
+        || (p.p_chip_name as usize) < 4096
+        || unsafe { *p.p_chip_name } == 0
+    {
+        return 1;
     }
+    let Some(chip) = (unsafe { supported_chip(p.p_chip_name) }) else {
+        return 46;
+    };
     // The host ABI has no length field. A supplied availability image
     // points to one complete, potentially unaligned wire record.
     let image = p.p_counter_availability_image;
     let available = if image.is_null() {
-        PM_ALL_METRICS
+        chip_supported_mask(chip)
     } else {
         if !common::valid::<u8>(image, size_of::<WirePlan>()) {
             return 1;
@@ -1941,7 +1954,7 @@ unsafe fn op_data_size(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if rc != 0 {
         return rc;
     }
-    if ((MetricPlan { mask }).wire().mask & !ctrl.available) != 0 {
+    if ((MetricPlan { mask }).dependencies() & !ctrl.available) != 0 {
         return 27;
     }
     p.counter_data_size = total_bytes;
@@ -2179,6 +2192,9 @@ unsafe fn op_configure_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     }
     // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg`.
     let cfg = unsafe { &mut *(*slot).cfg.get() };
+    if cfg.reader.owns_collector() && !plan.feasible(ctrl.available) {
+        return 27;
+    }
     cfg.capacity = cap;
     cfg.interval = interval;
     ctrl.config = plan;

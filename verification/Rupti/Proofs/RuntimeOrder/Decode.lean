@@ -122,29 +122,40 @@ theorem profiler_time_trigger_no_clock_query {trace k}
     (path : Walk «cupti_profiler_op_configure_pm»
       (branchTarget «cupti_profiler_op_configure_pm» 23 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::metadata::sysclk_khz" :=
-  excludes_walk [33, 34, 35, 36, 37, 38, 39, 42, 43, 44] (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range' 33 20) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_missing_clock_no_conversion {trace k}
     (path : Walk «cupti_profiler_op_configure_pm»
       (branchTarget «cupti_profiler_op_configure_pm» 26 false) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti::pma::sysclk_cycles_to_ns" :=
-  excludes_walk [31, 32, 37, 42, 43] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [31, 32, 45, 50, 51] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_configure_valid_before_read :
     Requires «cupti_profiler_op_configure_pm» 22 "core::ptr::const_ptr::read_unaligned" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 41, 42, 43, 44] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 20 ++ [49, 50, 51, 52]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_configure_clock_before_conversion :
     Requires «cupti_profiler_op_configure_pm» 27 "rupti::pma::sysclk_cycles_to_ns" "rupti_cupti::metadata::sysclk_khz" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 26 ++ List.range' 33 20) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_configure_read_before_check :
     Requires «cupti_profiler_op_configure_pm» 34 "rupti::cupti_ops::profiler_configure_check" "core::ptr::const_ptr::read_unaligned" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 40, 41, 42, 43, 44] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 23 ++ List.range' 48 5) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_configure_check_before_cfg_borrow :
-    Requires «cupti_profiler_op_configure_pm» 38 "core::cell::get" "rupti::cupti_ops::profiler_configure_check" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 40, 41, 42, 43, 44] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_profiler_op_configure_pm» 37 "core::cell::get" "rupti::cupti_ops::profiler_configure_check" :=
+  requires_of_cut _ _ _ _ (List.range 35 ++ List.range' 45 8) (by decide +kernel) (by decide +kernel)
+
+theorem owned_config_checks_all_routes :
+    let f := cupti_profiler_op_configure_pm
+    blockMatches f 38 "rupti_cupti::profiler::owns_collector" [39, 52] ["&(*cfg).reader"] ∧
+    blockMatches f 39 "Switch" [40, 46] ["if move _73"] ∧
+    blockMatches f 40 "rupti_cupti::profiler::feasible" [41, 52] ["copy plan", "copy (*ctrl).available"] ∧
+    blockMatches cupti_profiler_feasible 1 "rupti::pma::periodic_mask_feasible" [2, 3]
+      ["copy self.mask", "copy available"] ∧
+    blockMatches f 41 "Switch" [42, 43] ["if move _75"] ∧
+    blockMatches f 43 "Goto" [44] ["_0 = const 27i32"] := by
+  decide +kernel
 
 theorem profiler_start_valid_plan_before_cfg_borrow :
     Requires «cupti_profiler_op_start_pm» 7 "core::cell::get" "rupti::cupti_ops::profiler_valid_plan" :=
@@ -390,14 +401,16 @@ theorem profiler_dma_stopped_overflow_termination :
     blockMatches f 50 "Switch" [51, 53] ["if copy _99._1"] ∧
     blockMatches f 51 "Switch" [52, 53] ["switch copy _99._2 -> 0usize: bb52"] ∧
     blockMatches f 52 "Goto" [54]
-      ["_104 = copy (*ctrl).dma_ov_empty; (*ctrl).dma_ov_empty = ~(move _104)",
-       "_105 = copy (*ctrl).dma_ov_empty; (*more_out) = move _105"] ∧
+      ["_105 = copy (*ctrl).dma_ov_empty; _104 = ~(move _105)",
+       "_107 = copy ov; _106 = move _107 != read TERMINAL_GAP",
+       "(*ctrl).dma_ov_empty = move _104 & move _106",
+       "_108 = copy (*ctrl).dma_ov_empty; (*more_out) = move _108"] ∧
     blockMatches f 53 "Goto" [54] ["(*ctrl).dma_ov_empty = const false"] := by
   decide +kernel
 
 -- Follow the extracted branches for stopped reads. The two outputs are the
 -- retry bit and more_out, in that order. The leaf assignments are checked above.
-private def stoppedRead (short overflow empty seen : Bool) : Bool × Bool :=
+private def stoppedRead (short overflow empty seen : Bool) (terminal : Bool := false) : Bool × Bool :=
   let f := cupti_profiler_drain_dma_samples
   let next := branchTarget f 44 short
   let kind := if next == 45 then branchTarget f next (!overflow) else next
@@ -405,8 +418,30 @@ private def stoppedRead (short overflow empty seen : Bool) : Bool × Bool :=
   let leaf := if stopped == 47 then branchTarget f stopped (!empty)
               else if stopped == 51 then branchTarget f stopped empty else stopped
   if leaf == 49 then (false, false)
-  else if leaf == 52 then (!seen, !seen)
+  else if leaf == 52 then (!seen && !terminal, !seen && !terminal)
   else (false, true)
+
+theorem terminal_gap_commit :
+    let f := cupti_profiler_pull_dma_samples
+    blockMatches counter_ops_TERMINAL_GAP 0 "Return" [] ["_0 = const 2i32"] ∧
+    blockMatches f 11 "Switch" [12, 17] ["copy overflow", "(*ctrl_30).dma_overflow =",
+      "_35 = copy more", "(*ctrl_30).dma_more = move _35"] ∧
+    blockMatches f 2 "Switch" [3, 5] ["copy (*ctrl_4).stopped"] ∧
+    blockMatches f 3 "Switch" [5, 4] ["copy (*ctrl_4).dma_more"] ∧
+    blockMatches f 4 "Goto" [18] ["_0 = const 0i32"] := by
+  decide +kernel
+
+-- Once the terminal gap has been reported, every subsequent stopped
+-- pull exits before the provider can supply replacement-session data.
+theorem terminal_gap_session_isolation (seen : Bool) {trace k}
+    (path : Walk cupti_profiler_pull_dma_samples
+      (branchTarget cupti_profiler_pull_dma_samples 3 (stoppedRead true true true seen true).2) trace k) :
+    (stoppedRead true true true seen true) = (false, false) ∧
+    ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::drain_dma_samples" := by
+  have done : stoppedRead true true true seen true = (false, false) := by
+    cases seen <;> decide +kernel
+  rw [done] at path
+  exact ⟨done, excludes_walk [4, 18] (by decide +kernel) path (by decide +kernel)⟩
 
 theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
     (positiveLimit : empty = true → short = true) :

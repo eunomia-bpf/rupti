@@ -2819,6 +2819,243 @@ private theorem loop_preserves {α β : Type} (body : α → RustM (ControlFlow 
 termination_by measure s
 decreasing_by exact next.2
 
+theorem chip_supported_mask_exact (idx : Usize) :
+    pma.chip_supported_mask idx = ok
+      (if idx.val = 8 ∨ idx.val = 9 then 0xf7#u32
+       else if 1 ≤ idx.val ∧ idx.val ≤ 7 then 0x66ff#u32 else 0#u32) := by
+  unfold pma.chip_supported_mask
+  generalize idx.val = n
+  split <;> simp [PmaProof.supported_exact, PmaProof.supported]; split_ifs <;> first | rfl | grind
+
+theorem periodic_mask_feasible_coverage (mask available : U32)
+    (accepted : pma.periodic_mask_feasible mask available = ok true) :
+    mask ≠ 0#u32 ∧ mask ≤ 1048575#u32 ∧ mask &&& ~~~available = 0#u32 ∧
+    ∃ routes, pma.requested_routes core.num.U32.MAX mask = ok routes ∧ routes ≠ 0#u32 ∧
+      mask &&& ~~~(PmaProof.armedCounters routes) = 0#u32 := by
+  simp only [pma.periodic_mask_feasible,PmaProof.all_metrics_exact,lift,bind_ok,bne_iff_ne] at accepted
+  split_ifs at accepted <;> simp at accepted
+  obtain ⟨routes,read,yes⟩ := bind_success accepted
+  simp [PmaProof.pmm_armed_counter_mask_exact] at yes
+  split at yes <;> simp at yes
+  exact ⟨by assumption,by scalar_tac,by tauto,routes,read,by scalar_tac,yes⟩
+
+private theorem clean_mux_routes {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (es : SlotErrors) (j : counter_ops.MuxJournal) (routes : U32) :
+    onReturn (counter_ops.program_stream_muxes_ops_loop inst os p v g m a es 0#u32 j routes 0#u32)
+      (fun r => r.2.2.2.1 = 0#u32 → r.1 = routes) := by
+  unfold counter_ops.program_stream_muxes_ops_loop
+  refine loop_preserves _ (fun s : O × SlotErrors × U32 × counter_ops.MuxJournal × U32 × U32 =>
+    s.2.2.1 = 0#u32 → s.2.2.2.2.1 = routes) _ (fun s => 202 - s.2.2.2.2.2.val) ?_
+      (os,es,0#u32,j,routes,0#u32) (fun _ => rfl)
+  rintro ⟨state,err,q,j,mask,i⟩ hj
+  dsimp only at hj
+  simp only [counter_ops.program_stream_muxes_ops_loop.body, lift, bind_ok, onReturn_bind,onReturn_if,onReturn_ok]
+  refine ⟨?_,fun _ => hj⟩
+  intro bound slots _
+  have inc (k : U32) (add : i + 1#u32 = ok k) : 202 - k.val < 202 - i.val := by
+    have h := @UScalar.add_equiv .U32 i 1#u32
+    simp only [add, RustM.match.ok] at h
+    scalar_tac
+  refine ⟨?_,fun _ k add => ⟨hj,inc k add⟩⟩
+  rintro _ (_|op) _
+  all_goals simp only [onReturn_if,onReturn_bind,onReturn_ok]
+  · exact ⟨fun _ => hj,fun _ k add => ⟨hj,inc k add⟩⟩
+  rintro ⟨⟨rc,ioctl,uncertain⟩,next,j'⟩ write
+  have nz : nextSeq q ≠ 0#u32 := by
+    have h := increment_saturating q
+    change ok (nextSeq q) ⦃ p => p.val = min 4294967295 (q.val + 1) ⦄ at h
+    rw [spec_ok] at h
+    scalar_tac
+  by_cases clean : rc = 0#i32
+  · subst rc
+    simp [onReturn_bind,onReturn_if,onReturn_ok,-Bool.forall_bool]
+    intro _ _
+    exact ⟨fun _ k a => ⟨hj,inc k a⟩,fun _ _ _ _ _ k a => ⟨hj,inc k a⟩⟩
+  have ne : rc.val ≠ 0 := by scalar_tac
+  simp [ne,record_stream_error_exact,onReturn_bind,onReturn_if,onReturn_ok,-Bool.forall_bool,nz]
+  exact ⟨fun _ _ _ => ⟨fun _ k a => inc k a,fun _ _ _ _ _ k a => inc k a⟩,fun _ k a => inc k a⟩
+
+private theorem routes_filter (mask physical routes : U32) (nz : mask ≠ 0#u32)
+    (read : pma.requested_routes core.num.U32.MAX mask = ok routes) :
+    pma.requested_routes physical mask = ok (routes &&& physical) := by
+  simp only [pma.requested_routes,nz,ite_false] at read ⊢
+  obtain ⟨selected,loopRun,result⟩ := bind_success read
+  rw [loopRun,bind_ok]
+  have all : selected &&& core.num.U32.MAX = selected := by
+    apply UScalar.eq_of_val_eq
+    change (selected.bv &&& BitVec.allOnes 32).toNat = _
+    rw [BitVec.and_allOnes]; rfl
+  simp only [lift,bind_ok,all] at result ⊢
+  split_ifs at result ⊢ <;> apply RustM.ok_injective at result <;> subst routes <;> try rfl
+  congr 1
+  apply UScalar.eq_of_val_eq
+  change (0#32).toNat = (0#32 &&& physical.bv).toNat
+  rw [BitVec.zero_and]
+
+private theorem or_flag (u c : U32) (b : Bool) :
+    (if b then u ||| c else u) = u ||| (if b then c else 0#u32) := by
+  cases b
+  · apply UScalar.eq_of_val_eq
+    change u.bv.toNat = (u.bv ||| 0#32).toNat
+    rw [BitVec.or_zero]
+  · rfl
+
+private theorem flag_bit (u : U32) (b : Bool) (i : Nat) :
+    (if b then u else 0#u32).bv.getLsbD i = (b && u.bv.getLsbD i) := by
+  cases b <;> simp
+
+private theorem or_bit (u v : U32) (i : Nat) :
+    (u ||| v).bv.getLsbD i = (u.bv.getLsbD i || v.bv.getLsbD i) := by
+  exact BitVec.getLsbD_or
+
+private theorem armed_bit (u : U32) (i : Nat) :
+    (PmaProof.armedCounters u).bv.getLsbD i =
+     ((u &&& 1#u32 != 0#u32) && (81#32).getLsbD i ||
+      (u &&& 2#u32 != 0#u32) && (32#32).getLsbD i ||
+      (u &&& 4#u32 != 0#u32) && (128#32).getLsbD i ||
+      (u &&& 8#u32 != 0#u32) && (2#32).getLsbD i ||
+      (u &&& 512#u32 != 0#u32) && (1544#32).getLsbD i ||
+      (u &&& 1024#u32 != 0#u32) && (4#32).getLsbD i ||
+      (u &&& 4096#u32 != 0#u32) && (24576#32).getLsbD i) := by
+  simp only [PmaProof.armedCounters,or_flag,or_bit,flag_bit]
+  rfl
+
+private theorem one_bit (u : U32) (k : Nat) (small : k < 32) :
+    (u &&& (⟨BitVec.twoPow 32 k⟩ : U32) != 0#u32) = u.bv.getLsbD k := by
+  change ((⟨u.bv &&& BitVec.twoPow 32 k⟩ : U32) != 0#u32) = _
+  rw [BitVec.and_twoPow]
+  split
+  · rename_i onBit
+    rw [onBit, bne_iff_ne]
+    intro h
+    have e := congrArg (fun u : U32 => u.bv.getLsbD k) h
+    change (BitVec.twoPow 32 k).getLsbD k = (0#32).getLsbD k at e
+    rw [BitVec.getLsbD_twoPow] at e
+    simp [small] at e
+  · rename_i off
+    simp [off]; rfl
+
+-- The seven physical units have disjoint output words. Checking the 32
+-- word positions suffices even for arbitrary symbolic route masks.
+private theorem armed_inter (u v : U32) :
+    PmaProof.armedCounters (u &&& v) = PmaProof.armedCounters u &&& PmaProof.armedCounters v := by
+  apply UScalar.eq_of_val_eq
+  apply congrArg BitVec.toNat
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  change _ = ((PmaProof.armedCounters u).bv &&& (PmaProof.armedCounters v).bv).getLsbD i
+  rw [BitVec.getLsbD_and,armed_bit,armed_bit,armed_bit]
+  have bit (k : Nat) (small : k < 32) (c : U32) (eq : c = ⟨BitVec.twoPow 32 k⟩) :
+      (u &&& v &&& c != 0#u32) = ((u &&& c != 0#u32) && (v &&& c != 0#u32)) := by
+    subst c
+    rw [one_bit _ _ small,one_bit _ _ small,one_bit _ _ small]
+    exact BitVec.getLsbD_and
+  simp only [bit 0 (by decide) 1#u32 rfl,bit 1 (by decide) 2#u32 rfl,
+    bit 2 (by decide) 4#u32 rfl,bit 3 (by decide) 8#u32 rfl,bit 9 (by decide) 512#u32 rfl,
+    bit 10 (by decide) 1024#u32 rfl,bit 12 (by decide) 4096#u32 rfl]
+  change i < 32 at hi
+  iterate 32
+    cases i
+    · simp +decide
+    rename_i i
+  omega
+
+private theorem coverage_inter (mask u v : U32)
+    (hu : mask &&& ~~~(PmaProof.armedCounters u) = 0#u32)
+    (hv : mask &&& ~~~(PmaProof.armedCounters v) = 0#u32) :
+    mask &&& ~~~(PmaProof.armedCounters (u &&& v)) = 0#u32 := by
+  rw [armed_inter]
+  have a := congrArg UScalar.bv hu
+  have b := congrArg UScalar.bv hv
+  change mask.bv &&& ~~~(PmaProof.armedCounters u).bv = 0#32 at a
+  change mask.bv &&& ~~~(PmaProof.armedCounters v).bv = 0#32 at b
+  apply UScalar.eq_of_val_eq
+  change (mask.bv &&& ~~~((PmaProof.armedCounters u).bv &&& (PmaProof.armedCounters v).bv)).toNat = _
+  rw [BitVec.not_and,BitVec.and_or_distrib_left,a,b]
+  rfl
+
+/-- The error sequence starts at zero and saturates. A clean return from
+    the actual mux loop therefore cannot have dropped a route. -/
+theorem feasible_mux_coverage {O : Type} (inst : counter_ops.CounterOs O)
+    (os muxed : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (es es' : SlotErrors) (j pending : counter_ops.MuxJournal)
+    (physical mux : U32)
+    (hardware : pma.stream_routes v j.available = ok physical)
+    (feasible : pma.periodic_mask_feasible j.required (PmaProof.armedCounters physical) = ok true)
+    (clean : counter_ops.program_stream_muxes_ops inst os p v (g,m,a) es 0#u32 j =
+      ok (mux,muxed,es',0#u32,pending)) :
+    j.required ≠ 0#u32 ∧ mux ≠ 0#u32 ∧
+    j.required &&& ~~~(PmaProof.armedCounters mux) = 0#u32 := by
+  obtain ⟨nz,_,avail,routes,read,_,cover⟩ := periodic_mask_feasible_coverage _ _ feasible
+  have selected := routes_filter _ physical _ nz read
+  rw [program_stream_muxes_ops_exact _ _ _ _ _ _ _ _ _ _ _ _ hardware selected] at clean
+  have eq : mux = routes &&& physical := clean_mux_routes inst os p v g m a es j _ _ clean rfl
+  rw [eq]
+  have both := coverage_inter _ _ _ cover avail
+  refine ⟨nz,?_,both⟩
+  intro none
+  rw [none] at both
+  have bv := congrArg UScalar.bv both
+  change j.required.bv &&& BitVec.allOnes 32 = 0#32 at bv
+  rw [BitVec.and_allOnes] at bv
+  exact nz (UScalar.eq_of_val_eq (congrArg BitVec.toNat bv))
+
+private theorem empty_banks_off (mask : U32) (base : Nat → U32) (n : Nat)
+    (empty : expectedBanks mask base n = []) :
+    ∀ i < n, mask.bv.getLsbD i = false := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    simp [expectedBanks] at empty
+    intro i lt
+    by_cases last : i = n
+    · subst i
+      simpa using empty.2
+    exact ih empty.1 i (by omega)
+
+/-- Start with the physical stream routes and an accepted mask. No
+    hypothesis assumes that the mux result is nonzero or covers a slot.
+    The first rank programs the peripheral banks once, and every active
+    rank programs the selected TPC banks in descriptor order. -/
+theorem periodic_programming_complete {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
+    (a : Array U32 32#usize) (es muxErrors : SlotErrors) (j pending : counter_ops.MuxJournal)
+    (physical mux : U32) (ranks : Nat) (state : Nat → Nat → O) (base : Nat → Nat → U32)
+    (hardware : pma.stream_routes v j.available = ok physical)
+    (feasible : pma.periodic_mask_feasible j.required (PmaProof.armedCounters physical) = ok true)
+    (clean : counter_ops.program_stream_muxes_ops inst os p v (g,m,a) es 0#u32 j =
+      ok (mux,state 0 0,muxErrors,0#u32,pending))
+    (ready : ReadyPlan inst p v g m a mux ranks state base)
+    (armed : Banks) (final : O) (bases : Banks) (es' : SlotErrors) (q' : U32) (count : Usize) (units : U32)
+    (run : counter_ops.program_stream_units_ops inst (state 0 0) p v g m a mux j.required
+      armed muxErrors 0#u32 = ok ((count,units),final,bases,es',q')) :
+    mux ≠ 0#u32 ∧ units = mux ∧ j.required &&& ~~~(PmaProof.armedCounters units) = 0#u32 ∧
+    0 < count.val ∧ count.val = (deviceBanks mux base ranks).length ∧
+    bases.val.take count.val = deviceBanks mux base ranks := by
+  obtain ⟨nz,nonempty,cover⟩ := feasible_mux_coverage inst os _ p v g m a es muxErrors j pending physical mux
+    hardware feasible clean
+  obtain ⟨same,len,recorded⟩ := program_stream_units_ops_complete inst p v g m a mux j.required nz
+    ranks state base ready armed muxErrors 0#u32 final bases es' q' count units run
+  subst units
+  refine ⟨nonempty,rfl,cover,?_,len,recorded⟩
+  have first := deviceBanks_mono mux base (show 1 ≤ ranks from ready.nonempty)
+  simp [deviceBanks,rankMask] at first
+  by_contra h
+  have empty : expectedBanks mux (base 0) 13 = [] := List.length_eq_zero_iff.mp (by omega)
+  have high := (ready.replies 0#u32 ready.nonempty).1.1
+  apply nonempty
+  apply UScalar.eq_of_val_eq
+  apply congrArg BitVec.toNat
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  change mux.bv.getLsbD i = (0#32).getLsbD i
+  rw [BitVec.getLsbD_zero]
+  by_cases small : i < 13
+  · exact empty_banks_off _ _ _ empty i small
+  exact high i (by omega)
+
+
 theorem clear_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
     (j : counter_ops.MuxJournal) (keep : U32) (inv : muxExact j) :
@@ -3930,6 +4167,12 @@ theorem drain_passes_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
         by_cases zero : out.val.length = 0 <;> simpa [zero] using keep
       | simp_all
 
+theorem stopped_gap_status (live pending detailed : Bool) :
+    counter_ops.drain_status true live pending detailed =
+      ok (if detailed && !live && !pending then 2#i32 else 1#i32) ∧
+    counter_ops.drain_status false live pending detailed = ok 0#i32 := by
+  cases live <;> cases pending <;> cases detailed <;> simp [counter_ops.drain_status, counter_ops.TERMINAL_GAP]
+
 theorem stopped_incomplete_tick_gap {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (client : counter_ops.ClientState) (channel peak : U32)
     (out : Slice counter_ops.FullSnapshot) (capacity : out.val.length ≠ 0)
@@ -3938,14 +4181,17 @@ theorem stopped_incomplete_tick_gap {O : Type} (inst : counter_ops.CounterOs O)
     counter_ops.drain_passes_ops inst os client channel peak 0#u64 out ⦃ r =>
       r.1 = (0#i32,0#usize,true) ∧ r.2.2.1.stream.has_pending = false ∧
       r.2.2.1.stream.overflow_pending = false ∧ r.2.2.1.stream.tail_pending = false ∧
-      r.2.2.1.stream.streaming = false ⦄ := by
+      r.2.2.1.stream.streaming = false ∧
+      counter_ops.drain_status r.1.2.2 r.2.2.1.stream.streaming r.2.2.1.stream.tail_pending false = ok 1#i32 ∧
+      counter_ops.drain_status r.1.2.2 r.2.2.1.stream.streaming r.2.2.1.stream.tail_pending true = ok 2#i32 ⦄ := by
   obtain ⟨_,zeros,rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
   simp only [counter_ops.drain_passes_ops, slice_empty, counter_ops.drain_batches_ops,
     counter_ops.drain_batches_ops_loop, core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
   rw [loop.eq_def]
   simp at capacity
   simp [counter_ops.drain_batches_ops_loop.body, idle, counter_ops.flush_stopped_tail_ops,
-    pending, partialTick, slice_empty, capacity, counter_ops.finish_drain_ops, zeros]
+    pending, partialTick, slice_empty, capacity, counter_ops.finish_drain_ops, zeros,
+    counter_ops.drain_status, counter_ops.TERMINAL_GAP]
 
 def syncedPut (cur : rm_proto.Cursor) : U64 :=
   U64.wrapping_sub cur.put (cur.available &&& 31#u64)

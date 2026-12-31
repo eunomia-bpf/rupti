@@ -202,53 +202,61 @@ theorem profiler_unbounded_throughput_rejected :
     (f.code[29]?).map (chipCall "Switch" "const 31u32 <= copy id; if move _62 -> bb30") = some true ∧
     (f.code[30]?).map (chipCall "Switch" "copy id <= const 34u32; if move _63 -> bb31") = some true ∧
     blockMatches f 31 "Switch" [32,33] ["copy (*header).session", "& read SESSION_UNBOUNDED", "!= const 0u32"] ∧
-    blockMatches f 34 "Switch" [35,39] ["41u32: bb35"] ∧
+    blockMatches f 34 "Switch" [35,40] ["41u32: bb35"] ∧
     blockMatches f 35 "Switch" [36,38] ["copy (*header).session", "& read SESSION_UNBOUNDED", "!= const 0u32"] ∧
     blockMatches f 32 "Goto" [37] [] ∧ blockMatches f 36 "Goto" [37] [] ∧
-    blockMatches f 37 "Goto" [53] ["wrap_risk = const true"] ∧
-    blockMatches f 53 "Switch" [54,56] ["copy wrap_risk; if move _82"] ∧
-    blockMatches f 54 "Goto" [55] ["_0 = const 27i32"] := by
+    blockMatches f 37 "Goto" [54] ["wrap_risk = const true"] ∧
+    blockMatches f 54 "Switch" [55,57] ["copy wrap_risk; if move _85"] ∧
+    blockMatches f 55 "Goto" [56] ["_0 = const 27i32"] := by
+  decide +kernel
+
+theorem profiler_lts_rate_always_checks_bound :
+    let f := cupti_profiler_select_metrics
+    blockMatches f 35 "Switch" [36, 38] ["& read SESSION_UNBOUNDED"] ∧
+    blockMatches f 38 "rupti::pma::lts_window_representable" [39, 83]
+      ["_73 = copy (*header).peak_lts_sps", "_74 = copy elapsed_ns", "_72 = lts_window_representable"] ∧
+    blockMatches f 39 "Goto" [54] ["wrap_risk = ~(move _72)"] := by
   decide +kernel
 
 theorem profiler_window_dispatch :
     let f := cupti_profiler_select_metrics
-    (f.code[39]?).map (chipCall "Switch" "switch copy id -> 31u32: bb40, 41u32: bb40, otherwise: bb45") = some true ∧
-    (f.code[40]?).map (chipCall "Switch" "copy (*header).peak_lts_sps; _72 = move _73 != const 0u64") = some true ∧
-    (f.code[45]?).map (chipCall "Switch" "const 32u32 <= copy id; if move _64 -> bb46") = some true ∧
-    (f.code[46]?).map (chipCall "Switch" "copy id <= const 34u32; if move _65 -> bb47") = some true ∧
-    (f.code[47]?).map (chipCall "Switch" "copy (*header).peak_dram_bps; _77 = move _78 != const 0u64") = some true ∧
-    (f.code[56]?).map Block.event = some "rupti::pma::eval_formula" := by
+    (f.code[40]?).map (chipCall "Switch" "switch copy id -> 31u32: bb41, otherwise: bb46") = some true ∧
+    (f.code[41]?).map (chipCall "Switch" "copy (*header).peak_lts_sps; _75 = move _76 != const 0u64") = some true ∧
+    (f.code[46]?).map (chipCall "Switch" "const 32u32 <= copy id; if move _64 -> bb47") = some true ∧
+    (f.code[47]?).map (chipCall "Switch" "copy id <= const 34u32; if move _65 -> bb48") = some true ∧
+    (f.code[48]?).map (chipCall "Switch" "copy (*header).peak_dram_bps; _80 = move _81 != const 0u64") = some true ∧
+    (f.code[57]?).map Block.event = some "rupti::pma::eval_formula" := by
   decide +kernel
 
 theorem profiler_lts_window_before_eval {trace}
     (path : Walk cupti_profiler_select_metrics
-      (branchTarget cupti_profiler_select_metrics 40 true) trace 56) :
+      (branchTarget cupti_profiler_select_metrics 41 true) trace 57) :
     ∃ b ∈ trace, b.event = "rupti::pma::lts_window_representable" :=
-  Flow.precedes _ _ _ [41] (by decide +kernel) path
+  Flow.precedes _ _ _ [42] (by decide +kernel) path
 
 theorem profiler_dram_window_before_eval {trace}
     (path : Walk cupti_profiler_select_metrics
-      (branchTarget cupti_profiler_select_metrics 47 true) trace 56) :
+      (branchTarget cupti_profiler_select_metrics 48 true) trace 57) :
     ∃ b ∈ trace, b.event = "rupti::pma::throughput_window_representable" :=
-  Flow.precedes _ _ _ [48] (by decide +kernel) path
+  Flow.precedes _ _ _ [49] (by decide +kernel) path
 
 theorem profiler_window_rejection_no_eval_or_copy {trace k}
     (path : Walk cupti_profiler_select_metrics
-      (branchTarget cupti_profiler_select_metrics 53 true) trace k) :
+      (branchTarget cupti_profiler_select_metrics 54 true) trace k) :
     ∀ b ∈ trace, (b.event != "rupti::pma::eval_formula" &&
       b.event != "core::ptr::copy_nonoverlapping") = true :=
-  regionAll_walk [54, 55, 63, 65, 67, 73, 81] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [55, 56, 64, 66, 68, 74, 82] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_window_rejection_status :
     let f := cupti_profiler_select_metrics
-    (f.code[41]?).map (containsOperand "_74 = lts_window_representable(move _75, move _76) -> bb42") = some true ∧
-    (f.code[42]?).map (containsOperand "wrap_risk = ~(move _74)") = some true ∧
-    (f.code[42]?).map Block.next = some [44] ∧ (f.code[44]?).map Block.next = some [53] ∧
-    (f.code[48]?).map (containsOperand "_79 = throughput_window_representable(move _80, move _81) -> bb49") = some true ∧
-    (f.code[49]?).map (containsOperand "wrap_risk = ~(move _79)") = some true ∧
-    (f.code[49]?).map Block.next = some [51] ∧ (f.code[51]?).map Block.next = some [53] ∧
-    (f.code[53]?).map (chipCall "Switch" "copy wrap_risk; if move _82 -> bb54 else -> bb56") = some true ∧
-    (f.code[54]?).map (containsOperand "_0 = const 27i32") = some true := by
+    (f.code[42]?).map (containsOperand "_77 = lts_window_representable(move _78, move _79) -> bb43") = some true ∧
+    (f.code[43]?).map (containsOperand "wrap_risk = ~(move _77)") = some true ∧
+    (f.code[43]?).map Block.next = some [45] ∧ (f.code[45]?).map Block.next = some [54] ∧
+    (f.code[49]?).map (containsOperand "_82 = throughput_window_representable(move _83, move _84) -> bb50") = some true ∧
+    (f.code[50]?).map (containsOperand "wrap_risk = ~(move _82)") = some true ∧
+    (f.code[50]?).map Block.next = some [52] ∧ (f.code[52]?).map Block.next = some [54] ∧
+    (f.code[54]?).map (chipCall "Switch" "copy wrap_risk; if move _85 -> bb55 else -> bb57") = some true ∧
+    (f.code[55]?).map (containsOperand "_0 = const 27i32") = some true := by
   decide +kernel
 
 theorem profiler_init_v2_signature_before_write :

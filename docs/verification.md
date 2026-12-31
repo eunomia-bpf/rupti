@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,922 theorems** across **29,422 audited declarations**.
+The build checks **2,937 theorems** across **29,522 audited declarations**.
 
-- **Executable value semantics** cover **626/626 production functions**
-  (**880/880** including 254 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **629/629 production functions**
+  (**883/883** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,702 distinct MIR bodies** and
-  **35,432 blocks** across
+- **Control-flow dominance** covers **2,708 distinct MIR bodies** and
+  **35,510 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,223** kernel-checked `Requires` claims in **1,221** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,227** kernel-checked `Requires` claims in **1,225** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -37,7 +37,9 @@ keeps the product within 128 bits for all 64-bit inputs.
 sustained throughput fits in 32 bits in an accepted window. This guarantee
 assumes bursts stay within 4× sustained throughput. Formula 31 uses the sustained
 rate for normalization. Formulas 32–34 use the DRAM rate. Missing peaks
-yield 0% for DMA and v1 images. The 96-byte full snapshot
+yield 0% for DMA and v1 images. Formula 41 requires a nonzero LTS peak
+even on v1 images. Without that bound, CUPTI returns 27 before copying
+any values. The 96-byte full snapshot
 and 104-byte sample retain 32-bit counters, so DRAM wraps at 4 GiB.
 
 For a window above its bound, `eval_metric_with_peaks` returns `(0, 1)`
@@ -141,7 +143,7 @@ Enable and GetCounterAvailability also return 13 for a closing collector.
 Enable returns 12 when a handle is already published, even during pending
 teardown. `profiler_published_availability` checks the identity query and
 status dispatch before the profiler writes a cached mask.
-The four generation-bound exports reject zero with `-EINVAL` before
+The five generation-bound exports reject zero with `-EINVAL` before
 entering their shared implementations. Drain validates the count and overflow outputs,
 the snapshot span for a nonzero capacity and any non-null seventh
 argument (`uint64_t *lts_peak_out`) before lock acquisition.
@@ -203,7 +205,8 @@ the identity for retry.
 
 The control-flow proofs check the four slot shifts and their union (1548).
 With a saved generation, `profiler_drain_generation_callback` checks the
-seven arguments to `rupti_pm_stream_drain_gen`. Inside the locked operation,
+seven arguments shared by `rupti_pm_stream_drain_status_gen` and
+`rupti_pm_stream_drain_gen`. Inside the locked operation,
 `peaks_drain_locked_output_part1` ties the clock to the drained client.
 `peaks_drain_locked_output_part2` checks the updated rate and output pointer.
 `peaks_update_before_output` places publication before the optional
@@ -238,7 +241,7 @@ reloads that reuse the profiler table address and serial number.
 Bit 31 marks borrowed polling.
 Separate register and PTIMER reads can understate the counter interval
 if the first timestamp is delayed. Borrowed sessions skip peak queries
-and store zero rates. For IDs 31–34 the flag sets the wrap risk before
+and store zero rates. For IDs 31–34 and 41 the flag sets the wrap risk before
 the rate checks. The rejection path returns 27 without evaluating that
 metric or copying any results. Legacy v1 readers supply a zero tag.
 
@@ -268,7 +271,7 @@ overflow flags. With both flags clear, `profiler_decode_confirmed_samples_part2`
 checks for unread intervals. Without a confirmed result,
 Decode returns the error before completion.
 
-For a generation-bound empty overflow at Stop, Decode skips the drain,
+For a retryable generation-bound empty overflow at Stop, Decode skips the drain,
 passes the latched flag to ring catch-up and clears the latch. The output
 path writes the resulting overflow flag. With room left and the tail
 open, the reason is `OTHER` (0). A later Decode can retry the tail.
@@ -423,7 +426,15 @@ For an explicit plan with dense active ranks, descriptors that fit the
 journal and successful RM replies, `program_stream_units_ops_complete`
 proves equality with the requested mux mask. The journal prefix equals
 the ordered list of selected bases, including peripherals at rank zero
-and each selected SM bank at every active rank. A failed rank can remove
+and each selected SM bank at every active rank.
+
+`feasible_mux_coverage` starts with a periodic mask feasible on the physical
+routes and a clean `program_stream_muxes_ops` run from error sequence zero.
+It derives a nonempty mux mask covering every required slot.
+`periodic_programming_complete` composes this result with the rank proof
+under the same topology, journal and successful unit reply assumptions.
+It proves a positive bank count and exact equality of the journal prefix
+with the full ordered bank list. A failed rank can remove
 a bit from the device-wide intersection even when a prior rank succeeded.
 
 `pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
@@ -432,6 +443,10 @@ Slot 10 supplies total LTS sectors and slot 12 supplies PCIe alone.
 Slot 11 is unused. L2 hit rate, NVLink and stall percentages remain
 outside the periodic mask pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
 `supported_exact` fixes the chip limits (`0x66ff` or `0xf7` on GB20B).
+`chip_supported_mask_exact` maps the supported chip indices to these limits.
+`periodic_mask_feasible_coverage` requires all requested slots to be available
+and covered by one set of routes. The host plan checks and owned SetConfig
+apply this condition. Duration sizing uses the timestamp dependencies.
 `one_tpc_mask` removes bits 1 and 7 without a second TPC.
 `periodic_tensor_sum_only` excludes metric 5 because group 1 has no
 elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
@@ -756,6 +771,13 @@ The second clears both retry and remnant flags and marks the backlog dirty.
 confirmed empty cursor. With output capacity the pass reports
 `(0, 0, true)` immediately and clears `has_pending`, `overflow_pending`
 and `tail_pending`. Earlier committed snapshots take priority.
+`stopped_gap_status` preserves status 1 on the original drain and gives
+status 2 on the detailed drain when the stopped restart guard clears.
+`pm_stopped_gap_status_under_lock` checks the status inputs in the slot
+callback. `terminal_gap_commit` and `terminal_gap_session_isolation` check
+that the stopped consumer clears both retry flags and its subsequent pull
+cannot reach a provider drain. This holds for either prior retry state,
+even if the collector restarts immediately with the same generation.
 `drain_passes_ops_retry` and `drain_client_ops_retry` check the observable
 return status. A non-overflow success clears `overflow_seen`, even when a
 later internal pass failed after a committed prefix. An error preserves it,
@@ -851,8 +873,9 @@ inside a backend call.
 A full ring or 16 rounds can defer confirmation. The stopped short-read
 branch clears `dma_ov_empty` on a nonempty clean result and returns to
 the round guard without touching `more_out`. For a positive read limit,
-`profiler_dma_stopped_exhaustion` checks that only a clean empty read or
-a second stopped empty overflow signals exhaustion. A first empty overflow
+`profiler_dma_stopped_exhaustion` covers reads without an explicit terminal
+gap. A clean empty read or a second stopped empty overflow signals
+exhaustion in that case. A first retryable empty overflow
 sets the retry bit and keeps the tail open. An error changes neither the
 retry bit nor the earlier rounds. `profiler_dma_stopped_retry_lockstep`
 checks that the collector and CUPTI preserve equal retry bits across
@@ -889,18 +912,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,795 |
+| Verified safe Rust modules (`src/core/`) | 10,823 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,425 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,981 |
-| Public headers | 209 |
-| Total | 34,523 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,994 |
+| Public headers | 211 |
+| Total | 34,598 |
 
-The verified core accounts for **31.27%** of production SLOC. The native
-TCB accounts for **23,728 SLOC (68.73%)**, including the 113-line atomic
-adapter and 23,615 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **31.28%** of production SLOC. The native
+TCB accounts for **23,775 SLOC (68.72%)**, including the 113-line atomic
+adapter and 23,662 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.457. Rust FFI and CUPTI contain
-**1,866** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+**1,868** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
@@ -963,8 +986,10 @@ and span availability.
 
 ## Interpreter and concurrency checks
 
-`cargo +nightly-2026-11-25 miri test -p rupti --tests` executes the
-integration tests, including the atomic adapter. The release stress test
+`cargo +nightly-2026-11-25 miri test -p rupti --tests` executes the 52 tests
+in the `rupti` workspace crate, including the atomic adapter. The 91
+standalone OpenRM mock tests run natively through `tests/run.sh`.
+The release stress test
 runs four producers through a seven-slot queue with one consumer, verifies
 all eight words in per-writer order and drains a known live suffix. Every
 retry counts toward attempts. The test checks that attempts equal consumed
@@ -1279,7 +1304,7 @@ tools remain outside the proof.
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
 | Exit | Atomic admission rejects finalization with active users. Exit closes admission without freeing storage. Successful explicit finalization may start a new collection epoch. |
 | Bounded output | Shim effects exclude stdio, disk writes and heap allocation. Losses saturate between reads. Graph labels use fixed scratch storage for up to 4,096 nodes. Larger graphs retain the API name. Batch metadata above 65,536 entries is skipped. |
-| Native ABI | CI checks 56 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
+| Native ABI | CI checks 57 C exports (all 48 baseline symbols retained) and 75 versioned CUPTI exports per profile, hidden helpers, dependency versions, TLS and forbidden imports. The C shim has a 1,536-byte compiler frame limit. Rust uses no_std and a deliberately unresolved panic target with strict linking. |
 
 The C tests trigger same-thread signal reentry, fork after activation and
 recursive ELF lookup through an indirect function resolver. They exercise

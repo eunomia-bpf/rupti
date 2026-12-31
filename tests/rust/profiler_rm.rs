@@ -6109,40 +6109,78 @@ fn last_partition_error_rolls_back_all_banks_and_muxes() {
     }
 }
 
-#[test]
-fn stopped_incomplete_tick_reports_gap_and_allows_restart() {
-    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+// The same RM fixture backs the native test and the two CUPTI profiles.
+// Only the first TPC reports in the first session. The replacement has
+// two complete ticks, each contributing 5 active cycles per TPC.
+#[cfg_attr(cupti_fixture, no_mangle)]
+pub extern "C" fn hopper_tail_setup() {
+    let mut packets = vec![trigger(1), [100, 0x0601_f500, 1, 1, 0, 0, 1, 0]];
+    for seq in 2..=3 {
+        packets.push(trigger(seq));
+        packets.extend([[100, 0x0601_f500, 1, 5, 0, 0, seq, 0]; 2]);
+    }
+    packets.push(trigger(4));
     DRIVER.replace(Driver {
         card_info: true,
         arch: 0x180,
         mode: 1,
         gpc_mask: 1,
         tpc_mask: 3,
-        dma_packets: vec![trigger(1), [100, 0x0601_f500, 1, 1, 0, 0, 1, 0]],
+        dma_packets: packets,
         ..Default::default()
     });
-    let mut peaks = [0; 3];
-    assert_eq!(
-        unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
-        0
-    );
-    let generation = peaks[2];
-    assert_eq!(
-        counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1),
-        0
-    );
+}
+
+#[cfg_attr(cupti_fixture, no_mangle)]
+pub extern "C" fn hopper_tail_publish(replacement: bool) {
     assert_eq!(counters::armed_bases().len(), 2);
-    DRIVER.with_borrow_mut(|d| d.dma_avail = 64);
-    assert_eq!(counters::rupti_pm_stream_stop_gen(0, generation), 0);
-    let mut out = [counters::FullSnapshot::default(); 2];
-    assert_eq!(drain_generation(generation, &mut out), (0, 0, 1));
-    let acc = counters::stream_acc();
-    assert!(!acc.has_pending && !acc.tail_pending && !acc.overflow_pending);
-    assert_eq!(
-        counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1),
-        0
-    );
-    assert_eq!(counters::rupti_pm_auto_close_gen(0, generation), 0);
+    DRIVER.with_borrow_mut(|d| {
+        assert_eq!(d.dma_consumed, if replacement { 64 } else { 0 });
+        d.dma_avail = if replacement { 7 * 32 } else { 64 };
+    });
+}
+
+#[test]
+fn stopped_incomplete_tick_reports_gap_and_allows_restart() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    for detailed in [false, true] {
+        hopper_tail_setup();
+        let mut peaks = [0; 3];
+        assert_eq!(
+            unsafe { counters::rupti_pm_auto_open_peaks(0, &mut peaks) },
+            0
+        );
+        let generation = peaks[2];
+        let start = || counters::rupti_pm_stream_start_gen(0, 100_000, generation, 1);
+        assert_eq!(start(), 0);
+        hopper_tail_publish(false);
+        assert_eq!(counters::rupti_pm_stream_stop_gen(0, generation), 0);
+        let mut out = [counters::FullSnapshot::default(); 2];
+        if detailed {
+            let (mut count, mut status) = (1, 0);
+            let rc = unsafe {
+                counters::rupti_pm_stream_drain_status_gen(
+                    0,
+                    generation,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut count,
+                    &mut status,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_eq!((rc, count, status), (0, 0, counter_ops::TERMINAL_GAP));
+        } else {
+            assert_eq!(drain_generation(generation, &mut out), (0, 0, 1));
+        }
+        let acc = counters::stream_acc();
+        assert!(!acc.has_pending && !acc.tail_pending && !acc.overflow_pending);
+        assert_eq!(start(), 0);
+        hopper_tail_publish(true);
+        assert_eq!(drain_generation(generation, &mut out), (0, 2, 0));
+        assert_eq!(out[1].words[0] - out[0].words[0], 10);
+        assert_eq!(counters::rupti_pm_auto_close_gen(0, generation), 0);
+    }
 }
 
 #[test]

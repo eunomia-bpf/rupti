@@ -29,15 +29,18 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,922 theorems across 29,422 audited declarations |
-| Extracted functions | 626/626 production, 880/880 including 254 loop definitions and bodies |
-| Control flow | 2,702 MIR bodies and 35,432 blocks across 44/44 Rust files, 1,223 `Requires` claims in 1,221 theorems |
-| Production code | 34,523 SLOC, including 10,795 verified core (31.27%) and 23,728 native TCB (68.73%) |
-| Native code | 23,615 FFI/C SLOC (2,425 FFI, 20,981 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,866 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 2,937 theorems across 29,522 audited declarations |
+| Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
+| Control flow | 2,708 MIR bodies and 35,510 blocks across 44/44 Rust files, 1,227 `Requires` claims in 1,225 theorems |
+| Production code | 34,598 SLOC, including 10,823 verified core (31.28%) and 23,775 native TCB (68.72%) |
+| Native code | 23,662 FFI/C SLOC (2,457 FFI, 20,994 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,868 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+Miri passed all 52 tests in the `rupti` workspace crate. The 91 standalone
+OpenRM mock tests passed natively through `tests/run.sh`.
 
 ### Periodic counter configuration
 
@@ -156,11 +159,22 @@ for a successful retry. A short reply and an ioctl failure on
 TPC 66 each rolled back all 66 units and restored the muxes in reverse
 order. A missing packet at a DMA boundary produced a gap without a sample.
 A stopped two-TPC Hopper trace with one SM0 packet reported overflow on
-the first drain and restarted successfully. An elapsed-only GB100 request
+the first drain and restarted successfully on the same generation. In both
+CUPTI profiles, two subsequent Decode calls on the old object returned
+`END_OF_RECORDS` with zero samples. Only the first reported overflow.
+The replacement retained both snapshots and their delta of 10. A second
+provider test recorded no additional drains from the old object and kept
+the replacement peak of 2,000,000 sectors/s out of the old image.
+An elapsed-only GB100 request
 across 80 TPCs returned 160,000,000 cycles without overflow despite
 5,120,000,000 unrequested active warps. Both CUPTI profiles accepted
 duration with Tensor cycles or L1 sectors in one pass and rejected SM0
-plus L1 with status 27. With elapsed unavailable, both plans started and
+plus L1 with status 27, including a direct SetConfig. The same checks
+rejected NVLink with LTS on GH100 and DRAM on GB20B. Both profiles
+rejected missing or empty host chip names with 1 and unknown names with 46.
+LTS sector rate evaluation with no peak returned 27 on v1 and v2 images
+without changing the output. With elapsed unavailable, both plans started,
+sized a duration-only image and
 returned 100,000 ns from the mock provider’s timestamps. A 100,000-sample image and a hardware buffer
 request for 4,294,967,294 cells produced a 65,536-cell worker ring.
 The C tests exercised 100,000- and 1,000,000-interval images, rejected

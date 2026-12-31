@@ -139,14 +139,14 @@ theorem pm_stream_drain_gen_entry :
     blockMatches f 1 "Goto" [4] ["_0 = const -22i32"] ∧
     blockMatches f 4 "Return" [] [] ∧
     blockMatches f 2 "rupti::counters::stream_drain_inner" [3, 5]
-      ["_11 = copy expected_gen", "_16 = copy lts_peak_out", "_0 = stream_drain_inner(move _10, move _11, move _12, move _13, move _14, move _15, move _16)"] := by
+      ["_11 = copy expected_gen", "_16 = copy lts_peak_out", "_0 = stream_drain_inner<false>(move _10, move _11, move _12, move _13, move _14, move _15, move _16)"] := by
   decide +kernel
 
 theorem pm_stream_drain_gen_guard :
     blockMatches counters_stream_drain_inner 16 "rupti::counters::access_gen" [17, 23]
       ["_29 = copy expected_gen", "_34 = &expected_gen", "_35 = &lts_peak_out", "_3: move _34, _4: move _35", "access_gen<rupti::counters::stream_drain_inner::{closure}",
        "](move _28, move _29, move _30)"] ∧
-    blockMatches counters_stream_drain_inner_call_once 5 "rupti::counter_ops::stream_drain_slot_ops" [6, 25]
+    blockMatches counters_stream_drain_inner_call_once 5 "rupti::counter_ops::stream_drain_slot_ops" [6, 26]
       ["_23 = copy (*_1._3); _22 = move _23 != const 0u64", "(move _18, move _20, move _21, move _22)"] := by
   decide +kernel
 
@@ -319,38 +319,53 @@ theorem peaks_start_before_reset :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 12, 13] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_drain_before_lts :
-    Requires counters_stream_drain_inner_call_once 14 "rupti::pma::peak_lts_sectors_per_sec" "rupti::counter_ops::stream_drain_slot_ops" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 25] (by decide +kernel) (by decide +kernel)
+    Requires counters_stream_drain_inner_call_once 16 "rupti::pma::peak_lts_sectors_per_sec" "rupti::counter_ops::stream_drain_slot_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 26] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_slices_before_lts :
-    Requires counters_stream_drain_inner_call_once 14 "rupti::pma::peak_lts_sectors_per_sec" "core::sync::atomic::load" :=
-  requires_of_cut _ _ _ _ (List.range 14 ++ [23, 24, 25]) (by decide +kernel) (by decide +kernel)
+    Requires counters_stream_drain_inner_call_once 16 "rupti::pma::peak_lts_sectors_per_sec" "core::sync::atomic::load" :=
+  requires_of_cut _ _ _ _ (List.range 16 ++ [24, 25, 26]) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_lts_before_update :
-    Requires counters_stream_drain_inner_call_once 15 "rupti::counters::update_lts_peak" "rupti::pma::peak_lts_sectors_per_sec" :=
-  requires_of_cut _ _ _ _ (List.range 15 ++ [23, 24, 25]) (by decide +kernel) (by decide +kernel)
+    Requires counters_stream_drain_inner_call_once 17 "rupti::counters::update_lts_peak" "rupti::pma::peak_lts_sectors_per_sec" :=
+  requires_of_cut _ _ _ _ (List.range 17 ++ [24, 25, 26]) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_update_before_output :
-    Requires counters_stream_drain_inner_call_once 19 "core::ptr::mut_ptr::write" "rupti::counters::update_lts_peak" :=
-  requires_of_cut _ _ _ _ (List.range 16 ++ [23, 24, 25]) (by decide +kernel) (by decide +kernel)
+    Requires counters_stream_drain_inner_call_once 21 "core::ptr::mut_ptr::write" "rupti::counters::update_lts_peak" :=
+  requires_of_cut _ _ _ _ (List.range 18 ++ [24, 25, 26]) (by decide +kernel) (by decide +kernel)
 
 theorem peaks_drain_locked_output_part1 :
     let f := counters_stream_drain_inner_call_once
-    blockMatches f 6 "Switch" [7, 23] ["rc = copy _17._0", "copy rc; _24 = move _25 == const 0i32"] ∧
-    blockMatches f 11 "Goto" [12] ["copy (*client).stream.lts_clk_khz; khz = move _37"] ∧
-    blockMatches f 13 "core::sync::atomic::load" [14, 25] ["&(*slot).lts_count"] ∧
-    blockMatches f 14 "rupti::pma::peak_lts_sectors_per_sec" [15, 25]
-      ["_43 = copy slices", "_44 = copy khz", "lts_sps = peak_lts_sectors_per_sec(move _42, move _43, move _44)"] := by
+    blockMatches f 6 "Switch" [7, 24] ["rc = copy _17._0", "copy rc; _24 = move _25 == const 0i32"] ∧
+    blockMatches f 13 "Goto" [14] ["copy (*client).stream.lts_clk_khz; khz = move _43"] ∧
+    blockMatches f 15 "core::sync::atomic::load" [16, 26] ["&(*slot).lts_count"] ∧
+    blockMatches f 16 "rupti::pma::peak_lts_sectors_per_sec" [17, 26]
+      ["_49 = copy slices", "_50 = copy khz", "lts_sps = peak_lts_sectors_per_sec(move _48, move _49, move _50)"] := by
   decide +kernel
 
 theorem peaks_drain_locked_output_part2 :
     let f := counters_stream_drain_inner_call_once
-    blockMatches f 15 "rupti::counters::update_lts_peak" [16, 25] ["_47 = copy lts_sps"] ∧
-    blockMatches f 16 "core::ptr::mut_ptr::is_null" [17, 25] ["copy (*_1._4)"] ∧
-    blockMatches f 17 "Switch" [18, 19] ["if move _48"] ∧
-    blockMatches f 19 "core::ptr::mut_ptr::write" [20, 25]
-      ["_51 = copy (*_1._4)", "_52 = copy lts_sps", "(move _51, move _52)"] := by
+    blockMatches f 17 "rupti::counters::update_lts_peak" [18, 26] ["_53 = copy lts_sps"] ∧
+    blockMatches f 18 "core::ptr::mut_ptr::is_null" [19, 26] ["copy (*_1._4)"] ∧
+    blockMatches f 19 "Switch" [20, 21] ["if move _54"] ∧
+    blockMatches f 21 "core::ptr::mut_ptr::write" [22, 26]
+      ["_57 = copy (*_1._4)", "_58 = copy lts_sps", "(move _57, move _58)"] := by
   decide +kernel
+
+theorem pm_stopped_gap_status_under_lock :
+    let f := counters_stream_drain_inner_call_once
+    blockMatches counters_rupti_pm_stream_drain_status_gen 2 "rupti::counters::stream_drain_inner" [3, 5]
+      ["_11 = copy expected_gen", "_0 = stream_drain_inner<true>(move _10, move _11"] ∧
+    blockMatches f 11 "rupti::counter_ops::drain_status" [12, 26]
+      ["_37 = copy overflow", "_38 = copy (*client).stream.streaming", "_39 = copy (*client).stream.tail_pending",
+       "drain_status(move _37, move _38, move _39, const DETAILED)"] ∧
+    blockMatches f 12 "Switch" [13, 14] ["status = move _36"] ∧
+    blockMatches f 23 "Goto" [25] ["_60 = copy status", "(*(*_1._6)) = move _60"] := by
+  decide +kernel
+
+theorem pm_drain_before_gap_status :
+    Requires counters_stream_drain_inner_call_once 11 "rupti::counter_ops::drain_status" "rupti::counter_ops::stream_drain_slot_ops" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 26] (by decide +kernel) (by decide +kernel)
 
 theorem peaks_detach_before_clear :
     Requires «counters_rupti_pm_detach_call_once» 6 "rupti::counters::clear_peaks" "rupti::counter_ops::detach_slot_ops" :=

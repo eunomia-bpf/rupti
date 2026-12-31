@@ -4,9 +4,9 @@ use super::{
     common::valid,
     counter_ops::{
         attach_slot_ops, auto_close_slot_ops, auto_open_slot_ops, cuda_pci_status, detach_slot_ops,
-        read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops, stream_start_slot_ops,
-        stream_stop_slot_ops, truncate_snapshot, validate_source, ActiveState, CounterOs, GpuOs,
-        MAX_GPUS,
+        drain_status, read_snapshot_ops, slot_pid_matches, stream_drain_slot_ops,
+        stream_start_slot_ops, stream_stop_slot_ops, truncate_snapshot, validate_source,
+        ActiveState, CounterOs, GpuOs, MAX_GPUS,
     },
     profiler::{
         release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_start, rupti_pm_stream_enable,
@@ -966,7 +966,7 @@ pub unsafe extern "C" fn rupti_pm_stream_drain(
     overflow_out: *mut i32,
 ) -> i32 {
     unsafe {
-        stream_drain_inner(
+        stream_drain_inner::<false>(
             ordinal,
             0,
             out,
@@ -992,7 +992,7 @@ pub unsafe extern "C" fn rupti_pm_stream_drain_gen(
         return -22;
     }
     unsafe {
-        stream_drain_inner(
+        stream_drain_inner::<false>(
             ordinal,
             expected_gen,
             out,
@@ -1004,7 +1004,33 @@ pub unsafe extern "C" fn rupti_pm_stream_drain_gen(
     }
 }
 
-unsafe fn stream_drain_inner(
+#[no_mangle]
+pub unsafe extern "C" fn rupti_pm_stream_drain_status_gen(
+    ordinal: u32,
+    expected_gen: u64,
+    out: *mut FullSnapshot,
+    max_out: usize,
+    count_out: *mut usize,
+    overflow_out: *mut i32,
+    lts_peak_out: *mut u64,
+) -> i32 {
+    if expected_gen == 0 {
+        return -22;
+    }
+    unsafe {
+        stream_drain_inner::<true>(
+            ordinal,
+            expected_gen,
+            out,
+            max_out,
+            count_out,
+            overflow_out,
+            lts_peak_out,
+        )
+    }
+}
+
+unsafe fn stream_drain_inner<const DETAILED: bool>(
     ordinal: u32,
     expected_gen: u64,
     out: *mut FullSnapshot,
@@ -1032,8 +1058,15 @@ unsafe fn stream_drain_inner(
         let (rc, count, overflow) = stream_drain_slot_ops(&mut os, state, slice, expected_gen != 0);
         if rc == 0 {
             let mut variant = pma::Variant::Legacy;
+            let mut status = i32::from(overflow);
             let mut khz = 0;
             if let Some(client) = state.as_ref().and_then(|a| a.owned.as_ref()) {
+                status = drain_status(
+                    overflow,
+                    client.stream.streaming,
+                    client.stream.tail_pending,
+                    DETAILED,
+                );
                 if let Some(v) = client.programmed {
                     variant = v;
                     khz = client.stream.lts_clk_khz;
@@ -1047,7 +1080,7 @@ unsafe fn stream_drain_inner(
             }
             unsafe {
                 *count_out = count;
-                *overflow_out = i32::from(overflow);
+                *overflow_out = status;
             }
         }
         rc

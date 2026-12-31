@@ -473,8 +473,8 @@ theorem profiler_resolve_generation_callbacks_part2 :
     blockMatches f 11 "rupti_cupti::ffi::load_rupti_sym" [12, 53]
       ["(*r).stream_start_gen = move _22", "&SYM_STREAM_STOP_GEN"] ∧
     blockMatches f 12 "rupti_cupti::fn_from_ptr" [13, 53] ["_27 = fn_from_ptr"] ∧
-    blockMatches f 13 "rupti_cupti::ffi::load_rupti_sym" [14, 53]
-      ["(*r).stream_stop_gen = move _27", "&SYM_STREAM_DRAIN_GEN"] ∧
+    blockMatches f 13 "rupti_cupti::profiler::load_generation_drain" [14, 53]
+      ["(*r).stream_stop_gen = move _27", "_33 = load_generation_drain()"] ∧
     blockMatches f 14 "rupti_cupti::fn_from_ptr" [15, 53] ["_32 = fn_from_ptr"] ∧
     blockMatches f 15 "rupti_cupti::ffi::load_rupti_sym" [16, 53] ["(*r).stream_drain_gen = move _32", "&SYM_AUTO_OPEN"] := by
   decide +kernel
@@ -513,30 +513,39 @@ theorem profiler_existing_reader_not_published {trace k}
     ∀ b ∈ trace, ((b.event == "Goto" || b.event == "Return") && !containsOperand "(*" b) = true :=
   regionAll_walk [42, 74, 75, 81] (by decide +kernel) path (by decide +kernel)
 
+theorem profiler_prefers_status_drain :
+    let f := cupti_profiler_load_generation_drain
+    blockMatches f 0 "rupti_cupti::ffi::load_rupti_sym" [1, 7] ["&SYM_STREAM_DRAIN_STATUS_GEN", "status ="] ∧
+    blockMatches f 1 "core::ptr::mut_ptr::is_null" [2, 7] ["copy status"] ∧
+    blockMatches f 2 "Switch" [3, 5] ["if move _5"] ∧
+    blockMatches f 3 "rupti_cupti::ffi::load_rupti_sym" [4, 7] ["&SYM_STREAM_DRAIN_GEN"] ∧
+    blockMatches f 5 "Goto" [6] ["_0 = copy status"] := by
+  decide +kernel
+
 theorem profiler_generation_only_requires_atomic_open :
     let f := cupti_profiler_try_auto_open
-    blockMatches f 19 "core::option::is_none" [20, 53] ["&stop", "_50 = is_none"] ∧
-    blockMatches f 20 "Switch" [21, 29] ["if move _50"] ∧
-    blockMatches f 21 "core::option::is_none" [22, 53] ["&close_gen", "_52 = is_none"] ∧
-    blockMatches f 22 "Switch" [23, 24] ["if move _52"] ∧
-    blockMatches f 24 "core::option::is_none" [25, 53] ["&(*r).auto_open_peaks", "_54 = is_none"] ∧
-    blockMatches f 25 "Switch" [26, 28] ["if move _54"] ∧
+    blockMatches f 19 "core::option::is_none" [20, 53] ["&stop", "_47 = is_none"] ∧
+    blockMatches f 20 "Switch" [21, 29] ["if move _47"] ∧
+    blockMatches f 21 "core::option::is_none" [22, 53] ["&close_gen", "_49 = is_none"] ∧
+    blockMatches f 22 "Switch" [23, 24] ["if move _49"] ∧
+    blockMatches f 24 "core::option::is_none" [25, 53] ["&(*r).auto_open_peaks", "_51 = is_none"] ∧
+    blockMatches f 25 "Switch" [26, 28] ["if move _51"] ∧
     blockMatches f 27 "Goto" [51] ["_0 = wrap.-(read ENODEV)"] := by
   decide +kernel
 
 theorem profiler_open_peaks_callback_part1 :
     let f := cupti_profiler_try_auto_open
     blockMatches f 30 "Switch" [31, 42] ["@discriminant((*r).auto_open_peaks)", "1isize: bb31, otherwise: bb42"] ∧
-    blockMatches f 31 "Indirect" [32, 53] ["((*r).auto_open_peaks as variant Option::Some)", "_61 = copy ordinal", "_62 = &raw mut (*peaks); status = (move _60)(move _61, move _62)"] ∧
-    blockMatches f 32 "Switch" [33, 40] ["copy status; _63 = move _64 == const 0i32"] ∧
-    blockMatches f 33 "Assert" [34, 53] ["_67 = const 2usize"] := by
+    blockMatches f 31 "Indirect" [32, 53] ["((*r).auto_open_peaks as variant Option::Some)", "_58 = copy ordinal", "_59 = &raw mut (*peaks); status = (move _57)(move _58, move _59)"] ∧
+    blockMatches f 32 "Switch" [33, 40] ["copy status; _60 = move _61 == const 0i32"] ∧
+    blockMatches f 33 "Assert" [34, 53] ["_64 = const 2usize"] := by
   decide +kernel
 
 theorem profiler_open_peaks_callback_part2 :
     let f := cupti_profiler_try_auto_open
-    blockMatches f 34 "Switch" [35, 39] ["copy (*peaks)[copy _67]; _65 = move _66 == const 0u64"] ∧
+    blockMatches f 34 "Switch" [35, 39] ["copy (*peaks)[copy _64]; _62 = move _63 == const 0u64"] ∧
     blockMatches f 35 "Switch" [36, 38] ["@discriminant(stop)"] ∧
-    blockMatches f 36 "Indirect" [37, 53] ["_72 = copy stop_fn", "_73 = copy ordinal; _71 = (move _72)(move _73)"] ∧
+    blockMatches f 36 "Indirect" [37, 53] ["_69 = copy stop_fn", "_70 = copy ordinal; _68 = (move _69)(move _70)"] ∧
     blockMatches f 37 "Goto" [38] [] ∧
     blockMatches f 38 "Goto" [50] ["_0 = wrap.-(read ENODEV)"] ∧
     blockMatches f 39 "Goto" [41] [] ∧
@@ -547,14 +556,14 @@ theorem profiler_open_peaks_callback_part2 :
 theorem profiler_open_fallback_and_publication_part1 :
     let f := cupti_profiler_try_auto_open
     blockMatches f 42 "Switch" [43, 49] ["@discriminant(start)"] ∧
-    blockMatches f 43 "Indirect" [44, 53] ["copy ordinal; rc = (move _76)(move _77)"] ∧
+    blockMatches f 43 "Indirect" [44, 53] ["copy ordinal; rc = (move _73)(move _74)"] ∧
     blockMatches f 44 "Goto" [45] [] ∧
-    blockMatches f 45 "Switch" [46, 47] ["copy rc; _78 = move _79 == const 0i32"] := by
+    blockMatches f 45 "Switch" [46, 47] ["copy rc; _75 = move _76 == const 0i32"] := by
   decide +kernel
 
 theorem profiler_open_fallback_and_publication_part2 :
     let f := cupti_profiler_try_auto_open
-    blockMatches f 46 "Goto" [48] ["(*r).close = move _80", "copy close_gen; (*r).close_gen = move _81"] ∧
+    blockMatches f 46 "Goto" [48] ["(*r).close = move _77", "copy close_gen; (*r).close_gen = move _78"] ∧
     blockMatches f 47 "Goto" [48] [] ∧
     blockMatches f 48 "Goto" [52] ["_0 = copy rc"] ∧
     blockMatches f 49 "Goto" [50] ["_0 = wrap.-(read ENODEV)"] := by
@@ -562,7 +571,7 @@ theorem profiler_open_fallback_and_publication_part2 :
 
 theorem profiler_zero_generation_close_before_return {trace}
     (path : Walk cupti_profiler_try_auto_open (branchTarget cupti_profiler_try_auto_open 35 true) trace 52) :
-    ∃ b ∈ trace, chipCall "Indirect" "_72 = copy stop_fn" b = true :=
+    ∃ b ∈ trace, chipCall "Indirect" "_69 = copy stop_fn" b = true :=
   Flow.precedesBy _ _ _ [36] (by decide +kernel) path
 
 theorem profiler_failed_open_no_ownership {trace k}

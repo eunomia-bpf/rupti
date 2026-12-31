@@ -539,6 +539,15 @@ int rupti_pm_stream_drain_gen(uint32_t ordinal, uint64_t expected, rupti_full_sn
     }
     return rc;
 }
+#ifdef PM_STATUS
+int rupti_pm_stream_drain_status_gen(uint32_t ordinal, uint64_t expected, rupti_full_snapshot *out,
+                                     size_t limit, size_t *count, int *status, uint64_t *lts_peak_out) {
+    int rc = rupti_pm_stream_drain_gen(ordinal, expected, out, limit, count, status, lts_peak_out);
+    if (!rc && *status && pm_refresh.stopped && pm_refresh.overflow_only == 2)
+        *status = 2;
+    return rc;
+}
+#endif
 #endif
 
 int cuDeviceGetAttribute(int *out, int attr, int device) {
@@ -828,6 +837,10 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
     metrics[1] = "lts__t_sectors.sum.per_second";
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.header.peak_lts_sps = 0;
+    image.sample.end = 100000;
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
     metrics[1] = throughput[0];
@@ -2340,7 +2353,14 @@ static void check_host_pool(void) {
 static void check_host_plans(struct refresh_control *state) {
     ProfilerHostInitialize host = {sizeof host, NULL, 1, "unknown", NULL, NULL};
     assert(cuptiProfilerHostInitialize(&host) == 46);
-    host.pChipName = NULL;
+    const char *invalid[] = {NULL, "", (const char *)UINTPTR_MAX, (const char *)1};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        host.pChipName = invalid[i];
+        assert(cuptiProfilerHostInitialize(&host) == 1 && !host.pHostObject);
+    }
+    host.pChipName = "UNKNOWN_CHIP";
+    assert(cuptiProfilerHostInitialize(&host) == 46 && !host.pHostObject);
+    host.pChipName = "GH100";
     MetricPlan available = {0, 1};
     host.pCounterAvailabilityImage = (uint8_t *)&available;
     assert(cuptiProfilerHostInitialize(&host) == 27);
@@ -2377,6 +2397,9 @@ static void check_host_plans(struct refresh_control *state) {
         *state = (struct refresh_control){.supported = plan.mask};
         void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
         assert(state->required_mask == plan.mask);
+        PmSamplingGetCounterDataSize size = {sizeof size, NULL, obj, &duration, 1, 2, 0};
+        assert(!cuptiPmSamplingGetCounterDataSize(&size));
+        assert(size.counterDataSize == sizeof(ImageHeader) + 2 * sizeof(CounterSample));
         uint8_t data[sizeof(ImageHeader) + 2 * sizeof(CounterSample)];
         PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof data, data};
         assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
@@ -2399,9 +2422,42 @@ static void check_host_plans(struct refresh_control *state) {
     add.ppMetricNames = conflict;
     add.numMetrics = 2;
     assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
-    plan.mask = 0x81;
-    assert(cuptiProfilerHostGetNumOfPasses(&passes) == 27);
+    const char *mixed[] = {names[11], names[6]};
+    add.ppMetricNames = mixed;
+    assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
     assert(!cuptiProfilerHostDeinitialize(&close));
+
+    for (unsigned i = 0; i < 2; ++i) {
+        host.pChipName = i ? "GB10" : "GB20B";
+        assert(!cuptiProfilerHostInitialize(&host));
+        add.pHostObject = close.pHostObject = image.pHostObject = host.pHostObject;
+        add.ppMetricNames = names + 6;
+        add.numMetrics = 1;
+        assert(!cuptiProfilerHostConfigAddMetrics(&add));
+        add.ppMetricNames = names + 8;
+        assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
+        assert(!cuptiProfilerHostGetConfigImage(&image) && plan.mask == 4);
+        assert(!cuptiProfilerHostDeinitialize(&close));
+    }
+
+    *state = (struct refresh_control){.supported = 0xfffff};
+    PmSamplingEnable enable = {sizeof enable, NULL, REFRESH_GPU, NULL};
+    assert(!cuptiPmSamplingEnable(&enable));
+    void *obj = enable.pPmSamplingObject;
+    PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof plan, (uint8_t *)&plan,
+                               4096, 100000, 1, 0};
+    for (unsigned i = 0; i < 2; ++i) {
+        plan.mask = i ? 0x804 : 0x81;
+        assert(cuptiProfilerHostGetNumOfPasses(&passes) == 27);
+        assert(cuptiPmSamplingSetConfig(&set) == 27);
+    }
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+    *state = (struct refresh_control){.supported = 0xf7};
+    assert(!cuptiPmSamplingEnable(&enable));
+    set.pPmSamplingObject = enable.pPmSamplingObject;
+    plan.mask = 8;
+    assert(cuptiPmSamplingSetConfig(&set) == 27);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, enable.pPmSamplingObject}));
 }
 
 static void check_discovery(void) {
@@ -2462,14 +2518,15 @@ static void check_discovery(void) {
                 prop.pMetricName = full;
                 assert(!cuptiProfilerHostGetMetricProperties(&prop) && prop.metricType == type);
                 assert(*prop.pDescription && *prop.pHwUnit && *prop.pDimUnit);
-                // Enumerating a spelling does not imply it can share a bank
-                // with all previous spellings. Validate each in isolation
-                // with a common peripheral route for provider-only words.
+                // Provider-only words remain discoverable. Pair each with
+                // LTS to catch partial coverage of a periodic request.
                 ProfilerHostInitialize one = {sizeof one, NULL, 1, "GB100", NULL, NULL};
                 assert(!cuptiProfilerHostInitialize(&one));
                 const char *pair[] = {names[6], prop.pMetricName};
                 ProfilerHostConfigAddMetrics add = {sizeof add, NULL, one.pHostObject, pair, 2};
-                assert(!cuptiProfilerHostConfigAddMetrics(&add));
+                int provider_only = !strncmp(full, "nvl", 3) || !strncmp(full, "smsp__", 6)
+                                    || !strcmp(full, names[7]);
+                assert(cuptiProfilerHostConfigAddMetrics(&add) == (provider_only ? 27 : 0));
                 ProfilerHostDeinitialize release = {sizeof release, NULL, one.pHostObject};
                 assert(!cuptiProfilerHostDeinitialize(&release));
                 ++total;
@@ -2935,6 +2992,38 @@ static void check_confirmed_batch(struct refresh_control *state, int stopped, in
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
+static void check_terminal_gap_peak(void *lib, struct refresh_control *state) {
+    *state = (struct refresh_control){.overflow_only = 2, .lts = 300000};
+    MetricPlan plan = {0x52555032, 1};
+    void *obj = start_peak_stream(REFRESH_GPU, (uint8_t *)&plan);
+    struct { ImageHeader header; CounterSample sample; } image = {0};
+    uint8_t *data = (uint8_t *)&image;
+    PmSamplingCounterDataImageInitialize init = {sizeof init, NULL, obj, sizeof image, data};
+    assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
+    assert(!cuptiPmSamplingStop(&(PmSamplingStop){sizeof(PmSamplingStop), NULL, obj}));
+    assert(state->gen_drain_attempts == 1 && state->drains == 1);
+
+    __typeof__(&rupti_pm_stream_start_gen) start = dlsym(lib, "rupti_pm_stream_start_gen");
+    __typeof__(&rupti_pm_stream_drain_gen) drain = dlsym(lib, "rupti_pm_stream_drain_gen");
+    assert(start && drain && !start(REFRESH_GPU, 100000, state->generation, 1));
+    state->overflow_only = 0;
+    state->lts = 2000000;
+    PmSamplingDecodeData decode = {sizeof decode, NULL, obj, data, sizeof image, 7, 0};
+    for (int i = 0; i < 2; ++i) {
+        assert(!cuptiPmSamplingDecodeData(&decode));
+        assert(decode.decodeStopReason == 2 && decode.overflow == (i == 0));
+        assert(!image.header.count && !image.header.peak_lts_sps);
+        assert(state->gen_drain_attempts == 1);
+    }
+    rupti_full_snapshot out[2];
+    size_t count;
+    int overflow;
+    uint64_t peak;
+    assert(!drain(REFRESH_GPU, state->generation, out, 2, &count, &overflow, &peak));
+    assert(count == 2 && !overflow && peak == 2000000 && out[1].words[0] - out[0].words[0] == 10);
+    assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
+}
+
 static void check_confirmed_overflow(struct refresh_control *state, int replace) {
     *state = (struct refresh_control){.overflow_only = 1};
     MetricPlan plan = {0x52555032, 1u << 2};
@@ -3261,6 +3350,7 @@ int main(int argc, char **argv) {
         assert(lib && !dlsym(lib, "rupti_pm_auto_close") && dlsym(lib, "rupti_pm_auto_close_gen"));
         struct refresh_control *state = dlsym(lib, "pm_refresh");
         assert(state);
+        check_terminal_gap_peak(lib, state);
         check_query_failure(state);
         assert(!dlclose(lib));
         return cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL});
@@ -3332,8 +3422,7 @@ int main(int argc, char **argv) {
     uint8_t cfg4[sizeof(MetricPlan)];
     ProfilerHostGetConfigImage img4 = {sizeof img4, NULL, h4, sizeof cfg4, cfg4};
     assert(!cuptiProfilerHostGetConfigImage(&img4));
-    // The synthetic provider injects all 20 words for image evaluation.
-    memcpy(cfg4, &(MetricPlan){0x52555032, 0xfffff}, sizeof(MetricPlan));
+    // Use the host's compatible periodic plan for all owned DMA reads.
     check_refreshes(h4, cfg4);
     check_stopped_peaks(h4, cfg4);
     check_session_peaks(h4, cfg4);
@@ -3416,11 +3505,18 @@ int main(int argc, char **argv) {
     CounterSample pending;
     memcpy(&pending, data4 + sizeof current + 300 * sizeof pending, sizeof pending);
     assert(pending.start == 30200000 && pending.end == 30300000);
+    // The synthetic provider supplies all 20 words. Use a separate image
+    // for formula tests so Decode keeps its original periodic plan.
+    uint8_t full_data[sizeof data4];
+    memcpy(full_data, data4, sizeof data4);
+    ImageHeader full = current;
+    full.plan.mask = 0xfffff;
+    memcpy(full_data, &full, sizeof full);
     // Verify all 20 original metrics evaluate cleanly from the DMA samples.
     double res4[20] = {0};
     double exp4[20] = {10, 20, 15, 50, 5, 50, 80, 75, 90, 40,
                        50, 11, 12, 13, 14, 15, 16, 17, 18, 19};
-    ProfilerHostEvaluateToGpuValues ev4 = {sizeof ev4, NULL, h4, data4, sizeof data4,
+    ProfilerHostEvaluateToGpuValues ev4 = {sizeof ev4, NULL, h4, full_data, sizeof full_data,
                                            0, names, 20, res4};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&ev4));
     for (unsigned i = 0; i < 20; ++i)
@@ -3429,7 +3525,7 @@ int main(int argc, char **argv) {
     // An image with both raw slots still lacks group 1 elapsed cycles.
     for (unsigned i = 0; i < 2; ++i) {
         double value = -1;
-        ProfilerHostEvaluateToGpuValues bad = {sizeof bad, NULL, h4, data4, sizeof data4,
+        ProfilerHostEvaluateToGpuValues bad = {sizeof bad, NULL, h4, full_data, sizeof full_data,
                                                0, unsupported_tensor + i, 1, &value};
         assert(cuptiProfilerHostEvaluateToGpuValues(&bad) == 27 && value == -1);
     }
@@ -3472,7 +3568,7 @@ int main(int argc, char **argv) {
     assert(cuptiProfilerHostConfigAddMetrics(&md) == 27);
     PmSamplingGetCounterDataSize szd = {sizeof szd, NULL, obj4, derived_names, 22, 2, 0};
     assert(!cuptiPmSamplingGetCounterDataSize(&szd));
-    ProfilerHostEvaluateToGpuValues evd = {sizeof evd, NULL, h4, data4, sizeof data4,
+    ProfilerHostEvaluateToGpuValues evd = {sizeof evd, NULL, h4, full_data, sizeof full_data,
                                            0, derived_names, 22, derived_res};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&evd));
     for (unsigned i = 0; i < 22; ++i)
@@ -3480,7 +3576,7 @@ int main(int argc, char **argv) {
 
     // Verify reserved == 0 (legacy/polled single-partition sample) defaults to 1 partition (200_000 Hz).
     uint8_t single_part[sizeof(ImageHeader) + sizeof(CounterSample)];
-    memcpy(single_part, data4, sizeof single_part);
+    memcpy(single_part, full_data, sizeof single_part);
     ((ImageHeader *)single_part)->count = 1;
     ((CounterSample *)(single_part + sizeof(ImageHeader)))->reserved = 0;
     const char *clk_only[2] = {
@@ -3495,8 +3591,8 @@ int main(int argc, char **argv) {
 
     double expected_pct[9] = {40, 40, 40, 40, 50, 90, 40, 50, 90};
     double values[9] = {0};
-    ProfilerHostEvaluateToGpuValues pct = {sizeof pct, NULL, h4, data4,
-                                          sizeof data4, 0, throughput, 9, values};
+    ProfilerHostEvaluateToGpuValues pct = {sizeof pct, NULL, h4, full_data,
+                                          sizeof full_data, 0, throughput, 9, values};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&pct));
     for (unsigned i = 0; i < 9; ++i)
         assert(values[i] == expected_pct[i]);
@@ -3520,7 +3616,7 @@ int main(int argc, char **argv) {
         ProfilerHostConfigAddMetrics bad = {sizeof bad, NULL, h4, missing+i, 1};
         assert(cuptiProfilerHostConfigAddMetrics(&bad) == 27);
         double untouched = -1;
-        ProfilerHostEvaluateToGpuValues ev = {sizeof ev, NULL, h4, data4, sizeof data4,
+        ProfilerHostEvaluateToGpuValues ev = {sizeof ev, NULL, h4, full_data, sizeof full_data,
                                               0, missing+i, 1, &untouched};
         assert(cuptiProfilerHostEvaluateToGpuValues(&ev) == 27 && untouched == -1);
     }
@@ -3534,7 +3630,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 9; ++i)
         all[42 + i] = throughput[i];
     memcpy(all + 51, extra, sizeof extra);
-    ProfilerHostEvaluateToGpuValues batch = {sizeof batch, NULL, h4, data4, sizeof data4,
+    ProfilerHostEvaluateToGpuValues batch = {sizeof batch, NULL, h4, full_data, sizeof full_data,
                                              0, all, 58, results};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
     for (unsigned i = 0; i < 20; ++i)
@@ -3550,9 +3646,10 @@ int main(int argc, char **argv) {
     MetricPlan config;
     memcpy(&config, cfg4, sizeof config);
     assert(config.signature == 0x52555032 && config.mask == current.plan.mask);
+    config.mask = full.plan.mask;
     struct { ImageHeaderV1 header; CounterSample sample; } legacy = {{config, 1}, {0}};
     _Static_assert(sizeof(ImageHeaderV1) == 16 && sizeof legacy == 120, "legacy layout");
-    memcpy(&legacy.sample, data4 + sizeof current, sizeof legacy.sample);
+    memcpy(&legacy.sample, full_data + sizeof current, sizeof legacy.sample);
     uint8_t *old = (uint8_t *)&legacy;
     PmSamplingGetCounterDataInfo old_info = {sizeof old_info, NULL, old, sizeof legacy, 0, 0, 0};
     assert(!cuptiPmSamplingGetCounterDataInfo(&old_info));
@@ -3565,6 +3662,11 @@ int main(int argc, char **argv) {
     batch.counterDataImageSize = sizeof legacy;
     for (unsigned i = 0; i < 58; ++i)
         results[i] = -1;
+    // ID 41 needs a wrap bound even when every other formula is valid.
+    assert(cuptiProfilerHostEvaluateToGpuValues(&batch) == 27);
+    for (unsigned i = 0; i < 58; ++i)
+        assert(results[i] == -1);
+    batch.numMetrics = 57;
     assert(!cuptiProfilerHostEvaluateToGpuValues(&batch));
     for (unsigned i = 0; i < 20; ++i)
         assert(results[i] == exp4[i]);
@@ -3572,7 +3674,7 @@ int main(int argc, char **argv) {
         assert(results[20 + i] == derived_exp[i]);
     for (unsigned i = 42; i < 51; ++i)
         assert(results[i] == 0.0);
-    for (unsigned i = 0; i < 7; ++i)
+    for (unsigned i = 0; i < 6; ++i)
         assert(results[51 + i] == extra_values[i]);
     PmSamplingCounterDataImageInitialize old_init = {sizeof old_init, NULL, obj4, sizeof legacy, old};
     PmSamplingDecodeData old_decode = {sizeof old_decode, NULL, obj4, old, sizeof legacy, 0, 0};
@@ -3589,14 +3691,14 @@ int main(int argc, char **argv) {
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     };
     double sentinel = -1.0;
-    ProfilerHostEvaluateToGpuValues ev_bad = {sizeof ev_bad, NULL, h4, data4, sizeof data4,
+    ProfilerHostEvaluateToGpuValues ev_bad = {sizeof ev_bad, NULL, h4, full_data, sizeof full_data,
                                               0, overlong, 1, &sentinel};
     assert(cuptiProfilerHostEvaluateToGpuValues(&ev_bad) == 27);
     assert(sentinel == -1.0);
 
     // Narrow slot-mask enforcement: plan with only slot 0 rejects evaluating slot 1 (tensor) cleanly.
     uint8_t narrow_data[sizeof(ImageHeader) + sizeof(CounterSample)];
-    memcpy(narrow_data, data4, sizeof narrow_data);
+    memcpy(narrow_data, full_data, sizeof narrow_data);
     ((ImageHeader *)narrow_data)->plan.mask = 1u;
     ((ImageHeader *)narrow_data)->count = 1;
     const char *only_active[1] = {"sm__cycles_active.sum"};

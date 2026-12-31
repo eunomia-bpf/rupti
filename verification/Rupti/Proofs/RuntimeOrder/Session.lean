@@ -88,7 +88,7 @@ theorem profiler_generation_no_unchecked_retry {f trace k}
 -- After atomic open the only possible indirect call is rollback via stop_fn.
 theorem profiler_open_peaks_no_legacy_retry {trace k}
     (path : Walk cupti_profiler_try_auto_open 32 trace k) :
-    ∀ b ∈ trace, (b.event != "Indirect" || containsOperand "_72 = copy stop_fn" b) = true :=
+    ∀ b ∈ trace, (b.event != "Indirect" || containsOperand "_69 = copy stop_fn" b) = true :=
   regionAll_walk (List.range' 32 10 ++ List.range' 45 9) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_enable_retry_before_open :
@@ -307,7 +307,7 @@ theorem profiler_pending_close_rejects_start_and_config :
     blockMatches cupti_profiler_op_start_pm 1 "Switch" [2, 3] ["copy (*ctrl_4).pending_close"] ∧
     blockMatches cupti_profiler_op_start_pm 2 "Goto" [67] ["_0 = const 13i32"] ∧
     blockMatches cupti_profiler_op_configure_pm 7 "Switch" [8, 9] ["copy (*ctrl).pending_close"] ∧
-    blockMatches cupti_profiler_op_configure_pm 8 "Goto" [42] ["_0 = const 13i32"] := by
+    blockMatches cupti_profiler_op_configure_pm 8 "Goto" [50] ["_0 = const 13i32"] := by
   decide +kernel
 
 theorem profiler_start_ownership_dispatch :

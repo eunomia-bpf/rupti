@@ -1895,3 +1895,25 @@ pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
     }
     true
 }
+
+/// Index in the CUPTI supported-chip list. GB10 is the GB20B SoC.
+pub fn chip_supported_mask(index: usize) -> u32 {
+    pmm_supported_counter_mask(match index {
+        0 => Variant::Ampere,
+        1 | 2 => Variant::Ada,
+        3 => Variant::Hopper,
+        4 | 5 => Variant::Gb100,
+        6 | 7 => Variant::Gb202,
+        8 | 9 => Variant::Gb20b,
+        _ => Variant::Legacy,
+    })
+}
+
+/// Every requested word must have a source in the same periodic pass.
+pub fn periodic_mask_feasible(mask: u32, available: u32) -> bool {
+    if mask == 0 || mask > crate::cupti_ops::PM_ALL_METRICS || mask & !available != 0 {
+        return false;
+    }
+    let routes = requested_routes(u32::MAX, mask);
+    routes != 0 && mask & !pmm_armed_counter_mask(routes) == 0
+}

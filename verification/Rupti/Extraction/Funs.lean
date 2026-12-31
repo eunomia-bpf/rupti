@@ -12350,6 +12350,31 @@ def counter_ops.cuda_pci_status.CUDA_ERROR_NO_DEVICE : Std.I32 := 100#i32
 @[global_simps, irreducible]
 def counter_ops.cuda_pci_status.CUDA_ERROR_INVALID_DEVICE : Std.I32 := 101#i32
 
+/-- [rupti::counter_ops::TERMINAL_GAP]
+    Source: 'src/core/counter_ops.rs', lines 2409:0-2409:32
+    Visibility: public -/
+@[global_simps, irreducible] def counter_ops.TERMINAL_GAP : Std.I32 := 2#i32
+
+/-- [rupti::counter_ops::drain_status]:
+    Source: 'src/core/counter_ops.rs', lines 2411:0-2419:1
+    Visibility: public -/
+def counter_ops.drain_status
+  (overflow : Bool) (streaming : Bool) (tail_pending : Bool) (detailed : Bool)
+  :
+  RustM Std.I32
+  := do
+  if overflow
+  then
+    if detailed
+    then
+      if streaming
+      then ok 1#i32
+      else if tail_pending
+           then ok 1#i32
+           else ok counter_ops.TERMINAL_GAP
+    else ok 1#i32
+  else ok 0#i32
+
 /-- [rupti::cupti_ops::SCOPE_CAP]
     Source: 'src/core/cupti_ops.rs', lines 7:0-7:32
     Visibility: public -/
@@ -22626,6 +22651,51 @@ def pma.Tick.Insts.CoreMarkerCopy : core.marker.Copy pma.Tick := {
 def pma.Tick.Insts.CoreDefaultDefault : core.default.Default pma.Tick := {
   default := pma.Tick.Insts.CoreDefaultDefault.default
 }
+
+/-- [rupti::pma::chip_supported_mask]:
+    Source: 'src/core/pma.rs', lines 1900:0-1910:1
+    Visibility: public -/
+def pma.chip_supported_mask (index : Std.Usize) : RustM Std.U32 := do
+  let v ←
+    match index.val with
+    | 0 => ok pma.Variant.Ampere
+    | 1 => ok pma.Variant.Ada
+    | 2 => ok pma.Variant.Ada
+    | 3 => ok pma.Variant.Hopper
+    | 4 => ok pma.Variant.Gb100
+    | 5 => ok pma.Variant.Gb100
+    | 6 => ok pma.Variant.Gb202
+    | 7 => ok pma.Variant.Gb202
+    | 8 => ok pma.Variant.Gb20b
+    | 9 => ok pma.Variant.Gb20b
+    | _ => ok pma.Variant.Legacy
+  pma.pmm_supported_counter_mask v
+
+/-- [rupti::pma::periodic_mask_feasible]:
+    Source: 'src/core/pma.rs', lines 1913:0-1919:1
+    Visibility: public -/
+def pma.periodic_mask_feasible
+  (mask : Std.U32) (available : Std.U32) : RustM Bool := do
+  if mask = 0#u32
+  then ok false
+  else
+    let i ← cupti_ops.PM_ALL_METRICS
+    if mask > i
+    then ok false
+    else
+      let i1 ← lift (~~~ available)
+      let i2 ← lift (mask &&& i1)
+      if i2 != 0#u32
+      then ok false
+      else
+        let routes ← pma.requested_routes core.num.U32.MAX mask
+        if routes != 0#u32
+        then
+          let i3 ← pma.pmm_armed_counter_mask routes
+          let i4 ← lift (~~~ i3)
+          let i5 ← lift (mask &&& i4)
+          ok (i5 = 0#u32)
+        else ok false
 
 /-- [rupti::profiler_ops::{impl core::clone::Clone for rupti::profiler_ops::RmIds}::clone]:
     Source: 'src/core/profiler_ops.rs', lines 10:9-10:14
