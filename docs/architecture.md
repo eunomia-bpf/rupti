@@ -173,9 +173,10 @@ hook. The library does not modify GPU command buffers.
 3. Use a trusted profile with aligned 32-bit operations, exclusive read/write
    ends and nonempty masks. `rupti_pm_exec` accepts up to 124 global or GR
    context operations per batch. Counter selection and image offsets depend
-   on the chip. `rupti_counter_deltas` reads four supplied byte offsets
-   for SM, tensor, L2 and HBM, with modulo-32-bit differences. Capture
-   a baseline before interpreting deltas.
+   on the chip. `rupti_counter_deltas` computes modulo-32-bit differences
+   at four supplied byte offsets. Capture a baseline first. Automatic
+   +0x78 offsets measure domain clocks. The GB20B probe reads only its
+   two SM domains. Explicit stream offsets always select four registers.
 4. In a reserved profiling window, `rupti_pc_program` implements the
    [tinygrad sequence](https://github.com/tinygrad/tinygrad/blob/22a9e7928542a7ce44d88c99a234c3930c297224/tinygrad/runtime/ops_nv.py#L738-L829).
    Supply the returned channel, a scratch batch, verified architecture flag,

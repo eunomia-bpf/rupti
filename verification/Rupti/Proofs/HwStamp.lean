@@ -169,11 +169,11 @@ theorem sync_action_spec (d c : U32) :
         else if c = 126#u32 ∨ c = 440#u32 then 3#u32
         else if c = 17#u32 ∨ c = 800#u32 then 4#u32 else 0#u32
       else 0#u32) := by
-  simp only [sync_action, or_cases_ite, apply_ite ok]
+  simp only [sync_action, runtime_sync_action, or_cases_ite, apply_ite ok]
 
 theorem sync_action_bounded (domain cbid : U32) :
     sync_action domain cbid ⦃ a => a.val ≤ 5 ⦄ := by
-  unfold sync_action
+  unfold sync_action runtime_sync_action
   step*
 
 theorem graph_stamp_offset_spec (bank slot row_slots : Usize) :
@@ -860,7 +860,7 @@ theorem etbl_is_ptsz_api_spec (domain id : U32) :
           ((418 ≤ id.val ∧ id.val ≤ 442) ∨
            id = 478#u32 ∨ id = 588#u32 ∨ id = 653#u32 ∨ id = 777#u32 ∨
            id = 779#u32 ∨ id = 797#u32 ∨ id = 799#u32)) ⦄ := by
-  unfold etbl_is_ptsz_api
+  unfold etbl_is_ptsz_api runtime_ptsz
   by_cases hd : domain = 7#u32
   · simp only [hd, ↓reduceIte, ne_eq, not_true_eq_false, false_and, or_false, true_and]
     by_cases h1 : id = 214#u32; · simp [h1, spec_ok]

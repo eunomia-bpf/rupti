@@ -9,11 +9,11 @@ use super::{
         MAX_GPUS,
     },
     profiler::{
-        release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_program, rupti_pm_start,
-        rupti_pm_stop, rupti_pm_stream_enable, rupti_pm_update, rupti_rm_free, rupti_rm_map,
-        rupti_rm_topology, rupti_rm_unmap, set_stream_credits, Mapping, Rm,
+        release_domains, rupti_pm_exec, rupti_pm_open, rupti_pm_start, rupti_pm_stream_enable,
+        rupti_pm_update, rupti_rm_free, rupti_rm_map, rupti_rm_topology, rupti_rm_unmap,
+        set_stream_credits, Mapping, Rm, SysProfilerOs,
     },
-    profiler_ops::{MapState, RmIds},
+    profiler_ops::{pm_program_ops, release_stream_ops, MapState, RmIds},
     rm::rupti_rm_sample,
     SavedErrno,
 };
@@ -35,6 +35,7 @@ struct Slot {
     busy: AtomicBool,
     // Writers hold busy. Odd sequence numbers cover changes to collector identity or rates.
     peak_seq: AtomicU64,
+    // Positive owner PID while live, its negative during teardown, zero when empty.
     peak_pid: AtomicI32,
     peak_gen: AtomicU64,
     peak_dram_bps: AtomicU64,
@@ -297,6 +298,15 @@ impl GpuOs for SysCounterOs {
     }
 }
 
+fn legacy_memory_abi() -> bool {
+    let [a, b, c, dot] = super::rm::driver_prefix();
+    a.is_ascii_digit()
+        && b.is_ascii_digit()
+        && c.is_ascii_digit()
+        && dot == b'.'
+        && [a, b, c] < *b"545"
+}
+
 impl CounterOs for SysCounterOs {
     fn getpid(&self) -> i32 {
         unsafe { getpid() }
@@ -313,12 +323,12 @@ impl CounterOs for SysCounterOs {
         page: u64,
         attr2: u64,
     ) -> i32 {
-        // Drivers before 545 do not know v545's trailing numaNode field and
-        // reject the 128-byte parameter block; retry with the 120-byte one.
+        // Class-based copies can span 128 bytes even with the legacy wire length.
         let mut mem = [0u64; 16];
         mem[0] = dev_obj as u64;
         mem[1] = 0xc000;
-        mem[3] = 0x2b000000 | (attr2 << 32);
+        // PAGE_SIZE_DEFAULT lets RM use the host page size, including 4 KiB on R535.
+        mem[3] = 0x2a000000 | (attr2 << 32);
         mem[8] = size;
         mem[9] = page;
         let rm = Rm {
@@ -326,13 +336,16 @@ impl CounterOs for SysCounterOs {
             object: obj,
             ..rm_from_ids(root)
         };
-        let rc = rm.alloc(0x3e, &mut mem);
-        if rc != 0x40 && rc != 0x3a {
+        let mut legacy = mem;
+        let rc = rm.alloc_prefix(0x3e, &mut mem, 128);
+        if (rc != 0x40 && rc != 0x3a) || !legacy_memory_abi() {
             return rc;
         }
-        let mut legacy = [0u64; 15];
-        legacy.copy_from_slice(&mem[..15]);
-        rm.alloc(0x3e, &mut legacy)
+        if rm.alloc_prefix(0x3e, &mut legacy, 120) == 0 {
+            0
+        } else {
+            rc
+        }
     }
     fn rm_topology(&mut self, sub: RmIds) -> (i32, Topology) {
         let mut top = Topology::default();
@@ -345,16 +358,39 @@ impl CounterOs for SysCounterOs {
     fn pm_start(&mut self, prof: RmIds, stream: &mut Stream) -> i32 {
         unsafe { rupti_pm_start(&rm_from_ids(prof), stream, 0) }
     }
-    fn pm_stop(&mut self, prof: RmIds, channel: u32) -> i32 {
-        unsafe { rupti_pm_stop(&rm_from_ids(prof), channel, 0) }
+    fn pm_stop(&mut self, prof: RmIds, channel: u32, remaining: &mut u8) -> i32 {
+        release_stream_ops(&mut SysProfilerOs, prof, channel, remaining)
     }
     fn set_stream_credits(&mut self, prof: RmIds, channel: u32, top: &Topology) -> i32 {
         set_stream_credits(&rm_from_ids(prof), channel, top)
     }
-    fn pm_program(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> (i32, [u32; 9]) {
-        let mut profile = [0u32; 9];
-        let rc = unsafe { rupti_pm_program(&rm_from_ids(prof), bounds, top, &mut profile) };
-        (rc, profile)
+    fn pm_program(
+        &mut self,
+        prof: RmIds,
+        bounds: &ChipProfile,
+        top: &Topology,
+    ) -> (i32, [u32; 9], u32) {
+        let sub = Rm {
+            object: prof.parent,
+            ..rm_from_ids(prof)
+        };
+        let v = pma::variant(top.architecture, top.implementation);
+        let mut integrated = 0;
+        let discrete = pma::is_discrete_dram_device(
+            v,
+            self.cuda.ok().and_then(|(attr, dev)| {
+                (unsafe { attr(&mut integrated, 18, dev) } == 0).then_some(integrated as u32)
+            }),
+        );
+        // FB_GET_INFO_V2: active FBP, partition (FBPA), and LTC counts.
+        let available = pma::available_units(
+            fb_query(&sub, 0x19),
+            fb_query(&sub, 4),
+            fb_query(&sub, 0x22),
+            discrete,
+        );
+        let (rc, profile) = pm_program_ops(&mut SysProfilerOs, prof, bounds, top, available);
+        (rc, profile.unwrap_or_default(), available)
     }
     fn pm_stream_enable(&mut self, prof: RmIds, bounds: &ChipProfile, top: &Topology) -> i32 {
         unsafe { rupti_pm_stream_enable(&rm_from_ids(prof), bounds, top) }
@@ -391,8 +427,15 @@ impl CounterOs for SysCounterOs {
         map.address = m.address as usize;
         rc
     }
-    fn release_domains(&mut self, prof: RmIds, v: pma::Variant, bounds: &ChipProfile) -> i32 {
-        release_domains(&rm_from_ids(prof), v, bounds)
+    fn release_domains(
+        &mut self,
+        prof: RmIds,
+        v: pma::Variant,
+        bounds: &ChipProfile,
+        topo: (u32, u32, &[u32; 32]),
+        available: u32,
+    ) -> i32 {
+        release_domains(&rm_from_ids(prof), v, bounds, topo, available)
     }
     fn rm_sample_gpu(&mut self, fd: i32, client: u32, subdevice: u32) -> (i32, u64) {
         let mut time = Sample::default();
@@ -450,6 +493,9 @@ fn attach(source: Source, extra: [u32; 15], peak: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn rupti_pm_detach(ordinal: u32) -> i32 {
     access(ordinal, |slot, state| {
+        if closing(state) {
+            return -16;
+        }
         let rc = detach_slot_ops(state);
         if state.is_none() {
             clear_peaks(slot);
@@ -529,11 +575,15 @@ pub unsafe extern "C" fn rupti_pm_snapshot(
 }
 
 fn fb_info(src: &Source, index: u32) -> u32 {
-    use crate::rm_proto::{FbInfoEntry, FbInfoV2, FB_GET_INFO_V2};
     let sub = Rm {
         object: src.subdevice,
         ..rm_from_ids(src.profiler)
     };
+    fb_query(&sub, index)
+}
+
+fn fb_query(sub: &Rm, index: u32) -> u32 {
+    use crate::rm_proto::{FbInfoEntry, FbInfoV2, FB_GET_INFO_V2};
     // Request independently so an unsupported index cannot hide the other result.
     let mut frame = FbInfoV2 {
         list_size: 1,
@@ -686,8 +736,9 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32
         if seq1 & 1 != 0 {
             continue;
         }
-        if slot.peak_pid.load(Ordering::Acquire) != pid {
-            return -19;
+        let owner = slot.peak_pid.load(Ordering::Acquire);
+        if owner != pid {
+            return if owner == -pid { -16 } else { -19 };
         }
         let dram = slot.peak_dram_bps.load(Ordering::Acquire);
         let lts = slot.peak_lts_sps.load(Ordering::Acquire);
@@ -704,7 +755,17 @@ pub unsafe extern "C" fn rupti_pm_peaks(ordinal: u32, out: *mut [u64; 3]) -> i32
     -16
 }
 
+fn closing(state: &Option<ActiveState>) -> bool {
+    state
+        .as_ref()
+        .and_then(|a| a.owned.as_ref())
+        .is_some_and(|c| c.closing)
+}
+
 fn auto_open_inner(ordinal: u32, slot: &Slot, state: &mut Option<ActiveState>) -> i32 {
+    if closing(state) {
+        return -16;
+    }
     if state.is_some() {
         return 0;
     }
@@ -729,6 +790,9 @@ pub unsafe extern "C" fn rupti_pm_auto_open_peaks(ordinal: u32, out: *mut [u64; 
         return -22;
     }
     access(ordinal, |slot, state| {
+        if closing(state) {
+            return -16;
+        }
         if state.is_some() {
             return -17; // EEXIST: only a new collector transfers ownership.
         }
@@ -761,6 +825,26 @@ fn access_gen(
     })
 }
 
+/// Query the owned collector under the same generation lock as Start.
+#[no_mangle]
+pub extern "C" fn rupti_pm_supported_counters(ordinal: u32, generation: u64) -> i32 {
+    access_gen(ordinal, generation, |_, state| {
+        let Some(active) = state else { return -19 };
+        match active.owned.as_ref() {
+            Some(c) if c.closing => -19,
+            Some(c) => match c.programmed {
+                Some(v) => {
+                    pma::topology_counter_mask(v, c.gpcs, c.max_tpc, &c.gpc_masks, c.mux.available)
+                        as i32
+                }
+                None => -19,
+            },
+            None if active.peak != 0 => crate::cupti_ops::PM_ALL_METRICS as i32,
+            None => crate::cupti_ops::PM_BASIC_METRICS as i32,
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn rupti_pm_auto_close(ordinal: u32) -> i32 {
     auto_close_inner(ordinal, 0)
@@ -780,16 +864,11 @@ fn auto_close_inner(ordinal: u32, expected_gen: u64) -> i32 {
         cuda: Err(1),
     };
     access_gen(ordinal, expected_gen, |slot, state| {
-        if state
-            .as_ref()
-            .and_then(|a| a.owned.as_ref())
-            .is_some_and(|c| c.stream.streaming || c.armed_count > 0)
-        {
-            // Both close variants may disarm the collector they are destroying.
-            let stop_rc = stream_stop_slot_ops(&mut os, state, true);
-            if stop_rc != 0 {
-                return stop_rc;
-            }
+        // Invalidate lock-free peak reads but retain the generation for cleanup.
+        if let Some(active) = state.as_ref().filter(|a| a.owned.is_some()) {
+            slot.peak_seq.fetch_add(1, Ordering::AcqRel);
+            slot.peak_pid.store(-active.pid, Ordering::Release);
+            slot.peak_seq.fetch_add(1, Ordering::Release);
         }
         let rc = auto_close_slot_ops(&mut os, state);
         if state.is_none() {

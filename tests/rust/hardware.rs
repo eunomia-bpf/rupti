@@ -189,7 +189,7 @@ fn blackwell_profiles_and_sparse_selectors() {
         (
             0x1b0,
             2,
-            [0x200800, 0x200a00, 0x180400, 0x200000],
+            [0x200800, 0x201800, 0x180400, 0x263000],
             0xa0,
             0x1e201f,
         ),
@@ -246,6 +246,8 @@ fn blackwell_profiles_and_sparse_selectors() {
             assert_eq!(pma::pmm_program_write(base, 9), None);
         }
         let step = if matches!(v, Gb202) { 0x400 } else { 0x200 };
+        // The separate SM setup path uses interleaved banks on GB202.
+        let sm1 = if matches!(v, Gb202) { 0x200a00 } else { sm1 };
         // Two logical TPCs at physical selectors zero and five.
         assert_eq!(pma::sm_base_for(v, 0, 5, 0, 2, 6), Some(sm0 + 5 * step));
         assert_eq!(pma::sm_base_for(v, 0, 5, 1, 2, 6), Some(sm1 + 5 * step));

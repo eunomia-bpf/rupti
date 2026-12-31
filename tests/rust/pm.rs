@@ -163,7 +163,16 @@ mod profiler {
             let expected =
                 pma::pmm_counter_profile(pma::variant(architecture, implementation).unwrap());
             assert_eq!(Some(out), expected);
-            assert_eq!(crate::rm::OPS.take().len(), 36);
+            let ops = crate::rm::OPS.take();
+            if matches!(
+                pma::variant(architecture, implementation),
+                Some(pma::Variant::Gb20b)
+            ) {
+                assert_eq!(ops.len(), 18);
+                assert!(ops.iter().all(|r| (0x180400..0x181200).contains(&r.offset)));
+            } else {
+                assert_eq!(ops.len(), 36);
+            }
             top.masks[0] = 1;
             assert_eq!(
                 unsafe { rupti_pc_program_topology(&rm, &profile, &top) },

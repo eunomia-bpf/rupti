@@ -29,15 +29,142 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,774 theorems across 26,826 audited declarations |
-| Extracted functions | 571/571 production, 797/797 including 226 loop definitions and bodies |
-| Control flow | 2,613 MIR bodies and 34,078 blocks across 44/44 Rust files, 1,214 `Requires` claims in 1,212 theorems |
-| Production code | 33,344 SLOC, including 9,839 verified core (29.51%) and 23,505 native TCB (70.49%) |
-| Native code | 23,392 FFI/C SLOC (2,297 FFI, 20,888 CUPTI, 207 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,862 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 18 for `stream_start_slot_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 48 collector, 3 CUPTI and 70 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Lean audit | 2,861 theorems across 28,638 audited declarations |
+| Extracted functions | 609/609 production, 851/851 including 242 loop definitions and bodies |
+| Control flow | 2,672 MIR bodies and 34,989 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
+| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 50 collector, 3 CUPTI and 85 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+
+### Periodic counter configuration
+
+CUDA 13.0 `libnvperf_host.so` (API 130001) supplied the raw counter
+dependencies and configuration images for all seven chips. The automated
+comparison matched 752/752 programming words and 52/52 masked selector
+records. Six chips contributed seven images each and GB20B contributed
+five. Each image supplied 16 words and a selector. The five non-Ada
+LTS images each supplied a second selector. The table
+lists the selected signal bytes in register order. Each L1TEX row uses
+two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
+
+| Chip | L1TEX words at +0x50, +0x40, +0x48 | LTS total selector | PCIe | NVLink |
+| --- | --- | --- | --- | --- |
+| AD102, AD103 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `1a34` | Excluded |
+| GH100 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `3938` | Excluded |
+| GB100, GB110 | `79787776 7d7c7b7a 00007f7e` | `1c6350=21` | `1617` | Excluded |
+| GB202 | `89888786 9291908a 00009493` | `17e350=21` | `5958` | Absent |
+| GB20B | `89888786 9291908a 00009493` | `1c6350=21` | Absent | Absent |
+
+For SM0, the realtime-sampled combination of `sm__warps_active.sum`,
+`sm__cycles_active.sum` and `sm__cycles_elapsed.sum` took one pass on
+each chip. The 16 little-endian words at +0x00–0x0c, +0x20–0x2c and
++0x40–0x5c matched the decoded CPOL fields byte for byte. The two controls
+are `0x0c10003f` and `0x02080001`. The active-cycle auxiliary words are
+`0x08000000` at +0x04 and `0xff00` at +0x44. The watchbus words are
+`0x1b1a1918` at +0x50 and `0x00171d1c` at +0x40.
+
+For AD102 and AD103 the test compared all 16 words on each of seven
+units per chip, 224 words in total. Issued instructions use `0x72625242`
+and Tensor uses `0x6f5f4f3f` at +0x50. LTS uses `0x59585756` at +0x50
+and `0x17` at +0x40. The DRAM and PCIe mux records are `9a01e0=e1`
+and `884f4=800001cb`. The four SM selectors from `0x419b04` combine
+into unicast values `0x00808281` and `0x00b1ff80`. Each matches its
+constituent selectors under the corresponding CPOL masks.
+
+On Hopper and Blackwell, `0x424304` describes a common SM selector. The group-0
+unicast value matches its active fields under mask `0x808080ff` on GH100
+and GB100/GB110 or `0x008080ff` on GB202 and GB20B. The periodic path
+writes the selected TPCs directly to avoid changing every TPC through
+the broadcast alias. The group-1 value also matches the Tensor selector
+under `0x8080ff80` on GH100 and GB100/GB110 or `0x0080ff80` on GB202
+and GB20B. These host checks establish field equivalence.
+Live validation of the unicast sequence remains open.
+
+NVIDIA also scheduled Tensor active cycles plus elapsed in one pass.
+Active cycles use SM_A (32). Elapsed uses 32 on AD102/AD103, GH100 and GB100/GB110
+and 33 on GB202 and GB20B. The collector's 96-byte snapshot has only
+one elapsed slot, from group 0. It therefore exposes the group-1 Tensor
+sum and omits utilization (metric 5). Raw slot 5 is issued instructions.
+
+On GB100 and GB110, API 130001 assigns PCIe to unit `0x0c` in domain
+29 (`0x1617`), NVLink RX to unit `0x59` in domain 26 (`0x46`) and TX
+to unit `0x58` in domain 28 (`0x36`). Forcing either NVLink counter
+into domain 29 returns status 8. Only PCIe is programmed at `0x24c000`.
+The images do not establish a disjoint pair of NVLink PMM windows,
+DMA tags and a complete partition aggregate for this collector.
+GH100 also uses separate NVLink units and programs only PCIe at
+`0x260000`. GB20B has no discrete FBPA DRAM route.
+
+All five stall percentages need active warps from the same TPCs as
+their numerators. The available denominator comes from TPC group 0
+and the stall signals come from groups 2–5. GH100 and GB100/GB110
+also need a second pass for the fourth five-input group. GB202 and
+GB20B need both `0x86` and `0x8b` mux passes for long scoreboard.
+The periodic collector therefore omits all five percentages (bits
+15–19), NVLink (11–12) and L2 hit rate (8), whose hit selector
+conflicts with total sectors. [#86](https://github.com/eunomia-bpf/rupti/issues/86)
+tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks are
+`0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
+A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
+These are upper bounds. Owned collectors query active FBP, FBPA and LTC
+counts with OpenRM `FB_GET_INFO_V2`. Zero or unavailable FBP disables
+both DRAM and LTS. Missing FBPA disables DRAM and missing LTC disables
+LTS. The topology controls used here expose no separate PCIe PMM presence
+bit. We assume the PCIe route exists on the supported discrete chips.
+CUDA's integrated attribute suppresses PCIe and discrete DRAM. If the
+attribute is unavailable the chip classification applies, including
+integrated GB20B. Start rejects unsupported requests before register writes.
+
+On GH100, GB100, GB110 and GB202, both `dram__bytes.sum` and
+`dram__sectors.sum` resolve to the same two raw dependencies
+(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder currently
+passes the raw event counts through unchanged. Establishing their
+byte versus sector scale still requires a known-size transfer on live hardware.
+The configuration comparison establishes register contents
+only. It provides no new performance or accuracy measurements.
+
+### Collector regression tests
+
+The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
+on GH100 and GB100. It also checked sparse TPC placement and mux rejection
+on GB202, GB20B, GB100 and GH100. The AD102/AD103 mock checked the
+full periodic mask, unicast writes, peripheral muxes and a stream-free
+ioctl returning `-ENODEV`. The same generation remained closable while
+peak reads returned `-EBUSY`. These are host tests. The hardware
+measurements below predate the register changes.
+
+The mock modeled the broadcast alias and verified that two TPCs retained
+`0x81` and `0x85` after rollback, Stop and close. A failed RM unmap after
+CPU unmapping blocked access until cleanup succeeded. Failure at each of
+the five RM commands retried only the unfinished suffix. A failed power
+release therefore issued no second stream free. With two FBP pools,
+the mapped router received 3 credits and SYS received 7. A request for
+330 credits was rejected before submission at capacity 160 and succeeded
+at capacity 330. Switching FBP0 to the other pool raised its share to 16.
+An unknown ID rejected the request without submission.
+
+A recording C backend checked the sparse four-domain GB202 profile
+and two-domain GB20B profile, including cleanup after a failed stop.
+Explicit offsets selected all four registers on both profiles.
+
+Both CUDA profiles returned 12 from Enable for a published handle,
+including after a busy Disable. With no published handle, contention
+during open or a closing collector returned 13. While close was pending,
+Start and SetConfig returned 13 with zero DMA starts. An external close
+returning `-ENODEV` during DMA left peaks busy. GetCounterAvailability
+returned 13 and left the mask untouched. Disable and Finalize each
+stopped DMA and closed both test descriptors by generation.
+
+The partial provider exported `rupti_pm_auto_close_gen` without
+`rupti_pm_stream_stop_gen`. All six cases per CUDA profile passed
+with zero unchecked stop calls. Disable and Finalize each succeeded
+both directly and after a retry. When checked close returned `-ENODEV`
+and peaks stayed busy, cleanup returned 13 and retained both mappings
+and both descriptors until retry. The other two cases preserved a replacement
+installed before stop or at checked close.
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
 start, stop and drain to matching `_gen` calls until collector teardown
@@ -193,11 +320,18 @@ a mapped PMA buffer. Earlier simulated validation of these paths preceded the li
   during the workload. If the queue fails, the probe reports the failing
   stage and status, then continues CUDA work and PMA collection. An empty
   result fails the probe.
-* `target/openrm_probe 3 --pm-trigger --counters SM TENSOR L2 HBM` submits
+* `target/openrm_probe 3 --pm-trigger --counters REG0 REG1 REG2 REG3` submits
   the compute PM trigger between two reads of configured counters.
   The probe selects GPFIFO, compute and usermode classes from the sampled
   device and waits for a GPU semaphore after submitting the method. This
   explicit mode reports queue setup or submission failure to the caller.
+* `target/openrm_probe --pm-counters` uses `rupti_pm_program` to select
+  active banks. It reads domain clocks at +0x78 around the workload and
+  reports `sm0_clk`, `sm1_clk`, `fbp_clk` and `sys_clk`. GB20B reads and
+  stops only the two SM domains.
+* `target/openrm_probe 3 --stream --counters REG0 REG1 REG2 REG3`
+  reads all four supplied registers, including on GB20B. The equivalent
+  `--pma-stream` spelling is also accepted.
 * `target/openrm_probe --pm-counters START_REG START_VALUE RELEASE_REG RELEASE_VALUE SM TENSOR L2 HBM ELAPSED`
   uses SMPC and the CUDA workload. Supply the PMM STARTEXPERIMENT and
   RELEASE register/value pairs and five configured global counter offsets
@@ -402,13 +536,22 @@ The repository validates three major capabilities across four distinct Linux GPU
 2. **Readiness-gated event chaining (`ready_event(prev) == 600`)**:
    Consecutive launches on a stream share `end[i-1]` as `start[i]` only while the previous
    kernel is still in flight, eliminating idle-gap inflation in eager PyTorch traces.
-3. **Multi-SKU Blackwell OpenRM topology, PMA DMA, and zero-argument PMM counters**:
+3. **Multi-SKU Blackwell OpenRM topology, PMA DMA, and automatic domain clock reads**:
    Coherent write-back `NV01_MEMORY_SYSTEM` (`0x3e`, `owner = hdev`, native page alignment,
    `attr = 0x2b000000`, `attr2 = 9 / 0x400009`) enables live PMA DMA on 64 KiB-page AArch64
-   GB300, and `rupti_pm_program` programs all four PMM domains (`Gb202`, `Gb100`, `Gb20b`)
-   automatically for zero-argument `openrm_probe --pm-counters`.
+   GB300 in the historical run. The current automatic `openrm_probe --pm-counters`
+   uses the returned profile for all four domains on GB202 and GB100/GB110.
+   On GB20B it reads and stops only the two programmed SM domains.
+
+The measured GB300 run used the allocation flags above. The current probe
+and collector use `attr = 0x2a000000` so the driver selects the page size.
 
 ### Four-GPU Hardware Summary
+
+These measurements predate the two-domain GB20B probe and the periodic
+mask changes. The original output labels are preserved below. The +0x78
+registers measure domain clocks. The historical labels `tensor`, `l2`
+and `dram` do not establish event counts.
 
 | Platform & arch | Driver / CUDA | Issue #6 (`cu12` & `cu13`) | 8-kernel native graph (3 × 200 replays) | Live `--cuda-pc-stream` | Zero-arg `--pm-counters` |
 | --- | --- | --- | --- | --- | --- |
@@ -448,7 +591,7 @@ Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
-The native tests enumerate all 53 PM metric spellings and submit each to
+The native tests enumerate all 51 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.

@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,13 +198,33 @@ static int rm_alloc_sysmem(int fd, uint32_t client, uint32_t parent, uint32_t cl
     return rm_alloc(fd, client, parent, hmem, cls, &m, sizeof(m), NULL);
 }
 
+static bool legacy_memory_abi(void) {
+    char version[4] = {0};
+    int fd = open("/sys/module/nvidia/version", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    ssize_t n = read(fd, version, sizeof version);
+    close(fd);
+    return n == 4 && version[3] == '.' && version[0] >= '0' && version[0] <= '9' &&
+           version[1] >= '0' && version[1] <= '9' && version[2] >= '0' && version[2] <= '9' &&
+           memcmp(version, "545", 3) < 0;
+}
+
 /* PMA DMA needs coherent write-back memory and the native RM page alignment. */
 static int alloc_pma(int fd, uint32_t client, uint32_t hdev, uint32_t hmem,
                      uint64_t bytes, size_t pgsz, int available) {
-    nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2b000000u,
+    nv_mem_alloc_t m = {.owner = hdev, .flags = 0xc000, .attr = 0x2a000000u,
                         .attr2 = available ? 0x400009u : 9u,
                         .size = bytes, .alignment = pgsz};
-    return rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
+    /* PAGE_SIZE_DEFAULT fixes R535's 0x40 on 4 KiB pages. */
+    _Static_assert(sizeof m == 128 && offsetof(nv_mem_alloc_t, numaNode) == 120, "RM lengths");
+    nv_mem_alloc_t legacy = m;
+    int rc = rm_alloc(fd, client, hdev, hmem, 0x3e, &m, sizeof m, NULL);
+    /* A length-checking pre-545 RM may accept only the prefix. */
+    if ((rc == 0x40 || rc == 0x3a) && legacy_memory_abi() &&
+        !rm_alloc(fd, client, hdev, hmem, 0x3e, &legacy, offsetof(nv_mem_alloc_t, numaNode), NULL))
+        return 0;
+    return rc;
 }
 
 static const rupti_profile register_bounds = {0, 0x2000000, 0x2000000};
@@ -224,28 +245,34 @@ static int batch_status(const char *phase, int rc, const rupti_batch *batch) {
 /* Called before the static probe reuses the scratch batch. */
 void probe_batch(const rupti_batch *batch) { batch_status("EXEC_REG_OPS", 0, batch); }
 
-/* The four read-only counter register offsets come from the chip profile.
- * The packet ring is not a counter image. */
-static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4], int baseline) {
-    rupti_batch b = {.count = 4, .mode = 1};
-    uint32_t words[4], delta[4];
+/* A clock profile selects two or four domains. Explicit offsets always select four registers. */
+static int counters(const rupti_rm *rm, const uint32_t regs[4], uint32_t prev[4],
+                    unsigned clock_domains, int baseline) {
+    unsigned domains = clock_domains ? clock_domains : 4;
+    rupti_batch b = {.count = domains, .mode = 1};
+    uint32_t words[4] = {0}, delta[4];
     const uint32_t offsets[] = {0, 4, 8, 12};
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < domains; ++i)
         b.ops[i] = (rupti_reg){.offset = regs[i], .mask = UINT32_MAX};
     int rc = rupti_pm_exec(rm, &register_bounds, &b);
-    if (!rc && b.count != 4)
+    if (!rc && b.count != domains)
         rc = -EPROTO;
     batch_status("counter read", rc, &b);
     if (rc)
         return rc;
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < domains; ++i) {
         if (b.ops[i].status)
             return -EIO;
         words[i] = b.ops[i].value;
     }
     rc = rupti_counter_deltas(words, 4, prev, offsets, delta);
-    if (!rc && !baseline)
-        printf("[stream] counter_delta sm=%u tensor=%u l2=%u hbm=%u\n", delta[0], delta[1],
+    if (!rc && !baseline && !clock_domains)
+        printf("[stream] register_delta reg0=%u reg1=%u reg2=%u reg3=%u\n",
+               delta[0], delta[1], delta[2], delta[3]);
+    else if (!rc && !baseline && domains == 2)
+        printf("[stream] clock_delta sm0_clk=%u sm1_clk=%u\n", delta[0], delta[1]);
+    else if (!rc && !baseline)
+        printf("[stream] clock_delta sm0_clk=%u sm1_clk=%u fbp_clk=%u sys_clk=%u\n", delta[0], delta[1],
                delta[2], delta[3]);
     return rc;
 }
@@ -265,15 +292,10 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
     const uint16_t *counts = top->counts;
     size_t gpcs = top->gpcs;
     int blackwell = top->blackwell;
-    uint32_t profile[9];
-    int rc = pc ? rupti_pc_program_topology(rm, &register_bounds, top)
-                : rupti_pm_program(rm, &register_bounds, top, profile);
-    if (!rc && !pc)
-        rc = rupti_pm_stream_enable(rm, &register_bounds, top);
-    if (rc)
-        return rc;
+    int rc = 0;
+
     uint32_t prev[4] = {0};
-    if (regs && (rc = counters(rm, regs, prev, 1)))
+    if (regs && (rc = counters(rm, regs, prev, 0, 1)))
         return rc;
     Trigger queue = {.instance = instance};
     bool active = trigger || (kernel && !(top->architecture == 0x1b0 && top->implementation == 0xb));
@@ -364,7 +386,7 @@ static int stream_pma(const rupti_rm *rm, const rupti_pma *pma, const uint8_t *d
         get = span[2] - pending;
     }
     if (!rc && regs)
-        rc = counters(rm, regs, prev, 0);
+        rc = counters(rm, regs, prev, 0, 0);
     if (queue.count) {
         int cleanup = close_trigger(&queue);
         fprintf(stderr, "[trigger] submissions=%u cleanup rc=%d\n", queue.serial, cleanup);
@@ -403,7 +425,8 @@ int main(int argc, char **argv) {
     int live = standalone || (argc > 2 && !strcmp(argv[2], "--cuda-pc-stream"));
     int pc_stream = live || (argc > 2 && !strcmp(argv[2], "--pc-stream"));
     int trigger = argc > 2 && !strcmp(argv[2], "--pm-trigger");
-    int stream = pm || trigger || pc_stream || (argc > 2 && !strcmp(argv[2], "--pma-stream"));
+    int stream = pm || trigger || pc_stream ||
+                 (argc > 2 && (!strcmp(argv[2], "--pma-stream") || !strcmp(argv[2], "--stream")));
     uint32_t duration = 3;
     int read_regs = argc == 8 && stream && !strcmp(argv[3], "--counters");
     if ((trigger && !read_regs) ||
@@ -411,9 +434,8 @@ int main(int argc, char **argv) {
          (!parse_u32(argv[1], &duration) || !duration || duration > INT_MAX)) ||
         (!pm && argc > 2 && !(argc == 3 && stream) && !read_regs)) {
         fprintf(stderr,
-                "usage: %s [seconds [--pma-stream|--pc-stream|--pm-trigger|--cuda-pc-stream "
-                "[--counters SM "
-                "TENSOR L2 HBM]]]\n",
+                "usage: %s [seconds [--pma-stream|--stream|--pc-stream|--pm-trigger|--cuda-pc-stream "
+                "[--counters REG0 REG1 REG2 REG3]]]\n",
                 argv[0]);
         return 2;
     }
@@ -702,27 +724,37 @@ int main(int argc, char **argv) {
                 }
                 // Query chiplet credit pools and their logical GPC mapping after bind.
                 if (!crc)
-                    crc = rupti_pm_topology_credits(&rm_pm, pma.channel, &topology);
+                    crc = pc_stream ? rupti_pm_topology_credits(&rm_pm, pma.channel, &topology)
+                                    : rupti_pm_stream_credits(&rm_pm, pma.channel, &topology);
                 if (crc) {
                     stream_rc = crc;
-                } else if (pm) {
-                    if (argc == 2)
-                        stream_rc = rupti_pm_program(&rm_pm, &register_bounds, &topology, profile);
-                    else
-                        stream_rc = 0;
-                    if (!stream_rc)
-                        stream_rc = pm_counters(&rm_pm, hsub, profile, &topology);
-                } else if (stream) {
-                    if (mb_rc || !map_buf.address)
-                        stream_rc = mb_rc ? mb_rc : -EFAULT;
-                    else if (pma.size != pma_size)
-                        stream_rc = -EPROTO;
-                    else
-                        stream_rc =
-                            stream_pma(&rm_pm, &pma, map_buf.address, &topology,
-                                       seconds, read_regs ? regs : NULL,
-                                       pc_stream, trigger, &subdevice,
-                                       selected.instance);
+                } else if (pm || stream) {
+                    bool program = !pc_stream && (!pm || argc == 2);
+                    stream_rc = program ? rupti_pm_program(&rm_pm, &register_bounds, &topology, profile) : 0;
+                    if (!stream_rc) {
+                        if (pm) {
+                            stream_rc = pm_counters(&rm_pm, hsub, profile,
+                                                    program ? pm_domain_count(&topology) : 0);
+                        } else if (mb_rc || !map_buf.address) {
+                            stream_rc = mb_rc ? mb_rc : -EFAULT;
+                        } else if (pma.size != pma_size) {
+                            stream_rc = -EPROTO;
+                        } else {
+                            stream_rc = pc_stream
+                                ? rupti_pc_program_topology(&rm_pm, &register_bounds, &topology)
+                                : rupti_pm_stream_enable(&rm_pm, &register_bounds, &topology);
+                            if (!stream_rc)
+                                stream_rc = stream_pma(&rm_pm, &pma, map_buf.address, &topology,
+                                                       seconds, read_regs ? regs : NULL,
+                                                       pc_stream, trigger, &subdevice,
+                                                       selected.instance);
+                        }
+                        if (program) {
+                            int cleanup = stop_programmed(&rm_pm, profile, &topology);
+                            if (!stream_rc)
+                                stream_rc = cleanup;
+                        }
+                    }
                 } else {
                     rupti_cursor cur;
                     memset(&cur, 0, sizeof(cur));
