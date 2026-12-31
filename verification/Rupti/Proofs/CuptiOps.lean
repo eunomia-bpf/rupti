@@ -38,10 +38,43 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
   step*
 
 @[step] theorem scope_slot_spec (uid : U32) (step : Usize) :
-    scope_slot uid step ⦃ s => s.val < 64 ⦄ := by
-  unfold scope_slot CoreModels.core.num.Usize.wrapping_add
+    scope_slot uid step ⦃ s => s.val < 256 ⦄ := by
+  unfold scope_slot SCOPE_CAP CoreModels.core.num.Usize.wrapping_add
     CoreModels.rust_primitives.arithmetic.wrapping_add_usize
   step*
+  have h : (i.wrapping_add step &&& i2).val ≤ i2.val := by
+    change ((i.wrapping_add step).bv &&& i2.bv).toNat ≤ i2.bv.toNat
+    rw [BitVec.toNat_and]
+    exact Nat.and_le_right
+  omega
+
+@[step] theorem scope_probe_action_spec (slot_key target : Usize) :
+    scope_probe_action slot_key target ⦃ a =>
+      (a = 0#u8 ↔ slot_key = 0#usize) ∧
+      (a = 1#u8 ↔ slot_key ≠ 0#usize ∧ slot_key = target ∧ target ≠ SCOPE_TOMBSTONE) ∧
+      (a = 2#u8 ↔ slot_key = SCOPE_TOMBSTONE) ∧
+      (a = 3#u8 ↔ slot_key ≠ 0#usize ∧ slot_key ≠ SCOPE_TOMBSTONE ∧ slot_key ≠ target) ⦄ := by
+  have htomb_nz : SCOPE_TOMBSTONE ≠ 0#usize := by
+    intro h
+    have hv : SCOPE_TOMBSTONE.val = 0 := congrArg UScalar.val h
+    have hm : SCOPE_TOMBSTONE.val = Usize.max := by
+      unfold SCOPE_TOMBSTONE
+      simp [core.num.Usize.MAX, Usize.max]
+    scalar_tac
+  unfold scope_probe_action
+  by_cases h0 : slot_key = 0#usize
+  · subst h0
+    simp [spec_ok, htomb_nz.symm]
+  · by_cases heq : slot_key = target
+    · subst heq
+      by_cases ht : slot_key = SCOPE_TOMBSTONE
+      · subst ht
+        simp [h0, spec_ok]
+      · simp [h0, ht, spec_ok]
+    · by_cases ht : slot_key = SCOPE_TOMBSTONE
+      · subst ht
+        simp [h0, heq, spec_ok]
+      · simp [h0, heq, ht, spec_ok]
 
 @[step] theorem apply_scope_mask_spec (mask enabled disabled : U64) :
     apply_scope_mask mask enabled disabled ⦃ r =>

@@ -239,7 +239,7 @@ theorem graph_step (s : Slice U32) (n rank budget : Usize) (len : n.val = s.val.
         let node ← graph.ready_words s
         ok (enabled,span,node)) ⦃ r => ∀ x y z i, r = (true,.Some (x,y,z),.Some i) →
           ∃ h : i.val < s.val.length, s.val[i.val]'h = 0#u32 ∧
-            z.val < 3*n.val ∧ n.val ≤ 4096 ∧ n.val ≤ budget.val ⦄ := by
+            z.val < 3*n.val ∧ n.val ≤ 16384 ∧ n.val ≤ budget.val ⦄ := by
   apply spec_bind (GraphScale.eligible n budget)
   intro b hb
   apply spec_bind (GraphScale.bracket rank n rank budget)

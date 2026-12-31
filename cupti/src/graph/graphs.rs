@@ -10,15 +10,17 @@ use core::mem::size_of;
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
-use rupti::activity::Work;
-use rupti::graph::{self, GraphCore, Replay, Slot, CAPTURE_CAP, MAX_GRAPH_NODES};
+use rupti::activity::{self, Work};
+use rupti::graph::{
+    self, GraphCore, Replay, Slot, CAPTURE_CAP, GRAPH_CHUNK, GRAPH_CHUNKS, MAX_GRAPH_NODES,
+};
 
 use crate::common::{__errno_location, SavedErrno};
 use crate::dyn_graph::{
     dyn_begin_launch, dyn_drain, dyn_end_launch, dyn_hw_ring_idx, dyn_order_nodes, dyn_poll,
     dyn_release, dyn_retire_modules, dyn_splice_graph, dyn_strip_injected, dyn_update_node,
-    load_fn, DestroyNodeFn, DynStamps, GetKernelParamsFn, KernelParams, SYM_DESTROY_NODE,
-    SYM_GET_KP,
+    load_fn, DestroyNodeFn, DynMemcpy3D, DynMemsetParams, DynStamps, GetKernelParamsFn,
+    KernelParams, SYM_DESTROY_NODE, SYM_GET_KP,
 };
 use crate::graph_ffi::{
     core_destroy, core_instantiate, core_launch, core_poll, core_release, GraphApi, H,
@@ -27,7 +29,7 @@ use crate::ptx_graph;
 use crate::qmd::{qmd_bump_cache_gen, QmdNodeMatch};
 use crate::{emit_work_rs, empty_work, ffi, graph_work_rs, timing, NODES};
 
-pub(crate) const GRAPH_CAP: usize = 256;
+pub(crate) const GRAPH_CAP: usize = graph::GRAPH_CAP;
 pub(crate) const EVENT_NODES: usize = 32;
 const LABEL_CAP: usize = 128;
 
@@ -67,6 +69,14 @@ pub(crate) type InstParamsFn =
     unsafe extern "C" fn(*mut *mut c_void, *mut c_void, *mut c_void) -> c_int;
 pub(crate) type LaunchExecFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
 pub(crate) type DestroyExecFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+pub(crate) type UpdateExecFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut c_void, *mut c_int) -> c_int;
+pub(crate) type UpdateExecV2Fn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int;
+pub(crate) type UpdateNodeFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> c_int;
+pub(crate) type UpdateNode4Fn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, *mut c_void) -> c_int;
 
 static SYM_NODES: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_NODE_TYPE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -183,39 +193,6 @@ pub struct GraphEntry {
 }
 
 impl GraphEntry {
-    const fn empty() -> Self {
-        Self {
-            exec: null_mut(),
-            source: null_mut(),
-            context: null_mut(),
-            hardware: false,
-            whole: false,
-            has_ts: false,
-            dyn_stamps: null_mut(),
-            sources: 0,
-            kernels: 0,
-            capacity: 0,
-            label: null(),
-            core: ZERO_GRAPH_CORE,
-            nodes: null_mut(),
-            launch: [ZERO_WORK; 8],
-            count: 0,
-            active: 0,
-            banks: 0,
-            markers: 0,
-            clone: null_mut(),
-            free_clone: None,
-            retarget: None,
-            retained: false,
-            invalid: false,
-            event_nodes: [0; 64],
-            events: [[0; 64]; 8],
-            originals: null_mut(),
-            copies: null_mut(),
-            extra: [ZERO_GRAPH_CORE; 7],
-        }
-    }
-
     fn reset_header(&mut self) {
         self.exec = null_mut();
         self.source = null_mut();
@@ -290,8 +267,38 @@ unsafe impl Sync for SyncLabel {}
 struct SyncDescribeBuf(UnsafeCell<[u64; MAX_GRAPH_NODES]>);
 unsafe impl Sync for SyncDescribeBuf {}
 
-static GRAPHS: [SyncGraph; GRAPH_CAP] =
-    [const { SyncGraph(UnsafeCell::new(GraphEntry::empty())) }; GRAPH_CAP];
+static GRAPH_CHUNKS_TBL: [AtomicPtr<SyncGraph>; GRAPH_CHUNKS] =
+    [const { AtomicPtr::new(null_mut()) }; GRAPH_CHUNKS];
+
+fn graph_cell_get(idx: usize) -> Option<&'static SyncGraph> {
+    let (chunk, off) = graph::graph_chunk_coords(idx)?;
+    let base = GRAPH_CHUNKS_TBL.get(chunk)?.load(Ordering::Acquire);
+    if base.is_null() {
+        return None;
+    }
+    Some(unsafe { &*base.add(off) })
+}
+
+fn graph_cell_ensure(idx: usize) -> Option<&'static SyncGraph> {
+    let (chunk, off) = graph::graph_chunk_coords(idx)?;
+    let slot = GRAPH_CHUNKS_TBL.get(chunk)?;
+    let mut base = slot.load(Ordering::Acquire);
+    if base.is_null() {
+        let bytes = GRAPH_CHUNK * size_of::<SyncGraph>();
+        let mem = ffi::mmap_anon(bytes).cast::<SyncGraph>();
+        if mem.is_null() {
+            return None;
+        }
+        base = match slot.compare_exchange(null_mut(), mem, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => mem,
+            Err(existing) => {
+                unsafe { ffi::munmap_anon(mem.cast(), bytes) };
+                existing
+            }
+        };
+    }
+    Some(unsafe { &*base.add(off) })
+}
 static GRAPH_LOCKS: [AtomicBool; GRAPH_CAP] = [const { AtomicBool::new(false) }; GRAPH_CAP];
 static GRAPH_KEYS: [AtomicPtr<c_void>; GRAPH_CAP] =
     [const { AtomicPtr::new(null_mut()) }; GRAPH_CAP];
@@ -431,18 +438,21 @@ fn slot_index(ptr: *const GraphEntry) -> Option<usize> {
     if ptr.is_null() {
         return None;
     }
-    let base = GRAPHS.as_ptr() as usize;
     let addr = ptr as usize;
-    if addr < base {
-        return None;
-    }
-    let diff = addr - base;
     let stride = size_of::<SyncGraph>();
-    if diff.checked_rem(stride) != Some(0) {
-        return None;
+    let span = GRAPH_CHUNK.checked_mul(stride)?;
+    for (c, slot) in GRAPH_CHUNKS_TBL.iter().enumerate() {
+        let base = slot.load(Ordering::Acquire) as usize;
+        if base == 0 || addr < base {
+            continue;
+        }
+        let diff = addr - base;
+        if diff < span && diff.checked_rem(stride) == Some(0) {
+            let idx = c * GRAPH_CHUNK + diff / stride;
+            return (idx < GRAPH_CAP).then_some(idx);
+        }
     }
-    let idx = diff.checked_div(stride)?;
-    (idx < GRAPH_CAP).then_some(idx)
+    None
 }
 
 pub(crate) fn graph_unlock_idx(idx: usize) {
@@ -508,7 +518,7 @@ fn graph_lock(exec: *mut c_void) -> Option<(usize, &'static mut GraphEntry)> {
             ffi::yield_now();
         }
         if key.load(Ordering::Acquire) == exec {
-            if let Some(cell) = GRAPHS.get(i) {
+            if let Some(cell) = graph_cell_get(i) {
                 return Some((i, unsafe { &mut *cell.0.get() }));
             }
         }
@@ -602,7 +612,7 @@ extern "C" fn nodes_cb(graph_h: u64, out: *mut u64, count: *mut usize) -> c_int 
     if rc == 0 && out.is_null() && !count.is_null() {
         let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
         if let Some(i) = bidx {
-            if let Some(cell) = GRAPHS.get(i) {
+            if let Some(cell) = graph_cell_get(i) {
                 unsafe { (*cell.0.get()).sources = *count };
             }
         }
@@ -630,7 +640,9 @@ extern "C" fn params_cb(node: u64, function: *mut u64) -> c_int {
     };
     let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
     let Some(i) = bidx else { return 1 };
-    let Some(cell) = GRAPHS.get(i) else { return 1 };
+    let Some(cell) = graph_cell_get(i) else {
+        return 1;
+    };
     let p = cell.0.get();
     let idx = unsafe { (*p).count as usize };
     let cap = unsafe { (*p).capacity };
@@ -696,7 +708,7 @@ extern "C" fn add_event_cb(
     if rc == 0 && !node.is_null() {
         let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
         if let Some(bi) = bidx {
-            if let Some(cell) = GRAPHS.get(bi) {
+            if let Some(cell) = graph_cell_get(bi) {
                 let p = cell.0.get();
                 let m = unsafe { (*p).markers };
                 if !unsafe { (*p).clone }.is_null() && m < 64 {
@@ -721,7 +733,7 @@ extern "C" fn link_nodes_cb(graph_h: u64, a: *const u64, b: *const u64, n: usize
 extern "C" fn remove_node_cb(node: u64) -> c_int {
     let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
     if let Some(bi) = bidx {
-        if let Some(cell) = GRAPHS.get(bi) {
+        if let Some(cell) = graph_cell_get(bi) {
             if unsafe { (*cell.0.get()).retained } {
                 return 0;
             }
@@ -831,7 +843,7 @@ unsafe extern "C" fn via_source_cb(
     let rc = unsafe { call_build_inst(out.cast(), source.cast(), err.cast(), log.cast(), len) };
     let bidx = unsafe { (*BUILD_CTX.0.get()).slot_idx };
     if let Some(i) = bidx {
-        if let Some(cell) = GRAPHS.get(i) {
+        if let Some(cell) = graph_cell_get(i) {
             let p = cell.0.get();
             unsafe { (*p).retained = rc == 0 && !(*p).clone.is_null() };
         }
@@ -1101,6 +1113,15 @@ unsafe fn graph_metadata(g: &mut GraphEntry, source: *mut c_void) {
     g.count = 0;
     g.whole = false;
     g.source = source;
+    if !g.nodes.is_null() && g.capacity < budget {
+        if let Some(bytes) = graph::graph_storage_bytes(g.capacity, size_of::<Work>()) {
+            unsafe { ffi::munmap_anon(g.nodes.cast(), bytes) };
+        }
+        g.nodes = null_mut();
+        g.originals = null_mut();
+        g.copies = null_mut();
+        g.capacity = 0;
+    }
     if g.nodes.is_null() && !unsafe { graph_storage(g, budget) } {
         return;
     }
@@ -1229,7 +1250,7 @@ fn find_free_graph_slot(check_dyn: bool) -> Option<(usize, *mut GraphEntry)> {
         if !key.load(Ordering::Acquire).is_null() {
             continue;
         }
-        let Some(cell) = GRAPHS.get(i) else {
+        let Some(cell) = graph_cell_ensure(i) else {
             break;
         };
         let p = cell.0.get();
@@ -1610,7 +1631,7 @@ pub(crate) unsafe fn poll_graphs(release: bool, filter: (u32, u32), force: bool)
             lock.store(false, Ordering::Release);
             continue;
         }
-        let Some(cell) = GRAPHS.get(i) else {
+        let Some(cell) = graph_cell_get(i) else {
             lock.store(false, Ordering::Release);
             break;
         };
@@ -1669,7 +1690,7 @@ unsafe extern "C" fn context_gone(context: *mut c_void, ordinal: c_int) {
                 lock.store(false, Ordering::Release);
                 return None;
             }
-            let cell = GRAPHS.get(gi)?;
+            let cell = graph_cell_get(gi)?;
             Some(&mut *cell.0.get())
         });
     }
@@ -1878,7 +1899,7 @@ pub(crate) unsafe fn graph_destroy_exec(real: DestroyExecFn, exec: *mut c_void) 
             lock.store(false, Ordering::Release);
             continue;
         }
-        let Some(cell) = GRAPHS.get(i) else {
+        let Some(cell) = graph_cell_get(i) else {
             lock.store(false, Ordering::Release);
             break;
         };
@@ -2295,15 +2316,29 @@ pub(crate) unsafe fn etbl_graph_update_node(
         lock_graph_busy();
     }
     if let Some((idx, g)) = graph_lock(exec) {
+        let target = node_or_graph as usize as u64;
         if full && g.hardware {
             unsafe { graph_metadata(g, node_or_graph) };
         } else if !g.dyn_stamps.is_null() && !full && id != 714 {
-            unsafe { dyn_update_node(g.dyn_stamps, id, node_or_graph as usize as u64, value) };
-        } else if g.hardware && (id == 538 || id == 692) && !value.is_null() {
-            unsafe { update_hw_kernel_node(g, node_or_graph as usize as u64, value) };
+            unsafe { dyn_update_node(g.dyn_stamps, id, target, value) };
+        } else if (g.hardware || g.has_ts || g.core.state.exec != 0)
+            && (id == 538 || id == 692)
+            && !value.is_null()
+        {
+            unsafe { update_hw_kernel_node(g, target, value) };
+        } else if g.hardware && id == 562 && !value.is_null() {
+            unsafe { update_hw_memcpy_node(g, target, value) };
+        } else if g.hardware && id == 563 && !value.is_null() {
+            unsafe { update_hw_memset_node(g, target, value) };
         } else if g.hardware && id == 586 {
             unsafe {
-                graph_update_child(g, node_or_graph as usize as u64, value.cast_mut());
+                graph_update_child(g, target, value.cast_mut());
+            }
+        } else if full && !g.hardware && g.dyn_stamps.is_null() {
+            if g.has_ts || g.core.state.exec != 0 {
+                unsafe { update_stamp_graph_full(g, node_or_graph) };
+            } else {
+                g.invalid = true;
             }
         }
         qmd_bump_cache_gen();
@@ -2320,7 +2355,7 @@ pub(crate) unsafe fn etbl_graph_update_node(
 unsafe fn update_hw_kernel_node(g: &mut GraphEntry, target: u64, value: *const c_void) {
     let kp = unsafe { core::ptr::read_unaligned(value.cast::<KernelParams>()) };
     let count = (g.count as usize).min(g.capacity);
-    if g.nodes.is_null() || g.copies.is_null() {
+    if g.nodes.is_null() {
         return;
     }
     for i in 0..count {
@@ -2328,10 +2363,200 @@ unsafe fn update_hw_kernel_node(g: &mut GraphEntry, target: u64, value: *const c
         if w.node != target {
             continue;
         }
-        unsafe { *g.copies.add(i) = kp.function as usize as u64 };
+        if !g.copies.is_null() {
+            unsafe { *g.copies.add(i) = kp.function as usize as u64 };
+        }
+        if let Some(slot) = g.core.slots.get_mut(i) {
+            if slot.node == target {
+                slot.function = kp.function as usize as u64;
+            }
+        }
         w.grid = kp.grid;
         w.block = kp.block;
         w.dynamic = kp.shared;
+        w.name = ffi::dyn_kernel_name(kp.function) as usize;
         break;
     }
+}
+
+unsafe fn update_hw_memcpy_node(g: &mut GraphEntry, target: u64, value: *const c_void) {
+    let mc = unsafe { core::ptr::read_unaligned(value.cast::<DynMemcpy3D>()) };
+    let count = (g.count as usize).min(g.capacity);
+    if g.nodes.is_null() {
+        return;
+    }
+    for i in 0..count {
+        let w = unsafe { &mut *g.nodes.add(i) };
+        if w.node != target {
+            continue;
+        }
+        w.detail = activity::copy_detail(graph::dyn_memcpy_dir(mc.src_type, mc.dst_type));
+        w.bytes =
+            graph::dyn_memcpy_bytes(mc.width_in_bytes as u64, mc.height as u64, mc.depth as u64);
+        break;
+    }
+}
+
+unsafe fn update_hw_memset_node(g: &mut GraphEntry, target: u64, value: *const c_void) {
+    let ms = unsafe { core::ptr::read_unaligned(value.cast::<DynMemsetParams>()) };
+    let count = (g.count as usize).min(g.capacity);
+    if g.nodes.is_null() {
+        return;
+    }
+    for i in 0..count {
+        let w = unsafe { &mut *g.nodes.add(i) };
+        if w.node != target {
+            continue;
+        }
+        w.detail = ms.value;
+        w.bytes = graph::dyn_memset_bytes(ms.element_size, ms.width as u64, ms.height as u64);
+        break;
+    }
+}
+
+unsafe fn update_stamp_graph_full(g: &mut GraphEntry, new_graph: *mut c_void) {
+    let count = (g.count as usize).min(g.capacity);
+    if new_graph.is_null() || g.nodes.is_null() || count == 0 {
+        return;
+    }
+    let Some(get_kp): Option<GetKernelParamsFn> =
+        (unsafe { load_fn(&SYM_GET_KP, c"cuGraphKernelNodeGetParams") })
+    else {
+        return;
+    };
+    let mut n = 0usize;
+    if unsafe { nodes_raw(new_graph as usize as u64, null_mut(), &mut n) } != 0
+        || n == 0
+        || n > MAX_GRAPH_NODES
+    {
+        return;
+    }
+    let Some(bytes) = n.checked_mul(size_of::<u64>()) else {
+        return;
+    };
+    let list = ffi::mmap_anon(bytes).cast::<u64>();
+    if list.is_null() {
+        return;
+    }
+    if unsafe { graph_order_nodes(new_graph, list, n) } {
+        let mut wi = 0usize;
+        for i in 0..n {
+            if wi >= count {
+                break;
+            }
+            let node_h = unsafe { *list.add(i) };
+            let mut ty: c_int = -1;
+            if unsafe { node_type_raw(node_h, &mut ty) } != 0 || ty != 0 {
+                continue;
+            }
+            let mut kp = KernelParams {
+                function: null_mut(),
+                grid: [0; 3],
+                block: [0; 3],
+                shared: 0,
+                args: null_mut(),
+                extra: null_mut(),
+            };
+            if unsafe { get_kp(node_h as usize as *mut c_void, &mut kp) } == 0 {
+                let w = unsafe { &mut *g.nodes.add(wi) };
+                w.grid = kp.grid;
+                w.block = kp.block;
+                w.dynamic = kp.shared;
+                w.name = ffi::dyn_kernel_name(kp.function) as usize;
+                if let Some(slot) = g.core.slots.get_mut(wi) {
+                    slot.function = kp.function as usize as u64;
+                }
+            }
+            wi += 1;
+        }
+    }
+    unsafe { ffi::munmap_anon(list.cast(), bytes) };
+}
+
+pub(crate) unsafe fn graph_exec_update(
+    real: UpdateExecFn,
+    exec: *mut c_void,
+    graph_h: *mut c_void,
+    err_node: *mut *mut c_void,
+    result_out: *mut c_int,
+) -> c_int {
+    let mut slot: *mut GraphEntry = null_mut();
+    let cand = unsafe { etbl_graph_update_begin(exec, graph_h, &mut slot) };
+    let rc = unsafe { real(exec, graph_h, err_node, result_out) };
+    let mut eff = rc;
+    if eff == 0 && !result_out.is_null() {
+        eff = unsafe { *result_out };
+    }
+    if !slot.is_null() {
+        unsafe { etbl_graph_update_commit(slot, graph_h, cand, eff) };
+    } else if eff == 0 {
+        unsafe { etbl_graph_update_node(exec, graph_h, null(), 561, true) };
+    }
+    rc
+}
+
+pub(crate) unsafe fn graph_exec_update_v2(
+    real: UpdateExecV2Fn,
+    exec: *mut c_void,
+    graph_h: *mut c_void,
+    info: *mut c_void,
+) -> c_int {
+    let mut slot: *mut GraphEntry = null_mut();
+    let cand = unsafe { etbl_graph_update_begin(exec, graph_h, &mut slot) };
+    let rc = unsafe { real(exec, graph_h, info) };
+    let mut eff = rc;
+    if eff == 0 && !info.is_null() {
+        eff = unsafe { *info.cast::<c_int>() };
+    }
+    if !slot.is_null() {
+        unsafe { etbl_graph_update_commit(slot, graph_h, cand, eff) };
+    } else if eff == 0 {
+        unsafe { etbl_graph_update_node(exec, graph_h, null(), 696, true) };
+    }
+    rc
+}
+
+pub(crate) unsafe fn graph_exec_update_node(
+    id: u32,
+    real: UpdateNodeFn,
+    exec: *mut c_void,
+    node: *mut c_void,
+    params: *const c_void,
+) -> c_int {
+    let rc = unsafe { real(exec, node, params) };
+    if rc == 0 {
+        let mut eff_id = id;
+        let mut val = params;
+        if eff_id == 714 && !val.is_null() {
+            let node_type = unsafe { val.cast::<c_int>().read_unaligned() };
+            if let Some((mapped_id, byte_off, deref)) =
+                rupti::hw_stamp::etbl_update_v2_dispatch(node_type)
+            {
+                eff_id = mapped_id;
+                val = unsafe { val.cast::<u8>().add(byte_off).cast() };
+                if deref {
+                    val = unsafe { val.cast::<*const c_void>().read_unaligned() };
+                }
+            } else {
+                val = unsafe { val.cast::<u8>().add(16).cast() };
+            }
+        }
+        unsafe { etbl_graph_update_node(exec, node, val, eff_id, false) };
+    }
+    rc
+}
+
+pub(crate) unsafe fn graph_exec_update_node4(
+    id: u32,
+    real: UpdateNode4Fn,
+    exec: *mut c_void,
+    node: *mut c_void,
+    params: *const c_void,
+    ctx: *mut c_void,
+) -> c_int {
+    let rc = unsafe { real(exec, node, params, ctx) };
+    if rc == 0 {
+        unsafe { etbl_graph_update_node(exec, node, params, id, false) };
+    }
+    rc
 }

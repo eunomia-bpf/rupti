@@ -72,6 +72,7 @@ fn generate(out: &std::path::Path) {
         resource graph_notice dependencies created_node cloned kernel runtime_launch driver_launch \
         copy_op batch_copy rectangular_copy direction fill_op sync_transfer sync_op graph_op peer_copy \
         stream_event memory_event async_memory instantiate with_flags with_params replay destroy_exec \
+        update_exec update_exec_v2 update_node update_node4 \
         enter leave redirect"
         .split_whitespace()
         .map(|n| format!("__asm__(\".hidden {n}\");\n"))

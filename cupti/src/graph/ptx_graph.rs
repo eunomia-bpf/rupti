@@ -8,10 +8,10 @@ use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::mem::{offset_of, size_of};
 use core::ptr::{null, null_mut};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use rupti::activity::Work;
-use rupti::graph::{self, StampRing};
+use rupti::graph::{self, StampRing, GRAPH_CHUNK, GRAPH_CHUNKS, STAMP_REPLAY_CAP};
 
 use crate::common::SavedErrno;
 use crate::dyn_graph::{
@@ -23,12 +23,13 @@ use crate::dyn_graph::{
 use crate::graph_ffi::core_plan_stamps;
 use crate::graphs::{
     call_build_inst, graph_budget_val, graph_free_storage, graph_unlock_idx, link_nodes_raw,
-    prepare_clone, GraphEntry, EVENT_NODES, GRAPH_API, GRAPH_CAP, ZERO_WORK,
+    prepare_clone, GraphEntry, EVENT_NODES, GRAPH_API, ZERO_WORK,
 };
 use crate::{ffi, graph_work_rs, timing};
 
-const STAMP_MODULE_CAP: usize = 16;
-const STAMP_SLOTS: usize = 64;
+const STAMP_MODULE_CAP: usize = rupti::hw_stamp::HW_MAX_CTXS;
+const STAMP_ROW_SLOTS: usize = 64;
+const STAMP_REPLAYS: usize = STAMP_REPLAY_CAP;
 const NO_MODULE: u8 = 0;
 
 const STAMP_PTX: &CStr = c".version 6.0\n.target sm_60\n.address_size 64\n\
@@ -40,7 +41,7 @@ ret; }\n\
 .reg .b64 b,q,row,t,i; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 atom.global.add.u64 q,[b],1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
 ret; }\n\
@@ -48,7 +49,7 @@ ret; }\n\
 .reg .b64 b,q,row,t,i; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 ld.global.u64 q,[b]; sub.u64 q,q,1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
 ret; }\n\
@@ -56,7 +57,7 @@ ret; }\n\
 .reg .b64 b,q,row,t,i; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 ld.global.u64 q,[b]; sub.u64 q,q,1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,520; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 .reg .pred join; setp.eq.u32 join,s,64; @join bra publish;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
@@ -71,7 +72,7 @@ ret; }\n\
 .reg .b64 b,q,row,t,i; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 atom.global.add.u64 q,[b],1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
 ret; }\n\
@@ -79,7 +80,7 @@ ret; }\n\
 .reg .b64 b,q,row,t,i; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 ld.global.u64 q,[b]; sub.u64 q,q,1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
 ret; }\n\
@@ -87,35 +88,35 @@ ret; }\n\
 .reg .b64 b,q,row,t,i,d; .reg .b32 s;\n\
 ld.param.u64 b,[base]; ld.param.u32 s,[slot];\n\
 ld.global.u64 q,[b]; sub.u64 q,q,1;\n\
-and.b64 row,q,63; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
+and.b64 row,q,255; mul.lo.u64 row,row,512; add.u64 row,row,b;\n\
 add.u64 row,row,8; mul.wide.u32 i,s,8; add.u64 i,i,row;\n\
 .reg .pred join; setp.eq.u32 join,s,64; @join bra publish;\n\
 mov.u64 t,%globaltimer; st.global.u64 [i],t;\n\
-publish: ld.param.u64 d,[completed]; and.b64 i,q,63; mul.lo.u64 i,i,8; add.u64 d,d,i; \
+publish: ld.param.u64 d,[completed]; and.b64 i,q,255; mul.lo.u64 i,i,8; add.u64 d,d,i; \
 add.u64 q,q,1; membar.sys; st.global.u64 [d],q; ret; }\n";
 
 const _: () = assert!(
-    STAMP_PTX.to_bytes_with_nul().len() == 1364
-        && DEVICE_STAMP_PTX.to_bytes_with_nul().len() == 1460,
+    STAMP_PTX.to_bytes_with_nul().len() == 1367
+        && DEVICE_STAMP_PTX.to_bytes_with_nul().len() == 1464,
     "exact stamp PTX length"
 );
 
 #[repr(C)]
 struct StampRow {
-    raw: [u64; STAMP_SLOTS],
+    raw: [u64; STAMP_ROW_SLOTS],
     done: AtomicU64,
 }
 
 #[repr(C)]
 struct StampBuffer {
     sequence: AtomicU64,
-    rows: [StampRow; STAMP_SLOTS],
+    rows: [StampRow; STAMP_REPLAYS],
 }
 
 #[repr(C)]
 struct DeviceStampBuffer {
     sequence: u64,
-    raw: [[u64; STAMP_SLOTS]; STAMP_SLOTS],
+    raw: [[u64; STAMP_ROW_SLOTS]; STAMP_REPLAYS],
 }
 
 const _: () = assert!(
@@ -123,7 +124,7 @@ const _: () = assert!(
     "stamp PTX"
 );
 const _: () = assert!(
-    size_of::<DeviceStampBuffer>() == 32776 && offset_of!(DeviceStampBuffer, raw) == 8,
+    size_of::<DeviceStampBuffer>() == 131080 && offset_of!(DeviceStampBuffer, raw) == 8,
     "device stamp PTX"
 );
 
@@ -184,8 +185,8 @@ pub(crate) struct Stamps {
     gpu_done: u64,
     device: bool,
     ring: StampRing,
-    work: [Work; STAMP_SLOTS],
-    raw: *mut [[u64; STAMP_SLOTS]; STAMP_SLOTS],
+    work: [Work; STAMP_REPLAYS],
+    raw: *mut [[u64; STAMP_ROW_SLOTS]; STAMP_REPLAYS],
 }
 
 impl Stamps {
@@ -203,7 +204,7 @@ impl Stamps {
                 drained: 0,
                 lost: 0,
             },
-            work: [ZERO_WORK; STAMP_SLOTS],
+            work: [ZERO_WORK; STAMP_REPLAYS],
             raw: null_mut(),
         }
     }
@@ -226,10 +227,40 @@ fn stamp_module_slot(encoded: u8) -> Option<&'static StampModuleSlot> {
     STAMP_MODULES.get(idx as usize)
 }
 static STAMP_MOD_LOCK: AtomicBool = AtomicBool::new(false);
-static STAMPS: [SyncStamps; GRAPH_CAP] =
-    [const { SyncStamps(UnsafeCell::new(Stamps::empty())) }; GRAPH_CAP];
+static STAMP_CHUNKS: [AtomicPtr<SyncStamps>; GRAPH_CHUNKS] =
+    [const { AtomicPtr::new(null_mut()) }; GRAPH_CHUNKS];
 
-const RAW_MAP_BYTES: usize = size_of::<[[u64; STAMP_SLOTS]; STAMP_SLOTS]>();
+const RAW_MAP_BYTES: usize = size_of::<[[u64; STAMP_ROW_SLOTS]; STAMP_REPLAYS]>();
+
+fn stamps_cell_get(idx: usize) -> Option<&'static SyncStamps> {
+    let (chunk, off) = graph::graph_chunk_coords(idx)?;
+    let base = STAMP_CHUNKS.get(chunk)?.load(Ordering::Acquire);
+    if base.is_null() {
+        return None;
+    }
+    Some(unsafe { &*base.add(off) })
+}
+
+fn stamps_cell_ensure(idx: usize) -> Option<&'static SyncStamps> {
+    let (chunk, off) = graph::graph_chunk_coords(idx)?;
+    let slot = STAMP_CHUNKS.get(chunk)?;
+    let mut base = slot.load(Ordering::Acquire);
+    if base.is_null() {
+        let bytes = GRAPH_CHUNK * size_of::<SyncStamps>();
+        let mem = ffi::mmap_anon(bytes).cast::<SyncStamps>();
+        if mem.is_null() {
+            return None;
+        }
+        base = match slot.compare_exchange(null_mut(), mem, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => mem,
+            Err(existing) => {
+                unsafe { ffi::munmap_anon(mem.cast(), bytes) };
+                existing
+            }
+        };
+    }
+    Some(unsafe { &*base.add(off) })
+}
 
 fn lock_stamp_modules() {
     while STAMP_MOD_LOCK.swap(true, Ordering::Acquire) {
@@ -365,6 +396,9 @@ unsafe fn acquire_stamp_module(
     }
     unlock_stamp_modules();
     free_idx?;
+    if ffi::dyn_capturing(null_mut()) {
+        return None;
+    }
     let loaded = unsafe { probe_stamp_module(s, ctx, base)? };
     lock_stamp_modules();
     let mut chosen: Option<usize> = None;
@@ -456,7 +490,7 @@ unsafe fn add_stamp(
 }
 
 unsafe fn splice_stamps(g: &mut GraphEntry, ts: &mut Stamps, m: &StampModuleData) -> bool {
-    let mut markers = [0u64; STAMP_SLOTS];
+    let mut markers = [0u64; STAMP_ROW_SLOTS];
     let mut ends = [0u64; EVENT_NODES];
     let mut deps = [0u64; EVENT_NODES];
     let Some(first_marker) = markers.get_mut(0) else {
@@ -473,7 +507,7 @@ unsafe fn splice_stamps(g: &mut GraphEntry, ts: &mut Stamps, m: &StampModuleData
         };
         let k_start = k.start as usize;
         let k_end = k.end as usize;
-        if k_start >= STAMP_SLOTS || k_end == 0 || k_end >= STAMP_SLOTS {
+        if k_start >= STAMP_ROW_SLOTS || k_end == 0 || k_end >= STAMP_ROW_SLOTS {
             return false;
         }
         let mask = g.core.plan.get(k_end - 1).copied().unwrap_or(0) as u32;
@@ -548,7 +582,7 @@ unsafe fn alloc_stamp_buffers(
     dev_mem: Option<DeviceMemFns>,
 ) -> bool {
     let host_bytes = if ts.device {
-        STAMP_SLOTS * size_of::<u64>()
+        STAMP_REPLAYS * size_of::<u64>()
     } else {
         size_of::<StampBuffer>()
     };
@@ -631,7 +665,7 @@ pub(crate) unsafe fn try_stamps(
     };
     let dev_mem = unsafe { load_dev_mem_fns() };
     let ctx = ffi::dyn_current_context();
-    if ctx.is_null() || ffi::dyn_capturing(null_mut()) {
+    if ctx.is_null() {
         return false;
     }
     unsafe { prepare_clone(g, source, false) };
@@ -640,7 +674,7 @@ pub(crate) unsafe fn try_stamps(
         *ineligible = true;
         return false;
     }
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+    let Some(ts_cell) = stamps_cell_ensure(slot_idx) else {
         if let Some(free) = unsafe { (*g).free_clone } {
             let _ = unsafe { free(clone) };
         }
@@ -695,8 +729,8 @@ unsafe fn count_completed(ts: &Stamps) -> usize {
     let expected = q.submitted.wrapping_sub(q.pending).wrapping_add(1);
     let mut count = 0usize;
     let pending = q.pending as usize;
-    while count < pending && count < STAMP_SLOTS {
-        let slot = ((q.head as usize).wrapping_add(count)) & (STAMP_SLOTS - 1);
+    while count < pending && count < STAMP_REPLAYS {
+        let slot = ((q.head as usize).wrapping_add(count)) & (STAMP_REPLAYS - 1);
         let done = if ts.device {
             unsafe { (*ts.host.cast::<AtomicU64>().add(slot)).load(Ordering::Acquire) }
         } else {
@@ -727,7 +761,7 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
     if ts.raw.is_null() {
         return false;
     }
-    let row_bytes = size_of::<[u64; STAMP_SLOTS]>();
+    let row_bytes = size_of::<[u64; STAMP_ROW_SLOTS]>();
     let base_gpu = ts.gpu + offset_of!(DeviceStampBuffer, raw) as u64;
     let mut pushed = false;
     if !unsafe { enter_ctx(m_ctx, base.push_context, base.pop_context, &mut pushed) } {
@@ -743,7 +777,7 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
     if rc == 0 && second > 0 {
         rc = unsafe {
             (dm.copy_stamps)(
-                ts.raw.cast::<[u64; STAMP_SLOTS]>().add(first).cast(),
+                ts.raw.cast::<[u64; STAMP_ROW_SLOTS]>().add(first).cast(),
                 base_gpu,
                 second * row_bytes,
             )
@@ -757,7 +791,7 @@ unsafe fn copy_device_rows(ts: &Stamps, m_ctx: *mut c_void, head: usize, count: 
 fn undelivered(ts: &Stamps, count: usize) -> usize {
     let head = ts.ring.head as usize;
     (0..count)
-        .filter(|&j| ts.work[(head + j) & (STAMP_SLOTS - 1)].kind != 0)
+        .filter(|&j| ts.work[(head + j) & (STAMP_REPLAYS - 1)].kind != 0)
         .count()
 }
 
@@ -783,13 +817,13 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry, filter: (u32, u32)
     let node_count = (g.count as usize).min(EVENT_NODES).min(g.capacity);
     let head = ts.ring.head as usize;
     for j in 0..count {
-        let head_idx = (head + j) & (STAMP_SLOTS - 1);
+        let head_idx = (head + j) & (STAMP_REPLAYS - 1);
         let launch = ts.work[head_idx];
         if launch.kind != 0 && !crate::buffers::selected(filter, (launch.context, launch.stream)) {
             continue;
         }
-        let row: &[u64; STAMP_SLOTS] = if ts.device {
-            unsafe { &*ts.raw.cast::<[u64; STAMP_SLOTS]>().add(j) }
+        let row: &[u64; STAMP_ROW_SLOTS] = if ts.device {
+            unsafe { &*ts.raw.cast::<[u64; STAMP_ROW_SLOTS]>().add(j) }
         } else {
             unsafe { &(*ts.host.cast::<StampBuffer>()).rows[head_idx].raw }
         };
@@ -804,14 +838,14 @@ unsafe fn drain_stamps_inner(ts: &mut Stamps, g: &GraphEntry, filter: (u32, u32)
             }
         }
         ts.work[head_idx].kind = 0;
-        if (ts.ring.head as usize) & (STAMP_SLOTS - 1) == head_idx {
+        if (ts.ring.head as usize) & (STAMP_REPLAYS - 1) == head_idx {
             timing::stamp_shift_rs(&mut ts.ring, false);
         }
     }
 }
 
 pub(crate) unsafe fn drain_stamps(slot_idx: usize, g: &GraphEntry) {
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+    let Some(ts_cell) = stamps_cell_get(slot_idx) else {
         return;
     };
     let ts = unsafe { &mut *ts_cell.0.get() };
@@ -824,7 +858,7 @@ pub(crate) unsafe fn poll_stamps(
     release: bool,
     filter: (u32, u32),
 ) {
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+    let Some(ts_cell) = stamps_cell_get(slot_idx) else {
         return;
     };
     let ts = unsafe { &mut *ts_cell.0.get() };
@@ -845,23 +879,23 @@ pub(crate) unsafe fn launch_stamps(
     real: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
     stream: *mut c_void,
 ) -> c_int {
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+    let Some(ts_cell) = stamps_cell_get(slot_idx) else {
         return unsafe { real(g.exec, stream) };
     };
     {
         let _saved = SavedErrno::new();
         let pending = unsafe { (*ts_cell.0.get()).ring.pending };
-        if pending == STAMP_SLOTS as u64 {
+        if pending == STAMP_REPLAYS as u64 {
             unsafe { drain_stamps(slot_idx, g) };
         }
     }
     let rc = unsafe { real(g.exec, stream) };
     if rc == 0 {
         let ts = unsafe { &mut *ts_cell.0.get() };
-        if ts.ring.pending == STAMP_SLOTS as u64 {
+        if ts.ring.pending == STAMP_REPLAYS as u64 {
             ffi::dyn_lost_graph();
         }
-        let slot_pos = (ts.ring.submitted as usize) & (STAMP_SLOTS - 1);
+        let slot_pos = (ts.ring.submitted as usize) & (STAMP_REPLAYS - 1);
         ts.work[slot_pos] = *work;
         let mod_clock =
             stamp_module_slot(ts.module_idx).map_or(null(), |ms| unsafe { (*ms.data.get()).clock });
@@ -875,7 +909,7 @@ pub(crate) unsafe fn launch_stamps(
 }
 
 pub(crate) unsafe fn release_stamps(slot_idx: usize, g: &mut GraphEntry, dead: bool) {
-    let Some(ts_cell) = STAMPS.get(slot_idx) else {
+    let Some(ts_cell) = stamps_cell_get(slot_idx) else {
         g.has_ts = false;
         return;
     };
@@ -993,7 +1027,7 @@ pub(crate) unsafe fn context_gone_stamps(
         for gi in 0..limit {
             if let Some(g) = lock_graph(gi) {
                 let has_match = g.has_ts
-                    && STAMPS.get(gi).is_some_and(
+                    && stamps_cell_get(gi).is_some_and(
                         |cell| unsafe { (*cell.0.get()).module_idx } == (mod_idx + 1) as u8,
                     );
                 if has_match {

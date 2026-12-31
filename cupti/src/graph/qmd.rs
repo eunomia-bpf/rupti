@@ -15,11 +15,11 @@ use rupti::hw_stamp;
 use crate::ffi;
 
 const HW_RING_CAP: usize = 65536;
-const HW_MAX_CTXS: usize = 16;
+const HW_MAX_CTXS: usize = hw_stamp::HW_MAX_CTXS;
 const HW_ST_ABORT: u8 = 2;
 const HW_ST_QMD: u8 = 4;
-const QMD_ORIG_CAP: usize = 4096;
-const QMD_NODE_CACHE_CAP: usize = 512;
+const QMD_ORIG_CAP: usize = 32768;
+const QMD_NODE_CACHE_CAP: usize = 2048;
 const QMD_CUBIN_SIZE: usize = 1444;
 const ACTIVITY_BIT_3: u64 = 1u64 << 3;
 const ACTIVITY_BIT_10: u64 = 1u64 << 10;

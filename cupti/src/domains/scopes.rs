@@ -5,8 +5,8 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use rupti::cupti_ops::{
-    apply_scope_mask, domain_callback_active, domain_mask_index, domain_update_bits, scope_slot,
-    validate_scope_kind, SCOPE_CAP,
+    apply_scope_mask, domain_callback_active, domain_mask_index, domain_update_bits,
+    scope_probe_action, scope_slot, validate_scope_kind, SCOPE_CAP, SCOPE_TOMBSTONE,
 };
 
 struct ScopeSlot {
@@ -56,16 +56,17 @@ pub(crate) fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
     if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }
+    let target = context as usize;
     let base = crate::registries::context_id(context);
     for step in 0..SCOPE_CAP {
         let Some(slot) = SCOPES.get(scope_slot(base, step)) else {
             break;
         };
-        let key = slot.context.load(Ordering::SeqCst);
-        if key.is_null() {
+        let action = scope_probe_action(slot.context.load(Ordering::SeqCst) as usize, target);
+        if action == 0 {
             break;
         }
-        if key == context {
+        if action == 1 {
             return apply_scope_mask(
                 mask,
                 slot.enabled.load(Ordering::SeqCst),
@@ -74,6 +75,18 @@ pub(crate) fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
         }
     }
     mask
+}
+
+fn update_slot_bits(slot: &ScopeSlot, bit: u64, on: bool) {
+    if on {
+        slot.disabled.fetch_and(!bit, Ordering::SeqCst);
+        slot.enabled.fetch_or(bit, Ordering::SeqCst);
+    } else {
+        slot.enabled.fetch_and(!bit, Ordering::SeqCst);
+        slot.disabled.fetch_or(bit, Ordering::SeqCst);
+    }
+    SCOPED.store(true, Ordering::SeqCst);
+    ffi::refresh();
 }
 
 fn set_context(context: *mut c_void, kind: u32, on: bool) -> i32 {
@@ -86,30 +99,82 @@ fn set_context(context: *mut c_void, kind: u32, on: bool) -> i32 {
     if rc != 0 {
         return rc;
     }
+    let target = context as usize;
+    if target == 0 || target == SCOPE_TOMBSTONE {
+        return 1;
+    }
+    let tomb = SCOPE_TOMBSTONE as *mut c_void;
     let base = crate::registries::context_id(context);
     let bit = 1u64.wrapping_shl(kind);
+    for _ in 0..SCOPE_CAP {
+        let mut first_free: Option<(usize, *mut c_void)> = None;
+        for step in 0..SCOPE_CAP {
+            let idx = scope_slot(base, step);
+            let Some(slot) = SCOPES.get(idx) else {
+                break;
+            };
+            let cur = slot.context.load(Ordering::SeqCst);
+            match scope_probe_action(cur as usize, target) {
+                1 => {
+                    update_slot_bits(slot, bit, on);
+                    return 0;
+                }
+                0 => {
+                    if first_free.is_none() {
+                        first_free = Some((idx, null_mut()));
+                    }
+                    break;
+                }
+                2 if first_free.is_none() => {
+                    first_free = Some((idx, tomb));
+                }
+                _ => {}
+            }
+        }
+        let Some((idx, expected)) = first_free else {
+            return 12;
+        };
+        let Some(slot) = SCOPES.get(idx) else {
+            return 12;
+        };
+        if slot
+            .context
+            .compare_exchange(expected, context, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            slot.enabled.store(0, Ordering::SeqCst);
+            slot.disabled.store(0, Ordering::SeqCst);
+            update_slot_bits(slot, bit, on);
+            return 0;
+        }
+    }
+    12
+}
+
+pub(crate) fn retire_context(context: *mut c_void) {
+    let target = context as usize;
+    if !SCOPED.load(Ordering::Acquire) || target == 0 || target == SCOPE_TOMBSTONE {
+        return;
+    }
+    let tomb = SCOPE_TOMBSTONE as *mut c_void;
+    let base = crate::registries::context_id(context);
     for step in 0..SCOPE_CAP {
         let Some(slot) = SCOPES.get(scope_slot(base, step)) else {
             break;
         };
-        let prev =
-            slot.context
-                .compare_exchange(null_mut(), context, Ordering::SeqCst, Ordering::SeqCst);
-        if matches!(prev, Err(cur) if cur != context) {
-            continue;
+        let action = scope_probe_action(slot.context.load(Ordering::SeqCst) as usize, target);
+        if action == 0 {
+            break;
         }
-        if on {
-            slot.disabled.fetch_and(!bit, Ordering::SeqCst);
-            slot.enabled.fetch_or(bit, Ordering::SeqCst);
-        } else {
-            slot.enabled.fetch_and(!bit, Ordering::SeqCst);
-            slot.disabled.fetch_or(bit, Ordering::SeqCst);
+        if action == 1 {
+            slot.enabled.store(0, Ordering::SeqCst);
+            slot.disabled.store(0, Ordering::SeqCst);
+            let _ =
+                slot.context
+                    .compare_exchange(context, tomb, Ordering::SeqCst, Ordering::SeqCst);
+            break;
         }
-        SCOPED.store(true, Ordering::SeqCst);
-        ffi::refresh();
-        return 0;
     }
-    12
 }
 
 #[no_mangle]

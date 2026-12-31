@@ -29,17 +29,17 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,072 theorems across 30,140 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,075 theorems across 30,259 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
 | Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
-| Extracted functions | 639/639 production, 893/893 including 254 loop definitions and bodies |
-| Control flow | 2,773 MIR bodies and 36,516 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Extracted functions | 642/642 production, 896/896 including 254 loop definitions and bodies |
+| Control flow | 2,805 MIR bodies and 37,108 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
 | Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
 | Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
-| Native ABI | 57 collector exports and 75 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 23,104 bytes of `.data`. |
+| Native ABI | 57 collector exports and 75 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 23,808 bytes of `.data`. |
 | Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
 
 Miri passed all 52 tests in the `rupti` workspace crate with eight
@@ -64,7 +64,7 @@ delivery and error handling. They provide no new GPU timing measurements.
 | Dynamic PTX on simulated SM61 | With launch stream 9, the first flush of stream 27 delivered one captured kernel. A 512-node replay delivered 256 nodes on stream 22, zero on repeat and 256 on stream 21 after a parameter update. Every node appeared once. |
 | Dynamic PTX copy retry | A refused scoped copy on stream 22 delivered nothing and reported zero drops. After copies resumed, streams 21 and 22 delivered 256 nodes each, covering all 512 once with zero drops. |
 | Public PTX copy failure | Two eight-node replays ran on streams 9 and 27. Flushing stream 27 delivered eight kernels. The subsequent failed global copy counted one dropped replay for stream 9. Destruction added no drops. |
-| Bank wrap | After 63 + 2 launches, a flush with device copies refused made zero copy attempts and reported zero drops. All 64 banks were reusable before the next drain. |
+| Bank wrap | After 63 + 2 launches, 160 back-to-back replays, and a 256-bank wrap with device copies refused, zero copy attempts failed after resume and zero drops occurred. All 256 banks were reusable before the next drain. |
 | Context destruction | Both CBIDs 11 and 322 retired the context and default-stream IDs for context 8. Explicit streams 8 and 9 in another live context each kept their IDs and delivered the queued API and synchronization records. |
 | Registry exhaustion | With the target shard full, null and legacy default lookups returned 12 and preserved the output. Flushing the unchanged sentinel delivered zero records. The explicit stream still delivered both. |
 | Scoped queries | In context 8 the default flush delivered zero records for explicit handles 9 and `0x7777`. Each explicit flush delivered one API and one synchronization record with the same nonzero correlation ID. Private dispatch covered CBIDs 125, 439, 132 and 240, including null per-thread streams for the two `_ptsz` calls. |

@@ -3,16 +3,16 @@
 [![CI](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml/badge.svg)](https://github.com/eunomia-bpf/rupti/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
-[![Verification of 3,072 theorems](https://img.shields.io/badge/Verification-3%2C072%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
+[![Verification of 3,075 theorems](https://img.shields.io/badge/Verification-3%2C075%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
 **Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 214-line C11 ABI shim and zero C++ runtime dependencies.**
 
 `rupti` replaces `libcupti.so.12` / `libcupti.so.13` via `LD_PRELOAD` (or late `dlopen`) for PyTorch (`torch.profiler` / Kineto) and native CUDA applications, and ships a standalone OpenRM collector (`librupti.so` / `rupti` crate) for out-of-process clock calibration, FECS context-switch tracing, live Blackwell warp PC sampling, and hardware PMM counters.
 
 - **2.2×–28× lower profiling overhead than NVIDIA CUPTI (zero env vars)**: hardware export-table pushbuffer timestamp rings and a clean-room multi-architecture QMD graph trampoline cut overhead **2.23×** on dense eager launches (**+18.9%** vs **+42.2%**, **0.0%** post-stop vs **+32.4%**), **2.3×–2.5×** on CUDA-only eager training (**+10.4%** vs **+26.4%**), and **2.3×** on 8-node CUDA Graphs (**+9.8%** vs **+22.7%** default per-node QMD; **+4.2%** with PTX HBM stamps) with exact kernel, memcpy, memset, runtime, and synchronization parity; whole-replay timing on a 143-node Transformer graph adds **+0.10%** vs **+2.43%**, and Qwen2.5-0.5B BF16 graph decode cuts throughput loss **28×** (**−0.24%** vs **−6.75%**).
-- **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including pre-captured and multi-stream graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
-- **Formal verification** covers **3,072 theorems** across **30,140 audited declarations**. The proofs cover **639/639** extracted production functions (**893/893** including loops). Control-flow verification spans **2,773** MIR bodies and **36,516** blocks across **45/45** production Rust files, with **1,273** kernel-checked `Requires` claims in **1,271** theorems.
-- **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 23,104 B`.
+- **All-architecture GPU & OpenRM hardware telemetry (`sm_61`–`sm_121`)**: per-node QMD graph timing across Volta through Blackwell (`sm_70`–`sm_121`, up to 16,384 nodes, including pre-captured, multi-stream, and in-place-updated graphs), dynamic PTX `%globaltimer` shadow stamps back to Pascal (`sm_61`), and OpenRM PMM/PC sampling verified live on **RTX 5090 (`sm_120`)**, **GB300 (`sm_103`, AArch64 64 KiB pages)**, **GB10 (`sm_121`)**, and **Tesla P40 (`sm_61`)**.
+- **Formal verification** covers **3,075 theorems** across **30,259 audited declarations**. The proofs cover **642/642** extracted production functions (**896/896** including loops). Control-flow verification spans **2,805** MIR bodies and **37,108** blocks across **45/45** production Rust files, with **1,273** kernel-checked `Requires` claims in **1,271** theorems.
+- **Minimal native footprint** on Linux `x86_64` and `aarch64`. The collector and CUPTI libraries depend only on `libc.so.6` and the ELF loader (`<= GLIBC_2.34`). Strict linking checks for reachable panics. Each tested x86-64 CUPTI profile has `PT_TLS = 66 B` and `.data = 23,808 B`.
 
 ---
 
@@ -189,8 +189,8 @@ The [verification suite](verification/check.sh) checks extracted functions and c
 
 | Layer | Scope | Coverage & Method |
 | --- | --- | --- |
-| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **639/639** production functions (**893/893** including 254 generated loop definitions and bodies) |
-| **MIR control-flow dominance** | **45/45** Rust files under `src/` and `cupti/src/` | **2,773** MIR bodies and **36,516** blocks. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,273** `Requires` claims in **1,271** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
+| **Executable value semantics** | `src/core/` (16 `#![forbid(unsafe_code)]` modules) | **642/642** production functions (**896/896** including 254 generated loop definitions and bodies) |
+| **MIR control-flow dominance** | **45/45** Rust files under `src/` and `cupti/src/` | **2,805** MIR bodies and **37,108** blocks. [RuntimeOrder.lean](verification/Rupti/RuntimeOrder.lean) proves **1,273** `Requires` claims in **1,271** theorems at OS, FFI, ioctl, DMA and CUPTI boundaries. |
 | **Native C / ABI glue** | `cupti/c/shim.c` (214 lines) and `src/ffi/atomic.rs` (113 SLOC) | Static ABI checks, 66 B of initial-exec TLS, generated wrappers, symbol versioning and [layout tests](tests/abi/check_cupti_layout.py) |
 
 - **Zero proof holes**: CI rejects `sorry`, `admit`, `axiom`, `opaque`, `native_decide`, and `bv_decide`, and checks that every top-level theorem depends solely on `[propext, Classical.choice, Quot.sound]`.

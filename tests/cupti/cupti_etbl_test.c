@@ -93,7 +93,7 @@ int cuStreamIsCapturing(Handle stream, int *state) {
   return 0;
 }
 int cuMemHostAlloc(Handle *out, size_t bytes, U flags) {
-  if (bytes == 512) { atomic_fetch_add(&pins, 1); *out = calloc(1, bytes); return !*out; }
+  if (bytes == 2048) { atomic_fetch_add(&pins, 1); *out = calloc(1, bytes); return !*out; }
   assert(bytes == sizeof ring && flags == 2);
   atomic_fetch_add(&ring_allocs, 1);
   *out = ring;
@@ -1339,6 +1339,18 @@ int main(void) {
     assert(saw_k_def == 1 && saw_k_prio == 1 && saw_k_dflt == 1 && saw_d2d == 1 && saw_h2d_pin == 1 &&
            saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1 && saw_ctx_sync == 1);
     assert(!cuptiFinalize());
+  }
+  // Issue #85: >256 sequential cuptiActivityEnableContext + cuCtxDestroy_v2 cycles must reclaim slots.
+  for (uintptr_t i = 0; i < 300; ++i) {
+    Handle c = (Handle)(0x100000ULL + i * 16ULL);
+    assert(!cuptiActivityEnableContext(c, 49));
+    Q destroy_args[1] = {(Q)c};
+    int rc = 0;
+    Q data[15] = {[0] = sizeof data, [5] = (Q)&rc, [7] = (Q)destroy_args,
+                  [8] = (Q)c, [10] = 322};
+    fire(6, 322, data);
+    data[10] = 322 | (UINT64_C(1) << 32);
+    fire(6, 322, data);
   }
   puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=92 events=8");
 }

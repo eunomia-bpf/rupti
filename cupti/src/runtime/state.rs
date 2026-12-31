@@ -29,14 +29,14 @@ pub(crate) const REOPEN: u32 = 1;
 pub(crate) const SHUTDOWN: u32 = 2;
 pub(crate) const EXITING: u32 = 1u32 << 31;
 
-pub(crate) const TLS_PAGE_BYTES: usize = 4096;
+pub(crate) const TLS_PAGE_BYTES: usize = 8192;
 pub(crate) const TLS_POOL_SLOTS: usize = 256;
 pub(crate) const TLS_OFF_STACK: usize = 0;
 const TLS_OFF_LAST_ERROR: usize = 600;
 const TLS_OFF_DRAIN: usize = 608;
 pub(crate) const TLS_OFF_ETBL: usize = 1664;
 pub(crate) const TLS_OFF_NVTX: usize = 640;
-pub(crate) const TLS_OFF_DISPATCH: usize = 3584;
+pub(crate) const TLS_OFF_DISPATCH: usize = 7680;
 
 const _: () = {
     assert!(TLS_OFF_STACK + size_of::<Stack>() <= TLS_OFF_LAST_ERROR);
@@ -846,7 +846,8 @@ pub(crate) extern "C" fn rust_cupti_init() {
     }
     let mut budget = 0u32;
     if let Some(bytes) = env_bytes(c"RUPTI_GRAPH_NODE_BUDGET") {
-        if let Some(val) = cupti_ops::parse_env_u32(bytes, 0, 2048) {
+        if let Some(val) = cupti_ops::parse_env_u32(bytes, 0, rupti::graph::MAX_GRAPH_NODES as u32)
+        {
             budget = val;
         }
     }

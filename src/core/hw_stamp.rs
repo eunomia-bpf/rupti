@@ -210,7 +210,11 @@ pub fn sync_action(domain: u32, cbid: u32) -> u32 {
 
 /// Compute a bounded stamp index inside a multi-bank device timestamp buffer for large graphs.
 pub fn graph_stamp_offset(bank: usize, slot: usize, row_slots: usize) -> Option<usize> {
-    if bank >= 64 || row_slots == 0 || row_slots > 8193 || slot >= row_slots {
+    if bank >= crate::graph::STAMP_REPLAY_CAP
+        || row_slots == 0
+        || row_slots > 2 * crate::graph::MAX_GRAPH_NODES + 1
+        || slot >= row_slots
+    {
         return None;
     }
     Some(bank * row_slots + slot)
@@ -705,6 +709,8 @@ pub fn etbl_is_graph_inst(cbid: u32) -> bool {
     cbid == 513 || cbid == 578 || cbid == 643 || cbid == 656 || cbid == 657
 }
 
+pub const HW_MAX_CTXS: usize = 128;
+
 /// Driver graph-exec update CBIDs (whole-graph and per-node updates).
 pub fn etbl_is_graph_update(id: u32) -> bool {
     id == 561
@@ -715,6 +721,19 @@ pub fn etbl_is_graph_update(id: u32) -> bool {
         || id == 563
         || id == 586
         || id == 714
+}
+
+/// Map standalone runtime graph-exec update CBIDs (`domain == 7`) to their
+/// canonical driver update CBIDs (`domain == 6`).
+pub fn etbl_runtime_graph_update_to_driver(cbid: u32) -> Option<u32> {
+    match cbid {
+        326 => Some(538),
+        333 => Some(563),
+        335 => Some(696),
+        361 => Some(586),
+        447 => Some(714),
+        _ => None,
+    }
 }
 
 /// Whether `(domain, id)` is a per-thread default stream (`_ptsz`) variant.
