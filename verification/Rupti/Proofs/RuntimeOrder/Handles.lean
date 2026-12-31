@@ -977,4 +977,32 @@ theorem api_finalize_failure_preserves_status {trace k}
       (!containsOperand "_0 =" b || containsOperand "_0 = set_last_error(move _18)" b)) = true :=
   regionAll_walk [12, 13, 14, 15, 16, 17, 48, 49, 52, 53] (by decide +kernel) path (by decide +kernel)
 
+-- Successful reservation requires the free-to-busy exchange followed by
+-- a second null check. Losing that check releases the same slot.
+theorem host_reservation :
+    let f := cupti_profiler_reserve_host
+    blockMatches f 1 "Switch" [2,20] ["< read PM_MAX_HOSTS"] ∧
+    blockMatches f 2 "core::slice::get" [3,19] ["&HOSTS", "256usize"] ∧
+    blockMatches f 7 "core::sync::atomic::swap" [8,19] ["&(*slot).busy", "Ordering::AcqRel", "const true"] ∧
+    blockMatches f 8 "Switch" [9,10] ["if move _15"] ∧
+    blockMatches f 10 "core::sync::atomic::load" [11,19] ["&(*slot).object", "Ordering::Acquire"] ∧
+    blockMatches f 11 "core::ptr::mut_ptr::is_null" [12,19] ["move _19"] ∧
+    blockMatches f 12 "Switch" [13,14] ["if move _18"] ∧
+    blockMatches f 13 "Goto" [21] ["&raw const (*slot)", "Result::Ok"] ∧
+    blockMatches f 14 "core::sync::atomic::store" [15,19] ["&(*slot).busy", "Ordering::Release", "const false"] := by
+  decide +kernel
+
+theorem host_claim_before_success :
+    Requires cupti_profiler_reserve_host 13 "Goto" "core::sync::atomic::swap" :=
+  requires_of_cut _ _ _ _ [0,1,2,3,4,5,6,7,16,17,18,19,20,21] (by decide +kernel) (by decide +kernel)
+
+theorem host_release :
+    blockMatches cupti_profiler_op_host_release 0 "core::ptr::null_mut" [1,3] ["&(*slot).object"] ∧
+    blockMatches cupti_profiler_op_host_release 1 "core::sync::atomic::store" [2,3] ["Ordering::Release", "move _4, move _5"] ∧
+    blockMatches cupti_profiler_run_entry 28 "Indirect" [29,40] ["slot = copy (claimed as variant Result::Ok)._0"] ∧
+    blockMatches cupti_profiler_run_entry 29 "core::ptr::const_ptr::is_null" [30,40] ["copy slot"] ∧
+    blockMatches cupti_profiler_run_entry 30 "Switch" [31,32] ["if move _48"] ∧
+    blockMatches cupti_profiler_run_entry 32 "core::sync::atomic::store" [33,40] ["&(*slot).busy", "Ordering::Release", "const false"] := by
+  decide +kernel
+
 end Flow.RuntimeOrder

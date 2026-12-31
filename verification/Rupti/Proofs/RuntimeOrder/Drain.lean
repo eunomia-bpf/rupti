@@ -462,18 +462,18 @@ theorem counter_drain_pending_tracks_ack_before_success {trace}
 
 theorem counter_drain_retry_on_return :
     let f := counter_ops_drain_passes_ops
-    blockMatches f 0 "rupti::counter_ops::drain_batches_ops" [1, 5]
-      ["seen = copy (*client).stream.overflow_seen", "_10 = drain_batches_ops"] ∧
-    blockMatches f 1 "Switch" [2, 3] ["rc = copy _10._0", "count = copy _10._1", "copy rc; _18 = move _19 != const 0i32"] ∧
-    blockMatches f 2 "Goto" [4] ["_17 = copy seen"] ∧
-    blockMatches f 3 "Goto" [4] ["_17 = const false"] ∧
-    blockMatches f 4 "Return" [] ["stream.overflow_seen = move _17", "copy rc", "copy count",
-      "_0 = (move _20, move _21, const false)"] := by
+    blockMatches f 0 "core::slice::is_empty" [1, 7] ["seen = copy (*client).stream.overflow_seen", "_10 = copy (*client).stream.streaming"] ∧
+    blockMatches f 1 "rupti::counter_ops::drain_batches_ops" [2, 7] ["can_finish = move _9 & move _11", "_16 = drain_batches_ops"] ∧
+    blockMatches f 2 "Switch" [3, 4] ["rc = copy _16._0", "count = copy _16._1", "copy rc; _24 = move _25 != const 0i32"] ∧
+    blockMatches f 3 "Goto" [5] ["_23 = copy seen"] ∧
+    blockMatches f 4 "Goto" [5] ["_23 = const false"] ∧
+    blockMatches f 5 "rupti::counter_ops::finish_drain_ops" [6, 7]
+      ["stream.overflow_seen = move _23", "copy rc", "copy count", "copy can_finish"] := by
   decide +kernel
 
 theorem counter_drain_batches_before_retry_bit :
-    Requires counter_ops_drain_passes_ops 4 "Return" "rupti::counter_ops::drain_batches_ops" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+    Requires counter_ops_drain_passes_ops 5 "rupti::counter_ops::finish_drain_ops" "rupti::counter_ops::drain_batches_ops" :=
+  requires_of_cut _ _ _ _ [0,1,7] (by decide +kernel) (by decide +kernel)
 
 theorem counter_drain_pass_entry :
     let f := counter_ops_drain_batches_ops

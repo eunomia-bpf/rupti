@@ -179,7 +179,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::pma::Tick]
-    Source: 'src/core/pma.rs', lines 1792:0-1796:1
+    Source: 'src/core/pma.rs', lines 1788:0-1792:1
     Visibility: public -/
 structure pma.Tick where
   seq : Std.U32
@@ -424,7 +424,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1350:0-1354:1
+    Source: 'src/core/pma.rs', lines 1346:0-1350:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -432,7 +432,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1664:0-1674:1
+    Source: 'src/core/pma.rs', lines 1660:0-1670:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -698,7 +698,7 @@ structure pma.SampleRing where
   overflow : Bool
 
 /-- [rupti::pma::Formula]
-    Source: 'src/core/pma.rs', lines 762:0-768:1
+    Source: 'src/core/pma.rs', lines 758:0-764:1
     Visibility: public -/
 @[discriminant isize]
 inductive pma.Formula where

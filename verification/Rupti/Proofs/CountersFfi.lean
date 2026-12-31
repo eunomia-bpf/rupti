@@ -762,8 +762,8 @@ private theorem increment_saturating (i : U32) :
       UScalarTy.numBits, show (1#u32 : U32).bv.toNat = 1 by rfl]
     rw [Nat.mod_eq_of_lt hlt]
 
-private theorem push_preserves_mode (b : rm_proto.Batch) (off val mask : U32) :
-    counter_ops.push_write_ops b off val mask ⦃ r => r.2.mode = b.mode ⦄ := by
+private theorem push_mode_count (b : rm_proto.Batch) (off val mask : U32) :
+    counter_ops.push_write_ops b off val mask ⦃ r => r.2.mode = b.mode ∧ r.2.count.val ≤ b.count.val + 1 ⦄ := by
   unfold counter_ops.push_write_ops
   simp only [lift, bind_ok]
   split
@@ -774,13 +774,18 @@ private theorem push_preserves_mode (b : rm_proto.Batch) (off val mask : U32) :
     intro ro _
     step
     apply spec_bind (increment_saturating b.count)
-    intro _ _
-    simp
+    intro _ hn
+    simp [hn]
+
+private theorem push_preserves_mode (b : rm_proto.Batch) (off val mask : U32) :
+    counter_ops.push_write_ops b off val mask ⦃ r => r.2.mode = b.mode ⦄ := by
+  apply spec_mono (push_mode_count b off val mask)
+  exact fun _ h => h.1
 
 private theorem trigger_batch_mode (v : pma.Variant) (b : rm_proto.Batch) :
-    counter_ops.disarm_periodic_ops_loop v b 0#u32 ⦃ r => r.mode = b.mode ⦄ := by
+    counter_ops.disarm_periodic_ops_loop v b 0#u32 ⦃ r => r.mode = b.mode ∧ r.count.val ≤ b.count.val + 2 ⦄ := by
   unfold counter_ops.disarm_periodic_ops_loop
-  apply loop.spec_decr_nat (fun s => 2 - s.2.val) (fun s => s.1.mode = b.mode)
+  apply loop.spec_decr_nat (fun s => 2 - s.2.val) (fun s => s.1.mode = b.mode ∧ s.1.count.val ≤ b.count.val + s.2.val ∧ s.2.val ≤ 2)
   · rintro ⟨batch, i⟩ h
     dsimp only at h
     dsimp only [counter_ops.disarm_periodic_ops_loop.body]
@@ -789,16 +794,18 @@ private theorem trigger_batch_mode (v : pma.Variant) (b : rm_proto.Batch) :
       rintro (_ | ⟨off, val, mask⟩) _
       · dsimp only
         step*
+        exact ⟨h.1,by scalar_tac,by scalar_tac,by scalar_tac⟩
       · apply spec_bind (show (do
             let (_, x) ← counter_ops.push_write_ops batch off val mask
-            ok x) ⦃ r => r.mode = batch.mode ⦄ from by
-          apply spec_bind (push_preserves_mode batch off val mask)
+            ok x) ⦃ r => r.mode = batch.mode ∧ r.count.val ≤ batch.count.val + 1 ⦄ from by
+          apply spec_bind (push_mode_count batch off val mask)
           rintro ⟨_, next⟩ hm
           exact (spec_ok _).mpr hm)
         intro next hm
         step*
-    · exact (spec_ok _).mpr h
-  · rfl
+        exact ⟨hm.1.trans h.1,by scalar_tac,by scalar_tac,by scalar_tac⟩
+    · exact (spec_ok _).mpr ⟨h.1,by omega⟩
+  · simp
 
 private theorem unit_batch_mode (v : pma.Variant) (base profile tag : U32) (b : rm_proto.Batch) :
     counter_ops.program_rank_ops_loop0_loop0 v base profile tag b 0#u32 true
@@ -916,7 +923,7 @@ theorem shutdown_all_or_none (v : pma.Variant) (armed : Array U32 387#usize) (co
   rw [init, spec_ok] at h
   rw [writes, spec_ok] at t
   obtain ⟨i, _, units⟩ := bind_success units
-  exact (disarm_batch_mode armed count i triggers batch units).trans (t.trans h.2)
+  exact (disarm_batch_mode armed count i triggers batch units).trans (t.1.trans h.2)
 
 theorem disarm_step (n : Usize) :
     counter_ops.disarm_remainder n ⦃ r => r.val = n.val - 61 ∧
@@ -1082,6 +1089,7 @@ theorem mux_journal {O : Type} (inst : counter_ops.CounterOs O)
     (dirty saved : counter_ops.MuxJournal)
     (op : U32 × U32 × U32) (rc : I32) (ioctl uncertain : Bool)
     (bound : i < 202#u32) (step : i + 1#u32 = ok j)
+    (unmarked : Array.index_usize saved.pending (UScalar.cast .Usize i) = ok false)
     (flags : Array Bool 202#usize) (update : Array.update saved.pending (UScalar.cast .Usize i) true = ok flags)
     (cnt : U32) (inc : CoreModels.core.num.U32.saturating_add saved.dirty 1#u32 = ok cnt)
     (group : counter_ops.mux_slots v i dirty.required = ok slots) (enabled : routes &&& slots ≠ 0#u32)
@@ -1094,8 +1102,8 @@ theorem mux_journal {O : Type} (inst : counter_ops.CounterOs O)
   simp only [counter_ops.program_stream_muxes_ops_loop.body, bound, group, lift, bind_ok,
     bne_iff_ne.mpr enabled, ite_true, select, write]
   by_cases success : rc = 0#i32
-  · simp [success, update, inc, step]
-  · cases uncertain <;> simp [i32_val_ne_zero success, update, inc, step, record_stream_error_exact]
+  · simp [success, unmarked, update, inc, step]
+  · cases uncertain <;> simp [i32_val_ne_zero success, unmarked, update, inc, step, record_stream_error_exact]
 
 theorem mux_restore_mask (current saved mask : U32) :
     let restored := (current &&& ~~~mask) ||| (saved &&& mask)
@@ -1431,41 +1439,533 @@ theorem client_stop_periodic_ops_dirty {O : Type} (inst : counter_ops.CounterOs 
   · simp [counter_ops.client_stop_periodic_ops, idle, dirty, programmed, prof, retry, good]
   · simp [counter_ops.client_stop_periodic_ops, idle, dirty, programmed, prof, retry, good, i32_val_ne_zero good]
 
+def zeroWrite (b : rm_proto.Batch) (addr : Nat) : Prop :=
+  ∃ k, k < b.count.val ∧ ∃ h : k < b.ops.val.length,
+    let op := b.ops.val[k]'h
+    op.op = 1#u8 ∧ op.offset.val = addr ∧ op.value = 0#u32 ∧ op.mask = core.num.U32.MAX
+
+theorem append_zero (b : rm_proto.Batch) (off : U32) (room : b.count.val < 124) :
+    counter_ops.push_write_ops b off 0#u32 core.num.U32.MAX ⦃ r =>
+      r.2.count.val = b.count.val + 1 ∧ r.2.mode = b.mode ∧
+      zeroWrite r.2 off.val ∧ ∀ a, zeroWrite b a → zeroWrite r.2 a ⦄ := by
+  unfold counter_ops.push_write_ops
+  have ix : (UScalar.cast .Usize b.count).val = b.count.val := by scalar_tac
+  have small : ¬ UScalar.cast .Usize b.count ≥ 124#usize := by scalar_tac
+  simp only [lift, bind_ok, small, ite_false]
+  apply spec_bind (show pma.RegOp.Insts.CoreDefaultDefault.default ⦃ _ => True ⦄ by
+    unfold pma.RegOp.Insts.CoreDefaultDefault.default
+    simp [core.U32.Insts.CoreDefaultDefault.default, core.U8.Insts.CoreDefaultDefault.default])
+  intro ro _
+  step
+  apply spec_bind (increment_saturating b.count)
+  intro n hn
+  have eq : n.val = b.count.val + 1 := by omega
+  simp only [spec_ok, eq, true_and]
+  constructor
+  · refine ⟨b.count.val, by simp [eq], by simp; omega, ?_⟩
+    simp_all [Array.set_val_eq]
+  · rintro a ⟨k,hk,h,prior⟩
+    refine ⟨k, by simp [eq]; omega, by simp; omega, ?_⟩
+    simp_all [Array.set_val_eq, Ne.symm (Nat.ne_of_lt hk)]
+
+abbrev Banks := Array U32 387#usize
+/-- Enumerate selected bases in hardware slot order, independently of the journal. -/
+def expectedBanks (mask : U32) (base : Nat → U32) : Nat → List U32
+  | 0 => []
+  | k+1 => expectedBanks mask base k ++ (if mask.bv.getLsbD k then [base k] else [])
+
+private theorem slotOn (mask i : U32) (bound : i < 13#u32) :
+    mask &&& (⟨1#32 <<< i.val⟩ : U32) ≠ 0#u32 ↔ mask.bv.getLsbD i.val = true := by
+  change (⟨mask.bv &&& BitVec.twoPow 32 i.val⟩ : U32) ≠ ⟨0#32⟩ ↔ _
+  rw [BitVec.and_twoPow]
+  split
+  · rename_i h
+    have nz : BitVec.twoPow 32 i.val ≠ 0#32 := by
+      intro eq
+      have t := BitVec.getLsbD_twoPow (w := 32) i.val i.val
+      rw [eq] at t
+      simp [show i.val < 32 by scalar_tac] at t
+    exact iff_of_true (fun e => nz (congrArg UScalar.bv e)) h
+  · simp_all
+
+def rankReady {O : Type} (inst : counter_ops.CounterOs O) (p : profiler_ops.RmIds)
+    (v : pma.Variant) (gpcs maxTpc : U32) (masks : Array U32 32#usize) (rank mask : U32)
+    (state : Nat → O) (base : Nat → U32) :=
+  (∀ j, 13 ≤ j → mask.bv.getLsbD j = false) ∧
+  ∀ slot : U32, slot < 13#u32 →
+    if mask.bv.getLsbD slot.val then
+      ∃ gpc tpc profile tag empty batch reply ioctl uncertain,
+        (do
+          let group ← pma.pmm_stream_slot_tpc slot
+          match group with
+          | .None => ok (true, 0#u32, 0#u32)
+          | .Some _ =>
+            let unit ← pma.pmm_stream_tpc_slot gpcs maxTpc masks rank
+            match unit with
+            | .None => ok (false, 0#u32, 0#u32)
+            | .Some triple => let (g, phys, t) := triple; ok (true, g, streamTpc v phys t)) = ok (true,gpc,tpc) ∧
+        pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base slot.val,profile,tag)) ∧
+        rm_proto.Batch.empty 0#u32 = ok empty ∧
+        counter_ops.program_rank_ops_loop0_loop0 v (base slot.val) profile tag empty 0#u32 true = ok batch ∧
+        counter_ops.exec_stream_batch_ops inst (state slot.val) p batch counter_ops.BOUNDS =
+          ok ((0#i32,ioctl,uncertain),state (slot.val+1),reply)
+    else state (slot.val+1) = state slot.val
+
+private theorem expectedBanks_mono (mask : U32) (base : Nat → U32) {i j : Nat} (le : i ≤ j) :
+    (expectedBanks mask base i).length ≤ (expectedBanks mask base j).length := by
+  induction le with
+  | refl => exact Nat.le_refl _
+  | step _ ih => rw [expectedBanks,List.length_append]; omega
+
+private theorem rank_complete {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (rank mask : U32) (state : Nat → O) (base : Nat → U32)
+    (ready : rankReady inst p v g m a rank mask state base)
+    (prior : List U32) (space : prior.length + (expectedBanks mask base 13).length ≤ 387)
+    (armed : Banks) (es : SlotErrors) (q : U32) (n : Usize) (bits slot : U32)
+    (idx : slot.val ≤ 13)
+    (len : n.val = prior.length + (expectedBanks mask base slot.val).length)
+    (pre : armed.val.take n.val = prior ++ expectedBanks mask base slot.val)
+    (flags : ∀ k < 32, bits.bv.getLsbD k = (decide (k < slot.val) && mask.bv.getLsbD k))
+    (final : O) (bases : Banks) (es' : SlotErrors) (q' : U32) (count : Usize) (units : U32)
+    (run : counter_ops.program_rank_ops_loop0 inst (state slot.val) p v g m a mask
+      armed es q (.Some rank) n bits slot = ok (final,bases,es',q',count,units)) :
+    final = state 13 ∧ units = mask ∧ count.val = prior.length + (expectedBanks mask base 13).length ∧
+    bases.val.take count.val = prior ++ expectedBanks mask base 13 := by
+  unfold counter_ops.program_rank_ops_loop0 at run
+  rw [loop.eq_def] at run
+  obtain ⟨r, body, tail⟩ := bind_success run
+  by_cases bound : slot < 13#u32
+  case neg =>
+    have last : slot.val = 13 := by scalar_tac
+    have eq : bits.bv = mask.bv := by
+      apply BitVec.eq_of_getLsbD_eq
+      intro j hj
+      rw [flags j hj,last]
+      by_cases lt : j < 13
+      · simp [lt]
+      · simp [ready.1 j (by omega)]
+    simp only [counter_ops.program_rank_ops_loop0.body,bound,ite_false,RustM.ok.injEq] at body
+    subst r
+    simp at tail
+    obtain ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ := tail
+    rw [last] at len pre ⊢
+    exact ⟨rfl, UScalar.eq_of_val_eq (congrArg BitVec.toNat eq),len,pre⟩
+  have desc := ready.2 slot bound
+  have lt : slot.val < 13 := by scalar_tac
+  by_cases onBit : mask.bv.getLsbD slot.val = true
+  case neg =>
+    have off := not_not.mp (mt (slotOn mask slot bound).mp onBit)
+    simp only [onBit] at desc
+    simp only [counter_ops.program_rank_ops_loop0.body,bound,ite_true,slot_shift slot bound,lift,bind_ok,off] at body
+    obtain ⟨next,inc,eq⟩ := bind_success body
+    apply RustM.ok_injective at eq
+    subst r
+    have add := @UScalar.add_equiv .U32 slot 1#u32
+    simp only [inc, RustM.match.ok] at add
+    have step : next.val = slot.val + 1 := by scalar_tac
+    have decrease : 13 - next.val < 13 - slot.val := by omega
+    refine rank_complete inst p v g m a rank mask state base ready prior space armed es q n bits next
+      (by omega) ?_ ?_ ?_ final bases es' q' count units ?_
+    · simp [step,expectedBanks,onBit,len]
+    · simp [step,expectedBanks,onBit,pre]
+    · intro j hj
+      rw [flags j hj,step]
+      by_cases same : j = slot.val
+      · simp [same,onBit]
+      · simp only [show (j < slot.val + 1) = (j < slot.val) by simp; omega]
+    · rw [step,desc]; exact tail
+  simp only [onBit,ite_true] at desc
+  obtain ⟨x,y,prof,tag,empty,batch,reply,ioctl,uncertain,sel,unit,init,writes,exec⟩ := desc
+  have room : n.val < 387 := by
+    have small := expectedBanks_mono mask base (show slot.val+1 ≤ 13 by omega)
+    rw [expectedBanks,ite_eq_left onBit,List.length_append,List.length_singleton] at small
+    omega
+  have checked := program_stream_unit_checked inst (state slot.val) (state (slot.val+1)) p v g m (.Some rank)
+    a armed es q ioctl uncertain n mask bits slot x y (base slot.val) prof tag empty batch reply 0#i32 bound
+    room ((slotOn mask slot bound).mpr onBit) (by simpa [CoreModels.core.option.Option.unwrap_or] using sel)
+    unit init writes exec
+  dsimp only at body
+  rw [body,spec_ok] at checked
+  rcases r with ⟨s,chip,b,e,j,k,u,next⟩ | result
+  · obtain ⟨_,chipEq,_,_,rfl,step,_,added,success,_⟩ := checked
+    subst chip
+    obtain ⟨rfl,orBit⟩ := success rfl
+    have advance := added.mpr (.inl rfl)
+    have decrease : 13 - next.val < 13 - slot.val := by omega
+    refine rank_complete inst p v g m a rank mask state base ready prior space (armed.set n (base slot.val)) e j k u next
+      (by omega) ?_ ?_ ?_ final bases es' q' count units ?_
+    · simp [step,expectedBanks,onBit,advance,len,Nat.add_assoc]
+    · rw [advance,Array.set_val_eq,List.take_succ_eq_append_getElem (by simpa),
+        List.take_set_of_le (by omega),List.getElem_set_self,pre]
+      simp [step,expectedBanks,onBit]
+    · intro i hi
+      rw [orBit,BitVec.getLsbD_or,flags i hi,step]
+      change (_ || (BitVec.twoPow 32 slot.val).getLsbD i) = _
+      rw [BitVec.getLsbD_twoPow]
+      by_cases same : i = slot.val
+      · simp [same,onBit,show slot.val < 32 by omega]
+      · simp [Ne.symm same,show (i < slot.val+1) = (i < slot.val) by simp; omega]
+    · rw [step]; exact tail
+  · exact False.elim checked.2
+termination_by 13 - slot.val
+decreasing_by all_goals exact decrease
+
+def rankMask (mux : U32) (r : Nat) := if r = 0 then mux else mux &&& 15#u32
+
+def deviceBanks (mux : U32) (base : Nat → Nat → U32) : Nat → List U32
+  | 0 => []
+  | r+1 => deviceBanks mux base r ++ expectedBanks (rankMask mux r) (base r) 13
+
+private theorem deviceBanks_mono (mux : U32) (base : Nat → Nat → U32) {i j : Nat} (le : i ≤ j) :
+    (deviceBanks mux base i).length ≤ (deviceBanks mux base j).length := by
+  induction le with
+  | refl => exact Nat.le_refl _
+  | step _ ih => rw [deviceBanks,List.length_append]; omega
+
+/-- A dense active topology with room for all descriptors and successful RM
+    replies in issue order. Rank zero includes the peripheral banks. -/
+structure ReadyPlan {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (mux : U32) (ranks : Nat) (state : Nat → Nat → O) (base : Nat → Nat → U32) : Prop where
+  nonempty : 0 < ranks
+  bound : ranks ≤ 192
+  space : (deviceBanks mux base ranks).length ≤ 387
+  topology : ∀ r : U32, 0 < r.val → r.val < 192 →
+    ∃ o, pma.pmm_stream_tpc_slot g m a r = ok o ∧
+      (r.val < ranks ↔ rankMask mux r.val ≠ 0#u32 ∧ o ≠ .None)
+  replies : ∀ r : U32, r.val < ranks →
+    rankReady inst p v g m a r (rankMask mux r.val) (state r.val) (base r.val) ∧
+    state (r.val+1) 0 = state r.val 13
+
+private theorem finish_mask (mux sel : U32) : mux &&& (sel ||| ~~~sel) = mux := by
+  apply UScalar.eq_of_val_eq
+  change (mux.bv &&& (sel.bv ||| ~~~sel.bv)).toNat = _
+  rw [BitVec.or_not_self,BitVec.and_allOnes]; rfl
+
+private theorem all_ranks {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (mux required : U32) (req : required ≠ 0#u32)
+    (ranks : Nat) (state : Nat → Nat → O) (base : Nat → Nat → U32)
+    (plan : ReadyPlan inst p v g m a mux ranks state base)
+    (armed : Banks) (es : SlotErrors) (q : U32) (n : Usize) (r : U32)
+    (idx : r.val ≤ ranks) (len : n.val = (deviceBanks mux base r.val).length)
+    (pre : armed.val.take n.val = deviceBanks mux base r.val)
+    (final : O) (bases : Banks) (es' : SlotErrors) (q' : U32) (count : Usize) (units : U32)
+    (run : counter_ops.program_stream_units_ops_loop inst (state r.val 0) p v g m a mux required
+      armed es q n r mux = ok (final,bases,es',q',count,units)) :
+    units = mux ∧ count.val = (deviceBanks mux base ranks).length ∧
+    bases.val.take count.val = deviceBanks mux base ranks := by
+  unfold counter_ops.program_stream_units_ops_loop at run
+  rw [loop.eq_def] at run
+  obtain ⟨x,body,tail⟩ := bind_success run
+  dsimp only [counter_ops.program_stream_units_ops_loop.body] at body
+  have endNow (last : r.val = ranks)
+      (eq : ok (ControlFlow.done (state r.val 0,armed,es,q,n,mux)) = (ok x : RustM _)) :
+      units = mux ∧ count.val = (deviceBanks mux base ranks).length ∧
+      bases.val.take count.val = deviceBanks mux base ranks := by
+    apply RustM.ok_injective at eq
+    subst x
+    simp at tail
+    obtain ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ := tail
+    rw [← last]
+    exact ⟨rfl,len,pre⟩
+  split at body
+  case isFalse =>
+    have := plan.bound
+    exact endNow (by scalar_tac) body
+  rename_i bound
+  let sel := rankMask mux r.val
+  have pick : (if r = 0#u32 then ok mux else ok (mux &&& 15#u32)) = ok sel := by
+    simp [sel,rankMask]; split_ifs <;> first | rfl | scalar_tac
+  rw [pick,bind_ok] at body
+  split at body
+  case' isTrue positive =>
+    obtain ⟨o,read,active⟩ := plan.topology r (by scalar_tac) (by scalar_tac)
+    split at body
+    · exact endNow (by have off : ¬ r.val < ranks := fun h => (active.mp h).1 (by assumption); omega) body
+    rw [read,bind_ok] at body
+    cases o <;> simp only [CoreModels.core.option.Option.is_none,CoreModels.core.option.Option.is_some,bind_ok] at body
+    · exact endNow (by have off : ¬ r.val < ranks := fun h => (active.mp h).2 rfl; omega) (by simpa using body)
+    have inside : r.val < ranks := active.mpr ⟨by assumption,by simp⟩
+  case' isFalse => have inside : r.val < ranks := by have := plan.nonempty; scalar_tac
+  all_goals
+    simp at body
+    obtain ⟨⟨⟨k,confirmed⟩,s,b,e,j⟩,issue,done⟩ := bind_success body
+    rw [program_rank_ops_exact] at issue
+    obtain ⟨ready,nextState⟩ := plan.replies r inside
+    have room := (deviceBanks_mono mux base (show r.val + 1 ≤ ranks by omega)).trans plan.space
+    rw [deviceBanks,List.length_append] at room
+    obtain ⟨returned,eq,advance,recorded⟩ := rank_complete inst p v g m a r sel (state r.val)
+      (base r.val) ready (deviceBanks mux base r.val) room armed es q n 0#u32 0#u32
+      (by decide) (by simpa [expectedBanks]) (by simpa [expectedBanks]) (by simp) s b e j k confirmed issue
+    subst confirmed
+    simp [lift,finish_mask] at done
+    obtain ⟨next,add,eq⟩ := bind_success done
+    apply RustM.ok_injective at eq
+    subst x
+    have inc := @UScalar.add_equiv .U32 r 1#u32
+    simp only [add,RustM.match.ok] at inc
+    have step : next.val = r.val + 1 := by scalar_tac
+    have decrease : ranks - next.val < ranks - r.val := by omega
+    refine all_ranks inst p v g m a mux required req ranks state base plan b e j k next
+      (by omega) ?_ ?_ final bases es' q' count units ?_
+    · rw [step,deviceBanks,List.length_append]; exact advance
+    · rw [step,deviceBanks]; exact recorded
+    · rw [step,nextState,← returned]; exact tail
+termination_by ranks - r.val
+decreasing_by all_goals exact decrease
+
+theorem program_stream_units_ops_complete {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (mux required : U32) (req : required ≠ 0#u32)
+    (ranks : Nat) (state : Nat → Nat → O) (base : Nat → Nat → U32)
+    (plan : ReadyPlan inst p v g m a mux ranks state base)
+    (armed : Banks) (es : SlotErrors) (q : U32)
+    (final : O) (bases : Banks) (es' : SlotErrors) (q' : U32) (count : Usize) (units : U32)
+    (run : counter_ops.program_stream_units_ops inst (state 0 0) p v g m a mux required armed es q =
+      ok ((count,units),final,bases,es',q')) :
+    units = mux ∧ count.val = (deviceBanks mux base ranks).length ∧
+    bases.val.take count.val = deviceBanks mux base ranks := by
+  unfold counter_ops.program_stream_units_ops at run
+  obtain ⟨⟨s,b,e,j,k,u⟩,loopRun,eq⟩ := bind_success run
+  simp at eq
+  obtain ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩ := eq
+  exact all_ranks inst p v g m a mux required req ranks state base plan armed es q 0#usize 0#u32
+    (Nat.zero_le _) rfl (by simp [deviceBanks]) _ _ _ _ _ _ loopRun
+
+
+def cleared (b : rm_proto.Batch) (armed : Banks) (j : Nat) :=
+  zeroWrite b (armed.val[j]!.val + 156) ∧ zeroWrite b (armed.val[j]!.val + 264)
+
+def addressable (armed : Banks) (n : Usize) :=
+  ∀ j < n.val, armed.val[j]!.val + 264 < 2^32
+
+theorem append_disarm_exact (armed : Banks) (n : Usize) (initial : rm_proto.Batch)
+    (bound : n.val ≤ 387) (valid : addressable armed n) (space : initial.count.val ≤ 2) :
+    counter_ops.append_disarm_writes initial armed n ⦃ b =>
+      b.mode = initial.mode ∧ b.count.val = initial.count.val + 2 * min 61 n.val ∧
+      ∀ j, n.val - 61 ≤ j → j < n.val → cleared b armed j ⦄ := by
+  unfold counter_ops.append_disarm_writes
+  apply spec_bind (disarm_step n)
+  rintro r ⟨rem,_,_⟩
+  unfold counter_ops.append_disarm_writes_loop
+  apply loop.spec_decr_nat (fun s => n.val - s.2.val)
+    (fun s => r.val ≤ s.2.val ∧ s.2.val ≤ n.val ∧ s.1.mode = initial.mode ∧
+      s.1.count.val = initial.count.val + 2 * (s.2.val - r.val) ∧
+      ∀ j, r.val ≤ j → j < s.2.val → cleared s.1 armed j)
+  · rintro ⟨b,i⟩ ⟨lo,hi,mode,len,prior⟩
+    dsimp only at lo hi mode len prior
+    unfold counter_ops.append_disarm_writes_loop.body
+    by_cases lt : i < n
+    · have small : i < counter_ops.MAX_ARMED := by unfold counter_ops.MAX_ARMED; scalar_tac
+      have ilt : i.val < n.val := by scalar_tac
+      have addr := valid i.val ilt
+      simp only [lt, small, ite_true]
+      step
+      have baseEq : base = armed.val[i.val]! := by simp_all [global_simps]
+      rw [← baseEq] at addr
+      step
+      apply spec_bind (append_zero b _ (by omega))
+      rintro ⟨_,b1⟩ ⟨len1,mode1,w1,keep1⟩
+      dsimp only at len1 mode1 w1 keep1
+      step
+      apply spec_bind (append_zero b1 _ (by omega))
+      rintro ⟨_,b2⟩ ⟨len2,mode2,w2,keep2⟩
+      dsimp only at len2 mode2 w2 keep2
+      step
+      refine ⟨by omega, by omega, mode2.trans (mode1.trans mode), by omega, ?_, by omega⟩
+      intro j start stop
+      by_cases last : j = i.val
+      · subst j
+        unfold cleared
+        rw [← baseEq]
+        constructor
+        · apply keep2
+          convert w1 using 1
+          scalar_tac
+        · convert w2 using 1
+          scalar_tac
+      have before := prior j start (by scalar_tac)
+      exact ⟨keep2 _ (keep1 _ before.1), keep2 _ (keep1 _ before.2)⟩
+    · have eq : i.val = n.val := by scalar_tac
+      simp only [lt, ite_false, spec_ok]
+      exact ⟨mode, by omega, fun j h l => prior j (by omega) (by omega)⟩
+  · dsimp only; exact ⟨le_rfl, by omega, rfl, by simp, fun _ h h1 => by omega⟩
+
+def replies {O : Type} (inst : counter_ops.CounterOs O) (p : profiler_ops.RmIds) :=
+  ∀ (os : O) (batch : rm_proto.Batch), batch.mode = 0#u32 → 0 < batch.count.val →
+    batch.count.val ≤ 124 → ∃ rc next reply, inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc,next,reply)
+
+inductive ShutdownTrace {O : Type} (inst : counter_ops.CounterOs O) (p : profiler_ops.RmIds) :
+    O → List rm_proto.Batch → I32 → O → Prop where
+  | last {os next b reply raw status}
+      (issue : inst.pm_exec os p counter_ops.BOUNDS b = ok (raw,next,reply))
+      (checked : status = 0#i32 ↔ raw = 0#i32 ∧ cleanRegisters b.count reply) :
+      ShutdownTrace inst p os [b] status next
+  | more {os next final b reply rest status}
+      (issue : inst.pm_exec os p counter_ops.BOUNDS b = ok (0#i32,next,reply))
+      (clean : cleanRegisters b.count reply)
+      (tail : ShutdownTrace inst p next rest status final) :
+      ShutdownTrace inst p os (b :: rest) status final
+
+def shutdownResult {O : Type} (inst : counter_ops.CounterOs O) (p : profiler_ops.RmIds)
+    (os : O) (armed : Banks) (n : Usize) (result : I32 × O) :=
+  ∃ batches, ShutdownTrace inst p os batches result.1 result.2 ∧
+    batches.length ≤ max 1 ((n.val + 60) / 61) ∧
+    (∀ b ∈ batches, b.mode = 0#u32 ∧ 0 < b.count.val ∧ b.count.val ≤ 124) ∧
+    (result.1 = 0#i32 → ∀ j < n.val, ∃ b ∈ batches, cleared b armed j)
+
+theorem disarm_batches_checked {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (os : O) (armed : Banks) (n : Usize) (initial : rm_proto.Batch)
+    (bound : n.val ≤ 387) (valid : addressable armed n) (mode : initial.mode = 0#u32)
+    (space : initial.count.val ≤ 2) (active : 0 < n.val ∨ 0 < initial.count.val)
+    (rm : replies inst p) :
+    counter_ops.disarm_batches inst os p armed n initial ⦃ r => shutdownResult inst p os armed n r ⦄ := by
+  obtain ⟨batch,writes,strict,len,covered⟩ := spec_imp_exists (append_disarm_exact armed n initial bound valid space)
+  have size : batch.mode = 0#u32 ∧ 0 < batch.count.val ∧ batch.count.val ≤ 124 :=
+    ⟨strict.trans mode,by omega,by omega⟩
+  obtain ⟨raw,next,reply,issue⟩ := rm os batch size.1 size.2.1 size.2.2
+  have nz : batch.count ≠ 0#u32 := by scalar_tac
+  obtain ⟨⟨status,state,result⟩,exec,rfl,_,_,checked⟩ :=
+    spec_imp_exists (strict_batch_status inst os next p batch reply raw nz issue)
+  have limit : ¬n > counter_ops.MAX_ARMED := by unfold counter_ops.MAX_ARMED; scalar_tac
+  by_cases terminal : status ≠ 0#i32 ∨ n.val ≤ 61
+  · rw [disarm_batch_terminal inst os state p armed n initial batch result status limit writes exec terminal, spec_ok]
+    refine ⟨[batch], .last issue checked, by simp, by simpa, ?_⟩
+    intro good j hj
+    exact ⟨batch, by simp, covered j (by have := terminal.resolve_left (not_not.mpr good); omega) hj⟩
+  push Not at terminal
+  obtain ⟨rfl,large⟩ := terminal
+  obtain ⟨empty,init,zero,strictEmpty⟩ := spec_imp_exists (RmGraphFfiProof.batch_empty_zero_count 0#u32)
+  obtain ⟨r,eq,dec,advance⟩ := disarm_batch_continue inst os state p armed n initial batch result empty
+    limit large writes exec init
+  rw [advance]
+  apply spec_mono (disarm_batches_checked inst p state armed r empty (by omega)
+    (fun j hj => valid j (by omega)) strictEmpty (by simp [zero]) (.inl (by omega)) rm)
+  rintro ⟨rc,last⟩ ⟨rest,trace,steps,all,done⟩
+  obtain ⟨rawOK,clean⟩ := checked.mp rfl
+  subst raw
+  refine ⟨batch :: rest, .more issue clean trace, by rw [List.length_cons]; omega, ?_, ?_⟩
+  · simpa using And.intro size all
+  intro good j hj
+  by_cases earlier : j < r.val
+  · obtain ⟨b,mem,h⟩ := done good j earlier
+    exact ⟨b,List.mem_cons_of_mem _ mem,h⟩
+  exact ⟨batch,by simp,covered j (by omega) hj⟩
+termination_by n.val
+decreasing_by exact dec
+
+theorem shutdown_bound {O : Type} {inst : counter_ops.CounterOs O} {p : profiler_ops.RmIds}
+    {os : O} {armed : Banks} {n : Usize} {result : I32 × O}
+    (bound : n.val ≤ 387) (h : shutdownResult inst p os armed n result) :
+    ∃ batches, ShutdownTrace inst p os batches result.1 result.2 ∧ batches.length ≤ 7 ∧
+      (∀ b ∈ batches, b.mode = 0#u32 ∧ 0 < b.count.val ∧ b.count.val ≤ 124) ∧
+      (result.1 = 0#i32 → ∀ j < n.val, ∃ b ∈ batches, cleared b armed j) := by
+  obtain ⟨bs,trace,len,rest⟩ := h
+  exact ⟨bs,trace,by omega,rest⟩
+
+theorem disarm_stream_units_ops_checked {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (os : O) (armed : Banks) (n : Usize)
+    (bound : n.val ≤ 387) (valid : addressable armed n) (rm : replies inst p) :
+    counter_ops.disarm_stream_units_ops inst os p armed n ⦃ r =>
+      (n = 0#usize ∧ r = (0#i32,os)) ∨ shutdownResult inst p os armed n r ⦄ := by
+  unfold counter_ops.disarm_stream_units_ops
+  split
+  · simp_all
+  obtain ⟨empty,init,zero,mode⟩ := spec_imp_exists (RmGraphFfiProof.batch_empty_zero_count 0#u32)
+  rw [init, bind_ok]
+  apply spec_mono (disarm_batches_checked inst p os armed n empty bound valid mode
+    (by simp [zero]) (.inl (by scalar_tac)) rm)
+  exact fun _ h => Or.inr h
+
+theorem disarm_periodic_ops_checked {O : Type} (inst : counter_ops.CounterOs O)
+    (p : profiler_ops.RmIds) (os : O) (armed : Banks) (n : Usize)
+    (v : pma.Variant) (empty triggers : rm_proto.Batch)
+    (init : rm_proto.Batch.empty 0#u32 = ok empty)
+    (writes : counter_ops.disarm_periodic_ops_loop v empty 0#u32 = ok triggers)
+    (supported : triggers.count ≠ 0#u32)
+    (bound : n.val ≤ 387) (valid : addressable armed n) (rm : replies inst p) :
+    counter_ops.disarm_periodic_ops inst os p v armed n ⦃ r => shutdownResult inst p os armed n r ⦄ := by
+  have h := RmGraphFfiProof.batch_empty_zero_count 0#u32
+  have t := trigger_batch_mode v empty
+  rw [init,spec_ok] at h
+  rw [writes,spec_ok] at t
+  simp only [counter_ops.disarm_periodic_ops,init,writes,bind_ok,supported,ite_false]
+  exact disarm_batches_checked inst p os armed n triggers bound valid (t.1.trans h.2)
+    (by scalar_tac) (.inr (by scalar_tac)) rm
+
 theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterOs O)
-    (os os' : O) (client : counter_ops.ClientState) (v : pma.Variant)
-    (p : profiler_ops.RmIds) (empty triggers batch reply : rm_proto.Batch) (rc : I32)
+    (os : O) (client : counter_ops.ClientState) (v : pma.Variant)
+    (p : profiler_ops.RmIds) (empty triggers : rm_proto.Batch)
     (active : client.stream.streaming = true) (programmed : client.programmed = .Some v)
     (prof : counter_ops.client_profiler client.root = ok p)
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.disarm_periodic_ops_loop v empty 0#u32 = ok triggers)
     (supported : triggers.count ≠ 0#u32)
-    (units : counter_ops.append_disarm_writes triggers client.armed_bases client.armed_count = ok batch)
-    (nonempty : batch.count ≠ 0#u32)
-    (small : client.armed_count.val ≤ 61)
-    (issued : inst.pm_exec os p counter_ops.BOUNDS batch = ok (rc, os', reply)) :
+    (bound : client.armed_count.val ≤ 387) (valid : addressable client.armed_bases client.armed_count)
+    (rm : replies inst p) :
     counter_ops.client_stop_periodic_ops inst os client ⦃ r =>
-      batch.mode = 0#u32 ∧ r.2.1 = os' ∧ (rc ≠ 0#i32 → r.1 = rc) ∧
-      (rc = 0#i32 → ¬cleanRegisters batch.count reply → r.1 = (-5)#i32) ∧
-      (r.1 = 0#i32 ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ∧
+      shutdownResult inst p os client.armed_bases client.armed_count (r.1,r.2.1) ∧
       (r.1 ≠ 0#i32 → r.2.2 = client) ∧
-      (r.2.2.stream.streaming = false ↔ rc = 0#i32 ∧ cleanRegisters batch.count reply) ∧
-      (r.1 = 0#i32 → r.2.2.armed_count = 0#usize) ⦄ := by
-  obtain ⟨⟨status, state, result⟩, exec, rfl, ioctl, failure, success⟩ :=
-    spec_imp_exists (strict_batch_status inst os os' p batch reply rc nonempty issued)
-  have bound : ¬ client.armed_count > counter_ops.MAX_ARMED := by unfold counter_ops.MAX_ARMED; scalar_tac
-  have shut := disarm_batch_terminal inst os state p client.armed_bases client.armed_count triggers batch result status bound units exec (.inr small)
-  obtain ⟨mode, shutdown⟩ := disarm_periodic_ops_strict inst os state p v client.armed_bases
-    client.armed_count empty triggers batch status init writes supported units shut
-  simp only [counter_ops.client_stop_periodic_ops, active, ite_true, programmed, prof, shutdown, bind_ok]
-  dsimp only at ioctl failure success
-  by_cases hz : status = 0#i32
-  · subst status
-    exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, by simp, ⟨fun _ => success.mp rfl, fun _ => rfl⟩, by simp⟩
-  · change (if status != 0#i32 then ok (status, state, client) else _) ⦃ _ ⦄
-    have bad : ¬ (rc = 0#i32 ∧ cleanRegisters batch.count reply) := mt success.mpr hz
-    rw [ite_eq_left (bne_iff_ne.mpr hz)]
-    exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, fun _ => rfl,
-      ⟨fun h => by simp [active] at h, fun h => absurd h bad⟩, fun h => absurd h hz⟩
+      (r.1 = 0#i32 → r.2.2.armed_count = 0#usize ∧ r.2.2.stream.streaming = false ∧
+        r.2.2.stream.trigger_dirty = false) ⦄ := by
+  simp only [counter_ops.client_stop_periodic_ops, active, ite_true, programmed, prof, bind_ok]
+  apply spec_bind (disarm_periodic_ops_checked inst p os _ _ v empty triggers init writes supported bound valid rm)
+  rintro ⟨rc,final⟩ trace
+  by_cases good : rc = 0#i32
+  · subst rc; simp [trace]
+  · simp [i32_val_ne_zero good,trace]
+
+/-- Failure can recur indefinitely on a faulty device. Once the driver
+    supplies clean replies for a retry, all earlier attempts are immaterial. -/
+inductive StopFailures {O : Type} (inst : counter_ops.CounterOs O) :
+    O → counter_ops.ClientState → O → counter_ops.ClientState → Prop where
+  | start (os c) : StopFailures inst os c os c
+  | retry {os c s d next e rc}
+      (prior : StopFailures inst os c s d)
+      (attempt : counter_ops.client_stop_periodic_ops inst s d = ok (rc,next,e))
+      (failed : rc ≠ 0#i32) : StopFailures inst os c next e
+
+theorem shutdown_retry {O : Type} (inst : counter_ops.CounterOs O)
+    (os retry : O) (client retained : counter_ops.ClientState) (v : pma.Variant)
+    (p : profiler_ops.RmIds) (empty triggers : rm_proto.Batch)
+    (active : client.stream.streaming = true) (programmed : client.programmed = .Some v)
+    (prof : counter_ops.client_profiler client.root = ok p)
+    (init : rm_proto.Batch.empty 0#u32 = ok empty)
+    (writes : counter_ops.disarm_periodic_ops_loop v empty 0#u32 = ok triggers)
+    (supported : triggers.count ≠ 0#u32)
+    (bound : client.armed_count.val ≤ 387) (valid : addressable client.armed_bases client.armed_count)
+    (rm : replies inst p) (failed : StopFailures inst os client retry retained) :
+    retained = client ∧
+    counter_ops.client_stop_periodic_ops inst retry retained ⦃ r =>
+      ∃ bs, ShutdownTrace inst p retry bs r.1 r.2.1 ∧ bs.length ≤ 7 ∧
+      ((∀ s b rc t reply, b ∈ bs → inst.pm_exec s p counter_ops.BOUNDS b = ok (rc,t,reply) →
+          rc = 0#i32 ∧ cleanRegisters b.count reply) →
+        r.1 = 0#i32 ∧ r.2.2.armed_count = 0#usize ∧
+          ∀ j < client.armed_count.val, ∃ b ∈ bs, cleared b client.armed_bases j) ⦄ := by
+  have stop := fun s => client_stop_periodic_ops_checked inst s client v p empty triggers
+    active programmed prof init writes supported bound valid rm
+  have same : retained = client := by
+    induction failed with
+    | start => rfl
+    | @retry s d next e rc prior attempt bad ih =>
+      subst d
+      have checked := stop s
+      rw [attempt,spec_ok] at checked
+      exact checked.2.1 bad
+  subst retained
+  refine ⟨rfl,spec_mono (stop retry) ?_⟩
+  rintro ⟨rc,t,c⟩ ⟨trace,_,success⟩
+  obtain ⟨bs,issued,size,_,coverage⟩ := shutdown_bound bound trace
+  refine ⟨bs,issued,size,fun clean => ?_⟩
+  have finish : ∀ s l code out, ShutdownTrace inst p s l code out → l ⊆ bs → code = 0#i32 := by
+    intro s l code out path
+    induction path with
+    | last call check => exact fun sub => check.mpr (clean _ _ _ _ _ (sub (by simp)) call)
+    | more _ _ _ ih => exact fun sub => ih (fun _ mem => sub (List.mem_cons_of_mem _ mem))
+  have okRc := finish _ _ _ _ issued (by simp)
+  exact ⟨okRc,(success okRc).1,coverage okRc⟩
 
 /-- Each failed stage preserves its handle and all subsequent resources.
     Successful stages are retired before continuing. -/
@@ -2252,6 +2752,130 @@ private theorem onReturn_ok {α : Type} (x : α) (p : α → Prop) :
 private theorem onReturn_if {α : Type} (c : Prop) [Decidable c] (x y : RustM α) (p : α → Prop) :
     onReturn (if c then x else y) p ↔ (c → onReturn x p) ∧ (¬c → onReturn y p) := by
   split <;> simp_all
+
+def count_pending (flags : Array Bool 202#usize) := flags.val.count true
+def muxExact (j : counter_ops.MuxJournal) := j.dirty.val = count_pending j.pending
+
+private theorem mux_mark (j : counter_ops.MuxJournal) (inv : muxExact j)
+    (i : Usize) (bound : i.val < 202) (flags : Array Bool 202#usize) (n : U32)
+    (old : Array.index_usize j.pending i = ok false)
+    (update : Array.update j.pending i true = ok flags)
+    (inc : CoreModels.core.num.U32.saturating_add j.dirty 1#u32 = ok n) :
+    muxExact {j with pending := flags, dirty := n} := by
+  have h : i.val < j.pending.val.length := by simpa
+  have value : Array.index_usize j.pending i ⦃ v => v = j.pending.val[i.val] ⦄ := by step*
+  have set : Array.update j.pending i true ⦃ a => a = j.pending.set i true ⦄ := by step*
+  have add := increment_saturating j.dirty
+  rw [old,spec_ok] at value
+  rw [update,spec_ok] at set
+  rw [inc,spec_ok] at add
+  have small : j.pending.val.count true ≤ 202 := by simpa using List.count_le_length (a := true) (l := j.pending.val)
+  unfold muxExact count_pending at inv ⊢
+  simp only [set,Array.set_val_eq,List.count_set h,← value,add]
+  simp; omega
+
+private theorem mux_unmark (j : counter_ops.MuxJournal) (inv : muxExact j)
+    (i : Usize) (bound : i.val < 202) (flags : Array Bool 202#usize) (n : U32)
+    (old : Array.index_usize j.pending i = ok true)
+    (update : Array.update j.pending i false = ok flags)
+    (dec : CoreModels.core.num.U32.saturating_sub j.dirty 1#u32 = ok n) :
+    muxExact {j with pending := flags, dirty := n} := by
+  have h : i.val < j.pending.val.length := by simpa
+  have value : Array.index_usize j.pending i ⦃ v => v = j.pending.val[i.val] ⦄ := by step*
+  have set : Array.update j.pending i false ⦃ a => a = j.pending.set i false ⦄ := by step*
+  rw [old,spec_ok] at value
+  rw [update,spec_ok] at set
+  have sub : n.val = j.dirty.val - 1 := by
+    simp only [CoreModels.core.num.U32.saturating_sub, rust_primitives.arithmetic.saturating_sub_u32,
+      RustM.ok.injEq] at dec
+    subst n
+    simp only [UScalar.saturating_sub, UScalar.val, BitVec.toNat_ofNat, UScalarTy.numBits,
+      Nat.max_eq_right (Nat.zero_le _), show (1#u32 : U32).bv.toNat = 1 by rfl]
+    exact Nat.mod_eq_of_lt (by have := j.dirty.bv.isLt; omega)
+  unfold muxExact count_pending at inv ⊢
+  simp only [set,Array.set_val_eq,List.count_set h,← value,sub]
+  simp [inv]
+
+theorem program_mux_exact {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (op : U32 × U32 × U32)
+    (j : counter_ops.MuxJournal) (i : U32) (inv : muxExact j) :
+    onReturn (counter_ops.program_mux inst os p v op j i) (fun r => muxExact r.2.2) := by
+  rcases op with ⟨_,_,_⟩
+  simp [counter_ops.program_mux, onReturn_bind, onReturn_if, onReturn_ok, Prod.forall, muxExact] at *
+  simp [inv]
+
+private theorem loop_preserves {α β : Type} (body : α → RustM (ControlFlow α β))
+    (inv : α → Prop) (post : β → Prop) (measure : α → Nat)
+    (one : ∀ s, inv s → onReturn (body s) (fun x => match x with
+      | .cont t => inv t ∧ measure t < measure s
+      | .done r => post r))
+    (s : α) (h : inv s) : onReturn (loop body s) post := by
+  rw [loop.eq_def, onReturn_bind]
+  intro x step
+  have next := one s h x step
+  cases x with
+  | done r => exact (onReturn_ok _ _).mpr next
+  | cont t => exact loop_preserves body inv post measure one t next.1
+termination_by measure s
+decreasing_by exact next.2
+
+theorem clear_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (j : counter_ops.MuxJournal) (keep : U32) (inv : muxExact j) :
+    onReturn (counter_ops.clear_muxes_ops inst os p v (g,m,a) j keep) (fun r => muxExact r.2.2) := by
+  unfold counter_ops.clear_muxes_ops counter_ops.clear_muxes_ops_loop
+  refine loop_preserves _ (fun s : O × counter_ops.MuxJournal × U32 × I32 => muxExact s.2.1 ∧ s.2.2.1.val ≤ 202) _ (fun s => s.2.2.1.val) ?_ _ ⟨inv, by simp⟩
+  rintro ⟨state,j,i,first⟩ ⟨hj,bound⟩
+  dsimp only at hj bound
+  simp only [counter_ops.clear_muxes_ops_loop.body, lift, bind_ok, onReturn_bind,onReturn_if,onReturn_ok, Prod.forall]
+  refine ⟨?_,fun _ => hj⟩
+  intro pos k sub b read
+  have dec := @UScalar.sub_equiv .U32 i 1#u32
+  simp only [sub, RustM.match.ok] at dec
+  have lt : k.val < i.val := by scalar_tac
+  have small : (UScalar.cast .Usize k).val < 202 := by scalar_tac
+  have same : (muxExact j ∧ k.val ≤ 202) ∧ k.val < i.val := ⟨⟨hj,by omega⟩,lt⟩
+  refine ⟨?_, fun _ => same⟩
+  rintro rfl slots _
+  refine ⟨?_,fun _ => same⟩
+  intro _ op _ next rc _
+  simp [onReturn_if,onReturn_bind,onReturn_ok,hj,lt,show k.val ≤ 202 by omega]
+  exact fun _ flags upd n decr => mux_unmark j hj _ small flags n read upd decr
+
+theorem program_stream_muxes_ops_dirty_exact {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32) (a : Array U32 32#usize)
+    (es : SlotErrors) (seq : U32) (j : counter_ops.MuxJournal) (inv : muxExact j) :
+    onReturn (counter_ops.program_stream_muxes_ops inst os p v (g,m,a) es seq j)
+      (fun r => muxExact r.2.2.2.2) := by
+  simp [counter_ops.program_stream_muxes_ops,onReturn_bind]
+  intro _ _ routes _
+  unfold counter_ops.program_stream_muxes_ops_loop
+  refine loop_preserves _ (fun s : O × SlotErrors × U32 × counter_ops.MuxJournal × U32 × U32 =>
+    muxExact s.2.2.2.1) _ (fun s => 202 - s.2.2.2.2.2.val) ?_ (os,es,seq,j,routes,0#u32) inv
+  rintro ⟨state,err,q,j,mask,i⟩ hj
+  dsimp only at hj
+  simp only [counter_ops.program_stream_muxes_ops_loop.body, lift, bind_ok, onReturn_bind,onReturn_if,onReturn_ok]
+  refine ⟨?_,fun _ => hj⟩
+  intro bound slots _
+  have inc (k : U32) (add : i + 1#u32 = ok k) : 202 - k.val < 202 - i.val := by
+    have h := @UScalar.add_equiv .U32 i 1#u32
+    simp only [add, RustM.match.ok] at h
+    scalar_tac
+  refine ⟨?_,fun _ k add => ⟨hj,inc k add⟩⟩
+  rintro _ (_|op) _
+  all_goals simp only [onReturn_if,onReturn_bind,onReturn_ok]
+  · exact ⟨fun _ => hj,fun _ k add => ⟨hj,inc k add⟩⟩
+  rintro ⟨⟨rc,ioctl,uncertain⟩,next,j'⟩ write
+  have good := program_mux_exact inst state p v op j i hj _ write
+  dsimp only at good
+  have small : (UScalar.cast .Usize i).val < 202 := by scalar_tac
+  simp [onReturn_bind,onReturn_if,onReturn_ok,Prod.forall,good, -Bool.forall_bool]
+  refine ⟨?_,fun _ => ⟨?_,fun _ _ _ _ _ k add => inc k add⟩⟩
+  all_goals
+    intro _ b read
+    refine ⟨fun _ _ _ _ _ k add => inc k add, ?_⟩
+    rintro rfl flags upd n add _ _ _ _ k step
+    exact ⟨mux_mark j' good _ small flags n read upd add,inc k step⟩
 
 theorem discard_stream_backlog_ops_monotone {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (client : counter_ops.ClientState) (r : I32 × O × counter_ops.ClientState)
@@ -3275,33 +3899,53 @@ theorem drain_passes_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
     (avail : U64) (out buf : Slice counter_ops.FullSnapshot) (rc : I32) (n : Usize) (overflow : Bool)
     (run : counter_ops.drain_passes_ops inst os client channel peak avail out =
       ok ((rc, n, overflow), final, next, buf)) :
-    next.stream.gen_owned = client.stream.gen_owned ∧ overflow = false ∧
-    next.stream.overflow_seen = (if rc = 0#i32 then false else client.stream.overflow_seen) ∧
+    next.stream.gen_owned = client.stream.gen_owned ∧ (overflow = true → next.stream.overflow_seen = true) ∧
+    (overflow = false → next.stream.overflow_seen = (if rc = 0#i32 then false else client.stream.overflow_seen)) ∧
     (client.stream.streaming = true → next.stream.tail_pending = client.stream.tail_pending) ∧
     (client.stream.streaming = false →
       (rc ≠ 0#i32 ∨ n ≠ 0#usize ∨ next.stream.has_pending = true ∨
         (out.val.length = 0 ∧ (avail.val ≠ 0 ∨ client.stream.tail_pending = true))) →
       next.stream.tail_pending = true) := by
-  unfold counter_ops.drain_passes_ops at run
+  simp only [counter_ops.drain_passes_ops, slice_empty, bind_ok] at run
   obtain ⟨⟨⟨r, _⟩, _, _, _⟩, batch, result⟩ := bind_success run
   simp [counter_ops.drain_batches_ops, core.slice.Slice.len, rust_primitives.slice.slice_length] at batch
   obtain ⟨⟨_, _, _, _, _⟩, read, eq⟩ := bind_success batch
   simp at eq
   obtain ⟨rfl,rfl,rfl,rfl,rfl⟩ := eq
-  simp at result
-  split at result <;> simp at result <;> rcases result with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have owner := drain_batches_owner _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
+  obtain ⟨_,zeros,rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
+  simp [counter_ops.finish_drain_ops, zeros] at result
+  split_ifs at result <;> simp at result <;> rcases result with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   all_goals
-    have owner := drain_batches_owner _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
-    refine ⟨owner, rfl, ?_, ?_, ?_⟩
-    · split <;> simp_all
+    refine ⟨owner, by simp, ?_, ?_, ?_⟩
+    · split_ifs <;> simp_all
     · intro live
       rw [live] at read
       have same := drain_batches_live _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
-      exact same
+      first | exact same | simp_all
     · intro stopped keep
       rw [stopped] at read
-      apply drain_batches_tail _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
-      by_cases zero : out.val.length = 0 <;> simpa [zero] using keep
+      first
+      | apply drain_batches_tail _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
+        by_cases zero : out.val.length = 0 <;> simpa [zero] using keep
+      | simp_all
+
+theorem stopped_incomplete_tick_gap {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (client : counter_ops.ClientState) (channel peak : U32)
+    (out : Slice counter_ops.FullSnapshot) (capacity : out.val.length ≠ 0)
+    (idle : client.stream.streaming = false) (pending : client.stream.has_pending = true)
+    (partialTick : pma.complete_tick client.stream.tick = ok false) :
+    counter_ops.drain_passes_ops inst os client channel peak 0#u64 out ⦃ r =>
+      r.1 = (0#i32,0#usize,true) ∧ r.2.2.1.stream.has_pending = false ∧
+      r.2.2.1.stream.overflow_pending = false ∧ r.2.2.1.stream.tail_pending = false ∧
+      r.2.2.1.stream.streaming = false ⦄ := by
+  obtain ⟨_,zeros,rfl⟩ := spec_imp_exists (repeat_u32 20#usize 0#u32)
+  simp only [counter_ops.drain_passes_ops, slice_empty, counter_ops.drain_batches_ops,
+    counter_ops.drain_batches_ops_loop, core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
+  rw [loop.eq_def]
+  simp at capacity
+  simp [counter_ops.drain_batches_ops_loop.body, idle, counter_ops.flush_stopped_tail_ops,
+    pending, partialTick, slice_empty, capacity, counter_ops.finish_drain_ops, zeros]
 
 def syncedPut (cur : rm_proto.Cursor) : U64 :=
   U64.wrapping_sub cur.put (cur.available &&& 31#u64)
@@ -3541,11 +4185,12 @@ theorem drain_client_ops_ack_failure {O : Type} (inst : counter_ops.CounterOs O)
   have pass : counter_ops.drain_passes_ops inst queried client channel active.peak avail out =
       ok ((rc, 0#usize, false), failed, rearm (latchOverflow client reply) client.stream.streaming, out2) := by
     unfold counter_ops.drain_passes_ops counter_ops.drain_batches_ops counter_ops.drain_batches_ops_loop
+    rw [slice_empty,bind_ok]
     simp only [core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
     rw [loop.eq_def]
     simp at pos err
     cases live : client.stream.streaming <;>
-      simp [counter_ops.drain_batches_ops_loop.body, pos, rejected, err, live, rearm, latchOverflow] <;>
+      simp [counter_ops.drain_batches_ops_loop.body, pos, rejected, err, live, rearm, latchOverflow, counter_ops.finish_drain_ops] <;>
       split_ifs <;> simp [live]
     rw [← live]
   subst avail
@@ -3789,10 +4434,11 @@ theorem drain_client_ops_confirmed_empty {O : Type} (inst : counter_ops.CounterO
   rw [drain_client_ops_stopped_passes inst os queried active client out channel prof empty cur
     owned chan safe fresh mapped size profiler init query consistent clear clean stopped (by rw [emptyTail]; rfl)]
   unfold counter_ops.drain_passes_ops counter_ops.drain_batches_ops counter_ops.drain_batches_ops_loop
+  rw [slice_empty,bind_ok]
   simp only [core.slice.Slice.len, rust_primitives.slice.slice_length, bind_ok]
   rw [loop.eq_def]
   simp at capacity
-  simp [counter_ops.drain_batches_ops_loop.body, emptyTail, stopped, counter_ops.flush_stopped_tail_ops, done, slice_empty, capacity]
+  simp [counter_ops.drain_batches_ops_loop.body, emptyTail, stopped, counter_ops.flush_stopped_tail_ops, done, slice_empty, capacity, clear, counter_ops.finish_drain_ops]
 
 theorem drain_overflow_ops_aligned (finish : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (client next : counter_ops.ClientState) (channel : U32)
@@ -3894,7 +4540,7 @@ theorem drain_client_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
     (client.stream.streaming = false →
       (n ≠ 0#usize ∨ (if rc = 0#i32 then next.stream.has_pending = true else drainReady client) ∨
        (out.val.length = 0 ∧ client.stream.tail_pending = true) ∨
-       (ov = true ∧ client.stream.overflow_seen = false)) → next.stream.tail_pending = true) := by
+       (ov = true ∧ client.stream.overflow_seen = false ∧ client.stream.overflow_pending = true)) → next.stream.tail_pending = true) := by
   cases chan : client.channel
   · simp [counter_ops.drain_client_ops, core.option.Option.as_mut, owned, chan] at run
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := run
@@ -3964,16 +4610,16 @@ theorem drain_client_ops_retry {O : Type} (inst : counter_ops.CounterOs O)
       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := eq
       simp at returned
       subst next
-      obtain ⟨owner, rfl, bit, live, tail⟩ := drain_passes_ops_retry _ _ _ _ _ _ _ _ _ _ _ _ _ pass
-      refine ⟨owner, fun _ => bit, fun l => live (by first | rfl | exact l | contradiction),
+      obtain ⟨owner, _, bit, live, tail⟩ := drain_passes_ops_retry _ _ _ _ _ _ _ _ _ _ _ _ _ pass
+      refine ⟨owner, bit, fun l => live (by first | rfl | exact l | contradiction),
         fun stopped keep => tail (by first | rfl | exact stopped | simp_all only [Bool.false_eq_true]) ?_⟩
-      rcases keep with count | retry | ⟨empty,held⟩ | ⟨bad,_⟩
+      rcases keep with count | retry | ⟨empty,held⟩ | ⟨_,_,pending⟩
       · exact .inr (.inl count)
       · split at retry
         · exact .inr (.inr (.inl retry))
         · exact .inl (by assumption)
       · exact .inr (.inr (.inr ⟨empty,.inr held⟩))
-      · contradiction
+      · simp_all
     | simp at h
       obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
       simp at returned
@@ -4271,7 +4917,7 @@ theorem drain_client_ops_zero_capacity {O : Type} (inst : counter_ops.CounterOs 
   · exact (live h).trans held
 
 /-- A valid restart after a nonempty read, pending snapshot, hardware error
-    or first gap preserves the entire slot, including any pending snapshot. -/
+    or previously pending first gap preserves the entire slot, including any pending snapshot. -/
 theorem drain_client_ops_nonempty_blocks_start {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (active result : counter_ops.ActiveState) (client next : counter_ops.ClientState)
     (out buf : Slice counter_ops.FullSnapshot) (rc : I32) (n : Usize) (ov checked : Bool)
@@ -4279,7 +4925,7 @@ theorem drain_client_ops_nonempty_blocks_start {O : Type} (inst : counter_ops.Co
     (stopped : client.stream.streaming = false)
     (run : counter_ops.drain_client_ops inst os active out = ok ((rc, n, ov), final, result, buf))
     (unconfirmed : n > 0#usize ∨ (if rc = 0#i32 then next.stream.has_pending = true else drainReady client) ∨
-      (ov = true ∧ client.stream.overflow_seen = false))
+      (ov = true ∧ client.stream.overflow_seen = false ∧ client.stream.overflow_pending = true))
     (v : pma.Variant) (ns ticks : U64) (required : U32)
     (programmed : next.programmed = .Some v)
     (period : pma.pm_periodic_ticks v ns = ok (.Some ticks))
@@ -4507,12 +5153,16 @@ theorem drain_client_ops_skew_then_packets {O : Type} (inst : counter_ops.Counte
     bytes out data 0#usize count 0#usize len prof empty check 0#i32 positive decode noAckGap room (by rw [root]; exact profiler) init confirm
   simp [emptyCheck, noGap, idle] at coherent pass
   simp [coherent] at pass
-  simp [same, resume, counter_ops.drain_passes_ops, counter_ops.drain_batches_ops,
+  simp [same, resume, slice_empty, counter_ops.drain_passes_ops, counter_ops.drain_batches_ops,
     counter_ops.drain_batches_ops_loop, capacity, idle]
   rw [loop.eq_def]
   simp [pass]
   rw [loop.eq_def]
-  simp [counter_ops.drain_batches_ops_loop.body, flush]
+  have positiveCount : UScalar.saturating_add count 1#usize ≠ 0#usize := by
+    have h := increment_usize count
+    have : 0 < Usize.max := by scalar_tac
+    scalar_tac
+  simp [counter_ops.drain_batches_ops_loop.body, flush, counter_ops.finish_drain_ops, positiveCount]
 
 theorem lts_clock_khz_spec (cycles : U32) (prev now : U64) :
     counter_ops.lts_clock_khz cycles prev now ⦃ r =>
@@ -4714,9 +5364,9 @@ theorem drain_client_ops_delayed_counter_recovery {O : Type} (inst : counter_ops
     channel active.peak prof empty reply _ first second next out 0#usize 0#usize out.len words rec
     size profiler init positive spans enough fence read decode kind flushed stamp ack
   simp only [stopped] at batch
-  simp only [counter_ops.drain_passes_ops, counter_ops.drain_batches_ops, core.slice.Slice.len,
+  simp only [counter_ops.drain_passes_ops, slice_empty, counter_ops.drain_batches_ops, core.slice.Slice.len,
     rust_primitives.slice.slice_length, bind_ok, stopped, batch]
-  simp [pending, afterDelayedCounter, stopped]
+  simp [pending, afterDelayedCounter, stopped, counter_ops.finish_drain_ops]
 
 theorem drain_span_ops_first_trigger {O : Type} (inst : counter_ops.CounterOs O) (os : O)
     (base : Usize) (peak : U32) (start len off addr remaining : U64)

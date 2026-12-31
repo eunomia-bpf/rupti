@@ -309,9 +309,9 @@ static void timeline(Handle driver) {
 static void sampling(void) {
     ProfilerInitialize init = {sizeof init, NULL};
     OK(cuptiProfilerInitialize(&init));
-    ProfilerHostInitialize host = {sizeof host, NULL, 1, "sm_90", NULL, NULL};
+    ProfilerHostInitialize host = {sizeof host, NULL, 1, "GH100", NULL, NULL};
     OK(cuptiProfilerHostInitialize(&host));
-    const char *names[] = {"sm__cycles_active.sum", "sm__pipe_tensor_cycles_active.sum",
+    const char *names[] = {"sm__cycles_active.sum", "gpu__time_duration.sum",
                            "lts__t_sectors.sum", "dram__bytes.sum", "sm__cycles_elapsed.sum"};
     ProfilerHostConfigAddMetrics metrics = {sizeof metrics, NULL, host.pHostObject, names, 5};
     OK(cuptiProfilerHostConfigAddMetrics(&metrics));
@@ -366,7 +366,7 @@ static void sampling(void) {
         ProfilerHostEvaluateToGpuValues evaluate = {
             sizeof evaluate, NULL, host.pHostObject, data, n, 0, names, 5, values};
         OK(cuptiProfilerHostEvaluateToGpuValues(&evaluate));
-        for (U i = 0; i < 5; ++i) assert(values[i] == i + 1);
+        for (U i = 0; i < 5; ++i) assert(values[i] == (i == 1 ? 500 : i + 1));
         evaluate.rangeIndex = SIZE_MAX;
         assert(cuptiProfilerHostEvaluateToGpuValues(&evaluate) == 1);
         PmSamplingDisable disable = {sizeof disable, NULL, object};

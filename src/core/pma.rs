@@ -526,44 +526,40 @@ impl SampleRing {
 
 /// Exact rational percentage. Zero exposure yields zero. Clamp inconsistent
 /// hardware snapshots before scaling. The largest product fits in 40 bits.
-pub fn percentage(events: u32, exposure: u64) -> (u64, u64) {
+pub fn percentage(events: u32, exposure: u64) -> (u64, u128) {
     if exposure == 0 {
         (0, 1)
     } else if events as u64 >= exposure {
         (100, 1)
     } else {
-        (events as u64 * 100, exposure)
+        (events as u64 * 100, exposure as u128)
     }
 }
 
 /// Exact rational rate in events/second over `elapsed_ns`. Zero duration yields
 /// `(0, 1)`. Since `events <= u32::MAX`, `events * 1_000_000_000 < 2^62` and
 /// never overflows `u64`.
-pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u64) {
+pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u128) {
     if elapsed_ns == 0 {
         (0, 1)
     } else {
-        (events as u64 * 1_000_000_000, elapsed_ns)
+        (events as u64 * 1_000_000_000, elapsed_ns as u128)
     }
 }
 
 /// Exact rational average per-partition rate in events/second over `elapsed_ns`,
-/// normalizing by `partitions` (clamped to `>= 1`) without overflowing `u64`.
+/// normalizing by `partitions` (clamped to `>= 1`) with a denominator of at most 96 bits.
 /// Zero duration yields `(0, 1)`.
-pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u64, u64) {
+pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u64, u128) {
     if elapsed_ns == 0 {
         return (0, 1);
     }
     let parts = if partitions == 0 {
-        1u64
+        1u128
     } else {
-        partitions as u64
+        partitions as u128
     };
-    if elapsed_ns <= u64::MAX / parts {
-        (events as u64 * 1_000_000_000, elapsed_ns * parts)
-    } else {
-        ((events as u64 / parts) * 1_000_000_000, elapsed_ns)
-    }
+    (events as u64 * 1_000_000_000, elapsed_ns as u128 * parts)
 }
 
 /// Values outside the representable range are unavailable.
@@ -625,7 +621,7 @@ pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
             <= (u32::MAX as u128) * 1_000_000_000 / (LTS_BURST_HEADROOM as u128)
 }
 
-fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u128) {
     if !throughput_window_representable(peak_per_sec, elapsed_ns) {
         return (0, 1);
     }
@@ -634,7 +630,7 @@ fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u
 
 /// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
 /// Comparing before narrowing preserves strict sub-peak results.
-pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u64) {
+pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u128) {
     let exposure = peak_per_sec as u128 * elapsed_ns as u128;
     if exposure == 0 {
         return (0, 1);
@@ -699,7 +695,7 @@ pub fn eval_metric(
     peak_warps: u32,
     elapsed_ns: u64,
     sm0_partitions: u32,
-) -> (u64, u64) {
+) -> (u64, u128) {
     eval_metric_with_peaks(metric, d, peak_warps, elapsed_ns, sm0_partitions, 0, 0)
 }
 
@@ -718,7 +714,7 @@ pub fn eval_metric_with_peaks(
     sm0_partitions: u32,
     peak_dram_bps: u64,
     peak_lts_sps: u64,
-) -> (u64, u64) {
+) -> (u64, u128) {
     match metric {
         0 => (d[0] as u64, 1),
         1 => (d[4] as u64, 1),
@@ -757,7 +753,7 @@ pub fn eval_metric_with_peaks(
 }
 
 /// Canonical formulas are distinct from the physical counter bitmap in
-/// the wire format. Duration uses the elapsed stream as a timing source.
+/// the wire format. Duration depends only on the sample timestamps.
 #[derive(Clone, Copy)]
 pub enum Formula {
     Counter(u32),
@@ -792,7 +788,7 @@ pub fn formula_bit(id: u32) -> u64 {
 pub fn formula_slots(f: Formula) -> u32 {
     match f {
         Formula::Counter(id) => periodic_metric_slot_mask(id),
-        Formula::Duration => 1 << 4,
+        Formula::Duration => 0,
         Formula::PcieTotal => (1 << 13) | (1 << 14),
         Formula::ActiveWarps => 1 << 6,
         Formula::Rate(slot) if slot < 20 => 1 << slot,
@@ -808,7 +804,7 @@ pub fn eval_formula(
     parts: u32,
     dram: u64,
     lts: u64,
-) -> (u64, u64) {
+) -> (u64, u128) {
     match formula(id) {
         Some(Formula::Duration) => (ns, 1),
         Some(Formula::PcieTotal) => (d[13] as u64 + d[14] as u64, 1),
@@ -1848,21 +1844,38 @@ pub fn tick_sum(current: u32, delta: u32) -> Option<u32> {
     }
 }
 
-fn packet_fits(rec: &PmaRecord) -> bool {
+fn packet_fits(rec: &PmaRecord, required: u32) -> bool {
+    // Individual directions are already u32. Only check the combined
+    // count when its own slot is requested, or in diagnostic mode.
     let pair = rec.ev0 as u64 + rec.ev1 as u64;
     match rec.tag {
-        PMA_TAG_SM_L1 | PMA_TAG_FBP => pair <= u32::MAX as u64,
+        PMA_TAG_FBP => (required != 0 && required & 8 == 0) || pair <= u32::MAX as u64,
+        PMA_TAG_SM_L1 => (required != 0 && required & 128 == 0) || pair <= u32::MAX as u64,
         PMA_TAG_SM1 | PMA_TAG_SM_TENSOR | PMA_TAG_SM_STALL_LSB..=PMA_TAG_SM_STALL_MATH => {
-            pair + rec.ev2 as u64 + rec.ev3 as u64 <= u32::MAX as u64
+            let mask = match rec.tag {
+                PMA_TAG_SM1 => 32,
+                PMA_TAG_SM_TENSOR => 2,
+                _ => 1 << (15 + rec.tag - PMA_TAG_SM_STALL_LSB),
+            };
+            (required != 0 && required & mask == 0)
+                || pair + rec.ev2 as u64 + rec.ev3 as u64 <= u32::MAX as u64
         }
         _ => true,
+    }
+}
+
+fn selected_delta(required: u32, slot: usize, delta: u32) -> u32 {
+    if required == 0 || required & (1 << slot) != 0 {
+        delta
+    } else {
+        0
     }
 }
 
 /// The wire snapshots are cumulative modulo 2^32. Check each *interval*
 /// separately so a subtraction recovers the exact delta, even across wrap.
 pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
-    if rec.seq != tick.seq || !packet_fits(rec) {
+    if rec.seq != tick.seq || !packet_fits(rec, required) {
         return false;
     }
     if required != 0 && !consume_tag(tick, rec.tag) {
@@ -1874,7 +1887,7 @@ pub fn accept_packet(tick: &mut Tick, rec: &PmaRecord, required: u32) -> bool {
     }
     let mut i = 0;
     while i < 20 {
-        let Some(total) = tick_sum(tick.words[i], delta[i]) else {
+        let Some(total) = tick_sum(tick.words[i], selected_delta(required, i, delta[i])) else {
             return false;
         };
         tick.words[i] = total;

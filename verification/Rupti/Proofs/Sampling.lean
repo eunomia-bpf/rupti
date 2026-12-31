@@ -403,7 +403,7 @@ theorem wrap (i n : U64) (positive : 0 < n.val) :
     pma.avg_rate_per_second a ns p ⦃ r =>
       0 < r.2.val ∧ r.1.val < 2^62 ∧
       (ns.val = 0 → r.1.val = 0 ∧ r.2.val = 1) ∧
-      (0 < ns.val ∧ ns.val * max 1 p.val < 2^64 →
+      (0 < ns.val →
         r.1.val = a.val * 1000000000 ∧ r.2.val = ns.val * max 1 p.val) ⦄ := by
   have ha : a.val ≤ 4294967295 := by scalar_tac
   unfold pma.avg_rate_per_second
@@ -412,54 +412,17 @@ theorem wrap (i n : U64) (positive : 0 < n.val) :
     step*
   · simp only [hns, ite_false]
     have hns_pos : 0 < ns.val := by scalar_tac
-    have hparts : (if p = 0#u32 then ok 1#u64 else ok (UScalar.cast .U64 p)) ⦃ parts =>
-        parts.val = max 1 p.val ∧ 1 ≤ parts.val ⦄ := by
-      split
-      · step*
-      · step*
-        simp_all [global_simps]
-        omega
+    have hp : max 1 p.val ≤ 4294967295 := by scalar_tac
+    have bounded := Nat.mul_le_mul (show ns.val ≤ 2^64 - 1 by scalar_tac) hp
+    have pos := Nat.mul_pos hns_pos (show 0 < max 1 p.val by omega)
+    have hparts : (if p = 0#u32 then ok 1#u128 else ok (UScalar.cast .U128 p)) ⦃ parts =>
+        parts.val = max 1 p.val ⦄ := by
+      split <;> step*
+      simp_all [global_simps]; omega
     apply spec_bind hparts
-    intro parts ⟨hparts_eq, hparts_pos⟩
-    have hdiv : (core.num.U64.MAX / parts) ⦃ q => q.val = (2^64 - 1) / parts.val ⦄ := by
-      step*
-      rw [q_post]; rfl
-    apply spec_bind hdiv
-    intro q hq
-    by_cases hle : ns <= q
-    · simp only [hle, ite_true]
-      have hmul_lt : ns.val * parts.val < 2^64 := by
-        have h1 : ns.val ≤ (2^64 - 1) / parts.val := by
-          have : ns.val ≤ q.val := by scalar_tac
-          omega
-        have h2 : ns.val * parts.val ≤ ((2^64 - 1) / parts.val) * parts.val :=
-          Nat.mul_le_mul_right parts.val h1
-        have h3 : ((2^64 - 1) / parts.val) * parts.val ≤ 2^64 - 1 :=
-          Nat.div_mul_le_self (2^64 - 1) parts.val
-        omega
-      have hmul_pos : 0 < ns.val * parts.val := Nat.mul_pos hns_pos (by omega)
-      have hprod : a.val * 1000000000 < 2^62 := by omega
-      step*
-      simp_all [global_simps]
-      omega
-    · simp only [hle, ite_false]
-      have hnot_lt : ¬(ns.val * parts.val < 2^64) := by
-        have hgt : (2^64 - 1) / parts.val < ns.val := by
-          have : q.val < ns.val := by scalar_tac
-          omega
-        have hdiv_lt : (2^64 - 1) < ((2^64 - 1) / parts.val + 1) * parts.val := by
-          have hmod := Nat.div_add_mod (2^64 - 1) parts.val
-          have hlt := Nat.mod_lt (2^64 - 1) (by omega : 0 < parts.val)
-          rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm ((2^64 - 1) / parts.val) parts.val]
-          omega
-        have hle' : ((2^64 - 1) / parts.val + 1) * parts.val ≤ ns.val * parts.val :=
-          Nat.mul_le_mul_right parts.val hgt
-        omega
-      have hquot_le : a.val / parts.val ≤ a.val := Nat.div_le_self a.val parts.val
-      have hprod : (a.val / parts.val) * 1000000000 < 2^62 := by omega
-      step*
-      simp_all [global_simps]
-      omega
+    intro parts eq
+    step*
+    simp_all [global_simps]; omega
 
 def rate64 (n : Nat) := if n < 2^64 then n else 0
 
@@ -758,7 +721,7 @@ theorem evaluate (i : U32) (d : Array U32 20#usize) (peak : U32) (elapsed_ns : U
       (31 ≤ i.val ∧ i.val ≤ 34 ∧ (2^32 - 1) * 1000000000 <
         (if i.val = 31 then lts.val * 4 else dram.val) * elapsed_ns.val →
         r.1.val = 0 ∧ r.2.val = 1) ∧
-      (i.val = 23 ∧ 0 < elapsed_ns.val ∧ elapsed_ns.val * max 1 sm0_parts.val < 2^64 →
+      (i.val = 23 ∧ 0 < elapsed_ns.val →
         r.1.val = d.val[4]!.val * 1000000000 ∧ r.2.val = elapsed_ns.val * max 1 sm0_parts.val) ⦄ := by
   have product (x y : U32) : x.val * y.val < 2^64 := by
     have h := Nat.mul_le_mul (show x.val ≤ 4294967295 by scalar_tac)
@@ -909,7 +872,7 @@ theorem descriptor_slots (f : pma.Formula) :
       rw [shift, spec_ok]
       exact finite ⟨s.val, bound⟩
     · step*
-  | Duration => change ok 16#u32 ⦃ m => m.val < 2^20 ⦄; step*
+  | Duration => change ok 0#u32 ⦃ m => m.val < 2^20 ⦄; step*
   | ActiveWarps => change ok 64#u32 ⦃ m => m.val < 2^20 ⦄; step*
   | PcieTotal =>
     simp only [pma.formula_slots, show 1#u32 <<< 13#i32 = ok 8192#u32 by rfl,
@@ -930,6 +893,63 @@ theorem formula_evaluation (i : U32) (d : Array U32 20#usize) (peak : U32)
       apply spec_mono (evaluate id d peak ns parts dram lts)
       exact fun _ h => h.1
     | _ => step*
+
+/-- Equal inputs on just the descriptor's bits suffice, including the
+    empty dependency set for timestamp duration. -/
+theorem eval_formula_slots_sound (i : U32) (a b : Array U32 20#usize)
+    (peak parts : U32) (ns dram lts : U64)
+    (agree : ∀ f mask, pma.formula i = ok (.Some f) → pma.formula_slots f = ok mask →
+      ∀ k : Nat, k < 20 → (mask.val >>> k) % 2 = 1 → a.val[k]! = b.val[k]!) :
+    pma.eval_formula i a peak ns parts dram lts = pma.eval_formula i b peak ns parts dram lts := by
+  have hit (f : pma.Formula) (m : U32) (hf : pma.formula i = ok (.Some f))
+      (hm : pma.formula_slots f = ok m) (k : Usize) (hk : k.val < 20)
+      (bit : (m.val >>> k.val) % 2 = 1) :
+      Array.index_usize a k = Array.index_usize b k := by
+    have idx (d : Array U32 20#usize) : Array.index_usize d k ⦃ x => x = d.val[k.val]! ⦄ := by
+      step*; simp_all [global_simps]
+    obtain ⟨_, ha, rfl⟩ := spec_imp_exists (idx a)
+    obtain ⟨_, hb, rfl⟩ := spec_imp_exists (idx b)
+    rw [ha, hb, agree f m hf hm k.val hk bit]
+  unfold pma.eval_formula
+  obtain ⟨r, hr, _⟩ := spec_imp_exists (descriptor_valid i)
+  rw [hr, bind_ok, bind_ok]
+  rcases r with _ | f
+  · rfl
+  cases f with
+  | Duration => rfl
+  | Counter id =>
+    apply eval_metric_slot_mask_sound
+    intro mask hm
+    have valid : id ≠ 5#u32 := by
+      intro bad
+      subst id
+      unfold pma.formula at hr
+      split at hr <;> try solve | simp at hr
+      obtain ⟨m, run, _⟩ := spec_imp_exists (periodic_slots_bound i)
+      simp [run] at hr
+      split at hr <;> simp at hr
+      simp_all [pma.periodic_metric_slot_mask]
+    exact agree _ _ hr (by simp [pma.formula_slots, pma.periodic_metric_slot_mask, valid, hm])
+  | PcieTotal =>
+    have h := hit _ 24576#u32 hr (by
+      simp only [pma.formula_slots, show 1#u32 <<< 13#i32 = ok 8192#u32 by rfl,
+        show 1#u32 <<< 14#i32 = ok 16384#u32 by rfl, bind_ok]
+      rfl)
+    simp only [h 13#usize (by decide) (by decide), h 14#usize (by decide) (by decide)]
+  | ActiveWarps => simp only [hit _ 64#u32 hr (by rfl) 6#usize (by decide) (by decide)]
+  | Rate s =>
+    by_cases h : s < 20#u32
+    · have shift : pma.formula_slots (.Rate s) = ok (⟨1#32 <<< s.val⟩ : U32) := by
+        simp only [pma.formula_slots, h, ite_true, HShiftLeft.hShiftLeft, UScalar.shiftLeft_UScalar, UScalar.shiftLeft]
+        split
+        · rfl
+        · scalar_tac
+      have finite : ∀ k : Fin 20, ((1#32 <<< k.val).toNat >>> k.val) % 2 = 1 := by decide
+      have ix := hit _ _ hr shift (UScalar.cast .Usize s) (by scalar_tac) (by
+        rw [show (UScalar.cast .Usize s).val = s.val by scalar_tac]
+        exact finite ⟨s.val, by scalar_tac⟩)
+      simp only [h, ite_true, lift, bind_ok, ix]
+    · simp [h]
 
 theorem formula_deterministic (i : U32) (d : Array U32 20#usize) (peak : U32)
     (ns : U64) (parts : U32) (dram lts : U64) :

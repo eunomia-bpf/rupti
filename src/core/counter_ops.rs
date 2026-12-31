@@ -1365,7 +1365,7 @@ pub fn program_stream_muxes_ops<O: CounterOs>(
         if routes & slots != 0 {
             if let Some(op) = mux_op(v, topo, i, journal.required) {
                 let (rc, ioctl, uncertain) = program_mux(os, profiler, v, op, journal, i);
-                if rc == 0 || uncertain {
+                if (rc == 0 || uncertain) && !journal.pending[i as usize] {
                     journal.pending[i as usize] = true;
                     journal.dirty = journal.dirty.saturating_add(1);
                 }
@@ -1961,8 +1961,32 @@ fn drain_passes_ops<O: CounterOs>(
     // Match the consumer's empty-overflow retry bit at the public read
     // boundary. An acknowledged pass alone says nothing about the result.
     let seen = client.stream.overflow_seen;
+    let can_finish = !client.stream.streaming & !out.is_empty();
     let (rc, count) = drain_batches_ops(os, client, channel, peak, avail, out);
     client.stream.overflow_seen = rc != 0 && seen;
+    finish_drain_ops(client, rc, count, can_finish)
+}
+
+// A confirmed empty tail has no unread DMA bytes to discard. Report its
+// gap before the consumer can mistake it for EOF. Preserve committed
+// prefixes and zero-capacity probes for the normal retry protocol.
+fn finish_drain_ops(
+    client: &mut ClientState,
+    rc: i32,
+    count: usize,
+    can_finish: bool,
+) -> (i32, usize, bool) {
+    if rc == 0 && count == 0 && can_finish && client.stream.overflow_pending {
+        client.stream.has_pending = false;
+        client.stream.overflow_pending = false;
+        client.stream.tail_pending = false;
+        client.stream.overflow_seen = true;
+        client.stream.prev_ts = 0;
+        client.stream.cur_ts = 0;
+        client.stream.cur_words = [0; 20];
+        client.stream.cur_sm0_parts = 0;
+        return (0, 0, true);
+    }
     (rc, count, false)
 }
 

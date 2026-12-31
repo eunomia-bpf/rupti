@@ -421,6 +421,8 @@ pub const PLAN_SIGNATURE: u32 = 0x5255_5032;
 pub const IMAGE_SIGNATURE_V2: u32 = 0x5255_5033;
 // A u32 count must also accommodate the priming snapshot.
 pub const PM_COUNT_LIMIT: usize = 4_294_967_294;
+/// Only the worker ring is eagerly allocated and initialized at Start.
+pub const PM_RING_MAX_SAMPLES: usize = 65_536;
 pub const PM_MAX_HOSTS: usize = 256;
 pub const PM_MAX_GPUS: usize = 16;
 pub const PM_COUNTER_SLOTS: usize = 20;
@@ -560,8 +562,8 @@ pub fn profiler_configure_check(
     if cap == 0 {
         return (1, 0);
     }
-    let clamped = if cap > PM_COUNT_LIMIT {
-        PM_COUNT_LIMIT
+    let clamped = if cap > PM_RING_MAX_SAMPLES {
+        PM_RING_MAX_SAMPLES
     } else {
         cap
     };

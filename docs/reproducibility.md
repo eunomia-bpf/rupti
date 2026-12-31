@@ -92,18 +92,18 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,861 theorems across 28,638 audited declarations |
-| Executable value semantics | 609/609 functions and 242/242 loop definitions and bodies (851/851 total) |
-| Control flow | 2,672 distinct MIR bodies and 34,989 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,179 SLOC, including 10,497 verified core (30.71%) and 23,682 native TCB (69.29%) |
-| Native code | 23,569 FFI/C SLOC (2,420 FFI, 20,940 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 2,922 theorems across 29,422 audited declarations |
+| Executable value semantics | 626/626 functions and 254/254 loop definitions and bodies (880/880 total) |
+| Control flow | 2,702 distinct MIR bodies and 35,432 blocks from 44/44 Rust files, 1,223 `Requires` claims in 1,221 theorems |
+| Production code | 34,523 SLOC, including 10,795 verified core (31.27%) and 23,728 native TCB (68.73%) |
+| Native code | 23,615 FFI/C SLOC (2,425 FFI, 20,981 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,866 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector and 3 CUPTI tests, plus 85 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 56 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
-| CUPTI discovery | 36 bases, 51 spellings and 34 formulas. The longest name uses 63 bytes before the NUL. |
+| CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
 
 The [verification scope](verification.md) describes the coverage calculation.

@@ -15,7 +15,7 @@ use rupti::cupti_ops::{
     PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_MAX_HOSTS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    eval_formula, formula, formula_bit, formula_slots, lts_window_representable,
+    eval_formula, formula, formula_bit, formula_slots, lts_window_representable, requested_routes,
     sysclk_cycles_to_ns, throughput_window_representable, SampleRing,
 };
 
@@ -428,7 +428,7 @@ struct MetricPlan {
 }
 
 impl MetricPlan {
-    fn wire(&self) -> WirePlan {
+    fn dependencies(&self) -> u32 {
         let mut slots = 0;
         for id in 0..64 {
             if self.mask & (1u64 << id) != 0 {
@@ -437,9 +437,19 @@ impl MetricPlan {
                 }
             }
         }
+        slots
+    }
+
+    fn wire(&self) -> WirePlan {
+        let slots = self.dependencies();
+        // Timestamp-only sampling still needs a physical trigger source.
         WirePlan {
             signature: PLAN_SIGNATURE,
-            mask: slots,
+            mask: if slots == 0 && self.mask != 0 {
+                1 << 4
+            } else {
+                slots
+            },
         }
     }
 }
@@ -450,6 +460,14 @@ struct WirePlan {
     signature: u32,
     mask: u32,
 }
+impl WirePlan {
+    fn feasible(self, available: u32) -> bool {
+        profiler_valid_plan(self.signature, self.mask)
+            && self.mask & !available == 0
+            && requested_routes(u32::MAX, self.mask) != 0
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CounterSample {
@@ -782,9 +800,9 @@ unsafe fn select_metrics(
             let elapsed_ns = s.end.saturating_sub(s.start);
             // A post-read timestamp cannot bound the interval between polled reads.
             let wrap_risk = match id {
-                31..=34 if header.session & SESSION_UNBOUNDED != 0 => true,
+                31..=34 | 41 if header.session & SESSION_UNBOUNDED != 0 => true,
                 // Missing peaks retain the zero result for legacy images.
-                31 => {
+                31 | 41 => {
                     header.peak_lts_sps != 0
                         && !lts_window_representable(header.peak_lts_sps, elapsed_ns)
                 }
@@ -814,7 +832,7 @@ unsafe fn select_metrics(
     }
     if sample.is_some() {
         let available = *mask as u32;
-        if (MetricPlan { mask: selected }).wire().mask & !available != 0 {
+        if (MetricPlan { mask: selected }).dependencies() & !available != 0 {
             return 27;
         }
         unsafe { copy_nonoverlapping(result.as_ptr(), values, count) };
@@ -1734,19 +1752,8 @@ unsafe fn op_max_metrics(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     if p.profiler_type == 0 {
         return 27;
     }
-    if !p.p_chip_name.is_null() {
-        let mut buf = [0u8; MAX_METRIC_NAME_LEN];
-        let Some(name) =
-            (unsafe { read_cstr_bounded(p.p_chip_name, &mut buf) }).and_then(|n| buf.get(..n))
-        else {
-            return 46;
-        };
-        if !SUPPORTED_CHIPS
-            .iter()
-            .any(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
-        {
-            return 46;
-        }
+    if !unsafe { supported_chip(p.p_chip_name) } {
+        return 46;
     }
     p.max_metrics_per_pass = PM_COUNTER_SLOTS;
     0
@@ -1762,19 +1769,50 @@ unsafe fn op_range_name(_: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     27
 }
 
+unsafe fn supported_chip(chip: *const c_char) -> bool {
+    if chip.is_null() {
+        return true;
+    }
+    let mut buf = [0u8; MAX_METRIC_NAME_LEN];
+    let Some(name) = (unsafe { read_cstr_bounded(chip, &mut buf) }).and_then(|n| buf.get(..n))
+    else {
+        return false;
+    };
+    SUPPORTED_CHIPS
+        .iter()
+        .any(|chip| unsafe { CStr::from_ptr(chip.0) }.to_bytes() == name)
+}
+
 unsafe fn op_host_init(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
     let (slot, p) = unsafe { (&*slot, &mut *raw.cast::<ProfilerHostInitialize>()) };
     if p.profiler_type != 1 {
         return 27;
     }
-    if !common::valid::<u8>(p.p_chip_name.cast(), 1) || unsafe { *p.p_chip_name } == 0 {
-        return 1;
+    if !unsafe { supported_chip(p.p_chip_name) } {
+        return 46;
     }
+    // The host ABI has no length field. A supplied availability image
+    // points to one complete, potentially unaligned wire record.
+    let image = p.p_counter_availability_image;
+    let available = if image.is_null() {
+        PM_ALL_METRICS
+    } else {
+        if !common::valid::<u8>(image, size_of::<WirePlan>()) {
+            return 1;
+        }
+        let plan = unsafe { image.cast::<WirePlan>().read_unaligned() };
+        if plan.signature != PLAN_SIGNATURE || plan.mask & !PM_ALL_METRICS != 0 {
+            return 27;
+        }
+        plan.mask
+    };
     if !slot.object.load(Ordering::Acquire).is_null() {
         return 12;
     }
     let obj = ffi::next_serial() as *mut c_void;
-    unsafe { (*slot.ctrl.get()).plan = MetricPlan { mask: 0 } };
+    let ctrl = unsafe { &mut *slot.ctrl.get() };
+    ctrl.plan = MetricPlan { mask: 0 };
+    ctrl.available = available;
     slot.object.store(obj, Ordering::Release);
     p.p_host_object = obj;
     0
@@ -1803,7 +1841,13 @@ unsafe fn op_add_metrics(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         )
     };
     if rc == 0 {
-        ctrl.plan.mask |= mask;
+        let combined = MetricPlan {
+            mask: ctrl.plan.mask | mask,
+        };
+        if !combined.wire().feasible(ctrl.available) {
+            return 27;
+        }
+        ctrl.plan = combined;
     }
     rc
 }
@@ -1835,11 +1879,11 @@ unsafe fn op_config_image(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int 
     {
         return 1;
     }
-    unsafe {
-        p.p_config_image
-            .cast::<WirePlan>()
-            .write_unaligned(ctrl.plan.wire())
-    };
+    let plan = ctrl.plan.wire();
+    if !plan.feasible(ctrl.available) {
+        return 27;
+    }
+    unsafe { p.p_config_image.cast::<WirePlan>().write_unaligned(plan) };
     0
 }
 
@@ -1851,7 +1895,7 @@ unsafe fn op_passes(_slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return 1;
     }
     let plan = unsafe { p.p_config_image.cast::<WirePlan>().read_unaligned() };
-    if !profiler_valid_plan(plan.signature, plan.mask) {
+    if !plan.feasible(PM_ALL_METRICS) {
         return 27;
     }
     p.num_of_passes = 1;

@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,890 theorems across 29,063 audited declarations |
-| Extracted functions | 624/624 production, 878/878 including 254 loop definitions and bodies |
-| Control flow | 2,696 MIR bodies and 35,338 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
-| Production code | 34,454 SLOC, including 10,764 verified core (31.24%) and 23,690 native TCB (68.76%) |
-| Native code | 23,577 FFI/C SLOC (2,425 FFI, 20,943 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,864 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 2,922 theorems across 29,422 audited declarations |
+| Extracted functions | 626/626 production, 880/880 including 254 loop definitions and bodies |
+| Control flow | 2,702 MIR bodies and 35,432 blocks across 44/44 Rust files, 1,223 `Requires` claims in 1,221 theorems |
+| Production code | 34,523 SLOC, including 10,795 verified core (31.27%) and 23,728 native TCB (68.73%) |
+| Native code | 23,615 FFI/C SLOC (2,425 FFI, 20,981 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,866 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 52 collector, 3 CUPTI and 88 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 ### Periodic counter configuration
@@ -135,6 +135,15 @@ byte versus sector scale still requires a known-size transfer on live hardware.
 The configuration comparison establishes register contents
 only. It provides no new performance or accuracy measurements.
 
+### Outstanding hardware and shutdown checks
+
+Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
+open for live-GPU SM-per-TPC roll-up calibration, multi-FBP unicast addresses,
+NVLink routing, Tensor utilization percentages and DRAM unit verification.
+No new live-GPU measurements were taken. The inherited snapshot worker
+can wait indefinitely in `pthread_join` during shutdown. Bounding that
+wait remains a separate follow-up.
+
 ### Collector regression tests
 
 Synthetic 78-, 132-, 148- and 160-SM geometries used 39, 66, 74 and 80
@@ -146,6 +155,14 @@ percentages from the differences between consecutive snapshots. On the
 for a successful retry. A short reply and an ioctl failure on
 TPC 66 each rolled back all 66 units and restored the muxes in reverse
 order. A missing packet at a DMA boundary produced a gap without a sample.
+A stopped two-TPC Hopper trace with one SM0 packet reported overflow on
+the first drain and restarted successfully. An elapsed-only GB100 request
+across 80 TPCs returned 160,000,000 cycles without overflow despite
+5,120,000,000 unrequested active warps. Both CUPTI profiles accepted
+duration with Tensor cycles or L1 sectors in one pass and rejected SM0
+plus L1 with status 27. With elapsed unavailable, both plans started and
+returned 100,000 ns from the mock provider’s timestamps. A 100,000-sample image and a hardware buffer
+request for 4,294,967,294 cells produced a 65,536-cell worker ring.
 The C tests exercised 100,000- and 1,000,000-interval images, rejected
 `UINT32_MAX` and held 256 distinct host objects concurrently.
 

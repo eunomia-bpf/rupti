@@ -668,6 +668,44 @@ theorem host_pool_bounds (i : Usize) (h : i < PM_MAX_HOSTS) :
   unfold PM_MAX_GPUS
   scalar_tac
 
+/-- A slot is accessed under the busy exchange in reserve_host or
+    claim_object. The serial supplied by the caller must be fresh. -/
+abbrev HostPool := Fin 256 → Option Nat
+
+def uniqueHosts (slots : HostPool) :=
+  ∀ i j h, slots i = some h → slots j = some h → i = j
+
+def hostClaim (slots : HostPool) (i : Fin 256) (h : Nat) : Option HostPool :=
+  if slots i = none then some (Function.update slots i (some h)) else none
+
+def hostRelease (slots : HostPool) (i : Fin 256) : HostPool :=
+  Function.update slots i none
+
+theorem host_claim_release (slots : HostPool) (i : Fin 256) (h : Nat)
+    (unique : uniqueHosts slots) (free : slots i = none) (fresh : ∀ j, slots j ≠ some h) :
+    ∃ next, hostClaim slots i h = some next ∧ uniqueHosts next ∧ next i = some h ∧
+      (∀ other, hostClaim next i other = none) ∧
+      (∀ j, j ≠ i → next j = slots j) ∧ hostRelease next i = slots := by
+  refine ⟨Function.update slots i (some h), by simp [hostClaim, free], ?_,
+    by simp, by simp [hostClaim], fun j ne => Function.update_of_ne ne _ _, ?_⟩
+  · intro j k obj left right
+    unfold uniqueHosts at unique
+    by_cases a : j = i <;> by_cases b : k = i <;>
+      simp [a,b,Function.update_of_ne] at left right <;> grind
+  · funext j
+    by_cases a : j = i <;> simp [hostRelease,a,free]
+
+theorem host_disjoint (slots : HostPool) (i j : Fin 256) (ne : i ≠ j)
+    (a b : Option Nat) :
+    i.val < PM_MAX_HOSTS.val ∧ j.val < PM_MAX_HOSTS.val ∧
+    Function.update (Function.update slots i a) j b =
+      Function.update (Function.update slots j b) i a ∧
+    hostRelease slots i j = slots j := by
+  unfold PM_MAX_HOSTS
+  refine ⟨i.isLt, j.isLt, ?_, Function.update_of_ne ne.symm _ _⟩
+  funext k
+  by_cases hi : k = i <;> by_cases hj : k = j <;> simp_all
+
 @[step] theorem profiler_pm_status_spec (rc : I32) :
     profiler_pm_status rc ⦃ r =>
       r =
@@ -718,9 +756,9 @@ theorem profiler_invalid_trigger (running stopped : Bool) (ns : U64) (bytes : Us
         50000 ≤ sampling_interval.val ∧ sampling_interval.val ≤ 100000000 ∧
         hw_buf_bytes.val / 104 > 0) ∧
       (r.1 = 0#i32 →
-        1 ≤ r.2.val ∧ r.2.val ≤ 4294967294 ∧
-        r.2.val = min (hw_buf_bytes.val / 104) 4294967294) ⦄ := by
-  unfold profiler_configure_check profiler_continuous PM_SAMPLE_SIZE PM_COUNT_LIMIT
+        1 ≤ r.2.val ∧ r.2.val ≤ 65536 ∧
+        r.2.val = min (hw_buf_bytes.val / 104) 65536) ⦄ := by
+  unfold profiler_configure_check profiler_continuous PM_SAMPLE_SIZE PM_RING_MAX_SAMPLES
   step*
   have hmask : plan_mask &&& ~~~available = 0#u32 := by
     have hi0 : i1 = 0#u32 := by scalar_tac

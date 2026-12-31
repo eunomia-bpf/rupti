@@ -419,7 +419,7 @@ theorem profiler_dma_stopped_exhaustion (short overflow empty seen : Bool)
 -- Compare the selected collector assignment with the consumer's retry bit.
 private def collectorRetry (failed overflow seen : Bool) : Bool :=
   if overflow then branchTarget counter_ops_drain_overflow_ops 20 seen == 23
-  else if branchTarget counter_ops_drain_passes_ops 1 failed == 2 then seen else false
+  else if branchTarget counter_ops_drain_passes_ops 2 failed == 3 then seen else false
 
 theorem profiler_dma_stopped_retry_lockstep (failed overflow short empty seen : Bool)
     (loss : overflow = true → failed = false ∧ empty = true)

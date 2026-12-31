@@ -1687,7 +1687,7 @@ fn pr_d_verified_profiler_ops() {
             0,
             PM_ALL_METRICS
         ),
-        (0, 100_000)
+        (0, 65_536)
     );
     assert_eq!(
         profiler_configure_check(false, false, 50, 1, PLAN_SIGNATURE, 1, 1, PM_ALL_METRICS),
@@ -1745,7 +1745,11 @@ fn pr_d_verified_profiler_ops() {
     );
     assert_eq!(
         avg_rate_per_second(20, u64::MAX, 2),
-        (10_000_000_000, u64::MAX)
+        (20_000_000_000, 2 * u128::from(u64::MAX))
+    );
+    assert_eq!(
+        avg_rate_per_second(1, u64::MAX, 2),
+        (1_000_000_000, 2 * u128::from(u64::MAX))
     );
 
     let d: [u32; 20] = [
@@ -2800,10 +2804,10 @@ fn memory_peak_reference_and_limits() {
         (u64::MAX, u64::MAX, u64::MAX),
     ] {
         let (n, q) = pct(count, peak, ns);
-        assert!(n < 100 * q);
+        assert!(u128::from(n) < 100 * q);
         assert_eq!(
             n as u128,
-            count as u128 * 100_000_000_000 * q as u128 / (peak as u128 * ns as u128)
+            count as u128 * 100_000_000_000 * q / (peak as u128 * ns as u128)
         );
     }
 }
@@ -2826,10 +2830,7 @@ fn gb110_throughput_windows() {
         (0, 1)
     );
     let (n, q) = throughput_pct_of_peak(5_000_000_000, lts, 10_000_000);
-    assert_eq!(
-        n,
-        (5_000_000_000u128 * 100 * q as u128 / 10_811_880_000) as u64
-    );
+    assert_eq!(n, (5_000_000_000u128 * 100 * q / 10_811_880_000) as u64);
     for id in 32..=34 {
         assert_eq!(
             eval_metric_with_peaks(id, &d, 64, 1_000_000, 1, dram, lts),
@@ -3147,6 +3148,24 @@ fn partition_tick_requires_exact_counts_and_representable_deltas() {
         &packet(1, PMA_TAG_SM1, u32::MAX),
         32
     ));
+    let fbp = packet(1, PMA_TAG_FBP, u32::MAX);
+    for mask in [0, 8, 0x200, 0x400, 0x600, 0x608] {
+        assert_eq!(
+            accept_packet(&mut begin_tick(1, mask, 1), &fbp, mask),
+            mask != 0 && mask & 8 == 0
+        );
+    }
+    let mut diagnostic = begin_tick(1, 0, 1);
+    assert!(accept_packet(
+        &mut diagnostic,
+        &packet(1, PMA_TAG_SM0, u32::MAX),
+        0
+    ));
+    assert!(!accept_packet(
+        &mut diagnostic,
+        &packet(1, PMA_TAG_SM0, 1),
+        0
+    ));
     assert_eq!(requested_routes(u32::MAX, 0x83), 0);
     assert_eq!(requested_routes(u32::MAX, 0x71), 3);
     assert_eq!(requested_routes(u32::MAX, 0x82), 12);
@@ -3165,7 +3184,8 @@ fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
             assert_eq!(selected & bit, 0);
             selected |= bit;
             let slots = formula_slots(formula(id).unwrap());
-            assert!((1..1 << 20).contains(&slots));
+            assert_eq!(slots == 0, id == 35);
+            assert!(slots < 1 << 20);
             assert_ne!(eval_formula(id, &[u32::MAX; 20], 0, 0, 0, 0, 0).1, 0);
         } else {
             assert_eq!(bit, 0);

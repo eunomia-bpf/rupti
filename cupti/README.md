@@ -163,7 +163,7 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists nine chip names and 38 base metrics across 23 counters,
+Host discovery lists ten chip names and 38 base metrics across 23 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
 suffixes yields 58 accepted spellings. The longest is 63 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
@@ -178,6 +178,13 @@ so `cuptiProfilerHostGetRangeName` clears the output and returns
 The host API tracks canonical formulas in a 64-bit set. Each descriptor
 projects to a subset of the 20 physical snapshot words. The eight-byte
 ConfigImage retains the v1 signature and a 32-bit physical slot mask.
+Host initialization validates a supplied chip name and copies the mask
+from a supplied eight-byte counter availability image. The API has no
+length field for that pointer. AddMetrics checks the combined mask before
+changing the host plan. Conflicting routes such as SM0 and L1 return
+`CUPTI_ERROR_NOT_SUPPORTED` (27), including when querying the pass count
+of an incompatible image. `gpu__time_duration.sum` uses the sample timestamps.
+Only a duration-only plan needs elapsed slot 4 as its timing source.
 Evaluation checks that all requested inputs exist before copying any
 results. Aliases share a formula. The library supports 256 simultaneous
 host objects independently of its 16 device slots. When no external collector is
@@ -195,6 +202,9 @@ checks the header and sample arithmetic and accepts 1 through
 4,294,967,294 intervals on 64-bit systems. One count is reserved for
 the priming snapshot. A zero request or `UINT32_MAX` returns status 1.
 Recalculate the buffer size before initializing or decoding a new image.
+Start sizes its internal ring from the hardware buffer request and caps it
+at 65,536 cells. A larger caller-owned image can still receive samples
+across multiple drains.
 
 New counter images use a 32-byte v2 header with `IMAGE_SIGNATURE_V2`
 (`0x52555033`) followed by 104-byte samples. Configuration plans and
@@ -500,6 +510,13 @@ overflow-free cursor allows the flush. A query error, overflow, partial packet o
 data after 16 passes leaves the tail pending. The drain returns committed
 snapshots first and remembers overflow for recovery. Live drains use one pass.
 
+A final trigger missing a required packet at confirmed exhaustion produces
+an overflow on that same drain when it has output space and no committed
+prefix. The collector clears the incomplete tick and permits restart.
+A committed prefix is delivered first. A zero-capacity probe preserves
+the restart guard. During accumulation, only requested words must fit
+in 32 bits. Read and write directions can fit even if their sum overflows.
+
 A counter that arrives after its trigger was flushed cannot update the
 published snapshot. The collector acknowledges the packet, latches overflow
 and skips any wrapped span. It returns the committed snapshots or
@@ -543,14 +560,15 @@ empty confirmation, terminal overflow and late packets. It ends when
 A stale generation then returns `-ENODEV`. A failed Start leaves ownership
 unchanged.
 
-**Stopped exhaustion requires an empty non-overflow read** (`count == 0`
+**CUPTI confirms stopped exhaustion with an empty non-overflow read** (`count == 0`
 and `ov == 0`) **or a second consecutive stopped empty overflow**.
 The confirming call must have output capacity. A zero-capacity probe
 preserves a pending tail and leaves a clean, idle stream available.
-Late packets, a partial read, failed confirmation or first overflow
+Late packets, a partial read, failed confirmation or first hardware overflow
 re-arm the restart guard after a previous empty read. A
 nonempty short read keeps `tail_pending` set even if it flushes the last
-snapshot. A matching Start returns `-EBUSY` until the confirming
+snapshot. Apart from a confirmed incomplete final trigger,
+a matching collector Start returns `-EBUSY` until the confirming
 `(0, 0, false)` read or terminal overflow. CUPTI clears `dma_more` at that
 point. Until then it reads again in the same pull if ring space and the
 16-round budget permit. A read error preserves the overflow retry count. A successful
@@ -563,7 +581,8 @@ peak retry can release it on that same call, even if the image fills exactly.
 **Borrowed collectors** read the counters and then PTIMER in separate
 calls. A delay before the first timestamp can understate the interval
 between counter reads. CUPTI skips peak queries and marks the interval
-as unbounded. All nine DRAM and LTS throughput percentage names return
+as unbounded. All nine DRAM and LTS throughput percentage names and
+`lts__t_sectors.sum.per_second` return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) without writing any results, even for a
 short interval. Raw counts, SM metrics, occupancy and stalls remain usable.
 
@@ -627,7 +646,7 @@ release succeeds as a no-op.
 
 **Choose a window that fits the 32-bit counters.** DRAM uses the physical
 DDR wire rate. LTS reserves 4× sustained throughput for mixed-port bursts.
-For each requested percentage, the corresponding bound times the actual
+For each requested percentage and the LTS sector rate, the bound times the actual
 duration in nanoseconds must fit within `(2³² − 1) × 10⁹`. A failed check
 returns `CUPTI_ERROR_NOT_SUPPORTED` (27) with the entire output unchanged.
 Shorten the interval and collect again.
@@ -678,30 +697,33 @@ devices. GB100/GB110 uses PCIe signal `0x1617` alone at `0x24c000`.
 NVLink RX and TX require separate units `0x59` and `0x58`. Stall
 percentages need every signal group and an active-warps denominator
 from the same TPC population. Periodic Start rejects bits 8, 11–12
-and 15–19 before writing registers. Multi-pass L2 hit rate and stalls,
-Tensor utilization, separate NVLink collection and multi-FBP sums remain open in
-[#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
-byte versus sector scaling awaits a live transfer measurement.
+and 15–19 before writing registers.
 
-The [verification results](../docs/verification.md) cover 624/624 core
-functions (878/878 including 254 loop definitions and bodies), with
-2,890 theorems across 29,063 audited declarations.
-Control-flow checks span 2,696 MIR bodies and 35,338 blocks in 44/44
-Rust files, with 1,216 `Requires` claims in 1,214 theorems.
-The [source budget](../tests/budget.sh) counts 34,454 production
-SLOC. The verified core accounts for 10,764 (31.24%) and the native
-TCB for 23,690 (68.76%). The latter includes 113 atomic adapter SLOC
-and 23,577 FFI/C SLOC (2,425 FFI, 20,943 CUPTI and 209 headers).
+Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
+open for multi-pass L2 hit rate and stalls, live-GPU SM-per-TPC roll-up
+calibration, multi-FBP unicast addresses, NVLink routing, Tensor utilization
+percentages and DRAM byte versus sector scaling. The inherited snapshot
+worker uses `pthread_join` without a timeout. Bounding that shutdown wait
+is a separate follow-up.
+
+The [verification results](../docs/verification.md) cover 626/626 core
+functions (880/880 including 254 loop definitions and bodies), with
+2,922 theorems across 29,422 audited declarations.
+Control-flow checks span 2,702 MIR bodies and 35,432 blocks in 44/44
+Rust files, with 1,223 `Requires` claims in 1,221 theorems.
+The [source budget](../tests/budget.sh) counts 34,523 production
+SLOC. The verified core accounts for 10,795 (31.27%) and the native
+TCB for 23,728 (68.73%). The latter includes 113 atomic adapter SLOC
+and 23,615 FFI/C SLOC (2,425 FFI, 20,981 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,864 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,866 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
-Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 52 collector, 3 CUPTI and 88 standalone OpenRM tests pass.
+All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
 The native suites pass 371/371 C ABI and DMA negative cases and 209/209
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.

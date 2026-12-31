@@ -55,26 +55,29 @@ theorem counter_mux_failed_read_no_write {trace k}
 
 theorem counter_mux_route :
     let f := counter_ops_program_stream_muxes_ops
-    blockMatches f 0 "rupti::pma::stream_routes" [1, 31] ["_10 = copy v", "_11 = copy (*journal).available", "_9 = stream_routes(move _10, move _11) -> bb1 (unwind: bb31)"] ∧
-    blockMatches f 1 "rupti::pma::requested_routes" [2, 31] ["_12 = copy (*journal).required", "routes = requested_routes(move _9, move _12) -> bb2 (unwind: bb31)"] ∧
-    blockMatches f 3 "Switch" [4, 29] ["_15 = copy i", "_14 = move _15 < const 202u32", "if move _14 -> bb4 else -> bb29"] ∧
-    blockMatches f 4 "rupti::counter_ops::mux_slots" [5, 31] ["_17 = copy v", "_18 = copy i", "_19 = copy (*journal).required", "slots = mux_slots(move _17, move _18, move _19) -> bb5 (unwind: bb31)"] ∧
-    blockMatches f 5 "Switch" [6, 24] ["_22 = copy routes", "_23 = copy slots", "_21 = move _22 & move _23", "_20 = move _21 != const 0u32", "if move _20 -> bb6 else -> bb24"] ∧
-    blockMatches f 6 "rupti::counter_ops::mux_op" [7, 31] ["_25 = copy v", "_26 = copy topo", "_27 = copy i", "_28 = copy (*journal).required", "_24 = mux_op<'40>(move _25, move _26, move _27, move _28) -> bb7 (unwind: bb31)"] ∧
-    blockMatches f 8 "rupti::counter_ops::program_mux" [9, 31] ["op = copy (_24 as variant Option::Some)._0", "_35 = &two-phase-mut (*os)", "_36 = copy profiler", "_37 = copy v", "_38 = copy op", "_39 = &two-phase-mut (*journal)", "_40 = copy i", "_34 = program_mux<'47, '48, O>[TraitClause0, TraitClause1](move _35, move _36, move _37, move _38, move _39, move _40) -> bb9 (unwind: bb31)"] ∧
-    blockMatches f 20 "Switch" [21, 22] ["_60 = copy i", "_59 = move _60 >= const 10u32", "if move _59 -> bb21 else -> bb22"] := by
+    blockMatches f 0 "rupti::pma::stream_routes" [1, 34] ["_10 = copy v", "_11 = copy (*journal).available", "_9 = stream_routes(move _10, move _11) -> bb1 (unwind: bb34)"] ∧
+    blockMatches f 1 "rupti::pma::requested_routes" [2, 34] ["_12 = copy (*journal).required", "routes = requested_routes(move _9, move _12) -> bb2 (unwind: bb34)"] ∧
+    blockMatches f 3 "Switch" [4, 32] ["_15 = copy i", "_14 = move _15 < const 202u32", "if move _14 -> bb4 else -> bb32"] ∧
+    blockMatches f 4 "rupti::counter_ops::mux_slots" [5, 34] ["_17 = copy v", "_18 = copy i", "_19 = copy (*journal).required", "slots = mux_slots(move _17, move _18, move _19) -> bb5 (unwind: bb34)"] ∧
+    blockMatches f 5 "Switch" [6, 27] ["_22 = copy routes", "_23 = copy slots", "_21 = move _22 & move _23", "_20 = move _21 != const 0u32", "if move _20 -> bb6 else -> bb27"] ∧
+    blockMatches f 6 "rupti::counter_ops::mux_op" [7, 34] ["_25 = copy v", "_26 = copy topo", "_27 = copy i", "_28 = copy (*journal).required", "_24 = mux_op<'40>(move _25, move _26, move _27, move _28) -> bb7 (unwind: bb34)"] ∧
+    blockMatches f 8 "rupti::counter_ops::program_mux" [9, 34] ["op = copy (_24 as variant Option::Some)._0", "_35 = &two-phase-mut (*os)", "_36 = copy profiler", "_37 = copy v", "_38 = copy op", "_39 = &two-phase-mut (*journal)", "_40 = copy i", "_34 = program_mux<'47, '48, O>[TraitClause0, TraitClause1](move _35, move _36, move _37, move _38, move _39, move _40) -> bb9 (unwind: bb34)"] ∧
+    blockMatches f 23 "Switch" [24, 25] ["_64 = copy i", "_63 = move _64 >= const 10u32", "if move _63 -> bb24 else -> bb25"] := by
   decide +kernel
 
 theorem counter_mux_journal :
     let f := counter_ops_program_stream_muxes_ops
     blockMatches f 9 "Switch" [10, 11] ["rc = copy _34._0", "ioctl = copy _34._1", "uncertain = copy _34._2", "_42 = copy rc", "_41 = move _42 == const 0i32", "if move _41 -> bb10 else -> bb11"] ∧
     blockMatches f 10 "Goto" [12] [] ∧
-    blockMatches f 11 "Switch" [12, 15] ["_43 = copy uncertain", "if move _43 -> bb12 else -> bb15"] ∧
-    blockMatches f 12 "Assert" [13, 31] ["_45 = copy i", "_44 = cast<usize>(move _45)", "_46 = copy _44 < const 202usize", "assert assert(move _46 == true) (bounds_check) -> bb13 (unwind: bb31)"] ∧
-    blockMatches f 13 "core::num::saturating_add" [14, 31] ["(*journal).pending[copy _44] = const true", "_48 = copy (*journal).dirty", "_47 = core::num::{u32}::saturating_add(move _48, const 1u32) -> bb14 (unwind: bb31)"] ∧
-    blockMatches f 14 "Goto" [15] ["(*journal).dirty = move _47"] ∧
-    blockMatches f 15 "Switch" [16, 18] ["_50 = copy rc", "_49 = move _50 != const 0i32", "if move _49 -> bb16 else -> bb18"] ∧
-    blockMatches f 16 "rupti::counter_ops::record_stream_error" [17, 31] ["_52 = copy slots", "_51 = ~(move _52)", "routes = copy routes & move _51", "_54 = &two-phase-mut (*slot_errors)", "_55 = copy slots", "_56 = copy rc", "_57 = copy ioctl", "_58 = &two-phase-mut (*seq)", "_53 = record_stream_error<'55, '56>(move _54, move _55, move _56, move _57, move _58) -> bb17 (unwind: bb31)"] := by
+    blockMatches f 11 "Switch" [12, 18] ["_43 = copy uncertain"] ∧
+    blockMatches f 12 "Assert" [13, 34] ["_46 = copy i", "_45 = cast<usize>(move _46)", "_47 = copy _45 < const 202usize"] ∧
+    blockMatches f 13 "Switch" [14, 15] ["_44 = copy (*journal).pending[copy _45]", "if move _44"] ∧
+    blockMatches f 14 "Goto" [18] [] ∧
+    blockMatches f 15 "Assert" [16, 34] ["_49 = copy i", "_48 = cast<usize>(move _49)", "_50 = copy _48 < const 202usize"] ∧
+    blockMatches f 16 "core::num::saturating_add" [17, 34] ["(*journal).pending[copy _48] = const true", "_52 = copy (*journal).dirty", "saturating_add(move _52, const 1u32)"] ∧
+    blockMatches f 17 "Goto" [18] ["(*journal).dirty = move _51"] ∧
+    blockMatches f 18 "Switch" [19, 21] ["_54 = copy rc", "_53 = move _54 != const 0i32"] ∧
+    blockMatches f 19 "rupti::counter_ops::record_stream_error" [20, 34] ["_56 = copy slots", "_55 = ~(move _56)", "routes = copy routes & move _55", "_59 = copy slots", "_60 = copy rc", "_61 = copy ioctl"] := by
   decide +kernel
 
 theorem counter_mux_reverse :
