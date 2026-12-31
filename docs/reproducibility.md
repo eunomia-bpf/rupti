@@ -72,6 +72,8 @@ cargo test --release --locked --offline -p rupti
 cargo +nightly-2026-11-25 miri test --locked --offline -p rupti --tests
 (cd verification && lake build)
 verification/check.sh
+python3 verification/activity_mutations.py
+(cd verification && python3 activity_mutations.py)
 tests/budget.sh
 for arch in native aarch64; do
     tests/run.sh "$arch"
@@ -92,19 +94,84 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,958 theorems across 29,645 audited declarations |
-| Executable value semantics | 629/629 functions and 254/254 loop definitions and bodies (883/883 total) |
-| Control flow | 2,709 distinct MIR bodies and 35,534 blocks from 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
-| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
-| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 3,072 theorems across 30,140 audited declarations |
+| Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
+| Control flow | 2,773 distinct MIR bodies and 36,516 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
+| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
-| Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
+| Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
 | Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 23,104 bytes of `.data` on x86-64 and 23,080 on AArch64. |
+
+The 52 collector tests also passed under Miri with eight integer-to-pointer
+cast warnings in the profiler tests.
+
+For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each
+compiler process and recheck cached modules with `/usr/bin/time`.
+The largest measured peak was 7.60 GiB. All 59 local `.olean` files
+matched their build traces and recomputed `Lake.computeFileHash` values.
+After the build, `verification/check.sh` replays three original and three
+mutated proof inputs in memory. Each original must pass and each mutation
+must fail at the proof step. The two standalone invocations above use the
+same local build and produce identical output.
+
+To exercise the fork fallback, run `tests/cupti.sh aarch64` with Debian
+Bookworm's QEMU 7.2. In public parity, the child must get 12 from both
+`cuptiActivityFlushPeriod(0)` and `cuptiActivityFlushAll(0)`. The parent
+must still stop the worker and flush manually. Linux 4.14 and later can
+wipe a `MADV_WIPEONFORK` marker before child code runs. On older kernels
+and QEMU linux-user before 8.0, the child-only `pthread_atfork` handler
+covers ordinary `fork()` even if the wipe request silently succeeds.
+Both profiles require successful handler registration. To test failure,
+make `madvise` return zero without wiping the page and have glibc's
+`__register_atfork` return `ENOMEM` when the profile loads. Both flush
+calls must then return 12 in the parent as well as the child.
+Dispatch checks the marker and generation without system calls.
+
+`tests/cupti.sh` builds public and private simulated driver cases for each
+profile. The parity tests exercise one-slot scoped drains, default stream
+IDs, forced delivery, every accepted attribute, thread IDs, nested frames
+and periodic delivery. They check that handles 9 and `0x7777` in context 8
+flush separately from the default stream, and that incomplete queries
+produce 2, 0 and 2 records by default, when disabled and when re-enabled.
+The private tests destroy context 8 with driver CBIDs 11 and 322 while
+another live context owns stream 8 or 9. Each stream must keep its
+original ID and deliver both queued records, including when the stream
+handle equals the destroyed context handle. The tests then fill a registry
+shard and request a default ID for the same key that failed explicit allocation.
+Expect status 12 and an unchanged output.
+
+The header checks compile stream offsets for driver CBIDs 514 and 515
+and runtime CBIDs 311 and 312 against both pinned toolkits. For whole
+replays, run all four callbacks alone and the nested pairs 311 → 514
+and 312 → 515. Flushing the default ID first must deliver nothing.
+Stream 9 must deliver one kernel and, with API reporting enabled, one API
+record. Null per-thread launches use the thread ID.
+
+The simulated SM61 case flushes captured stream 27 first and checks
+bank reuse across 63 + 2 launches. One 512-node replay tests cached
+delivery after a parameter update. A second refuses the first matching
+copy on stream 22. Restore copies and flush streams 21 and 22 in order.
+Expect 256 unique nodes each and zero drops. For public PTX, launch
+eight nodes each on streams 9 and 27, flush 27, then refuse the global
+copy. Expect eight delivered kernels and one dropped replay.
+
+The buffer callback checks the unused tail of a dirty 4,096-byte allocation
+under a 512-byte cap in both zeroing modes. The concurrency test pauses
+TLS key creation during two callers’ error and correlation operations
+and across a fork. It races 12 cold marker producers
+against four callback writers, and holds a worker destructor across the
+join budget. See [activity results](results.md#activity-delivery).
+
+The layout checks use pinned 12.9 and 13.5 headers. Separate compile checks
+against the 12.6 and 13.0 CUPTI headers verified the shared buffer IDs,
+flush bit, error numbers and Kernel9 and Kernel10 sizes. The 13.5 checks
+also cover the extended attribute IDs and Kernel11 priority offset.
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream

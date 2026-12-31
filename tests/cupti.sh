@@ -134,20 +134,20 @@ for major in 12 13; do
   compile -DPARITY_RUNTIME -fPIC -shared tests/cupti/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
   (unset LD_PRELOAD
    run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
-   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err"
-   grep -Fq "[rupti] backend=events" "$dir/debug_events.err"
-   grep -Fq "[rupti] finalize backend=events drops_total=0" "$dir/debug_events.err")
+   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err" ||
+     { cat "$dir/debug_events.err" >&2; exit 1; }
+   test ! -s "$dir/debug_events.err")
 done
 compile -DETBL_DRIVER -fPIC -shared tests/cupti/cupti_etbl_test.c tests/cupti/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
-  (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err"
-  grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl.err"
-  grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl.err"
-  (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err"
-  grep -Fq "[rupti] backend=etbl" "$dir/debug_etbl_preload.err"
-  grep -Fq "[rupti] finalize backend=etbl drops_total=0 pool=0 etbl=0 graph=0 other=0" "$dir/debug_etbl_preload.err"
+  (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err" ||
+    { cat "$dir/debug_etbl.err" >&2; exit 1; }
+  test ! -s "$dir/debug_etbl.err"
+  (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err" ||
+    { cat "$dir/debug_etbl_preload.err" >&2; exit 1; }
+  test ! -s "$dir/debug_etbl_preload.err"
   compile tests/cupti/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"
   run RUPTI_GRAPH_TIMING=whole "$dir/scale" 120
@@ -159,6 +159,8 @@ done
 compile -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   lib=libcupti.so.$major
+  compile tests/cupti/activity_concurrency.c -L"$out" -l:"$lib" -Wl,-rpath,'$ORIGIN/..' -ldl -pthread -o "$dir/activity_concurrency"
+  run RUPTI_FORCE_EVENTS=1 "$dir/activity_concurrency"
   runtime=libcudart.so.$major
   readelf -d "$out/$lib" | grep -F "Library soname: [$lib]"
   nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"
@@ -256,6 +258,11 @@ if [ "${1:-native}" = native ]; then
    RUPTI_GRAPH_TIMING=events "$dir/bench")
   # Exercise device rows and the mapped fallback with the same wrap/loss oracle.
   compile -DDEVICE_STAMPS -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
+  for major in 12 13; do
+    compile tests/cupti/ptx_scope.c -L"$dir" -L"$out" -Wl,-z,now,--no-as-needed -l:libcupti.so.$major \
+      -l:libcudart.so.$major -l:libcuda.so.1 -ldl -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/ptx_scope"
+    MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1 "$dir/ptx_scope"
+  done
   (export MOCK_STAMPS=1 RUPTI_GRAPH_NODE_BUDGET=32 RUPTI_GRAPH_BANKS=1
    "$dir/bench"
    MOCK_STAMP_FAILURE=1 "$dir/bench")

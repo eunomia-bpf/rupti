@@ -243,20 +243,16 @@ pub(crate) struct LaunchAttribute {
     pub(crate) value: [u64; 8],
 }
 
-fn lock_symbols() {
-    while SYMBOL_LOCK.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
-    }
+fn lock_symbols() -> bool {
+    state::acquire(&SYMBOL_LOCK)
 }
 
 fn unlock_symbols() {
     SYMBOL_LOCK.store(false, Ordering::Release);
 }
 
-fn lock_graph_clusters() {
-    while GRAPH_CLUSTERS_LOCK.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
-    }
+fn lock_graph_clusters() -> bool {
+    state::acquire(&GRAPH_CLUSTERS_LOCK)
 }
 
 fn unlock_graph_clusters() {
@@ -656,7 +652,9 @@ pub(crate) extern "C" fn bind_symbol(
         return;
     }
     let dev = unsafe { (*state::tls_core()).device };
-    lock_symbols();
+    if !lock_symbols() {
+        return;
+    }
     if let Some(pos) = find_binding(function as usize, 1, dev, true) {
         if let Some(b) = NAMES.get(pos) {
             let meta = unsafe { &mut *b.meta.get() };
@@ -680,7 +678,9 @@ pub(crate) extern "C" fn invalidate_symbols(owner: *mut c_void) {
     if state::in_fork_child() {
         return;
     }
-    lock_symbols();
+    if !lock_symbols() {
+        return;
+    }
     for b in &NAMES {
         let k = b.key.load(Ordering::Relaxed);
         let meta = unsafe { &mut *b.meta.get() };
@@ -706,7 +706,9 @@ pub(crate) extern "C" fn invalidate_symbols(owner: *mut c_void) {
 
 pub(crate) fn reset_snapshots_if_no_live_graphs() {
     if !graphs::graph_has_live() {
-        lock_symbols();
+        if !lock_symbols() {
+            return;
+        }
         unsafe {
             core::ptr::write_bytes(SNAPSHOT_INDEX.0.get().cast::<u8>(), 0, SNAPSHOT_CAP * 4);
         }
@@ -722,7 +724,9 @@ fn commit_kernel_snapshot(
     resources: KernelResources,
     extra: SymbolExtra,
 ) -> *mut Symbol {
-    lock_symbols();
+    if !lock_symbols() {
+        return null_mut();
+    }
     let mut out = null_mut();
     if let Some(b) = NAMES.get(pos) {
         let meta = unsafe { &mut *b.meta.get() };
@@ -758,7 +762,9 @@ pub(crate) fn kernel_symbol(
             }
         }
     }
-    lock_symbols();
+    if !lock_symbols() {
+        return null_mut();
+    }
     let Some(pos) = find_binding(key, domain, dev, true) else {
         unlock_symbols();
         return null_mut();
@@ -822,25 +828,33 @@ pub(crate) fn qmd_kernel_info(function: *mut c_void, out_shared: &mut u32) -> *c
     }
 }
 
-pub(crate) fn launch_cluster(attrs: *const LaunchAttribute, count: u32) -> Dimensions {
+pub(crate) fn launch_attributes(
+    attrs: *const LaunchAttribute,
+    count: u32,
+) -> (Dimensions, u32, u32) {
     let mut cluster = Dimensions::default();
-    if !common::valid(attrs, count as usize) || count > 65536 {
-        return cluster;
+    if !crate::api::LAUNCH_ATTRIBUTES.load(Ordering::Relaxed)
+        || count > 65536
+        || !common::valid(attrs, count as usize)
+    {
+        return (cluster, 0, 0);
     }
+    let mut priority = None;
+    let (mut cooperative, mut policy) = (0, 0);
+    // Only the active member of the 64-byte CUDA union is initialized.
     for i in 0..count as usize {
-        let a = unsafe { &*attrs.add(i) };
-        if a.id == 4 {
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    a.value.as_ptr().cast::<u8>(),
-                    core::ptr::addr_of_mut!(cluster).cast::<u8>(),
-                    size_of::<Dimensions>(),
-                );
-            }
-            break;
+        let a = unsafe { attrs.add(i) };
+        let value = unsafe { core::ptr::addr_of!((*a).value) };
+        match unsafe { (*a).id } {
+            2 => cooperative = unsafe { value.cast::<u32>().read() },
+            4 => cluster = unsafe { value.cast::<Dimensions>().read() },
+            5 => policy = unsafe { value.cast::<u32>().read() },
+            8 => priority = Some(unsafe { value.cast::<u32>().read() }),
+            _ => {}
         }
     }
-    cluster
+    let flags = activity::launch_flags(cooperative, policy) | (u32::from(priority.is_some()) << 16);
+    (cluster, flags, priority.unwrap_or(0))
 }
 
 #[inline]
@@ -974,8 +988,8 @@ pub(crate) fn query_cga_occupancy(
     let Some(slot) = CGA_CACHE.get(idx) else {
         return;
     };
-    while slot.busy.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
+    if !state::acquire(&slot.busy) {
+        return;
     }
     let snap = unsafe { *slot.data.get() };
     slot.busy.store(false, Ordering::Release);
@@ -989,8 +1003,8 @@ pub(crate) fn query_cga_occupancy(
     let Some(packed) = probe_cga_driver(grid, block, dyn_smem, cu_func, cl) else {
         return;
     };
-    while slot.busy.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
+    if !state::acquire(&slot.busy) {
+        return;
     }
     unsafe { *slot.data.get() = CgaData { key, packed } };
     slot.busy.store(false, Ordering::Release);
@@ -1087,7 +1101,9 @@ pub(crate) fn graph_cluster_rs(w: &mut Work) {
     }
     let idx = (registries::handle_hash((w.node ^ ((w.graph as u64) << 32)) as usize) as usize)
         % GRAPH_CLUSTER_CAP;
-    lock_graph_clusters();
+    if !lock_graph_clusters() {
+        return;
+    }
     let cached = unsafe { *GRAPH_CLUSTERS.0.get().cast::<ClusterEntry>().add(idx) };
     unlock_graph_clusters();
     if cached.node == w.node && cached.graph == w.graph {
@@ -1109,7 +1125,9 @@ pub(crate) fn graph_cluster_rs(w: &mut Work) {
             }
         }
     }
-    lock_graph_clusters();
+    if !lock_graph_clusters() {
+        return;
+    }
     unsafe {
         GRAPH_CLUSTERS
             .0

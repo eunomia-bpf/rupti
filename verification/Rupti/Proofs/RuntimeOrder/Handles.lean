@@ -1048,19 +1048,25 @@ theorem profiler_deinitialize_no_reclaim :
 
 theorem api_finalize_cleanup_status :
     let f := cupti_api_rs_cupti_finalize
-    (f.code[10]?).map (chipCall "rupti_cupti::profiler::profiler_cleanup" "rc = profiler_cleanup() -> bb11") = some true ∧
-    (f.code[11]?).map (chipCall "Switch" "copy rc; _9 = move _10 != const 0i32; if move _9 -> bb12 else -> bb18") = some true ∧
-    blockMatches f 12 "rupti::ring::gate_operand" [13, 48] ["&USERS", "_14 = gate_operand(read REOPEN)"] ∧
-    blockMatches f 13 "core::sync::atomic::fetch_and" [14, 48] ["Ordering::AcqRel", "move _12, move _14, move _15"] ∧
-    blockMatches f 14 "rupti_cupti::state::inside_store" [15, 48] ["Ordering::Release", "inside_store(const false, move _17)"] ∧
-    blockMatches f 15 "rupti_cupti::state::set_last_error" [16, 48] ["_18 = copy rc; _0 = set_last_error(move _18)"] := by
+    blockMatches f 17 "rupti_cupti::profiler::profiler_cleanup" [18, 70]
+      ["rc = profiler_cleanup() -> bb18"] ∧
+    blockMatches f 18 "Switch" [19, 24]
+      ["_21 = copy rc; _20 = move _21 != const 0i32; if move _20 -> bb19 else -> bb24"] ∧
+    blockMatches f 19 "rupti::ring::gate_operand" [20, 70]
+      ["&USERS", "_25 = gate_operand(read REOPEN)"] ∧
+    blockMatches f 20 "core::sync::atomic::fetch_and" [21, 70]
+      ["Ordering::AcqRel", "move _23, move _25, move _26"] ∧
+    blockMatches f 21 "rupti_cupti::state::inside_store" [22, 70]
+      ["Ordering::Release", "inside_store(const false, move _28)"] ∧
+    blockMatches f 22 "rupti_cupti::state::set_last_error" [23, 70]
+      ["_29 = copy rc; _0 = set_last_error(move _29)"] := by
   decide +kernel
 
 theorem api_finalize_failure_preserves_status {trace k}
-    (path : Walk cupti_api_rs_cupti_finalize (branchTarget cupti_api_rs_cupti_finalize 11 true) trace k) :
+    (path : Walk cupti_api_rs_cupti_finalize (branchTarget cupti_api_rs_cupti_finalize 18 true) trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::api::reset_finalize_state" &&
-      (!containsOperand "_0 =" b || containsOperand "_0 = set_last_error(move _18)" b)) = true :=
-  regionAll_walk [12, 13, 14, 15, 16, 17, 48, 49, 52, 53] (by decide +kernel) path (by decide +kernel)
+      (!containsOperand "_0 =" b || containsOperand "_0 = set_last_error(move _29)" b)) = true :=
+  regionAll_walk [19, 20, 21, 22, 23, 67, 68, 69, 70, 71, 74, 75] (by decide +kernel) path (by decide +kernel)
 
 -- Successful reservation requires the free-to-busy exchange followed by
 -- a second null check. Losing that check releases the same slot.

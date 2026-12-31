@@ -65,6 +65,8 @@ mod loader;
 mod metadata;
 #[path = "domains/nvtx.rs"]
 mod nvtx;
+#[path = "runtime/periodic.rs"]
+mod periodic;
 #[path = "domains/profiler.rs"]
 mod profiler;
 #[path = "graph/ptx_graph.rs"]
@@ -223,7 +225,7 @@ pub(crate) mod ffi {
         crate::state::next_corr_id()
     }
     #[inline]
-    pub(crate) fn etbl_tls_page() -> *mut u8 {
+    pub(crate) fn etbl_tls_page() -> Option<*mut u8> {
         crate::state::tls_page()
     }
     #[inline]
@@ -287,7 +289,7 @@ pub(crate) mod ffi {
         crate::dispatch::etbl_dispatch_fn()
     }
     #[inline]
-    pub(crate) fn detach_driver() {
+    pub(crate) fn detach_driver() -> bool {
         crate::dispatch::detach_driver()
     }
     #[inline]
@@ -603,7 +605,7 @@ pub(crate) mod ffi {
 
     #[inline]
     pub(crate) unsafe fn ensure_tid_pid(pid: *mut u32, tid: *mut u32) {
-        crate::state::ensure_tid_pid(unsafe { &mut *pid }, unsafe { &mut *tid })
+        crate::state::ensure_tid_pid(unsafe { &mut *pid }, unsafe { &mut *tid });
     }
 
     #[inline]
@@ -641,11 +643,6 @@ pub(crate) mod ffi {
     #[inline]
     pub(crate) unsafe fn collect_metadata_bits(want: *mut [[u64; 16]; 2], k: u64) {
         crate::dispatch::collect_metadata_bits(unsafe { &mut *want }, k)
-    }
-
-    #[inline]
-    pub(crate) fn debug_log_backend(backend: &'static CStr) {
-        unsafe { crate::buffers::debug_log_backend(backend.as_ptr()) }
     }
 
     #[inline]
@@ -727,12 +724,17 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
         shmem_limit_config: 0,
         pad: 0,
     };
+    let input = w;
     let w = if matches!(w.kind, 3 | 10) {
         let mut k = activity::KernelResources {
             registers_per_thread: 0,
             shared_memory_config: 0,
             cache_config: 0,
-            static_shared_memory: w.detail,
+            static_shared_memory: if w.event & (1 << 16) == 0 {
+                w.detail
+            } else {
+                0
+            },
             local_memory_per_thread: 0,
             shared_memory_executed: 0,
             cluster: [0; 3],
@@ -740,19 +742,32 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
         };
         symbols::kernel_resources_rs(w, &mut k);
         symbols::kernel_extra_rs(w, &mut k, &mut kext);
+        kext.priority = activity::launch_priority(
+            w.graph == 0 && w.event & (1 << 16) != 0,
+            w.detail,
+            kext.priority,
+        );
         packet = *w;
         packet.set_kernel(&k);
         &packet
     } else {
         w
     };
-    let words = activity::encode_work(w, start, end, result, &kext);
+    let mut words = activity::encode_work(w, start, end, result, &kext);
+    if matches!(w.kind, 3 | 10) && input.graph == 0 {
+        words = activity::kernel_fields(words, input.bytes, input.node, input.event & 0xffff);
+    }
     unsafe {
         buffers::append_record_rs(
             words.as_ptr().cast::<u8>(),
             activity::size(w.kind, PROFILE),
             1,
             activity::buffer_is_ordered_kind(w.kind),
+            if matches!(w.kind, 12 | 17) {
+                (0, 0)
+            } else {
+                (w.context, w.stream)
+            },
         )
     }
 }
@@ -787,11 +802,11 @@ pub(crate) unsafe fn next_record(base: *mut u8, len: usize, out: *mut *mut u8) -
         }
     }
 }
-pub(crate) unsafe fn emit_api_rs(api: &[u64; 5], stack: Option<&Stack>) {
+pub(crate) unsafe fn emit_api_rs(api: &[u64; 5], stack: Option<&Stack>, scope: (u32, u32)) {
     let Some(s) = stack else {
-        unsafe { buffers::append_record_rs(api.as_ptr().cast::<u8>(), 40, 1, false) };
+        unsafe { buffers::append_record_rs(api.as_ptr().cast::<u8>(), 40, 1, false, scope) };
         return;
     };
     let (buf, bytes, count) = activity::pack_api_records(api, s);
-    unsafe { buffers::append_record_rs(buf.as_ptr().cast::<u8>(), bytes, count, false) };
+    unsafe { buffers::append_record_rs(buf.as_ptr().cast::<u8>(), bytes, count, false, scope) };
 }

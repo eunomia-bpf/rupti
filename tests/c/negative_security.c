@@ -417,8 +417,19 @@ static void pending_graph(void) {
   mock_ready(1);
 }
 
+static void graph_buffer(uint8_t **p, size_t *size, size_t *limit) {
+  *size = 4096;
+  *limit = 0;
+  *p = malloc(*size);
+  assert(*p);
+}
+static void graph_done(Handle ctx, U stream, uint8_t *p, size_t size, size_t used) {
+  assert(!ctx && !stream && p && used <= size);
+  free(p);
+}
 static void teardown(void) {
   pthread_t left, right;
+  assert(!cuptiActivityRegisterCallbacks(graph_buffer, graph_done));
   assert(!cuptiActivityEnable(10));
   if (getenv("RUPTI_GRAPH_NODE_BUDGET"))
     pending_graph();
@@ -550,7 +561,7 @@ static bool child_isolated(void) {
         cuptiGetContextId(FUNC, &id) == 12 && cuptiDeviceSupported(0, &support) == 12 &&
         cuptiDeviceVirtualizationMode(0, &id) == 12 && cuptiActivityEnableLatencyTimestamps(1) == 12 &&
         cuptiActivityEnableLaunchAttributes(1) == 12 && cuptiActivityEnableAllSyncRecords(1) == 12 &&
-        cuptiGetLastError() == 12 && cuptiGetLastError() == 0 &&
+        cuptiGetLastError() == 0 && cuptiGetLastError() == 0 &&
         cuptiGetStreamId(NULL, STREAM, &id) && cuptiGetStreamIdEx(NULL, NULL, 1, &id) &&
         cuptiGetGraphId(FUNC, &id) && cuptiGetGraphExecId(FUNC, &id) &&
         cuptiGetGraphNodeId(FUNC, &stamp) && cuptiGetDeviceId(NULL, &id) &&
@@ -575,7 +586,10 @@ static void suite(void) {
   REJECT(cuptiActivityEnableLatencyTimestamps(2) == 1);
   REJECT(cuptiActivityEnableLaunchAttributes(2) == 1);
   REJECT(cuptiActivityEnableAllSyncRecords(255) == 1);
-  REJECT(cuptiActivityGetAttribute(1, &size, &id) == 27);
+  REJECT(cuptiActivityGetAttribute(UINT32_MAX, &size, &id) == 1);
+  REJECT(cuptiActivitySetAttribute(1, &size, storage + 1) == 1);
+  REJECT(cuptiActivitySetAttribute(9, &size, &id) == 1);
+  REJECT(cuptiActivityFlush(NULL, 0, 2) == 1);
   REJECT(cuptiActivityGetAttribute(0, &size, storage + 1) == 1);
   REJECT(cuptiActivityGetAttribute(0, &size, NULL) == 1);
   REJECT(cuptiComputeCapabilitySupported(-1, 0, &support) == 1);

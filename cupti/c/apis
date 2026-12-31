@@ -131,7 +131,11 @@
 517 cuGraphDestroy | void *graph || (graph_notice(10, (GraphInfo){.graph=graph}), real(graph)) | !if (!rc) forget_id(graph);
 10 cudaGetLastError | void
 11 cudaPeekAtLastError | void
-138 cudaEventQuery | void *event
+138 cudaEventQuery | void *event | sync_op(1, NULL, event)
+132:240 cudaStreamQuery | void *stream | sync_op(3, stream, NULL)
+120 cuEventQuery | void *event | sync_op(1, NULL, event)
+125:439 cuStreamQuery | void *stream | sync_op(3, stream, NULL)
+305:408 cuMemcpy | uint64_t dst, uint64_t src, size_t bytes | sync_transfer(copy_op(0, bytes, NULL))
 200 cudaDeviceGetAttribute | int *value, int attr, int device
 251 cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags | int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize, uint32_t flags
 317:318 cudaStreamIsCapturing | void *stream, int *status

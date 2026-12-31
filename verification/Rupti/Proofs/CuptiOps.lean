@@ -164,15 +164,20 @@ private lemma numBits_gt_8 : 8 < System.Platform.numBits := by
       (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
         ¬(stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) →
         (stream.val ≤ 1 ∨ is_default = true) →
-        p.1 = 0#i32 ∧ (has_ctx = true → p.2 = ctx_def)) ∧
+        (has_ctx = false → p.1 = 0#i32) ∧
+        (has_ctx = true → ctx_def ≠ 0#u32 → p = (0#i32, ctx_def)) ∧
+        (has_ctx = true → ctx_def = 0#u32 → p = (12#i32, 0#u32))) ∧
       (p.1 = 12#i32 ↔
         ¬in_fork ∧ ¬invalid_out ∧ thread_default.val ≤ 1 ∧
-        stream.val > 2 ∧ is_default = false ∧ stream_uid = 0#u32) ∧
+        ((stream.val > 2 ∧ is_default = false ∧ stream_uid = 0#u32) ∨
+         (¬(stream = 2#u64 ∨ (stream = 0#u64 ∧ thread_default ≠ 0#u8)) ∧
+          (stream.val ≤ 1 ∨ is_default = true) ∧ has_ctx = true ∧ ctx_def = 0#u32))) ∧
       (¬in_fork → ¬invalid_out → thread_default.val ≤ 1 →
         stream.val > 2 → is_default = false → stream_uid ≠ 0#u32 →
         p = (0#i32, stream_uid)) ⦄ := by
   unfold stream_id_route
   cases in_fork <;> cases invalid_out <;> cases is_default <;> cases has_ctx <;> step*
+  all_goals simp_all [global_simps]
 
 @[step] theorem metadata_handle_status_spec
     (in_fork null_handle invalid_out : Bool) (resolved_uid : U32) :
@@ -1092,19 +1097,43 @@ private lemma u8_sub_eq_wrapping (b i2 : U8) (hge : 48 ≤ b.val) (hval : i2.val
   unfold callback_query_valid
   by_cases h : domain ≤ 2#u32 <;> simp only [h, ↓reduceIte] <;> step* <;> scalar_tac
 
+private theorem attr_literal (x : BitVec 32) : (UScalar.mk (ty := .U32) x).val = x.toNat := rfl
+
+private theorem attr_eq (a b : U32) : a = b ↔ a.val = b.val :=
+  ⟨congrArg UScalar.val, UScalar.eq_of_val_eq⟩
+
 @[step] theorem activity_attr_size_spec (attr : U32) :
     activity_attr_size attr ⦃ r =>
-      (r = .Some 8#usize ↔ attr = 0#u32 ∨ attr = 2#u32) ∧
-      (r = .Some 1#usize ↔ attr = 9#u32 ∨ attr = 17#u32) ∧
-      (r = .None ↔ attr ≠ 0#u32 ∧ attr ≠ 2#u32 ∧ attr ≠ 9#u32 ∧ attr ≠ 17#u32) ⦄ := by
+      r = if attr.val = 0 ∨ attr.val = 2 then .Some 8#usize
+          else if attr.val = 5 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18)
+            then .Some 1#usize
+          else if attr.val = 21 then .Some 4#usize else .None ⦄ := by
   unfold activity_attr_size
-  split <;> apply ok_spec
-  all_goals first
-    | decide
-    | (rename_i _ h0 h2 h9 h17
-       exact ⟨⟨by simp, fun h => h.elim (fun e => absurd (e ▸ by decide) h0) (fun e => absurd (e ▸ by decide) h2)⟩,
-         ⟨by simp, fun h => h.elim (fun e => absurd (e ▸ by decide) h9) (fun e => absurd (e ▸ by decide) h17)⟩,
-         ⟨fun _ => ⟨h0, h2, h9, h17⟩, fun _ => rfl⟩⟩)
+  split <;> try (apply ok_spec; decide)
+  simp [attr_eq, attr_literal] at *
+  split_ifs <;> apply ok_spec <;> first | rfl | exfalso; scalar_tac
+
+@[step] theorem activity_attr_valid_spec (attr : U32) (v lim : Usize) :
+    activity_attr_valid attr v lim ⦃ b => b = true ↔
+      (attr.val = 0 ∧ 8 ≤ v.val ∧
+        v ≤ IScalar.hcast .Usize core.num.Isize.MAX) ∨
+      (attr.val = 2 ∧ v.val ≠ 0 ∧ v.val ≤ lim.val) ∨
+      ((attr.val = 5 ∨ attr.val = 9 ∨ (15 ≤ attr.val ∧ attr.val ≤ 18) ∨
+        attr.val = 21) ∧ v.val ≤ 1) ⦄ := by
+  unfold activity_attr_valid
+  split <;> step* <;> simp_all [attr_eq, attr_literal, global_simps]
+
+@[step] theorem activity_thread_id_spec (kind pthread system : U32) :
+    activity_thread_id kind pthread system ⦃ t =>
+      t = if kind = 0#u32 then pthread else system ⦄ := by
+  unfold activity_thread_id
+  split <;> simp
+
+@[step] theorem flush_due_spec (p g current : U32) (now deadline : U64) :
+    flush_due p g current now deadline ⦃ b => b = true ↔
+      p ≠ 0#u32 ∧ g = current ∧ deadline.val ≤ now.val ⦄ := by
+  unfold flush_due
+  step*
 
 @[step] theorem compute_capability_supported_spec (major minor : I32) :
     compute_capability_supported major minor ⦃ b => b = true ↔ 6 ≤ major.val ⦄ := by
@@ -2029,5 +2058,27 @@ theorem parse_cuda_visible_ordinal_spec (raw : Slice U8) (index : Usize) (count 
   apply spec_mono (parse_visible_exact raw index count)
   intro out h x
   simp [h, chooseVisible, Option.or, and_assoc]
+
+theorem implicit_sync_spec (enabled : Bool) (mask : U64) (domain id mem : U32) (transfer : Bool)
+    (hm : activity.sync_mem_op_kind domain id = ok mem)
+    (ht : sync_transfer_id domain id = ok transfer) :
+    implicit_sync enabled mask domain id ⦃ b => b = true ↔
+      enabled ∧ mask &&& 274877906944#u64 ≠ 0#u64 ∧ (mem ≠ 0#u32 ∨ transfer) ⦄ := by
+  unfold implicit_sync
+  rw [show (1#u64 <<< 38#i32) = ok 274877906944#u64 by rfl]
+  simp only [lift, bind_ok, hm, ht]
+  split_ifs <;> simp_all
+
+theorem implicit_sync_total (enabled : Bool) (mask : U64) (domain id : U32) :
+    implicit_sync enabled mask domain id ⦃ b =>
+      ∃ mem transfer, activity.sync_mem_op_kind domain id = ok mem ∧
+        sync_transfer_id domain id = ok transfer ∧
+        (b = true ↔ enabled ∧ mask &&& 274877906944#u64 ≠ 0#u64 ∧
+          (mem ≠ 0#u32 ∨ transfer)) ⦄ := by
+  obtain ⟨mem, hm, _⟩ := spec_imp_exists (ActivityProof.sync_mem_op_kind_spec domain id)
+  obtain ⟨transfer, ht, _⟩ := spec_imp_exists (sync_transfer_id_spec domain id)
+  obtain ⟨b, ret, spec⟩ := spec_imp_exists (implicit_sync_spec enabled mask domain id mem transfer hm ht)
+  rw [ret]
+  exact ok_spec ⟨mem, transfer, hm, ht, spec⟩
 
 end CuptiOpsProof

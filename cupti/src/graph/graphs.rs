@@ -1567,7 +1567,30 @@ pub(crate) fn capture_forget(graph_h: *mut c_void) {
     unlock_capture();
 }
 
-pub(crate) unsafe fn poll_graphs(release: bool) {
+fn poll_event_bank(slot: &mut GraphEntry, bi: usize, filter: (u32, u32), force: bool) {
+    let Some(&launch) = slot.launch.get(bi) else {
+        return;
+    };
+    if !crate::buffers::selected(filter, (launch.context, launch.stream)) {
+        return;
+    }
+    let Some(st) = bank_mut(slot, bi) else { return };
+    if st.state.pending == 0 {
+        return;
+    }
+    let _ = core_poll(GRAPH_API, st);
+    if force && st.state.pending != 0 {
+        st.state.pending = 0;
+        for i in 0..(slot.count as usize).min(slot.capacity) {
+            let mut work = unsafe { *slot.nodes.add(i) };
+            graph_work_rs(&mut work, &launch, launch.id, launch.stream);
+            emit_work_rs(&work, 0, 0, 0);
+        }
+    }
+    drain_event_bank(slot, bi);
+}
+
+pub(crate) unsafe fn poll_graphs(release: bool, filter: (u32, u32), force: bool) {
     if !LIVE_GRAPHS.load(Ordering::Relaxed) || GRAPH_BUSY.swap(true, Ordering::Acquire) {
         return;
     }
@@ -1593,20 +1616,14 @@ pub(crate) unsafe fn poll_graphs(release: bool) {
         };
         let slot = unsafe { &mut *cell.0.get() };
         if slot.has_ts {
-            unsafe { ptx_graph::poll_stamps(i, slot, release) };
+            unsafe { ptx_graph::poll_stamps(i, slot, release, filter) };
         } else if !slot.dyn_stamps.is_null() {
-            unsafe { dyn_poll(slot.dyn_stamps, release) };
+            unsafe { dyn_poll(slot.dyn_stamps, release, filter) };
         } else {
             event_enter();
             let banks = slot.banks.min(8);
             for bi in 0..banks {
-                let pending = bank_mut(slot, bi).is_some_and(|st| st.state.pending != 0);
-                if pending {
-                    if let Some(st) = bank_mut(slot, bi) {
-                        let _ = core_poll(GRAPH_API, st);
-                    }
-                    drain_event_bank(slot, bi);
-                }
+                poll_event_bank(slot, bi, filter, force);
                 if release {
                     if let Some(st) = bank_mut(slot, bi) {
                         if st.state.pending != 0 {

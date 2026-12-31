@@ -29,18 +29,53 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,958 theorems across 29,645 audited declarations |
-| Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
-| Control flow | 2,709 MIR bodies and 35,534 blocks across 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
-| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
-| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 3,072 theorems across 30,140 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
+| Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
+| Extracted functions | 639/639 production, 893/893 including 254 loop definitions and bodies |
+| Control flow | 2,773 MIR bodies and 36,516 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
+| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
-| Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+| Native ABI | 57 collector exports and 75 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 23,104 bytes of `.data`. |
+| Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
 
-Miri passed all 52 tests in the `rupti` workspace crate. The 91 standalone
+Miri passed all 52 tests in the `rupti` workspace crate with eight
+integer-to-pointer cast warnings in the profiler tests. The 91 standalone
 OpenRM mock tests passed natively through `tests/run.sh`.
+
+### Activity delivery
+
+These are x86-64 host tests with simulated drivers. They measure record
+delivery and error handling. They provide no new GPU timing measurements.
+
+| Scenario | Result on each profile |
+| --- | --- |
+| TLS key creation paused | Push of ID 12345 and a second thread’s pop both returned 12. The invalid flush returned 1. Neither thread observed a stored error. The pop preserved its output. Push and pop succeeded after key creation. |
+| Fork during key initialization | Child finalization returned 12 before the one-second alarm. |
+| Cold NVTX and callback replacement | Twelve producers delivered 12,000 buffers with zero mismatches during periodic and manual flushing. Four writers each attempted 20,000 replacements. An outstanding allocation also returned to its original callback after replacement. |
+| Buffer contract | The callback reported 4,096 allocated bytes and at most 512 valid bytes. Sixteen sync records took two completions. All unused bytes were zero with attribute 5 at 0 and retained `0xAA` at 1. |
+| One slot and one record | The unrelated flush delivered nothing. The selected flush returned the API record and kernel with zero drops. |
+| Default stream | Flushing the queried default ID delivered both API and kernel records on public and private dispatch. |
+| Incomplete kernel | Normal flush delivered zero. Forced flush delivered one with zero start and end timestamps. Both scoped and global APIs passed. |
+| Whole graph replay | Standalone 514, 515, 311 and 312 and nested 311 → 514 and 312 → 515 each delivered zero records on the default flush and one kernel on stream 9. API reporting added one API record per launch. Null `_ptsz` launches used the thread ID. |
+| Dynamic PTX on simulated SM61 | With launch stream 9, the first flush of stream 27 delivered one captured kernel. A 512-node replay delivered 256 nodes on stream 22, zero on repeat and 256 on stream 21 after a parameter update. Every node appeared once. |
+| Dynamic PTX copy retry | A refused scoped copy on stream 22 delivered nothing and reported zero drops. After copies resumed, streams 21 and 22 delivered 256 nodes each, covering all 512 once with zero drops. |
+| Public PTX copy failure | Two eight-node replays ran on streams 9 and 27. Flushing stream 27 delivered eight kernels. The subsequent failed global copy counted one dropped replay for stream 9. Destruction added no drops. |
+| Bank wrap | After 63 + 2 launches, a flush with device copies refused made zero copy attempts and reported zero drops. All 64 banks were reusable before the next drain. |
+| Context destruction | Both CBIDs 11 and 322 retired the context and default-stream IDs for context 8. Explicit streams 8 and 9 in another live context each kept their IDs and delivered the queued API and synchronization records. |
+| Registry exhaustion | With the target shard full, null and legacy default lookups returned 12 and preserved the output. Flushing the unchanged sentinel delivered zero records. The explicit stream still delivered both. |
+| Scoped queries | In context 8 the default flush delivered zero records for explicit handles 9 and `0x7777`. Each explicit flush delivered one API and one synchronization record with the same nonzero correlation ID. Private dispatch covered CBIDs 125, 439, 132 and 240, including null per-thread streams for the two `_ptsz` calls. |
+| Synchronization | On public and private dispatch, two incomplete queries produced 2 records by default, 0 after disabling and 2 after enabling, both initially and after finalization. Failed allocation produced zero in every mode. |
+| Worker teardown | Finalization returned 12 while a worker destructor was blocked. Retrying after release succeeded. |
+
+Two successive markers arrived at a 20 ms period, each within one second.
+After stopping the worker, a third stayed buffered for 100 ms. Tests also
+checked cross-thread ID changes, a mode change in an entry callback, nested
+private frames, zeroing and slot ownership. The default CUDA 13 build recorded launch priority −3 at byte
+216. CUDA 12 Kernel9 has no priority field.
 
 ### Periodic counter configuration
 
@@ -663,16 +698,32 @@ the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.
 
+Both profiles passed private and public parity on native x86-64 and
+AArch64 under Debian Bookworm's QEMU 7.2.22. In a separate probe,
+`madvise` returned zero for `MADV_WIPEONFORK` on both. The child read zero
+natively and retained the parent's byte (1) under QEMU. In public parity,
+both child flush calls returned 12 and the parent resumed manual
+delivery. The child-only `pthread_atfork` handler covers ordinary `fork()`
+on pre-4.14 Linux and QEMU linux-user before 8.0. Where the kernel wipes
+the marker, it also protects calls before that handler runs. Neither
+check requires a system call during dispatch.
+
+Both profiles require successful handler registration. With registration
+forced to fail on x86-64 and emulated AArch64, `cuptiActivityFlushPeriod(0)`
+and `cuptiActivityFlushAll(0)` returned 12 in both parent and child. This
+held when `madvise` reported success without wiping, when it rejected the
+request and when the probe passed the request through to the system.
+
 ### Negative cases
 
-[The negative suite](../tests/c/negative_security.c) passed **789/789 = 100%** (371 C ABI/DMA + 209 CUDA 12 + 209 CUDA 13)
-on native x86-64 with the expanded ABI.
+[The negative suite](../tests/c/negative_security.c) passed **795/795 = 100%** (371 C ABI/DMA + 212 CUDA 12 + 212 CUDA 13)
+on both native x86-64 and emulated AArch64 with the expanded ABI.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
 | C ABI and DMA reader | 371/371 = 100% |
-| CUDA 12 CUPTI | 209/209 = 100% |
-| CUDA 13 CUPTI | 209/209 = 100% |
+| CUDA 12 CUPTI | 212/212 = 100% |
+| CUDA 13 CUPTI | 212/212 = 100% |
 
 Each counted check requires the expected error or suppression. A rejected
 call with the wrong status fails the test. Setup, valid controls and LIFO

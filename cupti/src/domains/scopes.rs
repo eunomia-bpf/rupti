@@ -56,7 +56,7 @@ pub(crate) fn scoped_mask(context: *mut c_void, mask: u64) -> u64 {
     if !SCOPED.load(Ordering::Acquire) || context.is_null() {
         return mask;
     }
-    let base = ffi::uid(context);
+    let base = crate::registries::context_id(context);
     for step in 0..SCOPE_CAP {
         let Some(slot) = SCOPES.get(scope_slot(base, step)) else {
             break;
@@ -86,7 +86,7 @@ fn set_context(context: *mut c_void, kind: u32, on: bool) -> i32 {
     if rc != 0 {
         return rc;
     }
-    let base = ffi::uid(context);
+    let base = crate::registries::context_id(context);
     let bit = 1u64.wrapping_shl(kind);
     for step in 0..SCOPE_CAP {
         let Some(slot) = SCOPES.get(scope_slot(base, step)) else {

@@ -8,11 +8,13 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #define OK(expr) assert((expr) == 0)
 typedef struct { U id, pad; Q value[8]; } Attr;
-static Attr attrs[2] = {{.id = 1}, {.id = 4, .value = {2ULL | (3ULL << 32), 4}}};
-#define CONFIG {{2,1,1},{8,2,1},128,STREAM,attrs,2}
+static Attr attrs[] = {{.id = 2, .value = {1}}, {.id = 4, .value = {2ULL | (3ULL << 32), 4}},
+                       {.id = 5, .value = {2}}, {.id = 8, .value = {(U)-3}}};
+#define CONFIG {{2,1,1},{8,2,1},128,STREAM,attrs,4}
 
 #if defined(PARITY_DRIVER)
 static _Thread_local Handle current = (Handle)8, previous;
@@ -68,10 +70,17 @@ int cuLibraryUnload(Handle library) { assert(library); ++revision; return 0; }
 int cuLaunchKernelEx(const rupti_launch_config *c, Handle f, Handle *a, Handle *e) {
     assert(c && f && !a && !e); ++public_launches; return 0;
 }
+int cuMemAlloc_v2(Q *ptr, size_t n) { *ptr = 1234; return n == 0; }
+int cuMemFree_v2(Q ptr) { return ptr != 1234; }
+int cuCtxSynchronize(void) { return 0; }
 int cuEventCreate(Handle *out, U flags) { static uintptr_t next=1000; *out = (Handle)++next; return flags; }
 int cuEventRecord(Handle e, Handle s) { (void)s; return !e; }
 int cuEventDestroy_v2(Handle e) { return !e; }
-int cuEventQuery(Handle e) { return !e; }
+static int pending;
+void set_pending(int value) { pending=value; }
+int cuEventQuery(Handle e) { return pending ? 600 : !e; }
+int cuStreamQuery(Handle s) { return pending ? 600 : !s; }
+int cuMemcpy(Q dst,Q src,size_t n) { return !dst || !src || !n; }
 int cuEventElapsedTime(float *ms, Handle a, Handle b) { *ms = 0.01f; return !a || !b; }
 int cuStreamDestroy_v2(Handle s) { return !s; }
 int cuMemcpyHtoD_v2(Q dst, const void *src, size_t n) { return !dst || !src || !n; }
@@ -123,7 +132,7 @@ static int domain(U on, U h, U dom) {
 static int all(U on, U h) { assert(h == 11); memset(enabled,on,sizeof enabled); return 0; }
 static int timer(int dev, Q *out) {
     struct timespec ts;
-    assert(!dev); OK(clock_gettime(CLOCK_MONOTONIC_RAW, &ts));
+    assert(dev == 0 || dev == 1); OK(clock_gettime(CLOCK_MONOTONIC_RAW, &ts));
     *out = (Q)ts.tv_sec*1000000000+ts.tv_nsec; return 0;
 }
 static int idle(Handle *pb, Handle ctx) { return !pb || !ctx; }
@@ -135,9 +144,22 @@ static int stamp(Handle ctx, U engine, Handle *pb, Q address) {
 static void fire(U domain, U id, const void *packet) {
     if (installed && enabled[domain][id]) installed(NULL,domain,id,packet);
 }
+void mock_frame(U dom, U id, U exit, const void *params, int result) {
+    Q data[15] = {[0]=sizeof data,[5]=(Q)&result,[7]=(Q)params,[8]=(Q)current,[10]=id|((Q)exit<<32)};
+    fire(dom,id,data);
+}
 static void api(U dom, U id, U exit, const void *params) {
     Q data[15] = {[0]=sizeof data,[7]=(Q)params,[8]=(Q)current,[10]=id|((Q)exit<<32)};
     fire(dom,id,data);
+}
+void mock_kernel(Handle stream) {
+    rupti_launch_config c = CONFIG;
+    c.stream = stream;
+    Handle pb = STREAM, params[] = {&c,FUNC,NULL,NULL};
+    Q kernel[] = {0,(Q)current,stream ? (Q)stream : 0x8888,9,(Q)FUNC,2ULL|(1ULL<<32),8ULL|(2ULL<<32),1ULL|(1ULL<<32),1};
+    api(6,652,0,params);
+    fire(3,1,kernel); kernel[6]=(Q)&pb; fire(3,4,kernel); fire(3,5,kernel);
+    api(6,652,1,params);
 }
 // A library retains this private entry point before CUPTI is present.
 static void private_launch(void) {
@@ -155,13 +177,8 @@ static void private_launch(void) {
         api(6,545,1,dev);
         OK(munmap(area,2*page));
     }
-    rupti_launch_config c = CONFIG;
-    Handle pb = STREAM, params[] = {&c,FUNC,NULL,NULL};
-    Q kernel[] = {0,(Q)current,9,9,(Q)FUNC,2ULL|(1ULL<<32),8ULL|(2ULL<<32),1ULL|(1ULL<<32),1};
-    api(6,652,0,params);
-    fire(3,1,kernel); kernel[6]=(Q)&pb; fire(3,4,kernel); fire(3,5,kernel);
-    api(6,652,1,params);
-    Q address=0x12345, alloc[]={(Q)&address,64,9}, release[]={address,9}, copy[]={1,2,64,1};
+    mock_kernel(STREAM);
+    Q address=0x12345, alloc[]={(Q)&address,64,(Q)STREAM}, release[]={address,(Q)STREAM}, copy[]={1,2,64,1};
     api(7,373,0,alloc); api(6,598,0,alloc); api(6,598,1,alloc); api(7,373,1,alloc);
     api(7,375,0,release); api(7,375,1,release);
     api(7,31,0,copy); api(7,31,1,copy);
@@ -205,7 +222,7 @@ static __typeof__(&cuptiUnsubscribe) unsubscribe;
 static __typeof__(&nvtxMarkA) mark;
 static atomic_uint counts[64], notices[32], callbacks, busy, release, returned, hold, marker_starts, marker_ends;
 static U stream_id, expected_shared, kernel_index;
-static bool private_mode, reload, unavailable;
+static bool private_mode, reload, unavailable, kernel11;
 static const char *first_marker;
 static Handle symbol(const char *name) {
     Handle fn=dlsym(lib,name); assert(fn); return fn;
@@ -222,9 +239,21 @@ static void pause_reader(void) {
     atomic_store(&busy,1);
     while (!atomic_load(&release)) sched_yield();
 }
+static size_t max_records;
+static bool deny_request;
 static void request(uint8_t **p, size_t *capacity, size_t *max) {
     if (hold == 1) pause_reader();
-    *capacity=65536; *max=0; *p=malloc(*capacity); assert(*p);
+    if (deny_request) { *p=NULL; *capacity=*max=0; return; }
+    *capacity=65536; *max=max_records; *p=malloc(*capacity); assert(*p);
+}
+static void launch_fields(void *p, bool enabled) {
+    if (kernel11) assert((int)word(p,216)==(enabled ? -3 : 0));
+    Q queued = wide(p,120), submitted = wide(p,128);
+    if (enabled) assert(queued && queued <= submitted);
+    else assert(!queued && !submitted);
+    assert((word(p,136)&255) == enabled);
+    assert(word(p,176)==2u*enabled && word(p,180)==3u*enabled && word(p,184)==4u*enabled);
+    assert(word(p,188)==2u*enabled && !wide(p,144));
 }
 static void check_kernel(void *p) {
     if (unavailable) {
@@ -236,7 +265,8 @@ static void check_kernel(void *p) {
     assert(word(p,4)==(72u<<16 | 0u<<8 | 0x22u));
     assert(word(p,80)==128 && word(p,84)==32 && word(p,88)==1024 && wide(p,192)==1024);
     assert(((word(p,136)>>8)&0xff)==1 && ((word(p,136)>>16)&0xff)==50);
-    assert(word(p,140)==135168 && word(p,172)==1 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
+    assert(word(p,140)==135168 && word(p,172)==1);
+    launch_fields(p, !private_mode || kernel_index != 0);
     const char *name=(const char *)wide(p,104);
     if (reload) {
         char expected[48];
@@ -251,7 +281,7 @@ static void check_kernel(void *p) {
 }
 static void done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
     assert(!ctx && !stream && used<=cap);
-    if (hold==1) assert(cap==112);
+    if (hold==1) assert(cap==65536 && used<=112);
     void *p=NULL;
     int rc;
     while (!(rc=next_record(buf,used,&p))) {
@@ -278,7 +308,8 @@ static void done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
             assert(wide(p,24)==64 && word(p,60)==stream_id && word(p,72)==1);
         } else if (k==45) {
             assert(wide(p,16)==64 && wide(p,24) && wide(p,32)>=wide(p,24));
-        } else assert(0);
+        } else if (k==38) assert(private_mode && word(p,4)==4);
+        else assert(0);
         ++counts[k];
     }
     assert(rc==12);
@@ -307,22 +338,29 @@ static void attach(void) {
     OK(API(cuptiGetDeviceId)((Handle)8,&dev)); assert(dev==0);
 }
 static void private_test(void (*launch)(void)) {
+    U initial_detaches=stats(1);
     for (U i=0;i<2;++i) {
         attach();
         OK(API(cuptiEnableCallback)(1,sub,1,652));
-        U kinds[]={10,1,45,49};
-        for (U j=0;j<4;++j) OK(API(cuptiActivityEnable)(kinds[j]));
+        OK(API(cuptiActivityEnableLaunchAttributes)(i));
+        OK(API(cuptiActivityEnableLatencyTimestamps)(i));
+        OK(API(cuptiActivityEnableAllSyncRecords)(i));
+        U kinds[]={10,1,45,49,38};
+        for (U j=0;j<5;++j) OK(API(cuptiActivityEnable)(kinds[j]));
         launch();
         no_drops();
+        assert(counts[38]==i);
         assert(counts[10]==i+1 && callbacks==2*(i+1) && !stats(2));
         assert(counts[1]==i+1 && counts[45]==i+1 && counts[49]==2*(i+1));
         // Unsubscribe alone must remove the private dispatch hook, even
         // when a collection kind was left enabled. Reattach without finalize.
         if (!i) OK(unsubscribe(sub));
         else OK(API(cuptiFinalize)());
-        assert(stats(1)==i+1);
+        assert(stats(1)==initial_detaches+i+1);
         launch();
-        no_drops();
+        if (i) assert(flush(1)==7);
+        else no_drops();
+        assert(counts[38]==i);
         assert(counts[10]==i+1 && callbacks==2*(i+1));
     }
 }
@@ -335,11 +373,11 @@ static void contexts_test(void) {
     OK(API(cuptiGetDeviceId)((Handle)8,&dev)); assert(!dev);
     OK(FN(cuCtxSetCurrent,Handle)((Handle)8));
     OK(API(cuptiGetDeviceId)(second,&dev)); assert(dev==1);
-    OK(API(cuptiGetGraphId)((Handle)8,&a));
-    OK(API(cuptiGetGraphId)(second,&b)); assert(b>a);
+    OK(API(cuptiGetContextId)((Handle)8,&a));
+    OK(API(cuptiGetContextId)(second,&b)); assert(b>a);
     OK(FN(cuCtxDestroy_v2,Handle)(second));
     assert(API(cuptiGetDeviceId)(second,&dev)==3);
-    OK(API(cuptiGetGraphId)(second,&c)); assert(c>b);
+    OK(API(cuptiGetContextId)(second,&c)); assert(c>b);
     OK(API(cuptiGetStreamId)(NULL,NULL,&a)); assert(!a);
     OK(API(cuptiGetStreamIdEx)(NULL,NULL,1,&a));
     OK(API(cuptiGetStreamId)(NULL,(Handle)2,&b)); assert(a && a==b);
@@ -354,10 +392,12 @@ static void contexts_test(void) {
     }
 }
 static void kernels_test(void) {
+    OK(API(cuptiActivityEnableLaunchAttributes)(1));
+    OK(API(cuptiActivityEnableLatencyTimestamps)(1));
     OK(API(cuptiActivityEnable)(10));
     rupti_launch_config cfg=CONFIG;
     rupti_runtime_config rt={.grid={2,1,1},.block={8,2,1},.smem=128,.stream=STREAM,
-                              .attrs=attrs,.count=2};
+                              .attrs=attrs,.count=4};
     rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
     for (U i=0;i<2;++i) OK(launch(&cfg,FUNC,NULL,NULL));
     assert(stats(0)==6);
@@ -439,6 +479,563 @@ static void concurrency_test(void) {
     mark("repeat"); no_drops();
     assert(callbacks==old && counts[12]==12003);
 }
+static atomic_uint received[64];
+static U expected_tid, expected_sid, expected_ctx;
+static bool capture_launch;
+static U api_ids[32], work_ids[32], api_count, work_count;
+
+// Fixed kernel, memory and synchronization layouts carry correlation IDs.
+// Check the link even if a memory record arrives before its API record.
+static void check_links(void) {
+    for (U i=0; i<work_count; ++i) {
+        U j=0;
+        while (j<api_count && api_ids[j]!=work_ids[i]) ++j;
+        assert(work_ids[i] && j<api_count);
+    }
+    work_count=api_count=0;
+}
+
+static void config_done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
+    assert(!ctx && !stream && used <= cap);
+    void *p = NULL;
+    int rc;
+    while (!(rc = next_record(buf,used,&p))) {
+        U k = word(p,0);
+        assert(k < 64);
+        if (k == 4 || k == 5) {
+            assert(api_count<32);
+            api_ids[api_count++]=word(p,32);
+        } else if (k == 10 || k == 38 || k == 49) {
+            assert(work_count<32);
+            work_ids[work_count++]=word(p,k==10 ? 92 : k==38 ? 24 : 12);
+        }
+        if (k == 10) {
+            launch_fields(p,capture_launch);
+            assert(word(p,44) == expected_ctx && word(p,48) == expected_sid);
+        } else if (k == 4 || k == 5 || k == 12) {
+            assert(word(p,28) == expected_tid);
+        } else if (k == 49) {
+            assert(word(p,48)==(U)getpid());
+        } else {
+            assert(k == 38 && word(p,4) == 4 && wide(p,8) <= wide(p,16));
+        }
+        ++received[k];
+    }
+    assert(rc == 12);
+    free(buf);
+}
+
+static void attributes(void) {
+    size_t sizes[] = {8,0,8,0,0,1,0,0,0,1,0,0,0,0,0,1,1,1,1,0,0,4};
+    size_t n=1;
+    uint8_t pt=2;
+    OK(API(cuptiActivityGetAttribute)(9,&n,&pt));
+    assert(pt==kernel11);
+    size_t large=250;
+    n=sizeof large;
+    assert(API(cuptiActivitySetAttribute)(2,&n,&large)==1);
+    for (U id=0; id<sizeof sizes/sizeof *sizes; ++id) {
+        size_t width=sizes[id], n=8, value=width==8 ? 32 : 1, got=0;
+        if (!width) {
+            assert(API(cuptiActivitySetAttribute)(id,&n,&value)==1);
+            assert(API(cuptiActivityGetAttribute)(id,&n,&got)==1);
+            continue;
+        }
+        n=width+1;
+        assert(API(cuptiActivitySetAttribute)(id,&n,&value)==1);
+        n=width-1;
+        assert(API(cuptiActivitySetAttribute)(id,&n,&value)==10);
+        assert(API(cuptiActivityGetAttribute)(id,&n,&got)==10 && n==width && !got);
+        OK(API(cuptiActivitySetAttribute)(id,&n,&value));
+        size_t bad=width==8 ? 0 : 2;
+        assert(API(cuptiActivitySetAttribute)(id,&n,&bad)==1);
+        OK(API(cuptiActivityGetAttribute)(id,&n,&got));
+        assert(n==width && got==value);
+    }
+    assert(API(cuptiSetThreadIdType)(2)==1);
+    assert(API(cuptiActivityEnableLatencyTimestamps)(2)==1);
+    assert(API(cuptiActivityEnableLaunchAttributes)(2)==1);
+    assert(API(cuptiActivityEnableAllSyncRecords)(2)==1);
+    OK(API(cuptiFinalize)());
+}
+
+static void set_flag(U id, uint8_t flag) {
+    size_t width=1;
+    OK(API(cuptiActivitySetAttribute)(id,&width,&flag));
+}
+static U events, syncs, kernels, frame_ids[8], frames, batches;
+static Q event_time;
+static bool check_zero=true, forced;
+static U query_id, query_sid, api_corr, sync_corr;
+static void exact_request(uint8_t **data,size_t *cap,size_t *limit) {
+    *cap=4096; *limit=0;
+    *data=malloc(*cap);
+    assert(*data);
+    memset(*data,0xaa,*cap);
+}
+static void exact_done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
+    assert(!ctx && !stream && cap==4096 && used<=512);
+    ++batches;
+    for (size_t i=used;i<cap;i++) assert(buf[i]==(check_zero ? 0 : 0xaa));
+    void *p=NULL;
+    int rc;
+    while (!(rc=next_record(buf,used,&p))) {
+        U k=word(p,0);
+        if (k==36) { ++events; event_time=wide(p,40); }
+        else if (k==38) {
+            if (query_id) {
+                assert(word(p,4)==3 && word(p,32)==query_sid);
+                sync_corr=word(p,24);
+            }
+            ++syncs;
+        }
+        else if (k==10) {
+            ++kernels;
+            if (forced) assert(!wide(p,16) && !wide(p,24));
+        } else {
+            assert((k==4 || k==5) && frames<8);
+            if (query_id) {
+                assert(word(p,4)==query_id);
+                api_corr=word(p,32);
+            }
+            frame_ids[frames++]=word(p,28);
+        }
+    }
+    assert(rc==12);
+    free(buf);
+}
+static void exact_setup(void) {
+    size_t n=sizeof(size_t), cap=512, one=1;
+    OK(API(cuptiActivitySetAttribute)(0,&n,&cap));
+    OK(API(cuptiActivitySetAttribute)(2,&n,&one));
+    OK(API(cuptiActivityRegisterCallbacks)(exact_request,exact_done));
+}
+static void query_scope(void) {
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    Handle ctx=(Handle)8;
+    U def, legacy, collision;
+    OK(API(cuptiGetStreamId)(ctx,NULL,&def));
+    OK(API(cuptiGetStreamId)(ctx,(Handle)1,&legacy));
+    OK(API(cuptiGetStreamId)(ctx,STREAM,&collision));
+    assert(def && def==legacy && collision && collision!=def);
+    const U ids[]={125,439,132,240};
+    for (U i=0;i<(private_mode ? 4u : 1u);++i) {
+        U dom=i<2 ? 6 : 7;
+        query_id=ids[i];
+        if (dom==6) OK(API(cuptiActivityEnableDriverApi)(query_id,1));
+        else OK(API(cuptiActivityEnableRuntimeApi)(query_id,1));
+        const Handle streams[]={QUERY_STREAM,STREAM,NULL};
+        for (U j=0;j<2+(i&1);++j) {
+            Handle stream=streams[j];
+            OK(API(cuptiGetStreamIdEx)(ctx,stream,stream==NULL,&query_sid));
+            assert(query_sid && query_sid!=def && (query_sid==collision)==(j==1));
+            U before=syncs;
+            frames=api_corr=sync_corr=0;
+            if (private_mode) {
+                frame(dom,query_id,0,&stream,0);
+                frame(dom,query_id,1,&stream,0);
+            } else OK(FN(cuStreamQuery,Handle)(stream));
+            OK(API(cuptiActivityFlush)(ctx,def,0));
+            assert(!frames && syncs==before);
+            OK(API(cuptiActivityFlush)(ctx,query_sid,0));
+            assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
+        }
+    }
+    query_id=frames=0;
+}
+
+static void destroy_other_context(Handle live, Handle stream) {
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    Handle ctx=(Handle)8;
+    assert(live && live!=ctx);
+    OK(API(cuptiGetStreamId)(live,stream,&query_sid));
+    const U destroy[]={11,322};
+    for (U i=0;i<2;++i) {
+        U def, after, next, old_ctx, new_ctx, before=syncs;
+        OK(API(cuptiGetContextId)(ctx,&old_ctx));
+        frames=api_corr=sync_corr=0;
+        OK(API(cuptiGetStreamId)(ctx,NULL,&def));
+        frame(6,query_id,0,&stream,0);
+        frame(6,query_id,1,&stream,0);
+        frame(6,destroy[i],0,&ctx,0);
+        frame(6,destroy[i],1,&ctx,0);
+        OK(API(cuptiGetContextId)(ctx,&new_ctx));
+        assert(old_ctx!=query_sid && new_ctx!=old_ctx);
+        OK(API(cuptiGetStreamId)(ctx,NULL,&next));
+        OK(API(cuptiGetStreamId)(live,stream,&after));
+        assert(def && next!=def && after==query_sid && !frames && syncs==before);
+        OK(API(cuptiActivityFlush)(live,after,0));
+        assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
+    }
+}
+
+static void registry_scope(Handle live) {
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    int (*bind)(Handle)=dlsym(driver,"cuCtxSetCurrent");
+    Handle stream=STREAM;
+    OK(bind(live));
+    exact_setup();
+    OK(API(cuptiActivityEnable)(38));
+    query_id=125;
+    OK(API(cuptiActivityEnableDriverApi)(query_id,1));
+    destroy_other_context(live,(Handle)8);
+    destroy_other_context(live,stream);
+
+    // Fill a registry shard. The same key in the default-stream namespace
+    // hashes to that full shard, without relying on a particular hash function.
+    frames=api_corr=sync_corr=0;
+    U before=syncs, out=UINT32_MAX;
+    frame(6,query_id,0,&stream,0);
+    frame(6,query_id,1,&stream,0);
+    for (Q h=0x100000; ; ++h) {
+        assert(h<=0x110000);
+        U id;
+        int rc=API(cuptiGetStreamId)(live,(Handle)h,&id);
+        if (!rc) { assert(id); continue; }
+        assert(rc==12);
+        assert(API(cuptiGetStreamId)((Handle)h,NULL,&out)==12 && out==UINT32_MAX);
+        assert(API(cuptiGetStreamId)((Handle)h,(Handle)1,&out)==12 && out==UINT32_MAX);
+        break;
+    }
+    OK(API(cuptiActivityFlush)(live,out,0));
+    assert(!frames && syncs==before);
+    OK(API(cuptiActivityFlush)(live,query_sid,0));
+    assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
+    no_drops();
+    OK(API(cuptiFinalize)());
+}
+
+static void query_defaults(void) {
+    void (*pending)(int)=dlsym(driver,"set_pending");
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    assert(pending && frame);
+    exact_setup();
+    OK(API(cuptiActivityEnable)(38));
+    uint8_t flag=2;
+    size_t width=1;
+    OK(API(cuptiActivityGetAttribute)(5,&width,&flag));
+    assert(!flag);
+    for (U i=0;i<3;++i) {
+        if (i) OK(API(cuptiActivityEnableAllSyncRecords)(i==2));
+        OK(API(cuptiActivityGetAttribute)(16,&width,&flag));
+        assert(flag==(i!=1));
+        Q ptr=0;
+        U before=syncs;
+        if (private_mode) {
+            Q alloc[]={(Q)&ptr,0};
+            frame(6,243,0,alloc,0); frame(6,243,1,alloc,1);
+        } else assert(FN(cuMemAlloc_v2,Q *,size_t)(&ptr,0)==1);
+        OK(flush(0));
+        assert(syncs==before);
+        if (private_mode) {
+            Handle event=FUNC, stream=STREAM;
+            frame(6,120,0,&event,0); frame(6,120,1,&event,600);
+            frame(6,125,0,&stream,0); frame(6,125,1,&stream,600);
+        } else {
+            pending(1);
+            assert(FN(cuEventQuery,Handle)(FUNC)==600);
+            assert(FN(cuStreamQuery,Handle)(STREAM)==600);
+            pending(0);
+        }
+        OK(flush(0));
+        assert(syncs==before+(i==1 ? 0 : 2));
+    }
+    // Sixteen sync records exceed the write window on both profiles.
+    U first=batches, before=syncs;
+    Handle stream=QUERY_STREAM;
+    for (U i=0;i<16;++i) {
+        if (private_mode) {
+            frame(6,125,0,&stream,0); frame(6,125,1,&stream,0);
+        } else OK(FN(cuStreamQuery,Handle)(stream));
+    }
+    OK(flush(0));
+    assert(syncs==before+16 && batches==first+2);
+    set_flag(5,1);
+    check_zero=false;
+    query_scope();
+    no_drops();
+    OK(API(cuptiActivityEnableAllSyncRecords)(0));
+    OK(API(cuptiFinalize)());
+    check_zero=true;
+}
+
+static void exact_sync(void) {
+    void (*pending)(int)=dlsym(driver,"set_pending");
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    assert(pending && frame);
+    exact_setup();
+    OK(API(cuptiActivityEnable)(36));
+    OK(API(cuptiActivityEnable)(38));
+    Handle args[] = {FUNC,STREAM};
+    for (U i=0;i<2;i++) {
+        check_zero=!i;
+        set_flag(5,i);
+        set_flag(16,i);
+        set_flag(17,i);
+        U before=syncs;
+        Q ptr;
+        if (private_mode) {
+            frame(6,243,0,args,0); frame(6,243,1,args,1);
+            frame(6,121,0,args,0); frame(6,121,1,args,1);
+            frame(6,324,0,args,0); frame(6,324,1,args,1);
+        } else {
+            assert(FN(cuMemAlloc_v2,Q *,size_t)(&ptr,0)==1);
+            assert(FN(cuMemcpy,Q,Q,size_t)(0,1,1)==1);
+        }
+        OK(flush(0));
+        assert(syncs==before);
+        if (private_mode) {
+            frame(6,119,0,args,0); frame(6,119,1,args,0);
+            frame(6,120,0,args,0); frame(6,120,1,args,600);
+            frame(6,125,0,args+1,0); frame(6,125,1,args+1,600);
+            frame(6,303,0,args,0); frame(6,303,1,args,0);
+            frame(6,324,0,args,0); frame(6,324,1,args,0);
+            Q copy[]={1,1,1};
+            frame(6,305,0,copy,0); frame(6,305,1,copy,0);
+        } else {
+            OK(FN(cuEventRecord,Handle,Handle)(FUNC,STREAM));
+            pending(1);
+            assert(FN(cuEventQuery,Handle)(FUNC)==600);
+            assert(FN(cuStreamQuery,Handle)(STREAM)==600);
+            pending(0);
+            Handle popped;
+            OK(FN(cuCtxPopCurrent_v2,Handle *)(&popped));
+            OK(FN(cuMemcpy,Q,Q,size_t)(1,1,1));
+            OK(FN(cuCtxSetCurrent,Handle)((Handle)8));
+        }
+        OK(flush(0));
+        assert(events==i+1 && !!event_time==i);
+        assert(syncs==before+i*5);
+        if (private_mode) {
+            frame(6,120,0,args,0); frame(6,120,1,args,0);
+            frame(6,125,0,args+1,0); frame(6,125,1,args+1,0);
+        } else {
+            OK(FN(cuEventQuery,Handle)(FUNC));
+            OK(FN(cuStreamQuery,Handle)(STREAM));
+        }
+        OK(flush(0));
+        assert(syncs==before+2+i*5);
+    }
+    if (private_mode) {
+        void (*kernel)(Handle)=dlsym(driver,"mock_kernel");
+        U sid;
+        assert(kernel);
+        OK(API(cuptiActivityEnable)(10));
+        OK(API(cuptiActivityEnableDriverApi)(652,1));
+        OK(API(cuptiGetStreamId)((Handle)8,NULL,&sid));
+        assert(sid);
+        kernel(NULL);
+        OK(API(cuptiActivityFlush)((Handle)8,sid,0));
+        assert(kernels==1 && frames==1);
+        frames=0;
+        no_drops();
+    } else {
+        OK(API(cuptiActivityEnable)(10));
+        rupti_launch_config cfg=CONFIG;
+        rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
+        U sid;
+        OK(API(cuptiGetStreamId)((Handle)8,STREAM,&sid));
+        pending(1);
+        forced=true;
+        for (int all=0;all<2;all++) {
+            OK(launch(&cfg,FUNC,NULL,NULL));
+            OK(all ? flush(0) : API(cuptiActivityFlush)((Handle)8,sid,0));
+            assert(kernels==(U)all);
+            OK(all ? flush(1) : API(cuptiActivityFlush)((Handle)8,sid,1));
+            assert(kernels==(U)all+1);
+        }
+        pending(0);
+        forced=false;
+        no_drops();
+        assert(kernels==2);
+    }
+    OK(API(cuptiFinalize)());
+    check_zero=true;
+}
+static pthread_barrier_t modes;
+static U expected[3];
+static void *thread_frames(void *unused) {
+    (void)unused;
+    for (U i=0;i<3;i++) {
+        pthread_barrier_wait(&modes);
+        expected[i]=i==1 ? (U)gettid() : (U)pthread_self();
+        OK(FN(cuCtxSynchronize,void)());
+        pthread_barrier_wait(&modes);
+    }
+    return NULL;
+}
+// Change the mode after the public wrapper has entered the API frame.
+// The new mode must first appear in the following call.
+static void switch_on_entry(Handle user,U domain,U id,const Info *info) {
+    assert(!user && domain==1 && id==17 && info);
+    if (!info->site) OK(API(cuptiSetThreadIdType)(1));
+}
+
+static void thread_test(void) {
+    exact_setup();
+    if (private_mode) {
+        void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+        OK(API(cuptiActivityEnable)(5));
+        OK(API(cuptiActivityEnableRuntimeApi)(10,1));
+        OK(API(cuptiActivityEnableRuntimeApi)(11,1));
+        frame(7,10,0,NULL,0);
+        OK(API(cuptiSetThreadIdType)(1));
+        frame(7,11,0,NULL,0);
+        OK(API(cuptiSetThreadIdType)(0));
+        frame(7,11,1,NULL,0);
+        OK(API(cuptiSetThreadIdType)(1));
+        frame(7,10,1,NULL,0);
+        OK(flush(0));
+        assert(frames==2 && frame_ids[0]==(U)gettid() && frame_ids[1]==(U)pthread_self());
+    } else {
+        OK(API(cuptiActivityEnableDriverApi)(17,1));
+        for (U pt=0;pt<2;pt++) {
+            set_flag(9,pt);
+            frames=batches=0;
+            pthread_t producer;
+            OK(pthread_barrier_init(&modes,NULL,2));
+            OK(pthread_create(&producer,NULL,thread_frames,NULL));
+            for (U i=0;i<3;i++) {
+                U mode=i==1;
+                size_t width=4;
+                OK(API(cuptiActivitySetAttribute)(21,&width,&mode));
+                pthread_barrier_wait(&modes);
+                pthread_barrier_wait(&modes);
+            }
+            OK(pthread_join(producer,NULL));
+            OK(pthread_barrier_destroy(&modes));
+            OK(FN(cuCtxSynchronize,void)());
+            OK(flush(0));
+            assert(frames==4 && batches==1+pt && !memcmp(expected,frame_ids,sizeof expected));
+            assert(frame_ids[3]==(U)pthread_self());
+        }
+        frames=0;
+        OK(API(cuptiSubscribe)(&sub,switch_on_entry,NULL));
+        OK(API(cuptiEnableCallback)(1,sub,1,17));
+        OK(FN(cuCtxSynchronize,void)());
+        OK(FN(cuCtxSynchronize,void)());
+        OK(flush(0));
+        assert(frames==2 && frame_ids[0]==(U)pthread_self() && frame_ids[1]==(U)gettid());
+        OK(unsubscribe(sub));
+    }
+    OK(API(cuptiFinalize)());
+}
+
+static void config_test(void) {
+    attributes();
+    OK(API(cuptiActivityRegisterCallbacks)(request,config_done));
+    OK(API(cuptiActivityEnable)(10));
+    OK(API(cuptiActivityEnableDriverApi)(652,1));
+    Handle a=(Handle)8, b=(Handle)0x100000009ULL;
+    rupti_launch_config cfg=CONFIG;
+    rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
+    U sid[2], ctx[2];
+    for (U i=0;i<2;++i) {
+        Handle c=i ? b : a;
+        cfg.stream=i ? QUERY_STREAM : STREAM;
+        OK(FN(cuCtxSetCurrent,Handle)(c));
+        OK(API(cuptiGetContextId)(c,&ctx[i]));
+        OK(API(cuptiGetStreamId)(c,cfg.stream,&sid[i]));
+        OK(API(cuptiSetThreadIdType)(i));
+        U mode=2;
+        OK(API(cuptiGetThreadIdType)(&mode));
+        assert(mode==i);
+        set_flag(18,i);
+        set_flag(15,i);
+        OK(launch(&cfg,FUNC,NULL,NULL));
+    }
+    assert(sid[0]!=sid[1] && ctx[0]!=ctx[1]);
+    OK(API(cuptiActivityFlush)(a,sid[1],1));
+    assert(!received[4] && !received[10]);
+    // An unavailable split buffer leaves the original records retryable.
+    deny_request=true;
+    assert(API(cuptiActivityFlush)(a,sid[0],0)==12);
+    deny_request=false;
+    assert(!received[4] && !received[10]);
+    for (U i=0;i<2;++i) {
+        expected_ctx=ctx[i]; expected_sid=sid[i]; capture_launch=i;
+        expected_tid=i ? (U)gettid() : (U)pthread_self();
+        OK(API(cuptiActivityFlush)(i ? b : a,sid[i],!i));
+        assert(received[4]==i+1 && received[10]==i+1);
+        check_links();
+    }
+    OK(API(cuptiActivityFlush)(NULL,0,0));
+    assert(received[4]==2 && received[10]==2);
+    OK(FN(cuCtxSetCurrent,Handle)(a));
+    // The API record fills the only slot. A flush of b must leave the
+    // completed kernel queued until its own stream is selected.
+    max_records=1;
+    size_t width=sizeof(size_t), limit=1;
+    OK(API(cuptiActivitySetAttribute)(2,&width,&limit));
+    cfg.stream=STREAM;
+    OK(launch(&cfg,FUNC,NULL,NULL));
+    OK(API(cuptiActivityFlush)(b,0,1));
+    assert(received[4]==2 && received[10]==2);
+    expected_ctx=ctx[0]; expected_sid=sid[0];
+    OK(API(cuptiActivityFlush)(NULL,sid[0],0));
+    assert(received[4]==3 && received[10]==3);
+    check_links();
+    max_records=0;
+    no_drops();
+    limit=64;
+    OK(API(cuptiActivitySetAttribute)(2,&width,&limit));
+    cfg.stream=NULL;
+    OK(API(cuptiGetStreamId)(a,NULL,&expected_sid));
+    assert(expected_sid);
+    OK(launch(&cfg,FUNC,NULL,NULL));
+    OK(API(cuptiActivityFlush)(a,expected_sid,0));
+    assert(received[4]==4 && received[10]==4);
+    check_links();
+    OK(API(cuptiActivityEnable)(49));
+    OK(API(cuptiActivityEnableDriverApi)(243,1));
+    OK(API(cuptiActivityEnableDriverApi)(245,1));
+    OK(API(cuptiActivityEnableDriverApi)(280,1));
+    OK(API(cuptiActivityEnableDriverApi)(17,1));
+    OK(API(cuptiActivityEnable)(38));
+    OK(API(cuptiActivityEnable)(12));
+    OK(API(cuptiActivityEnableRuntimeApi)(430,1));
+    for (U i=0;i<2;++i) {
+        expected_tid=i ? (U)gettid() : (U)pthread_self();
+        OK(API(cuptiSetThreadIdType)(i));
+        OK(API(cuptiActivityEnableAllSyncRecords)(i));
+        Q ptr;
+        OK(FN(cuMemAlloc_v2,Q *,size_t)(&ptr,64));
+        OK(FN(cuMemcpyDtoD_v2,Q,Q,size_t)(ptr,ptr,64));
+        OK(FN(cuMemFree_v2,Q)(ptr));
+        OK(FN(cuCtxSynchronize,void)());
+        expected_ctx=ctx[0]; expected_sid=sid[0];
+        rupti_runtime_config rt={.grid={2,1,1},.block={8,2,1},.smem=128,.stream=STREAM,
+                                  .attrs=attrs,.count=4};
+        OK(API(cudaLaunchKernelExC)(&rt,FUNC,NULL));
+        mark("thread");
+        OK(flush(0));
+        assert(received[49]==2*(i+1));
+        check_links();
+        assert(received[38]==(i ? 5u : 1u) && received[12]==i+1 && received[5]==i+1);
+    }
+    no_drops();
+    OK(API(cuptiActivityFlushPeriod)(UINT32_MAX));
+    OK(API(cuptiActivityFlushPeriod)(20));
+    mark("periodic");
+    for (U i=0;i<200 && received[12]==2;++i) usleep(5000);
+    assert(received[12]==3);
+    mark("periodic again");
+    for (U i=0;i<200 && received[12]==3;++i) usleep(5000);
+    assert(received[12]==4);
+    pid_t child=fork();
+    assert(child>=0);
+    if (!child) _exit(API(cuptiActivityFlushPeriod)(0)==12 && flush(0)==12 ? 0 : 1);
+    int status;
+    assert(waitpid(child,&status,0)==child && status==0);
+    OK(API(cuptiActivityFlushPeriod)(0));
+    mark("manual");
+    usleep(100000);
+    assert(received[12]==4);
+    OK(flush(0));
+    assert(received[12]==5);
+    OK(API(cuptiActivityFlushPeriod)(UINT32_MAX));
+    OK(API(cuptiFinalize)());
+}
 int main(int argc,char **argv) {
     assert(argc==5 && !getenv("LD_PRELOAD"));
     alarm(45);
@@ -463,8 +1060,14 @@ int main(int argc,char **argv) {
     flush=symbol("cuptiActivityFlushAll");
     unsubscribe=symbol("cuptiUnsubscribe");
     mark=symbol("nvtxMarkA");
+    U version;
+    OK(API(cuptiGetVersion)(&version));
+    kernel11=version!=24;
+    assert(flush(0)==7 && API(cuptiActivityFlush)(ctx,0,1)==7);
     expected_shared=4096;
     private_mode=!strcmp(argv[4],"private");
+    query_defaults();  // initial state
+    query_defaults();  // reset after explicitly disabling all-sync
     if (private_mode) private_test(launch);
     else {
         attach(); contexts_test(); kernels_test(); memory_test();
@@ -507,7 +1110,11 @@ int main(int argc,char **argv) {
         range_end(cross_range);
         no_drops(); assert(marker_ends==1 && counts[12]==12006+5000);
         OK(unsubscribe(sub)); OK(API(cuptiFinalize)());
+        config_test();
     }
+    exact_sync();
+    thread_test();
+    if (private_mode) registry_scope(preexisting);
     printf("CUPTI %s parity passed\n",argv[4]);
 }
 #endif

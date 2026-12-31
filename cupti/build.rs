@@ -66,7 +66,7 @@ fn main() {
 fn generate(out: &std::path::Path) {
     let private = "rupti_graph_release rupti_graph_poll rupti_graph_launch rupti_graph_instantiate rupti_graph_destroy \
         rust_eh_personality rust_cupti_init rust_cupti_shutdown rust_intercept_dlsym \
-        shim_tls_core_ptr shim_tls_inside_ptr shim_tls_in_resolve_ptr shim_sites_ptr shim_hooks_ptr shim_write_stderr \
+        shim_tls_core_ptr shim_tls_inside_ptr shim_tls_in_resolve_ptr shim_sites_ptr shim_hooks_ptr \
         begin finish etbl_active resolve current_context forget_id remember_context remember_primary \
         forget_context forget_primary context_gone bind_symbol invalidate_symbols capture_change \
         resource graph_notice dependencies created_node cloned kernel runtime_launch driver_launch \

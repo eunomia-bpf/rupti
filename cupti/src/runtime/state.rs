@@ -33,6 +33,7 @@ pub(crate) const TLS_PAGE_BYTES: usize = 4096;
 pub(crate) const TLS_POOL_SLOTS: usize = 256;
 pub(crate) const TLS_OFF_STACK: usize = 0;
 const TLS_OFF_LAST_ERROR: usize = 600;
+const TLS_OFF_DRAIN: usize = 608;
 pub(crate) const TLS_OFF_ETBL: usize = 1664;
 pub(crate) const TLS_OFF_NVTX: usize = 640;
 pub(crate) const TLS_OFF_DISPATCH: usize = 3584;
@@ -40,7 +41,9 @@ pub(crate) const TLS_OFF_DISPATCH: usize = 3584;
 const _: () = {
     assert!(TLS_OFF_STACK + size_of::<Stack>() <= TLS_OFF_LAST_ERROR);
     assert!(TLS_OFF_LAST_ERROR.is_multiple_of(core::mem::align_of::<AtomicU32>()));
-    assert!(TLS_OFF_LAST_ERROR + size_of::<AtomicU32>() <= TLS_OFF_NVTX);
+    assert!(TLS_OFF_LAST_ERROR + size_of::<AtomicU32>() <= TLS_OFF_DRAIN);
+    assert!(TLS_OFF_DRAIN.is_multiple_of(core::mem::align_of::<(u32, u32)>()));
+    assert!(TLS_OFF_DRAIN + size_of::<(u32, u32)>() <= TLS_OFF_NVTX);
     assert!(TLS_OFF_NVTX + size_of::<NvtxFrame>() * cupti_ops::NVTX_STACK_CAP <= TLS_OFF_ETBL);
     assert!(TLS_OFF_ETBL < TLS_OFF_DISPATCH && TLS_OFF_DISPATCH < TLS_PAGE_BYTES);
 };
@@ -193,6 +196,7 @@ pub(crate) struct ShimTlsCore {
     pub(crate) nvtx_depth: u32,
     pub(crate) nvtx_range_gen: u32,
     pub(crate) nvtx_range_ep: u32,
+    pub(crate) scoped_drain: u32,
 }
 
 const _: () = assert!(size_of::<ShimTlsCore>() == 64 && offset_of!(ShimTlsCore, device) == 44);
@@ -213,11 +217,13 @@ struct LinkMap {
 extern "C" {
     fn getpid() -> c_int;
     fn gettid() -> c_int;
+    fn pthread_self() -> usize;
     fn pthread_atfork(
         prepare: Option<unsafe extern "C" fn()>,
         parent: Option<unsafe extern "C" fn()>,
         child: Option<unsafe extern "C" fn()>,
     ) -> c_int;
+    fn madvise(addr: *mut c_void, length: usize, advice: c_int) -> c_int;
     fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     fn dlinfo(handle: *mut c_void, request: c_int, info: *mut c_void) -> c_int;
@@ -229,21 +235,15 @@ extern "C" {
     fn shim_tls_in_resolve_ptr() -> *mut AtomicBool;
     fn shim_sites_ptr() -> *mut Site;
     fn shim_hooks_ptr() -> *const DriverHook;
-    fn shim_write_stderr(buf: *const u8, len: usize);
 }
 
 #[repr(align(64))]
 struct SyncTlsPool(UnsafeCell<[[u8; TLS_PAGE_BYTES]; TLS_POOL_SLOTS]>);
 unsafe impl Sync for SyncTlsPool {}
 
-#[repr(align(64))]
-struct SyncEmergencyPage(UnsafeCell<[u8; TLS_PAGE_BYTES]>);
-unsafe impl Sync for SyncEmergencyPage {}
-
 static TLS_POOL: SyncTlsPool =
     SyncTlsPool(UnsafeCell::new([[0u8; TLS_PAGE_BYTES]; TLS_POOL_SLOTS]));
 static TLS_POOL_USED: [AtomicU32; TLS_POOL_SLOTS] = [const { AtomicU32::new(0) }; TLS_POOL_SLOTS];
-static TLS_EMERGENCY: SyncEmergencyPage = SyncEmergencyPage(UnsafeCell::new([0u8; TLS_PAGE_BYTES]));
 static TLS_KEY_STATE: AtomicI32 = AtomicI32::new(0);
 static TLS_KEY: AtomicU32 = AtomicU32::new(0);
 static TLS_HINT: AtomicU32 = AtomicU32::new(0);
@@ -254,7 +254,7 @@ pub(crate) static GENERATION: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KINDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 pub(crate) static EVENT_TIME: AtomicBool = AtomicBool::new(false);
-pub(crate) static PER_THREAD: AtomicBool = AtomicBool::new(false);
+pub(crate) static PER_THREAD: AtomicBool = AtomicBool::new(crate::PROFILE != 12);
 
 pub(crate) static SUBSCRIBED: AtomicBool = AtomicBool::new(false);
 pub(crate) static ACTIVE_CALLBACKS: AtomicU32 = AtomicU32::new(0);
@@ -263,8 +263,49 @@ pub(crate) static SERIAL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SUBSCRIBER: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub(crate) static USER_DATA: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
-pub(crate) static REQUEST_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-pub(crate) static COMPLETE_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+#[derive(Clone, Copy)]
+pub(crate) struct Callbacks {
+    pub(crate) request: BufferRequest,
+    pub(crate) complete: BufferComplete,
+}
+
+// Only copy the pair while held. No foreign code runs in this section.
+struct CallbackSlot(UnsafeCell<Option<Callbacks>>);
+unsafe impl Sync for CallbackSlot {}
+static CALLBACKS: CallbackSlot = CallbackSlot(UnsafeCell::new(None));
+static PAIR_BUSY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn acquire(lock: &AtomicBool) -> bool {
+    for _ in 0..65536 {
+        if !lock.swap(true, Ordering::Acquire) {
+            return true;
+        }
+        if in_fork_child() {
+            break;
+        }
+        crate::ffi::yield_now();
+    }
+    false
+}
+
+pub(crate) fn callbacks() -> Result<Option<Callbacks>, c_int> {
+    if !acquire(&PAIR_BUSY) {
+        return Err(12);
+    }
+    let pair = unsafe { *CALLBACKS.0.get() };
+    PAIR_BUSY.store(false, Ordering::Release);
+    Ok(pair)
+}
+
+pub(crate) fn publish_callbacks(pair: Option<Callbacks>) -> c_int {
+    if !acquire(&PAIR_BUSY) {
+        return 12;
+    }
+    unsafe { *CALLBACKS.0.get() = pair };
+    PAIR_BUSY.store(false, Ordering::Release);
+    0
+}
+
 pub(crate) static CLOCK_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub(crate) static TICKS_PER_NS: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
 
@@ -304,8 +345,18 @@ pub(crate) fn hooks_ptr() -> *const DriverHook {
 }
 
 #[inline]
-pub(crate) fn write_stderr(bytes: &[u8]) {
-    unsafe { shim_write_stderr(bytes.as_ptr(), bytes.len()) };
+pub(crate) fn record_tid(system: u32) -> u32 {
+    cupti_ops::activity_thread_id(
+        crate::api::THREAD_ID_TYPE.load(Ordering::Relaxed),
+        unsafe { pthread_self() } as u32,
+        system,
+    )
+}
+
+pub(crate) fn current_record_tid() -> u32 {
+    let (mut pid, mut tid) = (0, 0);
+    ensure_tid_pid(&mut pid, &mut tid);
+    record_tid(tid)
 }
 
 #[inline]
@@ -365,6 +416,10 @@ pub(crate) fn users_exiting() -> bool {
 
 #[inline]
 pub(crate) fn in_fork_child() -> bool {
+    let marker = FORK_MARKER.load(Ordering::Acquire);
+    if !marker.is_null() && unsafe { marker.read_volatile() } == 0 {
+        unsafe { on_fork() };
+    }
     GENERATION.load(Ordering::Relaxed) == u32::MAX
 }
 
@@ -421,6 +476,25 @@ pub(crate) fn foreign_pid() -> bool {
     OWNER.load(Ordering::Relaxed) != cur
 }
 
+// Where supported, Linux wipes this page before even the first child handler.
+// Dispatch checks the marker and generation without a syscall.
+static FORK_MARKER: AtomicPtr<u8> = AtomicPtr::new(null_mut());
+
+fn install_fork_marker() -> bool {
+    const MADV_WIPEONFORK: c_int = 18;
+    let page = crate::ffi::mmap_anon(TLS_PAGE_BYTES);
+    if page.is_null() {
+        return false;
+    }
+    if unsafe { madvise(page, TLS_PAGE_BYTES, MADV_WIPEONFORK) } != 0 {
+        unsafe { crate::ffi::munmap_anon(page, TLS_PAGE_BYTES) };
+        return false;
+    }
+    unsafe { page.cast::<u8>().write(1) };
+    FORK_MARKER.store(page.cast(), Ordering::Release);
+    true
+}
+
 unsafe extern "C" fn on_fork() {
     let g = ring::fork_event(GENERATION.load(Ordering::Relaxed), true, true);
     GENERATION.store(g, Ordering::SeqCst);
@@ -428,7 +502,7 @@ unsafe extern "C" fn on_fork() {
 
 pub(crate) fn claim_user(close: bool) -> bool {
     let mut old = USERS.load(Ordering::Relaxed);
-    loop {
+    for _ in 0..256 {
         let next = ring::gate(old, close, GENERATION.load(Ordering::Relaxed));
         if next == old {
             return false;
@@ -438,13 +512,15 @@ pub(crate) fn claim_user(close: bool) -> bool {
             Err(cur) => old = cur,
         }
     }
+    false
 }
 
 pub(crate) fn can_call() -> bool {
-    ring::callback_open(
-        USERS.load(Ordering::Acquire),
-        GENERATION.load(Ordering::Relaxed),
-    )
+    !in_fork_child()
+        && ring::callback_open(
+            USERS.load(Ordering::Acquire),
+            GENERATION.load(Ordering::Relaxed),
+        )
 }
 
 #[no_mangle]
@@ -484,7 +560,7 @@ pub(crate) fn callback_leave() {
     ACTIVE_CALLBACKS.fetch_sub(1, Ordering::Release);
 }
 
-pub(crate) fn ensure_tid_pid(out_pid: &mut u32, out_tid: &mut u32) {
+pub(crate) fn ensure_tid_pid(out_pid: &mut u32, out_tid: &mut u32) -> bool {
     let core = tls_core();
     unsafe {
         if (*core).tid == 0 {
@@ -493,14 +569,16 @@ pub(crate) fn ensure_tid_pid(out_pid: &mut u32, out_tid: &mut u32) {
         }
         *out_pid = (*core).pid;
         *out_tid = (*core).tid;
+        (*core).scoped_drain != 0
     }
 }
 
 unsafe extern "C" fn tls_page_dtor(ptr: *mut c_void) {
-    let emerg = TLS_EMERGENCY.0.get().cast::<c_void>();
-    if ptr.is_null() || ptr == emerg {
+    if ptr.is_null() {
         return;
     }
+    // Another pthread destructor may reenter us after this slot is recycled.
+    unsafe { (*tls_core()).tls_page_ptr = null_mut() };
     let p = ptr as usize;
     let base = TLS_POOL.0.get() as usize;
     let total = TLS_POOL_SLOTS * TLS_PAGE_BYTES;
@@ -516,7 +594,7 @@ unsafe extern "C" fn tls_page_dtor(ptr: *mut c_void) {
 }
 
 #[inline(never)]
-fn tls_page_alloc() -> *mut u8 {
+fn tls_page_alloc() -> Option<*mut u8> {
     if TLS_KEY_STATE.load(Ordering::Acquire) == 0
         && TLS_KEY_STATE
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -527,8 +605,17 @@ fn tls_page_alloc() -> *mut u8 {
         TLS_KEY.store(key, Ordering::Release);
         TLS_KEY_STATE.store(if rc == 0 { 2 } else { -1 }, Ordering::Release);
     }
-    while TLS_KEY_STATE.load(Ordering::Acquire) == 1 {
+    for _ in 0..4096 {
+        if in_fork_child() {
+            return None;
+        }
+        if TLS_KEY_STATE.load(Ordering::Acquire) != 1 {
+            break;
+        }
         crate::ffi::yield_now();
+    }
+    if TLS_KEY_STATE.load(Ordering::Acquire) != 2 {
+        return None;
     }
     let mut slot: *mut u8 = null_mut();
     let start = TLS_HINT.fetch_add(1, Ordering::Relaxed);
@@ -549,68 +636,75 @@ fn tls_page_alloc() -> *mut u8 {
         }
     }
     if slot.is_null() {
-        let m = crate::ffi::mmap_anon(TLS_PAGE_BYTES).cast::<u8>();
-        slot = if !m.is_null() {
-            m
-        } else {
-            TLS_EMERGENCY.0.get().cast::<u8>()
-        };
+        slot = crate::ffi::mmap_anon(TLS_PAGE_BYTES).cast();
+        if slot.is_null() {
+            return None;
+        }
     }
-    unsafe { (*tls_core()).tls_page_ptr = slot };
-    if TLS_KEY_STATE.load(Ordering::Acquire) == 2 && slot != TLS_EMERGENCY.0.get().cast::<u8>() {
-        let _ =
-            unsafe { crate::ffi::tls_set_specific(TLS_KEY.load(Ordering::Acquire), slot.cast()) };
+    let core = tls_core();
+    if unsafe { crate::ffi::tls_set_specific(TLS_KEY.load(Ordering::Acquire), slot.cast()) } != 0 {
+        unsafe { tls_page_dtor(slot.cast()) };
+        return None;
     }
-    slot
+    unsafe { (*core).tls_page_ptr = slot };
+    Some(slot)
 }
 
+// An unavailable page is retryable. Never publish shared mutable fallback state.
 #[inline]
-pub(crate) fn tls_page() -> *mut u8 {
+pub(crate) fn tls_page() -> Option<*mut u8> {
     let p = unsafe { (*tls_core()).tls_page_ptr };
-    if !p.is_null() {
-        p
-    } else {
+    if p.is_null() {
         tls_page_alloc()
+    } else {
+        Some(p)
     }
 }
 
-// The page is zeroed on first use and before pool reuse. Atomic access
-// also permits reentry during an error report.
 #[inline]
-fn last_error_slot() -> *mut AtomicU32 {
-    unsafe { tls_page().add(TLS_OFF_LAST_ERROR).cast() }
+fn last_error_slot() -> Option<*mut AtomicU32> {
+    Some(unsafe { tls_page()?.add(TLS_OFF_LAST_ERROR).cast() })
 }
 
 #[inline]
 pub(crate) fn set_last_error(rc: c_int) -> c_int {
+    if in_fork_child() {
+        return rc;
+    }
     if rc != 0 {
-        unsafe { (*last_error_slot()).store(rc as u32, Ordering::Relaxed) };
+        if let Some(slot) = last_error_slot() {
+            unsafe { (*slot).store(rc as u32, Ordering::Relaxed) };
+        }
     }
     rc
 }
 
 pub(crate) fn take_last_error() -> c_int {
-    unsafe { (*last_error_slot()).swap(0, Ordering::Relaxed) as c_int }
+    if in_fork_child() {
+        return 0;
+    }
+    let Some(slot) = last_error_slot() else {
+        return 0;
+    };
+    unsafe { (*slot).swap(0, Ordering::Relaxed) as c_int }
 }
 
-#[inline]
-pub(crate) fn ext_stack() -> *mut Stack {
-    unsafe { tls_page().add(TLS_OFF_STACK).cast::<Stack>() }
-}
-
-pub(crate) fn reset_stack() {
+fn ext_stack() -> Option<*mut Stack> {
+    let stack = unsafe { tls_page()?.add(TLS_OFF_STACK).cast::<Stack>() };
     let cur_epoch = generation();
     let core = tls_core();
     if unsafe { (*core).epoch } != cur_epoch {
-        unsafe { (*ext_stack()).reset() };
-        unsafe { (*core).epoch = cur_epoch };
+        unsafe {
+            (*stack).reset();
+            (*core).epoch = cur_epoch;
+        }
     }
+    Some(stack)
 }
 
 pub(crate) fn ext_stack_reset_and_get(want_stack: bool) -> *const Stack {
-    reset_stack();
     if want_stack {
-        ext_stack() as *const Stack
+        ext_stack().unwrap_or(null_mut())
     } else {
         null()
     }
@@ -626,7 +720,10 @@ pub(crate) unsafe fn nvtx_tls(
         *depth = core::ptr::addr_of_mut!((*core).nvtx_depth);
         *rgen = core::ptr::addr_of_mut!((*core).nvtx_range_gen);
         *repoch = core::ptr::addr_of_mut!((*core).nvtx_range_ep);
-        tls_page().add(TLS_OFF_NVTX).cast::<NvtxFrame>()
+        let Some(page) = tls_page() else {
+            return null_mut();
+        };
+        page.add(TLS_OFF_NVTX).cast::<NvtxFrame>()
     }
 }
 
@@ -729,7 +826,12 @@ fn configure_nvtx_injection_env() {
 
 #[no_mangle]
 pub(crate) extern "C" fn rust_cupti_init() {
-    let registered = !foreign_pid() && unsafe { pthread_atfork(None, None, Some(on_fork)) } == 0;
+    // Older QEMU can report madvise success without wiping the page.
+    // Always install the wipe marker as the primary pre-userspace signal,
+    // and require child-only pthread_atfork registration to succeed.
+    let _ = install_fork_marker();
+    let atfork_ok = unsafe { pthread_atfork(None, None, Some(on_fork)) } == 0;
+    let registered = !foreign_pid() && atfork_ok;
     if !registered {
         let g = ring::fork_event(GENERATION.load(Ordering::Relaxed), false, false);
         GENERATION.store(g, Ordering::SeqCst);
@@ -761,6 +863,12 @@ pub(crate) extern "C" fn rust_cupti_shutdown() {
     if !in_fork_child() {
         profiler::profiler_shutdown();
     }
+    if prev == 0 {
+        let marker = FORK_MARKER.swap(null_mut(), Ordering::AcqRel);
+        if !marker.is_null() {
+            unsafe { crate::ffi::munmap_anon(marker.cast(), TLS_PAGE_BYTES) };
+        }
+    }
 }
 
 #[no_mangle]
@@ -768,8 +876,8 @@ unsafe extern "C" fn rs_cupti_activity_push_ext_corr(kind: u32, id: u64) -> c_in
     if in_fork_child() || users_exiting() || inside_or_resolve() {
         return set_last_error(12);
     }
-    reset_stack();
-    set_last_error(unsafe { (*ext_stack()).push(kind as usize, id) })
+    let Some(stack) = ext_stack() else { return 12 };
+    set_last_error(unsafe { (*stack).push(kind as usize, id) })
 }
 export_cupti!(cuptiActivityPushExternalCorrelationId => rs_cupti_activity_push_ext_corr);
 
@@ -782,8 +890,8 @@ unsafe extern "C" fn rs_cupti_activity_pop_ext_corr(kind: u32, out: *mut u64) ->
     {
         return set_last_error(1);
     }
-    reset_stack();
-    let (rc, val) = unsafe { (*ext_stack()).pop(kind as usize) };
+    let Some(stack) = ext_stack() else { return 12 };
+    let (rc, val) = unsafe { (*stack).pop(kind as usize) };
     if rc == 0 && !out.is_null() {
         unsafe { *out = val };
     }
@@ -791,23 +899,66 @@ unsafe extern "C" fn rs_cupti_activity_pop_ext_corr(kind: u32, out: *mut u64) ->
 }
 export_cupti!(cuptiActivityPopExternalCorrelationId => rs_cupti_activity_pop_ext_corr);
 
-pub(crate) fn activity_flush_all_rs(_flags: u32) -> c_int {
+pub(crate) fn activity_flush_all_rs(flags: u32) -> c_int {
+    flush_scope(null_mut(), 0, flags)
+}
+
+// Only the outer flush under begin() writes this thread's filter. Never
+// allocate a page for ordinary refills.
+pub(crate) fn drain_filter() -> (u32, u32) {
+    let page = unsafe { (*tls_core()).tls_page_ptr };
+    if page.is_null() {
+        (0, 0)
+    } else {
+        unsafe { page.add(TLS_OFF_DRAIN).cast::<(u32, u32)>().read() }
+    }
+}
+
+fn set_drain_filter(filter: (u32, u32)) -> bool {
+    let Some(page) = tls_page() else { return false };
+    unsafe {
+        page.add(TLS_OFF_DRAIN).cast::<(u32, u32)>().write(filter);
+        (*tls_core()).scoped_drain = u32::from(filter != (0, 0));
+    }
+    true
+}
+
+fn flush_scope(ctx: *mut c_void, stream: u32, flags: u32) -> c_int {
+    if flags & !1 != 0 {
+        return 1;
+    }
     if !begin() {
         return 12;
     }
     let _errno = SavedErrno::new();
-    let start = if (loader::current_mask() & (1u64 << 17)) != 0 {
+    match callbacks() {
+        Ok(Some(_)) => {}
+        other => {
+            finish();
+            return other.err().unwrap_or(7);
+        }
+    }
+    let context = crate::registries::context_id(ctx);
+    let scoped = !ctx.is_null() || stream != 0;
+    if (!ctx.is_null() && context == 0) || (scoped && !set_drain_filter((context, stream))) {
+        finish();
+        return 12;
+    }
+    let start = if !scoped && (loader::current_mask() & (1u64 << 17)) != 0 {
         timestamp()
     } else {
         0
     };
-    etbl::etbl_drain(true);
-    unsafe { timing::gpu_flush(false) };
-    unsafe { graphs::poll_graphs(false) };
+    etbl::etbl_drain(flags & 1 != 0);
+    unsafe { timing::gpu_flush(false, (context, stream), flags & 1 != 0) };
+    unsafe { graphs::poll_graphs(false, (context, stream), flags & 1 != 0) };
     if start != 0 {
         activities::flush_overhead(start);
     }
-    let flushed = buffers::flush_buffers();
+    if scoped {
+        set_drain_filter((0, 0));
+    }
+    let flushed = buffers::flush_buffers((context, stream));
     finish();
     if flushed {
         0
@@ -823,8 +974,8 @@ unsafe extern "C" fn rs_cupti_activity_flush_all(flags: u32) -> c_int {
 export_cupti!(cuptiActivityFlushAll => rs_cupti_activity_flush_all);
 
 #[no_mangle]
-unsafe extern "C" fn rs_cupti_activity_flush(_ctx: *mut c_void, _stream: u32, flags: u32) -> c_int {
-    unsafe { rs_cupti_activity_flush_all(flags) }
+unsafe extern "C" fn rs_cupti_activity_flush(ctx: *mut c_void, stream: u32, flags: u32) -> c_int {
+    set_last_error(flush_scope(ctx, stream, flags))
 }
 export_cupti!(cuptiActivityFlush => rs_cupti_activity_flush);
 
@@ -839,9 +990,9 @@ unsafe extern "C" fn rs_cupti_activity_reg_timestamp_cb(read_ticks: *mut c_void)
     let _errno = SavedErrno::new();
     let changed = CLOCK_FN.load(Ordering::Acquire) != read_ticks;
     if changed {
-        etbl::etbl_drain(true);
-        unsafe { graphs::poll_graphs(true) };
-        unsafe { timing::gpu_flush(true) };
+        etbl::etbl_drain(false);
+        unsafe { graphs::poll_graphs(true, (0, 0), false) };
+        unsafe { timing::gpu_flush(true, (0, 0), false) };
         TICKS_PER_NS.store(measure_clock_rate(cb).to_bits(), Ordering::Release);
     }
     CLOCK_FN.store(read_ticks, Ordering::Release);
@@ -858,24 +1009,17 @@ unsafe extern "C" fn rs_cupti_activity_reg_callbacks(
     request_buffer: *mut c_void,
     complete_buffer: *mut c_void,
 ) -> c_int {
-    if request_buffer.is_null()
-        || complete_buffer.is_null()
-        || inside_or_resolve()
-        || in_fork_child()
-        || USERS.load(Ordering::Relaxed) != 0
-    {
+    let (Some(request), Some(complete)) = (
+        unsafe { crate::fn_from_ptr::<BufferRequest>(request_buffer) },
+        unsafe { crate::fn_from_ptr::<BufferComplete>(complete_buffer) },
+    ) else {
         return set_last_error(1);
-    }
-    let prev_req = REQUEST_FN.load(Ordering::Acquire);
-    let prev_cmp = COMPLETE_FN.load(Ordering::Acquire);
-    if !prev_req.is_null()
-        && (prev_req != request_buffer || prev_cmp != complete_buffer)
-        && activity_flush_all_rs(1) != 0
-    {
+    };
+    if !begin() {
         return set_last_error(12);
     }
-    COMPLETE_FN.store(complete_buffer, Ordering::Release);
-    REQUEST_FN.store(request_buffer, Ordering::Release);
-    0
+    let rc = publish_callbacks(Some(Callbacks { request, complete }));
+    finish();
+    set_last_error(rc)
 }
 export_cupti!(cuptiActivityRegisterCallbacks => rs_cupti_activity_reg_callbacks);

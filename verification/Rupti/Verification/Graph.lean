@@ -113,6 +113,15 @@ theorem conservation (q : graph.StampRing) (submit : Bool) (h : valid q) :
   simp_all [global_simps,U64.rMax]
   scalar_tac
 
+theorem retireHead (q : graph.StampRing) (h : valid q) (hp : 0 < q.pending.val) :
+    graph.transition q false ⦃ r =>
+      r.head.val = (q.head.val + 1) % 64 ∧ r.pending.val + 1 = q.pending.val ∧
+      r.lost = q.lost ⦄ := by
+  unfold valid at h
+  unfold graph.transition CoreModels.core.num.U64.saturating_add
+    CoreModels.rust_primitives.arithmetic.saturating_add_u64
+  step*
+
 @[step] theorem offsetSafe (raw : U64) (offset : I64) :
     graph.host_stamp raw offset ⦃ t => t.val ≤ U64.max ⦄ := by
   unfold graph.host_stamp CoreModels.core.num.I64.unsigned_abs

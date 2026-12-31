@@ -254,6 +254,8 @@ struct EtblTls {
     api_sync: [u32; 4],
     api_ctx_uid: [u32; 4],
     api_flags: [u8; 4],
+    api_tid: [u32; 4],
+    frame_stream: [*mut c_void; 4],
     api_stream: [*mut c_void; 4],
     api_event: [*mut c_void; 4],
     k_func: *mut c_void,
@@ -292,6 +294,7 @@ struct EtblTls {
     g_inst_slot: *mut GraphEntry,
     g_inst_out: *mut *mut c_void,
     g_inst_dyn: *mut DynStamps,
+    g_launch_depth: u32,
     g_launch_slot: *mut GraphEntry,
     updating: *mut GraphEntry,
     replacement: *mut DynStamps,
@@ -336,8 +339,8 @@ static SYM_STREAM_PRIO: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CAP_INFO: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 #[inline]
-fn tls_ptr() -> *mut EtblTls {
-    unsafe { ffi::etbl_tls_page().add(TLS_OFF_ETBL).cast::<EtblTls>() }
+fn tls_ptr() -> Option<*mut EtblTls> {
+    Some(unsafe { ffi::etbl_tls_page()?.add(TLS_OFF_ETBL).cast() })
 }
 
 #[inline]
@@ -358,10 +361,8 @@ unsafe fn table_fn<F: Copy>(tbl: &AtomicPtr<*const c_void>, idx: usize) -> Optio
     unsafe { crate::fn_from_ptr::<F>(ptr) }
 }
 
-fn lock_sync() {
-    while ETBL_SYNC_LOCK.swap(true, Ordering::Acquire) {
-        ffi::yield_now();
-    }
+fn lock_sync() -> bool {
+    crate::state::acquire(&ETBL_SYNC_LOCK)
 }
 
 fn unlock_sync() {
@@ -496,11 +497,12 @@ pub(crate) extern "C" fn etbl_active() -> bool {
 }
 
 pub(crate) fn etbl_in_internal_cb() -> bool {
-    unsafe { (*tls_ptr()).in_alloc }
+    let Some(tls) = tls_ptr() else { return true };
+    unsafe { (*tls).in_alloc }
 }
 
 pub(crate) fn etbl_set_in_alloc(v: bool) -> bool {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return true };
     let prev = unsafe { (*tls).in_alloc };
     unsafe { (*tls).in_alloc = v };
     prev
@@ -532,28 +534,33 @@ impl Drop for InAllocGuard {
 }
 
 pub(crate) fn etbl_in_hw_cb() -> bool {
-    unsafe { (*tls_ptr()).in_hw_cb }
+    let Some(tls) = tls_ptr() else { return false };
+    unsafe { (*tls).in_hw_cb }
 }
 
 pub(crate) fn etbl_tls_depth() -> u32 {
-    unsafe { (*tls_ptr()).depth }
+    let Some(tls) = tls_ptr() else { return 0 };
+    unsafe { (*tls).depth }
 }
 
 pub(crate) fn etbl_tls_corr_id() -> u32 {
-    unsafe { (*tls_ptr()).corr_id }
+    let Some(tls) = tls_ptr() else { return 0 };
+    unsafe { (*tls).corr_id }
 }
 
 pub(crate) fn etbl_tls_reset_epoch() {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     unsafe {
         abort_held_rings(tls);
         (*tls).depth = 0;
+        (*tls).g_launch_depth = 0;
         (*tls).outer_reported = false;
     }
 }
 
 pub(crate) fn etbl_tls_reset_qmd_cache() {
-    let cache = unsafe { (*tls_ptr()).qmd_cache };
+    let Some(tls) = tls_ptr() else { return };
+    let cache = unsafe { (*tls).qmd_cache };
     unsafe { qmd::qmd_reset_cache(cache) };
 }
 
@@ -600,7 +607,7 @@ fn find_ring(ctx: *mut c_void) -> c_int {
     if ctx.is_null() {
         return -1;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return -1 };
     let last_ctx = unsafe { (*tls).last_ctx };
     let last_ring = unsafe { (*tls).last_ring };
     if last_ctx == ctx {
@@ -755,7 +762,7 @@ pub(crate) fn etbl_stream_capturing(stream: *mut c_void) -> bool {
     if ffi::capture_depth() == 0 {
         return false;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return true };
     if unsafe { (*tls).api_capturing_known } {
         return unsafe { (*tls).api_capturing };
     }
@@ -770,7 +777,7 @@ pub(crate) fn acquire_ring(ctx: *mut c_void) -> c_int {
     r.active.fetch_add(1, Ordering::SeqCst);
     if r.ctx.load(Ordering::SeqCst) != ctx as usize {
         r.active.fetch_sub(1, Ordering::Release);
-        let tls = tls_ptr();
+        let Some(tls) = tls_ptr() else { return -1 };
         if unsafe { (*tls).last_ring } == idx {
             unsafe {
                 (*tls).last_ctx = null_mut();
@@ -885,7 +892,8 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
     }
     ffi::remember_context(ctx, dev_ord as u32);
     r.dev.store(dev_ord, Ordering::Release);
-    r.ctx_uid.store(ffi::uid(ctx), Ordering::Release);
+    r.ctx_uid
+        .store(crate::registries::context_id(ctx), Ordering::Release);
     r.default_stream_ptr.store(0, Ordering::Relaxed);
     unsafe {
         *r.storage.get() = RingStorage {
@@ -900,7 +908,9 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
     r.cached_head.store(0, Ordering::Relaxed);
     r.tail.store(0, Ordering::Relaxed);
     r.ctx.store(ctx as usize, Ordering::Release);
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else {
+        return claimed as c_int;
+    };
     unsafe {
         (*tls).last_ctx = ctx;
         (*tls).last_ring = claimed as c_int;
@@ -909,7 +919,7 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
 }
 
 fn ensure_ring_stream(ctx: *mut c_void, strm: *mut c_void) -> c_int {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return -1 };
     let idx = find_ring(ctx);
     if let Some(r) = ring_at(idx) {
         if r.cal_clock.load(Ordering::Acquire) != ffi::dyn_clock_fn().cast_mut()
@@ -969,7 +979,13 @@ unsafe fn zero_host_slot(host: *mut HwStampSlot, slot: usize) {
 
 // Returns: 0 = break scan, 1 = skip (not ready, set advancing=false), 2 = done/retire slot,
 // 3 = slot was already HW_ST_DONE.
-unsafe fn drain_one_slot(idx: usize, storage: RingStorage, slot: usize, flush: bool) -> u8 {
+unsafe fn drain_one_slot(
+    idx: usize,
+    storage: RingStorage,
+    slot: usize,
+    flush: bool,
+    force: bool,
+) -> u8 {
     let st = unsafe { (*storage.state.add(slot)).load(Ordering::Acquire) };
     if st == HW_ST_FREE {
         return if flush { 1 } else { 0 };
@@ -984,24 +1000,39 @@ unsafe fn drain_one_slot(idx: usize, storage: RingStorage, slot: usize, flush: b
     }
     let rep = unsafe { &*storage.host.add(slot) };
     let meta = unsafe { &*storage.meta.add(slot) };
-    if st == HW_ST_QMD {
+    // A forced record still owns its hardware slot until DMA completes.
+    const REPORTED: u8 = 128;
+    let reported = st & REPORTED != 0;
+    if !reported
+        && !crate::buffers::selected(crate::state::drain_filter(), (meta.context, meta.stream))
+    {
+        return 1;
+    }
+    let incomplete = || {
+        if force && !reported {
+            crate::emit_work_rs(meta, 0, 0, 0);
+            unsafe { (*storage.state.add(slot)).store(st | REPORTED, Ordering::Release) };
+        }
+        u8::from(flush)
+    };
+    if st & !REPORTED == HW_ST_QMD {
         let bt = rep.begin.timestamp.load(Ordering::Acquire);
         let et = rep.end.timestamp.load(Ordering::Acquire);
         if bt == 0 || et == 0 {
-            return if flush { 1 } else { 0 };
+            return incomplete();
         }
-        if !unsafe { timing::hw_emit_qmd_pair(idx, bt, et, meta) } {
+        if !reported && !unsafe { timing::hw_emit_qmd_pair(idx, bt, et, meta) } {
             ffi::lost_etbl();
         }
     } else {
         let bp = rep.begin.payload.load(Ordering::Acquire);
         let ep = rep.end.payload.load(Ordering::Acquire);
         if bp == 0 || ep == 0 {
-            return if flush { 1 } else { 0 };
+            return incomplete();
         }
         let bt = rep.begin.timestamp.load(Ordering::Relaxed);
         let et = rep.end.timestamp.load(Ordering::Relaxed);
-        if !unsafe { timing::hw_emit_pair(idx, bp, bt, ep, et, meta) } {
+        if !reported && !unsafe { timing::hw_emit_pair(idx, bp, bt, ep, et, meta) } {
             ffi::lost_etbl();
         }
     }
@@ -1013,10 +1044,7 @@ fn acquire_drain_lock(r: &HwCtxRing, retiring: bool) -> bool {
     if !retiring {
         return !r.drain_busy.swap(true, Ordering::Acquire);
     }
-    while r.drain_busy.swap(true, Ordering::Acquire) {
-        ffi::yield_now();
-    }
-    true
+    crate::state::acquire(&r.drain_busy)
 }
 
 fn maybe_recalibrate(idx: usize, r: &HwCtxRing) {
@@ -1027,7 +1055,7 @@ fn maybe_recalibrate(idx: usize, r: &HwCtxRing) {
     }
 }
 
-fn drain_ring_inner(idx: usize, flush: bool, retiring: bool) {
+fn drain_ring_inner(idx: usize, flush: bool, retiring: bool, force: bool) {
     let Some(r) = HW_RINGS.get(idx) else {
         return;
     };
@@ -1061,7 +1089,7 @@ fn drain_ring_inner(idx: usize, flush: bool, retiring: bool) {
     for i in 0..limit {
         let seq = head.wrapping_add(i as u64);
         let slot = (seq as usize) & (HW_RING_CAP - 1);
-        match unsafe { drain_one_slot(idx, storage, slot, flush) } {
+        match unsafe { drain_one_slot(idx, storage, slot, flush, force) } {
             0 => break,
             1 => advancing = false,
             3 => {
@@ -1088,24 +1116,24 @@ fn drain_ring_inner(idx: usize, flush: bool, retiring: bool) {
     r.drain_busy.store(false, Ordering::Release);
 }
 
-fn drain_ring(idx: usize, flush: bool) {
+fn drain_ring(idx: usize, flush: bool, force: bool) {
     let Some(r) = HW_RINGS.get(idx) else {
         return;
     };
     r.active.fetch_add(1, Ordering::SeqCst);
     if r.ctx.load(Ordering::SeqCst) > 2 {
-        drain_ring_inner(idx, flush, false);
+        drain_ring_inner(idx, flush, false, force);
     }
     r.active.fetch_sub(1, Ordering::Release);
 }
 
-pub(crate) fn etbl_drain(flush: bool) {
+pub(crate) fn etbl_drain(force: bool) {
     if !etbl_active() || ffi::in_fork_child() {
         return;
     }
     for (i, r) in HW_RINGS.iter().enumerate() {
         if r.ctx.load(Ordering::Acquire) > 2 {
-            drain_ring(i, flush);
+            drain_ring(i, true, force);
         }
     }
 }
@@ -1124,7 +1152,7 @@ pub(crate) fn etbl_recalibrate_all() {
 }
 
 fn clear_tls_ring_cache(idx: usize) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if unsafe { (*tls).last_ring } == idx as c_int {
         unsafe {
             (*tls).last_ctx = null_mut();
@@ -1168,7 +1196,7 @@ fn reclaim_deferred() {
 
 fn wait_ring_quiescent(r: &HwCtxRing) -> bool {
     let mut wait_start: u64 = 0;
-    loop {
+    for _ in 0..1_000_000 {
         let act = r.active.load(Ordering::SeqCst);
         let elapsed = if act != 0 {
             let now = ffi::clock_ns(CLOCK_MONOTONIC);
@@ -1188,6 +1216,7 @@ fn wait_ring_quiescent(r: &HwCtxRing) -> bool {
         }
         ffi::yield_now();
     }
+    false
 }
 
 fn retire_one_ring(
@@ -1202,7 +1231,7 @@ fn retire_one_ring(
         clear_tls_ring_cache(i);
         return;
     }
-    drain_ring_inner(i, true, true);
+    drain_ring_inner(i, true, true, false);
     let tmod = unsafe { qmd::qmd_teardown_ring(i as c_int) };
     let old = unsafe { *r.storage.get() };
     unsafe { *r.storage.get() = RingStorage::empty() };
@@ -1270,11 +1299,11 @@ pub(crate) unsafe fn valid_pb(pb: *mut *mut c_void) -> bool {
 fn reserve_slot_inner(r: &HwCtxRing, ring_idx: usize, out_slot: &mut u32) -> c_int {
     let mut tail = r.tail.load(Ordering::Relaxed);
     let mut head = r.cached_head.load(Ordering::Acquire);
-    loop {
+    for _ in 0..1024 {
         if tail.wrapping_sub(head) >= (HW_RING_CAP - 64) as u64 {
             head = r.head.load(Ordering::Acquire);
             if tail.wrapping_sub(head) >= (HW_RING_CAP - 64) as u64 {
-                drain_ring(ring_idx, false);
+                drain_ring(ring_idx, false, false);
                 head = r.head.load(Ordering::Acquire);
             }
             r.cached_head.store(head, Ordering::Release);
@@ -1302,6 +1331,8 @@ fn reserve_slot_inner(r: &HwCtxRing, ring_idx: usize, out_slot: &mut u32) -> c_i
             Err(cur) => tail = cur,
         }
     }
+    ffi::lost_etbl();
+    -1
 }
 
 pub(crate) fn ring_info(ridx: c_int) -> Option<(u64, c_int, u32)> {
@@ -1343,7 +1374,7 @@ pub(crate) unsafe fn match_graph_node(
     ordinal: u32,
     m: *mut QmdNodeMatch,
 ) -> bool {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return false };
     unsafe {
         graphs::etbl_graph_qmd_match(
             (*tls).g_launch_slot,
@@ -1410,7 +1441,7 @@ fn api_enabled(pub_dom: u32, cbid: u32, mask: u64) -> bool {
 }
 
 fn graph_begin_inst(ctx: *mut c_void, params: *const c_void, mask: u64) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     unsafe {
         (*tls).g_inst_slot = null_mut();
         (*tls).g_inst_out = null_mut();
@@ -1445,7 +1476,7 @@ fn graph_begin_inst(ctx: *mut c_void, params: *const c_void, mask: u64) {
 }
 
 fn graph_end_inst(rc: c_int) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     let (slot, ph_exec, ds) = unsafe {
         let s = (*tls).g_inst_slot;
         let o = (*tls).g_inst_out;
@@ -1488,8 +1519,15 @@ fn graph_launch_whole(
     let dev =
         ring_at(find_ring(ctx)).map_or_else(ffi::tls_device, |r| r.dev.load(Ordering::Acquire));
     whole.device = dev.max(0) as u32;
-    whole.context = ffi::uid(ctx);
-    whole.stream = ffi::uid(strm);
+    whole.context = crate::registries::context_id(ctx);
+    whole.stream = resolve_stream(
+        ctx,
+        ring_at(find_ring(ctx)),
+        true,
+        strm,
+        strm,
+        ffi::gettid(),
+    );
     whole.graph = g_id.max(1);
     if whole.kind != 0 && !ffi::dyn_capturing(strm) {
         let prev = etbl_set_in_alloc(true);
@@ -1526,7 +1564,14 @@ fn graph_launch_qmd(
     w.id = corr_id;
     w.device = qr.dev.load(Ordering::Acquire) as u32;
     w.context = qr.ctx_uid.load(Ordering::Acquire);
-    w.stream = ffi::uid(strm);
+    w.stream = resolve_stream(
+        ctx,
+        ring_at(find_ring(ctx)),
+        true,
+        strm,
+        strm,
+        ffi::gettid(),
+    );
     w.graph = ffi::uid(exec).max(1);
     unsafe {
         (*tls).g_launch_work = w;
@@ -1546,22 +1591,29 @@ fn graph_launch_qmd(
     true
 }
 
-fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid: u32) {
-    let tls = tls_ptr();
+fn graph_begin_launch(domain: u32, cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, tid: u32) {
+    // Runtime and driver launches share the exec/stream ABI. Only the frame
+    // that starts timing may use the TLS ticket or lock the graph entry.
+    if unsafe { (*tls).g_launch_depth } != 0 {
+        return;
+    }
+    let ctx = cb.context;
+    let params = cb.function_params;
+    let mut strm = null_mut();
+    if !api_stream(domain, cbid, params, &mut strm) {
+        return;
+    }
+    let exec = unsafe { *params.cast::<*mut c_void>() };
+    if exec.is_null() {
+        return;
+    }
+    let corr_id = unsafe { (*tls).corr_id };
     unsafe {
+        (*tls).g_launch_depth = (*tls).depth;
         (*tls).g_launch_slot = null_mut();
         (*tls).in_graph_replay = false;
         (*tls).in_graph_qmd = false;
         (*tls).g_node_seq = 0;
-    }
-    if params.is_null() {
-        return;
-    }
-    let p = params.cast::<*mut c_void>();
-    let exec = unsafe { *p };
-    let strm = unsafe { *p.add(1) };
-    if exec.is_null() {
-        return;
     }
     let mut info = EtblGraphLaunchInfo::zeroed();
     let slot = unsafe { graphs::etbl_graph_launch_lock(exec, &mut info) };
@@ -1592,7 +1644,11 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
     w.kind = kernel_kind_from_mask(mask);
     w.id = corr_id;
     w.device = r_ref.map_or(0, |r| r.dev.load(Ordering::Acquire) as u32);
-    w.context = if ctx.is_null() { 1 } else { ffi::uid(ctx) };
+    w.context = if ctx.is_null() {
+        1
+    } else {
+        crate::registries::context_id(ctx)
+    };
     w.stream = resolve_stream(ctx, r_ref, true, strm, strm, tid);
     w.graph = ffi::uid(exec).max(1);
     unsafe {
@@ -1604,11 +1660,15 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
 }
 
 fn graph_end_launch(rc: c_int) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
+    if unsafe { (*tls).g_launch_depth != (*tls).depth } {
+        return;
+    }
+    unsafe { (*tls).g_launch_depth = 0 };
     let ticket = unsafe { (*tls).whole_ticket };
     if ticket != 0 {
         let prev = etbl_set_in_alloc(true);
-        unsafe { timing::gpu_end_rs(ticket, rc == 0) };
+        unsafe { timing::gpu_end_rs(ticket, rc == 0, 0, 0) };
         unsafe { (*tls).whole_ticket = 0 };
         let _ = etbl_set_in_alloc(prev);
     }
@@ -1657,7 +1717,7 @@ fn ctx_uid(tls: *mut EtblTls, ctx: *mut c_void) -> u32 {
             }
         }
     }
-    ffi::uid(ctx)
+    crate::registries::context_id(ctx)
 }
 
 fn update_begin(id: u32, params: *const c_void, tls: *mut EtblTls) {
@@ -1758,8 +1818,7 @@ fn api_stream(domain: u32, id: u32, params: *const c_void, out: &mut *mut c_void
 fn capture_leaf(domain: u32, id: u32, params: *const c_void) {
     if params.is_null()
         || ffi::capture_depth() == 0
-        || (domain == 6 && (id == 295 || id == 436))
-        || (domain == 7 && (id == 147 || id == 247))
+        || activity::etbl_sync_stream_arg_slot(domain, id) >= 0
     {
         return;
     }
@@ -1793,12 +1852,7 @@ fn driver_enter_hooks(cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, mask: u6
     if hw_stamp::etbl_is_graph_inst(cbid) {
         graph_begin_inst(cb.context, cb.function_params, mask);
     } else if cbid == 514 || cbid == 515 {
-        graph_begin_launch(
-            cb.context,
-            cb.function_params,
-            unsafe { (*tls).corr_id },
-            tid,
-        );
+        graph_begin_launch(6, cbid, cb, tls, tid);
     } else if hw_stamp::etbl_is_graph_update(cbid) {
         update_begin(cbid, cb.function_params, tls);
     } else if cbid == 11 || cbid == 322 {
@@ -1824,15 +1878,16 @@ fn check_stream_capture_add(s: *mut c_void) {
 }
 
 fn driver_exit_capture(cbid: u32, rc: c_int, params: *const c_void) {
+    let Some(tls) = tls_ptr() else { return };
     if matches!(cbid, 495 | 496 | 539 | 540 | 720 | 721) {
-        unsafe { (*tls_ptr()).capture_driver = true };
+        unsafe { (*tls).capture_driver = true };
         if rc == 0 && !params.is_null() {
             cap_stream_add(unsafe { *params.cast::<*mut c_void>() });
         }
         ffi::capture_change(rc, true);
         etbl_sync_domains();
     } else if cbid == 497 || cbid == 498 {
-        unsafe { (*tls_ptr()).capture_driver = true };
+        unsafe { (*tls).capture_driver = true };
         if activity::capture_should_remove_stream(rc) && !params.is_null() {
             cap_stream_del(unsafe { *params.cast::<*mut c_void>() });
         }
@@ -1859,7 +1914,9 @@ fn driver_exit_hooks(cbid: u32, rc: c_int, params: *const c_void) {
     } else if cbid == 514 || cbid == 515 {
         graph_end_launch(rc);
     } else if hw_stamp::etbl_is_graph_update(cbid) {
-        update_end(cbid, params, rc, tls_ptr());
+        if let Some(tls) = tls_ptr() {
+            update_end(cbid, params, rc, tls);
+        }
     } else if rc == 0 && cbid == 516 {
         qmd::qmd_bump_cache_gen();
         graph_destroy(params);
@@ -1891,13 +1948,16 @@ fn emit_sync(
     let corr_id = unsafe { (*tls).corr_id };
     let ptsz = hw_stamp::etbl_is_ptsz_api(if dom == 2 { 7 } else { 6 }, id);
     let mut stream_id = 0u32;
-    if act == 2 || act == 3 || act == 5 {
+    if matches!(act, 2 | 3 | 5) {
         if (st.is_null() && ptsz) || (st as usize) == 2 {
             stream_id = tid;
         } else {
             let r = ring_at(find_ring(ctx));
             stream_id = resolve_stream(ctx, r, true, st, st, tid);
         }
+    }
+    if !crate::dispatch::report_sync(dom, id, rc) {
+        return;
     }
     if act == 5 {
         if rc == 0 && (mask & (ACT_36 | ACT_38)) != 0 {
@@ -1911,7 +1971,15 @@ fn emit_sync(
             w.stream = stream_id;
             w.event = ev_id;
             w.sequence = corr_id as u64;
-            crate::emit_work_rs(&w, 0, 0, 0);
+            emit_event(
+                ctx,
+                if ptsz && st.is_null() {
+                    2usize as *mut c_void
+                } else {
+                    st
+                },
+                &w,
+            );
         }
     } else if (mask & ACT_38) != 0 {
         let seq = if ev.is_null() {
@@ -1933,6 +2001,24 @@ fn emit_sync(
         w.sequence = seq;
         crate::emit_work_rs(&w, start, end, rc);
     }
+}
+
+fn emit_event(ctx: *mut c_void, stream: *mut c_void, work: &Work) {
+    if crate::state::EVENT_TIME.load(Ordering::Acquire) && !etbl_stream_capturing(stream) {
+        let ticket = unsafe {
+            timing::gpu_begin(
+                ctx as usize,
+                stream as u64,
+                work,
+                &mut *crate::state::lane_ptr(),
+            )
+        };
+        if ticket != 0 {
+            unsafe { timing::gpu_end_rs(ticket, true, 0, 0) };
+            return;
+        }
+    }
+    crate::emit_work_rs(work, 0, 0, 0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2082,13 +2168,22 @@ fn record_api_frame(
     cb_on: bool,
     cb: &EtblApiCbData,
 ) -> u32 {
-    let mut ctx_uid_val = if cb_on { ctx_uid(tls, cb.context) } else { 1 };
+    let mut ctx_uid_val = if cb_on || api_on {
+        ctx_uid(tls, cb.context)
+    } else {
+        1
+    };
     if d >= 4 {
         return ctx_uid_val;
     }
     let di = d as usize;
     let act = if d == 0 {
-        hw_stamp::sync_action(pub_dom, norm_cbid)
+        if crate::dispatch::implicit(etbl_fast_mask(cb.context), pub_dom, norm_cbid) {
+            4
+        } else {
+            hw_stamp::sync_action(pub_dom, norm_cbid)
+                .max(crate::dispatch::query_action(pub_dom, norm_cbid))
+        }
     } else {
         0
     };
@@ -2096,7 +2191,11 @@ fn record_api_frame(
         ctx_uid_val = ctx_uid(tls, cb.context);
     }
     unsafe {
-        (*tls).api_start[di] = if api_on || act != 0 {
+        (*tls).api_start[di] = if api_on
+            || act != 0
+            || (crate::api::LATENCY_TIMESTAMPS.load(Ordering::Relaxed)
+                && rupti::cupti_ops::launch_dims_kind(pub_dom + 5, norm_cbid) != 0)
+        {
             ffi::timestamp()
         } else {
             0
@@ -2105,6 +2204,17 @@ fn record_api_frame(
         (*tls).api_cbid[di] = norm_cbid;
         (*tls).api_sync[di] = act;
         (*tls).api_ctx_uid[di] = ctx_uid_val;
+        (*tls).api_tid[di] = crate::state::current_record_tid();
+        let mut frame_stream = (*tls).api_stream_handle;
+        if di != 0 {
+            api_stream(
+                pub_dom + 5,
+                norm_cbid,
+                cb.function_params,
+                &mut frame_stream,
+            );
+        }
+        (*tls).frame_stream[di] = frame_stream;
         (*tls).api_flags[di] = u8::from(api_on) | (u8::from(cb_on) << 1);
         if act != 0 {
             let mut st = null_mut();
@@ -2143,6 +2253,8 @@ fn on_api_enter(
     unsafe { (*tls).depth = d + 1 };
     if domain == 6 && (cbid >= 495 || cbid == 11 || cbid == 322 || cbid == 389) {
         driver_enter_hooks(cbid, cb, tls, mask, tid);
+    } else if domain == 7 && matches!(norm_cbid, 311 | 312) {
+        graph_begin_launch(domain, norm_cbid, cb, tls, tid);
     }
     if cb_on && ffi::can_call() {
         invoke_sub(
@@ -2158,13 +2270,20 @@ fn on_api_enter(
     }
 }
 
-fn on_runtime_exit_capture(
+fn runtime_exit_hooks(
     cbid: u32,
     norm_cbid: u32,
     rc: c_int,
     params: *const c_void,
     tls: *mut EtblTls,
 ) {
+    if matches!(norm_cbid, 311 | 312) {
+        graph_end_launch(rc);
+        return;
+    }
+    if unsafe { (*tls).depth } != 1 {
+        return;
+    }
     let begin = matches!(cbid, 315 | 316 | 452 | 453);
     let end = cbid == 319 || cbid == 320;
     if !unsafe { (*tls).capture_driver }
@@ -2216,6 +2335,7 @@ fn emit_api_record(
     corr_id: u32,
     rc: c_int,
     mask: u64,
+    scope: (u32, u32),
 ) {
     let rec: [u64; 5] = [
         ((pub_dom + 3) as u64) | ((norm_cbid as u64) << 32),
@@ -2225,7 +2345,7 @@ fn emit_api_record(
         (corr_id as u64) | (((rc as u32) as u64) << 32),
     ];
     let ext = ffi::ext_stack_reset_and_get((mask & ACT_39) != 0);
-    unsafe { crate::emit_api_rs(&rec, ext.as_ref()) };
+    unsafe { crate::emit_api_rs(&rec, ext.as_ref(), scope) };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2248,11 +2368,19 @@ fn on_api_exit(
     if domain == 6 && (cbid >= 495 || ffi::capture_depth() != 0) {
         driver_exit_hooks(cbid, rc, cb.function_params);
     }
-    if domain == 7 && unsafe { (*tls).depth } == 1 {
-        on_runtime_exit_capture(cbid, norm_cbid, rc, cb.function_params, tls);
+    if domain == 7 {
+        runtime_exit_hooks(cbid, norm_cbid, rc, cb.function_params, tls);
     }
     let d = unsafe { (*tls).depth }.saturating_sub(1);
     unsafe { (*tls).depth = d };
+    let api_stream_handle = unsafe {
+        (*tls)
+            .frame_stream
+            .as_slice()
+            .get(d as usize)
+            .copied()
+            .unwrap_or((*tls).api_stream_handle)
+    };
     if d == 0 {
         reset_outer_tls(tls);
     }
@@ -2282,7 +2410,30 @@ fn on_api_exit(
     let end = end_raw.max(start);
     let corr_id = unsafe { (*tls).corr_id };
     if api_on {
-        emit_api_record(pub_dom, norm_cbid, start, end, pid, tid, corr_id, rc, mask);
+        let stream = resolve_stream(
+            cb.context,
+            ring_at(find_ring(cb.context)),
+            true,
+            api_stream_handle,
+            api_stream_handle,
+            tid,
+        );
+        emit_api_record(
+            pub_dom,
+            norm_cbid,
+            start,
+            end,
+            pid,
+            if d < 4 {
+                unsafe { (*tls).api_tid[di] }
+            } else {
+                crate::state::record_tid(tid)
+            },
+            corr_id,
+            rc,
+            mask,
+            (ctx_uid(tls, cb.context), stream),
+        );
     }
     let ctx_uid_val = if d < 4 {
         unsafe { (*tls).api_ctx_uid[di] }
@@ -2587,6 +2738,10 @@ unsafe fn on_kernel_begin(
         work.grid = unsafe { (*tls).k_grid };
         work.block = unsafe { (*tls).k_block };
         work.dynamic = unsafe { (*tls).k_smem };
+        if crate::api::LATENCY_TIMESTAMPS.load(Ordering::Relaxed) && unsafe { (*tls).depth } != 0 {
+            work.bytes = unsafe { (*tls).api_start[0] };
+            work.node = ffi::timestamp();
+        }
     }
     unsafe {
         commit_hw_begin(
@@ -2902,7 +3057,7 @@ pub(crate) unsafe fn etbl_on_callback(
     if ffi::in_fork_child() || ffi::users_exiting() || cbdata.is_null() {
         return;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if unsafe { (*tls).in_alloc } {
         return;
     }
@@ -3048,15 +3203,17 @@ pub(crate) fn etbl_ensure_init() -> bool {
     let force = ffi::getenv_raw(c"RUPTI_FORCE_EVENTS");
     if !force.is_null() && unsafe { *force as u8 } == b'1' {
         ETBL_STATE.store(-1, Ordering::Release);
-        ffi::debug_log_backend(c"events");
         return false;
     }
     if ETBL_STATE
         .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        while ETBL_STATE.load(Ordering::Acquire) == 1 {
-            core::hint::spin_loop();
+        for _ in 0..65536 {
+            if ETBL_STATE.load(Ordering::Acquire) != 1 || ffi::in_fork_child() {
+                break;
+            }
+            ffi::yield_now();
         }
         return ETBL_STATE.load(Ordering::Acquire) == 2;
     }
@@ -3077,14 +3234,16 @@ pub(crate) fn etbl_ensure_init() -> bool {
     let mut h = 0u32;
     if unsafe { sub_fn(&mut h, ffi::etbl_dispatch_fn(), null_mut()) } != 0 || h == 0 {
         ETBL_STATE.store(-1, Ordering::Release);
-        ffi::debug_log_backend(c"events");
         return false;
     }
     ETBL_TC.store(tc_arr.cast_mut(), Ordering::Release);
     ETBL_PB.store(pb_arr.cast_mut(), Ordering::Release);
     ETBL_PT.store(pt_arr.cast_mut(), Ordering::Release);
     ETBL_HANDLE.store(h, Ordering::Release);
-    lock_sync();
+    if !lock_sync() {
+        let _ = etbl_unsubscribe_driver();
+        return false;
+    }
     unsafe { (*APPLIED.0.get()).reset() };
     unlock_sync();
     let force_ptx = ffi::getenv_raw(c"RUPTI_FORCE_PTX_GRAPH");
@@ -3096,7 +3255,6 @@ pub(crate) fn etbl_ensure_init() -> bool {
         init_qmd_tables(get_et, tc_arr, h);
     }
     ETBL_STATE.store(2, Ordering::Release);
-    ffi::debug_log_backend(c"etbl");
     let ctx = ffi::dyn_current_context();
     if !ctx.is_null() {
         let _ = ensure_ring(ctx);
@@ -3253,7 +3411,7 @@ fn build_want_api(
         }
     }
     if need_gpu {
-        want_bits_slice(&mut want_api, 2, &[315, 316, 319, 320, 452, 453]);
+        want_bits_slice(&mut want_api, 2, &[311, 312, 315, 316, 319, 320, 452, 453]);
         if cap_active {
             want_bits_slice(
                 &mut want_api,
@@ -3269,7 +3427,10 @@ fn build_want_api(
         want_bits_slice(
             &mut want_api,
             2,
-            &[126, 131, 135, 137, 147, 165, 239, 242, 247, 370, 371],
+            &[
+                126, 131, 132, 135, 137, 138, 147, 165, 239, 240, 242, 247, 370, 371, 31, 49, 215,
+                233, 20, 22,
+            ],
         );
     }
     unsafe { ffi::collect_metadata_bits(&mut want_api, k) };
@@ -3298,7 +3459,11 @@ fn build_want_api(
             want_bits_slice(
                 &mut want_api,
                 1,
-                &[17, 119, 121, 126, 295, 436, 440, 441, 587, 588, 800],
+                &[
+                    17, 119, 120, 121, 125, 126, 295, 436, 439, 440, 441, 587, 588, 800, 15, 303,
+                    324, 243, 245, 248, 305, 408, 276, 278, 280, 397, 398, 399, 249, 250, 251, 411,
+                    412, 413,
+                ],
             );
         }
     }
@@ -3377,7 +3542,7 @@ fn sync_domains_once(en_dom: EtblEnableDomFn, en_cb: EtblEnableCbFn, handle: u32
 }
 
 pub(crate) fn etbl_sync_domains() {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if !etbl_active() || ffi::in_fork_child() || ffi::users_exiting() || unsafe { (*tls).in_sync } {
         return;
     }
@@ -3386,7 +3551,10 @@ pub(crate) fn etbl_sync_domains() {
         return;
     }
     unsafe { (*tls).in_sync = true };
-    lock_sync();
+    if !lock_sync() {
+        unsafe { (*tls).in_sync = false };
+        return;
+    }
     if let (Some(en_dom), Some(en_cb)) = unsafe {
         (
             table_fn::<EtblEnableDomFn>(&ETBL_TC, 7),
@@ -3394,19 +3562,25 @@ pub(crate) fn etbl_sync_domains() {
         )
     } {
         let handle = ETBL_HANDLE.load(Ordering::Acquire);
-        while sync_domains_once(en_dom, en_cb, handle) {}
+        for _ in 0..256 {
+            if !sync_domains_once(en_dom, en_cb, handle) {
+                break;
+            }
+        }
     }
     unlock_sync();
     unsafe { (*tls).in_sync = false };
 }
 
-pub(crate) fn etbl_finalize() {
+pub(crate) fn etbl_finalize() -> bool {
     cap_stream_clear();
     ETBL_DOM3_LAYOUT.store(0, Ordering::Release);
     if !etbl_active() || ffi::in_fork_child() {
-        return;
+        return true;
     }
-    lock_sync();
+    if !lock_sync() {
+        return false;
+    }
     if let Some(en_all) = unsafe { table_fn::<EtblEnableAllFn>(&ETBL_TC, 8) } {
         let _ = unsafe { en_all(0, ETBL_HANDLE.load(Ordering::Acquire)) };
     }
@@ -3414,16 +3588,18 @@ pub(crate) fn etbl_finalize() {
     ETBL_SIG_A.store(0, Ordering::Release);
     ETBL_SIG_B.store(0, Ordering::Release);
     unlock_sync();
-    etbl_drain(true);
+    etbl_drain(false);
     reclaim_deferred();
-    ffi::detach_driver();
+    ffi::detach_driver()
 }
 
-pub(crate) fn etbl_unsubscribe_driver() {
+pub(crate) fn etbl_unsubscribe_driver() -> bool {
     if let Some(drop_fn) = unsafe { table_fn::<EtblUnsubscribeFn>(&ETBL_TC, 4) } {
         if unsafe { drop_fn(ETBL_HANDLE.load(Ordering::Acquire)) } == 0 {
             ETBL_STATE.store(0, Ordering::Release);
             qmd::qmd_set_ready(false);
+            return true;
         }
     }
+    false
 }

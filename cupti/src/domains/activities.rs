@@ -265,7 +265,7 @@ pub(crate) fn flush_overhead(start: u64) {
     let work = Work {
         kind: 17,
         dynamic: ffi::owner_pid(),
-        stream: ffi::gettid(),
+        stream: crate::state::current_record_tid(),
         ..crate::empty_work()
     };
     crate::emit_work_rs(&work, start, ffi::timestamp(), 0);
@@ -388,7 +388,7 @@ pub(crate) unsafe fn peer_copy_fill(
     w.kind = 22;
     w.detail = peer_copy_detail(w.detail, async_op);
     w.grid[0] = src;
-    w.grid[1] = ffi::uid(source);
+    w.grid[1] = crate::registries::context_id(source);
     w.block[0] = dst;
-    w.block[1] = ffi::uid(target);
+    w.block[1] = crate::registries::context_id(target);
 }
