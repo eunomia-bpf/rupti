@@ -5,7 +5,7 @@
 [![Rust: no_std](https://img.shields.io/badge/rust-no__std-orange.svg)](src/core)
 [![Verification of 3,075 theorems](https://img.shields.io/badge/Verification-3%2C075%20theorems%20%7C%200%20proof%20holes-brightgreen.svg)](docs/verification.md)
 
-**Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 214-line C11 ABI shim and zero C++ runtime dependencies.**
+**Formally verified, ultra-low-overhead Linux GPU profiler and drop-in CUPTI replacement — `no_std` Rust with a 218-line C11 ABI shim and zero C++ runtime dependencies.**
 
 `rupti` replaces `libcupti.so.12` / `libcupti.so.13` via `LD_PRELOAD` (or late `dlopen`) for PyTorch (`torch.profiler` / Kineto) and native CUDA applications, and ships a standalone OpenRM collector (`librupti.so` / `rupti` crate) for out-of-process clock calibration, FECS context-switch tracing, live Blackwell warp PC sampling, and hardware PMM counters.
 
