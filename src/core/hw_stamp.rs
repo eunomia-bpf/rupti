@@ -170,6 +170,7 @@ fn runtime_ptsz(id: u32) -> bool {
         || id == 235
         || id == 236
         || id == 239
+        || id == 240
         || id == 242
         || id == 244
         || id == 246

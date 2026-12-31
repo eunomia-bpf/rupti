@@ -24,12 +24,29 @@ static void *init(void *unused) {
     return NULL;
 }
 
+// The key creator stays inside pthread_key_create for all of these calls.
+// The main thread is the writer, and a second caller has no error or ID.
+static void *read_pending(void *unused) {
+    (void)unused;
+    Q id = 67890;
+    assert(!cuptiGetLastError());
+    assert(cuptiActivityPopExternalCorrelationId(1, &id) == 12);
+    assert(id == 67890 && !cuptiGetLastError());
+    return NULL;
+}
+
 static void fork_during_init(void) {
     pthread_t thread;
     assert(!cuptiActivityFlushPeriod(50));
     pause_key = 1;
     assert(!pthread_create(&thread, NULL, init, NULL));
     while (!creating) sched_yield();
+    pthread_t reader;
+    int pushed = cuptiActivityPushExternalCorrelationId(1, 12345);
+    assert(cuptiActivityFlushAll(2) == 1);
+    assert(!pthread_create(&reader, NULL, read_pending, NULL));
+    assert(!pthread_join(reader, NULL));
+    assert(pushed == 12 && !cuptiGetLastError());
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
@@ -41,6 +58,12 @@ static void fork_during_init(void) {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 12);
     assert(!pthread_join(thread, NULL));
     assert(!cuptiActivityFlushPeriod(0));
+    // A failed acquisition must not poison the caller's next attempt.
+    Q id = 0;
+    assert(cuptiActivityPopExternalCorrelationId(1, &id) == 18 && !id);
+    assert(cuptiGetLastError() == 18 && !cuptiGetLastError());
+    assert(!cuptiActivityPushExternalCorrelationId(1, 12345));
+    assert(!cuptiActivityPopExternalCorrelationId(1, &id) && id == 12345);
 }
 
 static atomic_uint requests, completions, accepted, mismatches;

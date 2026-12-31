@@ -72,12 +72,8 @@ fn empty_op() -> Operation {
 }
 
 #[inline]
-fn dispatch_state_ptr() -> *mut DispatchState {
-    unsafe {
-        state::tls_page()
-            .add(TLS_OFF_DISPATCH)
-            .cast::<DispatchState>()
-    }
+fn dispatch_state_ptr() -> Option<*mut DispatchState> {
+    Some(unsafe { state::tls_page()?.add(TLS_OFF_DISPATCH).cast() })
 }
 
 pub(crate) fn capture_depth() -> u32 {
@@ -86,18 +82,11 @@ pub(crate) fn capture_depth() -> u32 {
 
 #[no_mangle]
 pub(crate) extern "C" fn capture_change(rc: c_int, begin: bool) {
-    let mut depth = CAPTURE_DEPTH.load(Ordering::Relaxed);
-    for _ in 0..256 {
+    // Recompute on contention so a successful begin/end is never discarded.
+    let _ = CAPTURE_DEPTH.try_update(Ordering::AcqRel, Ordering::Relaxed, |depth| {
         let next = activity::capture(depth, rc, begin);
-        if next == depth {
-            return;
-        }
-        match CAPTURE_DEPTH.compare_exchange_weak(depth, next, Ordering::AcqRel, Ordering::Relaxed)
-        {
-            Ok(_) => return,
-            Err(cur) => depth = cur,
-        }
-    }
+        (next != depth).then_some(next)
+    });
 }
 
 pub(crate) fn capturing(stream: *mut c_void) -> bool {
@@ -815,11 +804,16 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
 }
 
 pub(crate) fn dispatch_shared_bytes() -> u32 {
-    unsafe { (*dispatch_state_ptr()).shared }
+    let Some(s) = dispatch_state_ptr() else {
+        return 0;
+    };
+    unsafe { (*s).shared }
 }
 
 pub(crate) fn dispatch_transfer_detail() -> u32 {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return 0;
+    };
     unsafe {
         if (*s).transfer.kind == 1 {
             (*s).transfer.detail
@@ -834,7 +828,9 @@ pub(crate) fn dispatch_launch_dims(
     block: &mut [u32; 3],
     shared: &mut u32,
 ) -> bool {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return false;
+    };
     unsafe {
         if !(*s).launch_dims_valid {
             return false;
@@ -1411,7 +1407,9 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
 }
 
 unsafe fn dispatch_metadata(domain: u32, id: u32, cb: &etbl::EtblApiCbData) {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return;
+    };
     let d = domain - 5;
     let p = cb.function_params.cast::<usize>();
     let core = state::tls_core();
@@ -1453,9 +1451,12 @@ unsafe extern "C" fn etbl_dispatch(ud: *mut c_void, domain: u32, id: u32, data: 
     if data.is_null() || state::in_fork_child() || !state::begin() {
         return;
     }
+    let Some(st) = dispatch_state_ptr() else {
+        state::finish();
+        return;
+    };
     DISPATCH_READERS.fetch_add(1, Ordering::SeqCst);
     if !DETACHING.load(Ordering::SeqCst) && etbl::etbl_active() && !etbl::etbl_in_internal_cb() {
-        let st = dispatch_state_ptr();
         let cur_ep = DISPATCH_EPOCH.load(Ordering::Acquire);
         if unsafe { (*st).epoch } != cur_ep {
             etbl::etbl_tls_reset_epoch();
@@ -1501,7 +1502,9 @@ pub(crate) fn detach_driver() -> bool {
 }
 
 pub(crate) fn stamp_metadata(w: &mut Work) {
-    let s = dispatch_state_ptr();
+    let Some(s) = dispatch_state_ptr() else {
+        return;
+    };
     if w.kind == 10 || w.kind == 3 {
         if etbl::etbl_tls_depth() != 0 {
             symbols::set_cluster(w, unsafe { (*s).cluster });

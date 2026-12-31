@@ -12,10 +12,6 @@ pub(crate) const BUFFER_COUNT: usize = 64;
 const EXTERNAL_RECORD_BYTES: usize = 24;
 
 static DROPS: AtomicUsize = AtomicUsize::new(0);
-static DROPS_POOL: AtomicUsize = AtomicUsize::new(0);
-static DROPS_ETBL: AtomicUsize = AtomicUsize::new(0);
-static DROPS_GRAPH: AtomicUsize = AtomicUsize::new(0);
-static DROPS_OTHER: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static POOL_LIMIT: AtomicUsize = AtomicUsize::new(BUFFER_COUNT);
 pub(crate) static BUFFER_SIZE: AtomicUsize = AtomicUsize::new(isize::MAX as usize);
@@ -23,6 +19,7 @@ static ORDERED_OWNER: AtomicU32 = AtomicU32::new(0);
 
 struct BufferData {
     data: *mut u8,
+    alloc_size: usize,
     window: BufferWindow,
     done: Option<BufferComplete>,
     owner: u32,
@@ -32,6 +29,7 @@ impl BufferData {
     const fn empty() -> Self {
         Self {
             data: null_mut(),
+            alloc_size: 0,
             window: BufferWindow {
                 capacity: 0,
                 limit: 0,
@@ -73,14 +71,17 @@ pub(crate) fn count_drops(count: usize) {
     }
     let mut prev = DROPS.load(Ordering::Relaxed);
     for _ in 0..256 {
+        if prev == usize::MAX {
+            return;
+        }
         let next = prev.saturating_add(count);
-        match DROPS.compare_exchange_weak(prev, next, Ordering::Relaxed, Ordering::Relaxed) {
+        match DROPS.compare_exchange(prev, next, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => return,
             Err(cur) => prev = cur,
         }
     }
-    // Preserve accounting even under sustained contention.
-    DROPS.fetch_add(count, Ordering::Relaxed);
+    // Exhaustion means the count is no longer exact. Report saturation.
+    DROPS.store(usize::MAX, Ordering::Relaxed);
 }
 
 pub(crate) fn reset_drops() {
@@ -88,37 +89,34 @@ pub(crate) fn reset_drops() {
 }
 
 pub(crate) fn lost_pool() {
-    DROPS_POOL.fetch_add(1, Ordering::Relaxed);
     count_drops(1);
 }
 
 pub(crate) fn lost_etbl() {
-    DROPS_ETBL.fetch_add(1, Ordering::Relaxed);
     count_drops(1);
 }
 
 pub(crate) fn lost_graph() {
-    DROPS_GRAPH.fetch_add(1, Ordering::Relaxed);
     count_drops(1);
 }
 
 pub(crate) fn lost() {
-    DROPS_OTHER.fetch_add(1, Ordering::Relaxed);
     count_drops(1);
 }
 
 unsafe fn deliver(buffer: *mut BufferData) {
     let data = unsafe { (*buffer).data };
     let done = unsafe { (*buffer).done };
-    let cap = unsafe { (*buffer).window.capacity };
+    let alloc_size = unsafe { (*buffer).alloc_size };
     let used = unsafe { (*buffer).window.used };
     if !data.is_null() && state::can_call() {
         if let Some(cb) = done {
-            unsafe { cb(null_mut(), 0, data, cap, used) };
+            unsafe { cb(null_mut(), 0, data, alloc_size, used) };
         }
     }
     unsafe {
         (*buffer).data = null_mut();
+        (*buffer).alloc_size = 0;
         (*buffer).window = BufferWindow {
             capacity: 0,
             limit: 0,
@@ -233,13 +231,13 @@ unsafe fn refill_buffer(buffer: *mut BufferData, record_bytes: usize, drop_on_fa
             (*buffer).done = Some(pair.complete);
             (pair.request)(
                 core::ptr::addr_of_mut!((*buffer).data),
-                core::ptr::addr_of_mut!((*buffer).window.capacity),
+                core::ptr::addr_of_mut!((*buffer).alloc_size),
                 core::ptr::addr_of_mut!((*buffer).window.limit),
             );
         }
     }
     let data = unsafe { (*buffer).data };
-    let supplied = unsafe { (*buffer).window.capacity };
+    let supplied = unsafe { (*buffer).alloc_size };
     // Validate the original span before capping it. A size limit must not
     // turn an overflowing allocation into a writable or zeroable buffer.
     let valid = rupti::ring::valid_span(data as usize, 8, 1, supplied);
@@ -254,8 +252,8 @@ unsafe fn refill_buffer(buffer: *mut BufferData, record_bytes: usize, drop_on_fa
         }
     }
     let ok = valid && unsafe { (*buffer).window.reserve(record_bytes) };
-    if ok && crate::api::ZEROED.load(Ordering::Acquire) {
-        unsafe { data.write_bytes(0, cap) };
+    if ok && !crate::api::ZEROED.load(Ordering::Acquire) {
+        unsafe { data.write_bytes(0, supplied) };
     }
     if !ok {
         unsafe { deliver(buffer) };

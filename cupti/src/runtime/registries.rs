@@ -19,11 +19,16 @@ const EVENT_SLOTS: usize = 4096;
 struct HandleSlot {
     key: usize,
     id: u32,
+    default_stream: bool,
 }
 
 impl HandleSlot {
     const fn empty() -> Self {
-        Self { key: 0, id: 0 }
+        Self {
+            key: 0,
+            id: 0,
+            default_stream: false,
+        }
     }
 }
 
@@ -87,7 +92,7 @@ fn alloc_handle_id() -> u32 {
     0
 }
 
-fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
+fn mapped_id(object: *mut c_void, default_stream: bool, remove: bool) -> u32 {
     let key = object as usize;
     if key == 0 || state::in_fork_child() {
         return 0;
@@ -115,6 +120,9 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
         if slot.key == 0 {
             break;
         }
+        if slot.default_stream != default_stream {
+            continue;
+        }
         id = activity::lookup_handle(key as u64, slot.key as u64, slot.id);
         if id != 0 {
             if remove {
@@ -128,7 +136,11 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
             id = alloc_handle_id();
             if id != 0 {
                 if let Some(slot) = slots.get_mut(pos) {
-                    *slot = HandleSlot { key, id };
+                    *slot = HandleSlot {
+                        key,
+                        id,
+                        default_stream,
+                    };
                 }
             }
         }
@@ -145,20 +157,17 @@ pub(crate) fn uid(object: *mut c_void) -> u32 {
     if raw == 2 {
         return state::gettid_u32();
     }
-    mapped_id(object, false)
+    mapped_id(object, false, false)
 }
 
 #[no_mangle]
 pub(crate) extern "C" fn forget_id(object: *mut c_void) {
-    let _ = mapped_id(object, true);
+    let _ = mapped_id(object, false, true);
 }
 
 pub(crate) fn ctx_default_stream_id(ctx: *mut c_void) -> u32 {
-    if ctx.is_null() {
-        0
-    } else {
-        mapped_id(((ctx as usize) | 1) as *mut c_void, false)
-    }
+    // A context and an explicit handle can have any bit pattern in common.
+    mapped_id(ctx, true, false)
 }
 
 pub(crate) fn remember_stream_prio(sid: u32, prio: c_int) {
@@ -295,6 +304,7 @@ pub(crate) extern "C" fn forget_context(ctx: *mut c_void) {
     }
     CONTEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
     state::clear_cached_ctx();
+    let _ = mapped_id(ctx, true, true);
     forget_id(ctx);
 }
 

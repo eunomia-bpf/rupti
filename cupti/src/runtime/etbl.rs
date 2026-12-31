@@ -338,8 +338,8 @@ static SYM_STREAM_PRIO: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SYM_CAP_INFO: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 #[inline]
-fn tls_ptr() -> *mut EtblTls {
-    unsafe { ffi::etbl_tls_page().add(TLS_OFF_ETBL).cast::<EtblTls>() }
+fn tls_ptr() -> Option<*mut EtblTls> {
+    Some(unsafe { ffi::etbl_tls_page()?.add(TLS_OFF_ETBL).cast() })
 }
 
 #[inline]
@@ -496,11 +496,12 @@ pub(crate) extern "C" fn etbl_active() -> bool {
 }
 
 pub(crate) fn etbl_in_internal_cb() -> bool {
-    unsafe { (*tls_ptr()).in_alloc }
+    let Some(tls) = tls_ptr() else { return true };
+    unsafe { (*tls).in_alloc }
 }
 
 pub(crate) fn etbl_set_in_alloc(v: bool) -> bool {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return true };
     let prev = unsafe { (*tls).in_alloc };
     unsafe { (*tls).in_alloc = v };
     prev
@@ -532,19 +533,22 @@ impl Drop for InAllocGuard {
 }
 
 pub(crate) fn etbl_in_hw_cb() -> bool {
-    unsafe { (*tls_ptr()).in_hw_cb }
+    let Some(tls) = tls_ptr() else { return false };
+    unsafe { (*tls).in_hw_cb }
 }
 
 pub(crate) fn etbl_tls_depth() -> u32 {
-    unsafe { (*tls_ptr()).depth }
+    let Some(tls) = tls_ptr() else { return 0 };
+    unsafe { (*tls).depth }
 }
 
 pub(crate) fn etbl_tls_corr_id() -> u32 {
-    unsafe { (*tls_ptr()).corr_id }
+    let Some(tls) = tls_ptr() else { return 0 };
+    unsafe { (*tls).corr_id }
 }
 
 pub(crate) fn etbl_tls_reset_epoch() {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     unsafe {
         abort_held_rings(tls);
         (*tls).depth = 0;
@@ -553,7 +557,8 @@ pub(crate) fn etbl_tls_reset_epoch() {
 }
 
 pub(crate) fn etbl_tls_reset_qmd_cache() {
-    let cache = unsafe { (*tls_ptr()).qmd_cache };
+    let Some(tls) = tls_ptr() else { return };
+    let cache = unsafe { (*tls).qmd_cache };
     unsafe { qmd::qmd_reset_cache(cache) };
 }
 
@@ -600,7 +605,7 @@ fn find_ring(ctx: *mut c_void) -> c_int {
     if ctx.is_null() {
         return -1;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return -1 };
     let last_ctx = unsafe { (*tls).last_ctx };
     let last_ring = unsafe { (*tls).last_ring };
     if last_ctx == ctx {
@@ -755,7 +760,7 @@ pub(crate) fn etbl_stream_capturing(stream: *mut c_void) -> bool {
     if ffi::capture_depth() == 0 {
         return false;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return true };
     if unsafe { (*tls).api_capturing_known } {
         return unsafe { (*tls).api_capturing };
     }
@@ -770,7 +775,7 @@ pub(crate) fn acquire_ring(ctx: *mut c_void) -> c_int {
     r.active.fetch_add(1, Ordering::SeqCst);
     if r.ctx.load(Ordering::SeqCst) != ctx as usize {
         r.active.fetch_sub(1, Ordering::Release);
-        let tls = tls_ptr();
+        let Some(tls) = tls_ptr() else { return -1 };
         if unsafe { (*tls).last_ring } == idx {
             unsafe {
                 (*tls).last_ctx = null_mut();
@@ -900,7 +905,9 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
     r.cached_head.store(0, Ordering::Relaxed);
     r.tail.store(0, Ordering::Relaxed);
     r.ctx.store(ctx as usize, Ordering::Release);
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else {
+        return claimed as c_int;
+    };
     unsafe {
         (*tls).last_ctx = ctx;
         (*tls).last_ring = claimed as c_int;
@@ -909,7 +916,7 @@ fn init_claimed_ring(claimed: usize, ctx: *mut c_void) -> c_int {
 }
 
 fn ensure_ring_stream(ctx: *mut c_void, strm: *mut c_void) -> c_int {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return -1 };
     let idx = find_ring(ctx);
     if let Some(r) = ring_at(idx) {
         if r.cal_clock.load(Ordering::Acquire) != ffi::dyn_clock_fn().cast_mut()
@@ -1142,7 +1149,7 @@ pub(crate) fn etbl_recalibrate_all() {
 }
 
 fn clear_tls_ring_cache(idx: usize) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if unsafe { (*tls).last_ring } == idx as c_int {
         unsafe {
             (*tls).last_ctx = null_mut();
@@ -1364,7 +1371,7 @@ pub(crate) unsafe fn match_graph_node(
     ordinal: u32,
     m: *mut QmdNodeMatch,
 ) -> bool {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return false };
     unsafe {
         graphs::etbl_graph_qmd_match(
             (*tls).g_launch_slot,
@@ -1431,7 +1438,7 @@ fn api_enabled(pub_dom: u32, cbid: u32, mask: u64) -> bool {
 }
 
 fn graph_begin_inst(ctx: *mut c_void, params: *const c_void, mask: u64) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     unsafe {
         (*tls).g_inst_slot = null_mut();
         (*tls).g_inst_out = null_mut();
@@ -1466,7 +1473,7 @@ fn graph_begin_inst(ctx: *mut c_void, params: *const c_void, mask: u64) {
 }
 
 fn graph_end_inst(rc: c_int) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     let (slot, ph_exec, ds) = unsafe {
         let s = (*tls).g_inst_slot;
         let o = (*tls).g_inst_out;
@@ -1582,7 +1589,7 @@ fn graph_launch_qmd(
 }
 
 fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid: u32) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     unsafe {
         (*tls).g_launch_slot = null_mut();
         (*tls).in_graph_replay = false;
@@ -1639,7 +1646,7 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
 }
 
 fn graph_end_launch(rc: c_int) {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     let ticket = unsafe { (*tls).whole_ticket };
     if ticket != 0 {
         let prev = etbl_set_in_alloc(true);
@@ -1793,8 +1800,7 @@ fn api_stream(domain: u32, id: u32, params: *const c_void, out: &mut *mut c_void
 fn capture_leaf(domain: u32, id: u32, params: *const c_void) {
     if params.is_null()
         || ffi::capture_depth() == 0
-        || (domain == 6 && (id == 295 || id == 436))
-        || (domain == 7 && (id == 147 || id == 247))
+        || activity::etbl_sync_stream_arg_slot(domain, id) >= 0
     {
         return;
     }
@@ -1859,15 +1865,16 @@ fn check_stream_capture_add(s: *mut c_void) {
 }
 
 fn driver_exit_capture(cbid: u32, rc: c_int, params: *const c_void) {
+    let Some(tls) = tls_ptr() else { return };
     if matches!(cbid, 495 | 496 | 539 | 540 | 720 | 721) {
-        unsafe { (*tls_ptr()).capture_driver = true };
+        unsafe { (*tls).capture_driver = true };
         if rc == 0 && !params.is_null() {
             cap_stream_add(unsafe { *params.cast::<*mut c_void>() });
         }
         ffi::capture_change(rc, true);
         etbl_sync_domains();
     } else if cbid == 497 || cbid == 498 {
-        unsafe { (*tls_ptr()).capture_driver = true };
+        unsafe { (*tls).capture_driver = true };
         if activity::capture_should_remove_stream(rc) && !params.is_null() {
             cap_stream_del(unsafe { *params.cast::<*mut c_void>() });
         }
@@ -1894,7 +1901,9 @@ fn driver_exit_hooks(cbid: u32, rc: c_int, params: *const c_void) {
     } else if cbid == 514 || cbid == 515 {
         graph_end_launch(rc);
     } else if hw_stamp::etbl_is_graph_update(cbid) {
-        update_end(cbid, params, rc, tls_ptr());
+        if let Some(tls) = tls_ptr() {
+            update_end(cbid, params, rc, tls);
+        }
     } else if rc == 0 && cbid == 516 {
         qmd::qmd_bump_cache_gen();
         graph_destroy(params);
@@ -3026,7 +3035,7 @@ pub(crate) unsafe fn etbl_on_callback(
     if ffi::in_fork_child() || ffi::users_exiting() || cbdata.is_null() {
         return;
     }
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if unsafe { (*tls).in_alloc } {
         return;
     }
@@ -3511,7 +3520,7 @@ fn sync_domains_once(en_dom: EtblEnableDomFn, en_cb: EtblEnableCbFn, handle: u32
 }
 
 pub(crate) fn etbl_sync_domains() {
-    let tls = tls_ptr();
+    let Some(tls) = tls_ptr() else { return };
     if !etbl_active() || ffi::in_fork_child() || ffi::users_exiting() || unsafe { (*tls).in_sync } {
         return;
     }

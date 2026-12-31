@@ -358,6 +358,9 @@ unsafe fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, 
     let (mut dp, mut gp, mut ep) = (null_mut(), null_mut(), null_mut());
     let (frames, depth, rgen, repoch) = unsafe {
         let fp = ffi::nvtx_tls(&mut dp, &mut gp, &mut ep);
+        if fp.is_null() {
+            return;
+        }
         (
             core::slice::from_raw_parts_mut(fp, NVTX_STACK_CAP),
             &mut *dp,

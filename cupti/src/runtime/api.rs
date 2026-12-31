@@ -17,7 +17,7 @@ use crate::{
 pub(crate) static THREAD_ID_TYPE: AtomicU32 = AtomicU32::new(0);
 pub(crate) static LATENCY_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
 pub(crate) static LAUNCH_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
-pub(crate) static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(false);
+pub(crate) static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(true);
 pub(crate) static ZEROED: AtomicBool = AtomicBool::new(false);
 fn attr_flag(id: u32) -> &'static AtomicBool {
     match id {
@@ -563,7 +563,7 @@ fn reset_finalize_state() {
     THREAD_ID_TYPE.store(0, Ordering::Release);
     LATENCY_TIMESTAMPS.store(false, Ordering::Release);
     LAUNCH_ATTRIBUTES.store(false, Ordering::Release);
-    ALL_SYNC_RECORDS.store(false, Ordering::Release);
+    ALL_SYNC_RECORDS.store(true, Ordering::Release);
     CLOCK_FN.store(null_mut(), Ordering::Release);
     TICKS_PER_NS.store(1.0f64.to_bits(), Ordering::Release);
     EVENT_TIME.store(false, Ordering::Release);

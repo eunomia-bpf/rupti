@@ -225,7 +225,7 @@ pub(crate) mod ffi {
         crate::state::next_corr_id()
     }
     #[inline]
-    pub(crate) fn etbl_tls_page() -> *mut u8 {
+    pub(crate) fn etbl_tls_page() -> Option<*mut u8> {
         crate::state::tls_page()
     }
     #[inline]

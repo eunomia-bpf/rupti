@@ -236,14 +236,9 @@ extern "C" {
 struct SyncTlsPool(UnsafeCell<[[u8; TLS_PAGE_BYTES]; TLS_POOL_SLOTS]>);
 unsafe impl Sync for SyncTlsPool {}
 
-#[repr(align(64))]
-struct SyncEmergencyPage(UnsafeCell<[u8; TLS_PAGE_BYTES]>);
-unsafe impl Sync for SyncEmergencyPage {}
-
 static TLS_POOL: SyncTlsPool =
     SyncTlsPool(UnsafeCell::new([[0u8; TLS_PAGE_BYTES]; TLS_POOL_SLOTS]));
 static TLS_POOL_USED: [AtomicU32; TLS_POOL_SLOTS] = [const { AtomicU32::new(0) }; TLS_POOL_SLOTS];
-static TLS_EMERGENCY: SyncEmergencyPage = SyncEmergencyPage(UnsafeCell::new([0u8; TLS_PAGE_BYTES]));
 static TLS_KEY_STATE: AtomicI32 = AtomicI32::new(0);
 static TLS_KEY: AtomicU32 = AtomicU32::new(0);
 static TLS_HINT: AtomicU32 = AtomicU32::new(0);
@@ -575,10 +570,11 @@ pub(crate) fn ensure_tid_pid(out_pid: &mut u32, out_tid: &mut u32) -> bool {
 }
 
 unsafe extern "C" fn tls_page_dtor(ptr: *mut c_void) {
-    let emerg = TLS_EMERGENCY.0.get().cast::<c_void>();
-    if ptr.is_null() || ptr == emerg {
+    if ptr.is_null() {
         return;
     }
+    // Another pthread destructor may reenter us after this slot is recycled.
+    unsafe { (*tls_core()).tls_page_ptr = null_mut() };
     let p = ptr as usize;
     let base = TLS_POOL.0.get() as usize;
     let total = TLS_POOL_SLOTS * TLS_PAGE_BYTES;
@@ -594,7 +590,7 @@ unsafe extern "C" fn tls_page_dtor(ptr: *mut c_void) {
 }
 
 #[inline(never)]
-fn tls_page_alloc() -> *mut u8 {
+fn tls_page_alloc() -> Option<*mut u8> {
     if TLS_KEY_STATE.load(Ordering::Acquire) == 0
         && TLS_KEY_STATE
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -607,7 +603,7 @@ fn tls_page_alloc() -> *mut u8 {
     }
     for _ in 0..4096 {
         if in_fork_child() {
-            return TLS_EMERGENCY.0.get().cast();
+            return None;
         }
         if TLS_KEY_STATE.load(Ordering::Acquire) != 1 {
             break;
@@ -615,7 +611,7 @@ fn tls_page_alloc() -> *mut u8 {
         crate::ffi::yield_now();
     }
     if TLS_KEY_STATE.load(Ordering::Acquire) != 2 {
-        return TLS_EMERGENCY.0.get().cast();
+        return None;
     }
     let mut slot: *mut u8 = null_mut();
     let start = TLS_HINT.fetch_add(1, Ordering::Relaxed);
@@ -636,36 +632,34 @@ fn tls_page_alloc() -> *mut u8 {
         }
     }
     if slot.is_null() {
-        let m = crate::ffi::mmap_anon(TLS_PAGE_BYTES).cast::<u8>();
-        slot = if !m.is_null() {
-            m
-        } else {
-            TLS_EMERGENCY.0.get().cast::<u8>()
-        };
+        slot = crate::ffi::mmap_anon(TLS_PAGE_BYTES).cast();
+        if slot.is_null() {
+            return None;
+        }
     }
-    unsafe { (*tls_core()).tls_page_ptr = slot };
-    if TLS_KEY_STATE.load(Ordering::Acquire) == 2 && slot != TLS_EMERGENCY.0.get().cast::<u8>() {
-        let _ =
-            unsafe { crate::ffi::tls_set_specific(TLS_KEY.load(Ordering::Acquire), slot.cast()) };
+    let core = tls_core();
+    if unsafe { crate::ffi::tls_set_specific(TLS_KEY.load(Ordering::Acquire), slot.cast()) } != 0 {
+        unsafe { tls_page_dtor(slot.cast()) };
+        return None;
     }
-    slot
+    unsafe { (*core).tls_page_ptr = slot };
+    Some(slot)
 }
 
+// An unavailable page is retryable. Never publish shared mutable fallback state.
 #[inline]
-pub(crate) fn tls_page() -> *mut u8 {
+pub(crate) fn tls_page() -> Option<*mut u8> {
     let p = unsafe { (*tls_core()).tls_page_ptr };
-    if !p.is_null() {
-        p
-    } else {
+    if p.is_null() {
         tls_page_alloc()
+    } else {
+        Some(p)
     }
 }
 
-// The page is zeroed on first use and before pool reuse. Atomic access
-// also permits reentry during an error report.
 #[inline]
-fn last_error_slot() -> *mut AtomicU32 {
-    unsafe { tls_page().add(TLS_OFF_LAST_ERROR).cast() }
+fn last_error_slot() -> Option<*mut AtomicU32> {
+    Some(unsafe { tls_page()?.add(TLS_OFF_LAST_ERROR).cast() })
 }
 
 #[inline]
@@ -674,7 +668,9 @@ pub(crate) fn set_last_error(rc: c_int) -> c_int {
         return rc;
     }
     if rc != 0 {
-        unsafe { (*last_error_slot()).store(rc as u32, Ordering::Relaxed) };
+        if let Some(slot) = last_error_slot() {
+            unsafe { (*slot).store(rc as u32, Ordering::Relaxed) };
+        }
     }
     rc
 }
@@ -683,27 +679,28 @@ pub(crate) fn take_last_error() -> c_int {
     if in_fork_child() {
         return 0;
     }
-    unsafe { (*last_error_slot()).swap(0, Ordering::Relaxed) as c_int }
+    let Some(slot) = last_error_slot() else {
+        return 0;
+    };
+    unsafe { (*slot).swap(0, Ordering::Relaxed) as c_int }
 }
 
-#[inline]
-pub(crate) fn ext_stack() -> *mut Stack {
-    unsafe { tls_page().add(TLS_OFF_STACK).cast::<Stack>() }
-}
-
-pub(crate) fn reset_stack() {
+fn ext_stack() -> Option<*mut Stack> {
+    let stack = unsafe { tls_page()?.add(TLS_OFF_STACK).cast::<Stack>() };
     let cur_epoch = generation();
     let core = tls_core();
     if unsafe { (*core).epoch } != cur_epoch {
-        unsafe { (*ext_stack()).reset() };
-        unsafe { (*core).epoch = cur_epoch };
+        unsafe {
+            (*stack).reset();
+            (*core).epoch = cur_epoch;
+        }
     }
+    Some(stack)
 }
 
 pub(crate) fn ext_stack_reset_and_get(want_stack: bool) -> *const Stack {
-    reset_stack();
     if want_stack {
-        ext_stack() as *const Stack
+        ext_stack().unwrap_or(null_mut())
     } else {
         null()
     }
@@ -719,7 +716,10 @@ pub(crate) unsafe fn nvtx_tls(
         *depth = core::ptr::addr_of_mut!((*core).nvtx_depth);
         *rgen = core::ptr::addr_of_mut!((*core).nvtx_range_gen);
         *repoch = core::ptr::addr_of_mut!((*core).nvtx_range_ep);
-        tls_page().add(TLS_OFF_NVTX).cast::<NvtxFrame>()
+        let Some(page) = tls_page() else {
+            return null_mut();
+        };
+        page.add(TLS_OFF_NVTX).cast::<NvtxFrame>()
     }
 }
 
@@ -867,8 +867,8 @@ unsafe extern "C" fn rs_cupti_activity_push_ext_corr(kind: u32, id: u64) -> c_in
     if in_fork_child() || users_exiting() || inside_or_resolve() {
         return set_last_error(12);
     }
-    reset_stack();
-    set_last_error(unsafe { (*ext_stack()).push(kind as usize, id) })
+    let Some(stack) = ext_stack() else { return 12 };
+    set_last_error(unsafe { (*stack).push(kind as usize, id) })
 }
 export_cupti!(cuptiActivityPushExternalCorrelationId => rs_cupti_activity_push_ext_corr);
 
@@ -881,8 +881,8 @@ unsafe extern "C" fn rs_cupti_activity_pop_ext_corr(kind: u32, out: *mut u64) ->
     {
         return set_last_error(1);
     }
-    reset_stack();
-    let (rc, val) = unsafe { (*ext_stack()).pop(kind as usize) };
+    let Some(stack) = ext_stack() else { return 12 };
+    let (rc, val) = unsafe { (*stack).pop(kind as usize) };
     if rc == 0 && !out.is_null() {
         unsafe { *out = val };
     }
@@ -895,10 +895,10 @@ pub(crate) fn activity_flush_all_rs(flags: u32) -> c_int {
 }
 
 // Only the outer flush under begin() writes this thread's filter. Never
-// store it on the shared emergency page. Ordinary refills do not allocate TLS.
+// allocate a page for ordinary refills.
 pub(crate) fn drain_filter() -> (u32, u32) {
     let page = unsafe { (*tls_core()).tls_page_ptr };
-    if page.is_null() || page == TLS_EMERGENCY.0.get().cast() {
+    if page.is_null() {
         (0, 0)
     } else {
         unsafe { page.add(TLS_OFF_DRAIN).cast::<(u32, u32)>().read() }
@@ -906,10 +906,7 @@ pub(crate) fn drain_filter() -> (u32, u32) {
 }
 
 fn set_drain_filter(filter: (u32, u32)) -> bool {
-    let page = tls_page();
-    if page == TLS_EMERGENCY.0.get().cast() {
-        return false;
-    }
+    let Some(page) = tls_page() else { return false };
     unsafe {
         page.add(TLS_OFF_DRAIN).cast::<(u32, u32)>().write(filter);
         (*tls_core()).scoped_drain = u32::from(filter != (0, 0));
