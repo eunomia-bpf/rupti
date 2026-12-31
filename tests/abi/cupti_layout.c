@@ -49,6 +49,10 @@ _Static_assert(CUPTI_ACTIVITY_SYNCHRONIZATION_TYPE_EVENT_SYNCHRONIZE == 1 &&
   FIELD(t, correlationId, 92);                                                                     \
   FIELD(t, gridId, 96);                                                                            \
   FIELD(t, name, 104);                                                                             \
+  FIELD(t, queued, 120);                                                                           \
+  FIELD(t, submitted, 128);                                                                        \
+  FIELD(t, launchType, 136);                                                                       \
+  FIELD(t, clusterSchedulingPolicy, 188);                                                          \
   FIELD(t, graphNodeId, 144);                                                                      \
   FIELD(t, graphId, 156)
 #define MEMORY(t, n)                                                                               \
@@ -171,6 +175,7 @@ SIZE(Memory, 80);
 FIELD(Memory, start, 24);
 FIELD(Memory, processId, 56);
 SIZE(Memory4, 128);
+FIELD(Memory4, correlationId, 12);
 FIELD(Memory4, address, 16);
 FIELD(Memory4, streamId, 60);
 FIELD(Memory4, isAsync, 72);

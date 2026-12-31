@@ -14,6 +14,7 @@ import Rupti.Proofs.RmGraphFfi
 import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.CountersFfi
 import Rupti.Proofs.CuptiOps
+import Rupti.Proofs.ActivityConfig
 import Rupti.RuntimeOrder
 
 open Lean

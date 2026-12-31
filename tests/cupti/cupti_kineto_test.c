@@ -1102,7 +1102,7 @@ static void modern_queries(void) {
   OK(cuptiDeviceVirtualizationMode(0, &type));
   assert(!type);
   OK(cuptiGetThreadIdType(&type));
-  assert(type == 1);
+  assert(type == 0);
   OK(cuptiSetThreadIdType(0));
   OK(cuptiGetThreadIdType(&type));
   assert(type == 0);
@@ -1129,7 +1129,7 @@ static void modern_queries(void) {
   OK(cuptiActivityFlush((Handle)8, UINT32_MAX, 1));
   OK(cuptiFinalize());
   OK(cuptiGetThreadIdType(&type));
-  assert(type == 1);
+  assert(type == 0);
 
   size_t count;
   const U *domains;

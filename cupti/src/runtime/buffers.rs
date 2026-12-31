@@ -1,7 +1,7 @@
 use core::cell::UnsafeCell;
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use rupti::activity::{self, Buffer as BufferWindow};
 
@@ -19,9 +19,6 @@ static DROPS_POOL: AtomicUsize = AtomicUsize::new(0);
 static DROPS_ETBL: AtomicUsize = AtomicUsize::new(0);
 static DROPS_GRAPH: AtomicUsize = AtomicUsize::new(0);
 static DROPS_OTHER: AtomicUsize = AtomicUsize::new(0);
-
-static DEBUG_ENV_STATE: AtomicI32 = AtomicI32::new(0);
-static DEBUG_BACKEND_LOGGED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static POOL_LIMIT: AtomicUsize = AtomicUsize::new(BUFFER_COUNT);
 pub(crate) static BUFFER_SIZE: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -48,7 +45,12 @@ impl BufferData {
     }
 }
 
+// The client ABI has no scope in API/correlation records. Keep a bounded
+// parallel index under the same slot lock, including for split groups.
+type Scope = (u32, u32);
+const INDEX_SIZE: usize = 4096;
 struct BufferSlot {
+    scopes: UnsafeCell<[Scope; INDEX_SIZE]>,
     busy: AtomicBool,
     inner: UnsafeCell<BufferData>,
 }
@@ -57,6 +59,7 @@ unsafe impl Sync for BufferSlot {}
 impl BufferSlot {
     const fn new() -> Self {
         Self {
+            scopes: UnsafeCell::new([(0, 0); INDEX_SIZE]),
             busy: AtomicBool::new(false),
             inner: UnsafeCell::new(BufferData::empty()),
         }
@@ -103,108 +106,6 @@ pub(crate) fn lost() {
     count_drops(1);
 }
 
-fn rupti_debug_enabled() -> bool {
-    let mut st = DEBUG_ENV_STATE.load(Ordering::Acquire);
-    if st == 0 {
-        let v = crate::ffi::getenv_raw(c"RUPTI_DEBUG");
-        st = if !v.is_null() && unsafe { *v != 0 && *v != b'0' as c_char } {
-            2
-        } else {
-            1
-        };
-        DEBUG_ENV_STATE.store(st, Ordering::Release);
-    }
-    st == 2
-}
-
-fn dbg_append_bytes(buf: &mut [u8], mut pos: usize, src: &[u8]) -> usize {
-    for &b in src {
-        let Some(dst) = buf.get_mut(pos) else {
-            break;
-        };
-        *dst = b;
-        pos += 1;
-    }
-    pos
-}
-
-fn dbg_append_u64(buf: &mut [u8], mut pos: usize, mut v: u64) -> usize {
-    let mut tmp = [0u8; 24];
-    let mut n = 0usize;
-    loop {
-        if let Some(d) = tmp.get_mut(n) {
-            *d = b'0' + (v % 10) as u8;
-            n += 1;
-        }
-        v /= 10;
-        if v == 0 || n >= tmp.len() {
-            break;
-        }
-    }
-    while n > 0 {
-        n -= 1;
-        let Some(&ch) = tmp.get(n) else {
-            break;
-        };
-        let Some(dst) = buf.get_mut(pos) else {
-            break;
-        };
-        *dst = ch;
-        pos += 1;
-    }
-    pos
-}
-
-pub(crate) unsafe fn debug_log_backend(backend: *const c_char) {
-    if !rupti_debug_enabled() || backend.is_null() {
-        return;
-    }
-    if DEBUG_BACKEND_LOGGED.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let mut buf = [0u8; 96];
-    let mut n = dbg_append_bytes(&mut buf, 0, b"[rupti] backend=");
-    let b_bytes = unsafe { CStr::from_ptr(backend).to_bytes() };
-    n = dbg_append_bytes(&mut buf, n, b_bytes);
-    n = dbg_append_bytes(&mut buf, n, b"\n");
-    if let Some(slice) = buf.get(..n) {
-        state::write_stderr(slice);
-    }
-}
-
-pub(crate) fn debug_log_finalize(etbl_was_active: bool) {
-    if !rupti_debug_enabled() {
-        return;
-    }
-    let p = DROPS_POOL.swap(0, Ordering::AcqRel) as u64;
-    let e = DROPS_ETBL.swap(0, Ordering::AcqRel) as u64;
-    let g = DROPS_GRAPH.swap(0, Ordering::AcqRel) as u64;
-    let o = DROPS_OTHER.swap(0, Ordering::AcqRel) as u64;
-    let total = p.saturating_add(e).saturating_add(g).saturating_add(o);
-    let mut buf = [0u8; 192];
-    let mut n = dbg_append_bytes(&mut buf, 0, b"[rupti] finalize backend=");
-    n = dbg_append_bytes(
-        &mut buf,
-        n,
-        if etbl_was_active { b"etbl" } else { b"events" },
-    );
-    n = dbg_append_bytes(&mut buf, n, b" drops_total=");
-    n = dbg_append_u64(&mut buf, n, total);
-    n = dbg_append_bytes(&mut buf, n, b" pool=");
-    n = dbg_append_u64(&mut buf, n, p);
-    n = dbg_append_bytes(&mut buf, n, b" etbl=");
-    n = dbg_append_u64(&mut buf, n, e);
-    n = dbg_append_bytes(&mut buf, n, b" graph=");
-    n = dbg_append_u64(&mut buf, n, g);
-    n = dbg_append_bytes(&mut buf, n, b" other=");
-    n = dbg_append_u64(&mut buf, n, o);
-    n = dbg_append_bytes(&mut buf, n, b"\n");
-    if let Some(slice) = buf.get(..n) {
-        state::write_stderr(slice);
-    }
-    DEBUG_BACKEND_LOGGED.store(false, Ordering::Release);
-}
-
 unsafe fn deliver(buffer: *mut BufferData) {
     let data = unsafe { (*buffer).data };
     let done = unsafe { (*buffer).done };
@@ -240,7 +141,68 @@ fn acquire_buffer_timed(slot: &BufferSlot, deadline: &mut u64) -> bool {
     true
 }
 
-pub(crate) fn flush_buffers() -> bool {
+fn selected(filter: Scope, key: Scope) -> bool {
+    activity::flush_matches(filter.0, filter.1, key.0, key.1)
+}
+
+// Called under the slot lock. Keep the original allocation and compact
+// unmatched records in order. The client owns each returned allocation.
+unsafe fn flush_slot(slot: &BufferSlot, filter: Scope) -> bool {
+    let buffer = unsafe { &mut *slot.inner.get() };
+    let keys = unsafe { &mut *slot.scopes.get() };
+    if filter == (0, 0)
+        || keys
+            .iter()
+            .take(buffer.window.count)
+            .all(|&k| selected(filter, k))
+    {
+        unsafe { deliver(buffer) };
+        return true;
+    }
+    let Some(req) =
+        (unsafe { crate::fn_from_ptr::<BufferRequest>(REQUEST_FN.load(Ordering::Acquire)) })
+    else {
+        return false;
+    };
+    let mut out = BufferData::empty();
+    let mut read = 0usize;
+    let mut kept = 0usize;
+    let mut written = 0usize;
+    let mut ok = true;
+    for i in 0..buffer.window.count {
+        let Some(&key) = keys.get(i) else { break };
+        let src = unsafe { buffer.data.add(read) };
+        let n = activity::size(unsafe { src.cast::<u32>().read() }, crate::PROFILE);
+        if selected(filter, key) && ok {
+            let mut offset = out.window.used;
+            if !out.window.reserve(n) {
+                unsafe { refill_buffer(&mut out, req, n, false) };
+                offset = 0;
+            }
+            if !out.data.is_null() {
+                unsafe { core::ptr::copy_nonoverlapping(src, out.data.add(offset), n) };
+                read += n;
+                continue;
+            }
+            ok = false;
+        }
+        if written != read {
+            unsafe { core::ptr::copy(src, buffer.data.add(written), n) };
+            if let Some(dst) = keys.get_mut(kept) {
+                *dst = key;
+            }
+        }
+        kept += 1;
+        written += n;
+        read += n;
+    }
+    buffer.window.used = written;
+    buffer.window.count = kept;
+    unsafe { deliver(&mut out) };
+    ok
+}
+
+pub(crate) fn flush_buffers(filter: Scope) -> bool {
     let (mut _pid, mut tid) = (0u32, 0u32);
     state::ensure_tid_pid(&mut _pid, &mut tid);
     let mut flushed = true;
@@ -253,7 +215,7 @@ pub(crate) fn flush_buffers() -> bool {
         if idx == 0 {
             ORDERED_OWNER.store(tid, Ordering::Relaxed);
         }
-        unsafe { deliver(slot.inner.get()) };
+        flushed &= unsafe { flush_slot(slot, filter) };
         if idx == 0 {
             ORDERED_OWNER.store(0, Ordering::Relaxed);
         }
@@ -262,7 +224,12 @@ pub(crate) fn flush_buffers() -> bool {
     flushed
 }
 
-unsafe fn refill_buffer(buffer: *mut BufferData, req: BufferRequest, record_bytes: usize) {
+unsafe fn refill_buffer(
+    buffer: *mut BufferData,
+    req: BufferRequest,
+    record_bytes: usize,
+    drop_on_failure: bool,
+) {
     unsafe { deliver(buffer) };
     let done = COMPLETE_FN.load(Ordering::Acquire);
     unsafe { (*buffer).done = done };
@@ -276,6 +243,10 @@ unsafe fn refill_buffer(buffer: *mut BufferData, req: BufferRequest, record_byte
         }
         let cap = BUFFER_SIZE.load(Ordering::Relaxed);
         unsafe {
+            let limit = (*buffer).window.limit;
+            if limit == 0 || limit > INDEX_SIZE {
+                (*buffer).window.limit = INDEX_SIZE;
+            }
             if (*buffer).window.capacity > cap {
                 (*buffer).window.capacity = cap;
             }
@@ -290,17 +261,22 @@ unsafe fn refill_buffer(buffer: *mut BufferData, req: BufferRequest, record_byte
         && unsafe { (*buffer).window.reserve(record_bytes) };
     if !ok {
         unsafe { deliver(buffer) };
-        lost();
+        if drop_on_failure {
+            lost();
+        }
     }
 }
 
 unsafe fn append_to_buffer(
-    buffer: *mut BufferData,
+    slot: &BufferSlot,
+    scope: Scope,
     req: BufferRequest,
     mut data: *const u8,
     mut bytes: usize,
     mut count: usize,
 ) {
+    let buffer = slot.inner.get();
+    let keys = unsafe { &mut *slot.scopes.get() };
     while count > 0 {
         let mut offset = unsafe { (*buffer).window.used };
         let limit = unsafe { (*buffer).window.limit };
@@ -313,6 +289,9 @@ unsafe fn append_to_buffer(
             if !dst.is_null() {
                 unsafe { core::ptr::copy_nonoverlapping(data, dst.add(offset), bytes) };
             }
+            if let Some(span) = keys.get_mut(cur_count..cur_count + count) {
+                span.fill(scope);
+            }
             unsafe { (*buffer).window.count += count - 1 };
             break;
         }
@@ -322,11 +301,14 @@ unsafe fn append_to_buffer(
             bytes
         };
         if !unsafe { (*buffer).window.reserve(record_bytes) } {
-            unsafe { refill_buffer(buffer, req, record_bytes) };
+            unsafe { refill_buffer(buffer, req, record_bytes, true) };
             offset = 0;
         }
         let dst = unsafe { (*buffer).data };
         if !dst.is_null() {
+            if let Some(key) = keys.get_mut(unsafe { (*buffer).window.count }.wrapping_sub(1)) {
+                *key = scope;
+            }
             unsafe { core::ptr::copy_nonoverlapping(data, dst.add(offset), record_bytes) };
         }
         data = unsafe { data.add(record_bytes) };
@@ -335,7 +317,30 @@ unsafe fn append_to_buffer(
     }
 }
 
-pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usize, ordered: bool) {
+// Polling may emit completed work into an already full buffer. During
+// a scoped drain, compact only eligible entries and probe another slot
+// if the retained records still leave insufficient room.
+unsafe fn can_stage(slot: &BufferSlot, bytes: usize, count: usize) -> bool {
+    let fits = || {
+        let w = unsafe { &(*slot.inner.get()).window };
+        w.count == 0
+            || (w.limit.saturating_sub(w.count) >= count
+                && activity::append(w.used, w.capacity, w.count, w.limit, bytes) != 0)
+    };
+    if fits() {
+        return true;
+    }
+    let filter = state::drain_filter();
+    filter != (0, 0) && unsafe { flush_slot(slot, filter) } && fits()
+}
+
+pub(crate) unsafe fn append_record_rs(
+    data: *const u8,
+    bytes: usize,
+    count: usize,
+    ordered: bool,
+    scope: Scope,
+) {
     let Some(req) =
         (unsafe { crate::fn_from_ptr::<BufferRequest>(REQUEST_FN.load(Ordering::Acquire)) })
     else {
@@ -343,7 +348,7 @@ pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usiz
         return;
     };
     let (mut _pid, mut tid) = (0u32, 0u32);
-    state::ensure_tid_pid(&mut _pid, &mut tid);
+    let scoped = state::ensure_tid_pid(&mut _pid, &mut tid);
     let pool = POOL_LIMIT.load(Ordering::Relaxed);
     let reserve_ordered = (KINDS.load(Ordering::Relaxed) & (1u64 << 12)) != 0;
     let tries = activity::buffer_probe_count(pool, ordered, reserve_ordered);
@@ -368,7 +373,7 @@ pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usiz
             return;
         }
         ORDERED_OWNER.store(tid, Ordering::Relaxed);
-        unsafe { append_to_buffer(slot.inner.get(), req, data, bytes, count) };
+        unsafe { append_to_buffer(slot, scope, req, data, bytes, count) };
         ORDERED_OWNER.store(0, Ordering::Relaxed);
         slot.busy.store(false, Ordering::Release);
         return;
@@ -381,10 +386,14 @@ pub(crate) unsafe fn append_record_rs(data: *const u8, bytes: usize, count: usiz
         if slot.busy.swap(true, Ordering::Acquire) {
             continue;
         }
+        if scoped && !unsafe { can_stage(slot, bytes, count) } {
+            slot.busy.store(false, Ordering::Release);
+            continue;
+        }
         if idx == 0 {
             ORDERED_OWNER.store(tid, Ordering::Relaxed);
         }
-        unsafe { append_to_buffer(slot.inner.get(), req, data, bytes, count) };
+        unsafe { append_to_buffer(slot, scope, req, data, bytes, count) };
         if idx == 0 {
             ORDERED_OWNER.store(0, Ordering::Relaxed);
         }

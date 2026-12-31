@@ -822,25 +822,27 @@ pub(crate) fn qmd_kernel_info(function: *mut c_void, out_shared: &mut u32) -> *c
     }
 }
 
-pub(crate) fn launch_cluster(attrs: *const LaunchAttribute, count: u32) -> Dimensions {
+pub(crate) fn launch_attributes(attrs: *const LaunchAttribute, count: u32) -> (Dimensions, u32) {
     let mut cluster = Dimensions::default();
-    if !common::valid(attrs, count as usize) || count > 65536 {
-        return cluster;
+    if !crate::api::LAUNCH_ATTRIBUTES.load(Ordering::Relaxed)
+        || count > 65536
+        || !common::valid(attrs, count as usize)
+    {
+        return (cluster, 0);
     }
+    let (mut cooperative, mut policy) = (0, 0);
+    // Only the active member of the 64-byte CUDA union is initialized.
     for i in 0..count as usize {
-        let a = unsafe { &*attrs.add(i) };
-        if a.id == 4 {
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    a.value.as_ptr().cast::<u8>(),
-                    core::ptr::addr_of_mut!(cluster).cast::<u8>(),
-                    size_of::<Dimensions>(),
-                );
-            }
-            break;
+        let a = unsafe { attrs.add(i) };
+        let value = unsafe { core::ptr::addr_of!((*a).value) };
+        match unsafe { (*a).id } {
+            2 => cooperative = unsafe { value.cast::<u32>().read() },
+            4 => cluster = unsafe { value.cast::<Dimensions>().read() },
+            5 => policy = unsafe { value.cast::<u32>().read() },
+            _ => {}
         }
     }
-    cluster
+    (cluster, activity::launch_flags(cooperative, policy))
 }
 
 #[inline]

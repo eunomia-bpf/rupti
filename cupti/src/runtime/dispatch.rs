@@ -20,6 +20,7 @@ const EXTENT_OFFSET: usize = 80;
 #[derive(Clone, Copy)]
 pub(crate) struct DispatchState {
     cluster: Dimensions,
+    launch_flags: u32,
     launch_grid: Dimensions,
     launch_block: Dimensions,
     epoch: u32,
@@ -37,6 +38,7 @@ impl DispatchState {
     fn zeroed(epoch: u32) -> Self {
         Self {
             cluster: Dimensions::default(),
+            launch_flags: 0,
             launch_grid: Dimensions::default(),
             launch_block: Dimensions::default(),
             epoch,
@@ -150,7 +152,7 @@ pub(crate) unsafe extern "C" fn runtime_launch(
         cfg.shared_bytes as u64,
         cfg.stream,
     );
-    op.cluster = symbols::launch_cluster(cfg.attributes.cast(), cfg.count);
+    (op.cluster, op.work.event) = symbols::launch_attributes(cfg.attributes.cast(), cfg.count);
     op
 }
 
@@ -170,7 +172,7 @@ pub(crate) unsafe extern "C" fn driver_launch(
         cfg.shared_bytes as u64,
         cfg.stream,
     );
-    op.cluster = symbols::launch_cluster(cfg.attributes.cast(), cfg.count);
+    (op.cluster, op.work.event) = symbols::launch_attributes(cfg.attributes.cast(), cfg.count);
     op
 }
 
@@ -562,6 +564,7 @@ fn populate_enter_work(
     context: &mut *mut c_void,
 ) -> u32 {
     let need_ctx = c.work.kind != 0
+        || (mask & ((1 << 4) | (1 << 5) | (1 << 38))) != 0
         || c.callback.is_some()
         || (mask & ((1u64 << 45) | (1u64 << 49) | (1u64 << 37))) != 0;
     if context.is_null() && need_ctx {
@@ -676,7 +679,7 @@ pub(crate) unsafe extern "C" fn enter(
         start: 0,
         end: 0,
         pid,
-        tid,
+        tid: state::record_tid(tid),
         id,
         result: 0,
     };
@@ -710,6 +713,30 @@ pub(crate) unsafe extern "C" fn enter(
     c.api.start = state::timestamp();
 }
 
+pub(crate) fn implicit(mask: u64, domain: u32, id: u32) -> bool {
+    cupti_ops::implicit_sync(
+        crate::api::ALL_SYNC_RECORDS.load(Ordering::Relaxed),
+        mask,
+        domain,
+        id,
+    )
+}
+
+fn emit_implicit(c: &Call) {
+    if implicit(c.mask, c.api.kind.wrapping_sub(3), c.api.cbid) {
+        let w = Work {
+            kind: 38,
+            detail: 4,
+            id: c.api.id,
+            context: c.work.context,
+            stream: u32::MAX,
+            event: u32::MAX,
+            ..crate::empty_work()
+        };
+        crate::emit_work_rs(&w, c.api.start, c.api.end, c.api.result);
+    }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
     if call.is_null() {
@@ -720,13 +747,19 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
     c.api.end = end.max(c.api.start);
     c.api.result = rc;
     if c.ticket != 0 {
-        unsafe { timing::gpu_end_rs(c.ticket, rc == 0) };
+        unsafe { timing::gpu_end_rs(c.ticket, rc == 0, c.api.start, c.api.end) };
     }
     if c.api.kind < 64 && (c.mask & (1u64 << c.api.kind)) != 0 {
         let stack_ptr = state::ext_stack_reset_and_get((c.mask & (1u64 << 39)) != 0);
         let api_words: [u64; 5] =
             unsafe { core::ptr::read(core::ptr::addr_of!(c.api).cast::<[u64; 5]>()) };
-        unsafe { crate::emit_api_rs(&api_words, stack_ptr.as_ref()) };
+        unsafe {
+            crate::emit_api_rs(
+                &api_words,
+                stack_ptr.as_ref(),
+                (c.work.context, c.work.stream),
+            )
+        };
     }
     if rc == 0 && !c.site.is_null() {
         let ev = cupti_ops::sync_callback_event(c.work.detail, unsafe { (*c.site).id });
@@ -735,6 +768,7 @@ pub(crate) unsafe extern "C" fn leave(call: *mut Call, mut rc: c_int) {
             unsafe { scopes::report_callback(4, ev, sync.as_ptr().cast()) };
         }
     }
+    emit_implicit(c);
     if c.work.kind == 38 {
         crate::emit_work_rs(&c.work, c.api.start, c.api.end, rc);
     }
@@ -803,7 +837,7 @@ fn collect_site_metadata_bits(
     strm_on: bool,
     k: u64,
 ) {
-    let xfer_on = all || (k & 6) != 0;
+    let xfer_on = all || (k & (6 | (1 << 38))) != 0;
     let kern_on = all || (k & ((1u64 << 3) | (1u64 << 10))) != 0;
     let mut site = state::sites_ptr();
     while !site.is_null() && unsafe { !(*site).name.is_null() } {
@@ -823,7 +857,7 @@ fn collect_site_metadata_bits(
 
 pub(crate) fn collect_metadata_bits(want: &mut [[u64; 16]; 2], k: u64) {
     let all = scopes::scope_is_scoped();
-    let mem_on = all || (k & ((1u64 << 45) | (1u64 << 49))) != 0;
+    let mem_on = all || (k & ((1u64 << 38) | (1u64 << 45) | (1u64 << 49))) != 0;
     let strm_on = all || (k & (1u64 << 37)) != 0 || scopes::domain_bits(3) != 0;
     collect_site_metadata_bits(want, all, mem_on, strm_on, k);
     if mem_on {
@@ -1287,6 +1321,7 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
             };
             unsafe {
                 (*s).cluster = op.cluster;
+                (*s).launch_flags = op.work.event;
                 (*s).launch_grid = grid;
                 (*s).launch_block = block;
                 (*s).shared = op.work.dynamic;
@@ -1314,6 +1349,7 @@ unsafe fn record_launch_dims_enter(s: *mut DispatchState, domain: u32, id: u32, 
             let op = unsafe { runtime_launch((*p) as *const RuntimeLaunchConfig, null_mut()) };
             unsafe {
                 (*s).cluster = op.cluster;
+                (*s).launch_flags = op.work.event;
                 (*s).launch_grid = Dimensions {
                     x: op.work.grid[0],
                     y: op.work.grid[1],
@@ -1373,6 +1409,7 @@ unsafe fn dispatch_metadata(domain: u32, id: u32, cb: &etbl::EtblApiCbData) {
     if etbl::etbl_tls_depth() == 0 {
         unsafe {
             (*s).cluster = Dimensions::default();
+            (*s).launch_flags = 0;
             (*s).launch_grid = Dimensions::default();
             (*s).launch_block = Dimensions::default();
             (*s).shared = 0;
@@ -1437,6 +1474,7 @@ pub(crate) fn stamp_metadata(w: &mut Work) {
     if w.kind == 10 || w.kind == 3 {
         if etbl::etbl_tls_depth() != 0 {
             symbols::set_cluster(w, unsafe { (*s).cluster });
+            w.event = unsafe { (*s).launch_flags };
         }
     } else if unsafe { (*s).transfer.kind } == w.kind {
         unsafe { (*s).stamped = true };

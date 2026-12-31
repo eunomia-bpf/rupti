@@ -575,7 +575,10 @@ static void suite(void) {
   REJECT(cuptiActivityEnableLatencyTimestamps(2) == 1);
   REJECT(cuptiActivityEnableLaunchAttributes(2) == 1);
   REJECT(cuptiActivityEnableAllSyncRecords(255) == 1);
-  REJECT(cuptiActivityGetAttribute(1, &size, &id) == 27);
+  REJECT(cuptiActivityGetAttribute(UINT32_MAX, &size, &id) == 27);
+  REJECT(cuptiActivitySetAttribute(1, &size, storage + 1) == 1);
+  REJECT(cuptiActivitySetAttribute(9, &size, &id) == 1);
+  REJECT(cuptiActivityFlush(NULL, 0, 2) == 1);
   REJECT(cuptiActivityGetAttribute(0, &size, storage + 1) == 1);
   REJECT(cuptiActivityGetAttribute(0, &size, NULL) == 1);
   REJECT(cuptiComputeCapabilitySupported(-1, 0, &support) == 1);

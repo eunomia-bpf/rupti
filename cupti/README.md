@@ -12,16 +12,60 @@ subscriber’s name on a conflict. One subscriber can query or enable callbacks
 across the driver, runtime, resource, synchronization and NVTX domains.
 
 `cuptiGetLastError` reads and clears the calling thread’s last failure.
-Successful calls preserve it. `cuptiActivityGetAttribute` reads the current
-buffer size, pool limit, per-thread buffer flag and CUDA event timestamp flag.
-A short output reports the required size and leaves the value untouched.
-`cuptiGetContextId` shares the activity record ID registry. Device support
-starts at compute capability 6.0.
+Successful calls preserve it. `cuptiGetContextId` shares the activity
+record ID registry. Device support starts at compute capability 6.0.
 
-`cuptiActivityFlush` ignores context and stream and flushes all buffers.
-The shim stores the flush period, thread ID preference, latency timestamp,
-launch attribute and all-sync settings until finalization. Setting the period
-does not start a timer thread. The settings alone do not change record formats.
+## Activity controls
+
+Both profiles reset these settings on successful finalization.
+
+* `cuptiActivityEnableLatencyTimestamps(1)` records API entry and submission
+  on the calibrated host clock for direct kernels. Submission uses the
+  pushbuffer callback or API exit and is clamped to at least the entry time.
+  With the flag off, `queued` and `submitted` are zero.
+* `cuptiActivityEnableLaunchAttributes(1)` enables cooperative launch type,
+  cluster dimensions and cluster scheduling policy for extended launches.
+  The fixed kernel layouts have no fields for memory synchronization domains
+  or programmatic dependent launch. Graph node IDs retain their usual meaning.
+* `cuptiSetThreadIdType(0)` selects the low 32 bits of `pthread_self()`
+  by default. Mode 1 selects the Linux TID. API and NVTX thread fields use
+  this selection. For kernels, synchronization and Memory2, join the
+  correlation ID to the corresponding API record to recover the thread.
+* With synchronization activity enabled, explicit synchronization calls
+  produce records. `cuptiActivityEnableAllSyncRecords(1)` adds context
+  synchronization records for intercepted blocking allocation, free, copy
+  and memset operations.
+* `cuptiActivityFlush(ctx, streamId, flags)` selects completed records by
+  context and stream. NULL and zero are independent wildcards. Using both
+  gives `cuptiActivityFlushAll(flags)`. The forced flag (1) also leaves
+  unfinished work pending. Other flag bits return invalid parameter.
+  Each pool slot indexes up to 4,096 records, including the scope of API
+  and external correlation records. A mixed buffer needs another client
+  allocation to deliver matches. Unmatched records stay in order.
+* `cuptiActivityFlushPeriod(ms)` starts one worker per loaded profile for
+  positive periods. Zero stops and joins it. The worker checks the session
+  generation and sleeps in slices of at most 5 ms. Stopping tries to join
+  up to 200 times with 1 ms sleeps. A busy callback can cause error 12.
+  The library retains the handle and its load reference for a retry.
+  A Linux `MADV_WIPEONFORK` marker disables collection in a fork child.
+  Failure to install the marker also disables collection.
+
+`cuptiActivitySetAttribute` requires an exact width. A short
+`cuptiActivityGetAttribute` reports the required width without touching
+the output. Both profiles support the following IDs.
+
+| Width | IDs and values |
+| --- | --- |
+| `size_t` | 0 device, 1 CDP and 10 device graph buffer sizes, from 8 through `isize::MAX` bytes |
+| `size_t` | 2 device pool limit (capped at 64), 3 semaphore pool size and 4 semaphore pool limit, all positive |
+| `size_t` | 6 device and 7 semaphore preallocation counts, strictly below the corresponding limit |
+| `uint8_t` | 5 zeroed buffers, 8 pinned allocation, 9 per-thread buffers, 15 latency, 16 all sync, 17 event timestamps and 18 launch attributes, each 0 or 1 |
+| 32-bit enum | 21 thread ID type, 0 or 1 |
+
+CDP, graph buffer size, preallocation, semaphore, zeroing and pinned
+allocation preferences round-trip as configuration. Client callbacks
+own the actual buffers. The shim allocates no vendor semaphore pools.
+The pinned headers call the sync control `ENABLE_ALL_SYNC_RECORDS` (16).
 
 ## Run a profiler
 
@@ -89,7 +133,7 @@ need their own calling convention and argument forwarding.
   times. Kernel resource and occupancy attributes (`registersPerThread`,
   `sharedMemoryConfig`, `cacheConfig`, `staticSharedMemory`,
   `sharedMemoryExecuted`, `shmemLimitConfig`, `localMemoryPerThread`,
-  `localMemoryTotal`, `clusterX/Y/Z`, `maxPotentialClusterSize`,
+  `localMemoryTotal`, `maxPotentialClusterSize`,
   `maxActiveClusters`) are queried and populated automatically.
 * Each of up to 64 timelines (`RUPTI_TIMELINES`) has a 16,384-slot FIFO. One slot protects the oldest
   shared boundary. Consecutive kernels on the same context and stream share
@@ -103,7 +147,8 @@ need their own calling convention and argument forwarding.
   returns completed records. Pending work can appear on a later flush, even
   after a forced flush. Synchronize the workload before the final flush for
   a complete trace. Finalization releases pool events and discards unfinished
-  samples. Buffer allocation and completion execute on the calling thread.
+  samples. Buffer callbacks run on the producing or flushing thread,
+  including the periodic worker when enabled.
 * Per-node QMD hardware timestamping is the default for CUDA Graphs on
   Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including
   pre-captured and multi-stream graphs). On `sm_61` and future architectures
@@ -744,25 +789,25 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 629/629 core
-functions (883/883 including 254 loop definitions and bodies), with
-2,958 theorems across 29,645 audited declarations.
-Control-flow checks span 2,709 MIR bodies and 35,534 blocks in 44/44
-Rust files, with 1,232 `Requires` claims in 1,230 theorems.
-The [source budget](../tests/budget.sh) counts 34,621 production
-SLOC. The verified core accounts for 10,823 (31.26%) and the native
-TCB for 23,798 (68.74%). The latter includes 113 atomic adapter SLOC
-and 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI and 211 headers).
+The [verification results](../docs/verification.md) cover 637/637 core
+functions (891/891 including 254 loop definitions and bodies), with
+3,013 theorems across 29,943 audited declarations.
+Control-flow checks span 2,751 MIR bodies and 36,001 blocks in 45/45
+Rust files, with 1,269 `Requires` claims in 1,267 theorems.
+The [source budget](../tests/budget.sh) counts 34,988 production
+SLOC. The verified core accounts for 10,877 (31.09%) and the native
+TCB for 24,111 (68.91%). The latter includes 113 atomic adapter SLOC
+and 23,998 FFI/C SLOC (2,457 FFI, 21,330 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,869 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 1,897 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 
 ## Checks
 
 All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
-The native suites pass 371/371 C ABI and DMA negative cases and 209/209
+The native suites pass 371/371 C ABI and DMA negative cases and 212/212
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises

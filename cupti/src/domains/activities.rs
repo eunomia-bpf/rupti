@@ -265,7 +265,7 @@ pub(crate) fn flush_overhead(start: u64) {
     let work = Work {
         kind: 17,
         dynamic: ffi::owner_pid(),
-        stream: ffi::gettid(),
+        stream: crate::state::current_record_tid(),
         ..crate::empty_work()
     };
     crate::emit_work_rs(&work, start, ffi::timestamp(), 0);

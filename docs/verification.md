@@ -8,21 +8,34 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,958 theorems** across **29,645 audited declarations**.
+The build checks **3,013 theorems** across **29,943 audited declarations**.
 
-- **Executable value semantics** cover **629/629 production functions**
-  (**883/883** including 254 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **637/637 production functions**
+  (**891/891** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,709 distinct MIR bodies** and
-  **35,534 blocks** across
-  **44/44 production Rust files** under `src/` and `cupti/src/`, including all
+- **Control-flow dominance** covers **2,751 distinct MIR bodies** and
+  **36,001 blocks** across
+  **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,232** kernel-checked `Requires` claims in **1,230** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,269** kernel-checked `Requires` claims in **1,267** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
-  assembly, remaining FFI internals and the 215-line C shim stay in the
+  assembly, remaining FFI internals and the 214-line C shim stay in the
   trust boundary.
+
+## CUPTI activity controls
+
+[ActivityConfig](../verification/Rupti/Proofs/ActivityConfig.lean) proves
+the two wildcard predicates, zero and monotonic latency results, launch
+flag encoding and the affected kernel words. [CuptiOps](../verification/Rupti/Proofs/CuptiOps.lean)
+checks attribute widths and values, thread selection, the blocking-operation
+predicate and the period, generation and deadline test.
+[RuntimeOrder](../verification/Rupti/Proofs/RuntimeOrder/ActivityConfig.lean)
+checks the forwarding operands, filter and refill paths, flag checks,
+timestamp sources, validated loads and stores, and worker lifetime ordering.
+These results depend on the native adapter for clock readings, thread
+identity, callback behavior, client buffer ownership and scheduler progress.
 
 ## Memory throughput
 
@@ -951,18 +964,18 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,823 |
+| Verified safe Rust modules (`src/core/`) | 10,877 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,457 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,017 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 21,330 |
 | Public headers | 211 |
-| Total | 34,621 |
+| Total | 34,988 |
 
-The verified core accounts for **31.26%** of production SLOC. The native
-TCB accounts for **23,798 SLOC (68.74%)**, including the 113-line atomic
-adapter and 23,685 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.457. Rust FFI and CUPTI contain
-**1,869** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+The verified core accounts for **31.09%** of production SLOC. The native
+TCB accounts for **24,111 SLOC (68.91%)**, including the 113-line atomic
+adapter and 23,998 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.453. Rust FFI and CUPTI contain
+**1,897** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
@@ -977,10 +990,10 @@ Tensor utilization percentages and DRAM unit verification remain open.
 The inherited snapshot worker calls `pthread_join` without a timeout.
 Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of
-`PT_TLS` and **22,528 bytes** of `.data`.
+`PT_TLS` and **22,560 bytes** of `.data`.
 
 All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
-The native suites pass 371/371 C ABI and DMA negative cases and 209/209
+The native suites pass 371/371 C ABI and DMA negative cases and 212/212
 negative cases per CUPTI profile. Six additional cases per profile cover
 the partial provider, including retries and replacement. The profiler
 regressions also exercise
@@ -1253,10 +1266,10 @@ device cache maintenance are outside the proof.
   already past its check can finish. Shutdown does not wait for it.
   Pairing admitted calls with normal returns and the correct thread is
   a caller and adapter obligation. `forkHandler` preserves the parent
-  epoch and permanently disables admission on registration failure or
+  epoch and permanently disables admission on marker setup failure or
   in the child. Finalization saturates the epoch. Release sequences order work
   before reclamation. A guarded trace tolerates arbitrary signal insertions.
-  The child handler must have run before new collection calls. The contract
+  Admission checks the kernel-cleared marker before collecting in a child. The contract
   excludes raw clone, fork inside a callback or borrowed frame that resumes
   in the child, and effects of application-issued CUDA calls through cached targets.
 
@@ -1339,7 +1352,7 @@ tools remain outside the proof.
 
 | Rule | Guarantee and boundary |
 | --- | --- |
-| Fork | The pthread fork handler disables collection in the child. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
+| Fork | A page marked `MADV_WIPEONFORK` reads as zero in the child and disables collection on the next admission check. Inherited cached calls can forward. Cold child calls fail without entering the loader. External CUDA fork behavior remains outside the contract. |
 | Signal reentry | An interrupt at any guarded trace position preserves the outer frame. Static initial-exec TLS isolates recursion. Correlation allocation stops at 64 and a full push returns 12 unchanged. Calling arbitrary CUDA or loader routines from a signal handler is outside the guarantee. |
 | Host errno | RM hooks preserve the input. Pre-call hooks restore it before forwarding and post-call hooks preserve the real function's result. |
 | Descriptors | The preload and CUPTI activity shims open no descriptors (the optional explicit `rupti_pm_auto_open` OpenRM counter helper opens `/dev/nvidiactl` and `/dev/nvidiaN` on demand and closes them on teardown). The opener supplies close-on-exec descriptors above 2. A failed ioctl publishes no successful response. The caller must prevent descriptor reuse during a call. |
@@ -1365,7 +1378,7 @@ The checks cover libc-only dependencies, GLIBC through 2.34, forbidden
 imports, absence of the panic target, the Rust no_std declaration and
 local static TLS for the shim. The 1,536-byte frame limit is a compiler
 diagnostic enforced as an error. Total stack depth remains unbounded by that check. Source checks
-verify the four users-word operations and their orders, fork registration
+verify the four users-word operations and their orders, fork marker setup
 and the relative order of the cursor, fence, data and credit operations.
 Lean does not parse binaries or prove that the toolchain preserved these
 operations. The evidence applies only to the builds named by the receipts.

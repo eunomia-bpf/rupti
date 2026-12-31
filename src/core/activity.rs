@@ -935,3 +935,43 @@ pub fn pack_api_records(
     }
     (buf, (used + 5) * 8, count)
 }
+
+/// Zero independently wildcards either coordinate, including the global (0,0).
+pub fn flush_matches(context: u32, stream: u32, record_context: u32, record_stream: u32) -> bool {
+    (context == 0 || context == record_context) && (stream == 0 || stream == record_stream)
+}
+
+/// Host stamps are in the same units as the calibrated activity clock.
+/// Zero entry means capture was disabled at submission.
+pub fn kernel_latency(entry: u64, submit: u64) -> (u64, u64) {
+    if entry == 0 {
+        (0, 0)
+    } else if submit < entry {
+        (entry, entry)
+    } else {
+        (entry, submit)
+    }
+}
+
+/// Cooperative launch and cluster scheduling policy occupy disjoint bytes
+/// in the kernel variant of Work.event before resource encoding.
+pub fn launch_flags(cooperative: u32, policy: u32) -> u32 {
+    let launch = if cooperative == 0 { 0 } else { 1 };
+    if policy <= 2 {
+        launch | (policy << 8)
+    } else {
+        launch
+    }
+}
+
+/// Non-graph kernel Work uses the otherwise idle bytes/node words for the
+/// entry and submission samples. Never expose submission as a graph node ID.
+pub fn kernel_fields(mut words: [u64; 28], entry: u64, submit: u64, flags: u32) -> [u64; 28] {
+    let (queued, submitted) = kernel_latency(entry, submit);
+    words[15] = queued;
+    words[16] = submitted;
+    words[17] |= (flags & 1) as u64;
+    words[18] = 0;
+    words[23] |= ((flags >> 8) as u64) << 32;
+    words
+}

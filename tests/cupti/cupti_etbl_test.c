@@ -1184,6 +1184,7 @@ int main(void) {
     Handle pb = STREAM;
     Handle drv_def = (Handle)0xdead0008ULL;
     // 1. Default-stream kernel launch with CGA cluster (4,1,1) + high dynamic SMEM (90000 B on sm_120 -> 102400 B)
+    assert(!cuptiActivityEnableLaunchAttributes(1));
     typedef struct { U id, pad; Q value[8]; } TestLaunchAttr;
     TestLaunchAttr cl_attr = {.id = 4};
     U cl_dims[3] = {4, 1, 1};

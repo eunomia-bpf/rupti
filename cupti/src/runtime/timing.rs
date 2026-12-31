@@ -174,10 +174,22 @@ pub(crate) unsafe fn gpu_begin(context: usize, stream: u64, w: &Work, hint: &mut
     0
 }
 
-pub(crate) unsafe fn gpu_end_rs(ticket: usize, success: bool) {
+pub(crate) unsafe fn gpu_end_rs(ticket: usize, success: bool, entry: u64, submit: u64) {
     if let Some(lane) = LANES.get(ticket.wrapping_sub(1)) {
         let mut os = CuptiTimelineOs;
         let t = unsafe { &mut *lane.1.get() };
+        if crate::api::LATENCY_TIMESTAMPS.load(Relaxed) {
+            if let Some(w) = t
+                .slots
+                .get_mut(t.core.q.tail)
+                .and_then(|slot| slot.work.as_mut())
+            {
+                if matches!(w.kind, 3 | 10) && w.graph == 0 {
+                    w.bytes = entry;
+                    w.node = submit;
+                }
+            }
+        }
         t.core.finish_ops(&mut os, &mut t.slots, success);
         lane.0.store(false, Release);
     }

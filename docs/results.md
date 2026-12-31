@@ -29,18 +29,30 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,958 theorems across 29,645 audited declarations |
-| Extracted functions | 629/629 production, 883/883 including 254 loop definitions and bodies |
-| Control flow | 2,709 MIR bodies and 35,534 blocks across 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
-| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
-| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Lean audit | 3,013 theorems across 29,943 audited declarations |
+| Module checks | All 58 compiled module hashes matched. The largest observed peak RSS was 7,968,676 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. |
+| Extracted functions | 637/637 production, 891/891 including 254 loop definitions and bodies |
+| Control flow | 2,751 MIR bodies and 36,001 blocks across 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
+| Production code | 34,988 SLOC, including 10,877 verified core (31.09%) and 24,111 native TCB (68.91%) |
+| Native code | 23,998 FFI/C SLOC (2,457 FFI, 21,330 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,897 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
-| Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
+| Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
 
 Miri passed all 52 tests in the `rupti` workspace crate. The 91 standalone
 OpenRM mock tests passed natively through `tests/run.sh`.
+
+### Activity delivery
+
+The simulated CUDA 12 and 13 clients each received one explicit sync
+record with implicit recording disabled and four records with it enabled.
+Both received two successive markers at a 20 ms flush period, each within
+one second and without a manual flush.
+After stopping the worker, the next marker stayed buffered for the full
+100 ms observation window. Crossed context and stream filters returned
+no records. A one-record buffer also preserved unrelated activity when
+the flush polled a completed kernel.
 
 ### Periodic counter configuration
 
@@ -665,14 +677,14 @@ test links the full static archive.
 
 ### Negative cases
 
-[The negative suite](../tests/c/negative_security.c) passed **789/789 = 100%** (371 C ABI/DMA + 209 CUDA 12 + 209 CUDA 13)
+[The negative suite](../tests/c/negative_security.c) passed **795/795 = 100%** (371 C ABI/DMA + 212 CUDA 12 + 212 CUDA 13)
 on native x86-64 with the expanded ABI.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
 | C ABI and DMA reader | 371/371 = 100% |
-| CUDA 12 CUPTI | 209/209 = 100% |
-| CUDA 13 CUPTI | 209/209 = 100% |
+| CUDA 12 CUPTI | 212/212 = 100% |
+| CUDA 13 CUPTI | 212/212 = 100% |
 
 Each counted check requires the expected error or suppression. A rejected
 call with the wrong status fails the test. Setup, valid controls and LIFO

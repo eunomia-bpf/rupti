@@ -403,7 +403,7 @@ unsafe fn emit_nvtx_activity(id: u32, domain: *mut c_void, text: *const c_char, 
             detail: activity::nvtx_marker_detail(id),
             id: key,
             dynamic: ffi::owner_pid(),
-            stream: ffi::gettid(),
+            stream: crate::state::current_record_tid(),
             name: unsafe { marker_name(text) } as usize,
             ..crate::empty_work()
         };

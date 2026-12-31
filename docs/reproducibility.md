@@ -92,19 +92,32 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,958 theorems across 29,645 audited declarations |
-| Executable value semantics | 629/629 functions and 254/254 loop definitions and bodies (883/883 total) |
-| Control flow | 2,709 distinct MIR bodies and 35,534 blocks from 44/44 Rust files, 1,232 `Requires` claims in 1,230 theorems |
-| Production code | 34,621 SLOC, including 10,823 verified core (31.26%) and 23,798 native TCB (68.74%) |
-| Native code | 23,685 FFI/C SLOC (2,457 FFI, 21,017 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,869 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 3,013 theorems across 29,943 audited declarations |
+| Executable value semantics | 637/637 functions and 254/254 loop definitions and bodies (891/891 total) |
+| Control flow | 2,751 distinct MIR bodies and 36,001 blocks from 45/45 Rust files, 1,269 `Requires` claims in 1,267 theorems |
+| Production code | 34,988 SLOC, including 10,877 verified core (31.09%) and 24,111 native TCB (68.91%) |
+| Native code | 23,998 FFI/C SLOC (2,457 FFI, 21,330 CUPTI, 211 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,897 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
-| Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
+| Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
 | Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,528 bytes of `.data`. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS and 22,560 bytes of `.data`. |
+
+The activity verification run tracked each compiler process using
+`VmHWM` in `/proc/<pid>/status` and recorded maximum resident set size
+for individual rechecks with `/usr/bin/time`. The largest observed module
+used 7.60 GiB. All 58 local `.olean` files matched their build traces and
+hash sidecars when recomputed with `Lake.computeFileHash`.
+
+The public and private parity cases in `tests/cupti.sh` use a simulated
+driver. They check flag-dependent kernel fields and API thread IDs on both
+profiles. The public case also checks a mixed buffer and a one-record
+buffer, recovery after a refused buffer request, exact sync counts,
+attribute round trips, a 20 ms period with no
+manual flush, a live fork, stopping delivery and finalization after restart.
 
 The [verification scope](verification.md) describes the coverage calculation.
 The negative case totals exclude the separate OpenRM and profiler stream

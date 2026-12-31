@@ -639,8 +639,9 @@ pub fn callback_query_valid(domain: u32, id: u32) -> bool {
 
 pub fn activity_attr_size(attr: u32) -> Option<usize> {
     match attr {
-        0 | 2 => Some(8), // size_t on both supported LP64 targets
-        9 | 17 => Some(1),
+        0..=4 | 6 | 7 | 10 => Some(8), // size_t on both supported LP64 targets
+        5 | 8 | 9 | 15..=18 => Some(1),
+        21 => Some(4),
         _ => None,
     }
 }
@@ -1029,4 +1030,33 @@ pub fn profiler_dma_limit(capacity: u64, published: u64, consumed: u64, primed: 
     } else {
         free as usize + 1
     }
+}
+
+pub fn activity_thread_id(kind: u32, pthread: u32, system: u32) -> u32 {
+    if kind == 0 {
+        pthread
+    } else {
+        system
+    }
+}
+
+/// Device and semaphore preallocation counts must be below their pool limits.
+pub fn activity_attr_valid(attr: u32, value: usize, limit: usize) -> bool {
+    match attr {
+        0 | 1 | 10 => value >= 8 && value <= isize::MAX as usize,
+        2..=4 => value != 0,
+        6 | 7 => value < limit,
+        5 | 8 | 9 | 15..=18 | 21 => value <= 1,
+        _ => false,
+    }
+}
+
+pub fn implicit_sync(enabled: bool, mask: u64, domain: u32, id: u32) -> bool {
+    enabled
+        && mask & (1 << 38) != 0
+        && (crate::activity::sync_mem_op_kind(domain, id) != 0 || sync_transfer_id(domain, id))
+}
+
+pub fn flush_due(period: u32, generation: u32, current: u32, now: u64, deadline: u64) -> bool {
+    period != 0 && generation == current && now >= deadline
 }

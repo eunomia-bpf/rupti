@@ -8,11 +8,13 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #define OK(expr) assert((expr) == 0)
 typedef struct { U id, pad; Q value[8]; } Attr;
-static Attr attrs[2] = {{.id = 1}, {.id = 4, .value = {2ULL | (3ULL << 32), 4}}};
-#define CONFIG {{2,1,1},{8,2,1},128,STREAM,attrs,2}
+static Attr attrs[] = {{.id = 2, .value = {1}}, {.id = 4, .value = {2ULL | (3ULL << 32), 4}},
+                       {.id = 5, .value = {2}}};
+#define CONFIG {{2,1,1},{8,2,1},128,STREAM,attrs,3}
 
 #if defined(PARITY_DRIVER)
 static _Thread_local Handle current = (Handle)8, previous;
@@ -68,6 +70,9 @@ int cuLibraryUnload(Handle library) { assert(library); ++revision; return 0; }
 int cuLaunchKernelEx(const rupti_launch_config *c, Handle f, Handle *a, Handle *e) {
     assert(c && f && !a && !e); ++public_launches; return 0;
 }
+int cuMemAlloc_v2(Q *ptr, size_t n) { *ptr = 1234; return n == 0; }
+int cuMemFree_v2(Q ptr) { return ptr != 1234; }
+int cuCtxSynchronize(void) { return 0; }
 int cuEventCreate(Handle *out, U flags) { static uintptr_t next=1000; *out = (Handle)++next; return flags; }
 int cuEventRecord(Handle e, Handle s) { (void)s; return !e; }
 int cuEventDestroy_v2(Handle e) { return !e; }
@@ -222,9 +227,20 @@ static void pause_reader(void) {
     atomic_store(&busy,1);
     while (!atomic_load(&release)) sched_yield();
 }
+static size_t max_records;
+static bool deny_request;
 static void request(uint8_t **p, size_t *capacity, size_t *max) {
     if (hold == 1) pause_reader();
-    *capacity=65536; *max=0; *p=malloc(*capacity); assert(*p);
+    if (deny_request) { *p=NULL; *capacity=*max=0; return; }
+    *capacity=65536; *max=max_records; *p=malloc(*capacity); assert(*p);
+}
+static void launch_fields(void *p, bool enabled) {
+    Q queued = wide(p,120), submitted = wide(p,128);
+    if (enabled) assert(queued && queued <= submitted);
+    else assert(!queued && !submitted);
+    assert((word(p,136)&255) == enabled);
+    assert(word(p,176)==2u*enabled && word(p,180)==3u*enabled && word(p,184)==4u*enabled);
+    assert(word(p,188)==2u*enabled && !wide(p,144));
 }
 static void check_kernel(void *p) {
     if (unavailable) {
@@ -236,7 +252,8 @@ static void check_kernel(void *p) {
     assert(word(p,4)==(72u<<16 | 0u<<8 | 0x22u));
     assert(word(p,80)==128 && word(p,84)==32 && word(p,88)==1024 && wide(p,192)==1024);
     assert(((word(p,136)>>8)&0xff)==1 && ((word(p,136)>>16)&0xff)==50);
-    assert(word(p,140)==135168 && word(p,172)==1 && word(p,176)==2 && word(p,180)==3 && word(p,184)==4);
+    assert(word(p,140)==135168 && word(p,172)==1);
+    launch_fields(p, !private_mode || kernel_index != 0);
     const char *name=(const char *)wide(p,104);
     if (reload) {
         char expected[48];
@@ -278,7 +295,8 @@ static void done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
             assert(wide(p,24)==64 && word(p,60)==stream_id && word(p,72)==1);
         } else if (k==45) {
             assert(wide(p,16)==64 && wide(p,24) && wide(p,32)>=wide(p,24));
-        } else assert(0);
+        } else if (k==38) assert(private_mode && word(p,4)==4);
+        else assert(0);
         ++counts[k];
     }
     assert(rc==12);
@@ -310,10 +328,14 @@ static void private_test(void (*launch)(void)) {
     for (U i=0;i<2;++i) {
         attach();
         OK(API(cuptiEnableCallback)(1,sub,1,652));
-        U kinds[]={10,1,45,49};
-        for (U j=0;j<4;++j) OK(API(cuptiActivityEnable)(kinds[j]));
+        OK(API(cuptiActivityEnableLaunchAttributes)(i));
+        OK(API(cuptiActivityEnableLatencyTimestamps)(i));
+        OK(API(cuptiActivityEnableAllSyncRecords)(i));
+        U kinds[]={10,1,45,49,38};
+        for (U j=0;j<5;++j) OK(API(cuptiActivityEnable)(kinds[j]));
         launch();
         no_drops();
+        assert(counts[38]==i);
         assert(counts[10]==i+1 && callbacks==2*(i+1) && !stats(2));
         assert(counts[1]==i+1 && counts[45]==i+1 && counts[49]==2*(i+1));
         // Unsubscribe alone must remove the private dispatch hook, even
@@ -323,6 +345,7 @@ static void private_test(void (*launch)(void)) {
         assert(stats(1)==i+1);
         launch();
         no_drops();
+        assert(counts[38]==i);
         assert(counts[10]==i+1 && callbacks==2*(i+1));
     }
 }
@@ -354,10 +377,12 @@ static void contexts_test(void) {
     }
 }
 static void kernels_test(void) {
+    OK(API(cuptiActivityEnableLaunchAttributes)(1));
+    OK(API(cuptiActivityEnableLatencyTimestamps)(1));
     OK(API(cuptiActivityEnable)(10));
     rupti_launch_config cfg=CONFIG;
     rupti_runtime_config rt={.grid={2,1,1},.block={8,2,1},.smem=128,.stream=STREAM,
-                              .attrs=attrs,.count=2};
+                              .attrs=attrs,.count=3};
     rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
     for (U i=0;i<2;++i) OK(launch(&cfg,FUNC,NULL,NULL));
     assert(stats(0)==6);
@@ -439,6 +464,182 @@ static void concurrency_test(void) {
     mark("repeat"); no_drops();
     assert(callbacks==old && counts[12]==12003);
 }
+static atomic_uint received[64];
+static U expected_tid, expected_sid, expected_ctx;
+static bool capture_launch;
+static U api_ids[32], work_ids[32], api_count, work_count;
+
+// Fixed kernel, memory and synchronization layouts carry correlation IDs.
+// Check the link even if a memory record arrives before its API record.
+static void check_links(void) {
+    for (U i=0; i<work_count; ++i) {
+        U j=0;
+        while (j<api_count && api_ids[j]!=work_ids[i]) ++j;
+        assert(work_ids[i] && j<api_count);
+    }
+    work_count=api_count=0;
+}
+
+static void config_done(Handle ctx,U stream,uint8_t *buf,size_t cap,size_t used) {
+    assert(!ctx && !stream && used <= cap);
+    void *p = NULL;
+    int rc;
+    while (!(rc = next_record(buf,used,&p))) {
+        U k = word(p,0);
+        assert(k < 64);
+        if (k == 4 || k == 5) {
+            assert(api_count<32);
+            api_ids[api_count++]=word(p,32);
+        } else if (k == 10 || k == 38 || k == 49) {
+            assert(work_count<32);
+            work_ids[work_count++]=word(p,k==10 ? 92 : k==38 ? 24 : 12);
+        }
+        if (k == 10) {
+            launch_fields(p,capture_launch);
+            assert(word(p,44) == expected_ctx && word(p,48) == expected_sid);
+        } else if (k == 4 || k == 5 || k == 12) {
+            assert(word(p,28) == expected_tid);
+        } else if (k == 49) {
+            assert(word(p,48)==(U)getpid());
+        } else {
+            assert(k == 38 && word(p,4) == 4 && wide(p,8) <= wide(p,16));
+        }
+        ++received[k];
+    }
+    assert(rc == 12);
+    free(buf);
+}
+
+static void attributes(void) {
+    size_t sizes[] = {8,8,8,8,8,1,8,8,1,1,8,0,0,0,0,1,1,1,1,0,0,4};
+    for (U id=0; id<sizeof sizes/sizeof *sizes; ++id) {
+        size_t width=sizes[id], n=8, value=width==8 ? 32 : 1, got=0;
+        if (!width) {
+            assert(API(cuptiActivitySetAttribute)(id,&n,&value)==27);
+            assert(API(cuptiActivityGetAttribute)(id,&n,&got)==27);
+            continue;
+        }
+        if (id==6 || id==7) value=2;
+        n=width+1;
+        assert(API(cuptiActivitySetAttribute)(id,&n,&value)==1);
+        n=width-1;
+        assert(API(cuptiActivityGetAttribute)(id,&n,&got)==10 && n==width && !got);
+        OK(API(cuptiActivitySetAttribute)(id,&n,&value));
+        size_t bad=(id==6 || id==7) ? 32 : width==8 ? 0 : 2;
+        assert(API(cuptiActivitySetAttribute)(id,&n,&bad)==1);
+        OK(API(cuptiActivityGetAttribute)(id,&n,&got));
+        assert(n==width && got==value);
+    }
+    assert(API(cuptiSetThreadIdType)(2)==1);
+    assert(API(cuptiActivityEnableLatencyTimestamps)(2)==1);
+    assert(API(cuptiActivityEnableLaunchAttributes)(2)==1);
+    assert(API(cuptiActivityEnableAllSyncRecords)(2)==1);
+    OK(API(cuptiFinalize)());
+}
+
+static void config_test(void) {
+    attributes();
+    OK(API(cuptiActivityRegisterCallbacks)(request,config_done));
+    OK(API(cuptiActivityEnable)(10));
+    OK(API(cuptiActivityEnableDriverApi)(652,1));
+    Handle a=(Handle)8, b=(Handle)0x100000009ULL;
+    rupti_launch_config cfg=CONFIG;
+    rupti_launch_ex_fn launch=symbol("cuLaunchKernelEx");
+    U sid[2], ctx[2];
+    for (U i=0;i<2;++i) {
+        Handle c=i ? b : a;
+        cfg.stream=i ? (Handle)0x7777 : STREAM;
+        OK(FN(cuCtxSetCurrent,Handle)(c));
+        OK(API(cuptiGetContextId)(c,&ctx[i]));
+        OK(API(cuptiGetStreamId)(c,cfg.stream,&sid[i]));
+        OK(API(cuptiSetThreadIdType)(i));
+        U mode=2;
+        OK(API(cuptiGetThreadIdType)(&mode));
+        assert(mode==i);
+        OK(API(cuptiActivityEnableLaunchAttributes)(i));
+        OK(API(cuptiActivityEnableLatencyTimestamps)(i));
+        OK(launch(&cfg,FUNC,NULL,NULL));
+    }
+    assert(sid[0]!=sid[1] && ctx[0]!=ctx[1]);
+    OK(API(cuptiActivityFlush)(a,sid[1],1));
+    assert(!received[4] && !received[10]);
+    // An unavailable split buffer leaves the original records retryable.
+    deny_request=true;
+    assert(API(cuptiActivityFlush)(a,sid[0],0)==12);
+    deny_request=false;
+    assert(!received[4] && !received[10]);
+    for (U i=0;i<2;++i) {
+        expected_ctx=ctx[i]; expected_sid=sid[i]; capture_launch=i;
+        expected_tid=i ? (U)gettid() : (U)pthread_self();
+        OK(API(cuptiActivityFlush)(i ? b : a,sid[i],!i));
+        assert(received[4]==i+1 && received[10]==i+1);
+        check_links();
+    }
+    OK(API(cuptiActivityFlush)(NULL,0,0));
+    assert(received[4]==2 && received[10]==2);
+    OK(FN(cuCtxSetCurrent,Handle)(a));
+    // Polling completes the kernel while its API record fills the only
+    // writable entry in the current buffer. Neither belongs to b.
+    max_records=1;
+    cfg.stream=STREAM;
+    OK(launch(&cfg,FUNC,NULL,NULL));
+    OK(API(cuptiActivityFlush)(b,0,1));
+    assert(received[4]==2 && received[10]==2);
+    expected_ctx=ctx[0]; expected_sid=sid[0];
+    OK(API(cuptiActivityFlush)(NULL,sid[0],0));
+    assert(received[4]==3 && received[10]==3);
+    check_links();
+    max_records=0;
+    OK(API(cuptiActivityEnable)(49));
+    OK(API(cuptiActivityEnableDriverApi)(243,1));
+    OK(API(cuptiActivityEnableDriverApi)(245,1));
+    OK(API(cuptiActivityEnableDriverApi)(280,1));
+    OK(API(cuptiActivityEnableDriverApi)(17,1));
+    OK(API(cuptiActivityEnable)(38));
+    OK(API(cuptiActivityEnable)(12));
+    OK(API(cuptiActivityEnableRuntimeApi)(430,1));
+    for (U i=0;i<2;++i) {
+        expected_tid=i ? (U)gettid() : (U)pthread_self();
+        OK(API(cuptiSetThreadIdType)(i));
+        OK(API(cuptiActivityEnableAllSyncRecords)(i));
+        Q ptr;
+        OK(FN(cuMemAlloc_v2,Q *,size_t)(&ptr,64));
+        OK(FN(cuMemcpyDtoD_v2,Q,Q,size_t)(ptr,ptr,64));
+        OK(FN(cuMemFree_v2,Q)(ptr));
+        OK(FN(cuCtxSynchronize,void)());
+        expected_ctx=ctx[0]; expected_sid=sid[0];
+        rupti_runtime_config rt={.grid={2,1,1},.block={8,2,1},.smem=128,.stream=STREAM,
+                                  .attrs=attrs,.count=3};
+        OK(API(cudaLaunchKernelExC)(&rt,FUNC,NULL));
+        mark("thread");
+        OK(flush(0));
+        assert(received[49]==2*(i+1));
+        check_links();
+        assert(received[38]==(i ? 5u : 1u) && received[12]==i+1 && received[5]==i+1);
+    }
+    no_drops();
+    OK(API(cuptiActivityFlushPeriod)(UINT32_MAX));
+    OK(API(cuptiActivityFlushPeriod)(20));
+    mark("periodic");
+    for (U i=0;i<200 && received[12]==2;++i) usleep(5000);
+    assert(received[12]==3);
+    mark("periodic again");
+    for (U i=0;i<200 && received[12]==3;++i) usleep(5000);
+    assert(received[12]==4);
+    pid_t child=fork();
+    assert(child>=0);
+    if (!child) _exit(API(cuptiActivityFlushPeriod)(0)==12 && flush(0)==12 ? 0 : 1);
+    int status;
+    assert(waitpid(child,&status,0)==child && status==0);
+    OK(API(cuptiActivityFlushPeriod)(0));
+    mark("manual");
+    usleep(100000);
+    assert(received[12]==4);
+    OK(flush(0));
+    assert(received[12]==5);
+    OK(API(cuptiActivityFlushPeriod)(UINT32_MAX));
+    OK(API(cuptiFinalize)());
+}
 int main(int argc,char **argv) {
     assert(argc==5 && !getenv("LD_PRELOAD"));
     alarm(45);
@@ -507,6 +708,7 @@ int main(int argc,char **argv) {
         range_end(cross_range);
         no_drops(); assert(marker_ends==1 && counts[12]==12006+5000);
         OK(unsubscribe(sub)); OK(API(cuptiFinalize)());
+        config_test();
     }
     printf("CUPTI %s parity passed\n",argv[4]);
 }

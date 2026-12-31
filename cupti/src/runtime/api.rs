@@ -1,6 +1,6 @@
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 
 use rupti::{activity, cupti_ops, ring};
 
@@ -15,16 +15,44 @@ use crate::{
     timing,
 };
 
-// Keep write-only settings live under LTO even without a public getter.
-#[used]
-static FLUSH_PERIOD_MS: AtomicU32 = AtomicU32::new(0);
-static THREAD_ID_TYPE: AtomicU32 = AtomicU32::new(1);
-#[used]
-static LATENCY_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
-#[used]
-static LAUNCH_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
-#[used]
-static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(false);
+pub(crate) static THREAD_ID_TYPE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static LATENCY_TIMESTAMPS: AtomicBool = AtomicBool::new(false);
+pub(crate) static LAUNCH_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
+pub(crate) static ALL_SYNC_RECORDS: AtomicBool = AtomicBool::new(false);
+static ZEROED: AtomicBool = AtomicBool::new(false);
+static PINNED: AtomicBool = AtomicBool::new(false);
+static CDP: AtomicUsize = AtomicUsize::new(8 << 20);
+static GRAPH_SIZE: AtomicUsize = AtomicUsize::new(16 << 20);
+static SEM_SIZE: AtomicUsize = AtomicUsize::new(25000);
+static SEM_LIMIT: AtomicUsize = AtomicUsize::new(250);
+static DEVICE_PREALLOC: AtomicUsize = AtomicUsize::new(3);
+static SEM_PREALLOC: AtomicUsize = AtomicUsize::new(3);
+
+fn attr_flag(id: u32) -> &'static AtomicBool {
+    match id {
+        5 => &ZEROED,
+        8 => &PINNED,
+        9 => &PER_THREAD,
+        15 => &LATENCY_TIMESTAMPS,
+        16 => &ALL_SYNC_RECORDS,
+        17 => &EVENT_TIME,
+        _ => &LAUNCH_ATTRIBUTES,
+    }
+}
+
+fn attr_word(id: u32) -> &'static AtomicUsize {
+    match id {
+        0 => &buffers::BUFFER_SIZE,
+        1 => &CDP,
+        2 => &buffers::POOL_LIMIT,
+        3 => &SEM_SIZE,
+        4 => &SEM_LIMIT,
+        6 => &DEVICE_PREALLOC,
+        7 => &SEM_PREALLOC,
+        _ => &GRAPH_SIZE,
+    }
+}
+
 static SUPPORTED_DOMAINS: [u32; 5] = [1, 2, 3, 4, 5];
 
 static RESULT_NAMES: [&CStr; 18] = [
@@ -205,33 +233,46 @@ unsafe extern "C" fn rs_cupti_activity_set_attribute(
     if state::in_fork_child() {
         return state::set_last_error(12);
     }
-    if attribute == 9 || attribute == 17 {
-        let on = unsafe { *value.cast::<u8>() };
-        if on > 1 {
-            return state::set_last_error(1);
-        }
-        if attribute == 9 {
-            PER_THREAD.store(on != 0, Ordering::Release);
-        } else {
-            EVENT_TIME.store(on != 0, Ordering::Release);
-        }
-        return 0;
-    }
-    if attribute != 0 && attribute != 2 {
+    let Some(width) = cupti_ops::activity_attr_size(attribute) else {
         return state::set_last_error(27);
-    }
-    let val_ptr = value.cast::<usize>();
-    if unsafe { *size } != core::mem::size_of::<usize>() || !common::valid(val_ptr, 1) {
+    };
+    if unsafe { *size } != width || !rupti::ring::valid_span(value as usize, width, width, 1) {
         return state::set_last_error(1);
     }
-    let n = activity::buffer_bound(attribute == 2, unsafe { *val_ptr });
-    if n == 0 {
-        return state::set_last_error(1);
-    }
-    if attribute == 2 {
-        buffers::POOL_LIMIT.store(n, Ordering::Release);
+    let raw = unsafe {
+        match width {
+            1 => value.cast::<u8>().read() as usize,
+            4 => value.cast::<u32>().read() as usize,
+            _ => value.cast::<usize>().read(),
+        }
+    };
+    let limit = if attribute == 7 {
+        &SEM_LIMIT
     } else {
-        buffers::BUFFER_SIZE.store(n, Ordering::Release);
+        &buffers::POOL_LIMIT
+    };
+    if !cupti_ops::activity_attr_valid(attribute, raw, limit.load(Ordering::Acquire)) {
+        return state::set_last_error(1);
+    }
+    match width {
+        1 => attr_flag(attribute).store(raw != 0, Ordering::Release),
+        4 => THREAD_ID_TYPE.store(raw as u32, Ordering::Release),
+        _ => {
+            let n = if attribute == 2 {
+                activity::buffer_bound(true, raw)
+            } else {
+                raw
+            };
+            attr_word(attribute).store(n, Ordering::Release);
+            if attribute == 2 || attribute == 4 {
+                let pre = if attribute == 2 {
+                    &DEVICE_PREALLOC
+                } else {
+                    &SEM_PREALLOC
+                };
+                pre.fetch_min(n.saturating_sub(1), Ordering::AcqRel);
+            }
+        }
     }
     0
 }
@@ -541,8 +582,16 @@ fn clear_all_sites() {
 
 fn reset_finalize_state() {
     clear_subscriber_name();
-    FLUSH_PERIOD_MS.store(0, Ordering::Release);
-    THREAD_ID_TYPE.store(1, Ordering::Release);
+    crate::periodic::stop();
+    ZEROED.store(false, Ordering::Release);
+    PINNED.store(false, Ordering::Release);
+    CDP.store(8 << 20, Ordering::Release);
+    GRAPH_SIZE.store(16 << 20, Ordering::Release);
+    SEM_SIZE.store(25000, Ordering::Release);
+    SEM_LIMIT.store(250, Ordering::Release);
+    DEVICE_PREALLOC.store(3, Ordering::Release);
+    SEM_PREALLOC.store(3, Ordering::Release);
+    THREAD_ID_TYPE.store(0, Ordering::Release);
     LATENCY_TIMESTAMPS.store(false, Ordering::Release);
     LAUNCH_ATTRIBUTES.store(false, Ordering::Release);
     ALL_SYNC_RECORDS.store(false, Ordering::Release);
@@ -594,13 +643,12 @@ unsafe extern "C" fn rs_cupti_finalize() -> c_int {
     SUBSCRIBER.store(null_mut(), Ordering::Release);
     USER_DATA.store(null_mut(), Ordering::Release);
     HANDLE.store(0, Ordering::Release);
-    let etbl_was = etbl::etbl_active();
     etbl::etbl_finalize();
     unsafe { graphs::poll_graphs(true) };
     unsafe { graphs::retire_modules() };
     unsafe { timing::gpu_flush(true) };
-    buffers::debug_log_finalize(etbl_was);
-    let _ = buffers::flush_buffers();
+
+    let _ = buffers::flush_buffers((0, 0));
     reset_finalize_state();
     USERS.fetch_and(ring::gate_operand(REOPEN), Ordering::AcqRel);
     state::inside_store(false, Ordering::Release);
@@ -700,24 +748,21 @@ unsafe extern "C" fn rs_cupti_activity_get_attribute(
         unsafe { size.write(needed) };
         return state::set_last_error(10);
     }
-    if needed == 1 {
-        let dst = value.cast::<u8>();
-        if !common::valid(dst, 1) {
-            return state::set_last_error(1);
+    if !ring::valid_span(value as usize, needed, needed, 1) {
+        return state::set_last_error(1);
+    }
+    unsafe {
+        match needed {
+            1 => value
+                .cast::<u8>()
+                .write(attr_flag(attr).load(Ordering::Acquire) as u8),
+            4 => value
+                .cast::<u32>()
+                .write(THREAD_ID_TYPE.load(Ordering::Acquire)),
+            _ => value
+                .cast::<usize>()
+                .write(attr_word(attr).load(Ordering::Acquire)),
         }
-        let field = if attr == 9 { &PER_THREAD } else { &EVENT_TIME };
-        unsafe { dst.write(field.load(Ordering::Acquire) as u8) };
-    } else {
-        let dst = value.cast::<usize>();
-        if !common::valid(dst, 1) {
-            return state::set_last_error(1);
-        }
-        let field = if attr == 0 {
-            &buffers::BUFFER_SIZE
-        } else {
-            &buffers::POOL_LIMIT
-        };
-        unsafe { dst.write(field.load(Ordering::Acquire)) };
     }
     unsafe { size.write(needed) };
     0
@@ -729,8 +774,7 @@ unsafe extern "C" fn rs_cupti_activity_flush_period(ms: u32) -> c_int {
     if state::in_fork_child() {
         return state::set_last_error(12);
     }
-    FLUSH_PERIOD_MS.store(ms, Ordering::Release);
-    0
+    state::set_last_error(crate::periodic::configure(ms))
 }
 export_cupti!(cuptiActivityFlushPeriod => rs_cupti_activity_flush_period);
 

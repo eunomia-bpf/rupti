@@ -1608,7 +1608,7 @@ fn graph_end_launch(rc: c_int) {
     let ticket = unsafe { (*tls).whole_ticket };
     if ticket != 0 {
         let prev = etbl_set_in_alloc(true);
-        unsafe { timing::gpu_end_rs(ticket, rc == 0) };
+        unsafe { timing::gpu_end_rs(ticket, rc == 0, 0, 0) };
         unsafe { (*tls).whole_ticket = 0 };
         let _ = etbl_set_in_alloc(prev);
     }
@@ -2082,13 +2082,21 @@ fn record_api_frame(
     cb_on: bool,
     cb: &EtblApiCbData,
 ) -> u32 {
-    let mut ctx_uid_val = if cb_on { ctx_uid(tls, cb.context) } else { 1 };
+    let mut ctx_uid_val = if cb_on || api_on {
+        ctx_uid(tls, cb.context)
+    } else {
+        1
+    };
     if d >= 4 {
         return ctx_uid_val;
     }
     let di = d as usize;
     let act = if d == 0 {
-        hw_stamp::sync_action(pub_dom, norm_cbid)
+        if crate::dispatch::implicit(etbl_fast_mask(cb.context), pub_dom, norm_cbid) {
+            4
+        } else {
+            hw_stamp::sync_action(pub_dom, norm_cbid)
+        }
     } else {
         0
     };
@@ -2096,7 +2104,11 @@ fn record_api_frame(
         ctx_uid_val = ctx_uid(tls, cb.context);
     }
     unsafe {
-        (*tls).api_start[di] = if api_on || act != 0 {
+        (*tls).api_start[di] = if api_on
+            || act != 0
+            || (crate::api::LATENCY_TIMESTAMPS.load(Ordering::Relaxed)
+                && rupti::cupti_ops::launch_dims_kind(pub_dom + 5, norm_cbid) != 0)
+        {
             ffi::timestamp()
         } else {
             0
@@ -2216,16 +2228,17 @@ fn emit_api_record(
     corr_id: u32,
     rc: c_int,
     mask: u64,
+    scope: (u32, u32),
 ) {
     let rec: [u64; 5] = [
         ((pub_dom + 3) as u64) | ((norm_cbid as u64) << 32),
         start,
         end,
-        (pid as u64) | ((tid as u64) << 32),
+        (pid as u64) | ((crate::state::record_tid(tid) as u64) << 32),
         (corr_id as u64) | (((rc as u32) as u64) << 32),
     ];
     let ext = ffi::ext_stack_reset_and_get((mask & ACT_39) != 0);
-    unsafe { crate::emit_api_rs(&rec, ext.as_ref()) };
+    unsafe { crate::emit_api_rs(&rec, ext.as_ref(), scope) };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2253,6 +2266,7 @@ fn on_api_exit(
     }
     let d = unsafe { (*tls).depth }.saturating_sub(1);
     unsafe { (*tls).depth = d };
+    let api_stream_handle = unsafe { (*tls).api_stream_handle };
     if d == 0 {
         reset_outer_tls(tls);
     }
@@ -2282,7 +2296,26 @@ fn on_api_exit(
     let end = end_raw.max(start);
     let corr_id = unsafe { (*tls).corr_id };
     if api_on {
-        emit_api_record(pub_dom, norm_cbid, start, end, pid, tid, corr_id, rc, mask);
+        let stream = resolve_stream(
+            cb.context,
+            ring_at(find_ring(cb.context)),
+            true,
+            api_stream_handle,
+            api_stream_handle,
+            tid,
+        );
+        emit_api_record(
+            pub_dom,
+            norm_cbid,
+            start,
+            end,
+            pid,
+            tid,
+            corr_id,
+            rc,
+            mask,
+            (ctx_uid(tls, cb.context), stream),
+        );
     }
     let ctx_uid_val = if d < 4 {
         unsafe { (*tls).api_ctx_uid[di] }
@@ -2587,6 +2620,10 @@ unsafe fn on_kernel_begin(
         work.grid = unsafe { (*tls).k_grid };
         work.block = unsafe { (*tls).k_block };
         work.dynamic = unsafe { (*tls).k_smem };
+        if crate::api::LATENCY_TIMESTAMPS.load(Ordering::Relaxed) && unsafe { (*tls).depth } != 0 {
+            work.bytes = unsafe { (*tls).api_start[0] };
+            work.node = ffi::timestamp();
+        }
     }
     unsafe {
         commit_hw_begin(
@@ -3048,7 +3085,6 @@ pub(crate) fn etbl_ensure_init() -> bool {
     let force = ffi::getenv_raw(c"RUPTI_FORCE_EVENTS");
     if !force.is_null() && unsafe { *force as u8 } == b'1' {
         ETBL_STATE.store(-1, Ordering::Release);
-        ffi::debug_log_backend(c"events");
         return false;
     }
     if ETBL_STATE
@@ -3077,7 +3113,6 @@ pub(crate) fn etbl_ensure_init() -> bool {
     let mut h = 0u32;
     if unsafe { sub_fn(&mut h, ffi::etbl_dispatch_fn(), null_mut()) } != 0 || h == 0 {
         ETBL_STATE.store(-1, Ordering::Release);
-        ffi::debug_log_backend(c"events");
         return false;
     }
     ETBL_TC.store(tc_arr.cast_mut(), Ordering::Release);
@@ -3096,7 +3131,6 @@ pub(crate) fn etbl_ensure_init() -> bool {
         init_qmd_tables(get_et, tc_arr, h);
     }
     ETBL_STATE.store(2, Ordering::Release);
-    ffi::debug_log_backend(c"etbl");
     let ctx = ffi::dyn_current_context();
     if !ctx.is_null() {
         let _ = ensure_ring(ctx);
