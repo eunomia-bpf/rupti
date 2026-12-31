@@ -2,8 +2,21 @@
 #include <cupti_activity_deprecated.h>
 #include <stddef.h>
 #include <cupti_runtime_cbid.h>
+_Static_assert(CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_SIZE == 0 &&
+               CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_POOL_LIMIT == 2 &&
+               CUPTI_ACTIVITY_ATTR_ZEROED_OUT_ACTIVITY_BUFFER == 5 &&
+               CUPTI_ACTIVITY_ATTR_PER_THREAD_ACTIVITY_BUFFER == 9, "activity buffers");
+_Static_assert(CU_LAUNCH_ATTRIBUTE_PRIORITY == 8 && CUPTI_ACTIVITY_FLAG_FLUSH_FORCED == 1,
+               "launch and flush");
+_Static_assert(CUPTI_ERROR_INVALID_PARAMETER == 1 && CUPTI_ERROR_INVALID_OPERATION == 7 &&
+               CUPTI_ERROR_PARAMETER_SIZE_NOT_SUFFICIENT == 10, "activity errors");
 #if PROFILE == 13
 #include <cupti_callbacks.h>
+_Static_assert(CUPTI_ACTIVITY_ATTR_ENABLE_KERNEL_LATENCY_TIMESTAMPS == 15 &&
+               CUPTI_ACTIVITY_ATTR_ENABLE_ALL_SYNC_RECORDS == 16 &&
+               CUPTI_ACTIVITY_ATTR_ENABLE_CUDA_EVENT_DEVICE_TIMESTAMPS == 17 &&
+               CUPTI_ACTIVITY_ATTR_ENABLE_KERNEL_LAUNCH_ATTRIBUTES == 18 &&
+               CUPTI_ACTIVITY_ATTR_THREAD_ID_TYPE == 21, "extended activity attributes");
 _Static_assert(offsetof(CUpti_SubscriberParams, structSize) == 0 &&
                offsetof(CUpti_SubscriberParams, subscriberName) == 8 &&
                offsetof(CUpti_SubscriberParams, oldSubscriberName) == 16 &&

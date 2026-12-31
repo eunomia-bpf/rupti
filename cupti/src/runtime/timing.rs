@@ -199,7 +199,55 @@ pub(crate) fn gpu_break_chain(_context: usize) {
     CHAIN_EPOCH.fetch_add(1, Release);
 }
 
-pub(crate) unsafe fn gpu_flush(release: bool) {
+// Skip unrelated slots in place. A hole can retire only when it reaches
+// the FIFO head. A forced read never recycles an outstanding CUDA event.
+fn poll_selected(
+    t: &mut Timeline,
+    os: &mut CuptiTimelineOs,
+    filter: (u32, u32),
+    force: bool,
+    release: bool,
+) {
+    if filter == (0, 0) && !force {
+        t.core.poll_ops(os, &mut t.slots, true, release);
+        return;
+    }
+    let mut i = t.core.q.head;
+    for _ in 0..t.core.q.scan(true) {
+        let prev = t.slots[timeline::previous(i) & (N - 1)].end;
+        let slot = &mut t.slots[i & (N - 1)];
+        let cached = t.core.last_end_ns.take();
+        if let Some(work) = slot.work {
+            if crate::buffers::selected(filter, (work.context, work.stream)) {
+                let end = slot.end;
+                let status = os.ready_event(end);
+                if force && status == 600 {
+                    // Unknown start and end. Keep the event handle alive for
+                    // chained successors and normal slot reuse.
+                    t.core.q.poll_step(i, slot, 0, false);
+                    os.emit_work(&work, 0, 0);
+                } else if let Some(w) = t.core.q.poll_step(i, slot, status, false) {
+                    t.core.emit_resolved_ops(
+                        os,
+                        &w,
+                        status,
+                        slot.chained,
+                        slot.start,
+                        prev,
+                        end,
+                        cached,
+                    );
+                }
+            }
+        } else {
+            t.core.q.retire(i);
+        }
+        i = timeline::next(i);
+    }
+    t.core.last_end_ns = None;
+}
+
+pub(crate) unsafe fn gpu_flush(release: bool, filter: (u32, u32), force: bool) {
     let mut os = CuptiTimelineOs;
     for lane in &LANES {
         if lane
@@ -208,7 +256,7 @@ pub(crate) unsafe fn gpu_flush(release: bool) {
             .is_ok()
         {
             let t = unsafe { &mut *lane.1.get() };
-            t.core.poll_ops(&mut os, &mut t.slots, true, release);
+            poll_selected(t, &mut os, filter, force, release);
             if release {
                 t.core.release_ops(&mut os, &mut t.slots);
             }
@@ -254,21 +302,17 @@ unsafe impl Sync for HwClock {}
 static HW_CLOCKS: [HwClock; 16] =
     [const { HwClock(AtomicBool::new(false), UnsafeCell::new(Clock::new())) }; 16];
 
-fn acquire_hw_clock(slot: &HwClock) {
-    while slot
-        .0
-        .compare_exchange_weak(false, true, Acquire, Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
+fn acquire_hw_clock(slot: &HwClock) -> bool {
+    crate::state::acquire(&slot.0)
 }
 
 pub(crate) fn hw_clock_calibrate(idx: usize, g0: u64, c0: u64, g1: u64, c1: u64) -> bool {
     let Some(slot) = HW_CLOCKS.get(idx) else {
         return false;
     };
-    acquire_hw_clock(slot);
+    if !acquire_hw_clock(slot) {
+        return false;
+    }
     let ok = unsafe { (*slot.1.get()).calibrate(g0, c0, g1, c1) };
     slot.0.store(false, Release);
     ok
@@ -278,7 +322,9 @@ pub(crate) unsafe fn hw_emit_raw_rs(idx: usize, raw_s: u64, raw_e: u64, work: &W
     let Some(slot) = HW_CLOCKS.get(idx) else {
         return false;
     };
-    acquire_hw_clock(slot);
+    if !acquire_hw_clock(slot) {
+        return false;
+    }
     let clock = unsafe { *slot.1.get() };
     slot.0.store(false, Release);
     let Some((s, e)) = hw_stamp::calibrate_pair(&clock, raw_s, raw_e) else {

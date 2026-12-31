@@ -12,6 +12,7 @@ static THREAD: AtomicUsize = AtomicUsize::new(0);
 static PIN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 extern "C" {
+    fn pthread_self() -> usize;
     fn pthread_tryjoin_np(thread: usize, result: *mut *mut c_void) -> c_int;
 }
 
@@ -51,19 +52,29 @@ unsafe extern "C" fn run(arg: *mut c_void) -> *mut c_void {
 }
 
 fn join() -> c_int {
+    if state::in_fork_child() {
+        return 12;
+    }
     PERIOD.store(0, Ordering::Release);
     let thread = THREAD.load(Ordering::Relaxed);
     if thread == 0 {
         return 0;
     }
+    if thread == unsafe { pthread_self() } {
+        return 12;
+    }
     // A subscriber may block indefinitely. Keep the handle and pin for
     // retry if that happens, never unload code beneath the worker.
     for _ in 0..200 {
-        if unsafe { pthread_tryjoin_np(thread, null_mut()) } == 0 {
+        let rc = unsafe { pthread_tryjoin_np(thread, null_mut()) };
+        if rc == 0 {
             THREAD.store(0, Ordering::Relaxed);
             unsafe { ffi::dlclose_handle(PIN.swap(null_mut(), Ordering::Relaxed)) };
             return 0;
         }
+        if rc != 16 {
+            return 12;
+        } // Only EBUSY is retryable (including no retry for EDEADLK).
         sleep(1_000_000);
     }
     12
@@ -114,6 +125,9 @@ pub(crate) fn configure(ms: u32) -> c_int {
 }
 
 // Finalization has exclusive ownership of the USERS gate.
-pub(crate) fn stop() {
-    let _ = join();
+pub(crate) fn stop() -> c_int {
+    if state::in_fork_child() {
+        return 12;
+    }
+    join()
 }

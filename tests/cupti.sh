@@ -156,6 +156,8 @@ done
 compile -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   lib=libcupti.so.$major
+  compile tests/cupti/activity_concurrency.c -L"$out" -l:"$lib" -Wl,-rpath,'$ORIGIN/..' -ldl -pthread -o "$dir/activity_concurrency"
+  run RUPTI_FORCE_EVENTS=1 "$dir/activity_concurrency"
   runtime=libcudart.so.$major
   readelf -d "$out/$lib" | grep -F "Library soname: [$lib]"
   nm -D --defined-only "$out/$lib" | awk '/ cupti/ {print $3}' | sort > "$dir/symbols"

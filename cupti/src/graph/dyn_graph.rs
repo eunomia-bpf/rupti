@@ -1592,6 +1592,10 @@ pub(crate) unsafe fn dyn_splice_graph(
 }
 
 pub(crate) unsafe fn dyn_drain(ds_ptr: *mut DynStamps) {
+    unsafe { drain_selected(ds_ptr, (0, 0)) };
+}
+
+unsafe fn drain_selected(ds_ptr: *mut DynStamps, filter: (u32, u32)) {
     if ds_ptr.is_null() {
         return;
     }
@@ -1619,9 +1623,13 @@ pub(crate) unsafe fn dyn_drain(ds_ptr: *mut DynStamps) {
     let mdata = unsafe { *(*ds.module).data.get() };
     let mut pushed = false;
     let entered = unsafe { enter_ctx(&fns, mdata.ctx, &mut pushed) };
-    let mut j = 0u64;
-    while j < count {
-        let bank = (ds.ring.head as usize) & (DYN_BANKS - 1);
+    let head = ds.ring.head;
+    for j in 0..count {
+        let bank = (head.wrapping_add(j) as usize) & (DYN_BANKS - 1);
+        let w = &ds.work[bank];
+        if ds.launch_mask[bank] != 0 && !crate::buffers::selected(filter, (w.context, w.stream)) {
+            continue;
+        }
         let mut ok = false;
         if entered {
             if let Some(off) = hw_stamp::graph_stamp_offset(bank, 0, ds.row_slots as usize) {
@@ -1644,8 +1652,10 @@ pub(crate) unsafe fn dyn_drain(ds_ptr: *mut DynStamps) {
             ffi::dyn_lost_graph();
         }
         unsafe { forget_bank(ds, bank) };
-        timing::stamp_shift_rs(&mut ds.ring, false);
-        j += 1;
+        ds.launch_mask[bank] = 0;
+        if ds.ring.head == head.wrapping_add(j) {
+            timing::stamp_shift_rs(&mut ds.ring, false);
+        }
     }
     if entered {
         unsafe { leave_ctx(&fns, pushed) };
@@ -1695,11 +1705,11 @@ pub(crate) unsafe fn dyn_end_launch(
     drops
 }
 
-pub(crate) unsafe fn dyn_poll(ds_ptr: *mut DynStamps, release: bool) {
+pub(crate) unsafe fn dyn_poll(ds_ptr: *mut DynStamps, release: bool, filter: (u32, u32)) {
     if ds_ptr.is_null() {
         return;
     }
-    unsafe { dyn_drain(ds_ptr) };
+    unsafe { drain_selected(ds_ptr, filter) };
     if release {
         let ds = unsafe { &mut *ds_ptr };
         ffi::dyn_count_drops(ds.ring.pending as usize);

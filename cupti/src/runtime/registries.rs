@@ -74,7 +74,7 @@ pub(crate) fn handle_hash(key: usize) -> u32 {
 
 fn alloc_handle_id() -> u32 {
     let mut last = LAST_HANDLE.load(Ordering::Relaxed);
-    loop {
+    for _ in 0..256 {
         let id = activity::next_handle(last);
         if id == 0 {
             return 0;
@@ -84,6 +84,7 @@ fn alloc_handle_id() -> u32 {
             Err(cur) => last = cur,
         }
     }
+    0
 }
 
 fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
@@ -96,8 +97,8 @@ fn mapped_id(object: *mut c_void, remove: bool) -> u32 {
     let Some(shard) = IDENTIFIERS.get(shard_idx) else {
         return 0;
     };
-    while shard.busy.swap(true, Ordering::Acquire) {
-        crate::ffi::yield_now();
+    if !state::acquire(&shard.busy) {
+        return 0;
     }
     let mut id = 0u32;
     let mut empty_pos: Option<usize> = None;
@@ -213,7 +214,7 @@ pub(crate) fn context_device(ctx: *mut c_void, out: &mut u32, record: bool) -> b
         return false;
     }
     let hash = handle_hash(key) as usize;
-    loop {
+    for _ in 0..256 {
         let mut free_idx: Option<(usize, usize)> = None;
         for i in 0..CONTEXT_CAP {
             let idx = (hash.wrapping_add(i)) % CONTEXT_CAP;
@@ -254,6 +255,7 @@ pub(crate) fn context_device(ctx: *mut c_void, out: &mut u32, record: bool) -> b
             return true;
         }
     }
+    false
 }
 
 #[no_mangle]

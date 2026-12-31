@@ -2895,8 +2895,8 @@ fn cupti_query_boundaries() {
     }
     for x in 0..=255 {
         let size = match x {
-            0..=4 | 6 | 7 | 10 => Some(size_of::<usize>()),
-            5 | 8 | 9 | 15..=18 => Some(1),
+            0 | 2 => Some(size_of::<usize>()),
+            5 | 9 | 15..=18 => Some(1),
             21 => Some(4),
             _ => None,
         };

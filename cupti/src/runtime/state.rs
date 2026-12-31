@@ -254,7 +254,7 @@ pub(crate) static GENERATION: AtomicU32 = AtomicU32::new(0);
 pub(crate) static KINDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 pub(crate) static EVENT_TIME: AtomicBool = AtomicBool::new(false);
-pub(crate) static PER_THREAD: AtomicBool = AtomicBool::new(false);
+pub(crate) static PER_THREAD: AtomicBool = AtomicBool::new(crate::PROFILE != 12);
 
 pub(crate) static SUBSCRIBED: AtomicBool = AtomicBool::new(false);
 pub(crate) static ACTIVE_CALLBACKS: AtomicU32 = AtomicU32::new(0);
@@ -263,8 +263,49 @@ pub(crate) static SERIAL: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static SUBSCRIBER: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub(crate) static USER_DATA: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
-pub(crate) static REQUEST_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-pub(crate) static COMPLETE_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+#[derive(Clone, Copy)]
+pub(crate) struct Callbacks {
+    pub(crate) request: BufferRequest,
+    pub(crate) complete: BufferComplete,
+}
+
+// Only copy the pair while held. No foreign code runs in this section.
+struct CallbackSlot(UnsafeCell<Option<Callbacks>>);
+unsafe impl Sync for CallbackSlot {}
+static CALLBACKS: CallbackSlot = CallbackSlot(UnsafeCell::new(None));
+static PAIR_BUSY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn acquire(lock: &AtomicBool) -> bool {
+    for _ in 0..65536 {
+        if !lock.swap(true, Ordering::Acquire) {
+            return true;
+        }
+        if in_fork_child() {
+            break;
+        }
+        crate::ffi::yield_now();
+    }
+    false
+}
+
+pub(crate) fn callbacks() -> Result<Option<Callbacks>, c_int> {
+    if !acquire(&PAIR_BUSY) {
+        return Err(12);
+    }
+    let pair = unsafe { *CALLBACKS.0.get() };
+    PAIR_BUSY.store(false, Ordering::Release);
+    Ok(pair)
+}
+
+pub(crate) fn publish_callbacks(pair: Option<Callbacks>) -> c_int {
+    if !acquire(&PAIR_BUSY) {
+        return 12;
+    }
+    unsafe { *CALLBACKS.0.get() = pair };
+    PAIR_BUSY.store(false, Ordering::Release);
+    0
+}
+
 pub(crate) static CLOCK_FN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub(crate) static TICKS_PER_NS: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
 
@@ -564,8 +605,17 @@ fn tls_page_alloc() -> *mut u8 {
         TLS_KEY.store(key, Ordering::Release);
         TLS_KEY_STATE.store(if rc == 0 { 2 } else { -1 }, Ordering::Release);
     }
-    while TLS_KEY_STATE.load(Ordering::Acquire) == 1 {
+    for _ in 0..4096 {
+        if in_fork_child() {
+            return TLS_EMERGENCY.0.get().cast();
+        }
+        if TLS_KEY_STATE.load(Ordering::Acquire) != 1 {
+            break;
+        }
         crate::ffi::yield_now();
+    }
+    if TLS_KEY_STATE.load(Ordering::Acquire) != 2 {
+        return TLS_EMERGENCY.0.get().cast();
     }
     let mut slot: *mut u8 = null_mut();
     let start = TLS_HINT.fetch_add(1, Ordering::Relaxed);
@@ -620,6 +670,9 @@ fn last_error_slot() -> *mut AtomicU32 {
 
 #[inline]
 pub(crate) fn set_last_error(rc: c_int) -> c_int {
+    if in_fork_child() {
+        return rc;
+    }
     if rc != 0 {
         unsafe { (*last_error_slot()).store(rc as u32, Ordering::Relaxed) };
     }
@@ -627,6 +680,9 @@ pub(crate) fn set_last_error(rc: c_int) -> c_int {
 }
 
 pub(crate) fn take_last_error() -> c_int {
+    if in_fork_child() {
+        return 0;
+    }
     unsafe { (*last_error_slot()).swap(0, Ordering::Relaxed) as c_int }
 }
 
@@ -869,20 +925,27 @@ fn flush_scope(ctx: *mut c_void, stream: u32, flags: u32) -> c_int {
         return 12;
     }
     let _errno = SavedErrno::new();
+    match callbacks() {
+        Ok(Some(_)) => {}
+        other => {
+            finish();
+            return other.err().unwrap_or(7);
+        }
+    }
     let context = crate::registries::uid(ctx);
     let scoped = !ctx.is_null() || stream != 0;
     if (!ctx.is_null() && context == 0) || (scoped && !set_drain_filter((context, stream))) {
         finish();
         return 12;
     }
-    let start = if (loader::current_mask() & (1u64 << 17)) != 0 {
+    let start = if !scoped && (loader::current_mask() & (1u64 << 17)) != 0 {
         timestamp()
     } else {
         0
     };
-    etbl::etbl_drain(true);
-    unsafe { timing::gpu_flush(false) };
-    unsafe { graphs::poll_graphs(false) };
+    etbl::etbl_drain(flags & 1 != 0);
+    unsafe { timing::gpu_flush(false, (context, stream), flags & 1 != 0) };
+    unsafe { graphs::poll_graphs(false, (context, stream), flags & 1 != 0) };
     if start != 0 {
         activities::flush_overhead(start);
     }
@@ -921,9 +984,9 @@ unsafe extern "C" fn rs_cupti_activity_reg_timestamp_cb(read_ticks: *mut c_void)
     let _errno = SavedErrno::new();
     let changed = CLOCK_FN.load(Ordering::Acquire) != read_ticks;
     if changed {
-        etbl::etbl_drain(true);
-        unsafe { graphs::poll_graphs(true) };
-        unsafe { timing::gpu_flush(true) };
+        etbl::etbl_drain(false);
+        unsafe { graphs::poll_graphs(true, (0, 0), false) };
+        unsafe { timing::gpu_flush(true, (0, 0), false) };
         TICKS_PER_NS.store(measure_clock_rate(cb).to_bits(), Ordering::Release);
     }
     CLOCK_FN.store(read_ticks, Ordering::Release);
@@ -940,24 +1003,17 @@ unsafe extern "C" fn rs_cupti_activity_reg_callbacks(
     request_buffer: *mut c_void,
     complete_buffer: *mut c_void,
 ) -> c_int {
-    if request_buffer.is_null()
-        || complete_buffer.is_null()
-        || inside_or_resolve()
-        || in_fork_child()
-        || USERS.load(Ordering::Relaxed) != 0
-    {
+    let (Some(request), Some(complete)) = (
+        unsafe { crate::fn_from_ptr::<BufferRequest>(request_buffer) },
+        unsafe { crate::fn_from_ptr::<BufferComplete>(complete_buffer) },
+    ) else {
         return set_last_error(1);
-    }
-    let prev_req = REQUEST_FN.load(Ordering::Acquire);
-    let prev_cmp = COMPLETE_FN.load(Ordering::Acquire);
-    if !prev_req.is_null()
-        && (prev_req != request_buffer || prev_cmp != complete_buffer)
-        && activity_flush_all_rs(1) != 0
-    {
+    };
+    if !begin() {
         return set_last_error(12);
     }
-    COMPLETE_FN.store(complete_buffer, Ordering::Release);
-    REQUEST_FN.store(request_buffer, Ordering::Release);
-    0
+    let rc = publish_callbacks(Some(Callbacks { request, complete }));
+    finish();
+    set_last_error(rc)
 }
 export_cupti!(cuptiActivityRegisterCallbacks => rs_cupti_activity_reg_callbacks);

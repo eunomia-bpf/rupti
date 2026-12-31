@@ -450,7 +450,7 @@ unsafe fn next_nvtx_sym<F: Copy>(
             .flatten();
     }
     let sym = ffi::resolve_nvtx(cache, name);
-    if sym.is_null() {
+    if sym.is_null() || sym == core::ptr::dangling_mut() {
         let _ = cache.compare_exchange(
             null_mut(),
             core::ptr::dangling_mut::<c_void>(),

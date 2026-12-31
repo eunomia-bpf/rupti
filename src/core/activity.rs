@@ -975,3 +975,13 @@ pub fn kernel_fields(mut words: [u64; 28], entry: u64, submit: u64, flags: u32) 
     words[23] |= ((flags >> 8) as u64) << 32;
     words
 }
+
+/// Kernel11 adds a signed priority at byte 216. A present launch override
+/// (including zero) takes precedence over the priority of the stream.
+pub fn launch_priority(present: bool, priority: u32, stream: i32) -> i32 {
+    if present {
+        priority as i32
+    } else {
+        stream
+    }
+}

@@ -289,7 +289,7 @@ pub(crate) mod ffi {
         crate::dispatch::etbl_dispatch_fn()
     }
     #[inline]
-    pub(crate) fn detach_driver() {
+    pub(crate) fn detach_driver() -> bool {
         crate::dispatch::detach_driver()
     }
     #[inline]
@@ -730,7 +730,11 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
             registers_per_thread: 0,
             shared_memory_config: 0,
             cache_config: 0,
-            static_shared_memory: w.detail,
+            static_shared_memory: if w.event & (1 << 16) == 0 {
+                w.detail
+            } else {
+                0
+            },
             local_memory_per_thread: 0,
             shared_memory_executed: 0,
             cluster: [0; 3],
@@ -738,6 +742,11 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
         };
         symbols::kernel_resources_rs(w, &mut k);
         symbols::kernel_extra_rs(w, &mut k, &mut kext);
+        kext.priority = activity::launch_priority(
+            w.graph == 0 && w.event & (1 << 16) != 0,
+            w.detail,
+            kext.priority,
+        );
         packet = *w;
         packet.set_kernel(&k);
         &packet
@@ -746,7 +755,7 @@ pub(crate) fn emit_work_rs(w: &Work, start: u64, end: u64, result: i32) {
     };
     let mut words = activity::encode_work(w, start, end, result, &kext);
     if matches!(w.kind, 3 | 10) && input.graph == 0 {
-        words = activity::kernel_fields(words, input.bytes, input.node, input.event);
+        words = activity::kernel_fields(words, input.bytes, input.node, input.event & 0xffff);
     }
     unsafe {
         buffers::append_record_rs(

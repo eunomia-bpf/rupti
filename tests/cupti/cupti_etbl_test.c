@@ -128,6 +128,11 @@ static int subscribe(U *h, Callback cb, void *data) {
   *h = 1;
   return 0;
 }
+static int unsubscribe(U h) {
+  assert(h == 1 && callback);
+  callback = NULL;
+  return 0;
+}
 static int enable(U on, U h, U dom, U id) {
   assert(h == 1 && dom < 25 && id < 1024);
   atomic_store(&enabled[dom][id], (unsigned char)on);
@@ -252,7 +257,7 @@ int cuMemUnmap(uint64_t addr, size_t bytes) {
   return 0;
 }
 int cuGetExportTable(const void **out, const uint8_t *uuid) {
-  static void *tc[] = {(Handle)80, [3] = subscribe, [6] = enable, domain, all, feature};
+  static void *tc[] = {(Handle)80, [3] = subscribe, unsubscribe, [6] = enable, domain, all, feature};
   static void *pb[] = {(Handle)240, [5] = wait_idle, [29] = release};
   static void *pt[] = {(Handle)56, [6] = timer};
   static void *cbl[] = {(Handle)0x248, [72] = setup};
@@ -559,12 +564,17 @@ int main(void) {
   sync_test();
   assert(!cuptiActivityEnable(5) && !cuptiActivityEnable(10) && !cuptiActivityEnable(2));
   const U ids[] = {10,11,138,200,251,317,318,336};
-  for (U i = 0; i < 624; ++i) call(7, ids[i % 8], NULL);
+  Q query_event = 77;
+  for (U i = 0; i < 624; ++i) {
+    U id = ids[i % 8];
+    call(7, id, id == 138 ? &query_event : NULL);
+  }
   const U versions[] = {3,4,260,5};
   for (U i = 0; i < 40; ++i) replay(versions[i % 4]);
   assert(!cuptiActivityFlushAll(1));
   check_driver();
   assert(counts[10] == 5240 && counts[2] == 480 && counts[5] == 664);
+  assert(counts[38] == 14 + 78 && sync_types[1] == 2 + 78);
   for (U i = 0; i < 8; ++i) assert(runtime[ids[i]] == 78);
   size_t drops;
   assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
@@ -1330,6 +1340,6 @@ int main(void) {
            saw_d2h_page == 1 && saw_ms == 1 && saw_sync == 1 && saw_ctx_sync == 1);
     assert(!cuptiFinalize());
   }
-  puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=14 events=8");
+  puts("Mock QMD v3/v4/v5: kernel=5240 memset=480 rt=664 WFI=0 drops=0, sync=92 events=8");
 }
 #endif

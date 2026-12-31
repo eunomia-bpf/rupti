@@ -1112,11 +1112,11 @@ static void modern_queries(void) {
   OK(cuptiActivityEnableLaunchAttributes(1));
   OK(cuptiActivityEnableAllSyncRecords(1));
   for (U attr = 0; attr <= 2; attr += 2) {
-    size_t n = 0, v = 123, got = 0;
+    size_t n = 0, v = attr ? 64 : 123, got = 0;
     assert(cuptiActivityGetAttribute(attr, &n, &got) == 10 && n == sizeof v && !got);
     OK(cuptiActivitySetAttribute(attr, &n, &v));
     OK(cuptiActivityGetAttribute(attr, &n, &got));
-    assert(got == (attr ? 64 : v));
+    assert(got == v);
   }
   for (U attr = 9; attr <= 17; attr += 8) {
     uint8_t enabled = 1, got = 0;
@@ -1126,7 +1126,7 @@ static void modern_queries(void) {
     OK(cuptiActivityGetAttribute(attr, &n, &got));
     assert(n == 1 && got == 1);
   }
-  OK(cuptiActivityFlush((Handle)8, UINT32_MAX, 1));
+  assert(cuptiActivityFlush((Handle)8, UINT32_MAX, 1) == 7);
   OK(cuptiFinalize());
   OK(cuptiGetThreadIdType(&type));
   assert(type == 0);

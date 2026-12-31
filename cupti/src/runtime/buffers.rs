@@ -6,10 +6,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use rupti::activity::{self, Buffer as BufferWindow};
 
 use crate::common;
-use crate::state::{
-    self, BufferComplete, BufferRequest, CLOCK_MONOTONIC, COMPLETE_FN, KINDS, PER_THREAD,
-    REQUEST_FN,
-};
+use crate::state::{self, BufferComplete, CLOCK_MONOTONIC, KINDS, PER_THREAD};
 
 pub(crate) const BUFFER_COUNT: usize = 64;
 const EXTERNAL_RECORD_BYTES: usize = 24;
@@ -21,13 +18,14 @@ static DROPS_GRAPH: AtomicUsize = AtomicUsize::new(0);
 static DROPS_OTHER: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static POOL_LIMIT: AtomicUsize = AtomicUsize::new(BUFFER_COUNT);
-pub(crate) static BUFFER_SIZE: AtomicUsize = AtomicUsize::new(usize::MAX);
+pub(crate) static BUFFER_SIZE: AtomicUsize = AtomicUsize::new(isize::MAX as usize);
 static ORDERED_OWNER: AtomicU32 = AtomicU32::new(0);
 
 struct BufferData {
     data: *mut u8,
     window: BufferWindow,
-    done: *mut c_void,
+    done: Option<BufferComplete>,
+    owner: u32,
 }
 
 impl BufferData {
@@ -40,7 +38,8 @@ impl BufferData {
                 count: 0,
                 used: 0,
             },
-            done: null_mut(),
+            done: None,
+            owner: 0,
         }
     }
 }
@@ -73,13 +72,15 @@ pub(crate) fn count_drops(count: usize) {
         return;
     }
     let mut prev = DROPS.load(Ordering::Relaxed);
-    loop {
+    for _ in 0..256 {
         let next = prev.saturating_add(count);
         match DROPS.compare_exchange_weak(prev, next, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => return,
             Err(cur) => prev = cur,
         }
     }
+    // Preserve accounting even under sustained contention.
+    DROPS.fetch_add(count, Ordering::Relaxed);
 }
 
 pub(crate) fn reset_drops() {
@@ -112,7 +113,7 @@ unsafe fn deliver(buffer: *mut BufferData) {
     let cap = unsafe { (*buffer).window.capacity };
     let used = unsafe { (*buffer).window.used };
     if !data.is_null() && state::can_call() {
-        if let Some(cb) = unsafe { crate::fn_from_ptr::<BufferComplete>(done) } {
+        if let Some(cb) = done {
             unsafe { cb(null_mut(), 0, data, cap, used) };
         }
     }
@@ -128,7 +129,10 @@ unsafe fn deliver(buffer: *mut BufferData) {
 }
 
 fn acquire_buffer_timed(slot: &BufferSlot, deadline: &mut u64) -> bool {
-    while slot.busy.swap(true, Ordering::Acquire) {
+    for _ in 0..1_000_000 {
+        if !slot.busy.swap(true, Ordering::Acquire) {
+            return true;
+        }
         let now = crate::ffi::clock_ns(CLOCK_MONOTONIC);
         if *deadline == 0 {
             *deadline = now.saturating_add(1_000_000_000);
@@ -138,10 +142,10 @@ fn acquire_buffer_timed(slot: &BufferSlot, deadline: &mut u64) -> bool {
         }
         crate::ffi::yield_now();
     }
-    true
+    false
 }
 
-fn selected(filter: Scope, key: Scope) -> bool {
+pub(crate) fn selected(filter: Scope, key: Scope) -> bool {
     activity::flush_matches(filter.0, filter.1, key.0, key.1)
 }
 
@@ -159,11 +163,6 @@ unsafe fn flush_slot(slot: &BufferSlot, filter: Scope) -> bool {
         unsafe { deliver(buffer) };
         return true;
     }
-    let Some(req) =
-        (unsafe { crate::fn_from_ptr::<BufferRequest>(REQUEST_FN.load(Ordering::Acquire)) })
-    else {
-        return false;
-    };
     let mut out = BufferData::empty();
     let mut read = 0usize;
     let mut kept = 0usize;
@@ -176,7 +175,7 @@ unsafe fn flush_slot(slot: &BufferSlot, filter: Scope) -> bool {
         if selected(filter, key) && ok {
             let mut offset = out.window.used;
             if !out.window.reserve(n) {
-                unsafe { refill_buffer(&mut out, req, n, false) };
+                unsafe { refill_buffer(&mut out, n, false) };
                 offset = 0;
             }
             if !out.data.is_null() {
@@ -224,41 +223,40 @@ pub(crate) fn flush_buffers(filter: Scope) -> bool {
     flushed
 }
 
-unsafe fn refill_buffer(
-    buffer: *mut BufferData,
-    req: BufferRequest,
-    record_bytes: usize,
-    drop_on_failure: bool,
-) {
+unsafe fn refill_buffer(buffer: *mut BufferData, record_bytes: usize, drop_on_failure: bool) {
     unsafe { deliver(buffer) };
-    let done = COMPLETE_FN.load(Ordering::Acquire);
-    unsafe { (*buffer).done = done };
-    if !done.is_null() && state::can_call() {
+    if let Ok(Some(pair)) = state::callbacks() {
+        if !state::can_call() {
+            return;
+        }
         unsafe {
-            req(
+            (*buffer).done = Some(pair.complete);
+            (pair.request)(
                 core::ptr::addr_of_mut!((*buffer).data),
                 core::ptr::addr_of_mut!((*buffer).window.capacity),
                 core::ptr::addr_of_mut!((*buffer).window.limit),
             );
         }
-        let cap = BUFFER_SIZE.load(Ordering::Relaxed);
+    }
+    let data = unsafe { (*buffer).data };
+    let supplied = unsafe { (*buffer).window.capacity };
+    // Validate the original span before capping it. A size limit must not
+    // turn an overflowing allocation into a writable or zeroable buffer.
+    let valid = rupti::ring::valid_span(data as usize, 8, 1, supplied);
+    let cap = supplied.min(BUFFER_SIZE.load(Ordering::Relaxed));
+    if valid {
         unsafe {
             let limit = (*buffer).window.limit;
             if limit == 0 || limit > INDEX_SIZE {
                 (*buffer).window.limit = INDEX_SIZE;
             }
-            if (*buffer).window.capacity > cap {
-                (*buffer).window.capacity = cap;
-            }
+            (*buffer).window.capacity = cap;
         }
     }
-    let data = unsafe { (*buffer).data };
-    let cap = unsafe { (*buffer).window.capacity };
-    let ok = !data.is_null()
-        && ((data as usize) & 7) == 0
-        && cap <= isize::MAX as usize
-        && (data as usize) <= usize::MAX - cap
-        && unsafe { (*buffer).window.reserve(record_bytes) };
+    let ok = valid && unsafe { (*buffer).window.reserve(record_bytes) };
+    if ok && crate::api::ZEROED.load(Ordering::Acquire) {
+        unsafe { data.write_bytes(0, cap) };
+    }
     if !ok {
         unsafe { deliver(buffer) };
         if drop_on_failure {
@@ -270,7 +268,6 @@ unsafe fn refill_buffer(
 unsafe fn append_to_buffer(
     slot: &BufferSlot,
     scope: Scope,
-    req: BufferRequest,
     mut data: *const u8,
     mut bytes: usize,
     mut count: usize,
@@ -301,7 +298,7 @@ unsafe fn append_to_buffer(
             bytes
         };
         if !unsafe { (*buffer).window.reserve(record_bytes) } {
-            unsafe { refill_buffer(buffer, req, record_bytes, true) };
+            unsafe { refill_buffer(buffer, record_bytes, true) };
             offset = 0;
         }
         let dst = unsafe { (*buffer).data };
@@ -334,6 +331,17 @@ unsafe fn can_stage(slot: &BufferSlot, bytes: usize, count: usize) -> bool {
     filter != (0, 0) && unsafe { flush_slot(slot, filter) } && fits()
 }
 
+// Ordered markers still serialize on slot zero. Rotate its allocation on
+// an owner change, just as for colliding thread IDs in the unordered pool.
+unsafe fn set_owner(buffer: *mut BufferData, owner: u32) {
+    if unsafe { (*buffer).owner } != owner {
+        unsafe {
+            deliver(buffer);
+            (*buffer).owner = owner;
+        }
+    }
+}
+
 pub(crate) unsafe fn append_record_rs(
     data: *const u8,
     bytes: usize,
@@ -341,12 +349,6 @@ pub(crate) unsafe fn append_record_rs(
     ordered: bool,
     scope: Scope,
 ) {
-    let Some(req) =
-        (unsafe { crate::fn_from_ptr::<BufferRequest>(REQUEST_FN.load(Ordering::Acquire)) })
-    else {
-        count_drops(count);
-        return;
-    };
     let (mut _pid, mut tid) = (0u32, 0u32);
     let scoped = state::ensure_tid_pid(&mut _pid, &mut tid);
     let pool = POOL_LIMIT.load(Ordering::Relaxed);
@@ -357,6 +359,7 @@ pub(crate) unsafe fn append_record_rs(
         return;
     }
     let pt = PER_THREAD.load(Ordering::Relaxed);
+    let owner = if pt { tid } else { 0 };
     if ordered {
         if ORDERED_OWNER.load(Ordering::Relaxed) == tid {
             count_drops(count);
@@ -373,7 +376,8 @@ pub(crate) unsafe fn append_record_rs(
             return;
         }
         ORDERED_OWNER.store(tid, Ordering::Relaxed);
-        unsafe { append_to_buffer(slot, scope, req, data, bytes, count) };
+        unsafe { set_owner(slot.inner.get(), owner) };
+        unsafe { append_to_buffer(slot, scope, data, bytes, count) };
         ORDERED_OWNER.store(0, Ordering::Relaxed);
         slot.busy.store(false, Ordering::Release);
         return;
@@ -386,21 +390,37 @@ pub(crate) unsafe fn append_record_rs(
         if slot.busy.swap(true, Ordering::Acquire) {
             continue;
         }
-        if scoped && !unsafe { can_stage(slot, bytes, count) } {
+        let buffer = slot.inner.get();
+        let change = unsafe { (*buffer).owner != owner && !(*buffer).data.is_null() };
+        if scoped && (change || !unsafe { can_stage(slot, bytes, count) }) {
             slot.busy.store(false, Ordering::Release);
             continue;
         }
+        unsafe { set_owner(buffer, owner) };
         if idx == 0 {
             ORDERED_OWNER.store(tid, Ordering::Relaxed);
         }
-        unsafe { append_to_buffer(slot, scope, req, data, bytes, count) };
+        unsafe { append_to_buffer(slot, scope, data, bytes, count) };
         if idx == 0 {
             ORDERED_OWNER.store(0, Ordering::Relaxed);
         }
         slot.busy.store(false, Ordering::Release);
         return;
     }
-    count_drops(count);
+    // All slots may contain retained records. Deliver matching work directly
+    // without evicting them, even when the pool has only one staging slot.
+    if scoped && selected(state::drain_filter(), scope) {
+        let mut out = BufferData::empty();
+        unsafe { refill_buffer(&mut out, bytes, true) };
+        if !out.data.is_null() {
+            unsafe {
+                core::ptr::copy_nonoverlapping(data, out.data, bytes);
+                deliver(&mut out);
+            }
+        }
+    } else {
+        count_drops(count);
+    }
 }
 
 #[no_mangle]
